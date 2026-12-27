@@ -151,6 +151,7 @@ export interface SessionRuntimeStageSpan {
       | "native-recapture"
       | "capture-retry"
       | "backpressure"
+      | "parser-behind"
       | "layout-overflow"
       | "output-overflow"
       | "history-cleared"

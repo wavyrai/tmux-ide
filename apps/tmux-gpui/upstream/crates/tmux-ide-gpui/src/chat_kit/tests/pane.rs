@@ -1,8 +1,8 @@
 //! The pane in a test window: its main button, the permission keys, the
 //! 620 px fold and picture paste.
 use crate::chat_kit::{
-    composer, fixtures,
-    model::{Answer, SendKind, ViewModel},
+    composer, fixtures, in_view,
+    model::{Answer, Asked, SendKind, ViewModel},
     pane::ChatPane,
     pane::Event,
 };
@@ -39,6 +39,7 @@ fn open(
         field.focus_handle(cx).is_focused(window)
     });
     assert!(focused, "the composer's field has the keys");
+    cx.executor().advance_clock(in_view::READ);
     (pane, events, cx)
 }
 
@@ -119,7 +120,29 @@ fn cmd_return_allows_and_cmd_backspace_denies_from_the_composer(cx: &mut TestApp
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(
         events.borrow().as_slice(),
-        [Event::Answer(Answer::Deny), Event::Answer(Answer::Allow)]
+        [
+            Event::Answer(Asked::default(), Answer::Deny),
+            Event::Answer(Asked::default(), Answer::Allow)
+        ]
+    );
+}
+
+/// A card far taller than its pane never shows half of itself: filling the
+/// room it has is enough for a key.
+#[gpui::test]
+fn a_card_taller_than_the_pane_is_still_answered_by_key(cx: &mut TestAppContext) {
+    let mut vm = fixtures::state(2);
+    vm.permission.as_mut().unwrap().body = "rm -rf build\n".repeat(200);
+    let (_, events, cx) = open(cx, vm, 700.);
+    let card = cx.debug_bounds("chat-permission").unwrap();
+    assert!(
+        card.size.height > px(1600.),
+        "{card:?} in a window 800 high"
+    );
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(
+        events.borrow().as_slice(),
+        [Event::Answer(Asked::default(), Answer::Allow)]
     );
 }
 
@@ -132,7 +155,7 @@ fn always_allow_ticked_makes_cmd_return_an_always(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(
         events.borrow().as_slice(),
-        [Event::Answer(Answer::AllowAlways)]
+        [Event::Answer(Asked::default(), Answer::AllowAlways)]
     );
 }
 
@@ -293,6 +316,7 @@ fn always_allow_is_unticked_for_the_next_permission(cx: &mut TestAppContext) {
     let set = |cx: &mut VisualTestContext, vm: ViewModel| {
         cx.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(vm, cx)));
         draw(cx);
+        cx.executor().advance_clock(in_view::READ);
     };
     tick(cx);
     let mut next = fixtures::state(2);
@@ -313,6 +337,9 @@ fn always_allow_is_unticked_for_the_next_permission(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(
         events.borrow().as_slice(),
-        [Event::Answer(Answer::Allow), Event::Answer(Answer::Allow)]
+        [
+            Event::Answer(Asked::default(), Answer::Allow),
+            Event::Answer(Asked::default(), Answer::Allow)
+        ]
     );
 }

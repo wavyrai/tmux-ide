@@ -164,13 +164,13 @@ it.skipIf(!binary)(
                   });
                   spec.onSettled(result);
                 },
-                onDrained: (reason) => {
+                onDrained: (reason, replyBytes) => {
                   record("collector-drained", {
                     nonce: spec.nonce,
                     pane: spec.runtimePaneId,
                     reason,
                   });
-                  spec.onDrained?.(reason);
+                  spec.onDrained?.(reason, replyBytes);
                 },
               },
               timeout,

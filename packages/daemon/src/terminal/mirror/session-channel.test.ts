@@ -2,6 +2,7 @@
  * SessionChannel unit tests over a simulated control channel (the real
  * ControlChannelCore fed raw protocol lines — see __tests__/simulated-channel).
  */
+import { TEXT_REPLY_STUCK } from "./text-reply-end.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ChatId } from "@tmux-ide/contracts";
 import { bindChatPane, unbindChatPane } from "../protocol/chat-option.ts";
@@ -80,6 +81,7 @@ async function startedRig(
     windowBorder?: string;
     descriptorReply?: { manual: boolean };
     historyLines?: number;
+    textReads?: { blockedUntilMs: number };
     atomicHook?: boolean;
     replaceAtomicHookBeforeInvoke?: boolean;
     manualAfterPauseSetup?: boolean;
@@ -144,7 +146,10 @@ async function startedRig(
           atomicInvocationAuthorizations.push(authorized);
           return authorized ? [] : [`tmux-ide-atomic-invoke-rejected-v1:${nonce ?? "invalid"}`];
         }
-        return options.continueReply === "manual" && command.startsWith("refresh-client -A")
+        // The start's pause of every unviewed pane (#1062) is never the test's.
+        return options.continueReply === "manual" &&
+          command.startsWith("refresh-client -A") &&
+          command.split(" -A ").length === 2
           ? null
           : autoReply(command);
       });
@@ -250,6 +255,7 @@ async function startedRig(
     generatePaneId: () => "pane.mirror.gen1",
     generateWindowId: () => "window.mirror.gen1",
     historyLines: options.historyLines,
+    textReads: options.textReads,
     scheduleSync: (callback) => {
       pendingSyncs.push(callback);
       return () => {};
@@ -1692,14 +1698,15 @@ describe("flow control", () => {
     }
   });
 
-  it("returns the requested pause when the last frozen subscriber departs", async () => {
+  it("keeps a frozen pane paused when its last subscriber departs (#1062)", async () => {
     const rig = await startedRig();
     const h = rig.channel.subscribePane("pane.alpha", () => {});
     completeSeed(rig, ["a"], "0 0 100 50");
     h.freeze();
+    const from = rig.sim.written.length;
     h.close();
-    expect(rig.sim.written).toContain("refresh-client -A '%1:continue'");
-    expect(rig.channel.flowSnapshot()).toEqual({ backpressured: [], requested: [] });
+    expect(rig.sim.written.slice(from)).not.toContain("refresh-client -A '%1:continue'");
+    expect(rig.channel.flowSnapshot().requested).toContain("pane.alpha");
     await rig.channel.dispose();
   });
 
@@ -1773,8 +1780,14 @@ describe("flow control", () => {
         `%tmux-ide-atomic-v1 ${old.nonce} start`,
         "%end 1 901 0",
         "%begin 1 902 0",
-        `%tmux-ide-atomic-v1 ${"f".repeat(32)} capture-end`,
+        "row",
         "%end 1 902 0",
+        "%begin 1 903 0",
+        `%tmux-ide-atomic-v1 ${old.nonce} capture-end`,
+        "%end 1 903 0",
+        "%begin 1 904 0",
+        `%tmux-ide-atomic-v1 ${"f".repeat(32)} cursor-end`,
+        "%end 1 904 0",
       );
       // Timer callbacks cannot receive native stdout synchronously. Preserve
       // queued cleanup replies until retirement has installed its tombstone.
@@ -3026,6 +3039,11 @@ describe("layout push", () => {
     it("backpressure: a subscriber opens a pane tmux paused", async () => {
       const { rig, started } = await observedRig();
       try {
+        // Within the wait after its last viewer the pane still sends.
+        const left = rig.channel.subscribePane("pane.beta", () => {});
+        completeSeed(rig, ["seed"], "0 0 100 50 0 1 0 0 0 0 0 0 0 1 12");
+        left.close();
+        started.length = 0;
         rig.sim.feedLines("%pause %2");
         rig.channel.subscribePane("pane.beta", () => {});
         expect(started).toEqual([{ pane: "pane.beta", reason: "backpressure" }]);
@@ -3858,6 +3876,91 @@ describe("native capture semantic ownership", () => {
       await rig.channel.dispose();
     }
   });
+
+  it("refuses a cut whose capture has another size than the layout", async () => {
+    const rig = await startedRig();
+    const { events, onEvent } = collect();
+    const pane = rig.channel.subscribePane("pane.alpha", onEvent);
+    completeSeed(rig, ["seed"], "0 0 100 50");
+    const asText = vi.spyOn(rig.sim, "commandListTextInline");
+    const cutAt = (size: string) => {
+      expect(pane.requestStreamCut(10)).toBe(true);
+      rig.sim.reply([""]); // no hook runs after a capture
+      rig.sim.reply([`0 0 ${size}|0|8,16`]);
+      rig.sim.reply(["captured"]);
+      const last = events.at(-1);
+      return last?.type === "cut" ? last.cut : undefined;
+    };
+    try {
+      expect(cutAt("100 50")).toMatchObject({ reset: { cols: 100, rows: 50 }, tabs: [8, 16] });
+      expect(cutAt("99 50")).toBeNull();
+      expect(cutAt("100 49")).toBeNull();
+      // The pane's text could end an ordinary reply.
+      expect(asText).toHaveBeenCalledTimes(3);
+    } finally {
+      pane.close();
+      await rig.channel.dispose();
+    }
+  });
+
+  it.each([
+    ["a hook that may wait", 'run-shell "sleep 3"', "hook", 5_000],
+    ["a read that got stuck", "run-shell -b true", "stuck", 600_000],
+  ])("reads no text without a pause for a while after %s", async (_name, hook, why, blockedMs) => {
+    const textReads = { blockedUntilMs: 0 };
+    const rig = await startedRig({ textReads });
+    const { events, onEvent } = collect();
+    const pane = rig.channel.subscribePane("pane.alpha", onEvent);
+    completeSeed(rig, ["seed"], "0 0 100 50");
+    const asText = vi.spyOn(rig.sim, "commandListTextInline");
+    try {
+      const from = rig.recoveryClock.nowMs;
+      expect(pane.requestStreamCut(10)).toBe(true);
+      // A capture that fails runs the second one before the marker.
+      expect(rig.sim.written.at(-1)).toContain('"#{after-capture-pane} #{command-error}"');
+      rig.sim.reply([hook]);
+      if (why === "hook") {
+        expect(events.at(-1)).toEqual({ type: "cut", cut: null, unavailable: true });
+        expect(asText).not.toHaveBeenCalled();
+      } else rig.sim.core.fail(TEXT_REPLY_STUCK);
+      expect(textReads.blockedUntilMs).toBe(from + blockedMs);
+      if (why === "stuck") return;
+      // Until then it does not even ask tmux.
+      const written = rig.sim.written.length;
+      expect(pane.requestStreamCut(10)).toBe(true);
+      // The caller first notes that it asked.
+      expect(events.filter(({ type }) => type === "cut")).toHaveLength(1);
+      await Promise.resolve();
+      expect(events.filter(({ type }) => type === "cut")).toHaveLength(2);
+      expect(rig.sim.written).toHaveLength(written);
+      rig.recoveryClock.nowMs += blockedMs;
+      expect(pane.requestStreamCut(10)).toBe(true);
+      expect(rig.sim.written).toHaveLength(written + 1);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it.each(["tmux does not answer for the hook", "the pane is frozen meanwhile"])(
+    "answers a cut without reading when %s",
+    async (why) => {
+      const rig = await startedRig();
+      const { events, onEvent } = collect();
+      const pane = rig.channel.subscribePane("pane.alpha", onEvent);
+      completeSeed(rig, ["seed"], "0 0 100 50");
+      const asText = vi.spyOn(rig.sim, "commandListTextInline");
+      try {
+        const refused = why.startsWith("tmux");
+        expect(pane.requestStreamCut(10)).toBe(true);
+        if (!refused) pane.freeze();
+        rig.sim.reply([refused ? "can't find pane" : ""], !refused);
+        expect(events.filter(({ type }) => type === "cut")).toEqual([{ type: "cut", cut: null }]);
+        expect(asText).not.toHaveBeenCalled();
+      } finally {
+        await rig.channel.dispose();
+      }
+    },
+  );
 
   it("rejects capture after its subscription closes while a peer remains live", async () => {
     const rig = await startedRig();
@@ -4712,6 +4815,237 @@ describe("hold after repeated failed recoveries (#869)", () => {
       advanceRecoveryClock(rig, 2_000);
       expect(failTooLarge(null)).toBe(true);
       expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 4_000, why: "failed" });
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("asks for less after a capture that was too large, then holds the pane (#1067)", async () => {
+    const rig = await startedRig();
+    const viewer = collect();
+    const captureRows = () =>
+      [...rig.sim.written]
+        .reverse()
+        .find((command) => command.includes("capture-pane -p -e -J"))!
+        .match(/capture-pane -p -e -J -S -(\d*)/u)![1];
+    const tooLarge = (cap: "capture-byte-cap" | "capture-line-cap") => {
+      const { nonce } = rig.armedAtomicCollectors.at(-1)!;
+      rig.sim.core.retireAtomicPaneSnapshotCollector(nonce, cap);
+      // The rest of it is over the cap as well: still one capture, one step.
+      const rest = Array<string>(17).fill("x".repeat(1_024 * 1_024 - 1));
+      rig.sim.feedLines("%begin 1 1900 0", ...rest, "%end 1 1900 0");
+      // Far past the recovery's own 5 s: the large reply is still arriving.
+      advanceRecoveryClock(rig, 9_000);
+      return nonce;
+    };
+    const faults = () => viewer.events.filter((event) => event.type === "fault");
+    try {
+      rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+      completeStockPause(rig, "%1");
+      expect(captureRows()).toBe("");
+      drainRetiredAtomicCollector(rig, tooLarge("capture-byte-cap"));
+      completeStockPause(rig, "%1");
+      expect(captureRows()).toBe("256");
+      expect(faults()).toEqual([]);
+      completeAtomicRecoveryPhase(rig, ["recent"], "0 0 100 50", { continueNotify: true });
+      expect(bytesOf(viewer.events)).toEqual(["recent"]);
+      expect(viewer.events.find((event) => event.type === "cursor")).toMatchObject({
+        historyRows: 256,
+      });
+
+      // The pane remembers: the next recovery starts there, then drops history.
+      rig.sim.feedLines("%pause %1");
+      completeStockPause(rig, "%1");
+      expect(captureRows()).toBe("256");
+      drainRetiredAtomicCollector(rig, tooLarge("capture-line-cap"));
+      completeStockPause(rig, "%1");
+      expect(captureRows()).toBe("0");
+      const last = tooLarge("capture-line-cap");
+      expect(faults()).toEqual([{ type: "fault", reason: "native-recovery-failed" }]);
+      drainRetiredAtomicCollector(rig, last);
+
+      // A cleared history is asked for whole again.
+      const history = (size: number) =>
+        rig.sim.feedLines(`%subscription-changed tmux-ide-pane-history $1 @1 0 %1 : ${size}`);
+      history(9);
+      history(0);
+      completeStockPause(rig, "%1");
+      expect(captureRows()).toBe("");
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  describe("asks for the whole history again (#1067)", () => {
+    const rowsAsked = (rig: Rig) =>
+      rig.sim.written
+        .filter((line) => /@tmux_ide_atomic_expected_.*capture-pane -p -e -J/u.test(line))
+        .map((line) => line.match(/-J -S -(\d*)/u)![1]);
+    const history = (rig: Rig, size: number) =>
+      rig.sim.feedLines(`%subscription-changed tmux-ide-pane-history $1 @1 0 %1 : ${size}`);
+    /** One open of a pane whose history is too large and whose recent rows are not. */
+    const openReduced = (rig: Rig): (string | undefined)[] => {
+      const before = rowsAsked(rig).length;
+      const viewer = collect();
+      const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+      completeStockPause(rig, "%1");
+      if (rowsAsked(rig).at(-1) === "") {
+        const { nonce } = rig.armedAtomicCollectors.at(-1)!;
+        rig.sim.core.retireAtomicPaneSnapshotCollector(nonce, "capture-byte-cap");
+        drainRetiredAtomicCollector(rig, nonce);
+        completeStockPause(rig, "%1");
+      }
+      completeAtomicRecoveryPhase(rig, ["recent"], "0 0 100 50", { continueNotify: true });
+      expect(bytesOf(viewer.events)).toEqual(["recent"]);
+      handle.close();
+      return rowsAsked(rig).slice(before);
+    };
+
+    it("on a new open after a minute, then after twice as long each time, 16 minutes at most", async () => {
+      const rig = await startedRig();
+      try {
+        expect(openReduced(rig)).toEqual(["", "256"]);
+        for (const minutes of [1, 2, 4, 8, 16, 16]) {
+          advanceRecoveryClock(rig, minutes * 60_000 - 1);
+          expect(openReduced(rig)).toEqual(["256"]);
+          advanceRecoveryClock(rig, 1);
+          expect(openReduced(rig)).toEqual(["", "256"]);
+        }
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("and starts over at a minute once the whole history has fitted", async () => {
+      const rig = await startedRig();
+      try {
+        openReduced(rig);
+        advanceRecoveryClock(rig, 60_000);
+        openReduced(rig);
+        advanceRecoveryClock(rig, 120_000);
+        const viewer = collect();
+        const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+        completeSeed(rig, ["all of it"], "0 0 100 50");
+        expect(rowsAsked(rig).at(-1)).toBe("");
+        expect(viewer.events.find((event) => event.type === "cursor")).not.toHaveProperty(
+          "historyRows",
+        );
+        handle.close();
+        expect(openReduced(rig)).toEqual(["", "256"]);
+        advanceRecoveryClock(rig, 60_000);
+        expect(openReduced(rig)).toEqual(["", "256"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("on a person's retry", async () => {
+      const rig = await startedRig();
+      try {
+        openReduced(rig);
+        expect(openReduced(rig)).toEqual(["256"]);
+        rig.channel.liftRecoveryHold("pane.alpha");
+        expect(openReduced(rig)).toEqual(["", "256"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("on a person's retry after the screen alone had too many rows", async () => {
+      const rig = await startedRig();
+      const viewer = collect();
+      try {
+        const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+        for (const rows of ["", "256", "0"]) {
+          completeStockPause(rig, "%1");
+          expect(rowsAsked(rig).at(-1)).toBe(rows);
+          const { nonce } = rig.armedAtomicCollectors.at(-1)!;
+          rig.sim.core.retireAtomicPaneSnapshotCollector(nonce, "capture-line-cap");
+          drainRetiredAtomicCollector(rig, nonce);
+        }
+        expect(viewer.events.filter((event) => event.type === "fault")).toHaveLength(1);
+        handle.close();
+        rig.channel.liftRecoveryHold("pane.alpha");
+        expect(openReduced(rig)).toEqual(["", "256"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("when far fewer rows are left, not when tmux trims a tenth", async () => {
+      const rig = await startedRig();
+      try {
+        history(rig, 20_000);
+        openReduced(rig);
+        history(rig, 18_000);
+        expect(openReduced(rig)).toEqual(["256"]);
+        // clear-history, with output before tmux reports the size.
+        history(rig, 5_000);
+        expect(openReduced(rig)).toEqual(["", "256"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+  });
+
+  it("holds a pane whose captures are all late only once its screen is too large (#1067)", async () => {
+    const rig = await startedRig();
+    const row = "x".repeat(1_024 * 1_024 - 1);
+    /** The recovery fails first; the drain then tells how large the capture was. */
+    const failLate = (): string | null => {
+      const viewer = collect();
+      const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+      const recovery = internalsOf(rig).recoveries.get("%1");
+      if (!recovery) return null;
+      completeStockPause(rig, "%1");
+      const { nonce } = rig.armedAtomicCollectors.at(-1)!;
+      const asked = rig.sim.written.filter((line) => line.includes("capture-pane -p -e -J")).at(-1);
+      internalsOf(rig).failRecovery(recovery, "no-progress");
+      rig.sim.feedLines("%begin 1 1900 0", ...Array<string>(17).fill(row), "%end 1 1900 0");
+      drainRetiredAtomicCollector(rig, nonce);
+      handle.close();
+      return asked!.match(/-J -S -(\d*)/u)![1]!;
+    };
+    try {
+      // A retry goes on with the smaller captures: starting over, none would open.
+      const failRetried = () => {
+        rig.channel.liftRecoveryHold("pane.alpha");
+        return failLate();
+      };
+      expect([failLate(), failRetried(), failRetried(), failLate(), failLate()]).toEqual([
+        "",
+        "256",
+        "0",
+        "0",
+        null,
+      ]);
+      expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 2_000, why: "too-large" });
+      // After the last, a retry does start over, and the count goes on: 4 s now.
+      expect([failRetried(), failLate(), failLate(), failLate()]).toEqual(["", "256", "0", null]);
+      expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 4_000, why: "too-large" });
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it.each([
+    ["over the cap", 17, "256"],
+    ["under it", 1, ""],
+  ])("asks for less after a late capture that was %s: %i MB (#1067)", async (_name, mb, rows) => {
+    const rig = await startedRig();
+    const viewer = collect();
+    try {
+      rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+      completeStockPause(rig, "%1");
+      const { nonce } = rig.armedAtomicCollectors.at(-1)!;
+      rig.sim.core.retireAtomicPaneSnapshotCollector(nonce, "timeout");
+      const row = "x".repeat(1_024 * 1_024 - 1);
+      rig.sim.feedLines("%begin 1 1900 0", ...Array<string>(mb).fill(row), "%end 1 1900 0");
+      drainRetiredAtomicCollector(rig, nonce);
+      completeStockPause(rig, "%1");
+      const asked = rig.sim.written.filter((line) => line.includes("capture-pane -p -e -J"));
+      expect(asked.at(-1)).toContain(`capture-pane -p -e -J -S -${rows} -t %1`);
+      expect(viewer.events.some((event) => event.type === "fault")).toBe(false);
     } finally {
       await rig.channel.dispose();
     }

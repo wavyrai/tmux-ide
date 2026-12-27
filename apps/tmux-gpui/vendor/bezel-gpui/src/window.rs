@@ -1387,6 +1387,7 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    key_is_held: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -2327,6 +2328,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            key_is_held: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -3632,6 +3634,12 @@ impl Window {
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
         self.last_input_modality == InputModality::Keyboard
+    }
+
+    /// Whether the key event being dispatched is a held key's repeat. An action
+    /// has no event of its own, so a handler that must not repeat asks here.
+    pub fn key_is_held(&self) -> bool {
+        self.key_is_held
     }
 
     pub(crate) fn last_input_was_touch(&self) -> bool {
@@ -6561,6 +6569,9 @@ impl Window {
     }
 
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
+        self.key_is_held = event
+            .downcast_ref::<KeyDownEvent>()
+            .is_some_and(|event| event.is_held);
         if self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
         }

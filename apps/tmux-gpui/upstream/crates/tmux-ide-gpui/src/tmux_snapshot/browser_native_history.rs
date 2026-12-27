@@ -3,6 +3,8 @@ use super::{Error, browser::Command, browser_direct::NativePresentation};
 use herdr_client::tmux_history::{Ticket, decode_result};
 use serde::Deserialize;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+/// How long a save, or a switch that waits for saves, may take.
+const WAIT_MS: u64 = 3000;
 type Key = (String, String, String, String, String);
 pub(super) type Cache = Rc<RefCell<BTreeMap<Key, String>>>;
 #[derive(Deserialize)]
@@ -13,7 +15,7 @@ pub(super) struct Response {
     version: u8,
     pub id: String,
     pub request: u64,
-    operation_id: u64,
+    pub operation_id: u64,
     status: Status,
     body: Option<String>,
     #[serde(skip)]
@@ -52,6 +54,10 @@ impl Response {
         }
     }
 
+    #[cfg(test)]
+    pub fn failed(&self) -> bool {
+        matches!(self.status, Status::Failed)
+    }
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > 20 * 1024 {
             return Err(Error::Invalid("native history response too large"));
@@ -75,6 +81,8 @@ pub(super) struct History {
     cache: Cache,
     operation: u64,
     pending: Option<(u64, Ticket, u64)>,
+    /// When a switch began to wait for the newest place.
+    leaving: Option<u64>,
     restore: Option<String>,
 }
 impl History {
@@ -94,6 +102,7 @@ impl History {
             cache,
             operation: 0,
             pending: None,
+            leaving: None,
             restore,
         }
     }
@@ -134,18 +143,36 @@ impl History {
             false
         }
     }
-    /// Navigation drains the latest capture for at most three seconds, without replay.
-    pub fn drain(&mut self, presentation: &mut NativePresentation, now: u64) -> bool {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|(_, _, deadline)| now >= *deadline)
-            && let Some((_, ticket, _)) = self.pending.take()
+    /// Navigation drains the latest capture, also one that has yet to start,
+    /// without replay: for at most three seconds in all, counted from the
+    /// capture or the switch, whichever came first. Whether it must stay back
+    /// this turn: giving a capture up takes the input targets away until the
+    /// next frame, and a switch without them is refused.
+    pub fn drain(
+        &mut self,
+        presentation: &mut NativePresentation,
+        now: u64,
+        navigating: bool,
+    ) -> bool {
+        self.leaving = navigating.then(|| self.leaving.unwrap_or(now));
+        let Some((_, ticket, deadline)) = &self.pending else {
+            return false;
+        };
+        let live = presentation.history_offset() == 0 && presentation.history_token().is_none();
+        if navigating && live {
+            // Back at the newest row: there is no place left to wait for.
+            self.pending = None;
+            self.save(presentation);
+            return false;
+        }
+        if now >= *deadline
+            || (self.leaving).is_some_and(|since| now >= since.saturating_add(WAIT_MS))
         {
-            presentation.fail_history(&ticket);
+            presentation.fail_history(ticket, now);
+            self.pending = None;
             self.save(presentation);
         }
-        self.pending.is_some()
+        true
     }
     pub fn request(
         &mut self,
@@ -159,7 +186,7 @@ impl History {
             return Ok(None);
         };
         if self.key.is_none() {
-            presentation.fail_history(&action.ticket);
+            presentation.fail_history(&action.ticket, now);
             return Ok(None);
         }
         self.operation = self
@@ -172,7 +199,7 @@ impl History {
             .map_err(|_| Error::Invalid("native history request identity"))?;
         let body = String::from_utf8(body)
             .map_err(|_| Error::Invalid("native history request encoding"))?;
-        self.pending = Some((self.operation, action.ticket, now.saturating_add(3000)));
+        self.pending = Some((self.operation, action.ticket, now.saturating_add(WAIT_MS)));
         Ok(Some(Command::NativeHistory {
             version: 1,
             id: id.into(),
@@ -198,7 +225,7 @@ impl History {
             return Ok(false);
         };
         if matches!(response.status, Status::Failed) {
-            presentation.fail_history(&ticket);
+            presentation.fail_history(&ticket, now);
             return Ok(true);
         }
         let result = if let Some(result) = response.native_result {

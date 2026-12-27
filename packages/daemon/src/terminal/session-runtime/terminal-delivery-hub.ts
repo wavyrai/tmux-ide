@@ -114,6 +114,8 @@ export const MAX_CLIENTS = 64;
  */
 export const HISTORY_FRAME_MAX_BYTES = 128 * 1024;
 const MAX_PANES = 32;
+/** Panes one open goes through when each ends just as its source has started. */
+const MAX_OPEN_PANES = 3;
 const MAX_PENDING_CANONICAL_CELLS = 1_000_000;
 const MAX_CONNECTIONS = MAX_CLIENTS * MAX_PANES;
 const BACKGROUND_CADENCE_MS = 100;
@@ -372,6 +374,8 @@ export interface TerminalDeliverySourceOwner {
   ): Promise<TerminalReplicaSourceSubscription>;
   subscribeGraphics?(listener: (state: TerminalGraphicsState) => void): () => void;
   graphicsImage?(digest: string): KittyImage | null;
+  /** Someone opens the pane or reads back in it: fetch rows still left in tmux. */
+  wantHistory?(): void;
   /** True from a park until its reseed lands: the retained frame is old. */
   readonly stale?: boolean;
 }
@@ -697,7 +701,10 @@ export class SessionRuntimeTerminalDeliveryHub {
     try {
       // A status pane is neither subscribed nor seeded until it is shown.
       let pane: PaneState;
+      let tried = 0;
       do {
+        if (tried++ === MAX_OPEN_PANES)
+          throw new Error("Terminal pane kept ending while it was opened");
         pane =
           initialVisibility === "hidden"
             ? this.#paneFor(semanticPaneId)
@@ -772,6 +779,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
       this.#schedule(client);
       this.#recordDeliveryStatus(client, pane);
+      this.#wantHistory(client);
       return {
         negotiation,
         closed,
@@ -800,6 +808,7 @@ export class SessionRuntimeTerminalDeliveryHub {
             this.#cancelEncoding(client);
           if (client.visibility === "visible" || client.visibility === "background")
             this.#schedule(client);
+          this.#wantHistory(client);
           this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
         },
         close: async () => this.#closeClient(client),
@@ -1060,6 +1069,7 @@ export class SessionRuntimeTerminalDeliveryHub {
     if (visibility === "hidden" || visibility === "frozen") this.#cancelEncoding(client);
     this.#syncSource(client.paneId);
     if (visibility === "visible" || visibility === "background") this.#schedule(client);
+    this.#wantHistory(client);
     this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
   }
 
@@ -3172,7 +3182,12 @@ export class SessionRuntimeTerminalDeliveryHub {
     // request replaces an unserved one and is served from that baseline.
     client.pendingHistoryRows = parsed.data.maxRows;
     client.revisionSinceHistoryRequest = false;
+    this.#wantHistory(client);
     this.#schedule(client);
+  }
+
+  #wantHistory(client: ClientState): void {
+    if (client.visibility === "visible") this.#panes.get(client.paneId)?.owner?.wantHistory?.();
   }
 
   #projectionReceipt(client: ClientState, input: TerminalProjectionReceipt): void {

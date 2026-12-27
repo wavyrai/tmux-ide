@@ -1272,7 +1272,11 @@ describe("SessionRuntimeTerminalReplicaOwner", () => {
 
 describe("each reseed the owner asks for names its reason (#990)", () => {
   async function seededOwner(
-    options: { readonly requiresNativeRecapture?: boolean; readonly alternate?: boolean } = {},
+    options: {
+      readonly requiresNativeRecapture?: boolean;
+      readonly alternate?: boolean;
+      readonly history?: { readonly historySize: number; readonly historyRows: number };
+    } = {},
   ) {
     let request!: MirrorSubscribeRequest;
     const reseed = vi.fn();
@@ -1293,6 +1297,7 @@ describe("each reseed the owner asks for names its reason (#990)", () => {
         x: 6,
         y: 0,
         observedModes: { alternateScreen: options.alternate === true },
+        ...options.history,
       });
     };
     const mirror = {
@@ -1331,6 +1336,19 @@ describe("each reseed the owner asks for names its reason (#990)", () => {
       r.write("x");
       await vi.waitFor(() => expect(r.reseed).toHaveBeenCalledTimes(1));
       expect(r.reseed).toHaveBeenCalledWith("history-gap");
+    } finally {
+      await r.owner.dispose();
+    }
+  });
+
+  it("no history-gap for the rows that a smaller capture left out", async () => {
+    // tmux counts 999 rows; the capture asked for the newest 256 of them.
+    const r = await seededOwner({ history: { historySize: 999, historyRows: 256 } });
+    try {
+      r.write("x");
+      await vi.waitFor(() => expect(r.readHistorySize).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(r.reseed).not.toHaveBeenCalled();
     } finally {
       await r.owner.dispose();
     }

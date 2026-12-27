@@ -1,3 +1,4 @@
+import { TEXT_REPLY_STUCK, TextReplyEnd, watchTextReplyEnd } from "./text-reply-end.ts";
 import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
 /**
  * The MirrorService's tmux control-mode channel (m43 card 1).
@@ -31,7 +32,8 @@ import {
 } from "@tmux-ide/contracts";
 import { nativeOperationWrapperArgs } from "../../lib/native-operation-command.ts";
 import { decodeNativeOperationReply } from "../../lib/native-operation-reply.ts";
-import { parseControlLine } from "../protocol/control.ts";
+import { parseControlLine, type ControlEvent } from "../protocol/control.ts";
+import { watchDrain } from "./drain-watch.ts";
 
 const NATIVE_VIEWER_PRIMITIVES = new Set([
   "send-keys",
@@ -148,6 +150,8 @@ export interface AtomicPaneSnapshotProgress {
 export interface AtomicPaneSnapshotCollector {
   /** Pause uses start / refresh-client :pause / complete, sharing this sole wire owner. */
   readonly kind?: "snapshot" | "pause";
+  /** The capture is `-R`: encoded cells, which a program cannot make read like framing. */
+  readonly encodedCapture?: boolean;
   /** Adds ANSI capture / ansi-capture-end after capture-end, before cursor. */
   readonly dualCapture?: boolean;
   readonly nonce: string;
@@ -162,7 +166,7 @@ export interface AtomicPaneSnapshotCollector {
   readonly onProgress?: (progress: AtomicPaneSnapshotProgress) => void;
   readonly onSettled: (result: AtomicPaneSnapshotResult) => void;
   /** Sole wire-ownership release signal; failed/retired work requires a FIFO fence or exit. */
-  readonly onDrained?: (reason: "complete" | "fence" | "channel-exit") => void;
+  readonly onDrained?: (reason: "complete" | "fence" | "channel-exit", replyBytes: number) => void;
 }
 
 const ATOMIC_CAPTURE_BYTE_HARD_CAP = 16 * 1024 * 1024;
@@ -171,6 +175,11 @@ const ATOMIC_CAPTURE_BYTE_HARD_CAP = 16 * 1024 * 1024;
 // Both the wire-byte cap and this finite allocation bound remain enforced.
 const ATOMIC_CAPTURE_LINE_HARD_CAP = ATOMIC_CAPTURE_BYTE_HARD_CAP / 64;
 const ATOMIC_CURSOR_BYTE_HARD_CAP = 1_024;
+const ATOMIC_PREFIX = "%tmux-ide-atomic-v1 ";
+/** In the hook body the marker follows the end at once: more than this is rows. */
+const COLLECTOR_HELD_BYTES = 64 * 1024;
+/** Longer than any framing line: more of an abandoned row is never needed. */
+const RETIRED_ROW_BYTES = 64 * 1024;
 
 export interface MirrorChannelHandlers {
   /** Live pane bytes, both framings decoded. `ageMs` is null for plain
@@ -233,7 +242,27 @@ export interface MirrorChannelIo {
     resultIndex: number,
     limits: ControlReplyLimits,
     onReply: (reply: ControlReply) => void,
+    /** Collect every block from this one to the result, in order. */
+    firstIndex?: number,
   ): void;
+  /**
+   * As commandListBoundedInline, for a result block that holds a pane's text
+   * (`capture-pane -p` without `-R`). Never read such text any other way: the
+   * program in the pane could end the reply itself ({@link TextReplyEnd}).
+   * The other panes' output waits until the end is proven, so first ask whether
+   * a hook would hold that up ({@link hookMayWait}). A read that gets stuck
+   * closes the channel and answers with TEXT_REPLY_STUCK.
+   */
+  commandListTextInline?(
+    cmd: string,
+    replyCount: number,
+    resultIndex: number,
+    limits: ControlReplyLimits,
+    onReply: (reply: ControlReply) => void,
+    firstIndex?: number,
+  ): void;
+  /** Bytes received from tmux so far, of every kind. */
+  receivedBytes?(): number;
   /** Arm the single raw hook-body collector before invoking its hook. Raw
    * capture rows are consumed before ordinary control notification parsing. */
   armAtomicPaneSnapshotCollector?(spec: AtomicPaneSnapshotCollector, timeoutMs: number): boolean;
@@ -264,6 +293,7 @@ type ReplySink =
   | {
       kind: "command-list";
       state: {
+        readonly firstIndex: number;
         readonly resultIndex: number;
         readonly onReply: (reply: ControlReply) => void;
         readonly lines: string[];
@@ -271,6 +301,8 @@ type ReplySink =
         leadingErrorBytes: number;
         settled: boolean;
         budget?: ReplyBudget;
+        /** The result block holds a pane's text; this marker is printed after the list. */
+        text?: { readonly marker: string; readonly end: TextReplyEnd };
       };
       readonly index: number;
     }
@@ -286,10 +318,13 @@ type ReplySink =
 export class ControlChannelCore {
   private buffer = "";
   private droppingOversizedReplyLine = false;
+  private received = 0;
   private bufferReceivedAtMicros: number | null = null;
   private inReply = false;
   private currentReplyNum: number | null = null;
   private currentReplyFlags: number | null = null;
+  /** What followed `%begin `: the same text ends the block. */
+  private currentReplyGuard = "";
   /** The greeting is the sole flags=0 block that belongs to pending work.
    *  Subsequent flags=0 blocks are tmux hook command results, emitted on the
    *  initiating control client but not caused by an input line. */
@@ -305,6 +340,7 @@ export class ControlChannelCore {
     started: boolean;
     blockOrdinal: number;
     blockContentCount: number;
+    textEnd: TextReplyEnd;
     captureLines: string[];
     ansiCaptureLines: string[];
     captureBytes: number;
@@ -355,8 +391,11 @@ export class ControlChannelCore {
     resultIndex: number,
     onReply: (reply: ControlReply) => void,
     budget?: ReplyBudget,
+    firstIndex = resultIndex,
+    text?: { readonly marker: string; readonly end: TextReplyEnd },
   ): void {
     const state = {
+      firstIndex,
       resultIndex,
       onReply,
       lines: budget?.lines ?? [],
@@ -364,6 +403,7 @@ export class ControlChannelCore {
       leadingErrorBytes: 0,
       settled: false,
       budget,
+      text,
     };
     for (let index = 0; index < replyCount; index += 1)
       this.pending.push({ kind: "command-list", state, index });
@@ -374,6 +414,8 @@ export class ControlChannelCore {
     index: number,
     limits: ControlReplyLimits,
     onReply: (reply: ControlReply) => void,
+    firstIndex = index,
+    text?: { readonly marker: string; readonly end: TextReplyEnd },
   ): boolean {
     if (
       !Number.isSafeInteger(count) ||
@@ -381,12 +423,17 @@ export class ControlChannelCore {
       count > 64 ||
       !Number.isSafeInteger(index) ||
       index < 0 ||
-      index >= count
+      index >= count ||
+      !Number.isSafeInteger(firstIndex) ||
+      firstIndex < 0 ||
+      firstIndex > index
     )
       return false;
     if (!this.pushBounded(limits, onReply)) return false;
     const budget = this.pending.pop() as Extract<ReplySink, { kind: "bounded" }>;
-    this.pushCommandList(count, index, onReply, budget);
+    this.pushCommandList(count, index, onReply, budget, firstIndex, text);
+    // The marker's own block, whatever became of the list.
+    if (text) this.pending.push({ kind: "discard" });
     return true;
   }
 
@@ -480,6 +527,7 @@ export class ControlChannelCore {
       started: false,
       blockOrdinal: -1,
       blockContentCount: 0,
+      textEnd: new TextReplyEnd(COLLECTOR_HELD_BYTES),
       captureLines: [],
       ansiCaptureLines: [],
       captureBytes: 0,
@@ -523,10 +571,42 @@ export class ControlChannelCore {
     collector.captureLines.length = 0;
     collector.ansiCaptureLines.length = 0;
     collector.cursorLine = null;
-    collector.totalBytes = 0;
-    collector.totalLines = 0;
     collector.spec.onSettled(result);
     return true;
+  }
+
+  /**
+   * tmux ends a block with the time, number and flags it began with. A
+   * captured row can read like the end of another block; it is a row, not an
+   * end. The number alone is no proof: a program can print them all.
+   */
+  private parse(line: string): ControlEvent {
+    const event = parseControlLine(line, this.inReply);
+    if (event.kind === "begin") this.currentReplyGuard = line.slice("%begin ".length);
+    return this.inReply &&
+      (event.kind === "end" || event.kind === "error") &&
+      line.slice(line.indexOf(" ") + 1) !== this.currentReplyGuard
+      ? { kind: "reply-line", line }
+      : event;
+  }
+
+  /** Stop a capture at its cap: the rest is dropped as it arrives. */
+  private overflowAtomicCollector(
+    collector: NonNullable<ControlChannelCore["atomicCollector"]>,
+    reason: "capture-byte-cap" | "capture-line-cap",
+  ): void {
+    collector.failureReason ??= reason;
+    this.retireAtomicPaneSnapshotCollector(collector.spec.nonce, reason);
+  }
+
+  /** Bytes received so far, of every kind. */
+  get receivedBytes(): number {
+    return this.received;
+  }
+
+  /** Bytes of the retired collector's own reply so far, those it had kept included. */
+  get retiredReplyBytes(): number {
+    return this.atomicCollector?.retired ? this.atomicCollector.totalBytes : 0;
   }
 
   /** Caller has validated the separate ordinary command's exact fence reply. */
@@ -543,7 +623,7 @@ export class ControlChannelCore {
     reason: "complete" | "fence" | "channel-exit",
   ): void {
     try {
-      collector.spec.onDrained?.(reason);
+      collector.spec.onDrained?.(reason, collector.totalBytes);
     } catch {
       this.failRetiredDrain("snapshot drain callback failed");
     }
@@ -557,27 +637,19 @@ export class ControlChannelCore {
     }
   }
 
-  private consumeRetiredSnapshotLine(line: string): boolean {
+  private consumeRetiredSnapshotLine(line: string, row: boolean): boolean {
     const collector = this.atomicCollector;
     if (!collector?.retired) return false;
-    const event = parseControlLine(line, this.inReply);
+    const event: ControlEvent = row ? { kind: "reply-line", line } : this.parse(line);
     if (this.inReply && this.currentReplyFlags === 0) {
-      collector.totalBytes += Buffer.byteLength(line, "latin1") + 1;
-      collector.totalLines += 1;
-      if (
-        collector.totalBytes > collector.spec.maxCaptureBytes + 64 * 1024 ||
-        collector.totalLines > collector.spec.maxCaptureLines + 64
-      ) {
-        this.failRetiredDrain("retired snapshot drain exceeded bounds");
-        return true;
+      if (!collector.started && line === `${ATOMIC_PREFIX}${collector.spec.nonce} start`) {
+        collector.started = true;
+        collector.blockOrdinal = 0;
       }
+      collector.totalBytes += Buffer.byteLength(line, "latin1") + 1;
       // Raw rows may look like %begin, a sentinel, or the fence payload. Only
       // the matching raw terminator changes framing; none can redeem a FIFO slot.
       if (event.kind === "end" || event.kind === "error") {
-        if (event.flags !== 0 || event.num !== this.currentReplyNum) {
-          this.failRetiredDrain("invalid retired snapshot framing");
-          return true;
-        }
         this.inReply = false;
         this.currentReplyNum = null;
         this.currentReplyFlags = null;
@@ -597,6 +669,7 @@ export class ControlChannelCore {
       this.currentReplyNum = event.num;
       this.currentReplyFlags = 0;
       this.currentReplyConsumesPending = false;
+      if (collector.started) collector.blockOrdinal += 1;
       return true;
     }
     if (event.kind === "end" || event.kind === "error") {
@@ -615,8 +688,11 @@ export class ControlChannelCore {
 
   feed(chunk: string, receivedAtMicros?: number): void {
     if (this.failed) return;
+    this.received += chunk.length;
     if (this.droppingOversizedReplyLine) {
       const newline = chunk.indexOf("\n");
+      if (this.atomicCollector?.retired && this.currentReplyFlags === 0)
+        this.atomicCollector.totalBytes += newline < 0 ? chunk.length : newline + 1;
       if (newline < 0) return;
       chunk = chunk.slice(newline + 1);
       this.droppingOversizedReplyLine = false;
@@ -637,13 +713,23 @@ export class ControlChannelCore {
         return;
       }
     }
-    if (
-      this.atomicCollector?.retired &&
-      this.buffer.length > this.atomicCollector.spec.maxCaptureBytes + 64 * 1024
-    ) {
-      this.buffer = "";
-      this.failRetiredDrain("retired snapshot partial line exceeded bounds");
-      return;
+    const collector = this.atomicCollector;
+    if (collector && this.buffer.length > RETIRED_ROW_BYTES) {
+      const limit = collector.spec.maxCaptureBytes + 64 * 1024;
+      const row = this.inReply && this.currentReplyFlags === 0;
+      if (row && (collector.retired || (collector.started && this.buffer.length > limit))) {
+        if (!collector.retired) this.overflowAtomicCollector(collector, "capture-byte-cap");
+        if (collector.retired) collector.totalBytes += this.buffer.length;
+        this.buffer = "";
+        this.bufferReceivedAtMicros = null;
+        this.droppingOversizedReplyLine = true;
+        return;
+      }
+      if (collector.retired && this.buffer.length > limit) {
+        this.buffer = "";
+        this.failRetiredDrain("retired snapshot partial line exceeded bounds");
+        return;
+      }
     }
     const head = this.currentBudget();
     // Protocol terminators may themselves exceed a tiny payload budget and
@@ -702,8 +788,52 @@ export class ControlChannelCore {
   }
 
   private handleLine(line: string, receivedAtMicros: number | null): void {
+    const head = this.inReply && this.currentReplyConsumesPending ? this.pending[0] : undefined;
+    if (head?.kind !== "command-list" || !head.state.text || head.index !== head.state.resultIndex)
+      return this.handleProtocolLine(line, receivedAtMicros);
+    const { end, marker } = head.state.text;
+    const text = end.take(line, receivedAtMicros, this.currentReplyGuard, marker);
+    for (const row of text.rows) this.addReplyLine(row);
+    for (const next of text.ended ?? []) {
+      this.handleProtocolLine(next.line, next.at);
+      if (this.failed) return;
+    }
+    if (text.lost) this.failRetiredDrain(TEXT_REPLY_STUCK);
+  }
+
+  private addReplyLine(line: string): void {
+    const head = this.currentReplyConsumesPending ? this.pending[0] : undefined;
+    const budget = this.currentBudget();
+    if (budget) {
+      if (!budget.overflowed) {
+        budget.bytes += line.length + 1;
+        if (
+          budget.bytes > budget.limits.maxBytes ||
+          budget.lines.length >= budget.limits.maxLines
+        ) {
+          budget.overflowed = true;
+          budget.lines.length = 0;
+        } else budget.lines.push(line);
+      }
+    } else if (head?.kind === "promise" || head?.kind === "inline") head.lines.push(line);
+    else if (head?.kind === "command-list") {
+      if (head.index === head.state.resultIndex) head.state.lines.push(line);
+      else if (head.index === 0 && head.state.leadingErrorBytes <= 4096) {
+        // A whole command-list parse error occupies only the first slot,
+        // even when the selected result is later. Keep bounded diagnostics
+        // until its terminator proves whether it was an error.
+        head.state.leadingErrorBytes += line.length + 1;
+        if (head.state.leadingErrorBytes > 4096 || head.state.leadingErrorLines.length >= 8) {
+          head.state.leadingErrorBytes = 4097;
+          head.state.leadingErrorLines.length = 0;
+        } else head.state.leadingErrorLines.push(line);
+      }
+    }
+  }
+
+  private handleProtocolLine(line: string, receivedAtMicros: number | null): void {
     if (this.consumeAtomicPaneSnapshotLine(line)) return;
-    const event = parseControlLine(line, this.inReply);
+    const event = this.parse(line);
     const timing =
       receivedAtMicros !== null && this.nowMicros
         ? Object.freeze({
@@ -718,36 +848,9 @@ export class ControlChannelCore {
         this.currentReplyFlags = event.flags;
         this.currentReplyConsumesPending = this.awaitingGreeting || event.flags !== 0;
         break;
-      case "reply-line": {
-        const head = this.currentReplyConsumesPending ? this.pending[0] : undefined;
-        const budget = this.currentBudget();
-        if (budget) {
-          if (!budget.overflowed) {
-            budget.bytes += event.line.length + 1;
-            if (
-              budget.bytes > budget.limits.maxBytes ||
-              budget.lines.length >= budget.limits.maxLines
-            ) {
-              budget.overflowed = true;
-              budget.lines.length = 0;
-            } else budget.lines.push(event.line);
-          }
-        } else if (head?.kind === "promise" || head?.kind === "inline") head.lines.push(event.line);
-        else if (head?.kind === "command-list") {
-          if (head.index === head.state.resultIndex) head.state.lines.push(event.line);
-          else if (head.index === 0 && head.state.leadingErrorBytes <= 4096) {
-            // A whole command-list parse error occupies only the first slot,
-            // even when the selected result is later. Keep bounded diagnostics
-            // until its terminator proves whether it was an error.
-            head.state.leadingErrorBytes += event.line.length + 1;
-            if (head.state.leadingErrorBytes > 4096 || head.state.leadingErrorLines.length >= 8) {
-              head.state.leadingErrorBytes = 4097;
-              head.state.leadingErrorLines.length = 0;
-            } else head.state.leadingErrorLines.push(event.line);
-          }
-        }
+      case "reply-line":
+        this.addReplyLine(event.line);
         break;
-      }
       case "end":
       case "error": {
         this.inReply = false;
@@ -799,7 +902,7 @@ export class ControlChannelCore {
         }
         if (sink.kind === "command-list") {
           if (event.kind === "end") sink.state.leadingErrorLines.length = 0;
-          if (event.kind === "end" && sink.index < sink.state.resultIndex && sink.state.budget) {
+          if (event.kind === "end" && sink.index < sink.state.firstIndex && sink.state.budget) {
             sink.state.lines.length = 0;
             sink.state.budget.bytes = 0;
           }
@@ -864,13 +967,46 @@ export class ControlChannelCore {
     }
   }
 
+  /**
+   * A text capture ends where {@link TextReplyEnd} says; the hook body prints
+   * the marker. tmux runs that body in one go and without other hooks. A real
+   * error would leave the marker out: the capture then stays open until its
+   * drain watch closes the channel.
+   */
   private consumeAtomicPaneSnapshotLine(line: string): boolean {
     const collector = this.atomicCollector;
     if (!collector) return false;
-    if (collector.retired) return this.consumeRetiredSnapshotLine(line);
-    const prefix = "%tmux-ide-atomic-v1 ";
-    const ownPrefix = `${prefix}${collector.spec.nonce} `;
-    if (line.startsWith(prefix) && !line.startsWith(ownPrefix)) {
+    const marker = this.captureEndMarker(collector);
+    if (marker === null) return this.consumeCollectorLine(line, false);
+    const text = collector.textEnd.take(line, null, this.currentReplyGuard, marker);
+    for (const row of text.rows) this.consumeCollectorLine(row, true);
+    for (const next of text.ended ?? []) this.consumeCollectorLine(next.line, false);
+    if (text.lost) collector.failureReason ??= "sentinel-order";
+    return true;
+  }
+
+  /** The line that follows a text capture's end, or null outside such a block. */
+  private captureEndMarker(
+    collector: NonNullable<ControlChannelCore["atomicCollector"]>,
+  ): string | null {
+    if (!collector.started || collector.spec.kind === "pause") return null;
+    if (!this.inReply || this.currentReplyFlags !== 0) return null;
+    const { nonce, dualCapture, encodedCapture } = collector.spec;
+    // Of a dual capture only the second is text.
+    if (dualCapture)
+      return collector.blockOrdinal === 3 ? `${ATOMIC_PREFIX}${nonce} ansi-capture-end` : null;
+    return collector.blockOrdinal === 1 && !encodedCapture
+      ? `${ATOMIC_PREFIX}${nonce} capture-end`
+      : null;
+  }
+
+  /** `row`: the line is one of the capture's rows, whatever it reads like. */
+  private consumeCollectorLine(line: string, row: boolean): boolean {
+    const collector = this.atomicCollector;
+    if (!collector) return false;
+    if (collector.retired) return this.consumeRetiredSnapshotLine(line, row);
+    const ownPrefix = `${ATOMIC_PREFIX}${collector.spec.nonce} `;
+    if (!row && line.startsWith(ATOMIC_PREFIX) && !line.startsWith(ownPrefix)) {
       collector.failureReason ??= "foreign-sentinel";
       return true;
     }
@@ -904,7 +1040,7 @@ export class ControlChannelCore {
     if (collector.spec.kind === "pause") return this.consumeOwnedPauseLine(line, token);
 
     const shift = collector.spec.dualCapture ? 2 : 0;
-    const guard = parseControlLine(line, this.inReply);
+    const guard: ControlEvent = row ? { kind: "reply-line", line } : this.parse(line);
     if (guard.kind === "begin") {
       if (guard.flags !== 0 || this.inReply) collector.failureReason ??= "sentinel-order";
       this.inReply = true;
@@ -998,17 +1134,16 @@ export class ControlChannelCore {
     collector.blockContentCount += 1;
     if (collector.blockOrdinal === 1 || (shift && collector.blockOrdinal === 3)) {
       collector.captureBytes += Buffer.byteLength(line, "latin1") + 1;
-      if (collector.captureBytes > collector.spec.maxCaptureBytes)
-        collector.failureReason ??= "capture-byte-cap";
-      if (
+      const tooLong =
         collector.captureLines.length + collector.ansiCaptureLines.length >=
-        collector.spec.maxCaptureLines
-      )
-        collector.failureReason ??= "capture-line-cap";
-      else
-        (collector.blockOrdinal === 1 ? collector.captureLines : collector.ansiCaptureLines).push(
-          line,
-        );
+        collector.spec.maxCaptureLines;
+      if (tooLong || collector.captureBytes > collector.spec.maxCaptureBytes) {
+        this.overflowAtomicCollector(collector, tooLong ? "capture-line-cap" : "capture-byte-cap");
+        return true;
+      }
+      (collector.blockOrdinal === 1 ? collector.captureLines : collector.ansiCaptureLines).push(
+        line,
+      );
       this.reportAtomicPaneSnapshotProgress(collector);
       return true;
     }
@@ -1089,7 +1224,7 @@ export class ControlChannelCore {
 
   private consumeOwnedPauseLine(line: string, token: string | null): boolean {
     const collector = this.atomicCollector!;
-    const guard = parseControlLine(line, this.inReply);
+    const guard = this.parse(line);
     if (guard.kind === "begin") {
       if (guard.flags !== 0 || this.inReply || !Number.isSafeInteger(guard.num) || guard.num < 0)
         collector.failureReason ??= "sentinel-order";
@@ -1281,7 +1416,8 @@ export class MirrorControlChannel implements MirrorChannelIo {
   private atomicCollectorOwner: {
     nonce: string;
     timer: ReturnType<typeof setTimeout> | null;
-    drainTimer: ReturnType<typeof setTimeout> | null;
+    request: "capture" | "pause";
+    cancelDrain: (() => void) | null;
     retiring: boolean;
     completed: boolean;
   } | null = null;
@@ -1605,16 +1741,63 @@ export class MirrorControlChannel implements MirrorChannelIo {
     index: number,
     limits: ControlReplyLimits,
     onReply: (reply: ControlReply) => void,
+    firstIndex = index,
   ): void {
     const proc = this.proc;
     if (
       !proc?.stdin?.writable ||
-      !this.core.pushBoundedCommandList(count, index, limits, onReply)
+      !this.core.pushBoundedCommandList(count, index, limits, onReply, firstIndex)
     ) {
       onReply({ ok: false, lines: [] });
       return;
     }
     proc.stdin.write(`${cmd}\n`);
+  }
+
+  commandListTextInline(
+    cmd: string,
+    count: number,
+    index: number,
+    limits: ControlReplyLimits,
+    onReply: (reply: ControlReply) => void,
+    firstIndex = index,
+  ): void {
+    const proc = this.proc;
+    const text = {
+      marker: `tmux-ide-text-reply-end-v1:${randomBytes(24).toString("hex")}`,
+      end: new TextReplyEnd(limits.maxBytes),
+    };
+    let endWatch = () => {};
+    const settle = (reply: ControlReply) => {
+      endWatch();
+      onReply(reply);
+    };
+    if (
+      !proc?.stdin?.writable ||
+      !this.core.pushBoundedCommandList(count, index, limits, settle, firstIndex, text)
+    ) {
+      onReply({ ok: false, lines: [] });
+      return;
+    }
+    endWatch = watchTextReplyEnd({
+      session: this.opts.session,
+      end: text.end,
+      schedule: (callback, delayMs) => {
+        const timer = setTimeout(callback, delayMs);
+        timer.unref?.();
+        return () => clearTimeout(timer);
+      },
+      onStuck: () => {
+        try {
+          this.core.fail(TEXT_REPLY_STUCK);
+          this.noteExit(TEXT_REPLY_STUCK);
+        } finally {
+          void this.dispose();
+        }
+      },
+    });
+    // A command of its own: tmux drops the rest of a list that fails.
+    proc.stdin.write(`${cmd}\ndisplay-message -p -l ${text.marker}\n`);
   }
 
   armAtomicPaneSnapshotCollector(spec: AtomicPaneSnapshotCollector, timeoutMs: number): boolean {
@@ -1623,14 +1806,15 @@ export class MirrorControlChannel implements MirrorChannelIo {
     const owner = {
       nonce: spec.nonce,
       timer: null as ReturnType<typeof setTimeout> | null,
-      drainTimer: null as ReturnType<typeof setTimeout> | null,
+      request: spec.kind === "pause" ? ("pause" as const) : ("capture" as const),
+      cancelDrain: null as (() => void) | null,
       retiring: false,
       completed: false,
     };
     const clear = () => {
       if (owner.timer) clearTimeout(owner.timer);
-      if (owner.drainTimer) clearTimeout(owner.drainTimer);
-      owner.timer = owner.drainTimer = null;
+      owner.cancelDrain?.();
+      owner.timer = owner.cancelDrain = null;
       if (this.atomicCollectorOwner === owner) this.atomicCollectorOwner = null;
     };
     const wrapped = {
@@ -1647,9 +1831,9 @@ export class MirrorControlChannel implements MirrorChannelIo {
         }
         spec.onSettled(result);
       },
-      onDrained: (reason: "complete" | "fence" | "channel-exit"): void => {
+      onDrained: (reason: "complete" | "fence" | "channel-exit", replyBytes: number): void => {
         clear();
-        spec.onDrained?.(reason);
+        spec.onDrained?.(reason, replyBytes);
       },
     };
     if (!this.core.armAtomicPaneSnapshotCollector(wrapped)) return false;
@@ -1689,8 +1873,18 @@ export class MirrorControlChannel implements MirrorChannelIo {
       }
     };
     // Establish drain ownership before onSettled can reenter and try another arm.
-    owner.drainTimer = setTimeout(() => abort("retired snapshot drain timed out"), 5_000);
-    owner.drainTimer.unref?.();
+    owner.cancelDrain = watchDrain({
+      session: this.opts.session,
+      request: owner.request,
+      channelBytes: () => this.core.receivedBytes,
+      replyBytes: () => this.core.retiredReplyBytes,
+      schedule: (callback, delayMs) => {
+        const timer = setTimeout(callback, delayMs);
+        timer.unref?.();
+        return () => clearTimeout(timer);
+      },
+      onStuck: () => abort("retired snapshot drain timed out"),
+    });
     try {
       this.core.retireAtomicPaneSnapshotCollector(nonce, reason);
       // Natural failed completion already settled the core tombstone. Retire
@@ -1723,6 +1917,10 @@ export class MirrorControlChannel implements MirrorChannelIo {
     proc.stdin.write(`${cmd}\n`);
   }
 
+  receivedBytes(): number {
+    return this.core.receivedBytes;
+  }
+
   get inputErrorCount(): number {
     return this.core.inputErrorCount;
   }
@@ -1740,7 +1938,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
     this.retireNativeViewer();
     const collectorOwner = this.atomicCollectorOwner;
     if (collectorOwner?.timer) clearTimeout(collectorOwner.timer);
-    if (collectorOwner?.drainTimer) clearTimeout(collectorOwner.drainTimer);
+    collectorOwner?.cancelDrain?.();
     const proc = this.proc;
     this.proc = null;
     if (!proc) return;

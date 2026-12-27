@@ -155,6 +155,7 @@ fn waiting() -> ViewModel {
     ]);
     ViewModel {
         permission: Some(Permission {
+            key: Default::default(),
             title: "Claude Code wants to run a command".into(),
             body: "npm test -- reconnect --repeat 20".into(),
             context: Some("in ~/Developer/tmux-ide".into()),
@@ -307,6 +308,7 @@ fn reconnecting() -> ViewModel {
         turn: Turn::Running,
         items,
         permission: Some(Permission {
+            key: Default::default(),
             title: "Claude Code wants to run a command".into(),
             body: "pnpm test uploads".into(),
             context: None,

@@ -85,8 +85,9 @@ export class SimulatedChannel implements MirrorChannelIo {
     index: number,
     limits: ControlReplyLimits,
     onReply: (reply: ControlReply) => void,
+    firstIndex = index,
   ): void {
-    if (!this.core.pushBoundedCommandList(count, index, limits, onReply)) {
+    if (!this.core.pushBoundedCommandList(count, index, limits, onReply, firstIndex)) {
       onReply({ ok: false, lines: [] });
       return;
     }
@@ -94,6 +95,13 @@ export class SimulatedChannel implements MirrorChannelIo {
     this.reply([]);
     const auto = this.autoReply(cmd);
     if (auto) for (let i = 1; i < count; i++) this.reply(i === index ? auto : []);
+  }
+
+  /** Rows here never read like framing: the marker is control-channel.test.ts's concern. */
+  commandListTextInline(
+    ...args: Parameters<NonNullable<MirrorChannelIo["commandListTextInline"]>>
+  ): void {
+    this.commandListBoundedInline(...args);
   }
 
   dispose(): Promise<void> {

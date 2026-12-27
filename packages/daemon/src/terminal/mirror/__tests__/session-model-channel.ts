@@ -122,12 +122,12 @@ export class SessionModelChannel implements MirrorChannelIo {
           this.drain(spec.nonce, result.failureReason ?? "retired", () => spec.onSettled(result));
         } else spec.onSettled(result);
       },
-      onDrained: (reason) => {
+      onDrained: (reason, replyBytes) => {
         cancelTimeout();
         this.observer.trace({ type: "drained", nonce: spec.nonce, reason });
         this.drains.push({ nonce: spec.nonce, reason });
         if (this.collector?.nonce === spec.nonce) this.collector = null;
-        spec.onDrained?.(reason);
+        spec.onDrained?.(reason, replyBytes);
       },
     });
     if (accepted) {
@@ -210,11 +210,11 @@ export class SessionModelChannel implements MirrorChannelIo {
           text === "refresh-client -B 'tmux-ide-chat:%*:#{@tmux_ide_chat}'" ||
           text ===
             "refresh-client -B 'tmux-ide-browser-kind:%*:#{@tmux_ide_browser_control}#{m:terminal-browse*,#{pane_current_command}}'" ||
-          /^refresh-client -B 'tmux-ide-(?:pane-borders|copy-keys|pane-history|scroll-on-clear|agent-state):[^']+'$/u.test(
+          /^refresh-client -B 'tmux-ide-(?:pane-borders|copy-keys|pane-history|scroll-on-clear|agent-state|pane-name):[^']+'$/u.test(
             text,
           );
         const stamp = /^set-option -p -t %3 @tmux_ide_pane_id "pane\.mirror\.gen1"$/u.test(text);
-        const resume = /^refresh-client -A '%[12]:(?:continue|pause)'$/u.test(text);
+        const resume = /^refresh-client(?: -A '%[1-3]:(?:continue|pause)')+$/u.test(text);
         const cleanup =
           text.startsWith("if-shell -t %") &&
           text.includes("set-option -pu -t ") &&
@@ -250,8 +250,8 @@ export class SessionModelChannel implements MirrorChannelIo {
         }
         this.executeHook(spec, context, body);
       }
-      const ordinaryPause = /^refresh-client -A '(%\d+):pause'$/u.exec(text);
-      if (ordinaryPause) this.pause(ordinaryPause[1]!);
+      if (/^refresh-client(?: -A '%\d+:pause')+$/u.test(text))
+        for (const pane of text.matchAll(/%\d+/gu)) this.pause(pane[0]);
       const ordinaryContinue = /^refresh-client -A '(%\d+):continue'$/u.exec(text);
       if (ordinaryContinue) this.paused.delete(ordinaryContinue[1]!);
     });
@@ -394,6 +394,7 @@ export class SessionModelChannel implements MirrorChannelIo {
     this.frames.length = 0;
     this.jobs.length = 0;
     this.core.feed("%exit model disconnect\n");
+    this.core.fail("control channel exited");
     this.disposed = true;
   }
   get collectorIdle(): boolean {

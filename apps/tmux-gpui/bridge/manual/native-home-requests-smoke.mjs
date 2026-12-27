@@ -1,12 +1,13 @@
 // Card #703: daemon requests before Home and while Home sits idle, under the
-// ignored Rust Home test (SMOKE_TEST names another, such as Session → Home). Owned scratch tmux server (-L) and daemon only;
+// ignored Rust Home test (SMOKE_TEST names another, such as Session → Home;
+// SMOKE_NO_TMUX=1 or =leftover stops the scratch tmux server before the daemon starts). Owned scratch tmux server (-L) and daemon only;
 // never the developer's.
 import assert from "node:assert/strict";
 import process from "node:process";
 import console from "node:console";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createScratchFleet } from "../../../../scripts/lib/product-fixtures/scratch-fleet.ts";
 import { startDaemon } from "../../../../scripts/lib/product-fixtures/daemon.ts";
@@ -26,6 +27,23 @@ const fleet = await createScratchFleet({
 });
 let daemon, child;
 try {
+  // #1081: a daemon that starts on a Mac without a tmux server. Its socket
+  // file goes too, unless "leftover" asks for a server that crashed (#1084).
+  if (process.env.SMOKE_NO_TMUX) {
+    const tmux = (...args) =>
+      execFileSync(fleet.environment.TMUX_IDE_TMUX_BIN, ["-S", fleet.socketPath, ...args], {
+        encoding: "utf8",
+      });
+    if (process.env.SMOKE_NO_TMUX === "leftover") {
+      const pid = Number(tmux("display-message", "-p", "#{pid}"));
+      assert(pid > 1);
+      process.kill(pid, "SIGKILL");
+      assert(existsSync(fleet.socketPath));
+    } else {
+      tmux("kill-server");
+      rmSync(fleet.socketPath, { force: true });
+    }
+  }
   daemon = await startDaemon(fleet);
   child = spawn(
     guiTestBinary,

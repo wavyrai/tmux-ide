@@ -1,0 +1,59 @@
+---
+title: tmux-ide 2.9.34
+metaTitle: "What's new in 2.9.34"
+description: "Creating your first session works from the Mac app, chat works when tmux starts after login, a held key never answers a permission request, and panes nobody looks at cost much less."
+---
+
+`2.9.34` and Mac app 0.1.28 fix the first minutes with tmux-ide: starting
+without tmux, creating your first session and using chat right after login. Panes that
+print a lot, and panes nobody looks at, also cost less.
+
+Update the app and tmux-ide together, on this Mac and on the machines you connect to.
+
+## Your first session
+
+- On a Mac where tmux isn't running yet, **New session…** on Home and the **+** in
+  the sidebar work. In 0.1.27 they were greyed out.
+- The new session opens by itself. The app no longer says that a session it just
+  created could not be verified.
+- Home stays calm without tmux. It no longer goes back to "Checking…" or
+  "unavailable", also when the window is in the background, and it shows a session
+  you start in a terminal.
+- Chat, opening files from another machine and port forwarding work when the daemon
+  started before tmux, as it does after you log in. In 2.9.33 they were missing until the
+  daemon restarted.
+
+## Permission requests in chat
+
+- Holding a key down never answers a request. Until now a held Cmd+Return could allow
+  the next request before you had read it.
+- Cmd+Return and Cmd+Backspace answer a request only after its card has been in view for
+  half a second. If the card is out of view, the key brings it into view. Clicking a
+  button answers at once, as before.
+
+## Reading back while a pane prints
+
+- You lose your place less often when you scroll up during or just after a lot of output.
+  A line that has left tmux's own history is still gone.
+- When a pane prints faster than it can be shown, the daemon goes straight to what tmux
+  has on screen now, instead of working through everything in between.
+
+## Panes nobody looks at
+
+The daemon no longer reads the output of panes that nobody has open. In a test on one Mac,
+6 million lines in such a pane took 0.46 s of processor time instead of 2.19 s. Agent
+status and notifications go on as before.
+
+## Known limits
+
+- While a pane is scrolled up, choosing another pane doesn't work until you press
+  **Back to live**. A fix is planned for the next version.
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer, on each machine that runs
+tmux. A running older daemon restarts on 2.9.34 by itself; your tmux sessions
+keep running.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).

@@ -34,9 +34,9 @@ export class OwnedSnapshotChannel extends SimulatedChannel {
   armAtomicPaneSnapshotCollector(spec: AtomicPaneSnapshotCollector): boolean {
     const accepted = this.core.armAtomicPaneSnapshotCollector({
       ...spec,
-      onDrained: (reason) => {
+      onDrained: (reason, replyBytes) => {
         if (this.collector?.nonce === spec.nonce) this.collector = null;
-        spec.onDrained?.(reason);
+        spec.onDrained?.(reason, replyBytes);
       },
     });
     if (accepted) this.collector = spec;

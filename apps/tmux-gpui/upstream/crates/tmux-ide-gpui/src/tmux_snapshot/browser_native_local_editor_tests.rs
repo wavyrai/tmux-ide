@@ -108,6 +108,7 @@ fn focus_and_pane_changes_cancel_editor_without_retiring_terminal() {
         },
         targets: BTreeMap::new(),
         stage: None,
+        waiting_history: None,
         submitted: false,
         window_notice: None,
         active: Some(route),

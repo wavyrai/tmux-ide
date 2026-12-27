@@ -26,7 +26,11 @@ import {
   readTmuxServerRegistrations,
   writeTmuxServerRegistrations,
 } from "./tmux-server-registration.ts";
-import { createNativeTmuxServerOwner, type NativeTmuxServerOwner } from "./tmux-server-owner.ts";
+import {
+  createNativeTmuxServerOwner,
+  type BuiltTmuxServerOwner,
+  type NativeTmuxServerOwner,
+} from "./tmux-server-owner.ts";
 import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
 import {
   attachPaneStreamWebSocket,
@@ -73,6 +77,13 @@ export async function createEmbeddedTmuxServerOwners(options: {
    * view) would otherwise keep showing the old answer.
    */
   readonly onServersChanged?: () => void;
+  /**
+   * The daemon's own socket has a server that the default owner is not for:
+   * the first one after a start without tmux, or one that replaced the last.
+   */
+  readonly onDefaultServerOwner?: (
+    owner: Pick<BuiltTmuxServerOwner, "tmux" | "workspaceRegistry">,
+  ) => void;
 }) {
   const path = join(options.stateDirectory, "tmux-servers.json");
   const persisted = readTmuxServerRegistrations(path);
@@ -134,6 +145,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
         ),
       );
   };
+  let builtForDefault: BuiltTmuxServerOwner | null = null;
   let defaultRetired = false;
   let defaultAdopted = false;
   const retireDefault = async (retirement?: TmuxServerOwnerRetirement) => {
@@ -159,6 +171,21 @@ export async function createEmbeddedTmuxServerOwners(options: {
     serverProcessReplaced: tmuxServerProcessReplaced,
     onEvent: (event) => {
       logTmuxServerOwnersEvent(event);
+      if (
+        event.type === "owner-created" &&
+        builtForDefault !== null &&
+        builtForDefault.generation === event.generation
+      ) {
+        try {
+          options.onDefaultServerOwner?.(builtForDefault);
+        } catch (error) {
+          logger.warn("tmux-server-owners", "the daemon's chats could not follow its server", {
+            serverId: event.serverId,
+            generation: event.generation,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
       if (
         event.type === "owner-created" ||
         (event.type === "owner-retired" && event.trigger !== "owners-disposed")
@@ -188,6 +215,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
         webSocketUrl: new URL(route, options.webSocketBaseUrl).href,
       });
       attachOwner(route, owner);
+      if (registration.serverId === defaultRegistration.serverId) builtForDefault = owner;
       return {
         ...owner,
         dispose: async (retirement?: TmuxServerOwnerRetirement) => {

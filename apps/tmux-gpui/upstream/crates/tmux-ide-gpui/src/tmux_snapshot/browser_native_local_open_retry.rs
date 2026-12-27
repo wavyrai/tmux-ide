@@ -104,6 +104,7 @@ impl Local {
             return done;
         }
         let failure = reconnect::Failure::of(error);
+        self.home.note_answer(error);
         self.note_ssh_failure(error);
         if self.recovery.is_some() {
             // Bounded messages only: codes and numbers, no payloads.

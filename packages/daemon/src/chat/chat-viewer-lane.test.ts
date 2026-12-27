@@ -109,7 +109,7 @@ async function bothDoors(): Promise<{
   await until(() => socketFrames.find((frame) => frame.type === "welcome"), "the welcome");
 
   const server: Server = createServer();
-  const boundary = attachChatLane(server, { ownerToken: OWNER, chats, isCurrent: () => true });
+  const boundary = attachChatLane(server, { ownerToken: OWNER, chats });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   cleanups.push(

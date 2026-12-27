@@ -192,6 +192,9 @@ pub(super) struct State {
     pub native_diagnostics: Option<super::browser_native_editor::Diagnostics>,
     pub pointer_modes: Option<decode::PointerModes>,
     pub local_setup: Option<local_setup::Setup>,
+    /// This Mac's background service while Home is stopped, for the setup
+    /// guide.
+    pub service: local_setup::ServiceSeen,
     pub local_session_create: Option<local_session::Capability>,
     pub machines: Option<machines::Registry>,
     pub fleet: Option<fleet::Fleet>,
@@ -701,6 +704,7 @@ impl Reader {
             native_diagnostics: p.native_diagnostics,
             pointer_modes: None,
             local_setup: p.local_setup,
+            service: Default::default(),
             local_session_create: p.local_session_create,
             machines: p.machines,
             fleet: p.fleet,

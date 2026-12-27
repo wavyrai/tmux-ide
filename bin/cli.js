@@ -15817,7 +15817,7 @@ var require_package = __commonJS({
   "package.json"(exports, module) {
     module.exports = {
       name: "tmux-ide",
-      version: "2.9.33",
+      version: "2.9.34",
       description: "The open-source workspace for coding agents: run Claude Code, Codex and other agents in tmux with live status",
       type: "module",
       bin: {
@@ -35205,6 +35205,200 @@ var init_tmux_window_link_guard = __esm({
   }
 });
 
+// packages/daemon/src/terminal/mirror/unviewed-panes.ts
+function pausePanesCommand(runtimePaneIds) {
+  return `refresh-client${runtimePaneIds.map((pane) => ` -A '${pane}:pause'`).join("")}`;
+}
+var UNVIEWED_PAUSE_AFTER_MS, unrefTimer, LeftPanes;
+var init_unviewed_panes = __esm({
+  "packages/daemon/src/terminal/mirror/unviewed-panes.ts"() {
+    "use strict";
+    UNVIEWED_PAUSE_AFTER_MS = 1e4;
+    unrefTimer = (callback, delayMs) => {
+      const timer = setTimeout(callback, delayMs);
+      timer.unref?.();
+      return () => clearTimeout(timer);
+    };
+    LeftPanes = class {
+      #waiting = /* @__PURE__ */ new Map();
+      #batch = null;
+      #pause;
+      #schedule;
+      constructor(pause, schedule = unrefTimer) {
+        this.#pause = pause;
+        this.#schedule = schedule;
+      }
+      /** The pane has no viewer from now on; an earlier wait starts again. */
+      left(pane) {
+        this.returned(pane);
+        if (!this.#batch) {
+          const panes2 = /* @__PURE__ */ new Set();
+          const cancel2 = this.#schedule(() => {
+            const due = [...panes2];
+            for (const candidate of due) this.#waiting.delete(candidate);
+            if (due.length > 0) this.#pause(due);
+          }, UNVIEWED_PAUSE_AFTER_MS);
+          const batch = { panes: panes2, cancel: cancel2 };
+          this.#batch = batch;
+          queueMicrotask(() => {
+            if (this.#batch === batch) this.#batch = null;
+          });
+        }
+        const { panes, cancel } = this.#batch;
+        panes.add(pane);
+        this.#waiting.set(pane, () => {
+          panes.delete(pane);
+          if (panes.size === 0) {
+            cancel();
+            if (this.#batch?.panes === panes) this.#batch = null;
+          }
+        });
+      }
+      returned(pane) {
+        const forget = this.#waiting.get(pane);
+        this.#waiting.delete(pane);
+        forget?.();
+      }
+      isWaiting(pane) {
+        return this.#waiting.has(pane);
+      }
+      dispose() {
+        for (const pane of [...this.#waiting.keys()]) this.returned(pane);
+      }
+    };
+  }
+});
+
+// packages/daemon/src/terminal/mirror/capture-hook.ts
+function hookMayWait(hook) {
+  return /\b(?:run-shell|command-prompt|confirm-before|display-panes)\b(?! -[a-zA-Z]*b)/u.test(hook) || /\bif-shell\b(?! -[a-zA-Z]*[bF])/u.test(hook) || /\bwait-for\b(?! -[SU])/u.test(hook) || /\b(?:source-file|load-buffer|save-buffer|display-popup|display-menu)\b/u.test(hook);
+}
+var CAPTURE_HOOK_FORMAT, HOOK_WAITS_MS, READ_STUCK_MS;
+var init_capture_hook = __esm({
+  "packages/daemon/src/terminal/mirror/capture-hook.ts"() {
+    "use strict";
+    CAPTURE_HOOK_FORMAT = "#{after-capture-pane} #{command-error}";
+    HOOK_WAITS_MS = 5e3;
+    READ_STUCK_MS = 10 * 6e4;
+  }
+});
+
+// packages/daemon/src/terminal/mirror/drain-watch.ts
+function watchDrain(options) {
+  const first = options.channelBytes();
+  let last = first;
+  let ticks = 0;
+  let silent = 0;
+  let ended = false;
+  let cancel = options.schedule(tick, TICK_MS2);
+  function tick() {
+    if (ended) return;
+    const bytes2 = options.channelBytes();
+    ticks += 1;
+    silent = bytes2 === last ? silent + 1 : 0;
+    last = bytes2;
+    if (silent < SILENT_TICKS && ticks < TOTAL_TICKS) {
+      cancel = options.schedule(tick, TICK_MS2);
+      return;
+    }
+    ended = true;
+    logger.warn("terminal-mirror", "a tmux reply did not end; closing its control channel", {
+      session: options.session,
+      request: options.request,
+      why: silent >= SILENT_TICKS ? "silent" : "too long",
+      waitedMs: ticks * TICK_MS2,
+      channelBytes: bytes2 - first,
+      ...options.replyBytes ? { replyBytes: options.replyBytes() } : {}
+    });
+    options.onStuck();
+  }
+  return () => {
+    ended = true;
+    cancel();
+  };
+}
+var TICK_MS2, SILENT_TICKS, TOTAL_TICKS;
+var init_drain_watch = __esm({
+  "packages/daemon/src/terminal/mirror/drain-watch.ts"() {
+    "use strict";
+    init_log();
+    TICK_MS2 = 5e3;
+    SILENT_TICKS = 3;
+    TOTAL_TICKS = 12;
+  }
+});
+
+// packages/daemon/src/terminal/mirror/text-reply-end.ts
+function watchTextReplyEnd(options) {
+  let seen = 0;
+  let ticks = 0;
+  let cancel = options.schedule(tick, TICK_MS3);
+  function tick() {
+    const { ends } = options.end;
+    ticks = ends > 0 && ends === seen ? ticks + 1 : 0;
+    seen = ends;
+    if (ticks < STUCK_TICKS) {
+      cancel = options.schedule(tick, TICK_MS3);
+      return;
+    }
+    logger.warn("terminal-mirror", "a text reply's end was not proven; closing its channel", {
+      session: options.session,
+      waitedMs: ticks * TICK_MS3
+    });
+    options.onStuck();
+  }
+  return () => cancel();
+}
+var HELD, TextReplyEnd, TEXT_REPLY_STUCK, TICK_MS3, STUCK_TICKS;
+var init_text_reply_end = __esm({
+  "packages/daemon/src/terminal/mirror/text-reply-end.ts"() {
+    "use strict";
+    init_log();
+    HELD = { rows: [] };
+    TextReplyEnd = class {
+      /** `maxHeldBytes`: after an end with more than this behind it, all of that is rows. */
+      constructor(maxHeldBytes) {
+        this.maxHeldBytes = maxHeldBytes;
+      }
+      maxHeldBytes;
+      #held = [];
+      #heldBytes = 0;
+      #ends = 0;
+      /** How many lines so far may have been the end. */
+      get ends() {
+        return this.#ends;
+      }
+      /** `guard`: the time, number and flags the block began with. */
+      take(line, at, guard, marker) {
+        if (line === marker) {
+          const ended = this.#release();
+          if (ended.length === 0) return { rows: [], lost: true };
+          ended.push({ line, at });
+          return { rows: [], ended };
+        }
+        if (line === `%end ${guard}` || line === `%error ${guard}`) {
+          this.#ends += 1;
+          const rows = this.#release().map((held) => held.line);
+          this.#held.push({ line, at });
+          return rows.length === 0 ? HELD : { rows };
+        }
+        if (this.#held.length === 0) return { rows: [line] };
+        this.#held.push({ line, at });
+        this.#heldBytes += line.length + 1;
+        if (this.#heldBytes <= this.maxHeldBytes) return HELD;
+        return { rows: this.#release().map((held) => held.line) };
+      }
+      #release() {
+        this.#heldBytes = 0;
+        return this.#held.splice(0);
+      }
+    };
+    TEXT_REPLY_STUCK = "a text reply's end was not proven";
+    TICK_MS3 = 1e3;
+    STUCK_TICKS = 5;
+  }
+});
+
 // packages/daemon/src/terminal/mirror/flow-ledger.ts
 var FlowLedger;
 var init_flow_ledger = __esm({
@@ -35475,6 +35669,54 @@ var init_pane_feed = __esm({
   }
 });
 
+// packages/daemon/src/terminal/mirror/stream-cut.ts
+function readStreamCut(capture, probe, historyRows) {
+  const [fields, sync, tabs] = probe.split("|");
+  if (fields === void 0 || sync === void 0 || tabs === void 0) return null;
+  const feed = new PaneFeed();
+  const epoch = feed.beginReseed();
+  if ("native" in capture) feed.captureNativeReply(epoch, capture.native);
+  else feed.captureReply(epoch, capture.lines);
+  const [reset, seed, cursor2] = feed.cursorReply(epoch, fields);
+  if (reset?.type !== "reset" || seed?.type !== "seed" || cursor2?.type !== "cursor") return null;
+  if (cursor2.y >= reset.rows) return null;
+  return {
+    reset,
+    seed,
+    cursor: cursor2,
+    tabs: /^[0-9]+(?:,[0-9]+)*$/u.test(tabs) ? tabs.split(",").map(Number) : null,
+    synchronizedOutput: sync === "1",
+    historyRows
+  };
+}
+var orUnknown, STREAM_CUT_PROBE_SUFFIX, OutputOrder;
+var init_stream_cut = __esm({
+  "packages/daemon/src/terminal/mirror/stream-cut.ts"() {
+    "use strict";
+    init_pane_feed();
+    orUnknown = (field) => `#{?#{==:#{${field}},},unknown,#{${field}}}`;
+    STREAM_CUT_PROBE_SUFFIX = `|${orUnknown("synchronized_output_flag")}|${orUnknown("pane_tabs")}`;
+    OutputOrder = class {
+      #last = null;
+      #counts = /* @__PURE__ */ new Map();
+      output(pane) {
+        this.#last = pane;
+        this.#counts.set(pane, (this.#counts.get(pane) ?? 0) + 1);
+      }
+      forget(pane) {
+        this.#counts.delete(pane);
+      }
+      count(pane) {
+        return this.#counts.get(pane) ?? 0;
+      }
+      /** Whether a reply read now marks this pane's place; `sent` is the count when asked. */
+      exact(pane, sent) {
+        return this.#last === pane || this.count(pane) === sent;
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/mirror/stock-pane-snapshot.ts
 var StockPaneSnapshot;
 var init_stock_pane_snapshot = __esm({
@@ -35632,7 +35874,7 @@ function defaultMirrorPaneId() {
 function defaultMirrorWindowId() {
   return `window.mirror.${randomBytes3(8).toString("hex")}`;
 }
-var TMUX_SERVER_HOSTNAME, STRUCTURAL_NOTIFICATIONS, NATIVE_CLIENT_NOTIFICATIONS, NATIVE_CLIENT_SUBSCRIPTION, AGENT_STATE_SUBSCRIPTION, SYNC_DEBOUNCE_MS, DISPLAY_NAME_SYNC_INTERVAL_MS, RECOVERY_COMMAND_DEADLINE_MS, RECOVERY_NO_PROGRESS_DEADLINE_MS, RECOVERY_ABSOLUTE_DEADLINE_MS, RECOVERY_MAX_ATTEMPTS, LAYOUT_HOLD_PANE_MAX_BYTES, LAYOUT_HOLD_PANE_MAX_RECORDS, RECOVERY_HOLD_AFTER_FAILURES, RECOVERY_HOLD_BASE_MS, RECOVERY_HOLD_MAX_MS, MAX_QUEUED_SNAPSHOTS, RECOVERY_CAPTURE_MAX_BYTES, RECOVERY_CAPTURE_MAX_LINES, RECOVERY_CURSOR_MAX_BYTES, NATIVE_SEED_FALLBACK_COLS, NATIVE_HISTORY_PIECE_LIMITS, RECOVERY_CURSOR_PROBE_FORMAT, FAILED_RESEED_RESULT, SplitLayoutPublicationPending, SessionChannel;
+var TMUX_SERVER_HOSTNAME, STRUCTURAL_NOTIFICATIONS, NATIVE_CLIENT_NOTIFICATIONS, NATIVE_CLIENT_SUBSCRIPTION, AGENT_STATE_SUBSCRIPTION, PANE_NAME_SUBSCRIPTION, SYNC_DEBOUNCE_MS, DISPLAY_NAME_SYNC_INTERVAL_MS, RECOVERY_COMMAND_DEADLINE_MS, RECOVERY_NO_PROGRESS_DEADLINE_MS, RECOVERY_ABSOLUTE_DEADLINE_MS, RECOVERY_MAX_ATTEMPTS, LAYOUT_HOLD_PANE_MAX_BYTES, LAYOUT_HOLD_PANE_MAX_RECORDS, RECOVERY_HOLD_AFTER_FAILURES, RECOVERY_HOLD_BASE_MS, RECOVERY_HOLD_MAX_MS, MAX_QUEUED_SNAPSHOTS, RECOVERY_CAPTURE_MAX_BYTES, RECOVERY_CAPTURE_MAX_LINES, RECOVERY_CURSOR_MAX_BYTES, RECOVERY_REDUCED_HISTORY_ROWS, FULL_CAPTURE_RETRY_BASE_MS, FULL_CAPTURE_RETRY_MAX_MS, NATIVE_SEED_FALLBACK_COLS, NATIVE_HISTORY_PIECE_LIMITS, RECOVERY_CURSOR_PROBE_FORMAT, FAILED_RESEED_RESULT, SplitLayoutPublicationPending, SessionChannel;
 var init_session_channel = __esm({
   "packages/daemon/src/terminal/mirror/session-channel.ts"() {
     "use strict";
@@ -35652,8 +35894,14 @@ var init_session_channel = __esm({
     init_live_session_identity();
     init_window_link_authority();
     init_tmux_window_link_guard();
+    init_log();
+    init_unviewed_panes();
+    init_capture_hook();
+    init_drain_watch();
+    init_text_reply_end();
     init_flow_ledger();
     init_fleet_facts_trigger();
+    init_stream_cut();
     init_pane_feed();
     init_stock_pane_snapshot();
     init_tmux_interaction_options();
@@ -35676,6 +35924,7 @@ var init_session_channel = __esm({
     ]);
     NATIVE_CLIENT_SUBSCRIPTION = "tmux-ide-native-clients";
     AGENT_STATE_SUBSCRIPTION = "tmux-ide-agent-state";
+    PANE_NAME_SUBSCRIPTION = "tmux-ide-pane-name";
     SYNC_DEBOUNCE_MS = 40;
     DISPLAY_NAME_SYNC_INTERVAL_MS = 750;
     RECOVERY_COMMAND_DEADLINE_MS = 500;
@@ -35691,6 +35940,9 @@ var init_session_channel = __esm({
     RECOVERY_CAPTURE_MAX_BYTES = 16 * 1024 * 1024;
     RECOVERY_CAPTURE_MAX_LINES = RECOVERY_CAPTURE_MAX_BYTES / 64;
     RECOVERY_CURSOR_MAX_BYTES = 1024;
+    RECOVERY_REDUCED_HISTORY_ROWS = 256;
+    FULL_CAPTURE_RETRY_BASE_MS = 6e4;
+    FULL_CAPTURE_RETRY_MAX_MS = 16 * 6e4;
     NATIVE_SEED_FALLBACK_COLS = 512;
     NATIVE_HISTORY_PIECE_LIMITS = {
       maxBytes: RECOVERY_CAPTURE_MAX_BYTES,
@@ -35781,7 +36033,10 @@ var init_session_channel = __esm({
       snapshotQueue = /* @__PURE__ */ new Map();
       snapshotActive = null;
       observedPaused = /* @__PURE__ */ new Set();
+      leftPanes;
+      textReads;
       outputOrdinals = /* @__PURE__ */ new Map();
+      outputOrder = new OutputOrder();
       /**
        * Output that arrives while a window's layout change waits for its border
        * metadata, held per pane. A pane past its cap is reseeded alone; its
@@ -35896,8 +36151,12 @@ var init_session_channel = __esm({
       }
       constructor(opts) {
         this.opts = opts;
+        this.textReads = opts.textReads ?? { blockedUntilMs: 0 };
         this.io = opts.createIo({
-          onOutput: (pane, data, ageMs, timing) => this.onOutput(pane, data, ageMs, timing),
+          onOutput: (pane, data, ageMs, timing) => {
+            this.outputOrder.output(pane);
+            this.onOutput(pane, data, ageMs, timing);
+          },
           onNotify: (name, rest) => this.onNotify(name, rest),
           onExit: () => this.onChannelExit()
         });
@@ -35927,6 +36186,10 @@ var init_session_channel = __esm({
             );
           } : void 0
         });
+        this.leftPanes = new LeftPanes(
+          (panes) => this.pauseUnviewed(panes),
+          opts.scheduleUnviewedPause
+        );
         this.discovery = new SessionDescriptorDiscovery({
           query: () => this.io.request(
             `list-panes -s -t "${this.opts.session}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`
@@ -35961,6 +36224,9 @@ var init_session_channel = __esm({
         this.io.send("refresh-client -B 'tmux-ide-pane-history:%*:#{history_size}'");
         this.io.send("refresh-client -B 'tmux-ide-scroll-on-clear:%*:#{scroll-on-clear}'");
         this.io.send(`refresh-client -B '${AGENT_STATE_SUBSCRIPTION}:%*:#{@agent_state}'`);
+        this.io.send(
+          `refresh-client -B '${PANE_NAME_SUBSCRIPTION}:%*:#{pane_title} #{pane_current_command} #{@ide_name}'`
+        );
         if (this.opts.onNativeClientActivity || this.opts.onNativeClientPresence) {
           this.io.send(`refresh-client -B '${NATIVE_CLIENT_SUBSCRIPTION}::#{session_attached}'`);
         }
@@ -36230,11 +36496,15 @@ var init_session_channel = __esm({
       /**
        * A person asked to retry (#872): the pane's next recovery asks tmux even
        * inside its hold. The failure count is kept, so a failure holds it for the
-       * next, longer time. Nothing for a pane that is not held or not known.
+       * next, longer time. It asks for the whole history again too (#1067),
+       * unless the smaller captures are still being tried: on a machine that is
+       * always late, each retry would otherwise start over and none would open.
        */
       liftRecoveryHold(semanticPaneId3) {
         const pane = this.panesBySemantic.get(semanticPaneId3);
-        if (pane) pane.recoveryHoldUntilMs = 0;
+        if (!pane) return;
+        pane.recoveryHoldUntilMs = 0;
+        if (!pane.captureReducing) pane.captureHistoryRows = null;
       }
       subscribePane(semanticPaneId3, onEvent, onLayout, nativeBootstrap = false) {
         const pane = this.panesBySemantic.get(semanticPaneId3);
@@ -36251,13 +36521,18 @@ var init_session_channel = __esm({
           closed: false
         };
         sub.feed.abortCurrent();
+        const firstViewer = pane.subs.size === 0;
         pane.subs.add(sub);
+        this.leftPanes.returned(pane);
+        if (pane.captureHistoryRows !== null && this.recoveryNowMs() >= pane.fullCaptureAtMs)
+          pane.captureHistoryRows = null;
         const recoveryReason = this.ledger.isRequested(pane.runtimeId) ? "requested" : this.ledger.isBackpressured(pane.runtimeId) ? "backpressure" : null;
+        this.ledger.clearRequest(pane.runtimeId);
         if (recoveryReason)
           this.beginRecovery(
             pane,
             recoveryReason,
-            recoveryReason === "backpressure" ? "backpressure" : "resume"
+            recoveryReason === "backpressure" ? "backpressure" : firstViewer ? "open" : "resume"
           );
         else this.reseedPlain(sub, "open");
         this.emitLayoutSnapshot(sub);
@@ -36268,6 +36543,7 @@ var init_session_channel = __esm({
             () => !sub.closed && sub.pane === pane && this.panesBySemantic.get(semanticPaneId3) === pane
           ),
           requestNativeHistory: (request3) => this.requestNativeHistory(sub, request3),
+          requestStreamCut: (historyRows) => this.requestStreamCut(sub, historyRows),
           readHistorySize: () => new Promise((resolve47) => {
             const current = () => !this.disposed && !sub.closed && !sub.frozen && this.panesByRuntime.get(pane.runtimeId) === pane;
             if (!current()) {
@@ -36554,6 +36830,7 @@ var init_session_channel = __esm({
         this.cancelSync = null;
         for (const runtime of [...this.recoveries.keys()]) this.cancelRecovery(runtime);
         this.discovery.dispose();
+        this.leftPanes.dispose();
         this.input.flush();
         this.opts.ownedViewer?.dispose();
         for (const pane of this.panesByRuntime.values()) {
@@ -36683,8 +36960,13 @@ var init_session_channel = __esm({
       nativeSeedHistoryRowsFor(pane) {
         const size = this.layoutSizeFor(pane.runtimeId);
         const rows = size ? nativeSeedHistoryRows(size.cols, size.rows) : nativeSeedHistoryRows(NATIVE_SEED_FALLBACK_COLS, 1);
+        return Math.min(rows, this.captureHistoryRowsFor(pane) ?? rows);
+      }
+      /** History rows a text capture of this pane asks for; undefined for all of them. */
+      captureHistoryRowsFor(pane) {
         const limit = this.opts.historyLines;
-        return limit === void 0 ? rows : Math.min(limit, rows);
+        const reduced = pane.captureHistoryRows;
+        return reduced === null ? limit : Math.min(reduced, limit ?? reduced);
       }
       /**
        * #873: read history rows `endRow - rows .. endRow - 1` (tmux's numbers,
@@ -36735,6 +37017,87 @@ var init_session_channel = __esm({
         );
         return true;
       }
+      /** See stream-cut.ts: the pane keeps printing and no output is lost. */
+      requestStreamCut(sub, historyRows) {
+        const pane = sub.pane;
+        const runtimeId = pane.runtimeId;
+        const { incarnation, windowRuntimeId } = pane;
+        const feedEpoch = sub.feed.reseedEpoch();
+        const current = () => !this.disposed && !sub.closed && !sub.frozen && sub.pane === pane && this.panesByRuntime.get(runtimeId) === pane && pane.incarnation === incarnation && pane.windowRuntimeId === windowRuntimeId && !this.recoveries.has(runtimeId) && !this.outputHeld(pane) && sub.feed.currentState() === "live" && sub.feed.reseedEpoch() === feedEpoch;
+        const native2 = sub.nativeBootstrap && !this.nativeBootstrapUnavailable;
+        const ask = native2 ? "commandListBoundedInline" : "commandListTextInline";
+        if (!this.io[ask] || !current()) return false;
+        const limit = this.opts.historyLines;
+        const rows = Math.max(
+          0,
+          Math.min(
+            historyRows,
+            native2 ? this.nativeSeedHistoryRowsFor(pane) : limit ?? Number.MAX_SAFE_INTEGER
+          )
+        );
+        if (native2) {
+          this.sendStreamCut(sub, rows, true, current);
+          return true;
+        }
+        const refuse = (unavailable) => {
+          if (!sub.closed && !this.disposed)
+            sub.onEvent({ type: "cut", cut: null, ...unavailable ? { unavailable: true } : {} });
+        };
+        if (this.recoveryNowMs() < this.textReads.blockedUntilMs) {
+          queueMicrotask(() => refuse(true));
+          return true;
+        }
+        this.io.commandInline(
+          `display-message -p -t ${runtimeId} "${CAPTURE_HOOK_FORMAT}"`,
+          (reply) => {
+            if (!reply.ok || !current()) return refuse(false);
+            if (!hookMayWait(reply.lines.join("\n")))
+              return this.sendStreamCut(sub, rows, false, current);
+            this.textReads.blockedUntilMs = this.recoveryNowMs() + HOOK_WAITS_MS;
+            refuse(true);
+          }
+        );
+        return true;
+      }
+      sendStreamCut(sub, rows, native2, current) {
+        const { runtimeId } = sub.pane;
+        this.input.flush();
+        const sent = this.outputOrder.count(runtimeId);
+        const marker = registerInternalReadOperation(runtimeId);
+        this.io[native2 ? "commandListBoundedInline" : "commandListTextInline"](
+          `set-option -p -t ${runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${marker} ; display-message -p -t ${runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}${STREAM_CUT_PROBE_SUFFIX}" ; capture-pane -p ${native2 ? "-R" : "-e -J"} -S -${rows} -t ${runtimeId}`,
+          3,
+          2,
+          { maxBytes: RECOVERY_CAPTURE_MAX_BYTES, maxLines: RECOVERY_CAPTURE_MAX_LINES },
+          (reply) => {
+            const exact = this.outputOrder.exact(runtimeId, sent);
+            if (!reply.ok && reply.lines[0] === TEXT_REPLY_STUCK) {
+              this.textReads.blockedUntilMs = this.recoveryNowMs() + READ_STUCK_MS;
+              logger.warn("terminal-mirror", "a text read got stuck; no more for a while", {
+                session: this.opts.session,
+                pane: runtimeId,
+                blockedMs: READ_STUCK_MS
+              });
+            }
+            if (reply.ok) this.clearInternalReadMarkerOption(runtimeId, marker);
+            else this.retireInternalReadMarker(runtimeId, marker);
+            if (sub.closed || this.disposed) return;
+            const [probe, ...lines] = reply.lines;
+            let cut = null;
+            if (reply.ok && exact && current() && probe !== void 0) {
+              const grid = native2 ? decodeNativeGridCapture(lines.join("\n"), { tail: true }) : null;
+              if (!native2) cut = readStreamCut({ lines }, probe, rows);
+              else if (grid && isNativeBootstrapCapture(grid))
+                cut = readStreamCut({ native: grid }, probe, rows);
+              const size = this.layoutCaptureSizeFor(sub);
+              if (cut && size && (size.cols !== cut.reset.cols || size.rows !== cut.reset.rows))
+                cut = null;
+            }
+            sub.onEvent({ type: "cut", cut, ...reply.ok ? {} : { failed: true } });
+          },
+          1
+        );
+      }
       layoutSizeFor(runtime) {
         for (const layout of this.layoutByWindow.values()) {
           const leaf = layout.leaves.find((candidate) => candidate.id === runtime);
@@ -36763,14 +37126,11 @@ var init_session_channel = __esm({
         if (!sub.frozen || sub.closed) return;
         sub.frozen = false;
         const runtime = sub.pane.runtimeId;
-        if (this.ledger.isRequested(runtime) || this.ledger.isBackpressured(runtime))
-          this.beginRecovery(sub.pane, "requested", "resume");
+        const paused = this.ledger.isRequested(runtime) || this.ledger.isBackpressured(runtime);
+        this.ledger.clearRequest(runtime);
+        if (paused) this.beginRecovery(sub.pane, "requested", "resume");
         else this.reseedPlain(sub, "resume");
         this.recoverSticky();
-      }
-      continuePane(runtime) {
-        this.io.send(`refresh-client -A '${runtime}:continue'`);
-        this.ledger.noteContinued(runtime);
       }
       scheduleRecovery(callback, delayMs) {
         if (this.opts.scheduleRecovery) return this.opts.scheduleRecovery(callback, delayMs);
@@ -36985,7 +37345,13 @@ var init_session_channel = __esm({
           lease.cancelFence?.();
           void this.io.dispose();
         };
-        lease.cancelFence = this.scheduleRecovery(failed, RECOVERY_ABSOLUTE_DEADLINE_MS);
+        lease.cancelFence = watchDrain({
+          session: this.opts.session,
+          request: "snapshot-commands",
+          channelBytes: () => this.io.receivedBytes?.() ?? 0,
+          schedule: (callback, delayMs) => this.scheduleRecovery(callback, delayMs),
+          onStuck: failed
+        });
         const done = (reply) => {
           if (this.snapshotActive !== lease) return;
           if (!reply.ok || reply.lines.length !== 1 || reply.lines[0] !== token2) {
@@ -37471,7 +37837,7 @@ var init_session_channel = __esm({
         }
         const sentinel = (kind) => `display-message -p -l -t ${pane.runtimeId} "%tmux-ide-atomic-v1 ${nonce} ${kind}"`;
         const observerCommands = safeObserver ? ` ; ${boundedTmuxInteractionAppendCommand(observer.bufferName, observer.record)} ; wait-for -S ${observer.signalChannel}` : "";
-        const body = `set-option -po -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker} ; ${sentinel("start")} ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : this.opts.historyLines ?? ""} -t ${pane.runtimeId} ; ${sentinel("capture-end")}` + (dualCapture ? ` ; capture-pane -p -e -J -S -${this.opts.historyLines ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}` : "") + ` ; display-message -p -t ${pane.runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}" ; ${sentinel("cursor-end")} ; refresh-client -A ${tmuxSingleQuote(`${pane.runtimeId}:continue`)}` + observerCommands + ` ; if-shell -t ${pane.runtimeId} -F "#{==:#{${INTERNAL_READ_OPERATION_OPTION}},${internalReadMarker}}" ` + tmuxSingleQuote(`set-option -pu -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION}`) + ` ${tmuxSingleQuote(`${sentinel("marker-rejected")}`)} ; ${sentinel("status-ok")} ; set-option -pu -t ${pane.runtimeId} ${hookName} ; ${sentinel("complete")}`;
+        const body = `set-option -p -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker} ; ${sentinel("start")} ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : this.captureHistoryRowsFor(pane) ?? ""} -t ${pane.runtimeId} ; ${sentinel("capture-end")}` + (dualCapture ? ` ; capture-pane -p -e -J -S -${this.captureHistoryRowsFor(pane) ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}` : "") + ` ; display-message -p -t ${pane.runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}" ; ${sentinel("cursor-end")} ; refresh-client -A ${tmuxSingleQuote(`${pane.runtimeId}:continue`)}` + observerCommands + ` ; if-shell -t ${pane.runtimeId} -F "#{==:#{${INTERNAL_READ_OPERATION_OPTION}},${internalReadMarker}}" ` + tmuxSingleQuote(`set-option -pu -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION}`) + ` ${tmuxSingleQuote(`${sentinel("marker-rejected")}`)} ; ${sentinel("status-ok")} ; set-option -pu -t ${pane.runtimeId} ${hookName} ; ${sentinel("complete")}`;
         this.input.flush();
         const invoke = (reply) => {
           if (settled || !this.snapshotLeaseCurrent(lease)) {
@@ -37491,6 +37857,8 @@ var init_session_channel = __esm({
           }
           lease.wireNonce = nonce;
           this.observedPaused.delete(pane.runtimeId);
+          const askedRows = pane.captureHistoryRows;
+          recovery.askedHistoryRows = askedRows;
           const armed = this.io.armAtomicPaneSnapshotCollector(
             {
               nonce,
@@ -37500,12 +37868,15 @@ var init_session_channel = __esm({
               maxCursorBytes: RECOVERY_CURSOR_MAX_BYTES,
               observerCommandCount: safeObserver ? 2 : 0,
               dualCapture,
-              onDrained: (reason) => {
+              encodedCapture: nativeCapture,
+              onDrained: (reason, replyBytes) => {
                 if (lease.wireNonce === nonce) lease.wireNonce = null;
                 if (reason === "channel-exit") {
                   lease.retry = false;
                   return;
                 }
+                if (reason === "fence" && replyBytes > RECOVERY_CAPTURE_MAX_BYTES && pane.captureHistoryRows === askedRows)
+                  this.captureLessOf(pane, recovery);
                 this.releaseSnapshotLease(lease);
               },
               onProgress: (progress) => this.noteAtomicCollectorProgress(recovery, nonce, progress),
@@ -37531,6 +37902,8 @@ var init_session_channel = __esm({
                 observerEmitted = result2.observerEmissionObserved && safeObserver;
                 cleanupHook();
                 if (settled) return;
+                if (result2.failureReason === "capture-byte-cap" || result2.failureReason === "capture-line-cap")
+                  this.captureWasTooLarge(pane, recovery);
                 if (!result2.ok || !participantsExact() || result2.cursorLine === null) {
                   fail5(result2.statusObserved);
                   return;
@@ -37572,7 +37945,7 @@ var init_session_channel = __esm({
                   sub,
                   epoch,
                   events: sub.feed.cursorReply(epoch, result2.cursorLine, fallbackSize).map(
-                    (event) => event.type === "seed" && sub.nativeBootstrap && !nativeCapture ? { ...event, requiresNativeRecapture: true } : event
+                    (event) => event.type === "seed" && sub.nativeBootstrap && !nativeCapture ? { ...event, requiresNativeRecapture: true } : event.type === "cursor" && askedRows !== null ? { ...event, historyRows: askedRows } : event
                   )
                 }));
                 if (!participantsExact() || deliveries.some(({ events }) => events.length === 0)) {
@@ -37668,6 +38041,8 @@ var init_session_channel = __esm({
         this.recoveries.delete(recovery.runtimeId);
         recovery.retired = true;
         pane.failedRecoveries = 0;
+        pane.captureReducing = false;
+        if (recovery.askedHistoryRows === null) pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
         this.ledger.noteContinued(recovery.runtimeId);
         if (recovery.reason === "requested") this.ledger.clearRequest(recovery.runtimeId);
         for (const sub of pane.subs) {
@@ -37682,6 +38057,51 @@ var init_session_channel = __esm({
         this.observeRecovery(pane, recovery, "converged", null);
         if (recovery.lease) this.retireSnapshotLease(recovery.lease);
       }
+      /**
+       * tmux told the pane's history size. Trimming drops a tenth; less than half
+       * is a clear, perhaps with output right after it: what is left may fit.
+       */
+      noteHistorySize(pane, size) {
+        if (size < (pane.historySize ?? 0) / 2) {
+          pane.captureHistoryRows = null;
+          pane.captureReducing = false;
+          pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
+        }
+        pane.historySize = size;
+      }
+      /** A capture was too large: ask for less, or say so when there is no less. */
+      captureLessOf(pane, recovery) {
+        if (pane.captureHistoryRows === 0) {
+          pane.heldWhy = "too-large";
+          pane.captureReducing = false;
+          return;
+        }
+        if (recovery.counted) {
+          recovery.counted = false;
+          pane.failedRecoveries = Math.max(0, pane.failedRecoveries - 1);
+          pane.recoveryHoldUntilMs = 0;
+        }
+        if (pane.captureHistoryRows === null) {
+          pane.fullCaptureAtMs = this.recoveryNowMs() + pane.fullCaptureWaitMs;
+          pane.fullCaptureWaitMs = Math.min(FULL_CAPTURE_RETRY_MAX_MS, pane.fullCaptureWaitMs * 2);
+        }
+        pane.captureReducing = true;
+        pane.captureHistoryRows = pane.captureHistoryRows === null ? Math.min(RECOVERY_REDUCED_HISTORY_ROWS, this.opts.historyLines ?? Infinity) : 0;
+      }
+      /** The next try asks for less; a screen too large on its own fails the pane. */
+      captureWasTooLarge(pane, recovery) {
+        if (this.recoveryPane(recovery) !== pane) return;
+        if (pane.captureHistoryRows === 0) {
+          pane.captureReducing = false;
+          this.failRecovery(recovery, "command-error");
+          return;
+        }
+        this.captureLessOf(pane, recovery);
+        recovery.cancelNoProgressDeadline?.();
+        recovery.cancelNoProgressDeadline = null;
+        recovery.cancelAbsoluteDeadline?.();
+        recovery.cancelAbsoluteDeadline = null;
+      }
       restartRecoveryAfterOutputOverflow(pane, reseedReason) {
         const recovery = this.recoveries.get(pane.runtimeId);
         if (recovery) this.retrySnapshot(recovery);
@@ -37692,7 +38112,8 @@ var init_session_channel = __esm({
         if (!pane) return;
         if (failureReason !== "held-after-failures") {
           pane.failedRecoveries += 1;
-          pane.heldWhy = recovery.collectorFailureReason === "capture-byte-cap" ? "too-large" : "failed";
+          recovery.counted = true;
+          pane.heldWhy = recovery.collectorFailureReason === "capture-byte-cap" || recovery.collectorFailureReason === "capture-line-cap" ? "too-large" : "failed";
           const repeats = pane.failedRecoveries - RECOVERY_HOLD_AFTER_FAILURES;
           if (repeats >= 0)
             pane.recoveryHoldUntilMs = this.recoveryNowMs() + Math.min(RECOVERY_HOLD_MAX_MS, RECOVERY_HOLD_BASE_MS * 2 ** repeats);
@@ -37748,16 +38169,33 @@ var init_session_channel = __esm({
           this.retrySnapshot(activeRecovery);
         if ([...pane.subs].every((candidate) => candidate.closed || candidate.frozen))
           this.cancelRecovery(pane.runtimeId);
-        if (pane.subs.size === 0 && this.ledger.isRequested(pane.runtimeId)) {
-          this.ledger.clearRequest(pane.runtimeId);
-          this.continuePane(pane.runtimeId);
-        }
+        if (!this.isViewed(pane)) this.leftPanes.left(pane);
+      }
+      isViewed(pane) {
+        for (const sub of pane.subs) if (!sub.closed && !sub.frozen) return true;
+        return false;
+      }
+      /**
+       * Stop the output of panes nobody views (#1062). They stay paused until a
+       * viewer's capture continues them. The pause is sent even when the ledger
+       * has it: a recovery its last viewer left may have continued the pane. A
+       * pane whose pause tmux refuses keeps sending, as before.
+       */
+      pauseUnviewed(panes) {
+        if (this.disposed) return;
+        const due = panes.filter(
+          (pane) => this.panesByRuntime.get(pane.runtimeId) === pane && !this.isViewed(pane)
+        );
+        if (due.length === 0) return;
+        for (const pane of due) this.ledger.requestPause(pane.runtimeId);
+        this.io.send(pausePanesCommand(due.map((pane) => pane.runtimeId)));
       }
       // ── Notifications (channel order is the invariant) ──────────────────────
       observeSnapshotMetadata(pane, cursorLine) {
         const fields = cursorLine.trim().split(/\s+/);
         const historySize = Number(fields[14]);
-        if (Number.isSafeInteger(historySize) && historySize >= 0) pane.historySize = historySize;
+        if (Number.isSafeInteger(historySize) && historySize >= 0)
+          this.noteHistorySize(pane, historySize);
         const value = fields[22];
         pane.scrollOnClear = value === "0" || value === "1" ? value === "1" : void 0;
       }
@@ -37768,6 +38206,11 @@ var init_session_channel = __esm({
         }
         if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
           requestFleetFactsRead(/ :\s*\S/u.test(rest) ? "now" : "next-poll");
+          return;
+        }
+        if (name === "subscription-changed" && rest.startsWith(`${PANE_NAME_SUBSCRIPTION} `)) {
+          this.lastDisplayNameSyncAtMs = Date.now();
+          this.scheduleSync();
           return;
         }
         if (name === "subscription-changed" && (rest.startsWith("tmux-ide-browser-icon ") || rest.startsWith("tmux-ide-reader ") || rest.startsWith("tmux-ide-chat ") || rest.startsWith("tmux-ide-browser-kind "))) {
@@ -37799,7 +38242,7 @@ var init_session_channel = __esm({
             const size = Number(history[2]);
             if (pane && Number.isSafeInteger(size)) {
               const cleared = size === 0 && (pane.historySize ?? 0) > 0;
-              pane.historySize = size;
+              this.noteHistorySize(pane, size);
               if (cleared) {
                 pane.failedRecoveries = 0;
                 pane.recoveryHoldUntilMs = 0;
@@ -38197,6 +38640,7 @@ var init_session_channel = __esm({
           this.cancelRecovery(runtime);
           this.panesByRuntime.delete(runtime);
           this.outputOrdinals.delete(runtime);
+          this.outputOrder.forget(runtime);
           this.panesBySemantic.delete(pane.semanticId);
           this.ledger.forget(runtime);
           this.ageByRuntime.delete(runtime);
@@ -38750,6 +39194,10 @@ var init_session_channel = __esm({
             snapshotLayoutGeneration: 0,
             failedRecoveries: 0,
             recoveryHoldUntilMs: 0,
+            captureHistoryRows: null,
+            captureReducing: false,
+            fullCaptureAtMs: 0,
+            fullCaptureWaitMs: FULL_CAPTURE_RETRY_BASE_MS,
             heldWhy: "failed"
           };
           this.panesByRuntime.set(record2.runtimeId, record2);
@@ -38767,6 +39215,11 @@ var init_session_channel = __esm({
           degraded: diagnostic4.degraded
         }));
         this.degraded = reconciliation.degraded;
+        this.pauseUnviewed(
+          [...this.panesByRuntime.values()].filter(
+            (pane) => !this.ledger.isRequested(pane.runtimeId) && !this.leftPanes.isWaiting(pane)
+          )
+        );
         if (publish) {
           for (const runtimeId of this.layoutByWindow.keys()) this.emitLayout(runtimeId);
           this.emitLayoutAuthority();
@@ -45146,16 +45599,18 @@ function waitForExit(proc, timeoutMs) {
     proc.once("exit", onExit);
   });
 }
-var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
+var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, ATOMIC_PREFIX, COLLECTOR_HELD_BYTES, RETIRED_ROW_BYTES, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
 var init_control_channel = __esm({
   "packages/daemon/src/terminal/mirror/control-channel.ts"() {
     "use strict";
+    init_text_reply_end();
     init_bundled_tmux();
     init_shell();
     init_src2();
     init_native_operation_command();
     init_native_operation_reply();
     init_control2();
+    init_drain_watch();
     NATIVE_VIEWER_PRIMITIVES = /* @__PURE__ */ new Set([
       "send-keys",
       "capture-pane",
@@ -45167,6 +45622,9 @@ var init_control_channel = __esm({
     ATOMIC_CAPTURE_BYTE_HARD_CAP = 16 * 1024 * 1024;
     ATOMIC_CAPTURE_LINE_HARD_CAP = ATOMIC_CAPTURE_BYTE_HARD_CAP / 64;
     ATOMIC_CURSOR_BYTE_HARD_CAP = 1024;
+    ATOMIC_PREFIX = "%tmux-ide-atomic-v1 ";
+    COLLECTOR_HELD_BYTES = 64 * 1024;
+    RETIRED_ROW_BYTES = 64 * 1024;
     ControlChannelCore = class {
       constructor(handlers, nowMicros) {
         this.handlers = handlers;
@@ -45176,10 +45634,13 @@ var init_control_channel = __esm({
       nowMicros;
       buffer = "";
       droppingOversizedReplyLine = false;
+      received = 0;
       bufferReceivedAtMicros = null;
       inReply = false;
       currentReplyNum = null;
       currentReplyFlags = null;
+      /** What followed `%begin `: the same text ends the block. */
+      currentReplyGuard = "";
       /** The greeting is the sole flags=0 block that belongs to pending work.
        *  Subsequent flags=0 blocks are tmux hook command results, emitted on the
        *  initiating control client but not caused by an input line. */
@@ -45205,25 +45666,28 @@ var init_control_channel = __esm({
         });
         return true;
       }
-      pushCommandList(replyCount, resultIndex, onReply, budget2) {
+      pushCommandList(replyCount, resultIndex, onReply, budget2, firstIndex = resultIndex, text2) {
         const state = {
+          firstIndex,
           resultIndex,
           onReply,
           lines: budget2?.lines ?? [],
           leadingErrorLines: [],
           leadingErrorBytes: 0,
           settled: false,
-          budget: budget2
+          budget: budget2,
+          text: text2
         };
         for (let index = 0; index < replyCount; index += 1)
           this.pending.push({ kind: "command-list", state, index });
       }
-      pushBoundedCommandList(count, index, limits, onReply) {
-        if (!Number.isSafeInteger(count) || count < 1 || count > 64 || !Number.isSafeInteger(index) || index < 0 || index >= count)
+      pushBoundedCommandList(count, index, limits, onReply, firstIndex = index, text2) {
+        if (!Number.isSafeInteger(count) || count < 1 || count > 64 || !Number.isSafeInteger(index) || index < 0 || index >= count || !Number.isSafeInteger(firstIndex) || firstIndex < 0 || firstIndex > index)
           return false;
         if (!this.pushBounded(limits, onReply)) return false;
         const budget2 = this.pending.pop();
-        this.pushCommandList(count, index, onReply, budget2);
+        this.pushCommandList(count, index, onReply, budget2, firstIndex, text2);
+        if (text2) this.pending.push({ kind: "discard" });
         return true;
       }
       /** Reserve wrapper acknowledgement plus fixed synchronous child replies as one group. */
@@ -45280,6 +45744,7 @@ var init_control_channel = __esm({
           started: false,
           blockOrdinal: -1,
           blockContentCount: 0,
+          textEnd: new TextReplyEnd(COLLECTOR_HELD_BYTES),
           captureLines: [],
           ansiCaptureLines: [],
           captureBytes: 0,
@@ -45318,10 +45783,31 @@ var init_control_channel = __esm({
         collector.captureLines.length = 0;
         collector.ansiCaptureLines.length = 0;
         collector.cursorLine = null;
-        collector.totalBytes = 0;
-        collector.totalLines = 0;
         collector.spec.onSettled(result2);
         return true;
+      }
+      /**
+       * tmux ends a block with the time, number and flags it began with. A
+       * captured row can read like the end of another block; it is a row, not an
+       * end. The number alone is no proof: a program can print them all.
+       */
+      parse(line) {
+        const event = parseControlLine(line, this.inReply);
+        if (event.kind === "begin") this.currentReplyGuard = line.slice("%begin ".length);
+        return this.inReply && (event.kind === "end" || event.kind === "error") && line.slice(line.indexOf(" ") + 1) !== this.currentReplyGuard ? { kind: "reply-line", line } : event;
+      }
+      /** Stop a capture at its cap: the rest is dropped as it arrives. */
+      overflowAtomicCollector(collector, reason) {
+        collector.failureReason ??= reason;
+        this.retireAtomicPaneSnapshotCollector(collector.spec.nonce, reason);
+      }
+      /** Bytes received so far, of every kind. */
+      get receivedBytes() {
+        return this.received;
+      }
+      /** Bytes of the retired collector's own reply so far, those it had kept included. */
+      get retiredReplyBytes() {
+        return this.atomicCollector?.retired ? this.atomicCollector.totalBytes : 0;
       }
       /** Caller has validated the separate ordinary command's exact fence reply. */
       releaseRetiredCollector(nonce) {
@@ -45333,7 +45819,7 @@ var init_control_channel = __esm({
       }
       notifyAtomicDrained(collector, reason) {
         try {
-          collector.spec.onDrained?.(reason);
+          collector.spec.onDrained?.(reason, collector.totalBytes);
         } catch {
           this.failRetiredDrain("snapshot drain callback failed");
         }
@@ -45345,22 +45831,17 @@ var init_control_channel = __esm({
           this.handlers.onExit(reason);
         }
       }
-      consumeRetiredSnapshotLine(line) {
+      consumeRetiredSnapshotLine(line, row) {
         const collector = this.atomicCollector;
         if (!collector?.retired) return false;
-        const event = parseControlLine(line, this.inReply);
+        const event = row ? { kind: "reply-line", line } : this.parse(line);
         if (this.inReply && this.currentReplyFlags === 0) {
-          collector.totalBytes += Buffer.byteLength(line, "latin1") + 1;
-          collector.totalLines += 1;
-          if (collector.totalBytes > collector.spec.maxCaptureBytes + 64 * 1024 || collector.totalLines > collector.spec.maxCaptureLines + 64) {
-            this.failRetiredDrain("retired snapshot drain exceeded bounds");
-            return true;
+          if (!collector.started && line === `${ATOMIC_PREFIX}${collector.spec.nonce} start`) {
+            collector.started = true;
+            collector.blockOrdinal = 0;
           }
+          collector.totalBytes += Buffer.byteLength(line, "latin1") + 1;
           if (event.kind === "end" || event.kind === "error") {
-            if (event.flags !== 0 || event.num !== this.currentReplyNum) {
-              this.failRetiredDrain("invalid retired snapshot framing");
-              return true;
-            }
             this.inReply = false;
             this.currentReplyNum = null;
             this.currentReplyFlags = null;
@@ -45377,6 +45858,7 @@ var init_control_channel = __esm({
           this.currentReplyNum = event.num;
           this.currentReplyFlags = 0;
           this.currentReplyConsumesPending = false;
+          if (collector.started) collector.blockOrdinal += 1;
           return true;
         }
         if (event.kind === "end" || event.kind === "error") {
@@ -45389,8 +45871,11 @@ var init_control_channel = __esm({
       }
       feed(chunk, receivedAtMicros) {
         if (this.failed) return;
+        this.received += chunk.length;
         if (this.droppingOversizedReplyLine) {
           const newline = chunk.indexOf("\n");
+          if (this.atomicCollector?.retired && this.currentReplyFlags === 0)
+            this.atomicCollector.totalBytes += newline < 0 ? chunk.length : newline + 1;
           if (newline < 0) return;
           chunk = chunk.slice(newline + 1);
           this.droppingOversizedReplyLine = false;
@@ -45411,10 +45896,23 @@ var init_control_channel = __esm({
             return;
           }
         }
-        if (this.atomicCollector?.retired && this.buffer.length > this.atomicCollector.spec.maxCaptureBytes + 64 * 1024) {
-          this.buffer = "";
-          this.failRetiredDrain("retired snapshot partial line exceeded bounds");
-          return;
+        const collector = this.atomicCollector;
+        if (collector && this.buffer.length > RETIRED_ROW_BYTES) {
+          const limit = collector.spec.maxCaptureBytes + 64 * 1024;
+          const row = this.inReply && this.currentReplyFlags === 0;
+          if (row && (collector.retired || collector.started && this.buffer.length > limit)) {
+            if (!collector.retired) this.overflowAtomicCollector(collector, "capture-byte-cap");
+            if (collector.retired) collector.totalBytes += this.buffer.length;
+            this.buffer = "";
+            this.bufferReceivedAtMicros = null;
+            this.droppingOversizedReplyLine = true;
+            return;
+          }
+          if (collector.retired && this.buffer.length > limit) {
+            this.buffer = "";
+            this.failRetiredDrain("retired snapshot partial line exceeded bounds");
+            return;
+          }
         }
         const head4 = this.currentBudget();
         const partialLimit = head4 ? Math.max(head4.limits.maxBytes, this.buffer.startsWith("%") ? 1024 : 0) : 0;
@@ -45464,8 +45962,44 @@ var init_control_channel = __esm({
         }
       }
       handleLine(line, receivedAtMicros) {
+        const head4 = this.inReply && this.currentReplyConsumesPending ? this.pending[0] : void 0;
+        if (head4?.kind !== "command-list" || !head4.state.text || head4.index !== head4.state.resultIndex)
+          return this.handleProtocolLine(line, receivedAtMicros);
+        const { end, marker } = head4.state.text;
+        const text2 = end.take(line, receivedAtMicros, this.currentReplyGuard, marker);
+        for (const row of text2.rows) this.addReplyLine(row);
+        for (const next of text2.ended ?? []) {
+          this.handleProtocolLine(next.line, next.at);
+          if (this.failed) return;
+        }
+        if (text2.lost) this.failRetiredDrain(TEXT_REPLY_STUCK);
+      }
+      addReplyLine(line) {
+        const head4 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
+        const budget2 = this.currentBudget();
+        if (budget2) {
+          if (!budget2.overflowed) {
+            budget2.bytes += line.length + 1;
+            if (budget2.bytes > budget2.limits.maxBytes || budget2.lines.length >= budget2.limits.maxLines) {
+              budget2.overflowed = true;
+              budget2.lines.length = 0;
+            } else budget2.lines.push(line);
+          }
+        } else if (head4?.kind === "promise" || head4?.kind === "inline") head4.lines.push(line);
+        else if (head4?.kind === "command-list") {
+          if (head4.index === head4.state.resultIndex) head4.state.lines.push(line);
+          else if (head4.index === 0 && head4.state.leadingErrorBytes <= 4096) {
+            head4.state.leadingErrorBytes += line.length + 1;
+            if (head4.state.leadingErrorBytes > 4096 || head4.state.leadingErrorLines.length >= 8) {
+              head4.state.leadingErrorBytes = 4097;
+              head4.state.leadingErrorLines.length = 0;
+            } else head4.state.leadingErrorLines.push(line);
+          }
+        }
+      }
+      handleProtocolLine(line, receivedAtMicros) {
         if (this.consumeAtomicPaneSnapshotLine(line)) return;
-        const event = parseControlLine(line, this.inReply);
+        const event = this.parse(line);
         const timing = receivedAtMicros !== null && this.nowMicros ? Object.freeze({
           receivedAtMicros,
           parsedAtMicros: this.nowMicros()
@@ -45477,30 +46011,9 @@ var init_control_channel = __esm({
             this.currentReplyFlags = event.flags;
             this.currentReplyConsumesPending = this.awaitingGreeting || event.flags !== 0;
             break;
-          case "reply-line": {
-            const head4 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
-            const budget2 = this.currentBudget();
-            if (budget2) {
-              if (!budget2.overflowed) {
-                budget2.bytes += event.line.length + 1;
-                if (budget2.bytes > budget2.limits.maxBytes || budget2.lines.length >= budget2.limits.maxLines) {
-                  budget2.overflowed = true;
-                  budget2.lines.length = 0;
-                } else budget2.lines.push(event.line);
-              }
-            } else if (head4?.kind === "promise" || head4?.kind === "inline") head4.lines.push(event.line);
-            else if (head4?.kind === "command-list") {
-              if (head4.index === head4.state.resultIndex) head4.state.lines.push(event.line);
-              else if (head4.index === 0 && head4.state.leadingErrorBytes <= 4096) {
-                head4.state.leadingErrorBytes += event.line.length + 1;
-                if (head4.state.leadingErrorBytes > 4096 || head4.state.leadingErrorLines.length >= 8) {
-                  head4.state.leadingErrorBytes = 4097;
-                  head4.state.leadingErrorLines.length = 0;
-                } else head4.state.leadingErrorLines.push(event.line);
-              }
-            }
+          case "reply-line":
+            this.addReplyLine(event.line);
             break;
-          }
           case "end":
           case "error": {
             this.inReply = false;
@@ -45550,7 +46063,7 @@ var init_control_channel = __esm({
             }
             if (sink.kind === "command-list") {
               if (event.kind === "end") sink.state.leadingErrorLines.length = 0;
-              if (event.kind === "end" && sink.index < sink.state.resultIndex && sink.state.budget) {
+              if (event.kind === "end" && sink.index < sink.state.firstIndex && sink.state.budget) {
                 sink.state.lines.length = 0;
                 sink.state.budget.bytes = 0;
               }
@@ -45610,13 +46123,39 @@ var init_control_channel = __esm({
             break;
         }
       }
+      /**
+       * A text capture ends where {@link TextReplyEnd} says; the hook body prints
+       * the marker. tmux runs that body in one go and without other hooks. A real
+       * error would leave the marker out: the capture then stays open until its
+       * drain watch closes the channel.
+       */
       consumeAtomicPaneSnapshotLine(line) {
         const collector = this.atomicCollector;
         if (!collector) return false;
-        if (collector.retired) return this.consumeRetiredSnapshotLine(line);
-        const prefix = "%tmux-ide-atomic-v1 ";
-        const ownPrefix = `${prefix}${collector.spec.nonce} `;
-        if (line.startsWith(prefix) && !line.startsWith(ownPrefix)) {
+        const marker = this.captureEndMarker(collector);
+        if (marker === null) return this.consumeCollectorLine(line, false);
+        const text2 = collector.textEnd.take(line, null, this.currentReplyGuard, marker);
+        for (const row of text2.rows) this.consumeCollectorLine(row, true);
+        for (const next of text2.ended ?? []) this.consumeCollectorLine(next.line, false);
+        if (text2.lost) collector.failureReason ??= "sentinel-order";
+        return true;
+      }
+      /** The line that follows a text capture's end, or null outside such a block. */
+      captureEndMarker(collector) {
+        if (!collector.started || collector.spec.kind === "pause") return null;
+        if (!this.inReply || this.currentReplyFlags !== 0) return null;
+        const { nonce, dualCapture, encodedCapture } = collector.spec;
+        if (dualCapture)
+          return collector.blockOrdinal === 3 ? `${ATOMIC_PREFIX}${nonce} ansi-capture-end` : null;
+        return collector.blockOrdinal === 1 && !encodedCapture ? `${ATOMIC_PREFIX}${nonce} capture-end` : null;
+      }
+      /** `row`: the line is one of the capture's rows, whatever it reads like. */
+      consumeCollectorLine(line, row) {
+        const collector = this.atomicCollector;
+        if (!collector) return false;
+        if (collector.retired) return this.consumeRetiredSnapshotLine(line, row);
+        const ownPrefix = `${ATOMIC_PREFIX}${collector.spec.nonce} `;
+        if (!row && line.startsWith(ATOMIC_PREFIX) && !line.startsWith(ownPrefix)) {
           collector.failureReason ??= "foreign-sentinel";
           return true;
         }
@@ -45641,7 +46180,7 @@ var init_control_channel = __esm({
           collector.failureReason ??= "capture-byte-cap";
         if (collector.spec.kind === "pause") return this.consumeOwnedPauseLine(line, token2);
         const shift = collector.spec.dualCapture ? 2 : 0;
-        const guard = parseControlLine(line, this.inReply);
+        const guard = row ? { kind: "reply-line", line } : this.parse(line);
         if (guard.kind === "begin") {
           if (guard.flags !== 0 || this.inReply) collector.failureReason ??= "sentinel-order";
           this.inReply = true;
@@ -45705,14 +46244,14 @@ var init_control_channel = __esm({
         collector.blockContentCount += 1;
         if (collector.blockOrdinal === 1 || shift && collector.blockOrdinal === 3) {
           collector.captureBytes += Buffer.byteLength(line, "latin1") + 1;
-          if (collector.captureBytes > collector.spec.maxCaptureBytes)
-            collector.failureReason ??= "capture-byte-cap";
-          if (collector.captureLines.length + collector.ansiCaptureLines.length >= collector.spec.maxCaptureLines)
-            collector.failureReason ??= "capture-line-cap";
-          else
-            (collector.blockOrdinal === 1 ? collector.captureLines : collector.ansiCaptureLines).push(
-              line
-            );
+          const tooLong = collector.captureLines.length + collector.ansiCaptureLines.length >= collector.spec.maxCaptureLines;
+          if (tooLong || collector.captureBytes > collector.spec.maxCaptureBytes) {
+            this.overflowAtomicCollector(collector, tooLong ? "capture-line-cap" : "capture-byte-cap");
+            return true;
+          }
+          (collector.blockOrdinal === 1 ? collector.captureLines : collector.ansiCaptureLines).push(
+            line
+          );
           this.reportAtomicPaneSnapshotProgress(collector);
           return true;
         }
@@ -45774,7 +46313,7 @@ var init_control_channel = __esm({
       }
       consumeOwnedPauseLine(line, token2) {
         const collector = this.atomicCollector;
-        const guard = parseControlLine(line, this.inReply);
+        const guard = this.parse(line);
         if (guard.kind === "begin") {
           if (guard.flags !== 0 || this.inReply || !Number.isSafeInteger(guard.num) || guard.num < 0)
             collector.failureReason ??= "sentinel-order";
@@ -46115,13 +46654,50 @@ var init_control_channel = __esm({
         proc.stdin.write(`${cmd}
 `);
       }
-      commandListBoundedInline(cmd, count, index, limits, onReply) {
+      commandListBoundedInline(cmd, count, index, limits, onReply, firstIndex = index) {
         const proc = this.proc;
-        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, onReply)) {
+        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, onReply, firstIndex)) {
           onReply({ ok: false, lines: [] });
           return;
         }
         proc.stdin.write(`${cmd}
+`);
+      }
+      commandListTextInline(cmd, count, index, limits, onReply, firstIndex = index) {
+        const proc = this.proc;
+        const text2 = {
+          marker: `tmux-ide-text-reply-end-v1:${randomBytes4(24).toString("hex")}`,
+          end: new TextReplyEnd(limits.maxBytes)
+        };
+        let endWatch = () => {
+        };
+        const settle = (reply) => {
+          endWatch();
+          onReply(reply);
+        };
+        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, settle, firstIndex, text2)) {
+          onReply({ ok: false, lines: [] });
+          return;
+        }
+        endWatch = watchTextReplyEnd({
+          session: this.opts.session,
+          end: text2.end,
+          schedule: (callback, delayMs) => {
+            const timer = setTimeout(callback, delayMs);
+            timer.unref?.();
+            return () => clearTimeout(timer);
+          },
+          onStuck: () => {
+            try {
+              this.core.fail(TEXT_REPLY_STUCK);
+              this.noteExit(TEXT_REPLY_STUCK);
+            } finally {
+              void this.dispose();
+            }
+          }
+        });
+        proc.stdin.write(`${cmd}
+display-message -p -l ${text2.marker}
 `);
       }
       armAtomicPaneSnapshotCollector(spec, timeoutMs) {
@@ -46130,14 +46706,15 @@ var init_control_channel = __esm({
         const owner = {
           nonce: spec.nonce,
           timer: null,
-          drainTimer: null,
+          request: spec.kind === "pause" ? "pause" : "capture",
+          cancelDrain: null,
           retiring: false,
           completed: false
         };
         const clear = () => {
           if (owner.timer) clearTimeout(owner.timer);
-          if (owner.drainTimer) clearTimeout(owner.drainTimer);
-          owner.timer = owner.drainTimer = null;
+          owner.cancelDrain?.();
+          owner.timer = owner.cancelDrain = null;
           if (this.atomicCollectorOwner === owner) this.atomicCollectorOwner = null;
         };
         const wrapped = {
@@ -46156,9 +46733,9 @@ var init_control_channel = __esm({
             }
             spec.onSettled(result2);
           },
-          onDrained: (reason) => {
+          onDrained: (reason, replyBytes) => {
             clear();
-            spec.onDrained?.(reason);
+            spec.onDrained?.(reason, replyBytes);
           }
         };
         if (!this.core.armAtomicPaneSnapshotCollector(wrapped)) return false;
@@ -46188,8 +46765,18 @@ var init_control_channel = __esm({
             void this.dispose();
           }
         };
-        owner.drainTimer = setTimeout(() => abort("retired snapshot drain timed out"), 5e3);
-        owner.drainTimer.unref?.();
+        owner.cancelDrain = watchDrain({
+          session: this.opts.session,
+          request: owner.request,
+          channelBytes: () => this.core.receivedBytes,
+          replyBytes: () => this.core.retiredReplyBytes,
+          schedule: (callback, delayMs) => {
+            const timer = setTimeout(callback, delayMs);
+            timer.unref?.();
+            return () => clearTimeout(timer);
+          },
+          onStuck: () => abort("retired snapshot drain timed out")
+        });
         try {
           this.core.retireAtomicPaneSnapshotCollector(nonce, reason);
           settle?.();
@@ -46219,6 +46806,9 @@ var init_control_channel = __esm({
         proc.stdin.write(`${cmd}
 `);
       }
+      receivedBytes() {
+        return this.core.receivedBytes;
+      }
       get inputErrorCount() {
         return this.core.inputErrorCount;
       }
@@ -46234,7 +46824,7 @@ var init_control_channel = __esm({
         this.retireNativeViewer();
         const collectorOwner = this.atomicCollectorOwner;
         if (collectorOwner?.timer) clearTimeout(collectorOwner.timer);
-        if (collectorOwner?.drainTimer) clearTimeout(collectorOwner.drainTimer);
+        collectorOwner?.cancelDrain?.();
         const proc = this.proc;
         this.proc = null;
         if (!proc) return;
@@ -46322,6 +46912,7 @@ var init_mirror_service = __esm({
     MirrorService = class {
       opts;
       channels = /* @__PURE__ */ new Map();
+      textReads = /* @__PURE__ */ new Map();
       sharedWindows = new SharedWindowIndex();
       channelSessions = /* @__PURE__ */ new Map();
       registeredWindows = null;
@@ -46518,6 +47109,7 @@ var init_mirror_service = __esm({
           reseed: (reason) => handle.reseed(reason),
           readHistorySize: () => handle.readHistorySize(),
           requestNativeHistory: (historyRequest) => handle.requestNativeHistory(historyRequest),
+          requestStreamCut: (historyRows) => handle.requestStreamCut(historyRows),
           captureNativeBacking: () => handle.captureNativeBacking(),
           sendText: (text2) => {
             this.assertWindowOwnership(request3.session);
@@ -46934,6 +47526,7 @@ var init_mirror_service = __esm({
                 });
               },
               historyLines: this.opts.historyLines,
+              textReads: this.textReadsOf(session),
               internalReadHookEmission: this.opts.internalReadHookEmission,
               generatePaneId: this.opts.generatePaneId,
               generateWindowId: this.opts.generateWindowId,
@@ -46986,6 +47579,11 @@ var init_mirror_service = __esm({
           return await this.acquire(session);
         }
         return entry;
+      }
+      textReadsOf(session) {
+        let reads = this.textReads.get(session);
+        if (!reads) this.textReads.set(session, reads = { blockedUntilMs: 0 });
+        return reads;
       }
       release(session, entry) {
         entry.refs -= 1;
@@ -47831,12 +48429,28 @@ var init_pane_output_fault = __esm({
 
 // packages/daemon/src/terminal/session-runtime/history-anchor-owner.ts
 import { randomUUID as randomUUID29 } from "node:crypto";
-var MAX_TOKENS, PROOF_TTL_MS, HistoryAnchorOwner;
+function sameText(left, right) {
+  if (!left || !right) return false;
+  const text2 = (row) => row.cells.map((cell) => cell.grapheme || (cell.width === 0 ? "" : " ")).join("").trimEnd();
+  return left === right || text2(left) === text2(right);
+}
+function historyRowsAbove(held, next) {
+  if (held.cols !== next.cols || held.rows !== next.rows || held.modes.alternateScreen || next.modes.alternateScreen || !held.grid.every((row, index) => sameText(row, next.grid[index])))
+    return null;
+  const above = next.history.length - held.history.length;
+  const shared2 = Math.min(held.history.length, next.history.length);
+  const step = Math.max(1, Math.floor(shared2 / COMPARED_ROWS));
+  for (let back = 1; back <= shared2; back += step)
+    if (!sameText(held.history.at(-back), next.history.at(-back))) return null;
+  return above;
+}
+var MAX_TOKENS, PROOF_TTL_MS, COMPARED_ROWS, HistoryAnchorOwner;
 var init_history_anchor_owner = __esm({
   "packages/daemon/src/terminal/session-runtime/history-anchor-owner.ts"() {
     "use strict";
     MAX_TOKENS = 32;
     PROOF_TTL_MS = 5 * 6e4;
+    COMPARED_ROWS = 64;
     HistoryAnchorOwner = class {
       constructor(now = () => performance.now()) {
         this.now = now;
@@ -47854,13 +48468,20 @@ var init_history_anchor_owner = __esm({
         this.#tokens.clear();
         this.#proofs.clear();
       }
-      observe(update) {
+      /**
+       * `held` is what the pane showed before a seed or a backfill piece (#873) that
+       * only reads more of its history: rows keep their anchors, by their distance
+       * from the newest one.
+       */
+      observe(update, held = null) {
         if (update.type === "terminal.tombstone") {
           this.invalidate();
           return;
         }
         if (update.type === "terminal.seed") {
-          this.invalidate();
+          const above = held && this.#continues(update) ? historyRowsAbove(held, update.snapshot) : null;
+          if (above === null) this.invalidate();
+          else this.#addAbove(held.history, update.snapshot.history, above);
           this.#length = update.snapshot.history.length;
           this.#current = {
             workspaceName: update.workspaceName,
@@ -47873,6 +48494,7 @@ var init_history_anchor_owner = __esm({
             rows: update.rows,
             alternate: update.snapshot.modes.alternateScreen
           };
+          this.#prune();
           this.#remember();
           return;
         }
@@ -47889,7 +48511,10 @@ var init_history_anchor_owner = __esm({
         }
         const length = update.patch.history?.length ?? this.#length - (delta?.trim ?? 0) + (delta?.append.length ?? 0);
         const reset = update.patch.history !== void 0 || update.cols !== old.cols || update.rows !== old.rows || alternate !== old.alternate;
-        if (reset) {
+        const { history } = update.patch;
+        const grown = history && held && update.patch.rows.length === 0 && update.cols === old.cols && update.rows === old.rows && alternate === old.alternate ? historyRowsAbove(held, { ...held, history }) : null;
+        if (grown !== null) this.#addAbove(held.history, history, grown);
+        else if (reset) {
           this.#tokens.clear();
           this.#proofs.clear();
           this.#first = 0;
@@ -47912,6 +48537,14 @@ var init_history_anchor_owner = __esm({
         };
         this.#prune();
         this.#remember();
+      }
+      /** The same history with `above` more rows in front. */
+      #addAbove(held, next, above) {
+        for (const [token2, { ordinal }] of this.#tokens) {
+          const index = ordinal - this.#first;
+          if (!sameText(held[index], next[index + above])) this.#tokens.delete(token2);
+        }
+        this.#first -= above;
       }
       capture(proof, historyIndex) {
         const failure4 = this.#admitIdentity(proof);
@@ -47940,6 +48573,9 @@ var init_history_anchor_owner = __esm({
           proof: { workspaceName, semanticPaneId: semanticPaneId3, generation, incarnation, revision, stateHash },
           historyIndex: entry.ordinal - this.#first
         };
+      }
+      #continues(seed) {
+        return this.#admitIdentity(seed) === null;
       }
       #admitIdentity(proof) {
         const current = this.#current;
@@ -52461,6 +53097,141 @@ var init_src3 = __esm({
     init_kitty_placeholders();
     init_terminal_projection2();
     init_terminal_partial_history();
+  }
+});
+
+// packages/daemon/src/terminal/session-runtime/output-backlog.ts
+var BACKLOG_MAX_AGE_MS, BACKLOG_AGE_MIN_BYTES, BACKLOG_PANE_BYTES, BACKLOG_DAEMON_BYTES, BACKLOG_SKIP_INTERVAL_MS, BACKLOG_SKIP_HISTORY_ROWS, BACKLOG_QUIET_MS, BACKLOG_KEPT_UP_MS, BACKLOG_HISTORY_SPACING_MS, BACKLOG_RETRY_MS, BACKLOG_PANE_HARD_BYTES, BACKLOG_DAEMON_HARD_BYTES, PAUSE_INTERVAL_MS, ARRIVAL_BUCKET_MS, OutputBacklogBudget, daemonOutputBacklog, OutputBacklog;
+var init_output_backlog = __esm({
+  "packages/daemon/src/terminal/session-runtime/output-backlog.ts"() {
+    "use strict";
+    BACKLOG_MAX_AGE_MS = 500;
+    BACKLOG_AGE_MIN_BYTES = 1024 * 1024;
+    BACKLOG_PANE_BYTES = 8 * 1024 * 1024;
+    BACKLOG_DAEMON_BYTES = 32 * 1024 * 1024;
+    BACKLOG_SKIP_INTERVAL_MS = 1e3;
+    BACKLOG_SKIP_HISTORY_ROWS = 256;
+    BACKLOG_QUIET_MS = 250;
+    BACKLOG_KEPT_UP_MS = 3e3;
+    BACKLOG_HISTORY_SPACING_MS = 100;
+    BACKLOG_RETRY_MS = 50;
+    BACKLOG_PANE_HARD_BYTES = 32 * 1024 * 1024;
+    BACKLOG_DAEMON_HARD_BYTES = 96 * 1024 * 1024;
+    PAUSE_INTERVAL_MS = 1e4;
+    ARRIVAL_BUCKET_MS = 10;
+    OutputBacklogBudget = class {
+      constructor(limitBytes = BACKLOG_DAEMON_BYTES, hardBytes = BACKLOG_DAEMON_HARD_BYTES, skipIntervalMs = BACKLOG_SKIP_INTERVAL_MS) {
+        this.limitBytes = limitBytes;
+        this.hardBytes = hardBytes;
+        this.skipIntervalMs = skipIntervalMs;
+      }
+      limitBytes;
+      hardBytes;
+      skipIntervalMs;
+      #members = /* @__PURE__ */ new Set();
+      #bytes = 0;
+      #nextHistoryAt = Number.NEGATIVE_INFINITY;
+      get bytes() {
+        return this.#bytes;
+      }
+      add(member, bytes2) {
+        this.#members.add(member);
+        this.#bytes += bytes2;
+        if (this.#bytes <= this.limitBytes) return;
+        const largest = this.largest();
+        if (largest !== member) largest?.check();
+      }
+      remove(member, bytes2) {
+        this.#bytes -= bytes2;
+        if (member.bytes === 0) this.#members.delete(member);
+      }
+      /** Whether a pane may read its whole history now; true takes the turn. */
+      takeHistoryTurn(now) {
+        if (now < this.#nextHistoryAt) return false;
+        this.#nextHistoryAt = now + BACKLOG_HISTORY_SPACING_MS;
+        return true;
+      }
+      largest() {
+        let largest = null;
+        for (const member of this.#members)
+          if (!largest || member.bytes > largest.bytes) largest = member;
+        return largest;
+      }
+    };
+    daemonOutputBacklog = new OutputBacklogBudget();
+    OutputBacklog = class {
+      constructor(now, act, budget2 = daemonOutputBacklog) {
+        this.now = now;
+        this.act = act;
+        this.budget = budget2;
+      }
+      now;
+      act;
+      budget;
+      #arrivals = [];
+      #bytes = 0;
+      #asked = false;
+      #nextSkipAt = Number.NEGATIVE_INFINITY;
+      #nextPauseAt = Number.NEGATIVE_INFINITY;
+      get bytes() {
+        return this.#bytes;
+      }
+      /** Age of the oldest queued byte. */
+      ageMs() {
+        const oldest = this.#arrivals[0];
+        return oldest ? this.now() - oldest.at : 0;
+      }
+      arrived(bytes2) {
+        if (bytes2 === 0) return;
+        const at = this.now();
+        const last = this.#arrivals.at(-1);
+        if (last && at - last.at < ARRIVAL_BUCKET_MS) last.bytes += bytes2;
+        else this.#arrivals.push({ at, bytes: bytes2 });
+        this.#bytes += bytes2;
+        this.budget.add(this, bytes2);
+        this.check();
+      }
+      /** These bytes left the queue: parsed, skipped or refused. */
+      left(bytes2) {
+        const taken = Math.min(bytes2, this.#bytes);
+        this.#bytes -= taken;
+        this.budget.remove(this, taken);
+        let rest = taken;
+        while (rest > 0) {
+          const oldest = this.#arrivals[0];
+          if (oldest.bytes > rest) {
+            oldest.bytes -= rest;
+            return;
+          }
+          rest -= oldest.bytes;
+          this.#arrivals.shift();
+        }
+      }
+      check() {
+        const now = this.now();
+        if ((this.#bytes > BACKLOG_PANE_HARD_BYTES || this.budget.bytes > this.budget.hardBytes && this.budget.largest() === this) && now >= this.#nextPauseAt) {
+          this.#nextPauseAt = now + PAUSE_INTERVAL_MS;
+          this.act("pause");
+          return;
+        }
+        if (this.#asked || now < this.#nextSkipAt || !this.#behind()) return;
+        this.#asked = true;
+        if (!this.act("skip")) this.refused();
+      }
+      #behind() {
+        return this.#bytes > BACKLOG_PANE_BYTES || this.#bytes > BACKLOG_AGE_MIN_BYTES && this.ageMs() > BACKLOG_MAX_AGE_MS || this.budget.bytes > this.budget.limitBytes && this.budget.largest() === this;
+      }
+      /** A capture replaced the pane's state, by a skip or otherwise. */
+      skipped() {
+        this.#asked = false;
+        this.#nextSkipAt = this.now() + this.budget.skipIntervalMs;
+      }
+      /** tmux's state could not be used; the queue is parsed on meanwhile. */
+      refused() {
+        this.#asked = false;
+        this.#nextSkipAt = this.now() + BACKLOG_RETRY_MS;
+      }
+    };
   }
 });
 
@@ -65517,6 +66288,16 @@ ${r3.join("\n")}
   }
 });
 
+// packages/daemon/src/terminal/session-runtime/prepared-history.ts
+function wholeHistory(previous, length) {
+  return { trim: previous.history.length, retained: 0, nextLength: length };
+}
+var init_prepared_history = __esm({
+  "packages/daemon/src/terminal/session-runtime/prepared-history.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/terminal/session-runtime/xterm-row-projection.ts
 function packedLine(buffer, line) {
   const inner = line._line;
@@ -65657,6 +66438,50 @@ var init_xterm_row_projection = __esm({
   }
 });
 
+// packages/daemon/src/terminal/session-runtime/xterm-parser-state.ts
+function parserCore(terminal) {
+  return terminal._core;
+}
+function parserAtGround(core) {
+  return core._inputHandler._parser.currentState === 0;
+}
+function inheritParserState(from, to, state) {
+  const attributes = (source) => {
+    const copy = source.clone();
+    copy.extended = source.extended.clone();
+    const link3 = copy.extended.urlId;
+    if (link3)
+      copy.extended.urlId = to._oscLinkService.registerLink(
+        from._oscLinkService.getLinkData(link3) ?? { uri: "" }
+      );
+    return copy;
+  };
+  to._charsetService._charsets = [...from._charsetService._charsets];
+  to._charsetService.glevel = from._charsetService.glevel;
+  to._charsetService.charset = from._charsetService.charset;
+  for (const name of ["normal", "alt"]) {
+    const old2 = from.buffers[name];
+    const buffer = to.buffers[name];
+    buffer.savedCurAttrData = attributes(old2.savedCurAttrData);
+    buffer.savedCharset = old2.savedCharset;
+    const moved = state.savedCursorMoved && buffer === to.buffers.active;
+    buffer.savedX = moved ? buffer.x : old2.savedX;
+    buffer.savedY = buffer.ybase + (moved ? buffer.y : Math.max(0, old2.savedY - old2.ybase));
+    if (state.tabs) buffer.tabs = Object.fromEntries(state.tabs.map((stop3) => [stop3, true]));
+  }
+  to._inputHandler._curAttrData = attributes(from._inputHandler._curAttrData);
+  const modes = to.coreService.decPrivateModes;
+  const old = from.coreService.decPrivateModes;
+  modes.cursorStyle = old.cursorStyle;
+  modes.cursorBlink = old.cursorBlink;
+  modes.synchronizedOutput = state.synchronizedOutput;
+}
+var init_xterm_parser_state = __esm({
+  "packages/daemon/src/terminal/session-runtime/xterm-parser-state.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/terminal/session-runtime/xterm-terminal-interpreter-backend.ts
 function isCanonicalBlankSnapshot(snapshot2) {
   if (snapshot2.history.length > 0 || snapshot2.grid.length !== snapshot2.rows) return false;
@@ -65687,10 +66512,12 @@ var init_xterm_terminal_interpreter_backend = __esm({
     init_xterm_unexpected_error();
     import_addon_unicode11 = __toESM(require_addon_unicode11(), 1);
     init_src3();
+    init_prepared_history();
     init_xterm_row_projection();
     init_terminal_interpreter_backend();
+    init_xterm_parser_state();
     PREPARE_HISTORY_MIN_ROWS = 256;
-    XtermTerminalInterpreterBackend = class {
+    XtermTerminalInterpreterBackend = class _XtermTerminalInterpreterBackend {
       kind = "xterm";
       #terminal;
       /** Rows projected cell by cell; a packed row is found by its position instead. */
@@ -66033,9 +66860,19 @@ var init_xterm_terminal_interpreter_backend = __esm({
         buffer.x = Math.max(0, Math.min(x, this.#terminal.cols));
         buffer.y = Math.max(0, Math.min(y, this.#terminal.rows - 1));
       }
+      parserAtGround() {
+        return !this.#failure && parserAtGround(parserCore(this.#terminal));
+      }
+      inheritParserState(from, state) {
+        if (!(from instanceof _XtermTerminalInterpreterBackend)) return;
+        if (from.#failure) throw from.#failure.error;
+        inheritParserState(parserCore(from.#terminal), parserCore(this.#terminal), state);
+      }
+      setHistorySize(size) {
+        this.#setOmittedHistory(Math.max(0, size - (this.#normalBuffer()?.ybase ?? size)));
+      }
       setAuthoritativeWraparound(enabled) {
-        const core = this.#terminal._core;
-        core.coreService.decPrivateModes.wraparound = enabled;
+        parserCore(this.#terminal).coreService.decPrivateModes.wraparound = enabled;
       }
       requiresNativeReseed() {
         return this.#nativeReseedRequired;
@@ -66133,16 +66970,17 @@ var init_xterm_terminal_interpreter_backend = __esm({
         return { trim, retained: previousLength - trim, nextLength };
       }
       #preparedFor(prepared, previous, append) {
-        return prepared.previous === previous && prepared.scrollEpoch === this.#scrollEpoch && prepared.retained === append.retained && prepared.retained + prepared.rows.length <= append.nextLength;
+        return prepared.previous === previous && prepared.scrollEpoch === this.#scrollEpoch && prepared.retained === append.retained && prepared.nextLength === append.nextLength;
       }
       /**
        * Reads the next `count` rows that project(previous) will append to history,
-       * so a flood's commit can be spread over turns. The caller must not write to
-       * or resize this backend before that project call; if it does, the rows read
-       * here are not used. False once no rows are left.
+       * or of the whole history before the first projection, so a large commit can
+       * be spread over turns. The caller must not write to or resize this backend
+       * before that project call; if it does, the rows read here are not used.
+       * False once no rows are left.
        */
       prepareHistory(previous, count) {
-        const append = this.#hasProjected ? this.#historyAppend(previous) : null;
+        const append = this.#hasProjected ? this.#historyAppend(previous) : wholeHistory(previous, this.#terminal.buffer.normal.viewportY);
         if (!append) return false;
         const total = append.nextLength - append.retained;
         let prepared = this.#prepared;
@@ -66152,6 +66990,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
             previous,
             scrollEpoch: this.#scrollEpoch,
             retained: append.retained,
+            nextLength: append.nextLength,
             arena: this.#arenaFor(total),
             rows: []
           };
@@ -66166,7 +67005,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
               this.#terminal.cols,
               "history",
               stats,
-              previous.grid[index],
+              this.#hasProjected ? previous.grid[index] : previous.history[index + previous.history.length - total],
               prepared.arena
             )
           );
@@ -66209,10 +67048,14 @@ var init_xterm_terminal_interpreter_backend = __esm({
           history = nextHistory;
           historyDelta = { trim, append: nextHistory.slice(retained) };
         } else if (!canReuseHistory && historyBuffer.viewportY > 0) {
-          const nextHistory = [];
-          const arena = this.#arenaFor(historyBuffer.viewportY);
+          const whole = wholeHistory(previous, historyBuffer.viewportY);
+          const ready = !this.#hasProjected && prepared && this.#preparedFor(prepared, previous, whole);
+          const nextHistory = ready ? prepared.rows : [];
+          stats.historyRowsRead += nextHistory.length;
+          stats.cellsRead += nextHistory.length * this.#terminal.cols;
+          const arena = this.#arenaFor(historyBuffer.viewportY - nextHistory.length);
           const moved = historyBuffer.viewportY - previous.history.length;
-          for (let index = 0; index < historyBuffer.viewportY; index += 1)
+          for (let index = nextHistory.length; index < historyBuffer.viewportY; index += 1)
             nextHistory.push(
               this.#readRow(
                 historyBuffer,
@@ -66266,13 +67109,13 @@ var init_xterm_terminal_interpreter_backend = __esm({
       }
       #cursorState() {
         const buffer = this.#terminal.buffer.active;
-        const service = this.#terminal._core?.coreService;
+        const service = parserCore(this.#terminal).coreService;
         return {
           x: Math.min(buffer.cursorX, this.#terminal.cols - 1),
           y: Math.min(buffer.cursorY, this.#terminal.rows - 1),
-          hidden: service?.isCursorHidden === true,
-          style: service?.decPrivateModes?.cursorStyle ?? this.#terminal.options.cursorStyle ?? "block",
-          blink: service?.decPrivateModes?.cursorBlink ?? this.#terminal.options.cursorBlink ?? false
+          hidden: service.isCursorHidden,
+          style: service.decPrivateModes.cursorStyle ?? this.#terminal.options.cursorStyle ?? "block",
+          blink: service.decPrivateModes.cursorBlink ?? this.#terminal.options.cursorBlink ?? false
         };
       }
       #readRow(buffer, index, cols, kind, stats, candidate, arena) {
@@ -66840,6 +67683,13 @@ var init_kitty_graphics = __esm({
         this.#used.clear();
         this.#bytes = 0;
       }
+      /** `rows` lines were added above the normal screen, and nothing else changed. */
+      moveCursorPlacements(rows) {
+        if (rows === 0) return;
+        const placements = this.#cursorPlacements;
+        for (const [index, placement] of placements.entries())
+          if (!placement.alternate) placements[index] = { ...placement, line: placement.line + rows };
+      }
       /** The coordinate basis changed: tmux holds no record to restore cursor anchors. */
       dropCursorPlacements() {
         if (this.#cursorPlacements.length === 0) return;
@@ -67139,6 +67989,245 @@ var init_kitty_graphics = __esm({
   }
 });
 
+// packages/daemon/src/terminal/session-runtime/skipped-output.ts
+function readSequence(data, start3) {
+  const intro = data[start3 + 1];
+  if (intro === void 0) return { kind: "esc", end: -1 };
+  if (intro === 93) return readString(data, start3 + 2, "osc");
+  if (intro === 80 || intro === 88 || intro === 94 || intro === 95)
+    return readString(data, start3 + 2, "string");
+  const csi = intro === 91;
+  const kind = csi ? "csi" : "esc";
+  for (let index = csi ? start3 + 2 : start3 + 1; index < data.length; index += 1) {
+    const byte = data[index];
+    if (byte === ESC2) return { kind: "text", end: index };
+    if (byte === CAN || byte === SUB || byte >= 128) return { kind: "text", end: index + 1 };
+    if (byte >= (csi ? 64 : 48) && byte < 127) return { kind, end: index + 1 };
+  }
+  return { kind, end: -1 };
+}
+function readString(data, from, kind) {
+  for (let index = from; index < data.length; index += 1) {
+    const byte = data[index];
+    if (byte === ESC2) {
+      if (index + 1 === data.length) return { kind, end: -1 };
+      return data[index + 1] === BACKSLASH ? { kind, end: index + 2 } : { kind, end: index, cut: true };
+    }
+    if (byte === CAN || byte === SUB) return { kind: "text", end: index + 1 };
+    if (byte === BEL && kind === "osc") return { kind, end: index + 1 };
+  }
+  return { kind, end: -1 };
+}
+function unfinishedCharacter(data) {
+  for (let back = 1; back <= 3 && back <= data.length; back += 1) {
+    const byte = data[data.length - back];
+    if (byte >= 192) {
+      const length = byte >= 240 ? 4 : byte >= 224 ? 3 : 2;
+      return back < length ? data.length - back : data.length;
+    }
+    if (byte < 128) break;
+  }
+  return data.length;
+}
+function nextControl(data, from, shifts) {
+  const escape = data.indexOf(ESC2, from);
+  let next = escape < 0 ? data.length : escape;
+  if (!shifts) return next;
+  for (let index = from; index < next; index += 1)
+    if (data[index] === SO || data[index] === SI) next = index;
+  return next;
+}
+var ESC2, BEL, CAN, SUB, SO, SI, BACKSLASH, MAX_UNFINISHED_BYTES, MAX_RENDITIONS, IGNORED_START, STRING_END, EMPTY2, SkippedOutput;
+var init_skipped_output = __esm({
+  "packages/daemon/src/terminal/session-runtime/skipped-output.ts"() {
+    "use strict";
+    ESC2 = 27;
+    BEL = 7;
+    CAN = 24;
+    SUB = 26;
+    SO = 14;
+    SI = 15;
+    BACKSLASH = 92;
+    MAX_UNFINISHED_BYTES = 2 * 1024 * 1024;
+    MAX_RENDITIONS = 4096;
+    IGNORED_START = { osc: "\x1B]6975;", string: "\x1B_", csi: "\x1B[>" };
+    STRING_END = Buffer.from("\x1B\\", "latin1");
+    EMPTY2 = new Uint8Array(0);
+    SkippedOutput = class {
+      /** The unfinished end of the output so far. */
+      #open = EMPTY2;
+      /** How much of it the current parser already has. */
+      #fed = 0;
+      /** The unfinished sequence passed its limit; its bytes are dropped. */
+      #overflow = null;
+      #savedCursorMoved = false;
+      #renditions = [];
+      /** DECSC ran while the cursor's position was unknown. */
+      get savedCursorMoved() {
+        return this.#savedCursorMoved;
+      }
+      /** The parser has taken these bytes; `ground` when it ended outside a sequence. */
+      observe(chunk, ground) {
+        if (chunk.length === 0) return;
+        if (ground && unfinishedCharacter(chunk) === chunk.length) {
+          this.reset();
+          return;
+        }
+        const data = this.#join(chunk);
+        if (!data) return;
+        let index = 0;
+        for (; ; ) {
+          index = nextControl(data, index, false);
+          if (index === data.length) break;
+          const sequence = readSequence(data, index);
+          if (sequence.end < 0) {
+            this.#keep(data, index, sequence.kind, true);
+            return;
+          }
+          index = sequence.end;
+        }
+        this.#keep(data, unfinishedCharacter(data), "text", true);
+      }
+      /** What the replaced parser must still be given of these dropped bytes. */
+      skip(chunk) {
+        const data = this.#join(chunk);
+        if (!data) return EMPTY2;
+        const fed = this.#fed;
+        const kept = [];
+        let index = 0;
+        const rest = (end) => kept.push(data.subarray(fed, end));
+        if (fed > 0 && data[0] !== ESC2) {
+          let end = 1;
+          while (end < data.length && end < 4 && data[end] >= 128 && data[end] < 192) end += 1;
+          if (end === data.length && unfinishedCharacter(data) === 0) {
+            this.#keep(data, 0, "text", false, fed);
+            return EMPTY2;
+          }
+          rest(end);
+          index = end;
+        }
+        while ((index = nextControl(data, index, true)) < data.length) {
+          const start3 = index;
+          if (data[start3] !== ESC2) {
+            this.#flushRenditions(kept);
+            index += 1;
+            kept.push(data.subarray(start3, index));
+            continue;
+          }
+          const sequence = readSequence(data, start3);
+          if (sequence.end < 0) {
+            this.#flushRenditions(kept);
+            this.#keep(data, start3, sequence.kind, false, start3 === 0 ? fed : 0);
+            return Buffer.concat(kept);
+          }
+          index = sequence.end;
+          if (start3 === 0 && fed > 0) {
+            rest(sequence.end);
+            if (sequence.cut) kept.push(STRING_END);
+            if (sequence.kind === "text") kept.push(Uint8Array.of(CAN));
+            this.#noteSavedCursor(data, 0, sequence);
+            continue;
+          }
+          this.#keepEffect(data, start3, sequence, kept);
+        }
+        this.#flushRenditions(kept);
+        this.#keep(data, unfinishedCharacter(data), "text", false);
+        return kept.length === 0 ? EMPTY2 : Buffer.concat(kept);
+      }
+      /** A new parser took over: it has none of the unfinished sequence. */
+      replaced() {
+        this.#fed = 0;
+        this.#savedCursorMoved = false;
+      }
+      /** The bytes for the parser, with what it still lacks of an unfinished one. */
+      resume(chunk) {
+        if (chunk.length === 0 || this.#fed >= this.#open.length) return chunk;
+        const missing = this.#open.subarray(this.#fed);
+        if (this.#fed === 0) this.reset();
+        else this.#open = this.#open.subarray(0, this.#fed);
+        return Buffer.concat([missing, chunk]);
+      }
+      /** Output was lost, or none is open: nothing before the next byte counts. */
+      reset() {
+        this.#open = EMPTY2;
+        this.#fed = 0;
+        this.#overflow = null;
+      }
+      /** The unfinished end with `chunk` after it; null while it is all dropped. */
+      #join(chunk) {
+        if (this.#overflow) {
+          const kind = this.#overflow;
+          const start3 = Buffer.from(IGNORED_START[kind], "latin1");
+          const held = this.#open.at(-1) === ESC2 ? Uint8Array.of(ESC2) : EMPTY2;
+          const data = Buffer.concat([start3, held, chunk]);
+          const end = readSequence(data, 0).end;
+          const fed = this.#fed > 0 ? start3.length + held.length : 0;
+          this.#open = EMPTY2;
+          this.#fed = 0;
+          if (end < 0) {
+            this.#open = chunk.at(-1) === ESC2 ? Buffer.concat([start3, Uint8Array.of(ESC2)]) : start3;
+            this.#fed = fed > 0 ? this.#open.length : 0;
+            return null;
+          }
+          this.#overflow = null;
+          this.#fed = fed;
+          return data;
+        }
+        return this.#open.length === 0 ? chunk : Buffer.concat([this.#open, chunk]);
+      }
+      #keep(data, start3, kind, taken, fed = 0) {
+        const length = data.length - start3;
+        if (length > MAX_UNFINISHED_BYTES && kind !== "text" && kind !== "esc") {
+          this.#overflow = kind;
+          const head4 = Buffer.from(IGNORED_START[kind], "latin1");
+          this.#open = data.at(-1) === ESC2 ? Buffer.concat([head4, Uint8Array.of(ESC2)]) : head4;
+          this.#fed = taken || fed > 0 ? this.#open.length : 0;
+          return;
+        }
+        this.#open = length === 0 ? EMPTY2 : data.slice(start3);
+        this.#fed = taken ? length : fed;
+      }
+      #flushRenditions(kept) {
+        kept.push(...this.#renditions);
+        this.#renditions = [];
+      }
+      #noteSavedCursor(data, start3, sequence) {
+        const body = Buffer.from(data.subarray(start3 + 1, sequence.end)).toString("latin1");
+        if (body === "7" || body === "[s" || /^\[\?[0-9;]*104[89][0-9;]*h$/u.test(body))
+          this.#savedCursorMoved = true;
+        else if (body === "c" || body === "[!p") this.#savedCursorMoved = false;
+      }
+      #keepEffect(data, start3, sequence, kept) {
+        const { kind, end } = sequence;
+        const bytes2 = data.subarray(start3, end);
+        const final = data[end - 1];
+        const first = data[start3 + 2];
+        if (kind === "csi" && final === 109 && (first < 60 || first === final)) {
+          const second = data[start3 + 3];
+          if (first === 109 || first === 59 || first === 48 && (second === 109 || second === 59))
+            this.#renditions = [];
+          this.#renditions.push(bytes2);
+          if (this.#renditions.length > MAX_RENDITIONS) this.#flushRenditions(kept);
+          return;
+        }
+        let keep = kind === "osc";
+        if (kind === "esc")
+          keep = bytes2.length > 2 || "78cno|}~".includes(String.fromCharCode(final));
+        else if (kind === "csi") {
+          const body = Buffer.from(data.subarray(start3 + 2, end)).toString("latin1");
+          keep = body === "s" || body === "u" || body === "!p" || body.endsWith(" q") || // Leaving the alternate screen restores the rendition saved on entry.
+          /^\?[0-9;]*(?:47|104[789])[0-9;]*[hl]$/u.test(body);
+        }
+        if (!keep) return;
+        this.#flushRenditions(kept);
+        this.#noteSavedCursor(data, start3, sequence);
+        kept.push(bytes2);
+        if (sequence.cut) kept.push(STRING_END);
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/session-runtime/terminal-replica-interpreter.ts
 function parseTurnEnd(data, start3) {
   const end = Math.min(data.length, start3 + MAX_PARSE_TURN_BYTES);
@@ -67183,6 +68272,8 @@ var init_terminal_replica_interpreter = __esm({
     init_xterm_terminal_interpreter_backend();
     init_causal_cell_ledger();
     init_kitty_graphics();
+    init_output_backlog();
+    init_skipped_output();
     MAX_INGEST_BATCH_BYTES = 256 * 1024;
     MAX_PARSE_TURN_BYTES = 16 * 1024;
     MAX_PARSE_TURN_LINES = 192;
@@ -67229,6 +68320,11 @@ var init_terminal_replica_interpreter = __esm({
       // A coalesced write skipped its commit and counts on a queued write to publish.
       #coalescedCommitOwed = false;
       #pendingWrites = null;
+      #unfinishedGroups = /* @__PURE__ */ new Set();
+      #backlog;
+      #skippedOutput = new SkippedOutput();
+      /** Output since the last capture was not drawn. */
+      #undrawnOutput = false;
       #widgetGate = false;
       // kitty graphics: images outlive reseeds; the scanner owns split APCs.
       #kittyScanner = new KittyApcScanner();
@@ -67275,6 +68371,11 @@ var init_terminal_replica_interpreter = __esm({
         this.#onNativeReseedRequired = options.onNativeReseedRequired;
         this.#onFault = options.onFault;
         this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
+        this.#backlog = new OutputBacklog(
+          () => this.#scheduler.nowMs(),
+          (action) => !this.#closed && !this.#needsSeed && (options.onBehind?.(action) ?? false),
+          options.backlogBudget
+        );
         this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
         this.#backendFactory = options.backendFactory ?? createXtermTerminalInterpreterBackend;
         this.#backend = this.#backendFactory({
@@ -67306,11 +68407,13 @@ var init_terminal_replica_interpreter = __esm({
         if (operation.type === "write") {
           const data = operation.data.slice();
           const trace = operation.trace ?? null;
-          if (this.#pendingWrites && (this.#pendingWrites.trace?.traceId ?? null) !== (trace?.traceId ?? null))
+          const skipped = operation.effectsOnly === true;
+          if (this.#pendingWrites && ((this.#pendingWrites.trace?.traceId ?? null) !== (trace?.traceId ?? null) || this.#pendingWrites.skipped !== skipped))
             this.#flushWrites();
           const group = this.#pendingWrites ??= {
             entries: [],
             bytes: 0,
+            skipped,
             scheduled: false,
             flushQueued: false,
             trace
@@ -67319,29 +68422,40 @@ var init_terminal_replica_interpreter = __esm({
             group.entries.push({ data, offset: 0, resolve: resolve47, reject: reject4 });
             group.bytes += data.length;
           });
+          this.#unfinishedGroups.add(group);
           if (!group.scheduled && !group.flushQueued) {
             group.flushQueued = true;
             this.#scheduler.microtask(() => this.#scheduleWriteGroup(group));
           }
+          this.#backlog.arrived(data.length);
           return promise;
         }
         this.#flushWrites();
+        if (operation.type === "reseed" && (operation.cut && !operation.cut.drawsQueue || this.#backlog.bytes > (operation.cut ? BACKLOG_AGE_MIN_BYTES : BACKLOG_PANE_BYTES)))
+          for (const group of this.#unfinishedGroups) group.skipped = true;
         const admitted = operation.type === "reseed" ? {
           ...operation,
           chunks: operation.chunks.map((chunk) => Uint8Array.from(chunk)),
           ...operation.captureChunks ? { captureChunks: operation.captureChunks.map((chunk) => Uint8Array.from(chunk)) } : {}
         } : operation;
-        return this.#append(admitted);
+        const applied = this.#append(admitted);
+        if (operation.type === "reseed") {
+          const settled = () => this.#backlog.skipped();
+          void applied.then(settled, settled);
+        }
+        return applied;
       }
       /**
        * #873: prepend the older history rows of a piece read from tmux, in order
        * with the writes queued before it. True when the rows were prepended and a
        * new revision published; false when the piece does not fit the replica as
        * it is at that point of the stream (see the backend's prependNativeHistory).
+       * `onPrepended` gets what was published before it, just before the update that
+       * only adds the piece's rows.
        */
-      prependNativeHistory(piece) {
+      prependNativeHistory(piece, onPrepended) {
         this.#flushWrites();
-        const run = this.#tail.then(() => this.#applyHistoryPiece(piece));
+        const run = this.#tail.then(() => this.#applyHistoryPiece(piece, onPrepended));
         this.#tail = run.then(
           () => void 0,
           () => void 0
@@ -67359,6 +68473,14 @@ var init_terminal_replica_interpreter = __esm({
       /** #873: the most history rows the replica holds; the backfill stops there. */
       historyRowCap() {
         return this.#historyRowCap;
+      }
+      /** Output received and not yet parsed. */
+      queuedBytes() {
+        return this.#backlog.bytes;
+      }
+      /** tmux's state could not be read or placed; the queue is parsed on. */
+      skipRefused() {
+        this.#backlog.refused();
       }
       whenIdle() {
         this.#flushWrites();
@@ -67462,22 +68584,39 @@ var init_terminal_replica_interpreter = __esm({
               throw new Error("Native bootstrap requires a compatible interpreter");
             const captured = operation.captureChunks ?? operation.chunks;
             let nextCaptured = 0;
+            const shifts = paintCapturedTabs && captured.some((chunk) => chunk.includes(14));
+            if (shifts) await this.#writeToBackend(replacement, "\x1B)0");
             let reconstructed = false;
             for (const chunk of operation.chunks) {
               const fromCapture = paintCapturedTabs && nextCaptured < captured.length && Buffer.compare(chunk, captured[nextCaptured]) === 0;
               if (fromCapture) nextCaptured += 1;
               if (fromCapture && chunk.includes(9)) {
                 reconstructed = true;
-                await this.#writeStockCapture(replacement, chunk);
+                await this.#writeStockCapture(replacement, chunk, operation.cut?.tabs ?? null);
               } else await this.#writeToBackend(replacement, chunk);
+              if (operation.cut) await this.#nextParseTurn(replacement);
             }
+            if (shifts) await this.#writeToBackend(replacement, "\x0f\x1B)B");
             seedReconstructed = reconstructed;
             if (operation.wraparound !== void 0)
               replacement.setAuthoritativeWraparound(operation.wraparound);
             if (operation.observedModes) replacement.setAuthoritativeModes(operation.observedModes);
             replacement.setAuthoritativeCursor(operation.cursor.x, operation.cursor.y);
+            if (operation.cut) {
+              replacement.inheritParserState?.(this.#backend, {
+                ...operation.cut,
+                savedCursorMoved: this.#skippedOutput.savedCursorMoved
+              });
+              if (!operation.native && (operation.historySize ?? 0) > operation.cut.historyRows)
+                replacement.setHistorySize?.(operation.historySize);
+            }
             if (nativeCols !== operation.cols || nativeRows !== operation.rows)
               replacement.resize(operation.cols, operation.rows);
+            if (!operation.native && (operation.historySize ?? 0) > (operation.historyRows ?? Infinity))
+              replacement.setHistorySize?.(operation.historySize);
+            replacement.startHistoryCollection?.();
+            await this.#prepareHistory(replacement);
+            if (operation.cut?.drawsQueue && this.#coalescedCommitOwed) this.#commit(false);
             if (operation.validateBeforeCommit && !operation.validateBeforeCommit()) {
               replacement.dispose();
               operation.onInvalidated?.();
@@ -67487,17 +68626,24 @@ var init_terminal_replica_interpreter = __esm({
             replacement.dispose();
             throw error;
           }
+          if (operation.cut) this.#skippedOutput.replaced();
+          else this.#skippedOutput.reset();
           for (const chunk of operation.chunks) {
             this.#admitRaw(chunk);
             this.#observeMarkerBytes(chunk);
           }
-          replacement.startHistoryCollection?.();
           const previous = this.#backend;
           this.#backend = replacement;
           this.#attachKitty(replacement);
           this.#attachClipboard(replacement);
-          const sameGraphicsBasis = operation.bootstrap === "painted-capture" && previous.cols === replacement.cols && previous.rows === replacement.rows && previous.graphicsViewportTop?.() !== void 0 && previous.graphicsViewportTop?.() === replacement.graphicsViewportTop?.() && previous.modes().alternateScreen === replacement.modes().alternateScreen;
-          if (!sameGraphicsBasis) this.#kitty.dropCursorPlacements();
+          const alternate = previous.modes().alternateScreen;
+          const top = previous.graphicsViewportTop?.();
+          const nextTop = replacement.graphicsViewportTop?.();
+          const comparable = operation.bootstrap === "painted-capture" && previous.cols === replacement.cols && previous.rows === replacement.rows && top !== void 0 && nextTop !== void 0 && alternate === replacement.modes().alternateScreen;
+          const drawn = operation.cut?.drawsQueue && !this.#undrawnOutput;
+          this.#undrawnOutput = false;
+          if (comparable && drawn && !alternate) this.#kitty.moveCursorPlacements(nextTop - top);
+          else if (!comparable || operation.cut || top !== nextTop) this.#kitty.dropCursorPlacements();
           this.#nativeReseedRequested = false;
           this.#seedOrdinal += 1;
           this.#reconstructedSeed = seedReconstructed ? this.#seedOrdinal : null;
@@ -67568,17 +68714,22 @@ var init_terminal_replica_interpreter = __esm({
         this.#backend.dispose();
         this.#emit(update);
       }
-      #applyHistoryPiece(piece) {
+      #applyHistoryPiece(piece, onPrepended) {
         if (this.#closed || this.#needsSeed || this.#nativeReseedRequested || this.#pendingResize !== null || this.#backend.requiresNativeReseed() || // A synchronized update publishes nothing until it ends.
-        this.#backend.modes().synchronizedOutput || !this.#backend.prependNativeHistory?.(piece))
+        this.#backend.modes().synchronizedOutput)
           return false;
+        if (this.#coalescedCommitOwed) this.#commit(false);
+        const held = this.#snapshot;
+        if (!this.#backend.prependNativeHistory?.(piece)) return false;
+        onPrepended?.(held);
         this.#kitty.dropCursorPlacements();
         this.#commit(false);
         this.#publishGraphics();
         return true;
       }
       async #write(data, continuedTrace, hasBacklog = () => false) {
-        if (this.#closed || this.#nativeReseedRequested) return;
+        if (this.#closed) return;
+        if (this.#nativeReseedRequested) return this.#skip(data);
         const trace = continuedTrace;
         this.#admitRaw(data);
         this.#stats.parseBatches += 1;
@@ -67586,17 +68737,20 @@ var init_terminal_replica_interpreter = __esm({
         const scanned = this.#kittyScanner.scan(data);
         for (const command4 of scanned.commands) this.#kittyPending.set(command4.marker, command4);
         const parseStarted = this.#observability.enabled ? this.#observability.nowMicros() : 0;
-        if (scanned.forward.byteLength === 0) {
+        const forward = this.#skippedOutput.resume(scanned.forward);
+        if (forward.byteLength === 0) {
           if (this.#coalescedCommitOwed && !hasBacklog() && !this.#backend.modes().synchronizedOutput) {
             this.#commit(false, this.#pendingWriteDirty ?? void 0, trace);
             this.#publishGraphics();
           }
           return;
         }
-        for (let offset = 0; offset < scanned.forward.length; ) {
-          const end = parseTurnEnd(scanned.forward, offset);
-          if (offset > 0) await this.#nextParseTurn();
-          await this.#writeToBackend(this.#backend, scanned.forward.subarray(offset, end));
+        for (let offset = 0; offset < forward.length; ) {
+          const end = parseTurnEnd(forward, offset);
+          if (offset > 0) await this.#nextParseTurn(this.#backend);
+          const turn = forward.subarray(offset, end);
+          await this.#writeToBackend(this.#backend, turn);
+          this.#skippedOutput.observe(turn, this.#backend.parserAtGround?.() ?? false);
           offset = end;
           const dirty = this.#backend.dirtyRange();
           const pending = this.#pendingWriteDirty;
@@ -67647,21 +68801,41 @@ var init_terminal_replica_interpreter = __esm({
        * starts a write on a 1 ms timer unless told not to; that wait, once a turn,
        * would cost a flood more than the parsing.
        */
-      async #nextParseTurn() {
+      async #nextParseTurn(backend2) {
         const yieldTask = this.#scheduler.yieldTask;
         if (!yieldTask) return;
         await new Promise((resolve47) => yieldTask(resolve47));
-        this.#backend.prioritizeNextWrite();
+        backend2.prioritizeNextWrite();
+      }
+      /** Output tmux's next state already holds: only its effects still happen. */
+      async #skip(data) {
+        if (this.#closed) return;
+        this.#pendingRaw = [];
+        this.#pendingRawBytes = 0;
+        this.#rawContinuityLost = true;
+        this.#undrawnOutput = true;
+        this.#observeMarkerBytes(data);
+        const scanned = this.#kittyScanner.scan(data);
+        for (const command4 of scanned.commands) this.#kittyPending.set(command4.marker, command4);
+        const effects = this.#skippedOutput.skip(scanned.forward);
+        for (let offset = 0; offset < effects.length; ) {
+          const end = parseTurnEnd(effects, offset);
+          if (offset > 0) await this.#nextParseTurn(this.#backend);
+          await this.#writeToBackend(this.#backend, effects.subarray(offset, end));
+          offset = end;
+        }
+        this.#pendingWriteDirty = void 0;
+        const yieldTask = this.#scheduler.yieldTask;
+        if (yieldTask) await new Promise((resolve47) => yieldTask(resolve47));
       }
       /**
        * Reads a large commit's history rows ahead of it, over several turns. The
-       * operation queue waits for this write, so nothing changes the backend or
+       * operation queue waits for this operation, so nothing changes the backend or
        * the snapshot meanwhile; readers keep seeing the last published state.
        * Null, without a turn, when the commit is small: a keystroke's echo never
        * waits here.
        */
-      #prepareHistory() {
-        const backend2 = this.#backend;
+      #prepareHistory(backend2 = this.#backend) {
         const yieldTask = this.#scheduler.yieldTask;
         if (!backend2.prepareHistory || !yieldTask) return null;
         const turn = () => {
@@ -67696,10 +68870,11 @@ var init_terminal_replica_interpreter = __esm({
       /**
        * Replay one stock `capture-pane -e` chunk. tmux stores a tab as one wide
        * cell and prints it as a single HT, without its width. Blank the cells up
-       * to the next default tab stop instead (ECH, then CUF): that is the cell tmux
-       * made when the tab was written at this column, and erased cells take the
-       * rendition the capture set for it, as tmux's blank tab cell does. tmux never
-       * tabs into the last column (`input_c0_dispatch`).
+       * to the next tab stop instead (ECH, then CUF): the pane's own stops when
+       * known, else the default ones. That is the cell tmux made when the tab was
+       * written at this column, and erased cells take the rendition the capture
+       * set for it, as tmux's blank tab cell does. tmux never tabs into the last
+       * column (`input_c0_dispatch`).
        * Where this differs from tmux: a row edited after its tab was written
        * (insert or delete character) or written under custom tab stops is columns
        * off in that row. A line reflowed by a resize is worse: tmux keeps the tab
@@ -67708,14 +68883,15 @@ var init_terminal_replica_interpreter = __esm({
        * until that output scrolls away or is redrawn. The owner accepts the
        * resulting difference in history length (`reconstructedSeed`).
        */
-      async #writeStockCapture(backend2, chunk) {
+      async #writeStockCapture(backend2, chunk, tabs) {
         let start3 = 0;
         for (; ; ) {
           const tab = chunk.indexOf(9, start3);
           if (tab < 0) break;
           if (tab > start3) await this.#writeToBackend(backend2, chunk.subarray(start3, tab));
           const column = backend2.graphicsCursor().x;
-          const stop3 = Math.min(backend2.cols - 1, (Math.floor(column / 8) + 1) * 8);
+          const next = tabs ? tabs.find((stop4) => stop4 > column) ?? backend2.cols : (Math.floor(column / 8) + 1) * 8;
+          const stop3 = Math.min(backend2.cols - 1, next);
           if (stop3 > column)
             await this.#writeToBackend(backend2, `\x1B[${stop3 - column}X\x1B[${stop3 - column}C`);
           start3 = tab + 1;
@@ -68039,12 +69215,16 @@ var init_terminal_replica_interpreter = __esm({
               }
               group.entries.splice(0, completed.length);
               group.bytes -= length;
+              this.#backlog.left(length);
+              this.#backlog.check();
               try {
-                await this.#write(
-                  data,
-                  group.trace,
-                  () => group.entries.length > 0 || this.#pendingWrites !== null && this.#pendingWrites !== group && this.#pendingWrites.trace === null
-                );
+                if (group.skipped) await this.#skip(data);
+                else
+                  await this.#write(
+                    data,
+                    group.trace,
+                    () => group.entries.length > 0 || this.#pendingWrites !== null && this.#pendingWrites !== group && this.#pendingWrites.trace === null
+                  );
               } catch (error) {
                 for (const entry of completed) entry.reject(error);
                 throw error;
@@ -68054,9 +69234,11 @@ var init_terminal_replica_interpreter = __esm({
           } catch (error) {
             for (const entry of group.entries) entry.reject(error);
             group.entries.length = 0;
+            this.#backlog.left(group.bytes);
             group.bytes = 0;
             throw error;
           } finally {
+            this.#unfinishedGroups.delete(group);
             if (this.#pendingWrites === group) this.#pendingWrites = null;
           }
         });
@@ -68093,7 +69275,7 @@ function layoutLeaseEqual(left, right) {
 function diagnosticInteger(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
-var PARK_AFTER_MS, BACKFILL_FIRST_RETRY_MS, BACKFILL_MAX_RETRY_MS, BACKFILL_MAX_FAILURES, BACKFILL_ALTERNATE_WAIT_MS, SessionRuntimeTerminalReplicaOwner;
+var PARK_AFTER_MS, NATIVE_CUT_TRIES, BACKFILL_FIRST_RETRY_MS, BACKFILL_MAX_RETRY_MS, BACKFILL_MAX_FAILURES, BACKFILL_ALTERNATE_WAIT_MS, SessionRuntimeTerminalReplicaOwner;
 var init_terminal_replica_owner = __esm({
   "packages/daemon/src/terminal/session-runtime/terminal-replica-owner.ts"() {
     "use strict";
@@ -68105,11 +69287,13 @@ var init_terminal_replica_owner = __esm({
     init_layout_content_rows();
     init_native_grid_capture();
     init_src3();
+    init_output_backlog();
     init_native_grid_projection();
     init_terminal_replica_interpreter();
     init_runtime_scheduler();
     init_runtime_observability();
     PARK_AFTER_MS = 1e4;
+    NATIVE_CUT_TRIES = 3;
     BACKFILL_FIRST_RETRY_MS = 250;
     BACKFILL_MAX_RETRY_MS = 4e3;
     BACKFILL_MAX_FAILURES = 16;
@@ -68125,6 +69309,7 @@ var init_terminal_replica_owner = __esm({
         this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
         this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
         this.#takeOutputTrace = options.takeOutputTrace;
+        this.#backlogBudget = options.backlogBudget ?? daemonOutputBacklog;
         this.#interpreter = new TerminalReplicaInterpreter({
           generation,
           workspaceName: session,
@@ -68137,20 +69322,28 @@ var init_terminal_replica_owner = __esm({
           observability: options.observability,
           ...options.historyRowCap !== void 0 ? { historyRowCap: options.historyRowCap } : {},
           onFault: (error) => this.#supervise(Promise.reject(error), "output"),
+          backlogBudget: this.#backlogBudget,
+          onBehind: (action) => {
+            const upstream = this.#upstream;
+            if (!upstream || this.#disposed || this.#parked || this.#recapturing()) return false;
+            if (action === "skip") return this.#requestCut("skip");
+            upstream.reseed("parser-behind");
+            return true;
+          },
           onNativeReseedRequired: () => {
             if (this.#disposed || this.#reseed || this.#waitingForGeometryCapture) return;
             this.#waitingForGeometryCapture = true;
             this.#historyAnchors.invalidate();
             this.#cancelBackfill();
-            this.#supervise(
-              this.#start.then(() => {
-                if (!this.#disposed && this.#waitingForGeometryCapture)
-                  this.#upstream?.reseed("native-recapture");
-              })
-            );
+            this.#nativeCutTries = NATIVE_CUT_TRIES;
+            this.#supervise(this.#start.then(() => this.#recaptureNative()));
           },
           onUpdate: (update, trace) => {
-            this.#historyAnchors.observe(update);
+            this.#historyAnchors.observe(
+              update,
+              update.type === "terminal.seed" ? this.#heldBeforeHistory : this.#heldBeforePiece
+            );
+            this.#heldBeforePiece = null;
             this.#publishedIncarnation = update.incarnation;
             if (update.type === "terminal.seed") {
               this.#bootstrapped = true;
@@ -68232,6 +69425,22 @@ var init_terminal_replica_owner = __esm({
       #bootstrapped = false;
       #publishedIncarnation = null;
       #waitingForGeometryCapture = false;
+      /** The parser asked for that capture: tries left without a pause, or null. */
+      #nativeCutTries = null;
+      /** Cuts asked for and not answered; tmux answers them in order. */
+      #cutsAsked = [];
+      /** History rows that may fit in one capture; fewer after one was too large. */
+      #historyRowsLimit = Number.POSITIVE_INFINITY;
+      /** When the last skip left history in tmux that is still to be read, or null. */
+      #historyOwedSince = null;
+      /** Someone reads that history now. */
+      #historyWanted = false;
+      /** What the pane showed before a capture that only reads more history. */
+      #heldBeforeHistory = null;
+      /** The same for the next patch, when it only adds a backfill piece's rows. */
+      #heldBeforePiece = null;
+      #lastOutputAt = 0;
+      #backlogBudget;
       #historyTimer = null;
       #historyChecking = false;
       #historyDirty = false;
@@ -68262,6 +69471,7 @@ var init_terminal_replica_owner = __esm({
       captureHistoryAnchor(proof, historyIndex) {
         if (this.#disposed || this.#stale || this.#reseed || this.#waitingForGeometryCapture)
           return { status: "unavailable" };
+        this.wantHistory();
         return this.#historyAnchors.capture(proof, historyIndex);
       }
       resolveHistoryAnchor(proof, token2) {
@@ -68301,6 +69511,7 @@ var init_terminal_replica_owner = __esm({
         const initial = this.#interpreter.currentSeed();
         if (!initial || this.#stale || this.#reseed || this.#waitingForGeometryCapture)
           return { status: "changed" };
+        this.wantHistory();
         if (this.#interpreter.omittedHistory() > 0) return { status: "mismatch" };
         const epoch = this.#subscriptionEpoch;
         const captured = await upstream.captureNativeBacking();
@@ -68352,6 +69563,7 @@ var init_terminal_replica_owner = __esm({
             listener(seed, null);
           } catch {
           }
+          this.wantHistory();
           this.#unpark();
         } catch (error) {
           this.#listeners.delete(listener);
@@ -68493,18 +69705,124 @@ var init_terminal_replica_owner = __esm({
           if (this.#historyDirty) this.#scheduleHistoryCheck();
         }
       }
-      #observePane(event) {
+      #requestCut(purpose) {
+        const cap = Math.min(this.#interpreter.historyRowCap(), this.#historyRowsLimit);
+        const few = purpose === "skip" && !this.#historyWanted;
+        const rows = few ? Math.min(BACKLOG_SKIP_HISTORY_ROWS, cap) : cap;
+        const asked = this.#upstream?.requestStreamCut?.(rows) ?? false;
+        if (asked) this.#cutsAsked.push({ purpose, rows });
+        return asked;
+      }
+      /**
+       * Someone opens the pane or reads back in it. Rows that a skip left in tmux
+       * are fetched now, not when the pane is quiet: until then the history would
+       * end early, and nothing would say so.
+       */
+      wantHistory() {
+        if (this.#historyOwedSince === null || this.#historyWanted || this.#disposed) return;
+        this.#historyWanted = true;
+        if (!this.#backfillTimer) return;
+        this.#backfillTimer.cancel();
+        this.#backfillTimer = null;
+        void this.#askForHistory(this.#backfillToken);
+      }
+      /** After a flood: the whole history once, which the skips left in tmux. */
+      #askForSkippedHistory(token2, skippedAt) {
+        const now = this.#scheduler.nowMs();
+        const over = this.#historyWanted || this.#interpreter.queuedBytes() === 0 && (now - this.#lastOutputAt >= BACKLOG_QUIET_MS || now - skippedAt >= BACKLOG_KEPT_UP_MS);
+        if (over && this.#cutsAsked.length === 0 && this.#backlogBudget.takeHistoryTurn(now))
+          this.#requestCut("history");
+        this.#backfillTimer?.cancel();
+        this.#backfillTimer = this.#scheduler.timer(
+          () => {
+            this.#backfillTimer = null;
+            void this.#askForHistory(token2);
+          },
+          this.#historyWanted ? BACKLOG_RETRY_MS : BACKLOG_QUIET_MS
+        );
+      }
+      /**
+       * The parser cannot go on without a capture. Prefer one at an exact place in
+       * the output: for a pausing one tmux discards the output it has not sent,
+       * and a copy in it would be lost.
+       */
+      #recaptureNative() {
+        if (this.#disposed || !this.#waitingForGeometryCapture || this.#reseed) return;
+        if (this.#cutsAsked.length > 0) return;
+        if (this.#nativeCutTries) {
+          this.#nativeCutTries -= 1;
+          if (this.#requestCut("parser")) return;
+        }
+        this.#nativeCutTries = null;
+        this.#upstream?.reseed("native-recapture");
+      }
+      /** The replica waits for a capture, or is older than tmux until one lands. */
+      #recapturing() {
+        return this.#stale || this.#reseed !== null || this.#waitingForGeometryCapture;
+      }
+      /** Wide rows can make a capture too large (#872): the newest that fit will do. */
+      #askForLessHistory(rows) {
+        if (rows > BACKLOG_SKIP_HISTORY_ROWS)
+          this.#historyRowsLimit = Math.max(BACKLOG_SKIP_HISTORY_ROWS, Math.floor(rows / 2));
+        else {
+          this.#historyOwedSince = null;
+          this.#historyWanted = false;
+        }
+      }
+      /** Every write queued so far is in the cut; the next delta continues it. */
+      #observeCut(cut, failed, unavailable = false) {
+        const asked = this.#cutsAsked.shift();
+        const purpose = asked?.purpose;
+        if (this.#disposed) return;
+        if (failed && asked) this.#askForLessHistory(asked.rows);
+        const forParser = this.#nativeCutTries !== null && !this.#stale && this.#reseed === null;
+        if (!cut || this.#recapturing() && !forParser) {
+          if (purpose === "skip") this.#interpreter.skipRefused();
+          if (purpose === "history" && unavailable && !this.#recapturing())
+            this.#upstream?.reseed("history-gap");
+          if (forParser) this.#scheduler.timer(() => this.#recaptureNative(), BACKLOG_RETRY_MS);
+          return;
+        }
+        const data = cut.seed.data;
+        const pieces = [];
+        for (let start3 = 0; start3 < data.length && !cut.seed.native; ) {
+          const end = parseTurnEnd(data, start3);
+          pieces.push(data.subarray(start3, end));
+          start3 = end;
+        }
+        const history = purpose === "history";
+        this.#observePane(cut.reset, cut, history);
+        if (cut.seed.native) this.#observePane(cut.seed);
+        else for (const piece of pieces) this.#observePane({ type: "seed", data: piece });
+        this.#observePane(cut.cursor, cut, history);
+        if (purpose === "skip" && !cut.seed.native && (cut.cursor.historySize ?? 0) > cut.historyRows)
+          this.#historyOwedSince = this.#scheduler.nowMs();
+        else this.#historyWanted = false;
+      }
+      /** `history`: a cut that only reads more of what the pane already shows. */
+      #observePane(event, cut, history = false) {
+        if (event.type === "cut") {
+          this.#observeCut(event.cut, event.failed === true, event.unavailable === true);
+          return;
+        }
         if (event.type === "history") {
           this.#observeHistoryPiece(event.piece);
           return;
         }
         if (event.type === "delta") {
           this.#historyDirty = true;
+          this.#lastOutputAt = this.#scheduler.nowMs();
           this.#scheduleHistoryCheck();
         }
         if (event.type === "reset") {
-          this.#historyAnchors.invalidate();
+          if (!history) {
+            this.#historyAnchors.invalidate();
+            this.#historyRowsLimit = Number.POSITIVE_INFINITY;
+          }
+          this.#heldBeforeHistory = null;
           this.#cancelBackfill();
+          this.#historyOwedSince = null;
+          this.#historyDirty = true;
           this.#reseed = {
             nativeCols: event.cols,
             nativeRows: event.rows,
@@ -68515,7 +69833,14 @@ var init_terminal_replica_owner = __esm({
             trace: this.#consumeOutputTrace()
           };
         } else if (event.type === "seed" || event.type === "delta") {
-          if (this.#waitingForGeometryCapture && !this.#reseed) return;
+          if (this.#waitingForGeometryCapture && !this.#reseed) {
+            if (event.type === "delta")
+              this.#supervise(
+                this.#interpreter.enqueue({ type: "write", data: event.data, effectsOnly: true }),
+                "output"
+              );
+            return;
+          }
           if (this.#reseed) {
             if (event.type === "seed" && event.requiresNativeRecapture)
               this.#reseed.requiresNativeRecapture = true;
@@ -68536,6 +69861,7 @@ var init_terminal_replica_owner = __esm({
             );
         } else if (event.type === "cursor") {
           this.#waitingForGeometryCapture = false;
+          this.#nativeCutTries = null;
           const reseed = this.#reseed;
           this.#reseed = null;
           if (reseed && !this.#parked) this.#stale = false;
@@ -68552,6 +69878,7 @@ var init_terminal_replica_owner = __esm({
               native: reseed.native,
               historyLimit: event.historyLimit,
               historySize: event.historySize,
+              historyRows: event.historyRows,
               trace: reseed.trace,
               // tmux can retain an offscreen x after a non-reflow width shrink
               // (screen_resize_cursor), as well as x === cols for wrap pending.
@@ -68560,8 +69887,19 @@ var init_terminal_replica_owner = __esm({
               cursor: { x: event.x, y: event.y },
               wraparound: event.wraparound,
               observedModes: event.observedModes,
+              ...cut ? {
+                cut: {
+                  tabs: cut.tabs,
+                  synchronizedOutput: cut.synchronizedOutput,
+                  historyRows: cut.historyRows,
+                  drawsQueue: history
+                }
+              } : {},
               bootstrap: "painted-capture",
-              validateBeforeCommit: () => this.#leaseIsCurrent(lease, reseed.subscriptionEpoch),
+              validateBeforeCommit: () => {
+                if (history) this.#heldBeforeHistory = this.#interpreter.currentSnapshot();
+                return this.#leaseIsCurrent(lease, reseed.subscriptionEpoch);
+              },
               onInvalidated: () => this.#retryReseedOrFault(
                 "terminal reseed layout lease crossed",
                 reseed,
@@ -68617,12 +69955,17 @@ var init_terminal_replica_owner = __esm({
           return;
         const omitted = this.#interpreter.omittedHistory();
         const upstream = this.#upstream;
-        if (omitted <= 0 || !upstream?.requestNativeHistory) return;
+        if (omitted <= 0 || !upstream) return;
         const snapshot2 = this.#interpreter.currentSnapshot();
         if (snapshot2.modes.alternateScreen) {
           this.#retryBackfill(token2, false);
           return;
         }
+        if (this.#historyOwedSince !== null) {
+          this.#askForSkippedHistory(token2, this.#historyOwedSince);
+          return;
+        }
+        if (!upstream.requestNativeHistory) return;
         const room = this.#interpreter.historyRowCap() - snapshot2.history.length;
         if (room <= 0) return;
         const sent = upstream.requestNativeHistory({
@@ -68641,7 +69984,9 @@ var init_terminal_replica_owner = __esm({
           return;
         }
         this.#supervise(
-          this.#interpreter.prependNativeHistory(piece).then((applied) => {
+          this.#interpreter.prependNativeHistory(piece, (held) => {
+            this.#heldBeforePiece = held;
+          }).then((applied) => {
             if (token2 !== this.#backfillToken) return;
             if (applied) {
               this.#backfillFailures = 0;
@@ -69331,7 +70676,7 @@ function logDeliveryFault(client, reason, cause) {
     workspace: client.deliveryWorkspaceName
   });
 }
-var MAX_CANONICAL_REVISIONS, MAX_RAW_JOURNAL_BYTES, MAX_REPRESENTATION_CACHE_ENTRIES, MAX_REPRESENTATION_CACHE_BYTES, MAX_CLIENTS, HISTORY_FRAME_MAX_BYTES, MAX_PANES, MAX_PENDING_CANONICAL_CELLS, MAX_CONNECTIONS, BACKGROUND_CADENCE_MS, TERMINAL_DELIVERY_CONNECTION_UNACKED_BYTES, TERMINAL_DELIVERY_CONNECTION_HOLD_MS, TERMINAL_DELIVERY_CONNECTION_CONGESTED_MS, TERMINAL_DELIVERY_RESUME_HOLD_MS, TERMINAL_DELIVERY_MAX_RESUME_BASES, TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL, TERMINAL_DELIVERY_MAX_RESUME_BYTES, TERMINAL_DELIVERY_PROOF_CELLS, TERMINAL_DELIVERY_MAX_PATCH_CELLS, DeferredProjectionEncoding, DeferredSeedEncoding, ExactSemanticRepresentationSelectionError, TerminalDeliveryRepresentationSelectionError, TerminalDeliveryPreaccountLimitError, SessionRuntimeTerminalDeliveryHub;
+var MAX_CANONICAL_REVISIONS, MAX_RAW_JOURNAL_BYTES, MAX_REPRESENTATION_CACHE_ENTRIES, MAX_REPRESENTATION_CACHE_BYTES, MAX_CLIENTS, HISTORY_FRAME_MAX_BYTES, MAX_PANES, MAX_OPEN_PANES, MAX_PENDING_CANONICAL_CELLS, MAX_CONNECTIONS, BACKGROUND_CADENCE_MS, TERMINAL_DELIVERY_CONNECTION_UNACKED_BYTES, TERMINAL_DELIVERY_CONNECTION_HOLD_MS, TERMINAL_DELIVERY_CONNECTION_CONGESTED_MS, TERMINAL_DELIVERY_RESUME_HOLD_MS, TERMINAL_DELIVERY_MAX_RESUME_BASES, TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL, TERMINAL_DELIVERY_MAX_RESUME_BYTES, TERMINAL_DELIVERY_PROOF_CELLS, TERMINAL_DELIVERY_MAX_PATCH_CELLS, DeferredProjectionEncoding, DeferredSeedEncoding, ExactSemanticRepresentationSelectionError, TerminalDeliveryRepresentationSelectionError, TerminalDeliveryPreaccountLimitError, SessionRuntimeTerminalDeliveryHub;
 var init_terminal_delivery_hub = __esm({
   "packages/daemon/src/terminal/session-runtime/terminal-delivery-hub.ts"() {
     "use strict";
@@ -69354,6 +70699,7 @@ var init_terminal_delivery_hub = __esm({
     MAX_CLIENTS = 64;
     HISTORY_FRAME_MAX_BYTES = 128 * 1024;
     MAX_PANES = 32;
+    MAX_OPEN_PANES = 3;
     MAX_PENDING_CANONICAL_CELLS = 1e6;
     MAX_CONNECTIONS = MAX_CLIENTS * MAX_PANES;
     BACKGROUND_CADENCE_MS = 100;
@@ -69486,7 +70832,10 @@ var init_terminal_delivery_hub = __esm({
         this.#pendingClients.set(key2, { clientId, paneId: semanticPaneId3 });
         try {
           let pane;
+          let tried = 0;
           do {
+            if (tried++ === MAX_OPEN_PANES)
+              throw new Error("Terminal pane kept ending while it was opened");
             pane = initialVisibility === "hidden" ? this.#paneFor(semanticPaneId3) : await this.#ensurePane(semanticPaneId3);
           } while (this.#panes.get(semanticPaneId3) !== pane && !this.#closed);
           if (this.#closed) throw new Error("Terminal delivery hub is closed");
@@ -69553,6 +70902,7 @@ var init_terminal_delivery_hub = __esm({
           client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
           this.#schedule(client);
           this.#recordDeliveryStatus(client, pane);
+          this.#wantHistory(client);
           return {
             negotiation,
             closed,
@@ -69581,6 +70931,7 @@ var init_terminal_delivery_hub = __esm({
                 this.#cancelEncoding(client);
               if (client.visibility === "visible" || client.visibility === "background")
                 this.#schedule(client);
+              this.#wantHistory(client);
               this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
             },
             close: async () => this.#closeClient(client),
@@ -69788,6 +71139,7 @@ var init_terminal_delivery_hub = __esm({
         if (visibility === "hidden" || visibility === "frozen") this.#cancelEncoding(client);
         this.#syncSource(client.paneId);
         if (visibility === "visible" || visibility === "background") this.#schedule(client);
+        this.#wantHistory(client);
         this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
       }
       /**
@@ -71394,7 +72746,11 @@ var init_terminal_delivery_hub = __esm({
         }
         client.pendingHistoryRows = parsed.data.maxRows;
         client.revisionSinceHistoryRequest = false;
+        this.#wantHistory(client);
         this.#schedule(client);
+      }
+      #wantHistory(client) {
+        if (client.visibility === "visible") this.#panes.get(client.paneId)?.owner?.wantHistory?.();
       }
       #projectionReceipt(client, input) {
         const receipt = TerminalProjectionReceiptSchemaZ.parse(input);
@@ -86262,6 +87618,8 @@ async function createNativeTmuxServerOwner(options) {
       return sessionRuntimeRegistry.submitAutomationIntent(operationId, intent, authority3);
     },
     workspaceRegistry,
+    /** This server process and the runners fenced to it, for the daemon's chat panes. */
+    tmux: { identity: nativeServerIdentity, run: generationRun, runAsync: generationRunAsync },
     interactionReceipts,
     get interactionObservation() {
       return disposed ? null : interactionObservation;
@@ -87360,6 +88718,7 @@ async function createEmbeddedTmuxServerOwners(options) {
         )
       );
   };
+  let builtForDefault = null;
   let defaultRetired = false;
   let defaultAdopted = false;
   const retireDefault = async (retirement) => {
@@ -87384,6 +88743,17 @@ async function createEmbeddedTmuxServerOwners(options) {
     serverProcessReplaced: tmuxServerProcessReplaced,
     onEvent: (event) => {
       logTmuxServerOwnersEvent(event);
+      if (event.type === "owner-created" && builtForDefault !== null && builtForDefault.generation === event.generation) {
+        try {
+          options.onDefaultServerOwner?.(builtForDefault);
+        } catch (error) {
+          logger.warn("tmux-server-owners", "the daemon's chats could not follow its server", {
+            serverId: event.serverId,
+            generation: event.generation,
+            error: error instanceof Error ? error.message : String(error)
+          });
+        }
+      }
       if (event.type === "owner-created" || event.type === "owner-retired" && event.trigger !== "owners-disposed") {
         try {
           options.onServersChanged?.();
@@ -87407,6 +88777,7 @@ async function createEmbeddedTmuxServerOwners(options) {
         webSocketUrl: new URL(route, options.webSocketBaseUrl).href
       });
       attachOwner(route, owner);
+      if (registration.serverId === defaultRegistration.serverId) builtForDefault = owner;
       return {
         ...owner,
         dispose: async (retirement) => {
@@ -95738,7 +97109,7 @@ function attachRemoteBridge(server, options) {
           hello = false;
         }
       }
-      if (!hello || !options.isCurrent()) {
+      if (!hello) {
         end();
         ws.close(POLICY, "unexpected frame");
         return;
@@ -95759,7 +97130,7 @@ function attachRemoteBridge(server, options) {
     if (url.split("?", 1)[0] !== REMOTE_BRIDGE_PATH) return;
     const authorized = headerCount(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
     if (!authorized) return reject(socket, 403);
-    if (closed || !options.isCurrent()) return reject(socket, 410);
+    if (closed) return reject(socket, 410);
     if (url !== REMOTE_BRIDGE_PATH || headerCount(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== REMOTE_BRIDGE_SUBPROTOCOL)
       return reject(socket, 400);
     try {
@@ -95919,7 +97290,7 @@ function attachPortForward(server, options) {
     if (path2 !== PORT_FORWARD_PATH) return;
     const authorized = headerCount2(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
     if (!authorized) return reject2(socket, 403);
-    if (closed || !options.enabled() || !options.isCurrent()) return reject2(socket, 410);
+    if (closed || !options.enabled()) return reject2(socket, 410);
     const port = requestedPort(url);
     if (port === null || headerCount2(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== PORT_FORWARD_SUBPROTOCOL)
       return reject2(socket, 400);
@@ -95962,7 +97333,7 @@ function attachPortForward(server, options) {
       socket.once("close", () => {
         if (!entry.ws) target.destroy();
       });
-      if (gone || closed || !options.enabled() || !options.isCurrent()) {
+      if (gone || closed || !options.enabled()) {
         target.destroy();
         return reject2(socket, 410);
       }
@@ -96454,7 +97825,7 @@ function attachChatLane(server, options) {
     };
     const handleFrame = (data, binary) => {
       const frame = parseFrame(data, binary);
-      if (frame === null || !options.isCurrent() || greeted !== (frame.type !== "hello")) {
+      if (frame === null || greeted !== (frame.type !== "hello")) {
         shut(POLICY2, "unexpected frame");
         return;
       }
@@ -96499,7 +97870,7 @@ function attachChatLane(server, options) {
     if (url.split("?", 1)[0] !== CHAT_LANE_PATH) return;
     const authorized = headerCount3(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
     if (!authorized) return reject3(socket, 403);
-    if (closed || !options.isCurrent()) return reject3(socket, 410);
+    if (closed) return reject3(socket, 410);
     if (url !== CHAT_LANE_PATH || headerCount3(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== CHAT_LANE_SUBPROTOCOL)
       return reject3(socket, 400);
     try {
@@ -99484,6 +100855,9 @@ var init_chat_panes = __esm({
         this.tracked.delete(chatId);
         this.respawns.delete(chatId);
       }
+      trackedChats() {
+        return [...this.tracked.keys()];
+      }
       trackedPane(chatId) {
         return this.tracked.get(chatId)?.pane;
       }
@@ -99851,6 +101225,48 @@ import { execFile as execFile16, execFileSync as execFileSync23 } from "node:chi
 import { homedir as homedir6 } from "node:os";
 import { basename as basename19, isAbsolute as isAbsolute30 } from "node:path";
 import { promisify as promisify4 } from "node:util";
+function runOn(slot2) {
+  return (args) => {
+    if (slot2.current === null) throw new Error("no tmux server is running yet");
+    return slot2.current.run(args);
+  };
+}
+function takeUpPanes(options, panes, bindings) {
+  const { service } = options;
+  const log = options.log ?? (() => {
+  });
+  let discovered = [];
+  try {
+    discovered = panes.discover();
+  } catch (error) {
+    log(`chat panes: tmux could not be listed, so no chat was restored: ${String(error)}`);
+  }
+  const taken = [];
+  const commandLine = options.commandLine ?? psCommandLine;
+  for (const found of discovered) {
+    if (service.recordedPane(found.chatId) !== found.pane) {
+      log(`chat pane ${found.pane}: not the pane recorded for ${found.chatId}; left alone`);
+      continue;
+    }
+    if (found.pid !== null && !isPlaceholderFor(commandLine(found.pid), options.cli, found.chatId)) {
+      log(`chat pane ${found.pane}: its process is not the placeholder of ${found.chatId}`);
+      continue;
+    }
+    const session = service.restore({ chatId: found.chatId });
+    if (session === null) {
+      log(`chat pane ${found.pane}: no record of ${found.chatId} on this machine`);
+      continue;
+    }
+    panes.track(found.chatId, found.harness, found.pane);
+    if (found.pid !== null) bindings.bind(found.chatId, found.pid);
+    taken.push({ session, pane: found.pane });
+  }
+  return taken;
+}
+function tmuxAsync(server, args) {
+  if (server.runAsync) return server.runAsync(args);
+  return new Promise((resolve47) => resolve47(server.run(args)));
+}
 async function psAsync(args) {
   try {
     const { stdout } = await execFileAsync2("ps", [...args], { encoding: "utf8", timeout: 2e3 });
@@ -99945,6 +101361,7 @@ async function startChatRuntime(options) {
       service: options.service,
       socketPath: defaultChatSocketPath(),
       run: options.run,
+      ...options.serverIdentity !== void 0 && { serverIdentity: options.serverIdentity },
       ...options.runAsync && { runAsync: options.runAsync },
       cli: options.cli ?? resolveCliCommand(),
       paneEnv,
@@ -99956,7 +101373,7 @@ async function startChatRuntime(options) {
     return null;
   }
 }
-var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, PaneStamps, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync2, SHELL_START_MS, PANE_ENV_KEYS;
+var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, PaneStamps, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync2, SHELL_START_MS, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
@@ -100002,10 +101419,12 @@ var init_chat_runtime = __esm({
       }
     };
     PaneStamps = class {
-      constructor(options) {
+      constructor(options, run) {
         this.options = options;
+        this.run = run;
       }
       options;
+      run;
       stampers = /* @__PURE__ */ new Map();
       start(session, pane) {
         this.stop(session.chatId);
@@ -100013,7 +101432,7 @@ var init_chat_runtime = __esm({
         this.stampers.set(
           session.chatId,
           new ChatAgentStamper({
-            run: this.options.run,
+            run: this.run,
             pane,
             facts: () => {
               const status2 = session.status();
@@ -100044,9 +101463,10 @@ var init_chat_runtime = __esm({
         this.stampers.clear();
       }
     };
+    NO_SERVER = "No tmux server is running yet.";
     REMEMBERED_OPERATIONS = 64;
     ChatRuntime = class _ChatRuntime {
-      constructor(service, panes, socket, options, restored, bindings, stamps) {
+      constructor(service, panes, socket, options, restored, bindings, stamps, server) {
         this.service = service;
         this.panes = panes;
         this.socket = socket;
@@ -100054,6 +101474,7 @@ var init_chat_runtime = __esm({
         this.restored = restored;
         this.bindings = bindings;
         this.stamps = stamps;
+        this.server = server;
       }
       service;
       panes;
@@ -100062,6 +101483,7 @@ var init_chat_runtime = __esm({
       restored;
       bindings;
       stamps;
+      server;
       disposed = false;
       operations = /* @__PURE__ */ new Map();
       /**
@@ -100079,9 +101501,18 @@ var init_chat_runtime = __esm({
         });
         const service = options.service;
         const bindings = new PaneBindings();
-        const stamps = new PaneStamps(options);
+        const server = {
+          current: options.run === null ? null : {
+            identity: options.serverIdentity ?? null,
+            run: options.run,
+            ...options.runAsync && { runAsync: options.runAsync },
+            ...options.workspaces && { workspaces: options.workspaces }
+          }
+        };
+        const run = runOn(server);
+        const stamps = new PaneStamps(options, run);
         const panes = new ChatPaneWatcher({
-          run: options.run,
+          run,
           command: (chatId) => placeholderCommand(options.cli, chatId),
           env: () => options.paneEnv,
           cwd: (chatId) => service.get(chatId)?.cwd ?? homedir6(),
@@ -100098,41 +101529,48 @@ var init_chat_runtime = __esm({
           },
           ...options.watchIntervalMs !== void 0 && { intervalMs: options.watchIntervalMs }
         });
-        let discovered = [];
-        try {
-          discovered = panes.discover();
-        } catch (error) {
-          log(`chat panes: tmux could not be listed, so no chat was restored: ${String(error)}`);
-        }
-        const restored = [];
-        const taken = [];
-        const commandLine = options.commandLine ?? psCommandLine;
-        for (const found of discovered) {
-          if (service.recordedPane(found.chatId) !== found.pane) {
-            log(`chat pane ${found.pane}: not the pane recorded for ${found.chatId}; left alone`);
-            continue;
-          }
-          if (found.pid !== null && !isPlaceholderFor(commandLine(found.pid), options.cli, found.chatId)) {
-            log(`chat pane ${found.pane}: its process is not the placeholder of ${found.chatId}`);
-            continue;
-          }
-          const session = service.restore({ chatId: found.chatId });
-          if (session === null) {
-            log(`chat pane ${found.pane}: no record of ${found.chatId} on this machine`);
-            continue;
-          }
-          panes.track(found.chatId, found.harness, found.pane);
-          if (found.pid !== null) bindings.bind(found.chatId, found.pid);
-          taken.push({ session, pane: found.pane });
-          if (!restored.includes(session)) restored.push(session);
-        }
+        const taken = server.current === null ? [] : takeUpPanes(options, panes, bindings);
+        const restored = [...new Set(taken.map(({ session }) => session))];
         const socket = await startChatViewerSocket({ path: options.socketPath, chats: service });
         for (const { session, pane } of taken) stamps.start(session, pane);
         panes.start();
-        return new _ChatRuntime(service, panes, socket, options, restored, bindings, stamps);
+        return new _ChatRuntime(service, panes, socket, options, restored, bindings, stamps, server);
+      }
+      /**
+       * The daemon's tmux server is now `next`: its first one, or another one in
+       * the old one's place. The chats of another server ended with their panes.
+       * They are let go before anything runs on `next`, where a pane can have the
+       * same id. Then the chats whose panes are on `next` are taken up, as at start.
+       */
+      useServer(next) {
+        if (this.disposed) return;
+        const previous = this.server.current;
+        if (previous !== null && previous.identity !== null && previous.identity === next.identity) {
+          this.server.current = next;
+          return;
+        }
+        const log = this.options.log ?? (() => {
+        });
+        for (const chatId of this.panes.trackedChats()) {
+          this.panes.untrack(chatId);
+          this.bindings.unbind(chatId);
+          this.stamps.stop(chatId);
+          void this.service.close(chatId).catch((error) => {
+            log(`chat ${chatId}: close after its tmux server went away failed: ${String(error)}`);
+          });
+        }
+        this.server.current = next;
+        for (const { session, pane } of takeUpPanes(this.options, this.panes, this.bindings)) {
+          this.stamps.start(session, pane);
+        }
       }
       /** Starts a chat and splits its placeholder pane. A pane that can't be made closes the chat. */
       async createChat(request3) {
+        const server = this.server.current;
+        if (server === null) return { ok: false, stage: "pane", reason: NO_SERVER };
+        return this.createChatOn(server, request3);
+      }
+      async createChatOn(server, request3) {
         const created = await this.service.create({ harness: request3.harness, cwd: request3.cwd });
         if (!created.ok) {
           if (created.session !== null) await this.service.close(created.session.chatId);
@@ -100140,8 +101578,11 @@ var init_chat_runtime = __esm({
         }
         const chatId = created.session.chatId;
         try {
+          if (this.server.current?.identity !== server.identity) {
+            throw new Error("The tmux server was replaced while the chat started.");
+          }
           const pane = createChatPane({
-            run: this.options.run,
+            run: server.run,
             chatId,
             harness: request3.harness,
             target: request3.target,
@@ -100153,7 +101594,7 @@ var init_chat_runtime = __esm({
           });
           if (request3.semanticPaneId !== void 0) {
             try {
-              this.options.run([
+              server.run([
                 "set-option",
                 "-p",
                 "-t",
@@ -100164,7 +101605,7 @@ var init_chat_runtime = __esm({
             } catch (error) {
               if (!("inPlace" in request3.target)) {
                 try {
-                  this.options.run(["kill-pane", "-t", pane.pane]);
+                  server.run(["kill-pane", "-t", pane.pane]);
                 } catch {
                 }
               }
@@ -100214,21 +101655,21 @@ var init_chat_runtime = __esm({
       }
       async createForIntent(intent, operationId) {
         const { target } = intent;
+        const server = this.server.current;
+        if (server === null) throw new ChatPaneCreateError("bad_request", NO_SERVER);
         let workspace = null;
         let targetPane;
         if ("pane" in target) {
           targetPane = target.pane;
         } else {
-          workspace = (this.options.workspaces ?? getDefaultWorkspaceRegistry()).get(
-            target.workspaceName
-          );
+          workspace = (server.workspaces ?? getDefaultWorkspaceRegistry()).get(target.workspaceName);
           if (workspace === null) {
             throw new ChatPaneCreateError(
               "bad_request",
               `There is no workspace ${target.workspaceName}.`
             );
           }
-          targetPane = this.semanticPane(workspace.sessionName, target.semanticPaneId);
+          targetPane = this.semanticPane(server, workspace.sessionName, target.semanticPaneId);
         }
         const factsFormat = [
           "display-message",
@@ -100250,7 +101691,7 @@ var init_chat_runtime = __esm({
         ];
         let facts;
         try {
-          facts = this.options.run(factsFormat).replace(/\n$/u, "").split("	");
+          facts = server.run(factsFormat).replace(/\n$/u, "").split("	");
         } catch {
           throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
         }
@@ -100278,7 +101719,13 @@ var init_chat_runtime = __esm({
           throw new ChatPaneCreateError("bad_request", `Pane ${pane} is a chat already.`);
         }
         if (here) {
-          const busy = await this.settledBusyProgram(foreground, panePid, startCommand, factsFormat);
+          const busy = await this.settledBusyProgram(
+            server,
+            foreground,
+            panePid,
+            startCommand,
+            factsFormat
+          );
           if (busy !== null) {
             throw new ChatPaneCreateError(
               "bad_request",
@@ -100288,7 +101735,7 @@ var init_chat_runtime = __esm({
         }
         const kept = here && paneStamp !== "" ? paneStamp : null;
         const semanticPaneId3 = kept ?? semanticPaneIdForOperation(operationId);
-        const created = await this.createChat({
+        const created = await this.createChatOn(server, {
           harness: intent.harness,
           target: here ? { session, window: window2, pane, inPlace: true } : intent.placement === "window" ? { session, newWindow: true } : { session, window: window2, sourcePane: pane },
           split: intent.placement === "down" ? "down" : "right",
@@ -100317,8 +101764,8 @@ var init_chat_runtime = __esm({
        * itself is never skipped. Every read here is asynchronous (`runAsync`,
        * `execFile`), so the wait never blocks the daemon's other panes.
        */
-      async settledBusyProgram(foreground, panePid, startCommand, format) {
-        let busy = await this.busyProgram(foreground, panePid, startCommand);
+      async settledBusyProgram(server, foreground, panePid, startCommand, format) {
+        let busy = await this.busyProgram(server, foreground, panePid, startCommand);
         if (busy === null) return null;
         const age = this.options.processAgeMs ? this.options.processAgeMs(panePid) : await psAgeMs(panePid);
         if (age === null || age >= SHELL_START_MS) return busy;
@@ -100327,20 +101774,15 @@ var init_chat_runtime = __esm({
           await new Promise((resolve47) => setTimeout(resolve47, 100));
           let facts;
           try {
-            facts = (await this.tmuxAsync(format)).replace(/\n$/u, "").split("	");
+            facts = (await tmuxAsync(server, format)).replace(/\n$/u, "").split("	");
           } catch {
             return busy;
           }
           const [, , , , , now = "", , , pid = "", ...start3] = facts;
           if (pid !== panePid) return busy;
-          busy = await this.busyProgram(now, panePid, start3.join("	"));
+          busy = await this.busyProgram(server, now, panePid, start3.join("	"));
         }
         return busy;
-      }
-      /** A tmux read that never blocks: `runAsync` when the daemon gives one. */
-      tmuxAsync(args) {
-        if (this.options.runAsync) return this.options.runAsync(args);
-        return new Promise((resolve47) => resolve47(this.options.run(args)));
       }
       /**
        * The program that keeps a pane from being idle at its shell, or null.
@@ -100362,12 +101804,12 @@ var init_chat_runtime = __esm({
        * Prompt helpers (a zsh async worker, a helper an rc starts with `&`) are
        * running children too, and must not make a fresh pane busy.
        */
-      async busyProgram(foreground, panePid, startCommand) {
+      async busyProgram(server, foreground, panePid, startCommand) {
         const busy = foreground || "a program";
         let configured = "";
         try {
           configured = basename19(
-            (await this.tmuxAsync(["show-options", "-gqv", "default-shell"])).trim()
+            (await tmuxAsync(server, ["show-options", "-gqv", "default-shell"])).trim()
           );
         } catch {
           configured = "";
@@ -100402,13 +101844,13 @@ var init_chat_runtime = __esm({
        * tmux compares the stamps itself, so a stamp's text never reaches the
        * output: only pane ids do (#922 review).
        */
-      semanticPane(sessionName, semanticPaneId3) {
+      semanticPane(server, sessionName, semanticPaneId3) {
         if (!SEMANTIC_PANE_ID.test(semanticPaneId3)) {
           throw new ChatPaneCreateError("bad_request", `There is no pane ${semanticPaneId3}.`);
         }
         let listing;
         try {
-          listing = this.options.run([
+          listing = server.run([
             "list-panes",
             "-s",
             "-t",
@@ -112233,6 +113675,9 @@ function portForwardEnabled(env) {
   const raw = env.TMUX_IDE_PORT_FORWARD?.trim().toLowerCase();
   return !(raw === "off" || raw === "0" || raw === "false" || raw === "no");
 }
+function chatServerIdentity(server) {
+  return `${server.pid}:${server.startTime}`;
+}
 function daemonPorts(server, canonicalPort = canonicalDaemonPort) {
   const ports = [];
   const address = server.address();
@@ -112647,9 +114092,11 @@ async function startHttpServer({
     paneStreamIssueBackend: paneStreamRuntime.coordinator,
     nativeSurfaceProviderSupported: () => serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces !== void 0,
     nativeSurfaceProviderAvailable: () => serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces?.available === true,
-    remoteBridgeAvailable: () => remoteBridge !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
-    portForwardAvailable: () => portForward !== null && portForwardSwitchedOn && !!localBypassToken && serverOwners.isDefaultCurrent(),
-    chatLaneAvailable: () => chatLane !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
+    // These three belong to the machine, not to one tmux server, so they stay
+    // when the default server is replaced or comes after the daemon.
+    remoteBridgeAvailable: () => remoteBridge !== null && !!localBypassToken,
+    portForwardAvailable: () => portForward !== null && portForwardSwitchedOn && !!localBypassToken,
+    chatLaneAvailable: () => chatLane !== null && !!localBypassToken,
     // `POST /api/v2/uploads` (#900) into `<stateHome>/uploads`, owner bearer only.
     uploads: {},
     applicationShellInventoryBackend: terminalInventoryRuntime,
@@ -112706,19 +114153,16 @@ async function startHttpServer({
   ) : null;
   remoteBridge = attachRemoteBridge(server, {
     ownerToken: localBypassToken ?? null,
-    hub: daemonRemoteClipboardHub,
-    isCurrent: () => serverOwners.isDefaultCurrent()
+    hub: daemonRemoteClipboardHub
   });
   portForward = attachPortForward(server, {
     ownerToken: localBypassToken ?? null,
-    isCurrent: () => serverOwners.isDefaultCurrent(),
     enabled: () => portForwardSwitchedOn,
     reservedPorts: () => daemonPorts(server)
   });
   chatLane = attachChatLane(server, {
     ownerToken: localBypassToken ?? null,
-    chats: chatService,
-    isCurrent: () => serverOwners.isDefaultCurrent()
+    chats: chatService
   });
   const paneStreamBoundary = {
     async close() {
@@ -112951,7 +114395,11 @@ async function startEmbeddedDaemonGeneration(opts) {
     });
     const chatRuntime = await startChatRuntime({
       service: chatService,
-      run: nativeGenerationTmuxRunner,
+      // Without a server yet, onDefaultServerOwner below gives the chats theirs.
+      ...initialNativeServerIdentity ? {
+        run: nativeGenerationTmuxRunner,
+        serverIdentity: chatServerIdentity(initialNativeServerIdentity)
+      } : { run: null },
       // Reads only, on the same server: `here`'s busy check never blocks.
       runAsync: (args) => fleetFactsTmuxRunner(args),
       workspaces: workspaceRegistry,
@@ -113484,6 +114932,12 @@ async function startEmbeddedDaemonGeneration(opts) {
             instanceId
           );
         },
+        onDefaultServerOwner: ({ tmux: tmux8, workspaceRegistry: discovered }) => chatRuntime?.useServer({
+          identity: chatServerIdentity(tmux8.identity),
+          run: tmux8.run,
+          runAsync: (args) => tmux8.runAsync(args),
+          workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) }
+        }),
         localImages,
         environmentId,
         onDefaultScope: async (scope2) => {
@@ -113736,7 +115190,6 @@ async function startEmbeddedDaemonGeneration(opts) {
             const authorityResults = await Promise.allSettled([
               step("terminal-inventory", () => terminalInventoryRuntime.dispose()),
               step("pane-creation", () => workspacePaneCreation.dispose()),
-              step("chats", () => chatRuntime?.dispose()),
               step("workspace-open", () => workspaceOpen.dispose()),
               step("workspace-open-handoff", () => workspaceOpenHandoff?.dispose()),
               step(
@@ -113900,6 +115353,8 @@ async function startEmbeddedDaemonGeneration(opts) {
       await pluginSupervisor?.stop().catch(() => {
       });
       await serverOwners?.dispose();
+      await chatRuntime?.dispose().catch(() => {
+      });
       setFleetFactsTmuxRunner(null);
       setFleetPushSource(null);
       const terminalFailures = [
@@ -114148,6 +115603,7 @@ async function startEmbeddedDaemonGeneration(opts) {
               "tmux-server-owners",
               () => serverOwners?.dispose(restarting ? "generation-restart" : "shutdown")
             );
+            await capture("chats", () => chatRuntime?.dispose());
             await capture("terminal-attachments", async () => {
               failures.push(
                 ...await retireTerminalAttachmentTransport(
@@ -118452,7 +119908,7 @@ function killGuardArgs(server) {
 }
 function killOutcome(result2) {
   if ("stdout" in result2) return result2.stdout.includes("identity-mismatch") ? "mismatch" : "ended";
-  if (NO_SERVER.test(result2.stderr) || /server exited|lost server/u.test(result2.stderr))
+  if (NO_SERVER2.test(result2.stderr) || /server exited|lost server/u.test(result2.stderr))
     return "ended";
   return { error: result2.stderr.trim() || "tmux refused" };
 }
@@ -118584,7 +120040,7 @@ function createUpgradeIo(options) {
           "#{socket_path}	#{pid}	#{start_time}	#{version}"
         ]).split("\n")[0] ?? "";
       } catch (error) {
-        if (NO_SERVER.test(stderrOf(error))) return null;
+        if (NO_SERVER2.test(stderrOf(error))) return null;
         throw new IdeError(`Could not read the server at ${socket}: ${stderrOf(error).trim()}`, {
           code: "SERVER_UNREADABLE",
           exitCode: 1
@@ -118760,7 +120216,7 @@ The restart continues in the background. Log: ${handle.log}`);
         try {
           tmux7(client, at, ["list-sessions", "-F", "#{pid}"]);
         } catch (error) {
-          if (NO_SERVER.test(stderrOf(error))) return true;
+          if (NO_SERVER2.test(stderrOf(error))) return true;
         }
         if (Date.now() > deadline) return false;
         execFileSync26("/bin/sleep", ["0.1"]);
@@ -118794,7 +120250,7 @@ The restart continues in the background. Log: ${handle.log}`);
     nowSec: () => Math.floor(Date.now() / 1e3)
   };
 }
-var UPGRADE_HOLD_SESSION, NO_SERVER, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ;
+var UPGRADE_HOLD_SESSION, NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ;
 var init_io = __esm({
   "packages/daemon/src/tmux-upgrade/io.ts"() {
     "use strict";
@@ -118809,7 +120265,7 @@ var init_io = __esm({
     init_tmux_server_features();
     init_plan();
     UPGRADE_HOLD_SESSION = "_tmux-ide-upgrade";
-    NO_SERVER = /no server running|error connecting|failed to connect|connection refused/u;
+    NO_SERVER2 = /no server running|error connecting|failed to connect|connection refused/u;
     ServerIdentitySchemaZ = z157.object({
       host: z157.string(),
       socketPath: z157.string().min(1),

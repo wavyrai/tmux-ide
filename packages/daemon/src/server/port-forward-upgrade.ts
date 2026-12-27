@@ -30,7 +30,6 @@ export interface PortForwardLimits {
 
 export interface PortForwardOptions {
   readonly ownerToken: string | null;
-  readonly isCurrent: () => boolean;
   /** The off switch, read on every request. */
   readonly enabled: () => boolean;
   /** Ports never dialed: this daemon's own, and the canonical daemon's. */
@@ -203,7 +202,7 @@ export function attachPortForward(
       headerCount(request, "authorization") === 1 &&
       ownerBearerMatches(request.headers.authorization, options.ownerToken);
     if (!authorized) return reject(socket, 403);
-    if (closed || !options.enabled() || !options.isCurrent()) return reject(socket, 410);
+    if (closed || !options.enabled()) return reject(socket, 410);
     const port = requestedPort(url);
     if (
       port === null ||
@@ -252,7 +251,7 @@ export function attachPortForward(
       socket.once("close", () => {
         if (!entry.ws) target.destroy();
       });
-      if (gone || closed || !options.enabled() || !options.isCurrent()) {
+      if (gone || closed || !options.enabled()) {
         target.destroy();
         return reject(socket, 410);
       }

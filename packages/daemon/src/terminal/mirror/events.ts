@@ -1,5 +1,6 @@
 import type { ChatPaneBadge, WindowLinkTopology } from "@tmux-ide/contracts";
 import type { NativeGridCapture, NativeHistoryPiece } from "./native-grid-capture.ts";
+import type { MirrorStreamCut } from "./stream-cut.ts";
 /**
  * Public event contract of the daemon MirrorService (m43 card 1).
  *
@@ -59,6 +60,11 @@ export type MirrorPaneEvent =
       historyLimit?: number;
       /** Actual retained rows; resize reflow may exceed the configured limit. */
       historySize?: number;
+      /**
+       * The capture asked for only this many of the newest history rows, as
+       * all of them were too large; tmux may hold more.
+       */
+      historyRows?: number;
       /** Observed DECAWM state at the cursor probe seam, when supplied. */
       wraparound?: boolean;
       observedModes?: MirrorObservedTerminalModes;
@@ -87,6 +93,19 @@ export type MirrorPaneEvent =
        */
       type: "history";
       piece: NativeHistoryPiece | null;
+    }
+  | {
+      /**
+       * The answer to this subscriber's own `requestStreamCut`, in stream
+       * order: tmux's state with every delta before it applied and none after
+       * it. Null when the state could not be read or placed.
+       */
+      type: "cut";
+      cut: MirrorStreamCut | null;
+      /** tmux did not give it, or it is larger than a capture may be. */
+      failed?: true;
+      /** This pane cannot be read without a pause now: do not ask again, reseed. */
+      unavailable?: true;
     }
   | {
       /** Native recovery exhausted its bounds; this is not evidence of pane deletion. */

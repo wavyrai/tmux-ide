@@ -116,8 +116,25 @@ import {
   buildNativeWindowLinkPaneSelectGuard,
   classifyNativeWindowLinkGuardResult,
 } from "../../lib/tmux-window-link-guard.ts";
+import { logger } from "../../lib/log.ts";
+import { LeftPanes, pausePanesCommand } from "./unviewed-panes.ts";
+import {
+  CAPTURE_HOOK_FORMAT,
+  HOOK_WAITS_MS,
+  READ_STUCK_MS,
+  hookMayWait,
+  type TextReads,
+} from "./capture-hook.ts";
+import { watchDrain } from "./drain-watch.ts";
+import { TEXT_REPLY_STUCK } from "./text-reply-end.ts";
 import { FlowLedger } from "./flow-ledger.ts";
 import { requestFleetFactsRead } from "../../command-center/fleet-facts-trigger.ts";
+import {
+  OutputOrder,
+  STREAM_CUT_PROBE_SUFFIX,
+  readStreamCut,
+  type MirrorStreamCut,
+} from "./stream-cut.ts";
 import { PaneFeed, captureLinesFromAnsiBytes, parseCursorProbe } from "./pane-feed.ts";
 import { StockPaneSnapshot, type StockPaneSnapshotContext } from "./stock-pane-snapshot.ts";
 import type {
@@ -153,6 +170,9 @@ const NATIVE_CLIENT_NOTIFICATIONS = new Set([
 const NATIVE_CLIENT_SUBSCRIPTION = "tmux-ide-native-clients";
 /** #979: an `@agent_state` change on any pane of the session. */
 export const AGENT_STATE_SUBSCRIPTION = "tmux-ide-agent-state";
+/** #1062: what a pane's name comes from. Only a viewed pane's output makes the
+ *  channel read names again, and a renamed pane may be silent. */
+const PANE_NAME_SUBSCRIPTION = "tmux-ide-pane-name";
 
 const SYNC_DEBOUNCE_MS = 40;
 /** Foreground-command labels follow output, but never turn a busy pane into a probe loop. */
@@ -186,6 +206,15 @@ const RECOVERY_CAPTURE_MAX_BYTES = 16 * 1024 * 1024;
 // Both the wire-byte cap and this finite allocation bound remain enforced.
 const RECOVERY_CAPTURE_MAX_LINES = RECOVERY_CAPTURE_MAX_BYTES / 64;
 const RECOVERY_CURSOR_MAX_BYTES = 1_024;
+/** After a capture that was too large: the screen and this much history, then the screen alone. */
+const RECOVERY_REDUCED_HISTORY_ROWS = 256;
+/**
+ * What made a capture too large may have scrolled out of the history: a new
+ * open asks for all of it again after this time, doubled each time it is
+ * still too large.
+ */
+const FULL_CAPTURE_RETRY_BASE_MS = 60_000;
+const FULL_CAPTURE_RETRY_MAX_MS = 16 * 60_000;
 /** #873: a seed's width when the layout does not know the pane yet. */
 const NATIVE_SEED_FALLBACK_COLS = 512;
 const NATIVE_HISTORY_PIECE_LIMITS = {
@@ -279,6 +308,8 @@ export type MirrorReseedReason =
   | "capture-retry"
   /** tmux paused the pane's output (pause-after). */
   | "backpressure"
+  /** The parser fell too far behind and no stream cut could be placed. */
+  | "parser-behind"
   /** Output held during a layout change went past its cap or changed window. */
   | "layout-overflow"
   /** A subscriber's feed went past its buffer. */
@@ -314,6 +345,8 @@ export interface MirrorFlowRecoveryObservation {
 }
 
 export interface SessionChannelOptions {
+  /** What the channels of one session, one after the other, remember. */
+  textReads?: TextReads;
   onWindowMembership?: (windows: readonly string[]) => void;
   hasSharedWindowConflict?: () => boolean;
   beforeIdentityRepair?: () => Promise<void>;
@@ -331,6 +364,8 @@ export interface SessionChannelOptions {
    *  cancel function. */
   scheduleSync?: (callback: () => void, delayMs: number) => () => void;
   scheduleRecovery?: (callback: () => void, delayMs: number) => () => void;
+  /** Timer for the wait before a left pane is paused — injectable for tests. */
+  scheduleUnviewedPause?: (callback: () => void, delayMs: number) => () => void;
   recoveryNowMs?: () => number;
   generateAtomicHookNonce?: () => string;
   internalReadHookEmission?: (
@@ -374,6 +409,8 @@ export interface PaneSubscriptionHandle {
   readHistorySize(): Promise<number | null>;
   /** #873: older native history rows, answered by one `history` event. */
   requestNativeHistory(request: NativeHistoryRequest): boolean;
+  /** tmux's current state at its place in the stream, as one `cut` event. */
+  requestStreamCut(historyRows: number): boolean;
   captureNativeBacking(): Promise<NativeGridReadResult>;
   readonly semanticPaneId: string;
   freeze(): void;
@@ -415,6 +452,17 @@ interface PaneRecord {
   failedRecoveries: number;
   /** Until this monotonic time a new recovery fails without asking tmux. */
   recoveryHoldUntilMs: number;
+  /**
+   * The most history rows a recovery asks for, once a capture was too large;
+   * null while the pane's whole history fits. A cleared history ends it, so
+   * does a person's retry, and now and then a new open.
+   */
+  captureHistoryRows: number | null;
+  /** The smaller captures are still being tried: none has succeeded or been the last. */
+  captureReducing: boolean;
+  /** From this monotonic time a new open asks for the whole history again. */
+  fullCaptureAtMs: number;
+  fullCaptureWaitMs: number;
   /** Why the last counted failure failed, for a refusal to say (#872). */
   heldWhy: MirrorPaneHoldWhy;
 }
@@ -434,6 +482,10 @@ interface SnapshotLease {
 interface RecoveryRecord {
   nativeProbeAttempts?: number;
   waitForSyncAfter?: number;
+  /** What its last capture asked for, as `PaneRecord.captureHistoryRows`. */
+  askedHistoryRows?: number | null;
+  /** It failed, and that failure counts towards the pane's hold. */
+  counted?: boolean;
   nativeOwner?: NativeAtomicSnapshotTarget;
   lease?: SnapshotLease;
   stock?: StockPaneSnapshot;
@@ -607,7 +659,10 @@ export class SessionChannel {
   private readonly snapshotQueue = new Map<string, RecoveryRecord>();
   private snapshotActive: SnapshotLease | null = null;
   private readonly observedPaused = new Set<string>();
+  private readonly leftPanes: LeftPanes<PaneRecord>;
+  private readonly textReads: TextReads;
   private readonly outputOrdinals = new Map<string, number>();
+  private readonly outputOrder = new OutputOrder();
   /**
    * Output that arrives while a window's layout change waits for its border
    * metadata, held per pane. A pane past its cap is reseeded alone; its
@@ -765,8 +820,12 @@ export class SessionChannel {
 
   constructor(opts: SessionChannelOptions) {
     this.opts = opts;
+    this.textReads = opts.textReads ?? { blockedUntilMs: 0 };
     this.io = opts.createIo({
-      onOutput: (pane, data, ageMs, timing) => this.onOutput(pane, data, ageMs, timing),
+      onOutput: (pane, data, ageMs, timing) => {
+        this.outputOrder.output(pane);
+        this.onOutput(pane, data, ageMs, timing);
+      },
       onNotify: (name, rest) => this.onNotify(name, rest),
       onExit: () => this.onChannelExit(),
     });
@@ -798,6 +857,10 @@ export class SessionChannel {
           }
         : undefined,
     });
+    this.leftPanes = new LeftPanes(
+      (panes) => this.pauseUnviewed(panes),
+      opts.scheduleUnviewedPause,
+    );
     this.discovery = new SessionDescriptorDiscovery({
       query: () =>
         this.io.request(
@@ -840,6 +903,9 @@ export class SessionChannel {
     this.io.send("refresh-client -B 'tmux-ide-scroll-on-clear:%*:#{scroll-on-clear}'");
     // #979: an agent's hook stamps @agent_state; the fleet observer reads at once.
     this.io.send(`refresh-client -B '${AGENT_STATE_SUBSCRIPTION}:%*:#{@agent_state}'`);
+    this.io.send(
+      `refresh-client -B '${PANE_NAME_SUBSCRIPTION}:%*:#{pane_title} #{pane_current_command} #{@ide_name}'`,
+    );
     if (this.opts.onNativeClientActivity || this.opts.onNativeClientPresence) {
       // tmux does not guarantee `%client-attached` is broadcast to an
       // existing control client. A format subscription is the documented,
@@ -1225,11 +1291,15 @@ export class SessionChannel {
   /**
    * A person asked to retry (#872): the pane's next recovery asks tmux even
    * inside its hold. The failure count is kept, so a failure holds it for the
-   * next, longer time. Nothing for a pane that is not held or not known.
+   * next, longer time. It asks for the whole history again too (#1067),
+   * unless the smaller captures are still being tried: on a machine that is
+   * always late, each retry would otherwise start over and none would open.
    */
   liftRecoveryHold(semanticPaneId: string): void {
     const pane = this.panesBySemantic.get(semanticPaneId);
-    if (pane) pane.recoveryHoldUntilMs = 0;
+    if (!pane) return;
+    pane.recoveryHoldUntilMs = 0;
+    if (!pane.captureReducing) pane.captureHistoryRows = null;
   }
 
   subscribePane(
@@ -1252,7 +1322,11 @@ export class SessionChannel {
       closed: false,
     };
     sub.feed.abortCurrent();
+    const firstViewer = pane.subs.size === 0;
     pane.subs.add(sub);
+    this.leftPanes.returned(pane);
+    if (pane.captureHistoryRows !== null && this.recoveryNowMs() >= pane.fullCaptureAtMs)
+      pane.captureHistoryRows = null;
     // A paused pane gains an unfrozen watcher: release the park before the
     // seed so the capture reflects a flowing pane.
     const recoveryReason = this.ledger.isRequested(pane.runtimeId)
@@ -1260,11 +1334,14 @@ export class SessionChannel {
       : this.ledger.isBackpressured(pane.runtimeId)
         ? "backpressure"
         : null;
+    // The request ends with the first viewer, not with a capture that may fail:
+    // recovery must not leave a viewed pane paused as asked for.
+    this.ledger.clearRequest(pane.runtimeId);
     if (recoveryReason)
       this.beginRecovery(
         pane,
         recoveryReason,
-        recoveryReason === "backpressure" ? "backpressure" : "resume",
+        recoveryReason === "backpressure" ? "backpressure" : firstViewer ? "open" : "resume",
       );
     else this.reseedPlain(sub, "open");
     this.emitLayoutSnapshot(sub);
@@ -1277,6 +1354,7 @@ export class SessionChannel {
             !sub.closed && sub.pane === pane && this.panesBySemantic.get(semanticPaneId) === pane,
         ),
       requestNativeHistory: (request) => this.requestNativeHistory(sub, request),
+      requestStreamCut: (historyRows) => this.requestStreamCut(sub, historyRows),
       readHistorySize: () =>
         new Promise((resolve) => {
           const current = () =>
@@ -1661,6 +1739,7 @@ export class SessionChannel {
     this.cancelSync = null;
     for (const runtime of [...this.recoveries.keys()]) this.cancelRecovery(runtime);
     this.discovery.dispose();
+    this.leftPanes.dispose();
     this.input.flush();
     this.opts.ownedViewer?.dispose();
     for (const pane of this.panesByRuntime.values()) {
@@ -1825,8 +1904,14 @@ export class SessionChannel {
     const rows = size
       ? nativeSeedHistoryRows(size.cols, size.rows)
       : nativeSeedHistoryRows(NATIVE_SEED_FALLBACK_COLS, 1);
+    return Math.min(rows, this.captureHistoryRowsFor(pane) ?? rows);
+  }
+
+  /** History rows a text capture of this pane asks for; undefined for all of them. */
+  private captureHistoryRowsFor(pane: PaneRecord): number | undefined {
     const limit = this.opts.historyLines;
-    return limit === undefined ? rows : Math.min(limit, rows);
+    const reduced = pane.captureHistoryRows;
+    return reduced === null ? limit : Math.min(reduced, limit ?? reduced);
   }
 
   /**
@@ -1899,6 +1984,108 @@ export class SessionChannel {
     return true;
   }
 
+  /** See stream-cut.ts: the pane keeps printing and no output is lost. */
+  private requestStreamCut(sub: SubRecord, historyRows: number): boolean {
+    const pane = sub.pane;
+    const runtimeId = pane.runtimeId;
+    const { incarnation, windowRuntimeId } = pane;
+    const feedEpoch = sub.feed.reseedEpoch();
+    const current = () =>
+      !this.disposed &&
+      !sub.closed &&
+      !sub.frozen &&
+      sub.pane === pane &&
+      this.panesByRuntime.get(runtimeId) === pane &&
+      pane.incarnation === incarnation &&
+      pane.windowRuntimeId === windowRuntimeId &&
+      !this.recoveries.has(runtimeId) &&
+      !this.outputHeld(pane) &&
+      sub.feed.currentState() === "live" &&
+      sub.feed.reseedEpoch() === feedEpoch;
+    const native = sub.nativeBootstrap && !this.nativeBootstrapUnavailable;
+    const ask = native ? "commandListBoundedInline" : "commandListTextInline";
+    if (!this.io[ask] || !current()) return false;
+    const limit = this.opts.historyLines;
+    const rows = Math.max(
+      0,
+      Math.min(
+        historyRows,
+        native ? this.nativeSeedHistoryRowsFor(pane) : (limit ?? Number.MAX_SAFE_INTEGER),
+      ),
+    );
+    if (native) {
+      this.sendStreamCut(sub, rows, true, current);
+      return true;
+    }
+    const refuse = (unavailable: boolean) => {
+      if (!sub.closed && !this.disposed)
+        sub.onEvent({ type: "cut", cut: null, ...(unavailable ? { unavailable: true } : {}) });
+    };
+    if (this.recoveryNowMs() < this.textReads.blockedUntilMs) {
+      queueMicrotask(() => refuse(true));
+      return true;
+    }
+    this.io.commandInline(
+      `display-message -p -t ${runtimeId} "${CAPTURE_HOOK_FORMAT}"`,
+      (reply) => {
+        if (!reply.ok || !current()) return refuse(false);
+        if (!hookMayWait(reply.lines.join("\n")))
+          return this.sendStreamCut(sub, rows, false, current);
+        this.textReads.blockedUntilMs = this.recoveryNowMs() + HOOK_WAITS_MS;
+        refuse(true);
+      },
+    );
+    return true;
+  }
+
+  private sendStreamCut(
+    sub: SubRecord,
+    rows: number,
+    native: boolean,
+    current: () => boolean,
+  ): void {
+    const { runtimeId } = sub.pane;
+    this.input.flush();
+    const sent = this.outputOrder.count(runtimeId);
+    const marker = registerInternalReadOperation(runtimeId);
+    this.io[native ? "commandListBoundedInline" : "commandListTextInline"]!(
+      `set-option -p -t ${runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${marker}` +
+        ` ; display-message -p -t ${runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}${STREAM_CUT_PROBE_SUFFIX}"` +
+        ` ; capture-pane -p ${native ? "-R" : "-e -J"} -S -${rows} -t ${runtimeId}`,
+      3,
+      2,
+      { maxBytes: RECOVERY_CAPTURE_MAX_BYTES, maxLines: RECOVERY_CAPTURE_MAX_LINES },
+      (reply) => {
+        const exact = this.outputOrder.exact(runtimeId, sent);
+        // The next channel must not run into the same thing at once.
+        if (!reply.ok && reply.lines[0] === TEXT_REPLY_STUCK) {
+          this.textReads.blockedUntilMs = this.recoveryNowMs() + READ_STUCK_MS;
+          logger.warn("terminal-mirror", "a text read got stuck; no more for a while", {
+            session: this.opts.session,
+            pane: runtimeId,
+            blockedMs: READ_STUCK_MS,
+          });
+        }
+        if (reply.ok) this.clearInternalReadMarkerOption(runtimeId, marker);
+        else this.retireInternalReadMarker(runtimeId, marker);
+        if (sub.closed || this.disposed) return;
+        const [probe, ...lines] = reply.lines;
+        let cut: MirrorStreamCut | null = null;
+        if (reply.ok && exact && current() && probe !== undefined) {
+          const grid = native ? decodeNativeGridCapture(lines.join("\n"), { tail: true }) : null;
+          if (!native) cut = readStreamCut({ lines }, probe, rows);
+          else if (grid && isNativeBootstrapCapture(grid))
+            cut = readStreamCut({ native: grid }, probe, rows);
+          const size = this.layoutCaptureSizeFor(sub);
+          if (cut && size && (size.cols !== cut.reset.cols || size.rows !== cut.reset.rows))
+            cut = null;
+        }
+        sub.onEvent({ type: "cut", cut, ...(reply.ok ? {} : { failed: true }) });
+      },
+      1,
+    );
+  }
+
   private layoutSizeFor(runtime: string): { cols: number; rows: number } | null {
     for (const layout of this.layoutByWindow.values()) {
       const leaf = layout.leaves.find((candidate) => candidate.id === runtime);
@@ -1933,15 +2120,12 @@ export class SessionChannel {
     if (!sub.frozen || sub.closed) return;
     sub.frozen = false;
     const runtime = sub.pane.runtimeId;
-    if (this.ledger.isRequested(runtime) || this.ledger.isBackpressured(runtime))
-      this.beginRecovery(sub.pane, "requested", "resume");
+    const paused = this.ledger.isRequested(runtime) || this.ledger.isBackpressured(runtime);
+    // As in subscribePane: a capture that fails must not leave it requested.
+    this.ledger.clearRequest(runtime);
+    if (paused) this.beginRecovery(sub.pane, "requested", "resume");
     else this.reseedPlain(sub, "resume");
     this.recoverSticky();
-  }
-
-  private continuePane(runtime: string): void {
-    this.io.send(`refresh-client -A '${runtime}:continue'`);
-    this.ledger.noteContinued(runtime);
   }
 
   private scheduleRecovery(callback: () => void, delayMs: number): () => void {
@@ -2200,7 +2384,13 @@ export class SessionChannel {
       lease.cancelFence?.();
       void this.io.dispose();
     };
-    lease.cancelFence = this.scheduleRecovery(failed, RECOVERY_ABSOLUTE_DEADLINE_MS);
+    lease.cancelFence = watchDrain({
+      session: this.opts.session,
+      request: "snapshot-commands",
+      channelBytes: () => this.io.receivedBytes?.() ?? 0,
+      schedule: (callback, delayMs) => this.scheduleRecovery(callback, delayMs),
+      onStuck: failed,
+    });
     const done = (reply: ControlReply) => {
       if (this.snapshotActive !== lease) return;
       if (!reply.ok || reply.lines.length !== 1 || reply.lines[0] !== token) {
@@ -2808,13 +2998,17 @@ export class SessionChannel {
       ? ` ; ${boundedTmuxInteractionAppendCommand(observer!.bufferName, observer!.record)}` +
         ` ; wait-for -S ${observer!.signalChannel}`
       : "";
+    // Keep a text capture (`-e -J`) to flags that cannot fail once "start" is
+    // printed. Its real %error reads like one the program printed: every pane
+    // of the session would freeze until the drain watch closes the channel,
+    // 15 to 60 s later.
     const body =
-      `set-option -po -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker}` +
+      `set-option -p -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker}` +
       ` ; ${sentinel("start")}` +
-      ` ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : (this.opts.historyLines ?? "")} -t ${pane.runtimeId}` +
+      ` ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : (this.captureHistoryRowsFor(pane) ?? "")} -t ${pane.runtimeId}` +
       ` ; ${sentinel("capture-end")}` +
       (dualCapture
-        ? ` ; capture-pane -p -e -J -S -${this.opts.historyLines ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}`
+        ? ` ; capture-pane -p -e -J -S -${this.captureHistoryRowsFor(pane) ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}`
         : "") +
       ` ; display-message -p -t ${pane.runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}"` +
       ` ; ${sentinel("cursor-end")}` +
@@ -2846,6 +3040,8 @@ export class SessionChannel {
       }
       lease.wireNonce = nonce;
       this.observedPaused.delete(pane.runtimeId);
+      const askedRows = pane.captureHistoryRows;
+      recovery.askedHistoryRows = askedRows;
       const armed = this.io.armAtomicPaneSnapshotCollector!(
         {
           nonce,
@@ -2855,12 +3051,20 @@ export class SessionChannel {
           maxCursorBytes: RECOVERY_CURSOR_MAX_BYTES,
           observerCommandCount: safeObserver ? 2 : 0,
           dualCapture,
-          onDrained: (reason) => {
+          encodedCapture: nativeCapture,
+          onDrained: (reason, replyBytes) => {
             if (lease.wireNonce === nonce) lease.wireNonce = null;
             if (reason === "channel-exit") {
               lease.retry = false;
               return;
             }
+            // Too late to say so itself, this capture was too large as well.
+            if (
+              reason === "fence" &&
+              replyBytes > RECOVERY_CAPTURE_MAX_BYTES &&
+              pane.captureHistoryRows === askedRows
+            )
+              this.captureLessOf(pane, recovery);
             this.releaseSnapshotLease(lease);
           },
           onProgress: (progress) => this.noteAtomicCollectorProgress(recovery, nonce, progress),
@@ -2886,6 +3090,11 @@ export class SessionChannel {
             observerEmitted = result.observerEmissionObserved && safeObserver;
             cleanupHook();
             if (settled) return;
+            if (
+              result.failureReason === "capture-byte-cap" ||
+              result.failureReason === "capture-line-cap"
+            )
+              this.captureWasTooLarge(pane, recovery);
             if (!result.ok || !participantsExact() || result.cursorLine === null) {
               fail(result.statusObserved);
               return;
@@ -2941,7 +3150,9 @@ export class SessionChannel {
                 .map((event) =>
                   event.type === "seed" && sub.nativeBootstrap && !nativeCapture
                     ? { ...event, requiresNativeRecapture: true }
-                    : event,
+                    : event.type === "cursor" && askedRows !== null
+                      ? { ...event, historyRows: askedRows }
+                      : event,
                 ),
             }));
             if (!participantsExact() || deliveries.some(({ events }) => events.length === 0)) {
@@ -3043,6 +3254,8 @@ export class SessionChannel {
     recovery.retired = true;
     // Its hold, if it had one, ended before this recovery could start.
     pane.failedRecoveries = 0;
+    pane.captureReducing = false;
+    if (recovery.askedHistoryRows === null) pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
     this.ledger.noteContinued(recovery.runtimeId);
     if (recovery.reason === "requested") this.ledger.clearRequest(recovery.runtimeId);
     for (const sub of pane.subs) {
@@ -3057,6 +3270,60 @@ export class SessionChannel {
     }
     this.observeRecovery(pane, recovery, "converged", null);
     if (recovery.lease) this.retireSnapshotLease(recovery.lease);
+  }
+
+  /**
+   * tmux told the pane's history size. Trimming drops a tenth; less than half
+   * is a clear, perhaps with output right after it: what is left may fit.
+   */
+  private noteHistorySize(pane: PaneRecord, size: number): void {
+    if (size < (pane.historySize ?? 0) / 2) {
+      pane.captureHistoryRows = null;
+      pane.captureReducing = false;
+      pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
+    }
+    pane.historySize = size;
+  }
+
+  /** A capture was too large: ask for less, or say so when there is no less. */
+  private captureLessOf(pane: PaneRecord, recovery: RecoveryRecord): void {
+    if (pane.captureHistoryRows === 0) {
+      pane.heldWhy = "too-large";
+      pane.captureReducing = false;
+      return;
+    }
+    // That this capture failed says nothing about the next, smaller one.
+    if (recovery.counted) {
+      recovery.counted = false;
+      pane.failedRecoveries = Math.max(0, pane.failedRecoveries - 1);
+      pane.recoveryHoldUntilMs = 0;
+    }
+    if (pane.captureHistoryRows === null) {
+      pane.fullCaptureAtMs = this.recoveryNowMs() + pane.fullCaptureWaitMs;
+      pane.fullCaptureWaitMs = Math.min(FULL_CAPTURE_RETRY_MAX_MS, pane.fullCaptureWaitMs * 2);
+    }
+    pane.captureReducing = true;
+    pane.captureHistoryRows =
+      pane.captureHistoryRows === null
+        ? Math.min(RECOVERY_REDUCED_HISTORY_ROWS, this.opts.historyLines ?? Infinity)
+        : 0;
+  }
+
+  /** The next try asks for less; a screen too large on its own fails the pane. */
+  private captureWasTooLarge(pane: PaneRecord, recovery: RecoveryRecord): void {
+    if (this.recoveryPane(recovery) !== pane) return;
+    if (pane.captureHistoryRows === 0) {
+      pane.captureReducing = false;
+      this.failRecovery(recovery, "command-error");
+      return;
+    }
+    this.captureLessOf(pane, recovery);
+    // The rest of the large reply passes first, however long that takes: the
+    // smaller capture gets its own time, from when it can start.
+    recovery.cancelNoProgressDeadline?.();
+    recovery.cancelNoProgressDeadline = null;
+    recovery.cancelAbsoluteDeadline?.();
+    recovery.cancelAbsoluteDeadline = null;
   }
 
   private restartRecoveryAfterOutputOverflow(
@@ -3077,8 +3344,12 @@ export class SessionChannel {
     // A refusal is not another failure: it must not lengthen its own hold.
     if (failureReason !== "held-after-failures") {
       pane.failedRecoveries += 1;
+      recovery.counted = true;
       pane.heldWhy =
-        recovery.collectorFailureReason === "capture-byte-cap" ? "too-large" : "failed";
+        recovery.collectorFailureReason === "capture-byte-cap" ||
+        recovery.collectorFailureReason === "capture-line-cap"
+          ? "too-large"
+          : "failed";
       const repeats = pane.failedRecoveries - RECOVERY_HOLD_AFTER_FAILURES;
       if (repeats >= 0)
         pane.recoveryHoldUntilMs =
@@ -3149,12 +3420,29 @@ export class SessionChannel {
       this.retrySnapshot(activeRecovery);
     if ([...pane.subs].every((candidate) => candidate.closed || candidate.frozen))
       this.cancelRecovery(pane.runtimeId);
-    // Ticket return on departure: a pane parked by a now-gone subscriber must
-    // not stay paused forever.
-    if (pane.subs.size === 0 && this.ledger.isRequested(pane.runtimeId)) {
-      this.ledger.clearRequest(pane.runtimeId);
-      this.continuePane(pane.runtimeId);
-    }
+    if (!this.isViewed(pane)) this.leftPanes.left(pane);
+  }
+
+  private isViewed(pane: PaneRecord): boolean {
+    for (const sub of pane.subs) if (!sub.closed && !sub.frozen) return true;
+    return false;
+  }
+
+  /**
+   * Stop the output of panes nobody views (#1062). They stay paused until a
+   * viewer's capture continues them. The pause is sent even when the ledger
+   * has it: a recovery its last viewer left may have continued the pane. A
+   * pane whose pause tmux refuses keeps sending, as before.
+   */
+  private pauseUnviewed(panes: readonly PaneRecord[]): void {
+    if (this.disposed) return;
+    const due = panes.filter(
+      (pane) => this.panesByRuntime.get(pane.runtimeId) === pane && !this.isViewed(pane),
+    );
+    if (due.length === 0) return;
+    // Before the command: tmux's own %pause must read as asked for.
+    for (const pane of due) this.ledger.requestPause(pane.runtimeId);
+    this.io.send(pausePanesCommand(due.map((pane) => pane.runtimeId)));
   }
 
   // ── Notifications (channel order is the invariant) ──────────────────────
@@ -3162,7 +3450,8 @@ export class SessionChannel {
   private observeSnapshotMetadata(pane: PaneRecord, cursorLine: string): void {
     const fields = cursorLine.trim().split(/\s+/);
     const historySize = Number(fields[14]);
-    if (Number.isSafeInteger(historySize) && historySize >= 0) pane.historySize = historySize;
+    if (Number.isSafeInteger(historySize) && historySize >= 0)
+      this.noteHistorySize(pane, historySize);
     const value = fields[22];
     pane.scrollOnClear = value === "0" || value === "1" ? value === "1" : undefined;
   }
@@ -3183,6 +3472,12 @@ export class SessionChannel {
       // tmux reports an empty value for every new pane, before its semantic
       // stamp: that waits like the window notice (#1034). A state reads at once.
       requestFleetFactsRead(/ :\s*\S/u.test(rest) ? "now" : "next-poll");
+      return;
+    }
+    if (name === "subscription-changed" && rest.startsWith(`${PANE_NAME_SUBSCRIPTION} `)) {
+      // This read serves the output that follows too.
+      this.lastDisplayNameSyncAtMs = Date.now();
+      this.scheduleSync();
       return;
     }
     if (
@@ -3225,7 +3520,7 @@ export class SessionChannel {
         const size = Number(history[2]);
         if (pane && Number.isSafeInteger(size)) {
           const cleared = size === 0 && (pane.historySize ?? 0) > 0;
-          pane.historySize = size;
+          this.noteHistorySize(pane, size);
           // A cleared history is a new pane to capture: what made its
           // recoveries fail may be gone, so it is asked again at once (#872).
           // tmux trimming a full history drops only a tenth and keeps the hold.
@@ -3752,6 +4047,7 @@ export class SessionChannel {
       this.cancelRecovery(runtime);
       this.panesByRuntime.delete(runtime);
       this.outputOrdinals.delete(runtime);
+      this.outputOrder.forget(runtime);
       this.panesBySemantic.delete(pane.semanticId);
       this.ledger.forget(runtime);
       this.ageByRuntime.delete(runtime);
@@ -4495,6 +4791,10 @@ export class SessionChannel {
         snapshotLayoutGeneration: 0,
         failedRecoveries: 0,
         recoveryHoldUntilMs: 0,
+        captureHistoryRows: null,
+        captureReducing: false,
+        fullCaptureAtMs: 0,
+        fullCaptureWaitMs: FULL_CAPTURE_RETRY_BASE_MS,
         heldWhy: "failed",
       };
       this.panesByRuntime.set(record.runtimeId, record);
@@ -4515,6 +4815,11 @@ export class SessionChannel {
       degraded: diagnostic.degraded,
     }));
     this.degraded = reconciliation.degraded;
+    this.pauseUnviewed(
+      [...this.panesByRuntime.values()].filter(
+        (pane) => !this.ledger.isRequested(pane.runtimeId) && !this.leftPanes.isWaiting(pane),
+      ),
+    );
     /*
      * Re-emit every window's layout now that panes carry semantic identity.
      *
