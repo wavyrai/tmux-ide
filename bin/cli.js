@@ -38569,7 +38569,7 @@ var init_session_channel = __esm({
           const knownPaneVanished = [...this.panesByRuntime.values()].some(
             (pane) => pane.windowRuntimeId === change.windowId && !leafIds.has(pane.runtimeId) && !floatingIds2.has(pane.runtimeId)
           );
-          if (membership.leaves.some((leaf) => !this.panesByRuntime.has(leaf.id)) || knownPaneVanished) {
+          if ([...leafIds, ...floatingIds2].some((id2) => !this.panesByRuntime.has(id2)) || knownPaneVanished) {
             this.scheduleSync();
           }
           const held = this.pendingLayoutOutput.get(change.windowId);
@@ -38611,6 +38611,7 @@ var init_session_channel = __esm({
           }
           this.emitLayout(change.windowId);
           this.emitLayoutAuthority();
+          if (!this.panesByRuntime.has(change.paneId)) this.scheduleSync();
           return;
         }
         if (name === "session-window-changed") {
@@ -104365,10 +104366,15 @@ var init_supervisor = __esm({
       }
       #startWatchdog() {
         if (this.#watchdog) return;
+        let lastLook = this.#options.now();
         this.#watchdog = setInterval(() => {
+          const now = this.#options.now();
+          const stoodStill = now - lastLook - this.#options.watchdogIntervalMs;
+          lastLook = now;
           const host = this.#host;
           if (!host || !host.ready || host.killedBy) return;
-          const silentFor = this.#options.now() - host.lastHeartbeat;
+          if (stoodStill > 0) host.lastHeartbeat = Math.min(now, host.lastHeartbeat + stoodStill);
+          const silentFor = now - host.lastHeartbeat;
           if (silentFor <= this.#options.heartbeatTimeoutMs) return;
           const culprit = host.busy;
           host.killedBy = culprit ? `${culprit} kept the plugin host busy for more than ${Math.round(this.#options.heartbeatTimeoutMs / 1e3)} s` : "the plugin host stopped responding";
@@ -104418,7 +104424,10 @@ var init_supervisor = __esm({
         if (pending.length === 0) return;
         if (!host.killedBy)
           this.#log("host", "error", `plugin host exited (${signal ?? `code ${code2}`}); restarting`);
-        for (const entry of pending) entry.state = "loading";
+        for (const entry of pending) {
+          entry.state = "loading";
+          entry.error = void 0;
+        }
         const delay5 = this.#options.restartDelayMs(this.#backoffAttempt);
         this.#backoffAttempt += 1;
         this.#restarts += 1;
