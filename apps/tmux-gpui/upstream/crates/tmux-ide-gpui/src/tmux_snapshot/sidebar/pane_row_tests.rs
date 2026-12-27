@@ -104,6 +104,44 @@ fn only_needs_input_wears_the_pill(cx: &mut TestAppContext) {
     }
 }
 
+/// A sidebar row says its agent's state in a word, in that state's own colour
+/// (#1076): blue for working and for nothing else.
+#[gpui::test]
+fn each_state_is_a_word_in_its_own_colour(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::{design, status::Status};
+    for (status, word, tone) in [
+        ("WORKING", "Working", Status::Working),
+        ("DONE", "Done", Status::Done),
+        ("FAILED", "Failed", Status::Failed),
+    ] {
+        let (sender, _receiver) = mpsc::sync_channel(64);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            cx.set_global(design::TextProbes::default());
+            cx.set_global(design::InkProbes::default());
+            let mut view = make_view(window, cx, sender);
+            view.browser_state.workspace_agents = Some(
+                serde_json::from_value(serde_json::json!({"sessionId":"session-a","revision":1,
+                    "phase":"live","rows":[{"key":"agent","sessionId":"session-a","paneId":"pane-a",
+                    "name":"Claude","sessionLabel":"x","harness":"claude-code","status":status,
+                    "attention":false,"available":true}],"observedSessions":1,
+                    "totalSessions":1,"truncatedSessions":0,"truncatedRows":0,"note":null}))
+                .unwrap(),
+            );
+            view
+        });
+        cx.simulate_resize(size(px(640.), px(400.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let said = cx.update(|_, cx| cx.global::<design::TextProbes>().0.clone());
+        assert_eq!(said.get("agent-word-Sidebar").unwrap(), word);
+        let want: Hsla = view.read_with(cx, |v, _| {
+            let theme = v.theme();
+            rgb(design::row_text(&theme, tone.color(&theme))).into()
+        });
+        let inks = cx.update(|_, cx| cx.global::<design::InkProbes>().0.clone());
+        assert_eq!(inks["agent-glyph-Sidebar"], want, "{status}");
+    }
+}
+
 /// What a screen reader is told about each kind of row (#746).
 #[gpui::test]
 fn rows_tell_a_screen_reader_their_role_label_and_selection(cx: &mut TestAppContext) {

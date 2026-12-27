@@ -36,12 +36,13 @@ pub(super) fn glyph(path: &'static str, color: Hsla) -> Svg {
 }
 
 /// The tone of a machine's status dot.
-fn machine_tone(bezel: &bezel_theme::Theme, group: &browser::fleet::Group) -> Hsla {
+pub(super) fn machine_tone(bezel: &bezel_theme::Theme, group: &browser::fleet::Group) -> Hsla {
     if group.conflict {
         return bezel.danger;
     }
     match group.state {
-        browser::fleet::Phase::Ready => bezel.success,
+        // Grey: a green dot would read as "Done" (#1076).
+        browser::fleet::Phase::Ready => bezel.text_muted,
         browser::fleet::Phase::Connecting => bezel.warning,
         browser::fleet::Phase::Disconnected => bezel.text_muted,
     }
@@ -151,13 +152,24 @@ impl SnapshotView {
             (View::Machine(id), None) => (None, id.clone()),
         };
         let selector = entry.selector(index);
-        let hover = bezel.element_hover;
+        // Beside an amber, red or grey dot, what it says; connected needs no
+        // word (#1076).
+        let word = group.and_then(|group| match (group.conflict, group.state) {
+            (true, _) => Some("Conflict"),
+            (false, browser::fleet::Phase::Ready) => None,
+            (false, state) => Some(state.label()),
+        });
+        let spoken = match word {
+            Some(word) => format!("{label}, {word}"),
+            None => label.clone(),
+        };
+        let (hover, chosen) = design::pane_rows(&self.theme());
         let entry = entry.clone();
         div()
             .id(("home-nav", index))
             .debug_selector(move || selector.clone())
             .role(Role::Tab)
-            .aria_label(label.clone())
+            .aria_label(spoken)
             .aria_selected(selected)
             .w_full()
             .min_w_0()
@@ -170,7 +182,7 @@ impl SnapshotView {
             .cursor_pointer()
             // The chosen filter has the keyboard row's fill.
             .map(|row| match selected {
-                true => row.bg(bezel.card_selected_bg()),
+                true => row.bg(chosen),
                 false => row.hover(move |s| s.bg(hover)),
             })
             .children(icon.map(|icon| {
@@ -199,6 +211,14 @@ impl SnapshotView {
                     .when(selected, |label| label.font_weight(FontWeight::MEDIUM))
                     .child(crate::sidebar::label_text(&label)),
             )
+            .children(word.map(|word| {
+                div()
+                    .debug_selector(move || format!("home-nav-word-{index}"))
+                    .flex_none()
+                    .text_style(TextStyle::Subheadline)
+                    .text_color(bezel.text_muted)
+                    .child(word)
+            }))
             .child(
                 div()
                     .flex_none()

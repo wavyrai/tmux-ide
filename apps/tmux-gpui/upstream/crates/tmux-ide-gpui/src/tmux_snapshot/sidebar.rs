@@ -196,7 +196,7 @@ fn attention_badge(theme: &Theme, count: usize, index: usize, last_known: bool) 
 
 /// One sidebar row on Bezel's nav-row recipe (`widgets::Layout::nav_row`):
 /// the selected row takes a soft fill, an unselected row fades in
-/// `element_hover` under the pointer. Bezel's `nav_row`
+/// `row_hover` under the pointer. Bezel's `nav_row`
 /// itself draws a single truncated label; these rows also carry the painted
 /// label probe, a count line and badges, so they are composed from the same
 /// parts. Visual selection describes the catalog only and never grants input
@@ -392,7 +392,7 @@ pub(super) fn render_row(
             element = element.cursor_pointer().bg(bezel_motion::hover_blend(
                 &fade,
                 bezel.ink(0.0),
-                bezel.element_hover,
+                crate::tmux_snapshot::design::row_hover(theme),
             ));
             element
                 .interactivity()

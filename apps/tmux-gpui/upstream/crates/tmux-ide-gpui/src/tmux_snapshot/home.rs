@@ -51,15 +51,16 @@ pub(super) fn field(bezel: &bezel_theme::Theme, canvas: u32) -> Hsla {
 /// What Home's text sits on: the opaque canvas, the field over it, the hover
 /// wash over each, the selected wash over the canvas (a hovered row takes
 /// the hover fill in place of its own), and a key cap over the canvas.
-fn plates(bezel: &bezel_theme::Theme, canvas: u32) -> [u32; 6] {
+fn plates(theme: &crate::config::Theme, bezel: &bezel_theme::Theme, canvas: u32) -> [u32; 6] {
+    let (hover, selected) = design::pane_rows(theme);
     let canvas_color: Hsla = rgb(canvas).into();
     let field = field(bezel, canvas);
     [
         canvas,
         pack(field),
-        pack(bezel_theme::flatten(bezel.element_hover, canvas_color)),
+        pack(bezel_theme::flatten(hover, canvas_color)),
         pack(bezel_theme::flatten(bezel.element_hover, field)),
-        pack(bezel_theme::flatten(bezel.card_selected_bg(), canvas_color)),
+        pack(bezel_theme::flatten(selected, canvas_color)),
         pack(bezel_theme::flatten(bezel.ink(KEY_CAP_FILL), canvas_color)),
     ]
 }
@@ -103,8 +104,17 @@ pub(super) fn palette(theme: &crate::config::Theme, canvas: u32) -> bezel_theme:
 }
 
 fn ink_home(theme: &crate::config::Theme, canvas: u32) -> bezel_theme::Theme {
-    /// Foreground, muted, surface, background, high contrast, canvas.
-    type Key = (u32, u32, u32, u32, bool, u32);
+    /// Foreground, muted, surface, background, the app's greys, high
+    /// contrast, canvas.
+    type Key = (
+        u32,
+        u32,
+        u32,
+        u32,
+        Option<crate::config::AppColors>,
+        bool,
+        u32,
+    );
     thread_local! {
         static CACHE: std::cell::RefCell<std::collections::HashMap<Key, [u32; 4]>> =
             Default::default();
@@ -115,6 +125,7 @@ fn ink_home(theme: &crate::config::Theme, canvas: u32) -> bezel_theme::Theme {
         theme.muted,
         theme.surface,
         theme.background,
+        theme.app,
         theme.contrast == crate::contrast::Contrast::High,
         canvas,
     );
@@ -122,7 +133,7 @@ fn ink_home(theme: &crate::config::Theme, canvas: u32) -> bezel_theme::Theme {
         if let Some(&inked) = cache.borrow().get(&key) {
             return inked;
         }
-        let plates = plates(&bezel, canvas);
+        let plates = plates(theme, &bezel, canvas);
         let opaque = |color: Hsla| pack(Hsla { a: 1.0, ..color });
         let inked = [
             crate::contrast::ink(theme.foreground, &plates, 4.6),
@@ -434,13 +445,7 @@ impl SnapshotView {
                         &bezel,
                     )
                     .when_some(action_focus.as_ref(), |control, focus| {
-                        action_focus::focus_control(
-                            control,
-                            &focus[2],
-                            2,
-                            theme.ink(theme.primary()),
-                            canvas,
-                        )
+                        action_focus::focus_control(control, &focus[2], 2, pack(bezel.ring), canvas)
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -651,7 +656,7 @@ impl SnapshotView {
                 .enumerate()
                 .map(|(index, session)| {
                     let id = session.id.clone();
-                    let (hover, muted) = (bezel.element_hover, bezel.text_muted);
+                    let (hover, muted) = (design::pane_rows(&theme).0, bezel.text_muted);
                     let entered = self.home_entered(&session.id, now, reduced);
                     super::motion::enter(bezel.card_row(index == 0), entered)
                         .id(("tmux-home-session", index))

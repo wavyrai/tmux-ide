@@ -271,7 +271,10 @@ pub(super) fn header_plates(theme: &crate::config::Theme) -> [u32; 3] {
     [
         pack(plate),
         pack(bezel_theme::flatten(bezel.element_hover, plate)),
-        pack(bezel_theme::flatten(bezel.card_selected_bg(), plate)),
+        pack(bezel_theme::flatten(
+            super::design::pane_rows(theme).1,
+            plate,
+        )),
     ]
 }
 /// `color` as a mark in a pane header, such as an agent's state glyph: the

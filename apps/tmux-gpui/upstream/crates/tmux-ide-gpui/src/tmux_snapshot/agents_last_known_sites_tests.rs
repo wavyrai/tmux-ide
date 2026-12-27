@@ -433,7 +433,7 @@ fn other_states_are_muted_only_when_last_known(cx: &mut TestAppContext) {
     })
     .unwrap();
     let ink = |muted: bool, on: Plate| -> Hsla { rgb(color(&row, muted, &theme, on)).into() };
-    let chip_muted: Hsla = rgb(theme.ink(theme.muted)).into();
+    let chip_muted: Hsla = rgb(color(&row, true, &theme, Plate::Chrome)).into();
     let chip_own: Hsla = rgb(color(&row, false, &theme, Plate::Chrome)).into();
     for (when, muted) in [(MARKED, true), (unmarked()[0], false), (CURRENT, false)] {
         let probes = inks(cx, workspace(), when);

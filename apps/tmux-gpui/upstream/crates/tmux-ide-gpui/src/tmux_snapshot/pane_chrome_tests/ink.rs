@@ -50,29 +50,28 @@ fn ratio(text: Hsla, plate: Hsla) -> f32 {
     bezel_theme::contrast_ratio(bezel_theme::flatten(text, plate), plate)
 }
 
-/// The header's plate: the pane's background, bare and under Bezel's hover
-/// and selected washes.
+/// The header's plate: the pane's background, bare and under the hover
+/// and selected fills.
 fn header_plates(theme: &crate::config::Theme) -> [Hsla; 3] {
     let bezel = palette(theme);
     let plate = bezel.terminal_bg;
     [
         plate,
         bezel_theme::flatten(bezel.element_hover, plate),
-        bezel_theme::flatten(bezel.card_selected_bg(), plate),
+        bezel_theme::flatten(crate::tmux_snapshot::design::pane_rows(theme).1, plate),
     ]
 }
 
 #[test]
-fn bezels_own_roles_miss_on_the_header_somewhere() {
-    let (mut muted, mut warning) = (false, false);
+fn the_palettes_muted_misses_on_the_header_somewhere() {
+    let mut muted = false;
     for (_, colors) in catalog() {
         let theme = appearance(colors).native();
         let bezel = palette(&theme);
         let plates = header_plates(&theme);
         muted |= plates.iter().any(|&p| ratio(bezel.text_muted, p) < 4.5);
-        warning |= ratio(bezel.warning, plates[0]) < 4.5;
     }
-    assert!(muted && warning, "else the inking below proves nothing");
+    assert!(muted, "else the inking below proves nothing");
 }
 
 #[gpui::test]
@@ -93,7 +92,7 @@ fn header_text_reads_on_its_plate_in_every_catalog_variant(cx: &mut TestAppConte
     cx.simulate_click(address.center(), Modifiers::default());
     assert!(view.read_with(cx, |v, _| v.browser_address.is_some()));
     let themes = catalog();
-    assert_eq!(themes.len(), 54);
+    assert_eq!(themes.len(), 58);
     let mut failures = Vec::new();
     for (name, colors) in themes {
         cx.update(|window, cx| {

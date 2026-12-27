@@ -508,3 +508,35 @@ fn a_preference_button_is_disabled_until_preferences_are_ready(cx: &mut TestAppC
         serde_json::json!({"type":"fleet-preference","request":7,"revision":4,"action":ACTION,"enabled":true})
     );
 }
+
+/// A connected machine's dot is grey, as green means done (#1076); beside the
+/// others the filter says what the dot does.
+#[gpui::test]
+fn a_connected_machines_dot_is_grey_and_the_others_have_a_word(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = make_view(window, cx, sender);
+        view.browser_state.fleet = Some(fleet_fixture());
+        view.frame = None;
+        view.browser_state.frame = None;
+        view
+    });
+    cx.simulate_resize(size(px(1400.), px(1400.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let bezel = view.read_with(cx, |v, _| v.home_palette());
+    let mut seen = 0;
+    // The filters start with All sessions and Favourites.
+    for (index, group) in (2..).zip(fleet_fixture().groups) {
+        let ready = !group.conflict && matches!(group.state, browser::fleet::Phase::Ready);
+        let word = cx.debug_bounds(Box::leak(format!("home-nav-word-{index}").into_boxed_str()));
+        assert_eq!(word.is_none(), ready, "{}", group.id);
+        if ready {
+            seen += 1;
+            assert_eq!(
+                crate::tmux_snapshot::home::fleet::machine_tone(&bezel, &group),
+                bezel.text_muted
+            );
+        }
+    }
+    assert!(seen > 0, "a connected machine");
+}

@@ -26,7 +26,7 @@ impl SnapshotView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bezel = self.home_palette();
-        let hover = bezel.element_hover;
+        let (hover, chosen) = design::pane_rows(&self.theme());
         let request = self.browser_request;
         let token = session.selection.clone();
         let enabled = token.is_some()
@@ -164,7 +164,7 @@ impl SnapshotView {
             .gap(px(ROW_GAP))
             .min_w_0()
             .rounded(px(lattice::size::ROW_RADIUS))
-            .when(cursor, |d| d.bg(bezel.card_selected_bg()))
+            .when(cursor, |d| d.bg(chosen))
             .when(enabled && !cursor, |d| d.hover(move |d| d.bg(hover)))
             .when(enabled, |d| d.cursor_pointer())
             .child(star)
@@ -492,14 +492,10 @@ const CHIP_HEIGHT: f32 = 22.;
 /// The ink of a needs-input chip's words: the attention colour, moved only
 /// as far as it must to read at 4.6:1 on the page and on a row's fills.
 pub(super) fn needs_input_ink(theme: &crate::config::Theme, canvas: u32) -> u32 {
-    let bezel = design::palette(theme);
+    let (hover, selected) = design::pane_rows(theme);
     let on = |fill| pack(bezel_theme::flatten(fill, rgb(canvas).into()));
-    let plates = [
-        canvas,
-        on(bezel.element_hover),
-        on(bezel.card_selected_bg()),
-    ];
-    crate::contrast::ink(agent_indicator::attention_ink(theme), &plates, 4.6)
+    let plates = [canvas, on(hover), on(selected)];
+    crate::contrast::tint(agent_indicator::attention_ink(theme), &plates, 4.6)
 }
 
 /// The name and agents columns' shared box (#746): the width the fixed

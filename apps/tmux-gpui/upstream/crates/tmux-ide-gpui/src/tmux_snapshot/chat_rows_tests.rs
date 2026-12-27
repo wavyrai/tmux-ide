@@ -139,7 +139,7 @@ fn bounds(cx: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>
 /// A sidebar with room for a title and the words after it.
 fn widen(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
     view.update(cx, |view, cx| {
-        view.sidebar_resize.set_width(400.);
+        view.sidebar_resize.set_width(470.);
         cx.notify();
     });
 }
@@ -473,7 +473,8 @@ fn the_open_sessions_chat_panes_show_their_titles_and_words(cx: &mut TestAppCont
     assert_eq!(rows[listed].label, "Retry policy for uploads");
     assert_eq!(rows[unlisted].label, "Chat · Claude Code");
     assert_eq!(rows[terminal].label, "Fix the build");
-    let (_, cx, _) = open(cx, state);
+    let (view, cx, _) = open(cx, state);
+    widen(&view, cx);
     let probes = draw(cx);
     assert_eq!(
         says(&probes, &format!("sidebar-words-{terminal}")),
