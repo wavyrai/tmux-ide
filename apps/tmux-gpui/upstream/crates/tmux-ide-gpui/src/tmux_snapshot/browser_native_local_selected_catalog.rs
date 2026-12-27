@@ -18,7 +18,7 @@ pub(super) struct Gate {
     reading_from: Option<u64>,
     /// Dropped: the kept catalog waits for Home's retry (`release`).
     held: bool,
-    /// Re-armed after a drop: report `Resumed` once the lane is live.
+    /// Re-armed after a drop: report `Resumed` once the lane is settled.
     recovering: bool,
     /// When the kept catalog is read again because a server in it is away,
     /// and how often it was ([`Gate::recheck_due`]).
@@ -43,6 +43,10 @@ pub(super) struct Gate {
 /// (soak, 12 Nov 2026).
 const RECHECK_FIRST: Duration = Duration::from_secs(5);
 const RECHECK_CAP: Duration = Duration::from_secs(60);
+/// The same for another machine that runs no tmux server. When its last one
+/// ended a while ago, its daemon does not say that a new one started (seen
+/// with 2.9.33 and with #1085), so this read is what shows the session.
+const RECHECK_EMPTY_CAP: Duration = Duration::from_secs(30);
 /// The same without a tmux server on this Mac: nothing else tells Home of a
 /// session started elsewhere, and a read is at most two loopback requests
 /// (the server list before and after).
@@ -68,12 +72,14 @@ impl Gate {
     /// is away. Each due read doubles the wait; a catalog with every server
     /// online, or none kept, ends it.
     fn recheck_due(&mut self, now: Instant) -> bool {
-        if !self.last.as_ref().is_some_and(server_away) {
+        let Some(last) = self.last.as_ref().filter(|last| server_away(last)) else {
             self.recheck = None;
             return false;
-        }
+        };
         let (first, cap) = if self.by_clock {
             (CLOCK_FIRST, CLOCK_CAP)
+        } else if !last.servers.iter().any(online) {
+            (RECHECK_FIRST, RECHECK_EMPTY_CAP)
         } else {
             (RECHECK_FIRST, RECHECK_CAP)
         };
@@ -281,7 +287,7 @@ impl Gate {
         if let Some(error) = self.failure.take() {
             return Ok(Some(Notice::Failed(error)));
         }
-        if self.recovering && self.watch.as_ref().is_some_and(CatalogWatchWorker::live) {
+        if self.recovering && self.watch.as_ref().is_some_and(CatalogWatchWorker::settled) {
             self.recovering = false;
             return Ok(Some(Notice::Resumed));
         }
