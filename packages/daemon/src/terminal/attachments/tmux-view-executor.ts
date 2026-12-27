@@ -11,6 +11,7 @@ import {
   GROUPED_TMUX_MAX_GENERATION,
   GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT,
   GROUPED_TMUX_VIEW_SESSION_PREFIX,
+  VIEW_PROOF_MISMATCH_SENTINEL,
   attachCommand,
   groupedTmuxViewSessionName,
   planGroupedTmuxAttachment,
@@ -34,8 +35,6 @@ const MAX_ENUMERATED_WINDOWS_PER_VIEW = 16;
 // single-pane source-proof shape.
 const MAX_WINDOW_PANES = 256;
 const MAX_MARKER_OUTPUT_ROWS = 1;
-const SOURCE_PROOF_MISMATCH_SENTINEL = "__tmux_ide_source_proof_mismatch_v1__";
-const VIEW_PROOF_MISMATCH_SENTINEL = "__tmux_ide_view_proof_mismatch_v1__";
 
 const RuntimeSessionIdSchemaZ = z
   .string()
@@ -124,6 +123,8 @@ export class TmuxAttachmentClientTransportError extends Error {
     this.code = code;
   }
 }
+
+const SOURCE_PROOF_MISMATCH_SENTINEL = "__tmux_ide_source_proof_mismatch_v1__";
 
 /**
  * Explicit capability for commands which create a live tmux client. The
@@ -966,6 +967,12 @@ export class TmuxAttachmentViewExecutor implements AttachmentViewExecutor {
       });
     } catch {
       // The original static uncertain-outcome error is the only observable result.
+    }
+    try {
+      // The cleanup above keeps a view without the source window in it.
+      this.#command(plan.create.endEmptyView);
+    } catch {
+      // As above.
     }
   }
 
