@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import type { ChatId } from "./chat-model.js";
-import { ChatRuntime } from "./chat-runtime.js";
+import type { TmuxRunAsync } from "./chat-panes.js";
+import { ChatRuntime, RELEASE_LIMIT_MS } from "./chat-runtime.js";
 import { ChatService, type ChatHarness } from "./chat-service.js";
 import type { ChatSession } from "./chat-session.js";
 import { formatChatOption } from "../terminal/protocol/chat-option.ts";
@@ -49,7 +50,7 @@ interface Bench {
   readonly session: ChatSession;
 }
 
-async function bench(): Promise<Bench> {
+async function bench(runAsync?: TmuxRunAsync): Promise<Bench> {
   // Short: the chat socket's path must fit in sun_path.
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "zz-s6-")));
   const harness: ChatHarness = {
@@ -78,6 +79,7 @@ async function bench(): Promise<Bench> {
     cli: [process.execPath, "/opt/tmux-ide/bin/cli.js"],
     paneEnv: { PATH: "/usr/bin:/bin" },
     watchIntervalMs: 3_600_000,
+    ...(runAsync && { runAsync }),
     run: (args) => {
       b.calls.push([...args]);
       switch (args[0]) {
@@ -252,6 +254,30 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
     b.tick();
     await tick();
     expect(stamps(b)).toEqual([]);
+  });
+
+  it("waits for the last stamp when it stops, but not for a tmux that never answers", async () => {
+    const stamped: string[] = [];
+    let silent = false;
+    const b = await bench((args, signal) => {
+      stamped.push(args.at(-1)!);
+      if (!silent) return Promise.resolve("");
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("cancelled")));
+      });
+    });
+    // No stamp takes the blocking runner.
+    expect(stamps(b)).toEqual([]);
+    expect(stamped).toEqual(["idle:1000"]);
+    await b.session.prompt({ viewer: "lane:app", text: "hang please" });
+    await waitFor(() => stamped.at(-1) === "working:1000", "the working stamp");
+
+    silent = true;
+    const from = Date.now();
+    await b.runtime.dispose();
+    expect(stamped.at(-1)).toBe("idle:1000");
+    expect(Date.now() - from).toBeGreaterThanOrEqual(RELEASE_LIMIT_MS - 50);
+    expect(Date.now() - from).toBeLessThan(RELEASE_LIMIT_MS + 1_500);
   });
 
   it("stamps a chat taken up after a daemon restart, and follows its next turn", async () => {
