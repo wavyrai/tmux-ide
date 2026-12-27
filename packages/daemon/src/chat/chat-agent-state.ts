@@ -40,6 +40,9 @@ export const AGENT_EXITED = "Agent exited";
  */
 export const RESTAMP_INTERVAL_MS = 60_000;
 
+/** How soon a pane is asked again what became of a failed write. */
+export const RETRY_MS = 1_000;
+
 const TEXT_MAX = 160;
 
 /**
@@ -132,8 +135,8 @@ function numbered(pane: string, number: number, commands: readonly string[][]): 
  * again, so a tmux that does not answer never builds up a queue. A write sends
  * only the options that changed, the state last.
  *
- * A failed write is not repeated by itself. The next change or renewal first
- * asks the pane whether tmux carried it out after all: sending it again could
+ * After a failed write, the pane is asked until it answers whether tmux carried
+ * it out after all, and only then written to: sending it again blindly could
  * undo what the user did since, such as viewing a chat that was done.
  */
 export class ChatAgentStamper {
@@ -143,6 +146,9 @@ export class ChatAgentStamper {
   /** A write that failed, or that nobody answered. */
   private doubtful: { readonly stamp: ChatAgentStamp; readonly number: number } | null = null;
   private lastNumber = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  /** The failure is in the log already, and nothing has worked since. */
+  private reported = false;
   private writing: Promise<void> = Promise.resolve();
   private busy = false;
   private changed = false;
@@ -179,6 +185,7 @@ export class ChatAgentStamper {
     this.stopped = true;
     this.unsubscribe();
     this.cancelTimer();
+    clearTimeout(this.retry);
     this.cancel.abort();
   }
 
@@ -214,6 +221,7 @@ export class ChatAgentStamper {
 
   private async writeChanges(): Promise<void> {
     this.busy = true;
+    clearTimeout(this.retry);
     try {
       while (this.changed && !this.stopped) {
         this.changed = false;
@@ -224,6 +232,9 @@ export class ChatAgentStamper {
     } finally {
       this.busy = false;
     }
+    if (!this.doubtful || this.stopped) return;
+    this.retry = setTimeout(() => this.update(), RETRY_MS);
+    this.retry.unref?.();
   }
 
   /** Whether the pane says what became of a failed write; `written` then holds what it has. */
@@ -290,10 +301,13 @@ export class ChatAgentStamper {
   /** The answer, or null when tmux refused it or did not answer. */
   private async tryRun(args: readonly string[]): Promise<string | null> {
     try {
-      return await this.options.run(args, this.cancel.signal);
+      const answer = await this.options.run(args, this.cancel.signal);
+      this.reported = false;
+      return answer;
     } catch (error) {
-      if (!this.stopped)
+      if (!this.stopped && !this.reported)
         this.options.log?.(`chat pane ${this.pane}: could not set its status: ${reason(error)}`);
+      this.reported = true;
       return null;
     }
   }

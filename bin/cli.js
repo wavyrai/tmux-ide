@@ -100657,7 +100657,7 @@ function numbered(pane, number, commands3) {
     `display-message -p -t ${pane} '${REFUSED}#{${STAMP_NUMBER_OPTION}}'`
   ];
 }
-var AGENT_EXITED, RESTAMP_INTERVAL_MS, TEXT_MAX, STAMP_NUMBER_OPTION, REFUSED, ChatAgentStamper;
+var AGENT_EXITED, RESTAMP_INTERVAL_MS, RETRY_MS2, TEXT_MAX, STAMP_NUMBER_OPTION, REFUSED, ChatAgentStamper;
 var init_chat_agent_state = __esm({
   "packages/daemon/src/chat/chat-agent-state.ts"() {
     "use strict";
@@ -100665,6 +100665,7 @@ var init_chat_agent_state = __esm({
     init_shell();
     AGENT_EXITED = "Agent exited";
     RESTAMP_INTERVAL_MS = 6e4;
+    RETRY_MS2 = 1e3;
     TEXT_MAX = 160;
     STAMP_NUMBER_OPTION = "@tmux_ide_chat_stamp";
     REFUSED = "newer stamp:";
@@ -100683,6 +100684,9 @@ var init_chat_agent_state = __esm({
       /** A write that failed, or that nobody answered. */
       doubtful = null;
       lastNumber = 0;
+      retry;
+      /** The failure is in the log already, and nothing has worked since. */
+      reported = false;
       writing = Promise.resolve();
       busy = false;
       changed = false;
@@ -100710,6 +100714,7 @@ var init_chat_agent_state = __esm({
         this.stopped = true;
         this.unsubscribe();
         this.cancelTimer();
+        clearTimeout(this.retry);
         this.cancel.abort();
       }
       /** The daemon is stopping and the agent goes with it: stamp idle as the last write, then stop. */
@@ -100740,6 +100745,7 @@ var init_chat_agent_state = __esm({
       }
       async writeChanges() {
         this.busy = true;
+        clearTimeout(this.retry);
         try {
           while (this.changed && !this.stopped) {
             this.changed = false;
@@ -100750,6 +100756,9 @@ var init_chat_agent_state = __esm({
         } finally {
           this.busy = false;
         }
+        if (!this.doubtful || this.stopped) return;
+        this.retry = setTimeout(() => this.update(), RETRY_MS2);
+        this.retry.unref?.();
       }
       /** Whether the pane says what became of a failed write; `written` then holds what it has. */
       async settleDoubt(doubtful) {
@@ -100807,10 +100816,13 @@ var init_chat_agent_state = __esm({
       /** The answer, or null when tmux refused it or did not answer. */
       async tryRun(args) {
         try {
-          return await this.options.run(args, this.cancel.signal);
+          const answer = await this.options.run(args, this.cancel.signal);
+          this.reported = false;
+          return answer;
         } catch (error) {
-          if (!this.stopped)
+          if (!this.stopped && !this.reported)
             this.options.log?.(`chat pane ${this.pane}: could not set its status: ${reason(error)}`);
+          this.reported = true;
           return null;
         }
       }

@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_EXITED,
   ChatAgentStamper,
+  RETRY_MS,
   RESTAMP_INTERVAL_MS,
   chatAgentStamp,
   type ChatAgentFacts,
@@ -281,6 +282,8 @@ describe("ChatAgentStamper: writes the stamp through tmux only when it changes",
 });
 
 describe("ChatAgentStamper with a tmux that answers later", () => {
+  afterEach(() => void vi.useRealTimers());
+
   /** Each write waits until the test ends it. */
   function slow(initial: Partial<ChatAgentFacts> = {}) {
     const listeners = new Set<() => void>();
@@ -327,7 +330,17 @@ describe("ChatAgentStamper with a tmux that answers later", () => {
     const states = () => writes.map(({ commands }) => commands.at(-1)?.at(-1) ?? "asks");
     /** The number of a write, from its condition. */
     const number = (index: number) => /,(\d+)\}$/u.exec(writes[index]!.args[4]!)![1]!;
-    return { b, stamper, writes, logged, change, states, number, tick: () => (tick(), settle()) };
+    return {
+      b,
+      stamper,
+      writes,
+      logged,
+      change,
+      states,
+      number,
+      renew: () => tick(),
+      tick: () => (tick(), settle()),
+    };
   }
 
   it("writes the whole stamp in one call, so a frozen tmux costs one time limit", () => {
@@ -383,6 +396,46 @@ describe("ChatAgentStamper with a tmux that answers later", () => {
     // Only what changed since goes out.
     await change({ turnEndedUnviewed: true, title: "New title" });
     expect(writes[3]!.commands.map((command) => command.at(-1))).toEqual(["New title"]);
+  });
+
+  it("asks again soon, until the pane answers, and then shows the newest", async () => {
+    vi.useFakeTimers();
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    const { b, writes, states, number, logged, renew } = slow({ phase: "running" });
+    void writes[0]!.fail();
+    b.current = facts({ turnEndedUnviewed: true });
+    await pass(RETRY_MS - 1);
+    expect(states()).toEqual(["working:1000"]);
+    await pass(1);
+    void writes[1]!.fail();
+    await pass(RETRY_MS);
+    expect(states()).toEqual(["working:1000", "asks", "asks"]);
+    // One line for the whole outage.
+    expect(logged).toHaveLength(1);
+    void writes[2]!.ok(number(0));
+    await pass(0);
+    expect(states().at(-1)).toBe("done:1000");
+    void writes[3]!.ok();
+    await pass(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(writes).toHaveLength(4);
+    // The next outage is reported again.
+    b.current = facts({ phase: "running" });
+    renew();
+    void writes[4]!.fail();
+    await pass(0);
+    expect(logged).toHaveLength(2);
+  });
+
+  it("stops asking once stopped", async () => {
+    vi.useFakeTimers();
+    const { writes, stamper } = slow({ phase: "running" });
+    void writes[0]!.fail();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+    stamper.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(writes).toHaveLength(1);
   });
 
   it("sends nothing while the pane does not say what became of a failed write", async () => {
@@ -484,14 +537,12 @@ describe("ChatAgentStamper with a tmux that answers later", () => {
     expect(writes).toHaveLength(1);
   });
 
-  it("logs why a write failed without the chat's texts", async () => {
-    const { writes, change, logged } = slow({ title: "Secret plan" });
-    await writes[0]!.fail("Command failed: tmux set-option Secret plan\nno such pane: %7\n");
-    await change({ title: "Secret plan", phase: "running" });
-    await writes[1]!.fail("Command failed: tmux display-message");
-    expect(logged).toEqual([
-      "chat pane %7: could not set its status: no such pane: %7",
-      "chat pane %7: could not set its status: tmux refused it",
-    ]);
+  it.each([
+    ["\nno such pane: %7\n", "no such pane: %7"],
+    ["", "tmux refused it"],
+  ])("logs why a write failed without the chat's texts (%j)", async (stderr, why) => {
+    const { writes, logged } = slow({ title: "Secret plan" });
+    await writes[0]!.fail(`Command failed: tmux set-option Secret plan${stderr}`);
+    expect(logged).toEqual([`chat pane %7: could not set its status: ${why}`]);
   });
 });

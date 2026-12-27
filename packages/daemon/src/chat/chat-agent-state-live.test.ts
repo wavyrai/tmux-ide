@@ -174,10 +174,11 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
       await chat.settled();
       await chat.prompt({ viewer: "lane:app", text: "permission please" });
       await waitFor(() => chat.status().phase === "waiting", "the permission request");
-      // Longer than one write may take.
-      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      // Longer than a write and the question after it may take.
+      await new Promise((resolve) => setTimeout(resolve, 11_000));
     });
-    await waitFor(() => state() === "blocked", "the blocked stamp");
+    // Soon after, not at the renewal a minute later.
+    await waitFor(() => state() === "blocked", "the blocked stamp", 8_000);
     expect(option("@agent_status_text")).toBe("Run rm -rf build");
 
     const from = performance.now();
