@@ -22,6 +22,8 @@ const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()!();
 });
+/** For what tmux shows a moment later; a busy machine can take a while. */
+const soon = (check: () => void) => vi.waitFor(check, 5_000);
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
@@ -177,7 +179,7 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     const r = await rig();
     await r.send("a", "FIRST");
     const late = r.sentToTmux.find((args) => args[5]?.includes("-- FIRST"))!;
-    const wait = () => vi.waitFor(() => expect(r.screen(r.a)).toContain("FIRST"));
+    const wait = () => soon(() => expect(r.screen(r.a)).toContain("FIRST"));
     await wait();
     const shown = await r.read("a");
     // The same command once more, as a tmux that was frozen would run it.
@@ -186,7 +188,7 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     expect(r.screen(r.a).trimEnd()).toBe(shown.trimEnd());
     // Another pane has its own order.
     await r.send("b", "OTHER");
-    await vi.waitFor(() => expect(r.screen(r.b)).toContain("OTHER"));
+    await soon(() => expect(r.screen(r.b)).toContain("OTHER"));
   });
 
   it("goes on when the clock went back, or when something else is in the option", async () => {
@@ -205,9 +207,8 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
       r.tmux("display-message", "-p", "-t", r.a, `#{${INTERNAL_SEND_OPERATION_OPTION}}`);
     r.hook("after-set-buffer", 'run-shell "sleep 3"');
     await expect(r.send("a", "x")).rejects.toMatchObject({ outcome: "unknown" });
-    await vi.waitFor(
-      () => expect(r.tmux("list-buffers", "-F", "#{buffer_name}")).not.toContain("tmux-ide-send"),
-      5_000,
+    await soon(() =>
+      expect(r.tmux("list-buffers", "-F", "#{buffer_name}")).not.toContain("tmux-ide-send"),
     );
     r.tmux("set-hook", "-gu", "after-set-buffer[90]");
 
@@ -224,7 +225,7 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     r.tmux("set-hook", "-gu", "after-set-option[90]");
     clearInterval(look);
     expect(seen.some((value) => value !== "")).toBe(true);
-    await vi.waitFor(() => expect(mark()).toBe(""), 5_000);
+    await soon(() => expect(mark()).toBe(""));
   });
 
   it("leaves the mark of another operation alone", async () => {
@@ -248,7 +249,7 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     r.hook("after-send-keys", 'run-shell "sleep 30"');
     const running = r.send("a", "RUNNING");
     const waiting = r.send("a", "WAITING");
-    await vi.waitFor(() => expect(r.screen(r.a)).toContain("RUNNING"));
+    await soon(() => expect(r.screen(r.a)).toContain("RUNNING"));
     r.freeze();
     const loop = watchEventLoop();
     const started = Date.now();
@@ -267,9 +268,7 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     const r = await rig();
     r.tmux("set-option", "-g", "remain-on-exit", "on");
     r.tmux("send-keys", "-t", r.a, "C-d");
-    await vi.waitFor(() =>
-      expect(r.tmux("display-message", "-p", "-t", r.a, "#{pane_dead}")).toBe("1"),
-    );
+    await soon(() => expect(r.tmux("display-message", "-p", "-t", r.a, "#{pane_dead}")).toBe("1"));
     await expect(r.send("a", "x")).rejects.toMatchObject({ outcome: "rejected" });
   });
 
