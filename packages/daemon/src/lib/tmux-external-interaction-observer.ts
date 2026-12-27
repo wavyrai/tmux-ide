@@ -16,6 +16,7 @@ import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.
 import { getDefaultWorkspaceRegistry, type WorkspaceRegistry } from "./workspace-registry.ts";
 import {
   AuthenticatedInternalReadVerifier,
+  CARRIED_READ_MARK_PREFIX,
   consumeInternalReadOperation,
   INTERNAL_READ_OPERATION_OPTION,
   INTERNAL_SEND_OPERATION_OPTION,
@@ -607,7 +608,11 @@ export class TmuxExternalInteractionObserver {
       // Reject arbitrary option text before expansion into a tmux command.
       // Bound markers at the producer, including across multibyte input.
       const validMarker = `#{&&:#{m/r:^[A-Za-z0-9:._-]*$,#{${markerOption}}},#{e|<=:#{n:${markerOption}},160}}`;
-      const marker = `#{?${validMarker},#{${markerOption}},}`;
+      const sharedMarker = `#{?${validMarker},#{${markerOption}},}`;
+      // A mark in the command itself belongs to this capture. The option then
+      // is another reader's, whose own hook still has to find it.
+      const carried = `#{&&:#{m/r:^${CARRIED_READ_MARK_PREFIX}[A-Za-z0-9:._-]*$,#{hook_flag_b}},#{e|<=:#{n:hook_flag_b},180}}`;
+      const marker = `#{?${carried},#{s/^${CARRIED_READ_MARK_PREFIX}//:hook_flag_b},${sharedMarker}}`;
       const stampOption = "@tmux_ide_pane_id";
       const validStamp = `#{&&:#{m/r:^[A-Za-z0-9][A-Za-z0-9._-]*$,#{${stampOption}}},#{e|<=:#{n:${stampOption}},128}}`;
       const stamp = `#{?${validStamp},#{${stampOption}},}`;
@@ -623,9 +628,10 @@ export class TmuxExternalInteractionObserver {
         .replace("#{=", "##{=")
         .replace("RECORD", data);
       const publish = `run-shell -b -C "${append} ; wait-for -S '${this.#signalChannel}'"`;
-      // Hook commands inherit the triggering pane as their target, so cleanup
-      // needs neither format expansion nor a nested command queue.
-      const consume = consumeMarker ? ` ; set-option -pu '${markerOption}'` : "";
+      // Hook commands inherit the triggering pane as their target.
+      const consume = consumeMarker
+        ? ` ; if-shell -F '#{?${carried},,1}' "set-option -pu '${markerOption}'"`
+        : "";
       return `${publish}${consume}`;
     };
     await this.#io.runTmux(

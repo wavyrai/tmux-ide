@@ -218,7 +218,7 @@ export class SessionModelChannel implements MirrorChannelIo {
         const cleanup =
           text.startsWith("if-shell -t %") &&
           text.includes("set-option -pu -t ") &&
-          /@tmux_ide_(?:pause_|atomic_|read_operation)/u.test(text) &&
+          /@tmux_ide_(?:pause_|atomic_|read_operation|capture_operation)/u.test(text) &&
           !text.includes("set-hook") &&
           (!/capture-pane|run-shell|send-keys|refresh-client|wait-for/u.test(text) ||
             text.endsWith("'display-message -p -l pause-cleanup-skipped'"));
