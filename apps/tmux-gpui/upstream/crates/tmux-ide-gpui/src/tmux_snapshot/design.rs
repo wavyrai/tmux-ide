@@ -5,7 +5,8 @@ mod dialog;
 mod greys;
 use crate::{config::Theme, contrast::Contrast};
 pub(super) use dialog::{
-    dialog_card, dialog_note, dialog_overlay, dialog_strip, form_field, menu_row,
+    Notes, dialog_body, dialog_card, dialog_note, dialog_overlay, dialog_strip, dialog_title,
+    empty_state, error_row, form_field, key, menu_row,
 };
 use gpui::*;
 pub(crate) use greys::{
@@ -286,8 +287,7 @@ pub(crate) struct InkProbes(pub std::collections::BTreeMap<String, Hsla>);
 #[cfg(test)]
 impl Global for InkProbes {}
 
-/// In tests, the words a site draws, by key (#362: a test reads whether a
-/// mark says "last known").
+/// In tests, the words a site draws, by key (#362: a mark's "last known").
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct TextProbes(pub std::collections::BTreeMap<String, String>);

@@ -1,6 +1,7 @@
 //! Text on Bezel's Glass::Regular (#746 glass plan, G6): menus and tooltips
 //! float on a glass that lets the desktop through, so their inks are moved
 //! only as far as they must to read over a white and a black desktop.
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use gpui::{Hsla, Rgba, prelude::*, *};
 
@@ -49,7 +50,6 @@ struct GlassTooltip {
 
 impl Render for GlassTooltip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use bezel_theme::{TextStyle, Typeset as _};
         use bezel_ui::{popover, surface::Surfaced as _};
         let theme = on_regular_glass(Theme::of(cx));
         popover::popover_card(&theme)
@@ -59,7 +59,7 @@ impl Render for GlassTooltip {
             .flex_row()
             .items_center()
             .gap(px(crate::lattice::GAP))
-            .text_style(TextStyle::Callout)
+            .typeset(typography::SMALL)
             .text_color(theme.text)
             .when_some(self.max_width, |card, width| {
                 card.debug_selector(|| "tmux-full-text-tooltip".into())
@@ -69,7 +69,7 @@ impl Render for GlassTooltip {
             .when_some(self.keystroke.clone(), |card, keystroke| {
                 card.child(
                     div()
-                        .text_style(TextStyle::Subheadline)
+                        .typeset(typography::BADGE)
                         .text_color(theme.text_muted)
                         .child(keystroke),
                 )

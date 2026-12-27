@@ -1,6 +1,10 @@
 //! What every modal dialog is made of.
 use super::palette;
-use crate::config::Theme;
+use crate::{
+    config::{Config, Theme},
+    typography::{self, Typeset as _},
+};
+use bezel_ui::widgets::Status;
 use gpui::{prelude::*, *};
 
 /// The overlay every modal dialog sits in: Bezel's scrim over the whole
@@ -25,8 +29,90 @@ pub(in crate::tmux_snapshot) fn dialog_overlay(id: &'static str, theme: &Theme) 
 
 /// Bezel's dialog card with the approved room inside it (#1028).
 pub(in crate::tmux_snapshot) fn dialog_card(bezel: &bezel_theme::Theme) -> Div {
-    bezel_ui::popover::dialog_card(bezel).p(px(crate::lattice::MARGIN))
+    bezel_ui::popover::dialog_card(bezel)
+        .p(px(crate::lattice::MARGIN))
+        .typeset(typography::TEXT)
 }
+
+pub(in crate::tmux_snapshot) fn dialog_title(
+    bezel: &bezel_theme::Theme,
+    title: impl Into<SharedString>,
+) -> Div {
+    bezel_ui::popover::dialog_title(bezel, title).typeset(typography::HEADING)
+}
+
+pub(in crate::tmux_snapshot) fn dialog_body(
+    bezel: &bezel_theme::Theme,
+    words: impl Into<SharedString>,
+) -> Div {
+    bezel_ui::popover::dialog_body(bezel, words).typeset(typography::TEXT)
+}
+
+pub(in crate::tmux_snapshot) fn error_row(
+    bezel: &bezel_theme::Theme,
+    words: impl Into<SharedString>,
+) -> Div {
+    bezel_ui::popover::error_row(bezel, words).typeset(typography::SMALL)
+}
+
+/// A shortcut in Bezel's key cap, in the interface's own family: its Command
+/// and Shift signs are the Mac's.
+pub(in crate::tmux_snapshot) fn key(
+    bezel: &bezel_theme::Theme,
+    keys: impl Into<SharedString>,
+) -> Div {
+    bezel_ui::popover::kbd_hint(bezel, keys)
+        .font_family(Config::default().ui.family)
+        .typeset(typography::BADGE)
+}
+
+/// What a list says when it has nothing to show: Bezel's, in the app's text.
+pub(in crate::tmux_snapshot) fn empty_state(
+    bezel: &bezel_theme::Theme,
+    icon: &'static str,
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(crate::lattice::SNUG))
+        // As tall as Bezel's, whose air is not a step of our spacing.
+        .min_h(px(150.))
+        .child(
+            bezel_ui::icons::icon(bezel_ui::icons::Icon::asset(icon))
+                .size(px(24.))
+                .text_color(bezel.text_faint),
+        )
+        .child(
+            div()
+                .typeset(typography::LABEL.medium())
+                .text_color(bezel.text)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .typeset(typography::SMALL)
+                .text_color(bezel.text_muted)
+                .child(hint.into()),
+        )
+}
+
+/// Bezel's warning and error strips in the app's text.
+pub(in crate::tmux_snapshot) trait Notes: Status {
+    fn warning_note(&self, words: impl Into<SharedString>) -> Div {
+        self.warning_strip(words).typeset(typography::SMALL)
+    }
+
+    fn error_note(&self, words: impl Into<SharedString>) -> Div {
+        self.error_strip(words).typeset(typography::SMALL)
+    }
+}
+
+impl Notes for bezel_theme::Theme {}
 
 /// One of Bezel's warning or error strips as a line of a dialog, which
 /// already keeps its lines apart.
@@ -46,13 +132,13 @@ pub(in crate::tmux_snapshot) fn form_field(label: &'static str, field: impl Into
         .flex()
         .flex_col()
         .gap(px(crate::lattice::GAP))
-        .child(label)
+        .child(div().typeset(typography::LABEL.medium()).child(label))
         .child(field)
 }
 
 /// A dialog's explanation, in the muted ink that still reads at 4.5:1.
 pub(in crate::tmux_snapshot) fn dialog_note(theme: &Theme, words: impl Into<SharedString>) -> Div {
-    bezel_ui::popover::dialog_body(&palette(theme), words).text_color(super::dialog_muted(theme))
+    dialog_body(&palette(theme), words).text_color(super::dialog_muted(theme))
 }
 
 /// Bezel's menu row, whose highlight is a fill alone, as in the sidebar; its
@@ -62,7 +148,7 @@ pub(in crate::tmux_snapshot) fn menu_row(
     lit: bool,
     outlined: bool,
 ) -> Div {
-    let row = bezel_ui::popover::menu_row(bezel, lit, None);
+    let row = bezel_ui::popover::menu_row(bezel, lit, None).typeset(typography::LABEL);
     match outlined {
         true => row,
         false => row.shadow(Vec::new()),

@@ -11,7 +11,7 @@ pub(super) const FOCUS: [(&str, &str); 4] = [
     ("Focus pane below", "⌘⌥↓"),
 ];
 pub(super) fn badge(theme: &bezel_theme::Theme, label: impl Into<SharedString>) -> Div {
-    bezel_ui::popover::kbd_hint(theme, label)
+    crate::tmux_snapshot::design::key(theme, label)
         .text_color(theme.text_muted)
         .min_h(px(bezel_theme::Theme::CONTROL_HEIGHT_SMALL))
 }

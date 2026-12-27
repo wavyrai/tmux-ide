@@ -1,5 +1,6 @@
 //! Native chrome primitives. Terminal geometry and routing stay with their owners.
 use crate::config::Theme;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::{ControlSize, Sizing};
 use bezel_ui::widgets::Buttons;
 use gpui::{prelude::*, *};
@@ -156,7 +157,6 @@ pub(super) fn text_button(
             .id(id)
             .bg(fill)
             .text_color(ink)
-            .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .hover(|s| s.opacity(0.9))
     };
@@ -182,6 +182,7 @@ fn framed(
         crate::lattice::size::ICON_BUTTON
     };
     base.control_size(ControlSize::Regular)
+        .typeset(typography::LABEL.medium())
         .role(Role::Button)
         .border_1()
         .border_color(transparent_black())
