@@ -1,5 +1,6 @@
 //! Display labels never become routing identities.
 use super::browser::State;
+use crate::typography::{self, Typeset as _};
 #[path = "agent_icon.rs"]
 mod agent_icon;
 #[path = "browser_icon.rs"]
@@ -259,9 +260,9 @@ pub(super) struct HeaderInk {
     pub icon: Hsla,
     pub warning: Hsla,
 }
-/// Every pane's title has this weight (#1028): the selected one's stands out
+/// Every pane's title has this style (#1028): the selected one's stands out
 /// by its ink alone, so no title changes width when the selection moves.
-pub(super) const TITLE_WEIGHT: FontWeight = FontWeight::MEDIUM;
+pub(super) const TITLE: typography::Style = typography::LABEL.medium();
 /// A pane header's plates: the page, bare and under the hover and selected
 /// washes.
 pub(super) fn header_plates(theme: &crate::config::Theme) -> [u32; 3] {
@@ -465,13 +466,13 @@ impl SnapshotView {
                 // Bezel's small ghost button, without its side padding so the
                 // label fits the width the header reserves for it.
                 .child({
-                    use bezel_theme::{Sizing as _, Typeset as _};
+                    use bezel_theme::Sizing as _;
                     use bezel_ui::widgets::Buttons as _;
                     palette
                         .button(label, bezel_ui::widgets::ButtonStyle::Ghost, None)
                         .control_size(bezel_theme::ControlSize::Small)
                         .rounded(px(lattice::size::PILL))
-                        .text_style(bezel_theme::TextStyle::Caption)
+                        .typeset(typography::SMALL)
                         .w_full()
                         .min_h_0()
                         .h(px(bezel_theme::ControlSize::Small.height()).min(rect.size.height))
@@ -675,7 +676,7 @@ impl SnapshotView {
         } else {
             ink.muted
         };
-        let size = (self.terminal_height() - 2.).min(bezel_theme::TextStyle::Body.size());
+        let title = TITLE.at_most(self.terminal_height() - 2.);
         // Herdr sidebar/row.rs label budgeting and selection styling, rendered
         // with native elements. Never insert title glyphs into terminal cells.
         div()
@@ -701,8 +702,7 @@ impl SnapshotView {
                 label.bg(super::design::palette(&theme).terminal_bg)
             })
             .text_color(tint)
-            .text_size(px(size))
-            .font_weight(TITLE_WEIGHT)
+            .typeset(title)
             .flex()
             .items_center()
             .gap(px(lattice::GAP))
@@ -723,7 +723,6 @@ impl SnapshotView {
                     .min_w_0()
                     .flex_shrink(1.)
                     .truncate()
-                    .text_size(px(size))
                     .text_color(tint)
                     .children(super::design::ink_probe({
                         let id = header.id.clone();
@@ -742,7 +741,7 @@ impl SnapshotView {
                         .min_w_0()
                         .flex_shrink(2.)
                         .truncate()
-                        .font_weight(FontWeight::NORMAL)
+                        .weight(typography::REGULAR)
                         .text_color(ink.muted)
                         .child(PLAIN_BROWSER),
                 )
