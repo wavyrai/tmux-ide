@@ -164,7 +164,7 @@ fn a_session_that_shares_windows_ends_on_home() {
     answered(&mut local, stage, 2);
     assert!(matches!(local.stage, Some(Stage::Issue { .. })));
 
-    // It was open, and was grouped meanwhile: the reconnect ends as well.
+    // It never was on screen: a reconnect of its opening ends as well.
     let (mut local, events) = loaded(3);
     let stage = asked(&mut local, 8);
     let Stage::Open { target, .. } = &stage else {

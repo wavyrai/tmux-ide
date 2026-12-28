@@ -719,6 +719,58 @@ fn the_away_limit_starts_over_after_any_other_failure() {
     assert!(local.recovery.as_ref().unwrap().away_since.is_none());
 }
 
+fn shares(local: &mut Local) {
+    let target = local.recovery.as_ref().unwrap().target.clone();
+    let stage = Stage::Open {
+        target,
+        preferred: Some("%2".into()),
+    };
+    local
+        .stage_failed(stage, &herdr_client::tmux_daemon::Error::SharesWindows)
+        .unwrap();
+}
+
+/// #1173: a window of the open session is linked into another session for a
+/// while. The daemon opens no such session meanwhile, and the app went Home
+/// on the first refusal. It keeps the session and tries again.
+#[test]
+fn an_open_session_that_shares_a_window_is_waited_for() {
+    let (mut local, _events) = rediscovering();
+    for _ in 0..3 {
+        shares(&mut local);
+        assert_eq!(local.state.surface, Surface::Workspace);
+        assert_eq!(local.state.home_notice, None);
+        assert!(local.recovery.as_ref().unwrap().waiting());
+    }
+    let recovery = local.recovery.as_mut().unwrap();
+    recovery.shared_since = Some(Instant::now() - Duration::from_secs(29));
+    shares(&mut local);
+    assert_eq!(local.state.surface, Surface::Workspace);
+    // Linked for good, or grouped: Home, which says why.
+    let recovery = local.recovery.as_mut().unwrap();
+    recovery.shared_since = Some(Instant::now() - Duration::from_secs(30));
+    shares(&mut local);
+    assert_eq!(local.state.surface, Surface::Home);
+    assert!(local.recovery.is_none());
+    let notice = local.state.home_notice.as_deref().unwrap();
+    assert!(
+        notice.contains("“work” shares windows with another tmux session"),
+        "{notice}"
+    );
+}
+
+#[test]
+fn the_shared_limit_starts_over_after_any_other_failure() {
+    let (mut local, _events) = rediscovering();
+    shares(&mut local);
+    let since = local.recovery.as_ref().unwrap().shared_since;
+    assert!(since.is_some());
+    shares(&mut local);
+    assert_eq!(local.recovery.as_ref().unwrap().shared_since, since);
+    local.reconnect_retry(Failure::Unreachable).unwrap();
+    assert_eq!(local.recovery.as_ref().unwrap().shared_since, None);
+}
+
 /// Soak, inactive window: a pane split by another client left the window on
 /// "Reconnecting… attempt 1" until it was activated. The stream's lease lacked
 /// the new pane, and the fresh lease it asked for was only given in an active

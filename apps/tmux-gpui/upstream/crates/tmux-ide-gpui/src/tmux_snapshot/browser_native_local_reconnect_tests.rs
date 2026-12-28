@@ -408,6 +408,8 @@ fn stale_ready_does_not_clear_recovery() {
         away_since: None,
         record: None,
         missing_since: None,
+        was_shown: false,
+        shared_since: None,
         ended: false,
         identity_retried: false,
         fleet_refreshed: false,
