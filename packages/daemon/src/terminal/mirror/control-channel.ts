@@ -1454,7 +1454,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       session: opts.session,
       receivedBytes: () => this.core.receivedBytes,
       unanswered: () => this.core.pendingCount,
-      ask: () => this.send("display-message -p ''"),
+      ask: (answered) => this.send("display-message -p ''", answered),
     });
   }
 

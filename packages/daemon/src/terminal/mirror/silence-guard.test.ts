@@ -11,7 +11,9 @@ describe("a channel that hears nothing from tmux", () => {
 
   function channel() {
     const state = { bytes: 0, unanswered: 0 };
-    const ask = vi.fn(() => {
+    const own: (() => void)[] = [];
+    const ask = vi.fn((answered: () => void) => {
+      own.push(answered);
       state.unanswered += 1;
       guard.commandWritten();
     });
@@ -32,6 +34,13 @@ describe("a channel that hears nothing from tmux", () => {
       answer() {
         state.bytes += 10;
         state.unanswered = 0;
+        for (const answered of own.splice(0)) answered();
+      },
+      /** The oldest of the guard's own commands, and nothing else. */
+      answerOne() {
+        state.bytes += 10;
+        state.unanswered -= 1;
+        own.shift()!();
       },
       output() {
         state.bytes += 100;
@@ -77,7 +86,11 @@ describe("a channel that hears nothing from tmux", () => {
   it("asks ever more slowly, and not for ever, while tmux hangs", () => {
     const { command, answer, ask } = channel();
     const at: number[] = [];
-    ask.mockImplementation(() => void at.push(Date.now() - start));
+    const send = ask.getMockImplementation()!;
+    ask.mockImplementation((answered) => {
+      at.push(Date.now() - start);
+      send(answered);
+    });
     const start = Date.now();
     command();
     vi.advanceTimersByTime(3_600_000);
@@ -88,6 +101,26 @@ describe("a channel that hears nothing from tmux", () => {
     command();
     vi.advanceTimersByTime(1_000);
     expect(ask).toHaveBeenCalledTimes(SILENCE_MAX_COMMANDS + 1);
+  });
+
+  it("does not keep itself going when each answer comes late", () => {
+    const { command, answerOne, state, ask } = channel();
+    command();
+    vi.advanceTimersByTime(3_000);
+    expect(ask).toHaveBeenCalledTimes(2);
+    // The command itself is answered; then one own command every 5 s.
+    state.unanswered -= 1;
+    while (state.unanswered > 0) {
+      vi.advanceTimersByTime(5_000);
+      answerOne();
+      expect(ask.mock.calls.length).toBeLessThanOrEqual(SILENCE_MAX_COMMANDS);
+    }
+    vi.advanceTimersByTime(3_600_000);
+    expect(ask.mock.calls.length).toBeLessThanOrEqual(SILENCE_MAX_COMMANDS);
+    expect(vi.getTimerCount()).toBe(0);
+    command();
+    vi.advanceTimersByTime(1_000);
+    expect(state.unanswered).toBe(2);
   });
 
   it("does nothing once stopped", () => {

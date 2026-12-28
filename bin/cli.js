@@ -45612,6 +45612,8 @@ var init_silence_guard = __esm({
       timer = null;
       bytes = 0;
       asked = 0;
+      /** Own commands without an answer. */
+      open = 0;
       stopped = false;
       commandWritten() {
         if (!this.timer) this.start();
@@ -45623,9 +45625,7 @@ var init_silence_guard = __esm({
       }
       start() {
         if (this.stopped) return;
-        const bytes2 = this.options.receivedBytes();
-        if (bytes2 !== this.bytes) this.asked = 0;
-        this.bytes = bytes2;
+        this.bytes = this.options.receivedBytes();
         this.schedule();
       }
       schedule() {
@@ -45645,7 +45645,15 @@ var init_silence_guard = __esm({
             session: this.options.session,
             unanswered
           });
-        this.options.ask();
+        this.open += 1;
+        this.options.ask(() => this.answered());
+      }
+      answered() {
+        this.open -= 1;
+        if (this.open > 0) return;
+        this.asked = 0;
+        if (this.timer) clearTimeout(this.timer);
+        this.start();
       }
     };
   }
@@ -46530,7 +46538,7 @@ var init_control_channel = __esm({
           session: opts.session,
           receivedBytes: () => this.core.receivedBytes,
           unanswered: () => this.core.pendingCount,
-          ask: () => this.send("display-message -p ''")
+          ask: (answered) => this.send("display-message -p ''", answered)
         });
       }
       write(stdin, text2) {
