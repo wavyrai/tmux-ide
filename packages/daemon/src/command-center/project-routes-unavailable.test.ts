@@ -109,9 +109,10 @@ describe("project routes that type into a pane", () => {
       args[0] === "list-sessions" ? "alpha" : args[0] === "display-message" ? dir : "",
     );
     const restoreExecutor = _setExecutor((_command, args) => {
+      if (args.at(-1)?.includes("pane_in_mode")) return `%1 ${state}`;
       if (args.includes("list-panes")) return "%1\t0\tShell\tzsh\t80\t24\t1\t\t\t";
       if (args.includes("send-keys")) sent.push(args);
-      return args.includes("display-message") ? state : "";
+      return "";
     });
     restore = () => {
       restoreRunner();
