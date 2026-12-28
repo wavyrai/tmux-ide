@@ -1,4 +1,5 @@
 import type { AuthoredExecutionContext } from "../terminal/session-runtime/semantic-mutation-executor.ts";
+import { tmuxClientArguments } from "./tmux-command-line.ts";
 import { discoverLiveSessionSummaries } from "../command-center/discovery.ts";
 /**
  * The multiplexer mutation authority: split, kill, rename, zoom, select, swap
@@ -37,6 +38,7 @@ import {
   type WindowLinkTopology,
 } from "@tmux-ide/contracts";
 import { TmuxError } from "@tmux-ide/tmux-bridge";
+import { exactName } from "@tmux-ide/tmux-bridge/session-target";
 
 import { noInputMessage, PANE_NO_INPUT_FORMAT } from "./pane-no-input.ts";
 import {
@@ -389,6 +391,12 @@ export interface AuthoritativeWindowLinkActionResult {
   readonly windowLinks: WindowLinkTopology | null;
 }
 
+/** For a daemon that started before tmux. It takes the same arguments as the fenced runner. */
+function plainRunner(authority: WorkspacePaneTmuxAuthority): WorkspaceMultiplexerIo["runTmux"] {
+  const run = createPinnedWorkspaceTmuxRunner(authority);
+  return (args, options) => run(tmuxClientArguments(args), options);
+}
+
 export class WorkspaceMultiplexerAuthority {
   readonly #daemonInstanceId: string;
   readonly #registry: WorkspaceRegistry;
@@ -412,9 +420,7 @@ export class WorkspaceMultiplexerAuthority {
       ...options.io,
       runTmux:
         options.io?.runTmux ??
-        createPinnedWorkspaceTmuxRunner(
-          options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority(),
-        ),
+        plainRunner(options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority()),
     };
   }
 
@@ -855,7 +861,14 @@ export class WorkspaceMultiplexerAuthority {
   #panes(sessionName: string): readonly MultiplexerPaneRow[] {
     let output: string;
     try {
-      output = this.#io.runTmux(["list-panes", "-s", "-t", `=${sessionName}`, "-F", PANE_FIELDS]);
+      output = this.#io.runTmux([
+        "list-panes",
+        "-s",
+        "-t",
+        exactName(sessionName),
+        "-F",
+        PANE_FIELDS,
+      ]);
     } catch (cause) {
       throw new WorkspaceMultiplexerError(
         "workspace_unavailable",
@@ -1122,7 +1135,7 @@ export class WorkspaceMultiplexerAuthority {
   #killSession(
     sessionName: string,
     envelope: { operationId: string; daemonInstanceId: string; workspaceName: string },
-    exactTarget = `=${sessionName}`,
+    exactTarget = exactName(sessionName),
   ): WorkspaceMultiplexerMutationResult {
     let existed = true;
     try {
@@ -1177,7 +1190,12 @@ export class WorkspaceMultiplexerAuthority {
           name: intent.name,
         };
       }
-      this.#io.runTmux(["rename-session", "-t", `=${sessionName}`, tmuxFormatLiteral(intent.name)]);
+      this.#io.runTmux([
+        "rename-session",
+        "-t",
+        exactName(sessionName),
+        tmuxFormatLiteral(intent.name),
+      ]);
       // The trailing colon matters: `-t "=name"` is read as a pane target and
       // resolves to nothing, so the verification would fail on a rename that
       // actually succeeded. `-t "=name:"` is the session form.
@@ -1185,7 +1203,7 @@ export class WorkspaceMultiplexerAuthority {
         "display-message",
         "-p",
         "-t",
-        `=${intent.name}:`,
+        exactName(intent.name),
         "#{session_name}",
       ]);
       if (observed !== intent.name) {
@@ -1708,7 +1726,7 @@ export class WorkspaceMultiplexerAuthority {
       "list-panes",
       "-s",
       "-t",
-      `=${sessionName}`,
+      exactName(sessionName),
       "-F",
       `${PANE_FIELDS}\t#{pane_width}\t#{pane_height}`,
     ];

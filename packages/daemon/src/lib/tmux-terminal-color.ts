@@ -1,3 +1,5 @@
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+
 /** tmux `-e` options that advertise RGB and the stable pane colour contract. */
 export const TMUX_TRUECOLOR_ENVIRONMENT_ARGS = [
   "-e",
@@ -14,12 +16,12 @@ export const TMUX_TRUECOLOR_ENVIRONMENT_ARGS = [
 export const TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND =
   "exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' \"${SHELL:-/bin/sh}\" -l";
 
-/** Exact session mutations required before tmux creates another child. */
-export function tmuxTruecolorEnvironmentCommands(sessionName: string): readonly string[][] {
+/** Session mutations required before tmux creates another child. `target` is an exact one. */
+export function tmuxTruecolorEnvironmentCommands(target: string): readonly string[][] {
   return [
-    ["set-environment", "-r", "-t", `=${sessionName}`, "NO_COLOR"],
-    ["set-environment", "-t", `=${sessionName}`, "COLORTERM", "truecolor"],
-    ["set-environment", "-t", `=${sessionName}`, "COLORFGBG", "15;0"],
+    ["set-environment", "-r", "-t", target, "NO_COLOR"],
+    ["set-environment", "-t", target, "COLORTERM", "truecolor"],
+    ["set-environment", "-t", target, "COLORFGBG", "15;0"],
   ];
 }
 
@@ -32,10 +34,11 @@ export function prepareTmuxTruecolorEnvironment(
   runTmux: (args: readonly string[]) => string,
   sessionName: string,
 ): void {
+  const target = exactTarget((args) => runTmux(args), sessionName);
   // `-u` merely removes the session override, which exposes a dirty global
   // value again. `-r` records tmux's removal tombstone and strips the variable
   // from every child subsequently created in this session.
-  for (const args of tmuxTruecolorEnvironmentCommands(sessionName)) runTmux(args);
+  for (const args of tmuxTruecolorEnvironmentCommands(target)) runTmux(args);
 }
 
 /** Run a command from an existing shell without inheriting its NO_COLOR flag. */

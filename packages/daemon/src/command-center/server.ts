@@ -108,7 +108,8 @@ import {
   upsertTerminal as upsertTerminalRecord,
 } from "../lib/terminals-store.ts";
 import { defaultPtyBridgeRegistry } from "../server/ws-route.ts";
-import { broadcastTerminalsChanged } from "./ws-events.ts";
+import { broadcastConfigChanged, broadcastTerminalsChanged } from "./ws-events.ts";
+import { withWorkspaceConfigLock } from "../lib/workspace-config-lock.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import { authMiddleware } from "../lib/auth/middleware.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
@@ -1725,7 +1726,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
     try {
       const context = await resolveProjectConfigContext(session.dir);
-      const configPath = writeConfig(context.configWriteRoot, parsed.data);
+      const dir = context.configWriteRoot;
+      const configPath = await withWorkspaceConfigLock(dir, () => writeConfig(dir, parsed.data));
       const resolved = await resolveConfig(session.dir);
       return c.json({
         ok: true,
@@ -1740,6 +1742,12 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       const message = err instanceof Error ? err.message : String(err);
       return c.json({ error: "Failed to write workspace config", detail: message }, 500);
     }
+  });
+
+  // `tmux-ide config` changed the file itself; this only tells the open apps.
+  app.post("/api/project/:name/config-changed", (c) => {
+    broadcastConfigChanged(c.req.param("name"));
+    return c.json({ ok: true });
   });
 
   // Launch a tmux-ide session (shells out to CLI since launch has complex side effects)

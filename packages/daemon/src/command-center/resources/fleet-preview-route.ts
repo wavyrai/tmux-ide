@@ -1,3 +1,4 @@
+import { exactName } from "@tmux-ide/tmux-bridge/session-target";
 import type { BackgroundNativeCaptureRequest } from "../../lib/background-native-capture.ts";
 import { nativePaneIdentity } from "../../lib/native-pane-identity.ts";
 import { liveSessionIdForNativeIdentity } from "../../terminal/protocol/live-session-identity.ts";
@@ -73,7 +74,7 @@ export function createFleetPreviewCapture(
             "list-panes",
             "-s",
             "-t",
-            `=${session.sessionName}`,
+            exactName(session.sessionName),
             "-F",
             "#{pane_id}\t#{window_active}\t#{pane_active}\t#{window_id}\t#{window_index}\t#{pane_birth_id}",
           ],
@@ -91,7 +92,13 @@ export function createFleetPreviewCapture(
     const [rows, windowNames] = await Promise.all([
       readPanes(),
       run(
-        ["list-windows", "-t", `=${session.sessionName}`, "-F", "#{window_id}\t#{window_name}"],
+        [
+          "list-windows",
+          "-t",
+          exactName(session.sessionName),
+          "-F",
+          "#{window_id}\t#{window_name}",
+        ],
         signal,
       ),
     ]);

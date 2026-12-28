@@ -1553,7 +1553,7 @@ describe("missions workspace loader/model", () => {
       viewId: "term",
     });
     expect(commands).toEqual([
-      { kind: "session", file: "tmux", args: ["has-session", "-t", "=proj; rm -rf /"] },
+      { kind: "session", file: "tmux", args: ["has-session", "-t", "=proj; rm -rf /:"] },
       {
         kind: "pane",
         file: "tmux",
@@ -1563,14 +1563,14 @@ describe("missions workspace loader/model", () => {
     expect(
       missionTmuxPanePreflightMatches(
         "proj; rm -rf /\t%7; send-keys pwn\n",
-        commands[0]!.args[2].slice(1),
+        commands[0]!.args[2].slice(1, -1),
         "%7; send-keys pwn",
       ),
     ).toBe(true);
     expect(
       missionTmuxPanePreflightMatches(
         "other\t%7; send-keys pwn\n",
-        commands[0]!.args[2].slice(1),
+        commands[0]!.args[2].slice(1, -1),
         "%7; send-keys pwn",
       ),
     ).toBe(false);

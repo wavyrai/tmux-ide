@@ -1,0 +1,97 @@
+---
+title: tmux-ide 2.9.36
+metaTitle: "What's new in 2.9.36"
+description: "Commands reach only the session you name, a flooding pane no longer stops, and text keeps its last semicolon."
+---
+
+`2.9.36` is a small release with five fixes. Without the first one, a command can end or type
+into the wrong session, so we recommend it to everyone. There is no new Mac app; 0.1.28 works with
+this version.
+
+## Commands reach only the session you name
+
+`tmux-ide stop`, `restart`, `attach` and `send` could reach another session whose name starts
+the same. With `app` stopped and `app2` running, `tmux-ide stop` for `app` ended `app2`, and
+`tmux-ide send` typed into it. Now only the exact name counts. If that session isn't running,
+the command says so and changes nothing.
+
+The `--session` option of the worktree and sidebar commands takes only a session name now. A
+tmux id such as `$1`, or a window such as `app:0`, worked there by accident and is refused.
+
+## A pane that prints a lot no longer stops
+
+With a tmux that didn't come with tmux-ide, a pane that printed faster than tmux-ide could
+read sometimes stopped for good, while its program went on. We saw this with tmux 3.7c. tmux had paused it
+without saying so. tmux-ide now notices this and wakes it; the pane continues after a second or
+two. The tmux that comes with tmux-ide didn't have this problem in our tests.
+
+## Text that ends with a semicolon
+
+Text that ends with `;` now arrives complete. Until now, `tmux-ide send` without a running
+daemon and two older HTTP routes dropped that `;`, and still said that it worked. A text of only
+`;` was refused through the daemon and now arrives too.
+
+A pane `command` in the workspace file that ends in `\;` used to arrive as `;`. It now arrives
+as written.
+
+## Changing the configuration
+
+`tmux-ide config set` and the commands that add or remove panes, rows and teams now always
+change the project you run them in. Until now, a running daemon used the folder it was started
+in: the command failed, or it changed the configuration of another project. When several of
+these commands run at the same moment, all their changes are kept.
+
+## The terminal interface ends with its terminal
+
+If its terminal disappeared without a signal, the terminal interface stayed behind and kept
+running. It now ends by itself.
+
+## Known limits
+
+- Renaming a session while a window has it open, in tmux-ide or in tmux itself, can end the
+  daemon. The app then loses its connection; your tmux sessions keep running. Close the
+  session's windows in tmux-ide before you rename it. Earlier versions have this too.
+- A pane that prints a lot while the machine can't keep up can lose text that a program copied
+  to the clipboard.
+- A folder name that ends in `;` still makes splitting a pane fail.
+- Restarting an agent and the explorer and changes widgets also type into panes, and don't
+  check for copy mode yet.
+- Two tmux servers with the same session name: stopping, restarting or typing into a project
+  through the HTTP API, or with the `project.stop` and `project.restart` actions, can reach the
+  wrong tmux server. This happens only if the daemon was started with `TMUX_TMPDIR`,
+  `TMUX_IDE_TMUX_SOCKET_PATH` or `TMUX_IDE_TMUX_SOCKET_NAME` set, or from inside a tmux with its
+  own socket (`tmux -L work`). To avoid it, run the daemon as a service, or don't give sessions
+  on two servers the same name.
+- `tmux-ide action run workspace.open` is refused for a project whose first window or pane was
+  renamed. Open its session from the session list instead.
+- If the daemon started before tmux, `tmux-ide action run workspace.open` is refused. Run
+  `tmux-ide daemon restart` once while tmux runs; your sessions keep running.
+- While a pane is scrolled up in the Mac app, choosing another pane doesn't work until you
+  press **Back to live**.
+- Relaunching a pane while it prints a lot can end the whole tmux server, and with it every
+  session on that server. This is a fault in tmux 3.7c, which tmux-ide ships. Stop a program
+  that prints a lot before you relaunch its pane.
+- In a narrow chat pane, the small menu under the agent's name can lie over a new permission
+  request, and Cmd+Return can still allow that request. Close the menu before you answer.
+- Don't run `tmux-ide servers upgrade` on a server that runs tmux 3.8 or newer. It ends that
+  server and then brings back only the first window of each session. A complete snapshot stays
+  in `~/.tmux-ide/upgrades`. On any version, a tmux setting such as `destroy-unattached on`
+  can make it lose every session.
+- `tmux-ide servers upgrade` doesn't notice running shell scripts such as `sh deploy.sh`. Its
+  plan doesn't list them, and with `--yes` it ends them instead of refusing. Check yourself that
+  no script runs on that server before you use it.
+- With a session name longer than 13 characters, a click on it in the tmux status bar can open
+  another session or do nothing.
+- `tmux-ide servers upgrade` and `tmux-ide restore` bring back at most four panes of a window
+  that had more.
+
+Fixes for these are planned for a later version.
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer, on each machine that runs
+tmux. A running older daemon restarts on 2.9.36 by itself; your tmux sessions
+keep running.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).

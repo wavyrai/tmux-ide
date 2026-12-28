@@ -1,6 +1,8 @@
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { noInputMessage, PANE_NO_INPUT_FORMAT } from "../../lib/pane-no-input.ts";
 import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
+import { literalArgument } from "@tmux-ide/tmux-bridge";
 import type { PaneInfo } from "@tmux-ide/contracts";
 
 export type { PaneInfo };
@@ -46,7 +48,13 @@ export function listSessionPanes(session: string): PaneInfo[] {
     "#{@ide_type}",
   ].join("\t");
 
-  const output = tmux("list-panes", "-t", session, "-F", format);
+  let target: string;
+  try {
+    target = exactTarget((args) => tmux(...args), session);
+  } catch {
+    return []; // no session has exactly this name
+  }
+  const output = tmux("list-panes", "-t", target, "-F", format);
   if (!output) return [];
 
   return output
@@ -135,7 +143,7 @@ export function paneNoInputMessage(paneId: string): string | null {
 }
 
 export function sendText(session: string, paneId: string, text: string): void {
-  tmux("send-keys", "-t", paneId, "-l", "--", text);
+  tmux("send-keys", "-t", paneId, "-l", "--", literalArgument(text));
 }
 
 // tmux pane ids (e.g. %10) are GLOBAL — they don't take a session prefix.
@@ -143,7 +151,7 @@ export function sendText(session: string, paneId: string, text: string): void {
 // session prefix and then look up `%paneId` as a window inside that
 // session, which fails ("can't find window: %10"). Pass the bare pane id.
 export function sendLiteralToPane(_session: string, paneId: string, text: string): void {
-  tmux("send-keys", "-t", paneId, "-l", "--", text);
+  tmux("send-keys", "-t", paneId, "-l", "--", literalArgument(text));
 }
 
 export function sendEnterToPane(_session: string, paneId: string): void {
@@ -157,7 +165,7 @@ function sleepMs(ms: number): void {
 export function sendCommand(session: string, paneId: string, command: string): boolean {
   const status = getPaneBusyStatus(session, paneId);
   try {
-    tmux("send-keys", "-t", paneId, "-l", "--", command);
+    tmux("send-keys", "-t", paneId, "-l", "--", literalArgument(command));
   } catch {
     return false;
   }

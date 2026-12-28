@@ -23,7 +23,8 @@
  * are PURE (unit-tested); {@link restore} is the thin io wrapper that reads the
  * snapshot + registry + live tmux + config, then executes the plan.
  */
-import { runTmux } from "@tmux-ide/tmux-bridge";
+import { literalArgument, runTmux } from "@tmux-ide/tmux-bridge";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
 import { listProjects } from "./lib/project-registry.ts";
@@ -264,7 +265,7 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): string[
             "-F",
             "#{window_id}",
             "-t",
-            `${session.name}:`,
+            exactTarget(runTmux, session.name),
             "-c",
             windowCwd,
           ]);
@@ -312,11 +313,11 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): string[
       // the recorded-command replay so a pane is never sent two commands.
       const resumeCmd = paneResumeCommand(pane, { resumeAgents });
       if (resumeCmd) {
-        runTmux(["send-keys", "-t", paneId, "-l", "--", resumeCmd]);
+        runTmux(["send-keys", "-t", paneId, "-l", "--", literalArgument(resumeCmd)]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
         resumedTitles.push(pane.title || paneId);
       } else if (runCommands && pane.command) {
-        runTmux(["send-keys", "-t", paneId, "-l", "--", pane.command]);
+        runTmux(["send-keys", "-t", paneId, "-l", "--", literalArgument(pane.command)]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
       }
     });
@@ -325,7 +326,11 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): string[
   // Set the active window to whatever the snapshot had focused.
   const activeIndex = windows.findIndex((w) => w.active);
   if (activeIndex >= 0) {
-    runTmux(["select-window", "-t", `${session.name}:${windows[activeIndex]!.index}`]);
+    runTmux([
+      "select-window",
+      "-t",
+      `${exactTarget(runTmux, session.name)}${windows[activeIndex]!.index}`,
+    ]);
   }
   return resumedTitles;
 }
