@@ -95,12 +95,20 @@ function server() {
       mirror: MirrorService = this.mirror(),
     ) {
       const cuts = { taken: 0, refused: 0, reseeds: [] as string[] };
+      const pausedByTmux = { times: 0 };
       const subscribe = MirrorService.prototype.subscribe.bind(mirror);
       vi.spyOn(mirror, "subscribe").mockImplementation((request) =>
         subscribe({
           ...request,
           onEvent: (event) => {
             if (event.type === "cut") cuts[event.cut ? "taken" : "refused"] += 1;
+            // Not sent for the pauses that the daemon itself asks for.
+            if (
+              event.type === "flow" &&
+              event.state === "paused" &&
+              event.reason === "backpressure"
+            )
+              pausedByTmux.times += 1;
             request.onEvent(event);
           },
         }).then((subscription) => ({
@@ -131,6 +139,7 @@ function server() {
       return {
         owner,
         cuts,
+        pausedByTmux,
         /** A session has one control client: close this one before the next. */
         async close() {
           await owner.dispose();
@@ -337,10 +346,15 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
       expect(peak).toBeLessThan(budget.hardBytes);
       expect(peak).toBeGreaterThan(budget.limitBytes);
       expect(panes.flatMap((pane) => pane.cuts.reseeds)).not.toContain("parser-behind");
-      for (const name of names)
-        expect(clips(name)).toEqual(
-          Array.from({ length: LINES / 1000 }, (_, n) => `${name}${(n + 1) * 1000}`),
-        );
+      for (const [index, name] of names.entries()) {
+        const written = Array.from({ length: LINES / 1000 }, (_, n) => `${name}${(n + 1) * 1000}`);
+        const copies = clips(name);
+        // #1161: tmux drops a pane's waiting output, copies included, when it
+        // pauses the pane for a slow daemon. What did arrive must still be right:
+        // nothing else, nothing twice, and in order.
+        const lossy = panes[index]!.pausedByTmux.times > 0;
+        expect(copies).toEqual(lossy ? written.filter((text) => copies.includes(text)) : written);
+      }
       await vi.waitFor(() => expect(budget.bytes).toBe(0));
     } finally {
       await rig.dispose();
