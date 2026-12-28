@@ -27,6 +27,8 @@ import {
   type TmuxServerPresenceOptions,
 } from "./tmux-server-presence.ts";
 import { agentIdForPaneStamp } from "./resources/application-shell.ts";
+import { EVENT_FRAME_ACCESS, decisionAllows } from "./access-decisions.ts";
+import type { DeviceGrant } from "./device-access.ts";
 import { projectRegistryEmitter } from "../lib/project-registry.ts";
 import { getDefaultWorkspaceRegistry } from "../lib/workspace-registry.ts";
 import {
@@ -802,10 +804,13 @@ export function handleWsEventsConnection(
     readonly ownerAuthorized?: boolean;
     /** #979: grants from `negotiatePush`, the same list the 101 header announced. */
     readonly push?: readonly DaemonEventPushGrant[];
+    /** The paired device behind this socket; it gets only the frames it may read. */
+    readonly device?: DeviceGrant | null;
   } = {},
 ): void {
   useResourceEventGeneration(daemonIdentity.instanceId);
   const ws = socket as WsLike;
+  const device = options.device ?? null;
   const subscriptions = new Set<string>();
   const interestHandles = new Map<
     string,
@@ -844,6 +849,7 @@ export function handleWsEventsConnection(
   });
   const send = (frame: DaemonEventServerFrame): void => {
     if (closed || ws.readyState !== WS_OPEN) return;
+    if (device && !decisionAllows(EVENT_FRAME_ACCESS[frame.type], device.rights)) return;
     try {
       writer.send(JSON.stringify(frame));
     } catch {

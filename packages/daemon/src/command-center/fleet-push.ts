@@ -27,6 +27,8 @@ import {
   createSharedFleetFactsReaders,
   type DaemonFleetFactsObserverOptions,
 } from "./daemon-fleet-facts-observer.ts";
+import { EVENT_FRAME_ACCESS, decisionAllows } from "./access-decisions.ts";
+import type { DeviceGrant } from "./device-access.ts";
 import { createTmuxServerPresence } from "./tmux-server-presence.ts";
 import {
   projectTmuxServerSessionRows,
@@ -48,11 +50,23 @@ export const MAX_SERVER_FLEET_OBSERVERS = 16;
  */
 export function negotiatePush(
   requested: string | null,
-  socket: { readonly mode: "legacy" | "semantic"; readonly ownerAuthorized: boolean },
+  socket: {
+    readonly mode: "legacy" | "semantic";
+    /** The owner, or a device that may read events. */
+    readonly ownerAuthorized: boolean;
+    readonly device?: DeviceGrant | null;
+  },
 ): DaemonEventPushGrant[] {
   if (requested === null || socket.mode !== "semantic" || !socket.ownerAuthorized) return [];
   const asked = new Set(requested.split(",").map((token) => token.trim()));
-  return DaemonEventPushGrantSchemaZ.options.filter((grant) => asked.has(grant));
+  const { device } = socket;
+  return DaemonEventPushGrantSchemaZ.options.filter(
+    (grant) =>
+      asked.has(grant) &&
+      (!device ||
+        grant !== "machines" ||
+        decisionAllows(EVENT_FRAME_ACCESS["machines.registry"], device.rights)),
+  );
 }
 
 /** 16 lowercase hex of sha256 over `mime + "\0" + data`. */

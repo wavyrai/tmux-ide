@@ -179,7 +179,13 @@ import { mountPaneStreamIssueRoute, type PaneStreamIssueBackend } from "./pane-s
 import { mountWorkspaceResourceRoutes } from "./resources/workspace-resource-routes.ts";
 import { mountFleetResourceRoute } from "./resources/fleet-resource-route.ts";
 import { mountWorkspaceMissionsRoute } from "./resources/workspace-missions-route.ts";
-import { ownerAuthorityGate, requireOwnerAuthority } from "./owner-authority.ts";
+import { actionRefusedForDevice, admitDeviceRequests, refuseDevice } from "./admit-devices.ts";
+import {
+  deviceOf,
+  ownerAuthorityGate,
+  principalOf,
+  requireOwnerAuthority,
+} from "./owner-authority.ts";
 import { ownerKeepAlive } from "./owner-keep-alive.ts";
 import { mountDiagnosticsRoute } from "./diagnostics.ts";
 import {
@@ -203,6 +209,8 @@ export interface CreateAppOptions {
     /** Owner capability: opens `/api/*` and the owner-only routes. */
     ownerToken?: string | null;
   };
+  /** Paired devices this daemon admits; without it, only its owner. */
+  devices?: import("./device-access.ts").DeviceAccess;
   daemonIdentity?: {
     productVersion: string;
     instanceId: string;
@@ -396,7 +404,7 @@ function requireAuth(credentials: readonly string[]): MiddlewareHandler {
   return async (c, next) => {
     // Only an app built with no credential at all (unit tests, embedders) is
     // open; both shipped entry points always configure one.
-    if (credentials.length === 0) return next();
+    if (credentials.length === 0 || principalOf(c)) return next();
     // Only the Authorization header: a token in the URL leaks into logs,
     // history and Referer, so `?token=` is never read.
     const suppliedToken = bearerToken(c.req.header("Authorization"));
@@ -466,6 +474,7 @@ function requireHostCapability(ownerToken: string | null): MiddlewareHandler {
   });
   return async (c, next) => {
     const actionName = c.req.param("name");
+    if (actionRefusedForDevice(c, actionName)) return refuseDevice();
     const requirement = actionName ? GATED_ACTIONS[actionName] : undefined;
     if (!requirement) return next();
     const semanticPrincipal =
@@ -662,6 +671,12 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       origin: (origin, c) => (browserVerdict(c, corsBindHostname) === "own-origin" ? origin : null),
     }),
   );
+  // Who sent this, before anything that asks. A device stops here if its
+  // rights don't name the route.
+  app.use(
+    "/*",
+    admitDeviceRequests(options.remoteAccess?.ownerToken ?? null, options.devices ?? null),
+  );
   // An owner connection stays open while idle for longer than Node's 5 s.
   app.use("/*", ownerKeepAlive(options.remoteAccess?.ownerToken ?? null));
   // A page in the user's browser can reach a loopback daemon: every /api
@@ -710,11 +725,14 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   app.use("/api/*", requireAuth(apiCredentials(options)));
 
   // Auth middleware — passes through when method is "none"
-  app.use("/*", authMiddleware(authService, authConfig));
+  const projectAuth = authMiddleware(authService, authConfig);
+  app.use("/*", (c, next) => (deviceOf(c) ? next() : projectAuth(c, next)));
 
   // Global error handler
   app.onError((err, c) => {
     console.error("[command-center]", err.message);
+    // The message can hold a path or a command line.
+    if (deviceOf(c)?.rights === "read-only") return c.json({ error: "The request failed" }, 500);
     return c.json({ error: err.message }, 500);
   });
 

@@ -47,6 +47,7 @@ import type {
   TerminalDeliveryResumeCursor,
 } from "../session-runtime/terminal-delivery-hub.ts";
 import { z } from "zod";
+import type { DeviceGrant } from "../../command-center/device-access.ts";
 import { logger } from "../../lib/log.ts";
 import type { TmuxServerOwnerRetirement } from "../../lib/tmux-server-owners.ts";
 import {
@@ -346,6 +347,8 @@ export interface PaneStreamIssueContext {
   readonly rendererOrigin: string;
   /** Stable identity injected by the trusted host boundary, never renderer JSON. */
   readonly hostClientId?: string;
+  /** The device this stream is for. The issue route has checked its rights. */
+  readonly device?: DeviceGrant;
 }
 
 export interface PaneStreamDescriptor {
@@ -523,6 +526,9 @@ interface PendingTicket {
   readonly origin: string;
   readonly ticketDigest: Buffer;
   readonly descriptor: PaneStreamLeaseDescriptor;
+  /** The device that asked, or null for the owner. Only the same grant may redeem. */
+  readonly device: DeviceGrant | null;
+  releaseDevice: (() => void) | null;
   cancelExpiry: (() => void) | null;
 }
 
@@ -636,6 +642,7 @@ export class PaneStreamAdmissionCoordinator {
   readonly #preAuth = new Set<PreAuthAdmission>();
   readonly #live = new Set<PaneStreamLiveConnection>();
   readonly #retiringReleases = new Set<Promise<void>>();
+  readonly #deviceHolds = new WeakMap<PaneStreamLiveConnection, () => void>();
   #clientCounter = 0;
   #operationTail: Promise<void> = Promise.resolve();
   #shuttingDown = false;
@@ -717,6 +724,7 @@ export class PaneStreamAdmissionCoordinator {
       if (origin === null) {
         throw new PaneStreamAdmissionError("invalid-origin", "Renderer Origin is invalid.");
       }
+      const device = context.device ?? null;
       const requestId = z.uuid().parse(context.requestId);
       const projectIdentity = BindingIdSchemaZ.parse(context.projectIdentity);
       if (this.#pending.size >= this.#maxPending) {
@@ -815,6 +823,7 @@ export class PaneStreamAdmissionCoordinator {
         TicketPattern.test(ticket) &&
         z.uuid().safeParse(descriptor.leaseId).success &&
         descriptor.requestId === requestId &&
+        device?.ended !== true &&
         (this.#mirror.describeSessionAuthority === undefined ||
           descriptor.runtimeSessionId === runtimeSessionId) &&
         descriptor.status === "awaiting-redemption" &&
@@ -846,6 +855,8 @@ export class PaneStreamAdmissionCoordinator {
         origin,
         ticketDigest,
         descriptor: structuredClone(descriptor),
+        device,
+        releaseDevice: null,
         cancelExpiry: null,
       };
       pending.cancelExpiry = this.#schedule(
@@ -855,6 +866,10 @@ export class PaneStreamAdmissionCoordinator {
         Math.max(1, descriptor.expiresAt - this.#now()),
       );
       this.#pending.set(pending.leaseId, pending);
+      if (device)
+        pending.releaseDevice = device.hold(() => {
+          void this.#exclusive(() => this.#retirePending(pending));
+        });
       if (trace)
         this.#observability!.recordSpan(
           "transport",
@@ -881,6 +896,7 @@ export class PaneStreamAdmissionCoordinator {
     readonly protocols: readonly string[];
     readonly origin: string | null | undefined;
     readonly hostClientId?: string | undefined;
+    readonly device?: DeviceGrant | null;
     readonly requestId?: string | undefined;
   }): PaneStreamUpgradeDecision {
     if (this.#shuttingDown) {
@@ -896,6 +912,7 @@ export class PaneStreamAdmissionCoordinator {
     if (origin === null) {
       return { accepted: false, code: "invalid-origin", httpStatus: 403 };
     }
+    const device = input.device ?? null;
     const hostClientId = input.hostClientId
       ? BindingIdSchemaZ.safeParse(input.hostClientId).data
       : undefined;
@@ -910,6 +927,7 @@ export class PaneStreamAdmissionCoordinator {
       ![...this.#pending.values()].some(
         (pending) =>
           pending.origin === origin &&
+          pending.device === device &&
           (!requestId || pending.requestId === requestId) &&
           (!hostClientId || pending.descriptor.hostClientId === hostClientId),
       )
@@ -937,6 +955,7 @@ export class PaneStreamAdmissionCoordinator {
     const admission = new PreAuthAdmission({
       origin,
       hostClientId: hostClientId ?? null,
+      device,
       timeoutMs: this.#redemptionTimeoutMs,
       schedule: this.#schedule,
       onRelease: (released) => this.#preAuth.delete(released),
@@ -1016,6 +1035,8 @@ export class PaneStreamAdmissionCoordinator {
       if (
         !pending ||
         pending.origin !== admission.origin ||
+        pending.device !== admission.device ||
+        pending.device?.ended === true ||
         (admission.hostClientId !== null &&
           pending.descriptor.hostClientId !== admission.hostClientId) ||
         pending.requestId !== frame.requestId
@@ -1078,8 +1099,9 @@ export class PaneStreamAdmissionCoordinator {
         let live: PaneStreamLiveConnection;
         try {
           live = new PaneStreamLiveConnection({
-            nativeSurfaces: this.#nativeSurfaces,
-            localImages: this.#localImages,
+            // Shared memory and image files of this Mac: nothing a device can use.
+            nativeSurfaces: pending.device ? undefined : this.#nativeSurfaces,
+            localImages: pending.device ? undefined : this.#localImages,
             clientId: `psc-${this.#clientCounter}`,
             socket,
             descriptor: structuredClone(descriptor),
@@ -1117,6 +1139,12 @@ export class PaneStreamAdmissionCoordinator {
         }
         this.#live.add(live);
         admission.promote();
+        // Closes when the device's rights end. Kept until the connection retires.
+        if (pending.device)
+          this.#deviceHolds.set(
+            live,
+            pending.device.hold(() => live.close(1008, "device-access-ended")),
+          );
         live.start();
         return live;
       } catch (error) {
@@ -1131,6 +1159,8 @@ export class PaneStreamAdmissionCoordinator {
     this.#pending.delete(pending.leaseId);
     pending.cancelExpiry?.();
     pending.cancelExpiry = null;
+    pending.releaseDevice?.();
+    pending.releaseDevice = null;
     pending.ticketDigest.fill(0);
   }
 
@@ -1155,6 +1185,7 @@ export class PaneStreamAdmissionCoordinator {
 
   #trackRetiringRelease(connection: PaneStreamLiveConnection): void {
     this.#live.delete(connection);
+    this.#deviceHolds.get(connection)?.();
     const release = connection.waitForRelease();
     this.#retiringReleases.add(release);
     void release.then(
@@ -1176,6 +1207,7 @@ export class PaneStreamAdmissionCoordinator {
 interface PreAuthAdmissionOptions {
   readonly origin: string;
   readonly hostClientId: string | null;
+  readonly device: DeviceGrant | null;
   readonly timeoutMs: number;
   readonly schedule: (callback: () => void, delayMs: number) => () => void;
   readonly onRelease: (admission: PreAuthAdmission) => void;
@@ -1189,6 +1221,7 @@ interface PreAuthAdmissionOptions {
 class PreAuthAdmission implements PaneStreamPreAuthAdmission {
   readonly origin: string;
   readonly hostClientId: string | null;
+  readonly device: DeviceGrant | null;
   readonly #onRelease: PreAuthAdmissionOptions["onRelease"];
   readonly #onRedeem: PreAuthAdmissionOptions["onRedeem"];
   readonly #cancelDeadline: () => void;
@@ -1200,6 +1233,7 @@ class PreAuthAdmission implements PaneStreamPreAuthAdmission {
   constructor(options: PreAuthAdmissionOptions) {
     this.origin = options.origin;
     this.hostClientId = options.hostClientId;
+    this.device = options.device;
     this.#onRelease = options.onRelease;
     this.#onRedeem = options.onRedeem;
     this.#cancelDeadline = options.schedule(
@@ -1209,7 +1243,7 @@ class PreAuthAdmission implements PaneStreamPreAuthAdmission {
   }
 
   isOpen(): boolean {
-    return this.#open && !this.#promoted;
+    return this.#open && !this.#promoted && this.device?.ended !== true;
   }
 
   bind(socket: DirectTerminalSocket): void {
