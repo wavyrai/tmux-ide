@@ -44,6 +44,7 @@ const SAMPLES: Record<string, string> = {
   "box, accent and chinese after a joiner": "a\u200d─|b\u200dé|c\u200d漢|漢\u200d字",
   "a joiner at the edge without autowrap": `\u001b[?7l\u001b[${COLS - 1}Ga\u200d─é漢\u001b[?7h`,
   "inserted boxes and chinese": "abc\r\u001b[4h─漢\u001b[4l",
+  "half of a wide character at the edge": `\u001b[?7l\u001b[${COLS - 1}G漢漢a\u001b[?7h`,
   "a mark on an empty cell": "\u001b[3G\u0301",
   "more marks than a cell holds": `a${"\u0301".repeat(20)}b`,
   "box, accents and chinese": "┌─┐éü漢─字é█⠋",
