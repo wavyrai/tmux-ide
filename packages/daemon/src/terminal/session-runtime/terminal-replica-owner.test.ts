@@ -1593,6 +1593,7 @@ describe("parking a pane nobody watches (perf F2)", () => {
   function parkRig() {
     const timers: Array<{ task: () => void; delayMs: number; cancelled: boolean }> = [];
     const calls: string[] = [];
+    const faults: unknown[] = [];
     let request: MirrorSubscribeRequest | undefined;
     let historySize: number | null = 0;
     let nativeGate: Promise<void> | null = null;
@@ -1640,6 +1641,7 @@ describe("parking a pane nobody watches (perf F2)", () => {
       {
         incarnation: `${generation}:0`,
         initialRevision: 0,
+        onFault: (error) => faults.push(error),
         scheduler: {
           nowMs: () => 0,
           createId: () => "id",
@@ -1669,6 +1671,7 @@ describe("parking a pane nobody watches (perf F2)", () => {
     return {
       owner,
       calls,
+      faults,
       parkTimers: () => pending(PARK_AFTER_MS),
       /** The park grace period elapses. */
       fire: () => fireAll(PARK_AFTER_MS),
@@ -1883,6 +1886,105 @@ describe("parking a pane nobody watches (perf F2)", () => {
     expect(rig.owner.captureHistoryAnchor(proof, 1)).toEqual({ status: "unavailable" });
     expect(await rig.owner.captureNativeBacking()).toEqual({ status: "changed" });
     expect(rig.calls).not.toContain("capture-native");
+    await rig.owner.dispose();
+  });
+
+  /** Every seed a listener gets, and whether the owner calls it old then. */
+  function watchFrames(rig: ReturnType<typeof parkRig>) {
+    const seen: string[] = [];
+    const listener = (update: CanonicalTerminalReplicaUpdate) => {
+      if (update.type !== "terminal.seed") return;
+      const text = update.snapshot.grid[0]!.cells.map((cell) => cell.grapheme).join("");
+      seen.push(`${rig.owner.stale ? "old" : "current"}: ${text.trim()}`);
+    };
+    return { seen, listener };
+  }
+
+  it("calls a frame current only once the return reseed itself is published (#1167)", async () => {
+    const rig = parkRig();
+    const first = await rig.owner.subscribe(() => undefined);
+    // Captured before the park, and still in the parser's queue after it.
+    rig.reseed("BEFORE");
+    void first.close();
+    rig.fire();
+    const { seen, listener } = watchFrames(rig);
+    await rig.owner.subscribe(listener);
+    rig.reseed("AFTER");
+    await vi.waitFor(() => expect(seen.at(-1)).toContain("AFTER"));
+    expect(seen).toEqual(["old: three", "old: BEFORE", "current: AFTER"]);
+    await rig.owner.dispose();
+  });
+
+  it("does not take the return from an earlier park for the return from this one", async () => {
+    const rig = parkRig();
+    const first = await rig.owner.subscribe(() => undefined);
+    await first.close();
+    rig.fire();
+    const second = await rig.owner.subscribe(() => undefined);
+    rig.reseed("RETURN 1");
+    void second.close();
+    rig.fire();
+    const { seen, listener } = watchFrames(rig);
+    await rig.owner.subscribe(listener);
+    rig.reseed("RETURN 2");
+    await vi.waitFor(() => expect(seen.at(-1)).toContain("RETURN 2"));
+    expect(seen).toEqual(["old: three", "old: RETURN 1", "current: RETURN 2"]);
+    await rig.owner.dispose();
+  });
+
+  it("asks again after a return reseed it cannot use, and is current after the next", async () => {
+    const rig = parkRig();
+    const first = await rig.owner.subscribe(() => undefined);
+    await first.close();
+    rig.fire();
+    const { seen, listener } = watchFrames(rig);
+    await rig.owner.subscribe(listener);
+    // Taken at another size than the layout: refused, and asked for once more.
+    rig.request().onEvent({ type: "reset", cols: 9, rows: 2 });
+    rig.request().onEvent({ type: "seed", data: new TextEncoder().encode("WRONG") });
+    rig.request().onEvent({ type: "cursor", x: 0, y: 1 });
+    await vi.waitFor(() => expect(rig.calls).toContain("reseed"));
+    expect(rig.owner.stale).toBe(true);
+    // Accepted on arrival, but the pane is resized before it is published.
+    rig.reseed("CROSSED");
+    rig.request().onLayout?.(layout(14, 3, "top"));
+    await vi.waitFor(() =>
+      expect(rig.calls.filter((call) => call === "reseed").length).toBeGreaterThan(1),
+    );
+    expect(rig.owner.stale).toBe(true);
+    rig.request().onEvent({ type: "reset", cols: 14, rows: 2 });
+    rig.request().onEvent({ type: "seed", data: new TextEncoder().encode("RIGHT") });
+    rig.request().onEvent({ type: "cursor", x: 0, y: 1 });
+    await vi.waitFor(() => expect(rig.owner.stale).toBe(false));
+    expect(seen).toEqual(["old: three", "current: RIGHT"]);
+    await rig.owner.dispose();
+  });
+
+  it("gives up the owner when the return capture fails, so no old frame is held for good", async () => {
+    const rig = parkRig();
+    const first = await rig.owner.subscribe(() => undefined);
+    await first.close();
+    rig.fire();
+    await rig.owner.subscribe(() => undefined);
+    rig.request().onEvent({ type: "fault", reason: "native-recovery-failed" });
+    expect(rig.faults).toHaveLength(1);
+    await rig.owner.dispose();
+  });
+
+  it("never calls a frame old for a listener that comes and goes within the grace period", async () => {
+    const rig = parkRig();
+    let last = await rig.owner.subscribe(() => undefined);
+    const { seen, listener } = watchFrames(rig);
+    for (let turn = 0; turn < 5; turn++) {
+      rig.reseed(`TURN ${turn}`);
+      void last.close();
+      last = await rig.owner.subscribe(listener);
+    }
+    await vi.waitFor(() => expect(seen.at(-1)).toContain("TURN 4"));
+    // Each return got a frame at once, and none is held back.
+    expect(seen.length).toBeGreaterThanOrEqual(5);
+    expect(seen.filter((frame) => frame.startsWith("old"))).toEqual([]);
+    expect(rig.calls).toEqual([]);
     await rig.owner.dispose();
   });
 
