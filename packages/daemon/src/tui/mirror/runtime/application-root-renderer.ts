@@ -4,6 +4,7 @@ import { CliRenderEvents, createCliRenderer } from "@opentui/core";
 import { tuiPerfMark, tuiPerfStream } from "./application-performance-log.ts";
 import { createRendererOutputTransport } from "./renderer-output-transport.ts";
 import { TUI_RENDERER_CADENCE } from "./renderer-cadence.ts";
+import { watchTerminalLoss } from "./application-terminal-loss.ts";
 
 /** Renderer construction boundary kept outside the application composition root. */
 export async function createApplicationRootRenderer(
@@ -32,6 +33,7 @@ export async function createApplicationRootRenderer(
     }
   };
   transport?.stdout.on("error", failOutput);
+  const terminal = watchTerminalLoss({ shutdown: onDestroyed });
   let resizeTimer: ReturnType<typeof setTimeout> | undefined;
   let resize = () => {};
   let removeCapabilityObserver: (() => void) | undefined;
@@ -60,7 +62,7 @@ export async function createApplicationRootRenderer(
         if (!preserveCaptureDump) renderer?.console?.clear();
         // OpenTUI can destroy itself after a process signal. The application
         // still owns sockets and pending work after terminal output is gone.
-        void onDestroyed?.()?.catch(() => undefined);
+        terminal.rendererDestroyed();
       },
       exitOnCtrlC: false,
       autoFocus: false,
