@@ -1,5 +1,49 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ROUTE_ACCESS, SOCKET_ACCESS } from "./access-decisions.ts";
+import { ACTION_NAMES } from "@tmux-ide/contracts";
+import { ACTION_ACCESS, ROUTE_ACCESS, SOCKET_ACCESS } from "./access-decisions.ts";
+import { mountTerminalNativeBackingRoute } from "./resources/terminal-native-backing-route.ts";
+import { createApp } from "./server.ts";
+
+/**
+ * The live test asks a running daemon the same. This one is for the unit run,
+ * so that a new route without a decision fails there too.
+ */
+it("has a decision for every route and action of the daemon, and none for others", () => {
+  const unused = () => {
+    throw new Error("Only the routes are read here");
+  };
+  // With each part that `createApp` leaves out when its option is missing.
+  const app = createApp({
+    remoteAccess: { ownerToken: "owner-token" },
+    tmuxServerOwners: { withOwner: unused } as never,
+    uploads: {},
+  });
+  // The daemon adds these two itself. Whoever adds a third names it here.
+  const daemon = readFileSync(new URL("../lib/daemon-embed.ts", import.meta.url), "utf8");
+  const added = [...daemon.matchAll(/\bapp\.\w+\([^,]*|\bmount\w+\(\s*app\b/gu)].map(
+    ([call]) => call,
+  );
+  expect(added).toEqual(["mountTerminalNativeBackingRoute(app", 'app.get("/api/daemon/health"']);
+  mountTerminalNativeBackingRoute(app, {
+    ownerToken: "owner-token",
+    generation: "",
+    resolveSession: unused,
+    capture: unused,
+  });
+  const routes = [
+    ...app.routes
+      .filter((route) => route.method !== "ALL")
+      .map((route) => `${route.method} ${route.path}`),
+    "GET /api/daemon/health",
+  ];
+  const decided = Object.keys(ROUTE_ACCESS);
+  expect({
+    routesWithoutDecision: routes.filter((route) => !decided.includes(route)),
+    decisionsWithoutRoute: decided.filter((route) => !routes.includes(route)),
+  }).toEqual({ routesWithoutDecision: [], decisionsWithoutRoute: [] });
+  expect(Object.keys(ACTION_ACCESS).sort()).toEqual([...ACTION_NAMES].sort());
+});
 
 /**
  * The live test follows the tables, so it can't tell a wrong decision from a
