@@ -119,6 +119,8 @@ pub(crate) fn meta_row(
     row.children(meter(vm, theme))
 }
 
+/// A machine, as in the sidebar.
+const MACHINE_ICON: &str = "icons/devices.svg";
 /// The machine chip with room for its icon and a few letters.
 const MACHINE_MIN: f32 = 72.;
 
@@ -141,7 +143,11 @@ fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
                 // any length, and the tooltip has it whole.
                 .flex_shrink_1()
                 .min_w(px(MACHINE_MIN))
-                .child(style::icon(machine_icon(vm), 12., theme.text_muted))
+                .child(style::icon(
+                    Icon::asset(MACHINE_ICON),
+                    12.,
+                    theme.text_muted,
+                ))
                 .child(
                     div()
                         .debug_selector(|| "chat-machine-name".into())
@@ -167,13 +173,6 @@ fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
         );
     }
     chips
-}
-
-fn machine_icon(vm: &ViewModel) -> Icon {
-    match vm.machine.local {
-        true => Icon::asset("icons/devices.svg"),
-        false => Icon::asset("icons/sessions.svg"),
-    }
 }
 
 /// The compact menu: the same three facts, one per line.
@@ -211,7 +210,7 @@ fn menu(vm: &ViewModel, theme: &Theme) -> AnyElement {
         ));
     if vm.shows_machine() {
         body = body.child(line(
-            style::icon(machine_icon(vm), 13., theme.text_muted).into_any_element(),
+            style::icon(Icon::asset(MACHINE_ICON), 13., theme.text_muted).into_any_element(),
             vm.machine.name.clone(),
         ));
     }
