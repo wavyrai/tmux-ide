@@ -94,6 +94,16 @@ var init_errors = __esm({
   }
 });
 
+// packages/tmux-bridge/src/literal-argument.ts
+function literalArgument(text2) {
+  return text2.endsWith(";") ? `${text2.slice(0, -1)}\\;` : text2;
+}
+var init_literal_argument = __esm({
+  "packages/tmux-bridge/src/literal-argument.ts"() {
+    "use strict";
+  }
+});
+
 // packages/tmux-bridge/src/runner.ts
 import {
   execFile,
@@ -386,12 +396,12 @@ function splitPane(targetPane, direction, cwd, percent) {
   ).trim();
 }
 function sendLiteral(targetPane, text2) {
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", literalArgument(text2)], { stdio: "inherit" });
   runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
 }
 function sendKeys(targetPane, text2, options = {}) {
   const { enter = true } = options;
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", literalArgument(text2)], { stdio: "inherit" });
   if (enter) {
     runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
   }
@@ -428,6 +438,7 @@ function setWindowOption(targetPane, option, value) {
 var init_panes = __esm({
   "packages/tmux-bridge/src/panes.ts"() {
     "use strict";
+    init_literal_argument();
     init_runner();
   }
 });
@@ -576,6 +587,7 @@ __export(src_exports, {
   isProcessAlive: () => isProcessAlive,
   killSession: () => killSession,
   listPanes: () => listPanes,
+  literalArgument: () => literalArgument,
   resolveTarget: () => resolveTarget,
   runSessionCommand: () => runSessionCommand,
   runTmux: () => runTmux,
@@ -598,6 +610,7 @@ var init_src = __esm({
   "packages/tmux-bridge/src/index.ts"() {
     "use strict";
     init_errors();
+    init_literal_argument();
     init_runner();
     init_sessions();
     init_panes();
@@ -21779,10 +21792,10 @@ function paneNoInputMessage(paneId) {
   return noInputMessage(tmux3("display-message", "-p", "-t", paneId, PANE_NO_INPUT_FORMAT));
 }
 function sendText(session, paneId, text2) {
-  tmux3("send-keys", "-t", paneId, "-l", "--", text2);
+  tmux3("send-keys", "-t", paneId, "-l", "--", literalArgument(text2));
 }
 function sendLiteralToPane(_session, paneId, text2) {
-  tmux3("send-keys", "-t", paneId, "-l", "--", text2);
+  tmux3("send-keys", "-t", paneId, "-l", "--", literalArgument(text2));
 }
 function sendEnterToPane(_session, paneId) {
   tmux3("send-keys", "-t", paneId, "Enter");
@@ -21793,7 +21806,7 @@ function sleepMs(ms) {
 function sendCommand(session, paneId, command4) {
   const status2 = getPaneBusyStatus(session, paneId);
   try {
-    tmux3("send-keys", "-t", paneId, "-l", "--", command4);
+    tmux3("send-keys", "-t", paneId, "-l", "--", literalArgument(command4));
   } catch {
     return false;
   }
@@ -21817,6 +21830,7 @@ var init_pane_comms = __esm({
     "use strict";
     init_pane_no_input();
     init_runtime_namespace();
+    init_src();
     _executor2 = (cmd, args, options) => execFileSync13(cmd, args, { encoding: "utf-8", ...options }).toString();
     SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
   }
@@ -31280,6 +31294,32 @@ var init_native_split_capability = __esm({
   }
 });
 
+// packages/daemon/src/lib/tmux-argument.ts
+function tmuxArgument(value) {
+  if (!/\\\n|\n[ \t#]/u.test(value)) return shellEscape(value);
+  const escaped = value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+  return `"${escaped}"`;
+}
+var init_tmux_argument = __esm({
+  "packages/daemon/src/lib/tmux-argument.ts"() {
+    "use strict";
+    init_shell();
+  }
+});
+
+// packages/daemon/src/lib/tmux-command-line.ts
+var separates, tmuxCommandLine, tmuxClientArguments;
+var init_tmux_command_line = __esm({
+  "packages/daemon/src/lib/tmux-command-line.ts"() {
+    "use strict";
+    init_src();
+    init_tmux_argument();
+    separates = (args, index) => args[index] === ";" && (args[index - 1] !== "--" || args[index - 2] === "--");
+    tmuxCommandLine = (args) => args.map((arg, index) => separates(args, index) ? arg : tmuxArgument(arg)).join(" ");
+    tmuxClientArguments = (args) => args.map((arg, index) => separates(args, index) ? arg : literalArgument(arg));
+  }
+});
+
 // packages/daemon/src/terminal/attachments/manual-pane-team.ts
 import { createHash as createHash12 } from "node:crypto";
 function manualPaneTeamStamp(name, pid) {
@@ -32706,10 +32746,15 @@ function canonicalProjectDir2(path2) {
   if (!statSync14(canonical).isDirectory()) throw new Error("project root is not a directory");
   return canonical;
 }
+function plainRunner(authority2) {
+  const run = createPinnedWorkspaceTmuxRunner(authority2);
+  return (args, options) => run(tmuxClientArguments(args), options);
+}
 var CREATION_OPTION2, SEMANTIC_PANE_OPTION2, SEMANTIC_WINDOW_OPTION, DISPLAY_TITLE_OPTION, DISPLAY_NAME_SOURCE_OPTION, ERROR_MESSAGES2, paneTakesNoInput, WorkspaceMultiplexerError, PANE_FIELDS, RUNTIME_PANE2, RUNTIME_WINDOW, DEFAULT_IO2, MAX_CACHED_SESSIONS, WorkspaceMultiplexerAuthority;
 var init_workspace_multiplexer_verbs = __esm({
   "packages/daemon/src/lib/workspace-multiplexer-verbs.ts"() {
     "use strict";
+    init_tmux_command_line();
     init_discovery();
     init_src2();
     init_src();
@@ -32791,9 +32836,7 @@ var init_workspace_multiplexer_verbs = __esm({
         this.#io = {
           ...DEFAULT_IO2,
           ...options.io,
-          runTmux: options.io?.runTmux ?? createPinnedWorkspaceTmuxRunner(
-            options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority()
-          )
+          runTmux: options.io?.runTmux ?? plainRunner(options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority())
         };
       }
       /**
@@ -33951,19 +33994,6 @@ var init_canonical_split_mutation = __esm({
     "use strict";
     init_src2();
     init_workspace_multiplexer_verbs();
-  }
-});
-
-// packages/daemon/src/lib/tmux-argument.ts
-function tmuxArgument(value) {
-  if (!/\\\n|\n[ \t#]/u.test(value)) return shellEscape(value);
-  const escaped = value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r");
-  return `"${escaped}"`;
-}
-var init_tmux_argument = __esm({
-  "packages/daemon/src/lib/tmux-argument.ts"() {
-    "use strict";
-    init_shell();
   }
 });
 
@@ -41732,7 +41762,7 @@ function fenceNativeTmuxCommand(args, expected) {
   }
   if (firstCommand === args.length) throw new Error("Missing tmux command");
   const condition = `#{&&:#{==:#{pid},${pid}},#{==:#{start_time},${startTime}}}`;
-  const command4 = args.slice(firstCommand).map((arg) => arg === ";" ? ";" : tmuxArgument(arg)).join(" ");
+  const command4 = tmuxCommandLine(args.slice(firstCommand));
   const refusal2 = `tmux-server-stale.${randomUUID22()}`;
   return {
     argv: [...globalFlags, "if-shell", "-F", condition, command4, `display-message -p '${refusal2}'`],
@@ -41766,7 +41796,7 @@ var init_tmux_server_generation_runner = __esm({
   "packages/daemon/src/lib/tmux-server-generation-runner.ts"() {
     "use strict";
     init_workspace_pane_creation2();
-    init_tmux_argument();
+    init_tmux_command_line();
   }
 });
 
@@ -43962,7 +43992,7 @@ function createTmuxSessionMutationFence() {
           `=${selected.name}:`,
           "-F",
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
-          args.map((arg) => arg === ";" ? ";" : tmuxArgument(arg)).join(" "),
+          tmuxCommandLine(args),
           `display-message -p '${sentinel}'`
         ]);
         if (output.trim() === sentinel)
@@ -43991,7 +44021,7 @@ var init_tmux_session_mutation_fence = __esm({
     "use strict";
     init_src2();
     init_live_session_identity();
-    init_tmux_argument();
+    init_tmux_command_line();
   }
 });
 
@@ -45186,7 +45216,7 @@ function createNativeTmuxSessionOpener(options) {
       assertOpen();
       const sentinel = `tmux-session-stale.${randomUUID25()}`;
       const condition = `#{&&:#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}},${sessionNameIs(name)}}`;
-      const command4 = args.map((arg) => arg === ";" ? ";" : tmuxArgument(arg)).join(" ");
+      const command4 = tmuxCommandLine(args);
       const stale = `display-message -p '${sentinel}'`;
       const output = await options.run(
         ["if-shell", "-t", nativeSessionId, "-F", condition, command4, stale],
@@ -45271,7 +45301,7 @@ var init_tmux_server_session_open = __esm({
     init_discovery();
     init_workspace_promotion2();
     init_chrome_front_door();
-    init_tmux_argument();
+    init_tmux_command_line();
   }
 });
 
@@ -117951,11 +117981,11 @@ function rebuildSession(session, opts) {
       }
       const resumeCmd = paneResumeCommand(pane, { resumeAgents });
       if (resumeCmd) {
-        runTmux(["send-keys", "-t", paneId, "-l", "--", resumeCmd]);
+        runTmux(["send-keys", "-t", paneId, "-l", "--", literalArgument(resumeCmd)]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
         resumedTitles.push(pane.title || paneId);
       } else if (runCommands && pane.command) {
-        runTmux(["send-keys", "-t", paneId, "-l", "--", pane.command]);
+        runTmux(["send-keys", "-t", paneId, "-l", "--", literalArgument(pane.command)]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
       }
     });
