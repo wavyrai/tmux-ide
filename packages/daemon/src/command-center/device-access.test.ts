@@ -74,7 +74,14 @@ describe("DeviceAccess", () => {
       rights: "full",
       credential: `${PHONE}-second`,
     });
+    // While the first closes, the second can't get in as it was either.
+    const left: unknown[] = [];
+    for (const grant of [phone, second])
+      grant.hold(() =>
+        left.push(access.identify(bearer(PHONE)), access.identify(bearer(`${PHONE}-second`))),
+      );
     access.setRights("phone", null);
+    expect(left).toEqual([null, null, null, null]);
     expect([phone.ended, second.ended, tablet.ended]).toEqual([true, true, false]);
     expect(access.identify(bearer(PHONE))).toBeNull();
     expect(access.identify(bearer(`${PHONE}-second`))).toBeNull();

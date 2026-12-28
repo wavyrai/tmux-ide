@@ -1,3 +1,4 @@
+import { DeviceAccess, type DeviceGrant } from "../../command-center/device-access.ts";
 import * as compression from "../graphics/compress-chunk.ts";
 import { NativeSurfaceProviderRegistry } from "../graphics/native-surface-provider.ts";
 import { LocalImageOwner } from "../graphics/local-image-owner.ts";
@@ -690,6 +691,7 @@ async function connect(
     diagnosticCapabilities?: readonly ("causal-cell-v1" | "clock-bounds-v1")[];
     semanticWindowId?: string;
     retryAskedByPerson?: boolean;
+    device?: DeviceGrant;
     manyPane?: {
       visible?: string[];
       warm: string[];
@@ -729,12 +731,14 @@ async function connect(
       sessionName: SESSION,
       rendererOrigin: ORIGIN,
       hostClientId: options.hostClientId ?? `test-host:${requestId}`,
+      ...(options.device && { device: options.device }),
     },
   );
   const decision = h.coordinator.reserveUpgrade({
     path: PANE_STREAM_REDEEM_PATH,
     protocols: [PANE_STREAM_WEBSOCKET_SUBPROTOCOL],
     origin: ORIGIN,
+    ...(options.device && { device: options.device }),
   });
   if (!decision.accepted) throw new Error(`upgrade rejected: ${decision.code}`);
   const socket = new FakeSocket();
@@ -5043,6 +5047,74 @@ describe("PaneStreamAdmissionCoordinator", () => {
     expect(told("server-gone")).toBe("1012 tmux-server-retired");
     expect(told("server-replaced")).toBe("1012 tmux-server-retired");
     expect(told("removed")).toBe("1012 tmux-server-retired");
+  });
+});
+
+describe("a paired device's stream", () => {
+  const devices = () => {
+    const access = new DeviceAccess();
+    const admit = (deviceId: string) =>
+      access.admit({ deviceId, rights: "full", credential: `${deviceId}-${"x".repeat(40)}` });
+    return { access, phone: admit("phone"), tablet: admit("tablet") };
+  };
+  const issueFor = (h: ReturnType<typeof harness>, device?: DeviceGrant) => {
+    const requestId = freshRequestId();
+    return h.coordinator.issue(
+      {
+        protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+        workspaceName: "workspace.alpha",
+        panes: ["pane.editor"],
+        viewerMode: "read-only",
+      },
+      {
+        requestId,
+        projectIdentity: "workspace.alpha",
+        sessionName: SESSION,
+        rendererOrigin: ORIGIN,
+        hostClientId: `test-host:${requestId}`,
+        ...(device && { device }),
+      },
+    );
+  };
+  const mayRedeem = (h: ReturnType<typeof harness>, device: DeviceGrant | null) => {
+    const decision = h.coordinator.reserveUpgrade({
+      path: PANE_STREAM_REDEEM_PATH,
+      protocols: [PANE_STREAM_WEBSOCKET_SUBPROTOCOL],
+      origin: ORIGIN,
+      device,
+    });
+    if (decision.accepted) decision.admission.cancelBeforeBind();
+    return decision.accepted;
+  };
+
+  it("has a ticket nobody else can redeem, and can't redeem the owner's", async () => {
+    const { phone, tablet } = devices();
+    const own = harness();
+    await issueFor(own, phone);
+    expect([null, tablet, phone].map((device) => mayRedeem(own, device))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    const owners = harness();
+    await issueFor(owners);
+    expect([null, phone].map((device) => mayRedeem(owners, device))).toEqual([true, false]);
+  });
+
+  it("closes, and loses its ticket, when the device's rights end", async () => {
+    const { access, phone, tablet } = devices();
+    const h = harness();
+    const mine = await connect(h, { device: phone });
+    const other = await connect(h, { device: tablet });
+    const owner = await connect(h);
+    await issueFor(h, phone);
+    expect(h.coordinator.snapshot().pendingTickets).toBe(1);
+
+    access.setRights("phone", "read-only");
+    expect(mine.socket.closed).toEqual({ code: 1008, reason: "device-access-ended" });
+    expect([other.socket.closed, owner.socket.closed]).toEqual([null, null]);
+    await vi.waitFor(() => expect(h.coordinator.snapshot().pendingTickets).toBe(0));
+    await expect(issueFor(h, phone)).rejects.toThrow();
   });
 });
 

@@ -47,12 +47,33 @@ describe("admitDeviceRequests", () => {
     expect(await broken("read-only", OWNER)).toEqual([500, { error: SECRET }]);
   });
 
-  it("refuses a method nobody registered on a route it may read", async () => {
+  it.each(["full", "read-only"] as const)(
+    "refuses a %s device a route nobody decided on",
+    async (rights) => {
+      const devices = new DeviceAccess();
+      devices.admit({ deviceId: "phone", rights, credential: CREDENTIAL });
+      const app = createApp({ remoteAccess: { ownerToken: OWNER }, devices });
+      app.get("/api/added-later", (c) => c.json({}));
+      const ask = async (path: string, bearer: string, method = "GET") =>
+        (
+          await app.request(`http://localhost${path}`, {
+            method,
+            headers: { Authorization: `Bearer ${bearer}` },
+          })
+        ).status;
+      expect(await ask("/api/added-later", OWNER)).toBe(200);
+      expect(await ask("/api/added-later", CREDENTIAL)).toBe(403);
+      expect(await ask("/api/nowhere", CREDENTIAL)).toBe(403);
+      expect(await ask("/api/sessions", CREDENTIAL, "DELETE")).toBe(403);
+    },
+  );
+
+  it("needs every route that matches to allow it", async () => {
     const devices = new DeviceAccess();
-    devices.admit({ deviceId: "phone", rights: "read-only", credential: CREDENTIAL });
+    devices.admit({ deviceId: "phone", rights: "full", credential: CREDENTIAL });
     const app = createApp({ remoteAccess: { ownerToken: OWNER }, devices });
-    const response = await app.request("http://localhost/api/sessions", {
-      method: "DELETE",
+    app.get("/:anything", (c) => c.json({}));
+    const response = await app.request("http://localhost/healthz", {
       headers: { Authorization: `Bearer ${CREDENTIAL}` },
     });
     expect(response.status).toBe(403);
