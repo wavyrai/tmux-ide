@@ -38,7 +38,8 @@ as written.
 
 `tmux-ide config set` and the commands that add or remove panes, rows and teams now always
 change the project you run them in. Until now, a running daemon used the folder it was started
-in: the command failed, or it changed the configuration of another project.
+in: the command failed, or it changed the configuration of another project. When several of
+these commands run at the same moment, all their changes are kept.
 
 ## The terminal interface ends with its terminal
 
