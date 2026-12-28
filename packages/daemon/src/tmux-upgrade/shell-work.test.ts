@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { shellWork } from "./shell-work.ts";
+import { shellWork, shellWorkByPane, UNREAD } from "./shell-work.ts";
 
 const table = (...commands: string[]) =>
   commands.map((command, at) => ({ pid: 10 + at, ppid: 9 + at, command }));
@@ -29,8 +29,27 @@ it.each([
   expect(shellWork(10, table(command))).toBeNull();
 });
 
-it("doesn't count a prompt theme's helper, another pane's shell or a missing process", () => {
+it("doesn't count a prompt theme's helper or another pane's shell", () => {
   expect(shellWork(10, table("-zsh", "/opt/theme/gitstatusd-darwin -G v1"))).toBeNull();
   expect(shellWork(10, [...table("-zsh"), { pid: 20, ppid: 1, command: "sh x.sh" }])).toBeNull();
-  expect(shellWork(10, [])).toBeNull();
+});
+
+it("counts a pane whose process isn't in the table", () => {
+  expect(shellWork(10, [])).toBe(UNREAD);
+  expect(shellWork(11, table("-zsh"))).toBe(UNREAD);
+});
+
+it("lists the panes that run something, not those whose program has ended", () => {
+  const panes = [
+    "api:0.0\t0\t10",
+    "api:0.1\t0\t11",
+    "notes:0.0\t0\t99",
+    "a:0.0\t1\t98",
+    "b:0.0\t1\t",
+  ];
+  expect([...shellWorkByPane(panes, table("-zsh", "sh work.sh"))]).toEqual([
+    ["api:0.0", "sh work.sh"],
+    ["api:0.1", "sh work.sh"],
+    ["notes:0.0", UNREAD],
+  ]);
 });

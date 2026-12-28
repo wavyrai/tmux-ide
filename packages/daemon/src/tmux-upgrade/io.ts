@@ -48,7 +48,10 @@ import { COVERAGE_PANE_FORMAT } from "../restore-shape.ts";
 import { REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
 import { takeUpgradeLock } from "./lock.ts";
 import type { ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
-import { shellWork } from "./shell-work.ts";
+import { SHELL_WORK_FORMAT, shellWorkByPane } from "./shell-work.ts";
+
+/** With room for a busy machine: a pane this list misses holds up `--yes`. */
+const processTable = () => readProcessTable({ timeout: 5_000, maxBuffer: 64 * 1024 * 1024 });
 
 /** Which server the command targets, as the user named it. */
 export interface UpgradeTarget {
@@ -528,7 +531,7 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       return lock;
     },
     endingPanes(client, at) {
-      const table = readProcessTable();
+      const table = processTable();
       return tmux(client, at, ["list-panes", "-a", "-F", SNAPSHOT_PANE_FORMAT])
         .split("\n")
         .filter(Boolean)
@@ -554,17 +557,9 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
         });
     },
     shellWork(client, at) {
-      const table = readProcessTable();
-      const format = "#{session_name}:#{window_index}.#{pane_index}\t#{pane_pid}";
-      return new Map(
-        tmux(client, at, ["list-panes", "-a", "-F", format])
-          .split("\n")
-          .flatMap((line) => {
-            const [target = "", pid = ""] = line.split("\t");
-            const work = shellWork(Number(pid), table);
-            return work ? [[target, work] as const] : [];
-          }),
-      );
+      const table = processTable();
+      const panes = tmux(client, at, ["list-panes", "-a", "-F", SHELL_WORK_FORMAT]);
+      return shellWorkByPane(panes.split("\n").filter(Boolean), table);
     },
     listPanes: (client, at) =>
       tmux(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT])
@@ -575,7 +570,7 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       collectFleetSnapshot({
         listPanes: () => tmux(client, at, ["list-panes", "-a", "-F", SNAPSHOT_PANE_FORMAT]),
         listSessions: () => tmux(client, at, ["list-sessions", "-F", SNAPSHOT_SESSION_FORMAT]),
-        processTable: () => readProcessTable(),
+        processTable,
       }),
     saveSnapshot(snapshot) {
       const path = join(runDirectory(), "snapshot.json");

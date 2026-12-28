@@ -16982,12 +16982,12 @@ function describeSubtree(entries, rootPid, limit = 8) {
   }
   return seen;
 }
-function readProcessTable() {
+function readProcessTable(limits = { timeout: 2e3 }) {
   try {
     const raw = execFileSync6("ps", ["-axo", "pid=,ppid=,command="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2e3
+      ...limits
     });
     return parsePsOutput(raw);
   } catch {
@@ -18063,7 +18063,7 @@ function listTeamSessions(tracker, opts = {}) {
   ]);
   if (!raw) return [];
   const panesBySession = collectPanes();
-  const processTable2 = readProcessTable();
+  const processTable3 = readProcessTable();
   return raw.split("\n").filter(Boolean).filter((line) => isListableSession(line.split("	")[0] ?? "")).map((line) => {
     const [name = "", attached = "", windows = "0"] = line.split("	");
     const panes = excludeSidebarPanes(panesBySession.get(name) ?? []);
@@ -18074,7 +18074,7 @@ function listTeamSessions(tracker, opts = {}) {
       const manifest = resolveAgentCommand(
         pane.cmd,
         pane.pid,
-        processTable2,
+        processTable3,
         { hint: pane.hint }
       ).manifest;
       const resolution = resolveAgentStatus({
@@ -119432,6 +119432,7 @@ function runs(commandLine) {
   return null;
 }
 function shellWork(pid, table2) {
+  if (!table2.some((entry) => entry.pid === pid)) return UNREAD;
   const family = /* @__PURE__ */ new Set([pid]);
   for (const id2 of family) {
     const work = runs(table2.find((entry) => entry.pid === id2)?.command ?? "");
@@ -119440,12 +119441,23 @@ function shellWork(pid, table2) {
   }
   return null;
 }
-var SHELL3, baseName;
+function shellWorkByPane(panes, table2) {
+  const found = /* @__PURE__ */ new Map();
+  for (const line of panes) {
+    const [target2 = "", dead2, pid] = line.split("	");
+    const work = dead2 === "1" ? null : shellWork(Number(pid), table2);
+    if (work) found.set(target2, work);
+  }
+  return found;
+}
+var SHELL3, baseName, UNREAD, SHELL_WORK_FORMAT;
 var init_shell_work = __esm({
   "packages/daemon/src/tmux-upgrade/shell-work.ts"() {
     "use strict";
     SHELL3 = /^-?(?:zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu)$/u;
     baseName = (path2) => path2.slice(path2.lastIndexOf("/") + 1);
+    UNREAD = "a shell (what it runs can't be read)";
+    SHELL_WORK_FORMAT = "#{session_name}:#{window_index}.#{pane_index}	#{pane_dead}	#{pane_pid}";
   }
 });
 
@@ -119815,7 +119827,7 @@ function createUpgradeIo(options) {
       return lock;
     },
     endingPanes(client, at) {
-      const table2 = readProcessTable();
+      const table2 = processTable2();
       return tmux7(client, at, ["list-panes", "-a", "-F", SNAPSHOT_PANE_FORMAT]).split("\n").filter(Boolean).flatMap((line) => {
         const [
           session = "",
@@ -119837,15 +119849,9 @@ function createUpgradeIo(options) {
       });
     },
     shellWork(client, at) {
-      const table2 = readProcessTable();
-      const format = "#{session_name}:#{window_index}.#{pane_index}	#{pane_pid}";
-      return new Map(
-        tmux7(client, at, ["list-panes", "-a", "-F", format]).split("\n").flatMap((line) => {
-          const [target2 = "", pid = ""] = line.split("	");
-          const work = shellWork(Number(pid), table2);
-          return work ? [[target2, work]] : [];
-        })
-      );
+      const table2 = processTable2();
+      const panes = tmux7(client, at, ["list-panes", "-a", "-F", SHELL_WORK_FORMAT]);
+      return shellWorkByPane(panes.split("\n").filter(Boolean), table2);
     },
     listPanes: (client, at) => tmux7(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]).split("\n").filter(Boolean),
     collect: (client, at) => (
@@ -119853,7 +119859,7 @@ function createUpgradeIo(options) {
       collectFleetSnapshot({
         listPanes: () => tmux7(client, at, ["list-panes", "-a", "-F", SNAPSHOT_PANE_FORMAT]),
         listSessions: () => tmux7(client, at, ["list-sessions", "-F", SNAPSHOT_SESSION_FORMAT]),
-        processTable: () => readProcessTable()
+        processTable: processTable2
       })
     ),
     saveSnapshot(snapshot2) {
@@ -120020,7 +120026,7 @@ The restart continues in the background. Log: ${handle.log}`);
     nowSec: () => Math.floor(Date.now() / 1e3)
   };
 }
-var NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ, SIGNALS;
+var processTable2, NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ, SIGNALS;
 var init_io = __esm({
   "packages/daemon/src/tmux-upgrade/io.ts"() {
     "use strict";
@@ -120037,6 +120043,7 @@ var init_io = __esm({
     init_plan();
     init_lock();
     init_shell_work();
+    processTable2 = () => readProcessTable({ timeout: 5e3, maxBuffer: 64 * 1024 * 1024 });
     NO_SERVER2 = /no server running|error connecting|failed to connect|connection refused/u;
     ServerIdentitySchemaZ = z157.object({
       host: z157.string(),

@@ -436,6 +436,24 @@ it.skipIf(!ready)(
   LIVE_TIMEOUT_MS,
 );
 
+/** The one agent of the old server has nothing to lose. */
+const agentIdles = () =>
+  run(stock, [
+    ...["set-option", "-p", "-t", "api:code.1"],
+    ...["@agent_state", `idle:${Math.floor(Date.now() / 1000)}`],
+  ]);
+
+/** Types a script's start in a pane; answers whether that very script still runs. */
+async function startScript(command: (file: string) => string, at: string) {
+  const file = join(dir, "work.sh");
+  const started = join(dir, "started");
+  writeFileSync(file, `echo $$ > ${started}\nwhile :; do sleep 1; done\n`);
+  run(stock, ["send-keys", "-t", at, command(file), "Enter"]);
+  const pid = () => (existsSync(started) ? readFileSync(started, "utf8").trim() : "");
+  await vi.waitFor(() => expect(pid()).toMatch(/^\d+$/u), WAIT);
+  return () => processesAt(file).some((line) => line.trim().startsWith(`${pid()} `));
+}
+
 for (const [how, command, at] of [
   ["a script", (file: string) => `/bin/sh ${file}`, "api:code.0"],
   ["a command", (file: string) => `/bin/sh -c '. ${file}; :'`, "notes:main.0"],
@@ -443,23 +461,63 @@ for (const [how, command, at] of [
   it.skipIf(!ready)(
     `refuses --yes alone when a shell runs ${how}, which tmux shows as just a shell`,
     async () => {
-      run(stock, [
-        ...["set-option", "-p", "-t", "api:code.1"],
-        ...["@agent_state", `idle:${Math.floor(Date.now() / 1000)}`],
-      ]);
-      const file = join(dir, "work.sh");
-      const started = join(dir, "started");
-      writeFileSync(file, `: > ${started}\nwhile :; do sleep 1; done\n`);
-      run(stock, ["send-keys", "-t", at, command(file), "Enter"]);
-      await vi.waitFor(() => expect(existsSync(started)).toBe(true), WAIT);
+      agentIdles();
+      const lives = await startScript(command, at);
       const oldPid = serverPid();
       const refused = upgrade("--yes");
       expect(refused).toMatchObject({ code: 1, status: "refused" });
       expect(refused.message).toMatch(/1 program may be an agent/);
       expect(serverPid()).toBe(oldPid);
+      expect(lives()).toBe(true);
     },
     LIVE_TIMEOUT_MS,
   );
+
+for (const [what, body, programs] of [
+  // Two panes at a prompt and the one with the script: none can be looked at.
+  ["fails", "exit 1", /3 programs may be agents/],
+  [
+    "prints more than 1 MB",
+    `/bin/ps "$@"; /usr/bin/awk 'BEGIN { for (i = 0; i < 30000; i++) print 9000000 + i, 1, "a program with a long command line, to fill the list" }'`,
+    /1 program may be an agent/,
+  ],
+] as const)
+  it.skipIf(!ready)(
+    `refuses --yes alone when a script runs and ps ${what}`,
+    async () => {
+      agentIdles();
+      run(stock, ["new-session", "-d", "-s", "more"]);
+      const lives = await startScript((file) => `/bin/sh ${file}`, "api:code.0");
+      const oldPid = serverPid();
+      // Only the list of all processes; what the command asks of one process works.
+      const ps = join(dir, "empty-bin", "ps");
+      writeFileSync(ps, `#!/bin/sh\n[ "$1" = -axo ] || exec /bin/ps "$@"\n${body}\n`);
+      chmodSync(ps, 0o755);
+      const refused = upgrade("--yes");
+      expect(refused).toMatchObject({ code: 1, status: "refused" });
+      expect(refused.message).toMatch(programs);
+      expect(serverPid()).toBe(oldPid);
+      expect(lives()).toBe(true);
+    },
+    LIVE_TIMEOUT_MS,
+  );
+
+it.skipIf(!ready)(
+  "doesn't count a pane whose program has ended",
+  async () => {
+    agentIdles();
+    run(stock, ["new-session", "-d", "-s", "zz-old", "-n", "main"]);
+    run(stock, ["set-option", "-w", "-t", "zz-old:main", "remain-on-exit", "on"]);
+    run(stock, ["send-keys", "-t", "zz-old:main", "exit", "Enter"]);
+    const dead = () => run(stock, ["display-message", "-p", "-t", "zz-old:main", "#{pane_dead}"]);
+    await vi.waitFor(() => expect(dead().trim()).toBe("1"), WAIT);
+    const { plan } = JSON.parse(upgrade("--dry-run").stdout) as {
+      plan: { programs: unknown[]; ending: unknown[]; notRestored: string[] };
+    };
+    expect(plan).toMatchObject({ programs: [], ending: [], notRestored: ["zz-old"] });
+  },
+  LIVE_TIMEOUT_MS,
+);
 
 /** More of what a user's server has: many panes, nested splits, a gap in the window numbers. */
 function growOldServer() {
