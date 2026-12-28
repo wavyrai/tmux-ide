@@ -1406,8 +1406,8 @@ describe("WorkspacePromotionAuthority", () => {
 });
 
 describe("the tmux server of a promotion (#1149)", () => {
-  const on = (mock: MockTmux, pid: string) => ({
-    identity: { pid, startTime: "1" },
+  const on = (mock: MockTmux, pid: string, startTime = "1") => ({
+    identity: { pid, startTime },
     runTmux: vi.fn(io(mock).runTmux!),
   });
   const setup = () => {
@@ -1453,11 +1453,14 @@ describe("the tmux server of a promotion (#1149)", () => {
     expect(t.servers.old.runTmux).toHaveBeenCalledTimes(asked);
   });
 
-  it("gets a repeated operation done, not the answer of the server before it", async () => {
+  it.each([
+    ["another process number", "2", "1"],
+    ["the same number again", "1", "2"],
+  ])("gets a repeated operation done on a server with %s", async (_what, pid, startTime) => {
     const t = setup();
     const repeated = request(t.id);
     await t.authority.promote(repeated);
-    t.state.server = t.servers.now;
+    t.state.server = on(t.now, pid, startTime);
     await t.authority.promote(repeated);
     expect(t.stamp(t.now)).toMatch(/^pane\.promoted\./u);
   });

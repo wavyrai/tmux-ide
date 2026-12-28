@@ -95005,7 +95005,6 @@ var init_workspace_open2 = __esm({
         } catch (error) {
           throw this.#mapFailure(error, request3);
         }
-        this.#assertActive(request3.operationId);
         const fingerprint3 = requestFingerprint2(request3);
         const existing = this.#operations.get(request3.operationId) ?? this.#failures.get(request3.operationId);
         if (existing) return this.#replay(existing, request3, fingerprint3);

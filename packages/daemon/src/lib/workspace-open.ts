@@ -470,7 +470,6 @@ export class WorkspaceOpenAuthority {
       // Nothing was tried, so the same operation may be sent again.
       throw this.#mapFailure(error, request);
     }
-    this.#assertActive(request.operationId);
     const fingerprint = requestFingerprint(request);
     const existing =
       this.#operations.get(request.operationId) ?? this.#failures.get(request.operationId);
