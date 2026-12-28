@@ -61,7 +61,7 @@ async function startDaemon(cwd: string): Promise<void> {
 }
 
 beforeAll(() => {
-  root = realpathSync(mkdtempSync("/private/tmp/tmux-ide-config-"));
+  root = realpathSync(mkdtempSync("/tmp/tmux-ide-config-"));
   mkdirSync(at("home"));
   tmux("new-session", "-d", "-s", "boot", "cat");
   env = {
