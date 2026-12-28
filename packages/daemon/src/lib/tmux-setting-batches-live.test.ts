@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createTmuxProcessCounter } from "../../test-support/tmux-process-counter.ts";
+import { tmuxCommandLine } from "./tmux-command-line.ts";
 import {
   createServerGenerationFencedTmuxAsyncRunner,
   fenceNativeTmuxCommand,
@@ -137,7 +138,7 @@ describe.skipIf(!found).sequential("setting batches on a real tmux", () => {
     for (const command of commands)
       await guarded()([
         ...["if-shell", "-t", id, "-F", `#{==:#{session_id},${id}}`],
-        command.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" "),
+        tmuxCommandLine(command),
       ]);
     expect(option(panes[0]!, "@f699")).toBe("it's 漢");
     expect(option(panes[0]!, "@f0")).toBe("'".repeat(40));

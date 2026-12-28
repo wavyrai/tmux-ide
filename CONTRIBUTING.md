@@ -79,6 +79,14 @@ not replace real-process ownership or installed-tarball qualification. Preserve 
 package-specific Vitest include/exclude lists when adding a suite; Bun renderer
 tests and real-process live tests have different runtime requirements.
 
+An end-to-end script that is not a Vitest or Bun test must run behind the same tmux
+guard as the tests. It keeps every tmux call away from your own server, and fails when
+a call names no private one:
+
+```sh
+node packages/daemon/test-support/with-tmux-guard.ts <command> [arguments]
+```
+
 For a manual smoke test, prepare the patched native bundle and pinned Bun using
 the worktree guide, then create a named development instance:
 

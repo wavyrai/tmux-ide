@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { tmuxClientEnvironment } from "./tmux-client-execution.ts";
 import { isAbsolute } from "node:path";
 import {
   NativeJournalCapabilitySchemaZ,
@@ -70,7 +71,10 @@ export class NativeJournalControlConnection {
       const child = spawn(
         this.#authority.executablePath,
         ["-N", "-C", selector.kind === "path" ? "-S" : "-L", address, "tmux-ide-events", "-P"],
-        { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, TMUX: "" } },
+        {
+          stdio: ["pipe", "pipe", "pipe"],
+          env: tmuxClientEnvironment(process.env, this.#authority.executablePath),
+        },
       );
       this.#process = child;
       this.#exited = new Promise((resolve) => {

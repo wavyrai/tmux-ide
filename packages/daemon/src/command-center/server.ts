@@ -21,8 +21,6 @@ import { mountFleetPreviewRoute } from "./resources/fleet-preview-route.ts";
 import { mountSavedMachineRoute } from "./resources/saved-machine-route.ts";
 import { mountUploadRoute } from "./upload-route.ts";
 import { mountFleetClientStateRoute } from "./resources/fleet-client-state-route.ts";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { existsSync, readdirSync } from "node:fs";
 import { basename } from "node:path";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
@@ -48,6 +46,13 @@ import {
 } from "../widgets/lib/pane-comms.ts";
 import { resolvePane } from "../send.ts";
 import { getSessionState, killSession, stopSessionMonitor } from "@tmux-ide/tmux-bridge";
+import { IdeError } from "../lib/errors.ts";
+import {
+  alreadyStarting,
+  projectIsStarting,
+  runProjectCommand,
+  stopProjectStart,
+} from "../lib/project-start.ts";
 import { writeConfig } from "../lib/yaml-io.ts";
 import { resolveConfig } from "../lib/resolved-config.ts";
 import { resolveProjectConfigContext } from "../lib/config-context.ts";
@@ -1742,31 +1747,26 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
   });
 
-  // Launch a tmux-ide session (shells out to CLI since launch has complex side effects)
-  const execFileAsync = promisify(execFile);
+  const startStatus = (error: unknown) =>
+    error instanceof IdeError && error.code === "PROJECT_STARTING" ? 409 : 500;
 
-  // POST /api/project/:name/restart — fire `tmux-ide restart` async. The CLI
-  // handles stop+launch; this endpoint is fire-and-forget aside from a short
-  // 30s timeout so the client can retry on its own.
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
+    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     try {
-      await execFileAsync("tmux-ide", ["restart", "--json"], {
-        cwd: session.dir,
-        timeout: 30000,
-        env: { ...process.env, TMUX: "" },
-      });
+      await runProjectCommand(session.dir, "restart");
       return c.json({ ok: true, session: name, status: "restarted" });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return c.json({ error: "Restart failed", detail: message }, 500);
+      return c.json({ error: "Restart failed", detail: message }, startStatus(err));
     }
   });
 
   app.post("/api/project/:name/launch", async (c) => {
     const name = c.req.param("name");
+    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
@@ -1777,21 +1777,20 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
 
     try {
-      await execFileAsync("tmux-ide", ["--json"], {
-        cwd: session.dir,
-        timeout: 30000,
-        env: { ...process.env, TMUX: "" }, // Clear TMUX to avoid nesting
-      });
+      await runProjectCommand(session.dir, "launch");
       return c.json({ ok: true, session: name, status: "launched" });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      return c.json({ error: "Launch failed", detail: message }, 500);
+      return c.json({ error: "Launch failed", detail: message }, startStatus(err));
     }
   });
 
   // Stop a tmux-ide session
   app.post("/api/project/:name/stop", async (c) => {
     const name = c.req.param("name");
+    const prevented = await stopProjectStart(name);
+    if (prevented && !getSessionState(`=${name}`).running)
+      return c.json({ ok: true, session: name, status: "stopped" });
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 

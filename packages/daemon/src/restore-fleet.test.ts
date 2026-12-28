@@ -16,7 +16,8 @@ let liveSessions = "";
 /** What `savedSessions` lists: id, server start, creation time, mark and name. */
 let savedListing = "";
 
-vi.mock("@tmux-ide/tmux-bridge", () => ({
+vi.mock("@tmux-ide/tmux-bridge", async (original) => ({
+  ...(await original<typeof import("@tmux-ide/tmux-bridge")>()),
   runTmux: (args: string[]) => {
     calls.push(args);
     if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
@@ -288,6 +289,25 @@ describe("restoreFleet", () => {
     writeFileSync(file, JSON.stringify(snapshot));
     await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
     expect(resumes()).toHaveLength(1);
+  });
+
+  it("types each saved command once, or the agent's resume command in its place", async () => {
+    const snapshot = fleet();
+    for (const session of snapshot.sessions) session.windows[0]!.panes[1]!.command = "make watch;";
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({
+      ...{ from: file, snapshotOnly: true },
+      ...{ resumeAgents: true, runCommands: true },
+    });
+    const typed = calls.filter((args) => args[0] === "send-keys" && args.includes("-l"));
+    // `\\;` at the end of an argument is a `;` to tmux; a bare one would be lost.
+    expect(typed.map((args) => args.at(-1))).toEqual([
+      ...[expect.stringContaining("--resume"), "make watch\\;"],
+      ...[expect.stringContaining("--resume"), "make watch\\;"],
+    ]);
+    expect(calls.filter((args) => args[0] === "send-keys" && args.at(-1) === "Enter")).toHaveLength(
+      4,
+    );
   });
 
   it("refuses a missing or unreadable --from file", async () => {

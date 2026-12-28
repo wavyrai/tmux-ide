@@ -183,15 +183,23 @@ async function bestEffortAdopt(session: string): Promise<void> {
   }
 }
 
-function runBeforeHook(command: string | undefined, dir: string): void {
-  if (!command) return;
+export interface LaunchOptions {
+  readonly json?: boolean;
+  readonly attach?: boolean;
+  readonly sessionName?: string;
+  /** Runs the project's `before` hook. The daemon has its own; see project-start.ts. */
+  readonly runBefore?: (command: string, dir: string) => void | Promise<void>;
+}
 
+function runBeforeHook(command: string, dir: string): void {
   console.log(`Running: ${command}`);
 
   try {
     execSync(command, { cwd: dir, stdio: "inherit", timeout: 60_000 });
-  } catch {
-    outputError(`The before hook failed: ${command}`, "BEFORE_HOOK_FAILED");
+  } catch (error) {
+    const { status, signal } = error as { status?: number | null; signal?: string | null };
+    const reason = signal ? `ended by ${signal}` : `exit code ${status}`;
+    outputError(`The before hook failed: ${command} (${reason})`, "BEFORE_HOOK_FAILED");
   }
 }
 
@@ -201,11 +209,7 @@ export function launchRuntimeDir(context: ProjectConfigContext): string {
 
 export async function launch(
   targetDir: string | undefined,
-  {
-    json = false,
-    attach = true,
-    sessionName,
-  }: { json?: boolean; attach?: boolean; sessionName?: string } = {},
+  { json = false, attach = true, sessionName, runBefore = runBeforeHook }: LaunchOptions = {},
 ): Promise<void> {
   const inputDir = resolve(targetDir ?? ".");
   const context = await resolveProjectConfigContext(inputDir);
@@ -222,7 +226,7 @@ export async function launch(
   const theme = config.theme ?? {};
   const team = config.team ?? null;
 
-  runBeforeHook(config.before, dir);
+  if (config.before) await runBefore(config.before, dir);
 
   // If session already exists, check for config drift and attach
   if (hasSession(session)) {

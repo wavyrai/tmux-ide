@@ -26,7 +26,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { runTmux } from "@tmux-ide/tmux-bridge";
+import { literalArgument, runTmux } from "@tmux-ide/tmux-bridge";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
 import { listProjects } from "./lib/project-registry.ts";
@@ -402,7 +402,7 @@ function rebuildWindow(
     if (!command) return [];
     return () =>
       attempt(`did not start ${command} in pane ${pane.index}`, () => {
-        runTmux(["send-keys", "-t", paneId, "-l", "--", command]);
+        runTmux(["send-keys", "-t", paneId, "-l", "--", literalArgument(command)]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
         if (resumeCmd) resumed.push(pane.title || paneId);
       });

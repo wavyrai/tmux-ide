@@ -44,6 +44,8 @@ import { oncePerTurn } from "./once-per-turn.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
+import { acceptProjectStarts, stopProjectStarts } from "./project-start.ts";
+import { requireDaemonTmuxServer, useDaemonTmuxServer } from "./daemon-tmux-server.ts";
 import {
   createServerGenerationFencedTmuxRunner,
   createServerGenerationFencedTmuxAsyncRunner,
@@ -63,11 +65,7 @@ import {
   type TmuxServerProof,
 } from "./tmux-server-proof.ts";
 import { assertCanonicalDaemonServerIntent } from "./canonical-daemon-bootstrap.ts";
-import {
-  runtimeTmuxArgs,
-  resolveTmuxServerIntent,
-  resolveRuntimeNamespace,
-} from "./runtime-namespace.ts";
+import { resolveTmuxServerIntent, resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import { createFleetPreviewCapture } from "../command-center/resources/fleet-preview-route.ts";
 import { mountTerminalNativeBackingRoute } from "../command-center/resources/terminal-native-backing-route.ts";
 import { startOwnedEmbeddedDaemon } from "./embedded-daemon-lifecycle.ts";
@@ -349,22 +347,9 @@ export interface EmbeddedDaemonHandle {
   abandon?(): void;
 }
 
-function tmux(...args: string[]): string {
-  return execFileSync("tmux", runtimeTmuxArgs(args), {
-    encoding: "utf-8",
-    // Pipe stdio explicitly. Inheriting (the default) inherits the parent's
-    // file descriptors; when the daemon is launched detached (nohup, disown,
-    // launchd, etc.) the controlling terminal's fds can be invalid, and the
-    // child spawn fails with EBADF. The visible symptom is sessionExists()
-    // returning false → stopSelf → ghost daemon.
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 2_000,
-  }).trim();
-}
-
 function assertTmuxSession(
   sessionName: string,
-  runTmux: (args: readonly string[]) => string = (args) => tmux(...args),
+  runTmux: (args: readonly string[]) => string,
 ): void {
   try {
     runTmux(["has-session", "-t", sessionName]);
@@ -1256,6 +1241,7 @@ async function startEmbeddedDaemonGeneration(
   opts: EmbeddedDaemonOptions,
 ): Promise<EmbeddedDaemonHandle> {
   const tmuxServerIntent = resolveTmuxServerIntent();
+  requireDaemonTmuxServer();
   const sessionName = opts.sessionName ?? EMBEDDED_SESSION_NAME;
   const sessionless = opts.sessionName == null;
   const requestedBind = opts.bindHostname ?? opts.hostname ?? DEFAULT_HOSTNAME;
@@ -1356,6 +1342,8 @@ async function startEmbeddedDaemonGeneration(
     const productVersion = resolveDaemonProductVersion(opts.productVersion);
     saveBundledTmuxChecks(resolveRuntimeNamespace().daemonInfoDir, productVersion);
     const tmuxAuthority = resolveWorkspacePaneTmuxAuthority();
+    useDaemonTmuxServer(tmuxAuthority);
+    acceptProjectStarts();
     requireSupportedTmuxVersion(
       execFileSync(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3000 }),
     );
@@ -2928,6 +2916,7 @@ async function startEmbeddedDaemonGeneration(
           try {
             stopped = true;
             stopProgress.begin();
+            await capture("project-starts", stopProjectStarts);
             await capture("plugins", () => pluginSupervisor?.stop());
             await capture("activation-backend", () => setActivationBackend(null));
             await capture("session-monitor", () => sessionMonitor?.stop());
