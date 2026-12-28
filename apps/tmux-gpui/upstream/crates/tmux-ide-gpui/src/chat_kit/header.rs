@@ -121,8 +121,9 @@ pub(crate) fn meta_row(
 
 /// A machine, as in the sidebar.
 const MACHINE_ICON: &str = "icons/devices.svg";
-/// The machine chip with room for its icon and a few letters.
-const MACHINE_MIN: f32 = 72.;
+/// The machine chip with its icon and no name: narrower than any name needs,
+/// so a short one gets no empty room behind it.
+const MACHINE_MIN: f32 = 34.;
 
 /// The agent, machine and login chips, in that order. The machine shows only
 /// for a remote chat or with more than one machine connected.

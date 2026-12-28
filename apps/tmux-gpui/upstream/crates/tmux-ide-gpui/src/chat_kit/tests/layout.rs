@@ -232,6 +232,20 @@ fn only_a_long_machine_name_gives_way_in_the_header(cx: &mut TestAppContext) {
     }
 }
 
+/// The chip ends right behind its name, however short that is.
+#[gpui::test]
+fn a_short_machine_name_has_no_empty_room_behind_it(cx: &mut TestAppContext) {
+    let mut room = |name| {
+        let (_, mut window) = pane_at(cx, on_machine(name), 800.);
+        let name = window.debug_bounds("chat-machine-name").unwrap();
+        window.debug_bounds("chat-machine").unwrap().right() - name.right()
+    };
+    let usual = room("devbox-in-the-attic");
+    for name in ["a", "pi", "mac", "vps1", "mini5"] {
+        assert_eq!(room(name), usual, "{name}");
+    }
+}
+
 fn hover_tooltip(window: &mut VisualTestContext, target: &'static str) -> Vec<&'static str> {
     let bounds = window
         .debug_bounds(target)
