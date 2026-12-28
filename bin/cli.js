@@ -35298,6 +35298,9 @@ var init_tmux_cell_widths = __esm({
         if ((value & KNOWN) === 0) this.note(codepoint, this);
         return value & WIDTH;
       }
+      get known() {
+        return this.shared.table;
+      }
       get selectorAlwaysWide() {
         return this.shared.selectorAlwaysWide;
       }
@@ -53997,7 +54000,7 @@ var init_terminal_interpreter_backend = __esm({
   }
 });
 
-// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.12.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
+// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.16.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
 function stringFromCodePoint(codePoint) {
   if (codePoint > 65535) {
     codePoint -= 65536;
@@ -54139,6 +54142,18 @@ function toDisposable(fn) {
     })
   });
   return self;
+}
+function joinedText(before, code2) {
+  const single = typeof before === "number";
+  if (!single && before.length > JOINED_MAX_LENGTH) return before + stringFromCodePoint(code2);
+  const last = single ? before : before.charCodeAt(before.length - 1) + before.length;
+  const slot2 = last * 31 + code2 & JOINED_SLOTS - 1;
+  if (joinedCode[slot2] === code2 && joinedBefore[slot2] === before) return joinedResult[slot2];
+  const text2 = (single ? stringFromCodePoint(before) : before) + stringFromCodePoint(code2);
+  joinedBefore[slot2] = before;
+  joinedCode[slot2] = code2;
+  joinedResult[slot2] = text2;
+  return text2;
 }
 function getServiceDependencies(ctor) {
   return ctor[DI_DEPENDENCIES] || [];
@@ -54373,14 +54388,17 @@ function isRegional(code2) {
 function isTone(code2) {
   return code2 >= 127995 && code2 <= 127999;
 }
-function pairs(cell, code2) {
-  const first = cell.codePointAt(0) ?? 0;
+function takesTone(code2) {
+  return TONED[code2 - TONED_FIRST] === 1;
+}
+function pairs(first, text2, code2) {
   if (isRegional(first) && isRegional(code2)) {
+    if (text2 === void 0) return true;
     let count = 0;
-    for (const char of cell) if (isRegional(char.codePointAt(0))) count++;
+    for (const char of text2) if (isRegional(char.codePointAt(0))) count++;
     return count === 1;
   }
-  return isTone(code2) && TONED.has(first) || isTone(first) && TONED.has(code2);
+  return isTone(code2) && takesTone(first) || isTone(first) && takesTone(code2);
 }
 function lastCodePoint(text2) {
   const last = text2.charCodeAt(text2.length - 1);
@@ -54391,9 +54409,10 @@ function tmuxLosesText(cell) {
 }
 function utf8Length(text2) {
   let bytes2 = 0;
-  for (const char of text2) {
-    const code2 = char.codePointAt(0);
+  for (let i = 0; i < text2.length; i++) {
+    const code2 = text2.codePointAt(i);
     bytes2 += code2 < 128 ? 1 : code2 < 2048 ? 2 : code2 < 65536 ? 3 : 4;
+    if (code2 >= 65536) i++;
   }
   return bytes2;
 }
@@ -54402,26 +54421,29 @@ function tmuxStandsAlone(code2) {
   if (code2 < 8192) return code2 > 4607;
   if (code2 < 55216) return code2 !== TMUX_JOINER && code2 !== HANGUL_FILLER;
   if (code2 < 127462) return code2 > 55291 && code2 !== SELECTOR2;
-  return !isRegional(code2) && !isTone(code2) && !TONED.has(code2);
+  return !isRegional(code2) && !isTone(code2) && !takesTone(code2);
 }
 function tmuxJoin(code2, width, cell, selectorAlwaysWide) {
+  return cell === void 0 ? tmuxJoinTo(code2, width, -1, -1, void 0, selectorAlwaysWide) : tmuxJoinTo(code2, width, cell.codePointAt(0) ?? 0, cell ? lastCodePoint(cell) : 0, cell, selectorAlwaysWide);
+}
+function tmuxJoinTo(code2, width, first, last, text2, selectorAlwaysWide) {
   if (code2 === HANGUL_FILLER) return 1;
   const zero = width === 0 || code2 === TMUX_JOINER || code2 === SELECTOR2;
   const alone = zero ? 1 : 0;
-  if (cell === void 0) return alone;
+  if (first < 0) return alone;
   let wide = code2 === SELECTOR2 && selectorAlwaysWide;
   if (!zero) {
     const kind = jamo(code2);
     if (kind === 1) return 0;
     if (kind !== 0) {
-      if (jamo(lastCodePoint(cell)) !== kind - 1) return 1;
-    } else if (pairs(cell, code2)) {
+      if (jamo(last) !== kind - 1) return 1;
+    } else if (pairs(first, text2, code2)) {
       wide = true;
-    } else if (lastCodePoint(cell) !== TMUX_JOINER) {
+    } else if (last !== TMUX_JOINER) {
       return 0;
     }
   }
-  if (utf8Length(cell) + utf8Length(String.fromCodePoint(code2)) > CELL_BYTES) return alone;
+  if (text2 !== void 0 && text2.length >= CELL_BYTES / 4 - 1 && utf8Length(text2) + utf8Length(String.fromCodePoint(code2)) > CELL_BYTES) return alone;
   return wide ? 3 : 2;
 }
 function parseColor(data) {
@@ -54506,9 +54528,9 @@ function paramToWindowOption(n, opts) {
 function isValidColorIndex(value) {
   return 0 <= value && value < 256;
 }
-var __defProp2, __getOwnPropDesc2, __decorateClass, __decorateParam, StringToUtf32, Utf8ToUtf32, DEFAULT_COLOR, DEFAULT_ATTR, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, CHAR_DATA_CODE_INDEX, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE, AttributeData, ExtendedAttrs, CellData, BufferLineApiView, BufferApiView, ErrorHandler, errorHandler, canceledName, CancellationError, ErrorNoTelemetry, _MonotonousArray, CompareResult, numberComparator, _CallbackIterable, _a, _b, SetWithKey, SetMap, Iterable, TRACK_DISPOSABLES, disposableTracker, _DisposableTracker, _DisposableStore, DisposableStore, Disposable, MutableDisposable, _Node, hasPerformanceNow, StopWatch, _enableListenerGCedWarning, _enableDisposeWithListenerWarning, _enableSnapshotPotentialLeakWarning, Event, _EventProfiling, EventProfiling, _globalLeakWarningThreshold, _LeakageMonitor, LeakageMonitor, Stacktrace, ListenerLeakError, ListenerRefusalError, id, UniqueContainer, compactionThreshold, forEachListener, _listenerFinalizers, Emitter, EventDeliveryQueuePrivate, BufferNamespaceApi, ParserApi, UnicodeApi, CELL_SIZE, DEFAULT_ATTR_DATA, $startIndex, CLEANUP_THRESHOLD, BufferLine, DI_TARGET, DI_DEPENDENCIES, serviceRegistry, IBufferService, ICoreMouseService, ICoreService, ICharsetService, IInstantiationService, ILogService, IOptionsService, IOscLinkService, IUnicodeService, IDecorationService, ServiceCollection, InstantiationService, optionsKeyToLogLevel, LOG_PREFIX, LogService, traceLogger, CircularList, isNode, userAgent, platform, isFirefox, isLegacyEdge, isSafari, isMac, isWindows, isLinux, isChromeOS, TaskQueue, PriorityTaskQueue, IdleTaskQueueInternal, IdleTaskQueue, _Marker, Marker, CHARSETS, DEFAULT_CHARSET, MAX_BUFFER_SIZE, Buffer2, BufferSet, MINIMUM_COLS, MINIMUM_ROWS, BufferService, DEFAULT_OPTIONS, FONT_WEIGHT_OPTIONS, OptionsService, DEFAULT_MODES, DEFAULT_DEC_PRIVATE_MODES, CoreService, DEFAULT_PROTOCOLS, S, DEFAULT_ENCODINGS, CoreMouseService, BMP_COMBINING, HIGH_COMBINING, table, UnicodeV6, UnicodeService, CharsetService, C0, C1, C1_ESCAPED, PAYLOAD_LIMIT, MAX_VALUE, MAX_SUBPARAMS, Params, EMPTY_HANDLERS, OscParser, OscHandler, EMPTY_HANDLERS2, DcsParser, EMPTY_PARAMS, DcsHandler, TransitionTable, NON_ASCII_PRINTABLE, VT500_TRANSITION_TABLE, EscapeSequenceParser, TMUX_JOINER, SELECTOR2, HANGUL_FILLER, CELL_BYTES, TONED, RGB_REX, HASH_REX, GLEVEL, MAX_PARSEBUFFER_LENGTH, STACK_LIMIT, SLOW_ASYNC_LIMIT, $temp, InputHandler, DirtyRowTracker, DISCARD_WATERMARK, WRITE_TIMEOUT_MS, WRITE_BUFFER_LENGTH_THRESHOLD, WriteBuffer, SWEEP_MIN_LINKS, OscLinkService, hasWriteSyncWarnHappened, CoreTerminal, Terminal, AddonManager, CONSTRUCTOR_ONLY_OPTIONS, Terminal2;
+var __defProp2, __getOwnPropDesc2, __decorateClass, __decorateParam, StringToUtf32, Utf8ToUtf32, DEFAULT_COLOR, DEFAULT_ATTR, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, CHAR_DATA_CODE_INDEX, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE, AttributeData, ExtendedAttrs, CellData, BufferLineApiView, BufferApiView, ErrorHandler, errorHandler, canceledName, CancellationError, ErrorNoTelemetry, _MonotonousArray, CompareResult, numberComparator, _CallbackIterable, _a, _b, SetWithKey, SetMap, Iterable, TRACK_DISPOSABLES, disposableTracker, _DisposableTracker, _DisposableStore, DisposableStore, Disposable, MutableDisposable, _Node, hasPerformanceNow, StopWatch, _enableListenerGCedWarning, _enableDisposeWithListenerWarning, _enableSnapshotPotentialLeakWarning, Event, _EventProfiling, EventProfiling, _globalLeakWarningThreshold, _LeakageMonitor, LeakageMonitor, Stacktrace, ListenerLeakError, ListenerRefusalError, id, UniqueContainer, compactionThreshold, forEachListener, _listenerFinalizers, Emitter, EventDeliveryQueuePrivate, BufferNamespaceApi, ParserApi, UnicodeApi, CELL_SIZE, DEFAULT_ATTR_DATA, $startIndex, CLEANUP_THRESHOLD, JOINED_SLOTS, JOINED_MAX_LENGTH, joinedBefore, joinedCode, joinedResult, BufferLine, DI_TARGET, DI_DEPENDENCIES, serviceRegistry, IBufferService, ICoreMouseService, ICoreService, ICharsetService, IInstantiationService, ILogService, IOptionsService, IOscLinkService, IUnicodeService, IDecorationService, ServiceCollection, InstantiationService, optionsKeyToLogLevel, LOG_PREFIX, LogService, traceLogger, CircularList, isNode, userAgent, platform, isFirefox, isLegacyEdge, isSafari, isMac, isWindows, isLinux, isChromeOS, TaskQueue, PriorityTaskQueue, IdleTaskQueueInternal, IdleTaskQueue, _Marker, Marker, CHARSETS, DEFAULT_CHARSET, MAX_BUFFER_SIZE, Buffer2, BufferSet, MINIMUM_COLS, MINIMUM_ROWS, BufferService, DEFAULT_OPTIONS, FONT_WEIGHT_OPTIONS, OptionsService, DEFAULT_MODES, DEFAULT_DEC_PRIVATE_MODES, CoreService, DEFAULT_PROTOCOLS, S, DEFAULT_ENCODINGS, CoreMouseService, BMP_COMBINING, HIGH_COMBINING, table, UnicodeV6, UnicodeService, CharsetService, C0, C1, C1_ESCAPED, PAYLOAD_LIMIT, MAX_VALUE, MAX_SUBPARAMS, Params, EMPTY_HANDLERS, OscParser, OscHandler, EMPTY_HANDLERS2, DcsParser, EMPTY_PARAMS, DcsHandler, TransitionTable, NON_ASCII_PRINTABLE, VT500_TRANSITION_TABLE, EscapeSequenceParser, TMUX_WIDTH_KNOWN, TMUX_JOINER, SELECTOR2, HANGUL_FILLER, CELL_BYTES, TONED_FIRST, TONED, RGB_REX, HASH_REX, GLEVEL, MAX_PARSEBUFFER_LENGTH, STACK_LIMIT, SLOW_ASYNC_LIMIT, $temp, InputHandler, DirtyRowTracker, DISCARD_WATERMARK, WRITE_TIMEOUT_MS, WRITE_BUFFER_LENGTH_THRESHOLD, WriteBuffer, SWEEP_MIN_LINKS, OscLinkService, hasWriteSyncWarnHappened, CoreTerminal, Terminal, AddonManager, CONSTRUCTOR_ONLY_OPTIONS, Terminal2;
 var init_xterm_headless = __esm({
-  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.12.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
+  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.16.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
     __defProp2 = Object.defineProperty;
     __getOwnPropDesc2 = Object.getOwnPropertyDescriptor;
     __decorateClass = (decorators, target, key2, kind) => {
@@ -56684,6 +56706,11 @@ ${stackTraceFormattedLines.join("\n")}
     DEFAULT_ATTR_DATA = Object.freeze(new AttributeData());
     $startIndex = 0;
     CLEANUP_THRESHOLD = 2;
+    JOINED_SLOTS = 256;
+    JOINED_MAX_LENGTH = 32;
+    joinedBefore = new Array(JOINED_SLOTS).fill(-1);
+    joinedCode = new Uint32Array(JOINED_SLOTS);
+    joinedResult = new Array(JOINED_SLOTS).fill("");
     BufferLine = class _BufferLine {
       constructor(cols, fillCellData, isWrapped = false) {
         this.isWrapped = isWrapped;
@@ -56905,6 +56932,11 @@ ${stackTraceFormattedLines.join("\n")}
           /* BG */
         ] = attrs.bg;
       }
+      /** Set both cells of a wide character. */
+      setWideFromCodepoint(index, codePoint, attrs) {
+        this.setCellFromCodepoint(index, codePoint, 2, attrs);
+        this.setCellFromCodepoint(index + 1, 0, 0, attrs);
+      }
       /**
        * Add a codepoint to a cell from input handler.
        * During input stage combining chars with a width of 0 follow and stack
@@ -56917,13 +56949,10 @@ ${stackTraceFormattedLines.join("\n")}
           /* CONTENT */
         ];
         if (content & 2097152) {
-          this._combined[index] += stringFromCodePoint(codePoint);
+          this._combined[index] = joinedText(this._combined[index], codePoint);
         } else {
           if (content & 2097151) {
-            this._combined[index] = stringFromCodePoint(
-              content & 2097151
-              /* CODEPOINT_MASK */
-            ) + stringFromCodePoint(codePoint);
+            this._combined[index] = joinedText(content & 2097151, codePoint);
             content &= ~2097151;
             content |= 2097152;
           } else {
@@ -61168,11 +61197,14 @@ ${stackTraceFormattedLines.join("\n")}
         }
       }
     };
+    TMUX_WIDTH_KNOWN = 4;
     TMUX_JOINER = 8205;
     SELECTOR2 = 65039;
     HANGUL_FILLER = 12644;
     CELL_BYTES = 32;
-    TONED = /* @__PURE__ */ new Set([
+    TONED_FIRST = 128075;
+    TONED = new Uint8Array(129503 - TONED_FIRST + 1);
+    for (const code2 of [
       128075,
       128076,
       128077,
@@ -61245,7 +61277,7 @@ ${stackTraceFormattedLines.join("\n")}
       129501,
       129502,
       129503
-    ]);
+    ]) TONED[code2 - TONED_FIRST] = 1;
     RGB_REX = /^([\da-f])\/([\da-f])\/([\da-f])$|^([\da-f]{2})\/([\da-f]{2})\/([\da-f]{2})$|^([\da-f]{3})\/([\da-f]{3})\/([\da-f]{3})$|^([\da-f]{4})\/([\da-f]{4})\/([\da-f]{4})$/;
     HASH_REX = /^[\da-f]+$/;
     GLEVEL = { "(": 0, ")": 1, "*": 2, "+": 3, "-": 1, ".": 2 };
@@ -61573,8 +61605,10 @@ ${stackTraceFormattedLines.join("\n")}
         }
         let precedingJoinState = this._parser.precedingJoinState;
         let afterJoiner = !!tmuxCells && (!wraparoundMode || this._isAfterJoiner(bufferRow));
+        const knownWidths = tmuxCells?.known;
         let widthOf = -1;
         let lastWidth = 1;
+        const onlyWrite = !!tmuxCells && wraparoundMode && !insertMode && !screenReaderMode;
         for (let pos = start3; pos < end; ++pos) {
           code2 = data[pos];
           if (code2 < 127 && charset) {
@@ -61590,7 +61624,8 @@ ${stackTraceFormattedLines.join("\n")}
             if (code2 > 126) {
               if (code2 !== widthOf) {
                 widthOf = code2;
-                lastWidth = tmuxCells.width(code2);
+                const known = knownWidths ? knownWidths[code2] : 0;
+                lastWidth = known & TMUX_WIDTH_KNOWN ? known - TMUX_WIDTH_KNOWN : tmuxCells.width(code2);
               }
               chWidth = lastWidth;
               if ((afterJoiner || chWidth === 0 || !tmuxStandsAlone(code2)) && pos !== insideWide && this._joinAsTmux(bufferRow, code2, chWidth, tmuxCells.selectorAlwaysWide)) {
@@ -61599,6 +61634,14 @@ ${stackTraceFormattedLines.join("\n")}
               }
             }
             precedingJoinState = UnicodeService.createPropertyValue(0, chWidth, false);
+            const x = this._activeBuffer.x;
+            if (onlyWrite && chWidth > 0 && x + chWidth <= cols) {
+              if (chWidth === 2) bufferRow.setWideFromCodepoint(x, code2, curAttr);
+              else bufferRow.setCellFromCodepoint(x, code2, chWidth, curAttr);
+              this._activeBuffer.x = x + chWidth;
+              afterJoiner = false;
+              continue;
+            }
           } else {
             const currentInfo = this._unicodeService.charProperties(code2, precedingJoinState);
             chWidth = UnicodeService.extractWidth(currentInfo);
@@ -61715,21 +61758,22 @@ ${stackTraceFormattedLines.join("\n")}
         const x = this._activeBuffer.x;
         let column = x - 1;
         if (column > 0 && line.getWidth(column) === 0) column--;
-        const cell = column >= 0 && line.getWidth(column) === x - column ? line.getString(column) || (x - column === 2 ? "" : " ") : void 0;
-        const join86 = tmuxJoin(code2, width, cell, selectorAlwaysWide);
+        const joinable = column >= 0 && line.getWidth(column) === x - column;
+        const text2 = joinable && line.isCombined(column) ? line.getString(column) : void 0;
+        const left = joinable ? line.getCodePoint(column) || (x - column === 2 ? 0 : 32) : -1;
+        const join86 = text2 ? tmuxJoin(code2, width, text2, selectorAlwaysWide) : tmuxJoinTo(code2, width, left, left, void 0, selectorAlwaysWide);
         if (join86 === 0) return false;
         if (join86 === 1) return true;
         const widen = join86 === 3 && x - column === 1;
-        const attrs = line.loadCell(column, new CellData());
         if (widen && x >= this._bufferService.cols) {
-          line.setCellFromCodepoint(column, 0, 1, attrs);
+          line.setCellFromCodepoint(column, 0, 1, line.loadCell(column, new CellData()));
           return true;
         }
         const cells = widen ? 2 : x - column;
-        if (cell === " ") line.setCellFromCodepoint(column, 32, 1, attrs);
+        if (left === 32) line.setCellFromCodepoint(column, 32, 1, line.loadCell(column, new CellData()));
         line.addCodepointToCell(column, code2, cells);
-        if (tmuxLosesText(line.getString(column))) line.setCellFromCodepoint(column, 0, cells, attrs);
-        if (widen) line.setCellFromCodepoint(this._activeBuffer.x++, 0, 0, attrs);
+        if (tmuxLosesText(line.getString(column))) line.setCellFromCodepoint(column, 0, cells, line.loadCell(column, new CellData()));
+        if (widen) line.setCellFromCodepoint(this._activeBuffer.x++, 0, 0, line.loadCell(column, new CellData()));
         return true;
       }
       /** As tmux: join `code` to the cell left of the cursor, or drop it at column 0. */

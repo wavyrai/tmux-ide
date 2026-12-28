@@ -1,19 +1,19 @@
 {
   "schemaVersion": 2,
   "package": "@tmux-ide/xterm-headless",
-  "version": "6.0.0-tmuxide.3-local.12",
-  "asset": "native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.12.tgz",
-  "assetSha256": "cef0c7adbecc293e6c50f0735638fcd7caa77bae76e0c5d3cfed57943497d4ed",
-  "assetSri": "sha512-RqVHFHpOTRkScHMVP/Z5uCjrjiLv2kEN399AJCA0+v+Yrl8w4rs5Ek6Rha79n4whCxgVCiQ79vxgM1KUcJd4TQ==",
+  "version": "6.0.0-tmuxide.3-local.16",
+  "asset": "native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.16.tgz",
+  "assetSha256": "d25690ca18b6b45fcdf0f5d263ea29acef652e17a58610c92181bb5ce8b54678",
+  "assetSri": "sha512-+W2PJGhKBw34T3mhyLCcT3r2oo0DdS793F16+5NinohXjqC47UppG8WSaCsVT6IXV0S8b3WqgjfuwxZMT3x/aQ==",
   "build": "node scripts/build-xterm-native-parser.mjs --source <pinned-fork-checkout>",
   "source": {
     "schemaVersion": 1,
     "package": "@tmux-ide/xterm-headless",
-    "version": "6.0.0-tmuxide.3-local.12",
+    "version": "6.0.0-tmuxide.3-local.16",
     "repository": "https://github.com/wavyrai/xterm.js.git",
     "commit": "8f6d707f7c09410ae4f89ace7b6d1bfed5542428",
     "patch": "one-column.patch",
-    "patchSha256": "0e0cc726c83131ddf9816e213882587ee01289f4c273b4d47091bfa04d860cf6",
+    "patchSha256": "18c2c50c5e5862174dc3f22821c94eeb4e2bc1ca8116da74fb18c255c6fc7ed1",
     "esbuild": "0.28.2"
   },
   "upstream": {
