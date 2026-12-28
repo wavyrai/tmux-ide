@@ -5,7 +5,7 @@
  * that owns the pane is asked, see `tmux-cell-widths.ts`.
  *
  * Made from utf8proc's data (MIT licence), which comes from the Unicode Character
- * Database (Unicode License v3).
+ * Database (Unicode License v3). Full texts: THIRD_PARTY_NOTICES.txt.
  *
  * Each entry is hexadecimal: the distance from the end of the entry before it,
  * and after a `+` how many more code points follow.
