@@ -128,4 +128,80 @@ describe("tmux cell widths", () => {
     await vi.waitFor(() => expect(widths.held().waiting).toBe(0));
     expect(widths.held().beyondTable).toBe(8192);
   });
+
+  it("drops the answer of a server that was replaced meanwhile", async () => {
+    const widths = new TmuxCellWidths();
+    let answer!: (lines: string[]) => void;
+    widths.connected("1", "1", () => new Promise((resolve) => (answer = resolve)));
+    const corrected = vi.fn();
+    const pane = widths.reader(corrected);
+    pane.width(GOOSE);
+    await settled();
+    const next = server();
+    widths.connected("2", "1", next.send);
+    answer(["1 1"]);
+    await settled();
+    expect(pane.width(GOOSE)).toBe(2);
+    expect(corrected).not.toHaveBeenCalled();
+    expect(next.commands).toHaveLength(1);
+  });
+
+  it("follows the selector option when it changed since the connection opened", async () => {
+    const widths = new TmuxCellWidths();
+    widths.connected("1", "1", server({}, "0").send);
+    const corrected = vi.fn();
+    const pane = widths.reader(corrected);
+    expect(pane.selectorAlwaysWide).toBe(true);
+    pane.width(0xfe0f);
+    await settled();
+    expect(pane.selectorAlwaysWide).toBe(false);
+    expect(corrected).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks once about a character past the table, and follows the answer", async () => {
+    const tmux = server({ 0xf0001: 2 });
+    const widths = new TmuxCellWidths();
+    widths.connected("1", "1", tmux.send);
+    const pane = widths.reader(vi.fn());
+    expect(pane.width(0xf0001)).toBe(1);
+    await settled();
+    expect(pane.width(0xf0001)).toBe(2);
+    await settled();
+    expect(tmux.commands).toHaveLength(1);
+  });
+
+  it("asks only over a connection that is still open", async () => {
+    const [closed, open] = [server(), server()];
+    const widths = new TmuxCellWidths();
+    const first = widths.connected("1", "1", closed.send);
+    widths.connected("1", "1", open.send);
+    first.disconnected();
+    widths.reader(vi.fn()).width(GOOSE);
+    await settled();
+    expect([closed.commands.length, open.commands.length]).toEqual([0, 1]);
+  });
+
+  it("does not ask for a pane that closed", async () => {
+    const tmux = server();
+    const widths = new TmuxCellWidths();
+    const pane = widths.reader(vi.fn());
+    pane.width(GOOSE);
+    pane.close();
+    expect(widths.held().waiting).toBe(0);
+    widths.connected("1", "1", tmux.send);
+    await settled();
+    expect(tmux.commands).toEqual([]);
+  });
+
+  it("keeps its width when tmux's answer is no width", async () => {
+    const widths = new TmuxCellWidths();
+    widths.connected("1", "1", async () => [" 1 1"]);
+    const corrected = vi.fn();
+    const pane = widths.reader(corrected);
+    pane.width(GOOSE);
+    pane.width(WARNING);
+    await settled();
+    expect([pane.width(GOOSE), pane.width(WARNING)]).toEqual([2, 1]);
+    expect(corrected).not.toHaveBeenCalled();
+  });
 });

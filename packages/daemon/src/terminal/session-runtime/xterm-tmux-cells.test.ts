@@ -26,6 +26,7 @@ describe("the parser joins characters as tmux does (#1157)", () => {
     ["a selector after a cursor move", ["⚠x", "\u001b[1;2H\ufe0f"], "⚠\ufe0f/2 @2"],
     ["a joined pair in three writes", ["👩", "\u200d", "💻"], "👩‍💻/2 @2"],
     ["a skin tone", ["👍", "🏽"], "👍🏽/2 @2"],
+    ["a skin tone that comes first", ["🏽👍"], "🏽👍/2 @2"],
     ["a tone does not join a letter", ["a🏽"], "a/1 🏽/2 @3"],
     ["two flags", ["🇳🇱🇯🇵"], "🇳🇱/2 🇯🇵/2 @4"],
     ["hangul from its parts", ["\u1112\u1161\u11ab"], "\u1112\u1161\u11ab/2 @2"],
@@ -33,6 +34,7 @@ describe("the parser joins characters as tmux does (#1157)", () => {
     ["a filler", ["a\u3164b"], "a/1 b/1 @2"],
     ["a mark at the left edge", ["\u0301a"], "a/1 @1"],
     ["a mark inside a wide character", ["漢\u001b[1;2H\u0301"], "漢/2 @1"],
+    ["a vowel over the second half of a wide character", ["漢\b\u1161"], "\u1161/1 @2"],
     ["a cell of exactly 32 bytes", ["👩\u200d".repeat(4) + "👩|"], "|/1 @3"],
     ["repeat", ["🪿\u001b[2b"], "🪿/2 🪿/2 🪿/2 @6"],
   ])("%s", async (_name, parts, expected) => {

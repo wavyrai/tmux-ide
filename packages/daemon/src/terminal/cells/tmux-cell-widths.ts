@@ -163,7 +163,8 @@ export class TmuxCellWidths {
 
   async #askNext(): Promise<void> {
     const [connection] = this.#connections;
-    const batch = [...this.#unasked].slice(0, BATCH);
+    const batch: [number, Set<Reader>][] = [];
+    for (const waiting of this.#unasked) if (batch.push(waiting) === BATCH) break;
     try {
       if (!connection || batch.length === 0) return;
       const format = batch
@@ -177,8 +178,8 @@ export class TmuxCellWidths {
       const wrong = new Set<Reader>();
       batch.forEach(([code, readers], index) => {
         this.#unasked.delete(code);
+        const valid = /^[012]$/u.test(reply[index]!);
         const width = Number(reply[index]);
-        const valid = width === 0 || width === 1 || width === 2;
         const before = this.#stored(code) & WIDTH;
         this.#store(code, (valid ? width : before) | KNOWN);
         if (valid && width !== before) for (const reader of readers) wrong.add(reader);

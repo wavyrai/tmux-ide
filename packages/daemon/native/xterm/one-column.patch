@@ -1,5 +1,5 @@
 diff --git a/src/common/InputHandler.ts b/src/common/InputHandler.ts
-index ba53941..ef8e742 100644
+index ba53941..37c494e 100644
 --- a/src/common/InputHandler.ts
 +++ b/src/common/InputHandler.ts
 @@ -16,6 +16,7 @@ import { NULL_CELL_CODE, NULL_CELL_WIDTH, Attributes, FgFlags, BgFlags, Content,
@@ -10,7 +10,7 @@ index ba53941..ef8e742 100644
  import { UnicodeService } from 'common/services/UnicodeService';
  import { OscHandler } from 'common/parser/OscParser';
  import { DcsHandler } from 'common/parser/DcsParser';
-@@ -517,6 +518,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -517,13 +518,22 @@ export class InputHandler extends Disposable implements IInputHandler {
      const cols = this._bufferService.cols;
      const wraparoundMode = this._coreService.decPrivateModes.wraparound;
      const insertMode = this._coreService.modes.insertMode;
@@ -18,8 +18,10 @@ index ba53941..ef8e742 100644
      const curAttr = this._curAttrData;
      let bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y)!;
  
-@@ -524,6 +526,11 @@ export class InputHandler extends Disposable implements IInputHandler {
+     this._dirtyRowTracker.markDirty(this._activeBuffer.y);
  
++    // tmux joins nothing to a wide character the cursor is inside of.
++    let insideWide = -1;
      // handle wide chars: reset start_cell-1 if we would overwrite the second cell of a wide char
      if (this._activeBuffer.x && end - start > 0 && bufferRow.getWidth(this._activeBuffer.x - 1) === 2) {
 +      // As tmux: a zero-width character inside a wide character is dropped.
@@ -27,10 +29,11 @@ index ba53941..ef8e742 100644
 +        ? tmuxJoin(data[start], tmuxCells.width(data[start]), undefined, false) === TmuxJoin.DROP
 +        : this._unicodeService.wcwidth(data[start]) === 0)) start++;
 +      if (start === end) return;
++      insideWide = start;
        bufferRow.setCellFromCodepoint(this._activeBuffer.x - 1, 0, 1, curAttr);
      }
  
-@@ -541,23 +548,36 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -541,23 +551,36 @@ export class InputHandler extends Disposable implements IInputHandler {
          }
        }
  
@@ -46,7 +49,7 @@ index ba53941..ef8e742 100644
 +        chWidth = 1;
 +        if (code > 0x7E) {
 +          chWidth = tmuxCells.width(code);
-+          if (this._joinAsTmux(bufferRow, code, chWidth, tmuxCells.selectorAlwaysWide)) continue;
++          if (pos !== insideWide && this._joinAsTmux(bufferRow, code, chWidth, tmuxCells.selectorAlwaysWide)) continue;
 +        }
 +        precedingJoinState = UnicodeService.createPropertyValue(0, chWidth as 1 | 2, false);
 +      } else {
@@ -78,7 +81,7 @@ index ba53941..ef8e742 100644
          // autowrap - DECAWM
          // automatically wraps to the beginning of the next line
          if (wraparoundMode) {
-@@ -588,22 +608,36 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -588,22 +611,36 @@ export class InputHandler extends Disposable implements IInputHandler {
            while (oldCol < cols) {
              oldRow.setCellFromCodepoint(oldCol++, 0, 1, curAttr);
            }
@@ -117,7 +120,7 @@ index ba53941..ef8e742 100644
          // if empty cell after fullwidth, need to go 2 cells back
          // it is save to step 2 cells back here
          // since an empty cell is only set by fullwidth chars
-@@ -615,6 +649,12 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -615,6 +652,12 @@ export class InputHandler extends Disposable implements IInputHandler {
          continue;
        }
  
@@ -130,7 +133,7 @@ index ba53941..ef8e742 100644
        // insert mode: move characters to right
        if (insertMode) {
          // right shift cells according to the width
-@@ -624,6 +664,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -624,6 +667,7 @@ export class InputHandler extends Disposable implements IInputHandler {
          // and will be set to empty cell
          if (bufferRow.getWidth(cols - 1) === 2) {
            bufferRow.setCellFromCodepoint(cols - 1, NULL_CELL_CODE, NULL_CELL_WIDTH, curAttr);
@@ -138,7 +141,7 @@ index ba53941..ef8e742 100644
          }
        }
  
-@@ -644,13 +685,61 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -644,13 +688,61 @@ export class InputHandler extends Disposable implements IInputHandler {
      this._parser.precedingJoinState = precedingJoinState;
  
      // handle wide chars: reset cell to the right if it is second cell of a wide char
@@ -202,7 +205,7 @@ index ba53941..ef8e742 100644
    /**
     * Forward registerCsiHandler from parser.
     */
-@@ -1152,6 +1241,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1152,6 +1244,7 @@ export class InputHandler extends Disposable implements IInputHandler {
        this._activeBuffer.getNullCell(this._eraseAttrData()),
        respectProtect
      );
@@ -210,7 +213,7 @@ index ba53941..ef8e742 100644
      if (clearWrap) {
        line.isWrapped = false;
      }
-@@ -1198,7 +1288,11 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1198,7 +1291,11 @@ export class InputHandler extends Disposable implements IInputHandler {
    public eraseInDisplay(params: IParams, respectProtect: boolean = false): boolean {
      this._restrictCursor(this._bufferService.cols);
      let j;
@@ -223,7 +226,7 @@ index ba53941..ef8e742 100644
        case 0:
          j = this._activeBuffer.y;
          this._dirtyRowTracker.markDirty(j);
-@@ -1215,7 +1309,14 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1215,7 +1312,14 @@ export class InputHandler extends Disposable implements IInputHandler {
          this._eraseInBufferLine(j, 0, this._activeBuffer.x + 1, true, respectProtect);
          if (this._activeBuffer.x + 1 >= this._bufferService.cols) {
            // Deleted entire previous line. This next line can no longer be wrapped.
@@ -239,7 +242,7 @@ index ba53941..ef8e742 100644
          }
          while (j--) {
            this._resetBufferLine(j, respectProtect);
-@@ -1223,7 +1324,46 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1223,7 +1327,46 @@ export class InputHandler extends Disposable implements IInputHandler {
          this._dirtyRowTracker.markDirty(0);
          break;
        case 2:
@@ -287,7 +290,7 @@ index ba53941..ef8e742 100644
            j = this._bufferService.rows;
            this._dirtyRowTracker.markRangeDirty(0, j - 1);
            while (j--) {
-@@ -1429,6 +1569,15 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1429,6 +1572,15 @@ export class InputHandler extends Disposable implements IInputHandler {
    public scrollUp(params: IParams): boolean {
      let param = params.params[0] || 1;
  
@@ -627,6 +630,23 @@ index ee3481a..447ac01 100644
      const srcData = src._data;
      if (applyInReverse) {
        for (let cell = length - 1; cell >= 0; cell--) {
+diff --git a/src/common/input/TextDecoder.ts b/src/common/input/TextDecoder.ts
+index 7ec9c7c..65a55ce 100644
+--- a/src/common/input/TextDecoder.ts
++++ b/src/common/input/TextDecoder.ts
+@@ -158,9 +158,10 @@ export class Utf8ToUtf32 {
+       cp &= ((((cp & 0xE0) === 0xC0)) ? 0x1F : (((cp & 0xF0) === 0xE0)) ? 0x0F : 0x07);
+       let pos = 0;
+       let tmp: number;
+-      while ((tmp = this.interim[++pos] & 0x3F) && pos < 4) {
++      // A kept byte of 0x80 carries no bits, but it counts.
++      while ((tmp = this.interim[++pos]) && pos < 4) {
+         cp <<= 6;
+-        cp |= tmp;
++        cp |= tmp & 0x3F;
+       }
+       // missing bytes - read ahead from input
+       const type = (((this.interim[0] & 0xE0) === 0xC0)) ? 2 : (((this.interim[0] & 0xF0) === 0xE0)) ? 3 : 4;
 diff --git a/src/common/services/BufferService.ts b/src/common/services/BufferService.ts
 index 4cba3c1..5b967b1 100644
 --- a/src/common/services/BufferService.ts

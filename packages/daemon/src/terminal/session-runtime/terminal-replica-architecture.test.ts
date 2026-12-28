@@ -48,11 +48,11 @@ describe("terminal replica architecture", () => {
     expect(packageJson.devDependencies["@xterm/headless-stock"]).toBe("npm:@xterm/headless@6.0.0");
     expect(provenance).toMatchObject({
       schemaVersion: 2,
-      version: "6.0.0-tmuxide.3-local.8",
-      assetSha256: "fbab41795c09a5f9cb1f1711fb491838af0f901874dee33111a71d6bde02023d",
+      version: "6.0.0-tmuxide.3-local.9",
+      assetSha256: "02319f3732ac2087b5efb976e83135a088afd0981175d9af59827ae1d8156ec2",
       source: {
         commit: "8f6d707f7c09410ae4f89ace7b6d1bfed5542428",
-        patchSha256: "eabeddd0b5bc96a64b5e75a7719458884c765eccb2ed329bc110c1329ad3ca0a",
+        patchSha256: "7ceb5e016bb2f3ec495e3749c6556edfce4746a7c9c60542f6f760e98219fde5",
       },
     });
     expect(provenance.baseRelease).toMatchObject({
