@@ -95,14 +95,13 @@ var init_errors = __esm({
 });
 
 // packages/tmux-bridge/src/literal-argument.ts
-var separatesCommands, tmuxArguments;
+var separatesCommands, tmuxTextArgument, tmuxArguments;
 var init_literal_argument = __esm({
   "packages/tmux-bridge/src/literal-argument.ts"() {
     "use strict";
     separatesCommands = (args, index) => args[index] === ";" && (args[index - 1] !== "--" || args[index - 2] === "--");
-    tmuxArguments = (args) => args.map(
-      (arg, index) => arg.endsWith(";") && !separatesCommands(args, index) ? `${arg.slice(0, -1)}\\;` : arg
-    );
+    tmuxTextArgument = (text2) => text2.endsWith(";") ? `${text2.slice(0, -1)}\\;` : text2;
+    tmuxArguments = (args) => args.map((arg, index) => separatesCommands(args, index) ? arg : tmuxTextArgument(arg));
   }
 });
 
@@ -607,7 +606,8 @@ __export(src_exports, {
   splitPane: () => splitPane,
   startSessionMonitor: () => startSessionMonitor,
   stopSessionMonitor: () => stopSessionMonitor,
-  tmuxArguments: () => tmuxArguments
+  tmuxArguments: () => tmuxArguments,
+  tmuxTextArgument: () => tmuxTextArgument
 });
 var init_src = __esm({
   "packages/tmux-bridge/src/index.ts"() {
@@ -20657,7 +20657,7 @@ function shellSingleQuote(value) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 function notifierExecuteCommand(session) {
-  const target2 = shellSingleQuote(session);
+  const target2 = shellSingleQuote(tmuxTextArgument(session));
   const host = shellSingleQuote(`=${APP_HOST_SESSION}`);
   return `if tmux has-session -t ${host} 2>/dev/null; then tmux set-option -t ${shellSingleQuote(APP_HOST_SESSION)} ${APP_JUMP_OPTION} ${target2}; tmux switch-client -t ${host}; else tmux switch-client -t ${target2}; fi`;
 }
@@ -120142,7 +120142,7 @@ var init_restore_marks = __esm({
       `--socket-path ${quoted(socketPath)}`,
       ...resumeAgents ? ["--resume-agents"] : []
     ].join(" ");
-    target = (name) => `'=${name.replaceAll("'", "'\\''")}'`;
+    target = (name) => `'=${tmuxTextArgument(name).replaceAll("'", "'\\''")}'`;
     literal = (text2) => `'${text2.replaceAll("'", "'\\''")}'`;
     otherProblem = (name) => `session ${name} on this server is not the saved one: something else started it, so the saved one is not back`;
   }
@@ -130057,9 +130057,9 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         console.log(`Worktree ready: ${wtPath}`);
         console.log(`Session: ${name}`);
         if (process.env.TMUX) {
-          console.log(`Switch to it:  tmux switch-client -t '${name}'`);
+          console.log(`Switch to it:  tmux switch-client -t '${tmuxTextArgument(name)}'`);
         } else {
-          console.log(`Attach to it:  tmux attach -t '${name}'`);
+          console.log(`Attach to it:  tmux attach -t '${tmuxTextArgument(name)}'`);
         }
       };
       printSwitchHint = printSwitchHint2;

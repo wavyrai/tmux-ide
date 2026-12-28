@@ -10,7 +10,11 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { configureTmuxClientResolver, tmuxArguments } from "../packages/tmux-bridge/src/index.ts";
+import {
+  configureTmuxClientResolver,
+  tmuxArguments,
+  tmuxTextArgument,
+} from "../packages/tmux-bridge/src/index.ts";
 import { resolveOrdinaryTmuxClient } from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
@@ -2296,9 +2300,9 @@ try {
         console.log(`Worktree ready: ${wtPath}`);
         console.log(`Session: ${name}`);
         if (process.env.TMUX) {
-          console.log(`Switch to it:  tmux switch-client -t '${name}'`);
+          console.log(`Switch to it:  tmux switch-client -t '${tmuxTextArgument(name)}'`);
         } else {
-          console.log(`Attach to it:  tmux attach -t '${name}'`);
+          console.log(`Attach to it:  tmux attach -t '${tmuxTextArgument(name)}'`);
         }
       }
 

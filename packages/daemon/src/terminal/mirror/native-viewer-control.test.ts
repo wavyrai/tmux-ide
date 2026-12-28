@@ -43,6 +43,7 @@ function core() {
 function fixture(options?: {
   onIdentity?: (i: typeof identity) => boolean;
   configured?: boolean;
+  session?: string;
   late?: {
     ready: boolean;
     wake?: () => void;
@@ -73,7 +74,7 @@ function fixture(options?: {
   const onRetired = vi.fn(),
     onIdentity = vi.fn(options?.onIdentity ?? (() => true));
   const channel = new MirrorControlChannel({
-    session: "test",
+    session: options?.session ?? "test",
     handlers: { onOutput: vi.fn(), onNotify: vi.fn(), onExit: vi.fn() },
     ...(options?.late
       ? {
@@ -114,6 +115,13 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 describe("native viewer identity lifetime", () => {
+  it("attaches to the session whose name ends in ;, not to the one without it", async () => {
+    const f = fixture({ configured: false, session: "api;" });
+    await start(f);
+    const args: string[] = spawned.spawn.mock.calls[0]![1];
+    expect(args[args.indexOf("-t") + 1]).toBe("api\\;");
+    await f.channel.dispose();
+  });
   it("keeps stock transport unchanged without owner capability", async () => {
     const f = fixture({ configured: false });
     await start(f);

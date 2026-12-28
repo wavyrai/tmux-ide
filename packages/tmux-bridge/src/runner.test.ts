@@ -581,6 +581,13 @@ describe("runTmuxBinaryAsync", () => {
     await expect(runTmuxBinaryAsync("/bin/sh", ["-c", "printf ok"])).resolves.toBe("ok");
   });
 
+  it("escapes a ; at the end of an argument, like the sync runner", async () => {
+    const args = ["%s\n", "api;", ";", "a;b"];
+    await expect(runTmuxBinaryAsync("/usr/bin/printf", args)).resolves.toBe("api\\;\n;\na;b\n");
+    runTmuxBinary("/pinned/tmux", args);
+    expect(mockExec.mock.calls.at(-1)![1]).toEqual(["%s\n", "api\\;", ";", "a;b"]);
+  });
+
   it("classifies a missing target exactly like the sync runner, keeping the cause", async () => {
     let caught;
     try {

@@ -24,6 +24,11 @@ it("executes the pinned binary with its explicit private selector, not ambient t
       "list-panes",
       "-a",
     ]);
+    // A `;` at the end of an argument is text, a lone one separates commands.
+    const two = ["kill-session", "-t", "=api;", ";", "list-panes"];
+    expect(JSON.parse(await runner(two)).slice(3)).toEqual([
+      ...["kill-session", "-t", "=api\\;", ";", "list-panes"],
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

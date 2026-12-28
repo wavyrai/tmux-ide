@@ -528,6 +528,13 @@ describe("notifierExecuteCommand", () => {
     expect(cmd).toContain("@tmux_ide_app_jump 'wei'\\''rd'");
     expect(cmd).toContain("else tmux switch-client -t 'wei'\\''rd'; fi");
   });
+
+  it.each(["api;", ";"])("keeps the ; at the end of %j from tmux in both branches", (session) => {
+    const cmd = notifierExecuteCommand(session);
+    const escaped = `'${session.slice(0, -1)}\\;'`;
+    expect(cmd).toContain(`@tmux_ide_app_jump ${escaped};`);
+    expect(cmd).toContain(`else tmux switch-client -t ${escaped}; fi`);
+  });
 });
 
 /** A full SystemNotification for the channel-arg tests. */

@@ -14,7 +14,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import { runTmux } from "@tmux-ide/tmux-bridge";
+import { runTmux, tmuxTextArgument } from "@tmux-ide/tmux-bridge";
 import { sessionTarget } from "./lib/chrome-front-door.ts";
 import { IdeError } from "./lib/errors.ts";
 import { processTicket, ticketRuns } from "./tmux-upgrade/lock.ts";
@@ -277,7 +277,7 @@ export interface RepairTarget {
   retry: string;
 }
 
-const target = (name: string) => `'=${name.replaceAll("'", "'\\''")}'`;
+const target = (name: string) => `'=${tmuxTextArgument(name).replaceAll("'", "'\\''")}'`;
 /** Text in quotes, for a shell and for tmux alike. */
 const literal = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
