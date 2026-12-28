@@ -23,7 +23,7 @@
  * are PURE (unit-tested); {@link restore} is the thin io wrapper that reads the
  * snapshot + registry + live tmux + config, then executes the plan.
  */
-import { runTmux } from "@tmux-ide/tmux-bridge";
+import { literalArgument, runTmux } from "@tmux-ide/tmux-bridge";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
 import { listProjects } from "./lib/project-registry.ts";
@@ -312,11 +312,11 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): string[
       // the recorded-command replay so a pane is never sent two commands.
       const resumeCmd = paneResumeCommand(pane, { resumeAgents });
       if (resumeCmd) {
-        runTmux(["send-keys", "-t", paneId, "-l", "--", resumeCmd]);
+        runTmux(["send-keys", "-t", paneId, "-l", "--", literalArgument(resumeCmd)]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
         resumedTitles.push(pane.title || paneId);
       } else if (runCommands && pane.command) {
-        runTmux(["send-keys", "-t", paneId, "-l", "--", pane.command]);
+        runTmux(["send-keys", "-t", paneId, "-l", "--", literalArgument(pane.command)]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
       }
     });

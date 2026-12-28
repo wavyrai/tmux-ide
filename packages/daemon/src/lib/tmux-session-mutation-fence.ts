@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { WorkspaceCatalogLiveSessionIdSchemaZ } from "@tmux-ide/contracts";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
-import { tmuxArgvText } from "./tmux-word.ts";
+import { tmuxCommandLine } from "./tmux-command-line.ts";
 
 /** Session identity travels with the mutation lane, never in global mutable selection. */
 export function createTmuxSessionMutationFence() {
@@ -27,7 +27,7 @@ export function createTmuxSessionMutationFence() {
           `=${selected.name}:`,
           "-F",
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
-          tmuxArgvText(args),
+          tmuxCommandLine(args),
           `display-message -p '${sentinel}'`,
         ]);
         if (output.trim() === sentinel)

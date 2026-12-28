@@ -14,7 +14,8 @@ let failOn: ((args: string[]) => boolean) | null = null;
 let prefs = { resumeAgents: false };
 let liveSessions = "";
 
-vi.mock("@tmux-ide/tmux-bridge", () => ({
+vi.mock("@tmux-ide/tmux-bridge", async (original) => ({
+  ...(await original<typeof import("@tmux-ide/tmux-bridge")>()),
   runTmux: (args: string[]) => {
     calls.push(args);
     if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
