@@ -51,7 +51,7 @@ describe("projectStopHandler", () => {
         },
       },
     );
-    expect(asked).toEqual(["=demo"]);
+    expect(asked).toEqual(["demo"]);
     expect(result).toEqual({ sessionName: "demo", stopped: true });
   });
 

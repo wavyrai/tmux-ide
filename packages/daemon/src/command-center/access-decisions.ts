@@ -156,6 +156,9 @@ export const ROUTE_ACCESS: Readonly<Record<string, AccessDecision | "by-action">
   "GET /api/resources/workspace-admission": "full",
   "GET /api/resources/startup-readiness": "full",
 
+  // Sent by `tmux-ide config` on this Mac, which changed the file itself.
+  "POST /api/project/:name/config-changed": "host-only",
+
   // Signing in to a project's own access. A device has its own way in.
   "POST /api/auth/challenge": "host-only",
   "POST /api/auth/verify": "host-only",

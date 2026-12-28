@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { exactName } from "@tmux-ide/tmux-bridge/session-target";
 import type { NativeTmuxServerIdentity } from "./tmux-server-generation-runner.ts";
 import type { NativeOperationSessionGuard } from "./native-operation-command.ts";
 import type { WorkspaceTmuxAsyncRunOptions } from "./workspace-pane-creation.ts";
@@ -261,9 +262,9 @@ export function createPaneTmux(options: {
   return {
     listPanes(sessionName, format, signal) {
       const session = options.session?.() ?? null;
-      const target = `=${sessionName}`;
+      const target = exactName(sessionName);
       return send(
-        session ? `=${session.name}:` : `${target}:`,
+        session ? `=${session.name}:` : target,
         null,
         tmuxCommandText([["list-panes", "-s", "-t", target, "-F", format]]),
         session,

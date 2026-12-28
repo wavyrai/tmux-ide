@@ -2296,9 +2296,9 @@ try {
         console.log(`Worktree ready: ${wtPath}`);
         console.log(`Session: ${name}`);
         if (process.env.TMUX) {
-          console.log(`Switch to it:  tmux switch-client -t '${name}'`);
+          console.log(`Switch to it:  tmux switch-client -t '=${name}:'`);
         } else {
-          console.log(`Attach to it:  tmux attach -t '${name}'`);
+          console.log(`Attach to it:  tmux attach -t '=${name}:'`);
         }
       }
 

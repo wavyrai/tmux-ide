@@ -110,7 +110,7 @@ describe("PaneSourceCredentialAuthority", () => {
       const run = vi.fn((args: readonly string[]): string => {
         if (args[0] === "list-panes")
           return [...panes]
-            .filter(([, session]) => `=${session}` === args[3])
+            .filter(([, session]) => `=${session}:` === args[3])
             .map(([pane]) => `${pane}\tpane.${pane.slice(1)}\t${tokens.get(pane) ?? ""}`)
             .join("\n");
         tokens.set(args[3]!, args[5]!);
@@ -229,7 +229,7 @@ describe("PaneSourceCredentialAuthority", () => {
       "list-panes",
       "-s",
       "-t",
-      "=alpha",
+      "=alpha:",
       "-F",
       `#{pane_id}\t#{@tmux_ide_pane_id}\t#{${PANE_SOURCE_CREDENTIAL_OPTION}}`,
     ]);

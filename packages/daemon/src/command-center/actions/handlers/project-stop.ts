@@ -44,8 +44,7 @@ export async function projectStopHandler(
   // First a start that still runs its `before` hook, or its session comes later.
   const prevented = await (deps.stopStart ?? stopProjectStart)(project.sessionName);
 
-  // `=`: only this name, not one that begins with it.
-  if (!hasSession(`=${project.sessionName}`)) {
+  if (!hasSession(project.sessionName)) {
     return { sessionName: project.sessionName, stopped: prevented };
   }
 
