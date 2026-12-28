@@ -23,6 +23,7 @@ const applicationRootSource =
   readFileSync(join(repoRoot, OPENTUI_PRODUCTION_APPLICATION_ROOT), "utf8");
 const terminalRendererSourcesPath =
   "packages/daemon/src/tui/mirror/runtime/application-terminal-renderer-sources.ts";
+const terminalLossPath = "packages/daemon/src/tui/mirror/runtime/application-terminal-loss.ts";
 const PURE_PRESENTATION_MODULE =
   /packages\/daemon\/src\/tui\/mirror\/(?:ui\/|workspace\/|shell-chrome-view\.tsx$|runtime\/application-(?:shell-(?:catalog|home|overlay-stack|overlays|sidebar)|machine-sidebar|add-machine-dialog)\.tsx$)/u;
 
@@ -180,7 +181,10 @@ describe("production OpenTUI v2 data path", () => {
     expect(source).toContain("await startTuiApplication");
     expect(source).toContain("new TuiApplicationLifecycle");
     expect(source).toContain("renderer.destroy()");
-    expect(source).not.toContain("process.exit(");
+    // One exit: after the shutdown, when the host took the terminal away. The
+    // event loop may then never empty by itself.
+    expect(occurrences(/process\.exit\(/gu)).toBe(1);
+    expect(productionGraph.sourceByFile.get(terminalLossPath)).toContain("process.exit(");
   });
 
   it("owns keyboard and paste ingress exactly once at the application root", () => {
@@ -538,8 +542,14 @@ describe("production OpenTUI v2 data path", () => {
         /\b(?:createWorkspaceClient|createTerminalFastLane|createOpenTuiSessionOwner|openSshDaemonTransport|requestAuthority|sendInput|setInterval|setTimeout|fetch)\s*\(|WebSocket/u,
       );
     }
+    // The end of the terminal: stream listeners and one timer, no transport.
+    expect(authorityDataPathFiles).toContain(terminalLossPath);
+    expect(productionGraph.sourceByFile.get(terminalLossPath)).not.toMatch(
+      /\b(?:createWorkspaceClient|createTerminalFastLane|createOpenTuiSessionOwner|openSshDaemonTransport|requestAuthority|sendInput|setInterval|fetch)\s*\(|WebSocket|^import /mu,
+    );
     expect(authorityDataPathFiles.length).toBeLessThanOrEqual(
       154 +
+        1 + // terminalLossPath
         newChatHelpers.length +
         pluginPaletteHelpers.length +
         sharedFleetOwners.length +

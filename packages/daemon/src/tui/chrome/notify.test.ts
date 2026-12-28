@@ -519,21 +519,22 @@ describe("notifierExecuteCommand", () => {
       "if tmux has-session -t '=_tmux-ide-app' 2>/dev/null; then " +
         "tmux set-option -t '_tmux-ide-app' @tmux_ide_app_jump 'web'; " +
         "tmux switch-client -t '=_tmux-ide-app'; " +
-        "else tmux switch-client -t 'web'; fi",
+        "else tmux switch-client -t '=web:'; fi",
     );
   });
 
   it("single-quote-escapes the session name in both branches", () => {
     const cmd = notifierExecuteCommand("wei'rd");
     expect(cmd).toContain("@tmux_ide_app_jump 'wei'\\''rd'");
-    expect(cmd).toContain("else tmux switch-client -t 'wei'\\''rd'; fi");
+    expect(cmd).toContain("else tmux switch-client -t '=wei'\\''rd:'; fi");
   });
 
   it.each(["api;", ";"])("keeps the ; at the end of %j from tmux in both branches", (session) => {
     const cmd = notifierExecuteCommand(session);
     const escaped = `'${session.slice(0, -1)}\\;'`;
     expect(cmd).toContain(`@tmux_ide_app_jump ${escaped};`);
-    expect(cmd).toContain(`else tmux switch-client -t ${escaped}; fi`);
+    // The colon of the exact target comes after it: nothing to escape there.
+    expect(cmd).toContain(`else tmux switch-client -t '=${session}:'; fi`);
   });
 });
 

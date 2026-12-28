@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -192,6 +192,43 @@ describe("ChangesAuthority.diff", () => {
     if (diff.status !== "ready") throw new Error("unreachable");
     expect(diff.hunks[0]!.lines.every((l) => l.kind === "insert")).toBe(true);
     expect(diff.hunks[0]!.lines).toHaveLength(3);
+  });
+
+  it("never lists an ignored file, and shows a link as its target path, not the content", () => {
+    const repo = initRepo();
+    const outside = mkdtempSync(join(tmpdir(), "changes-outside-"));
+    scratch.push(outside);
+    writeFileSync(join(outside, "key"), "OUTSIDE-SECRET\n");
+    writeFileSync(join(repo, ".gitignore"), ".env\nprivate/\n");
+    git(repo, "add", ".gitignore");
+    git(repo, "commit", "-qm", "init");
+    writeFileSync(join(repo, ".env"), "TOKEN=IGNORED-SECRET\n");
+    mkdirSync(join(repo, "private"));
+    writeFileSync(join(repo, "private", "a"), "IGNORED-SECRET\n");
+    symlinkSync(".env", join(repo, "env-link"));
+    symlinkSync(join(outside, "key"), join(repo, "key-link"));
+    symlinkSync("private", join(repo, "dir-link"));
+
+    const authority = new ChangesAuthority(repo, "alpha");
+    const catalog = authority.catalog();
+    if (catalog.status !== "ready") throw new Error("unreachable");
+    expect(catalog.entries.map((entry) => entry.relativePath).sort()).toEqual([
+      "dir-link",
+      "env-link",
+      "key-link",
+    ]);
+    const shown = Object.fromEntries(
+      catalog.entries.map((entry) => {
+        const diff = authority.diff(entry.id);
+        if (diff.status !== "ready") throw new Error(diff.status);
+        return [entry.relativePath, diff.hunks[0]!.lines.map((line) => line.content)];
+      }),
+    );
+    expect(shown).toEqual({
+      "dir-link": ["private"],
+      "env-link": [".env"],
+      "key-link": [join(outside, "key")],
+    });
   });
 
   it("classifies a binary change", () => {

@@ -239,7 +239,7 @@ describe("restoreFleet", () => {
     writeFileSync(file, JSON.stringify(snapshot));
     const outcome = await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
     expect(outcome.restored).toEqual(["api", "web"]);
-    const joined = ["new-session", "-d", "-s", "web", "-t", "=api"];
+    const joined = ["new-session", "-d", "-s", "web", "-t", "=api:"];
     expect(calls.map((args) => args.slice(0, joined.length))).toContainEqual(joined);
     expect(resumes()).toHaveLength(1);
 

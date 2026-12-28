@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { getByPath, setByPath } from "./dot-path.ts";
 
 describe("getByPath", () => {

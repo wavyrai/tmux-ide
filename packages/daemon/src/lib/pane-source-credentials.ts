@@ -1,3 +1,4 @@
+import { exactName } from "@tmux-ide/tmux-bridge/session-target";
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { tmuxSettingBatches } from "./tmux-setting-batches.ts";
@@ -60,7 +61,7 @@ export class PaneSourceCredentialAuthority {
       "list-panes",
       "-s",
       "-t",
-      `=${session}`,
+      exactName(session),
       "-F",
       `#{pane_id}\t#{@tmux_ide_pane_id}\t#{${PANE_SOURCE_CREDENTIAL_OPTION}}`,
     ]);
@@ -115,7 +116,7 @@ export class PaneSourceCredentialAuthority {
           "list-panes",
           "-s",
           "-t",
-          `=${session}`,
+          exactName(session),
           "-F",
           `#{pane_id}\t#{@tmux_ide_pane_id}\t#{${PANE_SOURCE_CREDENTIAL_OPTION}}`,
         ],

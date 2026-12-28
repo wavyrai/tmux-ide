@@ -206,10 +206,10 @@ describe("spawnLabelFor", () => {
 
 describe("spawnAgentArgs", () => {
   it("spawns a new window in the session (printing the pane id), with -c when the dir is known", () => {
-    expect(spawnAgentArgs("window", { session: "web" }, "/proj", "claude")).toEqual([
+    expect(spawnAgentArgs("window", { session: "=web:" }, "/proj", "claude")).toEqual([
       "new-window",
       "-t",
-      "web:",
+      "=web:",
       "-P",
       "-F",
       "#{pane_id}",
@@ -221,10 +221,10 @@ describe("spawnAgentArgs", () => {
       "/proj",
       "env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' claude",
     ]);
-    expect(spawnAgentArgs("window", { session: "web" }, null, "claude")).toEqual([
+    expect(spawnAgentArgs("window", { session: "=web:" }, null, "claude")).toEqual([
       "new-window",
       "-t",
-      "web:",
+      "=web:",
       "-P",
       "-F",
       "#{pane_id}",
@@ -237,27 +237,29 @@ describe("spawnAgentArgs", () => {
   });
 
   it("splits the concrete pane when one is given, else the session's active pane", () => {
-    expect(spawnAgentArgs("split-h", { session: "web", paneId: "%3" }, "/proj", "codex")).toEqual([
-      "split-window",
-      "-h",
-      "-t",
-      "%3",
-      "-P",
-      "-F",
-      "#{pane_id}",
-      "-e",
-      "COLORTERM=truecolor",
-      "-e",
-      "COLORFGBG=15;0",
-      "-c",
-      "/proj",
-      "env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' codex",
-    ]);
-    expect(spawnAgentArgs("split-v", { session: "web" }, null, "codex")).toEqual([
+    expect(spawnAgentArgs("split-h", { session: "=web:", paneId: "%3" }, "/proj", "codex")).toEqual(
+      [
+        "split-window",
+        "-h",
+        "-t",
+        "%3",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-e",
+        "COLORTERM=truecolor",
+        "-e",
+        "COLORFGBG=15;0",
+        "-c",
+        "/proj",
+        "env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' codex",
+      ],
+    );
+    expect(spawnAgentArgs("split-v", { session: "=web:" }, null, "codex")).toEqual([
       "split-window",
       "-v",
       "-t",
-      "web:",
+      "=web:",
       "-P",
       "-F",
       "#{pane_id}",

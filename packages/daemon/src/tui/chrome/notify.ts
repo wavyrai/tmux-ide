@@ -584,7 +584,7 @@ export function notifierExecuteCommand(session: string): string {
     `if tmux has-session -t ${host} 2>/dev/null; then ` +
     `tmux set-option -t ${shellSingleQuote(APP_HOST_SESSION)} ${APP_JUMP_OPTION} ${target}; ` +
     `tmux switch-client -t ${host}; ` +
-    `else tmux switch-client -t ${target}; fi`
+    `else tmux switch-client -t ${shellSingleQuote(`=${session}:`)}; fi`
   );
 }
 

@@ -1,10 +1,13 @@
-import { describe, it, beforeEach, afterEach, expect } from "bun:test";
+import { describe, it, beforeEach, afterEach, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { config } from "./config.ts";
+import { useOwnStateHome } from "../test-support/own-state-home.ts";
+
+useOwnStateHome();
 
 let tmpDir;
 let origLog;

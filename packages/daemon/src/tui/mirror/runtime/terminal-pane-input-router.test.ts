@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "vitest";
 
 import { TerminalPaneInputRouter } from "./terminal-pane-input-router.ts";
 

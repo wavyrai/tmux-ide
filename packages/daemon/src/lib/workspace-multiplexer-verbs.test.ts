@@ -24,7 +24,7 @@ import { INTERNAL_SEND_OPERATION_OPTION } from "./tmux-external-interaction-obse
 function paneTmuxFor(run: (args: readonly string[]) => string): PaneTmux {
   return {
     listPanes: async (session, format) =>
-      run(["list-panes", "-s", "-t", `=${session}`, "-F", format]),
+      run(["list-panes", "-s", "-t", `=${session}:`, "-F", format]),
     run: async ({ authorize, commands, ordered, buffer }) => {
       authorize?.();
       if (!ordered) return runEach(run, commands);
@@ -202,7 +202,7 @@ class FakeTmux {
     const [command] = args;
     switch (command) {
       case "has-session": {
-        if (!this.alive || args[2] !== `=${this.sessionName}`) throw new Error("no such session");
+        if (!this.alive || args[2] !== `=${this.sessionName}:`) throw new Error("no such session");
         return "";
       }
       case "kill-session": {
@@ -222,7 +222,7 @@ class FakeTmux {
         return "";
       }
       case "list-panes": {
-        if (args[1] !== "-s" || args[2] !== "-t" || args[3] !== `=${this.sessionName}`) {
+        if (args[1] !== "-s" || args[2] !== "-t" || args[3] !== `=${this.sessionName}:`) {
           throw new Error("unsupported list-panes");
         }
         const fields = args[5]!.split("\t");
@@ -751,11 +751,11 @@ describe("the multiplexer authority", () => {
         "-c",
         dir,
       ]);
-      expect(tmux.calls).toContainEqual(["set-environment", "-r", "-t", "=work", "NO_COLOR"]);
+      expect(tmux.calls).toContainEqual(["set-environment", "-r", "-t", "=work:", "NO_COLOR"]);
       expect(tmux.calls).toContainEqual([
         "set-environment",
         "-t",
-        "=work",
+        "=work:",
         "COLORTERM",
         "truecolor",
       ]);

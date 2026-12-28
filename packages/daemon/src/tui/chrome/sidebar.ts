@@ -20,6 +20,7 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTmux } from "@tmux-ide/tmux-bridge";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import type { ThemeConfig } from "../../types.ts";
 import { shellEscape } from "../../lib/shell.ts";
 import { SIDEBAR_PANE_OPTION } from "../team/sessions.ts";
@@ -154,7 +155,7 @@ export function sidebarToggleUnbindCommand(key = SIDEBAR_KEY): string[] {
  * trailing `widgetCmd` runs the sidebar widget in the pane.
  */
 export function sidebarSplitCommand(
-  session: string,
+  target: string,
   dir: string,
   width: number,
   widgetCmd: string,
@@ -165,7 +166,7 @@ export function sidebarSplitCommand(
     "-F",
     "#{pane_id}",
     "-t",
-    session,
+    target,
     "-h",
     "-b",
     "-f",
@@ -185,7 +186,13 @@ export function sidebarSplitCommand(
 export function findSidebarPane(session: string): string | null {
   try {
     const raw = runTmux(
-      ["list-panes", "-t", session, "-F", `#{pane_id}\t#{${SIDEBAR_PANE_OPTION}}`],
+      [
+        "list-panes",
+        "-t",
+        exactTarget(runTmux, session),
+        "-F",
+        `#{pane_id}\t#{${SIDEBAR_PANE_OPTION}}`,
+      ],
       { encoding: "utf-8" },
     )
       .toString()
@@ -212,9 +219,12 @@ export function openSidebarPane(
   theme: ThemeConfig | null,
 ): string {
   const widgetCmd = sidebarWidgetCommand(sidebarWidgetScript(), session, dir, theme);
-  const paneId = runTmux(sidebarSplitCommand(session, dir, width, widgetCmd), {
-    encoding: "utf-8",
-  })
+  const paneId = runTmux(
+    sidebarSplitCommand(exactTarget(runTmux, session), dir, width, widgetCmd),
+    {
+      encoding: "utf-8",
+    },
+  )
     .toString()
     .trim();
   runTmux(["set-option", "-pqt", paneId, SIDEBAR_PANE_OPTION, "1"]);

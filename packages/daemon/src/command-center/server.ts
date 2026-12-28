@@ -12,6 +12,7 @@ import {
   UPLOAD_MAX_BYTES,
   UPLOADS_PATH,
   UPLOADS_VERSION,
+  type ActionName,
 } from "@tmux-ide/contracts";
 import { mountAutomationRoutes } from "./automation.ts";
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
@@ -113,7 +114,8 @@ import {
   upsertTerminal as upsertTerminalRecord,
 } from "../lib/terminals-store.ts";
 import { defaultPtyBridgeRegistry } from "../server/ws-route.ts";
-import { broadcastTerminalsChanged } from "./ws-events.ts";
+import { broadcastConfigChanged, broadcastTerminalsChanged } from "./ws-events.ts";
+import { withWorkspaceConfigLock } from "../lib/workspace-config-lock.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import { authMiddleware } from "../lib/auth/middleware.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
@@ -185,7 +187,14 @@ import { mountPaneStreamIssueRoute, type PaneStreamIssueBackend } from "./pane-s
 import { mountWorkspaceResourceRoutes } from "./resources/workspace-resource-routes.ts";
 import { mountFleetResourceRoute } from "./resources/fleet-resource-route.ts";
 import { mountWorkspaceMissionsRoute } from "./resources/workspace-missions-route.ts";
-import { ownerAuthorityGate, requireOwnerAuthority } from "./owner-authority.ts";
+import { actionRefusedForDevice, admitDeviceRequests, refuseDevice } from "./admit-devices.ts";
+import type { DeviceGrant } from "./device-access.ts";
+import {
+  deviceOf,
+  ownerAuthorityGate,
+  principalOf,
+  requireOwnerAuthority,
+} from "./owner-authority.ts";
 import { ownerKeepAlive } from "./owner-keep-alive.ts";
 import { mountDiagnosticsRoute } from "./diagnostics.ts";
 import {
@@ -209,6 +218,8 @@ export interface CreateAppOptions {
     /** Owner capability: opens `/api/*` and the owner-only routes. */
     ownerToken?: string | null;
   };
+  /** Paired devices this daemon admits; without it, only its owner. */
+  devices?: import("./device-access.ts").DeviceAccess;
   daemonIdentity?: {
     productVersion: string;
     instanceId: string;
@@ -402,7 +413,7 @@ function requireAuth(credentials: readonly string[]): MiddlewareHandler {
   return async (c, next) => {
     // Only an app built with no credential at all (unit tests, embedders) is
     // open; both shipped entry points always configure one.
-    if (credentials.length === 0) return next();
+    if (credentials.length === 0 || principalOf(c)) return next();
     // Only the Authorization header: a token in the URL leaks into logs,
     // history and Referer, so `?token=` is never read.
     const suppliedToken = bearerToken(c.req.header("Authorization"));
@@ -431,9 +442,11 @@ function requireAuth(credentials: readonly string[]): MiddlewareHandler {
  * it: same effect, owner-gated, idempotent, and it answers with a verified
  * result instead of a boolean.
  *
- * Anything absent from this table is a read or a query and passes through.
+ * The `terminal.*`, `config.*` and `app.setRemoteAccess` actions and the two
+ * window-link ones sit under `owner` for the same reason: the CLI and plugins
+ * send no id. No action is a read, so every one is here.
  */
-const GATED_ACTIONS: Readonly<Record<string, "owner" | "owner-and-operation-id">> = {
+const GATED_ACTIONS: Readonly<Record<ActionName, "owner" | "owner-and-operation-id">> = {
   "workspace.pane.create": "owner-and-operation-id",
   "workspace.session.create": "owner-and-operation-id",
   "workspace.chat.create": "owner-and-operation-id",
@@ -460,6 +473,17 @@ const GATED_ACTIONS: Readonly<Record<string, "owner" | "owner-and-operation-id">
   "project.restart": "owner",
   "project.activate": "owner",
   "project.openTerminal": "owner",
+  "terminal.respawn": "owner",
+  "terminal.stop": "owner",
+  "config.set": "owner",
+  "config.addPane": "owner",
+  "config.removePane": "owner",
+  "config.addRow": "owner",
+  "config.enableTeam": "owner",
+  "config.disableTeam": "owner",
+  "app.setRemoteAccess": "owner",
+  "workspace.window.link.select": "owner",
+  "workspace.window.link.unlink": "owner",
   "daemon.shutdown": "owner",
   "daemon.restart": "owner",
 };
@@ -472,7 +496,12 @@ function requireHostCapability(ownerToken: string | null): MiddlewareHandler {
   });
   return async (c, next) => {
     const actionName = c.req.param("name");
-    const requirement = actionName ? GATED_ACTIONS[actionName] : undefined;
+    if (actionRefusedForDevice(c, actionName)) return refuseDevice();
+    // An unknown name goes on to the dispatcher, which says it doesn't know it.
+    const requirement =
+      actionName && Object.hasOwn(GATED_ACTIONS, actionName)
+        ? GATED_ACTIONS[actionName as ActionName]
+        : undefined;
     if (!requirement) return next();
     const semanticPrincipal =
       isSemanticMultiplexerActionName(actionName ?? "") &&
@@ -562,9 +591,9 @@ function freezePayload<T>(payload: T): T {
 
 type DiscoveredSession = ReturnType<typeof discoverSessions>[number];
 
-function buildProjectStreamSnapshot(session: DiscoveredSession) {
+function buildProjectStreamSnapshot(session: DiscoveredSession, device: DeviceGrant | null) {
   return {
-    project: buildProjectDetail(session),
+    project: buildProjectDetail(session, device),
   };
 }
 
@@ -668,6 +697,12 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       origin: (origin, c) => (browserVerdict(c, corsBindHostname) === "own-origin" ? origin : null),
     }),
   );
+  // Who sent this, before anything that asks. A device stops here if its
+  // rights don't name the route.
+  app.use(
+    "/*",
+    admitDeviceRequests(options.remoteAccess?.ownerToken ?? null, options.devices ?? null),
+  );
   // An owner connection stays open while idle for longer than Node's 5 s.
   app.use("/*", ownerKeepAlive(options.remoteAccess?.ownerToken ?? null));
   // A page in the user's browser can reach a loopback daemon: every /api
@@ -716,11 +751,14 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   app.use("/api/*", requireAuth(apiCredentials(options)));
 
   // Auth middleware — passes through when method is "none"
-  app.use("/*", authMiddleware(authService, authConfig));
+  const projectAuth = authMiddleware(authService, authConfig);
+  app.use("/*", (c, next) => (deviceOf(c) ? next() : projectAuth(c, next)));
 
   // Global error handler
   app.onError((err, c) => {
     console.error("[command-center]", err.message);
+    // The message can hold a path or a command line.
+    if (deviceOf(c)?.rights === "read-only") return c.json({ error: "The request failed" }, 500);
     return c.json({ error: err.message }, 500);
   });
 
@@ -1010,7 +1048,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
         503,
       );
-    const overviews = buildOverviews(sessions);
+    const overviews = buildOverviews(sessions, deviceOf(c));
     return c.json({ sessions: overviews } satisfies DaemonSessionsResponse);
   });
 
@@ -1167,7 +1205,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const name = c.req.param("name");
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
-    const detail = buildProjectDetail(session);
+    const detail = buildProjectDetail(session, deviceOf(c));
     return c.json({ ...detail } satisfies DaemonProjectResponse);
   });
 
@@ -1548,6 +1586,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
+    const device = deviceOf(c);
     return streamSSE(c, async (stream) => {
       projectStreamConnections += 1;
       sseMetrics.connections = projectStreamConnections;
@@ -1561,7 +1600,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       }
 
       function writeChanges(currentSession: DiscoveredSession): void {
-        const snapshot = buildProjectStreamSnapshot(currentSession);
+        const snapshot = buildProjectStreamSnapshot(currentSession, device);
         const snapshotHash = JSON.stringify(snapshot);
         if (snapshotHash !== previousSnapshotHash) {
           writeSse("snapshot", snapshot);
@@ -1730,7 +1769,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
     try {
       const context = await resolveProjectConfigContext(session.dir);
-      const configPath = writeConfig(context.configWriteRoot, parsed.data);
+      const dir = context.configWriteRoot;
+      const configPath = await withWorkspaceConfigLock(dir, () => writeConfig(dir, parsed.data));
       const resolved = await resolveConfig(session.dir);
       return c.json({
         ok: true,
@@ -1745,6 +1785,12 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       const message = err instanceof Error ? err.message : String(err);
       return c.json({ error: "Failed to write workspace config", detail: message }, 500);
     }
+  });
+
+  // `tmux-ide config` changed the file itself; this only tells the open apps.
+  app.post("/api/project/:name/config-changed", (c) => {
+    broadcastConfigChanged(c.req.param("name"));
+    return c.json({ ok: true });
   });
 
   const startStatus = (error: unknown) =>
@@ -1789,7 +1835,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   app.post("/api/project/:name/stop", async (c) => {
     const name = c.req.param("name");
     const prevented = await stopProjectStart(name);
-    if (prevented && !getSessionState(`=${name}`).running)
+    if (prevented && !getSessionState(name).running)
       return c.json({ ok: true, session: name, status: "stopped" });
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
@@ -1809,6 +1855,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   // SSE endpoint — cursor-based event streaming with orchestrator state
   app.get("/api/events", (c) => {
+    const device = deviceOf(c);
     return streamSSE(c, async (stream) => {
       let prevOverviews: SessionOverview[] = [];
 
@@ -1818,7 +1865,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         // empty list would announce every one as removed, then added (#753).
         // Keep the last answer and wait for the next poll.
         if (sessions === null) return;
-        const overviews = buildOverviews(sessions);
+        const overviews = buildOverviews(sessions, device);
 
         const prevNames = new Set(prevOverviews.map((s) => s.name));
         const currNames = new Set(overviews.map((s) => s.name));

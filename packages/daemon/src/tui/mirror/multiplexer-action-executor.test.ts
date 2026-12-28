@@ -93,7 +93,7 @@ describe("TUI multiplexer action executor", () => {
       }),
     ).resolves.toEqual({ status: "local", message: "new window" });
 
-    expect(runLocal).toHaveBeenCalledWith("split-window -t 'renamed-session' ; break-pane");
+    expect(runLocal).toHaveBeenCalledWith("split-window -t '=renamed-session:' ; break-pane");
   });
 
   it("uses raw control-mode tmux only when no canonical daemon exists", async () => {

@@ -27,6 +27,7 @@ import {
   setSessionEnvironment,
   splitPane,
 } from "@tmux-ide/tmux-bridge";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { createTheme } from "../../widgets/lib/theme.ts";
 import { getAppConfig } from "../../lib/app-config.ts";
 import { adoptSession } from "../chrome/statusline.ts";
@@ -363,7 +364,9 @@ render(() => {
   function attachSessionName(name: string) {
     withSuspendedTerminal(() => {
       try {
-        execFileSync("tmux", runtimeTmuxArgs(["attach", "-t", name]), { stdio: "inherit" });
+        execFileSync("tmux", runtimeTmuxArgs(["attach", "-t", exactTarget(runTmux, name)]), {
+          stdio: "inherit",
+        });
       } catch {
         // detached or session gone — fall through
       }
@@ -445,7 +448,7 @@ render(() => {
     try {
       const args = ["switch-client"];
       if (switchClient) args.push("-c", switchClient);
-      args.push("-t", sessionName);
+      args.push("-t", exactTarget(runTmux, sessionName));
       runTmux(args);
     } catch (e) {
       setMessage(String((e as { message?: string })?.message ?? e));
@@ -775,7 +778,7 @@ render(() => {
       return;
     }
     try {
-      runTmux(["rename-session", "-t", oldName, newName]);
+      runTmux(["rename-session", "-t", exactTarget(runTmux, oldName), newName]);
       setMessage(`renamed ${oldName} → ${newName}`);
     } catch (e) {
       setMessage(String((e as { message?: string })?.message ?? e));

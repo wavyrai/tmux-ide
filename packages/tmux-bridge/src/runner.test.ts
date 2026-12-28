@@ -54,7 +54,7 @@ describe("getSessionState", () => {
     mockExec.mockImplementation(() => "");
     const result = getSessionState("my-session");
     expect(result).toEqual({ running: true, reason: null });
-    expect(mockExec.mock.calls[0][1]).toEqual(["has-session", "-t", "my-session"]);
+    expect(mockExec.mock.calls[0][1]).toEqual(["has-session", "-t", "=my-session:"]);
   });
 
   it('returns SESSION_NOT_FOUND for "can\'t find session"', () => {
@@ -122,7 +122,7 @@ describe("killSession", () => {
     mockExec.mockImplementation(() => "");
     const result = killSession("proj");
     expect(result).toEqual({ stopped: true, reason: null });
-    expect(mockExec.mock.calls[0][1]).toEqual(["kill-session", "-t", "proj"]);
+    expect(mockExec.mock.calls[0][1]).toEqual(["kill-session", "-t", "=proj:"]);
   });
 
   it("returns stopped: false for missing session", () => {
@@ -189,7 +189,7 @@ describe("createDetachedSession", () => {
       "set-environment",
       "-r",
       "-t",
-      "=proj",
+      "=proj:",
       "NO_COLOR",
     ]);
   });
@@ -295,7 +295,7 @@ describe("setSessionVariable", () => {
   it("sets variable with correct args", () => {
     mockExec.mockImplementation(() => "");
     setSessionVariable("proj", "@my_var", "hello");
-    expect(mockExec.mock.calls[0][1]).toEqual(["set-option", "-t", "proj", "@my_var", "hello"]);
+    expect(mockExec.mock.calls[0][1]).toEqual(["set-option", "-t", "=proj:", "@my_var", "hello"]);
   });
 });
 
@@ -315,7 +315,7 @@ describe("startSessionMonitor", () => {
     // First call checks for existing PID (show-option), then stores new PID (set-option)
     const lastCall = mockExec.mock.calls[mockExec.mock.calls.length - 1];
     const setArgs = lastCall[1];
-    expect(setArgs).toEqual(["set-option", "-t", "proj", "@monitor_pid", "12345"]);
+    expect(setArgs).toEqual(["set-option", "-t", "=proj:", "@monitor_pid", "12345"]);
 
     restoreSpawn();
   });
@@ -414,7 +414,7 @@ describe("setSessionEnvironment", () => {
   it("calls set-environment with correct args", () => {
     mockExec.mockImplementation(() => "");
     setSessionEnvironment("proj", "PORT", 3000);
-    expect(mockExec.mock.calls[0][1]).toEqual(["set-environment", "-t", "proj", "PORT", "3000"]);
+    expect(mockExec.mock.calls[0][1]).toEqual(["set-environment", "-t", "=proj:", "PORT", "3000"]);
   });
 });
 
@@ -422,7 +422,7 @@ describe("attachSession", () => {
   it("calls attach with correct args and stdio inherit", () => {
     mockExec.mockImplementation(() => "");
     attachSession("proj");
-    expect(mockExec.mock.calls[0][1]).toEqual(["attach", "-t", "proj"]);
+    expect(mockExec.mock.calls[0][1]).toEqual(["attach", "-t", "=proj:"]);
     expect(mockExec.mock.calls[0][2].stdio).toBe("inherit");
   });
 });
