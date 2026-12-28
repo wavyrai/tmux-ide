@@ -11,7 +11,9 @@ import {
 } from "@tmux-ide/contracts";
 
 import type { WorkspaceRegistry } from "../lib/workspace-registry.ts";
-import { decideOwnerAuthority } from "./owner-authority.ts";
+import { refuseDevice } from "./admit-devices.ts";
+import type { DeviceGrant } from "./device-access.ts";
+import { deviceOf, requestHasAuthority } from "./owner-authority.ts";
 import { PaneStreamLeaseError } from "../terminal/pane-stream/lease-manager.ts";
 import {
   PaneStreamAdmissionError,
@@ -29,6 +31,7 @@ export interface PaneStreamIssueBackend {
       readonly sessionName: string;
       readonly rendererOrigin: string;
       readonly hostClientId: string;
+      readonly device?: DeviceGrant;
     },
   ): Promise<PaneStreamDescriptor>;
 }
@@ -177,12 +180,7 @@ export function mountPaneStreamIssueRoute(app: Hono, options: PaneStreamIssueRou
     if (new URL(request.url).search.length > 0) return invalid();
     // Owner-only; ownerless rejects, because this route answers a typed issue
     // envelope rather than a status code and must never leak which half failed.
-    const owner = decideOwnerAuthority(
-      request.headers.get("Authorization"),
-      options.ownerToken,
-      "reject",
-    );
-    if (owner.kind !== "authorized") {
+    if (!requestHasAuthority(c, options.ownerToken)) {
       return response(issueError("invalid-request", "Pane-stream request was rejected."));
     }
     if (exactHeader(request, "Content-Type")?.toLowerCase() !== "application/json") {
@@ -202,6 +200,10 @@ export function mountPaneStreamIssueRoute(app: Hono, options: PaneStreamIssueRou
     }
     const parsed = PaneStreamIssueMutationRequestSchemaZ.safeParse(raw);
     if (!parsed.success) return invalid();
+    const device = deviceOf(c);
+    // The stream keeps this mode for its whole life, so its frames ask nothing.
+    if (device?.rights === "read-only" && parsed.data.stream.viewerMode !== "read-only")
+      return refuseDevice();
     if (
       parsed.data.requestId !== requestId ||
       parsed.data.expectedDaemonInstanceId !== expectedInstanceId ||
@@ -232,6 +234,7 @@ export function mountPaneStreamIssueRoute(app: Hono, options: PaneStreamIssueRou
         sessionName: workspace.sessionName,
         rendererOrigin: origin,
         hostClientId,
+        ...(device && { device }),
       });
       return response({
         status: "issued",

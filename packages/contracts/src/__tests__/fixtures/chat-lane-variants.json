@@ -796,6 +796,11 @@
       "reason": "unknown_option"
     },
     {
+      "type": "refused",
+      "requestId": "x12",
+      "reason": "not_allowed"
+    },
+    {
       "type": "subscribe.refused",
       "chatId": "chat_nosuch",
       "reason": "unknown_chat"

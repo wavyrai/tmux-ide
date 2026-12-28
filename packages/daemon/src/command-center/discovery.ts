@@ -8,8 +8,10 @@ import type { InteractionPaneEndpoint } from "@tmux-ide/contracts";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
 import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
+import { basename } from "node:path";
 import { listSessionPanes } from "../widgets/lib/pane-comms.ts";
 import type { PaneInfo } from "@tmux-ide/contracts";
+import type { DeviceGrant } from "./device-access.ts";
 import { getDefaultWorkspaceRegistry } from "../lib/workspace-registry.ts";
 import { ADOPTED_OPTION } from "../lib/chrome-front-door.ts";
 
@@ -548,14 +550,24 @@ export function readSessions(): SessionInfo[] | null {
   return results;
 }
 
-export function buildOverviews(sessions: SessionInfo[]): SessionOverview[] {
-  return sessions.map((s) => ({ name: s.name, dir: s.dir }));
+/** A Read-only device learns what a folder is called, not where it is on this host. */
+function folderShownTo(device: DeviceGrant | null, dir: string): string {
+  return device?.rights === "read-only" ? basename(dir) : dir;
 }
 
-export function buildProjectDetail(info: SessionInfo): ProjectDetail {
+/** `device` is who gets the answer; null is the owner. */
+export function buildOverviews(
+  sessions: SessionInfo[],
+  device: DeviceGrant | null,
+): SessionOverview[] {
+  return sessions.map((s) => ({ name: s.name, dir: folderShownTo(device, s.dir) }));
+}
+
+/** `device` is who gets the answer; null is the owner. */
+export function buildProjectDetail(info: SessionInfo, device: DeviceGrant | null): ProjectDetail {
   return {
     session: info.name,
-    dir: info.dir,
+    dir: folderShownTo(device, info.dir),
     // Keep the historical project-detail response stable. The semantic stamp
     // is consumed by typed resources such as application-shell, not leaked by
     // adding an incidental field to this older endpoint.
