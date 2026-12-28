@@ -29,10 +29,8 @@ impl Binding {
             Self::Remote {
                 target,
                 expected_environment,
-            } => Ok(CatalogSource::remote(
-                crate::tmux_ssh::SshTarget::parse(target).map_err(FleetRegistryError::Target)?,
-                expected_environment.clone(),
-            )),
+            } => CatalogSource::saved(target, expected_environment.clone())
+                .map_err(FleetRegistryError::Target),
         }
     }
 }

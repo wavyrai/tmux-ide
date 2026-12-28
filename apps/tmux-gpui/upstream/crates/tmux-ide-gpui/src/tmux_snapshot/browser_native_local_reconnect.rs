@@ -257,22 +257,11 @@ impl Failure {
             E::RecordIo(error) if error.kind() == std::io::ErrorKind::NotFound => Self::Unreachable,
             E::IdentityFormat | E::IdentityChanged => Self::Identity,
             // Another machine than the saved one, or than the one before.
-            #[cfg(unix)]
-            E::Remote(remote) if remote_environment_mismatch(remote) => Self::Identity,
+            error if error.answered_as_another_machine() => Self::Identity,
             E::Incompatible(_) => Self::Incompatible,
             _ => Self::Other,
         }
     }
-}
-#[cfg(unix)]
-fn remote_environment_mismatch(remote: &herdr_client::tmux_ssh::TransportError) -> bool {
-    use herdr_client::tmux_ssh::{DiscoveryError, Error, TransportError};
-    matches!(
-        remote.cause(),
-        TransportError::Discovery(
-            DiscoveryError::Descriptor(Error::Environment) | DiscoveryError::OtherMachine(Some(_))
-        )
-    )
 }
 impl Local {
     pub(super) fn reconnect_start(&mut self) -> Result<(), Error> {
@@ -642,7 +631,7 @@ impl Local {
         }
     }
     /// The saved machine and remote environment the catalog came from, when
-    /// both are known: an SSH profile, and a daemon that reports its
+    /// both are known: a saved profile, and a daemon that reports its
     /// environment id (minted once per state home, kept across restarts).
     /// A window started for one SSH destination (`--tmux-native-ssh`) has no
     /// saved machine: the destination it was started for stands in for one,
@@ -651,10 +640,7 @@ impl Local {
     fn current_remote(&self) -> Option<(String, String)> {
         let machine = match &self.selected_profile {
             Some(profile) => profile.id.clone(),
-            None => format!(
-                "ssh:{}",
-                self.sources.observation_source().ok()?.ssh_target()?
-            ),
+            None => self.sources.observation_source().ok()?.written_machine()?,
         };
         let environment = self.catalog_identity.as_ref()?.environment_id.clone()?;
         Some((machine, environment))

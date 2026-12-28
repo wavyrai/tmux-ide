@@ -30,7 +30,7 @@ impl Owner {
         Ok(owned.source.clone())
     }
 
-    pub(super) fn new(source: CatalogSource) -> Self {
+    pub(in crate::tmux_snapshot) fn new(source: CatalogSource) -> Self {
         Self(Arc::new(Mutex::new(Owned {
             source,
             machine: None,

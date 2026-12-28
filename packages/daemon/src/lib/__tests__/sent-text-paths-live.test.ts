@@ -89,7 +89,7 @@ describe("a text that is sent", () => {
   };
 
   beforeAll(async () => {
-    root = realpathSync(mkdtempSync("/private/tmp/tmux-sent-text-"));
+    root = realpathSync(mkdtempSync("/tmp/tmux-sent-text-"));
     for (const name of ["home", "state", "demo"]) mkdirSync(join(root, name));
     writeFileSync(join(root, "daemon.log"), "");
     tmux("new-session", "-d", "-s", "boot", "cat");
