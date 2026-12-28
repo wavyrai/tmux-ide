@@ -161,6 +161,26 @@ fn every_window_lets_go_while_one_renames() {
     other.reconnect_tick().unwrap();
     assert!(!other.recovery.as_ref().unwrap().waiting());
 }
+/// A click on the session during the rename opens it when that is done.
+#[test]
+fn an_open_waits_for_the_rename_under_way() {
+    let (mut local, _events) = home();
+    let (_, route) = opened(&local);
+    let (_commands, input) = mpsc::channel();
+    let hold = session_let_go::hold(&route.target.scope, &route.target.live);
+    local.stage = Some(Stage::Open {
+        target: route.target,
+        preferred: None,
+    });
+    for _ in 0..3 {
+        assert!(local.turn(&input).unwrap().is_none());
+        assert!(!local.submitted && local.stage.is_some());
+    }
+    drop(hold);
+    assert!(local.turn(&input).unwrap().is_none());
+    // Sent, or already answered: nobody is there, so it is tried again.
+    assert!(local.submitted || !matches!(local.stage, Some(Stage::Open { .. })));
+}
 /// Home keeps the last session's stream for a minute: that one goes too.
 #[test]
 fn a_parked_session_is_let_go_first() {
