@@ -13,6 +13,7 @@ import {
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
 import { standInRequest } from "../../test-support/stand-in-request.ts";
 import { logger } from "../lib/log.ts";
+import { WorkspacePromotionError } from "../lib/workspace-promotion-inventory.ts";
 
 const base = "/api/v1/tmux-servers";
 const token = "private-owner-token";
@@ -693,6 +694,24 @@ it("logs why a scoped route answered server-unavailable, and nothing for an expe
         error: expect.stringMatching(/^inventory stale x{180,286}$/u),
       },
     );
+    // Many refusals of an opening share one code: only the reason tells them apart.
+    warn.mockClear();
+    f.ownersCreated[0]!.nativeBrowser.mockRejectedValue(
+      new WorkspacePromotionError("promotion_verification_failed", {
+        operationId: "not-logged",
+        reason: "inventory_changed_during_proof",
+      }),
+    );
+    expect((await f.request(f.scope(f.a) + "/native-browser", "POST", body)).status).toBe(503);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]![2]).toEqual({
+      method: "POST",
+      route: expect.any(String),
+      errorName: "WorkspacePromotionError",
+      errorCode: "promotion_verification_failed",
+      error: "The promoted session did not pass admission verification.",
+      reason: "inventory_changed_during_proof",
+    });
   } finally {
     warn.mockRestore();
   }

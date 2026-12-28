@@ -38,6 +38,7 @@ import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import { createSessionFaviconResolver, type SessionFavicon } from "../lib/session-favicon.ts";
 import { WorkspaceMultiplexerError } from "../lib/workspace-multiplexer-verbs.ts";
 import { WorkspacePaneCreationError } from "../lib/workspace-pane-creation.ts";
+import { WorkspacePromotionError } from "../lib/workspace-promotion-inventory.ts";
 import { ownerBearerMatches } from "./owner-authority.ts";
 import { logger } from "../lib/log.ts";
 import { requestFleetFactsRead } from "./fleet-facts-trigger.ts";
@@ -126,6 +127,10 @@ function failure(c: Context, error: unknown): Response {
     route: c.req.routePath,
     errorName: error instanceof Error ? error.name : typeof error,
     ...(typeof code === "string" ? { errorCode: code.slice(0, 80) } : {}),
+    // One of this daemon's own fixed words, never a name or a path.
+    ...(error instanceof WorkspacePromotionError && error.context.reason
+      ? { reason: error.context.reason }
+      : {}),
     error: (error instanceof Error ? error.message : String(error)).slice(0, 300),
   });
   if (error instanceof PanesUnavailableError)
