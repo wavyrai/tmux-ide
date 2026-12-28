@@ -7,6 +7,8 @@ use super::{
     permission::OnClick,
     style::{self, Button},
 };
+use crate::tmux_snapshot::design::ink_probe;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use bezel_ui::{icons::glyph, input::TextField};
 use gpui::{prelude::*, *};
@@ -70,6 +72,9 @@ pub(crate) struct Handlers {
 
 pub(crate) struct Composer<'a> {
     pub field: &'a Entity<TextField>,
+    /// What an empty field says. Drawn here in the quiet text: the field's
+    /// own is in the icons' grey, too faint for words.
+    pub placeholder: Option<String>,
     pub attachments: &'a [Attachment],
     pub primary: Primary,
     pub hint: String,
@@ -88,6 +93,7 @@ pub(crate) struct Composer<'a> {
 pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
     let Composer {
         field,
+        placeholder,
         attachments,
         primary,
         hint,
@@ -135,13 +141,14 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(11.))
+                    .typeset(typography::SMALL)
                     .text_color(if notice {
                         theme.warning
                     } else {
-                        theme.text_faint
+                        theme.text_muted
                     })
                     .tooltip(move |_, cx| style::tooltip(tip.clone(), cx))
+                    .children(ink_probe(|| "chat-hint".into()))
                     .child(full)
                     .into_any_element()
             }
@@ -169,9 +176,46 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
                 .border_color(edge(focused, theme))
                 .when(off, |c| c.opacity(0.55))
                 .children(tray(attachments, remove, theme))
-                .child(div().text_size(px(13.)).child(field.clone()))
+                .child(words(field, placeholder, theme))
                 .child(row),
         )
+}
+
+/// The field, over what it says while it is empty. Those words are in the
+/// flow then, so they wrap as the field's own would. Both are in the same
+/// style, so the box keeps its height at the first letter.
+fn words(field: &Entity<TextField>, placeholder: Option<String>, theme: &Look) -> Div {
+    let words = div().relative().typeset(typography::TEXT);
+    match placeholder {
+        None => words.child(field.clone()),
+        Some(placeholder) => words
+            // The empty field is one line high; the words can wrap to more,
+            // and a click on any of them types in the field.
+            .cursor_text()
+            .on_mouse_down(MouseButton::Left, {
+                let field = field.clone();
+                move |_, window, cx| {
+                    field.focus_handle(cx).focus(window, cx);
+                    // Or the pane under it takes the focus.
+                    window.prevent_default();
+                }
+            })
+            .child(
+                div()
+                    .debug_selector(|| "chat-placeholder".into())
+                    .text_color(theme.text_muted)
+                    .children(ink_probe(|| "chat-placeholder".into()))
+                    .child(placeholder),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(field.clone()),
+            ),
+    }
 }
 
 /// The message box's edge.
@@ -196,7 +240,7 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Look) 
                     .bg(ink)
                     .into_any_element()
             },
-            "Stop (esc)",
+            "Stop (Esc)",
             theme,
         )
         .debug_selector(|| "chat-primary-stop".into())
@@ -227,13 +271,13 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Look) 
             .gap(px(crate::lattice::SNUG))
             .rounded(px(crate::lattice::size::PILL))
             .bg(theme.surface_raised)
-            .text_size(px(12.))
+            .typeset(typography::LABEL.medium())
             .text_color(theme.text)
             .cursor_pointer()
             .on_click(move |_, window, cx| press(window, cx))
             .child(div().size(px(9.)).rounded(px(2.)).bg(theme.text))
             .child("Stop")
-            .child(style::kbd("esc", theme.text_muted))
+            .child(style::kbd("Esc", theme.text_muted))
             .into_any_element(),
         Primary::Resume => style::icon_button(
             "chat-resume",
@@ -262,7 +306,7 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Look) 
             .justify_center()
             .rounded(px(crate::lattice::size::PILL))
             .bg(if ready {
-                theme.text
+                theme.solid
             } else {
                 theme.surface_raised
             })

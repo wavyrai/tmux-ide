@@ -30,6 +30,9 @@ pub(super) struct Colors {
     /// A preset's own pane card border, when it names one (#746).
     #[serde(default, rename = "cardBorder")]
     pub card_border: Option<u32>,
+    /// The app's own greys, when a preset names them (#1076).
+    #[serde(default)]
+    pub app: Option<crate::config::AppColors>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +78,17 @@ impl Appearance {
             && c.palette.len() == 256
             && c.palette.iter().all(|v| *v <= 0xffffff)
             && c.card_border.is_none_or(|v| v <= 0xffffff)
+            && c.app.is_none_or(|app| {
+                [
+                    app.second,
+                    app.hover,
+                    app.selected,
+                    app.button,
+                    app.on_button,
+                ]
+                .iter()
+                .all(|v| *v <= 0xffffff)
+            })
             && [
                 c.canvas,
                 c.background,
@@ -98,6 +112,7 @@ impl Appearance {
             active: c.active,
             muted: c.muted,
             card_border: c.card_border,
+            app: c.app,
             ..Theme::default()
         };
         // valid() is required before publication; no theme mutates canonical cells.

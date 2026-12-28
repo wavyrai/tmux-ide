@@ -1,4 +1,5 @@
 //! A single-line, native-IME-aware input for searchable pickers.
+use crate::typography::{self, Typeset as _};
 use std::ops::Range;
 
 use gpui::{
@@ -453,7 +454,7 @@ impl Render for SearchInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = cx.entity();
         let painter = input.clone();
-        let height = px(self.font.line_height());
+        let height = px(typography::LABEL.line());
         let palette = crate::tmux_snapshot::design::palette(&self.theme);
         let content = canvas(
             move |_, window, cx| {
@@ -512,7 +513,7 @@ impl Render for SearchInput {
                 };
                 window
                     .text_system()
-                    .shape_line(text, px(input.font.size), &runs, None)
+                    .shape_line(text, px(typography::LABEL.size()), &runs, None)
             },
             move |bounds, line, window, cx| {
                 painter.update(cx, |input, cx| {
@@ -595,8 +596,7 @@ impl Render for SearchInput {
             .w_full()
             .text_color(rgb(self.theme.foreground))
             .text_font(&self.font)
-            .text_size(px(self.font.size))
-            .line_height(height)
+            .typeset(typography::LABEL)
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
             .on_key_down(cx.listener(Self::key_down))

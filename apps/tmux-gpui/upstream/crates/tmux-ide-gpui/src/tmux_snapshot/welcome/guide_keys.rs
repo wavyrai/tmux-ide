@@ -1,11 +1,11 @@
 //! The guide's Keys step: eight keys from the app's own key table, the one
-//! the menus and Keyboard shortcuts… read. Pressing one here ticks its row
+//! the menus and Keyboard shortcuts read. Pressing one here ticks its row
 //! instead of acting, and every other key goes on as usual.
 use super::guide::Act as GuideAct;
 use super::render::{Stop, mark};
 use super::*;
 use crate::tmux_snapshot::keymap::{self, GUIDE};
-use bezel_theme::{TextStyle, Typeset as _};
+use crate::typography::{self, Typeset as _};
 
 /// The Keys step's row for the key press `key`, if it lists it.
 pub(super) fn row_for(key: &Keystroke) -> Option<usize> {
@@ -102,7 +102,7 @@ impl SnapshotView {
             .child(
                 div()
                     .debug_selector(|| "welcome-keys-note".into())
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(super::super::design::ink_probe(|| {
                         "welcome-keys-note".into()

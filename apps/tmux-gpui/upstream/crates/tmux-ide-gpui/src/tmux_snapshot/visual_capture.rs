@@ -655,7 +655,7 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     // `+mockhome` is Home as the #746 mockup draws it, at the mockup's size.
     let mockhome = extras.contains(&"mockhome");
     if mockhome {
-        state = mock::with_mock_home(state)?;
+        state = mock::with_mock_home(state, &extras)?;
     }
     // `+chats`: the mockup's Home with chats among its agents (#896).
     if mockhome && extras.contains(&"chats") {
@@ -682,19 +682,17 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     if home_b && with_sidebar && !mockhome {
         state.sessions.clear();
     }
-    let (width, height) = if home_b && !mockhome {
+    // `+narrow` is a small window, for the layouts the mockup does not draw.
+    let (width, height) = if extras.contains(&"narrow") {
+        NARROW
+    } else if home_b && !mockhome {
         HOME_SIZE
     } else {
         (WIDTH, HEIGHT)
     };
-    // `+narrow` is a small window, for the layouts the mockup does not draw.
-    let (width, height) = if extras.contains(&"narrow") {
-        NARROW
-    } else {
-        (width, height)
-    };
-    // `+h<N>`: the window N pt high (#1028).
-    let high = (extras.iter()).find_map(|extra| extra.strip_prefix('h')?.parse::<f32>().ok());
+    // `+w<N>` and `+h<N>`: the window N pt wide, N pt high (#1028).
+    let side = |by: char| (extras.iter()).find_map(|e| e.strip_prefix(by)?.parse::<f32>().ok());
+    let (width, high) = (side('w').unwrap_or(width), side('h'));
     let (height, owner_height) = (high.unwrap_or(height), high.unwrap_or(OWNER_HEIGHT));
     // `+home-empty` is Home with a live catalog and no sessions, `+home-error`
     // with local setup failed, and `+home-warning` with the catalog unavailable.

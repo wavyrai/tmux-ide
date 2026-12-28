@@ -310,7 +310,7 @@ pub(in crate::tmux_snapshot) struct Inputs {
     pub pane_actions_closed: bool,
     /// An input method is composing.
     pub composing: bool,
-    /// All sessions, Favourites or a machine.
+    /// All sessions, Favorites or a machine.
     pub view: Option<String>,
     pub waiting_only: bool,
     /// The keyboard's row.

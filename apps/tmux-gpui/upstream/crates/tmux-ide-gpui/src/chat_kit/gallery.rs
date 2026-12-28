@@ -4,6 +4,7 @@
 //! through `examples/chat_gallery.rs` on the main thread.
 use super::{fixtures, mark, model::Agent, pane::ChatPane, style};
 use crate::fonts::StyledFont;
+use crate::typography::{self, Typeset as _};
 use anyhow::Context as _;
 use bezel_theme::Theme;
 use gpui::{prelude::*, *};
@@ -101,7 +102,7 @@ impl Render for Gallery {
             .p(px(crate::lattice::GAP))
             .bg(theme.surface)
             .text_font(&font)
-            .text_size(px(13.))
+            .typeset(typography::LABEL)
             .text_color(theme.text)
             .child(
                 div()
@@ -122,7 +123,7 @@ fn working(theme: &Theme) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(crate::lattice::SNUG))
-        .text_size(px(12.))
+        .typeset(typography::SMALL)
         .text_color(theme.text_muted)
         .child(style::spinner(theme))
         .child("Working")
@@ -161,7 +162,7 @@ fn marks(theme: &Theme) -> AnyElement {
     };
     let quiet = |text: &str| {
         div()
-            .text_size(px(12.))
+            .typeset(typography::SMALL)
             .text_color(theme.text_muted)
             .child(text.to_owned())
             .into_any_element()
@@ -178,7 +179,7 @@ fn marks(theme: &Theme) -> AnyElement {
             .items_center()
             .gap(px(crate::lattice::SNUG))
             .rounded_full()
-            .text_size(px(12.))
+            .typeset(typography::SMALL)
             .map(|c| match attention {
                 true => c.bg(theme.warning.opacity(0.16)).text_color(theme.warning),
                 false => c.border_1().border_color(theme.border_strong),
@@ -191,7 +192,7 @@ fn marks(theme: &Theme) -> AnyElement {
         div()
             .mt(px(crate::lattice::BLOCK))
             .mb(px(crate::lattice::TIGHT))
-            .text_size(px(12.))
+            .typeset(typography::SMALL)
             .text_color(theme.text_muted)
             .child(text.to_owned())
     };
@@ -274,7 +275,7 @@ fn marks(theme: &Theme) -> AnyElement {
                 .mt(px(crate::lattice::MARGIN))
                 .flex()
                 .gap(px(crate::lattice::BLOCK))
-                .text_size(px(11.5))
+                .typeset(typography::SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     div()

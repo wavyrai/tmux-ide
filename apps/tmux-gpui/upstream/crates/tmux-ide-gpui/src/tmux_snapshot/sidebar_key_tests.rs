@@ -118,8 +118,7 @@ fn each_input_the_sidebar_reads_moves_its_field_and_the_key(cx: &mut TestAppCont
             view.sidebar_keyboard.active = !view.sidebar_keyboard.active
         }),
         case!(keyboard_selected, eight, |view, _, _| {
-            view.sidebar_keyboard.selected =
-                Some(crate::tmux_snapshot::browser_ui::sidebar::Target::Home)
+            view.sidebar_keyboard.selected = Some(sidebar::Target::Home)
         }),
         case!(keyboard_request, eight, |view, _, _| view
             .sidebar_keyboard

@@ -279,6 +279,21 @@ fn the_close_card_says_it_may_still_be_running(cx: &mut TestAppContext) {
         );
     }
 }
+/// The room the card asks for below its button is what its longest text takes
+/// under a title of two lines, so it never slides up over the button.
+#[gpui::test]
+fn the_close_card_fits_in_the_room_it_asks_for(cx: &mut TestAppContext) {
+    let mut state = workspace();
+    state.panes[0].label = "Session feedback confirmation".into();
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    cx.update(|cx| cx.set_global(TextProbes::default()));
+    let (view, cx) = cx.add_window_view(|window, cx| fixture_view(window, cx, sender, 7, state));
+    cx.simulate_resize(size(px(1000.), px(700.)));
+    draw(&view, cx, MARKED, close);
+    let height = f32::from(cx.debug_bounds("pane-close-card").unwrap().size.height);
+    let room = crate::tmux_snapshot::pane_close::FLIP_BELOW;
+    assert!((room - 24. ..=room).contains(&height), "{height} in {room}");
+}
 #[gpui::test]
 fn the_close_card_says_working_when_current(cx: &mut TestAppContext) {
     let probes = painted(cx, workspace(), CURRENT, |view, window, cx| {
@@ -433,7 +448,7 @@ fn other_states_are_muted_only_when_last_known(cx: &mut TestAppContext) {
     })
     .unwrap();
     let ink = |muted: bool, on: Plate| -> Hsla { rgb(color(&row, muted, &theme, on)).into() };
-    let chip_muted: Hsla = rgb(theme.ink(theme.muted)).into();
+    let chip_muted: Hsla = rgb(color(&row, true, &theme, Plate::Chrome)).into();
     let chip_own: Hsla = rgb(color(&row, false, &theme, Plate::Chrome)).into();
     for (when, muted) in [(MARKED, true), (unmarked()[0], false), (CURRENT, false)] {
         let probes = inks(cx, workspace(), when);

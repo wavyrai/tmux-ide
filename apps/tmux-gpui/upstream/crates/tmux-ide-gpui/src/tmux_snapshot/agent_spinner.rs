@@ -109,7 +109,12 @@ impl Slots {
             .slots
             .borrow()
             .iter()
-            .map(|slot| Bounds::new(slot.origin, size(px(16.), slot.line_height)))
+            .map(|slot| {
+                Bounds::new(
+                    slot.origin,
+                    size(px(super::agent_indicator::SPINNER), slot.line_height),
+                )
+            })
             .collect()
     }
     /// The frame each slot was painted with since the last call.

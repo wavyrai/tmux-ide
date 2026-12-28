@@ -6,15 +6,16 @@
 use super::guide::{Act as GuideAct, Filter, Kind, filter_of, preset, slot, themes};
 use super::render::Stop;
 use super::*;
+use crate::tmux_snapshot::design::Notes as _;
 use crate::tmux_snapshot::{
     appearance::{Colors, System},
     terminal_font::Choice,
 };
-use bezel_theme::{TextStyle, Typeset as _};
-use bezel_ui::widgets::{ButtonStyle, Controls as _, Status as _};
+use crate::typography::{self, Typeset as _};
+use bezel_ui::widgets::{ButtonStyle, Controls as _};
 
-/// Tiles per row under Light or Dark.
-const COLUMNS: u16 = 5;
+/// Tiles per row under Light or Dark: every theme's name fits under its tile.
+const COLUMNS: u16 = 4;
 pub(super) const UNAVAILABLE: &str = "Appearance loads with the background service.";
 pub(super) const MATCH_NOTE: &str =
     "Match macOS switches between these two themes when macOS changes between light and dark.";
@@ -278,6 +279,10 @@ impl SnapshotView {
                 let selected = f == filter;
                 bezel
                     .toggle_group_item(f.label(), selected)
+                    .typeset(match selected {
+                        true => typography::LABEL.medium(),
+                        false => typography::LABEL,
+                    })
                     .rounded(px(crate::lattice::size::PILL))
                     .id(("welcome-filter", index))
                     .debug_selector(move || format!("welcome-filter-{index}"))
@@ -379,7 +384,7 @@ impl SnapshotView {
                         div()
                             .px(px(crate::lattice::SNUG))
                             .py(px(crate::lattice::TIGHT))
-                            .text_style(TextStyle::Caption)
+                            .typeset(typography::SMALL)
                             .text_color(bezel.text)
                             .truncate()
                             .on_children_prepainted(measure)
@@ -488,8 +493,13 @@ impl SnapshotView {
                 div()
                     .flex()
                     .justify_between()
-                    .text_style(TextStyle::Callout)
-                    .child(div().text_color(bezel.text).child(label))
+                    .typeset(typography::LABEL)
+                    .child(
+                        div()
+                            .weight(typography::MEDIUM)
+                            .text_color(bezel.text)
+                            .child(label),
+                    )
                     .child(div().text_color(bezel.text_muted).child(chosen)),
             )
             .child(
@@ -596,7 +606,7 @@ fn preview(
         .border_color(bezel.border_faint)
         .bg(rgb(c.background))
         .font_family(mono)
-        .text_style(TextStyle::Caption)
+        .typeset(typography::CODE)
         .child(
             div()
                 .px(px(crate::lattice::INSET))
@@ -623,7 +633,7 @@ fn preview(
 fn note(bezel: &bezel_theme::Theme, selector: &'static str, text: &'static str) -> AnyElement {
     div()
         .debug_selector(move || selector.into())
-        .text_style(TextStyle::Callout)
+        .typeset(typography::SMALL)
         .text_color(bezel.text_muted)
         .children(crate::tmux_snapshot::design::ink_probe(move || {
             selector.into()
@@ -634,7 +644,7 @@ fn note(bezel: &bezel_theme::Theme, selector: &'static str, text: &'static str) 
 
 fn warning(bezel: &bezel_theme::Theme, message: &str) -> AnyElement {
     bezel
-        .warning_strip(crate::notifications::safe_text(message, 240))
+        .warning_note(crate::notifications::safe_text(message, 240))
         .text_color(bezel.warning_muted)
         .debug_selector(|| "welcome-look-warning".into())
         .w_full()
@@ -661,10 +671,15 @@ fn setting_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_color(bezel.text).child(title.to_string()))
                 .child(
                     div()
-                        .text_style(TextStyle::Callout)
+                        .weight(typography::MEDIUM)
+                        .text_color(bezel.text)
+                        .child(title.to_string()),
+                )
+                .child(
+                    div()
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .child(detail.to_string()),
                 ),

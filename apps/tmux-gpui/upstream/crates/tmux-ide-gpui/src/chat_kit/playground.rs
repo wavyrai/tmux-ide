@@ -9,6 +9,7 @@ use super::{
     style,
 };
 use crate::fonts::StyledFont;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use gpui::{prelude::*, *};
 use std::{collections::VecDeque, time::Duration};
@@ -548,7 +549,7 @@ impl Render for Playground {
                     .flex()
                     .items_center()
                     .rounded(px(6.))
-                    .text_size(px(12.))
+                    .typeset(typography::SMALL)
                     .cursor_pointer()
                     .text_color(if on { theme.text } else { theme.text_muted })
                     .when(on, |t| t.bg(theme.element_active))
@@ -595,7 +596,7 @@ impl Render for Playground {
             .flex_none()
             .px(px(crate::lattice::INSET))
             .py(px(crate::lattice::TIGHT))
-            .text_size(px(11.))
+            .typeset(typography::SMALL)
             .text_color(theme.text_faint)
             .child(
                 "⌘0 live demo · ⌘1–⌘6 mockup states · ⌘R daemon restart · type during a reply to steer · \
@@ -609,7 +610,7 @@ impl Render for Playground {
             .flex_col()
             .bg(theme.surface)
             .text_font(&font)
-            .text_size(px(13.))
+            .typeset(typography::LABEL)
             .text_color(theme.text)
             .on_action(cx.listener(|p, _: &Live, w, cx| p.show(0, w, cx)))
             .on_action(cx.listener(|p, _: &State1, w, cx| p.show(1, w, cx)))

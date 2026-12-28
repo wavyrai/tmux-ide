@@ -13,6 +13,7 @@ use super::{
     rows::Row,
     style::{self, Button},
 };
+use crate::typography::{self, Typeset as _};
 use bezel_ui::input::{self, FieldEvent, Shape, TextField};
 use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc};
@@ -91,11 +92,10 @@ impl EventEmitter<Event> for ChatPane {}
 impl ChatPane {
     pub(crate) fn new(vm: ViewModel, cx: &mut Context<Self>) -> Self {
         keys::init(cx);
-        let placeholder = vm.placeholder();
         let field = cx.new(|cx| {
             TextField::new(cx)
-                .with_placeholder(placeholder)
                 .with_frame(false)
+                .with_metrics(typography::TEXT.metrics())
                 .with_shape(Shape::Grow { min: 1, max: 8 })
         });
         let subscription = cx.subscribe(&field, |_, _, event: &FieldEvent, cx| {
@@ -107,7 +107,7 @@ impl ChatPane {
         let rows: Vec<_> = vm
             .items
             .iter()
-            .map(|item| cx.new(|_| Row::new(item.clone(), pane)))
+            .map(|item| cx.new(|_| Row::new(item.clone(), pane, false)))
             .collect();
         let list = ListState::new(
             rows.len() + usize::from(vm.permission.is_some()),
@@ -165,7 +165,9 @@ impl ChatPane {
             match self.rows.get(at) {
                 Some(row) => row.update(cx, |row, cx| row.set_item(item.clone(), cx)),
                 None => {
-                    self.rows.push(cx.new(|_| Row::new(item.clone(), pane)));
+                    let outlined = self.outlined;
+                    self.rows
+                        .push(cx.new(|_| Row::new(item.clone(), pane, outlined)));
                     self.listed.push(None);
                 }
             }
@@ -178,12 +180,6 @@ impl ChatPane {
             if self.from_top.take() {
                 self.list.set_follow_mode(FollowMode::Tail);
             }
-        }
-        if self.vm.placeholder() != vm.placeholder() {
-            let placeholder = vm.placeholder();
-            self.field.update(cx, |field, cx| {
-                field.set_placeholder(placeholder, cx);
-            });
         }
         self.vm = vm;
         #[cfg(test)]
@@ -241,7 +237,10 @@ impl ChatPane {
     }
 
     /// Whether surfaces have outlines. Returns whether that changed.
-    pub(crate) fn set_outlined(&mut self, outlined: bool) -> bool {
+    pub(crate) fn set_outlined(&mut self, outlined: bool, cx: &mut Context<Self>) -> bool {
+        for row in &self.rows {
+            row.update(cx, |row, cx| row.set_outlined(outlined, cx));
+        }
         std::mem::replace(&mut self.outlined, outlined) != outlined
     }
 
@@ -545,13 +544,13 @@ impl ChatPane {
                 .gap(px(crate::lattice::GAP))
                 .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .bg(theme.surface_raised)
-                .text_size(px(12.))
+                .typeset(typography::SMALL)
                 .text_color(theme.text_muted)
                 .child(style::spinner(theme))
                 .child(
                     div()
                         .text_color(theme.text)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .weight(typography::MEDIUM)
                         .child(format!("{machine} is reconnecting")),
                 )
                 .child(format!(
@@ -590,6 +589,12 @@ impl ChatPane {
         composer::view(
             composer::Composer {
                 field: &self.field,
+                placeholder: self
+                    .field
+                    .read(cx)
+                    .content()
+                    .is_empty()
+                    .then(|| self.vm.placeholder()),
                 attachments: &self.attachments,
                 primary: self.primary(cx),
                 hint: match self.shows_unsent(cx) {

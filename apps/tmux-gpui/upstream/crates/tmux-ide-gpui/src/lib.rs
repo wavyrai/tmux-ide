@@ -29,6 +29,7 @@ mod tmux_cli;
 #[cfg(target_os = "macos")]
 pub mod tmux_native_surface;
 mod tmux_snapshot;
+mod typography;
 mod web_url;
 mod window;
 

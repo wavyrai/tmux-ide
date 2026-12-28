@@ -463,7 +463,7 @@ pub(super) const LEDE: &str =
     "Your terminals and coding agents, side by side. They keep running when you close the window.";
 /// Where to find the guide again, until a Help menu exists.
 pub(super) const SKIP_HINT: &str =
-    "You can open this guide again from Commands: Welcome to Tmux IDE…";
+    "You can open this guide again from Commands: Welcome to Tmux IDE.";
 pub(super) const STUCK: &str = "Still stuck? Run tmux-ide doctor in Terminal, or get help.";
 
 fn path() -> Option<PathBuf> {
@@ -709,7 +709,7 @@ impl SnapshotView {
                 .saturating_duration_since(started),
         )
     }
-    /// Commands → "Welcome to Tmux IDE…": opens it whatever first run said,
+    /// Commands → "Welcome to Tmux IDE": opens it whatever first run said,
     /// at its first step.
     pub(super) fn open_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.welcome.decided = true;

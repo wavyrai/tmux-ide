@@ -16,7 +16,7 @@ fn help_and_preview_changes_search_return_without_terminal_commands(cx: &mut Tes
     receiver.try_iter().for_each(drop);
     for (entry, mode, query, expected) in [
         (
-            "Using tmux-ide",
+            "Using Tmux IDE",
             Mode::Help,
             "coverage",
             "incomplete observations",
@@ -95,7 +95,7 @@ fn help_prose_wraps_inside_narrow_scrollable_reference(cx: &mut TestAppContext) 
     cx.update(|window, cx| window.draw(cx).clear(cx));
     receiver.try_iter().for_each(drop);
     cx.simulate_keystrokes("f5");
-    cx.simulate_input("Using tmux-ide");
+    cx.simulate_input("Using Tmux IDE");
     cx.simulate_keystrokes("enter");
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let list = cx.debug_bounds("picker-results").unwrap();

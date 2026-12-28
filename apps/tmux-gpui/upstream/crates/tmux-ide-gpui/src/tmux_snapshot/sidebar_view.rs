@@ -15,7 +15,7 @@
 //! unchanged.
 use super::{focus_ring, sidebar};
 use crate::tmux_snapshot::{SnapshotView, browser};
-use bezel_theme::{TextStyle, Typeset};
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 use std::{
     cell::Cell,
@@ -410,7 +410,7 @@ impl SnapshotView {
         if let Some(status) = self.fleet_preference_status() {
             sidebar = sidebar.child(
                 div()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(crate::tmux_snapshot::design::ink_probe(|| {
                         "sidebar-status".into()
@@ -526,6 +526,7 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         // Made of the label, the words and the agent's state.
         tip: _,
         spaced,
+        nested,
         // Set after this, from the keyboard's row, which the key holds.
         keyboard: _,
     } = row;
@@ -535,7 +536,7 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
     )
         .hash(hash);
     favicon.as_ref().map(std::sync::Arc::as_ptr).hash(hash);
-    (words, spaced).hash(hash);
+    (words, spaced, nested).hash(hash);
 }
 
 pub(in crate::tmux_snapshot) fn agent_hash(

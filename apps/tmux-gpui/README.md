@@ -107,12 +107,12 @@ sidebar, Commands and terminals keep working while it is open.
   terminal text size, cursor animation and **Opaque window**
   (`gpui-opaque.json`), which turns the frosted chrome off.
 - **Keys** lists eight keys from the app's one key table (`keymap.rs`), the
-  table the menu bar and Keyboard shortcuts… use. Pressing one ticks it.
+  table the menu bar and Keyboard shortcuts use. Pressing one ticks it.
   **Start using Tmux IDE** opens the most recent session, or New session….
 
 Each choice is saved when it is made; Esc or **Skip setup** closes the guide at
 any step, and it doesn't come back by itself. Open it again from **Commands →
-Welcome to Tmux IDE…**. Anyone whose file already exists (0.1.17 or later)
+Welcome to Tmux IDE**. Anyone whose file already exists (0.1.17 or later)
 never gets the guide by itself; an unreadable file shows it only where setup is
 needed. The file is version 2 (`guide: { reached, finished, setup_skipped }`);
 an older app treats it as unreadable, which costs at most one extra welcome.
@@ -408,7 +408,7 @@ unavailable records cannot be changed. This native workflow has headless keyboar
 coverage; physical persistence and narrow-window verification remain pending.
 
 Press F5 and choose **Connect to machine…** to enter an SSH alias in the native
-dialog. **Use local machine / cancel connection** returns to local discovery and
+dialog. **Use local machine or cancel connection** returns to local discovery and
 cancels a pending remote dial. Home and Refresh remain responsive during discovery.
 Saved-machine persistence and a fleet picker are still pending; this connection
 path has process-fixture coverage, not physical remote-terminal qualification.

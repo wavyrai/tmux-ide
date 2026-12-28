@@ -35,24 +35,30 @@ fn canonical_status_precedence_and_frames() {
     assert_ne!(glyph(&working, false, 0), glyph(&working, false, 1));
 }
 #[test]
-fn attention_uses_warning_working_is_muted_and_unavailability_still_wins() {
+fn each_state_has_its_status_colour_and_unavailability_still_wins() {
     let theme = crate::config::Theme::default();
     let on = |r: &Row, unavailable: bool| color(r, unavailable, &theme, Plate::Chrome);
+    let ink = |color: u32| words_ink(&theme, Plate::Chrome, color);
+    let status = |status: status::Status| ink(status.color(&theme));
     let attention = row("IDLE", true);
-    assert_eq!(on(&attention, false), theme.ink(theme.palette[3]));
-    assert_eq!(on(&attention, true), theme.ink(theme.muted));
-    assert_eq!(on(&row("IDLE", false), false), theme.ink(theme.muted));
-    assert_eq!(on(&row("WORKING", false), false), theme.ink(theme.muted));
+    assert_eq!(on(&attention, false), status(status::Status::NeedsInput));
+    assert_eq!(on(&attention, true), ink(theme.muted));
+    assert_eq!(on(&row("IDLE", false), false), ink(theme.muted));
     assert_eq!(
-        on(&row("DISCONNECTED", true), false),
-        theme.ink(theme.muted)
+        on(&row("WORKING", false), false),
+        status(status::Status::Working)
     );
-    assert_eq!(on(&row("FAILED", true), false), theme.ink(theme.palette[1]));
+    assert_eq!(on(&row("DISCONNECTED", true), false), ink(theme.muted));
+    assert_eq!(on(&row("DONE", false), false), status(status::Status::Done));
+    assert_eq!(
+        on(&row("FAILED", true), false),
+        status(status::Status::Failed)
+    );
 }
 
-/// Working's muted mark reads at the contrast setting's ratio on the
-/// background, the surface and a selected row, in every catalog variant, at
-/// Standard (3:1) and High (4.5:1). The theme's raw muted does not.
+/// Working's blue reads as text on the background, the surface and their
+/// hovered and selected rows, in every catalog variant, at
+/// both contrast settings. The theme's raw muted does not.
 #[test]
 fn working_reads_on_every_catalog_variant_at_both_contrasts() {
     use crate::contrast::{Contrast, ratio};
@@ -74,8 +80,8 @@ fn working_reads_on_every_catalog_variant_at_both_contrasts() {
                 let mut theme = appearance.native();
                 theme.contrast = contrast;
                 let ink = color(&working, false, &theme, Plate::Chrome);
-                let target = contrast.mark_ratio();
-                for plate in [theme.background, theme.surface, theme.active] {
+                let target = 4.5;
+                for plate in crate::tmux_snapshot::design::solid_plates(&theme) {
                     raw_misses += usize::from(ratio(theme.muted, plate) < target);
                     let got = ratio(ink, plate);
                     if got < target - 0.01 {
@@ -88,7 +94,7 @@ fn working_reads_on_every_catalog_variant_at_both_contrasts() {
             }
         }
     }
-    assert_eq!(variants, 108, "54 variants at two contrast levels");
+    assert_eq!(variants, 116, "58 variants at two contrast levels");
     assert!(
         raw_misses > 0,
         "raw muted must miss somewhere, or this proves little"

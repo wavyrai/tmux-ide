@@ -1,7 +1,8 @@
 //! Catalog-backed Home. No daemon queries or invented activity in the render path.
 use super::{SnapshotView, browser, browser_ui::Selection, controls as native_controls, design};
-use bezel_theme::{TextStyle, Typeset};
-use bezel_ui::widgets::{Content as _, Scaffolding, Status as _};
+use crate::tmux_snapshot::design::Notes as _;
+use crate::typography::{self, Typeset as _};
+use bezel_ui::widgets::Scaffolding;
 use gpui::{prelude::*, *};
 mod action_focus;
 mod aside_link;
@@ -51,15 +52,16 @@ pub(super) fn field(bezel: &bezel_theme::Theme, canvas: u32) -> Hsla {
 /// What Home's text sits on: the opaque canvas, the field over it, the hover
 /// wash over each, the selected wash over the canvas (a hovered row takes
 /// the hover fill in place of its own), and a key cap over the canvas.
-fn plates(bezel: &bezel_theme::Theme, canvas: u32) -> [u32; 6] {
+fn plates(theme: &crate::config::Theme, bezel: &bezel_theme::Theme, canvas: u32) -> [u32; 6] {
+    let (hover, selected) = design::pane_rows(theme);
     let canvas_color: Hsla = rgb(canvas).into();
     let field = field(bezel, canvas);
     [
         canvas,
         pack(field),
-        pack(bezel_theme::flatten(bezel.element_hover, canvas_color)),
+        pack(bezel_theme::flatten(hover, canvas_color)),
         pack(bezel_theme::flatten(bezel.element_hover, field)),
-        pack(bezel_theme::flatten(bezel.card_selected_bg(), canvas_color)),
+        pack(bezel_theme::flatten(selected, canvas_color)),
         pack(bezel_theme::flatten(bezel.ink(KEY_CAP_FILL), canvas_color)),
     ]
 }
@@ -103,8 +105,17 @@ pub(super) fn palette(theme: &crate::config::Theme, canvas: u32) -> bezel_theme:
 }
 
 fn ink_home(theme: &crate::config::Theme, canvas: u32) -> bezel_theme::Theme {
-    /// Foreground, muted, surface, background, high contrast, canvas.
-    type Key = (u32, u32, u32, u32, bool, u32);
+    /// Foreground, muted, surface, background, the app's greys, high
+    /// contrast, canvas.
+    type Key = (
+        u32,
+        u32,
+        u32,
+        u32,
+        Option<crate::config::AppColors>,
+        bool,
+        u32,
+    );
     thread_local! {
         static CACHE: std::cell::RefCell<std::collections::HashMap<Key, [u32; 4]>> =
             Default::default();
@@ -115,6 +126,7 @@ fn ink_home(theme: &crate::config::Theme, canvas: u32) -> bezel_theme::Theme {
         theme.muted,
         theme.surface,
         theme.background,
+        theme.app,
         theme.contrast == crate::contrast::Contrast::High,
         canvas,
     );
@@ -122,7 +134,7 @@ fn ink_home(theme: &crate::config::Theme, canvas: u32) -> bezel_theme::Theme {
         if let Some(&inked) = cache.borrow().get(&key) {
             return inked;
         }
-        let plates = plates(&bezel, canvas);
+        let plates = plates(theme, &bezel, canvas);
         let opaque = |color: Hsla| pack(Hsla { a: 1.0, ..color });
         let inked = [
             crate::contrast::ink(theme.foreground, &plates, 4.6),
@@ -385,21 +397,39 @@ impl SnapshotView {
                         )
                         .when(whole, |field| {
                             field
+                                // One line high: a key without room beside
+                                // the words goes under it, out of sight.
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .truncate()
-                                        .text_style(TextStyle::Body)
+                                        .h(px(typography::LABEL.line()))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_x(px(lattice::SNUG))
+                                        .gap_y(px(lattice::GAP))
+                                        .typeset(typography::LABEL)
                                         .text_color(bezel.text_muted)
                                         .children(design::ink_probe(|| "home-browse".into()))
-                                        .child("Browse sessions…"),
-                                )
-                                .child(
-                                    bezel_ui::popover::kbd_hint(&bezel, "⌘K")
-                                        .flex_none()
-                                        .text_color(bezel.text_muted)
-                                        .children(design::ink_probe(|| "home-browse-key".into())),
+                                        .child(
+                                            div()
+                                                .debug_selector(|| "home-browse-words".into())
+                                                .max_w_full()
+                                                .truncate()
+                                                .child("Browse sessions…"),
+                                        )
+                                        .child(
+                                            design::key(&bezel, "⌘K")
+                                                .debug_selector(|| "home-browse-key".into())
+                                                .flex_none()
+                                                .text_color(bezel.text_muted)
+                                                .children(design::ink_probe(|| {
+                                                    "home-browse-key".into()
+                                                })),
+                                        ),
                                 )
                         })
                         .when_some(action_focus.as_ref(), |control, focus| {
@@ -434,13 +464,7 @@ impl SnapshotView {
                         &bezel,
                     )
                     .when_some(action_focus.as_ref(), |control, focus| {
-                        action_focus::focus_control(
-                            control,
-                            &focus[2],
-                            2,
-                            theme.ink(theme.primary()),
-                            canvas,
-                        )
+                        action_focus::focus_control(control, &focus[2], 2, pack(bezel.ring), canvas)
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -509,8 +533,7 @@ impl SnapshotView {
                         div()
                             .debug_selector(|| "home-title".into())
                             .flex_none()
-                            .text_style(TextStyle::Title3)
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .typeset(typography::HEADING)
                             .children(design::ink_probe(|| "home-title".into()))
                             .child("Home"),
                     )
@@ -531,7 +554,7 @@ impl SnapshotView {
             .gap(px(lattice::BLOCK))
             .bg(rgb(canvas))
             .text_color(bezel.text)
-            .text_style(TextStyle::Body)
+            .typeset(typography::LABEL)
             .capture_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, _, cx| {
                 if event.click_count > 1 && view.creating_session() {
                     cx.stop_propagation();
@@ -579,13 +602,14 @@ impl SnapshotView {
             let line = match status_tone(&self.browser_state, connected) {
                 StatusTone::Normal => bezel
                     .page_subtitle(status)
+                    .typeset(typography::SMALL)
                     .debug_selector(|| "home-status-subtitle".into()),
                 StatusTone::Warning => bezel
-                    .warning_strip(status)
+                    .warning_note(status)
                     .text_color(bezel.warning_muted)
                     .debug_selector(|| "home-status-warning".into()),
                 StatusTone::Error => bezel
-                    .error_strip(status)
+                    .error_note(status)
                     .text_color(bezel.danger_muted)
                     .debug_selector(|| "home-status-error".into()),
             };
@@ -626,7 +650,7 @@ impl SnapshotView {
                 div()
                     .w_full()
                     .debug_selector(|| "home-local-guidance".into())
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(|| "home-local-guidance".into()))
                     .child(LOCAL_GUIDANCE),
@@ -656,7 +680,7 @@ impl SnapshotView {
                 .enumerate()
                 .map(|(index, session)| {
                     let id = session.id.clone();
-                    let (hover, muted) = (bezel.element_hover, bezel.text_muted);
+                    let (hover, muted) = (design::pane_rows(&theme).0, bezel.text_muted);
                     let entered = self.home_entered(&session.id, now, reduced);
                     super::motion::enter(bezel.card_row(index == 0), entered)
                         .id(("tmux-home-session", index))
@@ -684,7 +708,7 @@ impl SnapshotView {
                             div()
                                 .debug_selector(move || format!("tmux-home-count-{index}"))
                                 .flex_none()
-                                .text_style(TextStyle::Callout)
+                                .typeset(typography::SMALL)
                                 .text_color(muted)
                                 .children(design::ink_probe(move || {
                                     format!("tmux-home-count-{index}")
@@ -697,7 +721,7 @@ impl SnapshotView {
                         }))
                 });
             detail = detail
-                .child(div().text_style(TextStyle::Title3).child("Sessions"))
+                .child(div().typeset(typography::LABEL.medium()).child("Sessions"))
                 .child(bezel.group_box().min_w_0().children(rows));
         } else if (!connected || setup_phase.is_none())
             && !waiting
@@ -706,25 +730,20 @@ impl SnapshotView {
         {
             let guidance = if !connected {
                 bezel
-                    .error_strip(CONNECTION_LOST)
+                    .error_note(CONNECTION_LOST)
                     .text_color(bezel.danger_muted)
                     .debug_selector(|| "home-guidance-error".into())
                     .children(design::ink_probe(|| "home-guidance-error".into()))
             } else if self.browser_state.home_phase == browser::HomePhase::Unavailable {
                 bezel
-                    .warning_strip(LIST_FAILED)
+                    .warning_note(LIST_FAILED)
                     .text_color(bezel.warning_muted)
                     .debug_selector(|| "home-guidance-warning".into())
                     .children(design::ink_probe(|| "home-guidance-warning".into()))
             } else {
                 // Loading is the footer slot's (r5): this is only ever an empty list.
                 let (title, hint) = (EMPTY_TITLE, EMPTY_HINT);
-                bezel
-                    .empty_state(
-                        bezel_ui::icons::Icon::asset("icons/terminal.svg"),
-                        title,
-                        hint,
-                    )
+                design::empty_state(&bezel, "icons/terminal.svg", title, hint)
                     .debug_selector(|| "home-empty".into())
             };
             detail = detail.child(guidance.w_full());

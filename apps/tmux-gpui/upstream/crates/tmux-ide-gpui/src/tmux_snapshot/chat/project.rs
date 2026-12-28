@@ -341,7 +341,7 @@ fn settled(request: &PermissionItem, state: &PermissionState) -> String {
                 .map_or(option_id.as_str(), |o| o.name.as_str());
             format!("{title} · {answer}")
         }
-        PermissionState::Cancelled => format!("{title} · cancelled"),
+        PermissionState::Cancelled => format!("{title} · canceled"),
         PermissionState::AgentGone => format!("{title} · the agent exited"),
         PermissionState::Pending => title.to_owned(),
     }
