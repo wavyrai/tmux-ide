@@ -352,6 +352,8 @@ impl Local {
             asked_by_person: false,
             parked: None,
         });
+        // This stream had a lease, so the session had stopped sharing windows.
+        recovery.shared_since = None;
         if fresh {
             // A new episode: the backoff and the one fleet retry start over.
             recovery.attempts = 0;

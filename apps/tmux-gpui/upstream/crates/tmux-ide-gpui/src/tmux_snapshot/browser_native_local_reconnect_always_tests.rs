@@ -771,6 +771,32 @@ fn the_shared_limit_starts_over_after_any_other_failure() {
     assert_eq!(local.recovery.as_ref().unwrap().shared_since, None);
 }
 
+/// A stream had a lease, so the sharing had ended by then. When that stream
+/// drops before it is ready, a later refusal is a new one with its own 30 s.
+#[test]
+fn the_shared_limit_starts_over_after_a_stream_that_never_got_ready() {
+    let (mut local, _events) = rediscovering();
+    let target = local.recovery.as_ref().unwrap().target.clone();
+    shares(&mut local);
+    let recovery = local.recovery.as_mut().unwrap();
+    recovery.shared_since = Some(Instant::now() - Duration::from_secs(30));
+    local.stage = None;
+    local.active = Some(Route {
+        id: "reopened".into(),
+        request: 7,
+        target,
+        workspace: "fixture".into(),
+        window: None,
+        notice: None,
+        window_panes: Vec::new(),
+    });
+    local.reconnect_after(Cause::Closed).unwrap();
+    shares(&mut local);
+    assert_eq!(local.state.surface, Surface::Workspace);
+    assert_eq!(local.state.home_notice, None);
+    assert!(local.recovery.as_ref().unwrap().waiting());
+}
+
 /// Soak, inactive window: a pane split by another client left the window on
 /// "Reconnecting… attempt 1" until it was activated. The stream's lease lacked
 /// the new pane, and the fresh lease it asked for was only given in an active
