@@ -1,16 +1,22 @@
 //! Native window chrome on Bezel: the title bar band, its window controls off
 //! macOS, and the window frame. The band paints nothing of its own; it sits on
 //! the chrome material the window root paints.
+use crate::lattice;
 use bezel_ui::titlebar::{self, CaptionSide};
 use gpui::{prelude::*, *};
 
 /// Native chrome the window draws above its body; popups must clear it.
-pub(super) const HEIGHT: f32 = bezel_theme::Theme::TITLEBAR_HEIGHT;
+pub(super) const HEIGHT: f32 = lattice::size::TOP_ROW;
 /// The strip's height with the sidebar hidden on macOS: the traffic lights'
-/// row and no more, so the cards start just under them. Its controls keep
-/// the full strip's centre line, the lights' (see `row_inset`), so nothing
-/// moves when the sidebar toggles.
-pub(crate) const COMPACT_HEIGHT: f32 = 28.;
+/// row and no more. The content starts at its lower edge (#1028).
+pub(crate) const COMPACT_HEIGHT: f32 = 36.;
+/// The traffic lights' centre line, and the controls' beside them, whether
+/// the sidebar shows or not. It is as low as the compact strip allows: its
+/// buttons then end where the content starts. That is 1 pt above the full
+/// strip's middle.
+pub(crate) const CENTRE: f32 = COMPACT_HEIGHT - lattice::size::ICON_BUTTON / 2.;
+/// The traffic lights' own height, as AppKit places them.
+const LIGHTS: f32 = 16.;
 
 /// How tall the strip is: compact where the system draws the frame and the
 /// window keeps only its traffic lights there (macOS, not client-decorated);
@@ -24,18 +30,17 @@ pub(crate) fn strip_height(macos: bool, client_decorations: bool) -> f32 {
     }
 }
 
-/// The top padding that keeps a row of `height` centred on the full strip's
-/// centre line: its content box spans [HEIGHT - height, height], whose
-/// middle is HEIGHT / 2. The controls overhang it by a few points, into the
-/// gutter, never into the cards.
+/// The top padding that keeps a compact row of `height` centred on
+/// [`CENTRE`]; the full strip's row is padded below instead.
 pub(crate) fn row_inset(height: f32) -> f32 {
-    HEIGHT - height
+    (2. * CENTRE - height).max(0.)
 }
 
 /// The band, with `leading` right after the traffic lights.
 pub(crate) fn render(leading: Option<AnyElement>, window: &Window) -> Stateful<Div> {
     let bar = titlebar::titlebar("titlebar", cfg!(target_os = "macos"), window)
         .debug_selector(|| "titlebar".into())
+        .h(px(HEIGHT))
         .flex_none()
         .children(leading);
     movable(bar, window)
@@ -134,11 +139,13 @@ pub(crate) fn navigation_header(window: &Window, navigation: AnyElement, cx: &Ap
     }
 }
 
-/// Centres the macOS traffic lights in the band.
+/// Puts the macOS traffic lights on [`CENTRE`], in line with the sidebar's
+/// icons.
 pub(super) fn options(title: &str) -> TitlebarOptions {
     TitlebarOptions {
         title: Some(title.to_owned().into()),
         appears_transparent: cfg!(target_os = "macos"),
-        traffic_light_position: cfg!(target_os = "macos").then(|| point(px(9.), px(11.))),
+        traffic_light_position: cfg!(target_os = "macos")
+            .then(|| point(px(lattice::BLOCK), px(CENTRE - LIGHTS / 2.))),
     }
 }

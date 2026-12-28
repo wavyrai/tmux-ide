@@ -93,8 +93,8 @@ impl SnapshotView {
             .debug_selector(|| "tmux-status-viewport".into())
             .flex_1()
             .min_w_0()
-            .px_2()
-            .py_1()
+            .px(px(crate::lattice::GAP))
+            .py(px(crate::lattice::TIGHT))
             .children(super::design::ink_probe(|| "status-text".into()))
             .child(
                 div()

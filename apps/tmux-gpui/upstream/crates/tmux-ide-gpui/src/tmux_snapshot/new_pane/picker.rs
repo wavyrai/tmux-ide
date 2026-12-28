@@ -345,7 +345,7 @@ impl Picker {
 }
 
 /// The room the box keeps from the pane's edges (#929: at least 12 px).
-pub(in crate::tmux_snapshot) const EDGE: f32 = 12.;
+pub(in crate::tmux_snapshot) const EDGE: f32 = crate::lattice::INSET;
 /// The box's width when the pane has room for it.
 const BOX: f32 = 460.;
 
@@ -379,9 +379,9 @@ impl Render for Picker {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded(px(10.))
+            .gap(px(crate::lattice::GAP))
+            .p(px(crate::lattice::INSET))
+            .rounded(px(crate::lattice::size::CARD_RADIUS))
             .bg(palette.surface_card)
             .border_1()
             .border_color(palette.border)
@@ -437,9 +437,9 @@ impl Picker {
         card.child(
             div()
                 .flex()
-                .gap_2()
+                .gap(px(crate::lattice::GAP))
                 .min_w_0()
-                .pb_2()
+                .pb(px(crate::lattice::GAP))
                 .border_b_1()
                 .border_color(p.border_faint)
                 // The prompt or the typed text keeps its width; the where
@@ -470,11 +470,11 @@ impl Picker {
                 .debug_selector(move || format!("new-pane-row:{index}"))
                 .flex()
                 .items_center()
-                .gap_3()
+                .gap(px(crate::lattice::INSET))
                 .min_w_0()
-                .px_2()
-                .py_1()
-                .rounded(px(6.))
+                .px(px(crate::lattice::GAP))
+                .py(px(crate::lattice::TIGHT))
+                .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .cursor_pointer()
                 .when(on, |r| r.bg(p.element_active))
                 .when(dim, |r| r.text_color(p.text_faint))
@@ -505,7 +505,7 @@ impl Picker {
                 "new-pane-footer",
                 "↑↓ move · 1–3 pick · ↩ open · esc terminal",
             )
-            .pt_1()
+            .pt(px(crate::lattice::TIGHT))
             .text_size(px(11.))
             .text_color(p.text_faint),
         )
@@ -520,7 +520,7 @@ impl Picker {
         let field = |label: &'static str, value: String| {
             div()
                 .flex()
-                .gap_3()
+                .gap(px(crate::lattice::INSET))
                 .min_w_0()
                 .child(
                     div()
@@ -534,8 +534,8 @@ impl Picker {
         let agent = |name: &'static str, note: &'static str| {
             div()
                 .min_w_0()
-                .p_2()
-                .rounded(px(8.))
+                .p(px(crate::lattice::GAP))
+                .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .border_1()
                 .child(line("new-pane-agent-name", name))
                 .child(line("new-pane-agent-note", note).text_size(px(11.5)))
@@ -570,13 +570,15 @@ impl Picker {
                     .flex()
                     .flex_wrap()
                     .justify_end()
-                    .gap_2()
+                    .gap(px(crate::lattice::GAP))
                     .child(
                         div()
                             .id("new-pane-back")
                             .debug_selector(|| "new-pane-back".into())
-                            .px_2()
-                            .py_1()
+                            .h(px(crate::lattice::size::BUTTON))
+                            .px(px(crate::lattice::INSET))
+                            .flex()
+                            .items_center()
                             .cursor_pointer()
                             .child("Back  esc")
                             .on_click(cx.listener(|picker, _, _, cx| {
@@ -588,9 +590,11 @@ impl Picker {
                         div()
                             .id("new-pane-start-chat")
                             .debug_selector(|| "new-pane-start-chat".into())
-                            .px_2()
-                            .py_1()
-                            .rounded(px(6.))
+                            .h(px(crate::lattice::size::BUTTON))
+                            .px(px(crate::lattice::INSET))
+                            .flex()
+                            .items_center()
+                            .rounded(px(crate::lattice::size::PILL))
                             .bg(p.accent)
                             .text_color(p.on_accent)
                             .cursor_pointer()

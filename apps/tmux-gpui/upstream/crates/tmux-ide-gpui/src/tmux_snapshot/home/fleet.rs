@@ -1,7 +1,7 @@
 //! Home's fleet: the left list (All sessions, Favourites, machines, Add
 //! machine) and the session table for the list's entry (#684, #705 Option A):
-//! machines are label lines over their rows, with no card, each under a
-//! hairline (#746 v3). The rows themselves are in `fleet_rows`.
+//! machines are label lines over their rows, with no card and no line
+//! (#1028). The rows themselves are in `fleet_rows`.
 use super::*;
 use crate::tmux_snapshot::{motion, other_machine};
 use bezel_ui::widgets::{Content, status_dot};
@@ -9,29 +9,22 @@ use fleet_nav::View;
 
 /// The left list's width.
 pub(super) const NAV_WIDTH: f32 = 232.;
-/// How far server and session rows sit in from their machine's header.
-pub(super) const ROW_INDENT: f32 = 36.;
-/// Option A's tracks (#705): a row's height and gap, the favicon, the
-/// windows-and-panes column and the last-active column.
-pub(super) const ROW_HEIGHT: f32 = 40.;
+/// A filter over the table, and Add machine….
+const FILTER_HEIGHT: f32 = 28.;
+/// How far a server's row sits in: under its machine's name, past the dot.
+pub(super) const ROW_INDENT: f32 = lattice::MARGIN;
+/// A session's row.
+pub(super) const ROW_HEIGHT: f32 = lattice::size::HOME_ROW;
 /// A machine's header line over its rows.
-pub(super) const HEADER_HEIGHT: f32 = 34.;
-pub(super) const ROW_GAP: f32 = SPACE * 1.5;
-pub(super) const FAVICON: f32 = 16.;
-pub(super) const LAYOUT_WIDTH: f32 = 150.;
+pub(super) const HEADER_HEIGHT: f32 = 30.;
+pub(super) const ROW_GAP: f32 = lattice::GAP;
+pub(super) const FAVICON: f32 = lattice::size::ICON;
 pub(super) const ACTIVE_WIDTH: f32 = 96.;
 /// The agents column (#746): the widest it gets; it shares the free width
 /// with the names below that. Two chips fit side by side.
 pub(super) const AGENTS_WIDTH: f32 = 300.;
-/// How many agents a row shows as chips before "+N".
-pub(super) const AGENT_CHIPS: usize = 2;
 /// The widest an agent's name gets inside its chip.
 pub(super) const CHIP_NAME_MAX: f32 = 120.;
-/// The narrowest a session's name gets before the agents column gives way.
-pub(super) const NAME_MIN: f32 = 96.;
-/// The widest the table gets, so a value sits near its name: the mockup's
-/// 1120 pt column less its 48 pt sides (#746).
-pub(super) const TABLE_MAX: f32 = 1024.;
 /// The trailing column that holds the keyboard row's ↵ hint.
 pub(super) const HINT_WIDTH: f32 = 28.;
 
@@ -159,7 +152,6 @@ impl SnapshotView {
         };
         let selector = entry.selector(index);
         let hover = bezel.element_hover;
-        let theme = self.theme();
         let entry = entry.clone();
         div()
             .id(("home-nav", index))
@@ -171,22 +163,15 @@ impl SnapshotView {
             .min_w_0()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(10.))
-            .h(px(26.))
-            // A filter is a capsule, like a sidebar row (#746 v3).
-            .rounded_full()
+            .gap(px(lattice::SNUG))
+            .px(px(lattice::INSET))
+            .h(px(FILTER_HEIGHT))
+            .rounded(px(lattice::size::PILL))
             .cursor_pointer()
-            .map(|row| {
-                // The chosen filter is raised like a selected sidebar row.
-                let selection = bezel_theme::Selection::new(selected, false);
-                match selection
-                    .is_selected()
-                    .then(|| design::selected_capsule(&theme))
-                {
-                    Some((fill, ring)) => row.bg(fill).shadow(ring),
-                    None => row.hover(move |s| s.bg(hover)),
-                }
+            // The chosen filter has the keyboard row's fill.
+            .map(|row| match selected {
+                true => row.bg(bezel.card_selected_bg()),
+                false => row.hover(move |s| s.bg(hover)),
             })
             .children(icon.map(|icon| {
                 glyph(
@@ -237,7 +222,7 @@ impl SnapshotView {
             .aria_label("Fleet")
             .flex_none()
             .flex()
-            .gap(px(4.))
+            .gap(px(lattice::TIGHT))
             .w_full()
             .flex_row()
             .flex_wrap()
@@ -259,12 +244,17 @@ impl SnapshotView {
         let mut list = self.fleet_nav_list();
         for (index, entry) in entries.iter().enumerate() {
             let row = self.fleet_nav_row(index, entry, *entry == current, cx);
-            list = list.child(row.w_auto().max_w(px(NAV_WIDTH)));
+            // The first starts 4 pt out, so its words stand under the title.
+            list = list.child(
+                row.w_auto()
+                    .max_w(px(NAV_WIDTH))
+                    .when(index == 0, |row| row.ml(px(-lattice::TIGHT))),
+            );
         }
         if fleet.omitted_groups > 0 {
             list = list.child(
                 div()
-                    .px(px(SPACE))
+                    .px(px(lattice::GAP))
                     .text_style(TextStyle::Callout)
                     .text_color(bezel.text_muted)
                     .child(format!("{} more machines not shown", fleet.omitted_groups)),
@@ -277,12 +267,12 @@ impl SnapshotView {
                 .debug_selector(|| "home-add-machine".into())
                 .role(Role::Button)
                 .aria_label("Add machine…")
-                .px(px(10.))
-                .h(px(26.))
-                .rounded_full()
+                .px(px(lattice::INSET))
+                .h(px(FILTER_HEIGHT))
+                .rounded(px(lattice::size::PILL))
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(lattice::SNUG))
                 .text_style(TextStyle::Callout)
                 .text_color(bezel.text_muted)
                 .cursor_pointer()
@@ -404,18 +394,16 @@ impl SnapshotView {
             return None;
         }
         Some(
-            // #746 v3: 34 pt under a hairline; the name after its status
-            // dot, its state and actions to the right as small muted text.
+            // The name after its status dot, its state and actions to the
+            // right as small muted text. No line over it (#1028).
             div()
                 .debug_selector(move || format!("fleet-machine-header-{index}"))
                 .min_w_0()
                 .min_h(px(HEADER_HEIGHT))
-                .border_t_1()
-                .border_color(bezel.border)
                 .px(px(ROW_GAP))
                 .flex()
                 .items_center()
-                .gap(px(SPACE))
+                .gap(px(lattice::GAP))
                 .when(collapse, |header| {
                     let turned = self.home_chevron(
                         &group.id,
@@ -448,7 +436,7 @@ impl SnapshotView {
                         .debug_selector(move || format!("fleet-machine-label-{index}"))
                         .min_w_0()
                         .truncate()
-                        .text_style(TextStyle::Subheadline)
+                        .text_style(TextStyle::Body)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(bezel.text_muted)
                         .children(design::ink_probe(move || {
@@ -510,9 +498,9 @@ impl SnapshotView {
             .pr(px(ROW_GAP))
             .flex()
             .items_center()
-            .gap(px(SPACE))
+            .gap(px(lattice::GAP))
             .min_w_0()
-            .rounded(px(bezel_theme::Theme::control_radius()))
+            .rounded(px(lattice::size::ROW_RADIUS))
             .when(enabled, |d| d.cursor_pointer().hover(move |d| d.bg(hover)))
             .child(
                 div()
@@ -705,7 +693,7 @@ impl SnapshotView {
             body = body.child(match status {
                 preferences::Status::Progress(message) => div()
                     .debug_selector(|| "fleet-preference-status".into())
-                    .pb(px(SPACE))
+                    .pb(px(lattice::GAP))
                     .text_style(TextStyle::Callout)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(|| "fleet-preference-status".into()))
@@ -713,13 +701,14 @@ impl SnapshotView {
                 preferences::Status::Error(message) => {
                     bezel_ui::popover::error_row(&bezel, message.to_owned())
                         .p_0()
-                        .pb(px(SPACE))
+                        .pb(px(lattice::GAP))
                         .text_color(bezel.danger_muted)
                         .debug_selector(|| "fleet-preference-error".into())
                         .children(design::ink_probe(|| "fleet-preference-status".into()))
                 }
             });
         }
+        let tracks = self.table_tracks(window);
         let no_rows = fleet_nav::table_rows(&view, only, Some(fleet)).is_empty();
         // Connected machines with no session between them: one invitation
         // instead of an empty table (#705). Favourites keeps its own.
@@ -756,9 +745,6 @@ impl SnapshotView {
                 .into_any_element(),
             );
         }
-        if !no_rows {
-            body = body.child(self.fleet_column_header());
-        }
         let several = fleet.groups.iter().filter(|g| shows_group(g)).count() > 1;
         let (clock, reduced) = (cx.background_executor().now(), cx.reduce_motion());
         let mut shown = 0;
@@ -773,7 +759,7 @@ impl SnapshotView {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .when(several && shown > 1, |block| block.pt(px(SPACE)))
+                .when(several && shown > 1, |block| block.pt(px(lattice::MARGIN)))
                 .children(self.fleet_machine_header(index, group, several, view == View::All, cx));
             // A lone server is its machine; two or more get a line each.
             let server_rows = group.servers.len() > 1;
@@ -832,6 +818,7 @@ impl SnapshotView {
                     group,
                     &is_cursor,
                     (now, clock, reduced),
+                    tracks,
                     cx,
                 ));
             }
@@ -852,6 +839,7 @@ impl SnapshotView {
                 group,
                 &is_cursor,
                 (now, clock, reduced),
+                tracks,
                 cx,
             ));
             if group.omitted_servers > 0 {

@@ -42,7 +42,7 @@ fn state(panes: Vec<browser::Choice>) -> browser::State {
 }
 
 #[test]
-fn one_window_lists_its_panes_with_kind_icons_and_agent_names() {
+fn one_window_lists_its_panes_and_says_which_agents_they_run() {
     let mut s = state(vec![
         pane(
             "claude",
@@ -58,25 +58,33 @@ fn one_window_lists_its_panes_with_kind_icons_and_agent_names() {
         agent("claude", "Claude", "claude-code", "WORKING"),
         agent("codex", "Codex", "codex", "BLOCKED"),
     ])));
-    let rows = rows(&s, 0);
+    let rows = rows(&s);
     let seen: Vec<_> = rows
         .iter()
-        .map(|r| (r.label.as_str(), r.icon, r.kind, r.selected))
+        .map(|r| {
+            (
+                r.label.as_str(),
+                r.words.as_ref().map(|w| w.full.as_str()),
+                r.kind,
+                r.selected,
+            )
+        })
         .collect();
     assert_eq!(
         seen,
         [
-            // An agent's task title is its pane title.
+            // An agent's task title is its pane title, and says nothing of
+            // the agent (#1028: words in place of the kind icon).
             (
                 "Tighten pane header spacing",
-                Some("icons/agent-claude.svg"),
+                Some("Claude"),
                 Kind::Item,
                 true
             ),
             // An agent with no title of its own shows its name.
-            ("Codex", Some("icons/agent-codex.svg"), Kind::Item, false),
-            ("nvim", Some("icons/neovim.svg"), Kind::Item, false),
-            ("brisk-otter", Some("icons/terminal.svg"), Kind::Item, false),
+            ("Codex", None, Kind::Item, false),
+            ("nvim", None, Kind::Item, false),
+            ("brisk-otter", None, Kind::Item, false),
         ]
     );
     assert!(rows.iter().all(|r| matches!(
@@ -92,7 +100,7 @@ fn several_windows_get_subheadings_that_are_labels_not_targets() {
         pane("b", "w2", "two", None),
         pane("c", "w1", "three", None),
     ]);
-    let rows = rows(&s, 0);
+    let rows = rows(&s);
     let seen: Vec<_> = rows.iter().map(|r| (r.kind, r.label.as_str())).collect();
     assert_eq!(
         seen,

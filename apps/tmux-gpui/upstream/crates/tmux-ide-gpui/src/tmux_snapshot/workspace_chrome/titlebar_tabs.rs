@@ -123,6 +123,7 @@ fn actual_pane_row_click_keeps_the_top_row_still_before_worker_reply(cx: &mut Te
                     skip: false,
                     hyperlink: None,
                 }])],
+                resting: Vec::new(),
             },
         ));
         view.frame = Some(frame.clone());

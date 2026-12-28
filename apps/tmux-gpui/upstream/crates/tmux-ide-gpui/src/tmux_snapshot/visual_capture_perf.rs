@@ -162,6 +162,7 @@ fn frame_at(pool: &[Arc<[CellData]>], cols: usize, rows: usize, scroll: usize) -
             visible: true,
             shape: Default::default(),
         }),
+        resting: Vec::new(),
     }))
 }
 

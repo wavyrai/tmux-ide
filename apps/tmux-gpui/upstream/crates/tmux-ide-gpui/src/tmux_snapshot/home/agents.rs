@@ -91,9 +91,9 @@ impl SnapshotView {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(lattice::SNUG))
                 .h(px(bezel_theme::Theme::BUTTON_HEIGHT))
-                .px(px(SPACE))
+                .px(px(lattice::GAP))
                 .rounded_full()
                 .cursor_pointer()
                 .bg(bezel_theme::flatten(
@@ -120,6 +120,7 @@ impl SnapshotView {
                             .text_color(bezel.text),
                     )
                 })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
                     if view.home_action_current(request)
@@ -154,12 +155,12 @@ impl SnapshotView {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(SPACE))
+                .gap(px(lattice::GAP))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(SPACE))
+                        .gap(px(lattice::GAP))
                         .text_style(TextStyle::Callout)
                         .text_color(bezel.text_muted)
                         .when(roster.phase == Phase::Loading, |line| {

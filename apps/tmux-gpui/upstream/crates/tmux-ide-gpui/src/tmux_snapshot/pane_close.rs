@@ -9,13 +9,15 @@ use gpui::{prelude::*, *};
 use std::rc::Rc;
 
 /// The card's width.
-pub(super) const WIDTH: f32 = 300.;
+pub(super) const WIDTH: f32 = 304.;
+/// Its icon. The text under the title starts where the title does.
+const ICON: f32 = 14.;
 /// How far the card sits from the close button.
-pub(super) const GAP: f32 = 6.;
+pub(super) const GAP: f32 = crate::lattice::SNUG;
 /// How far the card stays inside the window.
-pub(super) const MARGIN: f32 = 8.;
+pub(super) const MARGIN: f32 = crate::lattice::GAP;
 /// The room below the button the card needs before it flips above.
-pub(super) const FLIP_BELOW: f32 = 140.;
+pub(super) const FLIP_BELOW: f32 = 156.;
 
 /// The open card: the pane it would close and what it says.
 pub(super) struct Card {
@@ -27,9 +29,18 @@ pub(super) struct Card {
     icon: &'static str,
     /// The focused button: 0 Cancel (the default), 1 Close pane.
     focused: usize,
+    /// Tab was pressed, so the focused button shows its ring.
+    keyboard: bool,
     /// The card holds keyboard focus while it is open (focus trapped).
     focus: FocusHandle,
     pub(super) error: Option<&'static str>,
+}
+
+impl Card {
+    /// The button with the focus ring, once the keyboard has moved it.
+    pub(super) fn ring(&self) -> Option<usize> {
+        self.keyboard.then_some(self.focused)
+    }
 }
 
 /// Where the card goes for a close button at `button` in a window of
@@ -104,6 +115,7 @@ impl SnapshotView {
             body,
             icon,
             focused: 0,
+            keyboard: false,
             focus,
             error: None,
         });
@@ -219,6 +231,7 @@ impl SnapshotView {
             "tab" => {
                 if let Some(card) = &mut self.pane_close {
                     card.focused = 1 - card.focused;
+                    card.keyboard = true;
                 }
                 cx.notify();
             }
@@ -260,19 +273,19 @@ impl SnapshotView {
         let mono: SharedString = crate::config::Config::default().terminal.family.into();
         let cancel = card.identity.clone();
         let confirm = card.identity.clone();
-        let ring = theme.ring;
+        let (ring, hover) = (theme.ring, theme.element_hover);
         let button = |id: &'static str, label: &'static str, hint: &'static str, focused: bool| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
                 .role(Role::Button)
                 .aria_label(label)
-                .h(px(bezel_theme::Theme::BUTTON_HEIGHT))
-                .px(px(10.))
+                .h(px(crate::lattice::size::BUTTON))
+                .px(px(crate::lattice::INSET))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .rounded(px(bezel_theme::Theme::button_radius()))
+                .gap(px(crate::lattice::GAP))
+                .rounded(px(crate::lattice::size::PILL))
                 .border_1()
                 .border_color(if focused { ring } else { transparent_black() })
                 .cursor_pointer()
@@ -317,9 +330,7 @@ impl SnapshotView {
             .role(Role::AlertDialog)
             .aria_label(card.title.clone())
             .w(px(WIDTH))
-            .pt(px(14.))
-            .px(px(14.))
-            .pb(px(12.))
+            .p(px(crate::lattice::BLOCK))
             .occlude()
             .on_mouse_down_out(
                 cx.listener(|view, _, window, cx| view.cancel_pane_close(window, cx)),
@@ -330,12 +341,12 @@ impl SnapshotView {
             .child(
                 div()
                     .flex()
-                    .gap(px(8.))
+                    .gap(px(crate::lattice::GAP))
                     .items_start()
                     .child(
                         bezel_ui::icons::icon(bezel_ui::icons::Icon::asset(card.icon))
-                            .size(px(14.))
-                            .mt(px(1.))
+                            .size(px(ICON))
+                            .mt(px(crate::lattice::NUDGE))
                             .flex_none()
                             .text_color(theme.text),
                     )
@@ -349,8 +360,8 @@ impl SnapshotView {
             .child(
                 div()
                     .debug_selector(|| "pane-close-body".into())
-                    .mt(px(6.))
-                    .ml(px(22.))
+                    .mt(px(crate::lattice::SNUG))
+                    .ml(px(ICON + crate::lattice::GAP))
                     .line_height(px(18.))
                     .children(super::design::text_probe(
                         || "pane-close-body".into(),
@@ -366,20 +377,20 @@ impl SnapshotView {
             )
             .children(card.error.map(|error| {
                 div()
-                    .mt(px(6.))
-                    .ml(px(22.))
+                    .mt(px(crate::lattice::SNUG))
+                    .ml(px(ICON + crate::lattice::GAP))
                     .text_color(theme.text)
                     .child(error)
             }))
             .child(
                 div()
-                    .mt(px(14.))
+                    .mt(px(crate::lattice::BLOCK))
                     .flex()
                     .justify_end()
-                    .gap(px(8.))
+                    .gap(px(crate::lattice::GAP))
                     .child(
-                        button("pane-close-cancel", "Cancel", "esc", card.focused == 0)
-                            .bg(theme.element_hover)
+                        button("pane-close-cancel", "Cancel", "esc", card.ring() == Some(0))
+                            .hover(move |s| s.bg(hover))
                             .text_color(theme.text)
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 if view
@@ -396,7 +407,7 @@ impl SnapshotView {
                             "pane-close-confirm",
                             "Close pane",
                             "\u{2318}W",
-                            card.focused == 1,
+                            card.ring() == Some(1),
                         )
                         .bg(theme.danger_strong)
                         .text_color(white())

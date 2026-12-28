@@ -8,7 +8,6 @@ use super::{
     permission::OnClick,
     style::{self, Button},
 };
-use bezel_theme::Theme;
 use bezel_ui::icons::{Icon, glyph};
 use gpui::{prelude::*, *};
 
@@ -19,7 +18,7 @@ pub(crate) struct Handlers {
     pub copy: OnClick,
 }
 
-pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Theme) -> Div {
+pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &style::Look) -> Div {
     let agent = &vm.agent.name;
     let machine = &vm.machine.name;
     let found = missing
@@ -33,10 +32,10 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Them
             };
             div()
                 .h(px(30.))
-                .px(px(10.))
+                .px(px(crate::lattice::INSET))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(crate::lattice::GAP))
                 .text_color(theme.text_muted)
                 .when(at > 0, |row| row.border_t_1().border_color(theme.border))
                 .child(mark::agent_mark(agent, 12., theme.text_muted))
@@ -62,17 +61,15 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Them
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(12.))
-        .px(px(40.))
-        .pt(px(24.))
-        .pb(px(60.))
+        .gap(px(crate::lattice::INSET))
+        .px(px(crate::lattice::MARGIN))
+        .pt(px(crate::lattice::MARGIN))
+        .pb(px(crate::lattice::MARGIN))
         .text_size(px(13.))
         .child(
             div()
                 .size(px(44.))
                 .rounded(px(11.))
-                .border_1()
-                .border_color(theme.border_strong)
                 .bg(theme.surface)
                 .flex()
                 .items_center()
@@ -81,7 +78,7 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Them
         )
         .child(
             div()
-                .mt(px(4.))
+                .mt(px(crate::lattice::TIGHT))
                 .text_size(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)
@@ -105,9 +102,8 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Them
                 .max_w(px(400.))
                 .flex()
                 .flex_col()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(theme.border)
+                .rounded(px(crate::lattice::size::ROW_RADIUS))
+                .bg(theme.surface)
                 .text_size(px(12.))
                 .children(found),
         )
@@ -117,12 +113,10 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Them
                 .max_w(px(400.))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(10.))
-                .py(px(9.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(theme.border)
+                .gap(px(crate::lattice::GAP))
+                .px(px(crate::lattice::INSET))
+                .py(px(crate::lattice::GAP))
+                .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .bg(theme.surface)
                 .font_family(style::MONO)
                 .text_size(px(12.))
@@ -144,9 +138,9 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Them
         )
         .child(
             div()
-                .mt(px(4.))
+                .mt(px(crate::lattice::TIGHT))
                 .flex()
-                .gap(px(8.))
+                .gap(px(crate::lattice::GAP))
                 .child(
                     style::icon_button(
                         "chat-setup-guide",

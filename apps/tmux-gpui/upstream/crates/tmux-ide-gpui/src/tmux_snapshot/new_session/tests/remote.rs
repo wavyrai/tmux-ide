@@ -119,6 +119,117 @@ fn try_again_sends_the_last_request_once(cx: &mut TestAppContext) {
         matches!(&sent[..], [browser::Command::CreateRemoteSession { request: 0, action, name: None }] if action == "one"),
     );
 }
+/// Without a tmux server Home has no creation state either: the offer or the
+/// notice alone brings the block.
+#[gpui::test]
+fn the_offer_and_the_notice_show_without_a_creation_state(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = make_view(window, cx, sender);
+        view.browser_state.create_session = None;
+        view
+    });
+    cx.simulate_resize(size(px(1100.), px(800.)));
+    draw(cx);
+    assert!(cx.debug_bounds("new-session-controls").is_none());
+    for (state, button, notice) in [
+        (remote(new("one"), None), true, false),
+        (remote(None, Some("Couldn't.")), false, true),
+        (remote(new("one"), Some("Couldn't.")), true, true),
+    ] {
+        view.update(cx, |view, cx| {
+            view.browser_state.remote_session = state;
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(cx.debug_bounds("home-remote-session").is_some(), button);
+        assert_eq!(
+            cx.debug_bounds("home-remote-session-notice").is_some(),
+            notice
+        );
+    }
+    click(cx, "home-remote-session");
+    view.read_with(cx, |view, _| assert!(view.new_session.is_some()));
+}
+/// The loop takes the click within a double click: the sessions below still
+/// stay out of the button's place while the machine is asked.
+#[gpui::test]
+fn no_session_moves_under_a_second_click(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = make_view(window, cx, sender);
+        let again = Next::Again {
+            action: "one".into(),
+        };
+        view.browser_state.remote_session = remote(Some(again), Some("The connection dropped."));
+        view
+    });
+    cx.simulate_resize(size(px(1100.), px(800.)));
+    draw(cx);
+    let button = cx.debug_bounds("home-remote-session").unwrap();
+    click(cx, "home-remote-session");
+    view.update(cx, |view, cx| {
+        let mut asked = remote(None, Some("Creating a session on Build…")).unwrap();
+        asked.busy = true;
+        view.browser_state.remote_session = Some(asked);
+        view.refresh_new_session(cx);
+        assert!(view.new_session_queued.is_none());
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("home-remote-session").is_none());
+    let row = cx.debug_bounds("tmux-home-session-0").unwrap();
+    assert!(row.top() >= button.bottom(), "{row:?} under {button:?}");
+    receiver.try_iter().for_each(drop);
+    cx.simulate_click(button.center(), Modifiers::default());
+    assert_eq!(receiver.try_iter().count(), 0);
+}
+/// The form closes on "Create" and a session moves up under the pointer: a
+/// double click creates one session and opens no other.
+#[gpui::test]
+fn a_double_click_on_create_opens_no_other_session(cx: &mut TestAppContext) {
+    for button in ["home-remote-session", "home-new-session"] {
+        let (sender, receiver) = mpsc::sync_channel(64);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let mut view = make_view(window, cx, sender);
+            if button == "home-remote-session" {
+                view.browser_state.remote_session = remote(new("one"), None);
+            }
+            view
+        });
+        cx.simulate_resize(size(px(1100.), px(800.)));
+        draw(cx);
+        click(cx, button);
+        cx.simulate_input("first");
+        draw(cx);
+        receiver.try_iter().for_each(drop);
+        let create = cx.debug_bounds("new-session-submit").unwrap().center();
+        let press = |cx: &mut VisualTestContext, click_count| {
+            cx.simulate_event(MouseDownEvent {
+                position: create,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: create,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+            });
+            draw(cx);
+        };
+        press(cx, 1);
+        let row = cx.debug_bounds("tmux-home-session-0").unwrap();
+        assert!(row.contains(&create), "{button}: {row:?}");
+        press(cx, 2);
+        assert_eq!(receiver.try_iter().count(), 1, "{button}");
+        // A click of its own still opens it.
+        press(cx, 1);
+        assert_eq!(receiver.try_iter().count(), 1, "{button}");
+    }
+}
 #[test]
 fn the_button_and_the_form_name_the_machine() {
     let action = String::new();

@@ -53,12 +53,12 @@ impl Render for GlassTooltip {
         use bezel_ui::{popover, surface::Surfaced as _};
         let theme = on_regular_glass(Theme::of(cx));
         popover::popover_card(&theme)
-            .px(px(8.0))
-            .py(px(5.0))
+            .px(px(crate::lattice::INSET))
+            .py(px(crate::lattice::SNUG))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(Theme::SPACE))
+            .gap(px(crate::lattice::GAP))
             .text_style(TextStyle::Callout)
             .text_color(theme.text)
             .when_some(self.max_width, |card, width| {

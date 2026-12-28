@@ -60,6 +60,7 @@ fn state(text: &str, offset: u64) -> browser::State {
             width: 80,
             height: 1,
             cursor: None,
+            resting: Vec::new(),
         }))),
         ..Default::default()
     }
@@ -162,6 +163,7 @@ fn title_row_is_excluded_from_terminal_geometry_and_scroll_witness() {
                 width: 80,
                 height: 2,
                 cursor: None,
+                resting: Vec::new(),
             })));
             s.copy_region.as_mut().unwrap().top = 1;
             s.regions[0].height = 2;

@@ -1,5 +1,6 @@
 //! Primary application navigation is distinct from daemon-owned tmux windows.
 use super::{SnapshotView, browser, browser_ui::Selection, controls};
+use crate::lattice;
 use gpui::{prelude::*, *};
 
 pub(super) const APPLICATION_TABS_HEIGHT: f32 = crate::titlebar::HEIGHT;
@@ -61,7 +62,7 @@ impl SnapshotView {
         let height = self.top_row_height(window);
         // The traffic lights take the band's left end, except in full screen.
         let leading = if fullscreen {
-            super::shell::CONTENT_INSET
+            lattice::GAP
         } else {
             bezel_theme::Theme::TRAFFIC_LIGHT_INSET
         };
@@ -153,30 +154,35 @@ impl SnapshotView {
             .h_full()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(lattice::SNUG))
             // Over the sidebar, its controls end where the sidebar does.
             .when(sidebar, |row| {
-                row.w(px(super::browser_ui::SIDEBAR_WIDTH - leading))
-                    .pr(px(bezel_theme::Theme::SPACE))
+                row.w(px(self.sidebar_width(window) - leading))
+                    .pr(px(lattice::GAP))
             })
             .child(toggle)
             .children(home)
-            .child(div().flex_1())
+            .children(sidebar.then(|| div().flex_1()))
             .child(search)
             .child(new_session);
         div()
             .id("application-tabs")
-            .when(fullscreen, |bar| bar.pl(px(super::shell::CONTENT_INSET)))
+            .when(fullscreen, |bar| bar.pl(px(lattice::GAP)))
             .on_key_down(cx.listener(Self::picker_key))
             .flex_1()
             .min_w_0()
             .h(px(height))
             .pt(px(crate::titlebar::row_inset(height)))
+            .pb(px(if height < crate::titlebar::HEIGHT {
+                0.
+            } else {
+                lattice::NUDGE
+            }))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap_1()
-            .pr_2()
+            .gap(px(lattice::SNUG))
+            .pr(px(lattice::GAP))
             .child(cluster)
             .child(
                 div()
@@ -208,7 +214,7 @@ pub(super) fn keeps_title_strip(sidebar_shown: bool, client_decorations: bool) -
 impl SnapshotView {
     /// Whether the window keeps the full-width title bar strip. #746 v3
     /// (card 5) drops it beside the sidebar: the top row moves into the
-    /// sidebar's column and the cards start 8 pt from the window's top. With
+    /// sidebar's column and the content starts at the window's top. With
     /// the sidebar hidden the row has nowhere else to go, and a window that
     /// draws its own caption buttons keeps them in the strip.
     pub(super) fn title_strip(&self, window: &Window) -> bool {
@@ -250,7 +256,7 @@ impl SnapshotView {
         let tabs = self.application_tabs(None, window, cx);
         let band = crate::titlebar::render(Some(tabs), window)
             .debug_selector(|| "sidebar-titlebar".into())
-            .w(px(super::browser_ui::SIDEBAR_WIDTH));
+            .w(px(self.sidebar_width(window)));
         let bezel = bezel_theme::Theme::of(cx).clone();
         let column = div()
             .id("sidebar-column")
@@ -267,7 +273,7 @@ impl SnapshotView {
                 use bezel_ui::surface::Surfaced as _;
                 let card = bezel_ui::popover::popover_card(&bezel)
                     .debug_selector(|| "sidebar-status-notice".into())
-                    .px(px(super::shell::CONTENT_INSET))
+                    .px(px(lattice::GAP))
                     .occlude()
                     .child(notice)
                     .surface(&bezel, bezel.popover_surface);
@@ -276,45 +282,30 @@ impl SnapshotView {
                 div()
                     .absolute()
                     .bottom(px(super::browser_ui::sidebar::footer_height()))
-                    .left(px(super::shell::CONTENT_INSET))
-                    .w(px(
-                        super::browser_ui::SIDEBAR_WIDTH - 2. * super::shell::CONTENT_INSET
-                    ))
+                    .left(px(lattice::GAP))
+                    .w(px(self.sidebar_width(window) - 2. * lattice::GAP))
                     .child(card)
                     .child(self.sidebar_notice_probe(cx))
             }));
         (None, column)
     }
 
-    /// The content inset's edges: 8 pt round the cards, none on the side
-    /// the sidebar's own edge already gives (#746). Beside the sidebar its
-    /// top 8 pt moves the window, in place of the strip. Under the strip it
-    /// does not: the strip's controls are 32 pt hit boxes centred on the
-    /// lights' line, and with the compact strip their lower part hangs into
-    /// this gutter, where a grip would take their presses (#369 review).
-    pub(super) fn inset_edges(
-        &self,
-        inset: Stateful<Div>,
-        sidebar: bool,
-        window: &Window,
-    ) -> Stateful<Div> {
-        let strip = self.title_strip(window);
-        inset
-            .relative()
-            .p(px(super::shell::CONTENT_INSET))
-            .when(sidebar, |inset| inset.pl_0())
-            .when(!strip, |inset| {
-                let grip = div()
-                    .id("content-titlebar-grip")
-                    .debug_selector(|| "content-titlebar-grip".into())
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(super::shell::CONTENT_INSET))
-                    .occlude();
-                inset.child(crate::titlebar::movable(grip, window))
-            })
+    /// Beside the sidebar the content's top 6 pt moves the window, in place
+    /// of the strip (#1028): the content is flush with the window's top, so
+    /// the grip lies over the headers, in the room above their buttons.
+    pub(super) fn content_grip(&self, window: &Window) -> Option<Stateful<Div>> {
+        (!self.title_strip(window)).then(|| {
+            let grip = div()
+                .id("content-titlebar-grip")
+                .debug_selector(|| "content-titlebar-grip".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(lattice::SNUG))
+                .occlude();
+            crate::titlebar::movable(grip, window)
+        })
     }
 }
 

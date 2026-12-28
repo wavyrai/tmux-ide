@@ -19,6 +19,7 @@ fn native(text: &str) -> Arc<NativeFrame> {
                 })
                 .collect::<Vec<_>>(),
         )],
+        resting: Vec::new(),
     })
 }
 #[test]

@@ -18,6 +18,7 @@ fn live(state: &State) -> State {
                 width: 80,
                 height: 24,
                 cursor: None,
+                resting: Vec::new(),
             },
         ))),
         ..state.clone()
