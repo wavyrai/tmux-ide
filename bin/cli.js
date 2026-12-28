@@ -20111,6 +20111,7 @@ __export(statusline_exports, {
   MENU_PANE_KEY: () => MENU_PANE_KEY,
   MENU_STATUS_KEY: () => MENU_STATUS_KEY,
   POPUP_KEY: () => POPUP_KEY,
+  SESSION_GONE: () => SESSION_GONE,
   STATUS_CLICK_KEY: () => STATUS_CLICK_KEY,
   adoptOptionCommands: () => adoptOptionCommands,
   adoptSession: () => adoptSession,
@@ -20199,7 +20200,9 @@ function statusClickBindCommand(switcherCmd = "tmux-ide switcher", cheatsheetCmd
   const cheatsheet = cheatsheetPopupCommand(cheatsheetCmd);
   const home = homePopupCommand();
   const update = updatePopupCommand();
-  const switchClient = `run-shell "tmux switch-client -c '#{client_name}' -t '#{s/^sw//:mouse_status_range}'"`;
+  const switchTo = `tmux switch-client -c '#{client_name}' -t '#{s/^sw//:mouse_status_range}' 2>/dev/null`;
+  const gone = `tmux display-message -c '#{client_name}' '${SESSION_GONE}' 2>/dev/null`;
+  const switchClient = `run-shell "${switchTo} || ${gone} || true"`;
   const swBranch = `if-shell -F "#{m:sw*,#{mouse_status_range}}" ${dq(switchClient)} "select-window -t ="`;
   const keysBranch = `if-shell -F "#{==:#{mouse_status_range},keys}" ${dq(cheatsheet)} ${dq(swBranch)}`;
   const homeBranch = `if-shell -F "#{==:#{mouse_status_range},home}" ${dq(home)} ${dq(keysBranch)}`;
@@ -20329,7 +20332,7 @@ function unadoptSession(session) {
   }
   stopUpdaterIfUnneeded();
 }
-var POPUP_KEY, HOME_KEY, MENU_KEY, MENU_STATUS_KEY, MENU_PANE_KEY, STATUS_CLICK_KEY, PREFIX_TAKEN, PREFIX_REMAP, LEGACY_BINDS;
+var POPUP_KEY, HOME_KEY, MENU_KEY, MENU_STATUS_KEY, MENU_PANE_KEY, STATUS_CLICK_KEY, SESSION_GONE, PREFIX_TAKEN, PREFIX_REMAP, LEGACY_BINDS;
 var init_statusline = __esm({
   "packages/daemon/src/tui/chrome/statusline.ts"() {
     "use strict";
@@ -20352,6 +20355,7 @@ var init_statusline = __esm({
     MENU_STATUS_KEY = "MouseUp3Status";
     MENU_PANE_KEY = "MouseUp3Pane";
     STATUS_CLICK_KEY = "MouseDown1Status";
+    SESSION_GONE = "This session has ended. The bar updates in a moment.";
     PREFIX_TAKEN = /* @__PURE__ */ new Set([..."cdfilmnopqrstwxz"]);
     PREFIX_REMAP = {
       "M-m": "u",
