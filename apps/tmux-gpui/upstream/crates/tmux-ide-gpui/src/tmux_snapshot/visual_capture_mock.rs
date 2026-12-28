@@ -453,8 +453,9 @@ pub(super) fn with_mock_panes(
 
 /// `+mockhome`: Home with the #746 mockup's fleet. Two machines, nine
 /// sessions, five agents (one waiting on the user), and the mockup's favicons
-/// and times, so the capture lines up with `home-light.png`.
-pub(super) fn with_mock_home(mut state: browser::State) -> Result<browser::State> {
+/// and times, so the capture lines up with `home-light.png`. `+again`: the
+/// first session on another machine didn't start (#1095).
+pub(super) fn with_mock_home(mut state: browser::State, extras: &[&str]) -> Result<browser::State> {
     let token =
         |n: u128| uuid::Uuid::from_u128(0x7460_0000_0000_4000_8000_0000_0000_0000 + n).to_string();
     let now = std::time::SystemTime::now()
@@ -542,6 +543,17 @@ pub(super) fn with_mock_home(mut state: browser::State) -> Result<browser::State
         a("a4", "$12", "api", "Codex", "codex", "IDLE"),
         a("a5", "$12", "api", "Claude", "claude-code", "WORKING"),
     ]}))?);
+    state.remote_session =
+        extras
+            .contains(&"again")
+            .then(|| browser::remote_session::RemoteSession {
+                machine: "build".into(),
+                busy: false,
+                notice: Some(
+                    "The connection to build dropped. The session may have been created.".into(),
+                ),
+                next: Some(browser::remote_session::Next::Again { action: token(300) }),
+            });
     state.sessions.clear();
     state.surface = browser::Surface::Home;
     Ok(state)

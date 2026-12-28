@@ -1,6 +1,7 @@
 import { DEFAULT_TITLE, type ChatPhase } from "./chat-model.js";
 import type { TmuxRunAsync } from "./chat-panes.js";
 import { shellEscape } from "../lib/shell.ts";
+import { nextRisingNumber, risingNumberFormat } from "../lib/tmux-rising-number.ts";
 
 /**
  * S6 (#896): a chat's pane carries the standard agent options, so Home, the
@@ -112,23 +113,18 @@ function reason(error: unknown): string {
 /** The number of the newest stamp a pane has; tmux refuses one that is not newer. */
 const STAMP_NUMBER_OPTION = "@tmux_ide_chat_stamp";
 const REFUSED = "newer stamp:";
-/** A time in ms, until 2255. Anything else on a pane is not ours, and gives way. */
-const STAMP_NUMBER_PATTERN = `^[0-8]${"[0-9]".repeat(12)}$`;
 
 /**
  * Runs `commands` on `pane` only when `number` is newer than the pane's, in one
  * tmux command. So a write that we gave up on, and that a slow tmux carries out
- * late, can never land over a newer one, not even one of a later daemon. The
- * numbers are times in ms, all of equal length, so tmux can compare them as text.
+ * late, can never land over a newer one, not even one of a later daemon.
  */
 function numbered(pane: string, number: number, commands: readonly string[][]): string[] {
-  const current = `#{${STAMP_NUMBER_OPTION}}`;
-  const ours = `#{m/r:${STAMP_NUMBER_PATTERN},${current}}`;
   const all = [...commands, ["set-option", "-p", "-t", pane, STAMP_NUMBER_OPTION, String(number)]];
   return [
-    ...["if-shell", "-F", "-t", pane, `#{?${ours},#{<:${current},${number}},1}`],
+    ...["if-shell", "-F", "-t", pane, risingNumberFormat(STAMP_NUMBER_OPTION, number)],
     all.map((command) => command.map(shellEscape).join(" ")).join(" ; "),
-    `display-message -p -t ${pane} '${REFUSED}${current}'`,
+    `display-message -p -t ${pane} '${REFUSED}#{${STAMP_NUMBER_OPTION}}'`,
   ];
 }
 
@@ -289,7 +285,7 @@ export class ChatAgentStamper {
   private async send(
     commands: readonly string[][],
   ): Promise<{ readonly result: "written" | "refused" | "unknown"; readonly number: number }> {
-    const number = Math.max(Date.now(), this.lastNumber + 1);
+    const number = nextRisingNumber(this.lastNumber);
     this.lastNumber = number;
     const answer = await this.tryRun(numbered(this.pane, number, commands));
     if (answer === null) return { result: "unknown", number };

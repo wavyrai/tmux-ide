@@ -151,6 +151,29 @@ describe("MCP stdio adapter", () => {
     }
   });
 
+  it.each([
+    ["busy", "execute this exact handle again"],
+    ["outcome-unknown", "Never send it again"],
+  ])("tells an agent what to do after %s", async (code, advice) => {
+    const client = fakeClient();
+    client.execute.mockRejectedValue(new AutomationInvocationError(code, handle));
+    const wire = await connect(client);
+    try {
+      const response = await wire.rpc("tools/call", {
+        name: "tmux_execute",
+        arguments: { handle, intent },
+      });
+      const result = response.result as { content: { text: string }[] };
+      expect(JSON.parse(result.content[0]!.text)).toEqual({
+        error: code,
+        handle,
+        recovery: expect.stringContaining(advice),
+      });
+    } finally {
+      await wire.close();
+    }
+  });
+
   it("bounds an interaction wait even when the daemon never becomes ready", async () => {
     const client = fakeClient();
     const close = vi.fn();

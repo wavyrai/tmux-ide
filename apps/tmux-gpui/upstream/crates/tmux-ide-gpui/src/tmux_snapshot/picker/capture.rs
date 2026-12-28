@@ -10,6 +10,10 @@ impl SnapshotView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if name == "commands" {
+            self.open_picker_mode(Mode::Commands, window, cx);
+            return;
+        }
         if name == "themes" {
             self.open_picker_mode(Mode::Theme, window, cx);
             return;

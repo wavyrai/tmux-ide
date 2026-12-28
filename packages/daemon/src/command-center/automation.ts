@@ -3,6 +3,8 @@ import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
 import {
   AUTOMATION_API_PATH,
+  AUTOMATION_ERRORS_HEADER,
+  AUTOMATION_ERRORS_VERSION,
   AutomationExecuteRequestSchemaZ,
   AutomationExecuteResponseSchemaZ,
   AutomationOperationHandleSchemaZ,
@@ -19,12 +21,15 @@ import {
   type AutomationErrorResponse,
 } from "@tmux-ide/contracts";
 import {
+  AutomationOperationBusyError,
   AutomationOperationRegistry,
   AutomationOperationUnavailableError,
 } from "../lib/automation-operation-registry.ts";
+import { SessionRuntimeIntentError } from "../terminal/session-runtime/semantic-mutation-executor.ts";
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import { TmuxServerOwners } from "../lib/tmux-server-owners.ts";
 import { PANE_SOURCE_CREDENTIAL_HEADER } from "../lib/pane-source-credentials.ts";
+import { noInputRefusal } from "../lib/pane-no-input.ts";
 import { ownerBearerMatches } from "./owner-authority.ts";
 
 type Endpoint = AutomationOperationIntent["target"];
@@ -92,9 +97,12 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
     try {
       return await work(c);
     } catch (error) {
+      const knowsOutcomes = c.req.header(AUTOMATION_ERRORS_HEADER) === AUTOMATION_ERRORS_VERSION;
       const code =
         error instanceof AutomationRequestError
-          ? error.code
+          ? !knowsOutcomes && (error.code === "busy" || error.code === "outcome-unknown")
+            ? "operation-unavailable"
+            : error.code
           : error instanceof z.ZodError ||
               error instanceof SyntaxError ||
               error instanceof TypeError
@@ -104,7 +112,7 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
         { error: { code } },
         code === "invalid-request"
           ? 400
-          : code === "capacity"
+          : code === "capacity" || code === "busy"
             ? 429
             : code === "server-unavailable"
               ? 503
@@ -217,7 +225,10 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
       const request = AutomationReserveRequestSchemaZ.parse(await boundedJson(c.req.raw));
       const authority = await validate(request.intent, c.req.header(PANE_SOURCE_CREDENTIAL_HEADER));
       try {
-        const handle = operations.reserve(JSON.stringify([request.origin, authority.fingerprint]));
+        const handle = operations.reserve(
+          JSON.stringify([request.origin, authority.fingerprint]),
+          JSON.stringify(request.intent.target),
+        );
         return c.json(AutomationReserveResponseSchemaZ.parse({ version: 1, handle }), 201);
       } catch (error) {
         throw new AutomationRequestError(
@@ -240,6 +251,7 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
           request.handle,
           JSON.stringify([request.origin, authority.fingerprint]),
           async (operationId) => {
+            let sent = false;
             try {
               authority.authorizeBeforeEffect();
               const intent =
@@ -282,23 +294,35 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
                   truncated: snapshot.truncated,
                 };
               }
-              const sent = WorkspacePaneSendResultSchemaZ.parse(response);
+              sent = true;
+              const receipt = WorkspacePaneSendResultSchemaZ.parse(response);
               if (
-                sent.operationId !== operationId ||
-                sent.daemonInstanceId !== request.intent.target.serverScope.generation ||
-                sent.workspaceName !== request.intent.target.workspaceName ||
-                sent.semanticPaneId !== request.intent.target.semanticPaneId
+                receipt.operationId !== operationId ||
+                receipt.daemonInstanceId !== request.intent.target.serverScope.generation ||
+                receipt.workspaceName !== request.intent.target.workspaceName ||
+                receipt.semanticPaneId !== request.intent.target.semanticPaneId
               )
                 throw new Error("Unavailable send result");
-              return { kind: "send", submitted: sent.submitted };
-            } catch {
+              return { kind: "send", submitted: receipt.submitted };
+            } catch (error) {
+              const outcome = error instanceof SessionRuntimeIntentError ? error.outcome : null;
+              if (outcome === "busy") throw new AutomationOperationBusyError();
               // Registry may retain a rejection; never retain tmux stderr or captured content.
-              throw new AutomationRequestError("operation-unavailable");
+              throw new AutomationRequestError(
+                sent || outcome === "unknown"
+                  ? "outcome-unknown"
+                  : noInputRefusal(error)
+                    ? "invalid-target"
+                    : "operation-unavailable",
+              );
             }
           },
         );
-      } catch {
-        throw new AutomationRequestError("operation-unavailable");
+      } catch (error) {
+        if (error instanceof AutomationOperationBusyError) throw new AutomationRequestError("busy");
+        throw error instanceof AutomationRequestError
+          ? error
+          : new AutomationRequestError("operation-unavailable");
       }
       if (result.kind === "read" && !read)
         read = { availability: "replay-unavailable", text: null };

@@ -195,7 +195,7 @@ fn the_replayed_table_paints_what_a_fresh_one_would(cx: &mut TestAppContext) {
     });
     same_as_fresh(&view, cx, "favourites only", |view, _| {
         view.home_filter.as_mut().unwrap().fleet_view =
-            crate::tmux_snapshot::home::fleet_nav::View::Favourites;
+            crate::tmux_snapshot::home::fleet_nav::View::Favorites;
     });
     same_as_fresh(&view, cx, "all sessions again", |view, _| {
         view.home_filter.as_mut().unwrap().fleet_view =
@@ -400,7 +400,7 @@ fn each_input_the_table_reads_moves_its_field_and_the_key(cx: &mut TestAppContex
         case!(composing, |view, _, _| view.marked = "あ".into()),
         case!(view, |view, _, _| {
             view.home_filter.as_mut().unwrap().fleet_view =
-                crate::tmux_snapshot::home::fleet_nav::View::Favourites
+                crate::tmux_snapshot::home::fleet_nav::View::Favorites
         }),
         case!(waiting_only, |view, _, _| {
             view.home_filter.as_mut().unwrap().waiting_only = true

@@ -185,7 +185,7 @@ it("a complete native plan cannot hide later primitive failure", async () => {
 
 it("late proof cannot complete a reused operation ID after timeout and ledger eviction", async () => {
   const r = rig();
-  const timeout = expect(r.result).rejects.toThrow("in time");
+  const timeout = expect(r.result).rejects.toMatchObject({ outcome: "unknown" });
   await vi.waitFor(() => expect(r.execute).toHaveBeenCalledOnce());
   const oldExecution = r.executionId();
   const oldProof = proof(oldExecution);

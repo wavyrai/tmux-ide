@@ -153,7 +153,7 @@ fn agent_rows_stay_still_when_idle_and_show_a_flip_within_a_second() {
     let home_rows = shown.clone().unwrap().1;
     eprintln!("AGENT_HOME_IDLE_START");
     let home_idle = idle(&bridge, secs, shown, home_view);
-    let home_flip = flip(&bridge, "home", &signals, "BLOCKED", home_view);
+    let home_flip = flip(&bridge, "home", &signals, "Needs input", home_view);
 
     // Agent A's session, open: its workspace roster.
     let request = home.request + 1;
@@ -184,7 +184,7 @@ fn agent_rows_stay_still_when_idle_and_show_a_flip_within_a_second() {
     }
     let session_rows = shown.clone().unwrap().1;
     let session_idle = idle(&bridge, secs, shown, session_view);
-    let session_flip = flip(&bridge, "session", &signals, "WORKING", session_view);
+    let session_flip = flip(&bridge, "session", &signals, "Working", session_view);
     eprintln!(
         "AGENT_IDLE {}",
         serde_json::json!({

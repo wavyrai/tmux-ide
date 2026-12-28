@@ -33,20 +33,23 @@ fn pack(c: Hsla) -> u32 {
 
 /// What the chrome's frost and inks depend on, and nothing else: the
 /// background, ink and surface, the sidebar override, the contrast setting
-/// and the 16 ANSI colours. Twenty-one words,
+/// the 16 ANSI colours and the greys a preset names. Twenty-four words,
 /// copied and compared instead of a whole Theme with its 256-colour palette
 /// on every palette() call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ChromeKey([u32; 21]);
+pub(crate) struct ChromeKey([u32; 24]);
 impl ChromeKey {
     pub(crate) fn of(theme: &Theme) -> Self {
-        let mut key = [0; 21];
+        let mut key = [0; 24];
         key[0] = theme.background;
         key[1] = theme.foreground;
         key[2] = theme.surface;
         key[3] = theme.sidebar.unwrap_or(u32::MAX);
         key[4] = u32::from(theme.contrast == crate::contrast::Contrast::High);
-        key[5..].copy_from_slice(&theme.palette[..16]);
+        key[5..21].copy_from_slice(&theme.palette[..16]);
+        if let Some(app) = theme.app {
+            key[21..].copy_from_slice(&[theme.muted, app.second, app.hover]);
+        }
         Self(key)
     }
 }
@@ -125,12 +128,24 @@ pub(crate) fn tiers_at(theme: &Theme, frost: Option<f32>) -> Tiers {
             let three = text - muted >= SPREAD - 0.001;
             let label = if three { (text + muted) / 2. } else { text };
             let icon = least_alpha(theme, &all, icon_target(theme)).unwrap_or(muted);
+            let levels = if three { 3 } else { 2 };
+            // A preset's own three (#1076), moved only as far as the frost
+            // needs; else the theme's ink at three strengths.
+            let read = |ink| crate::contrast::ink(ink, &all, TARGET);
+            let (text, label, muted) = match theme.app {
+                Some(app) => (read(theme.foreground), read(app.second), read(theme.muted)),
+                None => (
+                    ink_at(theme, text),
+                    ink_at(theme, label),
+                    ink_at(theme, muted),
+                ),
+            };
             Tiers {
-                text: ink_at(theme, text),
-                label: ink_at(theme, label),
-                muted: ink_at(theme, muted),
+                text,
+                label,
+                muted,
                 icon: ink_at(theme, icon),
-                levels: if three { 3 } else { 2 },
+                levels,
             }
         }
     };

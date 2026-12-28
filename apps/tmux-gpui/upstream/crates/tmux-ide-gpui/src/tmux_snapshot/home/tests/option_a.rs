@@ -70,18 +70,18 @@ fn a_favicon_decodes_from_its_type_and_bounded_base64_or_not_at_all() {
 fn last_active_reads_like_a_person_says_it() {
     let now = 1_000_000;
     for (ago, said) in [
-        (-5, "now"),
-        (0, "now"),
-        (59, "now"),
+        (-5, "Now"),
+        (0, "Now"),
+        (59, "Now"),
         (60, "1 min ago"),
         (3599, "59 min ago"),
         (3600, "1 h ago"),
         (86_399, "23 h ago"),
-        (86_400, "yesterday"),
-        (172_799, "yesterday"),
+        (86_400, "Yesterday"),
+        (172_799, "Yesterday"),
         (172_800, "2 days ago"),
         (7 * 86_400 - 1, "6 days ago"),
-        (7 * 86_400, "last week"),
+        (7 * 86_400, "Last week"),
         (14 * 86_400, "2 weeks ago"),
     ] {
         assert_eq!(last_active(now, now - ago), said, "{ago} s ago");

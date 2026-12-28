@@ -87,6 +87,8 @@ export function createApplicationGenerationStarter(
     };
   };
   return Object.assign(start, {
+    /** A new value after every open and every cancel, whoever asks for it. */
+    revision: () => startToken,
     cancel() {
       startToken++;
       options.sessionOwner().cancelPending?.();

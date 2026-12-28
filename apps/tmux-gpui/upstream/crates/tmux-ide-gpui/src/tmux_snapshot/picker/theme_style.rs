@@ -1,5 +1,6 @@
 //! Theme picker presentation; selection and persistence remain bridge-owned.
 use super::*;
+use crate::typography::{self, Typeset as _};
 
 pub(super) fn heading(view: &SnapshotView) -> AnyElement {
     let theme = view.theme();
@@ -27,10 +28,10 @@ pub(super) fn heading(view: &SnapshotView) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(crate::lattice::TIGHT))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Appearance"))
+                .child(div().weight(typography::MEDIUM).child("Appearance"))
                 .child(
                     div()
-                        .text_sm()
+                        .typeset(typography::SMALL)
                         .text_color(super::super::design::popover_ink(&theme).muted)
                         .truncate()
                         .child(format!("Applied · {name}{mode}")),
@@ -102,7 +103,9 @@ pub(super) fn row(
             )
         }))
         .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
-        .when(applied, |item| item.child(div().text_xs().child("Applied")))
+        .when(applied, |item| {
+            item.child(div().typeset(typography::SMALL).child("Applied"))
+        })
         .when(enabled, |item| {
             item.on_click(cx.listener(move |view, _, window, cx| {
                 view.choose_picker(target.clone(), window, cx)

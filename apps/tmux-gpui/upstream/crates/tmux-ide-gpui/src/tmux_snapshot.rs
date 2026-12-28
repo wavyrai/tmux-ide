@@ -81,6 +81,7 @@ mod session_history;
 mod session_open;
 mod session_tabs;
 mod shell;
+mod status;
 mod status_notice;
 mod status_presentation;
 mod stream;

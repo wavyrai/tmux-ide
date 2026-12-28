@@ -15,7 +15,17 @@ fn until(bridge: &Bridge, label: &str, limit: Duration, done: impl Fn(&State) ->
     let started = Instant::now();
     let mut last: Option<State> = None;
     loop {
-        assert!(started.elapsed() < limit, "timed out at {label}");
+        assert!(
+            started.elapsed() < limit,
+            "timed out at {label}, last {:?}",
+            last.as_ref().map(|s| (
+                s.request,
+                &s.selected_pane,
+                s.input_ready,
+                s.frame.is_some(),
+                &s.status
+            ))
+        );
         match take(bridge) {
             Some(s) if done(&s) => return s,
             Some(s) => last = Some(s),
@@ -358,5 +368,119 @@ fn a_pane_split_while_the_window_is_inactive_is_there_when_it_is_activated() {
     assert!(
         ready_after.is_some_and(|ms| ms < 1000),
         "the new pane was not there at once after activation: {ready_after:?}"
+    );
+}
+
+/// The `tick-N` numbers the frame shows, from top to bottom. One may follow
+/// typed text in its row.
+fn ticks(state: &State) -> Vec<u64> {
+    let Some(frame) = &state.frame else {
+        return Vec::new();
+    };
+    let view = frame.view();
+    (0..usize::from(view.height()))
+        .filter_map(|y| view.row(y))
+        .filter_map(|cells| {
+            let row: String = cells.iter().map(|cell| cell.symbol.as_str()).collect();
+            row.trim_end().rsplit_once("tick-")?.1.parse().ok()
+        })
+        .collect()
+}
+
+/// Card #1155: the window on screen moves to another session and back, and
+/// the daemon has that session open too. For a moment the window belongs to
+/// both, so the daemon takes the stream's input back and does not offer it
+/// again. The app must ask for it: it takes keys again well before it would
+/// replace a stream that has no input (10 s), and the pane that came back
+/// shows its output with nothing missing or doubled.
+#[test]
+#[ignore = "requires a scratch daemon and a harness that moves a window away and back"]
+fn a_window_moved_to_another_session_and_back_takes_input_again() {
+    let record = std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap();
+    let signals = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_SIGNAL_DIR").unwrap());
+    let (bridge, owner) = start(record.into(), Default::default()).unwrap();
+    let home = until(&bridge, "Home", Duration::from_secs(30), |s| {
+        s.home_phase == HomePhase::Live && s.session_catalog_complete && s.sessions.len() == 2
+    });
+    let mut live = None;
+    // The other session first, so the daemon has both open.
+    let order = [&home.sessions[1], &home.sessions[0]];
+    for (request, session) in (home.request + 1..).zip(order) {
+        let id = session.id.clone();
+        bridge
+            .commands
+            .send(Command::Session { request, id })
+            .unwrap();
+        live = Some(until(&bridge, "session", Duration::from_secs(30), |s| {
+            s.request == request && s.frame.is_some() && s.input_ready && !s.panes.is_empty()
+        }));
+    }
+    let moved = live.unwrap().selected_pane.unwrap();
+    eprintln!(
+        "TOPOLOGY_MOVE_READY {}",
+        serde_json::json!([moved, home.sessions[0].label, home.sessions[1].label])
+    );
+    let back = signals.join("move-done");
+    let started = Instant::now();
+    let mut last: Option<State> = None;
+    while !back.exists() {
+        assert!(started.elapsed() < Duration::from_secs(60), "no move");
+        last = take(&bridge).or(last);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The topology settles: input is back for good, not only until the
+    // daemon has seen the return.
+    let (returned, mut ready_since, mut attempts) = (Instant::now(), None, 0u32);
+    let settled = loop {
+        if let Some(s) = take(&bridge) {
+            attempts = attempts.max(s.reconnect_attempt.unwrap_or(0));
+            last = Some(s);
+        }
+        let ready = last.as_ref().is_some_and(|s| s.input_ready);
+        ready_since = ready.then(|| ready_since.unwrap_or_else(Instant::now));
+        if ready_since.is_some_and(|at| at.elapsed() > Duration::from_secs(2)) {
+            break Some(returned.elapsed().as_millis() - 2000);
+        }
+        if returned.elapsed() > Duration::from_secs(8) {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let mut state = last.unwrap();
+    let typed = settled.is_some() && type_line(&bridge, &state);
+    // The pane that came back is chosen, if the app moved off it.
+    if state.selected_pane.as_ref() != Some(&moved) {
+        bridge
+            .commands
+            .send(Command::Pane {
+                request: state.request + 1,
+                id: moved.clone(),
+            })
+            .unwrap();
+    }
+    state = until(&bridge, "the moved pane", Duration::from_secs(20), |s| {
+        s.selected_pane.as_ref() == Some(&moved) && s.input_ready && !ticks(s).is_empty()
+    });
+    let first = ticks(&state);
+    let shown = until(&bridge, "new output", Duration::from_secs(10), |s| {
+        ticks(s).last() > first.last().map(|n| n + 5).as_ref()
+    });
+    let shown = ticks(&shown);
+    let whole = shown.windows(2).all(|pair| pair[1] == pair[0] + 1);
+    let typed_moved = type_line(&bridge, &state);
+    eprintln!(
+        "TOPOLOGY_LIVE {}",
+        serde_json::json!({
+            "inputAfterReturnMs": settled, "attempts": attempts, "typed": typed,
+            "ticks": [shown.first(), shown.last()], "whole": whole, "typedInMoved": typed_moved,
+        })
+    );
+    owner.shutdown().unwrap();
+    assert!(settled.is_some(), "no input 8 s after the window came back");
+    assert_eq!(attempts, 0, "the stream was replaced");
+    assert!(typed && typed_moved, "typing did not land");
+    assert!(
+        whole,
+        "output of the moved pane is missing or doubled: {shown:?}"
     );
 }

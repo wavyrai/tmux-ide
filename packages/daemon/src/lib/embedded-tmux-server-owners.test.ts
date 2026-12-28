@@ -64,6 +64,30 @@ describe("embedded owner initialization cleanup", () => {
     expect(() => embedded.owners.current(scope)).toThrow("disposed");
     expect(dispose).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    ["a server it had", true],
+    ["one it never saw", false],
+  ])("calls the default removed after %s left the list: %s", async (_label, seen) => {
+    if (!seen) mocks.probe.mockResolvedValue({ failure: "no-server" });
+    const embedded = await createEmbeddedTmuxServerOwners({
+      environmentId: "00000000-0000-4000-8000-000000000001",
+      defaultAuthority: {
+        executablePath: "/fixture/tmux",
+        socketSelector: { kind: "path", path: "/fixture/socket" },
+      },
+      defaultGeneration: "00000000-0000-4000-8000-000000000002",
+      expectedDefaultProofDigest: seen ? "verified" : null,
+      defaultOwner: { dispose: async () => {} } as Parameters<
+        typeof createEmbeddedTmuxServerOwners
+      >[0]["defaultOwner"],
+      stateDirectory: "/fixture",
+      webSocketBaseUrl: "ws://localhost:1234",
+    });
+    expect(embedded.defaultRemoved).toBe(false);
+    await embedded.owners.remove(embedded.owners.registrations()[0]!.serverId);
+    expect(embedded.defaultRemoved).toBe(seen);
+    await embedded.dispose();
+  });
   it("retires the default exactly once if evidence scope initialization fails before adoption", async () => {
     const dispose = vi.fn(async () => {});
     const failure = new Error("inventory initialization failed");

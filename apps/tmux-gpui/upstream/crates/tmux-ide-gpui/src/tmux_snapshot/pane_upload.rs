@@ -7,6 +7,7 @@
 //! already here. Text paste is unchanged. Every failure says so in the pane;
 //! nothing is dropped silently.
 use super::{SnapshotView, browser::NativeOwner, keys};
+use crate::typography::{self, Typeset as _};
 use gpui::{
     AnyElement, ClipboardEntry, ClipboardItem, Context, Image, ImageFormat, Pixels, Point, div,
     prelude::*, px,
@@ -434,7 +435,7 @@ impl SnapshotView {
                         .py(px(crate::lattice::GAP))
                         .rounded_full()
                         .text_color(ink)
-                        .text_size(px(bezel_theme::TextStyle::Callout.size()))
+                        .typeset(typography::SMALL)
                         .children(super::design::ink_probe(|| "upload-notice".into()))
                         .child(words)
                         .surface(

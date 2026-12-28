@@ -174,10 +174,10 @@ fn the_keyboard_row_stays_built_off_screen(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_new_view_of_the_table_is_measured_again(cx: &mut TestAppContext) {
     let (view, cx, _receiver) = open(cx, 100);
-    // Favourites: rows 0, 7, 14, …, 98, in order, all near the top.
+    // Favorites: rows 0, 7, 14, …, 98, in order, all near the top.
     cx.update(|window, cx| {
         view.update(cx, |v, _| {
-            v.home_filter.as_mut().unwrap().fleet_view = fleet_nav::View::Favourites;
+            v.home_filter.as_mut().unwrap().fleet_view = fleet_nav::View::Favorites;
         });
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);

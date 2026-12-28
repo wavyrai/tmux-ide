@@ -4,6 +4,7 @@
 use super::SnapshotView;
 use super::controls::{self, ButtonStyle};
 use super::menu_bar::APP_NAME;
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 use std::sync::{Arc, LazyLock};
 
@@ -220,7 +221,6 @@ impl SnapshotView {
     }
 
     pub(super) fn about_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use bezel_theme::{TextStyle, Typeset as _};
         use bezel_ui::widgets::{Buttons as _, Content as _};
         let about = self.about.as_ref()?;
         let theme = self.theme();
@@ -258,7 +258,7 @@ impl SnapshotView {
                 .flex()
                 .items_center()
                 .px(px(crate::lattice::INSET))
-                .text_style(TextStyle::Callout)
+                .typeset(typography::LABEL.medium())
                 .text_color(bezel.accent)
                 .child(label)
         };
@@ -274,11 +274,11 @@ impl SnapshotView {
                 .text_center()
                 .child(
                     div()
-                        .text_style(TextStyle::Caption)
+                        .typeset(typography::SMALL)
                         .text_color(muted)
                         .child(label),
                 )
-                .child(div().text_style(TextStyle::Callout).child(value))
+                .child(div().typeset(typography::LABEL).child(value))
         };
         let card = super::design::dialog_card(&bezel)
             .id("about-card")
@@ -293,13 +293,13 @@ impl SnapshotView {
             .gap(px(crate::lattice::INSET))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(img(ICON.clone()).size(px(64.)))
-            .child(bezel_ui::popover::dialog_title(&bezel, APP_NAME).text_style(TextStyle::Title2))
+            .child(crate::tmux_snapshot::design::dialog_title(&bezel, APP_NAME))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(crate::lattice::GAP))
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(muted)
                     .child(
                         div()
@@ -312,6 +312,7 @@ impl SnapshotView {
                     .children(native.channel.map(|channel| {
                         bezel
                             .badge(channel)
+                            .typeset(typography::SMALL)
                             .text_color(muted)
                             .debug_selector(|| "about-channel".into())
                     })),

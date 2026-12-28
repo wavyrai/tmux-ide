@@ -109,7 +109,10 @@ pub(super) fn rows(state: &browser::State) -> Vec<Row> {
                 .panes
                 .iter()
                 .filter(|p| p.window_id.as_ref() == Some(&window.id))
-                .map(|pane| pane_row(state, &session, pane)),
+                .map(|pane| Row {
+                    nested: windows.len() > 1,
+                    ..pane_row(state, &session, pane)
+                }),
         );
     }
     // Panes the topology has not placed in a window yet.

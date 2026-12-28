@@ -353,3 +353,57 @@ fn enter_on_switch_machine_sends_exactly_one_command(cx: &mut TestAppContext) {
     assert_eq!(commands.len(), 1, "{:?}", commands.len());
     assert!(matches!(commands[0], browser::Command::Machines { .. }));
 }
+
+/// The keyboard's outline in the sidebar shows over the frost, whatever the
+/// desktop: moved from the panes' grey where that is too faint (#1076).
+#[gpui::test]
+fn the_keyboards_outline_shows_on_the_frosted_sidebar(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::{appearance::Appearance, design};
+    #[derive(serde::Deserialize)]
+    struct Preset {
+        id: String,
+        dark: crate::tmux_snapshot::appearance::Colors,
+    }
+    let presets: Vec<Preset> =
+        serde_json::from_str(include_str!("../appearance/catalog.json")).unwrap();
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
+    let mut moved = 0;
+    for Preset { id, dark } in presets {
+        let appearance = Appearance {
+            selected: "preset".into(),
+            system: crate::tmux_snapshot::appearance::System::Dark,
+            theme: dark,
+            options: Vec::new(),
+            error: None,
+            light: crate::tmux_snapshot::appearance::native::DEFAULT_LIGHT.into(),
+            dark: crate::tmux_snapshot::appearance::native::DEFAULT_DARK.into(),
+        };
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.browser_state.appearance = Some(appearance);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("ctrl-g tab");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let theme = view.read_with(cx, |view, _| view.theme());
+        let panes = design::palette(&theme).ring;
+        let want: Hsla = rgb(design::row_mark(&theme, u32::from(Rgba::from(panes)) >> 8)).into();
+        moved += usize::from(want != panes);
+        let left = cx.debug_bounds("tmux-sidebar-footer-left").unwrap();
+        let drawn = cx.update(|window, _| {
+            let left = left.scale(window.scale_factor());
+            let quads = window.painted_quads().into_iter();
+            quads
+                .filter(|quad| left.intersects(&quad.bounds) && quad.border_widths.top.0 > 0.)
+                .map(|quad| quad.border_color)
+                .filter(|color| !color.is_transparent())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(drawn, [want], "{id}");
+        cx.simulate_keystrokes("escape");
+    }
+    assert!(moved > 0, "in some theme the panes' grey is too faint here");
+}

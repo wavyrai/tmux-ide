@@ -104,6 +104,94 @@ fn only_needs_input_wears_the_pill(cx: &mut TestAppContext) {
     }
 }
 
+/// A window's name and its pane's are often the same word. The pane starts a
+/// step further in and its ink is stronger, so they don't read as one row
+/// twice. With one window there is no such row, and panes keep their place.
+#[gpui::test]
+fn panes_stand_inside_their_window(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::design;
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
+    cx.simulate_resize(size(px(640.), px(400.)));
+    let mut show = |windows: &[&str]| {
+        view.update(cx, |view, cx| {
+            let panes = windows.iter().map(|name| browser::Choice {
+                window_id: Some((*name).into()),
+                window_label: Some((*name).into()),
+                ..choice(&format!("pane-{name}"), name)
+            });
+            view.browser_state.panes = panes.collect();
+            view.browser_state.selected_pane = None;
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            cx.set_global(design::InkProbes::default());
+            window.draw(cx).clear(cx);
+        });
+        let left = [1, 2, 3, 4].map(|row| {
+            let name = format!("tmux-sidebar-label-{row}");
+            cx.debug_bounds(name.leak()).map(|label| label.left())
+        });
+        (
+            left,
+            cx.update(|_, cx| cx.global::<design::InkProbes>().0.clone()),
+        )
+    };
+    // Row 0 is the project; with one window its pane is next.
+    let (one, _) = show(&["editor"]);
+    let place = one[0].unwrap();
+    let (two, inks) = show(&["editor", "tests"]);
+    let inside = place + px(lattice::BLOCK);
+    assert_eq!(two, [place, inside, place, inside].map(Some));
+    let theme = view.read_with(cx, |view, _| view.theme());
+    let (muted, label) = (design::row_ink(&theme).1, design::row_label(&theme));
+    assert_ne!(muted, label);
+    assert_eq!(inks["sidebar-label-1"], rgb(muted).into());
+    assert_eq!(inks["sidebar-label-2"], rgb(label).into());
+}
+
+/// A sidebar row says its agent's state in a word, in that state's own colour
+/// (#1076): blue for working and for nothing else.
+#[gpui::test]
+fn each_state_is_a_word_in_its_own_colour(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::{design, status::Status};
+    for (status, word, tone) in [
+        ("WORKING", "Working", Status::Working),
+        ("DONE", "Done", Status::Done),
+        ("FAILED", "Failed", Status::Failed),
+    ] {
+        let (sender, _receiver) = mpsc::sync_channel(64);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            cx.set_global(design::TextProbes::default());
+            cx.set_global(design::InkProbes::default());
+            let mut view = make_view(window, cx, sender);
+            view.browser_state.workspace_agents = Some(
+                serde_json::from_value(serde_json::json!({"sessionId":"session-a","revision":1,
+                    "phase":"live","rows":[{"key":"agent","sessionId":"session-a","paneId":"pane-a",
+                    "name":"Claude","sessionLabel":"x","harness":"claude-code","status":status,
+                    "attention":false,"available":true}],"observedSessions":1,
+                    "totalSessions":1,"truncatedSessions":0,"truncatedRows":0,"note":null}))
+                .unwrap(),
+            );
+            view
+        });
+        cx.simulate_resize(size(px(640.), px(400.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let said = cx.update(|_, cx| cx.global::<design::TextProbes>().0.clone());
+        assert_eq!(said.get("agent-word-Sidebar").unwrap(), word);
+        let want: Hsla = view.read_with(cx, |v, _| {
+            let theme = v.theme();
+            rgb(design::row_text(&theme, tone.color(&theme))).into()
+        });
+        let inks = cx.update(|_, cx| cx.global::<design::InkProbes>().0.clone());
+        assert_eq!(inks["agent-glyph-Sidebar"], want, "{status}");
+        // As far from a spinner as from a dot.
+        let mark = cx.debug_bounds("state-mark").unwrap();
+        let gap = cx.debug_bounds("state-word").unwrap().left() - mark.right();
+        assert_eq!(gap, px(lattice::TIGHT), "{status}");
+    }
+}
+
 /// What a screen reader is told about each kind of row (#746).
 #[gpui::test]
 fn rows_tell_a_screen_reader_their_role_label_and_selection(cx: &mut TestAppContext) {

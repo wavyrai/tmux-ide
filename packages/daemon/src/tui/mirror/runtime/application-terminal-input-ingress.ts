@@ -276,6 +276,7 @@ export function createApplicationTerminalInputIngress(
         return result;
       };
       return Object.assign(start, {
+        revision: starter.revision,
         cancel() {
           cancelInteractionInput();
           pending.dispose();

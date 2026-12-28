@@ -195,6 +195,69 @@ const palettes = {
     selected: "#cdb796",
     selectedText: "#211810",
   },
+  // The app is grey and colour says what an agent is doing (#1076). The Mac
+  // app draws `app` itself; its 16 terminal colours are the built-in dark or
+  // light theme's, on the preset's own background.
+  "neutral-dark": {
+    name: "Neutral Dark",
+    bg: "#1a1a1b",
+    panel: "#111112",
+    border: "#2f2f30",
+    borderFocused: "#68a8ff",
+    text: "#e6e6e3",
+    textDim: "#adada9",
+    textQuiet: "#92928e",
+    textBright: "#ffffff",
+    textMuted: "#92928e",
+    positive: "#62d49a",
+    negative: "#ff6475",
+    neutral: "#92928e",
+    warning: "#f0bd5c",
+    link: "#62d9e8",
+    info: "#62b9ff",
+    cardBorder: "#2f2f30",
+    header: "#202021",
+    selected: "#333335",
+    selectedText: "#e6e6e3",
+    terminalColors: "dark",
+    app: {
+      second: "#adada9",
+      hover: "#202021",
+      selected: "#262627",
+      button: "#ececea",
+      onButton: "#161616",
+    },
+  },
+  neutral: {
+    name: "Neutral",
+    bg: "#fdfdfc",
+    panel: "#f3f3f2",
+    border: "#e4e4e3",
+    borderFocused: "#1769d2",
+    text: "#1c1c1b",
+    textDim: "#51514e",
+    textQuiet: "#666663",
+    textBright: "#09090d",
+    textMuted: "#666663",
+    positive: "#18764b",
+    negative: "#b42334",
+    neutral: "#666663",
+    warning: "#8d5c00",
+    link: "#006c7a",
+    info: "#1769d2",
+    cardBorder: "#e4e4e3",
+    header: "#ededeb",
+    selected: "#dcdcda",
+    selectedText: "#1c1c1b",
+    terminalColors: "light",
+    app: {
+      second: "#51514e",
+      hover: "#ededeb",
+      selected: "#e4e4e2",
+      button: "#1f1f1e",
+      onButton: "#fafaf9",
+    },
+  },
   // tmux-ide's own pair (#746): warm and low in contrast, with one accent.
   // Warning is the accent, so "needs input" (ANSI yellow) is the only accented
   // state; link and info keep the terminal's blue and cyan distinct.
@@ -515,7 +578,7 @@ export const VISUAL_THEME_PRESETS: readonly VisualThemeDocumentV1[] = Object.ent
         text: {
           primary: color(p.text),
           secondary: color(p.textDim),
-          muted: color(p.textDim),
+          muted: color("textQuiet" in p ? p.textQuiet : p.textDim),
           bright: color(p.textBright),
           // A preset may name its own link and info hues (ANSI blue and cyan);
           // otherwise both follow the focused border.
@@ -550,6 +613,30 @@ export const VISUAL_THEME_CARD_BORDERS: Readonly<Record<string, string>> = Objec
     Object.entries(palettes).flatMap(([id, p]) => ("cardBorder" in p ? [[id, p.cardBorder]] : [])),
   ),
 );
+/** Greys the Mac app draws exactly, for the presets that name them (#1076). */
+export interface VisualThemeAppColors {
+  /** Second text, between the text and the quiet text. */
+  readonly second: string;
+  readonly hover: string;
+  readonly selected: string;
+  readonly button: string;
+  readonly onButton: string;
+}
+export const VISUAL_THEME_APP_COLORS: Readonly<Record<string, VisualThemeAppColors>> =
+  Object.freeze(
+    Object.fromEntries(
+      Object.entries(palettes).flatMap(([id, p]) => ("app" in p ? [[id, p.app]] : [])),
+    ),
+  );
+/** Presets whose terminal colours 1 to 15 are a built-in theme's (#1076). */
+export const VISUAL_THEME_TERMINAL_COLORS: Readonly<Record<string, "dark" | "light">> =
+  Object.freeze(
+    Object.fromEntries(
+      Object.entries(palettes).flatMap(([id, p]) =>
+        "terminalColors" in p ? [[id, p.terminalColors]] : [],
+      ),
+    ),
+  );
 export function findVisualThemePreset(id: unknown): VisualThemeDocumentV1 | undefined {
   return typeof id === "string" ? VISUAL_THEME_PRESETS.find((p) => p.id === id) : undefined;
 }

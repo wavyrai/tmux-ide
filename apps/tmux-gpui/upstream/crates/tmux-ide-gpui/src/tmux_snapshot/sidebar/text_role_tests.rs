@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! The sidebar row's text on Bezel's type ladder: the geometry it lays out
+//! The sidebar row's text on the app's text styles: the geometry it lays out
 //! and the ink every role paints.
 use super::*;
 use crate::tmux_snapshot::{
@@ -46,7 +46,7 @@ pub(super) fn catalog() -> Vec<(String, Appearance)> {
             (name, appearance)
         })
         .collect();
-    assert_eq!(variants.len(), 54, "27 presets, two variants each");
+    assert_eq!(variants.len(), 58, "29 presets, two variants each");
     variants
 }
 
@@ -160,11 +160,22 @@ fn row_geometry_holds_at_the_default_text_size(cx: &mut TestAppContext) {
     let rows: Vec<f32> = (0..6)
         .map(|index| height(cx, format!("tmux-sidebar-row-{index}")))
         .collect();
-    assert_eq!(rows, [45.5, 30.0, 30.0, 44.0, 45.5, 61.5]);
+    assert_eq!(rows, [46.0, 30.0, 30.0, 46.0, 46.0, 62.0]);
     // A row's label starts after its padding, its icon and the gap.
     let row = cx.debug_bounds("tmux-sidebar-row-2").unwrap();
     let label = cx.debug_bounds("tmux-sidebar-label-2").unwrap();
     assert_eq!(label.left() - row.left(), px(8. + 16. + 8.));
+}
+
+/// Project and machine names are medium, everything under them regular, at
+/// one size (#1132).
+#[test]
+fn only_projects_and_machines_are_medium() {
+    use crate::typography::TEXT;
+    assert_eq!(style(Kind::Heading), TEXT.medium());
+    assert_eq!(style(Kind::Machine), TEXT.medium());
+    assert_eq!(style(Kind::Window), TEXT);
+    assert_eq!(style(Row::default().kind), TEXT);
 }
 
 /// Each text role a row paints (label, count, activity summary) is the row

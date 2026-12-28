@@ -481,7 +481,7 @@ impl SnapshotView {
             }
             Target::Cancel => {
                 session.form = None;
-                session.note = Some("Cancelled.".into());
+                session.note = Some("Canceled.".into());
                 self.clear_plugin_search(cx);
                 self.refresh_picker(cx);
             }

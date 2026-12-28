@@ -256,6 +256,16 @@ describe("production OpenTUI v2 data path", () => {
     expect(applicationRootSource).toContain("if (ownedEpoch !== sessionOwnerEpoch) return;");
   });
 
+  it("ends the search for the session named at startup at any input or navigation (#1152)", () => {
+    for (const wiring of [
+      "onCleanup(observePersonInput(renderer, machines.notePersonInput));",
+      "openRevision: startGeneration.revision,",
+      "overlayOpen: () => overlayOpen(),",
+      "surface: activeSurface,",
+    ])
+      expect(applicationRootSource).toContain(wiring);
+  });
+
   it("keeps the production root reviewable as a small renderer client", () => {
     // Includes the one root-owned keyboard/paste ingress and the three-line
     // composition seam for shared receipt presence, copy feedback, and link/activity callbacks
@@ -278,7 +288,8 @@ describe("production OpenTUI v2 data path", () => {
     // Three composition lines prepare the lazy tour before renderer creation;
     // loading and persistence remain in the dedicated guided-tour owners.
     // Named-agent dialog ownership adds one composition prop; its state and IO stay outside the root.
-    expect(applicationRootSource.trim().split(/\r?\n/u).length).toBeLessThanOrEqual(694);
+    // Five lines let the search for the session named at startup end at any input or navigation (#1152).
+    expect(applicationRootSource.trim().split(/\r?\n/u).length).toBeLessThanOrEqual(699);
     // Component leaves are reviewable presentation modules, not authority/data-path
     // owners. Their import boundary is enforced by production-design-system-contract;
     // retain the original budget for the runtime and authority graph itself.
