@@ -55,6 +55,7 @@ import {
   type SessionChannelOptions,
 } from "./session-channel.ts";
 import type { TextReads } from "./capture-hook.ts";
+import { TmuxCellWidths } from "../cells/tmux-cell-widths.ts";
 import type { TrustedMirrorSessionInventory } from "./trusted-inventory.ts";
 import type { InputAction } from "../protocol/input-coalescer.ts";
 import type { NativeGridReadResult } from "./native-grid-reader.ts";
@@ -204,6 +205,8 @@ const OWNERSHIP_RETRY_MS = [100, 250, 500, 1_000] as const;
 export class MirrorService {
   private readonly opts: MirrorServiceOptions;
   private readonly channels = new Map<string, ChannelEntry>();
+  /** #1157: the width of characters as this service's tmux server counts them. */
+  readonly cellWidths = new TmuxCellWidths();
   private readonly textReads = new Map<string, TextReads>();
   private readonly sharedWindows = new SharedWindowIndex<SessionChannel>();
   private readonly channelSessions = new Map<SessionChannel, string>();
@@ -958,6 +961,7 @@ export class MirrorService {
           },
           historyLines: this.opts.historyLines,
           textReads: this.textReadsOf(session),
+          cellWidths: this.cellWidths,
           internalReadHookEmission: this.opts.internalReadHookEmission,
           generatePaneId: this.opts.generatePaneId,
           generateWindowId: this.opts.generateWindowId,

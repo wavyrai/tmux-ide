@@ -1,3 +1,4 @@
+import { GUESSED_CELL_WIDTHS } from "../cells/tmux-cell-widths.ts";
 import {
   isNativeBootstrapCapture,
   type NativeGridCapture,
@@ -8,7 +9,6 @@ import { projectNativeGridRow } from "../mirror/native-grid-projection.ts";
 import type { MirrorObservedTerminalModes } from "../mirror/events.ts";
 import { Terminal } from "@tmux-ide/xterm-headless";
 import { withXtermErrors } from "./xterm-unexpected-error.ts";
-import { Unicode11Addon } from "@xterm/addon-unicode11";
 import type {
   TerminalReplicaCell,
   TerminalReplicaColor,
@@ -86,9 +86,8 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
       // It would print parser state to the daemon's log for every malformed byte.
       logLevel: "off",
       allowProposedApi: true,
+      tmuxCellWidths: options.cellWidths ?? GUESSED_CELL_WIDTHS,
     });
-    this.#terminal.loadAddon(new Unicode11Addon());
-    this.#terminal.unicode.activeVersion = "11";
     this.#terminal.buffer.onBufferChange((buffer) => {
       // A normal→alternate→normal round trip can occur within one write.
       // Its scroll notifications are not normal-history append operations.

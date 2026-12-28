@@ -149,6 +149,7 @@ export interface SessionRuntimeStageSpan {
       | "history-gap"
       | "geometry"
       | "native-recapture"
+      | "cell-widths"
       | "capture-retry"
       | "backpressure"
       | "parser-behind"

@@ -1,0 +1,204 @@
+import { TWO_CELLS, ZERO_CELLS } from "./tmux-cell-width-table.ts";
+
+/**
+ * The cells a character takes, as the tmux that owns the grid counts them (#1157).
+ *
+ * That depends on the server: its Unicode version, its exceptions and the user's
+ * `codepoint-widths`. So the table is a first guess, and tmux is asked about every
+ * character a pane really prints, once per connection. When it answers something
+ * else, the panes that printed the character are read from tmux again.
+ */
+export interface TmuxCellWidthReader {
+  /** Cells for a code point from U+007F: 0, 1 or 2. */
+  width(codepoint: number): number;
+  /** tmux's variation-selector-always-wide: U+FE0F makes its character two cells wide. */
+  readonly selectorAlwaysWide: boolean;
+}
+
+/** Sends one command to the server and returns its reply lines. */
+export type AskTmux = (command: string) => Promise<readonly string[]>;
+
+/** Planes 0 to 3. Above them are only private use, tags and variation selectors. */
+const TABLE_SIZE = 0x40000;
+const FIRST = 0xa0;
+const WIDTH = 3;
+/** tmux has been asked, or needs no asking. */
+const KNOWN = 4;
+const BATCH = 128;
+const SELECTOR = 0xfe0f;
+/** Read with the identity of a new connection, so a pane starts with it. */
+export const SELECTOR_OPTION = "#{variation-selector-always-wide}";
+
+let guesses: Uint8Array | null = null;
+const highZero: [number, number][] = [];
+
+function fill(table: Uint8Array, entries: string, width: number): void {
+  let at = 0;
+  for (const entry of entries.split(" ")) {
+    const [distance, more = "0"] = entry.split("+") as [string, string?];
+    const start = at + Number.parseInt(distance, 16);
+    at = start + Number.parseInt(more, 16);
+    if (start < TABLE_SIZE) table.fill(width, start, Math.min(at + 1, TABLE_SIZE));
+    else if (width === 0) highZero.push([start, at]);
+  }
+}
+
+function guessTable(): Uint8Array {
+  if (guesses) return guesses;
+  guesses = new Uint8Array(TABLE_SIZE).fill(1);
+  fill(guesses, ZERO_CELLS, 0);
+  fill(guesses, TWO_CELLS, 2);
+  // Controls never reach a cell.
+  guesses.fill(KNOWN, 0, FIRST);
+  return guesses;
+}
+
+/** What the table says without asking any server. */
+export function guessedCellWidth(codepoint: number): number {
+  if (codepoint < TABLE_SIZE) return guessTable()[codepoint]! & WIDTH;
+  return highZero.some(([start, end]) => codepoint >= start && codepoint <= end) ? 0 : 1;
+}
+
+/** For a parser without a server: tests and recorded output. */
+export const GUESSED_CELL_WIDTHS: TmuxCellWidthReader = {
+  width: guessedCellWidth,
+  selectorAlwaysWide: true,
+};
+
+interface Reader extends TmuxCellWidthReader {
+  readonly corrected: () => void;
+}
+
+/** One tmux server's widths, shared by its panes. */
+export class TmuxCellWidths {
+  #table = Uint8Array.from(guessTable());
+  #high = new Map<number, number>();
+  #selectorAlwaysWide = true;
+  #server: string | null = null;
+  /** Open control connections to that server; any of them can answer. */
+  readonly #connections = new Set<{ readonly send: AskTmux }>();
+  #asking = false;
+  /** Characters to ask about, and who printed them. */
+  #unasked = new Map<number, Set<Reader>>();
+
+  /**
+   * A control connection to `server` is open; it answers until `disconnected`.
+   * Options can have changed since the last one, so everything is asked again.
+   */
+  connected(
+    server: string,
+    selectorOption: string | undefined,
+    send: AskTmux,
+  ): { disconnected(): void } {
+    if (this.#server !== server) {
+      this.#server = server;
+      this.#connections.clear();
+      this.#table = Uint8Array.from(guessTable());
+      this.#high.clear();
+    } else {
+      for (let code = FIRST; code < TABLE_SIZE; code++) this.#table[code]! &= WIDTH;
+      for (const [code, value] of this.#high) this.#high.set(code, value & WIDTH);
+    }
+    this.#setSelector(selectorOption);
+    const connection = { send };
+    this.#connections.add(connection);
+    this.#flush();
+    return { disconnected: () => void this.#connections.delete(connection) };
+  }
+
+  /** The widths for one pane. `corrected` runs when tmux gave another answer than the pane got. */
+  reader(corrected: () => void): TmuxCellWidthReader & { close(): void } {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const widths = this;
+    const reader: Reader & { close(): void } = {
+      corrected,
+      width(codepoint) {
+        if (codepoint < TABLE_SIZE) {
+          const value = widths.#table[codepoint]!;
+          if ((value & KNOWN) === 0) widths.#note(codepoint, reader);
+          return value & WIDTH;
+        }
+        const value = widths.#high.get(codepoint) ?? guessedCellWidth(codepoint);
+        if ((value & KNOWN) === 0) widths.#note(codepoint, reader);
+        return value & WIDTH;
+      },
+      get selectorAlwaysWide() {
+        return widths.#selectorAlwaysWide;
+      },
+      close() {
+        for (const [code, readers] of widths.#unasked)
+          if (readers.delete(reader) && readers.size === 0) widths.#unasked.delete(code);
+      },
+    };
+    return reader;
+  }
+
+  #note(codepoint: number, reader: Reader): void {
+    let readers = this.#unasked.get(codepoint);
+    if (!readers) {
+      this.#unasked.set(codepoint, (readers = new Set()));
+      this.#flush();
+    }
+    readers.add(reader);
+  }
+
+  #flush(): void {
+    if (this.#asking || this.#connections.size === 0 || this.#unasked.size === 0) return;
+    this.#asking = true;
+    // After the output now being parsed: ask for all its new characters at once.
+    setImmediate(() => void this.#askNext());
+  }
+
+  async #askNext(): Promise<void> {
+    const [connection] = this.#connections;
+    const batch = [...this.#unasked].slice(0, BATCH);
+    try {
+      if (!connection || batch.length === 0) return;
+      const format = batch
+        .map(([code]) => `#{w:#{l:${String.fromCodePoint(code)}}}`)
+        .concat(SELECTOR_OPTION)
+        .join(" ");
+      const reply = (await connection.send(`display-message -p '${format}'`))[0]?.split(" ") ?? [];
+      // Another server answers for itself.
+      if (!this.#connections.has(connection)) return;
+      if (reply.length !== batch.length + 1) throw new Error("tmux gave no character widths");
+      const wrong = new Set<Reader>();
+      batch.forEach(([code, readers], index) => {
+        this.#unasked.delete(code);
+        const width = Number(reply[index]);
+        const valid = width === 0 || width === 1 || width === 2;
+        const before = this.#stored(code) & WIDTH;
+        this.#store(code, (valid ? width : before) | KNOWN);
+        if (valid && width !== before) for (const reader of readers) wrong.add(reader);
+        if (code === SELECTOR && this.#setSelector(reply.at(-1)))
+          for (const reader of readers) wrong.add(reader);
+      });
+      for (const reader of wrong) reader.corrected();
+    } catch {
+      // The connection is going away; the next one asks again.
+      if (connection) this.#connections.delete(connection);
+    } finally {
+      this.#asking = false;
+      this.#flush();
+    }
+  }
+
+  /** True when the option changed. A tmux without it always widens. */
+  #setSelector(value: string | undefined): boolean {
+    const wide = value?.trim() !== "0";
+    if (wide === this.#selectorAlwaysWide) return false;
+    this.#selectorAlwaysWide = wide;
+    return true;
+  }
+
+  #stored(code: number): number {
+    return code < TABLE_SIZE
+      ? this.#table[code]!
+      : (this.#high.get(code) ?? guessedCellWidth(code));
+  }
+
+  #store(code: number, value: number): void {
+    if (code < TABLE_SIZE) this.#table[code] = value;
+    else this.#high.set(code, value);
+  }
+}
