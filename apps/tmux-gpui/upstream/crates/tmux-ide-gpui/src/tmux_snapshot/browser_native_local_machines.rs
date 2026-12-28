@@ -72,6 +72,12 @@ impl Gate {
         }
     }
 }
+/// The way to a saved machine.
+#[cfg(unix)]
+fn saved_source(profile: &herdr_client::tmux_daemon::SavedMachine) -> Result<CatalogSource, Error> {
+    CatalogSource::saved(&profile.ssh_target, profile.expected_environment_id.clone())
+        .map_err(|_| Error::Invalid("invalid saved SSH destination"))
+}
 impl Local {
     pub(super) fn add_machine(&mut self, request: u64, target: String) -> Result<(), Error> {
         let refreshing = matches!(self.stage, Some(Stage::Machines { change: None }));
@@ -105,9 +111,7 @@ impl Local {
             (!persisted).then(|| "Machine could not be saved; connected for this run only.".into());
         #[cfg(unix)]
         {
-            let target = herdr_client::tmux_ssh::SshTarget::parse(&profile.ssh_target)
-                .map_err(|_| Error::Invalid("invalid saved SSH destination"))?;
-            let source = CatalogSource::remote(target, profile.expected_environment_id.clone());
+            let source = saved_source(&profile)?;
             self.switch_source(
                 self.state.request,
                 source,
@@ -179,9 +183,7 @@ impl Local {
         };
         #[cfg(unix)]
         {
-            let target = herdr_client::tmux_ssh::SshTarget::parse(&profile.ssh_target)
-                .map_err(|_| Error::Invalid("invalid saved SSH destination"))?;
-            let source = CatalogSource::remote(target, profile.expected_environment_id.clone());
+            let source = saved_source(&profile)?;
             self.switch_source(
                 self.state.request,
                 source,

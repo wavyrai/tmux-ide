@@ -27,6 +27,11 @@ tungstenite.workspace = true
 url.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
+[features]
+# A second kind of way to a machine, for tests (src/tmux_daemon/route.rs). Only
+# dev-dependencies turn it on; no app build has it.
+test-route = []
+
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 
