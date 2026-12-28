@@ -13,7 +13,7 @@
  */
 
 import { hasSession as hasSessionDefault } from "@tmux-ide/tmux-bridge";
-import { launch as launchDefault } from "../../../launch.ts";
+import { launchProject as launchDefault } from "../../../lib/project-start.ts";
 import { activateProject as activateProjectDefault } from "../../../lib/active-projects.ts";
 import { assertValidCwd, TerminalCwdError } from "../../../server/pty-bridge.ts";
 import type { Stats } from "node:fs";

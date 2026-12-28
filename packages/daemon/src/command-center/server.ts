@@ -45,8 +45,13 @@ import {
 } from "../widgets/lib/pane-comms.ts";
 import { resolvePane } from "../send.ts";
 import { getSessionState, killSession, stopSessionMonitor } from "@tmux-ide/tmux-bridge";
-import { launch } from "../launch.ts";
-import { restart } from "../restart.ts";
+import { IdeError } from "../lib/errors.ts";
+import {
+  alreadyStarting,
+  launchProject,
+  projectIsStarting,
+  restartProject,
+} from "../lib/project-start.ts";
 import { writeConfig } from "../lib/yaml-io.ts";
 import { resolveConfig } from "../lib/resolved-config.ts";
 import { resolveProjectConfigContext } from "../lib/config-context.ts";
@@ -1737,23 +1742,28 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
   });
 
+  const startStatus = (error: unknown) =>
+    error instanceof IdeError && error.code === "PROJECT_STARTING" ? 409 : 500;
+
   // Restart and launch run in this process, like project.restart: a child
   // command would choose a tmux server by itself (#1150).
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
+    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     try {
-      await restart(session.dir, { json: false, attach: false });
+      await restartProject(session.dir, { json: false, attach: false });
       return c.json({ ok: true, session: name, status: "restarted" });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return c.json({ error: "Restart failed", detail: message }, 500);
+      return c.json({ error: "Restart failed", detail: message }, startStatus(err));
     }
   });
 
   app.post("/api/project/:name/launch", async (c) => {
     const name = c.req.param("name");
+    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
@@ -1764,11 +1774,11 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
 
     try {
-      await launch(session.dir, { json: false, attach: false });
+      await launchProject(session.dir, { json: false, attach: false });
       return c.json({ ok: true, session: name, status: "launched" });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      return c.json({ error: "Launch failed", detail: message }, 500);
+      return c.json({ error: "Launch failed", detail: message }, startStatus(err));
     }
   });
 

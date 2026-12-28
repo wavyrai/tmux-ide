@@ -16,12 +16,23 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { registerProject } from "../project-registry.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
 
+import { watchEventLoop } from "./event-loop-gap.ts";
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
+// The guard keeps named sockets in its own directory, not in /tmp/tmux-<uid>.
+const guarded = vi.hoisted(() => ({ directory: "" }));
+guarded.directory = join(dirname(executable), `tmux-${process.getuid!()}`);
+vi.mock("../tmux-server-registration.ts", async (original) => ({
+  ...(await original<typeof import("../tmux-server-registration.ts")>()),
+  tmuxSelectorSocketPath: (selector: { kind: string; path?: string; name?: string }) =>
+    selector.path ?? `${guarded.directory}/${selector.name}`,
+}));
 const BUILT_CLI = fileURLToPath(new URL("../../../../../bin/cli.js", import.meta.url));
 const NAME = "twin";
 
@@ -39,6 +50,7 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
     const ownerToken = `fixture-${randomUUID()}`;
     const saved = new Map<string, string | undefined>();
     let handle: EmbeddedDaemonHandle | null = null;
+    let registry: WorkspaceRegistry;
 
     const server =
       (prefix: readonly string[], directory?: string): Server =>
@@ -90,15 +102,18 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
       on("select-pane", "-t", `=${NAME}:`, "-T", title);
     };
 
+    const config = (before = "") =>
+      writeFileSync(
+        join(project, ".tmux-ide", "workspace.yml"),
+        `version: 1\nname: ${NAME}\n${before && `before: ${JSON.stringify(before)}\n`}terminal:\n  rows:\n    - panes:\n        - title: Fresh\n          command: cat\n`,
+      );
+
     beforeAll(async () => {
       const bin = join(root, "bin");
       mkdirSync(bin);
       mkdirSync(join(project, ".tmux-ide"), { recursive: true });
       writeFileSync(calls, "");
-      writeFileSync(
-        join(project, ".tmux-ide", "workspace.yml"),
-        `version: 1\nname: ${NAME}\nterminal:\n  rows:\n    - panes:\n        - title: Fresh\n          command: cat\n`,
-      );
+      config();
       // Notes who called and how, then runs the guarded tmux.
       writeFileSync(
         join(bin, "tmux"),
@@ -133,7 +148,7 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
-      const registry = new WorkspaceRegistry({
+      registry = new WorkspaceRegistry({
         dir: join(root, "registry"),
         listSessions: () => [],
       });
@@ -213,6 +228,76 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
       otherUntouched();
     });
 
+    const RESTARTS = [
+      [`/api/project/${NAME}/restart`, {}],
+      ["/api/v2/action/project.restart", { name: NAME }],
+    ] as const;
+    const alive = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+
+    it.each(RESTARTS)("%s keeps the daemon going during a slow before hook", async (path, body) => {
+      config("sleep 5");
+      own("new-session", "-d", "-s", "typist", "-x", "100", "-y", "30", "exec cat");
+      if (!registry.has("typist"))
+        registry.add({ name: "typist", sessionName: "typist", projectDir: root });
+      try {
+        const loop = watchEventLoop();
+        const running = post(path, body);
+        await pause(500);
+        // A second start is refused, and leaves the first one alone.
+        const second = await post(path, body);
+        expect(JSON.stringify(second.body)).toContain("already starting");
+        const delays: number[] = [];
+        for (let i = 0; i < 10; i++) {
+          const from = performance.now();
+          const answer = await post(`/api/project/typist/inject`, { text: `k${i}.` });
+          expect(answer.status).toBe(200);
+          await vi.waitFor(
+            () => expect(own("capture-pane", "-p", "-t", "=typist:")).toContain(`k${i}.`),
+            {
+              timeout: 5_000,
+              interval: 10,
+            },
+          );
+          delays.push(performance.now() - from);
+        }
+        // The hook still runs, so all of that was during it.
+        expect(session(own)).toBeNull();
+        const longest = loop.stop();
+        expect(Math.max(...delays)).toBeLessThan(1_000);
+        expect(longest).toBeLessThan(1_000);
+        expect(await running).toMatchObject({ status: 200, body: { ok: true } });
+        expect(session(own)).toMatch(/^\d+$/u);
+        otherUntouched();
+      } finally {
+        config();
+        own("kill-session", "-t", "=typist");
+      }
+    });
+
+    it.each(RESTARTS)("%s says what a failing before hook said", async (path, body) => {
+      config("echo no-such-package >&2; exit 3");
+      const answer = await post(path, body).finally(() => config());
+      expect(JSON.stringify(answer.body)).toMatch(
+        /before hook failed.*exit code 3.*no-such-package/u,
+      );
+      expect(session(own)).toBeNull();
+    });
+
+    it("gives the before hook the project's folder and the daemon's server", async () => {
+      config(`pwd > ${root}/hook; tmux display-message -p '#{socket_path}' >> ${root}/hook`);
+      await post(`/api/project/${NAME}/restart`).finally(() => config());
+      expect(readFileSync(join(root, "hook"), "utf8").trim().split("\n")).toEqual([
+        project,
+        own("display-message", "-p", "#{socket_path}"),
+      ]);
+    });
+
     it("/launch does not take the other server's session for a running one", async () => {
       own("kill-session", "-t", `=${NAME}`);
       expect(await post(`/api/project/${NAME}/launch`)).toMatchObject({ status: 404 });
@@ -237,6 +322,22 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
         expect(answer).not.toContain("Other");
       },
     );
+
+    it("ends the before hook and all that it started when the daemon stops", async () => {
+      config(`sh -c 'trap "" TERM; echo $$ > ${root}/child; sleep 60' & sleep 60`);
+      const running = post(`/api/project/${NAME}/restart`).catch(() => undefined);
+      const child = await vi.waitFor(
+        () => Number(readFileSync(join(root, "child"), "utf8")),
+        5_000,
+      );
+      expect(alive(child)).toBe(true);
+      await handle!.stop({ gracefulMs: 100 });
+      handle = null;
+      await running;
+      await vi.waitFor(() => expect(alive(child)).toBe(false), 2_000);
+      expect(session(own)).toBeNull();
+      otherUntouched();
+    });
 
     it("names its server in every tmux call the daemon made", () => {
       const daemon = readFileSync(calls, "utf8")

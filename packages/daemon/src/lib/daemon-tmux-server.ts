@@ -1,6 +1,7 @@
 import { configureTmuxClientResolver } from "@tmux-ide/tmux-bridge";
 import { bindPlainTmux, plainTmuxTarget } from "./runtime-namespace.ts";
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
+import { tmuxSelectorSocketPath } from "./tmux-server-registration.ts";
 import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
 
 /**
@@ -26,4 +27,15 @@ export function useDaemonTmuxServer(authority: WorkspacePaneTmuxAuthority): void
       globalArgs: target.args,
     };
   });
+}
+
+/** For a program the daemon starts: a plain `tmux` in it reaches the daemon's own server. */
+export function daemonTmuxSessionEnvironment(): NodeJS.ProcessEnv {
+  const target = plainTmuxTarget();
+  if (!target) return process.env;
+  const [flag, server] = target.args as readonly [string, string];
+  const socket = tmuxSelectorSocketPath(
+    flag === "-S" ? { kind: "path", path: server } : { kind: "name", name: server },
+  );
+  return { ...target.environment, TMUX: `${socket},0,0` };
 }
