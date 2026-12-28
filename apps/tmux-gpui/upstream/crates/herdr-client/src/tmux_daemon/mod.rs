@@ -135,9 +135,13 @@ mod ssh_recovery_live_tests;
 pub use parked::{
     SshRefusal, machine_parked, park_machine_fixture, retry_parked_machines, retry_sign_ins_once,
 };
+#[cfg(unix)]
+mod route;
+#[cfg(unix)]
+pub use route::Route;
 mod source;
 pub use machines::{MachineChange, MachinePatch, SavedMachine, SavedMachineRegistry};
-pub use source::{CatalogSource, probe_routes, route_probe_rounds};
+pub use source::{CatalogSource, Grant, probe_routes, route_probe_rounds};
 mod record;
 mod remote_session;
 pub use remote_session::RemoteSessionRequest;
@@ -271,6 +275,22 @@ impl Error {
             },
             _ => None,
         }
+    }
+    /// Whether another machine answered than the saved one, or than the one
+    /// before, and said which it is. Trying again reaches the same one.
+    pub fn answered_as_another_machine(&self) -> bool {
+        #[cfg(unix)]
+        if let Error::Remote(error) = self {
+            use crate::tmux_ssh::{DiscoveryError, Error as Ssh, TransportError};
+            return matches!(
+                error.cause(),
+                TransportError::Discovery(
+                    DiscoveryError::Descriptor(Ssh::Environment)
+                        | DiscoveryError::OtherMachine(Some(_))
+                )
+            );
+        }
+        false
     }
     /// The last lines ssh wrote before the connection failed, and the end of
     /// the remote daemon's log when it was asked for (#936): bounded and

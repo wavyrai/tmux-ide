@@ -42,6 +42,8 @@ pub enum UploadError {
     Unreachable(#[from] Error),
     #[error("this machine's daemon doesn't take uploads")]
     Unsupported,
+    #[error("this Mac may look at that machine, not change it")]
+    ReadOnly,
     #[error("there is nothing to upload")]
     Empty,
     #[error("{bytes} bytes is more than the {max} bytes the machine takes")]
@@ -61,6 +63,9 @@ pub fn upload_bytes(
     bytes: &[u8],
     extension: Option<&str>,
 ) -> Result<Uploaded, UploadError> {
+    if !source.may_change() {
+        return Err(UploadError::ReadOnly);
+    }
     let size = bytes.len() as u64;
     if bytes.is_empty() {
         return Err(UploadError::Empty);
