@@ -2567,6 +2567,7 @@ try {
       stdio: "inherit",
       env: {
         TMPDIR: resolutionRoot,
+        TMUX_IDE_LIVE_TMUX: selectedNative.realpath,
         TMUX_IDE_TEST_CLI_EXECUTABLE: selectedCli.realpath,
         ...(nativeMode === "bundled"
           ? { TMUX_IDE_TEST_BUNDLED_CLI_ANCHOR: selectedCli.realpath }

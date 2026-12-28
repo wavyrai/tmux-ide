@@ -1,7 +1,7 @@
 import type { TmuxServerScope } from "@tmux-ide/contracts";
 import type { OwnerInteractionObservation } from "./owner-interaction-observation.ts";
 import type { AuthoredNativeCommandRequest } from "./workspace-multiplexer-verbs.ts";
-import type { WorkspaceTmuxRunOptions } from "./workspace-pane-creation.ts";
+import { PaneCommandRefused, type PaneTmux } from "./pane-tmux.ts";
 import { nativePaneIdentity } from "./native-pane-identity.ts";
 import {
   nativeOperationWrapperArgs,
@@ -38,12 +38,11 @@ export function createAuthoredNativeCommandRunner(options: {
   readonly sessionGuard?: () => NativeOperationSessionGuard | null;
   readonly canDispatch?: () => boolean;
   readonly observation: () => OwnerInteractionObservation | null;
-  readonly runPinnedTmux: (args: readonly string[], options?: WorkspaceTmuxRunOptions) => string;
+  readonly tmux: PaneTmux;
 }) {
-  return (
+  return async (
     request: AuthoredNativeCommandRequest,
-    _runOptions?: WorkspaceTmuxRunOptions,
-  ): { readonly output: string } | null => {
+  ): Promise<{ readonly output: string } | null> => {
     if (options.canDispatch && !options.canDispatch()) return null;
     const observer = options.observation();
     if (!observer?.ownedOperationTransport || !observer.ownedOperationPaneGuard) return null;
@@ -85,6 +84,15 @@ export function createAuthoredNativeCommandRunner(options: {
         /* Coverage reporting cannot change a terminal operation result. */
       }
     };
+    /** Gives the permit back, so that a report that waits for it goes out as unknown. */
+    const release = (certain: boolean) => {
+      try {
+        if (certain) observer.cancelUndispatchedOwnedOperation(permit);
+        else observer.abandonUnacknowledgedOwnedOperation(permit);
+      } catch {
+        /* The permit's own time limit remains. */
+      }
+    };
     const expected = { serverEpoch: native.serverEpoch, operationId: request.operationId };
     const observe = (output: string) => {
       const reply = decodeNativeOperationInvocation(output, expected);
@@ -105,12 +113,11 @@ export function createAuthoredNativeCommandRunner(options: {
     };
     let output: string;
     try {
-      output = options.runPinnedTmux(
-        [
-          "tmux-ide-events",
-          "-i",
-          ";",
-          ...nativeOperationWrapperArgs(
+      output = await options.tmux.run({
+        paneId: request.targetPaneId,
+        commands: [
+          ["tmux-ide-events", "-i"],
+          nativeOperationWrapperArgs(
             request.operationId,
             request.commands,
             native.serverEpoch,
@@ -121,10 +128,19 @@ export function createAuthoredNativeCommandRunner(options: {
             session ?? undefined,
           ),
         ],
-        { preserveTrailingNewlines: true },
-      );
+        ordered: true,
+        types: !request.expectedKinds.includes("capture-pane"),
+        ...(request.buffer ? { buffer: request.buffer } : {}),
+        authorize: request.authorize,
+        signal: request.signal,
+        output: { preserveTrailingNewlines: true },
+      });
     } catch (error) {
       const prefix = failurePrefix(error);
+      if (prefix === null && error instanceof PaneCommandRefused) {
+        release(true);
+        throw error;
+      }
       if (prefix !== null) {
         try {
           observe(prefix);
@@ -135,12 +151,14 @@ export function createAuthoredNativeCommandRunner(options: {
       } else {
         uncertain();
       }
+      release(false);
       throw error;
     }
     try {
       return { output: observe(output) };
     } catch {
       uncertain();
+      release(false);
       // Successful input cannot become a retryable error solely because metadata
       // failed. A read must not leak undecoded private prefixes as terminal text.
       if (request.expectedKinds.includes("capture-pane"))

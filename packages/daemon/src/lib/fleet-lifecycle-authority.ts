@@ -32,6 +32,7 @@ import {
   relaunchArgs,
   respawnArgs,
 } from "./fleet-agent-lifecycle.ts";
+import { respawnPaneHeld } from "./respawn-pane-held.ts";
 import {
   prepareTmuxTruecolorEnvironment,
   TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
@@ -543,7 +544,13 @@ export class FleetLifecycleAuthority {
       return;
     }
     for (const args of clearAuthorityArgs(paneId)) this.#tryTmux(args);
-    this.#tryTmux(respawnArgs(paneId, command, live.path || null));
+    await respawnPaneHeld(
+      this.#runTmux,
+      paneId,
+      respawnArgs(paneId, command, live.path || null),
+    ).catch(() => {
+      /* pane disappearance is an ordinary race */
+    });
   }
   async #canonicalDir(value: string): Promise<string> {
     if (!isAbsolute(value))

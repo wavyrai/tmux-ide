@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Workspace, WorkspacePromoteMutationRequest } from "@tmux-ide/contracts";
 
@@ -1402,5 +1402,87 @@ describe("WorkspacePromotionAuthority", () => {
       // Nothing resolved -> harmless: no registry admission.
       expect(registry.list()).toHaveLength(0);
     });
+  });
+});
+
+describe("the tmux server of a promotion (#1149)", () => {
+  const on = (mock: MockTmux, pid: string, startTime = "1") => ({
+    identity: { pid, startTime },
+    runTmux: vi.fn(io(mock).runTmux!),
+  });
+  const setup = () => {
+    const [old, now] = [new MockTmux(), new MockTmux()];
+    const { name } = adoptedAgentSession(old);
+    adoptedAgentSession(now);
+    const registry = new FakeRegistry();
+    const servers = { old: on(old, "1"), now: on(now, "2") };
+    const state: { server: ReturnType<typeof on> } = { server: servers.old };
+    const authority = new WorkspacePromotionAuthority({
+      daemonInstanceId: DAEMON,
+      registry,
+      io: { canonicalProjectDir: async (path) => path, now: () => NOW_MS },
+      server: () => state.server,
+    });
+    const stamp = (mock: MockTmux) => mock.paneOption("%1")!.options.get("@tmux_ide_pane_id");
+    return {
+      old,
+      now,
+      registry,
+      servers,
+      state,
+      authority,
+      stamp,
+      id: fleetSessionIdForName(name),
+    };
+  };
+
+  it("stays the same until the operation ends, and the next one takes the current one", async () => {
+    const t = setup();
+    t.servers.old.runTmux.mockImplementationOnce(async (args) => {
+      t.state.server = t.servers.now;
+      return io(t.old).runTmux!(args);
+    });
+    expect(await t.authority.promote(request(t.id))).toMatchObject({ outcome: "promoted" });
+    expect(t.servers.now.runTmux).not.toHaveBeenCalled();
+    expect(t.stamp(t.old)).toMatch(/^pane\.promoted\./u);
+    expect(t.stamp(t.now)).toBeUndefined();
+
+    const asked = t.servers.old.runTmux.mock.calls.length;
+    await t.authority.promote(request(t.id));
+    expect(t.stamp(t.now)).toMatch(/^pane\.promoted\./u);
+    expect(t.servers.old.runTmux).toHaveBeenCalledTimes(asked);
+  });
+
+  it.each([
+    ["another process number", "2", "1"],
+    ["the same number again", "1", "2"],
+  ])("gets a repeated operation done on a server with %s", async (_what, pid, startTime) => {
+    const t = setup();
+    const repeated = request(t.id);
+    await t.authority.promote(repeated);
+    t.state.server = on(t.now, pid, startTime);
+    await t.authority.promote(repeated);
+    expect(t.stamp(t.now)).toMatch(/^pane\.promoted\./u);
+  });
+
+  it("does what failed on the server before it", async () => {
+    const t = setup();
+    t.servers.old.runTmux.mockRejectedValue(new Error("the server is gone"));
+    const repeated = request(t.id);
+    await expect(t.authority.promote(repeated)).rejects.toMatchObject({
+      context: { reason: "unexpected_failure" },
+    });
+    t.state.server = t.servers.now;
+    expect(await t.authority.promote(repeated)).toMatchObject({ outcome: "promoted" });
+  });
+
+  it("keeps its answers when only its socket file is new", async () => {
+    const t = setup();
+    const repeated = request(t.id);
+    await t.authority.promote(repeated);
+    const again = on(t.old, "1");
+    t.state.server = again;
+    expect(await t.authority.promote(repeated)).toMatchObject({ outcome: "replayed" });
+    expect(again.runTmux).not.toHaveBeenCalled();
   });
 });

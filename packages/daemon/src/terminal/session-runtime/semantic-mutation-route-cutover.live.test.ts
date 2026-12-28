@@ -122,12 +122,18 @@ describe.skipIf(!hasTmux).sequential("semantic mutation production cutover, live
           workspace === workspaceName
             ? (workspaceRegistry.get(workspace)?.sessionName ?? null)
             : null,
-        execute: (operationId, intent) => {
+        execute: async (operationId, intent) => {
           executionOrder.push(intent.verb);
           if (intent.verb === "workspace.pane.read") {
-            authority.readPane(operationId, intent);
+            await authority.readPane(operationId, intent);
             return;
           }
+          if (intent.verb === "workspace.pane.send")
+            return authority.sendToPane({
+              operationId,
+              expectedDaemonInstanceId: generation,
+              intent,
+            });
           return authority.mutate({
             operationId,
             expectedDaemonInstanceId: generation,

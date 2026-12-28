@@ -87,6 +87,15 @@ jobs:
       - name: Build
         run: pnpm build
 
+      # The live tests run on the tmux we ship (packages/daemon/test-support/
+      # live-tmux.ts). It stays outside the checkout: the packing steps below
+      # must not find a bundled tmux.
+      - name: Build the tmux we ship for the live tests
+        run: >-
+          node scripts/build-bundled-tmux.mjs
+          --source "$RUNNER_TEMP/tmux-supported-source"
+          --output "$RUNNER_TEMP/live-tmux-bundle" --jobs 2
+
       # test:unit is scoped to src/cli.test.ts only (integration.test.ts
       # needs a real tmux session and is excluded by path).
       # Every tmux call a daemon test makes goes through the guard in
@@ -97,7 +106,31 @@ jobs:
       - name: Run test suite
         env:
           TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
+          TMUX_IDE_LIVE_TMUX: ${{ runner.temp }}/live-tmux-bundle/tmux
         run: pnpm test:unit
+
+      # People also run a newer tmux of their own next to ours. The tests that
+      # depend on what tmux itself does run again on that one.
+      - name: Build upstream tmux 3.8a
+        env:
+          UPSTREAM_TMUX_COMMIT: f07aba2f99e150d262f28844c2ccd6a8a34fb809
+        run: |
+          source="$RUNNER_TEMP/tmux-upstream-source"
+          git init --quiet "$source"
+          git -C "$source" fetch --depth=1 https://github.com/tmux/tmux.git "$UPSTREAM_TMUX_COMMIT"
+          git -C "$source" checkout --detach FETCH_HEAD
+          cd "$source"
+          sh autogen.sh
+          ./configure --prefix="$RUNNER_TEMP/tmux-upstream"
+          make -j2
+          make install
+          test "$("$RUNNER_TEMP/tmux-upstream/bin/tmux" -V)" = "tmux 3.8a"
+
+      - name: Run the tmux-dependent live tests on upstream tmux 3.8a
+        env:
+          TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
+          TMUX_IDE_LIVE_TMUX: ${{ runner.temp }}/tmux-upstream/bin/tmux
+        run: pnpm --filter @tmux-ide/daemon run test:live-stock
 
       - name: Run comparative benchmark contract tests
         run: pnpm test:benchmark-comparative
@@ -221,6 +254,16 @@ jobs:
           export TMUX_IDE_REQUIRE_NATIVE_CAPABILITIES=1
           export PATH="$bundle:$PATH"
           pnpm test:tmux-boundary 2>&1 | tee "$proof/boundary.log"
+
+      # About half a minute, nearly all of it fixed waits.
+      - name: Check that a flood can't end the bundled tmux server
+        timeout-minutes: 5
+        shell: bash
+        env:
+          PROOF: ${{ steps.tmux_boundary.outputs.evidence }}
+        run: |
+          set -euo pipefail
+          python3 native/tmux/tests/control-flood-lifecycle.py "$RUNNER_TEMP/tmux-boundary-bundle/tmux" 2>&1 | tee "$PROOF/control-flood.log"
 
       - name: Retain bundled boundary reports including failures
         if: always()
@@ -384,6 +427,11 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # The website builds these pages with stricter rules than the build below,
+      # and only after a merge: a page it refuses stops the site's updates.
+      - name: Check docs page descriptions and titles
+        run: pnpm run check:docs-pages
 
       - name: Build docs
         run: pnpm docs:build

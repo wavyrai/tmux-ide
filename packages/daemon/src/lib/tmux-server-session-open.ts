@@ -18,7 +18,7 @@ import {
 } from "./workspace-promotion.ts";
 import type { WorkspaceRegistry } from "./workspace-registry.ts";
 import { WATCHED_FOR_APP_FORMAT } from "./chrome-front-door.ts";
-import { shellEscape } from "./shell.ts";
+import { tmuxArgvText } from "./tmux-word.ts";
 
 /**
  * A tmux format that is true while the session is called `name`. As a pattern,
@@ -122,7 +122,7 @@ export function createNativeTmuxSessionOpener(options: {
       assertOpen();
       const sentinel = `tmux-session-stale.${randomUUID()}`;
       const condition = `#{&&:#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}},${sessionNameIs(name)}}`;
-      const command = args.map((arg) => (arg === ";" ? ";" : shellEscape(arg))).join(" ");
+      const command = tmuxArgvText(args);
       const stale = `display-message -p '${sentinel}'`;
       const output = await options.run(
         ["if-shell", "-t", nativeSessionId, "-F", condition, command, stale],

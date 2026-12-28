@@ -72,6 +72,10 @@ export function createSessionRuntimeMultiplexerBackend(
       ) {
         throw error.cause;
       }
+      if (error instanceof SessionRuntimeIntentError && error.outcome === "busy")
+        throw new WorkspaceMultiplexerError("busy", {}, error);
+      if (error instanceof SessionRuntimeIntentError && error.outcome === "unknown")
+        throw new WorkspaceMultiplexerError("outcome_unknown", {}, error);
       throw error;
     }
   };

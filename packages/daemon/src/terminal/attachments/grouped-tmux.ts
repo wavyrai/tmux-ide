@@ -21,6 +21,8 @@ export const GROUPED_TMUX_VIEW_SESSION_PREFIX = "_tmux-ide-view-v1-" as const;
 export const GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT = "TMUX_IDE_ATTACHMENT_VIEW" as const;
 export const GROUPED_TMUX_MAX_GENERATION = 65_535;
 const GROUPED_TMUX_PLACEHOLDER_WINDOW = "__tmux_ide_attachment_placeholder" as const;
+/** Printed when the view session is not in the expected state. */
+export const VIEW_PROOF_MISMATCH_SENTINEL = "__tmux_ide_view_proof_mismatch_v1__";
 const GROUPED_TMUX_PLACEHOLDER_COMMAND = "exec sleep 2147483647" as const;
 
 const RuntimeSessionIdSchemaZ = z
@@ -98,6 +100,8 @@ export interface GroupedTmuxAttachmentPlan {
   readonly create: {
     readonly absenceProbe: TmuxArgvPlan;
     readonly command: TmuxArgvPlan;
+    /** After a create that failed: ends the view if nothing was linked into it. */
+    readonly endEmptyView: TmuxArgvPlan;
   };
   readonly attach: TmuxArgvPlan;
   readonly detach: TmuxArgvPlan;
@@ -141,6 +145,44 @@ function markerValue(attachmentId: string, generation: number): string {
 
 function viewWindowTarget(viewSessionName: string, windowId: string): string {
   return `${viewSessionName}:${windowId}`;
+}
+
+/** The view's current window is the placeholder. */
+const onPlaceholder = (sourceWindowId: string) =>
+  `#{&&:#{==:#{window_name},${GROUPED_TMUX_PLACEHOLDER_WINDOW}},#{!=:#{window_id},${sourceWindowId}}}`;
+
+/** Ends a view that shows only the placeholder; no window of the user's is in it. */
+function endEmptyViewArgv(viewSessionName: string, sourceWindowId: string): string[] {
+  return [
+    "if-shell",
+    "-F",
+    "-t",
+    `${viewSessionName}:`,
+    `#{&&:${onPlaceholder(sourceWindowId)},#{==:#{session_windows},1}}`,
+    `kill-session -t =${viewSessionName}`,
+  ];
+}
+
+/**
+ * Removes the placeholder once the source window is linked beside it (#1141).
+ *
+ * tmux 3.8 refuses to unlink a window that is in one session only, so this
+ * needs `-k`, which ends such a window. It must never be the source: the view
+ * has to have exactly two windows, its current one the placeholder and the
+ * other the source. tmux runs nothing between the check and the unlink.
+ */
+function removePlaceholderArgv(viewSessionName: string, sourceWindowId: string): string[] {
+  const current = `${viewSessionName}:`;
+  const linked = `#{&&:#{==:#{session_windows},2},#{==:#{W:#{?#{==:#{window_id},${sourceWindowId}},linked,}},linked}}`;
+  return [
+    "if-shell",
+    "-F",
+    "-t",
+    current,
+    `#{&&:${onPlaceholder(sourceWindowId)},${linked}}`,
+    `unlink-window -k -t ${current}`,
+    `display-message -p ${VIEW_PROOF_MISMATCH_SENTINEL}`,
+  ];
 }
 
 function reconcileCommands(args: {
@@ -187,7 +229,7 @@ export function attachCommand(
  * Pure, execution-free plan for one isolated ephemeral view. tmux cannot
  * create an empty session, so the create chain starts one fixed sleeping
  * placeholder, marks the session, links only the authorized durable window,
- * and unlinks the placeholder. It never creates a session group: a grouped
+ * and removes the placeholder. It never creates a session group: a grouped
  * session would expose every source window through next/previous navigation.
  *
  * The linked window's contents and window options are shared with the durable
@@ -250,9 +292,7 @@ export function planGroupedTmuxAttachment(
     "-t",
     `${viewSessionName}:`,
     ";",
-    "unlink-window",
-    "-t",
-    `${viewSessionName}:`,
+    ...removePlaceholderArgv(viewSessionName, parsed.source.windowId),
   ];
 
   return {
@@ -275,6 +315,7 @@ export function planGroupedTmuxAttachment(
     create: {
       absenceProbe: existenceProbe,
       command: tmux(createArgv),
+      endEmptyView: tmux(endEmptyViewArgv(viewSessionName, parsed.source.windowId)),
     },
     attach,
     detach: tmux(["detach-client", "-s", exactViewTarget]),

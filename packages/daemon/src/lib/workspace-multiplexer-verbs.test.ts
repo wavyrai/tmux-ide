@@ -1,3 +1,4 @@
+import { PANE_NO_INPUT_FORMAT } from "./pane-no-input.ts";
 import { testInteractionContext } from "../../test-support/interaction-evidence.ts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -14,9 +15,44 @@ import {
   WorkspaceMultiplexerError,
   type WorkspaceMultiplexerErrorCode,
 } from "./workspace-multiplexer-verbs.ts";
+import { PaneCommandRefused, type PaneCommand, type PaneTmux } from "./pane-tmux.ts";
 import { WindowLinkResolutionError } from "../terminal/mirror/window-link-authority.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
 import { INTERNAL_SEND_OPERATION_OPTION } from "./tmux-external-interaction-observer.ts";
+
+/** Sends and reads as plain argv; the checks that tmux itself makes have their own live tests. */
+function paneTmuxFor(run: (args: readonly string[]) => string): PaneTmux {
+  return {
+    listPanes: async (session, format) =>
+      run(["list-panes", "-s", "-t", `=${session}`, "-F", format]),
+    run: async ({ authorize, commands, ordered, buffer }) => {
+      authorize?.();
+      if (!ordered) return runEach(run, commands);
+      const fill = buffer ? [["set-buffer", "-b", buffer.name, "--", buffer.text]] : [];
+      return run(
+        [...fill, ...commands].flatMap((command, index) =>
+          index === 0 ? [...command] : [";", ...command],
+        ),
+      );
+    },
+    runOnSession: async ({ authorize, commands }) => {
+      authorize?.();
+      try {
+        return runEach(run, commands);
+      } catch (error) {
+        if (/no such (?:session|target)/u.test(String(error)))
+          throw new PaneCommandRefused("session-missing");
+        throw error;
+      }
+    },
+  };
+}
+/** Commands of one action, each on its own; its conditions have their live tests. */
+const runEach = (run: (args: readonly string[]) => string, commands: PaneCommand["commands"]) =>
+  commands
+    .map((command) => run(command))
+    .filter((output) => output !== "")
+    .join("\n");
 
 // ---------------------------------------------------------------------------
 // A tmux model just complete enough to answer the queries these verbs make.
@@ -120,6 +156,7 @@ class FakeTmux {
           this.panes.filter((candidate) => candidate.windowId === pane.windowId).indexOf(pane),
         );
       case "#{pane_birth_id}":
+      case PANE_NO_INPUT_FORMAT:
         return "";
       case "#{pane_width}":
         return String(pane.width);
@@ -137,6 +174,8 @@ class FakeTmux {
         return pane.active ? "1" : "0";
       case "#{?window_active,1,0}":
         return window.active ? "1" : "0";
+      case "#{session_id}":
+        return "$0";
       case "#{session_name}":
         return this.sessionName;
       case "#{pane_title}":
@@ -167,14 +206,14 @@ class FakeTmux {
         return "";
       }
       case "kill-session": {
-        if (!this.alive || args[2] !== `=${this.sessionName}`) throw new Error("no such session");
+        if (!this.alive || args[2] !== "$0") throw new Error("no such session");
         this.alive = false;
         this.windows = [];
         this.panes = [];
         return "";
       }
       case "rename-session": {
-        if (args[2] !== `=${this.sessionName}`) throw new Error("no such session");
+        if (args[2] !== "$0") throw new Error("no such session");
         this.sessionName = args[3]!.replaceAll("##", "#");
         return "";
       }
@@ -198,8 +237,13 @@ class FakeTmux {
           // tmux resolves a bare `=name` as a PANE target, not a session; only
           // the trailing-colon form names a session. The fake enforces that so
           // a verb that drops the colon fails here as well as live.
-          (args[3] === `=${this.sessionName}:` ? this.panes[0] : undefined);
+          (args[3] === `=${this.sessionName}:` || args[3] === "$0:" ? this.panes[0] : undefined);
         if (!pane) throw new Error(`no such target: ${args[3]}`);
+        const tagged = /^([\w-]+ )(#.*)$/su.exec(args[4]!);
+        if (tagged)
+          return (
+            tagged[1]! + tagged[2]!.replace(/#\{[^}]+\}/gu, (field) => this.#format(field, pane))
+          );
         const before = args[4]!
           .split("\t")
           .map((field) => this.#format(field, pane))
@@ -246,7 +290,13 @@ class FakeTmux {
       }
       case "capture-pane":
         return this.captureOutput;
+      // Marking in the same command needs the real tmux; here the split is finished after it.
+      case "run-shell":
+        return "";
+      case "if-shell":
+        return this.run(args.at(-1)!.split(" "));
       case "set-option": {
+        if (args[1] === "-w") return "";
         if (args[1] !== "-p") throw new Error("unsupported set-option");
         const pane = this.#pane(args[3]!);
         pane.options.set(args[4]!, args[5]!);
@@ -302,7 +352,7 @@ class FakeTmux {
       case "split-window": {
         const source = this.#pane(args[7]!);
         const pane = this.addPane(source.windowId);
-        return `${pane.id}\t${source.windowId}`;
+        return args[5]!.replace("#{pane_id}", pane.id);
       }
       case "set-environment":
         return "";
@@ -400,13 +450,13 @@ class FakeTmux {
 
 const DAEMON_ID = "11111111-1111-4111-8111-111111111111";
 
-function expectRefusal(
+async function expectRefusal(
   run: () => unknown,
   code: WorkspaceMultiplexerErrorCode,
-): WorkspaceMultiplexerError {
+): Promise<WorkspaceMultiplexerError> {
   let error: unknown = null;
   try {
-    run();
+    await run();
   } catch (caught) {
     error = caught;
   }
@@ -539,11 +589,8 @@ describe("the multiplexer authority", () => {
       registry,
       io: {
         runTmux: tmux.run,
+        paneTmux: paneTmuxFor(tmux.run),
         canonicalProjectDir: (path) => path,
-        // The fake raises plain Errors where the bridge raises typed TmuxErrors;
-        // this seam is how "the session is simply gone" stays distinguishable
-        // from "tmux failed" without the test depending on the bridge.
-        isMissingTmuxTarget: (error) => /no such session/u.test(String(error)),
       },
     });
     authority.adoptPaneInventory([
@@ -698,7 +745,7 @@ describe("the multiplexer authority", () => {
         "-d",
         "-P",
         "-F",
-        "#{pane_id}\t#{window_id}",
+        expect.stringMatching(/^split-[0-9a-f-]+ #\{pane_id\}$/u),
         "-t",
         "%0",
         "-c",
@@ -783,7 +830,7 @@ describe("the multiplexer authority", () => {
     it("delivers submitted text as one atomic marked effect, then returns only safe metadata", async () => {
       const text = "hello; $(never-run) \ud83d\udc4b";
       const operationId = randomUUID();
-      const result = await authority.mutate(
+      const result = await authority.sendToPane(
         request(
           {
             verb: "workspace.pane.send",
@@ -838,21 +885,129 @@ describe("the multiplexer authority", () => {
 
     it("refuses an unverified source identity before sending any input", async () => {
       const sendsBefore = tmux.calls.filter((args) => args.includes("send-keys")).length;
-      await expectRefusal(
-        () =>
-          authority.mutate(
-            request({
-              verb: "workspace.pane.send",
-              sourceSemanticPaneId: "pane.not-in-workspace",
-              semanticPaneId: "pane.one",
-              text: "never delivered",
-              submit: true,
-              origin: "sdk",
-            }),
-          ),
-        "pane_not_found",
-      );
+      await expect(
+        authority.sendToPane(
+          request({
+            verb: "workspace.pane.send",
+            sourceSemanticPaneId: "pane.not-in-workspace",
+            semanticPaneId: "pane.one",
+            text: "never delivered",
+            submit: true,
+            origin: "sdk",
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "pane_not_found" });
       expect(tmux.calls.filter((args) => args.includes("send-keys"))).toHaveLength(sendsBefore);
+    });
+  });
+
+  describe("a send or read that fails", () => {
+    const intent = {
+      workspaceName: "work",
+      semanticPaneId: "pane.one",
+      origin: "sdk" as const,
+    };
+    const send = (submit = true) =>
+      request({ ...intent, verb: "workspace.pane.send", text: "x", submit });
+    const read = { ...intent, verb: "workspace.pane.read" as const };
+
+    /** The first command fails; what comes after it is the clean-up. */
+    function failing(error: Error) {
+      const commands: PaneCommand[] = [];
+      let hold!: () => void;
+      const held = new Promise<string>((resolve) => (hold = () => resolve("")));
+      const subject = new WorkspaceMultiplexerAuthority({
+        daemonInstanceId: DAEMON_ID,
+        registry,
+        io: {
+          runTmux: tmux.run,
+          paneTmux: {
+            listPanes: paneTmuxFor(tmux.run).listPanes,
+            run: async (command) => {
+              commands.push(command);
+              if (commands.length === 1) throw error;
+              return held;
+            },
+          },
+        },
+      });
+      return { subject, commands, hold };
+    }
+
+    it("calls a send without an answer unknown", async () => {
+      const { subject } = failing(new Error("deadline exceeded"));
+      await expect(subject.sendToPane(send())).rejects.toMatchObject({ code: "outcome_unknown" });
+    });
+
+    it("calls a send that tmux refused failed", async () => {
+      const { subject } = failing(new PaneCommandRefused("not-delivered"));
+      await expect(subject.sendToPane(send())).rejects.toMatchObject({
+        code: "mutation_failed",
+        context: { reason: "not-delivered" },
+      });
+    });
+
+    it("calls a send unknown when the pane can't be checked afterwards", async () => {
+      let lists = 0;
+      const subject = new WorkspaceMultiplexerAuthority({
+        daemonInstanceId: DAEMON_ID,
+        registry,
+        io: {
+          runTmux: tmux.run,
+          paneTmux: paneTmuxFor((args) => {
+            if (args[0] === "list-panes" && ++lists > 1) throw new Error("deadline exceeded");
+            return tmux.run(args);
+          }),
+        },
+      });
+      await expect(subject.sendToPane(send())).rejects.toMatchObject({ code: "outcome_unknown" });
+    });
+
+    it("cleans up only its own mark and buffer, and answers before that is done", async () => {
+      const { subject, commands, hold } = failing(new Error("deadline exceeded"));
+      const sent = send();
+      await expect(subject.sendToPane(sent)).rejects.toThrow();
+      expect(commands[1]).toMatchObject({
+        paneId: "%0",
+        ordered: false,
+        commands: [
+          [
+            ...["if-shell", "-F", "-t", "%0"],
+            `#{==:#{${INTERNAL_SEND_OPERATION_OPTION}},${DAEMON_ID}:${sent.operationId}}`,
+            `set-option -pu -t %0 ${INTERNAL_SEND_OPERATION_OPTION}`,
+          ],
+          ["delete-buffer", "-b", `tmux-ide-send-${sent.operationId}`],
+        ],
+      });
+      expect(commands[1]!.signal!.aborted).toBe(false);
+      await subject.dispose();
+      expect(commands[1]!.signal!.aborted).toBe(true);
+      hold();
+    });
+
+    it("passes on why a caller may not do it any more, with nothing to clean up", async () => {
+      const cause = new Error("stale credential");
+      const refused = new PaneCommandRefused("not-authorized", { cause });
+      for (const act of [
+        (subject: WorkspaceMultiplexerAuthority) => subject.sendToPane(send()),
+        (subject: WorkspaceMultiplexerAuthority) => subject.readPane(randomUUID(), read),
+      ]) {
+        const { subject, commands } = failing(refused);
+        await expect(act(subject)).rejects.toBe(cause);
+        expect(commands).toHaveLength(1);
+      }
+    });
+
+    it("keeps captured text from a caller that lost its right to it meanwhile", async () => {
+      tmux.captureOutput = "private";
+      let checks = 0;
+      await expect(
+        authority.readPane(randomUUID(), read, undefined, {
+          authorize: () => {
+            if (++checks > 1) throw new Error("stale credential");
+          },
+        }),
+      ).rejects.toThrow("stale credential");
     });
   });
 
@@ -883,8 +1038,9 @@ describe("the multiplexer authority", () => {
         registry,
         io: {
           canonicalProjectDir: (path) => path,
-          runTmux: (args, options) => {
-            const output = tmux.run(args, options);
+          runTmux: tmux.run,
+          paneTmux: paneTmuxFor((args) => {
+            const output = tmux.run(args);
             if (args[0] !== "list-panes") return output;
             return output
               .split("\n")
@@ -893,24 +1049,22 @@ describe("the multiplexer authority", () => {
                   `${line.slice(0, line.lastIndexOf("\t"))}\t${changeBirth && lists++ > 1 ? "8" : "7"}`,
               )
               .join("\n");
-          },
+          }),
           runAuthoredNative: native,
         },
       });
     }
     it.each([false, true])(
       "preserves structured literal payload without native completion markers, submit=%s",
-      (submit) => {
+      async (submit) => {
         const native = vi.fn(
-          (
+          async (
             _request: import("./workspace-multiplexer-verbs.ts").AuthoredNativeCommandRequest,
-            _options?: unknown,
           ) => ({ output: "" }),
         );
         const subject = nativeAuthority(native);
-        subject.mutate(
+        await subject.sendToPane(
           request({ ...intent, submit, sourceSemanticPaneId: "pane.two" }),
-          undefined,
           context,
         );
         const plan = native.mock
@@ -922,7 +1076,7 @@ describe("the multiplexer authority", () => {
           expectedKinds: submit ? ["paste-buffer", "send-keys"] : ["send-keys"],
         });
         expect(
-          plan.commands.find((cmd) => cmd[0] === (submit ? "set-buffer" : "send-keys"))!.at(-1),
+          submit ? plan.buffer!.text : plan.commands.find((cmd) => cmd[0] === "send-keys")!.at(-1),
         ).toBe(";");
         expect(
           plan.commands.some(
@@ -934,36 +1088,42 @@ describe("the multiplexer authority", () => {
         );
       },
     );
-    it("uses stock only when native declines before dispatch; never on a thrown native error", () => {
-      const native = vi.fn(() => null);
+    it("uses stock only when native declines before dispatch; never on a thrown native error", async () => {
+      const native = vi.fn(async () => null);
       const subject = nativeAuthority(native);
-      subject.mutate(request({ ...intent, text: "safe" }), undefined, context);
+      await subject.sendToPane(request({ ...intent, text: "safe" }), context);
       expect(native).toHaveBeenCalledTimes(1);
       expect(tmux.calls.some((cmd) => cmd.includes("send-keys"))).toBe(true);
       expect(tmux.calls.some((cmd) => cmd.includes(INTERNAL_SEND_OPERATION_OPTION))).toBe(true);
       tmux.calls.length = 0;
-      const failure = nativeAuthority(() => {
+      const failure = nativeAuthority(async () => {
         throw new Error("partial effect");
       });
-      expect(() => failure.mutate(request(intent), undefined, context)).toThrow();
+      await expect(failure.sendToPane(request(intent), context)).rejects.toMatchObject({
+        code: "outcome_unknown",
+      });
       expect(tmux.calls.some((cmd) => cmd.includes(INTERNAL_SEND_OPERATION_OPTION))).toBe(false);
       expect(tmux.calls.some((cmd) => cmd[0] === "send-keys" || cmd[0] === "paste-buffer")).toBe(
         false,
       );
     });
-    it.each([false, true])("sends text that looks like a read's mark (submit: %s)", (submit) => {
-      const text = "tmux-ide-read-by-me";
-      const native = vi.fn(
-        (
-          _request: import("./workspace-multiplexer-verbs.ts").AuthoredNativeCommandRequest,
-          _options?: unknown,
-        ) => ({ output: "" }),
-      );
-      nativeAuthority(native).mutate(request({ ...intent, text, submit }), undefined, context);
-      const sent = native.mock.calls.flatMap(([call]) => call.commands).flat();
-      expect(sent.filter((word) => word === text)).toHaveLength(1);
-    });
-    it("preserves capture bytes and rejects a birth change even when the address is unchanged", () => {
+    it.each([false, true])(
+      "sends text that looks like a read's mark (submit: %s)",
+      async (submit) => {
+        const text = "tmux-ide-read-by-me";
+        const native = vi.fn(
+          async (
+            _request: import("./workspace-multiplexer-verbs.ts").AuthoredNativeCommandRequest,
+          ) => ({ output: "" }),
+        );
+        await nativeAuthority(native).sendToPane(request({ ...intent, text, submit }), context);
+        const sent = native.mock.calls
+          .flatMap(([call]) => [...call.commands, [call.buffer?.text]])
+          .flat();
+        expect(sent.filter((word) => word === text)).toHaveLength(1);
+      },
+    );
+    it("preserves capture bytes and rejects a birth change even when the address is unchanged", async () => {
       const read = {
         verb: "workspace.pane.read" as const,
         workspaceName: "work",
@@ -971,31 +1131,29 @@ describe("the multiplexer authority", () => {
         origin: "sdk" as const,
       };
       const native = vi.fn(
-        (
+        async (
           _request: import("./workspace-multiplexer-verbs.ts").AuthoredNativeCommandRequest,
-          _options?: unknown,
         ) => ({ output: '{"type":"operation-identity"}\n\n' }),
       );
-      expect(nativeAuthority(native).readPane(randomUUID(), read, context)).toMatchObject({
+      await expect(
+        nativeAuthority(native).readPane(randomUUID(), read, context),
+      ).resolves.toMatchObject({
         text: '{"type":"operation-identity"}\n\n',
       });
-      expect(native.mock.calls[0]![1]).toMatchObject({ preserveTrailingNewlines: true });
-      expect(native.mock.calls[0]![0].commands).toEqual([
-        ["capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", "%0"],
-      ]);
-      expect(() => nativeAuthority(native, true).readPane(randomUUID(), read, context)).toThrow();
-      expect(() =>
-        nativeAuthority(native, true).mutate(request(intent), undefined, context),
-      ).toThrow();
+      await expect(
+        nativeAuthority(native, true).readPane(randomUUID(), read, context),
+      ).rejects.toMatchObject({ code: "mutation_unverified" });
+      await expect(
+        nativeAuthority(native, true).sendToPane(request(intent), context),
+      ).rejects.toMatchObject({ code: "outcome_unknown" });
     });
-    it("does not infer native authority from caller intent when trusted context is absent", () => {
+    it("does not infer native authority from caller intent when trusted context is absent", async () => {
       const native = vi.fn(
-        (
+        async (
           _request: import("./workspace-multiplexer-verbs.ts").AuthoredNativeCommandRequest,
-          _options?: unknown,
         ) => ({ output: "" }),
       );
-      nativeAuthority(native).mutate(
+      await nativeAuthority(native).sendToPane(
         request({ ...intent, text: "safe", sourceSemanticPaneId: "pane.two" }),
       );
       expect(native).not.toHaveBeenCalled();
@@ -1009,9 +1167,9 @@ describe("the multiplexer authority", () => {
       semanticPaneId: "pane.one",
       origin: "sdk" as const,
     };
-    it("returns the same single captured response including trailing blank lines", () => {
+    it("returns the same single captured response including trailing blank lines", async () => {
       tmux.captureOutput = "\u001b[31mhello é\u001b[0m\n\n";
-      const result = authority.readPane(randomUUID(), intent);
+      const result = await authority.readPane(randomUUID(), intent);
       expect(result).toMatchObject({
         text: tmux.captureOutput,
         byteCount: Buffer.byteLength(tmux.captureOutput),
@@ -1021,9 +1179,9 @@ describe("the multiplexer authority", () => {
       });
       expect(tmux.calls.filter((args) => args.includes("capture-pane"))).toHaveLength(1);
     });
-    it("retains a UTF8-safe tail within the response byte limit", () => {
+    it("retains a UTF8-safe tail within the response byte limit", async () => {
       tmux.captureOutput = "🙂".repeat(5000) + "end";
-      const result = authority.readPane(randomUUID(), intent);
+      const result = await authority.readPane(randomUUID(), intent);
       expect(result.byteCount).toBeLessThanOrEqual(16384);
       expect(result.byteCount).toBe(Buffer.byteLength(result.text));
       expect(result.capturedByteCount).toBe(20003);
@@ -1031,23 +1189,23 @@ describe("the multiplexer authority", () => {
       expect(result.text).not.toContain("�");
       expect(tmux.captureOutput.endsWith(result.text)).toBe(true);
     });
-    it("fails rather than reporting a successful partial capture past the subprocess limit", () => {
+    it("fails rather than reporting a successful partial capture past the subprocess limit", async () => {
       tmux.captureOutput = "x".repeat(65537);
-      expect(() => authority.readPane(randomUUID(), intent)).toThrowError(
+      await expect(authority.readPane(randomUUID(), intent)).rejects.toThrowError(
         expect.objectContaining({
           code: "mutation_failed",
           context: expect.objectContaining({ reason: "pane_capture_output_limit" }),
         }),
       );
     });
-    it("does not expose private captured bytes from subprocess failures", () => {
+    it("does not expose private captured bytes from subprocess failures", async () => {
       tmux.failOn = {
         match: (args) => args.includes("capture-pane"),
         error: new Error("stdout maxBuffer: private terminal contents"),
       };
       let failure: unknown;
       try {
-        authority.readPane(randomUUID(), intent);
+        await authority.readPane(randomUUID(), intent);
       } catch (error) {
         failure = error;
       }
@@ -1059,25 +1217,26 @@ describe("the multiplexer authority", () => {
       expect((failure as Error).cause).toBeUndefined();
       expect(tmux.calls.filter((args) => args.includes("capture-pane"))).toHaveLength(1);
     });
-    it("refuses a semantic identity that changes during capture", () => {
+    it("refuses a semantic identity that changes during capture", async () => {
       const observed = new WorkspaceMultiplexerAuthority({
         daemonInstanceId: DAEMON_ID,
         registry,
         io: {
-          runTmux: (args) => {
+          runTmux: tmux.run,
+          paneTmux: paneTmuxFor((args) => {
             const output = tmux.run(args);
             if (args.includes("capture-pane")) tmux.panes[0]!.id = "%99";
             return output;
-          },
+          }),
         },
       });
-      expect(() => observed.readPane(randomUUID(), intent)).toThrowError(
+      await expect(observed.readPane(randomUUID(), intent)).rejects.toThrowError(
         expect.objectContaining({ code: "mutation_unverified" }),
       );
     });
     it("does not capture after authority disposal", async () => {
       await authority.dispose();
-      expect(() => authority.readPane(randomUUID(), intent)).toThrowError(
+      await expect(authority.readPane(randomUUID(), intent)).rejects.toThrowError(
         expect.objectContaining({ code: "workspace_unavailable" }),
       );
       expect(tmux.calls.filter((args) => args.includes("capture-pane"))).toHaveLength(0);
@@ -1224,7 +1383,9 @@ describe("the multiplexer authority", () => {
       expect(registry.get("work")?.sessionName).toBe("rebuilt");
       tmux.calls.length = 0;
       expect(
-        authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" })),
+        await authority.mutate(
+          request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
+        ),
       ).toMatchObject({ outcome: "applied" });
       expect(tmux.calls).toHaveLength(1);
     });
@@ -1613,7 +1774,7 @@ describe("the multiplexer authority", () => {
       expect(tmux.calls).toEqual([]);
     });
 
-    it("wires a trusted A-to-A+B session projection into the first guarded B select", () => {
+    it("wires a trusted A-to-A+B session projection into the first guarded B select", async () => {
       registry.add({ name: "sibling", sessionName: "sibling", projectDir: dir });
       authority.adoptPaneInventory([
         { sessionName: "work", semanticPaneId: "pane.one", runtimePaneId: "%0", windowId: "@0" },
@@ -1656,13 +1817,15 @@ describe("the multiplexer authority", () => {
 
       tmux.calls.length = 0;
       expect(
-        authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" })),
+        await authority.mutate(
+          request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
+        ),
       ).toMatchObject({ outcome: "applied" });
       expect(tmux.calls).toHaveLength(1);
 
       tmux.calls.length = 0;
       expect(
-        authority.mutate(
+        await authority.mutate(
           request({
             verb: "workspace.pane.select",
             workspaceName: "sibling",
@@ -1756,20 +1919,26 @@ describe("the multiplexer authority", () => {
       expect(spans.every(({ start, end }) => end >= start)).toBe(true);
 
       expect(
-        authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" }), {
-          nowMicros: () => (micros += 10),
-          record: () => {
-            throw new Error("diagnostic sink");
+        await authority.mutate(
+          request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" }),
+          {
+            nowMicros: () => (micros += 10),
+            record: () => {
+              throw new Error("diagnostic sink");
+            },
           },
-        }),
+        ),
       ).toMatchObject({ outcome: "applied" });
       expect(
-        authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" }), {
-          nowMicros: () => {
-            throw new Error("diagnostic clock");
+        await authority.mutate(
+          request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" }),
+          {
+            nowMicros: () => {
+              throw new Error("diagnostic clock");
+            },
+            record: () => undefined,
           },
-          record: () => undefined,
-        }),
+        ),
       ).toMatchObject({ outcome: "unchanged" });
     });
 
@@ -1781,9 +1950,11 @@ describe("the multiplexer authority", () => {
     });
 
     it("uses one guarded tmux subprocess after the authoritative inventory is warm", async () => {
-      authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }));
+      await authority.mutate(
+        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
+      );
       tmux.calls.length = 0;
-      const result = authority.mutate(
+      const result = await authority.mutate(
         request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" }),
       );
       expect(result).toMatchObject({ outcome: "applied" });
@@ -1793,7 +1964,9 @@ describe("the multiplexer authority", () => {
     });
 
     it("fails closed without selecting when a cached pane identity is remapped", async () => {
-      authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }));
+      await authority.mutate(
+        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
+      );
       tmux.panes[0]!.options.set("@tmux_ide_pane_id", "pane.remapped");
       tmux.calls.length = 0;
       await expectRefusal(
@@ -1806,7 +1979,9 @@ describe("the multiplexer authority", () => {
     });
 
     it("fails closed without selecting when a second pane duplicates the cached semantic stamp", async () => {
-      authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }));
+      await authority.mutate(
+        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
+      );
       tmux.panes[1]!.options.set("@tmux_ide_pane_id", "pane.one");
       tmux.calls.length = 0;
       await expectRefusal(

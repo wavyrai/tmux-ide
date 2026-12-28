@@ -11,6 +11,7 @@ import {
   REFUSAL_HEADER,
 } from "./resources/terminal-runtime-inventory.ts";
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
+import { standInRequest } from "../../test-support/stand-in-request.ts";
 import { logger } from "../lib/log.ts";
 
 const base = "/api/v1/tmux-servers";
@@ -326,43 +327,51 @@ describe("owner-only scoped tmux server routes", () => {
     finish();
     expect((await reply).status).toBe(404);
   });
-  it("delegates scoped stream admission with exact host and renderer metadata", async () => {
-    const f = await fixture();
-    const requestId = randomUUID();
-    const response = await f.app.request(base + f.scope(f.a) + "/pane-streams/issue", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        Origin: "tmux-ide://opentui",
-        "X-Tmux-Ide-Request-Id": requestId,
-        "X-Tmux-Ide-Expected-Daemon-Instance-Id": f.a.generation!,
-        "X-Tmux-Ide-Host-Client-Id": "host.a",
-      },
-      body: JSON.stringify({
+  it.each([
+    ["", ""],
+    [" of one live session", `?liveSessionId=live-session.${"a".repeat(20)}`],
+  ])(
+    "delegates scoped stream admission%s with exact host and renderer metadata",
+    async (_, query) => {
+      const f = await fixture();
+      const requestId = randomUUID();
+      const response = await f.app.request(
+        standInRequest(`http://127.0.0.1${base}${f.scope(f.a)}/pane-streams/issue${query}`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Origin: "tmux-ide://opentui",
+            "X-Tmux-Ide-Request-Id": requestId,
+            "X-Tmux-Ide-Expected-Daemon-Instance-Id": f.a.generation!,
+            "X-Tmux-Ide-Host-Client-Id": "host.a",
+          },
+          body: JSON.stringify({
+            requestId,
+            expectedDaemonInstanceId: f.a.generation,
+            stream: {
+              protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+              workspaceName: "same",
+              panes: ["pane.same"],
+              viewerMode: "read-only",
+            },
+          }),
+        }),
+      );
+      expect(await response.json()).toMatchObject({
+        status: "issued",
+        descriptor: { daemonInstanceId: f.a.generation },
+      });
+      expect(f.ownersCreated[0]!.issue).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         requestId,
-        expectedDaemonInstanceId: f.a.generation,
-        stream: {
-          protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
-          workspaceName: "same",
-          panes: ["pane.same"],
-          viewerMode: "read-only",
-        },
-      }),
-    });
-    expect(await response.json()).toMatchObject({
-      status: "issued",
-      descriptor: { daemonInstanceId: f.a.generation },
-    });
-    expect(f.ownersCreated[0]!.issue).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-      requestId,
-      projectIdentity: "same",
-      sessionName: "same",
-      rendererOrigin: "tmux-ide://opentui",
-      hostClientId: "host.a",
-    });
-    expect(f.ownersCreated[1]!.issue).not.toHaveBeenCalled();
-  });
+        projectIdentity: "same",
+        sessionName: "same",
+        rendererOrigin: "tmux-ide://opentui",
+        hostClientId: "host.a",
+      });
+      expect(f.ownersCreated[1]!.issue).not.toHaveBeenCalled();
+    },
+  );
   it("does not open stale inventory or stream admission", async () => {
     const f = await fixture();
     const stale = `/${f.a.serverId}/${randomUUID()}`;

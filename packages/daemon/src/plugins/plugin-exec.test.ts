@@ -15,8 +15,8 @@ import { createServer as createNetServer } from "node:net";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-import { execFileSync } from "node:child_process";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync, type ChildProcess } from "node:child_process";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   darwinProfile,
   findOnPath,
@@ -27,6 +27,7 @@ import {
 } from "./exec-sandbox.ts";
 import {
   EXEC_OUTPUT_CAP_BYTES,
+  killGroup,
   PluginPrograms,
   runPluginExec,
   type ExecDependencies,
@@ -507,6 +508,91 @@ describe("ide.exec running programs", () => {
     expect(result.signal).toBe("SIGKILL");
     expect(programs.running("tasks")).toBe(0);
     expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  live("kills a program that the first signal missed", async () => {
+    const programs = new PluginPrograms();
+    const running = runPluginExec(
+      { cmd: "sleep 30 & echo $!; wait", shell: true },
+      deps({ shell: true }, { track: (child) => trackOutput(child) }),
+    );
+    let sleeper = 0;
+    function trackOutput(child: ChildProcess) {
+      child.stdout!.once("data", (data: Buffer) => (sleeper = Number(data.toString())));
+      return programs.track("tasks", child);
+    }
+    await vi.waitFor(() => expect(sleeper).toBeGreaterThan(0), { timeout: 4_000 });
+    // A program that is being forked is not in the group yet: the first
+    // signal then reaches only the shell.
+    const kill = process.kill.bind(process);
+    const signal = vi.spyOn(process, "kill").mockImplementationOnce((pid, name) => {
+      return kill(Math.abs(pid), name);
+    });
+    onTestFinished(() => signal.mockRestore());
+    expect(programs.kill("tasks")).toBe(1);
+    expect((await running).signal).toBe("SIGKILL");
+    expect(() => kill(sleeper, 0)).toThrow();
+  });
+
+  describe("signalling a group again", () => {
+    const pid = 4_242;
+    const failure = (code: string) => Object.assign(new Error(code), { code });
+    /** Kills a stand-in's group; `answer` says what signal number n meets. */
+    function killed(answer: (n: number) => void) {
+      vi.useFakeTimers();
+      let signals = 0;
+      const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+        answer(++signals);
+        return true;
+      });
+      onTestFinished(() => {
+        kill.mockRestore();
+        vi.useRealTimers();
+      });
+      const child = { pid, kill: vi.fn() };
+      killGroup(child as unknown as ChildProcess);
+      return { kill, child };
+    }
+
+    // Its number can then belong to a new group, which must not be hit.
+    it("ends as soon as the group is gone", () => {
+      const { kill, child } = killed((n) => {
+        if (n === 3) throw failure("ESRCH");
+      });
+      vi.advanceTimersByTime(60_000);
+      expect(kill.mock.calls).toEqual(Array(3).fill([-pid, "SIGKILL"]));
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("goes on while only ended programs are left, which macOS answers with EPERM", () => {
+      const { kill } = killed((n) => {
+        if (n === 2 || n === 3) throw failure("EPERM");
+        if (n === 5) throw failure("ESRCH");
+      });
+      vi.advanceTimersByTime(60_000);
+      expect(kill).toHaveBeenCalledTimes(5);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("ends after its last try, within a second, when the group stays", () => {
+      const { kill } = killed(() => {});
+      vi.advanceTimersByTime(1_000);
+      expect(kill).toHaveBeenCalledTimes(100);
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(60_000);
+      expect(kill).toHaveBeenCalledTimes(100);
+    });
+
+    it("signals only the program itself when it has no group", () => {
+      const { kill, child } = killed(() => {
+        throw failure("ESRCH");
+      });
+      vi.advanceTimersByTime(60_000);
+      expect(kill).toHaveBeenCalledOnce();
+      expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   live("kills only the programs a request started when asked to", async () => {

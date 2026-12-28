@@ -569,6 +569,14 @@ impl Controller {
         {
             self.send(command)?;
         }
+        // So is one the daemon took back or refused with no other owner.
+        if self.ready {
+            let again = uuid::Uuid::new_v4().to_string();
+            let command = (self.policy).reclaim_input(&again, now);
+            if let Some(command) = command.map_err(Error::Control)? {
+                self.send(command)?;
+            }
+        }
         inputs.extend(expired.inputs);
         let selection = self.finish_selection(&intents, &expired.intents)?;
         // Before the window is presented: a window shown again is revealed

@@ -10,6 +10,8 @@ mod pane_limit;
 mod presence;
 #[path = "browser_native_local_resume_tests.rs"]
 mod resume;
+#[path = "browser_native_local_sidebar_sessions_tests.rs"]
+mod sidebar_sessions;
 fn fixture() -> (Local, mpsc::Receiver<Incoming>) {
     let path = PathBuf::from("/nonexistent-native-catalog-test/daemon.json");
     let (events, receiver) = mpsc::sync_channel(8);

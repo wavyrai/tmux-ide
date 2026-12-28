@@ -44,6 +44,7 @@ import {
   sendLiteralToPane,
   sendText,
   getPaneBusyStatus,
+  paneNoInputMessage,
 } from "../widgets/lib/pane-comms.ts";
 import { resolvePane } from "../send.ts";
 import { getSessionState, killSession, stopSessionMonitor } from "@tmux-ide/tmux-bridge";
@@ -1625,6 +1626,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "Pane not found" }, 404);
     }
 
+    const noInput = paneNoInputMessage(pane.id);
+    if (noInput) return c.json({ error: noInput }, 409);
     sendLiteralToPane(name, pane.id, text);
     if (sendEnter) sendEnterToPane(name, pane.id);
 
@@ -1651,6 +1654,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "Pane not found", target, available }, 404);
     }
 
+    const noInput = paneNoInputMessage(pane.id);
+    if (noInput) return c.json({ error: noInput }, 409);
     const busyStatus = getPaneBusyStatus(name, pane.id);
 
     // Collapse multiline for agent panes

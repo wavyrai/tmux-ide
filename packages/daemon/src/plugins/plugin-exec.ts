@@ -218,14 +218,37 @@ class Capture {
   }
 }
 
-/** Kill `child` and everything it started (it leads its own process group). */
+const GROUP_KILL_AGAIN_MS = 10;
+const GROUP_KILL_TRIES = 100;
+
+/**
+ * Kill `child` and everything it started (it leads its own process group).
+ *
+ * One signal can miss a program that is just being forked: it is not in the
+ * group yet, joins it after its parent is dead, and runs on. So the group is
+ * signalled again until nothing is left in it.
+ */
 export function killGroup(child: ChildProcess): void {
-  if (child.pid === undefined) return;
+  const { pid } = child;
+  if (pid === undefined) return;
   try {
-    process.kill(-child.pid, "SIGKILL");
+    process.kill(-pid, "SIGKILL");
   } catch {
     child.kill("SIGKILL");
+    return;
   }
+  let tries = 1;
+  const again = () => {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch (error) {
+      // macOS says EPERM while only ended programs are left to be collected.
+      if ((error as NodeJS.ErrnoException).code !== "EPERM") return;
+    }
+    tries += 1;
+    if (tries < GROUP_KILL_TRIES) setTimeout(again, GROUP_KILL_AGAIN_MS);
+  };
+  setTimeout(again, GROUP_KILL_AGAIN_MS);
 }
 
 export async function runPluginExec(raw: unknown, deps: ExecDependencies): Promise<ExecResult> {

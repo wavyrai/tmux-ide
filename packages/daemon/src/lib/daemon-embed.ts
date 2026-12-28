@@ -31,6 +31,8 @@ import { createBackgroundNativeCapture } from "./background-native-capture.ts";
 import { createOwnedViewerAdapterFactory } from "./owned-viewer-factory.ts";
 import { publishOwnerInteractionReceipt } from "./interaction-receipt-publication.ts";
 import { createAuthoredNativeCommandRunner } from "./authored-native-command-runner.ts";
+import { createPaneTmux } from "./pane-tmux.ts";
+import type { AuthoredExecutionContext } from "../terminal/session-runtime/semantic-mutation-executor.ts";
 import { AuthoredNativeReceiptEnricher } from "./authored-native-receipt-staging.ts";
 import {
   OwnerInteractionObservation,
@@ -48,7 +50,7 @@ import {
 } from "./tmux-server-generation-runner.ts";
 import { createNativeTmuxServerCatalog, type BuiltTmuxServerOwner } from "./tmux-server-owner.ts";
 import { createEmbeddedTmuxServerOwners } from "./embedded-tmux-server-owners.ts";
-import type { TmuxServerOwnerRetirement } from "./tmux-server-owners.ts";
+import { retirementKeepsGeneration, type TmuxServerOwnerRetirement } from "./tmux-server-owners.ts";
 import {
   PANE_STREAM_DAEMON_RESTARTING_CLOSE,
   paneStreamCloseForRetirement,
@@ -154,8 +156,8 @@ import {
   type FleetSessionFacts,
 } from "../command-center/discovery.ts";
 import { readCatalogFleet } from "./catalog-fleet-read.ts";
-import { WorkspaceOpenAuthority } from "./workspace-open.ts";
-import { WorkspacePromotionAuthority } from "./workspace-promotion.ts";
+import { WorkspaceOpenAuthority, WorkspaceOpenError } from "./workspace-open.ts";
+import { WorkspacePromotionAuthority, WorkspacePromotionError } from "./workspace-promotion.ts";
 import { WorkspaceOpenHandoffCoordinator } from "./workspace-open-handoff.ts";
 import { FleetLifecycleAuthority } from "./fleet-lifecycle-authority.ts";
 import { createSessionCreationServer } from "./session-creation-server.ts";
@@ -1491,17 +1493,37 @@ async function startEmbeddedDaemonGeneration(
       log: (message) => logger.warn("chat", message),
     });
     startedChats = chatRuntime;
+    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
+    if (initialNativeServerIdentity)
+      sessionCreationServer.use({
+        identity: initialNativeServerIdentity,
+        run: nativeGenerationTmuxRunner,
+      });
+    let ownServerRemoved = (): boolean => false;
+    // Both follow the daemon's own server; each operation stays on one (#1149).
+    // Neither goes on with a server that someone took off the server list.
     const workspaceOpen = new WorkspaceOpenAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: nativeGenerationTmuxRunner },
+      server: async () => {
+        if (ownServerRemoved())
+          throw new WorkspaceOpenError("workspace_unavailable", { reason: "tmux_server_removed" });
+        return sessionCreationServer.runner();
+      },
     });
     const workspacePromotion = new WorkspacePromotionAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: (args, options) => fleetFactsTmuxRunner(args, undefined, options) },
+      server: () => {
+        if (ownServerRemoved())
+          throw new WorkspacePromotionError("promotion_verification_failed", {
+            reason: "authority_disposed",
+          });
+        const { identity, runAsync } = eventsServer;
+        return { identity, runTmux: (args, options) => runAsync(args, undefined, options) };
+      },
     });
     if (opts.restoreTmuxWorkspaces) {
       for (const workspace of workspaceRegistry.list()) {
@@ -1520,12 +1542,6 @@ async function startEmbeddedDaemonGeneration(
         }
       }
     }
-    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
-    if (initialNativeServerIdentity)
-      sessionCreationServer.use({
-        identity: initialNativeServerIdentity,
-        run: nativeGenerationTmuxRunner,
-      });
     const fleetLifecycle = new FleetLifecycleAuthority({
       daemonInstanceId: instanceId,
       productVersion,
@@ -1539,6 +1555,11 @@ async function startEmbeddedDaemonGeneration(
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
     });
+    const paneTmux = createPaneTmux({
+      run: createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority),
+      server: initialNativeServerIdentity ?? null,
+      session: () => sessionMutationFence.snapshot(),
+    });
     let authoredNativeRunner: ReturnType<typeof createAuthoredNativeCommandRunner> | null = null;
     const workspaceMultiplexer = new WorkspaceMultiplexerAuthority({
       daemonInstanceId: instanceId,
@@ -1548,8 +1569,8 @@ async function startEmbeddedDaemonGeneration(
         ? {
             io: {
               runTmux: nativeGenerationTmuxRunner,
-              runAuthoredNative: (request, options) =>
-                authoredNativeRunner?.(request, options) ?? null,
+              paneTmux,
+              runAuthoredNative: async (request) => authoredNativeRunner?.(request) ?? null,
             },
           }
         : {}),
@@ -1715,8 +1736,9 @@ async function startEmbeddedDaemonGeneration(
         operationId: string,
         intent: SessionRuntimeSemanticIntent,
         timing?: Parameters<typeof workspaceMultiplexer.mutate>[1],
-        execution?: Parameters<typeof workspaceMultiplexer.mutate>[2],
+        execution?: AuthoredExecutionContext,
         authorizeBeforeEffect?: () => void,
+        signal?: AbortSignal,
       ) => {
         if (intent.verb === "workspace.window.split.resize") {
           if (!sessionRuntimeRegistry) throw new Error("Session runtime unavailable");
@@ -1736,7 +1758,17 @@ async function startEmbeddedDaemonGeneration(
           );
         }
         if (intent.verb === "workspace.pane.read") {
-          return workspaceMultiplexer.readPane(operationId, intent, execution);
+          return workspaceMultiplexer.readPane(operationId, intent, execution, {
+            authorize: authorizeBeforeEffect,
+            signal,
+          });
+        }
+        if (intent.verb === "workspace.pane.send") {
+          return workspaceMultiplexer.sendToPane(
+            { operationId, expectedDaemonInstanceId: instanceId, intent },
+            execution,
+            { authorize: authorizeBeforeEffect, signal },
+          );
         }
         if (
           intent.verb === "workspace.window.link.select" ||
@@ -1764,7 +1796,7 @@ async function startEmbeddedDaemonGeneration(
         return workspaceMultiplexer.mutate(
           { operationId, expectedDaemonInstanceId: instanceId, intent },
           timing,
-          execution,
+          { authorize: authorizeBeforeEffect, signal },
         );
       };
       const runtimeTracePath = process.env.TMUX_IDE_SESSION_RUNTIME_TRACE_LOG;
@@ -2178,7 +2210,7 @@ async function startEmbeddedDaemonGeneration(
             serverScope: scope,
             sessionGuard: () => sessionMutationFence.snapshot(),
             observation: () => observationSelector,
-            runPinnedTmux: createPinnedWorkspaceTmuxRunner(tmuxAuthority, { timeoutMs: 5_000 }),
+            tmux: paneTmux,
           });
           observationSelector.stockAvailable(externalInteractionObserver.available);
           if (nativeObservationRequested) interactionObservation.noteGap("uncertain-consume");
@@ -2421,14 +2453,16 @@ async function startEmbeddedDaemonGeneration(
                 paneStreamRuntime!.dispose(paneStreamCloseForRetirement(retirement)),
               ),
             ]);
+            // Opening and promoting go on with the daemon's next server.
+            const daemonStays = retirementKeepsGeneration(retirement);
             const authorityResults = await Promise.allSettled([
               step("terminal-inventory", () => terminalInventoryRuntime!.dispose()),
               step("pane-creation", () => workspacePaneCreation.dispose()),
-              step("workspace-open", () => workspaceOpen.dispose()),
+              step("workspace-open", () => (daemonStays ? undefined : workspaceOpen.dispose())),
               step("workspace-open-handoff", () => workspaceOpenHandoff?.dispose()),
               step("session-backends", () =>
                 Promise.all([
-                  workspacePromotion.dispose(),
+                  daemonStays ? undefined : workspacePromotion.dispose(),
                   defaultSessionOpener.dispose(),
                   defaultSessionCreator.dispose(),
                 ]).then(() => {}),
@@ -2459,6 +2493,7 @@ async function startEmbeddedDaemonGeneration(
       });
       const pushOwners = serverOwners.owners;
       const pushServerOwners = serverOwners;
+      ownServerRemoved = () => pushServerOwners.defaultRemoved;
       setFleetPushSource({
         owners: pushOwners,
         resolveSessionFavicon: createSessionFaviconResolver(),
