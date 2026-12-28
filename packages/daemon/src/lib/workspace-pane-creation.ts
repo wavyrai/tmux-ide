@@ -1116,9 +1116,8 @@ export class WorkspacePaneCreationAuthority {
     });
   }
 
-  /** Without `-u`: these commands can be wrapped in another one, and the runner sets it. */
   #target(sessionName: string): ExactTarget {
-    return exactTarget((args) => this.#io.runTmux(args.filter((arg) => arg !== "-u")), sessionName);
+    return exactTarget((args) => this.#io.runTmux(args), sessionName);
   }
 
   #resolveSemanticPane(sessionName: string, semanticPaneId: string): string {

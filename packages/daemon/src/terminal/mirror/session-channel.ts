@@ -51,6 +51,7 @@ import {
  *    discipline — leaving fire-and-forget via the channel.
  */
 import { randomBytes } from "node:crypto";
+import { needsId } from "@tmux-ide/tmux-bridge/session-target";
 import { hostname } from "node:os";
 import {
   WINDOW_LINK_MAX_LINKS,
@@ -865,7 +866,7 @@ export class SessionChannel {
       opts.scheduleUnviewedPause,
     );
     this.discovery = new SessionDescriptorDiscovery({
-      query: () =>
+      query: async () =>
         this.io.request(
           `list-panes -s -t "${this.ownSessionId()}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`,
         ),
@@ -1059,6 +1060,9 @@ export class SessionChannel {
     ) {
       throw new Error(`mirror session ${this.opts.session} identity is malformed`);
     }
+    // Attached by an id that was looked up before: the name can have gone to another one since.
+    if (needsId(this.opts.session) && sessionName !== this.opts.session)
+      throw new Error(`mirror session ${this.opts.session} has another name now`);
     this.attachedIdentity = Object.freeze({ sessionName, runtimeSessionId });
     this.attachedServerGeneration = { serverPid, sessionCreated };
     if (this.disposed) return;
@@ -3825,6 +3829,8 @@ export class SessionChannel {
       this.nativeClientProbeDirty ||= this.opts.onNativeClientPresence !== undefined;
       return;
     }
+    // Too early to ask: the session's id isn't read yet. The start asks after it.
+    if (!this.attachedIdentity) return;
     this.nativeClientProbePending = true;
     this.nativeClientProbeDirty = false;
     void this.io

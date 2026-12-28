@@ -26977,9 +26977,8 @@ var init_workspace_pane_creation2 = __esm({
           outcome: "replayed"
         });
       }
-      /** Without `-u`: these commands can be wrapped in another one, and the runner sets it. */
       #target(sessionName) {
-        return exactTarget((args) => this.#io.runTmux(args.filter((arg) => arg !== "-u")), sessionName);
+        return exactTarget((args) => this.#io.runTmux(args), sessionName);
       }
       #resolveSemanticPane(sessionName, semanticPaneId3) {
         const output = this.#io.runTmux([
@@ -36938,6 +36937,7 @@ var init_session_channel = __esm({
     init_native_atomic_snapshot();
     init_tmux_interaction_retention();
     init_native_grid_capture();
+    init_session_target();
     init_src2();
     init_control2();
     init_input_coalescer();
@@ -37246,7 +37246,7 @@ var init_session_channel = __esm({
           opts.scheduleUnviewedPause
         );
         this.discovery = new SessionDescriptorDiscovery({
-          query: () => this.io.request(
+          query: async () => this.io.request(
             `list-panes -s -t "${this.ownSessionId()}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`
           ),
           onDescriptors: (descriptors, listed) => {
@@ -37398,6 +37398,8 @@ var init_session_channel = __esm({
         if (sessionName.length === 0 || sessionName.length > 160 || !/^\$(?:0|[1-9][0-9]*)$/u.test(runtimeSessionId) || runtimeSessionId.length > 32 || !/^[1-9][0-9]*$/u.test(serverPid) || !/^[0-9]+$/u.test(sessionCreated)) {
           throw new Error(`mirror session ${this.opts.session} identity is malformed`);
         }
+        if (needsId(this.opts.session) && sessionName !== this.opts.session)
+          throw new Error(`mirror session ${this.opts.session} has another name now`);
         this.attachedIdentity = Object.freeze({ sessionName, runtimeSessionId });
         this.attachedServerGeneration = { serverPid, sessionCreated };
         if (this.disposed) return;
@@ -39509,6 +39511,7 @@ var init_session_channel = __esm({
           this.nativeClientProbeDirty ||= this.opts.onNativeClientPresence !== void 0;
           return;
         }
+        if (!this.attachedIdentity) return;
         this.nativeClientProbePending = true;
         this.nativeClientProbeDirty = false;
         void this.io.request(
@@ -45051,15 +45054,19 @@ function createTmuxSessionMutationFence() {
       return (args) => {
         const selected = context.getStore();
         if (!selected) return run(args);
+        if (args.every((arg) => arg === "-u" || arg === "-N"))
+          throw new Error("Missing tmux command");
         const sentinel = `tmux-session-stale.${randomUUID25()}`;
+        const begin = args.findIndex((arg) => arg !== "-u" && arg !== "-N");
         const output = run([
+          ...args.slice(0, begin),
           "if-shell",
           "-t",
           // if-shell resolves a pane target: the colon selects this exact session.
           needsId(selected.name) ? `${selected.id}:` : `=${selected.name}:`,
           "-F",
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
-          tmuxCommandLine(args),
+          tmuxCommandLine(args.slice(begin)),
           `display-message -p '${sentinel}'`
         ]);
         if (output.trim() === sentinel)
