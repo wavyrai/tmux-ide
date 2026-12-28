@@ -60,7 +60,7 @@ afterEach(() => {
 function chat() {
   const chatId = `chat_${++count}` as ChatId;
   const root = join(top, "chats", String(count));
-  const said: Array<ChatSavingProblem["reason"] | null> = [];
+  const said: Array<ChatSavingProblem | null> = [];
   const snapshot = (): ChatSnapshot => ({
     version: 1,
     chatId,
@@ -71,7 +71,7 @@ function chat() {
   });
   const log = new ChatEventLog(root, chatId, {
     snapshot,
-    onSaving: (problem) => said.push(problem?.reason ?? null),
+    onSaving: (problem) => said.push(problem),
   });
   const transcript: ChatTranscript = new ChatTranscript(
     { phase: "idle", harness: "claude-code" } as unknown as ChatStatus,
@@ -123,7 +123,7 @@ describe("a full disk", () => {
     one.turnEnds();
     vi.advanceTimersByTime(RETRY_MS * 3);
     expect(one.said).toEqual(["disk_full"]);
-    expect(one.log.saving).toEqual({ reason: "disk_full", folder: one.dir });
+    expect(one.log.saving).toBe("disk_full");
     disk.full = false;
     vi.advanceTimersByTime(RETRY_MS);
     expect(one.said).toEqual(["disk_full", null]);

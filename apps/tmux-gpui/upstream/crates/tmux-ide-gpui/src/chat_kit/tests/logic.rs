@@ -238,13 +238,9 @@ fn idle_hint() -> &'static str {
 
 #[test]
 fn an_unsaved_history_says_why_and_what_to_do() {
-    use herdr_client::tmux_daemon::SavingReason::*;
-    let folder = "/chats/chat_a";
+    use herdr_client::tmux_daemon::SavingProblem::*;
     let vm = |reason, local| ViewModel {
-        unsaved: Some(Unsaved {
-            reason,
-            folder: Some(folder.into()),
-        }),
+        unsaved: Some(reason),
         machine: match local {
             true => Machine::this_mac(),
             false => Machine {
@@ -254,41 +250,33 @@ fn an_unsaved_history_says_why_and_what_to_do() {
         },
         ..idle()
     };
-    for (reason, here, there, names_folder) in [
+    for (reason, here, there) in [
         (
             DiskFull,
             "The disk is full. Free some space and saving continues by itself.",
             "The disk on devbox is full. Free some space and saving continues by itself.",
-            false,
         ),
         (
             NotAllowed,
             "tmux-ide isn't allowed to write to its folder.",
             "tmux-ide isn't allowed to write to its folder on devbox.",
-            true,
         ),
         (
             FolderGone,
             "Its folder is gone and can't be made again.",
             "Its folder on devbox is gone and can't be made again.",
-            true,
-        ),
-        (
-            Other,
-            "tmux-ide can't write to its folder.",
-            "tmux-ide can't write to its folder on devbox.",
-            true,
         ),
     ] {
         assert_eq!(vm(reason, true).unsaved_reason().as_deref(), Some(here));
         assert_eq!(vm(reason, false).unsaved_reason().as_deref(), Some(there));
-        let named = vm(reason, true).unsaved_folder().map(str::to_owned);
-        assert_eq!(named, names_folder.then(|| folder.to_owned()));
     }
-    assert_eq!(idle().unsaved_reason(), None);
+    let nameless = vm(Other, true);
+    assert_eq!(nameless.unsaved_now(), Some(Other));
+    assert_eq!(nameless.unsaved_reason(), None);
+    assert_eq!(idle().unsaved_now(), None);
     let away = ViewModel {
         unsaved: vm(DiskFull, true).unsaved,
         ..fixtures::state(4)
     };
-    assert_eq!(away.unsaved_reason(), None, "it may be old");
+    assert_eq!(away.unsaved_now(), None, "it may be old");
 }

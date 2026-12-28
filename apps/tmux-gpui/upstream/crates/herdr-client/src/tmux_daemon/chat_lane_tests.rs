@@ -860,7 +860,7 @@ fn a_chats_saving_problem_reaches_its_store_and_goes() {
         }
         for chat in ["chat_other", "chat_recorded"] {
             peer.send(&json!({"type":"history.saving","chatId":chat,
-                "problem":{"reason":"disk_full","folder":"/chats"}}));
+                "problem":"disk_full"}));
         }
         wait.recv().unwrap();
         peer.send(&json!({"type":"history.saving","chatId":"chat_recorded","problem":null}));

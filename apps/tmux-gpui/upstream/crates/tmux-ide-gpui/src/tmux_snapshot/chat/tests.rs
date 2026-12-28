@@ -74,7 +74,7 @@ impl Lane for FakeLane {
                 items: &c.items,
                 status: c.status.as_ref(),
                 link: c.link,
-                saving: c.saving.as_ref(),
+                saving: c.saving,
                 omitted: 0,
                 version: c.version,
             });

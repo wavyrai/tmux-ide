@@ -254,12 +254,16 @@ export const ChatViewerCountEventSchemaZ = z.object({
 export const ChatLiveEventSchemaZ = z.union([ChatLoggedEventSchemaZ, ChatViewerCountEventSchemaZ]);
 export type ChatLiveEvent = z.infer<typeof ChatLiveEventSchemaZ>;
 
-/** Why a chat's history can't be saved now. */
-export const ChatSavingProblemSchemaZ = z.object({
-  reason: z.enum(["disk_full", "not_allowed", "folder_gone", "other"]),
-  /** The chat's folder on its machine, or null for a viewer that may not know it. */
-  folder: z.string().min(1).max(4096).nullable(),
-});
+/**
+ * Why a chat's history can't be saved now. Only the reason: a viewer may be a
+ * device that must not learn where on this machine something is.
+ */
+export const ChatSavingProblemSchemaZ = z.enum([
+  "disk_full",
+  "not_allowed",
+  "folder_gone",
+  "other",
+]);
 export type ChatSavingProblem = z.infer<typeof ChatSavingProblemSchemaZ>;
 
 export const ChatSnapshotSchemaZ = z.object({
@@ -371,7 +375,9 @@ export const ChatLaneServerFrameSchemaZ = z.discriminatedUnion("type", [
    * Why the chat's history isn't being saved, or null once it is again: sent
    * on each change, and after a snapshot or catch-up while there is a problem.
    * Never logged, so it does not depend on being saved itself. An app that
-   * does not know this frame ignores it.
+   * does not know this frame ignores it. The daemon sends exactly these
+   * fields; a reader ignores others and says only that nothing is saved for a
+   * reason it does not know.
    */
   z
     .object({

@@ -1,14 +1,15 @@
-import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
-import type { ChatId, ChatSavingProblem } from "./chat-model.js";
+import type { ChatId } from "./chat-model.js";
 import { createChatSession, type ChatSession } from "./chat-session.js";
 import { runChatViewer, THROTTLE_MS, unsavedLine } from "./chat-viewer.js";
-import { startChatViewerSocket, type ChatViewerSocket } from "./chat-viewer-socket.js";
+import { chatKeyPath, startChatViewerSocket, type ChatViewerSocket } from "./chat-viewer-socket.js";
 
 const FIXTURE = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
 
@@ -143,7 +144,7 @@ describe("tmux-ide chat viewer over the socket", () => {
     await viewer.waitForText("New chat");
     expect(viewer.text()).not.toContain("history");
     const folder = join(root, session.chatId);
-    const line = `-- This chat's history isn't being saved. tmux-ide isn't allowed to write to its folder. ${folder}\n`;
+    const line = `-- This chat's history isn't being saved. tmux-ide isn't allowed to write to its folder.\n`;
     chmodSync(folder, 0o500);
     try {
       viewer.type("hello");
@@ -164,20 +165,45 @@ describe("tmux-ide chat viewer over the socket", () => {
     await viewer.waitForText("-- This chat's history is being saved again.\n");
   });
 
+  it("reads what a later daemon says about saving: other fields and an unknown reason", async () => {
+    const session = await startFakeChat();
+    const dir = shortDir();
+    const daemon = join(dir, "d.sock");
+    await startSocket(daemon, chatMap([session]));
+    // Between the two, to say what this daemon can't say yet.
+    const path = join(dir, "v.sock");
+    copyFileSync(chatKeyPath(daemon), chatKeyPath(path));
+    let toViewer: Socket | null = null;
+    const between = createServer((viewerSide) => {
+      toViewer = viewerSide;
+      const daemonSide = connect(daemon);
+      viewerSide.pipe(daemonSide).pipe(viewerSide);
+      for (const side of [viewerSide, daemonSide]) side.on("error", () => side.destroy());
+    }).listen(path);
+    cleanups.push(async () => {
+      toViewer?.destroy();
+      between.close();
+    });
+    const viewer = startViewer(path, session.chatId);
+    await viewer.waitForText("New chat");
+    const says = (frame: object) => toViewer!.write(`${JSON.stringify(frame)}\n`);
+    says({ type: "saving", problem: "on_fire", since: 5, detail: { left: 0 } });
+    await viewer.waitForText("-- This chat's history isn't being saved.\n");
+    says({ type: "saving", problem: null, since: 9 });
+    await viewer.waitForText("-- This chat's history is being saved again.\n");
+    expect(viewer.text()).not.toContain("reconnecting");
+  });
+
   it("has the app's words for each reason", () => {
-    const line = (reason: ChatSavingProblem["reason"], folder: string | null = "/chats/a") =>
-      unsavedLine({ reason, folder });
     const what = "-- This chat's history isn't being saved.";
-    expect(line("disk_full")).toBe(
+    expect(unsavedLine("disk_full")).toBe(
       `${what} The disk is full. Free some space and saving continues by itself.`,
     );
-    expect(line("not_allowed", null)).toBe(
+    expect(unsavedLine("not_allowed")).toBe(
       `${what} tmux-ide isn't allowed to write to its folder.`,
     );
-    expect(line("folder_gone")).toBe(
-      `${what} Its folder is gone and can't be made again. /chats/a`,
-    );
-    expect(line("other")).toBe(`${what} tmux-ide can't write to its folder. /chats/a`);
+    expect(unsavedLine("folder_gone")).toBe(`${what} Its folder is gone and can't be made again.`);
+    expect(unsavedLine("other")).toBe(what);
   });
 
   it("prints the header, the user's line and the streamed text", async () => {

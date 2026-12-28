@@ -8,7 +8,7 @@ use crate::chat_kit::{
 };
 use core::prelude::v1::test;
 use gpui::*;
-use herdr_client::tmux_daemon::SavingReason;
+use herdr_client::tmux_daemon::SavingProblem;
 use std::{cell::RefCell, rc::Rc};
 
 type Events = Rc<RefCell<Vec<Event>>>;
@@ -455,11 +455,10 @@ fn always_allow_is_unticked_for_the_next_permission(cx: &mut TestAppContext) {
 /// isn't saved, and takes nothing from the keyboard.
 #[gpui::test]
 fn an_unsaved_history_shows_one_line_until_it_is_saved(cx: &mut TestAppContext) {
-    let (pane, events, cx) = open(cx, fixtures::unsaved(SavingReason::DiskFull), 700.);
-    let line = cx.debug_bounds("chat-unsaved").expect("the line");
+    let (pane, events, cx) = open(cx, fixtures::unsaved(SavingProblem::DiskFull), 700.);
+    let line = cx.debug_bounds("chat-unsaved").unwrap();
     assert!(line.top() >= cx.debug_bounds("chat-meta-full").unwrap().bottom());
     assert!(line.bottom() < cx.debug_bounds("chat-composer").unwrap().top());
-    assert!(!shown(cx, "chat-unsaved-folder"), "a full disk names none");
     cx.simulate_click(line.center(), Modifiers::default());
     cx.simulate_input("go on");
     assert_eq!(text(&pane, cx), "go on");
@@ -469,21 +468,19 @@ fn an_unsaved_history_shows_one_line_until_it_is_saved(cx: &mut TestAppContext) 
     assert!(!shown(cx, "chat-unsaved"));
 }
 
+/// A reason this app does not know, a later daemon's: the first words alone.
 #[gpui::test]
-fn the_folder_shows_where_there_is_room(cx: &mut TestAppContext) {
-    for (width, room) in [(700., true), (400., false)] {
-        let mut cx = cx.clone();
-        let (_, _, cx) = open(&mut cx, fixtures::unsaved(SavingReason::NotAllowed), width);
-        assert!(shown(cx, "chat-unsaved-reason"), "{width}");
-        assert_eq!(shown(cx, "chat-unsaved-folder"), room, "{width}");
-    }
+fn an_unknown_reason_still_says_the_history_is_not_saved(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx, fixtures::unsaved(SavingProblem::Other), 700.);
+    assert!(shown(cx, "chat-unsaved"));
+    assert!(!shown(cx, "chat-unsaved-reason"));
 }
 
 /// VoiceOver reads a live node by its value, when it appears or changes: one
 /// node with the same words on each frame is read once.
 #[gpui::test]
 fn voice_over_gets_the_line_as_one_live_node(cx: &mut TestAppContext) {
-    let (pane, _, cx) = open(cx, fixtures::unsaved(SavingReason::DiskFull), 700.);
+    let (pane, _, cx) = open(cx, fixtures::unsaved(SavingProblem::DiskFull), 700.);
     let mut node = || {
         cx.update(|window, cx| {
             window.set_a11y_active_for_test(true);

@@ -521,15 +521,9 @@ pub struct ChatSnapshot {
 }
 
 /// Why a chat's history can't be saved now.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct SavingProblem {
-    pub reason: SavingReason,
-    /// The chat's folder on its machine, when this app may know it.
-    pub folder: Option<String>,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SavingReason {
+pub enum SavingProblem {
     DiskFull,
     NotAllowed,
     FolderGone,
@@ -611,9 +605,10 @@ pub(super) struct EventFrame {
     pub(super) chat_id: ChatId,
     pub(super) event: LiveEvent,
 }
-/// Whether the chat's history is being saved; `None` when it is.
+/// Whether the chat's history is being saved; `None` when it is. Fields this
+/// app does not know are ignored, so a later daemon can add some.
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub(super) struct SavingFrame {
     pub(super) chat_id: ChatId,
     pub(super) problem: Option<SavingProblem>,

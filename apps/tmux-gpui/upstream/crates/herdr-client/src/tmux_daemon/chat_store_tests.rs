@@ -3,7 +3,7 @@
 //! (`chat-lane-recorded.json`): lane `follow` subscribed before the first
 //! prompt and saw every event; lane `resume` resubscribed from seq 17; lane
 //! `fresh` took the final snapshot.
-use super::super::chat_wire::{SavingReason, ServerFrame, receive};
+use super::super::chat_wire::{ServerFrame, receive};
 use super::*;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -327,26 +327,23 @@ fn a_snapshots_items_are_kept_in_id_order() {
 /// store that waits for one forgets it.
 #[test]
 fn a_saving_problem_stays_until_the_daemon_or_the_link_ends_it() {
-    let problem = SavingProblem {
-        reason: SavingReason::DiskFull,
-        folder: None,
-    };
+    let problem = SavingProblem::DiskFull;
     let mut store = followed();
     let version = store.version();
-    assert!(store.set_saving(Some(problem.clone())));
+    assert!(store.set_saving(Some(problem)));
     assert!(store.version() > version, "the view reads it again");
     let version = store.version();
-    assert!(!store.set_saving(Some(problem.clone())));
+    assert!(!store.set_saving(Some(problem)));
     assert_eq!(store.version(), version);
     store.apply_snapshot(final_snapshot());
-    assert_eq!(store.saving_problem(), Some(&problem));
+    assert_eq!(store.saving_problem(), Some(problem));
     for link in [ChatLink::Opening, ChatLink::Away] {
         store.set_link(link);
         assert_eq!(store.saving_problem(), None, "{link:?}");
-        assert!(!store.set_saving(Some(problem.clone())), "{link:?}");
+        assert!(!store.set_saving(Some(problem)), "{link:?}");
         store.set_link(ChatLink::Live);
         assert_eq!(store.saving_problem(), None);
-        assert!(store.set_saving(Some(problem.clone())));
+        assert!(store.set_saving(Some(problem)));
     }
     assert!(store.set_saving(None));
     assert_eq!(store.saving_problem(), None);

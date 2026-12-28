@@ -91,12 +91,7 @@ const serverFrames: ChatLaneServerFrame[] = [
   },
   { type: "event", chatId, event: { seq: 10, type: "item.upsert", item: items[0]! } },
   { type: "event", chatId, event: { type: "viewer.count", count: 2 } },
-  {
-    type: "history.saving",
-    chatId,
-    problem: { reason: "not_allowed", folder: "/home/me/.tmux-ide/chats/chat_a" },
-  },
-  { type: "history.saving", chatId, problem: { reason: "disk_full", folder: null } },
+  { type: "history.saving", chatId, problem: "disk_full" },
   { type: "history.saving", chatId, problem: null },
   { type: "subscribe.refused", chatId, reason: "unknown_chat" },
   { type: "result", requestId: "r1", turn: 3 },
@@ -124,6 +119,14 @@ describe("chat contract round-trips", () => {
         wire({ ...snapshot, items: [{ ...items[2]!, truncated: false }] }),
       ).success,
     ).toBe(false);
+  });
+
+  it("has no room for a path beside the reason a history isn't saved", () => {
+    const frame = { type: "history.saving", chatId, problem: "not_allowed" };
+    const accepts = (value: unknown) => ChatLaneServerFrameSchemaZ.safeParse(value).success;
+    expect(accepts(frame)).toBe(true);
+    expect(accepts({ ...frame, problem: "/home/me/.tmux-ide/chats/chat_a" })).toBe(false);
+    expect(accepts({ ...frame, folder: "/home/me/.tmux-ide/chats/chat_a" })).toBe(false);
   });
 
   it("enumerates exactly the server frame kinds and commands", () => {

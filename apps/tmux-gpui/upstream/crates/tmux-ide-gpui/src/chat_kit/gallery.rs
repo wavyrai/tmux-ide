@@ -5,16 +5,17 @@
 //! through `examples/chat_gallery.rs` on the main thread.
 use super::{
     fixtures, mark,
-    model::{Agent, ViewModel},
+    model::{Agent, Machine, ViewModel},
     pane::ChatPane,
     style,
 };
 use crate::fonts::StyledFont;
+use crate::tmux_snapshot::visual_capture::picker;
 use crate::typography::{self, Typeset as _};
 use anyhow::Context as _;
 use bezel_theme::Theme;
 use gpui::{prelude::*, *};
-use herdr_client::tmux_daemon::SavingReason;
+use herdr_client::tmux_daemon::SavingProblem;
 use std::{path::Path, sync::Arc};
 
 /// The chat pane's size in the captures: the mockup's pane height, wide
@@ -46,15 +47,30 @@ pub fn capture_chat_gallery(dir: &Path) -> Result<()> {
     let path = dir.join("state-1-narrow.png");
     capture(&mut cx, gallery_body(1), NARROW, &path)?;
     eprintln!("captured {}", path.display());
-    for (name, reason, width) in [
-        ("disk", SavingReason::DiskFull, PANE.0),
-        ("disk-narrow", SavingReason::DiskFull, 400.),
-        ("not-allowed", SavingReason::NotAllowed, PANE.0),
-    ] {
-        let path = dir.join(format!("unsaved-{name}.png"));
-        let body = Shown::Pane(Box::new(fixtures::unsaved(reason)));
-        capture(&mut cx, body, width, &path)?;
-        eprintln!("captured {}", path.display());
+    for (id, theme) in [("neutral-dark", "dark"), ("neutral", "light")] {
+        let look = picker::catalog_palette(id)?;
+        cx.update(|cx| {
+            bezel_theme::set_current_appearance(look.appearance);
+            cx.set_global(look);
+        });
+        let mut remote = fixtures::unsaved(SavingProblem::DiskFull);
+        remote.machine = Machine {
+            name: "build-server-amsterdam-03.example".into(),
+            local: false,
+        };
+        for (name, vm, width) in [
+            ("disk", fixtures::unsaved(SavingProblem::DiskFull), PANE.0),
+            ("disk-narrow", remote, 400.),
+            (
+                "not-allowed",
+                fixtures::unsaved(SavingProblem::NotAllowed),
+                PANE.0,
+            ),
+        ] {
+            let path = dir.join(format!("unsaved-{name}-{theme}.png"));
+            capture(&mut cx, Shown::Pane(Box::new(vm)), width, &path)?;
+            eprintln!("captured {}", path.display());
+        }
     }
     Ok(())
 }

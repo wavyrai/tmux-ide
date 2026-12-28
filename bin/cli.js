@@ -7169,11 +7169,12 @@ var init_chat = __esm({
     PermissionKeySchemaZ = /* @__PURE__ */ (() => z43.string().regex(/^p[1-9][0-9]{0,15}$/u).brand())();
     ClientMsgIdSchemaZ = /* @__PURE__ */ (() => boundedId(128))();
     ChatHarnessSchemaZ = /* @__PURE__ */ (() => z43.enum(["claude-code", "custom"]))();
-    ChatSavingProblemSchemaZ = /* @__PURE__ */ (() => z43.object({
-      reason: z43.enum(["disk_full", "not_allowed", "folder_gone", "other"]),
-      /** The chat's folder on its machine, or null for a viewer that may not know it. */
-      folder: z43.string().min(1).max(4096).nullable()
-    }))();
+    ChatSavingProblemSchemaZ = /* @__PURE__ */ (() => z43.enum([
+      "disk_full",
+      "not_allowed",
+      "folder_gone",
+      "other"
+    ]))();
     ChatCommandSchemaZ = /* @__PURE__ */ (() => z43.discriminatedUnion("type", [
       z43.object({
         type: z43.literal("prompt"),
@@ -98969,7 +98970,7 @@ import {
 } from "node:fs";
 import { join as join48 } from "node:path";
 import { z as z137 } from "zod";
-function savingReason(error) {
+function savingProblem(error) {
   const gone = error instanceof FolderGoneError;
   const code2 = (gone ? error.cause : error)?.code;
   if (code2 === "ENOSPC" || code2 === "EDQUOT") return "disk_full";
@@ -99193,13 +99194,13 @@ var init_chat_event_log = __esm({
               dir: this.dir,
               error: error instanceof Error ? error.message : String(error)
             });
-          this.setProblem({ reason: savingReason(error), folder: this.dir });
+          this.setProblem(savingProblem(error));
           this.retryLater();
           return false;
         }
       }
       setProblem(problem) {
-        if (this.problem?.reason === problem?.reason) return;
+        if (this.problem === problem) return;
         this.problem = problem;
         try {
           this.options.onSaving?.(problem);
@@ -126554,15 +126555,14 @@ import { randomBytes as randomBytes16 } from "node:crypto";
 import { connect as connect6 } from "node:net";
 import { createInterface as createInterface4 } from "node:readline";
 import { z as z160 } from "zod";
-function unsavedLine({ reason: reason2, folder }) {
-  const at = folder === null ? "" : ` ${folder}`;
+function unsavedLine(problem) {
   const why = {
-    disk_full: "The disk is full. Free some space and saving continues by itself.",
-    not_allowed: `tmux-ide isn't allowed to write to its folder.${at}`,
-    folder_gone: `Its folder is gone and can't be made again.${at}`,
-    other: `tmux-ide can't write to its folder.${at}`
-  }[reason2];
-  return `-- This chat's history isn't being saved. ${why}`;
+    disk_full: " The disk is full. Free some space and saving continues by itself.",
+    not_allowed: " tmux-ide isn't allowed to write to its folder.",
+    folder_gone: " Its folder is gone and can't be made again.",
+    other: ""
+  }[problem];
+  return `-- This chat's history isn't being saved.${why}`;
 }
 function statusLine(status2) {
   return `== ${status2.title.text} [${status2.phase}] ==`;
@@ -126789,7 +126789,7 @@ async function runChatViewer(options) {
   out.flush();
   return exitCode;
 }
-var THROTTLE_MS, DEFAULT_RECONNECT_MS, isRecord3, daemonFrameSchema, PROMPT_REFUSALS, ANSWER_REFUSALS, ThrottledOutput, TranscriptPrinter;
+var THROTTLE_MS, DEFAULT_RECONNECT_MS, isRecord3, savingProblemSchema, daemonFrameSchema, PROMPT_REFUSALS, ANSWER_REFUSALS, ThrottledOutput, TranscriptPrinter;
 var init_chat_viewer = __esm({
   "packages/daemon/src/chat/chat-viewer.ts"() {
     "use strict";
@@ -126800,18 +126800,19 @@ var init_chat_viewer = __esm({
     THROTTLE_MS = 250;
     DEFAULT_RECONNECT_MS = 1e3;
     isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    savingProblemSchema = ChatSavingProblemSchemaZ.catch("other").nullable();
     daemonFrameSchema = z160.discriminatedUnion("type", [
       z160.object({
         type: z160.literal("welcome"),
         initial: z160.custom(isRecord3),
         // An older daemon doesn't say.
-        saving: ChatSavingProblemSchemaZ.nullable().default(null)
+        saving: savingProblemSchema.default(null)
       }),
       z160.object({
         type: z160.literal("refused"),
         code: z160.custom((value) => typeof value === "string")
       }),
-      z160.object({ type: z160.literal("saving"), problem: ChatSavingProblemSchemaZ.nullable() }),
+      z160.object({ type: z160.literal("saving"), problem: savingProblemSchema }),
       z160.object({ type: z160.literal("event"), event: z160.custom(isRecord3) }),
       z160.object({
         type: z160.literal("prompt.result"),

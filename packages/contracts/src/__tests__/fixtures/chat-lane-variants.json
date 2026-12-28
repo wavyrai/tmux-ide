@@ -798,34 +798,22 @@
     {
       "type": "history.saving",
       "chatId": "chat_variants",
-      "problem": {
-        "reason": "disk_full",
-        "folder": null
-      }
+      "problem": "disk_full"
     },
     {
       "type": "history.saving",
       "chatId": "chat_variants",
-      "problem": {
-        "reason": "not_allowed",
-        "folder": "/home/dev/.tmux-ide/chats/chat_variants"
-      }
+      "problem": "not_allowed"
     },
     {
       "type": "history.saving",
       "chatId": "chat_variants",
-      "problem": {
-        "reason": "folder_gone",
-        "folder": "/home/dev/.tmux-ide/chats/chat_variants"
-      }
+      "problem": "folder_gone"
     },
     {
       "type": "history.saving",
       "chatId": "chat_variants",
-      "problem": {
-        "reason": "other",
-        "folder": null
-      }
+      "problem": "other"
     },
     {
       "type": "history.saving",

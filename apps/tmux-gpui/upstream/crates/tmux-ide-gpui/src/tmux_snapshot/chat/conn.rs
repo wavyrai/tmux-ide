@@ -32,7 +32,7 @@ pub(in crate::tmux_snapshot) struct Store<'a> {
     pub items: &'a [ChatItem],
     pub status: Option<&'a ChatStatus>,
     pub link: ChatLink,
-    pub saving: Option<&'a SavingProblem>,
+    pub saving: Option<SavingProblem>,
     pub omitted: u64,
     /// Changes whenever anything the view shows changes.
     pub version: u64,
@@ -349,7 +349,7 @@ fn update(
         && seen.lane == Some(lane)
         && seen.link == Some(store.link)
         && seen.status.as_ref() == store.status
-        && seen.saving.as_ref() == store.saving
+        && seen.saving == store.saving
         && seen.machine.as_ref() == Some(machine);
     let appended = streamed
         && match store.items.last() {
@@ -390,7 +390,7 @@ fn update(
         lane: Some(lane),
         link: Some(store.link),
         status: store.status.cloned(),
-        saving: store.saving.cloned(),
+        saving: store.saving,
         heads,
         machine: Some(machine.clone()),
     };

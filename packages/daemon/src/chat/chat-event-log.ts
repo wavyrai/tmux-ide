@@ -214,14 +214,14 @@ export class ChatEventLog {
           dir: this.dir,
           error: error instanceof Error ? error.message : String(error),
         });
-      this.setProblem({ reason: savingReason(error), folder: this.dir });
+      this.setProblem(savingProblem(error));
       this.retryLater();
       return false;
     }
   }
 
   private setProblem(problem: ChatSavingProblem | null): void {
-    if (this.problem?.reason === problem?.reason) return;
+    if (this.problem === problem) return;
     this.problem = problem;
     try {
       this.options.onSaving?.(problem);
@@ -247,7 +247,7 @@ class FolderGoneError extends Error {
   }
 }
 
-function savingReason(error: unknown): ChatSavingProblem["reason"] {
+function savingProblem(error: unknown): ChatSavingProblem {
   const gone = error instanceof FolderGoneError;
   const code = ((gone ? error.cause : error) as NodeJS.ErrnoException | null)?.code;
   if (code === "ENOSPC" || code === "EDQUOT") return "disk_full";

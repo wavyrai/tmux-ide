@@ -4,21 +4,20 @@
 //! button keeps its label or its icon.
 use crate::chat_kit::{
     fixtures,
-    model::{Machine, PermissionOption, Turn, Unsaved, ViewModel},
+    model::{Machine, PermissionOption, Turn, ViewModel},
     pane::ChatPane,
     permission,
 };
 use core::prelude::v1::test;
 use gpui::*;
-use herdr_client::tmux_daemon::SavingReason;
+use herdr_client::tmux_daemon::SavingProblem;
 
 const WIDTHS: [f32; 7] = [320., 400., 436., 440., 444., 500., 800.];
 
 /// Everything the pane draws that could run past it.
-const PARTS: [&str; 18] = [
+const PARTS: [&str; 17] = [
     "chat-unsaved",
     "chat-unsaved-reason",
-    "chat-unsaved-folder",
     "chat-permission-title",
     "chat-permission-always",
     "chat-permission-answers",
@@ -65,20 +64,14 @@ fn permission() -> ViewModel {
     vm
 }
 
-/// The longest words the line can have, with a long folder.
+/// The longest words the line can have.
 fn unsaved() -> ViewModel {
     let mut vm = fixtures::state(1);
     vm.machine = Machine {
         name: "devbox".into(),
         local: false,
     };
-    vm.unsaved = Some(Unsaved {
-        reason: SavingReason::NotAllowed,
-        folder: Some(format!(
-            "/home/{}/.tmux-ide/chats",
-            "a-long-name/".repeat(20)
-        )),
-    });
+    vm.unsaved = Some(SavingProblem::DiskFull);
     vm
 }
 

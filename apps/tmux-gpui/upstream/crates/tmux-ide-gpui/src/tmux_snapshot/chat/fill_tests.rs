@@ -114,10 +114,7 @@ fn an_unsaved_history_shows_also_when_it_comes_with_more_text(cx: &mut TestAppCo
     for (text, problem) in [("Hello", true), ("Hello wor", false)] {
         open.lane.edit(|chat| {
             chat.items[1] = said(2, 2, text);
-            chat.saving = problem.then(|| SavingProblem {
-                reason: herdr_client::tmux_daemon::SavingReason::DiskFull,
-                folder: None,
-            });
+            chat.saving = problem.then_some(SavingProblem::DiskFull);
         });
         tick(&open.view, open.cx);
         draw(open.cx);

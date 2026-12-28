@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -219,7 +219,7 @@ describe("placeholder socket and chat lane on one chat", () => {
     await until(() => lane.frames.find((frame) => frame.type === "snapshot"), "the snapshot");
     expect([...saving(socket.frames), ...saving(lane.frames)]).toEqual([]);
 
-    const problem = { reason: "not_allowed", folder };
+    const problem = "not_allowed";
     chmodSync(folder, 0o500);
     try {
       for (const clientMsgId of ["m1", "m2"]) {
@@ -251,6 +251,12 @@ describe("placeholder socket and chat lane on one chat", () => {
       chmodSync(folder, 0o700);
     }
     await until(() => saving(lane.frames)[2], "the lane's word that it is over");
+    // The contract's schema is strict: these are all the fields the lane sent.
+    // Where the folder is stays in the daemon's log: a viewer may be a device
+    // that must not learn it.
+    const sent = JSON.stringify([...lane.frames, ...socket.frames]);
+    expect(sent).toContain("not_allowed");
+    expect(sent).not.toContain(dirname(folder));
     expect(saving(lane.frames)[2]).toEqual({ type: "history.saving", chatId, problem: null });
     expect(saving(socket.frames)).toEqual([
       { type: "saving", problem },

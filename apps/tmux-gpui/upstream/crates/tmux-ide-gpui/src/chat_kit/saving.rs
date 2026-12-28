@@ -6,8 +6,11 @@ use gpui::{accesskit::Live, prelude::*, *};
 
 pub(crate) const WHAT: &str = "This chat's history isn't being saved";
 
-pub(crate) fn line(reason: String, folder: Option<&str>, theme: &Look) -> impl IntoElement {
-    let spoken = format!("{WHAT}. {reason}");
+pub(crate) fn line(reason: Option<String>, theme: &Look) -> impl IntoElement {
+    let spoken = match &reason {
+        Some(reason) => format!("{WHAT}. {reason}"),
+        None => WHAT.to_owned(),
+    };
     let words = div()
         .flex_1()
         .min_w_0()
@@ -20,18 +23,11 @@ pub(crate) fn line(reason: String, folder: Option<&str>, theme: &Look) -> impl I
                 .weight(typography::MEDIUM)
                 .child(WHAT),
         )
-        .child(
+        .children(reason.map(|reason| {
             div()
                 .debug_selector(|| "chat-unsaved-reason".into())
                 .max_w_full()
-                .child(reason),
-        )
-        .children(folder.map(|folder| {
-            div()
-                .debug_selector(|| "chat-unsaved-folder".into())
-                .max_w_full()
-                .truncate()
-                .child(folder.to_owned())
+                .child(reason)
         }));
     let line = theme
         .outlined(div())

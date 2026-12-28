@@ -356,13 +356,9 @@ fn not_installed() -> ViewModel {
 
 /// State 1 while its history can't be saved.
 #[cfg(any(test, feature = "visual-capture"))]
-pub(crate) fn unsaved(reason: herdr_client::tmux_daemon::SavingReason) -> ViewModel {
-    let folder = "/Users/dev/.tmux-ide/chats/chat_b3f1".to_owned();
+pub(crate) fn unsaved(problem: herdr_client::tmux_daemon::SavingProblem) -> ViewModel {
     ViewModel {
-        unsaved: Some(Unsaved {
-            reason,
-            folder: Some(folder),
-        }),
+        unsaved: Some(problem),
         ..state(1)
     }
 }

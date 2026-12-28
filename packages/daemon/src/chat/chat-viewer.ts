@@ -51,19 +51,22 @@ export interface ChatViewerOptions {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** A later daemon may have a reason this viewer does not know. */
+const savingProblemSchema = ChatSavingProblemSchemaZ.catch("other").nullable();
+
 // The daemon is trusted; the frame envelope is checked and the payloads are the daemon's own types.
 const daemonFrameSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("welcome"),
     initial: z.custom<ViewerCatchUp>(isRecord),
     // An older daemon doesn't say.
-    saving: ChatSavingProblemSchemaZ.nullable().default(null),
+    saving: savingProblemSchema.default(null),
   }),
   z.object({
     type: z.literal("refused"),
     code: z.custom<RefusalCode>((value) => typeof value === "string"),
   }),
-  z.object({ type: z.literal("saving"), problem: ChatSavingProblemSchemaZ.nullable() }),
+  z.object({ type: z.literal("saving"), problem: savingProblemSchema }),
   z.object({ type: z.literal("event"), event: z.custom<ChatLiveEvent>(isRecord) }),
   z.object({
     type: z.literal("prompt.result"),
@@ -94,15 +97,14 @@ const ANSWER_REFUSALS: Record<string, string> = {
 };
 
 /** The same words as the Mac app's line. The viewer runs where the chat does. */
-export function unsavedLine({ reason, folder }: ChatSavingProblem): string {
-  const at = folder === null ? "" : ` ${folder}`;
+export function unsavedLine(problem: ChatSavingProblem): string {
   const why = {
-    disk_full: "The disk is full. Free some space and saving continues by itself.",
-    not_allowed: `tmux-ide isn't allowed to write to its folder.${at}`,
-    folder_gone: `Its folder is gone and can't be made again.${at}`,
-    other: `tmux-ide can't write to its folder.${at}`,
-  }[reason];
-  return `-- This chat's history isn't being saved. ${why}`;
+    disk_full: " The disk is full. Free some space and saving continues by itself.",
+    not_allowed: " tmux-ide isn't allowed to write to its folder.",
+    folder_gone: " Its folder is gone and can't be made again.",
+    other: "",
+  }[problem];
+  return `-- This chat's history isn't being saved.${why}`;
 }
 
 function statusLine(status: ChatStatus): string {

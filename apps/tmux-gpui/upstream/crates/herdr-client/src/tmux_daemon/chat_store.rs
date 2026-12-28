@@ -93,8 +93,8 @@ impl ChatStore {
         self.viewers
     }
     /// Why the chat's history can't be saved now; `None` while it is saved.
-    pub fn saving_problem(&self) -> Option<&SavingProblem> {
-        self.saving.as_ref()
+    pub fn saving_problem(&self) -> Option<SavingProblem> {
+        self.saving
     }
     pub fn link(&self) -> ChatLink {
         self.link

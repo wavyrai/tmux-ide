@@ -522,24 +522,17 @@ fn a_history_that_is_not_saved_says_why() {
     };
     assert_eq!(problem(frame(Value::Null)), None);
     for (word, reason) in [
-        ("disk_full", SavingReason::DiskFull),
-        ("not_allowed", SavingReason::NotAllowed),
-        ("folder_gone", SavingReason::FolderGone),
-        ("other", SavingReason::Other),
+        ("disk_full", SavingProblem::DiskFull),
+        ("not_allowed", SavingProblem::NotAllowed),
+        ("folder_gone", SavingProblem::FolderGone),
+        ("other", SavingProblem::Other),
         // A later daemon's reason must not end the lane.
-        ("on_fire", SavingReason::Other),
+        ("on_fire", SavingProblem::Other),
     ] {
-        let folder = Some("/chats/chat_a".to_owned());
-        assert_eq!(
-            problem(frame(json!({"reason":word,"folder":folder}))),
-            Some(SavingProblem { reason, folder })
-        );
+        assert_eq!(problem(frame(json!(word))), Some(reason));
     }
-    assert_eq!(
-        problem(frame(json!({"reason":"disk_full","folder":null}))),
-        Some(SavingProblem {
-            reason: SavingReason::DiskFull,
-            folder: None
-        })
-    );
+    // Nor must a field it adds.
+    let later = json!({"type":"history.saving","chatId":"chat_a","problem":"on_fire",
+        "since":5,"detail":{"left":0}});
+    assert_eq!(problem(parse(&later).unwrap()), Some(SavingProblem::Other));
 }
