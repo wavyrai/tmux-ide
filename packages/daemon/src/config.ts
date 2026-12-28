@@ -6,6 +6,7 @@ import { IdeConfigSchema } from "./schemas/ide-config.ts";
 import type { IdeConfig, Pane, Row } from "./types.ts";
 import { reportConfigChanged } from "./lib/cli-action-bridge.ts";
 import { resolveProjectConfigContext } from "./lib/config-context.ts";
+import { withWorkspaceConfigLock } from "./lib/workspace-config-lock.ts";
 
 /**
  * Read config safely (read-only, no write). Returns config or undefined on error.
@@ -182,6 +183,17 @@ export function configDisableTeam(dir: string): IdeConfig {
   }).config;
 }
 
+type Change = (dir: string, args: string[], options: { json?: boolean }) => void;
+
+const CHANGES: Partial<Record<string, Change>> = {
+  set: setConfig,
+  "add-pane": addPane,
+  "remove-pane": removePane,
+  "add-row": addRow,
+  "enable-team": enableTeam,
+  "disable-team": (dir, _, options) => disableTeam(dir, options),
+};
+
 export async function config(
   targetDir: string | null,
   { json, action, args }: { json?: boolean; action?: string; args?: string[] } = {},
@@ -197,30 +209,11 @@ export async function config(
   }
   const configDir = configContext.configWriteRoot;
 
+  const change = CHANGES[action ?? ""];
+  if (!change) return dumpConfig(configDir, { json });
   // The command changes the file itself, also when a daemon runs: a daemon only
   // knows the folder it was started in, and that can be another project.
-  switch (action) {
-    case "set":
-      setConfig(configDir, args ?? [], { json });
-      break;
-    case "add-pane":
-      addPane(configDir, args ?? [], { json });
-      break;
-    case "remove-pane":
-      removePane(configDir, args ?? [], { json });
-      break;
-    case "add-row":
-      addRow(configDir, args ?? [], { json });
-      break;
-    case "enable-team":
-      enableTeam(configDir, args ?? [], { json });
-      break;
-    case "disable-team":
-      disableTeam(configDir, { json });
-      break;
-    default:
-      return dumpConfig(configDir, { json });
-  }
+  await withWorkspaceConfigLock(configDir, () => change(configDir, args ?? [], { json }));
   await reportConfigChanged(configContext.sessionName);
 }
 
