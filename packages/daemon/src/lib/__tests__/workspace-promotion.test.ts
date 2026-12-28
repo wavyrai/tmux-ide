@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Workspace, WorkspacePromoteMutationRequest } from "@tmux-ide/contracts";
 
@@ -940,12 +940,14 @@ describe("WorkspacePromotionAuthority", () => {
           const rows = output.split("\n");
           const field = format.slice("#{session_id}".length, format.indexOf("#{window_id}"));
           const second = rows[1]!.split(field);
-          if (conflict === "same-index") second[8] = "0";
-          if (conflict === "different-backing") second[1] = "@99";
-          if (conflict === "different-semantic-window") second[7] = "window.other";
+          const at = (fact: string) => format.split(field).indexOf(`#{${fact}}`);
+          if (conflict === "same-index") second[at("window_index")] = "0";
+          if (conflict === "different-backing") second[at("window_id")] = "@99";
+          if (conflict === "different-semantic-window")
+            second[at("@tmux_ide_window_id")] = "window.other";
           if (conflict === "different-pane-membership") {
-            second[5] = "%99";
-            second[6] = "pane.other";
+            second[at("pane_id")] = "%99";
+            second[at("@tmux_ide_pane_id")] = "pane.other";
           }
           rows[1] = second.join(field);
           return rows.join("\n");
@@ -1101,6 +1103,24 @@ describe("WorkspacePromotionAuthority", () => {
       );
     });
 
+    it("is proved again for a session of a registered name too", async () => {
+      const r = racing((read, mock) => {
+        if (read === 2) mock.pane(mock.windowOf("@1")!.window, "%2", { currentCommand: "zsh" });
+      });
+      r.registry.add({
+        name: "fleet-busy",
+        sessionName: "fleet-busy",
+        projectDir: "/projects/busy",
+      } as AddWorkspaceInput);
+      const result = await r.authority.promote(request(fleetSessionIdForName("fleet-busy")));
+      expect(result.outcome).toBe("replayed");
+      expect(r.proofReads()).toBe(4);
+      expect(r.mock.paneOption("%2")!.options.get("@tmux_ide_pane_id")).toMatch(
+        /^pane\.promoted\.[0-9a-f]{20}$/u,
+      );
+      expect(r.mock.sessionOf("$1")!.options.has("@tmux_ide_workspace_promoted_v1")).toBe(false);
+    });
+
     it("is refused after a bounded number of proofs when it never holds still", async () => {
       let next = 2;
       const r = racing((read, mock) => {
@@ -1115,6 +1135,54 @@ describe("WorkspacePromotionAuthority", () => {
       });
       expect(r.proofReads()).toBe(PROMOTION_PROOF_ATTEMPTS * 2);
       expect(r.registry.list()).toHaveLength(0);
+    });
+
+    // tmux gives a new window the name of the program its shell starts, a
+    // moment later, so this happened to about one new session in twenty.
+    it.each([
+      ["a new session", false],
+      ["a session of a registered name", true],
+    ])("opens %s at once when only names and places change", async (_what, registered) => {
+      const r = racing((read, mock) => {
+        if (read !== 2) return;
+        const session = mock.sessionOf("$1")!;
+        for (const window of session.windows) window.name = `renamed ${window.id}`;
+        session.windows.reverse();
+        mock.paneOption("%1")!.currentCommand = "node";
+        mock.paneOption("%1")!.options.set("@ide_name", "renamed");
+      });
+      const second = r.mock.window(r.mock.sessionOf("$1")!, "@2", "logs");
+      r.mock.pane(second, "%2", { active: true, currentCommand: "tail" });
+      if (registered)
+        r.registry.add({
+          name: "fleet-busy",
+          sessionName: "fleet-busy",
+          projectDir: "/projects/busy",
+        } as AddWorkspaceInput);
+      const result = await r.authority.promote(request(fleetSessionIdForName("fleet-busy")));
+      expect(result.outcome).toBe(registered ? "replayed" : "promoted");
+      expect(r.proofReads()).toBe(2);
+    });
+
+    it.each([
+      ["window", (mock: MockTmux) => (mock.windowOf("@1")!.window.id = "@9")],
+      ["pane", (mock: MockTmux) => (mock.paneOption("%1")!.id = "%9")],
+      [
+        "pane stamp",
+        (mock: MockTmux) =>
+          mock.paneOption("%1")!.options.set("@tmux_ide_pane_id", "pane.workspace.other"),
+      ],
+      [
+        "window stamp",
+        (mock: MockTmux) =>
+          mock.windowOf("@1")!.window.options.set("@tmux_ide_window_id", "window.promoted.other"),
+      ],
+    ])("proves again when a %s is another one", async (_what, change) => {
+      const r = racing((read, mock) => {
+        if (read === 2) change(mock);
+      });
+      await r.authority.promote(request(fleetSessionIdForName("fleet-busy")));
+      expect(r.proofReads()).toBe(4);
     });
 
     it("does not prove again for a refusal that another try cannot change", async () => {
@@ -1161,6 +1229,56 @@ describe("WorkspacePromotionAuthority", () => {
       authority.promote(request(fleetSessionIdForName("fleet-unstamped"))),
     ).rejects.toMatchObject({ context: { reason: "missing_window_stamp" } });
     expect(registry.list()).toHaveLength(0);
+  });
+
+  it.each(["@1", "window.workspace.one"])(
+    "writes nothing when one pane is listed as two: %s differs",
+    async (differs) => {
+      const mock = new MockTmux();
+      const session = mock.session("fleet-twofold", "$1");
+      const window = mock.window(session, "@1", "main");
+      window.options.set("@tmux_ide_window_id", "window.workspace.one");
+      mock.pane(window, "%1", { active: true });
+      session.windows.push(window);
+      const writes: string[] = [];
+      const authority = new WorkspacePromotionAuthority({
+        daemonInstanceId: DAEMON,
+        registry: new FakeRegistry(),
+        io: io(mock, {
+          runTmux: (args) => {
+            if (args[0] === "set-option") writes.push(args.join(" "));
+            const rows = mock.run(args).split("\n");
+            if (args[0] === "list-panes") rows[1] = rows[1]!.replace(differs, `${differs}9`);
+            return rows.join("\n");
+          },
+        }),
+      });
+      await expect(
+        authority.promote(request(fleetSessionIdForName("fleet-twofold"))),
+      ).rejects.toMatchObject({ context: { reason: "inconsistent_tmux_topology" } });
+      expect(writes).toEqual([]);
+    },
+  );
+
+  it("opens a linked window whose program changes while tmux lists it", async () => {
+    const mock = new MockTmux();
+    const session = mock.session("fleet-linked", "$1");
+    const window = mock.window(session, "@1", "main");
+    mock.pane(window, "%1", { active: true, currentCommand: "zsh" });
+    session.windows.push(window);
+    const authority = new WorkspacePromotionAuthority({
+      daemonInstanceId: DAEMON,
+      registry: new FakeRegistry(),
+      io: io(mock, {
+        // The second link's row is the later one: tmux asks for the program anew.
+        runTmux: (args) => {
+          const output = mock.run(args);
+          return args[0] === "list-panes" ? output.replace(/zsh(?![\s\S]*zsh)/u, "node") : output;
+        },
+      }),
+    });
+    const result = await authority.promote(request(fleetSessionIdForName("fleet-linked")));
+    expect(result.outcome).toBe("promoted");
   });
 
   it("refuses two windows that carry one stamp", async () => {
@@ -1402,5 +1520,87 @@ describe("WorkspacePromotionAuthority", () => {
       // Nothing resolved -> harmless: no registry admission.
       expect(registry.list()).toHaveLength(0);
     });
+  });
+});
+
+describe("the tmux server of a promotion (#1149)", () => {
+  const on = (mock: MockTmux, pid: string, startTime = "1") => ({
+    identity: { pid, startTime },
+    runTmux: vi.fn(io(mock).runTmux!),
+  });
+  const setup = () => {
+    const [old, now] = [new MockTmux(), new MockTmux()];
+    const { name } = adoptedAgentSession(old);
+    adoptedAgentSession(now);
+    const registry = new FakeRegistry();
+    const servers = { old: on(old, "1"), now: on(now, "2") };
+    const state: { server: ReturnType<typeof on> } = { server: servers.old };
+    const authority = new WorkspacePromotionAuthority({
+      daemonInstanceId: DAEMON,
+      registry,
+      io: { canonicalProjectDir: async (path) => path, now: () => NOW_MS },
+      server: () => state.server,
+    });
+    const stamp = (mock: MockTmux) => mock.paneOption("%1")!.options.get("@tmux_ide_pane_id");
+    return {
+      old,
+      now,
+      registry,
+      servers,
+      state,
+      authority,
+      stamp,
+      id: fleetSessionIdForName(name),
+    };
+  };
+
+  it("stays the same until the operation ends, and the next one takes the current one", async () => {
+    const t = setup();
+    t.servers.old.runTmux.mockImplementationOnce(async (args) => {
+      t.state.server = t.servers.now;
+      return io(t.old).runTmux!(args);
+    });
+    expect(await t.authority.promote(request(t.id))).toMatchObject({ outcome: "promoted" });
+    expect(t.servers.now.runTmux).not.toHaveBeenCalled();
+    expect(t.stamp(t.old)).toMatch(/^pane\.promoted\./u);
+    expect(t.stamp(t.now)).toBeUndefined();
+
+    const asked = t.servers.old.runTmux.mock.calls.length;
+    await t.authority.promote(request(t.id));
+    expect(t.stamp(t.now)).toMatch(/^pane\.promoted\./u);
+    expect(t.servers.old.runTmux).toHaveBeenCalledTimes(asked);
+  });
+
+  it.each([
+    ["another process number", "2", "1"],
+    ["the same number again", "1", "2"],
+  ])("gets a repeated operation done on a server with %s", async (_what, pid, startTime) => {
+    const t = setup();
+    const repeated = request(t.id);
+    await t.authority.promote(repeated);
+    t.state.server = on(t.now, pid, startTime);
+    await t.authority.promote(repeated);
+    expect(t.stamp(t.now)).toMatch(/^pane\.promoted\./u);
+  });
+
+  it("does what failed on the server before it", async () => {
+    const t = setup();
+    t.servers.old.runTmux.mockRejectedValue(new Error("the server is gone"));
+    const repeated = request(t.id);
+    await expect(t.authority.promote(repeated)).rejects.toMatchObject({
+      context: { reason: "unexpected_failure" },
+    });
+    t.state.server = t.servers.now;
+    expect(await t.authority.promote(repeated)).toMatchObject({ outcome: "promoted" });
+  });
+
+  it("keeps its answers when only its socket file is new", async () => {
+    const t = setup();
+    const repeated = request(t.id);
+    await t.authority.promote(repeated);
+    const again = on(t.old, "1");
+    t.state.server = again;
+    expect(await t.authority.promote(repeated)).toMatchObject({ outcome: "replayed" });
+    expect(again.runTmux).not.toHaveBeenCalled();
   });
 });

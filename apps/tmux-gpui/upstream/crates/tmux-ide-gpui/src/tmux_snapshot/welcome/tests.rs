@@ -444,7 +444,7 @@ fn an_existing_user_never_sees_it_but_commands_open_it(cx: &mut TestAppContext) 
     let (view, cx, _rx) = home(cx, None, &[("api", "api"), ("notes", "notes")], fresh(&dir));
     assert!(!shown(cx));
     assert!(cx.debug_bounds("home-header").is_some());
-    // Commands → Welcome to Tmux IDE… opens it at Set up, ticked, with
+    // Commands → Welcome to Tmux IDE opens it at Set up, ticked, with
     // Continue and every step open.
     cx.update(|window, cx| view.update(cx, |v, cx| v.open_welcome(window, cx)));
     assert!(shown(cx));

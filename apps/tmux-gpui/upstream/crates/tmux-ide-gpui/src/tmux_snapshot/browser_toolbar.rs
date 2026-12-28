@@ -1,6 +1,7 @@
 //! Native browser chrome. All IO belongs to the scoped background broker.
 use super::{SnapshotView, browser};
 use crate::search_input::SearchInput;
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 use herdr_client::tmux_daemon::{BrowserAction, BrowserCommand, BrowserState};
 use std::time::{Duration, Instant};
@@ -322,6 +323,7 @@ impl SnapshotView {
                     .flex_1()
                     .min_w_0()
                     .px(px(crate::lattice::TIGHT))
+                    .typeset(typography::LABEL)
                     .when(mark == Some(Mark::Stale), |address| {
                         address.text_color(ink.muted)
                     })
@@ -344,11 +346,10 @@ impl SnapshotView {
                     })
             })
             .when(matches!(mark, Some(Mark::Rejected(_))), |row| {
-                use bezel_theme::Typeset as _;
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .text_style(bezel_theme::TextStyle::Caption)
+                        .typeset(typography::SMALL)
                         .text_color(ink.warning)
                         .child(REJECTED)
                         .children(super::design::ink_probe(|| "browser-rejected".into())),
@@ -412,7 +413,10 @@ impl SnapshotView {
                             cx.stop_propagation();
                             window.prevent_default();
                         }))
-                        .child(bezel_ui::popover::dialog_title(&palette, "URL or search"))
+                        .child(crate::tmux_snapshot::design::dialog_title(
+                            &palette,
+                            "URL or search",
+                        ))
                         .child(address.input.clone())
                         .child(
                             div()
@@ -420,7 +424,7 @@ impl SnapshotView {
                                 .items_center()
                                 .gap(px(crate::lattice::INSET))
                                 .child(key_hint(&palette, (cap, muted), "return", "Open"))
-                                .child(key_hint(&palette, (cap, muted), "esc", "Cancel")),
+                                .child(key_hint(&palette, (cap, muted), "Esc", "Cancel")),
                         ),
                 ))
                 .into_any_element(),
@@ -435,15 +439,13 @@ fn key_hint(
     cap: &'static str,
     label: &'static str,
 ) -> Div {
-    use bezel_theme::Typeset as _;
     div()
         .flex()
         .items_center()
         .gap(px(crate::lattice::TIGHT))
         .child(
             bezel_ui::popover::key_cap(palette)
-                .text_style(bezel_theme::TextStyle::Subheadline)
-                .font_family(palette.font_mono.clone())
+                .typeset(typography::BADGE)
                 .text_color(cap_ink)
                 .child(cap)
                 .children(super::design::ink_probe(move || {
@@ -452,7 +454,7 @@ fn key_hint(
         )
         .child(
             div()
-                .text_style(bezel_theme::TextStyle::Caption)
+                .typeset(typography::SMALL)
                 .text_color(muted)
                 .child(label)
                 .children(super::design::ink_probe(move || {

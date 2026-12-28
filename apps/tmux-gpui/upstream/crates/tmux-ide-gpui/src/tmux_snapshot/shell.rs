@@ -1,4 +1,5 @@
 //! Herdr's reusable native chrome, without its daemon, settings or updater.
+use crate::typography::{self, Typeset as _};
 use crate::{config::Config, fonts::StyledFont};
 use gpui::{prelude::*, *};
 pub(super) fn bind_keys(cx: &mut App) {
@@ -53,7 +54,8 @@ pub(super) fn themed_frame(
         .flex_col()
         .overflow_hidden()
         .text_font(&font)
-        .text_size(px(font.size))
+        // What says nothing else is a label.
+        .typeset(typography::LABEL)
         .bg(bezel.sidebar_bg())
         .text_color(bezel.text)
         .children(super::design::ink_probe(|| "shell-root".into()))
@@ -75,7 +77,6 @@ pub(super) fn empty_pane(
     title: &'static str,
     hint: &'static str,
 ) -> Div {
-    use bezel_ui::widgets::Content as _;
     div()
         .debug_selector(|| "tmux-pane-empty".into())
         .size_full()
@@ -85,12 +86,7 @@ pub(super) fn empty_pane(
         .text_color(bezel.text)
         .children(super::design::ink_probe(|| "pane-empty".into()))
         .child(
-            bezel
-                .empty_state(
-                    bezel_ui::icons::Icon::asset("icons/terminal.svg"),
-                    title,
-                    hint,
-                )
+            crate::tmux_snapshot::design::empty_state(bezel, "icons/terminal.svg", title, hint)
                 .debug_selector(|| "tmux-pane-empty-state".into()),
         )
 }

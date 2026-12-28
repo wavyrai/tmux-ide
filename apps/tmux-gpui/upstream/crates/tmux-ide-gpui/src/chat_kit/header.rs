@@ -8,6 +8,8 @@ use super::{
     model::{Install, Turn, ViewModel},
     style,
 };
+use crate::tmux_snapshot::design::ink_probe;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use bezel_ui::icons::{Icon, glyph};
 use gpui::{prelude::*, *};
@@ -29,8 +31,7 @@ pub(crate) fn title_row(vm: &ViewModel, theme: &Theme) -> Div {
                 .ml(px(crate::lattice::TIGHT))
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
+                .typeset(typography::LABEL.medium())
                 .child(vm.title()),
         )
         .children(state_mark(vm, theme))
@@ -41,7 +42,7 @@ pub(crate) fn state_mark(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
     let quiet = |text: &'static str| {
         div()
             .flex_none()
-            .text_size(px(12.))
+            .typeset(typography::SMALL)
             .text_color(theme.text_muted)
             .child(text)
             .into_any_element()
@@ -63,8 +64,9 @@ pub(crate) fn state_mark(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
                 .flex_none()
                 .items_center()
                 .gap(px(crate::lattice::SNUG))
-                .text_size(px(12.))
-                .text_color(theme.text_muted)
+                .typeset(typography::SMALL)
+                .text_color(theme.busy)
+                .children(ink_probe(|| "chat-working".into()))
                 .child(style::spinner(theme))
                 .child("Working")
                 .into_any_element(),
@@ -93,7 +95,7 @@ pub(crate) fn meta_row(
         // text and the message box share (#1028).
         .px(px(crate::lattice::BLOCK))
         .overflow_hidden()
-        .text_size(px(11.5))
+        .typeset(typography::SMALL)
         .text_color(theme.text_muted);
     let row = match compact {
         false => row
@@ -170,7 +172,7 @@ fn menu(vm: &ViewModel, theme: &Theme) -> AnyElement {
                 Theme::surface_radius(),
                 crate::lattice::TIGHT,
             )))
-            .text_size(px(12.))
+            .typeset(typography::LABEL)
             .text_color(theme.text)
             .child(icon)
             .child(label)

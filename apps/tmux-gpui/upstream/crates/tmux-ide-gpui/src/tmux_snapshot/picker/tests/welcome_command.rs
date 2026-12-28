@@ -1,4 +1,4 @@
-//! Commands → "Welcome to Tmux IDE…" opens the welcome (onboarding A1), and
+//! Commands → "Welcome to Tmux IDE" opens the welcome (onboarding A1), and
 //! nothing else: not About (#374 review).
 use super::*;
 
@@ -16,7 +16,7 @@ fn the_palette_row_opens_the_welcome_and_only_the_welcome(cx: &mut TestAppContex
                     .rows
                     .iter()
                     .any(|row| row.target == Target::Command(Action::Welcome)
-                        && row.label == "Welcome to Tmux IDE…")
+                        && row.label == "Welcome to Tmux IDE")
             );
             v.choose_picker(Target::Command(Action::Welcome), window, cx);
             assert!(v.picker.is_none());

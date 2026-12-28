@@ -1,10 +1,11 @@
-//! Home's fleet: the left list (All sessions, Favourites, machines, Add
+//! Home's fleet: the left list (All sessions, Favorites, machines, Add
 //! machine) and the session table for the list's entry (#684, #705 Option A):
 //! machines are label lines over their rows, with no card and no line
 //! (#1028). The rows themselves are in `fleet_rows`.
 use super::*;
 use crate::tmux_snapshot::{motion, other_machine};
-use bezel_ui::widgets::{Content, status_dot};
+use crate::typography;
+use bezel_ui::widgets::status_dot;
 use fleet_nav::View;
 
 /// The left list's width.
@@ -36,12 +37,13 @@ pub(super) fn glyph(path: &'static str, color: Hsla) -> Svg {
 }
 
 /// The tone of a machine's status dot.
-fn machine_tone(bezel: &bezel_theme::Theme, group: &browser::fleet::Group) -> Hsla {
+pub(super) fn machine_tone(bezel: &bezel_theme::Theme, group: &browser::fleet::Group) -> Hsla {
     if group.conflict {
         return bezel.danger;
     }
     match group.state {
-        browser::fleet::Phase::Ready => bezel.success,
+        // Grey: a green dot would read as "Done" (#1076).
+        browser::fleet::Phase::Ready => bezel.text_muted,
         browser::fleet::Phase::Connecting => bezel.warning,
         browser::fleet::Phase::Disconnected => bezel.text_muted,
     }
@@ -146,18 +148,29 @@ impl SnapshotView {
         // A machine's filter leads with its status dot, not an icon (#746 v3).
         let (icon, label) = match (entry, group) {
             (View::All, _) => (Some("icons/sessions.svg"), "All sessions".to_owned()),
-            (View::Favourites, _) => (Some("icons/fleet-star.svg"), "Favourites".to_owned()),
+            (View::Favorites, _) => (Some("icons/fleet-star.svg"), "Favorites".to_owned()),
             (View::Machine(_), Some(group)) => (None, group.label.clone()),
             (View::Machine(id), None) => (None, id.clone()),
         };
         let selector = entry.selector(index);
-        let hover = bezel.element_hover;
+        // Beside an amber, red or grey dot, what it says; connected needs no
+        // word (#1076).
+        let word = group.and_then(|group| match (group.conflict, group.state) {
+            (true, _) => Some("Conflict"),
+            (false, browser::fleet::Phase::Ready) => None,
+            (false, state) => Some(state.label()),
+        });
+        let spoken = match word {
+            Some(word) => format!("{label}, {word}"),
+            None => label.clone(),
+        };
+        let (hover, chosen) = design::pane_rows(&self.theme());
         let entry = entry.clone();
         div()
             .id(("home-nav", index))
             .debug_selector(move || selector.clone())
             .role(Role::Tab)
-            .aria_label(label.clone())
+            .aria_label(spoken)
             .aria_selected(selected)
             .w_full()
             .min_w_0()
@@ -170,7 +183,7 @@ impl SnapshotView {
             .cursor_pointer()
             // The chosen filter has the keyboard row's fill.
             .map(|row| match selected {
-                true => row.bg(bezel.card_selected_bg()),
+                true => row.bg(chosen),
                 false => row.hover(move |s| s.bg(hover)),
             })
             .children(icon.map(|icon| {
@@ -189,20 +202,28 @@ impl SnapshotView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::LABEL)
                     // The chosen filter in the text ink, the others muted.
                     .text_color(if selected {
                         bezel.text
                     } else {
                         bezel.text_muted
                     })
-                    .when(selected, |label| label.font_weight(FontWeight::MEDIUM))
+                    .when(selected, |label| label.weight(typography::MEDIUM))
                     .child(crate::sidebar::label_text(&label)),
             )
+            .children(word.map(|word| {
+                div()
+                    .debug_selector(move || format!("home-nav-word-{index}"))
+                    .flex_none()
+                    .typeset(typography::SMALL)
+                    .text_color(bezel.text_muted)
+                    .child(word)
+            }))
             .child(
                 div()
                     .flex_none()
-                    .text_style(TextStyle::Subheadline)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(move || format!("home-nav-count-{index}")))
                     .child(fleet_nav::count(&entry, fleet).to_string()),
@@ -232,7 +253,7 @@ impl SnapshotView {
             })
     }
 
-    /// The filter row over the table (#746): All sessions, Favourites, each
+    /// The filter row over the table (#746): All sessions, Favorites, each
     /// machine with its status dot, and Add machine…, wrapping in a narrow
     /// window. `None` without a fleet.
     pub(super) fn fleet_nav(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -255,7 +276,7 @@ impl SnapshotView {
             list = list.child(
                 div()
                     .px(px(lattice::GAP))
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::LABEL)
                     .text_color(bezel.text_muted)
                     .child(format!("{} more machines not shown", fleet.omitted_groups)),
             );
@@ -273,7 +294,7 @@ impl SnapshotView {
                 .flex()
                 .items_center()
                 .gap(px(lattice::SNUG))
-                .text_style(TextStyle::Callout)
+                .typeset(typography::LABEL)
                 .text_color(bezel.text_muted)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
@@ -387,7 +408,7 @@ impl SnapshotView {
                 .into_any_element(),
             );
         }
-        // One machine needs no collapse (Favourites does that), unless it
+        // One machine needs no collapse (Favorites does that), unless it
         // was collapsed before and must be able to open again.
         let collapse = collapsible && (several || group.collapsed);
         if !several && ready && actions.is_empty() && !collapse {
@@ -436,8 +457,7 @@ impl SnapshotView {
                         .debug_selector(move || format!("fleet-machine-label-{index}"))
                         .min_w_0()
                         .truncate()
-                        .text_style(TextStyle::Body)
-                        .font_weight(FontWeight::MEDIUM)
+                        .typeset(typography::LABEL.medium())
                         .text_color(bezel.text_muted)
                         .children(design::ink_probe(move || {
                             format!("fleet-machine-label-{index}")
@@ -450,7 +470,7 @@ impl SnapshotView {
                         div()
                             .debug_selector(move || format!("fleet-machine-status-{index}"))
                             .flex_none()
-                            .text_style(TextStyle::Subheadline)
+                            .typeset(typography::SMALL)
                             .text_color(bezel.text_muted)
                             .children(design::ink_probe(move || {
                                 format!("fleet-machine-status-{index}")
@@ -508,7 +528,7 @@ impl SnapshotView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::LABEL)
                     .text_color(muted)
                     .children(design::ink_probe(move || {
                         format!("fleet-server-label-{index}-{server_index}")
@@ -570,7 +590,7 @@ impl SnapshotView {
                 div()
                     .debug_selector(move || format!("fleet-server-default-{index}-{server_index}"))
                     .flex_none()
-                    .text_style(TextStyle::Subheadline)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(move || {
                         format!("fleet-server-default-{index}-{server_index}")
@@ -624,7 +644,7 @@ impl SnapshotView {
             .pl(px(ROW_INDENT))
             .flex()
             .items_center()
-            .text_style(TextStyle::Callout)
+            .typeset(typography::SMALL)
             .text_color(bezel.text_muted)
             .child(text.into())
     }
@@ -694,12 +714,12 @@ impl SnapshotView {
                 preferences::Status::Progress(message) => div()
                     .debug_selector(|| "fleet-preference-status".into())
                     .pb(px(lattice::GAP))
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(|| "fleet-preference-status".into()))
                     .child(message.to_owned()),
                 preferences::Status::Error(message) => {
-                    bezel_ui::popover::error_row(&bezel, message.to_owned())
+                    design::error_row(&bezel, message.to_owned())
                         .p_0()
                         .pb(px(lattice::GAP))
                         .text_color(bezel.danger_muted)
@@ -711,10 +731,10 @@ impl SnapshotView {
         let tracks = self.table_tracks(window);
         let no_rows = fleet_nav::table_rows(&view, only, Some(fleet)).is_empty();
         // Connected machines with no session between them: one invitation
-        // instead of an empty table (#705). Favourites keeps its own.
+        // instead of an empty table (#705). Favorites keeps its own.
         let shown_groups: Vec<_> = fleet.groups.iter().filter(|g| shows_group(g)).collect();
         if no_rows
-            && view != View::Favourites
+            && view != View::Favorites
             && only.is_none()
             && !shown_groups.is_empty()
             && shown_groups.iter().all(|g| {
@@ -733,14 +753,14 @@ impl SnapshotView {
             };
             return Some(
                 body.child(
-                    bezel
-                        .empty_state(
-                            bezel_ui::icons::Icon::asset("icons/terminal.svg"),
-                            title,
-                            "Start one with New session, or add a machine from the list.",
-                        )
-                        .debug_selector(|| "home-fleet-no-sessions".into())
-                        .text_color(bezel.text),
+                    design::empty_state(
+                        &bezel,
+                        "icons/terminal.svg",
+                        title,
+                        "Start one with New session, or add a machine from the list.",
+                    )
+                    .debug_selector(|| "home-fleet-no-sessions".into())
+                    .text_color(bezel.text),
                 )
                 .into_any_element(),
             );
@@ -795,11 +815,11 @@ impl SnapshotView {
                     })
                     .collect();
                 // All sessions hides an empty server only on a collapsed
-                // machine; Favourites hides every server without a favourite.
+                // machine; Favorites hides every server without a favourite.
                 let hide = only.is_some()
                     || match &view {
                         View::All => group.collapsed,
-                        View::Favourites => true,
+                        View::Favorites => true,
                         View::Machine(_) => false,
                     };
                 if rows.is_empty() && hide {
@@ -857,19 +877,14 @@ impl SnapshotView {
         }
         if shown == 0 {
             let (title, hint) = match view {
-                View::Favourites => (
-                    "No favourites",
+                View::Favorites => (
+                    "No favorites",
                     "Star a session to keep it here, on every machine.",
                 ),
                 _ => ("No machines", "Add a machine to see its sessions here."),
             };
             body = body.child(
-                bezel
-                    .empty_state(
-                        bezel_ui::icons::Icon::asset("icons/fleet-star.svg"),
-                        title,
-                        hint,
-                    )
+                design::empty_state(&bezel, "icons/fleet-star.svg", title, hint)
                     .debug_selector(|| "home-fleet-empty".into()),
             );
         }

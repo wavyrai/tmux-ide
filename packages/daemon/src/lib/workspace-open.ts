@@ -45,11 +45,12 @@ const SESSION_FORMAT = [
   `#{${SESSION_WORKSPACE_OPTION}}`,
   `#{${SESSION_OPERATION_OPTION}}`,
 ].join("\t");
+// No names: a person may rename the window and the pane, and still opens the
+// same workspace.
 const PANE_FORMAT = [
   "#{session_name}",
   "#{session_id}",
   "#{window_id}",
-  "#{window_name}",
   "#{window_panes}",
   "#{session_windows}",
   "#{pane_id}",
@@ -57,7 +58,6 @@ const PANE_FORMAT = [
   `#{${SEMANTIC_WINDOW_OPTION}}`,
   "#{@ide_type}",
   "#{@ide_role}",
-  "#{@ide_name}",
 ].join("\t");
 
 export type WorkspaceOpenErrorCode =
@@ -83,6 +83,12 @@ const ERROR_MESSAGES: Readonly<Record<WorkspaceOpenErrorCode, string>> = {
   workspace_resource_changed: "The opened workspace changed outside tmux-ide before the retry.",
 };
 
+/** For a reason that says more than the code does. */
+const REASON_MESSAGES: Readonly<Record<string, string>> = {
+  tmux_server_removed:
+    "tmux-ide's own tmux server was removed from the server list, so no project can be opened in it. Run `tmux-ide daemon restart` to add it back, then try again.",
+};
+
 export class WorkspaceOpenError extends Error {
   readonly code: WorkspaceOpenErrorCode;
   readonly context: Readonly<Record<string, string>>;
@@ -92,7 +98,10 @@ export class WorkspaceOpenError extends Error {
     context: Readonly<Record<string, string>> = {},
     cause?: unknown,
   ) {
-    super(ERROR_MESSAGES[code], cause === undefined ? undefined : { cause });
+    super(
+      REASON_MESSAGES[context.reason ?? ""] ?? ERROR_MESSAGES[code],
+      cause === undefined ? undefined : { cause },
+    );
     this.name = "WorkspaceOpenError";
     this.code = code;
     this.context = Object.freeze({ ...context });
@@ -139,7 +148,6 @@ interface PaneRecord {
   readonly sessionName: string;
   readonly sessionId: string;
   readonly windowId: string;
-  readonly windowName: string;
   readonly windowPaneCount: number;
   readonly sessionWindowCount: number;
   readonly paneId: string;
@@ -147,7 +155,6 @@ interface PaneRecord {
   readonly semanticWindowId: string;
   readonly type: string;
   readonly role: string;
-  readonly name: string;
 }
 
 interface SuccessfulOperation {
@@ -323,13 +330,13 @@ function parsePaneRecords(output: string): PaneRecord[] {
   const records: PaneRecord[] = [];
   for (const line of normalized.split("\n")) {
     const fields = line.split("\t");
-    const windowPaneCount = positiveInteger(fields[4] ?? "");
-    const sessionWindowCount = positiveInteger(fields[5] ?? "");
+    const windowPaneCount = positiveInteger(fields[3] ?? "");
+    const sessionWindowCount = positiveInteger(fields[4] ?? "");
     if (
-      fields.length !== 12 ||
+      fields.length !== 10 ||
       !/^\$[0-9]+$/u.test(fields[1]!) ||
       !/^@[0-9]+$/u.test(fields[2]!) ||
-      !/^%[0-9]+$/u.test(fields[6]!) ||
+      !/^%[0-9]+$/u.test(fields[5]!) ||
       windowPaneCount === null ||
       sessionWindowCount === null
     ) {
@@ -341,15 +348,13 @@ function parsePaneRecords(output: string): PaneRecord[] {
       sessionName: fields[0]!,
       sessionId: fields[1]!,
       windowId: fields[2]!,
-      windowName: fields[3]!,
       windowPaneCount,
       sessionWindowCount,
-      paneId: fields[6]!,
-      semanticPaneId: fields[7]!,
-      semanticWindowId: fields[8]!,
-      type: fields[9]!,
-      role: fields[10]!,
-      name: fields[11]!,
+      paneId: fields[5]!,
+      semanticPaneId: fields[6]!,
+      semanticWindowId: fields[7]!,
+      type: fields[8]!,
+      role: fields[9]!,
     });
   }
   return records;
@@ -375,7 +380,10 @@ function resource(identity: DerivedIdentity): WorkspaceOpenedResource {
 export class WorkspaceOpenAuthority {
   readonly #daemonInstanceId: string;
   readonly #registry: WorkspaceOpenRegistry;
-  readonly #io: WorkspaceOpenIo;
+  readonly #io: Omit<WorkspaceOpenIo, "runTmux">;
+  readonly #server: () => WorkspaceOpenIo["runTmux"] | Promise<WorkspaceOpenIo["runTmux"]>;
+  /** Of the operation that runs now: operations run one at a time. */
+  #runTmux: WorkspaceOpenIo["runTmux"];
   readonly #operations = new Map<string, SuccessfulOperation>();
   readonly #failures = new Map<string, FailedOperation>();
   readonly #maxOperations: number;
@@ -392,18 +400,17 @@ export class WorkspaceOpenAuthority {
     maxOperations?: number;
     maxPendingOperations?: number;
     tmuxAuthority?: WorkspacePaneTmuxAuthority;
+    /** The tmux server to open in, asked once for each operation. Without it, always `runTmux`. */
+    server?: () => Promise<WorkspaceOpenIo["runTmux"]>;
   }) {
     this.#daemonInstanceId = options.daemonInstanceId;
     this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
-    this.#io = {
-      ...DEFAULT_IO,
-      ...options.io,
-      runTmux:
-        options.io?.runTmux ??
-        createPinnedWorkspaceTmuxRunner(
-          options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority(),
-        ),
-    };
+    this.#io = { ...DEFAULT_IO, ...options.io };
+    const runTmux =
+      options.io?.runTmux ??
+      createPinnedWorkspaceTmuxRunner(options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority());
+    this.#runTmux = runTmux;
+    this.#server = options.server ?? (() => runTmux);
     this.#maxOperations = boundedAuthorityLimit(options.maxOperations, MAX_OPERATIONS);
     this.#maxPendingOperations = boundedAuthorityLimit(
       options.maxPendingOperations,
@@ -461,6 +468,12 @@ export class WorkspaceOpenAuthority {
       throw new WorkspaceOpenError("daemon_instance_mismatch", {
         operationId: request.operationId,
       });
+    }
+    try {
+      this.#runTmux = await this.#server();
+    } catch (error) {
+      // Nothing was tried, so the same operation may be sent again.
+      throw this.#mapFailure(error, request);
     }
     const fingerprint = requestFingerprint(request);
     const existing =
@@ -604,7 +617,7 @@ export class WorkspaceOpenAuthority {
 
   #listSessions(): SessionRecord[] {
     try {
-      return parseSessionRecords(this.#io.runTmux(["list-sessions", "-F", SESSION_FORMAT]));
+      return parseSessionRecords(this.#runTmux(["list-sessions", "-F", SESSION_FORMAT]));
     } catch (error) {
       if (this.#io.isTmuxUnavailable(error)) return [];
       throw error;
@@ -628,9 +641,11 @@ export class WorkspaceOpenAuthority {
     let output: string;
     try {
       const args = ["list-panes", "-s", "-t", session.sessionId, "-F", PANE_FORMAT] as const;
-      const before = boundedTmuxOutput(this.#io.runTmux(args));
-      const after = boundedTmuxOutput(this.#io.runTmux(args));
-      if (before !== after) {
+      const before = boundedTmuxOutput(this.#runTmux(args));
+      const after = boundedTmuxOutput(this.#runTmux(args));
+      // A window that moved to another place in the session is still there.
+      const listed = (inventory: string) => inventory.split("\n").sort().join("\n");
+      if (listed(before) !== listed(after)) {
         throw new WorkspaceOpenError("workspace_resource_changed", {
           workspaceName: identity.workspaceName,
           reason: "tmux_pane_inventory_changed_during_proof",
@@ -697,7 +712,6 @@ export class WorkspaceOpenAuthority {
           rows.some(
             (row) =>
               row.windowPaneCount !== rows.length ||
-              row.windowName !== rows[0]!.windowName ||
               row.semanticWindowId !== rows[0]!.semanticWindowId,
           ),
       )
@@ -726,10 +740,8 @@ export class WorkspaceOpenAuthority {
     const initial = initialRows[0]!;
     if (
       initial.semanticPaneId !== identity.initialPaneId ||
-      initial.windowName !== "Terminal" ||
       initial.type !== "shell" ||
-      initial.role !== "shell" ||
-      initial.name !== "Terminal"
+      initial.role !== "shell"
     ) {
       throw new WorkspaceOpenError("workspace_resource_changed", {
         workspaceName: identity.workspaceName,
@@ -751,7 +763,7 @@ export class WorkspaceOpenAuthority {
   ): { readonly runtime: RuntimeIdentity; readonly created: boolean } {
     let output: string;
     try {
-      output = this.#io.runTmux([
+      output = this.#runTmux([
         "new-session",
         "-d",
         "-P",
@@ -783,13 +795,13 @@ export class WorkspaceOpenAuthority {
       // The initial shell cleared NO_COLOR in its command because tmux cannot
       // express removal with new-session -e. Persist the removal tombstone for
       // every window, split, respawn, and agent created after it.
-      prepareTmuxTruecolorEnvironment(this.#io.runTmux, identity.sessionName);
+      prepareTmuxTruecolorEnvironment(this.#runTmux, identity.sessionName);
       for (const [option, value] of [
         [SESSION_OPERATION_OPTION, request.operationId],
         [SESSION_MARKER_OPTION, identity.projectKey],
         [SESSION_WORKSPACE_OPTION, identity.workspaceName],
       ] as const) {
-        this.#io.runTmux(["set-option", "-t", runtime.sessionId, option, value]);
+        this.#runTmux(["set-option", "-t", runtime.sessionId, option, value]);
       }
       for (const [option, value] of [
         [SEMANTIC_PANE_OPTION, identity.initialPaneId],
@@ -797,9 +809,9 @@ export class WorkspaceOpenAuthority {
         ["@ide_role", "shell"],
         ["@ide_name", "Terminal"],
       ] as const) {
-        this.#io.runTmux(["set-option", "-p", "-t", runtime.paneId, option, value]);
+        this.#runTmux(["set-option", "-p", "-t", runtime.paneId, option, value]);
       }
-      this.#io.runTmux([
+      this.#runTmux([
         "set-option",
         "-w",
         "-t",
@@ -807,7 +819,7 @@ export class WorkspaceOpenAuthority {
         SEMANTIC_WINDOW_OPTION,
         identity.initialWindowId,
       ]);
-      this.#io.runTmux(["select-pane", "-t", runtime.paneId, "-T", "Terminal"]);
+      this.#runTmux(["select-pane", "-t", runtime.paneId, "-T", "Terminal"]);
       const session = this.#listSessions().find(
         (candidate) => candidate.sessionId === runtime.sessionId,
       );
@@ -862,7 +874,7 @@ export class WorkspaceOpenAuthority {
         return false;
       }
       const panes = boundedTmuxOutput(
-        this.#io.runTmux([
+        this.#runTmux([
           "list-panes",
           "-s",
           "-t",
@@ -873,7 +885,7 @@ export class WorkspaceOpenAuthority {
       );
       if (panes !== `${runtime.sessionId}\t${runtime.paneId}`) return false;
       try {
-        this.#io.runTmux(["kill-session", "-t", runtime.sessionId]);
+        this.#runTmux(["kill-session", "-t", runtime.sessionId]);
       } catch (error) {
         if (!this.#io.isMissingTmuxTarget(error)) {
           const stillLive = this.#listSessions().some(

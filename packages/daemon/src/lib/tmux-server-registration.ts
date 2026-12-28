@@ -120,12 +120,12 @@ export function processIsNotTmuxServer(
  * mark from when the server was first seen decides. Without one, what `ps`
  * says now is compared with the server's own words.
  */
-export async function tmuxServerProcessReplaced(identity: {
-  readonly pid: string;
-  readonly startTime: string;
-}): Promise<boolean> {
+export async function tmuxServerProcessReplaced(
+  identity: { readonly pid: string; readonly startTime: string },
+  processes: Pick<typeof tmuxServerProcesses, "isOther"> = tmuxServerProcesses,
+): Promise<boolean> {
   if (!/^[1-9][0-9]*$/u.test(identity.pid)) return false;
-  const other = await tmuxServerProcesses.isOther(identity);
+  const other = await processes.isOther(identity);
   if (other !== null) return other;
   try {
     const { stdout } = await exec("/bin/ps", ["-o", "etime=,comm=", "-p", identity.pid], {

@@ -21,7 +21,7 @@ fn f5_pane_actions_dispatch_existing_wire_without_navigation_or_input(cx: &mut T
             serde_json::json!({"action":"zoom","desired":"zoomed"}),
         ),
         (
-            "unzoom pane",
+            "restore pane",
             true,
             serde_json::json!({"action":"zoom","desired":"unzoomed"}),
         ),

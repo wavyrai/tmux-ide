@@ -89,14 +89,14 @@ fn the_card_hangs_under_its_button_and_flips_above_near_the_bottom() {
     let (at, anchor) = placement(button, viewport);
     assert_eq!(anchor, Anchor::TopRight);
     assert_eq!(at, point(px(1024.), px(70.)));
-    // A bottom pane's button with under 140 pt below: the card flips above.
+    // A bottom pane's button with under 254 pt below: the card flips above.
     let low = Bounds::new(point(px(1000.), px(780.)), size(px(24.), px(24.)));
     let (at, anchor) = placement(low, viewport);
     assert_eq!(anchor, Anchor::BottomRight);
     assert_eq!(at, point(px(1024.), px(774.)));
 }
 
-/// The line wraps between words; the 12 pt command is one word with the
+/// The line wraps between words; the command is one word with the
 /// space after it, and no word starts with a space.
 #[test]
 fn the_body_wraps_between_words_and_keeps_the_command_whole() {

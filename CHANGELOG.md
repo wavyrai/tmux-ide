@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.9.35
+
+Daemon and CLI:
+
+- Text with several lines that is sent to a pane arrives byte for byte (#1145). After a line break, tmux dropped indentation and lines that start with `#`, and joined a line that ends in a backslash to the next one, while the send answered "ok". The command, folder and environment values of a new pane are kept in the same way.
+- A send to a pane in copy mode, in another tmux mode or with input switched off is refused, and nothing is sent (#1148). Until now it answered "ok" while Enter or the whole text was lost. `tmux-ide send` and the HTTP routes say why; automation, MCP and plugins get `invalid-target`. If someone enters copy mode in the moment between the check and the send, the old behavior can still happen.
+
+There is no new Mac app with this release.
+
 ## 2.9.34
 
 Mac app 0.1.28:

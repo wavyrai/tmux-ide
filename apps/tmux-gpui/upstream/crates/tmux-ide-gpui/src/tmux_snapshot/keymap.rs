@@ -2,7 +2,7 @@
 //! keystroke it is typed as. The menu bar's key equivalents, the setup
 //! guide's Keys step and the keyboard hints read it, and tests hold the
 //! hand-matched key paths (`pane_shortcuts::shortcut`, the F-keys in
-//! `picker/commands.rs`) and Keyboard shortcuts… to it, so they can't drift.
+//! `picker/commands.rs`) and Keyboard shortcuts to it, so they can't drift.
 use gpui::Keystroke;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub(super) const KEYMAP: &[(Id, &str, &str)] = &[
     (Id::Sidebar, "Show or hide the sidebar", "f10"),
     (Id::SplitRight, "Split right", "cmd-d"),
     (Id::SplitDown, "Split down", "cmd-shift-d"),
-    (Id::Zoom, "Zoom the pane", "cmd-shift-enter"),
+    (Id::Zoom, "Zoom pane", "cmd-shift-enter"),
     (Id::ClosePane, "Close the pane", "cmd-w"),
     (Id::FocusLeft, "Focus pane left", "cmd-alt-left"),
     (Id::FocusRight, "Focus pane right", "cmd-alt-right"),
@@ -64,8 +64,8 @@ pub(super) const GUIDE: &[(&str, &[Id])] = &[
     ("Search sessions and panes", &[Id::Search]),
     ("Home", &[Id::Home]),
     ("Needs attention", &[Id::Attention]),
-    ("Split right / down", &[Id::SplitRight, Id::SplitDown]),
-    ("Zoom the pane", &[Id::Zoom]),
+    ("Split right or down", &[Id::SplitRight, Id::SplitDown]),
+    ("Zoom pane", &[Id::Zoom]),
     (
         "Move between panes",
         &[Id::FocusLeft, Id::FocusRight, Id::FocusUp, Id::FocusDown],
@@ -102,7 +102,7 @@ pub(super) fn symbols(key: &str) -> String {
     out
 }
 
-/// `key` as Keyboard shortcuts… spells it (Cmd+Shift+Enter, F5).
+/// `key` as Keyboard shortcuts spells it (Cmd+Shift+Enter, F5).
 pub(super) fn spelled(key: &str) -> String {
     let Ok(stroke) = Keystroke::parse(key) else {
         return String::new();

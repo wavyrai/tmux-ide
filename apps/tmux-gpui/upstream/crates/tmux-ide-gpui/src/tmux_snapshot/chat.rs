@@ -165,7 +165,7 @@ impl Panel for ChatPanel {
     }
 
     fn outline(&mut self, on: bool, cx: &mut App) -> bool {
-        self.body.update(cx, |pane, _| pane.set_outlined(on))
+        self.body.update(cx, |pane, cx| pane.set_outlined(on, cx))
     }
 
     fn cover(&mut self, covered: bool, cx: &mut App) -> bool {
