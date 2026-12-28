@@ -9,21 +9,16 @@ pub(super) fn plates_under_text(
     let bezel = design::palette(theme);
     let canvas: Hsla = rgb(canvas).into();
     let field = bezel_theme::flatten(bezel.code_wash, canvas);
+    let (hover, selected) = design::pane_rows(theme);
     vec![
         (canvas, "canvas"),
         (field, "browse field"),
-        (
-            bezel_theme::flatten(bezel.element_hover, canvas),
-            "hovered row",
-        ),
+        (bezel_theme::flatten(hover, canvas), "hovered row"),
         (
             bezel_theme::flatten(bezel.element_hover, field),
             "hovered browse field",
         ),
-        (
-            bezel_theme::flatten(bezel.card_selected_bg(), canvas),
-            "selected row",
-        ),
+        (bezel_theme::flatten(selected, canvas), "selected row"),
         (bezel_theme::flatten(bezel.ink(0.05), canvas), "key cap"),
     ]
 }
@@ -43,6 +38,7 @@ pub(super) fn theme_of(colors: &crate::tmux_snapshot::appearance::Colors) -> cra
         surface: colors.surface,
         active: colors.active,
         muted: colors.muted,
+        app: colors.app,
         ..Default::default()
     };
     for (slot, value) in theme.palette.iter_mut().zip(&colors.palette) {

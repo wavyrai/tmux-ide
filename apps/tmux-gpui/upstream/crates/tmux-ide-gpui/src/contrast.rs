@@ -145,6 +145,22 @@ pub(crate) fn ink(color: u32, backgrounds: &[u32], target: f32) -> u32 {
     found
 }
 
+/// `color` with just enough white or black mixed in to reach `target` against
+/// every one of `backgrounds`; one that already passes comes back unchanged.
+/// For the status colours: [`ink`] makes a colour stronger on the way, which
+/// turns a red into white on a mid-grey theme, and a blue into cyan.
+pub(crate) fn tint(color: u32, backgrounds: &[u32], target: f32) -> u32 {
+    if worst(color, backgrounds) >= target {
+        return color;
+    }
+    let darken = worst(0x000000, backgrounds) >= worst(0xffffff, backgrounds);
+    let pole = if darken { 0. } else { 1. };
+    (1..=100)
+        .map(|step| pack(channels(color).map(|c| c + (pole - c) * step as f32 / 100.)))
+        .find(|&mixed| worst(mixed, backgrounds) >= target)
+        .unwrap_or(if darken { 0x000000 } else { 0xffffff })
+}
+
 /// Distinct inputs kept before the cache starts over. A theme inks a few
 /// dozen fixed colors, so this is only reached after many theme switches.
 const CACHE_LIMIT: usize = 512;
@@ -218,6 +234,22 @@ mod tests {
             assert!(ratio(inked, background) >= target, "{inked:06x}");
             // The least movement that passes: one step less would fail.
             assert!(ratio(inked, background) < target + 0.5, "{inked:06x}");
+        }
+    }
+
+    #[test]
+    fn tint_moves_a_status_colour_only_as_far_as_it_must_and_keeps_it() {
+        assert_eq!(tint(0xff8a7f, &[0x111112], 4.6), 0xff8a7f);
+        // Nord's selected row, where the red has the furthest to go.
+        for color in [0x7ab0ff, 0xf2b84b, 0x58c492, 0xff8a7f] {
+            let plate = 0x525866;
+            let tinted = tint(color, &[plate], 4.6);
+            assert!((4.6..4.75).contains(&ratio(tinted, plate)), "{tinted:06x}");
+            let order = |c: u32| {
+                let c = channels(c);
+                [c[0] > c[1], c[1] > c[2], c[0] > c[2]]
+            };
+            assert_eq!(order(tinted), order(color), "{color:06x} -> {tinted:06x}");
         }
     }
 

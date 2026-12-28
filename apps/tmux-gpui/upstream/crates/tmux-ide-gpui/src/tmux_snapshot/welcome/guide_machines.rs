@@ -9,8 +9,9 @@ use super::guide::{Act as GuideAct, Kind, slot};
 use super::render::Stop;
 use super::*;
 use crate::search_input::SearchInput;
-use bezel_theme::{TextStyle, Typeset as _};
-use bezel_ui::widgets::{ButtonStyle, Scaffolding as _, Status as _};
+use crate::tmux_snapshot::design::Notes as _;
+use crate::typography::{self, Typeset as _};
+use bezel_ui::widgets::{ButtonStyle, Scaffolding as _};
 use std::path::PathBuf;
 
 pub(super) const MACHINES_TITLE: &str = "Your machines";
@@ -351,6 +352,7 @@ impl SnapshotView {
                         .flex_col()
                         .child(
                             div()
+                                .weight(typography::MEDIUM)
                                 .text_color(bezel.text)
                                 .truncate()
                                 .child(row.label.clone()),
@@ -358,7 +360,7 @@ impl SnapshotView {
                         .when(row.detail != row.label, |d| {
                             d.child(
                                 div()
-                                    .text_style(TextStyle::Callout)
+                                    .typeset(typography::SMALL)
                                     .text_color(bezel.text_muted)
                                     .truncate()
                                     .child(row.detail.clone()),
@@ -368,7 +370,7 @@ impl SnapshotView {
                 .child(
                     div()
                         .flex_none()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .child(row.status.clone()),
                 )
@@ -438,7 +440,7 @@ impl SnapshotView {
                 .gap(px(crate::lattice::SNUG))
                 .child(
                     div()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .child(SUGGESTED),
                 );
@@ -506,7 +508,7 @@ impl SnapshotView {
                     .gap(px(crate::lattice::SNUG))
                     .child(
                         bezel
-                            .warning_strip(crate::notifications::safe_text(&problem, 480))
+                            .warning_note(crate::notifications::safe_text(&problem, 480))
                             .text_color(bezel.warning_muted)
                             .w_full(),
                     )
@@ -541,13 +543,13 @@ impl SnapshotView {
             .children(message.map(|m| {
                 div()
                     .debug_selector(|| "welcome-machine-message".into())
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .child(m)
             }))
             .children(registry_note.map(|m| {
                 bezel
-                    .warning_strip(crate::notifications::safe_text(&m, 240))
+                    .warning_note(crate::notifications::safe_text(&m, 240))
                     .text_color(bezel.warning_muted)
                     .w_full()
             }))
@@ -555,7 +557,7 @@ impl SnapshotView {
             .children(problems)
             .child(
                 div()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .child(FOOTNOTE),
             )

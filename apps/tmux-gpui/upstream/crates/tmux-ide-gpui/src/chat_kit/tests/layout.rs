@@ -196,7 +196,7 @@ fn hover_tooltip(window: &mut VisualTestContext, target: &'static str) -> Vec<&'
     window.update(|window, cx| window.draw(cx).clear(cx));
     [
         ("chat-tooltip:Resume", "Resume"),
-        ("chat-tooltip:Stop (esc)", "Stop (esc)"),
+        ("chat-tooltip:Stop (Esc)", "Stop (Esc)"),
         (
             "chat-tooltip:Resume, or send a message to carry on",
             "Resume, or send a message to carry on",
@@ -221,7 +221,7 @@ fn icon_buttons_and_a_short_hint_say_the_rest_in_a_tooltip(cx: &mut TestAppConte
     let (_, mut window) = pane_at(cx, fixtures::state(1), 320.);
     assert_eq!(
         hover_tooltip(&mut window, "chat-primary-stop"),
-        ["Stop (esc)"]
+        ["Stop (Esc)"]
     );
     let (_, mut window) = pane_at(cx, interrupted(), 500.);
     assert_eq!(
@@ -300,7 +300,7 @@ fn the_box_the_cards_and_the_text_share_their_edges(cx: &mut TestAppContext) {
     }
 }
 
-/// #1028: the card, its command and Deny are fills or words alone, and get
+/// #1028: the card, a message, the card's command and Deny are fills or words alone, and get
 /// outlines with Increase Contrast.
 #[gpui::test]
 fn surfaces_are_outlined_only_under_increase_contrast(cx: &mut TestAppContext) {
@@ -331,6 +331,11 @@ fn surfaces_are_outlined_only_under_increase_contrast(cx: &mut TestAppContext) {
             );
             assert!(card.style().background.is_some());
             assert_eq!(outlined(card.style()), high, "the card");
+            // A person's message is a grey step from the pane (#1076).
+            let fill = crate::tmux_snapshot::design::bubble(&look);
+            let mut bubble = crate::chat_kit::rows::bubble(fill, &look);
+            assert_eq!(bubble.style().background, Some(fill.into()));
+            assert_eq!(outlined(bubble.style()), high, "the bubble");
             let mut deny = style::button("deny", style::Button::Plain, "Deny", &look);
             assert_eq!(outlined(deny.style()), high, "Deny");
             assert_eq!(outlined(look.outlined(div()).style()), high);

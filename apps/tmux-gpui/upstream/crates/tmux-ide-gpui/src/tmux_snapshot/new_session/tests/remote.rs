@@ -95,6 +95,29 @@ fn the_form_closes_with_its_offer(cx: &mut TestAppContext) {
         view.read_with(cx, |view, _| assert!(view.new_session.is_none()));
     }
 }
+/// "Try again" has the refresh icon, as the retry on Home's connection card
+/// does; a new session has the plus.
+#[gpui::test]
+fn try_again_has_the_refresh_icon(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::design::TextProbes;
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
+    cx.simulate_resize(size(px(1100.), px(800.)));
+    let again = Some(Next::Again {
+        action: "one".into(),
+    });
+    for (next, icon) in [(new("one"), "icons/plus.svg"), (again, "icons/refresh.svg")] {
+        cx.update(|_, cx| cx.set_global(TextProbes::default()));
+        view.update(cx, |view, cx| {
+            view.browser_state.remote_session = remote(next, None);
+            cx.notify();
+        });
+        draw(cx);
+        let drawn = cx.update(|_, cx| cx.global::<TextProbes>().0.clone());
+        let glyph = drawn.get("control-glyph-home-remote-session");
+        assert_eq!(glyph.map(String::as_str), Some(icon));
+    }
+}
 /// "Try again" asks for no name, and one click is one request.
 #[gpui::test]
 fn try_again_sends_the_last_request_once(cx: &mut TestAppContext) {

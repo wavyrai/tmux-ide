@@ -1,7 +1,7 @@
 //! Home-only creation editor reusing Herdr SearchInput and pane rename semantics.
 use super::{SnapshotView, browser, browser_ui::Selection, controls};
 use crate::search_input::SearchInput;
-use bezel_ui::widgets::Status;
+use crate::tmux_snapshot::design::Notes as _;
 use gpui::{prelude::*, *};
 
 mod remote;
@@ -353,15 +353,7 @@ impl SnapshotView {
         let available = (self.local_session_target().is_some()
             || (self.can_create_session() && self.browser_state.local_session_create.is_some()))
             && self.new_session.is_none();
-        // On Home's inked palette, like Home's other buttons, but filled with
-        // the theme's one accent (#746).
-        let mut palette = self.home_palette();
-        if available {
-            let theme = self.theme();
-            let accent = theme.primary();
-            palette.text = rgb(accent).into();
-            palette.on_solid = rgb(on_accent(accent, theme.background)).into();
-        }
+        let palette = self.home_palette();
         controls::action_button_on(
             "home-new-local-session",
             words.then_some("New session…"),
@@ -480,7 +472,7 @@ impl SnapshotView {
                     .child(dialog.input.clone())
                     .children(dialog.error.map(|error| {
                         super::design::palette(&self.theme())
-                            .error_strip(error)
+                            .error_note(error)
                             .mt_0()
                             .px(px(crate::lattice::GAP))
                             .py(px(crate::lattice::TIGHT))
@@ -552,7 +544,7 @@ impl SnapshotView {
             let message = crate::notifications::safe_text(message, 256);
             body = body.child(match state.phase {
                 browser::CreatePhase::Failed => super::design::palette(&self.theme())
-                    .error_strip(message)
+                    .error_note(message)
                     .mt_0()
                     .px(px(crate::lattice::GAP))
                     .py(px(crate::lattice::TIGHT))
@@ -560,7 +552,7 @@ impl SnapshotView {
                     .w_full(),
                 browser::CreatePhase::Idle if self.new_session_queued.is_some() => {
                     super::design::palette(&self.theme())
-                        .warning_strip(message)
+                        .warning_note(message)
                         .mt_0()
                         .px(px(crate::lattice::GAP))
                         .py(px(crate::lattice::TIGHT))
@@ -580,14 +572,3 @@ impl SnapshotView {
 }
 #[cfg(test)]
 mod tests;
-
-/// Text on the accent: white or the theme's background, whichever reads
-/// better on it.
-pub(super) fn on_accent(accent: u32, background: u32) -> u32 {
-    let white = 0xffffff;
-    if crate::contrast::ratio(white, accent) >= crate::contrast::ratio(background, accent) {
-        white
-    } else {
-        background
-    }
-}

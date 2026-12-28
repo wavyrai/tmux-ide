@@ -35,6 +35,17 @@ fn close_requires_confirmation_cancel_is_inert_and_pointer_dispatches_once(
             && button.top() >= px(0.)
             && button.bottom() <= px(400.)
     );
+    // Closing stays red (#1076).
+    let reds = cx.update(|window, _| {
+        let scaled = button.scale(window.scale_factor());
+        let quads = window.painted_quads().into_iter();
+        quads
+            .filter(|quad| quad.bounds == scaled)
+            .filter_map(|quad| quad.background.as_solid().map(Rgba::from))
+            .filter(|fill| fill.a == 1. && fill.r > 2. * fill.g && fill.r > 2. * fill.b)
+            .count()
+    });
+    assert_eq!(reds, 1);
     cx.simulate_click(button.center(), Modifiers::default());
     assert_eq!(
         serde_json::to_value(receiver.try_recv().unwrap()).unwrap(),

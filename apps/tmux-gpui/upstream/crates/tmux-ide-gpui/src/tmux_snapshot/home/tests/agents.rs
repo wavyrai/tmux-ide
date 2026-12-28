@@ -147,6 +147,38 @@ fn table_keys_act_on_the_row_the_needs_input_filter_shows(cx: &mut TestAppContex
     ));
     assert!(receiver.try_recv().is_err());
 }
+/// Where Home's header is tight, the field drops its key before it cuts its
+/// words.
+#[gpui::test]
+fn browse_sessions_keeps_its_words_before_its_key(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (_view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = catalog_view(window, cx, sender);
+        view.sidebar_hidden = true;
+        view.browser_state.request = 7;
+        view.browser_state.home_agents = Some(roster());
+        view.browser_state.fleet = Some(fleet());
+        view
+    });
+    let mut whole = None;
+    let mut dropped = false;
+    for width in (640..=1400).rev().step_by(20) {
+        cx.simulate_resize(size(px(width as f32), px(600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let field = cx.debug_bounds("home-browse").unwrap();
+        let words = cx.debug_bounds("home-browse-words").unwrap();
+        let key = cx.debug_bounds("home-browse-key").unwrap();
+        let whole = *whole.get_or_insert(words.size);
+        // Beside the words and whole, or on a line that isn't shown.
+        let beside = key.left() >= words.right() && key.right() < field.right();
+        assert!(beside || key.top() >= field.bottom(), "{width}: {key:?}");
+        dropped |= !beside;
+        if beside {
+            assert_eq!(words.size, whole, "{width}");
+        }
+    }
+    assert!(dropped, "the smallest window has no room for both");
+}
 #[gpui::test]
 fn the_list_keys_clear_the_needs_input_filter(cx: &mut TestAppContext) {
     let (sender, _receiver) = mpsc::sync_channel(64);

@@ -26,7 +26,7 @@ fn the_filter_row_sits_over_the_table_at_every_width(cx: &mut TestAppContext) {
         assert!(table.top() > nav.bottom(), "{width}");
         assert_eq!(table.left(), nav.left());
         let all = cx.debug_bounds("home-nav-all").unwrap();
-        let favourites = cx.debug_bounds("home-nav-favourites").unwrap();
+        let favourites = cx.debug_bounds("home-nav-favorites").unwrap();
         assert_eq!(all.top(), favourites.top());
         assert!(all.right() <= favourites.left());
         // Agents sit under the table, in its column.
@@ -64,18 +64,6 @@ fn home_keeps_the_sidebar_beside_a_wide_table(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("tmux-sidebar-viewport").is_none());
     assert!(receiver.try_recv().is_err());
-}
-
-/// New session wears the theme's one accent; its words read on it.
-#[test]
-fn text_on_the_accent_is_whichever_of_white_and_the_background_reads_better() {
-    use crate::tmux_snapshot::new_session::on_accent;
-    // Linen's clay takes white; Linen Dark's lighter clay its dark background.
-    assert_eq!(on_accent(0x984822, 0xf7f4ee), 0xffffff);
-    assert_eq!(on_accent(0xe0874f, 0x211f1b), 0x211f1b);
-    for (accent, background) in [(0x984822, 0xf7f4ee), (0xe0874f, 0x211f1b)] {
-        assert!(crate::contrast::ratio(on_accent(accent, background), accent) >= 4.5);
-    }
 }
 
 fn fleet_with_agents(view: &mut SnapshotView) {
@@ -197,7 +185,7 @@ fn needs_input_words_read_on_every_row_in_every_variant() {
             }
         }
     }
-    assert_eq!(variants, 54);
+    assert_eq!(variants, 58);
 }
 
 /// A fault's strip has one place: under the toolbar, over the filter row,

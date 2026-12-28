@@ -1,6 +1,21 @@
 //! Terminal and chrome colors.
 use crate::contrast::Contrast;
 
+/// Greys a preset names for the app itself (#1076: Neutral). The app draws
+/// them as they are; every other theme's are derived from its own colours.
+#[derive(Clone, Copy, Debug, serde::Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppColors {
+    /// Second text, between the text and the quiet text (`Theme::muted`).
+    pub second: u32,
+    /// The row under the pointer.
+    pub hover: u32,
+    pub selected: u32,
+    /// The main button, and the words on it.
+    pub button: u32,
+    pub on_button: u32,
+}
+
 /// Colors are packed 24-bit RGB, without an alpha channel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
@@ -14,9 +29,10 @@ pub struct Theme {
     /// Herdr's optional `sidebar_bg`, which colors only the sidebar. Unset,
     /// the sidebar stays on [`Self::surface`].
     pub sidebar: Option<u32>,
-    /// A preset's own pane card border (#746: Linen). Unset, cards keep
+    /// A preset's own pane card border (#746: Linen, Neutral). Unset, cards keep
     /// Bezel's `border`.
     pub card_border: Option<u32>,
+    pub app: Option<AppColors>,
     pub palette: [u32; 256],
     /// Applied by [`Theme::with_contrast`]; every theme loads as `Standard`.
     pub contrast: Contrast,
@@ -49,6 +65,7 @@ impl Default for Theme {
             muted: 0x827e91,
             sidebar: None,
             card_border: None,
+            app: None,
             palette,
             contrast: Contrast::Standard,
         }
@@ -60,17 +77,5 @@ impl Theme {
     /// chosen rather than merely hovered.
     pub fn primary(&self) -> u32 {
         self.palette[5]
-    }
-
-    /// `color` as a colored mark or label drawn on this theme's chrome: moved
-    /// only as far as the contrast setting needs to read on the background,
-    /// the surface, and a selected row, keeping its hue. Never for terminal
-    /// cells, whose colors belong to the program that wrote them.
-    pub fn ink(&self, color: u32) -> u32 {
-        crate::contrast::ink_on_chrome(
-            color,
-            [self.background, self.surface, self.active],
-            self.contrast.mark_ratio(),
-        )
     }
 }

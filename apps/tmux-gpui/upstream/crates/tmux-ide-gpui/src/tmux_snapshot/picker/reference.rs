@@ -52,7 +52,7 @@ const HELP: &[&str] = &[
 ];
 pub(super) fn heading(mode: Mode) -> &'static str {
     match mode {
-        Mode::Help => "Using tmux-ide · Esc to Commands",
+        Mode::Help => "Using Tmux IDE · Esc to Commands",
         Mode::WhatsNew => "What's new · Esc to Commands",
         _ => "Keyboard shortcuts · Esc to Commands",
     }

@@ -291,7 +291,7 @@ mod keyboard {
                 assert_eq!(labels(view), vec!["Cancel", "Run Remove task"]);
                 // Return on the selected Cancel: back to the list, nothing ran.
                 view.picker_key(&key_down("enter"), window, cx);
-                assert_eq!(labels(view)[0], "Cancelled.");
+                assert_eq!(labels(view)[0], "Canceled.");
                 assert!(
                     labels(view)
                         .iter()

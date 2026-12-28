@@ -225,7 +225,7 @@ fn a_waiting_permission_is_the_card_and_a_settled_one_a_line() {
         ),
         (
             json!({"status": "cancelled"}),
-            "Run rm -rf build · cancelled",
+            "Run rm -rf build · canceled",
         ),
         (
             json!({"status": "agent_gone"}),
