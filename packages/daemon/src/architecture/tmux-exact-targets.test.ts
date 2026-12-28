@@ -39,9 +39,12 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
   "packages/daemon/src/lib/respawn-pane-held.ts": ["client"],
   "packages/daemon/src/lib/session-options.ts": ["target"],
   "packages/daemon/src/lib/tmux-server-agent-admission.ts": ["session.id"],
+  "packages/daemon/src/lib/tmux-session-mutation-fence.ts": [
+    "needsId(selected.name) ? `${selected.id}:` : `=${selected.name}:`",
+  ],
   "packages/daemon/src/lib/tmux-setting-batches.ts": ["tmuxWord(target)"],
   "packages/daemon/src/lib/tmux-terminal-color.ts": ["target"],
-  "packages/daemon/src/lib/workspace-multiplexer-verbs.ts": ["target"],
+  "packages/daemon/src/lib/workspace-multiplexer-verbs.ts": ["sessionTarget", "target"],
   "packages/daemon/src/lib/workspace-pane-creation.ts": [
     "this.#resolveSemanticPane(workspace.sessionName, placement.targetSemanticPaneId)",
   ],

@@ -36,7 +36,7 @@ import {
   type WindowLinkTarget,
   type WindowLinkTopology,
 } from "@tmux-ide/contracts";
-import { exactName, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 
 import { paneSendKinds, paneSendParts } from "./pane-send-text.ts";
 import { noInputMessage } from "./pane-no-input.ts";
@@ -381,19 +381,6 @@ function answeredOutput(failure: unknown): string {
   return typeof stdout === "string" ? stdout : "";
 }
 
-/** The target of a session by its name. A name that only an id can say is out of reach here. */
-function nameTarget(sessionName: string): ExactTarget {
-  try {
-    return exactName(sessionName);
-  } catch (cause) {
-    throw new WorkspaceMultiplexerError(
-      "workspace_unavailable",
-      { sessionName, reason: "session_unreachable" },
-      cause,
-    );
-  }
-}
-
 /** tmux command arguments may still be format-expanded; `##` is a literal `#`. */
 function tmuxFormatLiteral(value: string): string {
   return value.replaceAll("#", "##");
@@ -535,7 +522,8 @@ export class WorkspaceMultiplexerAuthority {
     };
     try {
       const run = transport(workspace.sessionName);
-      const steps = this.#resizeSteps(intent, workspace.sessionName, envelope);
+      // The transport puts its own session here: it takes no other name.
+      const steps = this.#resizeSteps(intent, `=${workspace.sessionName}:`, envelope);
       let next = steps.next();
       while (!next.done) {
         if (this.#disposed) throw new WorkspaceMultiplexerError("workspace_unavailable");
@@ -1049,7 +1037,7 @@ export class WorkspaceMultiplexerAuthority {
       );
     }
     const tag = `split-${request.operationId}`;
-    const target = nameTarget(sessionName);
+    const target = await this.#io.paneTmux.sessionTarget(sessionName, control.signal);
     // The same stamps as a created pane, so that every route finds this one too.
     const stamps: SplitPaneStamps = {
       semanticId: [SEMANTIC_PANE_OPTION, semanticPaneId],
@@ -1293,8 +1281,11 @@ export class WorkspaceMultiplexerAuthority {
   /** The id of the session with this name now, or null when there is none. */
   async #sessionId(sessionName: string, control: PaneOperationControl): Promise<string | null> {
     // Not display-message: a user's hook on that can fail or print by itself.
-    const read = ["list-panes", "-s", "-t", nameTarget(sessionName), "-F", "#{session_id}"];
-    const output = await this.#readSession(sessionName, read, control);
+    const output = await this.#readSession(
+      sessionName,
+      (target) => ["list-panes", "-s", "-t", target, "-F", "#{session_id}"],
+      control,
+    );
     if (output === null) return null;
     const id = /^\$[0-9]+$/mu.exec(output)?.[0];
     if (id) return id;
@@ -1311,21 +1302,23 @@ export class WorkspaceMultiplexerAuthority {
     control: PaneOperationControl,
     sessionId?: string,
   ): Promise<string | null> {
-    const target = sessionId ? `${sessionId}:` : nameTarget(sessionName);
-    const read = ["display-message", "-p", "-t", target, format];
+    const read = (target: string) => ["display-message", "-p", "-t", target, format];
     return this.#readSession(sessionName, read, control, sessionId);
   }
 
   async #readSession(
     sessionName: string,
-    command: readonly string[],
+    command: (target: string) => readonly string[],
     { signal }: PaneOperationControl,
     sessionId?: string,
   ): Promise<string | null> {
     try {
+      const target = sessionId
+        ? `${sessionId}:`
+        : await this.#io.paneTmux.sessionTarget(sessionName, signal);
       return await this.#io.paneTmux.runOnSession({
         ...{ sessionName, sessionId, signal },
-        commands: [command],
+        commands: [command(target)],
       });
     } catch (error) {
       if (error instanceof PaneCommandRefused && error.reason === "session-missing") return null;
@@ -1947,7 +1940,8 @@ export class WorkspaceMultiplexerAuthority {
     sessionName: string,
     envelope: { operationId: string; daemonInstanceId: string; workspaceName: string },
   ): WorkspaceMultiplexerMutationResult {
-    const steps = this.#resizeSteps(intent, sessionName, envelope);
+    const target = exactTarget((args) => this.#io.runTmux(args), sessionName);
+    const steps = this.#resizeSteps(intent, target, envelope);
     let next = steps.next();
     while (!next.done) next = steps.next(this.#io.runTmux(next.value));
     return next.value;
@@ -1955,14 +1949,14 @@ export class WorkspaceMultiplexerAuthority {
 
   *#resizeSteps(
     intent: Extract<WorkspaceMultiplexerIntent, { verb: "workspace.pane.resize" }>,
-    sessionName: string,
+    sessionTarget: string,
     envelope: { operationId: string; daemonInstanceId: string; workspaceName: string },
   ): Generator<readonly string[], WorkspaceMultiplexerMutationResult, string> {
     const output = yield [
       "list-panes",
       "-s",
       "-t",
-      exactName(sessionName),
+      sessionTarget,
       "-F",
       `${PANE_FIELDS}\t#{pane_width}\t#{pane_height}`,
     ];

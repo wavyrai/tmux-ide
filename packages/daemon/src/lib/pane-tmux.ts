@@ -1,5 +1,6 @@
+import { TmuxError } from "@tmux-ide/tmux-bridge";
 import { randomBytes } from "node:crypto";
-import { exactName } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTargetAsync, needsId, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import type { NativeTmuxServerIdentity } from "./tmux-server-generation-runner.ts";
 import type { NativeOperationSessionGuard } from "./native-operation-command.ts";
 import type { WorkspaceTmuxAsyncRunOptions } from "./workspace-pane-creation.ts";
@@ -80,6 +81,8 @@ export interface SessionCommand {
 
 /** tmux as the actions of one server use it: without blocking the daemon. */
 export interface PaneTmux {
+  /** The target of a session by its name, for a command. Refused when it isn't there. */
+  sessionTarget(sessionName: string, signal?: AbortSignal): Promise<ExactTarget>;
   listPanes(sessionName: string, format: string, signal?: AbortSignal): Promise<string>;
   /** Rejects with {@link PaneCommandRefused} only when tmux said so. */
   run(command: PaneCommand): Promise<string>;
@@ -222,6 +225,23 @@ export function createPaneTmux(options: {
     throw refusedBy(refused);
   };
 
+  const sessionTarget = async (name: string, signal?: AbortSignal): Promise<ExactTarget> => {
+    try {
+      return await exactTargetAsync((args) => options.run(args, signal), name);
+    } catch (cause) {
+      if (cause instanceof TmuxError && cause.code === "SESSION_NOT_FOUND")
+        throw new PaneCommandRefused("session-missing", { cause });
+      throw cause;
+    }
+  };
+  /** A session to look in, by name so that a new name is noticed, unless only its id can say it. */
+  const sessionAt = async (
+    name: string,
+    session: NativeOperationSessionGuard | null,
+    signal?: AbortSignal,
+  ): Promise<string> =>
+    session && needsId(name) ? `${session.id}:` : await sessionTarget(name, signal);
+
   const nextNumber = (paneId: string): number => {
     const number = nextRisingNumber(numbers.get(paneId) ?? 0);
     if (numbers.size >= MAX_NUMBERED_PANES && !numbers.has(paneId)) numbers.clear();
@@ -233,7 +253,9 @@ export function createPaneTmux(options: {
     const session = options.session?.() ?? null;
     const number = command.ordered ? nextNumber(command.paneId) : null;
     const sessionName = session?.name ?? command.sessionName;
-    const target = sessionName ? `=${sessionName}:.${command.paneId}` : command.paneId;
+    const target = sessionName
+      ? `${await sessionAt(sessionName, session, command.signal)}.${command.paneId}`
+      : command.paneId;
     const commands =
       number === null
         ? command.commands
@@ -260,11 +282,12 @@ export function createPaneTmux(options: {
   };
 
   return {
-    listPanes(sessionName, format, signal) {
+    sessionTarget,
+    async listPanes(sessionName, format, signal) {
       const session = options.session?.() ?? null;
-      const target = exactName(sessionName);
+      const target = await sessionTarget(sessionName, signal);
       return send(
-        session ? `=${session.name}:` : target,
+        session ? await sessionAt(session.name, session, signal) : target,
         null,
         tmuxCommandText([["list-panes", "-s", "-t", target, "-F", format]]),
         session,
@@ -293,9 +316,10 @@ export function createPaneTmux(options: {
       } catch (cause) {
         throw new PaneCommandRefused("not-authorized", { cause });
       }
+      // By id where possible: a rename changes the name on the way.
+      const id = sessionId ?? session?.id;
       return send(
-        // By id where possible: a rename changes the name on the way.
-        `${sessionId ?? session?.id ?? `=${sessionName}`}:`,
+        id ? `${id}:` : await sessionTarget(sessionName, signal),
         null,
         tmuxCommandText(commands),
         session,

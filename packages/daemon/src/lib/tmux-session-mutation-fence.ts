@@ -1,3 +1,4 @@
+import { needsId } from "@tmux-ide/tmux-bridge/session-target";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { WorkspaceCatalogLiveSessionIdSchemaZ } from "@tmux-ide/contracts";
@@ -24,7 +25,7 @@ export function createTmuxSessionMutationFence() {
           "if-shell",
           "-t",
           // if-shell resolves a pane target: the colon selects this exact session.
-          `=${selected.name}:`,
+          needsId(selected.name) ? `${selected.id}:` : `=${selected.name}:`,
           "-F",
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
           tmuxCommandLine(args),

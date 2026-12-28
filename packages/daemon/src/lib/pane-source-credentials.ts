@@ -1,4 +1,4 @@
-import { exactName } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTarget, exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { tmuxSettingBatches } from "./tmux-setting-batches.ts";
@@ -61,7 +61,7 @@ export class PaneSourceCredentialAuthority {
       "list-panes",
       "-s",
       "-t",
-      exactName(session),
+      exactTarget((args) => this.#tmux.run(args), session),
       "-F",
       `#{pane_id}\t#{@tmux_ide_pane_id}\t#{${PANE_SOURCE_CREDENTIAL_OPTION}}`,
     ]);
@@ -116,7 +116,7 @@ export class PaneSourceCredentialAuthority {
           "list-panes",
           "-s",
           "-t",
-          exactName(session),
+          await exactTargetAsync((args) => runAsync(args, signal), session),
           "-F",
           `#{pane_id}\t#{@tmux_ide_pane_id}\t#{${PANE_SOURCE_CREDENTIAL_OPTION}}`,
         ],

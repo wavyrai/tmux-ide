@@ -26722,7 +26722,7 @@ var init_workspace_pane_creation2 = __esm({
         try {
           const canonicalRoot = this.#io.canonicalProjectDir(workspace.projectDir);
           const trustedWorkspace = workspaceWithTrustedConfig(workspace, canonicalRoot);
-          this.#io.runTmux(["has-session", "-t", exactName(workspace.sessionName)]);
+          this.#io.runTmux(["has-session", "-t", this.#target(workspace.sessionName)]);
           const harness = request3.intent.kind === "agent" ? await this.#io.resolveHarness(
             trustedWorkspace,
             canonicalRoot,
@@ -26793,7 +26793,7 @@ var init_workspace_pane_creation2 = __esm({
               "-F",
               "#{pane_id}	#{window_id}",
               "-t",
-              exactName(workspace.sessionName),
+              this.#target(workspace.sessionName),
               "-c",
               canonicalRoot,
               "-n",
@@ -26977,12 +26977,16 @@ var init_workspace_pane_creation2 = __esm({
           outcome: "replayed"
         });
       }
+      /** Without `-u`: these commands can be wrapped in another one, and the runner sets it. */
+      #target(sessionName) {
+        return exactTarget((args) => this.#io.runTmux(args.filter((arg) => arg !== "-u")), sessionName);
+      }
       #resolveSemanticPane(sessionName, semanticPaneId3) {
         const output = this.#io.runTmux([
           "list-panes",
           "-s",
           "-t",
-          exactName(sessionName),
+          this.#target(sessionName),
           "-F",
           `#{pane_id}	#{${SEMANTIC_PANE_OPTION}}`
         ]);
@@ -27056,7 +27060,7 @@ var init_workspace_pane_creation2 = __esm({
           "list-panes",
           "-s",
           "-t",
-          exactName(sessionName),
+          this.#target(sessionName),
           "-F",
           `#{pane_id}	#{window_id}	#{${CREATION_OPTION}}`
         ]);
@@ -27112,7 +27116,7 @@ var init_workspace_pane_creation2 = __esm({
           "list-panes",
           "-s",
           "-t",
-          exactName(sessionName),
+          this.#target(sessionName),
           "-F",
           ["#{pane_id}", "#{window_id}", `#{${CREATION_OPTION}}`, `#{${SEMANTIC_PANE_OPTION}}`].join(
             "	"
@@ -27162,7 +27166,7 @@ var init_workspace_pane_creation2 = __esm({
         const output = this.#io.runTmux([
           "list-windows",
           "-t",
-          exactName(sessionName),
+          this.#target(sessionName),
           "-F",
           "#{window_id}	#{window_name}	#{window_panes}	#{pane_id}"
         ]);
@@ -27962,7 +27966,7 @@ var init_pane_source_credentials = __esm({
           "list-panes",
           "-s",
           "-t",
-          exactName(session),
+          exactTarget((args) => this.#tmux.run(args), session),
           "-F",
           `#{pane_id}	#{@tmux_ide_pane_id}	#{${PANE_SOURCE_CREDENTIAL_OPTION}}`
         ]);
@@ -28016,7 +28020,7 @@ var init_pane_source_credentials = __esm({
               "list-panes",
               "-s",
               "-t",
-              exactName(session),
+              await exactTargetAsync((args) => runAsync(args, signal), session),
               "-F",
               `#{pane_id}	#{@tmux_ide_pane_id}	#{${PANE_SOURCE_CREDENTIAL_OPTION}}`
             ],
@@ -32307,6 +32311,16 @@ function createPaneTmux(options) {
     if (refused3 === void 0) return output;
     throw refusedBy(refused3);
   };
+  const sessionTarget2 = async (name, signal) => {
+    try {
+      return await exactTargetAsync((args) => options.run(args, signal), name);
+    } catch (cause) {
+      if (cause instanceof TmuxError && cause.code === "SESSION_NOT_FOUND")
+        throw new PaneCommandRefused("session-missing", { cause });
+      throw cause;
+    }
+  };
+  const sessionAt = async (name, session, signal) => session && needsId(name) ? `${session.id}:` : await sessionTarget2(name, signal);
   const nextNumber = (paneId) => {
     const number = nextRisingNumber(numbers.get(paneId) ?? 0);
     if (numbers.size >= MAX_NUMBERED_PANES && !numbers.has(paneId)) numbers.clear();
@@ -32317,7 +32331,7 @@ function createPaneTmux(options) {
     const session = options.session?.() ?? null;
     const number = command4.ordered ? nextNumber(command4.paneId) : null;
     const sessionName = session?.name ?? command4.sessionName;
-    const target2 = sessionName ? `=${sessionName}:.${command4.paneId}` : command4.paneId;
+    const target2 = sessionName ? `${await sessionAt(sessionName, session, command4.signal)}.${command4.paneId}` : command4.paneId;
     const commands3 = number === null ? command4.commands : [
       ["set-option", "-p", "-t", command4.paneId, PANE_ORDER_OPTION, String(number)],
       ...command4.commands
@@ -32340,11 +32354,12 @@ function createPaneTmux(options) {
     );
   };
   return {
-    listPanes(sessionName, format, signal) {
+    sessionTarget: sessionTarget2,
+    async listPanes(sessionName, format, signal) {
       const session = options.session?.() ?? null;
-      const target2 = exactName(sessionName);
+      const target2 = await sessionTarget2(sessionName, signal);
       return send2(
-        session ? `=${session.name}:` : target2,
+        session ? await sessionAt(session.name, session, signal) : target2,
         null,
         tmuxCommandText([["list-panes", "-s", "-t", target2, "-F", format]]),
         session,
@@ -32371,9 +32386,9 @@ function createPaneTmux(options) {
       } catch (cause) {
         throw new PaneCommandRefused("not-authorized", { cause });
       }
+      const id2 = sessionId ?? session?.id;
       return send2(
-        // By id where possible: a rename changes the name on the way.
-        `${sessionId ?? session?.id ?? `=${sessionName}`}:`,
+        id2 ? `${id2}:` : await sessionTarget2(sessionName, signal),
         null,
         tmuxCommandText(commands3),
         session,
@@ -32390,6 +32405,7 @@ var PANE_ORDER_OPTION, MAX_NUMBERED_PANES, PaneCommandRefused, tmuxCommandText, 
 var init_pane_tmux = __esm({
   "packages/daemon/src/lib/pane-tmux.ts"() {
     "use strict";
+    init_src();
     init_session_target();
     init_pane_no_input();
     init_tmux_word();
@@ -33543,17 +33559,6 @@ function answeredOutput(failure4) {
   const { stdout } = failure4;
   return typeof stdout === "string" ? stdout : "";
 }
-function nameTarget(sessionName) {
-  try {
-    return exactName(sessionName);
-  } catch (cause) {
-    throw new WorkspaceMultiplexerError(
-      "workspace_unavailable",
-      { sessionName, reason: "session_unreachable" },
-      cause
-    );
-  }
-}
 function tmuxFormatLiteral2(value) {
   return value.replaceAll("#", "##");
 }
@@ -33700,7 +33705,7 @@ var init_workspace_multiplexer_verbs = __esm({
         };
         try {
           const run = transport(workspace.sessionName);
-          const steps = this.#resizeSteps(intent, workspace.sessionName, envelope);
+          const steps = this.#resizeSteps(intent, `=${workspace.sessionName}:`, envelope);
           let next = steps.next();
           while (!next.done) {
             if (this.#disposed) throw new WorkspaceMultiplexerError("workspace_unavailable");
@@ -34116,7 +34121,7 @@ var init_workspace_multiplexer_verbs = __esm({
           );
         }
         const tag = `split-${request3.operationId}`;
-        const target2 = nameTarget(sessionName);
+        const target2 = await this.#io.paneTmux.sessionTarget(sessionName, control.signal);
         const stamps = {
           semanticId: [SEMANTIC_PANE_OPTION2, semanticPaneId3],
           others: [
@@ -34311,8 +34316,11 @@ var init_workspace_multiplexer_verbs = __esm({
       }
       /** The id of the session with this name now, or null when there is none. */
       async #sessionId(sessionName, control) {
-        const read = ["list-panes", "-s", "-t", nameTarget(sessionName), "-F", "#{session_id}"];
-        const output = await this.#readSession(sessionName, read, control);
+        const output = await this.#readSession(
+          sessionName,
+          (target2) => ["list-panes", "-s", "-t", target2, "-F", "#{session_id}"],
+          control
+        );
         if (output === null) return null;
         const id2 = /^\$[0-9]+$/mu.exec(output)?.[0];
         if (id2) return id2;
@@ -34323,15 +34331,15 @@ var init_workspace_multiplexer_verbs = __esm({
       }
       /** What a session says about itself, or null when it isn't there. */
       #sessionFacts(sessionName, format, control, sessionId) {
-        const target2 = sessionId ? `${sessionId}:` : nameTarget(sessionName);
-        const read = ["display-message", "-p", "-t", target2, format];
+        const read = (target2) => ["display-message", "-p", "-t", target2, format];
         return this.#readSession(sessionName, read, control, sessionId);
       }
       async #readSession(sessionName, command4, { signal }, sessionId) {
         try {
+          const target2 = sessionId ? `${sessionId}:` : await this.#io.paneTmux.sessionTarget(sessionName, signal);
           return await this.#io.paneTmux.runOnSession({
             ...{ sessionName, sessionId, signal },
-            commands: [command4]
+            commands: [command4(target2)]
           });
         } catch (error) {
           if (error instanceof PaneCommandRefused && error.reason === "session-missing") return null;
@@ -34850,17 +34858,18 @@ var init_workspace_multiplexer_verbs = __esm({
        * whole view exists to remove.
        */
       #resize(intent, sessionName, envelope) {
-        const steps = this.#resizeSteps(intent, sessionName, envelope);
+        const target2 = exactTarget((args) => this.#io.runTmux(args), sessionName);
+        const steps = this.#resizeSteps(intent, target2, envelope);
         let next = steps.next();
         while (!next.done) next = steps.next(this.#io.runTmux(next.value));
         return next.value;
       }
-      *#resizeSteps(intent, sessionName, envelope) {
+      *#resizeSteps(intent, sessionTarget2, envelope) {
         const output = yield [
           "list-panes",
           "-s",
           "-t",
-          exactName(sessionName),
+          sessionTarget2,
           "-F",
           `${PANE_FIELDS}	#{pane_width}	#{pane_height}`
         ];
@@ -45047,7 +45056,7 @@ function createTmuxSessionMutationFence() {
           "if-shell",
           "-t",
           // if-shell resolves a pane target: the colon selects this exact session.
-          `=${selected.name}:`,
+          needsId(selected.name) ? `${selected.id}:` : `=${selected.name}:`,
           "-F",
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
           tmuxCommandLine(args),
@@ -45077,6 +45086,7 @@ function createTmuxSessionMutationFence() {
 var init_tmux_session_mutation_fence = __esm({
   "packages/daemon/src/lib/tmux-session-mutation-fence.ts"() {
     "use strict";
+    init_session_target();
     init_src2();
     init_live_session_identity();
     init_tmux_command_line();
@@ -92347,12 +92357,13 @@ function createFleetPreviewCapture(run, native2) {
     };
     const session = (await readSessions2()).find((s) => s.liveSessionId === liveSessionId);
     if (!session) return null;
+    const target2 = await exactTargetAsync(async (args) => run(args, signal), session.sessionName);
     const readPanes = async () => (await run(
       [
         "list-panes",
         "-s",
         "-t",
-        exactName(session.sessionName),
+        target2,
         "-F",
         "#{pane_id}	#{window_active}	#{pane_active}	#{window_id}	#{window_index}	#{pane_birth_id}"
       ],
@@ -92361,16 +92372,7 @@ function createFleetPreviewCapture(run, native2) {
     const names = /* @__PURE__ */ new Map();
     const [rows, windowNames] = await Promise.all([
       readPanes(),
-      run(
-        [
-          "list-windows",
-          "-t",
-          exactName(session.sessionName),
-          "-F",
-          "#{window_id}	#{window_name}"
-        ],
-        signal
-      )
+      run(["list-windows", "-t", target2, "-F", "#{window_id}	#{window_name}"], signal)
     ]);
     for (const line of windowNames.split("\n")) {
       const tab = line.indexOf("	");
