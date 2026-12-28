@@ -123,7 +123,9 @@ pub(super) fn project(directory: &str) -> Option<String> {
     let mut parts = directory.split('/').filter(|part| !part.is_empty());
     let last = parts.next_back()?;
     let parents: Vec<_> = parts.collect();
-    if matches!(parents[..], ["Users" | "home"]) || directory.trim_end_matches('/') == "/root" {
+    if matches!(parents[..], ["Users" | "home"] | ["var", "home"])
+        || directory.trim_end_matches('/') == "/root"
+    {
         return None;
     }
     Some(slug(last)).filter(|name| !name.is_empty())

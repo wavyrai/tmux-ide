@@ -147,7 +147,9 @@ fn no_session_moves_under_a_second_click(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1100.), px(800.)));
     draw(cx);
     let button = cx.debug_bounds("home-remote-session").unwrap();
+    let list = cx.debug_bounds("tmux-home-session-0").unwrap();
     click(cx, "home-remote-session");
+    assert_eq!(cx.debug_bounds("new-session-creating"), Some(button));
     view.update(cx, |view, cx| {
         let mut asked = remote(None, Some("Creating a session on Build…")).unwrap();
         asked.busy = true;
@@ -160,6 +162,8 @@ fn no_session_moves_under_a_second_click(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("home-remote-session").is_none());
     let row = cx.debug_bounds("tmux-home-session-0").unwrap();
     assert!(row.top() >= button.bottom(), "{row:?} under {button:?}");
+    assert_eq!(row, list);
+    assert_eq!(cx.debug_bounds("new-session-creating"), Some(button));
     receiver.try_iter().for_each(drop);
     cx.simulate_click(button.center(), Modifiers::default());
     assert_eq!(receiver.try_iter().count(), 0);

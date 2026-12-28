@@ -121,3 +121,52 @@ fn first_local_session_takes_the_offer_once(cx: &mut TestAppContext) {
     });
     assert!(taken);
 }
+/// The clicked button says so in its own place, and no row of the list moves.
+#[gpui::test]
+fn creating_shows_in_the_clicked_button_and_nothing_moves(cx: &mut TestAppContext) {
+    for (failed, offered) in [(false, false), (false, true), (true, false)] {
+        let (sender, receiver) = mpsc::sync_channel(64);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = make_view(window, cx, sender);
+            view.browser_state.fleet = Some(crate::tmux_snapshot::session_edit::fleet_for_test());
+            view.browser_state.create_session = None;
+            view.browser_state.selected_server = Some(browser::fleet::SelectedServer {
+                machine_id: "local".into(),
+                machine_label: "This Mac".into(),
+                server_id: "server-local".into(),
+                generation: "generation-a".into(),
+                label: "Default".into(),
+            });
+            if offered {
+                phase(&mut view, browser::CreatePhase::Idle, None);
+            }
+            if failed {
+                phase(&mut view, browser::CreatePhase::Failed, Some("Couldn't."));
+            }
+            view
+        });
+        cx.simulate_resize(size(px(1200.), px(800.)));
+        draw(cx);
+        receiver.try_iter().for_each(drop);
+        let button = match failed {
+            true => "new-session-again",
+            false => "home-new-local-session",
+        };
+        let clicked = cx.debug_bounds(button).unwrap();
+        let row = cx.debug_bounds("fleet-session-0-0").unwrap();
+        click(cx, button);
+        assert_eq!(asked(&receiver).len(), 1);
+        for _ in 0..2 {
+            assert_eq!(cx.debug_bounds("new-session-creating"), Some(clicked));
+            assert_eq!(cx.debug_bounds("fleet-session-0-0"), Some(row));
+            assert_eq!(cx.debug_bounds("new-session-failed").is_some(), failed);
+            // The loop says the same.
+            view.update(cx, |view, cx| {
+                let mut state = view.browser_state.clone();
+                state.request = view.browser_request;
+                view.apply_browser_state(Some(state), cx);
+            });
+            draw(cx);
+        }
+    }
+}

@@ -129,7 +129,9 @@ fn a_failure_says_why_and_try_again_asks_once_more(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("new-session-failed").is_some());
     click(cx, "new-session-again");
     assert_eq!(asked(&receiver), [(1, NewSessionFrom::Again)]);
-    assert!(cx.debug_bounds("new-session-failed").is_none());
+    // The reason keeps its row until the answer, so the list stays put.
+    assert!(cx.debug_bounds("new-session-failed").is_some());
+    assert!(cx.debug_bounds("new-session-again").is_none());
     assert!(cx.debug_bounds("new-session-creating").is_some());
     // The machine's tmux is gone: there is nothing to try it on.
     view.update(cx, |view, cx| {

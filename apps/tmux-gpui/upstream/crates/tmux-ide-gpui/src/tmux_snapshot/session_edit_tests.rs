@@ -152,6 +152,59 @@ fn a_click_elsewhere_saves_a_good_name_only(cx: &mut TestAppContext) {
         assert_eq!(editing(&view, cx), saved == 1);
     }
 }
+/// "New session" works while a name is typed: a good name is saved first.
+#[gpui::test]
+fn a_new_session_saves_the_name_that_is_typed(cx: &mut TestAppContext) {
+    for place in [Place::Home, Place::Sidebar] {
+        for button in ["home-new-local-session", "application-new-session"] {
+            for (name, saved) in [("release", true), ("v2.1", false)] {
+                let (view, cx, sent) = window(cx);
+                begin(&view, cx, place);
+                cx.simulate_input(name);
+                draw(cx);
+                press(cx, button);
+                let sent: Vec<_> = (sent.try_iter())
+                    .filter_map(|command| match command {
+                        browser::Command::RenameSession { name, .. } => Some(name),
+                        browser::Command::CreateSession { .. } => Some("a new session".into()),
+                        _ => None,
+                    })
+                    .collect();
+                let wanted: &[&str] = match saved {
+                    true => &["release", "a new session"],
+                    false => &["a new session"],
+                };
+                assert_eq!(sent, wanted, "{place:?} {button}");
+                assert!(!editing(&view, cx));
+            }
+        }
+    }
+}
+/// The field stands where the name stood, and the agent beside it stays.
+#[gpui::test]
+fn the_field_leaves_the_agents_in_sight(cx: &mut TestAppContext) {
+    const AGENT: &str = "fleet-session-agent-0-0";
+    let (view, cx, _sent) = window(cx);
+    let roster = serde_json::json!({"revision": 4, "phase": "live", "rows": [
+        {"key": "one", "sessionId": "fleet-a", "paneId": "pane-exact", "name": "Agent",
+        "sessionLabel": "api", "status": "BLOCKED", "attention": true, "available": true}],
+        "observedSessions": 2, "totalSessions": 2, "truncatedSessions": 0,
+        "truncatedRows": 0, "note": null});
+    view.update(cx, |view, cx| {
+        view.browser_state.home_agents = Some(serde_json::from_value(roster).unwrap());
+        cx.notify();
+    });
+    draw(cx);
+    let (name, agent) = (cx.debug_bounds(HOME_NAME), cx.debug_bounds(AGENT));
+    assert!(agent.is_some());
+    begin(&view, cx, Place::Home);
+    assert_eq!(cx.debug_bounds(AGENT), agent);
+    let (name, field) = (
+        name.unwrap(),
+        cx.debug_bounds("session-name-field").unwrap(),
+    );
+    assert_eq!((field.left(), field.right()), (name.left(), name.right()));
+}
 #[gpui::test]
 fn a_name_that_cannot_be_used_says_why_and_keeps_the_field(cx: &mut TestAppContext) {
     let (view, cx, sent) = window(cx);

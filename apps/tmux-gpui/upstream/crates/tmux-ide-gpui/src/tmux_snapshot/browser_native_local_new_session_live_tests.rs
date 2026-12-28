@@ -223,6 +223,64 @@ fn live_new_sessions_get_their_names_and_can_be_renamed() {
     assert_eq!(id(&home, "Four eyes"), one);
     second.home(14);
     assert_eq!(sessions(), before + 3);
+
+    // "New session" while the open session's name is being typed: the name is
+    // saved, and the new one still starts in that session's folder.
+    open(&window, 16, &one);
+    let state = window.until("the list", |state| state.fleet.is_some());
+    window.send(Command::RenameSession {
+        id: one.clone(),
+        name: "Saved first".into(),
+    });
+    window.click(18, &token(&state));
+    let (beside, _, there) = window.opened(18);
+    let names = tmux(&["list-sessions", "-F", "#{session_name}"]);
+    assert!(names.lines().any(|line| line == "Saved first"), "{names}");
+    assert_eq!(there, made[0].2);
+    assert!(beside.starts_with(&format!("{project}-")), "{beside}");
+    assert_eq!(sessions(), before + 4);
+    eprintln!("while renaming: {beside}");
+
+    // The pane's folder is deleted: a readable name, as from Home.
+    let gone = std::env::temp_dir().join(format!("tmux-ide-gone-{}", std::process::id()));
+    std::fs::create_dir(&gone).unwrap();
+    let home = window.home(19);
+    let rows = &home.fleet.as_ref().unwrap().groups[0].sessions;
+    let row = rows.iter().find(|s| s.name == beside).unwrap();
+    window.send(Command::FleetSession {
+        request: 20,
+        selection: row.selection.clone().unwrap(),
+    });
+    let state = window.until("open", |s| {
+        s.request == 20 && s.frame.is_some() && s.input_ready && s.fleet.is_some()
+    });
+    let folders = || {
+        tmux(&[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{session_name} #{pane_current_path}",
+        ])
+    };
+    let pane = (tmux(&["list-panes", "-a", "-F", "#{session_name}"]).lines())
+        .find(|name| {
+            name.strip_prefix(beside.as_str())
+                .is_some_and(|rest| rest.len() == 21)
+        })
+        .map(|name| format!("={name}:"))
+        .unwrap();
+    let cd = format!("cd '{}'", gone.display());
+    tmux(&["send-keys", "-t", &pane, &cd, "Enter"]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !folders().contains("tmux-ide-gone-") {
+        assert!(Instant::now() < deadline, "{}", folders());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::remove_dir(&gone).unwrap();
+    window.click(21, &token(&state));
+    let (name, _, there) = window.opened(21);
+    assert_eq!((name.split('-').count(), there), (2, folder), "{name}");
+    eprintln!("from a folder that is gone: {name}");
     second_owner.shutdown().unwrap();
     owner.shutdown().unwrap();
 }

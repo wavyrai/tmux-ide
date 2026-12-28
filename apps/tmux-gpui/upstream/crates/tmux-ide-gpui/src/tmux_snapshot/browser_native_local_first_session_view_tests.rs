@@ -246,7 +246,7 @@ fn the_button_is_back_after_the_first_session(cx: &mut TestAppContext) {
             .update(shown.cx, |view, cx| view.apply_browser_state(state, cx));
         shown.cx.update(|window, cx| window.draw(cx).clear(cx));
     };
-    let says = |shown: &mut Shown| shown.cx.debug_bounds("new-session-controls").is_some();
+    let says = |shown: &mut Shown| shown.cx.debug_bounds("new-session-creating").is_some();
     assert!(!says(&mut shown), "nothing to say yet");
     submit(&mut shown);
     // The same publication again, and the creation under way, settle nothing.

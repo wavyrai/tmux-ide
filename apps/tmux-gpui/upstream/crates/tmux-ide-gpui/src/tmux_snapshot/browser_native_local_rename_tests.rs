@@ -181,6 +181,24 @@ fn an_open_waits_for_the_rename_under_way() {
     // Sent, or already answered: nobody is there, so it is tried again.
     assert!(local.submitted || !matches!(local.stage, Some(Stage::Open { .. })));
 }
+/// "New session" while a name is typed saves the name first, and starts the
+/// session when that is done.
+#[test]
+fn a_new_session_waits_for_the_rename_under_way() {
+    let (mut local, _events) = home();
+    let (id, _) = fleet_name(&local, 0);
+    local.rename_session(id, "release".into()).unwrap();
+    let group = &local.state.fleet.as_ref().unwrap().groups[0];
+    let token = group.servers[0].selection.clone().unwrap();
+    let request = local.state.request + 1;
+    let from = NewSessionFrom::Server(token);
+    (local.command(Command::CreateSession { request, from })).unwrap();
+    local.start_waiting_session();
+    assert!(local.stage.is_none(), "it did not wait");
+    answered(&mut local);
+    local.start_waiting_session();
+    assert!(matches!(local.stage, Some(Stage::PlanSession(_))));
+}
 /// Home keeps the last session's stream for a minute: that one goes too.
 #[test]
 fn a_parked_session_is_let_go_first() {

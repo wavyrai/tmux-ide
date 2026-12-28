@@ -50,16 +50,30 @@ impl Start {
 #[derive(Default)]
 pub(super) struct Gate {
     /// A click that waits for the catalog worker to be free.
-    /// With a request that was sent before, that one goes again.
-    waiting: Option<(Start, Option<SessionPlan>)>,
+    /// With a request that was made before, that one goes again.
+    waiting: Option<(Start, Option<Before>)>,
     failed: Option<Failed>,
+}
+/// What "Try again" asks for once more: the same name in the same folder.
+#[derive(Clone)]
+struct Before {
+    plan: SessionPlan,
+    /// Its answer never came. It goes again as it is, and the daemon answers
+    /// with the session it made, if it did.
+    maybe_made: bool,
+}
+impl Before {
+    /// The server has nothing of it, so a session with its name is another's.
+    fn not_made(mut self) -> Self {
+        self.plan.operation_id = uuid::Uuid::new_v4();
+        self.maybe_made = false;
+        self
+    }
 }
 struct Failed {
     /// None when there was no server to start it on.
     start: Option<Start>,
-    /// A request that was sent and whose answer never came. It goes again as
-    /// it is: the daemon then answers with the session it made, if it did.
-    sent: Option<SessionPlan>,
+    before: Option<Before>,
     why: String,
     /// The machine Home showed; elsewhere it says nothing.
     on: String,
@@ -88,7 +102,7 @@ impl Local {
             self.state.request = request;
             return self.publish();
         }
-        let (start, sent) = match from {
+        let (start, before) = match from {
             NewSessionFrom::Server(token) => (self.server_start(&token), None),
             NewSessionFrom::Selected => {
                 let start = self.state.selected_server.as_ref().map(|server| Start {
@@ -107,35 +121,36 @@ impl Local {
                     self.state.request = request;
                     return self.publish();
                 }
-                Some(Failed { start, sent, .. }) => self.once_more(start, sent),
+                Some(Failed { start, before, .. }) => self.once_more(start, before),
             },
         };
         match start {
             Some(start) if self.foreground && self.background_fleet.allows_current() => {
-                self.start_session(request, start, sent)
+                self.start_session(request, start, before)
             }
-            start => self.no_server(request, start, sent),
+            start => self.no_server(request, start, before),
         }
     }
     /// A server that restarted has none of its sessions: that request is over.
     fn once_more(
         &self,
         start: Option<Start>,
-        sent: Option<SessionPlan>,
-    ) -> (Option<Start>, Option<SessionPlan>) {
+        before: Option<Before>,
+    ) -> (Option<Start>, Option<Before>) {
         let Some(mut start) = start else {
-            return (self.any_server(), None);
+            return (self.any_server(), before);
         };
         if start.machine != self.machine_id {
-            return (Some(start), sent);
+            return (Some(start), before);
         }
+        let before_restart = before.clone().map(Before::not_made);
         match self.online(&start.scope.server_id) {
-            Some(scope) if scope == start.scope => (Some(start), sent),
+            Some(scope) if scope == start.scope => (Some(start), before),
             Some(scope) => {
                 start.scope = scope;
-                (Some(start), None)
+                (Some(start), before_restart)
             }
-            None => (self.any_server(), None),
+            None => (self.any_server(), before_restart),
         }
     }
     fn any_server(&self) -> Option<Start> {
@@ -160,7 +175,7 @@ impl Local {
         &mut self,
         request: u64,
         start: Option<Start>,
-        sent: Option<SessionPlan>,
+        before: Option<Before>,
     ) -> Result<(), Error> {
         if self.state.surface == Surface::Workspace {
             self.home(request)?;
@@ -168,7 +183,7 @@ impl Local {
         self.state.request = request;
         self.sessions.start.failed = Some(Failed {
             start,
-            sent,
+            before,
             why: NO_SERVER.into(),
             on: self.machine_id.clone(),
         });
@@ -225,7 +240,7 @@ impl Local {
         &mut self,
         request: u64,
         start: Start,
-        sent: Option<SessionPlan>,
+        before: Option<Before>,
     ) -> Result<(), Error> {
         let workspace = self.state.surface == Surface::Workspace;
         let listed = self.catalog_identity.is_some()
@@ -235,7 +250,7 @@ impl Local {
             let (machine, scope) = (start.machine.clone(), start.scope.clone());
             self.start_after_catalog(request, machine, scope)?;
             if self.state.request != request {
-                return self.no_server(request, Some(start), sent);
+                return self.no_server(request, Some(start), before);
             }
             return Ok(());
         }
@@ -265,21 +280,24 @@ impl Local {
         }
         self.state.request = request;
         self.state.status = "Creating session…".into();
-        self.sessions.start.waiting = Some((start, sent));
+        self.sessions.start.waiting = Some((start, before));
         self.start_waiting_session();
         self.creation_status();
         self.republish_kept_agents();
         self.publish()
     }
+    /// A name that was typed goes first: the folder of a pane isn't known
+    /// while its session is being renamed.
     pub(super) fn start_waiting_session(&mut self) {
         if self.stage.is_none()
-            && let Some((start, sent)) = self.sessions.start.waiting.take()
+            && !self.sessions.renames.busy()
+            && let Some((start, before)) = self.sessions.start.waiting.take()
         {
-            self.stage = Some(match sent {
-                Some(plan) => Stage::Create {
+            self.stage = Some(match before {
+                Some(before) => Stage::Create {
                     start,
-                    plan,
-                    again: true,
+                    plan: before.plan,
+                    again: before.maybe_made,
                 },
                 None => Stage::PlanSession(start),
             });
@@ -298,7 +316,15 @@ impl Local {
         };
         self.start_session(self.state.request, start, None)
     }
-    pub(super) fn session_planned(&mut self, start: Start, plan: SessionPlan) {
+    pub(super) fn session_planned(&mut self, mut start: Start, plan: SessionPlan) {
+        // A pane can stay in a folder that was deleted or closed off since.
+        // The daemon would refuse it without saying why.
+        let gone = |folder: &str| !std::path::Path::new(folder).join(".").is_dir();
+        if start.machine == "local" && plan.cwd.as_deref().is_some_and(gone) {
+            start.beside = None;
+            self.stage = Some(Stage::PlanSession(start));
+            return;
+        }
         self.stage = Some(Stage::Create {
             start,
             plan,
@@ -323,7 +349,11 @@ impl Local {
             return self.session_not_started(start, None, why.into(), Then::Read);
         }
         let Some(live) = receipt.live_session_id else {
-            return self.session_not_started(start, Some(plan), NOT_FOUND.into(), Then::Read);
+            let before = Before {
+                plan,
+                maybe_made: true,
+            };
+            return self.session_not_started(start, Some(before), NOT_FOUND.into(), Then::Read);
         };
         let key = uuid::Uuid::new_v4().to_string();
         let scope = start.scope;
@@ -343,47 +373,51 @@ impl Local {
     }
     pub(super) fn session_failed(&mut self, stage: Stage, error: DaemonError) -> Result<(), Error> {
         eprintln!("tmux-ide: creating a session failed: {error}");
-        let (start, plan) = match stage {
+        // A second try that fails says nothing about the first.
+        let (start, before) = match stage {
             Stage::PlanSession(start) => (start, None),
-            Stage::Create { start, plan, .. } => (start, Some(plan)),
+            Stage::Create { start, plan, again } => {
+                let maybe_made = again || matches!(error, DaemonError::ActionUncertain { .. });
+                (start, Some(Before { plan, maybe_made }))
+            }
             _ => return Ok(()),
         };
         const FAILED: &str = "Couldn't create the session.";
-        let (sent, why, then) = match error {
+        let (before, why, then) = match error {
             DaemonError::ActionUncertain { source, .. } => match *source {
                 DaemonError::ServerChanged | DaemonError::RequestStatus(404 | 409) => (
-                    None,
+                    before.map(Before::not_made),
                     "tmux restarted, and no session was created.",
                     Then::Read,
                 ),
                 DaemonError::RequestStatus(_) | DaemonError::ResourceFormat => {
-                    (plan, FAILED, Then::Read)
+                    (before, FAILED, Then::Read)
                 }
                 source => (
-                    plan,
+                    before,
                     "The connection dropped. The session may have been created.",
                     Then::Reconnect(source),
                 ),
             },
-            DaemonError::ServerChanged => (None, NO_SERVER, Then::Read),
+            DaemonError::ServerChanged => (before, NO_SERVER, Then::Read),
             DaemonError::RequestStatus(_) | DaemonError::ResourceFormat => {
-                (None, FAILED, Then::Stay)
+                (before, FAILED, Then::Stay)
             }
-            error => (None, FAILED, Then::Reconnect(error)),
+            error => (before, FAILED, Then::Reconnect(error)),
         };
-        self.session_not_started(start, sent, why.into(), then)
+        self.session_not_started(start, before, why.into(), then)
     }
     /// Home says why, with "Try again".
     fn session_not_started(
         &mut self,
         start: Start,
-        sent: Option<SessionPlan>,
+        before: Option<Before>,
         why: String,
         then: Then,
     ) -> Result<(), Error> {
         self.sessions.start.failed = Some(Failed {
             start: Some(start),
-            sent,
+            before,
             why,
             on: self.machine_id.clone(),
         });
@@ -409,12 +443,15 @@ impl Local {
     /// its session, so it can be asked about again.
     pub(super) fn cancel_new_session(&mut self) {
         self.sessions.start.waiting = None;
-        if self.submitted
-            && let Some(Stage::Create { start, plan, .. }) = &self.stage
+        if let Some(Stage::Create { start, plan, again }) = &self.stage
+            && (self.submitted || *again)
         {
             self.sessions.start.failed = Some(Failed {
                 start: Some(start.clone()),
-                sent: Some(plan.clone()),
+                before: Some(Before {
+                    plan: plan.clone(),
+                    maybe_made: true,
+                }),
                 why: "Creating a session was interrupted. It may have been created.".into(),
                 on: self.machine_id.clone(),
             });
@@ -427,14 +464,17 @@ impl Local {
         sessions: &[herdr_client::tmux_daemon::FleetCatalogSessions],
     ) {
         let made = self.sessions.start.failed.as_ref().is_some_and(|failed| {
-            let (Some(start), Some(plan)) = (&failed.start, &failed.sent) else {
+            let (Some(start), Some(before)) = (&failed.start, &failed.before) else {
                 return false;
             };
+            if !before.maybe_made {
+                return false;
+            }
             sessions
                 .iter()
                 .filter(|group| start.machine == self.machine_id && group.scope == start.scope)
                 .flat_map(|group| &group.sessions)
-                .any(|session| session.plain_name() == plan.name)
+                .any(|session| session.plain_name() == before.plan.name)
         });
         if made {
             self.sessions.start.failed = None;
@@ -488,7 +528,9 @@ pub(super) fn sent_for_test(scope: ServerScope) -> Stage {
 impl Gate {
     /// The answer to a request was lost: it can only be sent again as it was.
     pub(super) fn may_have_made_one(&self) -> bool {
-        self.failed.as_ref().is_some_and(|f| f.sent.is_some())
+        self.failed
+            .as_ref()
+            .is_some_and(|f| f.before.as_ref().is_some_and(|b| b.maybe_made))
     }
 }
 #[cfg(test)]

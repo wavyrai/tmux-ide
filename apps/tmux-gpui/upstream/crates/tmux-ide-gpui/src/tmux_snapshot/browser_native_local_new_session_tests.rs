@@ -223,12 +223,109 @@ fn a_list_with_the_lost_session_ends_the_failure() {
     assert!(phase(&local) == CreatePhase::Idle);
     assert_eq!(local.state.sessions[0].label, "calm-falcon");
 }
-/// Nothing was made, so "Try again" is a new request on the server that runs.
+#[track_caller]
+fn sends(local: &Local) -> (&SessionPlan, bool) {
+    match &local.stage {
+        Some(Stage::Create { plan, again, .. }) => (plan, *again),
+        _ => panic!("nothing is sent"),
+    }
+}
+/// The second try never reached the daemon. The first may have made one, so
+/// it is still that one that goes.
+#[test]
+fn a_second_try_that_fails_does_not_forget_the_first() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    let operation = planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::OwnerExited));
+    for error in [DaemonError::RequestStatus(500), DaemonError::OwnerExited] {
+        lists(&mut local, &scope(), vec![listed("work", 'a')]);
+        click(&mut local, NewSessionFrom::Again);
+        let (plan, again) = sends(&local);
+        assert_eq!((plan.operation_id, again), (operation, true));
+        fails(&mut local, error);
+    }
+    // It was taken from the loop before it was sent.
+    lists(&mut local, &scope(), vec![listed("work", 'a')]);
+    click(&mut local, NewSessionFrom::Again);
+    local.cancel_new_session();
+    assert!(local.sessions.start.may_have_made_one());
+}
+/// The same name in the same folder, until that name is another session's.
+#[test]
+fn try_again_keeps_the_name_and_the_folder() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    let start = planning(&local).clone();
+    let folder = std::env::temp_dir().to_str().unwrap().to_owned();
+    let first = SessionPlan {
+        cwd: Some(folder),
+        ..plan("api")
+    };
+    local.session_planned(start, first.clone());
+    fails(&mut local, DaemonError::RequestStatus(500));
+    // Not made for sure, so one with that name in the list is another's.
+    lists(&mut local, &scope(), vec![listed("api", 'b')]);
+    assert!(phase(&local) == CreatePhase::Failed);
+    click(&mut local, NewSessionFrom::Again);
+    let (plan, again) = sends(&local);
+    assert_eq!((&plan.name, &plan.cwd), (&first.name, &first.cwd));
+    assert!(!again);
+    let live = format!("live-session.{}", "b".repeat(20));
+    answers(&mut local, CreateOutcome::Adopted, Some(live));
+    assert_eq!(planning(&local).refused, ["api"]);
+}
+/// "New session" after a failure is a new one, not "Try again".
+#[test]
+fn another_click_makes_another_session() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::OwnerExited));
+    lists(&mut local, &scope(), vec![listed("work", 'a')]);
+    click_server(&mut local);
+    planning(&local);
+}
+/// A pane can stay in a folder that is gone: the session gets a readable
+/// name in the home folder, as without a project.
+#[test]
+fn a_folder_that_is_gone_is_not_used() {
+    let here = std::env::temp_dir().to_str().unwrap().to_owned();
+    let gone = format!("{here}/tmux-ide-{}", uuid::Uuid::new_v4());
+    for (machine, folder, used) in [
+        ("local", &here, true),
+        ("local", &gone, false),
+        // Another machine's folders can't be seen from here.
+        ("build", &gone, true),
+    ] {
+        let (mut local, _events) = home();
+        click_server(&mut local);
+        let mut start = planning(&local).clone();
+        start.machine = machine.into();
+        start.beside = Some(EditorTarget {
+            generation: scope().generation,
+            workspace_name: "work".into(),
+            live_session_id: format!("live-session.{}", "a".repeat(20)),
+            semantic_pane_id: "pane-a".into(),
+        });
+        let plan = SessionPlan {
+            cwd: Some(folder.clone()),
+            ..plan("api")
+        };
+        local.session_planned(start, plan);
+        match used {
+            true => assert_eq!(sends(&local).0.name, "api"),
+            false => assert!(planning(&local).beside.is_none()),
+        }
+    }
+}
+/// tmux restarted and has nothing of it: the same name goes to the server
+/// that runs now, as a new request.
 #[test]
 fn a_restarted_server_gets_a_new_request() {
     let (mut local, _events) = home();
     click_server(&mut local);
-    planned(&mut local, "calm-falcon");
+    let operation = planned(&mut local, "calm-falcon");
     fails(&mut local, lost(DaemonError::RequestStatus(409)));
     assert_eq!(why(&local), "tmux restarted, and no session was created.");
     let restarted = ServerScope {
@@ -237,7 +334,10 @@ fn a_restarted_server_gets_a_new_request() {
     };
     lists(&mut local, &restarted, vec![]);
     click(&mut local, NewSessionFrom::Again);
-    assert_eq!(planning(&local).scope, restarted);
+    let (plan, again) = sends(&local);
+    assert_eq!((&*plan.name, again), ("calm-falcon", false));
+    assert_ne!(plan.operation_id, operation);
+    assert!(matches!(&local.stage, Some(Stage::Create { start, .. }) if start.scope == restarted));
 }
 #[test]
 fn a_refusal_says_so_and_can_be_tried_again() {

@@ -153,11 +153,8 @@ impl SnapshotView {
         });
         let field = self.session_name_field(&session.id, Place::Home, &bezel, cx);
         let editing = field.is_some();
-        // Nothing beside a name that is being typed.
-        let (name, agents) = match field {
-            Some(field) => (name_column().child(field), None),
-            None => (name, agents),
-        };
+        // Only the name gives way to the field; the agents stay in sight.
+        let name = field.map_or(name, |field| name_column().child(field));
         let id = session.id.clone();
         let layout = tracks
             .layout

@@ -58,6 +58,7 @@ fn a_folder_gives_its_name_as_the_daemon_keeps_it() {
         ("/srv/--x--", Some("x")),
         ("/Users/me", None),
         ("/home/me/", None),
+        ("/var/home/me", None),
         ("/root", None),
         ("/", None),
         ("/srv/проект", None),

@@ -455,6 +455,15 @@ impl SnapshotView {
                 .into_any_element(),
         )
     }
+    /// Another action begins: a name that was typed is saved, as a click
+    /// elsewhere does, and a menu closes.
+    pub(super) fn finish_session_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.session_edit.as_ref().map(|edit| &edit.step) {
+            Some(Step::Name { .. }) => self.leave_session_name(window, cx),
+            Some(Step::Menu { .. }) => self.close_session_edit(window, cx),
+            None => {}
+        }
+    }
     /// The pointer went elsewhere: a good name is kept, any other dropped.
     fn leave_session_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let good = match &self.session_edit {

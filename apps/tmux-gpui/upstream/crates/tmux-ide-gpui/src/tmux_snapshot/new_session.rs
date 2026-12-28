@@ -9,7 +9,25 @@ mod remote;
 
 /// The button's words, everywhere.
 pub(super) const NEW_SESSION: &str = "New session";
-const CREATING: &str = "Creating session…";
+const CREATING: &str = "Creating…";
+
+/// Which button asked for the session that is being created: that one shows
+/// it, in its own place (#1156).
+pub(super) enum Asked {
+    /// "New session" in the header, or the plus in the top row. `row`: the
+    /// button for the selected server stood over the list too.
+    Header { row: bool },
+    /// The one for the server that takes new sessions.
+    Selected,
+    /// "Try again", beside why the last one failed.
+    Again(String),
+    /// The first one on another machine: the button's words, and what stood
+    /// over them.
+    Remote {
+        label: String,
+        notice: Option<String>,
+    },
+}
 
 /// A click on the offer of a machine's first session, until the terminal loop
 /// says how it went.
@@ -35,16 +53,32 @@ impl Queued {
                 }))
     }
 }
+impl Default for Asked {
+    fn default() -> Self {
+        Self::Header { row: false }
+    }
+}
 impl SnapshotView {
+    /// The button for the server that takes new sessions stands over the list.
+    fn selected_offered(&self) -> bool {
+        (self.browser_state.create_session.as_ref())
+            .is_some_and(|state| state.phase == browser::CreatePhase::Idle)
+    }
+    fn asked_in_header(&self) -> Asked {
+        Asked::Header {
+            row: self.selected_offered(),
+        }
+    }
     /// A click on Home may start a session now.
     fn can_create_session(&self) -> bool {
+        self.home_takes_clicks() && !self.creating_session()
+    }
+    fn home_takes_clicks(&self) -> bool {
         self.browser_commands.is_some()
             && self.presence.ready()
             && self.browser_state.surface == browser::Surface::Home
             && self.browser_state.home_phase == browser::HomePhase::Live
             && self.browser_state.request == self.browser_request
-            && !self.creating_session()
-            && self.session_edit.is_none()
     }
     /// A new session was asked for and there is no answer yet: the second
     /// half of a double click starts nothing and presses nothing.
@@ -72,13 +106,34 @@ impl SnapshotView {
         if self.welcome.open {
             self.close_welcome(cx);
         }
+        self.new_session_asked = match &from {
+            NewSessionFrom::Server(_) => self.asked_in_header(),
+            NewSessionFrom::Selected => Asked::Selected,
+            NewSessionFrom::Again => Asked::Again(self.new_session_failure()),
+        };
+        self.finish_session_edit(window, cx);
         self.select(Selection::NewSession(from), window, cx);
     }
+    /// Why the last one failed.
+    fn new_session_failure(&self) -> String {
+        (self.browser_state.create_session.as_ref())
+            .and_then(|state| state.error.clone())
+            .unwrap_or_else(|| "Couldn't create the session.".into())
+    }
     /// Takes the offer of a first session.
-    fn take_offer(&mut self, offer: String, command: browser::Command, cx: &mut Context<Self>) {
+    fn take_offer(
+        &mut self,
+        offer: String,
+        command: browser::Command,
+        asked: Asked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.welcome.open {
             self.close_welcome(cx);
         }
+        self.finish_session_edit(window, cx);
+        self.new_session_asked = asked;
         if (self.browser_commands.as_ref()).is_some_and(|sender| sender.try_send(command).is_ok()) {
             self.new_session_queued = Some(Queued {
                 request: self.browser_request,
@@ -87,22 +142,28 @@ impl SnapshotView {
         }
         cx.notify();
     }
-    fn start_first_local_session(&mut self, cx: &mut Context<Self>) {
+    fn start_first_local_session(
+        &mut self,
+        asked: Asked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(action) = self.first_local_session().map(str::to_owned) {
             let command = browser::Command::CreateLocalSession {
                 request: self.browser_request,
                 action: action.clone(),
             };
-            self.take_offer(action, command, cx);
+            self.take_offer(action, command, asked, window, cx);
         }
     }
     /// The published token of the server on this Mac that takes a new session.
     fn local_session_server(&self) -> Option<String> {
+        self.local_server().filter(|_| !self.creating_session())
+    }
+    fn local_server(&self) -> Option<String> {
         if self.browser_commands.is_none()
             || !self.presence.ready()
             || self.browser_request != self.browser_state.request
-            || self.creating_session()
-            || self.session_edit.is_some()
         {
             return None;
         }
@@ -143,7 +204,7 @@ impl SnapshotView {
         }
         match self.local_session_server() {
             Some(token) => self.start_session(NewSessionFrom::Server(token), window, cx),
-            None => self.start_first_local_session(cx),
+            None => self.start_first_local_session(self.asked_in_header(), window, cx),
         }
     }
     pub(super) fn local_session_available(&self) -> bool {
@@ -157,6 +218,17 @@ impl SnapshotView {
         let request = self.browser_request;
         let available = self.local_session_available();
         let palette = self.home_palette();
+        if words
+            && self.creating_session()
+            && matches!(self.new_session_asked, Asked::Header { .. })
+        {
+            return creating(
+                "home-new-local-session",
+                NEW_SESSION,
+                controls::ButtonStyle::Primary,
+                &palette,
+            );
+        }
         controls::action_button_on(
             "home-new-local-session",
             words.then_some(NEW_SESSION),
@@ -194,9 +266,14 @@ impl SnapshotView {
                     && !group.conflict
             })
         });
+        // While one is created it says what it said before the click.
+        let first = self.home_takes_clicks() && self.browser_state.local_session_create.is_some();
+        let here =
+            self.creating_session() && matches!(self.new_session_asked, Asked::Header { .. });
         !answers
-            && !self.local_session_available()
-            && !self.creating_session()
+            && self.local_server().is_none()
+            && !first
+            && !here
             && self.browser_state.home_phase != browser::HomePhase::Loading
     }
     /// The last one failed: once more, on a machine without a tmux server by
@@ -206,7 +283,8 @@ impl SnapshotView {
             return;
         }
         if self.browser_state.local_session_create.is_some() {
-            self.start_first_local_session(cx);
+            let asked = Asked::Again(self.new_session_failure());
+            self.start_first_local_session(asked, window, cx);
         } else {
             self.start_session(NewSessionFrom::Again, window, cx);
         }
@@ -227,11 +305,23 @@ impl SnapshotView {
     pub(super) fn new_session_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = &self.browser_state;
         let target = (state.selected_server.as_ref()).filter(|_| state.fleet.is_none());
-        if target.is_none()
-            && state.create_session.is_none()
-            && state.remote_session.is_none()
-            && self.new_session_queued.is_none()
-        {
+        let phase = state.create_session.as_ref().map(|state| &state.phase);
+        let busy = self.creating_session();
+        // Creating one takes no row of its own: the list stays where it is.
+        let again = match &self.new_session_asked {
+            Asked::Again(why) if busy => Some(why.clone()),
+            _ if !busy && phase == Some(&browser::CreatePhase::Failed) => {
+                Some(self.new_session_failure())
+            }
+            _ => None,
+        };
+        let on_selected = again.is_none()
+            && match (busy, &self.new_session_asked) {
+                (true, Asked::Header { row }) => *row,
+                (true, asked) => matches!(asked, Asked::Selected),
+                (false, _) => self.selected_offered(),
+            };
+        if target.is_none() && again.is_none() && !on_selected && state.remote_session.is_none() {
             return None;
         }
         let request = self.browser_request;
@@ -260,86 +350,116 @@ impl SnapshotView {
         if let Some(controls) = self.remote_session_controls(cx) {
             return Some(body.child(controls).into_any_element());
         }
-        let creating = div()
-            .debug_selector(|| "new-session-creating".into())
-            .child(CREATING);
-        Some(
-            match state.create_session.as_ref().map(|state| &state.phase) {
-                _ if self.creating_session() => body.child(creating),
-                Some(browser::CreatePhase::Pending) | None => body,
-                Some(browser::CreatePhase::Failed) => {
-                    let why = (state.create_session.as_ref())
-                        .and_then(|state| state.error.as_deref())
-                        .unwrap_or("Couldn't create the session.");
-                    let ready = self.can_try_again();
-                    body.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(crate::lattice::GAP))
-                            .child(
-                                palette
-                                    .error_note(crate::notifications::safe_text(why, 256))
-                                    .debug_selector(|| "new-session-failed".into())
-                                    .mt_0()
-                                    .px(px(crate::lattice::GAP))
-                                    .py(px(crate::lattice::TIGHT))
-                                    .min_w_0()
-                                    .flex_1(),
-                            )
-                            .child(
-                                controls::action_button(
-                                    "new-session-again",
-                                    Some("Try again"),
-                                    "Try again to create the session",
-                                    controls::Icon::Refresh,
-                                    if ready {
-                                        controls::ButtonStyle::Primary
-                                    } else {
-                                        controls::ButtonStyle::Unavailable
-                                    },
-                                    &self.theme(),
-                                )
-                                .debug_selector(|| "new-session-again".into())
-                                .flex_none()
-                                .when(ready, |button| {
-                                    button.on_click(cx.listener(move |view, _, window, cx| {
-                                        view.try_session_again(request, window, cx);
-                                    }))
-                                }),
-                            ),
+        if let Some(why) = again {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(crate::lattice::GAP))
+                    .child(
+                        palette
+                            .error_note(crate::notifications::safe_text(&why, 256))
+                            .debug_selector(|| "new-session-failed".into())
+                            .mt_0()
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
+                            .min_w_0()
+                            .flex_1(),
                     )
-                }
-                Some(browser::CreatePhase::Idle) => {
-                    let ready = self.can_create_session();
-                    body.child(
-                        controls::action_button(
-                            "home-new-session",
-                            Some(NEW_SESSION),
-                            "Create on selected server",
-                            controls::Icon::Plus,
-                            if ready {
-                                controls::ButtonStyle::Quiet
-                            } else {
-                                controls::ButtonStyle::Unavailable
-                            },
-                            &self.theme(),
-                        )
-                        .debug_selector(|| "home-new-session".into())
-                        .self_start()
-                        .when(ready, |button| {
-                            button.on_click(cx.listener(move |view, _, window, cx| {
-                                if request == view.browser_request && view.can_create_session() {
-                                    view.start_session(NewSessionFrom::Selected, window, cx);
-                                }
-                            }))
-                        }),
-                    )
-                }
-            }
-            .into_any_element(),
-        )
+                    .child(self.again_button(request, &palette, cx)),
+            );
+        }
+        if on_selected {
+            body = body.child(self.selected_button(request, &palette, cx));
+        }
+        Some(body.into_any_element())
     }
+    fn again_button(
+        &self,
+        request: u64,
+        palette: &bezel_theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        const LABEL: &str = "Try again";
+        if self.creating_session() {
+            return creating(
+                "new-session-again",
+                LABEL,
+                controls::ButtonStyle::Primary,
+                palette,
+            );
+        }
+        let ready = self.can_try_again();
+        controls::action_button_on(
+            "new-session-again",
+            Some(LABEL),
+            "Try again to create the session",
+            controls::Icon::Refresh,
+            if ready {
+                controls::ButtonStyle::Primary
+            } else {
+                controls::ButtonStyle::Unavailable
+            },
+            palette,
+        )
+        .debug_selector(|| "new-session-again".into())
+        .flex_none()
+        .when(ready, |button| {
+            button.on_click(cx.listener(move |view, _, window, cx| {
+                view.try_session_again(request, window, cx);
+            }))
+        })
+    }
+    fn selected_button(
+        &self,
+        request: u64,
+        palette: &bezel_theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        if self.creating_session() && matches!(self.new_session_asked, Asked::Selected) {
+            return creating(
+                "home-new-session",
+                NEW_SESSION,
+                controls::ButtonStyle::Quiet,
+                palette,
+            );
+        }
+        let ready = self.can_create_session();
+        controls::action_button_on(
+            "home-new-session",
+            Some(NEW_SESSION),
+            "Create on selected server",
+            controls::Icon::Plus,
+            if ready {
+                controls::ButtonStyle::Quiet
+            } else {
+                controls::ButtonStyle::Unavailable
+            },
+            palette,
+        )
+        .debug_selector(|| "home-new-session".into())
+        .self_start()
+        .when(ready, |button| {
+            button.on_click(cx.listener(move |view, _, window, cx| {
+                if request == view.browser_request && view.can_create_session() {
+                    view.start_session(NewSessionFrom::Selected, window, cx);
+                }
+            }))
+        })
+    }
+}
+/// The clicked button, with "Creating…" in place of its words.
+fn creating(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    style: controls::ButtonStyle,
+    palette: &bezel_theme::Theme,
+) -> Stateful<Div> {
+    // Every icon is as wide as another.
+    let icon = controls::Icon::Plus;
+    controls::waiting_button(id, label.into(), CREATING, icon, style, palette)
+        .debug_selector(|| "new-session-creating".into())
+        .aria_description("A session is being created.")
 }
 #[cfg(test)]
 mod tests;

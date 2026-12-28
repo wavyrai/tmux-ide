@@ -1,6 +1,6 @@
-//! `+creating`, `+failed`, `+started`, `+session-menu`, `+session-rename` and
-//! `+session-refused` (#1156): a new session from the click to the open
-//! window, and a session's name typed where it stands.
+//! `+creating`, `+failed`, `+retrying`, `+started`, `+session-menu`,
+//! `+session-rename` and `+session-refused` (#1156): a new session from the
+//! click to the open window, and a session's name typed where it stands.
 use super::{SnapshotView, browser};
 use crate::terminal_painter::NativeFrame;
 use crate::tmux_snapshot::{DisplayFrame, session_edit::Place};
@@ -8,9 +8,10 @@ use gpui::*;
 use herdr_client::protocol::CursorState;
 use std::sync::Arc;
 
-pub(super) const EXTRAS: [&str; 6] = [
+pub(super) const EXTRAS: [&str; 7] = [
     "creating",
     "failed",
+    "retrying",
     "started",
     "session-menu",
     "session-rename",
@@ -32,6 +33,12 @@ pub(super) fn open(
     };
     match extra {
         "creating" => {
+            view.browser_state.create_session = Some(phase(browser::CreatePhase::Pending, None));
+        }
+        "retrying" => {
+            view.new_session_asked = crate::tmux_snapshot::new_session::Asked::Again(
+                "The connection dropped. The session may have been created.".into(),
+            );
             view.browser_state.create_session = Some(phase(browser::CreatePhase::Pending, None));
         }
         "failed" => {

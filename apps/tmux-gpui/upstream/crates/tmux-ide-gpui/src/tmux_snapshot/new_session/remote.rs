@@ -25,11 +25,16 @@ impl SnapshotView {
             && self.browser_state.surface == browser::Surface::Home
             && self.browser_state.home_phase == browser::HomePhase::Live
             && self.browser_state.request == self.browser_request
-            && self.new_session_queued.is_none()
-            && self.session_edit.is_none())
+            && self.new_session_queued.is_none())
         .then_some(self.browser_state.remote_session.as_ref()?.next.as_ref()?)
     }
-    fn remote_session_click(&mut self, request: u64, clicked: &Next, cx: &mut Context<Self>) {
+    fn remote_session_click(
+        &mut self,
+        request: u64,
+        clicked: &Next,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if request != self.browser_request || self.remote_next() != Some(clicked) {
             return;
         }
@@ -42,7 +47,13 @@ impl SnapshotView {
             action: action.clone(),
             again,
         };
-        self.take_offer(action, command, cx);
+        let remote = self.browser_state.remote_session.as_ref();
+        let machine = remote.map_or("", |remote| &remote.machine);
+        let asked = Asked::Remote {
+            label: words(clicked, &crate::notifications::safe_text(machine, 160)).0,
+            notice: remote.and_then(|remote| remote.notice.clone()),
+        };
+        self.take_offer(action, command, asked, window, cx);
     }
     /// The last click's outcome, and the button. None for this Mac.
     pub(super) fn remote_session_controls(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -50,21 +61,25 @@ impl SnapshotView {
             machine,
             busy,
             notice,
-            ..
+            next: _,
         } = self.browser_state.remote_session.as_ref()?;
         let palette = super::super::design::palette(&self.theme());
-        let notice = notice.as_ref().map(|notice| {
-            let text = crate::notifications::safe_text(notice, 256);
-            let strip = if *busy {
-                div().child(text)
-            } else {
-                palette
-                    .warning_note(text)
-                    .mt_0()
-                    .px(px(crate::lattice::GAP))
-                    .py(px(crate::lattice::TIGHT))
-            };
-            strip
+        // What stood over the button stays until there is an answer, and the
+        // button says that it is asked: nothing moves.
+        let asked = match &self.new_session_asked {
+            Asked::Remote { label, notice } if self.creating_session() => Some((label, notice)),
+            _ => None,
+        };
+        let notice = match asked {
+            Some((_, before)) => before.as_ref(),
+            None => notice.as_ref().filter(|_| !*busy),
+        };
+        let notice = notice.map(|notice| {
+            palette
+                .warning_note(crate::notifications::safe_text(notice, 256))
+                .mt_0()
+                .px(px(crate::lattice::GAP))
+                .py(px(crate::lattice::TIGHT))
                 .debug_selector(|| "home-remote-session-notice".into())
                 .min_w_0()
                 .w_full()
@@ -86,9 +101,14 @@ impl SnapshotView {
                 &palette,
             )
             .self_start()
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.remote_session_click(request, &next, cx);
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.remote_session_click(request, &next, window, cx);
             }))
+        });
+        let button = button.or_else(|| {
+            let (label, _) = asked?;
+            let style = controls::ButtonStyle::Primary;
+            Some(creating("home-remote-session", label.clone(), style, &palette).self_start())
         });
         Some(
             div()

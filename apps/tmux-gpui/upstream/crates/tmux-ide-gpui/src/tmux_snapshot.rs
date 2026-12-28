@@ -401,6 +401,7 @@ fn show_owned(
                         about: None,
                         session_edit: None,
                         new_session_queued: None,
+                        new_session_asked: Default::default(),
                         agent_animation: Default::default(),
                         idle_tick: Default::default(),
                         sidebar_view: Default::default(),
@@ -513,6 +514,7 @@ struct SnapshotView {
     /// A session's menu, or its name being typed where it stands.
     session_edit: Option<session_edit::SessionEdit>,
     new_session_queued: Option<new_session::Queued>,
+    new_session_asked: new_session::Asked,
     agent_animation: agent_spinner::Slots,
     idle_tick: browser_tick::IdleTick,
     sidebar_view: browser_ui::sidebar_view::Cache,
