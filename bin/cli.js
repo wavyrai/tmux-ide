@@ -49007,7 +49007,7 @@ var init_semantic_mutation_executor = __esm({
             workspaceName,
             admit: (key2) => {
               try {
-                resolve48(admit(fleetKey ?? key2));
+                resolve48(admit(known ?? key2));
               } catch (error) {
                 reject4(error);
               }
@@ -49272,11 +49272,14 @@ var init_semantic_mutation_executor = __esm({
       /**
        * What this session remembers of the id, or any session under this workspace
        * name: by the time a request is repeated, the name can stand for another one.
+       * Not the refusals for want of a session: nothing was done for those, so the
+       * id may run once the workspace has one.
        */
       #recordOf(own2, operationId, workspaceName, state) {
         const record3 = own2[state].get(operationId);
         if (record3) return record3;
-        for (const ledger2 of this.#operations.values()) {
+        for (const [key2, ledger2] of this.#operations) {
+          if (key2 === MISSING_SESSION_LEDGER) continue;
           const other = ledger2[state].get(operationId);
           if (other?.workspaceName === workspaceName) return other;
         }

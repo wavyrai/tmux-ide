@@ -372,7 +372,8 @@ export class SessionSemanticMutationExecutor {
         workspaceName,
         admit: (key) => {
           try {
-            resolve(admit(fleetKey ?? key));
+            // A key known at the start stays the right one, whatever the name stands for now.
+            resolve(admit(known ?? key));
           } catch (error) {
             reject(error);
           }
@@ -695,6 +696,8 @@ export class SessionSemanticMutationExecutor {
   /**
    * What this session remembers of the id, or any session under this workspace
    * name: by the time a request is repeated, the name can stand for another one.
+   * Not the refusals for want of a session: nothing was done for those, so the
+   * id may run once the workspace has one.
    */
   #recordOf(
     own: OperationLedger,
@@ -704,7 +707,8 @@ export class SessionSemanticMutationExecutor {
   ): OperationRecord | null {
     const record = own[state].get(operationId);
     if (record) return record;
-    for (const ledger of this.#operations.values()) {
+    for (const [key, ledger] of this.#operations) {
+      if (key === MISSING_SESSION_LEDGER) continue;
       const other = ledger[state].get(operationId);
       if (other?.workspaceName === workspaceName) return other;
     }

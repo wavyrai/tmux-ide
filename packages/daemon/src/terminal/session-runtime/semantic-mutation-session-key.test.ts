@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InteractionReceipt, SessionRuntimeSemanticIntent } from "@tmux-ide/contracts";
 import {
+  SESSION_RUNTIME_LEDGER_CAPACITY,
   SESSION_RUNTIME_SESSION_KEY_TIMEOUT_MS,
+  SESSION_RUNTIME_SESSION_OPERATION_CAPACITY,
   SessionSemanticMutationExecutor,
   type SessionRuntimeIntentResult,
 } from "./semantic-mutation-executor.ts";
@@ -259,6 +261,51 @@ describe("an action whose session is not known yet", () => {
     expect(r.findSessionKeys).toHaveBeenCalledTimes(2);
   });
 
+  it("holds up a known session behind it, which a rename meanwhile doesn't lose", async () => {
+    const r = rig();
+    r.tmux.set("idle", key("two"));
+    r.registry.set("idle-work", "idle");
+    let answer!: () => void;
+    r.findSessionKeys.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve(new Map(r.tmux)))),
+    );
+    void r.submit(1, send("1", "idle-work"));
+    r.daemon.attached = true;
+    const known = r.submit(2, send("2"));
+    r.tmux.delete("old");
+    r.tmux.set("new", key("one"));
+    r.registry.set("work", "new");
+    await settle();
+    expect(r.ran).toEqual([]);
+    answer();
+    await r.finishAll();
+    expect(r.ran).toEqual(["1", "2"]);
+    expect(await known).toMatchObject({ outcome: "applied" });
+  });
+
+  it("is refused when too many wait already", async () => {
+    const r = rig();
+    r.findSessionKeys.mockImplementation(() => new Promise(() => undefined));
+    for (let n = 1; n <= SESSION_RUNTIME_SESSION_OPERATION_CAPACITY; n += 1)
+      void r.submit(n, send(String(n)));
+    await expect(r.submit(999, send("999"))).rejects.toMatchObject({
+      outcome: "busy",
+      message: "Too many actions are waiting for tmux; nothing was done",
+    });
+    await r.executor.dispose();
+  });
+
+  it("can run under the same id once the workspace has a session", async () => {
+    const r = rig({ attached: true });
+    r.registry.delete("work");
+    await expect(r.submit(1, send("1"))).rejects.toThrow("Workspace work has no live tmux session");
+    r.registry.set("work", "old");
+    const again = r.submit(1, send("1"));
+    await r.finishAll();
+    expect(await again).toMatchObject({ outcome: "applied" });
+    expect(r.ran).toEqual(["1"]);
+  });
+
   it("is refused when tmux has no such session, and when the daemon stops", async () => {
     const r = rig();
     r.tmux.clear();
@@ -292,4 +339,24 @@ it("closes a session from the fleet behind its waiting sends, by the id in the r
   expect(r.ran).toEqual(["1"]);
   await r.finishAll();
   expect(r.ran).toEqual(["1", "workspace.session.kill"]);
+});
+
+it("remembers a limited number of sessions, and always one whose action still runs", async () => {
+  const r = rig({ attached: true });
+  const running = r.submit(0, send("running"));
+  await settle();
+  const slow = r.steps.shift()!;
+  for (let n = 1; n <= SESSION_RUNTIME_LEDGER_CAPACITY + 10; n += 1) {
+    r.tmux.set(`session-${n}`, key(`${n}`));
+    r.registry.set(`work-${n}`, `session-${n}`);
+    void r.submit(n, send(String(n), `work-${n}`));
+    await r.finishAll();
+  }
+  // One action each: the running one, and the settled ones of the latest sessions.
+  expect(r.executor.metrics().ledgerEntries).toBe(SESSION_RUNTIME_LEDGER_CAPACITY);
+  const repeated = r.submit(0, send("running"));
+  slow.finish();
+  await r.finishAll();
+  expect(await repeated).toEqual(await running);
+  expect(r.ran.filter((label) => label === "running")).toHaveLength(1);
 });
