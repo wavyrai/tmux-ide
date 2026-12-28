@@ -15817,7 +15817,7 @@ var require_package = __commonJS({
   "package.json"(exports, module) {
     module.exports = {
       name: "tmux-ide",
-      version: "2.9.34",
+      version: "2.9.35",
       description: "The open-source workspace for coding agents: run Claude Code, Codex and other agents in tmux with live status",
       type: "module",
       bin: {
@@ -21703,6 +21703,23 @@ var init_agent_explain = __esm({
   }
 });
 
+// packages/daemon/src/lib/pane-no-input.ts
+var MESSAGES, PANE_NO_INPUT_FORMAT, noInputMessage;
+var init_pane_no_input = __esm({
+  "packages/daemon/src/lib/pane-no-input.ts"() {
+    "use strict";
+    MESSAGES = /* @__PURE__ */ new Map([
+      [
+        "pane_in_mode",
+        "Nothing was sent: the pane is in a tmux mode, such as copy mode while someone scrolls. Send it again after that mode ends."
+      ],
+      ["pane_input_off", "Nothing was sent: input to this pane is switched off in tmux."]
+    ]);
+    PANE_NO_INPUT_FORMAT = "#{?pane_in_mode,pane_in_mode,#{?pane_input_off,pane_input_off,}}";
+    noInputMessage = (state) => MESSAGES.get(state?.trim() ?? "") ?? null;
+  }
+});
+
 // packages/daemon/src/widgets/lib/pane-comms.ts
 import { execFileSync as execFileSync13 } from "node:child_process";
 function tmux3(...args) {
@@ -21758,6 +21775,9 @@ function getPaneBusyStatus(session, paneId) {
   if (SHELL_COMMANDS.has(cmd)) return "idle";
   return "busy";
 }
+function paneNoInputMessage(paneId) {
+  return noInputMessage(tmux3("display-message", "-p", "-t", paneId, PANE_NO_INPUT_FORMAT));
+}
 function sendText(session, paneId, text2) {
   tmux3("send-keys", "-t", paneId, "-l", "--", text2);
 }
@@ -21795,6 +21815,7 @@ var _executor2, SHELL_COMMANDS;
 var init_pane_comms = __esm({
   "packages/daemon/src/widgets/lib/pane-comms.ts"() {
     "use strict";
+    init_pane_no_input();
     init_runtime_namespace();
     _executor2 = (cmd, args, options) => execFileSync13(cmd, args, { encoding: "utf-8", ...options }).toString();
     SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
@@ -27901,6 +27922,7 @@ ${available}`, {
       code: "PANE_NOT_FOUND"
     });
   }
+  requirePaneInput(pane.id);
   const busyStatus = getPaneBusyStatus(session, pane.id);
   const message2 = prepareMessage(opts.message, busyStatus);
   let sentViaFile = false;
@@ -27976,6 +27998,10 @@ function cliPaneSourceCredential(runtimePaneId = process.env.TMUX_PANE, readCred
     return null;
   }
 }
+function requirePaneInput(paneId) {
+  const message2 = paneNoInputMessage(paneId);
+  if (message2) throw new IdeError(message2, { code: "PANE_INPUT_FAILED" });
+}
 async function deliverMessageThroughDaemon(opts) {
   const daemon = readCanonicalDaemonInfo();
   if (!daemon || !await isCanonicalDaemonAlive(daemon)) return null;
@@ -27991,6 +28017,7 @@ async function deliverMessageThroughDaemon(opts) {
   await registry.load();
   const workspace = registry.list().find((candidate) => candidate.sessionName === opts.session);
   if (!workspace) return null;
+  requirePaneInput(pane.id);
   const busyStatus = getPaneBusyStatus(opts.session, pane.id);
   const prepared = prepareMessage(opts.message, busyStatus);
   const dispatch = opts.noEnter ? null : writeDispatchFile(opts.dir, pane.id, prepared);
@@ -32679,13 +32706,14 @@ function canonicalProjectDir2(path2) {
   if (!statSync14(canonical).isDirectory()) throw new Error("project root is not a directory");
   return canonical;
 }
-var CREATION_OPTION2, SEMANTIC_PANE_OPTION2, SEMANTIC_WINDOW_OPTION, DISPLAY_TITLE_OPTION, DISPLAY_NAME_SOURCE_OPTION, ERROR_MESSAGES2, WorkspaceMultiplexerError, PANE_FIELDS, RUNTIME_PANE2, RUNTIME_WINDOW, DEFAULT_IO2, MAX_CACHED_SESSIONS, WorkspaceMultiplexerAuthority;
+var CREATION_OPTION2, SEMANTIC_PANE_OPTION2, SEMANTIC_WINDOW_OPTION, DISPLAY_TITLE_OPTION, DISPLAY_NAME_SOURCE_OPTION, ERROR_MESSAGES2, paneTakesNoInput, WorkspaceMultiplexerError, PANE_FIELDS, RUNTIME_PANE2, RUNTIME_WINDOW, DEFAULT_IO2, MAX_CACHED_SESSIONS, WorkspaceMultiplexerAuthority;
 var init_workspace_multiplexer_verbs = __esm({
   "packages/daemon/src/lib/workspace-multiplexer-verbs.ts"() {
     "use strict";
     init_discovery();
     init_src2();
     init_src();
+    init_pane_no_input();
     init_workspace_pane_creation2();
     init_tmux_terminal_color();
     init_workspace_registry();
@@ -32718,11 +32746,15 @@ var init_workspace_multiplexer_verbs = __esm({
       zoomed_window_refused: "Unzoom this window before resizing its panes.",
       different_window_refused: "Panes can only be swapped inside the same window."
     };
+    paneTakesNoInput = (error) => error instanceof WorkspaceMultiplexerError ? noInputMessage(error.context.reason) !== null : error instanceof Error && paneTakesNoInput(error.cause);
     WorkspaceMultiplexerError = class extends Error {
       code;
       context;
       constructor(code2, context = {}, cause) {
-        super(ERROR_MESSAGES2[code2], cause === void 0 ? void 0 : { cause });
+        super(
+          noInputMessage(context.reason) ?? ERROR_MESSAGES2[code2],
+          cause === void 0 ? void 0 : { cause }
+        );
         this.name = "WorkspaceMultiplexerError";
         this.code = code2;
         this.context = Object.freeze({ ...context });
@@ -33657,6 +33689,12 @@ var init_workspace_multiplexer_verbs = __esm({
         const before = this.#panes(sessionName);
         const pane = resolvePaneRow(before, intent.semanticPaneId);
         const sourcePane = intent.sourceSemanticPaneId ? resolvePaneRow(before, intent.sourceSemanticPaneId) : null;
+        const reason = this.#io.runTmux(["display-message", "-p", "-t", pane.paneId, PANE_NO_INPUT_FORMAT]).trim();
+        if (noInputMessage(reason))
+          throw new WorkspaceMultiplexerError("mutation_failed", {
+            operationId: envelope.operationId,
+            reason
+          });
         const marker = internalInteractionOperationMarker(this.#daemonInstanceId, envelope.operationId);
         if (intent.submit) {
           const buffer = `tmux-ide-send-${envelope.operationId}`;
@@ -33916,6 +33954,19 @@ var init_canonical_split_mutation = __esm({
   }
 });
 
+// packages/daemon/src/lib/tmux-argument.ts
+function tmuxArgument(value) {
+  if (!/\\\n|\n[ \t#]/u.test(value)) return shellEscape(value);
+  const escaped = value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+  return `"${escaped}"`;
+}
+var init_tmux_argument = __esm({
+  "packages/daemon/src/lib/tmux-argument.ts"() {
+    "use strict";
+    init_shell();
+  }
+});
+
 // packages/daemon/src/lib/native-operation-command.ts
 import { z as z107 } from "zod";
 function supportsNativeSessionGuard(session) {
@@ -33942,7 +33993,7 @@ function nativeOperationWrapperArgs(operationId, commands3, serverEpoch, target,
         throw new Error("Invalid native operation argument");
       bytes2 += Buffer.byteLength(arg, "utf8");
       if (bytes2 > MAX_BODY_BYTES) throw new Error("Native operation command limit exceeded");
-      return shellEscape(arg);
+      return tmuxArgument(arg);
     });
     return words.join(" ");
   }).join(" ; ");
@@ -33964,7 +34015,7 @@ var init_native_operation_command = __esm({
   "packages/daemon/src/lib/native-operation-command.ts"() {
     "use strict";
     init_src2();
-    init_shell();
+    init_tmux_argument();
     MAX_COMMAND_ARGUMENTS2 = 512;
     MAX_COMMANDS = 64;
     MAX_BODY_BYTES = 262144;
@@ -41681,7 +41732,7 @@ function fenceNativeTmuxCommand(args, expected) {
   }
   if (firstCommand === args.length) throw new Error("Missing tmux command");
   const condition = `#{&&:#{==:#{pid},${pid}},#{==:#{start_time},${startTime}}}`;
-  const command4 = args.slice(firstCommand).map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
+  const command4 = args.slice(firstCommand).map((arg) => arg === ";" ? ";" : tmuxArgument(arg)).join(" ");
   const refusal2 = `tmux-server-stale.${randomUUID22()}`;
   return {
     argv: [...globalFlags, "if-shell", "-F", condition, command4, `display-message -p '${refusal2}'`],
@@ -41715,7 +41766,7 @@ var init_tmux_server_generation_runner = __esm({
   "packages/daemon/src/lib/tmux-server-generation-runner.ts"() {
     "use strict";
     init_workspace_pane_creation2();
-    init_shell();
+    init_tmux_argument();
   }
 });
 
@@ -43911,7 +43962,7 @@ function createTmuxSessionMutationFence() {
           `=${selected.name}:`,
           "-F",
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
-          args.map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" "),
+          args.map((arg) => arg === ";" ? ";" : tmuxArgument(arg)).join(" "),
           `display-message -p '${sentinel}'`
         ]);
         if (output.trim() === sentinel)
@@ -43940,7 +43991,7 @@ var init_tmux_session_mutation_fence = __esm({
     "use strict";
     init_src2();
     init_live_session_identity();
-    init_shell();
+    init_tmux_argument();
   }
 });
 
@@ -45135,7 +45186,7 @@ function createNativeTmuxSessionOpener(options) {
       assertOpen();
       const sentinel = `tmux-session-stale.${randomUUID25()}`;
       const condition = `#{&&:#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}},${sessionNameIs(name)}}`;
-      const command4 = args.map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
+      const command4 = args.map((arg) => arg === ";" ? ";" : tmuxArgument(arg)).join(" ");
       const stale = `display-message -p '${sentinel}'`;
       const output = await options.run(
         ["if-shell", "-t", nativeSessionId, "-F", condition, command4, stale],
@@ -45220,7 +45271,7 @@ var init_tmux_server_session_open = __esm({
     init_discovery();
     init_workspace_promotion2();
     init_chrome_front_door();
-    init_shell();
+    init_tmux_argument();
   }
 });
 
@@ -104303,13 +104354,15 @@ function mountAutomationRoutes(app, options) {
               if (sent.operationId !== operationId || sent.daemonInstanceId !== request3.intent.target.serverScope.generation || sent.workspaceName !== request3.intent.target.workspaceName || sent.semanticPaneId !== request3.intent.target.semanticPaneId)
                 throw new Error("Unavailable send result");
               return { kind: "send", submitted: sent.submitted };
-            } catch {
-              throw new AutomationRequestError("operation-unavailable");
+            } catch (error) {
+              throw new AutomationRequestError(
+                paneTakesNoInput(error) ? "invalid-target" : "operation-unavailable"
+              );
             }
           }
         );
-      } catch {
-        throw new AutomationRequestError("operation-unavailable");
+      } catch (error) {
+        throw error instanceof AutomationRequestError ? error : new AutomationRequestError("operation-unavailable");
       }
       if (result2.kind === "read" && !read)
         read = { availability: "replay-unavailable", text: null };
@@ -104343,6 +104396,7 @@ var init_automation = __esm({
     init_src2();
     init_automation_operation_registry();
     init_pane_source_credentials();
+    init_workspace_multiplexer_verbs();
     init_owner_authority();
     AutomationRequestError = class extends Error {
       constructor(code2) {
@@ -113003,6 +113057,8 @@ function createApp(options = {}) {
     if (!pane) {
       return c.json({ error: "Pane not found" }, 404);
     }
+    const noInput = paneNoInputMessage(pane.id);
+    if (noInput) return c.json({ error: noInput }, 409);
     sendLiteralToPane(name, pane.id, text2);
     if (sendEnter) sendEnterToPane(name, pane.id);
     return c.json({ ok: true });
@@ -113023,6 +113079,8 @@ function createApp(options = {}) {
       }));
       return c.json({ error: "Pane not found", target, available }, 404);
     }
+    const noInput = paneNoInputMessage(pane.id);
+    if (noInput) return c.json({ error: noInput }, 409);
     const busyStatus = getPaneBusyStatus(name, pane.id);
     const prepared = busyStatus === "agent" ? message2.replace(/\n+/g, " ").trim() : message2;
     if (noEnter) {

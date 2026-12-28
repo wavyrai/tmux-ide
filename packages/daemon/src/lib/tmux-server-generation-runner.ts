@@ -6,7 +6,7 @@ import {
   type WorkspaceTmuxRunOptions,
   type WorkspaceTmuxAsyncRunOptions,
 } from "./workspace-pane-creation.ts";
-import { shellEscape } from "./shell.ts";
+import { tmuxArgument } from "./tmux-argument.ts";
 
 export interface NativeTmuxServerIdentity {
   readonly pid: string;
@@ -38,7 +38,7 @@ export function fenceNativeTmuxCommand(
   // command separator already used by the existing runners.
   const command = args
     .slice(firstCommand)
-    .map((arg) => (arg === ";" ? ";" : shellEscape(arg)))
+    .map((arg) => (arg === ";" ? ";" : tmuxArgument(arg)))
     .join(" ");
   const refusal = `tmux-server-stale.${randomUUID()}`;
   return {
