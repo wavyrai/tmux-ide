@@ -15,6 +15,7 @@ import {
   type DirectTerminalSocket,
   type TerminalAttachmentPreAuthAdmission,
 } from "../attachments/direct-websocket.ts";
+import { AttachmentLeaseError } from "../attachments/lease-manager.ts";
 import type {
   AttachmentLeaseBinding,
   AttachmentLeaseDescriptor,
@@ -24,8 +25,10 @@ import type {
 import type { ClaimedPtyTmuxAttachment } from "../attachments/pty-tmux-attachment-launcher.ts";
 import { DEFAULT_PTY_INPUT_LIMITS, MonotonicPtyInput } from "../MonotonicPtyInput.ts";
 import type { PtyInputLimits } from "../PtyAdapter.ts";
+import { DeviceAccess } from "../../command-center/device-access.ts";
 import { attachTerminalAttachmentWebSocket } from "../../server/terminal-attachment-upgrade.ts";
 import { SessionRuntimeControllerLeaseError } from "../session-runtime/registry.ts";
+import { logger } from "../../lib/log.ts";
 
 const INSTANCE_ID = "daemon-instance-1";
 const ORIGIN = "tmux-ide://app";
@@ -430,6 +433,54 @@ describe("TerminalAttachmentAdmissionCoordinator", () => {
     await coordinator.shutdown();
   });
 
+  /** What the log says when binding the session throws this. */
+  async function loggedRefusal(thrown: Error) {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      const { coordinator } = rig({
+        bindSessionRuntime: () => {
+          throw thrown;
+        },
+      });
+      const issued = await issue(coordinator);
+      const socket = new FakeSocket();
+      admission(coordinator).bind(socket);
+      socket.frame(redemption(issued.redemptionTicket));
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+      await coordinator.shutdown();
+      return { line: warn.mock.calls[0]!, answer: String(socket.sent.at(-1)!.data) };
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  it("logs why an attachment was refused, and tells the client only the code", async () => {
+    const { line, answer } = await loggedRefusal(
+      new AttachmentLeaseError("view-operation-failed", "The view failed.", "tmux-command-failed"),
+    );
+    expect(line).toEqual([
+      "terminal-attachment",
+      "attachment refused",
+      {
+        code: "attachment-unavailable",
+        name: "AttachmentLeaseError",
+        reason: "view-operation-failed",
+        message: "The view failed.",
+        viewReason: "tmux-command-failed",
+      },
+    ]);
+    expect(answer).not.toContain("view");
+  });
+
+  it("keeps the command and the output of a raw tmux error out of the log", async () => {
+    const raw = Object.assign(
+      new Error("Command failed: /opt/x/tmux -S /private/tmp/s send-keys -l my-words\nno pane"),
+      { code: 1, cmd: "/opt/x/tmux send-keys my-words", stderr: "no pane" },
+    );
+    const { line } = await loggedRefusal(raw);
+    expect(line[2]).toEqual({ code: "attachment-unavailable", name: "Error", reason: "1" });
+  });
+
   it("preserves a controller conflict at redemption for passive-viewer fallback", async () => {
     const { coordinator, client } = rig({
       bindSessionRuntime: () => {
@@ -593,6 +644,94 @@ describe("TerminalAttachmentAdmissionCoordinator", () => {
     await coordinator.shutdown();
   });
 
+  describe("for a paired device", () => {
+    const devices = () => {
+      const access = new DeviceAccess();
+      const admit = (deviceId: string) =>
+        access.admit({ deviceId, rights: "full", credential: `${deviceId}-${"x".repeat(40)}` });
+      return { access, phone: admit("phone"), tablet: admit("tablet") };
+    };
+    const issueFor = (
+      coordinator: TerminalAttachmentAdmissionCoordinator,
+      device: ReturnType<typeof devices>["phone"],
+    ) =>
+      coordinator.issue(request(), {
+        requestId: REQUEST_ID,
+        projectIdentity: "project-alpha",
+        rendererOrigin: ORIGIN,
+        device,
+      });
+    const reserve = (
+      coordinator: TerminalAttachmentAdmissionCoordinator,
+      device: ReturnType<typeof devices>["phone"] | null,
+    ) =>
+      coordinator.reserveUpgrade({
+        path: TERMINAL_ATTACHMENT_REDEEM_PATH,
+        protocols: [TERMINAL_ATTACHMENT_WEBSOCKET_PROTOCOL],
+        origin: ORIGIN,
+        device,
+      });
+
+    it("keeps its ticket from anyone else, and the owner's from it", async () => {
+      const { phone, tablet } = devices();
+      const { coordinator } = rig();
+      await issueFor(coordinator, phone);
+      expect(reserve(coordinator, null).accepted).toBe(false);
+      expect(reserve(coordinator, tablet).accepted).toBe(false);
+      expect(reserve(coordinator, phone).accepted).toBe(true);
+      await coordinator.shutdown();
+      const owned = rig().coordinator;
+      await issue(owned);
+      expect(reserve(owned, phone).accepted).toBe(false);
+      expect(reserve(owned, null).accepted).toBe(true);
+      await owned.shutdown();
+    });
+
+    it("retires its ticket and closes its connection when its rights end", async () => {
+      const { access, phone } = devices();
+      const waiting = rig();
+      await issueFor(waiting.coordinator, phone);
+      const live = rig();
+      await issueFor(live.coordinator, phone);
+      const decision = reserve(live.coordinator, phone);
+      if (!decision.accepted) throw new Error(decision.code);
+      const socket = new FakeSocket();
+      decision.admission.bind(socket);
+      socket.frame(redemption());
+      await vi.waitFor(() => expect(live.coordinator.snapshot().liveConnections).toBe(1));
+
+      access.setRights("phone", "read-only");
+      expect(socket.closes).toContainEqual({ code: 1008, reason: "device-access-ended" });
+      await vi.waitFor(() => {
+        expect(waiting.manager.releases).toHaveLength(1);
+        expect(live.manager.releases).toHaveLength(1);
+      });
+      expect(waiting.coordinator.snapshot().pendingTickets).toBe(0);
+      await expect(issueFor(live.coordinator, phone)).rejects.toThrow();
+    });
+
+    it("opens nothing for rights that end during the redemption", async () => {
+      const { access, phone } = devices();
+      const { coordinator, manager, claim } = rig();
+      let open!: () => void;
+      manager.createGate = new Promise((resolve) => {
+        open = resolve;
+      });
+      await issueFor(coordinator, phone);
+      const decision = reserve(coordinator, phone);
+      if (!decision.accepted) throw new Error(decision.code);
+      const socket = new FakeSocket();
+      decision.admission.bind(socket);
+      socket.frame(redemption());
+      await vi.waitFor(() => expect(manager.calls).toContain("create"));
+      access.setRights("phone", null);
+      open();
+      await vi.waitFor(() => expect(manager.releases).toHaveLength(1));
+      expect(claim).not.toHaveBeenCalled();
+      expect(coordinator.snapshot().liveConnections).toBe(0);
+    });
+  });
+
   it("enforces one text redemption frame, 4 KiB, and the deadline with exact reclamation", async () => {
     const scheduled: Array<{ callback: () => void; cancelled: boolean; delay: number }> = [];
     const schedule = (callback: () => void, delay: number) => {
@@ -656,6 +795,7 @@ describe("TerminalAttachmentAdmissionCoordinator", () => {
     const socket = new FakeSocket();
     admission(coordinator).bind(socket);
 
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
     socket.frame(redemption());
     await flush();
     const processingDeadline = scheduled.find((entry) => entry.delay === 75 && !entry.cancelled);
@@ -678,6 +818,9 @@ describe("TerminalAttachmentAdmissionCoordinator", () => {
     releaseRedeem();
     await flush();
     await flush();
+    expect(warn.mock.calls.map(([, text]) => text)[0]).toBe("attachment refused");
+    expect(warn.mock.calls[0]![2]).toMatchObject({ reason: "redemption-processing-timeout" });
+    warn.mockRestore();
     expect(manager.calls).not.toContain("create");
     expect(manager.releases).toHaveLength(1);
     await coordinator.shutdown();

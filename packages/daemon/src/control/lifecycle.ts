@@ -1,4 +1,4 @@
-import { runtimeTmuxArgs } from "../lib/runtime-namespace.ts";
+import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespace.ts";
 /**
  * Agent lifecycle io for the control socket — spawn / restart / stop.
  *
@@ -35,7 +35,7 @@ function tmuxRun(args: string[]): Promise<string> {
     execFile(
       "tmux",
       runtimeTmuxArgs(args),
-      { env: sanitizeTmuxClientEnvironment() },
+      { env: sanitizeTmuxClientEnvironment(runtimeTmuxEnvironment()) },
       (err, stdout) => (err ? reject(err) : resolve(stdout.trimEnd())),
     );
   });

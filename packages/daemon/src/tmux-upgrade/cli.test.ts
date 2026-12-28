@@ -1,18 +1,20 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { remoteTmuxIdeArgsCommand } from "../lib/remote-tmux-command.ts";
 import { forwardedUpgradeArgs, runUpgradeCli } from "./cli.ts";
 import {
   answerIsYes,
   confirmAt,
+  createUpgradeIo,
   executableFromLsof,
   ownPaneFrom,
   procExePath,
   killGuardArgs,
   killOutcome,
+  newUpgradeDirectory,
   parseWorkerState,
   readWorkerResult,
   targetSocket,
@@ -235,6 +237,26 @@ describe("the worker's result file", () => {
       });
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the snapshot of a run", () => {
+  it("is replaced by a newer one at the same path, and never by another run's (#1138)", () => {
+    const home = mkdtempSync(join(tmpdir(), "upgrade-snapshot-"));
+    vi.stubEnv("TMUX_IDE_HOME", home);
+    try {
+      const io = createUpgradeIo({ target: { socketPath: "/s" }, cliEntry: "x", json: true });
+      const saved = (savedAt: string) => io.saveSnapshot({ version: 1, savedAt, sessions: [] });
+      const path = saved("2026-01-01T00:00:00.000Z");
+      expect(saved("2026-01-02T00:00:00.000Z")).toBe(path);
+      expect(io.loadSnapshot(path)?.savedAt).toBe("2026-01-02T00:00:00.000Z");
+      expect(readdirSync(join(path, ".."))).toEqual(["snapshot.json"]);
+      const now = new Date();
+      expect(newUpgradeDirectory(now)).not.toBe(newUpgradeDirectory(now));
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });

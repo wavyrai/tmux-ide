@@ -541,6 +541,7 @@ pub enum CommandRefusal {
     AlreadyAnswered,
     NotPending,
     UnknownOption,
+    NotAllowed,
 }
 
 /// What the daemon sends on the lane.

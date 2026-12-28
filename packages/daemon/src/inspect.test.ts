@@ -1,12 +1,15 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { useOwnStateHome } from "../test-support/own-state-home.ts";
+
+useOwnStateHome();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const cli = join(__dirname, "..", "bin", "cli.js");
+const cli = join(__dirname, "..", "..", "..", "bin", "cli.js");
 
 function makeProject(config = "name: inspect-session\nrows:\n  - panes:\n      - title: Shell\n") {
   const dir = mkdtempSync(join(tmpdir(), "tmux-ide-inspect-test-"));

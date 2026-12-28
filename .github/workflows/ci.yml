@@ -69,6 +69,11 @@ jobs:
       - name: Format check
         run: pnpm run format:check
 
+      # A test that nobody named ran nowhere: more than fifty files in the daemon
+      # package alone, some of them out of date for months.
+      - name: Every test runs in a gate
+        run: pnpm run check:test-gates
+
       # A pull request that commits bin/cli.js (a release prep regenerates it)
       # must commit the build of its own sources. Other pull requests leave the
       # committed copy alone; the release workflow checks the tagged commit.
@@ -96,21 +101,9 @@ jobs:
           --source "$RUNNER_TEMP/tmux-supported-source"
           --output "$RUNNER_TEMP/live-tmux-bundle" --jobs 2
 
-      # test:unit is scoped to src/cli.test.ts only (integration.test.ts
-      # needs a real tmux session and is excluded by path).
-      # Every tmux call a daemon test makes goes through the guard in
-      # packages/daemon/test-support/tmux-isolation.ts. It records each call
-      # that named no private server, with the test file behind it; the record
-      # is kept below. A call to a shared socket path, or one from a test that
-      # did not declare a daemon without a server, fails the run.
-      - name: Run test suite
-        env:
-          TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
-          TMUX_IDE_LIVE_TMUX: ${{ runner.temp }}/live-tmux-bundle/tmux
-        run: pnpm test:unit
-
-      # People also run a newer tmux of their own next to ours. The tests that
-      # depend on what tmux itself does run again on that one.
+      # People also run a newer tmux of their own. The test suite moves a server
+      # from it to ours (`servers upgrade`), and the tests that depend on what tmux
+      # itself does run on it again afterwards.
       - name: Build upstream tmux 3.8a
         env:
           UPSTREAM_TMUX_COMMIT: f07aba2f99e150d262f28844c2ccd6a8a34fb809
@@ -126,6 +119,20 @@ jobs:
           make install
           test "$("$RUNNER_TEMP/tmux-upstream/bin/tmux" -V)" = "tmux 3.8a"
 
+      # test:unit is scoped to src/cli.test.ts only (integration.test.ts
+      # needs a real tmux session and is excluded by path).
+      # Every tmux call a daemon test makes goes through the guard in
+      # packages/daemon/test-support/tmux-isolation.ts. It records each call
+      # that named no private server, with the test file behind it; the record
+      # is kept below. A call to a shared socket path, or one from a test that
+      # did not declare a daemon without a server, fails the run.
+      - name: Run test suite
+        env:
+          TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
+          TMUX_IDE_LIVE_TMUX: ${{ runner.temp }}/live-tmux-bundle/tmux
+          TMUX_IDE_TEST_STOCK_TMUX: ${{ runner.temp }}/tmux-upstream/bin/tmux
+        run: pnpm test:unit
+
       - name: Run the tmux-dependent live tests on upstream tmux 3.8a
         env:
           TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
@@ -135,10 +142,13 @@ jobs:
       - name: Run comparative benchmark contract tests
         run: pnpm test:benchmark-comparative
 
-      - name: Run canonical daemon and authentication suites
+      - name: Run the tmux bridge tests
         env:
           TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
-        run: pnpm test:daemon-bun
+        run: pnpm test:tmux-bridge
+
+      - name: Run the tests beside the packages
+        run: pnpm test:scripts
 
       - name: Run TUI renderer suite
         env:

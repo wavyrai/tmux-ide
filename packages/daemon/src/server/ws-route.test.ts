@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
 import { PtyBridgeRegistry, handlePtyWebSocket, shutdownPtyBridges } from "./ws-route.ts";
 import {
@@ -393,8 +393,8 @@ describe("handlePtyWebSocket", () => {
 
     await waitFor(() => jsonFrames(ws).some((frame) => frame.type === "exit"), "exit frame");
     const exit = jsonFrames(ws).find((frame) => frame.type === "exit");
-    expect(exit?.code).toBeNumber();
-    expect(exit?.signal).toBeNumber();
+    expect(exit?.code).toBeTypeOf("number");
+    expect(exit?.signal).toBeTypeOf("number");
     expect(ws.closeCount).toBe(1);
   });
 

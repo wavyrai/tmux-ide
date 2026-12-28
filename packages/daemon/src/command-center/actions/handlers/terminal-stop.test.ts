@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { EventEmitter } from "node:events";
 import { terminalStopHandler } from "./terminal-stop.ts";
 import { PtyBridgeRegistry, type PtyBridgeLike } from "../../../server/ws-route.ts";

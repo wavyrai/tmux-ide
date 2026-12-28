@@ -389,10 +389,37 @@ export function developmentChildEnvironment(
   return { ...env, ...runtimeNamespaceEnvironment(namespace) };
 }
 
+let plainTmux: RuntimeNamespace["tmuxSocket"] | "unknown" | null = null;
+
+/** Only the daemon binds its process to one server; see daemon-tmux-server.ts. */
+export function bindPlainTmux(server: RuntimeNamespace["tmuxSocket"] | "unknown" | null): void {
+  plainTmux = server;
+}
+
+/**
+ * Where a tmux call that names no server goes in this process, or null where
+ * tmux itself decides: in a command or a widget, that is the server around it.
+ */
+export function plainTmuxTarget(
+  source: NodeJS.ProcessEnv = process.env,
+): { readonly args: readonly string[]; readonly environment: NodeJS.ProcessEnv } | null {
+  if (plainTmux === null) return null;
+  if (plainTmux === "unknown") throw new Error("The daemon's tmux server is not known yet");
+  // With `-L`, tmux still looks in TMUX_TMPDIR. The daemon ignores that variable.
+  const environment = { ...source };
+  for (const key of ["TMUX", "TMUX_PANE", "TMUX_TMPDIR"]) delete environment[key];
+  const args = plainTmux.kind === "path" ? ["-S", plainTmux.path] : ["-L", plainTmux.name];
+  return { args, environment };
+}
+
+/** The environment that goes with {@link runtimeTmuxArgs}. */
+export const runtimeTmuxEnvironment = (): NodeJS.ProcessEnv =>
+  plainTmuxTarget()?.environment ?? process.env;
+
 /** Direct legacy tmux adapters must explicitly carry the resolved socket in development. */
 export function runtimeTmuxArgs(args: readonly string[]): string[] {
   const namespace = resolveRuntimeNamespace();
-  if (!namespace.development) return [...args];
+  if (!namespace.development) return [...(plainTmuxTarget()?.args ?? []), ...args];
   // This adapter accepts a command plus command-local options, not global flags.
   // In particular capture-pane -S is valid, while global -f/-S/-L are not.
   if (!args[0] || args[0].startsWith("-"))

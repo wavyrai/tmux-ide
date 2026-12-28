@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, expect } from "bun:test";
+import { describe, it, beforeEach, afterEach, expect } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
@@ -23,7 +23,7 @@ describe("writeConfig + readConfig", () => {
         {
           size: "70%",
           panes: [
-            { title: "Claude", command: "claude", role: "lead", focus: true },
+            { title: "Claude", command: "claude", focus: true },
             { title: "Shell", command: "zsh" },
           ],
         },
@@ -41,9 +41,8 @@ describe("writeConfig + readConfig", () => {
     expect(loaded.rows[0]!.size).toBe("70%");
     expect(loaded.rows[0]!.panes.length).toBe(2);
     expect(loaded.rows[0]!.panes[0]!.title).toBe("Claude");
-    expect(loaded.rows[0]!.panes[0]!.role).toBe("lead");
     expect(loaded.rows[0]!.panes[0]!.focus).toBe(true);
-    expect(configPath.endsWith("ide.yml")).toBeTruthy();
+    expect(configPath.endsWith(join(".tmux-ide", "workspace.yml"))).toBeTruthy();
   });
 
   it("preserves theme config", () => {
@@ -58,7 +57,7 @@ describe("writeConfig + readConfig", () => {
     expect(loaded.theme?.border).toBe("colour238");
   });
 
-  it("preserves orchestrator config", () => {
+  it("refuses orchestrator config, which a workspace config has no place for", () => {
     const config: IdeConfig = {
       rows: [{ panes: [{}] }],
       orchestrator: {
@@ -69,23 +68,16 @@ describe("writeConfig + readConfig", () => {
       },
     };
 
-    writeConfig(tmpDir, config);
-    const { config: loaded } = readConfig(tmpDir);
-    expect(loaded.orchestrator?.enabled).toBe(true);
-    expect(loaded.orchestrator?.dispatch_mode).toBe("goals");
+    expect(() => writeConfig(tmpDir, config)).toThrow(/legacy-only fields/u);
   });
 
-  it("preserves team config", () => {
+  it("refuses team config, which a workspace config has no place for", () => {
     const config: IdeConfig = {
       rows: [{ panes: [{}] }],
       team: { name: "my-team", model: "opus", permissions: ["read", "write"] },
     };
 
-    writeConfig(tmpDir, config);
-    const { config: loaded } = readConfig(tmpDir);
-    expect(loaded.team?.name).toBe("my-team");
-    expect(loaded.team?.model).toBe("opus");
-    expect(loaded.team?.permissions).toEqual(["read", "write"]);
+    expect(() => writeConfig(tmpDir, config)).toThrow(/legacy-only fields/u);
   });
 });
 

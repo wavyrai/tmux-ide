@@ -11,7 +11,9 @@ import {
   type RemoteBridgeServerFrame,
   type RemoteClipboardEvent,
 } from "@tmux-ide/contracts";
+import type { DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { onUpgrade } from "./upgrade-routes.ts";
 import type { RemoteClipboardHub } from "../terminal/remote-bridge/clipboard-hub.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
 
@@ -128,12 +130,17 @@ export function attachRemoteBridge(
     ws.on("error", end);
   };
 
-  const upgrade = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
+  const upgrade = (
+    request: IncomingMessage,
+    socket: Socket,
+    head: Buffer,
+    device: DeviceGrant | null,
+  ): void => {
     const url = request.url ?? "";
-    if (url.split("?", 1)[0] !== REMOTE_BRIDGE_PATH) return;
     const authorized =
-      headerCount(request, "authorization") === 1 &&
-      ownerBearerMatches(request.headers.authorization, options.ownerToken);
+      device !== null ||
+      (headerCount(request, "authorization") === 1 &&
+        ownerBearerMatches(request.headers.authorization, options.ownerToken));
     if (!authorized) return reject(socket, 403);
     if (closed) return reject(socket, 410);
     if (
@@ -149,11 +156,16 @@ export function attachRemoteBridge(
     }
   };
 
-  server.on("upgrade", upgrade);
+  const stopListening = onUpgrade(
+    server,
+    "remote-bridge",
+    (pathname) => pathname === REMOTE_BRIDGE_PATH,
+    upgrade,
+  );
   return {
     close: () => {
       closed = true;
-      server.off("upgrade", upgrade);
+      stopListening();
       for (const ws of [...open]) ws.close(GOING_AWAY, "daemon-shutdown");
       wss.close();
     },

@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+} from "node:fs";
 import { basename, isAbsolute, relative, resolve as resolvePath } from "node:path";
 
 import {
@@ -246,19 +255,32 @@ export class ChangesAuthority {
     absPath: string,
   ): WorkspaceChangeDiffResourceV1 {
     let buffer: Buffer;
+    let file: number | null = null;
     try {
-      const stat = statSync(absPath);
-      if (stat.size > DIFF_MAX_BYTES) {
-        return this.diffParse(changeId, {
-          status: "too-large",
-          ...base,
-          totalBytes: stat.size,
-          limitBytes: DIFF_MAX_BYTES,
-        });
+      if (lstatSync(absPath).isSymbolicLink()) {
+        // As git does: where the link points, never what is there. That can be
+        // an ignored file, or one outside the project.
+        buffer = readlinkSync(absPath, { encoding: "buffer" });
+      } else {
+        // Still not through a link put there since, and a pipe can't make us wait.
+        file = openSync(absPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const stat = fstatSync(file);
+        if (!stat.isFile())
+          return this.diffUnavailable(changeId, "io-error", "The file could not be read.");
+        if (stat.size > DIFF_MAX_BYTES) {
+          return this.diffParse(changeId, {
+            status: "too-large",
+            ...base,
+            totalBytes: stat.size,
+            limitBytes: DIFF_MAX_BYTES,
+          });
+        }
+        buffer = readFileSync(file);
       }
-      buffer = readFileSync(absPath);
     } catch {
       return this.diffUnavailable(changeId, "io-error", "The file could not be read.");
+    } finally {
+      if (file !== null) closeSync(file);
     }
     if (looksBinary(buffer)) {
       return this.diffParse(changeId, {

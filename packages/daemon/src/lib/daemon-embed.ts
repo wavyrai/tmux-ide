@@ -44,6 +44,8 @@ import { oncePerTurn } from "./once-per-turn.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
+import { acceptProjectStarts, stopProjectStarts } from "./project-start.ts";
+import { requireDaemonTmuxServer, useDaemonTmuxServer } from "./daemon-tmux-server.ts";
 import {
   createServerGenerationFencedTmuxRunner,
   createServerGenerationFencedTmuxAsyncRunner,
@@ -63,11 +65,7 @@ import {
   type TmuxServerProof,
 } from "./tmux-server-proof.ts";
 import { assertCanonicalDaemonServerIntent } from "./canonical-daemon-bootstrap.ts";
-import {
-  runtimeTmuxArgs,
-  resolveTmuxServerIntent,
-  resolveRuntimeNamespace,
-} from "./runtime-namespace.ts";
+import { resolveTmuxServerIntent, resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import { createFleetPreviewCapture } from "../command-center/resources/fleet-preview-route.ts";
 import { mountTerminalNativeBackingRoute } from "../command-center/resources/terminal-native-backing-route.ts";
 import { startOwnedEmbeddedDaemon } from "./embedded-daemon-lifecycle.ts";
@@ -87,7 +85,9 @@ import { createRequire } from "node:module";
 import type { Socket } from "node:net";
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
+import type { DeviceAccess, DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { admitDeviceUpgrades, onUpgrade } from "../server/upgrade-routes.ts";
 import {
   classifyIncomingBrowserRequest,
   rawHeaderValues,
@@ -317,6 +317,13 @@ export interface EmbeddedDaemonOptions {
    * with tmux-ide; live tests pass a scripted one.
    */
   chatHarnesses?: readonly ChatHarness[];
+  /**
+   * @internal Paired devices this daemon admits. Nothing in the product passes
+   * it yet, so a daemon answers its owner only; tests inject one.
+   */
+  devices?: DeviceAccess;
+  /** @internal The composed HTTP app and server, for the test that walks every route. */
+  inspectHttp?: (http: { readonly app: import("hono").Hono; readonly server: Server }) => void;
   /** @deprecated Use bindHostname. */
   hostname?: string;
 }
@@ -349,22 +356,9 @@ export interface EmbeddedDaemonHandle {
   abandon?(): void;
 }
 
-function tmux(...args: string[]): string {
-  return execFileSync("tmux", runtimeTmuxArgs(args), {
-    encoding: "utf-8",
-    // Pipe stdio explicitly. Inheriting (the default) inherits the parent's
-    // file descriptors; when the daemon is launched detached (nohup, disown,
-    // launchd, etc.) the controlling terminal's fds can be invalid, and the
-    // child spawn fails with EBADF. The visible symptom is sessionExists()
-    // returning false → stopSelf → ghost daemon.
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 2_000,
-  }).trim();
-}
-
 function assertTmuxSession(
   sessionName: string,
-  runTmux: (args: readonly string[]) => string = (args) => tmux(...args),
+  runTmux: (args: readonly string[]) => string,
 ): void {
   try {
     runTmux(["has-session", "-t", sessionName]);
@@ -569,14 +563,18 @@ export function attachWebSockets(
   const eventsWss = new WebSocketServer({ noServer: true });
   const heartbeat = daemonWebSocketHeartbeat();
   // #979: one answer per upgrade, used for both the 101 header and the socket.
+  const eventDevices = new WeakMap<import("node:http").IncomingMessage, DeviceGrant>();
   const eventsSocket = (req: import("node:http").IncomingMessage) => {
     const url = new URL(req.url ?? "/ws/events", "http://daemon.local");
     const mode = url.searchParams.get("mode") === "semantic" ? "semantic" : "legacy";
-    const ownerAuthorized = ownerBearerMatches(req.headers.authorization, opts.ownerToken ?? null);
+    const device = eventDevices.get(req) ?? null;
+    const ownerAuthorized =
+      device !== null || ownerBearerMatches(req.headers.authorization, opts.ownerToken ?? null);
     return {
       mode,
       ownerAuthorized,
-      push: negotiatePush(url.searchParams.get("push"), { mode, ownerAuthorized }),
+      device,
+      push: negotiatePush(url.searchParams.get("push"), { mode, ownerAuthorized, device }),
     } as const;
   };
   eventsWss.on("headers", (headers, req) => {
@@ -593,25 +591,33 @@ export function attachWebSockets(
     ws.on("error", () => clients.delete(ws));
   };
 
-  const upgradeListener = (
+  /** Answers a refused upgrade; true when the caller may go on. */
+  const admitted = (
+    wss: WebSocketServer,
     req: import("node:http").IncomingMessage,
     socket: import("node:net").Socket,
     head: Buffer,
-  ): void => {
-    const pathname = (req.url ?? "/").split("?")[0] ?? "/";
-    if (pathname === "/ws/events" || pathname.startsWith("/ws/pty/")) {
-      const decision = decideLegacyUpgrade(req, opts);
-      if (decision === "forbidden") {
-        rejectUpgradeForbidden(socket);
-        return;
-      }
-      if (decision === "credential-required") {
-        rejectUpgradeWithPolicy(pathname === "/ws/events" ? eventsWss : ptyWss, req, socket, head);
-        return;
-      }
+    device: DeviceGrant | null,
+  ): boolean => {
+    const decision = decideLegacyUpgrade(req, opts);
+    if (decision === "forbidden") {
+      rejectUpgradeForbidden(socket);
+      return false;
     }
+    if (decision === "credential-required" && !device) {
+      rejectUpgradeWithPolicy(wss, req, socket, head);
+      return false;
+    }
+    return true;
+  };
 
-    if (pathname === "/ws/events") {
+  const stopEvents = onUpgrade(
+    server,
+    "daemon-events",
+    (pathname) => pathname === "/ws/events",
+    (req, socket, head, device) => {
+      if (!admitted(eventsWss, req, socket, head, device)) return;
+      if (device) eventDevices.set(req, device);
       eventsWss.handleUpgrade(req, socket, head, (ws) => {
         track(ws);
         heartbeat.watch(ws, "ws-events");
@@ -620,23 +626,26 @@ export function attachWebSockets(
           mode,
           ownerAuthorized,
           ...(push.length > 0 ? { push } : {}),
+          ...(device && { device }),
         });
       });
-      return;
-    }
-
-    const ptyMatch = pathname.match(/^\/ws\/pty\/([^/]+)$/);
-    if (ptyMatch) {
+    },
+  );
+  const stopPty = onUpgrade(
+    server,
+    "pty",
+    (pathname) => pathname.startsWith("/ws/pty/"),
+    (req, socket, head, device) => {
+      if (!admitted(ptyWss, req, socket, head, device)) return;
+      const ptyMatch = (req.url ?? "/").split("?")[0]!.match(/^\/ws\/pty\/([^/]+)$/);
+      if (!ptyMatch) return;
       const id = decodeURIComponent(ptyMatch[1]!);
       ptyWss.handleUpgrade(req, socket, head, (ws) => {
         track(ws);
         handlePtyWebSocket(ws, id);
       });
-      return;
-    }
-  };
-
-  server.on("upgrade", upgradeListener);
+    },
+  );
 
   return {
     closeClients: () => {
@@ -647,7 +656,8 @@ export function attachWebSockets(
       }
     },
     closeServers: async () => {
-      server.off("upgrade", upgradeListener);
+      stopEvents();
+      stopPty();
       for (const ws of clients) {
         if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) {
           ws.terminate();
@@ -975,7 +985,11 @@ async function startHttpServer({
   sessionRuntimeRegistry,
   serverOwners,
   pluginBackend,
+  devices,
+  inspectHttp,
 }: {
+  devices?: DeviceAccess;
+  inspectHttp?: EmbeddedDaemonOptions["inspectHttp"];
   serverOwners: Awaited<ReturnType<typeof createEmbeddedTmuxServerOwners>>;
   pluginBackend: PluginSupervisor | null;
   sessionName: string;
@@ -1097,6 +1111,7 @@ async function startHttpServer({
     catalogFleet,
     fleetPreviewCapture,
     pluginBackend,
+    ...(devices && { devices }),
   });
   mountTerminalNativeBackingRoute(app, {
     ownerToken: localBypassToken ?? null,
@@ -1114,6 +1129,7 @@ async function startHttpServer({
   });
 
   const server = createServer(getRequestListener(app.fetch));
+  if (devices) admitDeviceUpgrades(server, devices);
   const sockets = new Set<Socket>();
   server.on("connection", (socket) => {
     sockets.add(socket);
@@ -1229,6 +1245,7 @@ async function startHttpServer({
     throw error;
   }
 
+  inspectHttp?.({ app, server });
   return {
     server,
     sockets,
@@ -1256,6 +1273,7 @@ async function startEmbeddedDaemonGeneration(
   opts: EmbeddedDaemonOptions,
 ): Promise<EmbeddedDaemonHandle> {
   const tmuxServerIntent = resolveTmuxServerIntent();
+  requireDaemonTmuxServer();
   const sessionName = opts.sessionName ?? EMBEDDED_SESSION_NAME;
   const sessionless = opts.sessionName == null;
   const requestedBind = opts.bindHostname ?? opts.hostname ?? DEFAULT_HOSTNAME;
@@ -1356,6 +1374,8 @@ async function startEmbeddedDaemonGeneration(
     const productVersion = resolveDaemonProductVersion(opts.productVersion);
     saveBundledTmuxChecks(resolveRuntimeNamespace().daemonInfoDir, productVersion);
     const tmuxAuthority = resolveWorkspacePaneTmuxAuthority();
+    useDaemonTmuxServer(tmuxAuthority);
+    acceptProjectStarts();
     requireSupportedTmuxVersion(
       execFileSync(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3000 }),
     );
@@ -2507,6 +2527,8 @@ async function startEmbeddedDaemonGeneration(
       startedServer = await startHttpServer({
         serverOwners,
         pluginBackend: pluginSupervisor,
+        devices: opts.devices,
+        inspectHttp: opts.inspectHttp,
         sessionName,
         requestedPort: port,
         bindHostname,
@@ -2928,6 +2950,7 @@ async function startEmbeddedDaemonGeneration(
           try {
             stopped = true;
             stopProgress.begin();
+            await capture("project-starts", stopProjectStarts);
             await capture("plugins", () => pluginSupervisor?.stop());
             await capture("activation-backend", () => setActivationBackend(null));
             await capture("session-monitor", () => sessionMonitor?.stop());

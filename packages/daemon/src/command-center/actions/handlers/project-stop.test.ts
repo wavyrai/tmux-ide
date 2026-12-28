@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { projectStopHandler } from "./project-stop.ts";
 import type { RegisteredProject } from "../../../schemas/registry.ts";
 
@@ -35,6 +35,23 @@ describe("projectStopHandler", () => {
       },
     );
     expect(seen).toEqual({ monitor: 1, orphans: 1, kill: 1 });
+    expect(result).toEqual({ sessionName: "demo", stopped: true });
+  });
+
+  it("says stopped when it ended the start, and asks for that exact session", async () => {
+    const asked: string[] = [];
+    const result = await projectStopHandler(
+      { name: "demo" },
+      {
+        getProject: fakeProject,
+        stopStart: async () => true,
+        hasSession: (name) => {
+          asked.push(name);
+          return false;
+        },
+      },
+    );
+    expect(asked).toEqual(["=demo"]);
     expect(result).toEqual({ sessionName: "demo", stopped: true });
   });
 

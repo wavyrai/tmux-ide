@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,9 @@ import {
 import { stableAppWindowInstanceId } from "../../lib/app-window-state.ts";
 import { projectApplicationShellAgentGraphOverlay } from "./agent-graph-overlay.ts";
 import type { ApplicationShellSessionFacts } from "./application-shell.ts";
+import { useOwnStateHome } from "../../../test-support/own-state-home.ts";
+
+useOwnStateHome();
 
 const NOW = 1_000_000;
 const UPDATED_AT = "2026-07-22T10:00:00.000Z";
