@@ -89464,6 +89464,13 @@ async function createEmbeddedTmuxServerOwners(options) {
     get defaultRetired() {
       return defaultRetired;
     },
+    /** Someone took the daemon's own server, which it once had, off the server list. */
+    get defaultRemoved() {
+      const own = tmuxSelectorSocketPath(options.defaultAuthority.socketSelector);
+      return defaultRetired && !owners.registrations().some(
+        ({ serverId, selector }) => serverId === defaultRegistration.serverId || tmuxSelectorSocketPath(selector) === own
+      );
+    },
     newServerRestarts
   };
 }
@@ -94993,7 +95000,7 @@ function resource2(identity4) {
     initialPaneId: identity4.initialPaneId
   };
 }
-var MAX_OPERATIONS2, MAX_REPLAYABLE_FAILURES3, MAX_TMUX_OUTPUT_BYTES3, SESSION_MARKER_OPTION, SESSION_WORKSPACE_OPTION2, SESSION_OPERATION_OPTION2, SEMANTIC_PANE_OPTION4, SEMANTIC_WINDOW_OPTION3, SESSION_FORMAT3, PANE_FORMAT2, ERROR_MESSAGES6, WorkspaceOpenError, DEFAULT_IO4, WorkspaceOpenAuthority;
+var MAX_OPERATIONS2, MAX_REPLAYABLE_FAILURES3, MAX_TMUX_OUTPUT_BYTES3, SESSION_MARKER_OPTION, SESSION_WORKSPACE_OPTION2, SESSION_OPERATION_OPTION2, SEMANTIC_PANE_OPTION4, SEMANTIC_WINDOW_OPTION3, SESSION_FORMAT3, PANE_FORMAT2, ERROR_MESSAGES6, REASON_MESSAGES, WorkspaceOpenError, DEFAULT_IO4, WorkspaceOpenAuthority;
 var init_workspace_open2 = __esm({
   "packages/daemon/src/lib/workspace-open.ts"() {
     "use strict";
@@ -95044,11 +95051,17 @@ var init_workspace_open2 = __esm({
       workspace_cleanup_unproven: "The failed workspace mutation could not be rolled back safely.",
       workspace_resource_changed: "The opened workspace changed outside tmux-ide before the retry."
     };
+    REASON_MESSAGES = {
+      tmux_server_removed: "tmux-ide's own tmux server was removed from the server list, so no project can be opened in it. Run `tmux-ide daemon restart` to add it back, then try again."
+    };
     WorkspaceOpenError = class extends Error {
       code;
       context;
       constructor(code2, context = {}, cause) {
-        super(ERROR_MESSAGES6[code2], cause === void 0 ? void 0 : { cause });
+        super(
+          REASON_MESSAGES[context.reason ?? ""] ?? ERROR_MESSAGES6[code2],
+          cause === void 0 ? void 0 : { cause }
+        );
         this.name = "WorkspaceOpenError";
         this.code = code2;
         this.context = Object.freeze({ ...context });
@@ -115230,17 +115243,26 @@ async function startEmbeddedDaemonGeneration(opts) {
         identity: initialNativeServerIdentity,
         run: nativeGenerationTmuxRunner
       });
+    let ownServerRemoved = () => false;
     const workspaceOpen = new WorkspaceOpenAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      server: () => sessionCreationServer.runner()
+      server: async () => {
+        if (ownServerRemoved())
+          throw new WorkspaceOpenError("workspace_unavailable", { reason: "tmux_server_removed" });
+        return sessionCreationServer.runner();
+      }
     });
     const workspacePromotion = new WorkspacePromotionAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
       server: () => {
+        if (ownServerRemoved())
+          throw new WorkspacePromotionError("promotion_verification_failed", {
+            reason: "authority_disposed"
+          });
         const { identity: identity4, runAsync } = eventsServer;
         return { identity: identity4, runTmux: (args, options) => runAsync(args, void 0, options) };
       }
@@ -116073,6 +116095,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       });
       const pushOwners = serverOwners.owners;
       const pushServerOwners = serverOwners;
+      ownServerRemoved = () => pushServerOwners.defaultRemoved;
       setFleetPushSource({
         owners: pushOwners,
         resolveSessionFavicon: createSessionFaviconResolver(),

@@ -53,7 +53,7 @@ describe
     type Answer = {
       ok: boolean;
       result?: { outcome: string; resource: { workspaceName: string } };
-      error?: { code: string; details?: { reason?: string } };
+      error?: { code: string; message: string; details?: { reason?: string } };
     };
     const act = async (action: string, body: object): Promise<Answer> => {
       const operation = randomUUID();
@@ -69,14 +69,36 @@ describe
       });
       return (await response.json()) as Answer;
     };
-    const generation = async () => {
-      const response = await fetch(`${handle!.apiBaseUrl}/api/v1/tmux-servers`, {
-        headers: { Authorization: `Bearer ${ownerToken}` },
+    const serverList = async (method: string, path = "", body?: object) => {
+      const response = await fetch(`${handle!.apiBaseUrl}/api/v1/tmux-servers${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+        ...(body && { body: JSON.stringify(body) }),
       });
-      const { servers } = (await response.json()) as {
-        servers: { state: string; generation: string }[];
+      return (await response.json()) as {
+        servers: { state: string; generation: string; serverId: string }[];
       };
+    };
+    const generation = async () => {
+      const { servers } = await serverList("GET");
       return servers[0]?.state === "online" ? servers[0].generation : null;
+    };
+    const removeServer = async () => {
+      const { servers } = await serverList("GET");
+      expect(servers).toHaveLength(1);
+      expect(await serverList("DELETE", `/${servers[0]!.serverId}`)).toEqual({ removed: true });
+    };
+    const refuses = async (folder: string) => {
+      const projectDir = join(root, folder);
+      mkdirSync(projectDir);
+      expect(await act("workspace.open", { projectDir })).toMatchObject({
+        ok: false,
+        error: {
+          code: "workspace_unavailable",
+          message: expect.stringContaining("Run `tmux-ide daemon restart`"),
+          details: { reason: "tmux_server_removed" },
+        },
+      });
     };
     /** The daemon has an owner for the server that runs now, not the one it had. */
     const owned = async (before: string | null) => {
@@ -182,6 +204,37 @@ describe
       await opens("starts-tmux");
       server = await owned(server);
       await promotes("after-start");
+    });
+
+    it("opens and promotes nothing in a server that was taken off the list", async () => {
+      await removeServer();
+      await refuses("removed-project");
+      session("removed");
+      expect(
+        await act("workspace.promote", { sessionId: fleetSessionIdForName("removed") }),
+      ).toMatchObject({ ok: false, error: { details: { reason: "authority_disposed" } } });
+      expect(tmux("list-panes", "-t", "=removed", "-F", "#{@tmux_ide_pane_id}")).toBe("");
+      // Nor does it start that server again.
+      tmux("kill-server");
+      await vi.waitFor(() => expect(() => pid()).toThrow(), { timeout: 5_000 });
+      await refuses("removed-and-gone");
+      expect(() => pid()).toThrow();
+    });
+
+    it("opens again once the server is back on the list", async () => {
+      session("back");
+      await serverList("POST", "", { label: "Back", selector: { kind: "name", name } });
+      await opens("back-project");
+    });
+
+    it("has the server on the list again after a restart, as the refusal says", async () => {
+      await removeServer();
+      await handle!.stop({ gracefulMs: 100 });
+      handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
+      await opens("restart-project");
+      // The owner from the start of the daemon, this time.
+      await removeServer();
+      await refuses("removed-at-first");
     });
 
     it("still ends with the daemon", async () => {

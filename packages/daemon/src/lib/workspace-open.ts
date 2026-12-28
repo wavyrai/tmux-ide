@@ -83,6 +83,12 @@ const ERROR_MESSAGES: Readonly<Record<WorkspaceOpenErrorCode, string>> = {
   workspace_resource_changed: "The opened workspace changed outside tmux-ide before the retry.",
 };
 
+/** For a reason that says more than the code does. */
+const REASON_MESSAGES: Readonly<Record<string, string>> = {
+  tmux_server_removed:
+    "tmux-ide's own tmux server was removed from the server list, so no project can be opened in it. Run `tmux-ide daemon restart` to add it back, then try again.",
+};
+
 export class WorkspaceOpenError extends Error {
   readonly code: WorkspaceOpenErrorCode;
   readonly context: Readonly<Record<string, string>>;
@@ -92,7 +98,10 @@ export class WorkspaceOpenError extends Error {
     context: Readonly<Record<string, string>> = {},
     cause?: unknown,
   ) {
-    super(ERROR_MESSAGES[code], cause === undefined ? undefined : { cause });
+    super(
+      REASON_MESSAGES[context.reason ?? ""] ?? ERROR_MESSAGES[code],
+      cause === undefined ? undefined : { cause },
+    );
     this.name = "WorkspaceOpenError";
     this.code = code;
     this.context = Object.freeze({ ...context });

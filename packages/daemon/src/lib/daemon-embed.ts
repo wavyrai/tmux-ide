@@ -154,8 +154,8 @@ import {
   type FleetSessionFacts,
 } from "../command-center/discovery.ts";
 import { readCatalogFleet } from "./catalog-fleet-read.ts";
-import { WorkspaceOpenAuthority } from "./workspace-open.ts";
-import { WorkspacePromotionAuthority } from "./workspace-promotion.ts";
+import { WorkspaceOpenAuthority, WorkspaceOpenError } from "./workspace-open.ts";
+import { WorkspacePromotionAuthority, WorkspacePromotionError } from "./workspace-promotion.ts";
 import { WorkspaceOpenHandoffCoordinator } from "./workspace-open-handoff.ts";
 import { FleetLifecycleAuthority } from "./fleet-lifecycle-authority.ts";
 import { createSessionCreationServer } from "./session-creation-server.ts";
@@ -1497,18 +1497,28 @@ async function startEmbeddedDaemonGeneration(
         identity: initialNativeServerIdentity,
         run: nativeGenerationTmuxRunner,
       });
+    let ownServerRemoved = (): boolean => false;
     // Both follow the daemon's own server; each operation stays on one (#1149).
+    // Neither goes on with a server that someone took off the server list.
     const workspaceOpen = new WorkspaceOpenAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      server: () => sessionCreationServer.runner(),
+      server: async () => {
+        if (ownServerRemoved())
+          throw new WorkspaceOpenError("workspace_unavailable", { reason: "tmux_server_removed" });
+        return sessionCreationServer.runner();
+      },
     });
     const workspacePromotion = new WorkspacePromotionAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
       server: () => {
+        if (ownServerRemoved())
+          throw new WorkspacePromotionError("promotion_verification_failed", {
+            reason: "authority_disposed",
+          });
         const { identity, runAsync } = eventsServer;
         return { identity, runTmux: (args, options) => runAsync(args, undefined, options) };
       },
@@ -2465,6 +2475,7 @@ async function startEmbeddedDaemonGeneration(
       });
       const pushOwners = serverOwners.owners;
       const pushServerOwners = serverOwners;
+      ownServerRemoved = () => pushServerOwners.defaultRemoved;
       setFleetPushSource({
         owners: pushOwners,
         resolveSessionFavicon: createSessionFaviconResolver(),
