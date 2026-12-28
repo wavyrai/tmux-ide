@@ -28104,11 +28104,11 @@ async function tryDispatchAction(name, input, options = {}) {
         details: failure4.data.error.details
       });
     }
-    const refusal2 = GuardRefusalZ.safeParse(body);
-    if (options.reportGuardRefusal && status2 >= 400 && status2 < 500 && refusal2.success) {
+    const refusal3 = GuardRefusalZ.safeParse(body);
+    if (options.reportGuardRefusal && status2 >= 400 && status2 < 500 && refusal3.success) {
       throw new CliActionInvocationError({
         code: "bad_request",
-        message: refusal2.data.error,
+        message: refusal3.data.error,
         details: { status: status2 }
       });
     }
@@ -32098,7 +32098,7 @@ function createPaneTmux(options) {
       ...require2,
       ...types ? [`#{==:${state},alive}`] : []
     ];
-    const refusal2 = randomBytes4(8).toString("hex");
+    const refusal3 = randomBytes4(8).toString("hex");
     const seen = `#{pid} #{start_time} #{session_id} #{session_created} ${state} #{${PANE_ORDER_OPTION}}`;
     const begun = `${randomBytes4(8).toString("hex")}
 `;
@@ -32106,7 +32106,7 @@ function createPaneTmux(options) {
       const at = types && typeof text2 === "string" ? text2.indexOf(begun) : -1;
       return at < 0 ? null : text2.slice(at + begun.length);
     };
-    const refusalIn = (text2) => typeof text2 === "string" ? text2.split("\n").find((line) => line.startsWith(`${refusal2} `)) : void 0;
+    const refusalIn = (text2) => typeof text2 === "string" ? text2.split("\n").find((line) => line.startsWith(`${refusal3} `)) : void 0;
     const refusedBy = (refused4) => {
       const [, pid, startTime, sessionId, created, pane, newest = ""] = refused4.split(" ");
       if (server && (pid !== server.pid || startTime !== server.startTime))
@@ -32129,7 +32129,7 @@ function createPaneTmux(options) {
           ...buffer ? ["load-buffer", "-b", buffer.name, "-", ";"] : [],
           ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"])],
           types ? `${start3} ; ${command4}` : command4,
-          `display-message -p -t ${tmuxWord(target)} '${refusal2} ${seen}'` + (buffer ? ` ; delete-buffer -b ${tmuxWord(buffer.name)}` : "")
+          `display-message -p -t ${tmuxWord(target)} '${refusal3} ${seen}'` + (buffer ? ` ; delete-buffer -b ${tmuxWord(buffer.name)}` : "")
         ],
         signal,
         buffer ? { ...runOptions, input: buffer.text } : runOptions
@@ -42582,11 +42582,11 @@ function fenceNativeTmuxCommand(args, expected) {
   if (firstCommand === args.length) throw new Error("Missing tmux command");
   const condition = `#{&&:#{==:#{pid},${pid}},#{==:#{start_time},${startTime}}}`;
   const command4 = tmuxArgvText(args.slice(firstCommand));
-  const refusal2 = `tmux-server-stale.${randomUUID23()}`;
+  const refusal3 = `tmux-server-stale.${randomUUID23()}`;
   return {
-    argv: [...globalFlags, "if-shell", "-F", condition, command4, `display-message -p '${refusal2}'`],
+    argv: [...globalFlags, "if-shell", "-F", condition, command4, `display-message -p '${refusal3}'`],
     verify(output) {
-      if (output.trimEnd() === refusal2)
+      if (output.trimEnd() === refusal3)
         throw new Error("Tmux server generation changed before command execution");
       return output;
     }
@@ -78550,12 +78550,14 @@ var init_lease_manager = __esm({
 // packages/daemon/src/terminal/attachments/direct-websocket.ts
 import { z as z125 } from "zod";
 function reasonOf(error) {
-  if (!(error instanceof Error)) return { message: typeof error };
-  const { code: code2, viewCode } = error;
+  if (!(error instanceof Error)) return { name: typeof error };
+  const { code: code2 } = error;
+  const fixedText = error instanceof TerminalAttachmentAdmissionError || error instanceof AttachmentLeaseError || error instanceof SemanticPaneCatalogError || error instanceof SessionRuntimeControllerLeaseError;
   return {
-    message: error.message.slice(0, 500),
-    ...typeof code2 === "string" ? { reason: code2 } : {},
-    ...typeof viewCode === "string" ? { viewReason: viewCode } : {}
+    name: error.name,
+    ...typeof code2 === "string" || typeof code2 === "number" ? { reason: String(code2) } : {},
+    ...fixedText ? { message: error.message } : {},
+    ...error instanceof AttachmentLeaseError && error.viewCode ? { viewReason: error.viewCode } : {}
   };
 }
 function defaultSchedule(callback, delayMs) {
@@ -78640,6 +78642,7 @@ var init_direct_websocket = __esm({
     init_terminal_attachment_stream();
     init_src2();
     init_lease_manager();
+    init_semantic_pane_catalog();
     init_registry2();
     init_log();
     TERMINAL_ATTACHMENT_WEBSOCKET_PROTOCOL = TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL;
@@ -79163,6 +79166,7 @@ var init_direct_websocket = __esm({
       #socket = null;
       #frameReceived = false;
       #open = true;
+      #timedOut = false;
       #promoted = false;
       constructor(options) {
         this.origin = options.origin;
@@ -79243,6 +79247,8 @@ var init_direct_websocket = __esm({
         }
         this.beginRedemption();
         void this.#onRedeem(this, frame, socket).catch((error) => {
+          if (this.#timedOut)
+            logger.warn("terminal-attachment", "attachment failed after its time-out", reasonOf(error));
           if (!this.#open) return;
           const code2 = error instanceof TerminalAttachmentAdmissionError ? error.code : error instanceof AttachmentLeaseError && error.code === "ticket-expired" ? "ticket-expired" : error instanceof SessionRuntimeControllerLeaseError && error.code === "controller-conflict" ? "interactive-viewer-conflict" : "attachment-unavailable";
           logger.warn("terminal-attachment", "attachment refused", { code: code2, ...reasonOf(error) });
@@ -79261,6 +79267,11 @@ var init_direct_websocket = __esm({
       #onClose = () => this.close(1008, "redemption-rejected");
       #processingTimedOut() {
         if (!this.#open || this.#promoted) return;
+        this.#timedOut = true;
+        logger.warn("terminal-attachment", "attachment refused", {
+          code: "attachment-unavailable",
+          reason: "redemption-processing-timeout"
+        });
         const socket = this.#socket;
         if (socket) {
           try {
@@ -81180,7 +81191,7 @@ async function enumerateStartupMarkedViews(executor) {
 function createNativeTerminalAttachmentRuntime(options) {
   return new NativeTerminalAttachmentRuntime(options);
 }
-var MAX_TMUX_OUTPUT_BYTES2, MAX_INVENTORY_OUTPUT_BYTES, TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS, STARTUP_ORPHAN_ENUMERATION_ATTEMPTS, MAX_DISCOVERED_WORKSPACES, MAX_DISCOVERED_PANES, MAX_GEOMETRY_CLIENTS, SAFE_SESSION_NAME, SAFE_TERMINAL_VALUE2, SAFE_COLOR_TERMINAL_VALUE, SAFE_LOCALE_VALUE2, INTEGER, VIEW_MISMATCH, SESSION_WIRE_SENTINEL, PANE_WIRE_SENTINEL, WIRE_SEPARATOR, RUNTIME_SESSION_ID, RUNTIME_WINDOW_ID, RUNTIME_PANE_ID2, ERROR_MESSAGES5, NativeTerminalAttachmentRuntimeError, nativeTerminalAttachmentRuntimeConstructions, SESSION_FORMAT2, PANE_FORMAT, INVENTORY_FENCE_ATTEMPTS, INVENTORY_STALE_RETRIES, settleDelay, SharedReadOutputLimit, TOPOLOGY_PROOF_KEYS, NativeTerminalAttachmentGeometryResolver, WorkspaceTerminalInventoryRuntime, NativeTerminalAttachmentRuntime;
+var MAX_TMUX_OUTPUT_BYTES2, MAX_INVENTORY_OUTPUT_BYTES, TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS, STARTUP_ORPHAN_ENUMERATION_ATTEMPTS, MAX_DISCOVERED_WORKSPACES, MAX_DISCOVERED_PANES, MAX_GEOMETRY_CLIENTS, SAFE_SESSION_NAME, SAFE_TERMINAL_VALUE2, SAFE_COLOR_TERMINAL_VALUE, SAFE_LOCALE_VALUE2, INTEGER, VIEW_MISMATCH, SESSION_WIRE_SENTINEL, PANE_WIRE_SENTINEL, WIRE_SEPARATOR, RUNTIME_SESSION_ID, RUNTIME_WINDOW_ID, RUNTIME_PANE_ID2, ERROR_MESSAGES5, refusal, NativeTerminalAttachmentRuntimeError, nativeTerminalAttachmentRuntimeConstructions, SESSION_FORMAT2, PANE_FORMAT, INVENTORY_FENCE_ATTEMPTS, INVENTORY_STALE_RETRIES, settleDelay, SharedReadOutputLimit, TOPOLOGY_PROOF_KEYS, NativeTerminalAttachmentGeometryResolver, WorkspaceTerminalInventoryRuntime, NativeTerminalAttachmentRuntime;
 var init_native_runtime = __esm({
   "packages/daemon/src/terminal/attachments/native-runtime.ts"() {
     "use strict";
@@ -81224,6 +81235,7 @@ var init_native_runtime = __esm({
       "orphan-reconciliation-failed": "Daemon-owned terminal view startup reconciliation failed.",
       "runtime-disposed": "The native terminal attachment runtime was disposed during startup."
     };
+    refusal = (code2, message2) => Object.assign(new Error(message2), { code: code2 });
     NativeTerminalAttachmentRuntimeError = class extends Error {
       code;
       /**
@@ -81866,10 +81878,10 @@ var init_native_runtime = __esm({
         const adoptionRetry = retryIfReplaced();
         if (adoptionRetry) return adoptionRetry;
         this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
-        const refusal2 = catalogIssue === null ? null : sharesWindows ? "shares-windows" : shouldPrewarm ? "not-verified" : null;
+        const refusal3 = catalogIssue === null ? null : sharesWindows ? "shares-windows" : shouldPrewarm ? "not-verified" : null;
         return Object.freeze({
           workspaceName: workspace.name,
-          ...refusal2 ? { refusal: refusal2 } : {},
+          ...refusal3 ? { refusal: refusal3 } : {},
           name: workspace.sessionName,
           runtimeSessionId: active3.sessionId,
           dir: workspace.projectDir,
@@ -82069,9 +82081,16 @@ var init_native_runtime = __esm({
           ...options.sessionRuntimeRegistry ? {
             bindSessionRuntime: async (descriptor) => {
               const workspace = options.registry.get(descriptor.target.workspaceName);
-              if (!workspace) throw new Error("Terminal attachment workspace is unavailable");
+              if (!workspace)
+                throw refusal(
+                  "workspace-unavailable",
+                  "Terminal attachment workspace is unavailable"
+                );
               if (!descriptor.hostClientId) {
-                throw new Error("Interactive terminal attachment lacks trusted host identity");
+                throw refusal(
+                  "host-identity-missing",
+                  "Interactive terminal attachment lacks trusted host identity"
+                );
               }
               await options.sessionRuntimeRegistry.verifyWindowOwnership();
               return new SessionRuntimeTransportBinder(options.sessionRuntimeRegistry).bind({
@@ -93478,7 +93497,7 @@ var init_terminal_runtime_inventory2 = __esm({
       limit = TERMINAL_RUNTIME_INVENTORY_MAX_PANES;
     };
     REFUSAL_HEADER = "x-tmux-ide-refusal";
-    refusalHeaders = (refusal2) => refusal2 ? { [REFUSAL_HEADER]: refusal2 } : {};
+    refusalHeaders = (refusal3) => refusal3 ? { [REFUSAL_HEADER]: refusal3 } : {};
     PanesUnavailableError = class extends Error {
       constructor(count, reason2) {
         super(`none of the session's ${count} panes can be attached: ${reason2}`);
@@ -93798,11 +93817,11 @@ function mountTmuxServerRoutes(app, options) {
           c.req.raw.signal
         );
         if (!snapshot2) return null;
-        const refusal2 = assertOpenable(snapshot2);
+        const refusal3 = assertOpenable(snapshot2);
         const inventory = projectTerminalRuntimeInventoryV2(snapshot2, 0);
         const selection = chooseAttachSelection(inventory, request3.preferredPane, request3.maxPanes);
         if (!selection)
-          return { kind: "attached", opened, inventory, selection, issue: null, refusal: refusal2 };
+          return { kind: "attached", opened, inventory, selection, issue: null, refusal: refusal3 };
         const stream = { ...request3.issue.stream };
         delete stream.semanticWindowId;
         const body = {
@@ -93837,7 +93856,7 @@ function mountTmuxServerRoutes(app, options) {
           inventory,
           selection,
           issue: await issued.json(),
-          refusal: refusal2
+          refusal: refusal3
         };
       });
       if (!result2) return c.json({ error: { code: "workspace-not-found" } }, 404);
@@ -93924,9 +93943,9 @@ function mountTmuxServerRoutes(app, options) {
           c.req.raw.signal
         );
         if (!snapshot2) return null;
-        const refusal2 = assertOpenable(snapshot2);
+        const refusal3 = assertOpenable(snapshot2);
         const project = v2 ? projectTerminalRuntimeInventoryV2 : projectTerminalRuntimeInventory;
-        return { resource: project(snapshot2, 0), refusal: refusal2 };
+        return { resource: project(snapshot2, 0), refusal: refusal3 };
       });
       return answer ? c.json(
         { version: v2 ? 2 : 1, server, resource: answer.resource },
@@ -101190,7 +101209,7 @@ async function prepareClaudeAgent(options) {
     claude: { path: claude.path, version: claude.version }
   };
 }
-function refusal(error) {
+function refusal2(error) {
   const data = error.data;
   if (data !== null && typeof data === "object" && "details" in data) {
     const details = data.details;
@@ -101258,7 +101277,7 @@ function probeClaudeAgent(launch2, options) {
         const session = sessionAnswerSchema.safeParse(parsed);
         if (session.success && step === "session") {
           finish(
-            "result" in session.data ? { kind: "ready", agent } : { kind: "session_refused", agent, message: refusal(session.data.error) }
+            "result" in session.data ? { kind: "ready", agent } : { kind: "session_refused", agent, message: refusal2(session.data.error) }
           );
         }
       }

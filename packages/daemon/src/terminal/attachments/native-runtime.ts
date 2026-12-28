@@ -111,6 +111,9 @@ const ERROR_MESSAGES: Readonly<Record<NativeTerminalAttachmentRuntimeErrorCode, 
   "runtime-disposed": "The native terminal attachment runtime was disposed during startup.",
 };
 
+/** The code tells the daemon's log which refusal it was. */
+const refusal = (code: string, message: string) => Object.assign(new Error(message), { code });
+
 export class NativeTerminalAttachmentRuntimeError extends Error {
   readonly code: NativeTerminalAttachmentRuntimeErrorCode;
   /**
@@ -2410,9 +2413,16 @@ export class NativeTerminalAttachmentRuntime {
         ? {
             bindSessionRuntime: async (descriptor: AttachmentLeaseDescriptor) => {
               const workspace = options.registry.get(descriptor.target.workspaceName);
-              if (!workspace) throw new Error("Terminal attachment workspace is unavailable");
+              if (!workspace)
+                throw refusal(
+                  "workspace-unavailable",
+                  "Terminal attachment workspace is unavailable",
+                );
               if (!descriptor.hostClientId) {
-                throw new Error("Interactive terminal attachment lacks trusted host identity");
+                throw refusal(
+                  "host-identity-missing",
+                  "Interactive terminal attachment lacks trusted host identity",
+                );
               }
               await options.sessionRuntimeRegistry!.verifyWindowOwnership();
               return new SessionRuntimeTransportBinder(options.sessionRuntimeRegistry!).bind({

@@ -39,19 +39,31 @@ import type {
   ClaimedPtyTmuxAttachment,
   PtyTmuxAttachmentClaimKey,
 } from "./pty-tmux-attachment-launcher.ts";
+import { SemanticPaneCatalogError } from "./semantic-pane-catalog.ts";
 import { SessionRuntimeControllerLeaseError } from "../session-runtime/registry.ts";
 import { logger } from "../../lib/log.ts";
 
 export { TERMINAL_ATTACHMENT_REDEEM_PATH };
 
-/** For the log. Never the cause: that can hold a whole tmux command and its output. */
+/**
+ * For the log. Only our own errors have a fixed text; any other one can hold a
+ * whole tmux command with its output, so of that only the name and the code.
+ */
 function reasonOf(error: unknown): Record<string, string> {
-  if (!(error instanceof Error)) return { message: typeof error };
-  const { code, viewCode } = error as { code?: unknown; viewCode?: unknown };
+  if (!(error instanceof Error)) return { name: typeof error };
+  const { code } = error as { code?: unknown };
+  const fixedText =
+    error instanceof TerminalAttachmentAdmissionError ||
+    error instanceof AttachmentLeaseError ||
+    error instanceof SemanticPaneCatalogError ||
+    error instanceof SessionRuntimeControllerLeaseError;
   return {
-    message: error.message.slice(0, 500),
-    ...(typeof code === "string" ? { reason: code } : {}),
-    ...(typeof viewCode === "string" ? { viewReason: viewCode } : {}),
+    name: error.name,
+    ...(typeof code === "string" || typeof code === "number" ? { reason: String(code) } : {}),
+    ...(fixedText ? { message: error.message } : {}),
+    ...(error instanceof AttachmentLeaseError && error.viewCode
+      ? { viewReason: error.viewCode }
+      : {}),
   };
 }
 /** @deprecated Import the authoritative shared subprotocol constant from contracts. */
@@ -920,6 +932,7 @@ class PreAuthAdmission implements TerminalAttachmentPreAuthAdmission {
   #socket: DirectTerminalSocket | null = null;
   #frameReceived = false;
   #open = true;
+  #timedOut = false;
   #promoted = false;
 
   constructor(options: PreAuthAdmissionOptions) {
@@ -1011,6 +1024,8 @@ class PreAuthAdmission implements TerminalAttachmentPreAuthAdmission {
     }
     this.beginRedemption();
     void this.#onRedeem(this, frame, socket).catch((error: unknown) => {
+      if (this.#timedOut)
+        logger.warn("terminal-attachment", "attachment failed after its time-out", reasonOf(error));
       if (!this.#open) return;
       // A late-delivered or budget-exhausted ticket surfaces its honest code so
       // the renderer can name the expiry instead of a generic retirement.
@@ -1046,6 +1061,11 @@ class PreAuthAdmission implements TerminalAttachmentPreAuthAdmission {
 
   #processingTimedOut(): void {
     if (!this.#open || this.#promoted) return;
+    this.#timedOut = true;
+    logger.warn("terminal-attachment", "attachment refused", {
+      code: "attachment-unavailable",
+      reason: "redemption-processing-timeout",
+    });
     const socket = this.#socket;
     if (socket) {
       try {

@@ -15,6 +15,7 @@ import {
   type DirectTerminalSocket,
   type TerminalAttachmentPreAuthAdmission,
 } from "../attachments/direct-websocket.ts";
+import { AttachmentLeaseError } from "../attachments/lease-manager.ts";
 import type {
   AttachmentLeaseBinding,
   AttachmentLeaseDescriptor,
@@ -431,40 +432,52 @@ describe("TerminalAttachmentAdmissionCoordinator", () => {
     await coordinator.shutdown();
   });
 
-  it("logs why an attachment was refused, without the tmux command behind it", async () => {
+  /** What the log says when binding the session throws this. */
+  async function loggedRefusal(thrown: Error) {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
-    const { coordinator } = rig({
-      bindSessionRuntime: () => {
-        const cause = new Error("Command failed: tmux secret-argument");
-        throw Object.assign(new Error("The view failed.", { cause }), {
-          code: "view-operation-failed",
-          viewCode: "mutation-outcome-uncertain",
-        });
-      },
-    });
-    const issued = await issue(coordinator);
-    const socket = new FakeSocket();
-    admission(coordinator).bind(socket);
-    socket.frame(redemption(issued.redemptionTicket));
+    try {
+      const { coordinator } = rig({
+        bindSessionRuntime: () => {
+          throw thrown;
+        },
+      });
+      const issued = await issue(coordinator);
+      const socket = new FakeSocket();
+      admission(coordinator).bind(socket);
+      socket.frame(redemption(issued.redemptionTicket));
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+      await coordinator.shutdown();
+      return { line: warn.mock.calls[0]!, answer: String(socket.sent.at(-1)!.data) };
+    } finally {
+      warn.mockRestore();
+    }
+  }
 
-    await vi.waitFor(() =>
-      expect(warn.mock.calls).toEqual([
-        [
-          "terminal-attachment",
-          "attachment refused",
-          {
-            code: "attachment-unavailable",
-            message: "The view failed.",
-            reason: "view-operation-failed",
-            viewReason: "mutation-outcome-uncertain",
-          },
-        ],
-      ]),
+  it("logs why an attachment was refused, and tells the client only the code", async () => {
+    const { line, answer } = await loggedRefusal(
+      new AttachmentLeaseError("view-operation-failed", "The view failed.", "tmux-command-failed"),
     );
-    // The client still learns only the code.
-    expect(String(socket.sent.at(-1)!.data)).not.toContain("uncertain");
-    warn.mockRestore();
-    await coordinator.shutdown();
+    expect(line).toEqual([
+      "terminal-attachment",
+      "attachment refused",
+      {
+        code: "attachment-unavailable",
+        name: "AttachmentLeaseError",
+        reason: "view-operation-failed",
+        message: "The view failed.",
+        viewReason: "tmux-command-failed",
+      },
+    ]);
+    expect(answer).not.toContain("view");
+  });
+
+  it("keeps the command and the output of a raw tmux error out of the log", async () => {
+    const raw = Object.assign(
+      new Error("Command failed: /opt/x/tmux -S /private/tmp/s send-keys -l my-words\nno pane"),
+      { code: 1, cmd: "/opt/x/tmux send-keys my-words", stderr: "no pane" },
+    );
+    const { line } = await loggedRefusal(raw);
+    expect(line[2]).toEqual({ code: "attachment-unavailable", name: "Error", reason: "1" });
   });
 
   it("preserves a controller conflict at redemption for passive-viewer fallback", async () => {
@@ -693,6 +706,7 @@ describe("TerminalAttachmentAdmissionCoordinator", () => {
     const socket = new FakeSocket();
     admission(coordinator).bind(socket);
 
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
     socket.frame(redemption());
     await flush();
     const processingDeadline = scheduled.find((entry) => entry.delay === 75 && !entry.cancelled);
@@ -715,6 +729,9 @@ describe("TerminalAttachmentAdmissionCoordinator", () => {
     releaseRedeem();
     await flush();
     await flush();
+    expect(warn.mock.calls.map(([, text]) => text)[0]).toBe("attachment refused");
+    expect(warn.mock.calls[0]![2]).toMatchObject({ reason: "redemption-processing-timeout" });
+    warn.mockRestore();
     expect(manager.calls).not.toContain("create");
     expect(manager.releases).toHaveLength(1);
     await coordinator.shutdown();
