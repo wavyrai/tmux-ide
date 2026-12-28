@@ -12,6 +12,8 @@
 import { IdeError } from "../lib/errors.ts";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
 import type { ServerFeatures } from "../lib/tmux-server-features.ts";
+import { incompleteAdvice, othersAdvice, retryCommand } from "../restore-marks.ts";
+import { sameShape } from "../restore-shape.ts";
 import type { UpgradeLock } from "./lock.ts";
 import {
   atRisk,
@@ -20,7 +22,6 @@ import {
   coverage,
   newSince,
   renderPlan,
-  sameShape,
   type EndingPane,
   type ServerIdentity,
   type UpgradePlan,
@@ -76,6 +77,8 @@ export interface UpgradeIo {
    * compare. Returns what would be missing; empty when everything came back.
    */
   rehearse(input: { client: string; snapshotPath: string }): Promise<string[]>;
+  /** Called right before the server ends: from here on, nothing may stop this process halfway. */
+  beforeKill?(): void;
   restore(input: {
     client: string;
     socket: string;
@@ -92,6 +95,8 @@ export interface RestoreCounts {
   restored: string[];
   /** Sessions that are missing or incomplete. */
   failed: string[];
+  /** Those of them whose name another session has. */
+  others?: string[];
   /** What each of those misses. */
   problems: string[];
   /** Restored without the user's config: that it is not loaded, and why. */
@@ -128,13 +133,6 @@ export interface UpgradeResult {
   restored?: string[];
   failed?: string[];
 }
-
-const quoted = (path: string) =>
-  /^[\w@%+=:,./-]+$/u.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
-
-/** The line that rebuilds the sessions by hand, from this snapshot and on this server. */
-export const retryCommand = (snapshotPath: string, socketPath: string, resumeAgents: boolean) =>
-  `tmux-ide restore --from ${quoted(snapshotPath)} --socket-path ${quoted(socketPath)}${resumeAgents ? " --resume-agents" : ""}`;
 
 const nothingChanged = (message: string, code: string) =>
   new IdeError(`${message} Nothing was stopped.`, { code, exitCode: 1 });
@@ -332,7 +330,9 @@ async function stopAndRestore(
   snapshot: FleetSnapshot,
 ): Promise<UpgradeResult> {
   const { server, client, snapshotPath, resumeAgents } = work;
-  const retry = `Snapshot: ${snapshotPath}. Retry with: ${retryCommand(snapshotPath, server.socketPath, resumeAgents)}`;
+  const line = retryCommand(snapshotPath, server.socketPath, resumeAgents);
+  const retry = `Snapshot: ${snapshotPath}. Retry with: ${line}`;
+  io.beforeKill?.();
   try {
     io.kill(client, server);
   } catch (error) {
@@ -366,6 +366,7 @@ async function stopAndRestore(
   const absent = () => names.filter((name) => shape.includes(`session ${name} did not come back`));
   let startError: string | null = null;
   let outcome: RestoreCounts = { restored: [], failed: [], problems: [] };
+  let others: string[] = [];
   let shape: string[] = [];
   /** Rebuilds what is missing. False when this tmux could not start a server. */
   const rebuild = async (executable: string, userConfig: boolean): Promise<boolean> => {
@@ -381,9 +382,10 @@ async function stopAndRestore(
       outcome = {
         restored: [...new Set([...outcome.restored, ...again.restored])],
         failed: [...new Set([...failed, ...again.failed])],
-        problems: [...outcome.problems, ...again.problems],
+        problems: [...new Set([...outcome.problems, ...again.problems])],
         note: again.note,
       };
+      others = again.others ?? [];
       return true;
     } catch (error) {
       startError = (error as Error).message;
@@ -416,7 +418,9 @@ async function stopAndRestore(
   }
   const missing = absent();
   const incomplete = outcome.failed.filter((name) => !missing.includes(name));
-  const restored = outcome.restored.filter((name) => !missing.includes(name));
+  const restored = outcome.restored.filter(
+    (name) => !missing.includes(name) && !others.includes(name),
+  );
   const features = oldTmux ? null : io.features(client, server.socketPath);
   const problems = [
     ...outcome.problems.filter((line) =>
@@ -438,16 +442,17 @@ async function stopAndRestore(
     ...(outcome.note ? [outcome.note] : []),
   ];
   if (problems.length || notes.length) {
-    // Restore skips a session that exists, so an incomplete one has to go first.
-    const first = incomplete.length
-      ? [
-          `What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first.`,
-        ]
-      : [];
+    const target = { client: oldTmux || client, socketPath: server.socketPath, retry: line };
+    // An incomplete session may run something by now, so ending it is the user's choice.
+    const partial = incomplete.filter((name) => !others.includes(name));
+    const first = partial.length ? [incompleteAdvice(partial, target)] : [];
+    const again = others.length
+      ? `Snapshot: ${snapshotPath}. ${othersAdvice(others, names, target)}`
+      : retry;
     const back = problems.length ? [`${problems.join("; ")}.`] : ["Every session is back."];
     return {
       status: "failed",
-      message: [...back, ...notes, ...first, ...(problems.length ? [retry] : [])].join(" "),
+      message: [...back, ...notes, ...first, ...(problems.length ? [again] : [])].join(" "),
       restored,
       failed: outcome.failed,
     };

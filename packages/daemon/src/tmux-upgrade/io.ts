@@ -44,7 +44,8 @@ import { resolveBundledTmux, withBundledTmuxResources } from "../lib/bundled-tmu
 import { IdeError } from "../lib/errors.ts";
 import { resolveRuntimeNamespace } from "../lib/runtime-namespace.ts";
 import { nativeCommands, type TmuxProbe } from "../lib/tmux-server-features.ts";
-import { COVERAGE_PANE_FORMAT, REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
+import { COVERAGE_PANE_FORMAT } from "../restore-shape.ts";
+import { REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
 import { takeUpgradeLock } from "./lock.ts";
 import type { ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
 
@@ -669,8 +670,11 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       );
     },
     async restore({ client, socket: at, snapshotPath, resumeAgents, userConfig }) {
+      const snapshot = readSnapshot(snapshotPath);
+      if (!snapshot) throw new Error(`the snapshot at ${snapshotPath} can't be read`);
       const restore = () =>
         restoreFleet({
+          finish: true,
           from: snapshotPath,
           snapshotOnly: true,
           resumeAgents,
@@ -678,11 +682,11 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
         });
       const { outcome, note } = await onServer(client, at, async () =>
         userConfig
-          ? { outcome: await restoreOnServer(restore, { userConfig }), note: null }
-          : await restoreWithoutConfig(restore),
+          ? { outcome: await restoreOnServer(snapshot, restore, { userConfig }), note: null }
+          : await restoreWithoutConfig(snapshot, restore),
       );
-      const { restored, failed, problems } = outcome;
-      return { restored, failed, problems, note };
+      const { restored, failed, others, problems } = outcome;
+      return { restored, failed, others, problems, note };
     },
     print,
     nowSec: () => Math.floor(Date.now() / 1000),

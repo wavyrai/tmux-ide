@@ -5,10 +5,13 @@
  *
  * Every call goes through `runTmux`: the caller chooses the server.
  */
+import { randomUUID } from "node:crypto";
 import { configureTmuxClientResolver, runTmux } from "@tmux-ide/tmux-bridge";
 import { withBundledTmuxResources } from "./lib/bundled-tmux.ts";
 import { isListableSession } from "./tui/team/sessions.ts";
+import { endConfigSessions, startedHere, STARTED_BY } from "./restore-marks.ts";
 import type { RestoreOutcome } from "./restore.ts";
+import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
 /** A hidden session that keeps the new server running while it is rebuilt. */
 export const HOLD_SESSION = "_tmux-ide-upgrade";
@@ -22,10 +25,9 @@ export async function onServer<T>(
   socket: string,
   work: () => Promise<T>,
 ): Promise<T> {
-  const environment = withBundledTmuxResources(executable, process.env);
-  const release = configureTmuxClientResolver(() => ({
+  const release = configureTmuxClientResolver((environment) => ({
     executable,
-    environment,
+    environment: withBundledTmuxResources(executable, environment),
     globalArgs: ["-S", socket],
   }));
   try {
@@ -93,23 +95,46 @@ async function endEmptyServer(): Promise<void> {
   }
 }
 
+/** Once there are sessions; also the one that a killed restore left. */
+export function endHoldSession(): void {
+  try {
+    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`]);
+  } catch {
+    // Never started, or already gone.
+  }
+}
+
+/**
+ * Starts the server with the hidden session. The user's config is loaded before
+ * that, and the sessions it starts under a saved name end here (#1138).
+ */
+function startServer(snapshot: FleetSnapshot, userConfig: boolean): void {
+  const nonce = randomUUID();
+  try {
+    // Explicitly, so a binary that can't start one throws here instead of
+    // failing each session one by one.
+    runTmux([...(userConfig ? [] : ["-f", "/dev/null"]), ...HOLD], {
+      env: { ...process.env, [STARTED_BY]: nonce },
+    });
+  } catch (error) {
+    // A restore that was killed left its hidden session.
+    if (!sessionNames().includes(HOLD_SESSION)) throw error;
+  }
+  if (startedHere(nonce)) endConfigSessions(snapshot);
+}
+
 /** Starts a server, runs `restore` on it, and waits for sessions that end at once. */
 export async function restoreOnServer(
+  snapshot: FleetSnapshot,
   restore: () => Promise<RestoreOutcome>,
   { userConfig }: { userConfig: boolean },
 ): Promise<RestoreOutcome> {
   if (!userConfig) await endEmptyServer();
   try {
-    // Explicitly, so a binary that can't start one throws here instead of
-    // failing each session one by one.
-    runTmux([...(userConfig ? [] : ["-f", "/dev/null"]), ...HOLD]);
+    startServer(snapshot, userConfig);
     return await restore();
   } finally {
-    try {
-      runTmux(["kill-session", "-t", `=${HOLD_SESSION}`]);
-    } catch {
-      // Never started, or already gone.
-    }
+    endHoldSession();
     await pause(1_000);
   }
 }
@@ -120,14 +145,20 @@ function configNote(faults: readonly string[]): string {
   return `Your tmux config is not loaded, because with it the new server kept none of your sessions${why}. Correct it before you load it again with \`tmux source-file\`.`;
 }
 
+export interface WithoutConfig {
+  outcome: RestoreOutcome;
+  note: string | null;
+}
+
 /**
  * Restores on a server without the user's config, after one with it kept
  * nothing. The note says so, and why; it is null when this kept nothing either.
  */
 export async function restoreWithoutConfig(
+  snapshot: FleetSnapshot,
   restore: () => Promise<RestoreOutcome>,
-): Promise<{ outcome: RestoreOutcome; note: string | null }> {
+): Promise<WithoutConfig> {
   const faults = faultsOfNewServer();
-  const outcome = await restoreOnServer(restore, { userConfig: false });
+  const outcome = await restoreOnServer(snapshot, restore, { userConfig: false });
   return { outcome, note: hasSessions() ? configNote(faults) : null };
 }

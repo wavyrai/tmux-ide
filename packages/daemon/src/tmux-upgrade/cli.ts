@@ -9,13 +9,8 @@ import { SavedMachineSchema } from "@tmux-ide/contracts";
 import { IdeError } from "../lib/errors.ts";
 import { remoteTmuxIdeArgsCommand } from "../lib/remote-tmux-command.ts";
 import { createUpgradeIo, parseWorkerState, writeWorkerResult, type UpgradeTarget } from "./io.ts";
-import {
-  finishUpgrade,
-  retryCommand,
-  upgradeServer,
-  type UpgradeOptions,
-  type UpgradeResult,
-} from "./run.ts";
+import { retryCommand } from "../restore-marks.ts";
+import { finishUpgrade, upgradeServer, type UpgradeOptions, type UpgradeResult } from "./run.ts";
 
 export interface UpgradeCliOptions extends UpgradeOptions, UpgradeTarget {
   ssh?: string;
@@ -91,6 +86,9 @@ export async function runUpgradeCli(options: UpgradeCliOptions): Promise<void> {
       cliEntry: options.cliEntry,
       json: false,
     });
+    // Until the server ends, SIGTERM stops the worker and its trial, and nothing is
+    // lost. After that it would leave sessions half built (#1138).
+    io.beforeKill = () => void process.on("SIGTERM", () => {});
     // Nothing the foreground's terminal does may stop the worker mid-restore.
     for (const signal of ["SIGHUP", "SIGINT", "SIGPIPE"] as const) process.on(signal, () => {});
     let result: UpgradeResult;

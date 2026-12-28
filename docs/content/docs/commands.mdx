@@ -175,6 +175,9 @@ conversation ID for Codex and Cursor while a session is adopted, and for Claude
 Code and opencode once their integration is installed; Copilot resumes only
 when it recorded its own ID. See [Restore and resume](/docs/restore-resume#support-per-agent).
 
+With a socket flag it also compares the server with the snapshot at the end, and
+exits 1 when a session is missing, incomplete or not the saved one.
+
 | Flag                 | Description                                                       |
 | -------------------- | ----------------------------------------------------------------- |
 | `--from FILE`        | Restore from this snapshot instead of the last one                |

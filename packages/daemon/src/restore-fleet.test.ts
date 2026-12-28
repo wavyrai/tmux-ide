@@ -200,7 +200,8 @@ describe("restoreFleet", () => {
     writeFileSync(file, JSON.stringify(snapshot));
     const outcome = await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
     expect(outcome.restored).toEqual(["api", "web"]);
-    expect(calls).toContainEqual(["new-session", "-d", "-s", "web", "-t", "=api"]);
+    const joined = ["new-session", "-d", "-s", "web", "-t", "=api"];
+    expect(calls.map((args) => args.slice(0, joined.length))).toContainEqual(joined);
     expect(resumes()).toHaveLength(1);
 
     // When the first one can't be made, the next one gets the windows.
@@ -208,6 +209,38 @@ describe("restoreFleet", () => {
     failOn = (args) => args[0] === "new-session" && args.includes("api");
     await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
     expect(resumes()).toHaveLength(1);
+  });
+
+  it("starts no agent before every window is there, and marks a session at both ends", async () => {
+    const snapshot = fleet();
+    const [api] = snapshot.sessions;
+    api!.windows.push({ ...api!.windows[0]!, index: 1, active: false });
+    snapshot.sessions = [api!];
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
+    const at = (match: (args: string[]) => boolean) => calls.findIndex(match);
+    const typed = at((args) => args[0] === "send-keys");
+    expect(typed).toBeGreaterThan(at((args) => args[0] === "new-window"));
+    // The mark is in the command that makes the session, so none is ever without one.
+    const create = calls[at((args) => args[0] === "new-session")]!;
+    expect(create.slice(create.indexOf(";"))).toEqual([
+      ...[";", "set-option", "-t", "=api:", "@tmux_ide_restore"],
+      expect.stringMatching(new RegExp(`^[0-9a-f]{16}:${process.pid}-`, "u")),
+    ]);
+    expect(calls.at(-1)).toEqual([
+      ...["set-option", "-t", "$1:", "@tmux_ide_restore"],
+      expect.stringMatching(/^[0-9a-f]{16}:done$/u),
+    ]);
+  });
+
+  it("still makes a session whose name tmux can't address", async () => {
+    const snapshot = fleet();
+    snapshot.sessions[0]!.name = "a:b";
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file, snapshotOnly: true });
+    const create = calls.find((args) => args[0] === "new-session")!;
+    expect(create).toContain("a:b");
+    expect(create).not.toContain(";");
   });
 
   it("opens a conversation once when its window is linked into two sessions", async () => {

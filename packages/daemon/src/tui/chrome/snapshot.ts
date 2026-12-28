@@ -165,7 +165,7 @@ export const SNAPSHOT_SESSION_FORMAT = [
 ].join("\t");
 
 /** A bare interactive shell — restores as a plain pane, records no command. */
-function isBareShell(cmd: string): boolean {
+export function isBareShell(cmd: string): boolean {
   return /^-?(zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu)$/.test(cmd.trim());
 }
 

@@ -3,7 +3,7 @@
  * Every server lives at `-S <mkdtemp>/s`; HOME, XDG_CONFIG_HOME, TMUX_IDE_HOME
  * and TMUX_TMPDIR point into the same temp folder, so no user config, state
  * or default socket is read or written. Skipped without a bundled tmux and a
- * stock tmux to start the old server with.
+ * stock tmux to start the old server with; in CI that fails instead.
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
@@ -16,12 +16,13 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import { resolveBundledTmux } from "../lib/bundled-tmux.ts";
+import { chooseUpgradeTmux } from "../../test-support/live-tmux.ts";
 import { serverAnswers } from "../lib/tmux-client-execution.ts";
 import { nativeCommands } from "../lib/tmux-server-features.ts";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
@@ -32,20 +33,17 @@ import { finishUpgrade } from "./run.ts";
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const cliPath = join(root, "bin/cli.js");
 
-function findBundle(): string | null {
-  try {
-    return resolveBundledTmux([cliPath]);
-  } catch {
-    return null;
-  }
-}
-const bundled = findBundle();
-const stock = [process.env.TMUX_IDE_TEST_STOCK_TMUX, "/opt/homebrew/bin/tmux", "/usr/bin/tmux"]
-  .filter((path): path is string => Boolean(path) && existsSync(path!))
-  .find((path) => realpathSync(path) !== (bundled && realpathSync(bundled)));
-const ready = Boolean(bundled && stock && existsSync(cliPath));
-/** Each live test owns real servers; a hung one fails here instead of stalling the lane. */
-const LIVE_TIMEOUT_MS = 120_000;
+const pair = chooseUpgradeTmux();
+const { bundled, stock } = pair ?? { bundled: "", stock: "" };
+const ready = Boolean(pair && existsSync(cliPath));
+/**
+ * Every limit here only ends a test that hangs. A busy or slow machine needs many
+ * times longer than an idle one, so none is close to what a step takes.
+ */
+const LIVE_TIMEOUT_MS = 600_000;
+const COMMAND_MS = 60_000;
+const UPGRADE_MS = 300_000;
+const WAIT = { timeout: 240_000, interval: 100 };
 
 let dir = "";
 let socket = "";
@@ -56,11 +54,11 @@ const run = (binary: string, args: readonly string[]) =>
     env,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 5000,
+    timeout: COMMAND_MS,
   });
-const serverPid = () => run(bundled!, ["display-message", "-p", "-t", "api", "#{pid}"]).trim();
+const serverPid = () => run(bundled, ["display-message", "-p", "-t", "api", "#{pid}"]).trim();
 const shape = () =>
-  run(bundled!, [
+  run(bundled, [
     "list-panes",
     "-a",
     "-F",
@@ -78,7 +76,7 @@ function upgrade(...args: string[]) {
   const result = spawnSync(
     process.execPath,
     [cliPath, "servers", "upgrade", "--socket-path", socket, "--json", ...args],
-    { cwd: dir, env, encoding: "utf8", timeout: 60_000 },
+    { cwd: dir, env, encoding: "utf8", timeout: UPGRADE_MS },
   );
   let parsed: { status?: string; message?: string } = {};
   try {
@@ -105,9 +103,16 @@ beforeEach(() => {
     TERM: "xterm-256color",
     LANG: "en_US.UTF-8",
   };
+  // The command finds our tmux next to the CLI. Its build can be outside the checkout.
+  const ships = join(dir, "install", "packages/daemon/dist/native/tmux");
+  mkdirSync(ships, { recursive: true });
+  symlinkSync(dirname(bundled), join(ships, `${process.platform}-${process.arch}`));
+  mkdirSync(join(dir, "install", "bin"));
+  symlinkSync(cliPath, join(dir, "install", "bin", "cli.js"));
+  env.TMUX_IDE_CLI = join(dir, "install", "bin", "cli.js");
   // The old server: stock tmux, no config, two sessions, a split, folders and titles.
   const old = (...args: string[]) =>
-    execFileSync(stock!, ["-S", socket, "-f", "/dev/null", ...args], { env, timeout: 5000 });
+    execFileSync(stock, ["-S", socket, "-f", "/dev/null", ...args], { env, timeout: COMMAND_MS });
   old("new-session", "-d", "-s", "api", "-c", join(dir, "a"), "-n", "code");
   old("split-window", "-h", "-t", "api:code", "-c", join(dir, "b"));
   old("select-pane", "-t", "api:code.0", "-T", "editor");
@@ -126,12 +131,17 @@ beforeEach(() => {
 
 afterEach(() => {
   if (!ready) return;
-  for (const binary of [bundled!, stock!])
-    try {
-      execFileSync(binary, ["-S", socket, "kill-server"], { env, stdio: "ignore", timeout: 5000 });
-    } catch {
-      // Already gone.
-    }
+  for (const at of [socket, join(dir, `tmux-${process.getuid!()}`, "default")])
+    for (const binary of [bundled, stock])
+      try {
+        execFileSync(binary, ["-S", at, "kill-server"], {
+          env,
+          stdio: "ignore",
+          timeout: COMMAND_MS,
+        });
+      } catch {
+        // Already gone.
+      }
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -140,10 +150,10 @@ it.skipIf(!ready)(
   () => {
     // An agent that reports idle does not need --end-running-agents.
     const now = Math.floor(Date.now() / 1000);
-    run(stock!, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `idle:${now}`]);
+    run(stock, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `idle:${now}`]);
     const before = shape();
     const oldPid = serverPid();
-    expect(nativeCommands((args) => run(bundled!, args))).toBe("stock");
+    expect(nativeCommands((args) => run(bundled, args))).toBe("stock");
 
     const result = upgrade("--yes");
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
@@ -152,10 +162,10 @@ it.skipIf(!ready)(
     expect(shape()).toEqual(before);
     const newPid = serverPid();
     expect(newPid).not.toBe(oldPid);
-    expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+    expect(nativeCommands((args) => run(bundled, args))).toBe("full");
     // The hidden session that started the new server is gone.
     expect(
-      run(bundled!, ["list-sessions", "-F", "#{session_name}"]).trim().split("\n").sort(),
+      run(bundled, ["list-sessions", "-F", "#{session_name}"]).trim().split("\n").sort(),
     ).toEqual(["api", "notes"]);
     // The pinned snapshot stays for a retry.
     const upgrades = readdirSync(join(dir, "state", "upgrades"));
@@ -191,7 +201,7 @@ it.skipIf(!ready)(
   "refuses --yes alone while an agent is mid-turn, and previews without stopping",
   () => {
     const now = Math.floor(Date.now() / 1000);
-    run(stock!, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `working:${now}`]);
+    run(stock, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `working:${now}`]);
     const oldPid = serverPid();
 
     const refused = upgrade("--yes");
@@ -219,27 +229,24 @@ it.skipIf(!ready)(
   "hands the restart to a detached worker when run inside the target server",
   async () => {
     const now = Math.floor(Date.now() / 1000);
-    run(stock!, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `idle:${now}`]);
+    run(stock, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `idle:${now}`]);
     const before = shape();
     const oldPid = serverPid();
     const inside = { ...env, TMUX: `${socket},${oldPid},0` };
     const result = spawnSync(
       process.execPath,
       [cliPath, "servers", "upgrade", "--socket-path", socket, "--json", "--yes"],
-      { cwd: dir, env: inside, encoding: "utf8", timeout: 60_000 },
+      { cwd: dir, env: inside, encoding: "utf8", timeout: UPGRADE_MS },
     );
     expect(result.status, result.stderr).toBe(0);
     const handed = JSON.parse(result.stdout.trim()) as { status: string; message: string };
     expect(handed.status).toBe("handed-off");
     const log = /Log: (\S+)$/u.exec(handed.message)?.[1];
     expect(log).toBeDefined();
-    await vi.waitFor(() => expect(readFileSync(log!, "utf8")).toMatch(/ upgraded: /u), {
-      timeout: 30_000,
-      interval: 200,
-    });
+    await vi.waitFor(() => expect(readFileSync(log!, "utf8")).toMatch(/ upgraded: /u), WAIT);
     expect(serverPid()).not.toBe(oldPid);
     expect(shape()).toEqual(before);
-    expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+    expect(nativeCommands((args) => run(bundled, args))).toBe("full");
   },
   LIVE_TIMEOUT_MS,
 );
@@ -248,12 +255,12 @@ it.skipIf(!ready)(
   "finishes the restore when run inside a pane of the target with TMUX unset (the review's reproduction)",
   async () => {
     const now = Math.floor(Date.now() / 1000);
-    run(stock!, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `idle:${now}`]);
+    run(stock, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `idle:${now}`]);
     const oldPid = serverPid();
     const out = join(dir, "inside.json");
     // The pane dies with the old server; before the fix, so did the restore. It
     // stays open after the command, as a shell would (`sleep` stands in for it).
-    run(stock!, [
+    run(stock, [
       "new-window",
       "-d",
       "-t",
@@ -262,26 +269,21 @@ it.skipIf(!ready)(
       "upg",
       `env -u TMUX '${process.execPath}' '${cliPath}' servers upgrade --socket-path '${socket}' --yes --json > '${out}' 2>&1; sleep 600`,
     ]);
-    await vi.waitFor(
-      () => {
-        expect(serverPid(), existsSync(out) ? readFileSync(out, "utf8") : "no output yet").not.toBe(
-          oldPid,
-        );
-        expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
-        const sessions = run(bundled!, ["list-sessions", "-F", "#{session_name}"])
-          .trim()
-          .split("\n");
-        expect(sessions.sort()).toEqual(["api", "notes"]);
-      },
-      { timeout: 60_000, interval: 250 },
-    );
+    await vi.waitFor(() => {
+      expect(serverPid(), existsSync(out) ? readFileSync(out, "utf8") : "no output yet").not.toBe(
+        oldPid,
+      );
+      expect(nativeCommands((args) => run(bundled, args))).toBe("full");
+      const sessions = run(bundled, ["list-sessions", "-F", "#{session_name}"]).trim().split("\n");
+      expect(sessions.sort()).toEqual(["api", "notes"]);
+    }, WAIT);
     const [folder] = readdirSync(join(dir, "state", "upgrades"));
     await vi.waitFor(
       () =>
         expect(readFileSync(join(dir, "state", "upgrades", folder!, "log"), "utf8")).toMatch(
           / upgraded: /u,
         ),
-      { timeout: 30_000, interval: 200 },
+      WAIT,
     );
     // The command saw it ran inside the target by its process tree.
     expect(readFileSync(out, "utf8")).toMatch(/handed-off/);
@@ -294,7 +296,7 @@ for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
     `finishes the restore when the foreground gets ${signal} after the worker started`,
     async () => {
       const now = Math.floor(Date.now() / 1000);
-      run(stock!, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `idle:${now}`]);
+      run(stock, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `idle:${now}`]);
       const before = shape();
       const oldPid = serverPid();
       const child = spawn(
@@ -308,24 +310,18 @@ for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
       // Before anything ends, the snapshot and the restore line are printed.
       await vi.waitFor(
         () => expect(stderr).toMatch(/The restart runs in the background\. Log: /u),
-        {
-          timeout: 30_000,
-          interval: 20,
-        },
+        { ...WAIT, interval: 20 },
       );
       expect(stderr).toMatch(
         /If the sessions do not come back, run: tmux-ide restore --from \S+snapshot\.json/u,
       );
       child.kill(signal);
       await exited;
-      await vi.waitFor(
-        () => {
-          expect(serverPid()).not.toBe(oldPid);
-          expect(shape()).toEqual(before);
-        },
-        { timeout: 60_000, interval: 250 },
-      );
-      expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+      await vi.waitFor(() => {
+        expect(serverPid()).not.toBe(oldPid);
+        expect(shape()).toEqual(before);
+      }, WAIT);
+      expect(nativeCommands((args) => run(bundled, args))).toBe("full");
     },
     LIVE_TIMEOUT_MS,
   );
@@ -334,15 +330,15 @@ it.skipIf(!ready)(
   "ends the server only when both its pid and start time match",
   () => {
     const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
-    const facts = io.identify(bundled!)!;
+    const facts = io.identify(bundled)!;
     const server = { ...facts, host: "h", features: "stock" as const };
-    expect(() => io.kill(bundled!, { ...server, startTime: facts.startTime + 1 })).toThrow(
+    expect(() => io.kill(bundled, { ...server, startTime: facts.startTime + 1 })).toThrow(
       /another server/,
     );
-    expect(() => io.kill(bundled!, { ...server, pid: facts.pid + 1 })).toThrow(/another server/);
+    expect(() => io.kill(bundled, { ...server, pid: facts.pid + 1 })).toThrow(/another server/);
     expect(serverPid()).toBe(String(facts.pid));
-    io.kill(bundled!, server);
-    expect(io.serverGone(bundled!, socket)).toBe(true);
+    io.kill(bundled, server);
+    expect(io.serverGone(bundled, socket)).toBe(true);
   },
   LIVE_TIMEOUT_MS,
 );
@@ -352,15 +348,15 @@ it.skipIf(!ready)(
   () => {
     const other = join(dir, "by-name");
     execFileSync("tmux", ["-S", other, "-f", "/dev/null", "new-session", "-d", "-s", "x"], {
-      env: { ...env, PATH: `${dirname(stock!)}:/usr/bin:/bin` },
-      timeout: 5000,
+      env: { ...env, PATH: `${dirname(stock)}:/usr/bin:/bin` },
+      timeout: COMMAND_MS,
     });
     try {
       const io = createUpgradeIo({ target: { socketPath: other }, cliEntry: cliPath, json: true });
-      const facts = io.identify(bundled!)!;
-      expect(realpathSync(facts.executable)).toBe(realpathSync(stock!));
+      const facts = io.identify(bundled)!;
+      expect(realpathSync(facts.executable)).toBe(realpathSync(stock));
     } finally {
-      execFileSync(stock!, ["-S", other, "kill-server"], { env, stdio: "ignore" });
+      execFileSync(stock, ["-S", other, "kill-server"], { env, stdio: "ignore" });
     }
   },
   LIVE_TIMEOUT_MS,
@@ -370,22 +366,22 @@ it.skipIf(!ready)(
   "does not read a stale socket as a running server",
   async () => {
     const stale = join(dir, "stale");
-    execFileSync(stock!, ["-S", stale, "-f", "/dev/null", "new-session", "-d", "-s", "x"], {
+    execFileSync(stock, ["-S", stale, "-f", "/dev/null", "new-session", "-d", "-s", "x"], {
       env,
-      timeout: 5000,
+      timeout: COMMAND_MS,
     });
     const pid = Number(
-      execFileSync(stock!, ["-S", stale, "display-message", "-p", "-t", "x", "#{pid}"], {
+      execFileSync(stock, ["-S", stale, "display-message", "-p", "-t", "x", "#{pid}"], {
         env,
         encoding: "utf8",
       }).trim(),
     );
     // Asked only after the kill: a running server is remembered per socket path.
     process.kill(pid, "SIGKILL");
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5000 });
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: COMMAND_MS });
     expect(existsSync(stale)).toBe(true);
-    expect(serverAnswers(stale, bundled!)).toBe(false);
-    expect(serverAnswers(socket, bundled!)).toBe(true);
+    expect(serverAnswers(stale, bundled)).toBe(false);
+    expect(serverAnswers(socket, bundled)).toBe(true);
   },
   LIVE_TIMEOUT_MS,
 );
@@ -401,7 +397,7 @@ it.skipIf(!ready)(
         cwd: dir,
         env,
         encoding: "utf8",
-        timeout: 60_000,
+        timeout: UPGRADE_MS,
         stdio: ["pipe", "pipe", "pipe"],
         input: "y\n",
       },
@@ -420,8 +416,8 @@ it.skipIf(!ready)(
   "refuses --yes alone when a not-restored session of the user's runs a program",
   () => {
     const now = Math.floor(Date.now() / 1000);
-    run(stock!, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `idle:${now}`]);
-    run(stock!, ["new-session", "-d", "-s", "_work", "sleep 600"]);
+    run(stock, ["set-option", "-p", "-t", "api:code.1", "@agent_state", `idle:${now}`]);
+    run(stock, ["new-session", "-d", "-s", "_work", "sleep 600"]);
     const oldPid = serverPid();
     const refused = upgrade("--yes");
     expect(refused.code).toBe(1);
@@ -434,7 +430,7 @@ it.skipIf(!ready)(
 
 /** More of what a user's server has: many panes, nested splits, a gap in the window numbers. */
 function growOldServer() {
-  const old = (...args: string[]) => run(stock!, args);
+  const old = (...args: string[]) => run(stock, args);
   old("resize-window", "-t", "api:code", "-x", "200", "-y", "50");
   for (const flag of ["-v", "-h", "-v", "-hb", "-v", "-h"]) {
     old("split-window", flag, "-t", "api:code", "-c", join(dir, "b"));
@@ -448,7 +444,7 @@ function growOldServer() {
   old("select-window", "-t", "api:logs");
 }
 const windows = () =>
-  run(bundled!, ["list-windows", "-a", "-F", "#{session_name} #{window_name} #{window_active}"])
+  run(bundled, ["list-windows", "-a", "-F", "#{session_name} #{window_name} #{window_active}"])
     .trim()
     .split("\n");
 /** `shape()` without window numbers: a gap in them closes on the new server. */
@@ -465,20 +461,20 @@ it.skipIf(!ready)(
     const result = upgrade("--yes", "--end-running-agents");
     expect(result.status, `${result.message}\n${result.stderr}`).toBe("upgraded");
     expect([shapeUnnumbered(), windows()]).toEqual(before);
-    expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+    expect(nativeCommands((args) => run(bundled, args))).toBe("full");
   },
   LIVE_TIMEOUT_MS,
 );
 
 const floats = ready && run38(["list-commands"]).includes("new-pane");
 function run38(args: readonly string[]): string {
-  return execFileSync(stock!, args, { encoding: "utf8", timeout: 5000 });
+  return execFileSync(stock, args, { encoding: "utf8", timeout: COMMAND_MS });
 }
 
 it.skipIf(!ready || !floats)(
   "refuses, and stops nothing, when the bundled tmux can't rebuild a window",
   () => {
-    run(stock!, ["new-pane", "-t", "notes:main", "sleep 600"]);
+    run(stock, ["new-pane", "-t", "notes:main", "sleep 600"]);
     const oldPid = serverPid();
     const before = shape();
     for (const args of [[], ["--yes", "--end-running-agents"]]) {
@@ -510,8 +506,8 @@ function trapped(trap: string): string {
 async function finishWith(client: string) {
   const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
   const snapshotPath = join(dir, "snapshot.json");
-  writeFileSync(snapshotPath, JSON.stringify(io.collect(bundled!, socket)));
-  const server = { ...io.identify(bundled!)!, host: "h", features: "stock" as const };
+  writeFileSync(snapshotPath, JSON.stringify(io.collect(bundled, socket)));
+  const server = { ...io.identify(bundled)!, host: "h", features: "stock" as const };
   return finishUpgrade(io, { server, client, snapshotPath, resumeAgents: false });
 }
 
@@ -546,7 +542,7 @@ it.skipIf(!ready)(
 );
 
 const conf = (text: string) => writeFileSync(join(dir, "home", ".tmux.conf"), text);
-const oldBinaries = () => ({ ...env, PATH: `${dirname(stock!)}:/usr/bin:/bin` });
+const oldBinaries = () => ({ ...env, PATH: `${dirname(stock)}:/usr/bin:/bin` });
 /** Processes whose command line names this path. */
 const processesAt = (path: string) =>
   execFileSync("/bin/ps", ["-axo", "pid=,command="], { encoding: "utf8" })
@@ -576,6 +572,8 @@ async function trial(replace = "") {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, `run-shell "echo config >> '${ran}'"\n`);
   }
+  // What a login shell of any kind reads.
+  writeFileSync(join(dir, "home", ".profile"), `echo profile >> '${ran}'\n`);
   const shell = join(dir, "user-shell");
   writeFileSync(shell, `#!/bin/sh\necho shell >> '${ran}'\nexec /bin/sh "$@"\n`, { mode: 0o755 });
   const client = join(dir, "tmux-logged");
@@ -585,7 +583,7 @@ async function trial(replace = "") {
     { mode: 0o755 },
   );
   const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
-  const snapshot: FleetSnapshot = io.collect(bundled!, socket);
+  const snapshot: FleetSnapshot = io.collect(bundled, socket);
   for (const session of snapshot.sessions) session.adopted = true;
   const snapshotPath = join(dir, "snapshot.json");
   writeFileSync(snapshotPath, JSON.stringify(snapshot));
@@ -655,7 +653,7 @@ for (const [signal, code] of [
           const [folder] = readdirSync(temporary).filter((name) => name.startsWith("tmi-reh"));
           expect(existsSync(join(temporary, folder ?? "none", "s"))).toBe(true);
         },
-        { timeout: 30_000, interval: 5 },
+        { ...WAIT, interval: 5 },
       );
       child.kill(signal);
       expect(await exited).toBe(code);
@@ -679,7 +677,7 @@ it.skipIf(!ready)(
     const locks = join(dir, "state", "upgrade-locks");
     await vi.waitFor(
       () => expect(readdirSync(join(locks, readdirSync(locks)[0]!))).toHaveLength(1),
-      { timeout: 30_000, interval: 5 },
+      { ...WAIT, interval: 5 },
     );
     first.kill("SIGSTOP");
     const oldPid = serverPid();
@@ -715,20 +713,20 @@ for (const [line, why] of ENDS_SESSIONS)
       expect(result.message).toMatch(/^Every session is back\. Your tmux config is not loaded/u);
       expect(result.message).toMatch(why);
       expect(shape()).toEqual(before);
-      expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+      expect(nativeCommands((args) => run(bundled, args))).toBe("full");
 
       // The printed line does the same, with another tmux first on the PATH.
-      run(bundled!, ["kill-server"]);
+      run(bundled, ["kill-server"]);
       const [folder] = readdirSync(join(dir, "state", "upgrades"));
       const from = join(dir, "state", "upgrades", folder!, "snapshot.json");
       const again = spawnSync(
         process.execPath,
         [cliPath, "restore", "--from", from, "--socket-path", socket],
-        { cwd: dir, env: oldBinaries(), encoding: "utf8", timeout: 60_000 },
+        { cwd: dir, env: oldBinaries(), encoding: "utf8", timeout: UPGRADE_MS },
       );
       expect(again.stderr).toMatch(why);
       expect(shape()).toEqual(before);
-      expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+      expect(nativeCommands((args) => run(bundled, args))).toBe("full");
       // Nothing went to the default server.
       expect(existsSync(join(dir, `tmux-${process.getuid!()}`, "default"))).toBe(false);
     },
@@ -743,20 +741,20 @@ it.skipIf(!ready)(
     const before = shape();
     const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
     const from = join(dir, "snapshot.json");
-    writeFileSync(from, JSON.stringify(io.collect(bundled!, socket)));
-    run(stock!, ["kill-server"]);
+    writeFileSync(from, JSON.stringify(io.collect(bundled, socket)));
+    run(stock, ["kill-server"]);
     // As after a reboot: tmux's own folder is not there.
     const result = spawnSync(process.execPath, [cliPath, "restore", "--from", from], {
       cwd: dir,
       env: oldBinaries(),
       encoding: "utf8",
-      timeout: 60_000,
+      timeout: UPGRADE_MS,
     });
     expect(result.stderr).toMatch(/Your tmux config is not loaded/u);
     // The rest of this test, and its cleanup, read that server.
     socket = join(dir, `tmux-${process.getuid!()}`, "default");
     expect(shape()).toEqual(before);
-    expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+    expect(nativeCommands((args) => run(bundled, args))).toBe("full");
   },
   LIVE_TIMEOUT_MS,
 );
@@ -764,7 +762,7 @@ it.skipIf(!ready)(
 it.skipIf(!ready)(
   "stops nothing when the running server shows that its config ends sessions",
   () => {
-    run(stock!, ["set-hook", "-g", "session-created", "kill-server"]);
+    run(stock, ["set-hook", "-g", "session-created", "kill-server"]);
     const oldPid = serverPid();
     for (const args of [[], ["--yes", "--end-running-agents"]]) {
       const result = upgrade(...args);
@@ -781,15 +779,15 @@ it.skipIf(!ready)(
 it.skipIf(!ready)(
   "keeps sessions of a group on the same windows, each on its own active one",
   () => {
-    run(stock!, ["new-window", "-t", "api:", "-n", "logs", "-c", join(dir, "c")]);
-    run(stock!, ["new-session", "-d", "-s", "view", "-t", "api"]);
-    run(stock!, ["select-window", "-t", "view:code"]);
+    run(stock, ["new-window", "-t", "api:", "-n", "logs", "-c", join(dir, "c")]);
+    run(stock, ["new-session", "-d", "-s", "view", "-t", "api"]);
+    run(stock, ["select-window", "-t", "view:code"]);
     const before = [shape(), windows()];
     const result = upgrade("--yes", "--end-running-agents");
     expect(result.status, result.message).toBe("upgraded");
     expect([shape(), windows()]).toEqual(before);
     const ids = (session: string) =>
-      run(bundled!, ["list-panes", "-s", "-t", session, "-F", "#{pane_id}"]);
+      run(bundled, ["list-panes", "-s", "-t", session, "-F", "#{pane_id}"]);
     expect(ids("view")).toBe(ids("api"));
   },
   LIVE_TIMEOUT_MS,
@@ -802,12 +800,305 @@ it.skipIf(!ready)(
       "set -g pane-border-status top\nset -g pane-border-lines heavy\nset -g status 2\nset -g base-index 1\nset -g pane-base-index 1\n",
     );
     growOldServer();
-    run(stock!, ["source-file", join(dir, "home", ".tmux.conf")]);
+    run(stock, ["source-file", join(dir, "home", ".tmux.conf")]);
     const before = [shapeUnnumbered(), windows()];
     const result = upgrade("--yes", "--end-running-agents");
     expect(result.status, result.message).toBe("upgraded");
     expect([shapeUnnumbered(), windows()]).toEqual(before);
-    expect(run(bundled!, ["show-options", "-gv", "status"]).trim()).toBe("2");
+    expect(run(bundled, ["show-options", "-gv", "status"]).trim()).toBe("2");
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+const restoreArgs = (...more: string[]) => {
+  const [folder] = readdirSync(join(dir, "state", "upgrades"));
+  const from = join(dir, "state", "upgrades", folder!, "snapshot.json");
+  return ["restore", "--from", from, "--socket-path", socket, ...more];
+};
+/** Runs a line the command printed, as the user would paste it. */
+function paste(line: string) {
+  const bin = join(dir, "install", "bin");
+  writeFileSync(
+    join(bin, "tmux-ide"),
+    `#!/bin/sh\nexec '${process.execPath}' '${cliPath}' "$@"\n`,
+    {
+      mode: 0o755,
+    },
+  );
+  const result = spawnSync("/bin/sh", ["-c", line], {
+    cwd: dir,
+    env: { ...env, PATH: `${bin}:${oldBinaries().PATH}` },
+    encoding: "utf8",
+    timeout: UPGRADE_MS,
+  });
+  return { code: result.status, text: `${result.stdout}${result.stderr}` };
+}
+const sessions = () =>
+  run(bundled, ["list-sessions", "-F", "#{session_name}"]).trim().split("\n").sort();
+const RESUME = "claude --resume 0f3c9a2e-1111-4222-8333-944455556666";
+/** How often the agent's conversation was opened: its line is typed into the pane once. */
+const opened = () =>
+  run(bundled, ["list-panes", "-a", "-F", "#{pane_id}"])
+    .trim()
+    .split("\n")
+    .map((id) => run(bundled, ["capture-pane", "-p", "-J", "-t", id]).split(RESUME).length - 1)
+    .reduce((sum, times) => sum + Math.min(times, 1), 0);
+
+for (const [what, line] of [
+  ["a session of the config", "new-session -d -s api"],
+  ["one with a program and a window name", "new-session -s api -n mine 'sleep 600'"],
+] as const)
+  it.skipIf(!ready)(
+    `gives a saved session its name back from ${what}`,
+    async () => {
+      const before = shape();
+      conf(`${line}\nnew-session -d -s notes\nnew-session -d -s extra\nset -g status 2\n`);
+      const result = upgrade("--yes", "--end-running-agents");
+      expect(result.status, result.message).toBe("upgraded");
+      // A session of the config that has no saved one stays.
+      expect(sessions()).toEqual(["api", "extra", "notes"]);
+      run(bundled, ["kill-session", "-t", "=extra"]);
+      expect(shape()).toEqual(before);
+      await vi.waitFor(() => expect(opened()).toBe(1), WAIT);
+
+      // The printed line starts the server with that config as well.
+      run(bundled, ["kill-server"]);
+      const again = paste(`tmux-ide ${restoreArgs("--resume-agents").join(" ")}`);
+      expect(again, again.text).toMatchObject({ code: 0 });
+      run(bundled, ["kill-session", "-t", "=extra"]);
+      expect(shape()).toEqual(before);
+      expect(run(bundled, ["show-options", "-gv", "status"]).trim()).toBe("2");
+    },
+    LIVE_TIMEOUT_MS,
+  );
+
+/** The other session `api` was not ended, and the printed line keeps it under another name. */
+async function expectKept(result: { message?: string; code?: number | null }, before: string[]) {
+  const pids = (session: string) =>
+    run(bundled, ["list-panes", "-s", "-t", `=${session}`, "-F", "#{pane_pid}"]);
+  const other = pids("api");
+  expect(result.message).toMatch(/session api on this server is not the saved one/u);
+  const line = /To bring the saved api back and keep api as api-2, run: (.+)$/u.exec(
+    result.message!,
+  )?.[1];
+  expect(line, result.message).toBeDefined();
+  // Without the renames the line changes nothing and says so.
+  const bare = paste(line!.slice(line!.indexOf("tmux-ide restore")));
+  expect(bare.code, bare.text).toBe(1);
+  expect(bare.text).toMatch(/session api on this server is not the saved one/u);
+  expect(bare.text).toContain(line);
+  expect(pids("api")).toBe(other);
+
+  const repaired = paste(line!);
+  expect(repaired.code, repaired.text).toBe(0);
+  expect(pids("api-2")).toBe(other);
+  run(bundled, ["kill-session", "-t", "=api-2"]);
+  expect(shape()).toEqual(before);
+}
+
+for (const [who, prefix] of [
+  ["a plugin", "run-shell"],
+  ["a plugin in the background", "run-shell -b"],
+])
+  it.skipIf(!ready)(
+    `never ends a session that ${who} started, and says how to get the saved one back`,
+    async () => {
+      const before = shape();
+      conf(`${prefix} "'${stock}' -S '${socket}' new-session -d -s api 'sleep 600'"\n`);
+      const result = upgrade("--yes", "--end-running-agents");
+      expect(result).toMatchObject({ code: 1, status: "failed" });
+      await expectKept(result, before);
+    },
+    LIVE_TIMEOUT_MS,
+  );
+
+it.skipIf(!ready)(
+  "never ends a session of a server that something else started",
+  async () => {
+    const before = shape();
+    conf("new-session -d -s api\n");
+    const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+    const snapshotPath = join(dir, "snapshot.json");
+    writeFileSync(snapshotPath, JSON.stringify(io.collect(bundled, socket)));
+    const server = { ...io.identify(bundled)!, host: "h", features: "stock" as const };
+    const kill = io.kill.bind(io);
+    io.kill = (client, target) => {
+      kill(client, target);
+      expect(io.serverGone(client, socket)).toBe(true);
+      run(stock, ["new-session", "-d", "-s", "zz-other"]);
+      expect(sessions()).toEqual(["api", "zz-other"]);
+    };
+    const work = { server, client: bundled, snapshotPath, resumeAgents: false };
+    const result = await finishUpgrade(io, work);
+    expect(result).toMatchObject({ status: "failed", restored: ["notes"], failed: ["api"] });
+    const left = () => shape().filter((line) => !line.startsWith("zz-other "));
+    run(bundled, ["kill-session", "-t", "=zz-other"]);
+    expect(left()).not.toEqual(before);
+    await expectKept(result, before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+/**
+ * The background worker as its own process, on a tmux that runs `trap` once,
+ * when the third window is made. There, $PPID is the worker.
+ */
+async function workerWith(trap: string) {
+  growOldServer();
+  const before = [shapeUnnumbered(), windows()];
+  const once = join(dir, "trapped");
+  const client = trapped(`[ -e '${once}' ] || { : > '${once}'; ${trap}; }`);
+  const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+  const folder = join(dir, "state", "upgrades", "t");
+  mkdirSync(folder, { recursive: true });
+  const snapshotPath = join(folder, "snapshot.json");
+  writeFileSync(snapshotPath, JSON.stringify(io.collect(bundled, socket)));
+  const server = { ...io.identify(bundled)!, host: "h", features: "stock" as const };
+  const state = join(folder, "worker.json");
+  writeFileSync(state, JSON.stringify({ server, client, snapshotPath, resumeAgents: true }));
+  const worker = spawn(process.execPath, [cliPath, "servers", "upgrade", "--continue", state], {
+    cwd: dir,
+    env,
+    stdio: "ignore",
+  });
+  onTestFinished(() => void worker.kill("SIGKILL"));
+  const exited = new Promise<number | null>((resolve) => worker.on("exit", resolve));
+  await vi.waitFor(() => expect(existsSync(once)).toBe(true), WAIT);
+  return { before, worker, exited, now: () => [shapeUnnumbered(), windows()] };
+}
+
+for (const signal of ["HUP", "INT", "TERM"])
+  it.skipIf(!ready)(
+    `finishes the restore when the worker itself gets SIG${signal} halfway`,
+    async () => {
+      const { before, exited, now } = await workerWith(`kill -${signal} $PPID`);
+      expect(await exited).toBe(0);
+      expect(now()).toEqual(before);
+    },
+    LIVE_TIMEOUT_MS,
+  );
+
+it.skipIf(!ready)(
+  "finishes with the printed line what a killed worker left half built",
+  async () => {
+    const { before, exited, now } = await workerWith("kill -9 $PPID; sleep .3; exit 1");
+    await exited;
+    expect(now()).not.toEqual(before);
+    const line = `tmux-ide ${restoreArgs("--resume-agents").join(" ")}`;
+    const first = paste(line);
+    expect(first.code, first.text).toBe(0);
+    expect(now()).toEqual(before);
+    await vi.waitFor(() => expect(opened()).toBe(1), WAIT);
+    // Again: everything is there, so nothing is touched.
+    const pids = run(bundled, ["list-panes", "-a", "-F", "#{pane_pid}"]);
+    const again = paste(line);
+    expect(again.code, again.text).toBe(0);
+    expect(again.text).toMatch(/skipped api, notes \(already running\)/u);
+    expect(run(bundled, ["list-panes", "-a", "-F", "#{pane_pid}"])).toBe(pids);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+const programs = () =>
+  run(bundled, ["list-panes", "-s", "-t", "=api", "-F", "#{pane_pid} #{pane_current_command}"]);
+const USES = {
+  "runs something in": async () => {
+    run(bundled, ["send-keys", "-t", "api:", "sleep 600", "Enter"]);
+    await vi.waitFor(() => expect(programs()).toMatch(/ sleep$/mu), WAIT);
+  },
+  // And left it again: what was typed there can't be seen any more.
+  opened: async () => {
+    const seen = () =>
+      run(bundled, ["display-message", "-p", "-t", "api:", "#{session_last_attached}"]);
+    const client = spawn(bundled, ["-S", socket, "-C", "attach-session", "-t", "=api"], { env });
+    const left = new Promise((resolve) => client.on("exit", resolve));
+    await vi.waitFor(() => expect(seen().trim()).not.toBe(""), WAIT);
+    client.stdin.end();
+    await left;
+  },
+};
+for (const [use, start] of Object.entries(USES))
+  it.skipIf(!ready)(
+    `keeps a half-built session that someone ${use}, names it and exits 1`,
+    async () => {
+      const { before, exited, now } = await workerWith("kill -9 $PPID; sleep .3; exit 1");
+      await exited;
+      await start();
+      const kept = programs();
+      const line = `tmux-ide ${restoreArgs().join(" ")}`;
+      const refused = paste(line);
+      expect(refused.code, refused.text).toBe(1);
+      expect(refused.text).toMatch(/session api is only partly rebuilt/u);
+      expect(refused.text).not.toMatch(/skipped api/u);
+      expect(programs()).toBe(kept);
+      // It says what to end; after that the same line brings it back.
+      const end = /end it first \((.+)\)\./u.exec(refused.text)?.[1];
+      const repaired = paste(`${end} && ${line}`);
+      expect(repaired.code, repaired.text).toBe(0);
+      expect(now()).toEqual(before);
+    },
+    LIVE_TIMEOUT_MS,
+  );
+
+it.skipIf(!ready)(
+  "leaves the sessions to a worker that is still at it",
+  async () => {
+    const { before, worker, exited, now } = await workerWith("kill -STOP $PPID");
+    const line = `tmux-ide ${restoreArgs().join(" ")}`;
+    const panes = () =>
+      run(bundled, ["list-panes", "-a", "-F", "#{session_name} #{window_id} #{pane_pid}"]);
+    const half = panes();
+    const refused = paste(line);
+    expect(refused.code, refused.text).toBe(1);
+    expect(refused.text).toContain(`Process ${worker.pid} is still rebuilding api`);
+    expect(panes()).toBe(half);
+    worker.kill("SIGCONT");
+    expect(await exited).toBe(0);
+    expect(now()).toEqual(before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "rebuilds on the named server only, also while another one runs on the default socket",
+  () => {
+    const before = shape();
+    expect(upgrade("--yes", "--end-running-agents").status).toBe("upgraded");
+    run(bundled, ["kill-server"]);
+    const named = socket;
+    socket = join(dir, `tmux-${process.getuid!()}`, "default");
+    mkdirSync(dirname(socket), { mode: 0o700, recursive: true });
+    run(stock, ["-f", "/dev/null", "new-session", "-d", "-s", "api", "-n", "mine", "sleep 600"]);
+    const mine = shape();
+    socket = named;
+    const result = paste(`tmux-ide ${restoreArgs().join(" ")}`);
+    expect(result.code, result.text).toBe(0);
+    expect(shape()).toEqual(before);
+    socket = join(dir, `tmux-${process.getuid!()}`, "default");
+    expect(shape()).toEqual(mine);
+    socket = named;
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "compares what runs with the snapshot when the printed line is run later",
+  () => {
+    const before = shape();
+    // The old server still runs: these are the saved sessions, nothing is missing.
+    expect(upgrade().status).toBe("preview");
+    const line = () => paste(`tmux-ide ${restoreArgs().join(" ")}`);
+    const early = line();
+    expect(early.code, early.text).toBe(0);
+    expect(shape()).toEqual(before);
+
+    rmSync(join(dir, "state", "upgrades"), { recursive: true });
+    expect(upgrade("--yes", "--end-running-agents").status).toBe("upgraded");
+    run(bundled, ["kill-pane", "-t", "api:code.1"]);
+    const late = line();
+    expect(late.code, late.text).toBe(1);
+    expect(late.text).toMatch(/session api came back with 1 panes, the snapshot has 2/u);
+    expect(sessions()).toEqual(["api", "notes"]);
   },
   LIVE_TIMEOUT_MS,
 );

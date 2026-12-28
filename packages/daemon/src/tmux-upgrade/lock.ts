@@ -28,6 +28,17 @@ export function processStart(pid: number): string {
 
 const ticketName = (pid: number, start: string) => `${pid}-${start.replace(/\W+/gu, "_")}`;
 
+/** Names this very process, not a later one with the same pid. */
+export const processTicket = (pid: number) => ticketName(pid, processStart(pid));
+
+/** Whether the process of this ticket still runs. */
+export function ticketRuns(ticket: string): boolean {
+  const pid = Number.parseInt(ticket, 10);
+  if (!(pid > 0)) return false;
+  const start = processStart(pid);
+  return start !== "" && ticketName(pid, start) === ticket;
+}
+
 /** The same folder for every spelling of a socket's path, also while it is gone. */
 function lockFolder(home: string, socket: string): string {
   let parent = dirname(socket);
@@ -54,7 +65,7 @@ export function takeUpgradeLock(home: string, socket: string): UpgradeLock | { h
   const folder = lockFolder(home, socket);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const share = (pid: number) => {
-    const name = ticketName(pid, processStart(pid));
+    const name = processTicket(pid);
     writeFileSync(join(folder, name), "", { mode: 0o600 });
     return name;
   };
@@ -63,10 +74,9 @@ export function takeUpgradeLock(home: string, socket: string): UpgradeLock | { h
   const release = () => drop(mine);
   for (const name of readdirSync(folder)) {
     if (name === mine) continue;
-    const pid = Number.parseInt(name, 10);
-    if (pid > 0 && ticketName(pid, processStart(pid)) === name) {
+    if (ticketRuns(name)) {
       release();
-      return { heldBy: pid };
+      return { heldBy: Number.parseInt(name, 10) };
     }
     drop(name);
   }

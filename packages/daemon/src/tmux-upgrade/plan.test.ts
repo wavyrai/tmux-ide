@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { sameShape } from "../restore-shape.ts";
 import type { FleetSnapshot, PaneSnapshot } from "../tui/chrome/snapshot.ts";
 import {
   buildUpgradePlan,
   confirmation,
   coverage,
   renderPlan,
-  sameShape,
   agentTurnState,
   atRisk,
   IDLE_STALE_SECONDS,

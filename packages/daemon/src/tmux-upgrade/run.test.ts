@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
 import type { ServerFeatures } from "../lib/tmux-server-features.ts";
+import { retryCommand } from "../restore-marks.ts";
 import type { EndingPane } from "./plan.ts";
 import {
   finishUpgrade,
-  retryCommand,
   upgradeServer,
   type RestoreCounts,
   type ServerFacts,
@@ -702,6 +702,29 @@ describe("the trial run (#1138)", () => {
     expect(result.message).toMatch(/window api:0 lost its layout/);
     expect(result.message).toMatch(/To rebuild api from the snapshot, end it first/);
     expect(f.calls.filter((call) => call.startsWith("restore"))).toHaveLength(1);
+  });
+});
+
+describe("a session that is not the saved one (#1138)", () => {
+  it("fails, and prints a line that renames it and restores", async () => {
+    const f = fake();
+    const api = "session api on this server is not the saved one";
+    f.set({ restores: [{ restored: [], failed: ["api"], others: ["api"], problems: [api] }] });
+    const result = await upgradeServer(f.io, YES);
+    expect(result).toMatchObject({ status: "failed", restored: [], failed: ["api"] });
+    expect(result.message).toContain(api);
+    expect(result.message).toContain(
+      `run: ${BUNDLED} -S ${SOCKET} rename-session -t '=api' api-2 && tmux-ide restore --from `,
+    );
+    expect(result.message).not.toMatch(/end it first/u);
+  });
+
+  it("tells the io that the server ends now, before it ends", async () => {
+    const f = fake();
+    f.io.beforeKill = () => void f.calls.push("before kill");
+    await upgradeServer(f.io, YES);
+    const kill = f.calls.findIndex((call) => call.startsWith("kill"));
+    expect(f.calls[kill - 1]).toBe("before kill");
   });
 });
 
