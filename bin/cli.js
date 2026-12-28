@@ -28519,17 +28519,25 @@ var init_agent_lifecycle = __esm({
 async function respawnPaneHeld(run, paneId, respawn) {
   const held = /* @__PURE__ */ new Map();
   for (let look = 0; look < 3; look += 1) {
-    const found = [...await clientsShowing(run, paneId)].filter(([client]) => !held.has(client));
-    if (found.length === 0) break;
-    for (const [client, hold] of found) {
+    let added = false;
+    for (const { name, hold, shows } of await controlClients(run, paneId)) {
+      if (held.has(name)) {
+        if (shows && held.get(name) === null) held.set(name, "continue");
+        continue;
+      }
+      const state = shows ? hold : "pause";
       try {
-        await run(outputArgs(client, paneId, hold));
-        held.set(client, hold);
+        await run(outputArgs(name, paneId, state));
+        held.set(name, shows ? RELEASE[state] : null);
+        added = true;
       } catch {
       }
     }
+    if (!added) break;
   }
-  const releases = [...held].map(([client, hold]) => outputArgs(client, paneId, RELEASE[hold]));
+  const releases = [...held].flatMap(
+    ([name, state]) => state ? [outputArgs(name, paneId, state)] : []
+  );
   try {
     await run([...respawn, ...releases.flatMap((args) => [";", ...args])]);
   } catch (error) {
@@ -28542,8 +28550,7 @@ async function respawnPaneHeld(run, paneId, respawn) {
     throw error;
   }
 }
-async function clientsShowing(run, paneId) {
-  const clients = /* @__PURE__ */ new Map();
+async function controlClients(run, paneId) {
   try {
     const panes = await run(["list-panes", "-a", "-F", "#{pane_id} #{session_id}"]);
     const sessions = new Set(
@@ -28552,13 +28559,13 @@ async function clientsShowing(run, paneId) {
         return pane === paneId && session ? [session] : [];
       })
     );
-    for (const line of (await run(["list-clients", "-F", CLIENTS])).split("\n")) {
-      const [, session, hold, client] = CONTROL_CLIENT.exec(line.trim()) ?? [];
-      if (client && sessions.has(session)) clients.set(client, hold);
-    }
+    return (await run(["list-clients", "-F", CLIENTS])).split("\n").flatMap((line) => {
+      const [, session, hold, name] = CONTROL_CLIENT.exec(line.trim()) ?? [];
+      return name ? [{ name, hold, shows: sessions.has(session) }] : [];
+    });
   } catch {
+    return [];
   }
-  return clients;
 }
 var RELEASE, CLIENTS, CONTROL_CLIENT, outputArgs;
 var init_respawn_pane_held = __esm({

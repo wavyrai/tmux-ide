@@ -12,9 +12,12 @@
  * new program prints is missed. What the old program still had queued is
  * dropped, as the fixed tmux does.
  *
- * Only clients whose session shows the pane are held. Turning the output on
- * gives a client a read position, and tmux keeps everything after it: for a
- * client that never reads the pane, that is all the pane will ever print.
+ * A client whose session doesn't show the pane can have a read position too:
+ * from before the pane or its window moved, or before the client went to
+ * another session. tmux doesn't tell, so each of those is paused, and stays so:
+ * a paused client has no read position. Turned on again, it would get one, and
+ * tmux would keep all the pane ever prints for a client that never reads it.
+ * The daemon continues a pane as soon as somebody opens it.
  */
 type TmuxRun = (args: readonly string[]) => string | Promise<string>;
 
@@ -38,27 +41,43 @@ const outputArgs = (client: string, paneId: string, state: string) => [
   `${paneId}:${state}`,
 ];
 
+interface ControlClient {
+  readonly name: string;
+  readonly hold: Hold;
+  /** Whether its session has the pane. */
+  readonly shows: boolean;
+}
+
 /** Runs `respawn` (a `respawn-pane` argv for `paneId`); throws when tmux refuses it. */
 export async function respawnPaneHeld(
   run: TmuxRun,
   paneId: string,
   respawn: readonly string[],
 ): Promise<void> {
-  const held = new Map<string, Hold>();
+  /** Each held client, with what turns its output on; null for one that stays paused. */
+  const held = new Map<string, "on" | "continue" | null>();
   // Looks again after holding: a client may have come to the pane meanwhile.
   for (let look = 0; look < 3; look += 1) {
-    const found = [...(await clientsShowing(run, paneId))].filter(([client]) => !held.has(client));
-    if (found.length === 0) break;
-    for (const [client, hold] of found) {
+    let added = false;
+    for (const { name, hold, shows } of await controlClients(run, paneId)) {
+      if (held.has(name)) {
+        if (shows && held.get(name) === null) held.set(name, "continue");
+        continue;
+      }
+      const state = shows ? hold : "pause";
       try {
-        await run(outputArgs(client, paneId, hold));
-        held.set(client, hold);
+        await run(outputArgs(name, paneId, state));
+        held.set(name, shows ? RELEASE[state] : null);
+        added = true;
       } catch {
         // The client has gone, or this tmux can't hold a pane's output.
       }
     }
+    if (!added) break;
   }
-  const releases = [...held].map(([client, hold]) => outputArgs(client, paneId, RELEASE[hold]));
+  const releases = [...held].flatMap(([name, state]) =>
+    state ? [outputArgs(name, paneId, state)] : [],
+  );
   try {
     await run([...respawn, ...releases.flatMap((args) => [";", ...args])]);
   } catch (error) {
@@ -74,9 +93,7 @@ export async function respawnPaneHeld(
   }
 }
 
-/** The control clients whose session has the pane, each with the way to hold it. */
-async function clientsShowing(run: TmuxRun, paneId: string): Promise<Map<string, Hold>> {
-  const clients = new Map<string, Hold>();
+async function controlClients(run: TmuxRun, paneId: string): Promise<ControlClient[]> {
   try {
     // A window linked into several sessions is listed once for each.
     const panes = await run(["list-panes", "-a", "-F", "#{pane_id} #{session_id}"]);
@@ -86,12 +103,12 @@ async function clientsShowing(run: TmuxRun, paneId: string): Promise<Map<string,
         return pane === paneId && session ? [session] : [];
       }),
     );
-    for (const line of (await run(["list-clients", "-F", CLIENTS])).split("\n")) {
-      const [, session, hold, client] = CONTROL_CLIENT.exec(line.trim()) ?? [];
-      if (client && sessions.has(session!)) clients.set(client, hold as Hold);
-    }
+    return (await run(["list-clients", "-F", CLIENTS])).split("\n").flatMap((line) => {
+      const [, session, hold, name] = CONTROL_CLIENT.exec(line.trim()) ?? [];
+      return name ? [{ name, hold: hold as Hold, shows: sessions.has(session!) }] : [];
+    });
   } catch {
     // Without a list nobody is held.
+    return [];
   }
-  return clients;
 }

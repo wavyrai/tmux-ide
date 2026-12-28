@@ -23,7 +23,11 @@ describe.skipIf(!hasTmux)("respawnPaneHeld on a real server", () => {
   const env = { ...process.env, TMUX: "" };
   const server = () => ["-S", join(root, "sock"), "-f", "/dev/null"];
   const tmux = (args: readonly string[]) =>
-    execFileSync("tmux", [...server(), ...args], { encoding: "utf8", env, stdio: "pipe" }).trim();
+    execFileSync("tmux", [...server(), ...args], {
+      ...{ encoding: "utf8", env, stdio: "pipe" },
+      // A server with a broken read position can also spin instead of end.
+      timeout: 5_000,
+    }).trim();
   const attach = (session: string, flags: readonly string[] = []) => {
     const client = spawn("tmux", [...server(), "-C", "attach-session", "-t", session, ...flags], {
       env,
@@ -58,6 +62,20 @@ describe.skipIf(!hasTmux)("respawnPaneHeld on a real server", () => {
   const megabytes = () =>
     Number(execFileSync("ps", ["-o", "rss=", "-p", pid], { encoding: "utf8" })) / 1024;
 
+  /**
+   * What the server keeps for a client that never reads the pane grows without
+   * end. A client that is behind for a moment makes it grow for a moment.
+   */
+  const staysTheSameSize = async () => {
+    const grown: number[] = [];
+    while (grown.length < 6 && !grown.some((size) => size < 3)) {
+      const before = megabytes();
+      await wait(2_000);
+      grown.push(megabytes() - before);
+    }
+    expect(Math.min(...grown)).toBeLessThan(3);
+  };
+
   beforeEach(() => {
     root = mkdtempSync("/tmp/tmi-held-");
     clients = [];
@@ -67,7 +85,12 @@ describe.skipIf(!hasTmux)("respawnPaneHeld on a real server", () => {
     tmux(["new-session", "-d", "-s", "other", "exec sleep 600"]);
   });
   afterEach(() => {
-    spawnSync("tmux", [...server(), "kill-server"], { env });
+    spawnSync("tmux", [...server(), "kill-server"], { env, timeout: 5_000 });
+    try {
+      process.kill(Number(pid), "SIGKILL");
+    } catch {
+      // It has ended.
+    }
     for (const client of clients) client.kill("SIGKILL");
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
@@ -93,10 +116,7 @@ describe.skipIf(!hasTmux)("respawnPaneHeld on a real server", () => {
     await reader("other");
     await relaunch(STEADY);
     await wait(1_000);
-    const before = megabytes();
-    await wait(5_000);
-    // Stays the same; grows by some 40 MB when a client of `other` is held too.
-    expect(megabytes() - before).toBeLessThan(10);
+    await staysTheSameSize();
     alive();
   }, 30_000);
 
@@ -112,6 +132,48 @@ describe.skipIf(!hasTmux)("respawnPaneHeld on a real server", () => {
     await relaunch(SPEAKS);
     await expect.poll(there.heard, { timeout: 5_000 }).toContain("the-new-program");
   }, 30_000);
+
+  // The client keeps its read position in the pane that its session showed.
+  for (const [what, part] of [
+    [
+      "its window has moved to another session",
+      () => tmux(["move-window", "-s", "a:0", "-t", "other:7"]),
+    ],
+    [
+      "it has been joined to a window elsewhere",
+      () => tmux(["join-pane", "-d", "-s", pane, "-t", "other:0"]),
+    ],
+    [
+      "a client has gone to another session",
+      (name: string) => tmux(["switch-client", "-c", name, "-t", "other"]),
+    ],
+  ] as const)
+    it(`keeps the server when a pane is relaunched after ${what}`, async () => {
+      tmux(["new-window", "-d", "-t", "a:", "exec sleep 600"]);
+      const lines = "while :; do echo a line; sleep .05; done";
+      await relaunch(lines);
+      const [left, stays] = [await reader("a", PAUSES), await reader("a")];
+      const name = tmux(["list-clients", "-F", "#{client_flags} #{client_name}"])
+        .split("\n")
+        .find((line) => line.includes("pause-after"))!
+        .split(" ")[1]!;
+      await expect.poll(left.heard).toContain("a line");
+      await expect.poll(stays.heard).toContain("a line");
+      part(name);
+      await wait(300);
+      const there = await reader("other", PAUSES);
+      for (let turn = 0; turn < 5; turn += 1) {
+        await relaunch(turn < 4 ? lines : STEADY);
+        await wait(250);
+        alive();
+      }
+      // Who shows the pane still gets it.
+      const shows = what.startsWith("a client") ? stays : there;
+      await expect.poll(shows.heard, { timeout: 5_000 }).toContain("a line of output");
+      await wait(1_000);
+      await staysTheSameSize();
+      alive();
+    }, 30_000);
 
   it("leaves a pane off or paused for a client that had it so", async () => {
     const off = await reader("a");
