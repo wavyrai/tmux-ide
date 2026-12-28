@@ -128,6 +128,61 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
   const windowNames = (): string[] =>
     tmux(["list-windows", "-t", `=${sessionName}`, "-F", "#{window_name}"]).split("\n");
 
+  // tmux reads a bare `=name` as the session `name`, so only a finished target
+  // tells these two apart.
+  it.each([
+    ["one whose name begins the same", (name: string) => name, (name: string) => `${name}-long`],
+    ["one that a bare target means", (name: string) => `=${name}`, (name: string) => name],
+  ])("a split changes the environment of its own session, not of %s", async (_, ours, others) => {
+    const plain = sessionName;
+    const own = ours(plain);
+    const neighbour = others(plain);
+    if (own !== plain) tmux(["rename-session", "-t", `=${plain}:`, own]);
+    sessionName = own;
+    try {
+      tmux(["new-session", "-d", "-s", neighbour, HOLD]);
+      const environment = (name: string) => tmux(["show-environment", "-t", `=${name}:`]);
+      for (const name of [own, neighbour])
+        for (const [key, value] of [
+          ["NO_COLOR", "1"],
+          ["COLORTERM", "none"],
+          ["COLORFGBG", "none"],
+        ] as const)
+          tmux(["set-environment", "-t", `=${name}:`, key, value]);
+      const before = environment(neighbour);
+      registry = new WorkspaceRegistry({ dir: join(root, "renamed"), listSessions: () => [own] });
+      registry.add({ name: "live", sessionName: own, projectDir: root });
+      authority = new WorkspaceMultiplexerAuthority({
+        daemonInstanceId: DAEMON_ID,
+        registry,
+        io: { runTmux: tmux, canonicalProjectDir: () => root },
+      });
+      authority.adoptPaneInventory([
+        {
+          sessionName: own,
+          runtimePaneId: tmux(["list-panes", "-t", editorWindow, "-F", "#{pane_id}"]),
+          windowId: editorWindow,
+          semanticPaneId: "pane.editor",
+        },
+      ]);
+
+      await mutate({
+        verb: "workspace.window.split",
+        semanticPaneId: "pane.editor",
+        direction: "right",
+        displayTitle: "Logs",
+      });
+
+      expect(environment(neighbour)).toBe(before);
+      expect(environment(own).split("\n")).toEqual(
+        expect.arrayContaining(["-NO_COLOR", "COLORTERM=truecolor", "COLORFGBG=15;0"]),
+      );
+    } finally {
+      tmux(["kill-session", "-t", `=${neighbour}:`]);
+      rmSync(join(root, "renamed"), { recursive: true, force: true });
+    }
+  });
+
   it("splits a window right and the new pane carries a working stamp", async () => {
     tmux(["set-environment", "-g", "NO_COLOR", "1"]);
     tmux(["set-environment", "-t", `=${sessionName}`, "NO_COLOR", "1"]);
