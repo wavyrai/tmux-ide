@@ -142,6 +142,8 @@ interface RuntimeIdentity {
   readonly sessionId: string;
   readonly paneId: string;
   readonly windowId: string;
+  /** A pane or window made since the opening has no id of ours yet. */
+  readonly unstamped: boolean;
 }
 
 interface PaneRecord {
@@ -315,6 +317,7 @@ function parseCreatedRuntime(output: string, sessionName: string): RuntimeIdenti
     sessionId: match[1]!,
     paneId: match[2]!,
     windowId: match[3]!,
+    unstamped: false,
   };
 }
 
@@ -390,6 +393,7 @@ export class WorkspaceOpenAuthority {
   readonly #maxPendingOperations: number;
   #tail: Promise<void> = Promise.resolve();
   #pendingOperations = 0;
+  readonly #stampPanes: ((sessionName: string) => Promise<void>) | null;
   #disposed = false;
   #disposePromise: Promise<void> | null = null;
 
@@ -402,6 +406,12 @@ export class WorkspaceOpenAuthority {
     tmuxAuthority?: WorkspacePaneTmuxAuthority;
     /** The tmux server to open in, asked once for each operation. Without it, always `runTmux`. */
     server?: () => Promise<WorkspaceOpenIo["runTmux"]>;
+    /**
+     * Gives every pane and window of a registered session that has no id of
+     * ours one, and leaves the others alone. Without it, a project with such
+     * a pane is refused.
+     */
+    stampPanes?: (sessionName: string) => Promise<void>;
   }) {
     this.#daemonInstanceId = options.daemonInstanceId;
     this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
@@ -410,6 +420,7 @@ export class WorkspaceOpenAuthority {
       options.io?.runTmux ??
       createPinnedWorkspaceTmuxRunner(options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority());
     this.#runTmux = runTmux;
+    this.#stampPanes = options.stampPanes ?? null;
     this.#server = options.server ?? (() => runTmux);
     this.#maxOperations = boundedAuthorityLimit(options.maxOperations, MAX_OPERATIONS);
     this.#maxPendingOperations = boundedAuthorityLimit(
@@ -540,6 +551,8 @@ export class WorkspaceOpenAuthority {
           });
         }
       }
+
+      await this.#stampLaterPanes(request.operationId, runtime);
 
       const result = WorkspaceOpenMutationResultSchemaZ.parse({
         operationId: request.operationId,
@@ -683,9 +696,13 @@ export class WorkspaceOpenAuthority {
         sessionWindowCount: pane.sessionWindowCount,
       })),
     );
+    // Attaching needs an id on every pane, and a split or a new window of tmux
+    // has none: `#stampLaterPanes` gives it one.
+    const unstamped =
+      catalog.missingSemanticStamp || panes.some((pane) => pane.semanticWindowId === "");
     if (
       catalog.invalidRuntimeProof ||
-      catalog.missingSemanticStamp ||
+      (catalog.missingSemanticStamp && !this.#stampPanes) ||
       catalog.duplicateSemanticStamp ||
       catalog.duplicateRuntimePaneBinding
     ) {
@@ -725,24 +742,17 @@ export class WorkspaceOpenAuthority {
     const initialWindows = [...windows.values()].filter(
       (rows) => rows[0]!.semanticWindowId === identity.initialWindowId,
     );
-    const initialRows = initialWindows[0];
-    if (
-      initialWindows.length !== 1 ||
-      !initialRows ||
-      initialRows.length !== 1 ||
-      initialRows[0]!.windowPaneCount !== 1
-    ) {
+    if (initialWindows.length !== 1) {
       throw new WorkspaceOpenError("workspace_resource_changed", {
         workspaceName: identity.workspaceName,
         reason: "initial_window_topology_changed",
       });
     }
-    const initial = initialRows[0]!;
-    if (
-      initial.semanticPaneId !== identity.initialPaneId ||
-      initial.type !== "shell" ||
-      initial.role !== "shell"
-    ) {
+    // The window may have been split since: the first pane is still in it.
+    const initial = initialWindows[0]!.find(
+      (pane) => pane.semanticPaneId === identity.initialPaneId,
+    );
+    if (!initial || initial.type !== "shell" || initial.role !== "shell") {
       throw new WorkspaceOpenError("workspace_resource_changed", {
         workspaceName: identity.workspaceName,
         reason: "initial_pane_metadata_changed",
@@ -753,6 +763,7 @@ export class WorkspaceOpenAuthority {
       sessionId: session.sessionId,
       paneId: initial.paneId,
       windowId: initial.windowId,
+      unstamped,
     };
   }
 
@@ -900,11 +911,25 @@ export class WorkspaceOpenAuthority {
     }
   }
 
-  #replay(
+  async #stampLaterPanes(operationId: string, runtime: RuntimeIdentity): Promise<void> {
+    if (!runtime.unstamped || !this.#stampPanes) return;
+    try {
+      await this.#stampPanes(runtime.sessionName);
+    } catch (cause) {
+      throw new WorkspaceOpenError(
+        "workspace_resource_changed",
+        { operationId, reason: "later_panes_not_stamped" },
+        cause,
+      );
+    }
+    this.#assertActive(operationId);
+  }
+
+  async #replay(
     existing: OperationRecord,
     request: WorkspaceOpenMutationRequest,
     fingerprint: string,
-  ): WorkspaceOpenMutationResult {
+  ): Promise<WorkspaceOpenMutationResult> {
     if (existing.fingerprint !== fingerprint) {
       throw new WorkspaceOpenError("operation_conflict", { operationId: request.operationId });
     }
@@ -951,6 +976,7 @@ export class WorkspaceOpenAuthority {
         operationId: request.operationId,
       });
     }
+    await this.#stampLaterPanes(request.operationId, runtime);
     return WorkspaceOpenMutationResultSchemaZ.parse({
       ...existing.result,
       outcome: "replayed",
