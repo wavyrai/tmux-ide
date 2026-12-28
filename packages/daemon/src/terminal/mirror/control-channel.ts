@@ -1,3 +1,4 @@
+import { exactName } from "@tmux-ide/tmux-bridge/session-target";
 import { TEXT_REPLY_STUCK, TextReplyEnd, watchTextReplyEnd } from "./text-reply-end.ts";
 import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
 /**
@@ -1371,7 +1372,7 @@ export function mirrorControlAttachArgs(
   const attach = [
     "attach",
     "-t",
-    options.session,
+    exactName(options.session),
     "-f",
     `ignore-size,pause-after=${pauseAfterSeconds},active-pane`,
   ];

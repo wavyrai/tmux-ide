@@ -165,18 +165,18 @@ class FakeTmux {
     const [command] = args;
     switch (command) {
       case "has-session": {
-        if (!this.alive || args[2] !== `=${this.sessionName}`) throw new Error("no such session");
+        if (!this.alive || args[2] !== `=${this.sessionName}:`) throw new Error("no such session");
         return "";
       }
       case "kill-session": {
-        if (!this.alive || args[2] !== `=${this.sessionName}`) throw new Error("no such session");
+        if (!this.alive || args[2] !== `=${this.sessionName}:`) throw new Error("no such session");
         this.alive = false;
         this.windows = [];
         this.panes = [];
         return "";
       }
       case "rename-session": {
-        if (args[2] !== `=${this.sessionName}`) throw new Error("no such session");
+        if (args[2] !== `=${this.sessionName}:`) throw new Error("no such session");
         this.sessionName = args[3]!.replaceAll("##", "#");
         return "";
       }
@@ -185,7 +185,7 @@ class FakeTmux {
         return "";
       }
       case "list-panes": {
-        if (args[1] !== "-s" || args[2] !== "-t" || args[3] !== `=${this.sessionName}`) {
+        if (args[1] !== "-s" || args[2] !== "-t" || args[3] !== `=${this.sessionName}:`) {
           throw new Error("unsupported list-panes");
         }
         const fields = args[5]!.split("\t");
@@ -705,11 +705,11 @@ describe("the multiplexer authority", () => {
         "-c",
         dir,
       ]);
-      expect(tmux.calls).toContainEqual(["set-environment", "-r", "-t", "=work", "NO_COLOR"]);
+      expect(tmux.calls).toContainEqual(["set-environment", "-r", "-t", "=work:", "NO_COLOR"]);
       expect(tmux.calls).toContainEqual([
         "set-environment",
         "-t",
-        "=work",
+        "=work:",
         "COLORTERM",
         "truecolor",
       ]);

@@ -1,5 +1,6 @@
 import { literalArgument } from "./literal-argument.ts";
 import { runTmux } from "./runner.ts";
+import { exactTarget } from "./session-target.ts";
 
 export interface TmuxPaneInfo {
   index: number;
@@ -15,7 +16,7 @@ export function listPanes(session: string): TmuxPaneInfo[] {
       [
         "list-panes",
         "-t",
-        session,
+        exactTarget(runTmux, session),
         "-F",
         "#{pane_index}|#{pane_title}|#{pane_width}|#{pane_height}|#{pane_active}",
       ],

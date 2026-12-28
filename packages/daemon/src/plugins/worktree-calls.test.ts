@@ -10,7 +10,7 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 
 function deps(overrides: Partial<WorktreeCallDependencies> = {}) {
   const tmux = vi.fn(async (args: readonly string[]) => {
-    if (args[0] === "has-session" && args[2] === "=demo") return "";
+    if (args[0] === "has-session" && args[2] === "=demo:") return "";
     if (args[0] === "display-message" && args[3] === "=demo:")
       return "demo|/tmp/tmux-501/default,4242\n";
     throw new Error("can't find session");
@@ -47,7 +47,7 @@ describe("ide.worktree on the daemon", () => {
     expect(
       await worktreeCall("create", { session: "demo", branch: "fix/login-2", from: "main" }, d),
     ).toEqual({ branch: "fix-login", session: "repo@fix-login" });
-    expect(d.tmux).toHaveBeenCalledWith(["has-session", "-t", "=demo"]);
+    expect(d.tmux).toHaveBeenCalledWith(["has-session", "-t", "=demo:"]);
     const [args, env] = d.runCli.mock.calls[0]!;
     expect(args).toEqual([
       "worktree",
@@ -57,7 +57,7 @@ describe("ide.worktree on the daemon", () => {
       "main",
       "--plain",
       "--session",
-      "=demo:",
+      "demo",
       "--require-session",
       "--no-git-hooks",
       "--json",
@@ -69,7 +69,7 @@ describe("ide.worktree on the daemon", () => {
       "worktree",
       "list",
       "--session",
-      "=demo:",
+      "demo",
       "--require-session",
       "--no-git-hooks",
       "--json",
@@ -83,7 +83,7 @@ describe("ide.worktree on the daemon", () => {
       "remove",
       "old",
       "--session",
-      "=demo:",
+      "demo",
       "--require-session",
       "--no-git-hooks",
       "--json",
@@ -220,14 +220,14 @@ describe("ide.worktree against real tmux", () => {
         ]);
         const pid = (await tmux(["display-message", "-p", "-t", "=proj:", "#{pid}"])).trim();
         const missing = await cli(
-          ["worktree", "list", "--session", "=nope:", "--require-session", "--json"],
+          ["worktree", "list", "--session", "nope", "--require-session", "--json"],
           { ...process.env, TMUX: `${socket},${pid},0` },
         );
         expect(missing.code).not.toBe(0);
         expect(missing.stderr + missing.stdout).toMatch(/No tmux session/u);
         expect(missing.stdout).not.toContain('"worktrees"');
         const [args, env] = runCli.mock.calls[0] as unknown as [string[], NodeJS.ProcessEnv];
-        expect(args).toContain("=proj:");
+        expect(args).toContain("proj");
         expect(env.TMUX).toMatch(
           new RegExp(`^${socket.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")},\\d+,0$`, "u"),
         );

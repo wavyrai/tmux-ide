@@ -48,7 +48,7 @@ describe("retained control client attach policy", () => {
       "-C",
       "attach",
       "-t",
-      "alpha",
+      "=alpha:",
       "-f",
       "ignore-size,pause-after=2,active-pane",
     ]);

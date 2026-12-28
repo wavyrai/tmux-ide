@@ -1,3 +1,5 @@
+import { runTmux } from "@tmux-ide/tmux-bridge";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
 import { parseArgs } from "node:util";
 import { readFileSync, existsSync, statSync } from "node:fs";
@@ -65,10 +67,20 @@ function getPreviewFile(): string | null {
   if (!session) return null;
   try {
     return (
-      execFileSync("tmux", runtimeTmuxArgs(["show-option", "-t", session, "-v", "@preview_file"]), {
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim() || null
+      execFileSync(
+        "tmux",
+        runtimeTmuxArgs([
+          "show-option",
+          "-t",
+          exactTarget(runTmux, session),
+          "-v",
+          "@preview_file",
+        ]),
+        {
+          encoding: "utf-8",
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      ).trim() || null
     );
   } catch {
     return null;

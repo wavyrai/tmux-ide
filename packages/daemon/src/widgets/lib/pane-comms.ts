@@ -1,3 +1,4 @@
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { noInputMessage, PANE_NO_INPUT_FORMAT } from "../../lib/pane-no-input.ts";
 import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
@@ -47,7 +48,13 @@ export function listSessionPanes(session: string): PaneInfo[] {
     "#{@ide_type}",
   ].join("\t");
 
-  const output = tmux("list-panes", "-t", session, "-F", format);
+  let target: string;
+  try {
+    target = exactTarget((args) => tmux(...args), session);
+  } catch {
+    return []; // no session has exactly this name
+  }
+  const output = tmux("list-panes", "-t", target, "-F", format);
   if (!output) return [];
 
   return output
