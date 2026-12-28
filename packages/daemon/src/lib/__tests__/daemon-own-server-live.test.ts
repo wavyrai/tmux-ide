@@ -355,7 +355,10 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
         const note = join(root, "stopped-child");
         rmSync(note, { force: true });
         if (path.endsWith("launch")) own("kill-session", "-t", `=${NAME}`);
-        config(`sh -c 'trap "" TERM; echo $$ > ${note}; sleep 30' & sleep 30`);
+        // It takes a moment to end, so that the second Stop arrives before that.
+        config(
+          `trap 'sleep 0.5; exit 1' TERM; sh -c 'trap "" TERM; echo $$ > ${note}; sleep 30' & sleep 30`,
+        );
         try {
           const running = post(path, body);
           const child = await vi.waitFor(() => {
