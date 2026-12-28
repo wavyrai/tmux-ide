@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 
 import { createSemanticThemeSnapshot } from "../theme.ts";
 import { renderForTest, stableFrame } from "../testing/renderer-harness.test.ts";
+import { KeyboardRouteProvider, createKeyboardRouteOwner } from "../ui/keyboard-router.tsx";
 import { PaneActionMenu, type PaneMenuActionId } from "./pane-action-menu.tsx";
 import { PaneTitleBar } from "./terminal-pane-header.tsx";
 
@@ -34,7 +35,7 @@ describe("PaneTitleBar", () => {
     expect(frame.split("\n")).toHaveLength(1);
     expect(frame).toContain("●");
     expect(frame).toContain("a-very");
-    expect(frame).toContain("workin");
+    expect(frame).toContain("Working");
     expect(frame.match(/⋯/g)).toHaveLength(1);
     setup.renderer.destroy();
   });
@@ -61,7 +62,7 @@ describe("PaneTitleBar", () => {
       { width: 26, height: 1 },
     );
     await setup.renderOnce();
-    expect(stableFrame(setup.captureCharFrame())).toContain("block");
+    expect(stableFrame(setup.captureCharFrame())).toContain("Needs input");
     setup.renderer.destroy();
   });
 
@@ -122,29 +123,37 @@ describe("PaneTitleBar", () => {
 
   it("routes right-click and overflow activation to the same menu intent", async () => {
     const calls: Array<{ x: number; y: number }> = [];
+    const owner = createKeyboardRouteOwner();
     const theme = createSemanticThemeSnapshot({ mode: "dark" });
     const setup = await renderForTest(
       () => (
-        <PaneTitleBar
-          theme={theme}
-          paneId="pane.route"
-          title="route"
-          width={20}
-          selected
-          terminalFocused
-          keyboardFocused
-          menuFocused
-          menuAnchor={{ x: 77, y: 13 }}
-          onSelectIntent={() => undefined}
-          onMenuIntent={(anchor) => calls.push({ ...anchor })}
-        />
+        <KeyboardRouteProvider owner={owner}>
+          <PaneTitleBar
+            theme={theme}
+            paneId="pane.route"
+            title="route"
+            width={20}
+            selected
+            terminalFocused
+            keyboardFocused
+            menuFocused
+            menuAnchor={{ x: 77, y: 13 }}
+            onSelectIntent={() => undefined}
+            onMenuIntent={(anchor) => calls.push({ ...anchor })}
+          />
+        </KeyboardRouteProvider>
       ),
       { width: 20, height: 1 },
     );
     await setup.renderOnce();
     await setup.mockMouse.click(3, 0, MouseButtons.RIGHT);
     await setup.mockMouse.click(18, 0, MouseButtons.LEFT);
-    await setup.mockInput.pressEnter();
+    const enter = {
+      ...{ name: "return", eventType: "press", ctrl: false, meta: false, shift: false },
+      preventDefault: () => undefined,
+      stopPropagation: () => undefined,
+    };
+    expect(owner.route(enter)).toBe(true);
     expect(calls[0]).toEqual({ x: 3, y: 0 });
     expect(calls.slice(1)).toEqual([
       { x: 77, y: 13 },

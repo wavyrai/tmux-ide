@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApplicationShellProjectionInputV1SchemaZ,
   ApplicationShellResourceV1SchemaZ,
@@ -26,6 +26,9 @@ import { MissionRepository, type MissionRepositorySnapshot } from "../../lib/mis
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { useOwnStateHome } from "../../../test-support/own-state-home.ts";
+
+useOwnStateHome();
 
 async function missionSnapshotWithSpawn(): Promise<MissionRepositorySnapshot> {
   const dir = mkdtempSync(join(tmpdir(), "zz-shell-overlay-"));
@@ -980,7 +983,7 @@ describe("GET /api/project/:name/application-shell", () => {
   });
 
   it("never opens mission history while serving the terminal-first V3 shell", async () => {
-    const loadMission = mock(async () => {
+    const loadMission = vi.fn(async () => {
       throw new Error("repository unavailable at /private/secret/project");
     });
     const app = createApp({
@@ -1021,7 +1024,7 @@ describe("GET /api/project/:name/application-shell", () => {
 
   it("defers agent-graph assembly with mission history", async () => {
     const snapshot = await missionSnapshotWithSpawn();
-    const loadSnapshot = mock(async () => snapshot);
+    const loadSnapshot = vi.fn(async () => snapshot);
     const app = createApp({
       applicationShellInventoryBackend: {
         discoverApplicationShellSession: async () => ({ ...liveSession(), name: "product" }),
@@ -1055,7 +1058,7 @@ describe("GET /api/project/:name/application-shell", () => {
   });
 
   it("does not invoke a failing mission snapshot from V3", async () => {
-    const loadSnapshot = mock(async () => {
+    const loadSnapshot = vi.fn(async () => {
       throw new Error("snapshot unavailable at /private/secret/project");
     });
     const app = createApp({

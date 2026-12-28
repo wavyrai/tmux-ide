@@ -69,6 +69,11 @@ jobs:
       - name: Format check
         run: pnpm run format:check
 
+      # A test that nobody named ran nowhere: more than fifty files in the daemon
+      # package alone, some of them out of date for months.
+      - name: Every test runs in a gate
+        run: pnpm run check:test-gates
+
       # A pull request that commits bin/cli.js (a release prep regenerates it)
       # must commit the build of its own sources. Other pull requests leave the
       # committed copy alone; the release workflow checks the tagged commit.
@@ -135,10 +140,13 @@ jobs:
       - name: Run comparative benchmark contract tests
         run: pnpm test:benchmark-comparative
 
-      - name: Run canonical daemon and authentication suites
+      - name: Run the tmux bridge tests
         env:
           TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
-        run: pnpm test:daemon-bun
+        run: pnpm test:tmux-bridge
+
+      - name: Run the tests beside the packages
+        run: pnpm test:scripts
 
       - name: Run TUI renderer suite
         env:

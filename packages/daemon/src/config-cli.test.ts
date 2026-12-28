@@ -1,12 +1,15 @@
-import { describe, it, expect } from "bun:test";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { describe, it, expect } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { useOwnStateHome } from "../test-support/own-state-home.ts";
+
+useOwnStateHome();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const cli = join(__dirname, "..", "bin", "cli.js");
+const cli = join(__dirname, "..", "..", "..", "bin", "cli.js");
 
 function makeProject(config) {
   const dir = mkdtempSync(join(tmpdir(), "tmux-ide-config-test-"));
@@ -33,7 +36,7 @@ describe("config command hardening", () => {
       const result = runCli(["config", "set", "rows.0.title", "Shell"], dir);
 
       expect(result.status).not.toBe(0);
-      expect(result.stderr).toMatch(/config root must be an object/);
+      expect(result.stderr).toMatch(/Invalid legacy ide\.yml.*expected object, received null/s);
       expect(result.stderr).not.toMatch(/TypeError/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -47,7 +50,7 @@ describe("config command hardening", () => {
       const result = runCli(["config", "add-pane", "--row", "0", "--title", "Shell"], dir);
 
       expect(result.status).not.toBe(0);
-      expect(result.stderr).toMatch(/row 0 panes must be an array/);
+      expect(result.stderr).toMatch(/Invalid legacy ide\.yml.*expected array, received string/s);
       expect(result.stderr).not.toMatch(/TypeError/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -67,22 +70,19 @@ describe("config command hardening", () => {
     }
   });
 
-  it("assigns team metadata and Claude pane roles when enable-team succeeds", () => {
+  it("refuses enable-team, because a workspace config has no place for a team", () => {
     const dir = makeProject(
       "name: my-app\nrows:\n  - panes:\n      - title: Lead\n        command: claude\n      - title: Reviewer\n        command: claude\n",
     );
 
     try {
+      const before = readFileSync(join(dir, "ide.yml"), "utf-8");
       const result = runCli(["config", "enable-team", "--json"], dir);
 
-      expect(result.status).toBe(0);
-
-      const payload = JSON.parse(result.stdout);
-      expect(payload.team).toEqual({ name: "my-app" });
-      expect(payload.roles).toEqual([
-        { row: 0, pane: 0, title: "Lead", role: "lead" },
-        { row: 0, pane: 1, title: "Reviewer", role: "teammate" },
-      ]);
+      expect(result.status).not.toBe(0);
+      expect(JSON.parse(result.stderr).code).toBe("LEGACY_CONFIG_MUTATION_UNSUPPORTED");
+      expect(readFileSync(join(dir, "ide.yml"), "utf-8")).toBe(before);
+      expect(existsSync(join(dir, ".tmux-ide"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
