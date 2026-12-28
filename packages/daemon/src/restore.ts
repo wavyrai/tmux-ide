@@ -24,6 +24,7 @@
  * snapshot + registry + live tmux + config, then executes the plan.
  */
 import { runTmux } from "@tmux-ide/tmux-bridge";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
 import { listProjects } from "./lib/project-registry.ts";
@@ -264,7 +265,7 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): string[
             "-F",
             "#{window_id}",
             "-t",
-            `${session.name}:`,
+            exactTarget(runTmux, session.name),
             "-c",
             windowCwd,
           ]);
@@ -325,7 +326,11 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): string[
   // Set the active window to whatever the snapshot had focused.
   const activeIndex = windows.findIndex((w) => w.active);
   if (activeIndex >= 0) {
-    runTmux(["select-window", "-t", `${session.name}:${windows[activeIndex]!.index}`]);
+    runTmux([
+      "select-window",
+      "-t",
+      `${exactTarget(runTmux, session.name)}${windows[activeIndex]!.index}`,
+    ]);
   }
   return resumedTitles;
 }

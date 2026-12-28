@@ -68,7 +68,7 @@ function rig() {
         return "900\t$42\t1234567890\n";
       }
       if (args[0] === "has-session") {
-        const target = args[2]?.replace(/^=/u, "");
+        const target = args[2]?.replace(/^=(.*):$/u, "$1");
         if (!target || !liveSessions.has(target)) throw new Error("session absent");
       }
       return "";
@@ -120,7 +120,7 @@ describe("FleetLifecycleAuthority", () => {
       "set-environment",
       "-r",
       "-t",
-      `=${result.workspaceName}`,
+      `=${result.workspaceName}:`,
       "NO_COLOR",
     ]);
     expect(calls).toContainEqual(startUpdaterArgv());
@@ -311,9 +311,9 @@ describe("FleetLifecycleAuthority", () => {
       cwd,
       "env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' claude",
     ]);
-    expect(calls).toContainEqual(["set-environment", "-r", "-t", "=demo", "NO_COLOR"]);
-    expect(calls).toContainEqual(["set-environment", "-t", "=demo", "COLORTERM", "truecolor"]);
-    expect(calls).toContainEqual(["set-environment", "-t", "=demo", "COLORFGBG", "15;0"]);
+    expect(calls).toContainEqual(["set-environment", "-r", "-t", "=demo:", "NO_COLOR"]);
+    expect(calls).toContainEqual(["set-environment", "-t", "=demo:", "COLORTERM", "truecolor"]);
+    expect(calls).toContainEqual(["set-environment", "-t", "=demo:", "COLORFGBG", "15;0"]);
     expect(calls.some((args) => args.includes("@tmux_ide_pane_id"))).toBe(true);
     expect(calls).toContainEqual(watchForAppArgv("%2"));
     expect(panes).toHaveLength(2);
@@ -369,7 +369,7 @@ describe("FleetLifecycleAuthority", () => {
       realpathSync(cwd),
       "env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' claude",
     ]);
-    expect(calls).toContainEqual(["kill-session", "-t", expect.stringMatching(/^review-/u)]);
+    expect(calls).toContainEqual(["kill-session", "-t", expect.stringMatching(/^=review-.*:$/u)]);
   });
 
   it("refuses to stop or restart a chat pane, and still lets its pane be killed (#896)", async () => {

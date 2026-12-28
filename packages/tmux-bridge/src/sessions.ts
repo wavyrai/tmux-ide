@@ -1,10 +1,14 @@
 import type { SessionState } from "@tmux-ide/contracts";
 import { TmuxError } from "./errors.ts";
 import { runTmux } from "./runner.ts";
+import { exactTarget } from "./session-target.ts";
+
+/** The target of the session named exactly `session`. */
+const exact = (session: string): string => exactTarget(runTmux, session);
 
 export function getSessionState(session: string): SessionState {
   try {
-    runTmux(["has-session", "-t", session]);
+    runTmux(["has-session", "-t", exact(session)]);
     return { running: true, reason: null };
   } catch (error) {
     if (error instanceof TmuxError) {
@@ -20,12 +24,12 @@ export function getSessionState(session: string): SessionState {
 }
 
 export function attachSession(session: string): void {
-  runTmux(["attach", "-t", session], { stdio: "inherit" });
+  runTmux(["attach", "-t", exact(session)], { stdio: "inherit" });
 }
 
 export function hasSession(session: string): boolean {
   try {
-    runTmux(["has-session", "-t", session]);
+    runTmux(["has-session", "-t", exact(session)]);
     return true;
   } catch (error) {
     if (
@@ -48,7 +52,7 @@ export function hasSession(session: string): boolean {
  */
 export function getSessionCwd(session: string): string | null {
   try {
-    const raw = runTmux(["display-message", "-p", "-t", session, "#{pane_current_path}"], {
+    const raw = runTmux(["display-message", "-p", "-t", exact(session), "#{pane_current_path}"], {
       encoding: "utf-8",
     }) as string;
     const trimmed = raw.trim();
@@ -60,7 +64,7 @@ export function getSessionCwd(session: string): string | null {
 
 export function killSession(session: string): { stopped: boolean; reason: string | null } {
   try {
-    runTmux(["kill-session", "-t", session]);
+    runTmux(["kill-session", "-t", exact(session)]);
     return { stopped: true, reason: null };
   } catch (error) {
     if (error instanceof TmuxError) {
@@ -103,19 +107,20 @@ export function createDetachedSession(
   ).trim();
   // new-session cannot express removal with `-e`; persist tmux's removal
   // tombstone immediately after the first shell has cleared it itself.
-  runTmux(["set-environment", "-r", "-t", `=${session}`, "NO_COLOR"]);
-  runTmux(["set-environment", "-t", `=${session}`, "COLORTERM", "truecolor"]);
-  runTmux(["set-environment", "-t", `=${session}`, "COLORFGBG", "15;0"]);
+  const target = exact(session);
+  runTmux(["set-environment", "-r", "-t", target, "NO_COLOR"]);
+  runTmux(["set-environment", "-t", target, "COLORTERM", "truecolor"]);
+  runTmux(["set-environment", "-t", target, "COLORFGBG", "15;0"]);
   return paneId;
 }
 
 export function setSessionEnvironment(session: string, key: string, value: string | number): void {
-  runTmux(["set-environment", "-t", session, key, String(value)]);
+  runTmux(["set-environment", "-t", exact(session), key, String(value)]);
 }
 
 export function getSessionVariable(session: string, name: string): string | null {
   try {
-    const raw = runTmux(["show-option", "-qvt", session, name], {
+    const raw = runTmux(["show-option", "-qvt", exact(session), name], {
       encoding: "utf-8",
     }) as string;
     return raw.trim() || null;
@@ -125,7 +130,7 @@ export function getSessionVariable(session: string, name: string): string | null
 }
 
 export function setSessionVariable(session: string, name: string, value: string): void {
-  runTmux(["set-option", "-t", session, name, value]);
+  runTmux(["set-option", "-t", exact(session), name, value]);
 }
 
 export function runSessionCommand(args: string[]): void {

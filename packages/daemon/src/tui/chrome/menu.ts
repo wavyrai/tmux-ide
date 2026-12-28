@@ -131,14 +131,14 @@ export function buildMenu(
     sessionItems.push(
       sessionLabel(session, theme),
       String(i + 1),
-      `switch-client -t ${menuQuoteName(session.name)}`,
+      `switch-client -t ${menuQuoteName(`=${session.name}:`)}`,
     );
   });
 
   const footer: string[] = [
     "＋ New session…",
     "n",
-    `command-prompt -p "new session name:" "new-session -d -s '%%' ; switch-client -t '%%'"`,
+    `command-prompt -p "new session name:" "new-session -d -s '%%' ; switch-client -t '=%%:'"`,
     "⎇ New worktree…",
     "w",
     // Prompt for a branch, then create a git worktree + session for it. The

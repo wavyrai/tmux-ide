@@ -1073,7 +1073,7 @@ export class SessionChannel {
         args[0] === "list-panes" &&
         args[1] === "-s" &&
         args[2] === "-t" &&
-        args[3] === `=${identity!.sessionName}` &&
+        args[3] === `=${identity!.sessionName}:` &&
         args[4] === "-F";
       const resize =
         args.length === 11 &&

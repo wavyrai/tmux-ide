@@ -26,6 +26,7 @@ import { render, useKeyboard, useTerminalDimensions } from "@opentui/solid";
 import { RGBA, TextAttributes, type MouseEvent } from "@opentui/core";
 import { createSignal, createEffect, onMount, onCleanup, For, Show } from "solid-js";
 import { runTmux } from "@tmux-ide/tmux-bridge";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { createTheme } from "../lib/theme.ts";
 import { getAppConfig } from "../../lib/app-config.ts";
 import { matchGrammar } from "../lib/grammar.ts";
@@ -223,14 +224,14 @@ render(() => {
     if (activeWindow() >= winCount) setActiveWindow(-1);
   });
 
-  /** Switch the viewing client to a tmux target (`session` or `session:window`).
+  /** Switch the viewing client to a session, and to one of its windows if given.
    *  The sidebar persists — no exit, just a status line on failure. */
-  function doSwitch(target: string) {
+  function doSwitch(session: string, window?: number) {
     const client = resolveClient();
     const args = ["switch-client"];
     if (client) args.push("-c", client);
-    args.push("-t", target);
     try {
+      args.push("-t", `${exactTarget(runTmux, session)}${window ?? ""}`);
       runTmux(args);
       setMessage("");
     } catch (e) {
@@ -246,7 +247,7 @@ render(() => {
     const sess = activeSess();
     if (sess) {
       const win = activeWin();
-      doSwitch(win ? `${sess.name}:${win.index}` : sess.name);
+      doSwitch(sess.name, win?.index);
       return;
     }
     // Project row: jump to its first running session, else say why not.

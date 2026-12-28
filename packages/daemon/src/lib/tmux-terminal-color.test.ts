@@ -16,16 +16,16 @@ describe("tmux terminal color authority", () => {
       "-e",
       "COLORFGBG=15;0",
     ]);
-    expect(tmuxTruecolorEnvironmentCommands("demo")).toEqual([
-      ["set-environment", "-r", "-t", "=demo", "NO_COLOR"],
-      ["set-environment", "-t", "=demo", "COLORTERM", "truecolor"],
-      ["set-environment", "-t", "=demo", "COLORFGBG", "15;0"],
+    expect(tmuxTruecolorEnvironmentCommands("=demo:")).toEqual([
+      ["set-environment", "-r", "-t", "=demo:", "NO_COLOR"],
+      ["set-environment", "-t", "=demo:", "COLORTERM", "truecolor"],
+      ["set-environment", "-t", "=demo:", "COLORFGBG", "15;0"],
     ]);
 
     const runTmux = vi.fn(() => "");
     prepareTmuxTruecolorEnvironment(runTmux, "demo");
     expect(runTmux.mock.calls.map(([args]) => args)).toEqual(
-      tmuxTruecolorEnvironmentCommands("demo"),
+      tmuxTruecolorEnvironmentCommands("=demo:"),
     );
   });
 

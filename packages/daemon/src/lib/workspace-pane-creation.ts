@@ -12,6 +12,7 @@ import {
   type WorkspacePaneCreatedResource,
 } from "@tmux-ide/contracts";
 import { runTmuxBinary, TmuxError } from "@tmux-ide/tmux-bridge";
+import { exactName } from "@tmux-ide/tmux-bridge/session-target";
 import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
 import {
   resolveTmuxExecutable as resolvePinnedTmuxExecutable,
@@ -817,7 +818,7 @@ export class WorkspacePaneCreationAuthority {
     try {
       const canonicalRoot = this.#io.canonicalProjectDir(workspace.projectDir);
       const trustedWorkspace = workspaceWithTrustedConfig(workspace, canonicalRoot);
-      this.#io.runTmux(["has-session", "-t", `=${workspace.sessionName}`]);
+      this.#io.runTmux(["has-session", "-t", exactName(workspace.sessionName)]);
       const harness =
         request.intent.kind === "agent"
           ? await this.#io.resolveHarness(
@@ -901,7 +902,7 @@ export class WorkspacePaneCreationAuthority {
                 "-F",
                 "#{pane_id}\t#{window_id}",
                 "-t",
-                `=${workspace.sessionName}:`,
+                exactName(workspace.sessionName),
                 "-c",
                 canonicalRoot,
                 "-n",
@@ -1115,7 +1116,7 @@ export class WorkspacePaneCreationAuthority {
       "list-panes",
       "-s",
       "-t",
-      `=${sessionName}`,
+      exactName(sessionName),
       "-F",
       `#{pane_id}\t#{${SEMANTIC_PANE_OPTION}}`,
     ]);
@@ -1209,7 +1210,7 @@ export class WorkspacePaneCreationAuthority {
       "list-panes",
       "-s",
       "-t",
-      `=${sessionName}`,
+      exactName(sessionName),
       "-F",
       `#{pane_id}\t#{window_id}\t#{${CREATION_OPTION}}`,
     ]);
@@ -1290,7 +1291,7 @@ export class WorkspacePaneCreationAuthority {
       "list-panes",
       "-s",
       "-t",
-      `=${sessionName}`,
+      exactName(sessionName),
       "-F",
       ["#{pane_id}", "#{window_id}", `#{${CREATION_OPTION}}`, `#{${SEMANTIC_PANE_OPTION}}`].join(
         "\t",
@@ -1349,7 +1350,7 @@ export class WorkspacePaneCreationAuthority {
     const output = this.#io.runTmux([
       "list-windows",
       "-t",
-      `=${sessionName}`,
+      exactName(sessionName),
       "-F",
       "#{window_id}\t#{window_name}\t#{window_panes}\t#{pane_id}",
     ]);

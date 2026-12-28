@@ -1,3 +1,4 @@
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { readManualPaneTeam } from "../terminal/attachments/manual-pane-team.ts";
 import type { ChatPaneBadge, PaneTeamMembership } from "@tmux-ide/contracts";
 import { parseChatOption } from "../terminal/protocol/chat-option.ts";
@@ -54,16 +55,23 @@ export function _setTmuxRunner(fn: TmuxRunner): () => void {
   };
 }
 
-function tmuxSilent(args: string[]): string {
+/** Reads from the session named exactly `session`, or nothing. */
+function tmuxSilentIn(session: string, args: (target: string) => string[]): string {
   try {
-    return _tmuxRunner(args);
+    return _tmuxRunner(args(exactTarget(_tmuxRunner, session)));
   } catch {
     return "";
   }
 }
 
 function semanticPaneIds(session: string): ReadonlyMap<string, string> {
-  const raw = tmuxSilent(["list-panes", "-t", session, "-F", "#{pane_id}\t#{@tmux_ide_pane_id}"]);
+  const raw = tmuxSilentIn(session, (target) => [
+    "list-panes",
+    "-t",
+    target,
+    "-F",
+    "#{pane_id}\t#{@tmux_ide_pane_id}",
+  ]);
   const result = new Map<string, string>();
   if (!raw) return result;
   for (const line of raw.split("\n")) {
@@ -233,7 +241,13 @@ export function readAgentStatesBySession(): Map<string, Map<string, AgentPaneSta
 }
 
 export function getSessionCwd(session: string): string {
-  return tmuxSilent(["display-message", "-t", session, "-p", "#{pane_current_path}"]);
+  return tmuxSilentIn(session, (target) => [
+    "display-message",
+    "-t",
+    target,
+    "-p",
+    "#{pane_current_path}",
+  ]);
 }
 
 /**
