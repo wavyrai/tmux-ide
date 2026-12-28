@@ -239,14 +239,24 @@ export class WorkspaceRegistry {
     if (existing.sessionName === sessionName) return existing;
     const renamed: Workspace = { ...existing, sessionName };
     const previous = this.workspaces;
-    this.workspaces = previous.map((w) => (w.name === name ? renamed : w));
+    // tmux has the new name first. A listing in between discovers it as a
+    // session of its own, and with two workspaces the session can't be opened.
+    const discovered = previous.filter(
+      (w) => w.name !== name && w.sessionName === sessionName && this.isVolatile(w.name),
+    );
+    this.workspaces = previous
+      .filter((w) => !discovered.includes(w))
+      .map((w) => (w.name === name ? renamed : w));
     try {
       this.writeDisk();
     } catch (error) {
       this.workspaces = previous;
       throw error;
     }
+    for (const w of discovered) this.volatileNames.delete(w.name);
+    // Renamed first: the session keeps a workspace all the time.
     this.emitter.emit("workspace.renamed", renamed);
+    for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
     return renamed;
   }
 
