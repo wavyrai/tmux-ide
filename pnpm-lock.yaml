@@ -241,8 +241,8 @@ importers:
         specifier: workspace:*
         version: link:../tmux-bridge
       '@tmux-ide/xterm-headless':
-        specifier: file:native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.9.tgz
-        version: file:packages/daemon/native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.9.tgz
+        specifier: file:native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.10.tgz
+        version: file:packages/daemon/native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.10.tgz
       '@xterm/addon-unicode11':
         specifier: 0.9.0
         version: 0.9.0
@@ -2063,9 +2063,9 @@ packages:
       csstype:
         optional: true
 
-  '@tmux-ide/xterm-headless@file:packages/daemon/native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.9.tgz':
-    resolution: {integrity: sha512-1wymd8Qy1SRklG0M/Drxc3Rcz8e2gEa+xzTVXPa4AizKRzvISvcghxcYbHWGgTBRyqPrf63ESUvzfgVwYBARQQ==, tarball: file:packages/daemon/native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.9.tgz}
-    version: 6.0.0-tmuxide.3-local.9
+  '@tmux-ide/xterm-headless@file:packages/daemon/native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.10.tgz':
+    resolution: {integrity: sha512-EH/znbRnTXGiqSKtjrqX2g5VfmT3EZpqGcaq/N0UBwuxkQWApzqOCjUNR6JL9bNahJZ2xCCI804wq18YOFi3Kg==, tarball: file:packages/daemon/native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.10.tgz}
+    version: 6.0.0-tmuxide.3-local.10
 
   '@tsconfig/bun@1.0.10':
     resolution: {integrity: sha512-5AV5YknQjNyoYzZ/8NG0dawqew/wH+x7ANiCfCIn29qo0cdbd1EryvFD1k5NSZWLBMOI/fGqMIaxi58GPIP9Cg==}
@@ -5687,7 +5687,7 @@ snapshots:
       - react
     optional: true
 
-  '@tmux-ide/xterm-headless@file:packages/daemon/native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.9.tgz': {}
+  '@tmux-ide/xterm-headless@file:packages/daemon/native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.10.tgz': {}
 
   '@tsconfig/bun@1.0.10': {}
 

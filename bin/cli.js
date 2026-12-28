@@ -53977,7 +53977,7 @@ var init_terminal_interpreter_backend = __esm({
   }
 });
 
-// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.9.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
+// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.10.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
 function stringFromCodePoint(codePoint) {
   if (codePoint > 65535) {
     codePoint -= 65536;
@@ -54481,7 +54481,7 @@ function isValidColorIndex(value) {
 }
 var __defProp2, __getOwnPropDesc2, __decorateClass, __decorateParam, StringToUtf32, Utf8ToUtf32, DEFAULT_COLOR, DEFAULT_ATTR, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, CHAR_DATA_CODE_INDEX, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE, AttributeData, ExtendedAttrs, CellData, BufferLineApiView, BufferApiView, ErrorHandler, errorHandler, canceledName, CancellationError, ErrorNoTelemetry, _MonotonousArray, CompareResult, numberComparator, _CallbackIterable, _a, _b, SetWithKey, SetMap, Iterable, TRACK_DISPOSABLES, disposableTracker, _DisposableTracker, _DisposableStore, DisposableStore, Disposable, MutableDisposable, _Node, hasPerformanceNow, StopWatch, _enableListenerGCedWarning, _enableDisposeWithListenerWarning, _enableSnapshotPotentialLeakWarning, Event, _EventProfiling, EventProfiling, _globalLeakWarningThreshold, _LeakageMonitor, LeakageMonitor, Stacktrace, ListenerLeakError, ListenerRefusalError, id, UniqueContainer, compactionThreshold, forEachListener, _listenerFinalizers, Emitter, EventDeliveryQueuePrivate, BufferNamespaceApi, ParserApi, UnicodeApi, CELL_SIZE, DEFAULT_ATTR_DATA, $startIndex, CLEANUP_THRESHOLD, BufferLine, DI_TARGET, DI_DEPENDENCIES, serviceRegistry, IBufferService, ICoreMouseService, ICoreService, ICharsetService, IInstantiationService, ILogService, IOptionsService, IOscLinkService, IUnicodeService, IDecorationService, ServiceCollection, InstantiationService, optionsKeyToLogLevel, LOG_PREFIX, LogService, traceLogger, CircularList, isNode, userAgent, platform, isFirefox, isLegacyEdge, isSafari, isMac, isWindows, isLinux, isChromeOS, TaskQueue, PriorityTaskQueue, IdleTaskQueueInternal, IdleTaskQueue, _Marker, Marker, CHARSETS, DEFAULT_CHARSET, MAX_BUFFER_SIZE, Buffer2, BufferSet, MINIMUM_COLS, MINIMUM_ROWS, BufferService, DEFAULT_OPTIONS, FONT_WEIGHT_OPTIONS, OptionsService, DEFAULT_MODES, DEFAULT_DEC_PRIVATE_MODES, CoreService, DEFAULT_PROTOCOLS, S, DEFAULT_ENCODINGS, CoreMouseService, BMP_COMBINING, HIGH_COMBINING, table, UnicodeV6, UnicodeService, CharsetService, C0, C1, C1_ESCAPED, PAYLOAD_LIMIT, MAX_VALUE, MAX_SUBPARAMS, Params, EMPTY_HANDLERS, OscParser, OscHandler, EMPTY_HANDLERS2, DcsParser, EMPTY_PARAMS, DcsHandler, TransitionTable, NON_ASCII_PRINTABLE, VT500_TRANSITION_TABLE, EscapeSequenceParser, JOINER, SELECTOR2, HANGUL_FILLER, CELL_BYTES, TONED, RGB_REX, HASH_REX, GLEVEL, MAX_PARSEBUFFER_LENGTH, STACK_LIMIT, SLOW_ASYNC_LIMIT, $temp, InputHandler, DirtyRowTracker, DISCARD_WATERMARK, WRITE_TIMEOUT_MS, WRITE_BUFFER_LENGTH_THRESHOLD, WriteBuffer, SWEEP_MIN_LINKS, OscLinkService, hasWriteSyncWarnHappened, CoreTerminal, Terminal, AddonManager, CONSTRUCTOR_ONLY_OPTIONS, Terminal2;
 var init_xterm_headless = __esm({
-  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.9.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
+  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.10.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
     __defProp2 = Object.defineProperty;
     __getOwnPropDesc2 = Object.getOwnPropertyDescriptor;
     __decorateClass = (decorators, target, key2, kind) => {
@@ -58563,6 +58563,9 @@ ${stackTraceFormattedLines.join("\n")}
           buffer.lines.shiftElements(topRow + 1, scrollRegionHeight - 1, -1);
           buffer.lines.set(bottomRow, newLine.clone());
         }
+        if (this._optionsService.rawOptions.tmuxCursor && (!buffer.hasScrollback || buffer.scrollTop > 0 && !this.scrollsRegionIntoHistory)) {
+          buffer.lines.get(buffer.ybase + buffer.scrollTop).isWrapped = false;
+        }
         if (!this.isUserScrolling) {
           buffer.ydisp = buffer.ybase;
         }
@@ -58626,6 +58629,7 @@ ${stackTraceFormattedLines.join("\n")}
       tmuxHistoryLimit: -1,
       tmuxCellWidths: void 0,
       tmuxScrollRegionHistory: false,
+      tmuxCursor: false,
       scrollOnUserInput: true,
       scrollSensitivity: 1,
       screenReaderMode: false,
@@ -61534,6 +61538,7 @@ ${stackTraceFormattedLines.join("\n")}
         const wraparoundMode = this._coreService.decPrivateModes.wraparound;
         const insertMode = this._coreService.modes.insertMode;
         const tmuxCells = this._optionsService.rawOptions.tmuxCellWidths;
+        const tmuxCursor = this._tmuxCursor;
         const curAttr = this._curAttrData;
         let bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
@@ -61555,6 +61560,7 @@ ${stackTraceFormattedLines.join("\n")}
           }
           let shouldJoin = false;
           let oldWidth = 0;
+          let wrapped = false;
           if (tmuxCells) {
             chWidth = 1;
             if (code2 > 126) {
@@ -61586,12 +61592,16 @@ ${stackTraceFormattedLines.join("\n")}
                 this._activeBuffer.y--;
                 this._bufferService.scroll(this._eraseAttrData(), true);
               } else {
-                if (this._activeBuffer.y >= this._bufferService.rows) {
+                const stays = this._activeBuffer.y >= this._bufferService.rows;
+                if (stays) {
                   this._activeBuffer.y = this._bufferService.rows - 1;
                 }
-                this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y).isWrapped = true;
+                if (!stays || !tmuxCursor) {
+                  this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y).isWrapped = true;
+                }
               }
               bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
+              wrapped = true;
               if (oldWidth > 0 && bufferRow instanceof BufferLine) {
                 bufferRow.copyCellsFrom(
                   oldRow,
@@ -61601,11 +61611,12 @@ ${stackTraceFormattedLines.join("\n")}
                   false
                 );
               }
-              while (oldCol < cols) {
+              while (oldCol < cols && !tmuxCursor) {
                 oldRow.setCellFromCodepoint(oldCol++, 0, 1, curAttr);
               }
               this._resetLoneSecondCell(oldRow, cols, curAttr);
             } else {
+              if (tmuxCursor && this._activeBuffer.x >= cols) continue;
               this._activeBuffer.x = cols - 1;
               if (chWidth === 2) {
                 precedingJoinState = 0;
@@ -61636,7 +61647,7 @@ ${stackTraceFormattedLines.join("\n")}
           if (!wraparoundMode && this._activeBuffer.x === cols - 1 && cols > 1 && bufferRow.getWidth(cols - 2) === 2) {
             bufferRow.setCellFromCodepoint(cols - 2, 0, 1, curAttr);
           }
-          if (insertMode) {
+          if (insertMode && !(tmuxCursor && wrapped)) {
             bufferRow.insertCells(this._activeBuffer.x, chWidth - oldWidth, this._activeBuffer.getNullCell(curAttr));
             if (bufferRow.getWidth(cols - 1) === 2) {
               bufferRow.setCellFromCodepoint(cols - 1, NULL_CELL_CODE, NULL_CELL_WIDTH, curAttr);
@@ -61649,6 +61660,7 @@ ${stackTraceFormattedLines.join("\n")}
               bufferRow.setCellFromCodepoint(this._activeBuffer.x++, 0, 0, curAttr);
             }
           }
+          if (tmuxCursor && !wraparoundMode && this._activeBuffer.x >= cols) this._activeBuffer.x = cols - 1;
         }
         this._parser.precedingJoinState = precedingJoinState;
         if (end - start3 > 0) {
@@ -61763,10 +61775,10 @@ ${stackTraceFormattedLines.join("\n")}
           this._bufferService.scroll(this._eraseAttrData());
         } else if (this._activeBuffer.y >= this._bufferService.rows) {
           this._activeBuffer.y = this._bufferService.rows - 1;
-        } else {
+        } else if (!this._tmuxCursor) {
           this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y).isWrapped = false;
         }
-        if (this._activeBuffer.x >= this._bufferService.cols) {
+        if (this._activeBuffer.x >= this._bufferService.cols && !this._tmuxCursor) {
           this._activeBuffer.x--;
         }
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
@@ -61795,6 +61807,15 @@ ${stackTraceFormattedLines.join("\n")}
        * with the cursor, thus at the home position (top-leftmost cell) this has no effect.
        */
       backspace() {
+        if (this._tmuxCursor) {
+          if (this._activeBuffer.x > 0) {
+            this._activeBuffer.x--;
+          } else if (this._activeBuffer.y > 0 && this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y)?.isWrapped) {
+            this._activeBuffer.y--;
+            this._activeBuffer.x = this._bufferService.cols - 1;
+          }
+          return true;
+        }
         if (!this._coreService.decPrivateModes.reverseWraparound) {
           this._restrictCursor();
           if (this._activeBuffer.x > 0) {
@@ -61859,11 +61880,44 @@ ${stackTraceFormattedLines.join("\n")}
         return true;
       }
       /**
+       * Switch screens. tmux has one scroll region for both, and ends the wrap from
+       * the history into the screen.
+       */
+      _switchTmuxScreen(change) {
+        const { scrollTop, scrollBottom } = this._activeBuffer;
+        change();
+        this._activeBuffer.scrollTop = scrollTop;
+        this._activeBuffer.scrollBottom = scrollBottom;
+        const { normal } = this._bufferService.buffers;
+        const first = normal.lines.get(normal.ybase);
+        if (first) first.isWrapped = false;
+      }
+      /** After the region moved down a row: tmux ends the wraps of its first line. */
+      _endWrapsMovedDown() {
+        if (!this._tmuxCursor) return;
+        const { ybase, scrollTop, scrollBottom, lines } = this._activeBuffer;
+        for (const y of [scrollTop + 1, scrollTop + 2]) {
+          const line = y <= scrollBottom ? lines.get(ybase + y) : void 0;
+          if (line) line.isWrapped = false;
+        }
+      }
+      get _tmuxCursor() {
+        return this._optionsService.rawOptions.tmuxCursor === true;
+      }
+      /** In tmux nothing but text is past the edge: inserting, deleting or erasing there does nothing. */
+      get _isPastTmuxEdge() {
+        return this._activeBuffer.x >= this._bufferService.cols && this._tmuxCursor;
+      }
+      /** The columns the cursor may stand in after a sequence that keeps its column. */
+      get _keptColumns() {
+        return this._bufferService.cols - (this._tmuxCursor ? 0 : 1);
+      }
+      /**
        * Restrict cursor to viewport size / scroll margin (origin mode).
        */
       _restrictCursor(maxCol = this._bufferService.cols - 1) {
         this._activeBuffer.x = Math.min(maxCol, Math.max(0, this._activeBuffer.x));
-        this._activeBuffer.y = this._coreService.decPrivateModes.origin ? Math.min(this._activeBuffer.scrollBottom, Math.max(this._activeBuffer.scrollTop, this._activeBuffer.y)) : Math.min(this._bufferService.rows - 1, Math.max(0, this._activeBuffer.y));
+        this._activeBuffer.y = this._coreService.decPrivateModes.origin && !this._tmuxCursor ? Math.min(this._activeBuffer.scrollBottom, Math.max(this._activeBuffer.scrollTop, this._activeBuffer.y)) : Math.min(this._bufferService.rows - 1, Math.max(0, this._activeBuffer.y));
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
       }
       /**
@@ -61874,6 +61928,7 @@ ${stackTraceFormattedLines.join("\n")}
         if (this._coreService.decPrivateModes.origin) {
           this._activeBuffer.x = x;
           this._activeBuffer.y = this._activeBuffer.scrollTop + y;
+          if (this._tmuxCursor) this._activeBuffer.y = Math.min(this._activeBuffer.y, this._activeBuffer.scrollBottom);
         } else {
           this._activeBuffer.x = x;
           this._activeBuffer.y = y;
@@ -61886,6 +61941,14 @@ ${stackTraceFormattedLines.join("\n")}
        */
       _moveCursor(x, y) {
         this._restrictCursor();
+        if (this._tmuxCursor) {
+          this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+          this._activeBuffer.x += x;
+          this._activeBuffer.y += y;
+          this._restrictCursor();
+          this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+          return;
+        }
         this._setCursor(this._activeBuffer.x + x, this._activeBuffer.y + y);
       }
       /**
@@ -61937,6 +62000,10 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI CUB   "Cursor Backward"   "CSI Ps D"  "Move cursor `Ps` times backward (default=1)."
        */
       cursorBackward(params) {
+        if (this._tmuxCursor) {
+          this._activeBuffer.x = Math.max(0, this._activeBuffer.x - (params.params[0] || 1));
+          return true;
+        }
         this._moveCursor(-(params.params[0] || 1), 0);
         return true;
       }
@@ -61973,6 +62040,10 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI CHA   "Cursor Horizontal Absolute" "CSI Ps G" "Move cursor to `Ps`-th column of the active row (default=1)."
        */
       cursorCharAbsolute(params) {
+        if (this._tmuxCursor) {
+          this._activeBuffer.x = Math.min(params.params[0] || 1, this._bufferService.cols) - 1;
+          return true;
+        }
         this._setCursor((params.params[0] || 1) - 1, this._activeBuffer.y);
         return true;
       }
@@ -62002,6 +62073,10 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI HPA   "Horizontal Position Absolute"  "CSI Ps ` " "Same as CHA."
        */
       charPosAbsolute(params) {
+        if (this._tmuxCursor) {
+          this._activeBuffer.x = Math.min(params.params[0] || 1, this._bufferService.cols) - 1;
+          return true;
+        }
         this._setCursor((params.params[0] || 1) - 1, this._activeBuffer.y);
         return true;
       }
@@ -62012,6 +62087,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI HPR   "Horizontal Position Relative"  "CSI Ps a"  "Same as CUF."
        */
       hPositionRelative(params) {
+        if (this._tmuxCursor) return true;
         this._moveCursor(params.params[0] || 1, 0);
         return true;
       }
@@ -62022,7 +62098,9 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI VPA   "Vertical Position Absolute"    "CSI Ps d"  "Move cursor to `Ps`-th row (default=1)."
        */
       linePosAbsolute(params) {
-        this._setCursor(this._activeBuffer.x, (params.params[0] || 1) - 1);
+        const x = this._activeBuffer.x;
+        this._setCursor(x, (params.params[0] || 1) - 1);
+        if (this._tmuxCursor) this._activeBuffer.x = x;
         return true;
       }
       /**
@@ -62033,6 +62111,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI VPR   "Vertical Position Relative"    "CSI Ps e"  "Move cursor `Ps` times down (default=1)."
        */
       vPositionRelative(params) {
+        if (this._tmuxCursor) return true;
         this._moveCursor(0, params.params[0] || 1);
         return true;
       }
@@ -62075,6 +62154,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI CHT   "Cursor Horizontal Tabulation" "CSI Ps I" "Move cursor `Ps` times tabs forward (default=1)."
        */
       cursorForwardTab(params) {
+        if (this._tmuxCursor) return true;
         if (this._activeBuffer.x >= this._bufferService.cols) {
           return true;
         }
@@ -62091,7 +62171,8 @@ ${stackTraceFormattedLines.join("\n")}
        */
       cursorBackwardTab(params) {
         if (this._activeBuffer.x >= this._bufferService.cols) {
-          return true;
+          if (!this._tmuxCursor) return true;
+          this._activeBuffer.x = this._bufferService.cols - 1;
         }
         let param = params.params[0] || 1;
         while (param--) {
@@ -62170,6 +62251,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI DECSED   "Selective Erase In Display"  "CSI ? Ps J"  "Same as ED with respecting protection flag."
        */
       eraseInDisplay(params, respectProtect = false) {
+        if (respectProtect && this._tmuxCursor) return true;
         this._restrictCursor(this._bufferService.cols);
         let j;
         let mode = params.params[0];
@@ -62290,6 +62372,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI DECSEL   "Selective Erase In Line"  "CSI ? Ps K"  "Same as EL with respecting protecting flag."
        */
       eraseInLine(params, respectProtect = false) {
+        if (respectProtect && this._tmuxCursor) return true;
         this._restrictCursor(this._bufferService.cols);
         switch (params.params[0]) {
           case 0:
@@ -62301,6 +62384,15 @@ ${stackTraceFormattedLines.join("\n")}
           case 2:
             this._eraseInBufferLine(this._activeBuffer.y, 0, this._bufferService.cols, true, respectProtect);
             break;
+        }
+        if (this._tmuxCursor) {
+          const { x, y, ybase, lines } = this._activeBuffer;
+          const mode = params.params[0];
+          if (mode === 2 || mode === 0 && x === 0 || mode === 1 && x >= this._bufferService.cols - 1) {
+            for (const line of [lines.get(ybase + y), y + 1 < this._bufferService.rows ? lines.get(ybase + y + 1) : void 0]) {
+              if (line) line.isWrapped = false;
+            }
+          }
         }
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
         return true;
@@ -62315,20 +62407,32 @@ ${stackTraceFormattedLines.join("\n")}
        * IL has no effect if the cursor is outside the scroll margins.
        */
       insertLines(params) {
-        this._restrictCursor();
+        this._restrictCursor(this._keptColumns);
         let param = params.params[0] || 1;
-        if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
-          return true;
+        let scrollBottom = this._activeBuffer.scrollBottom;
+        if (this._activeBuffer.y > scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
+          if (!this._tmuxCursor) return true;
+          scrollBottom = this._bufferService.rows - 1;
+          if (param > scrollBottom - this._activeBuffer.y) return true;
         }
+        param = Math.min(param, scrollBottom - this._activeBuffer.y + 1);
+        const inserted = param;
         const row = this._activeBuffer.ybase + this._activeBuffer.y;
-        const scrollBottomRowsOffset = this._bufferService.rows - 1 - this._activeBuffer.scrollBottom;
+        const scrollBottomRowsOffset = this._bufferService.rows - 1 - scrollBottom;
         const scrollBottomAbsolute = this._bufferService.rows - 1 + this._activeBuffer.ybase - scrollBottomRowsOffset + 1;
         while (param--) {
           this._activeBuffer.lines.splice(scrollBottomAbsolute - 1, 1);
           this._activeBuffer.lines.splice(row, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
         }
-        this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, this._activeBuffer.scrollBottom);
-        this._activeBuffer.x = 0;
+        if (this._tmuxCursor) {
+          const ended = [row + inserted, row + 2 * inserted];
+          if (scrollBottom === this._activeBuffer.scrollBottom) ended.push(scrollBottomAbsolute - inserted);
+          for (const moved of ended) {
+            if (moved > row && moved < scrollBottomAbsolute) this._activeBuffer.lines.get(moved).isWrapped = false;
+          }
+        }
+        this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, scrollBottom);
+        if (!this._tmuxCursor) this._activeBuffer.x = 0;
         return true;
       }
       /**
@@ -62341,21 +62445,26 @@ ${stackTraceFormattedLines.join("\n")}
        * DL has no effect if the cursor is outside the scroll margins.
        */
       deleteLines(params) {
-        this._restrictCursor();
+        this._restrictCursor(this._keptColumns);
         let param = params.params[0] || 1;
-        if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
-          return true;
+        let scrollBottom = this._activeBuffer.scrollBottom;
+        if (this._activeBuffer.y > scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
+          if (!this._tmuxCursor) return true;
+          scrollBottom = this._bufferService.rows - 1;
         }
+        param = Math.min(param, scrollBottom - this._activeBuffer.y + 1);
         const row = this._activeBuffer.ybase + this._activeBuffer.y;
         let j;
-        j = this._bufferService.rows - 1 - this._activeBuffer.scrollBottom;
+        j = this._bufferService.rows - 1 - scrollBottom;
         j = this._bufferService.rows - 1 + this._activeBuffer.ybase - j;
         while (param--) {
           this._activeBuffer.lines.splice(row, 1);
           this._activeBuffer.lines.splice(j, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
         }
-        this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, this._activeBuffer.scrollBottom);
-        this._activeBuffer.x = 0;
+        const first = this._tmuxCursor ? this._activeBuffer.lines.get(row) : void 0;
+        if (first) first.isWrapped = false;
+        this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, scrollBottom);
+        if (!this._tmuxCursor) this._activeBuffer.x = 0;
         return true;
       }
       /**
@@ -62371,7 +62480,10 @@ ${stackTraceFormattedLines.join("\n")}
        * FIXME: check against xterm - should not work outside of scroll margins (see VT520 manual)
        */
       insertChars(params) {
+        if (this._isPastTmuxEdge) return true;
         this._restrictCursor();
+        const left = this._bufferService.cols - this._activeBuffer.x;
+        if (this._tmuxCursor && left > 1 && (params.params[0] || 1) >= left) return true;
         const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         if (line) {
           line.insertCells(
@@ -62396,6 +62508,7 @@ ${stackTraceFormattedLines.join("\n")}
        * FIXME: check against xterm - should not work outside of scroll margins (see VT520 manual)
        */
       deleteChars(params) {
+        if (this._isPastTmuxEdge) return true;
         this._restrictCursor();
         const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         if (line) {
@@ -62430,6 +62543,8 @@ ${stackTraceFormattedLines.join("\n")}
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollTop, 1);
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollBottom, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
         }
+        const first = this._tmuxCursor ? this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.scrollTop) : void 0;
+        if (first) first.isWrapped = false;
         this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
         return true;
       }
@@ -62443,6 +62558,7 @@ ${stackTraceFormattedLines.join("\n")}
         while (param--) {
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollBottom, 1);
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollTop, 0, this._activeBuffer.getBlankLine(DEFAULT_ATTR_DATA));
+          this._endWrapsMovedDown();
         }
         this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
         return true;
@@ -62466,6 +62582,7 @@ ${stackTraceFormattedLines.join("\n")}
        * SL has no effect outside of the scroll margins.
        */
       scrollLeft(params) {
+        if (this._tmuxCursor) return true;
         if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
           return true;
         }
@@ -62498,6 +62615,7 @@ ${stackTraceFormattedLines.join("\n")}
        * SL has no effect outside of the scroll margins.
        */
       scrollRight(params) {
+        if (this._tmuxCursor) return true;
         if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
           return true;
         }
@@ -62520,6 +62638,7 @@ ${stackTraceFormattedLines.join("\n")}
        * outside the scrolling margins.
        */
       insertColumns(params) {
+        if (this._tmuxCursor) return true;
         if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
           return true;
         }
@@ -62542,6 +62661,7 @@ ${stackTraceFormattedLines.join("\n")}
        * DECDC has no effect outside the scrolling margins.
        */
       deleteColumns(params) {
+        if (this._tmuxCursor) return true;
         if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
           return true;
         }
@@ -62563,6 +62683,7 @@ ${stackTraceFormattedLines.join("\n")}
        * ED works inside or outside the scrolling margins.
        */
       eraseChars(params) {
+        if (this._isPastTmuxEdge) return true;
         this._restrictCursor();
         const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         if (line) {
@@ -62606,7 +62727,11 @@ ${stackTraceFormattedLines.join("\n")}
         if (!joinState) {
           return true;
         }
-        const length = params.params[0] || 1;
+        let length = params.params[0] || 1;
+        if (this._tmuxCursor) {
+          length = Math.min(length, this._bufferService.cols - this._activeBuffer.x);
+          if (length <= 0) return true;
+        }
         const chWidth = UnicodeService.extractWidth(joinState);
         const x = this._activeBuffer.x - chWidth;
         const bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
@@ -62865,6 +62990,11 @@ ${stackTraceFormattedLines.join("\n")}
               this._charsetService.setgCharset(3, DEFAULT_CHARSET);
               break;
             case 3:
+              if (this._tmuxCursor) {
+                this._setCursor(0, 0);
+                this.eraseInDisplay(Params.fromArray([2]));
+                break;
+              }
               if (this._optionsService.rawOptions.windowOptions.setWinLines) {
                 this._bufferService.resize(132, this._bufferService.rows);
                 this._onRequestReset.fire();
@@ -62920,15 +63050,23 @@ ${stackTraceFormattedLines.join("\n")}
               this._coreService.isCursorHidden = false;
               break;
             case 1048:
-              this.saveCursor();
+              if (!this._tmuxCursor) this.saveCursor();
               break;
             case 1049:
-              this.saveCursor();
+              if (!this._tmuxCursor) this.saveCursor();
+              else if (this._activeBuffer === this._bufferService.buffers.normal) {
+                this.tmuxSavedScreenCursor = { x: this._activeBuffer.x, y: this._activeBuffer.y };
+              }
             // FALL-THROUGH
             case 47:
             // alt screen buffer
             case 1047:
-              this._bufferService.buffers.activateAltBuffer(this._eraseAttrData());
+              if (this._tmuxCursor && this._activeBuffer === this._bufferService.buffers.normal) {
+                this._saveTmuxAttributes(this._bufferService.buffers.alt);
+              }
+              const enter = () => this._bufferService.buffers.activateAltBuffer(this._eraseAttrData());
+              if (this._tmuxCursor && this._activeBuffer === this._bufferService.buffers.normal) this._switchTmuxScreen(enter);
+              else enter();
               this._coreService.isCursorInitialized = true;
               this._onRequestRefreshRows.fire(void 0);
               this._onRequestSyncScrollBar.fire();
@@ -63093,6 +63231,11 @@ ${stackTraceFormattedLines.join("\n")}
               this._coreService.decPrivateModes.applicationCursorKeys = false;
               break;
             case 3:
+              if (this._tmuxCursor) {
+                this._setCursor(0, 0);
+                this.eraseInDisplay(Params.fromArray([2]));
+                break;
+              }
               if (this._optionsService.rawOptions.windowOptions.setWinLines) {
                 this._bufferService.resize(80, this._bufferService.rows);
                 this._onRequestReset.fire();
@@ -63144,7 +63287,7 @@ ${stackTraceFormattedLines.join("\n")}
               this._coreService.isCursorHidden = true;
               break;
             case 1048:
-              this.restoreCursor();
+              if (!this._tmuxCursor) this.restoreCursor();
               break;
             case 1049:
             // alt screen buffer cursor
@@ -63152,8 +63295,14 @@ ${stackTraceFormattedLines.join("\n")}
             case 47:
             // normal screen buffer
             case 1047:
-              this._bufferService.buffers.activateNormalBuffer();
-              if (params.params[i] === 1049) {
+              const leave = () => this._bufferService.buffers.activateNormalBuffer();
+              if (this._tmuxCursor && this._activeBuffer === this._bufferService.buffers.alt) this._switchTmuxScreen(leave);
+              else leave();
+              if (this._tmuxCursor) {
+                const saved = this.tmuxSavedScreenCursor;
+                if (params.params[i] === 1049 && saved) this._restoreTmuxCursor(saved, this._bufferService.buffers.alt);
+                this._activeBuffer.x = Math.min(this._activeBuffer.x, this._bufferService.cols - 1);
+              } else if (params.params[i] === 1049) {
                 this.restoreCursor();
               }
               this._coreService.isCursorInitialized = true;
@@ -63635,6 +63784,7 @@ ${stackTraceFormattedLines.join("\n")}
        * FIXME: there are several more attributes missing (see VT520 manual)
        */
       softReset(params) {
+        if (this._tmuxCursor) return true;
         this._coreService.isCursorHidden = false;
         this._onRequestSyncScrollBar.fire();
         this._activeBuffer.scrollTop = 0;
@@ -63712,6 +63862,7 @@ ${stackTraceFormattedLines.join("\n")}
           this._activeBuffer.scrollTop = top - 1;
           this._activeBuffer.scrollBottom = bottom - 1;
           this._setCursor(0, 0);
+          if (this._tmuxCursor) this._activeBuffer.y = 0;
         }
         return true;
       }
@@ -63799,6 +63950,18 @@ ${stackTraceFormattedLines.join("\n")}
         }
         return true;
       }
+      _saveTmuxAttributes(buffer) {
+        buffer.savedCurAttrData = this._curAttrData.clone();
+        buffer.savedCurAttrData.extended = this._curAttrData.extended.clone();
+      }
+      _restoreTmuxCursor(saved, from) {
+        this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+        this._activeBuffer.x = Math.min(saved.x, this._bufferService.cols - 1);
+        this._activeBuffer.y = Math.min(saved.y, this._bufferService.rows - 1);
+        this._curAttrData = from.savedCurAttrData.clone();
+        this._curAttrData.extended = from.savedCurAttrData.extended.clone();
+        this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+      }
       /**
        * CSI s
        * ESC 7
@@ -63808,6 +63971,16 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y ESC  SC   "Save Cursor"   "ESC 7"   "Save cursor position, charmap and text attributes."
        */
       saveCursor(params) {
+        if (this._tmuxCursor) {
+          this.tmuxSavedCursor = {
+            x: this._activeBuffer.x,
+            y: this._activeBuffer.y,
+            charset: this._charsetService.charset,
+            origin: this._coreService.decPrivateModes.origin
+          };
+          this._saveTmuxAttributes(this._bufferService.buffers.normal);
+          return true;
+        }
         this._activeBuffer.savedX = this._activeBuffer.x;
         this._activeBuffer.savedY = this._activeBuffer.ybase + this._activeBuffer.y;
         this._activeBuffer.savedCurAttrData.fg = this._curAttrData.fg;
@@ -63824,6 +63997,13 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y ESC  RC "Restore Cursor"  "ESC 8"   "Restore cursor position, charmap and text attributes."
        */
       restoreCursor(params) {
+        if (this._tmuxCursor) {
+          const saved = this.tmuxSavedCursor ?? { x: 0, y: 0 };
+          this._coreService.decPrivateModes.origin = saved.origin ?? false;
+          this._charsetService.charset = saved.charset;
+          this._restoreTmuxCursor(saved, this._bufferService.buffers.normal);
+          return true;
+        }
         this._activeBuffer.x = this._activeBuffer.savedX || 0;
         this._activeBuffer.y = Math.max(this._activeBuffer.savedY - this._activeBuffer.ybase, 0);
         this._curAttrData.fg = this._activeBuffer.savedCurAttrData.fg;
@@ -64161,7 +64341,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y   ESC   IND   "Index"   "ESC D"   "Move the cursor one line down scrolling if needed."
        */
       index() {
-        this._restrictCursor();
+        this._restrictCursor(this._keptColumns);
         this._activeBuffer.y++;
         if (this._activeBuffer.y === this._activeBuffer.scrollBottom + 1) {
           this._activeBuffer.y--;
@@ -64169,7 +64349,7 @@ ${stackTraceFormattedLines.join("\n")}
         } else if (this._activeBuffer.y >= this._bufferService.rows) {
           this._activeBuffer.y = this._bufferService.rows - 1;
         }
-        this._restrictCursor();
+        this._restrictCursor(this._keptColumns);
         return true;
       }
       /**
@@ -64196,15 +64376,16 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y ESC  IR "Reverse Index" "ESC M"  "Move the cursor one line up scrolling if needed."
        */
       reverseIndex() {
-        this._restrictCursor();
+        this._restrictCursor(this._keptColumns);
         if (this._activeBuffer.y === this._activeBuffer.scrollTop) {
           const scrollRegionHeight = this._activeBuffer.scrollBottom - this._activeBuffer.scrollTop;
           this._activeBuffer.lines.shiftElements(this._activeBuffer.ybase + this._activeBuffer.y, scrollRegionHeight, 1);
           this._activeBuffer.lines.set(this._activeBuffer.ybase + this._activeBuffer.y, this._activeBuffer.getBlankLine(this._eraseAttrData()));
+          this._endWrapsMovedDown();
           this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
         } else {
           this._activeBuffer.y--;
-          this._restrictCursor();
+          this._restrictCursor(this._keptColumns);
         }
         return true;
       }
@@ -64219,6 +64400,7 @@ ${stackTraceFormattedLines.join("\n")}
         return true;
       }
       reset() {
+        this.tmuxSavedCursor = void 0;
         this._curAttrData = DEFAULT_ATTR_DATA.clone();
         this._eraseAttrDataInternal = DEFAULT_ATTR_DATA.clone();
       }
@@ -64257,13 +64439,17 @@ ${stackTraceFormattedLines.join("\n")}
         cell.content = 1 << 22 | "E".charCodeAt(0);
         cell.fg = this._curAttrData.fg;
         cell.bg = this._curAttrData.bg;
+        if (this._tmuxCursor) {
+          this._activeBuffer.scrollTop = 0;
+          this._activeBuffer.scrollBottom = this._bufferService.rows - 1;
+        }
         this._setCursor(0, 0);
         for (let yOffset = 0; yOffset < this._bufferService.rows; ++yOffset) {
           const row = this._activeBuffer.ybase + this._activeBuffer.y + yOffset;
           const line = this._activeBuffer.lines.get(row);
           if (line) {
             line.fill(cell);
-            line.isWrapped = false;
+            if (!this._tmuxCursor) line.isWrapped = false;
           }
         }
         this._dirtyRowTracker.markAllDirty();
@@ -65277,14 +65463,17 @@ function inheritParserState(from, to, state) {
   to._charsetService.glevel = from._charsetService.glevel;
   to._charsetService.charset = from._charsetService.charset;
   for (const name of ["normal", "alt"]) {
-    const old2 = from.buffers[name];
     const buffer = to.buffers[name];
-    buffer.savedCurAttrData = attributes(old2.savedCurAttrData);
-    buffer.savedCharset = old2.savedCharset;
-    const moved = state.savedCursorMoved && buffer === to.buffers.active;
-    buffer.savedX = moved ? buffer.x : old2.savedX;
-    buffer.savedY = buffer.ybase + (moved ? buffer.y : Math.max(0, old2.savedY - old2.ybase));
+    buffer.savedCurAttrData = attributes(from.buffers[name].savedCurAttrData);
     if (state.tabs) buffer.tabs = Object.fromEntries(state.tabs.map((stop3) => [stop3, true]));
+  }
+  const { x, y } = to.buffers.active;
+  for (const [name, moved] of [
+    ["tmuxSavedCursor", state.savedCursorMoved],
+    ["tmuxSavedScreenCursor", state.savedScreenCursorMoved]
+  ]) {
+    const saved = from._inputHandler[name];
+    to._inputHandler[name] = saved && { ...saved, ...moved ? { x, y } : {} };
   }
   to._inputHandler._curAttrData = attributes(from._inputHandler._curAttrData);
   const modes = to.coreService.decPrivateModes;
@@ -65375,6 +65564,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
           scrollback: historyLimit > 0 ? Math.max(options.scrollback, historyLimit) + 1 : options.scrollback,
           tmuxHistoryLimit: historyLimit,
           tmuxScrollRegionHistory: true,
+          tmuxCursor: true,
           // It would print parser state to the daemon's log for every malformed byte.
           logLevel: "off",
           allowProposedApi: true,
@@ -66877,10 +67067,15 @@ var init_skipped_output = __esm({
       /** The unfinished sequence passed its limit; its bytes are dropped. */
       #overflow = null;
       #savedCursorMoved = false;
+      #savedScreenCursorMoved = false;
       #renditions = [];
       /** DECSC ran while the cursor's position was unknown. */
       get savedCursorMoved() {
         return this.#savedCursorMoved;
+      }
+      /** The alternate screen was entered while the cursor's position was unknown. */
+      get savedScreenCursorMoved() {
+        return this.#savedScreenCursorMoved;
       }
       /** The parser has taken these bytes; `ground` when it ended outside a sequence. */
       observe(chunk, ground) {
@@ -66954,6 +67149,7 @@ var init_skipped_output = __esm({
       replaced() {
         this.#fed = 0;
         this.#savedCursorMoved = false;
+        this.#savedScreenCursorMoved = false;
       }
       /** The bytes for the parser, with what it still lacks of an unfinished one. */
       resume(chunk) {
@@ -67009,9 +67205,9 @@ var init_skipped_output = __esm({
       }
       #noteSavedCursor(data, start3, sequence) {
         const body = Buffer.from(data.subarray(start3 + 1, sequence.end)).toString("latin1");
-        if (body === "7" || body === "[s" || /^\[\?[0-9;]*104[89][0-9;]*h$/u.test(body))
-          this.#savedCursorMoved = true;
-        else if (body === "c" || body === "[!p") this.#savedCursorMoved = false;
+        if (body === "7" || body === "[s") this.#savedCursorMoved = true;
+        else if (/^\[\?(?:[0-9]*;)*1049(?:;[0-9]*)*h$/u.test(body)) this.#savedScreenCursorMoved = true;
+        else if (body === "c") this.#savedCursorMoved = false;
       }
       #keepEffect(data, start3, sequence, kept) {
         const { kind, end } = sequence;
@@ -67031,7 +67227,7 @@ var init_skipped_output = __esm({
           keep = bytes2.length > 2 || "78cno|}~".includes(String.fromCharCode(final));
         else if (kind === "csi") {
           const body = Buffer.from(data.subarray(start3 + 2, end)).toString("latin1");
-          keep = body === "s" || body === "u" || body === "!p" || body.endsWith(" q") || // Leaving the alternate screen restores the rendition saved on entry.
+          keep = body === "s" || body === "u" || body.endsWith(" q") || // Leaving the alternate screen restores the rendition saved on entry.
           /^\?[0-9;]*(?:47|104[789])[0-9;]*[hl]$/u.test(body);
         }
         if (!keep) return;
@@ -67425,7 +67621,8 @@ var init_terminal_replica_interpreter = __esm({
             if (operation.cut) {
               replacement.inheritParserState?.(this.#backend, {
                 ...operation.cut,
-                savedCursorMoved: this.#skippedOutput.savedCursorMoved
+                savedCursorMoved: this.#skippedOutput.savedCursorMoved,
+                savedScreenCursorMoved: this.#skippedOutput.savedScreenCursorMoved
               });
               if (!operation.native && (operation.historySize ?? 0) > operation.cut.historyRows)
                 replacement.setHistorySize?.(operation.historySize);

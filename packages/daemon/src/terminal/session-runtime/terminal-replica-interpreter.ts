@@ -194,7 +194,7 @@ export type TerminalReplicaInterpreterOperation =
        * A stream cut: tmux's state after every write queued so far. Those
        * writes are not drawn, and the new parser continues exactly there.
        */
-      readonly cut?: Omit<InheritedParserState, "savedCursorMoved"> & {
+      readonly cut?: Omit<InheritedParserState, "savedCursorMoved" | "savedScreenCursorMoved"> & {
         /** The most history rows the capture could hold. */
         readonly historyRows: number;
         /** Read for its history: writes before it are drawn, unless they are many. */
@@ -662,6 +662,7 @@ export class TerminalReplicaInterpreter {
           replacement.inheritParserState?.(this.#backend, {
             ...operation.cut,
             savedCursorMoved: this.#skippedOutput.savedCursorMoved,
+            savedScreenCursorMoved: this.#skippedOutput.savedScreenCursorMoved,
           });
           // The capture held the newest rows only.
           if (!operation.native && (operation.historySize ?? 0) > operation.cut.historyRows)

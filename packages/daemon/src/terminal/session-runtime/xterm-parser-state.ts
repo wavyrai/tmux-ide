@@ -10,10 +10,12 @@ export interface InheritedParserState {
   readonly tabs: readonly number[] | null;
   readonly synchronizedOutput: boolean;
   /**
-   * The cursor was saved while its position was unknown, and tmux does not
-   * report a saved position: a later restore goes to the cursor of the capture.
+   * The cursor was saved while its position was unknown, and the capture does
+   * not say where: a later restore goes to the cursor of the capture.
    */
   readonly savedCursorMoved: boolean;
+  /** The same for the cursor that entering the alternate screen saved. */
+  readonly savedScreenCursorMoved: boolean;
 }
 
 interface Attributes {
@@ -26,14 +28,24 @@ interface ParserBuffer {
   x: number;
   y: number;
   ybase: number;
-  savedX: number;
-  savedY: number;
+  /** What ESC 7 saved in the normal buffer, what entering the alternate screen saved in that. */
   savedCurAttrData: Attributes;
-  savedCharset: unknown;
   tabs: Record<number, boolean>;
 }
+/** A saved place on the screen, which scrolling does not move. */
+interface SavedCursor {
+  x: number;
+  y: number;
+  charset?: unknown;
+  origin?: boolean;
+}
 interface XtermParserCore {
-  _inputHandler: { _curAttrData: Attributes; _parser: { currentState: number } };
+  _inputHandler: {
+    _curAttrData: Attributes;
+    _parser: { currentState: number };
+    tmuxSavedCursor: SavedCursor | undefined;
+    tmuxSavedScreenCursor: SavedCursor | undefined;
+  };
   _charsetService: { glevel: number; charset: unknown; _charsets: unknown[] };
   _oscLinkService: {
     getLinkData(id: number): { id?: string; uri: string } | undefined;
@@ -82,15 +94,17 @@ export function inheritParserState(
   to._charsetService.glevel = from._charsetService.glevel;
   to._charsetService.charset = from._charsetService.charset;
   for (const name of ["normal", "alt"] as const) {
-    const old = from.buffers[name];
     const buffer = to.buffers[name];
-    buffer.savedCurAttrData = attributes(old.savedCurAttrData);
-    buffer.savedCharset = old.savedCharset;
-    const moved = state.savedCursorMoved && buffer === to.buffers.active;
-    buffer.savedX = moved ? buffer.x : old.savedX;
-    // Kept as an absolute line; only its place on the screen carries over.
-    buffer.savedY = buffer.ybase + (moved ? buffer.y : Math.max(0, old.savedY - old.ybase));
+    buffer.savedCurAttrData = attributes(from.buffers[name].savedCurAttrData);
     if (state.tabs) buffer.tabs = Object.fromEntries(state.tabs.map((stop) => [stop, true]));
+  }
+  const { x, y } = to.buffers.active;
+  for (const [name, moved] of [
+    ["tmuxSavedCursor", state.savedCursorMoved],
+    ["tmuxSavedScreenCursor", state.savedScreenCursorMoved],
+  ] as const) {
+    const saved = from._inputHandler[name];
+    to._inputHandler[name] = saved && { ...saved, ...(moved ? { x, y } : {}) };
   }
   // Last: registering a link can free one that only the pen holds.
   to._inputHandler._curAttrData = attributes(from._inputHandler._curAttrData);

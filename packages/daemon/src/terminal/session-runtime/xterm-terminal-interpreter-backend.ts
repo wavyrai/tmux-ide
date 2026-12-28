@@ -83,6 +83,7 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
         historyLimit > 0 ? Math.max(options.scrollback, historyLimit) + 1 : options.scrollback,
       tmuxHistoryLimit: historyLimit,
       tmuxScrollRegionHistory: true,
+      tmuxCursor: true,
       // It would print parser state to the daemon's log for every malformed byte.
       logLevel: "off",
       allowProposedApi: true,

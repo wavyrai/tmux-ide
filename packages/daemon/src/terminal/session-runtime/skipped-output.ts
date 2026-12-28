@@ -104,11 +104,17 @@ export class SkippedOutput {
   /** The unfinished sequence passed its limit; its bytes are dropped. */
   #overflow: LongKind | null = null;
   #savedCursorMoved = false;
+  #savedScreenCursorMoved = false;
   #renditions: Uint8Array[] = [];
 
   /** DECSC ran while the cursor's position was unknown. */
   get savedCursorMoved(): boolean {
     return this.#savedCursorMoved;
+  }
+
+  /** The alternate screen was entered while the cursor's position was unknown. */
+  get savedScreenCursorMoved(): boolean {
+    return this.#savedScreenCursorMoved;
   }
 
   /** The parser has taken these bytes; `ground` when it ended outside a sequence. */
@@ -186,6 +192,7 @@ export class SkippedOutput {
   replaced(): void {
     this.#fed = 0;
     this.#savedCursorMoved = false;
+    this.#savedScreenCursorMoved = false;
   }
 
   /** The bytes for the parser, with what it still lacks of an unfinished one. */
@@ -248,9 +255,9 @@ export class SkippedOutput {
 
   #noteSavedCursor(data: Uint8Array, start: number, sequence: Sequence): void {
     const body = Buffer.from(data.subarray(start + 1, sequence.end)).toString("latin1");
-    if (body === "7" || body === "[s" || /^\[\?[0-9;]*104[89][0-9;]*h$/u.test(body))
-      this.#savedCursorMoved = true;
-    else if (body === "c" || body === "[!p") this.#savedCursorMoved = false;
+    if (body === "7" || body === "[s") this.#savedCursorMoved = true;
+    else if (/^\[\?(?:[0-9]*;)*1049(?:;[0-9]*)*h$/u.test(body)) this.#savedScreenCursorMoved = true;
+    else if (body === "c") this.#savedCursorMoved = false;
   }
 
   #keepEffect(data: Uint8Array, start: number, sequence: Sequence, kept: Uint8Array[]): void {
@@ -280,7 +287,6 @@ export class SkippedOutput {
       keep =
         body === "s" ||
         body === "u" ||
-        body === "!p" ||
         body.endsWith(" q") ||
         // Leaving the alternate screen restores the rendition saved on entry.
         /^\?[0-9;]*(?:47|104[789])[0-9;]*[hl]$/u.test(body);

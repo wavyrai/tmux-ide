@@ -106,8 +106,12 @@ describe("SkippedOutput", () => {
     output.skip(bytes("x"));
     expect(output.savedCursorMoved).toBe(false);
     output.skip(bytes("\x1b7"));
-    expect(output.savedCursorMoved).toBe(true);
+    expect([output.savedCursorMoved, output.savedScreenCursorMoved]).toEqual([true, false]);
     output.replaced();
     expect(output.savedCursorMoved).toBe(false);
+    output.skip(bytes("\x1b[?1049h"));
+    expect([output.savedCursorMoved, output.savedScreenCursorMoved]).toEqual([false, true]);
+    output.replaced();
+    expect(output.savedScreenCursorMoved).toBe(false);
   });
 });
