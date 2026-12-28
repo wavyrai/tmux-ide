@@ -28518,6 +28518,75 @@ var init_agent_lifecycle = __esm({
   }
 });
 
+// packages/daemon/src/lib/respawn-pane-held.ts
+async function respawnPaneHeld(run, paneId, respawn) {
+  const held = /* @__PURE__ */ new Map();
+  for (let look = 0; look < 3; look += 1) {
+    let added = false;
+    for (const { name, hold, shows } of await controlClients(run, paneId)) {
+      if (held.has(name)) {
+        if (shows && held.get(name) === null) held.set(name, "continue");
+        continue;
+      }
+      const state = shows ? hold : "pause";
+      try {
+        await run(outputArgs(name, paneId, state));
+        held.set(name, shows ? RELEASE[state] : null);
+        added = true;
+      } catch {
+      }
+    }
+    if (!added) break;
+  }
+  const releases = [...held].flatMap(
+    ([name, state]) => state ? [outputArgs(name, paneId, state)] : []
+  );
+  try {
+    await run([...respawn, ...releases.flatMap((args) => [";", ...args])]);
+  } catch (error) {
+    for (const args of releases) {
+      try {
+        await run(args);
+      } catch {
+      }
+    }
+    throw error;
+  }
+}
+async function controlClients(run, paneId) {
+  try {
+    const panes = await run(["list-panes", "-a", "-F", "#{pane_id} #{session_id}"]);
+    const sessions = new Set(
+      panes.split("\n").flatMap((line) => {
+        const [pane, session] = line.trim().split(" ");
+        return pane === paneId && session ? [session] : [];
+      })
+    );
+    return (await run(["list-clients", "-F", CLIENTS])).split("\n").flatMap((line) => {
+      const [, session, hold, name] = CONTROL_CLIENT.exec(line.trim()) ?? [];
+      return name ? [{ name, hold, shows: sessions.has(session) }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+var RELEASE, CLIENTS, CONTROL_CLIENT, outputArgs;
+var init_respawn_pane_held = __esm({
+  "packages/daemon/src/lib/respawn-pane-held.ts"() {
+    "use strict";
+    RELEASE = { off: "on", pause: "continue" };
+    CLIENTS = "#{client_control_mode} #{session_id} #{?#{m:*pause-after=*,#{client_flags}},off,pause} #{client_name}";
+    CONTROL_CLIENT = /^1 (\$\d+) (off|pause) (\S+)$/u;
+    outputArgs = (client, paneId, state) => [
+      "refresh-client",
+      "-t",
+      client,
+      "-A",
+      `${paneId}:${state}`
+    ];
+  }
+});
+
 // packages/daemon/src/control/lifecycle.ts
 import { execFile as execFile6 } from "node:child_process";
 function tmuxRun(args) {
@@ -28601,7 +28670,12 @@ async function restartAgent(paneId, command4) {
     return { paneId, command: command4, strategy: "relaunch" };
   }
   await clearAgentAuthority(paneId);
-  await tmuxTry(respawnArgs(paneId, command4, live.path || null));
+  await respawnPaneHeld(
+    (args) => tmuxRun([...args]),
+    paneId,
+    respawnArgs(paneId, command4, live.path || null)
+  ).catch(() => {
+  });
   return { paneId, command: command4, strategy: "respawn" };
 }
 var sleep;
@@ -28613,6 +28687,7 @@ var init_lifecycle = __esm({
     init_agent_lifecycle();
     init_manifest_loader();
     init_dispatch();
+    init_respawn_pane_held();
     init_tmux_terminal_color();
     sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
@@ -43629,6 +43704,7 @@ var init_fleet_lifecycle_authority = __esm({
     init_chrome_front_door();
     init_chrome_updater_owner();
     init_fleet_agent_lifecycle();
+    init_respawn_pane_held();
     init_tmux_terminal_color();
     MAX_REPLAY_OPERATIONS = 128;
     sleep2 = (milliseconds) => new Promise((resolve47) => setTimeout(resolve47, milliseconds));
@@ -44051,7 +44127,12 @@ var init_fleet_lifecycle_authority = __esm({
           return;
         }
         for (const args of clearAuthorityArgs2(paneId)) this.#tryTmux(args);
-        this.#tryTmux(respawnArgs2(paneId, command4, live.path || null));
+        await respawnPaneHeld(
+          this.#runTmux,
+          paneId,
+          respawnArgs2(paneId, command4, live.path || null)
+        ).catch(() => {
+        });
       }
       async #canonicalDir(value) {
         if (!isAbsolute19(value))

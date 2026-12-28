@@ -101,6 +101,20 @@ not change the native atomic snapshot's empty-queue requirement. Regression:
 Remove this patch only after an upstream replacement passes the same wire and
 canonical replica ordering checks, including pause/discard and fairness cases.
 
+The seventh patch,
+[control-lifecycle.patch](../native/tmux/control-lifecycle.patch), backports two
+upstream fixes from tmux 3.8. Without them the server ends, and every session on
+it is lost. `4714f478` resets each control client's read position when a pane is
+respawned: 3.7c kept positions into the old output buffer, so a client that was
+behind made the server stop or read outside the new buffer. `93169e2e` ignores
+output for a control client that has gone while its command still ran. Plain 3.7c
+has both faults. A running server keeps the tmux it started with, so the daemon's
+relaunch also
+[holds the pane's output](../packages/daemon/src/lib/respawn-pane-held.ts) while it
+respawns. Regression:
+[flood lifecycle](../native/tmux/tests/control-flood-lifecycle.py). Remove this
+patch when the bundled tmux moves to 3.8 or later.
+
 Regression evidence includes
 [native-grid capture](../packages/daemon/src/terminal/mirror/native-grid-capture.test.ts),
 [native-grid projection](../packages/daemon/src/terminal/mirror/native-grid-projection.test.ts),
