@@ -64,20 +64,23 @@ describe("tmux server presence (#1085)", () => {
     expect(isOther).toHaveBeenCalledExactlyOnceWith(server);
   });
 
-  it("asks for no answer after its reader gave up", async () => {
-    const cancel = new AbortController();
-    const readers = createSharedFleetFactsReaders(
-      () => {
-        throw failed(refused);
-      },
-      async () => {
-        cancel.abort();
-        return true;
-      },
-    );
-    expect(await readers.readSessions(cancel.signal)).toBeNull();
-    expect(await readers.readAgents()).toEqual(new Map());
-  });
+  it.each(["readSessions", "readAgents"] as const)(
+    "%s gives no answer once cancelled",
+    async (read) => {
+      const cancel = new AbortController();
+      const readers = createSharedFleetFactsReaders(
+        () => {
+          throw failed(refused);
+        },
+        async () => {
+          cancel.abort();
+          return true;
+        },
+      );
+      expect(await readers[read](cancel.signal)).toBeNull();
+      expect(await readers[read]()).not.toBeNull();
+    },
+  );
 
   it("completes no agent's turn when the server ends and another one starts", async () => {
     let read = (): string => row("41", "working:1");

@@ -45361,6 +45361,9 @@ var init_workspace_promotion2 = __esm({
       #daemonInstanceId;
       #registry;
       #io;
+      #currentServer;
+      /** Of the operation that runs now: operations run one at a time. */
+      #server;
       #knownSession;
       #completedOperations = /* @__PURE__ */ new Map();
       #failures = /* @__PURE__ */ new Map();
@@ -45374,11 +45377,13 @@ var init_workspace_promotion2 = __esm({
         this.#knownSession = options.knownSession ?? null;
         this.#daemonInstanceId = options.daemonInstanceId;
         this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
-        this.#io = {
-          ...DEFAULT_IO3,
-          ...options.io,
+        this.#io = { ...DEFAULT_IO3, ...options.io };
+        const only = {
+          identity: void 0,
           runTmux: options.io?.runTmux ?? classifiedAsyncRunner(options.tmuxAuthority)
         };
+        this.#currentServer = options.server ?? (() => only);
+        this.#server = this.#currentServer();
         this.#maxReplayOperations = boundedAuthorityLimit2(options.maxOperations, MAX_OPERATIONS);
         this.#maxPendingOperations = boundedAuthorityLimit2(
           options.maxPendingOperations,
@@ -45433,6 +45438,7 @@ var init_workspace_promotion2 = __esm({
             operationId: request3.operationId
           });
         }
+        this.#useCurrentServer();
         const fingerprint3 = requestFingerprint(request3);
         const existing = this.#completedOperations.get(request3.operationId) ?? this.#failures.get(request3.operationId);
         if (existing) return this.#replay(existing, request3, fingerprint3);
@@ -45473,7 +45479,7 @@ var init_workspace_promotion2 = __esm({
           if (discovered) {
             if (discovered.name !== identity4.workspaceName) {
               try {
-                await this.#io.runTmux([
+                await this.#server.runTmux([
                   "set-option",
                   "-t",
                   session.sessionId,
@@ -45537,6 +45543,15 @@ var init_workspace_promotion2 = __esm({
           return this.#rememberFailure(request3, fingerprint3, this.#mapFailure(error, request3));
         }
       }
+      /** What was done on another server says nothing about a session on this one. */
+      #useCurrentServer() {
+        const { identity: before } = this.#server;
+        this.#server = this.#currentServer();
+        const { identity: now } = this.#server;
+        if (before?.pid === now?.pid && before?.startTime === now?.startTime) return;
+        this.#completedOperations.clear();
+        this.#failures.clear();
+      }
       async #resolveSession(sessionId) {
         const records = this.#knownSession ? [this.#knownSession] : await this.#listSessions();
         const matches = records.filter(
@@ -45554,7 +45569,7 @@ var init_workspace_promotion2 = __esm({
       async #listSessions() {
         try {
           return parseSessionRecords(
-            await this.#io.runTmux(["list-sessions", "-F", SESSION_FORMAT], { inventory: true })
+            await this.#server.runTmux(["list-sessions", "-F", SESSION_FORMAT], { inventory: true })
           );
         } catch (error) {
           if (this.#io.isTmuxUnavailable(error)) return [];
@@ -45586,7 +45601,7 @@ var init_workspace_promotion2 = __esm({
       async #publishFleetEnrollment(request3, session, identity4) {
         if (session.adopted) {
           try {
-            await this.#io.runTmux([
+            await this.#server.runTmux([
               ...watchForAppArgv(session.sessionId),
               ";",
               ...resumeUpdaterArgv()
@@ -45597,12 +45612,12 @@ var init_workspace_promotion2 = __esm({
         }
         const enroll = ["set-option", "-t", session.sessionId, ADOPTED_OPTION2, "1"];
         try {
-          await this.#io.runTmux([...enroll, ";", ...resumeUpdaterArgv()]);
+          await this.#server.runTmux([...enroll, ";", ...resumeUpdaterArgv()]);
           return;
         } catch {
         }
         try {
-          await this.#io.runTmux(enroll);
+          await this.#server.runTmux(enroll);
         } catch (error) {
           throw new WorkspacePromotionError(
             "stamp_failed",
@@ -45637,7 +45652,7 @@ var init_workspace_promotion2 = __esm({
         let scanned;
         try {
           scanned = parseScanPanes(
-            await this.#io.runTmux(
+            await this.#server.runTmux(
               ["list-panes", "-s", "-t", session.sessionId, "-F", PANE_SCAN_FORMAT],
               { inventory: true }
             )
@@ -45699,7 +45714,7 @@ var init_workspace_promotion2 = __esm({
         let stamped = "";
         try {
           for (const command4 of tmuxSettingBatches(groups, verifyInventoryArgs(session.sessionId)))
-            stamped = await this.#io.runTmux(command4, { inventory: true });
+            stamped = await this.#server.runTmux(command4, { inventory: true });
         } catch (error) {
           throw new WorkspacePromotionError(
             "stamp_failed",
@@ -45783,7 +45798,7 @@ var init_workspace_promotion2 = __esm({
         try {
           const before = boundedTmuxOutput(stamped);
           const after = boundedTmuxOutput(
-            await this.#io.runTmux(verifyInventoryArgs(sessionId), { inventory: true })
+            await this.#server.runTmux(verifyInventoryArgs(sessionId), { inventory: true })
           );
           if (before !== after) {
             throw new WorkspacePromotionError("promotion_verification_failed", {
@@ -89171,12 +89186,23 @@ function createTmuxServerProcesses(options = {}) {
   };
   const now = options.now ?? (() => performance.now());
   const servers = /* @__PURE__ */ new Map();
+  const read = (seen, pid) => {
+    seen.unread = false;
+    seen.mark = readMark(pid).then((mark2) => {
+      seen.unread = mark2 === null;
+      return mark2;
+    });
+  };
   const keyOf = ({ pid, startTime }) => `${pid}:${startTime}`;
   return {
-    /** Call this when the server has just answered; only the first call for it reads. */
+    /**
+     * Call this when the server has just answered. It reads until it has a mark,
+     * and only here: at any other time another process can have the number.
+     */
     remember(identity4) {
       const key2 = keyOf(identity4);
-      const seen = servers.get(key2) ?? { mark: readMark(identity4.pid), look: null };
+      const seen = servers.get(key2) ?? { mark: Promise.resolve(null), unread: true, look: null };
+      if (seen.unread) read(seen, identity4.pid);
       servers.delete(key2);
       servers.set(key2, seen);
       if (servers.size > MAX_SERVERS) servers.delete(servers.keys().next().value);
@@ -89268,9 +89294,9 @@ function processIsNotTmuxServer(psLine, startTime, nowSeconds) {
   if (!Number.isSafeInteger(reported) || reported <= 0) return false;
   return Math.abs(nowSeconds - elapsed - reported) > SERVER_START_TOLERANCE_SECONDS;
 }
-async function tmuxServerProcessReplaced(identity4) {
+async function tmuxServerProcessReplaced(identity4, processes = tmuxServerProcesses) {
   if (!/^[1-9][0-9]*$/u.test(identity4.pid)) return false;
-  const other = await tmuxServerProcesses.isOther(identity4);
+  const other = await processes.isOther(identity4);
   if (other !== null) return other;
   try {
     const { stdout } = await exec2("/bin/ps", ["-o", "etime=,comm=", "-p", identity4.pid], {
@@ -90069,6 +90095,13 @@ async function createEmbeddedTmuxServerOwners(options) {
     /** Legacy default routes remain bound to their original authority; never retarget. */
     get defaultRetired() {
       return defaultRetired;
+    },
+    /** Someone took the daemon's own server, which it once had, off the server list. */
+    get defaultRemoved() {
+      const own = tmuxSelectorSocketPath(options.defaultAuthority.socketSelector);
+      return defaultRetired && !owners.registrations().some(
+        ({ serverId, selector }) => serverId === defaultRegistration.serverId || tmuxSelectorSocketPath(selector) === own
+      );
     },
     newServerRestarts
   };
@@ -95599,7 +95632,7 @@ function resource2(identity4) {
     initialPaneId: identity4.initialPaneId
   };
 }
-var MAX_OPERATIONS2, MAX_REPLAYABLE_FAILURES3, MAX_TMUX_OUTPUT_BYTES3, SESSION_MARKER_OPTION, SESSION_WORKSPACE_OPTION2, SESSION_OPERATION_OPTION2, SEMANTIC_PANE_OPTION4, SEMANTIC_WINDOW_OPTION3, SESSION_FORMAT3, PANE_FORMAT2, ERROR_MESSAGES6, WorkspaceOpenError, DEFAULT_IO4, WorkspaceOpenAuthority;
+var MAX_OPERATIONS2, MAX_REPLAYABLE_FAILURES3, MAX_TMUX_OUTPUT_BYTES3, SESSION_MARKER_OPTION, SESSION_WORKSPACE_OPTION2, SESSION_OPERATION_OPTION2, SEMANTIC_PANE_OPTION4, SEMANTIC_WINDOW_OPTION3, SESSION_FORMAT3, PANE_FORMAT2, ERROR_MESSAGES6, REASON_MESSAGES, WorkspaceOpenError, DEFAULT_IO4, WorkspaceOpenAuthority;
 var init_workspace_open2 = __esm({
   "packages/daemon/src/lib/workspace-open.ts"() {
     "use strict";
@@ -95650,11 +95683,17 @@ var init_workspace_open2 = __esm({
       workspace_cleanup_unproven: "The failed workspace mutation could not be rolled back safely.",
       workspace_resource_changed: "The opened workspace changed outside tmux-ide before the retry."
     };
+    REASON_MESSAGES = {
+      tmux_server_removed: "tmux-ide's own tmux server was removed from the server list, so no project can be opened in it. Run `tmux-ide daemon restart` to add it back, then try again."
+    };
     WorkspaceOpenError = class extends Error {
       code;
       context;
       constructor(code2, context = {}, cause) {
-        super(ERROR_MESSAGES6[code2], cause === void 0 ? void 0 : { cause });
+        super(
+          REASON_MESSAGES[context.reason ?? ""] ?? ERROR_MESSAGES6[code2],
+          cause === void 0 ? void 0 : { cause }
+        );
         this.name = "WorkspaceOpenError";
         this.code = code2;
         this.context = Object.freeze({ ...context });
@@ -95670,6 +95709,9 @@ var init_workspace_open2 = __esm({
       #daemonInstanceId;
       #registry;
       #io;
+      #server;
+      /** Of the operation that runs now: operations run one at a time. */
+      #runTmux;
       #operations = /* @__PURE__ */ new Map();
       #failures = /* @__PURE__ */ new Map();
       #maxOperations;
@@ -95681,13 +95723,10 @@ var init_workspace_open2 = __esm({
       constructor(options) {
         this.#daemonInstanceId = options.daemonInstanceId;
         this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
-        this.#io = {
-          ...DEFAULT_IO4,
-          ...options.io,
-          runTmux: options.io?.runTmux ?? createPinnedWorkspaceTmuxRunner(
-            options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority()
-          )
-        };
+        this.#io = { ...DEFAULT_IO4, ...options.io };
+        const runTmux2 = options.io?.runTmux ?? createPinnedWorkspaceTmuxRunner(options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority());
+        this.#runTmux = runTmux2;
+        this.#server = options.server ?? (() => runTmux2);
         this.#maxOperations = boundedAuthorityLimit3(options.maxOperations, MAX_OPERATIONS2);
         this.#maxPendingOperations = boundedAuthorityLimit3(
           options.maxPendingOperations,
@@ -95741,6 +95780,11 @@ var init_workspace_open2 = __esm({
           throw new WorkspaceOpenError("daemon_instance_mismatch", {
             operationId: request3.operationId
           });
+        }
+        try {
+          this.#runTmux = await this.#server();
+        } catch (error) {
+          throw this.#mapFailure(error, request3);
         }
         const fingerprint3 = requestFingerprint2(request3);
         const existing = this.#operations.get(request3.operationId) ?? this.#failures.get(request3.operationId);
@@ -95867,7 +95911,7 @@ var init_workspace_open2 = __esm({
       }
       #listSessions() {
         try {
-          return parseSessionRecords2(this.#io.runTmux(["list-sessions", "-F", SESSION_FORMAT3]));
+          return parseSessionRecords2(this.#runTmux(["list-sessions", "-F", SESSION_FORMAT3]));
         } catch (error) {
           if (this.#io.isTmuxUnavailable(error)) return [];
           throw error;
@@ -95885,8 +95929,8 @@ var init_workspace_open2 = __esm({
         let output;
         try {
           const args = ["list-panes", "-s", "-t", session.sessionId, "-F", PANE_FORMAT2];
-          const before = boundedTmuxOutput2(this.#io.runTmux(args));
-          const after = boundedTmuxOutput2(this.#io.runTmux(args));
+          const before = boundedTmuxOutput2(this.#runTmux(args));
+          const after = boundedTmuxOutput2(this.#runTmux(args));
           if (before !== after) {
             throw new WorkspaceOpenError("workspace_resource_changed", {
               workspaceName: identity4.workspaceName,
@@ -95971,7 +96015,7 @@ var init_workspace_open2 = __esm({
       #createOrReopenSession(request3, identity4, canonicalRoot) {
         let output;
         try {
-          output = this.#io.runTmux([
+          output = this.#runTmux([
             "new-session",
             "-d",
             "-P",
@@ -96000,13 +96044,13 @@ var init_workspace_open2 = __esm({
         }
         const runtime = parseCreatedRuntime2(output, identity4.sessionName);
         try {
-          prepareTmuxTruecolorEnvironment(this.#io.runTmux, identity4.sessionName);
+          prepareTmuxTruecolorEnvironment(this.#runTmux, identity4.sessionName);
           for (const [option, value] of [
             [SESSION_OPERATION_OPTION2, request3.operationId],
             [SESSION_MARKER_OPTION, identity4.projectKey],
             [SESSION_WORKSPACE_OPTION2, identity4.workspaceName]
           ]) {
-            this.#io.runTmux(["set-option", "-t", runtime.sessionId, option, value]);
+            this.#runTmux(["set-option", "-t", runtime.sessionId, option, value]);
           }
           for (const [option, value] of [
             [SEMANTIC_PANE_OPTION4, identity4.initialPaneId],
@@ -96014,9 +96058,9 @@ var init_workspace_open2 = __esm({
             ["@ide_role", "shell"],
             ["@ide_name", "Terminal"]
           ]) {
-            this.#io.runTmux(["set-option", "-p", "-t", runtime.paneId, option, value]);
+            this.#runTmux(["set-option", "-p", "-t", runtime.paneId, option, value]);
           }
-          this.#io.runTmux([
+          this.#runTmux([
             "set-option",
             "-w",
             "-t",
@@ -96024,7 +96068,7 @@ var init_workspace_open2 = __esm({
             SEMANTIC_WINDOW_OPTION3,
             identity4.initialWindowId
           ]);
-          this.#io.runTmux(["select-pane", "-t", runtime.paneId, "-T", "Terminal"]);
+          this.#runTmux(["select-pane", "-t", runtime.paneId, "-T", "Terminal"]);
           const session = this.#listSessions().find(
             (candidate) => candidate.sessionId === runtime.sessionId
           );
@@ -96066,7 +96110,7 @@ var init_workspace_open2 = __esm({
             return false;
           }
           const panes = boundedTmuxOutput2(
-            this.#io.runTmux([
+            this.#runTmux([
               "list-panes",
               "-s",
               "-t",
@@ -96077,7 +96121,7 @@ var init_workspace_open2 = __esm({
           );
           if (panes !== `${runtime.sessionId}	${runtime.paneId}`) return false;
           try {
-            this.#io.runTmux(["kill-session", "-t", runtime.sessionId]);
+            this.#runTmux(["kill-session", "-t", runtime.sessionId]);
           } catch (error) {
             if (!this.#io.isMissingTmuxTarget(error)) {
               const stillLive = this.#listSessions().some(
@@ -115897,17 +115941,35 @@ async function startEmbeddedDaemonGeneration(opts) {
       log: (message2) => logger.warn("chat", message2)
     });
     startedChats = chatRuntime;
+    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
+    if (initialNativeServerIdentity)
+      sessionCreationServer.use({
+        identity: initialNativeServerIdentity,
+        run: nativeGenerationTmuxRunner
+      });
+    let ownServerRemoved = () => false;
     const workspaceOpen = new WorkspaceOpenAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: nativeGenerationTmuxRunner }
+      server: async () => {
+        if (ownServerRemoved())
+          throw new WorkspaceOpenError("workspace_unavailable", { reason: "tmux_server_removed" });
+        return sessionCreationServer.runner();
+      }
     });
     const workspacePromotion = new WorkspacePromotionAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: (args, options) => fleetFactsTmuxRunner(args, void 0, options) }
+      server: () => {
+        if (ownServerRemoved())
+          throw new WorkspacePromotionError("promotion_verification_failed", {
+            reason: "authority_disposed"
+          });
+        const { identity: identity4, runAsync } = eventsServer;
+        return { identity: identity4, runTmux: (args, options) => runAsync(args, void 0, options) };
+      }
     });
     if (opts.restoreTmuxWorkspaces) {
       for (const workspace of workspaceRegistry.list()) {
@@ -115925,12 +115987,6 @@ async function startEmbeddedDaemonGeneration(opts) {
         }
       }
     }
-    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
-    if (initialNativeServerIdentity)
-      sessionCreationServer.use({
-        identity: initialNativeServerIdentity,
-        run: nativeGenerationTmuxRunner
-      });
     const fleetLifecycle = new FleetLifecycleAuthority({
       daemonInstanceId: instanceId,
       productVersion,
@@ -116718,15 +116774,16 @@ async function startEmbeddedDaemonGeneration(opts) {
                 () => paneStreamRuntime.dispose(paneStreamCloseForRetirement(retirement))
               )
             ]);
+            const daemonStays = retirementKeepsGeneration(retirement);
             const authorityResults = await Promise.allSettled([
               step("terminal-inventory", () => terminalInventoryRuntime.dispose()),
               step("pane-creation", () => workspacePaneCreation.dispose()),
-              step("workspace-open", () => workspaceOpen.dispose()),
+              step("workspace-open", () => daemonStays ? void 0 : workspaceOpen.dispose()),
               step("workspace-open-handoff", () => workspaceOpenHandoff?.dispose()),
               step(
                 "session-backends",
                 () => Promise.all([
-                  workspacePromotion.dispose(),
+                  daemonStays ? void 0 : workspacePromotion.dispose(),
                   defaultSessionOpener.dispose(),
                   defaultSessionCreator.dispose()
                 ]).then(() => {
@@ -116758,6 +116815,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       });
       const pushOwners = serverOwners.owners;
       const pushServerOwners = serverOwners;
+      ownServerRemoved = () => pushServerOwners.defaultRemoved;
       setFleetPushSource({
         owners: pushOwners,
         resolveSessionFavicon: createSessionFaviconResolver(),
@@ -117278,6 +117336,7 @@ var init_daemon_embed = __esm({
     init_tmux_server_generation_runner();
     init_tmux_server_owner();
     init_embedded_tmux_server_owners();
+    init_tmux_server_owners();
     init_pane_stream_websocket();
     init_tmux_server_proof();
     init_canonical_daemon_bootstrap();

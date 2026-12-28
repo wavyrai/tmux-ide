@@ -364,6 +364,19 @@ export async function createEmbeddedTmuxServerOwners(options: {
     get defaultRetired() {
       return defaultRetired;
     },
+    /** Someone took the daemon's own server, which it once had, off the server list. */
+    get defaultRemoved() {
+      const own = tmuxSelectorSocketPath(options.defaultAuthority.socketSelector);
+      return (
+        defaultRetired &&
+        !owners
+          .registrations()
+          .some(
+            ({ serverId, selector }) =>
+              serverId === defaultRegistration.serverId || tmuxSelectorSocketPath(selector) === own,
+          )
+      );
+    },
     newServerRestarts,
   };
 }
