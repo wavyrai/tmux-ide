@@ -118358,8 +118358,10 @@ function processTable() {
   }
 }
 async function comesToNothing(id2) {
-  for (let tries = 0; tries < 30; tries += 1) {
-    if (runsNothing(id2)) return true;
+  let idle = 0;
+  for (let looks = 0; looks < 30 + IDLE_LOOKS; looks += 1) {
+    idle = runsNothing(id2) ? idle + 1 : 0;
+    if (idle === IDLE_LOOKS) return true;
     await pause(100);
   }
   return false;
@@ -118442,7 +118444,7 @@ function incompleteAdvice(incomplete, { client, socketPath }) {
   );
   return `What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first (${ends.join(" && ")}).`;
 }
-var SESSION_MARK, STARTED_BY, snapshotToken, own, ownTicket, NEVER_ATTACHED, lines, SHELL2, pause, wasAttached, quoted, retryCommand, target, literal, otherProblem;
+var SESSION_MARK, STARTED_BY, snapshotToken, own, ownTicket, NEVER_ATTACHED, lines, SHELL2, pause, IDLE_LOOKS, wasAttached, quoted, retryCommand, target, literal, otherProblem;
 var init_restore_marks = __esm({
   "packages/daemon/src/restore-marks.ts"() {
     "use strict";
@@ -118465,6 +118467,7 @@ var init_restore_marks = __esm({
     };
     SHELL2 = /^(zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu)$/u;
     pause = (ms) => new Promise((resolve48) => setTimeout(resolve48, ms));
+    IDLE_LOOKS = 10;
     wasAttached = (id2) => lines(["display-message", "-p", "-t", `${id2}:`, NEVER_ATTACHED])[0] !== "1";
     quoted = (text2) => /^[\w@%+:,./-]+$/u.test(text2) ? text2 : `'${text2.replaceAll("'", "'\\''")}'`;
     retryCommand = (snapshotPath2, socketPath, resumeAgents) => [

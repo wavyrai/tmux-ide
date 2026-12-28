@@ -1079,6 +1079,13 @@ const USES = {
   },
   "runs a job behind the prompt of": () =>
     type(`tail -f ${join(dir, "home", ".profile")} /dev/null &`, `tail -f ${dir}`),
+  // Between two rounds the shell has no child and can be asleep, as at its prompt.
+  "runs a fast loop in": async () => {
+    const started = join(dir, "looping");
+    const loop = `: > '${started}'; while :; do /usr/bin/true; done`;
+    run(bundled, ["send-keys", "-t", "api:", loop, "Enter"]);
+    await vi.waitFor(() => expect(existsSync(started)).toBe(true), WAIT);
+  },
   "opened a window with a program in": async () => {
     run(bundled, ["new-window", "-d", "-t", "api:", "sleep 600"]);
   },

@@ -174,10 +174,15 @@ function processTable(): string[] {
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Looks in a row that must find nothing. Between two rounds a loop looked idle 3 times at most. */
+const IDLE_LOOKS = 10;
+
 /** A new shell runs the programs of its rc files first, so this waits for it. */
 async function comesToNothing(id: string): Promise<boolean> {
-  for (let tries = 0; tries < 30; tries += 1) {
-    if (runsNothing(id)) return true;
+  let idle = 0;
+  for (let looks = 0; looks < 30 + IDLE_LOOKS; looks += 1) {
+    idle = runsNothing(id) ? idle + 1 : 0;
+    if (idle === IDLE_LOOKS) return true;
     await pause(100);
   }
   return false;
