@@ -682,21 +682,17 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     if home_b && with_sidebar && !mockhome {
         state.sessions.clear();
     }
-    let (width, height) = if home_b && !mockhome {
+    // `+narrow` is a small window, for the layouts the mockup does not draw.
+    let (width, height) = if extras.contains(&"narrow") {
+        NARROW
+    } else if home_b && !mockhome {
         HOME_SIZE
     } else {
         (WIDTH, HEIGHT)
     };
-    // `+narrow` is a small window, for the layouts the mockup does not draw.
-    let (width, height) = if extras.contains(&"narrow") {
-        NARROW
-    } else {
-        (width, height)
-    };
     // `+w<N>` and `+h<N>`: the window N pt wide, N pt high (#1028).
-    let wide = (extras.iter()).find_map(|extra| extra.strip_prefix('w')?.parse::<f32>().ok());
-    let width = wide.unwrap_or(width);
-    let high = (extras.iter()).find_map(|extra| extra.strip_prefix('h')?.parse::<f32>().ok());
+    let side = |by: char| (extras.iter()).find_map(|e| e.strip_prefix(by)?.parse::<f32>().ok());
+    let (width, high) = (side('w').unwrap_or(width), side('h'));
     let (height, owner_height) = (high.unwrap_or(height), high.unwrap_or(OWNER_HEIGHT));
     // `+home-empty` is Home with a live catalog and no sessions, `+home-error`
     // with local setup failed, and `+home-warning` with the catalog unavailable.
