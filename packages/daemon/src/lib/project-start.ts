@@ -1,14 +1,17 @@
 import { spawn } from "node:child_process";
 import { launch, type LaunchOptions } from "../launch.ts";
 import { restart } from "../restart.ts";
+import { resolveCliCommand } from "./cli-command.ts";
 import { resolveProjectConfigContext } from "./config-context.ts";
 import { daemonTmuxSessionEnvironment } from "./daemon-tmux-server.ts";
 import { IdeError } from "./errors.ts";
 
 const HOOK_LIMIT_MS = 60_000;
-const HOOK_STOP_MS = 2_000;
-/** What a failed hook said last, enough to see why. */
-const HOOK_OUTPUT_CHARS = 4_000;
+/** A whole start: its hook, and the session after it. */
+const COMMAND_LIMIT_MS = 90_000;
+const STOP_MS = 2_000;
+/** What a failed program said last, enough to see why. */
+const OUTPUT_CHARS = 4_000;
 
 type Options = Pick<LaunchOptions, "json" | "attach">;
 type RunBefore = (command: string, dir: string) => Promise<void>;
@@ -16,8 +19,8 @@ type RunBefore = (command: string, dir: string) => Promise<void>;
 interface Start {
   /** Why it may not go on. */
   stopped: string | null;
-  /** Ends the hook that runs now, with all that it started. */
-  endHook: (() => Promise<void>) | null;
+  /** Ends the program that runs for it now, with all that it started. */
+  endProgram: (() => Promise<void>) | null;
   /** Whether it got through; never rejects. */
   done: Promise<boolean>;
 }
@@ -42,11 +45,30 @@ export const launchProject = (dir: string, options: Options = {}): Promise<void>
 export const restartProject = (dir: string, options: Options = {}): Promise<void> =>
   startOnce(dir, (runBefore) => restart(dir, { ...options, runBefore }));
 
+/**
+ * The same, by the `tmux-ide` command beside the daemon, for the HTTP routes: a
+ * start is more than a hundred tmux calls, one after another. The command gets
+ * the daemon's server in TMUX, so it cannot choose another one.
+ */
+export const runProjectCommand = (dir: string, command: "launch" | "restart"): Promise<void> =>
+  startOnce(dir, async (_, start) => {
+    const [file, ...args] = resolveCliCommand();
+    args.push(...(command === "restart" ? ["restart", "--json"] : ["--json"]));
+    await runProgram(
+      start,
+      { file: file!, args, cwd: dir, limitMs: COMMAND_LIMIT_MS },
+      (reason, output) =>
+        new IdeError(withOutput(`tmux-ide could not ${command} the project (${reason})`, output), {
+          code: "PROJECT_START_FAILED",
+        }),
+    );
+  });
+
 export function acceptProjectStarts(): void {
   accepting = true;
 }
 
-/** End every hook, with all that it started; the sessions they were for do not start. */
+/** End every start with all that runs for it. */
 export async function stopProjectStarts(): Promise<void> {
   accepting = false;
   await Promise.all([...starting.values()].map((start) => end(start, "the daemon stopped")));
@@ -67,7 +89,7 @@ export async function stopProjectStart(sessionName: string): Promise<boolean> {
 
 async function end(start: Start, reason: string): Promise<void> {
   start.stopped ??= reason;
-  await start.endHook?.();
+  await start.endProgram?.();
 }
 
 /** A restart has ended the session by then, so looking it up finds nothing. */
@@ -76,14 +98,17 @@ export const projectIsStarting = (sessionName: string): boolean => starting.has(
 export const alreadyStarting = (sessionName: string): string =>
   `"${sessionName}" is already starting. Try again when that has ended.`;
 
-async function startOnce(dir: string, run: (runBefore: RunBefore) => Promise<void>): Promise<void> {
+async function startOnce(
+  dir: string,
+  run: (runBefore: RunBefore, start: Start) => Promise<void>,
+): Promise<void> {
   // One step from name to `starting`: a Stop that waited for the lookup must find it.
   const lookup = resolveProjectConfigContext(dir).then(({ sessionName }) => register(sessionName));
   lookups.add(lookup);
   const { start, finish } = await lookup.finally(() => lookups.delete(lookup));
   let started = false;
   try {
-    await run((command, cwd) => runBefore(start, command, cwd));
+    await run((command, cwd) => runBefore(start, command, cwd), start);
     started = true;
   } finally {
     finish(started);
@@ -95,7 +120,7 @@ function register(sessionName: string): { start: Start; finish: (started: boolea
     throw new IdeError(alreadyStarting(sessionName), { code: "PROJECT_STARTING" });
   let resolveDone = (_started: boolean): void => undefined;
   const done = new Promise<boolean>((resolve) => (resolveDone = resolve));
-  const start: Start = { stopped: null, endHook: null, done };
+  const start: Start = { stopped: null, endProgram: null, done };
   starting.set(sessionName, start);
   return {
     start,
@@ -114,18 +139,30 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
-function runBefore(start: Start, command: string, cwd: string): Promise<void> {
-  const fail = (reason: string, output: string) =>
-    new IdeError(
-      `The before hook failed: ${command} (${reason})${output.trim() && `\n${output.trim()}`}`,
-      { code: "BEFORE_HOOK_FAILED" },
-    );
+const withOutput = (message: string, output: string): string =>
+  output.trim() ? `${message}\n${output.trim()}` : message;
+
+const runBefore = (start: Start, command: string, cwd: string): Promise<void> =>
+  runProgram(
+    start,
+    { file: "/bin/sh", args: ["-c", command], cwd, limitMs: HOOK_LIMIT_MS },
+    (reason, output) =>
+      new IdeError(withOutput(`The before hook failed: ${command} (${reason})`, output), {
+        code: "BEFORE_HOOK_FAILED",
+      }),
+  );
+
+function runProgram(
+  start: Start,
+  program: { file: string; args: string[]; cwd: string; limitMs: number },
+  fail: (reason: string, output: string) => Error,
+): Promise<void> {
   if (!accepting) start.stopped ??= "the daemon stopped";
   if (start.stopped) return Promise.reject(fail(start.stopped, ""));
   return new Promise((resolve, reject) => {
     // A process group of its own, so that it can end with everything it started.
-    const child = spawn("/bin/sh", ["-c", command], {
-      cwd,
+    const child = spawn(program.file, program.args, {
+      cwd: program.cwd,
       env: daemonTmuxSessionEnvironment(),
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
@@ -137,7 +174,7 @@ function runBefore(start: Start, command: string, cwd: string): Promise<void> {
     const exited = new Promise<void>((done) => (resolveExited = done));
     for (const stream of [child.stdout, child.stderr])
       stream.setEncoding("utf8").on("data", (text: string) => {
-        output = (output + text).slice(-HOOK_OUTPUT_CHARS);
+        output = (output + text).slice(-OUTPUT_CHARS);
       });
     if (child.pid) groups.add(child.pid);
     const signal = (name: NodeJS.Signals) => {
@@ -145,27 +182,27 @@ function runBefore(start: Start, command: string, cwd: string): Promise<void> {
     };
     const stop = async (): Promise<void> => {
       signal("SIGTERM");
-      const force = setTimeout(() => signal("SIGKILL"), HOOK_STOP_MS);
+      const force = setTimeout(() => signal("SIGKILL"), STOP_MS);
       await exited;
       clearTimeout(force);
-      // The shell ended; what it started may have ignored the request.
+      // It ended; what it started may have ignored the request.
       signal("SIGKILL");
     };
     const limit = setTimeout(() => {
-      tooLong = `longer than ${HOOK_LIMIT_MS / 1000} seconds`;
+      tooLong = `longer than ${program.limitMs / 1000} seconds`;
       void stop();
-    }, HOOK_LIMIT_MS);
+    }, program.limitMs);
     const settle = (error: Error | null): void => {
       if (settled) return;
       settled = true;
       clearTimeout(limit);
-      start.endHook = null;
+      start.endProgram = null;
       if (child.pid) groups.delete(child.pid);
       resolveExited();
       if (error) reject(error);
       else resolve();
     };
-    start.endHook = stop;
+    start.endProgram = stop;
     child.once("error", (error) => settle(fail(error.message, output)));
     // `exit`, not `close`: a hook may leave a server running that holds the pipes.
     child.once("exit", (code, name) => {

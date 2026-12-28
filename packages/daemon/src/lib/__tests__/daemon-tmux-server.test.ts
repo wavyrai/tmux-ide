@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { _setExecutor, configureTmuxClientResolver, runTmux } from "@tmux-ide/tmux-bridge";
+import { startEmbeddedDaemon } from "../daemon-embed.ts";
 import { requireDaemonTmuxServer, useDaemonTmuxServer } from "../daemon-tmux-server.ts";
 import { bindPlainTmux, runtimeTmuxArgs, runtimeTmuxEnvironment } from "../runtime-namespace.ts";
 import { resolveWorkspacePaneTmuxAuthority } from "../workspace-pane-creation.ts";
@@ -34,6 +35,13 @@ describe("a tmux call of the daemon that names no server", () => {
     expect(() => runtimeTmuxEnvironment()).toThrow(/not known/u);
     expect(() => runTmux(["kill-session", "-t", "a"])).toThrow(/not known/u);
     expect(calls).toEqual([]);
+  });
+
+  it("is refused from the first step of a daemon's start", async () => {
+    // This start ends at the address, before the daemon chooses its server.
+    const start = startEmbeddedDaemon({ bindHostname: "203.0.113.1", requestRestart: () => {} });
+    await expect(start).rejects.toThrow(/listens on this machine only/u);
+    expect(() => runtimeTmuxArgs(["list-sessions"])).toThrow(/not known/u);
   });
 
   it.each([

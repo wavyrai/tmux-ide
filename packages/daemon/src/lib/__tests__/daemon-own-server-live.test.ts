@@ -35,6 +35,7 @@ vi.mock("../tmux-server-registration.ts", async (original) => ({
     selector.path ?? `${guarded.directory}/${selector.name}`,
 }));
 const BUILT_CLI = fileURLToPath(new URL("../../../../../bin/cli.js", import.meta.url));
+vi.mock("../cli-command.ts", () => ({ resolveCliCommand: () => [process.execPath, BUILT_CLI] }));
 const NAME = "twin";
 
 type Server = (...args: string[]) => string;
@@ -118,7 +119,7 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
       // Notes who called and how, then runs the guarded tmux.
       writeFileSync(
         join(bin, "tmux"),
-        `#!/bin/sh\necho "$PPID $*" | head -1 >> '${calls}'\nexec '${executable}' "$@"\n`,
+        `#!/bin/sh\necho "$PPID [$TMUX_TMPDIR] $*" | head -1 >> '${calls}'\nexec '${executable}' "$@"\n`,
       );
       writeFileSync(
         join(bin, "tmux-ide"),
@@ -190,6 +191,12 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
       start(other, "Other");
       before = { own: session(own)!, other: session(other)! };
     });
+    /** Every tmux call of the daemon itself, as `[its TMUX_TMPDIR] arguments`. */
+    const daemonCalls = () =>
+      readFileSync(calls, "utf8")
+        .split("\n")
+        .filter((line) => line.startsWith(`${process.pid} `))
+        .map((line) => line.slice(line.indexOf(" ") + 1));
     const otherUntouched = () => {
       expect(session(other)).toBe(before.other);
       expect(screen(other).trim()).toBe("");
@@ -241,6 +248,15 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
       }
     };
 
+    it("/restart leaves the work to a command beside the daemon", async () => {
+      const from = daemonCalls().length;
+      expect(await post(`/api/project/${NAME}/restart`)).toMatchObject({ status: 200 });
+      expect(session(own)).not.toBe(before.own);
+      // In the daemon itself a restart is more than a hundred calls.
+      expect(daemonCalls().slice(from).length).toBeLessThan(30);
+      otherUntouched();
+    });
+
     it.each(RESTARTS)("%s keeps the daemon going during a slow before hook", async (path, body) => {
       config("sleep 5");
       own("new-session", "-d", "-s", "typist", "-x", "100", "-y", "30", "exec cat");
@@ -284,9 +300,8 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
     it.each(RESTARTS)("%s says what a failing before hook said", async (path, body) => {
       config("echo no-such-package >&2; exit 3");
       const answer = await post(path, body).finally(() => config());
-      expect(JSON.stringify(answer.body)).toMatch(
-        /before hook failed.*exit code 3.*no-such-package/u,
-      );
+      for (const part of ["before hook failed", "exit code 3", "no-such-package"])
+        expect(JSON.stringify(answer.body)).toContain(part);
       expect(session(own)).toBeNull();
     });
 
@@ -440,17 +455,18 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
     });
 
     it("names its server in every tmux call the daemon made", () => {
-      const daemon = readFileSync(calls, "utf8")
-        .split("\n")
-        .filter((line) => line.startsWith(`${process.pid} `))
-        .map((line) => line.slice(line.indexOf(" ") + 1));
+      const daemon = daemonCalls();
       expect(daemon.length).toBeGreaterThan(20);
       const socket = own("display-message", "-p", "#{socket_path}");
-      const named = [`-S ${ownSocket}`, `-S ${socket}`, `-L ${ownName}`, "-V"];
+      // A name is looked up in TMUX_TMPDIR, so with one there it may be another server.
+      const named = [`-S ${ownSocket}`, `-S ${socket}`, `[] -L ${ownName}`, "-V"];
       expect(
-        daemon.filter(
-          (line) => !named.some((start) => line.replace(/^-u /u, "").startsWith(start)),
-        ),
+        daemon.filter((line) => {
+          const call = line.replace(/^(\[.*?\]) (?:-[uN] |-C )*/u, "$1 ");
+          return !named.some(
+            (start) => call.startsWith(start) || call.replace(/^\[.*?\] /u, "").startsWith(start),
+          );
+        }),
       ).toEqual([]);
     });
   },

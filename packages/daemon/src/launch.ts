@@ -196,8 +196,10 @@ function runBeforeHook(command: string, dir: string): void {
 
   try {
     execSync(command, { cwd: dir, stdio: "inherit", timeout: 60_000 });
-  } catch {
-    outputError(`The before hook failed: ${command}`, "BEFORE_HOOK_FAILED");
+  } catch (error) {
+    const { status, signal } = error as { status?: number | null; signal?: string | null };
+    const reason = signal ? `ended by ${signal}` : `exit code ${status}`;
+    outputError(`The before hook failed: ${command} (${reason})`, "BEFORE_HOOK_FAILED");
   }
 }
 

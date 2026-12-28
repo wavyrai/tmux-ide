@@ -63,12 +63,7 @@ import {
   type TmuxServerProof,
 } from "./tmux-server-proof.ts";
 import { assertCanonicalDaemonServerIntent } from "./canonical-daemon-bootstrap.ts";
-import {
-  runtimeTmuxArgs,
-  runtimeTmuxEnvironment,
-  resolveTmuxServerIntent,
-  resolveRuntimeNamespace,
-} from "./runtime-namespace.ts";
+import { resolveTmuxServerIntent, resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import { createFleetPreviewCapture } from "../command-center/resources/fleet-preview-route.ts";
 import { mountTerminalNativeBackingRoute } from "../command-center/resources/terminal-native-backing-route.ts";
 import { startOwnedEmbeddedDaemon } from "./embedded-daemon-lifecycle.ts";
@@ -350,23 +345,9 @@ export interface EmbeddedDaemonHandle {
   abandon?(): void;
 }
 
-function tmux(...args: string[]): string {
-  return execFileSync("tmux", runtimeTmuxArgs(args), {
-    env: runtimeTmuxEnvironment(),
-    encoding: "utf-8",
-    // Pipe stdio explicitly. Inheriting (the default) inherits the parent's
-    // file descriptors; when the daemon is launched detached (nohup, disown,
-    // launchd, etc.) the controlling terminal's fds can be invalid, and the
-    // child spawn fails with EBADF. The visible symptom is sessionExists()
-    // returning false → stopSelf → ghost daemon.
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 2_000,
-  }).trim();
-}
-
 function assertTmuxSession(
   sessionName: string,
-  runTmux: (args: readonly string[]) => string = (args) => tmux(...args),
+  runTmux: (args: readonly string[]) => string,
 ): void {
   try {
     runTmux(["has-session", "-t", sessionName]);

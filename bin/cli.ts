@@ -772,6 +772,10 @@ const NOTICE_COMMANDS = new Set(
   "start app attach daemon doctor ls machines restart status stop team update".split(" "),
 );
 
+// Attaching needs a terminal. A script or the daemon has none: the project
+// starts, and that is all.
+const canAttach = (): boolean => process.stdin.isTTY === true;
+
 // Told once: the daemon found the removed remote-access switch on (#1014).
 async function showRemoteAccessNotice(): Promise<void> {
   if (json || !process.stderr.isTTY) return;
@@ -925,7 +929,12 @@ try {
         else await launchTeamCockpit();
         break;
       }
-      await (await import("../packages/daemon/src/launch.ts")).launch(startTargetDir, { json });
+      await (
+        await import("../packages/daemon/src/launch.ts")
+      ).launch(startTargetDir, {
+        json,
+        attach: canAttach(),
+      });
       break;
     }
 
@@ -1069,7 +1078,12 @@ try {
       break;
     }
     case "restart":
-      await (await import("../packages/daemon/src/restart.ts")).restart(positionals[1], { json });
+      await (
+        await import("../packages/daemon/src/restart.ts")
+      ).restart(positionals[1], {
+        json,
+        attach: canAttach(),
+      });
       break;
 
     case "restore":
