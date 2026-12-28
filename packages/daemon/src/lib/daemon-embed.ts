@@ -48,7 +48,7 @@ import {
 } from "./tmux-server-generation-runner.ts";
 import { createNativeTmuxServerCatalog, type BuiltTmuxServerOwner } from "./tmux-server-owner.ts";
 import { createEmbeddedTmuxServerOwners } from "./embedded-tmux-server-owners.ts";
-import type { TmuxServerOwnerRetirement } from "./tmux-server-owners.ts";
+import { retirementKeepsGeneration, type TmuxServerOwnerRetirement } from "./tmux-server-owners.ts";
 import {
   PANE_STREAM_DAEMON_RESTARTING_CLOSE,
   paneStreamCloseForRetirement,
@@ -1491,17 +1491,27 @@ async function startEmbeddedDaemonGeneration(
       log: (message) => logger.warn("chat", message),
     });
     startedChats = chatRuntime;
+    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
+    if (initialNativeServerIdentity)
+      sessionCreationServer.use({
+        identity: initialNativeServerIdentity,
+        run: nativeGenerationTmuxRunner,
+      });
+    // Both follow the daemon's own server; each operation stays on one (#1149).
     const workspaceOpen = new WorkspaceOpenAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: nativeGenerationTmuxRunner },
+      server: () => sessionCreationServer.runner(),
     });
     const workspacePromotion = new WorkspacePromotionAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: (args, options) => fleetFactsTmuxRunner(args, undefined, options) },
+      server: () => {
+        const { identity, runAsync } = eventsServer;
+        return { identity, runTmux: (args, options) => runAsync(args, undefined, options) };
+      },
     });
     if (opts.restoreTmuxWorkspaces) {
       for (const workspace of workspaceRegistry.list()) {
@@ -1520,12 +1530,6 @@ async function startEmbeddedDaemonGeneration(
         }
       }
     }
-    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
-    if (initialNativeServerIdentity)
-      sessionCreationServer.use({
-        identity: initialNativeServerIdentity,
-        run: nativeGenerationTmuxRunner,
-      });
     const fleetLifecycle = new FleetLifecycleAuthority({
       daemonInstanceId: instanceId,
       productVersion,
@@ -2421,14 +2425,16 @@ async function startEmbeddedDaemonGeneration(
                 paneStreamRuntime!.dispose(paneStreamCloseForRetirement(retirement)),
               ),
             ]);
+            // Opening and promoting go on with the daemon's next server.
+            const daemonStays = retirementKeepsGeneration(retirement);
             const authorityResults = await Promise.allSettled([
               step("terminal-inventory", () => terminalInventoryRuntime!.dispose()),
               step("pane-creation", () => workspacePaneCreation.dispose()),
-              step("workspace-open", () => workspaceOpen.dispose()),
+              step("workspace-open", () => (daemonStays ? undefined : workspaceOpen.dispose())),
               step("workspace-open-handoff", () => workspaceOpenHandoff?.dispose()),
               step("session-backends", () =>
                 Promise.all([
-                  workspacePromotion.dispose(),
+                  daemonStays ? undefined : workspacePromotion.dispose(),
                   defaultSessionOpener.dispose(),
                   defaultSessionCreator.dispose(),
                 ]).then(() => {}),

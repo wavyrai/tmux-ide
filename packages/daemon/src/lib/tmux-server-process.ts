@@ -62,7 +62,7 @@ export function createTmuxServerProcesses(
   };
   const now = options.now ?? (() => performance.now());
   type Seen = {
-    readonly mark: Promise<string | null>;
+    mark: Promise<string | null>;
     look: { readonly at: number; readonly other: Promise<boolean | null> } | null;
   };
   const servers = new Map<string, Seen>();
@@ -85,8 +85,12 @@ export function createTmuxServerProcesses(
           at: now(),
           other: (async () => {
             const first = await seen.mark;
-            const current = first === null ? null : await readMark(identity.pid);
-            return current === null ? null : current !== first;
+            const current = await readMark(identity.pid);
+            if (first !== null) return current === null ? null : current !== first;
+            // The first read failed. This one can't tell anything about the time
+            // before it, but the looks after it have something to compare with.
+            seen.mark = Promise.resolve(current);
+            return null;
           })(),
         };
       return seen.look.other;

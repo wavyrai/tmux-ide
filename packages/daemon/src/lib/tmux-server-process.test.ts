@@ -42,6 +42,22 @@ describe("is a process number still that tmux server? (#1124)", () => {
     expect(await r.processes.isOther(server)).toBeNull();
   });
 
+  it("reads the first mark at the next look when it couldn't be read before", async () => {
+    const r = rig();
+    r.state.mark = null;
+    r.processes.remember(server);
+    expect(await r.processes.isOther(server)).toBeNull();
+    for (const [mark, other] of [
+      ["started 1", null],
+      ["started 1", false],
+      ["started 2", true],
+    ] as const) {
+      r.state.mark = mark;
+      r.state.now += 2_000;
+      expect(await r.processes.isOther(server)).toBe(other);
+    }
+  });
+
   it("takes a failing read for no answer", async () => {
     const processes = createTmuxServerProcesses({
       readMark: async () => {

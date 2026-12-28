@@ -2,7 +2,7 @@ import type { Workspace, WorkspaceOpenMutationRequest } from "@tmux-ide/contract
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   deriveWorkspaceOpenIdentity,
@@ -258,6 +258,7 @@ function rig(
     maxOperations?: number;
     registry?: MemoryRegistry;
     tmux?: FakeTmux;
+    server?: () => Promise<WorkspaceOpenIo["runTmux"]>;
   } = {},
 ) {
   const canonicalRoot = options.canonicalRoot ?? CANONICAL_ROOT;
@@ -275,6 +276,7 @@ function rig(
     registry,
     io,
     maxOperations: options.maxOperations,
+    server: options.server,
   });
   return { authority, registry, tmux, identity: deriveWorkspaceOpenIdentity(canonicalRoot) };
 }
@@ -616,6 +618,60 @@ describe("WorkspaceOpenAuthority", () => {
     await expect(
       authority.open(request({ intent: { projectDir: "/different/intent" } })),
     ).rejects.toSatisfy((error: unknown) => errorCode(error) === "operation_conflict");
+  });
+});
+
+describe("the tmux server of an open (#1149)", () => {
+  it("is asked for once for each operation, also when it changes meanwhile", async () => {
+    const [first, second, unused] = [new FakeTmux(), new FakeTmux(), new FakeTmux()];
+    const servers = [first, second];
+    const server = vi.fn(async () => servers.shift()!.run);
+    const { authority, tmux } = rig({ tmux: unused, server });
+    expect(await authority.open(request())).toMatchObject({ outcome: "created" });
+    expect(
+      await authority.open(request({ operationId: "30000000-0000-4000-8000-000000000003" })),
+    ).toMatchObject({ outcome: "created" });
+    expect(server).toHaveBeenCalledTimes(2);
+    expect([first.creations, second.creations]).toEqual([1, 1]);
+    expect(tmux.calls).toEqual([]);
+  });
+
+  it("isn't changed by the next operation that waits for its turn", async () => {
+    const [first, second] = [new FakeTmux(), new FakeTmux()];
+    const servers = [first, second];
+    const { authority } = rig({ server: async () => servers.shift()!.run });
+    const both = await Promise.all([
+      authority.open(request()),
+      authority.open(request({ operationId: "30000000-0000-4000-8000-000000000003" })),
+    ]);
+    expect(both.map(({ outcome }) => outcome)).toEqual(["created", "created"]);
+    expect([first.creations, second.creations]).toEqual([1, 1]);
+  });
+
+  it("can be asked for again with the same operation when it didn't answer", async () => {
+    const tmux = new FakeTmux();
+    const server = vi.fn(async () => tmux.run).mockRejectedValueOnce(new Error("frozen"));
+    const { authority } = rig({ server });
+    await expect(authority.open(request())).rejects.toMatchObject({
+      code: "workspace_unavailable",
+      context: { operationId: OPERATION },
+    });
+    expect(await authority.open(request())).toMatchObject({ outcome: "created" });
+  });
+
+  it("gets no session when the daemon stopped while it was looked for", async () => {
+    const tmux = new FakeTmux();
+    let answer!: () => void;
+    const { authority } = rig({
+      server: () => new Promise((resolve) => (answer = () => resolve(tmux.run))),
+    });
+    const opening = authority.open(request());
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    const disposed = authority.dispose();
+    answer();
+    await expect(opening).rejects.toMatchObject({ context: { reason: "authority_disposed" } });
+    await disposed;
+    expect(tmux.calls).toEqual([]);
   });
 });
 
