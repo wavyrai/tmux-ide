@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { NativeJournalUint64SchemaZ } from "@tmux-ide/contracts";
-import { shellEscape } from "./shell.ts";
+import { tmuxArgument } from "./tmux-argument.ts";
 
 // A normal 256-byte hex input batch needs 260 argv entries.
 const MAX_COMMAND_ARGUMENTS = 512;
@@ -65,7 +65,7 @@ export function nativeOperationWrapperArgs(
           throw new Error("Invalid native operation argument");
         bytes += Buffer.byteLength(arg, "utf8");
         if (bytes > MAX_BODY_BYTES) throw new Error("Native operation command limit exceeded");
-        return shellEscape(arg);
+        return tmuxArgument(arg);
       });
       return words.join(" ");
     })

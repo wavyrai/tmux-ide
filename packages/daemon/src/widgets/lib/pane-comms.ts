@@ -1,3 +1,4 @@
+import { noInputMessage, PANE_NO_INPUT_FORMAT } from "../../lib/pane-no-input.ts";
 import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
 import type { PaneInfo } from "@tmux-ide/contracts";
@@ -126,6 +127,11 @@ export function getPaneBusyStatus(session: string, paneId: string): PaneBusyStat
   if (cmd.startsWith("claude") || cmd.startsWith("codex")) return "agent";
   if (SHELL_COMMANDS.has(cmd)) return "idle";
   return "busy";
+}
+
+/** Why the pane takes no input now, or null. tmux drops it then, and reports success. */
+export function paneNoInputMessage(paneId: string): string | null {
+  return noInputMessage(tmux("display-message", "-p", "-t", paneId, PANE_NO_INPUT_FORMAT));
 }
 
 export function sendText(session: string, paneId: string, text: string): void {
