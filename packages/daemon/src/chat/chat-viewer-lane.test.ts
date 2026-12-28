@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -54,24 +54,27 @@ async function until<T>(read: () => T | undefined, what: string, timeoutMs = 500
 }
 
 async function bothDoors(): Promise<{
+  folder: string;
   session: ChatSession;
   socket: { send(frame: unknown): void; frames: Array<Record<string, unknown>> };
   lane: { send(frame: unknown): void; frames: ChatLaneServerFrame[] };
 }> {
   const dir = mkdtempSync(join(tmpdir(), "cvl-"));
+  const root = join(dir, "chats");
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const logFile = join(dir, "agent.jsonl");
   writeFileSync(logFile, "");
   const session = createChatSession({
     harness: "claude-code",
     cwd: dir,
-    root: join(dir, "chats"),
+    root,
     launch: {
       command: process.execPath,
       args: [FIXTURE],
       env: { ...process.env, ...reaper.env, FAKE_ACP_LOG: logFile },
     },
     timings: { closeGraceMs: 200, termGraceMs: 200 },
+    savingRetryMs: 20,
   });
   cleanups.push(async () => {
     await Promise.race([session.forceStop(), new Promise((resolve) => setTimeout(resolve, 2000))]);
@@ -138,7 +141,7 @@ async function bothDoors(): Promise<{
   const lane = { frames: laneFrames, send: (frame: unknown) => ws.send(JSON.stringify(frame)) };
   lane.send({ type: "hello", version: 1 });
   await until(() => laneFrames.find((frame) => frame.type === "ready"), "the lane's ready");
-  return { session, socket, lane };
+  return { folder: join(root, session.chatId), session, socket, lane };
 }
 
 async function waitingPermission(session: ChatSession, send: () => void): Promise<void> {
@@ -205,5 +208,53 @@ describe("placeholder socket and chat lane on one chat", () => {
     });
     const item = session.snapshot().items.find((candidate) => candidate.type === "permission");
     expect(item).toMatchObject({ state: { status: "answered", optionId: "allow" } });
+  });
+
+  it("tells both that the history isn't saved, once, and when it is again", async () => {
+    const { folder, session, socket, lane } = await bothDoors();
+    const saving = (frames: ReadonlyArray<Record<string, unknown>>) =>
+      frames.filter((frame) => frame.type === "saving" || frame.type === "history.saving");
+    const { chatId } = session;
+    lane.send({ type: "subscribe", chatId, afterSeq: null });
+    await until(() => lane.frames.find((frame) => frame.type === "snapshot"), "the snapshot");
+    expect([...saving(socket.frames), ...saving(lane.frames)]).toEqual([]);
+
+    const problem = { reason: "not_allowed", folder };
+    chmodSync(folder, 0o500);
+    try {
+      for (const clientMsgId of ["m1", "m2"]) {
+        socket.send({ type: "prompt", text: "hello", clientMsgId });
+        await until(
+          () =>
+            socket.frames.find(
+              (frame) => frame.type === "prompt.result" && frame.clientMsgId === clientMsgId,
+            ),
+          "the prompt's answer",
+        );
+        await until(() => (session.status().phase === "idle" ? true : undefined), "the turn's end");
+      }
+      await until(() => saving(lane.frames)[0], "the lane's word");
+      // A chat opened later gets it after its snapshot; it is no event of the chat.
+      lane.send({ type: "unsubscribe", chatId });
+      lane.send({ type: "subscribe", chatId, afterSeq: null });
+      await until(() => saving(lane.frames)[1], "the word to the later one");
+      const kinds = lane.frames.map((frame) => frame.type);
+      expect(kinds.lastIndexOf("snapshot")).toBeLessThan(kinds.lastIndexOf("history.saving"));
+      expect(kinds.filter((kind) => kind === "snapshot")).toHaveLength(2);
+      expect(saving(lane.frames)).toEqual([
+        { type: "history.saving", chatId, problem },
+        { type: "history.saving", chatId, problem },
+      ]);
+      expect(saving(socket.frames)).toEqual([{ type: "saving", problem }]);
+      expect(JSON.stringify(session.snapshot())).not.toContain("not_allowed");
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    await until(() => saving(lane.frames)[2], "the lane's word that it is over");
+    expect(saving(lane.frames)[2]).toEqual({ type: "history.saving", chatId, problem: null });
+    expect(saving(socket.frames)).toEqual([
+      { type: "saving", problem },
+      { type: "saving", problem: null },
+    ]);
   });
 });

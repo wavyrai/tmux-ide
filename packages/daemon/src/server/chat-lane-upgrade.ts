@@ -285,6 +285,7 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
           if (live) send(frame);
           else held.push(frame);
         },
+        onSaving: (problem) => send({ type: "history.saving", chatId, problem }),
       });
       subscriptions.set(chatId, attachment.detach);
       // Subscribe-then-read: attach() registers this viewer and reads the
@@ -314,6 +315,8 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
       }
       live = true;
       // Events held during attach go out with the catch-up, under the same rule.
+      if (attachment.saving !== null)
+        held.push({ type: "history.saving", chatId, problem: attachment.saving });
       for (const frame of held) sendText(JSON.stringify(frame), true);
     };
 

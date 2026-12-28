@@ -16,7 +16,7 @@ import { z } from "zod";
 import { createFrameSplitter, encodeFrame } from "../control/frames.js";
 import { IdeError } from "../lib/errors.js";
 import { resolveRuntimeNamespace, runtimeOwnedPath } from "../lib/runtime-namespace.js";
-import type { ChatId, ChatLiveEvent, PermissionKey } from "./chat-model.js";
+import type { ChatId, ChatLiveEvent, ChatSavingProblem, PermissionKey } from "./chat-model.js";
 import type {
   AnswerResult,
   CancelResult,
@@ -118,8 +118,14 @@ export type ViewerFrame = ViewerHelloFrame | ViewerCommandFrame;
 export type RefusalCode = "unknown_chat" | "bad_hello" | "bad_key";
 
 export type DaemonFrame =
-  | { readonly type: "welcome"; readonly initial: ViewerCatchUp }
+  | {
+      readonly type: "welcome";
+      readonly initial: ViewerCatchUp;
+      readonly saving: ChatSavingProblem | null;
+    }
   | { readonly type: "refused"; readonly code: RefusalCode }
+  /** Sent on each change; a welcome has the problem of its moment. */
+  | { readonly type: "saving"; readonly problem: ChatSavingProblem | null }
   | { readonly type: "event"; readonly event: ChatLiveEvent }
   | {
       readonly type: "prompt.result";
@@ -245,9 +251,10 @@ export async function startChatViewerSocket(options: {
           if (welcomed) send({ type: "event", event });
           else early.push(event);
         },
+        onSaving: (problem) => send({ type: "saving", problem }),
       });
       detach = attachment.detach;
-      send({ type: "welcome", initial: attachment.initial });
+      send({ type: "welcome", initial: attachment.initial, saving: attachment.saving });
       welcomed = true;
       for (const event of early) send({ type: "event", event });
       return true;

@@ -1,13 +1,13 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
-import type { ChatId } from "./chat-model.js";
+import type { ChatId, ChatSavingProblem } from "./chat-model.js";
 import { createChatSession, type ChatSession } from "./chat-session.js";
-import { runChatViewer, THROTTLE_MS } from "./chat-viewer.js";
+import { runChatViewer, THROTTLE_MS, unsavedLine } from "./chat-viewer.js";
 import { startChatViewerSocket, type ChatViewerSocket } from "./chat-viewer-socket.js";
 
 const FIXTURE = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
@@ -35,15 +35,16 @@ function shortDir(): string {
   return dir;
 }
 
-async function startFakeChat(chatId?: ChatId): Promise<ChatSession> {
+async function startFakeChat(chatId?: ChatId, root?: string): Promise<ChatSession> {
   const dir = shortDir();
   const session = createChatSession({
     ...(chatId !== undefined && { chatId }),
     harness: "claude-code",
     cwd: dir,
-    root: join(dir, "chats"),
+    root: root ?? join(dir, "chats"),
     launch: { command: process.execPath, args: [FIXTURE], env: { ...process.env, ...reaper.env } },
     timings: { closeGraceMs: 200, termGraceMs: 200 },
+    savingRetryMs: 20,
   });
   cleanups.push(async () => {
     await Promise.race([session.forceStop(), new Promise((resolve) => setTimeout(resolve, 2000))]);
@@ -133,6 +134,52 @@ async function waitFor(
 }
 
 describe("tmux-ide chat viewer over the socket", () => {
+  it("says once that the history isn't saved, also over a reconnect, and when it is again", async () => {
+    const root = join(shortDir(), "chats");
+    const session = await startFakeChat(undefined, root);
+    const path = join(shortDir(), "c.sock");
+    const first = await startSocket(path, chatMap([session]));
+    const viewer = startViewer(path, session.chatId);
+    await viewer.waitForText("New chat");
+    expect(viewer.text()).not.toContain("history");
+    const folder = join(root, session.chatId);
+    const line = `-- This chat's history isn't being saved. tmux-ide isn't allowed to write to its folder. ${folder}\n`;
+    chmodSync(folder, 0o500);
+    try {
+      viewer.type("hello");
+      await viewer.waitForText(line);
+      await first.close();
+      await startSocket(path, chatMap([session]));
+      await waitFor(() => {
+        viewer.type("hello again");
+        return session
+          .snapshot()
+          .items.some((item) => item.type === "user" && item.text === "hello again");
+      }, "the viewer is back");
+      await viewer.waitForText("hello again");
+      expect(viewer.text().split(line)).toHaveLength(2);
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    await viewer.waitForText("-- This chat's history is being saved again.\n");
+  });
+
+  it("has the app's words for each reason", () => {
+    const line = (reason: ChatSavingProblem["reason"], folder: string | null = "/chats/a") =>
+      unsavedLine({ reason, folder });
+    const what = "-- This chat's history isn't being saved.";
+    expect(line("disk_full")).toBe(
+      `${what} The disk is full. Free some space and saving continues by itself.`,
+    );
+    expect(line("not_allowed", null)).toBe(
+      `${what} tmux-ide isn't allowed to write to its folder.`,
+    );
+    expect(line("folder_gone")).toBe(
+      `${what} Its folder is gone and can't be made again. /chats/a`,
+    );
+    expect(line("other")).toBe(`${what} tmux-ide can't write to its folder. /chats/a`);
+  });
+
   it("prints the header, the user's line and the streamed text", async () => {
     const session = await startFakeChat();
     const path = join(shortDir(), "c.sock");

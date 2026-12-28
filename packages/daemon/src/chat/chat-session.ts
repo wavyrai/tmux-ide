@@ -25,6 +25,7 @@ import {
   type ChatItem,
   type ChatLiveEvent,
   type ChatLoggedEvent,
+  type ChatSavingProblem,
   type ChatSnapshot,
   type ChatStatus,
   type HarnessId,
@@ -77,6 +78,8 @@ export interface CreateChatSessionOptions {
   /** Names the agent and its install command when it doesn't start (#933). */
   readonly startHelp?: StartHelp;
   readonly timings?: Partial<ChatTimings>;
+  /** How long until saving the history is tried again after it failed. */
+  readonly savingRetryMs?: number;
   /** How many recent events a re-attaching viewer can catch up from before it gets a snapshot. */
   readonly eventRing?: number;
   /** The longest ACP message accepted from the agent; a longer one fails the chat. */
@@ -143,8 +146,16 @@ export type ViewerCatchUp =
   | { readonly kind: "snapshot"; readonly snapshot: ChatSnapshot }
   | { readonly kind: "events"; readonly events: readonly ChatLoggedEvent[] };
 
+interface Viewer {
+  readonly viewer: ViewerId;
+  readonly onEvent: (event: ChatLiveEvent) => void;
+  readonly onSaving?: (problem: ChatSavingProblem | null) => void;
+}
+
 export interface ViewerAttachment {
   readonly initial: ViewerCatchUp;
+  /** Why the history can't be saved now; null while it is saved. */
+  readonly saving: ChatSavingProblem | null;
   readonly detach: () => void;
 }
 
@@ -176,10 +187,7 @@ export class ChatSession {
   private readonly log: ChatEventLog;
   private readonly ring: ChatLoggedEvent[] = [];
   private readonly ringSize: number;
-  private readonly viewers = new Map<
-    symbol,
-    { viewer: ViewerId; onEvent: (event: ChatLiveEvent) => void }
-  >();
+  private readonly viewers = new Map<symbol, Viewer>();
   private readonly permissions = new Map<PermissionKey, PendingPermission>();
   private agent: AgentProcess | null = null;
   private rpc: JsonRpcConnection | null = null;
@@ -211,7 +219,11 @@ export class ChatSession {
     this.cwd = options.cwd;
     this.timings = { ...DEFAULT_TIMINGS, ...options.timings };
     this.ringSize = options.eventRing ?? DEFAULT_EVENT_RING;
-    this.log = new ChatEventLog(options.root, this.chatId);
+    this.log = new ChatEventLog(options.root, this.chatId, {
+      snapshot: () => this.snapshot(),
+      onSaving: (problem) => this.tellViewers((viewer) => viewer.onSaving?.(problem)),
+      ...(options.savingRetryMs !== undefined && { retryMs: options.savingRetryMs }),
+    });
     const status: ChatStatus = {
       phase: "starting",
       harness: options.harness,
@@ -376,14 +388,18 @@ export class ChatSession {
     viewer: ViewerId;
     afterSeq: number | null;
     onEvent: (event: ChatLiveEvent) => void;
+    /** Called when saving the history starts to fail, and when it works again. */
+    onSaving?: (problem: ChatSavingProblem | null) => void;
   }): ViewerAttachment {
     const key = Symbol(options.viewer);
     const initial = this.catchUp(options.afterSeq);
-    this.viewers.set(key, { viewer: options.viewer, onEvent: options.onEvent });
+    const { viewer, onEvent, onSaving } = options;
+    this.viewers.set(key, { viewer, onEvent, ...(onSaving && { onSaving }) });
     if (isAppViewer(options.viewer)) this.unviewedTurnEnd = false;
     this.broadcastViewerCount();
     return {
       initial,
+      saving: this.log.saving,
       detach: () => {
         if (this.viewers.delete(key)) this.broadcastViewerCount();
       },
@@ -838,14 +854,18 @@ export class ChatSession {
     this.log.append(event);
     this.ring.push(event);
     if (this.ring.length > this.ringSize) this.ring.shift();
+    this.tellViewers((viewer) => viewer.onEvent(event));
+    this.notifyChange();
+  }
+
+  private tellViewers(tell: (viewer: Viewer) => void): void {
     for (const viewer of [...this.viewers.values()]) {
       try {
-        viewer.onEvent(event);
+        tell(viewer);
       } catch {
         // A broken viewer must not stop the chat.
       }
     }
-    this.notifyChange();
   }
 
   private notifyChange(): void {
@@ -860,13 +880,7 @@ export class ChatSession {
 
   private broadcastViewerCount(): void {
     const event: ChatLiveEvent = { type: "viewer.count", count: this.viewers.size };
-    for (const viewer of [...this.viewers.values()]) {
-      try {
-        viewer.onEvent(event);
-      } catch {
-        // A broken viewer must not stop the chat.
-      }
-    }
+    this.tellViewers((viewer) => viewer.onEvent(event));
     this.notifyChange();
   }
 }

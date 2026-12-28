@@ -14,6 +14,7 @@ export type {
   ChatLiveEvent,
   ChatLoggedEvent,
   ChatPhase,
+  ChatSavingProblem,
   ChatSnapshot,
   ChatStatus,
   ChatTitle,
