@@ -48,6 +48,7 @@ import { COVERAGE_PANE_FORMAT } from "../restore-shape.ts";
 import { REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
 import { takeUpgradeLock } from "./lock.ts";
 import type { ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
+import { shellWork } from "./shell-work.ts";
 
 /** Which server the command targets, as the user named it. */
 export interface UpgradeTarget {
@@ -551,6 +552,19 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
           const { agent, command } = resolvePaneCommand(cmd, Number(pid) || 0, hint, table);
           return [{ target: `${session}:${window}.${pane}`, cwd, agent, command }];
         });
+    },
+    shellWork(client, at) {
+      const table = readProcessTable();
+      const format = "#{session_name}:#{window_index}.#{pane_index}\t#{pane_pid}";
+      return new Map(
+        tmux(client, at, ["list-panes", "-a", "-F", format])
+          .split("\n")
+          .flatMap((line) => {
+            const [target = "", pid = ""] = line.split("\t");
+            const work = shellWork(Number(pid), table);
+            return work ? [[target, work] as const] : [];
+          }),
+      );
     },
     listPanes: (client, at) =>
       tmux(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT])

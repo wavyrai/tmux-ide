@@ -52061,7 +52061,7 @@ async function encodeBinarySemanticTerminalUpdateCooperatively(input, options) {
           compactEncodingLimit();
         cellCount += cells.length;
         if (cellCount > COMPACT_MAX_EXPANDED_CELLS) compactEncodingLimit();
-        const runs = [];
+        const runs2 = [];
         let prior;
         for (let offset2 = 0; offset2 < cells.length; offset2 += 256) {
           const slice = cells.slice(offset2, offset2 + 256);
@@ -52071,7 +52071,7 @@ async function encodeBinarySemanticTerminalUpdateCooperatively(input, options) {
             if (prior && compactRunCellEqual(prior, encoded)) prior[0]++;
             else {
               if (++runCount > COMPACT_MAX_RUNS) compactEncodingLimit();
-              runs.push(encoded);
+              runs2.push(encoded);
               prior = encoded;
             }
             const pending = checkpoint(cell.grapheme.length);
@@ -52080,8 +52080,8 @@ async function encodeBinarySemanticTerminalUpdateCooperatively(input, options) {
         }
         writer.array(2);
         writer.value(rowHeader.wrapped ? 1 : 0);
-        writer.array(runs.length);
-        for (const run of runs) {
+        writer.array(runs2.length);
+        for (const run of runs2) {
           writer.value(run);
           const pending = checkpoint(run[1].length);
           if (pending) await pending;
@@ -52337,17 +52337,17 @@ function compactRow(row, cols, budget2) {
     compactEncodingLimit();
   budget2.cells += row.cells.length;
   if (budget2.cells > COMPACT_MAX_EXPANDED_CELLS) compactEncodingLimit();
-  const runs = [];
+  const runs2 = [];
   for (const cell of row.cells) {
-    const prior = runs.at(-1);
+    const prior = runs2.at(-1);
     const encoded = compactCell(cell);
     if (prior && compactRunCellEqual(prior, encoded)) prior[0] += 1;
     else {
       if (++budget2.runs > COMPACT_MAX_RUNS) compactEncodingLimit();
-      runs.push(encoded);
+      runs2.push(encoded);
     }
   }
-  return [row.wrapped ? 1 : 0, runs];
+  return [row.wrapped ? 1 : 0, runs2];
 }
 function compactCell(cell) {
   return [
@@ -52629,7 +52629,7 @@ async function writeTerminalProjectionRowCooperatively(writer, row, cols, option
   const rowHeader = CompactRowHeaderSchema.parse(header);
   if (!Array.isArray(cells) || cells.length > COMPACT_MAX_DIMENSION || cols !== null && cells.length !== cols)
     compactEncodingLimit();
-  const runs = [];
+  const runs2 = [];
   let prior, work = 0, characters = 0;
   const checkpoint = (length) => {
     options.signal?.throwIfAborted();
@@ -52647,7 +52647,7 @@ async function writeTerminalProjectionRowCooperatively(writer, row, cols, option
       const encoded = compactCell(cell);
       if (prior && compactRunCellEqual(prior, encoded)) prior[0]++;
       else {
-        runs.push(encoded);
+        runs2.push(encoded);
         prior = encoded;
       }
       const pause3 = checkpoint(cell.grapheme.length);
@@ -52656,8 +52656,8 @@ async function writeTerminalProjectionRowCooperatively(writer, row, cols, option
   }
   writer.array(2);
   writer.value(rowHeader.wrapped ? 1 : 0);
-  writer.array(runs.length);
-  for (const run of runs) {
+  writer.array(runs2.length);
+  for (const run of runs2) {
     writer.value(run);
     const pause3 = checkpoint(run[1].length);
     if (pause3) await pause3;
@@ -119264,8 +119264,10 @@ function buildUpgradePlan(input) {
             state: agentTurnState(pane.agentState, input.nowSec),
             resumes: paneResumeCommand(pane, { resumeAgents: input.resumeAgents }) !== null
           });
-        } else if (pane.command && target2 !== input.selfPane)
-          programs.push({ target: target2, command: pane.command });
+          continue;
+        }
+        const command4 = pane.command ?? input.shellWork?.get(target2);
+        if (command4 && target2 !== input.selfPane) programs.push({ target: target2, command: command4 });
       }
     if (!shown) paneCount += panes;
     return { name: session.name, windows: session.windows.length, panes };
@@ -119282,7 +119284,10 @@ function buildUpgradePlan(input) {
       (agent) => agent.target !== input.selfPane && !["idle", "done"].includes(agent.state)
     ).length,
     programs,
-    ending: (input.ending ?? []).filter((pane) => pane.agent || pane.command),
+    ending: (input.ending ?? []).map((pane) => ({
+      ...pane,
+      command: pane.command ?? input.shellWork?.get(pane.target) ?? null
+    })).filter((pane) => pane.agent || pane.command),
     notRestored: input.notRestored,
     resumeAgents: input.resumeAgents
   };
@@ -119409,6 +119414,38 @@ var init_plan = __esm({
       partial: "a tmux with only some tmux-ide commands",
       unknown: "tmux"
     };
+  }
+});
+
+// packages/daemon/src/tmux-upgrade/shell-work.ts
+function runs(commandLine) {
+  const [program = "", ...words] = commandLine.trim().split(/\s+/u);
+  const name = baseName(program);
+  if (!SHELL3.test(name)) return null;
+  for (let at = 0; at < words.length; at += 1) {
+    const word = words[at];
+    if (/^(?:--rcfile|--init-file|--init-command|[-+][a-z]*[oO])$/u.test(word)) at += 1;
+    else if (word === "-C" && name.endsWith("fish")) at += 1;
+    else if (/^-[a-zA-Z]*c/u.test(word)) return `${name} -c`;
+    else if (!/^[-+]/u.test(word)) return `${name} ${baseName(word)}`;
+  }
+  return null;
+}
+function shellWork(pid, table2) {
+  const family = /* @__PURE__ */ new Set([pid]);
+  for (const id2 of family) {
+    const work = runs(table2.find((entry) => entry.pid === id2)?.command ?? "");
+    if (work) return work;
+    for (const entry of table2) if (entry.ppid === id2) family.add(entry.pid);
+  }
+  return null;
+}
+var SHELL3, baseName;
+var init_shell_work = __esm({
+  "packages/daemon/src/tmux-upgrade/shell-work.ts"() {
+    "use strict";
+    SHELL3 = /^-?(?:zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu)$/u;
+    baseName = (path2) => path2.slice(path2.lastIndexOf("/") + 1);
   }
 });
 
@@ -119799,6 +119836,17 @@ function createUpgradeIo(options) {
         return [{ target: `${session}:${window2}.${pane}`, cwd, agent, command: command4 }];
       });
     },
+    shellWork(client, at) {
+      const table2 = readProcessTable();
+      const format = "#{session_name}:#{window_index}.#{pane_index}	#{pane_pid}";
+      return new Map(
+        tmux7(client, at, ["list-panes", "-a", "-F", format]).split("\n").flatMap((line) => {
+          const [target2 = "", pid = ""] = line.split("	");
+          const work = shellWork(Number(pid), table2);
+          return work ? [[target2, work]] : [];
+        })
+      );
+    },
     listPanes: (client, at) => tmux7(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]).split("\n").filter(Boolean),
     collect: (client, at) => (
       // Strict: any tmux error throws, so a partial listing never becomes the snapshot.
@@ -119988,6 +120036,7 @@ var init_io = __esm({
     init_restore_shape();
     init_plan();
     init_lock();
+    init_shell_work();
     NO_SERVER2 = /no server running|error connecting|failed to connect|connection refused/u;
     ServerIdentitySchemaZ = z157.object({
       host: z157.string(),
@@ -121637,6 +121686,7 @@ async function askAndStart(io, options, {
       snapshotPath: path2,
       notRestored,
       ending: io.endingPanes(client, server.socketPath),
+      shellWork: io.shellWork(client, server.socketPath),
       selfPane,
       resumeAgents,
       nowSec: io.nowSec()

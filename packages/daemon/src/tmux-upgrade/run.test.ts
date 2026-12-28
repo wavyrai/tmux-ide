@@ -146,6 +146,7 @@ function fake(): Fake {
       return state.identities.length ? state.identities.shift()! : DEFAULT_FACTS;
     },
     endingPanes: () => state.ending,
+    shellWork: () => new Map(),
     ownPane: () => state.self,
     features: (client, socket) => {
       calls.push(`features ${client} ${socket}`);

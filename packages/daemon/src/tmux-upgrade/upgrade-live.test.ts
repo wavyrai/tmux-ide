@@ -142,6 +142,13 @@ afterEach(() => {
       } catch {
         // Already gone.
       }
+  // A job behind a prompt outlives its shell when that is dash.
+  for (const line of processesAt(dir))
+    try {
+      process.kill(Number.parseInt(line, 10));
+    } catch {
+      // Already gone.
+    }
   // A shell that is just ending can still write its history there.
   rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
@@ -428,6 +435,31 @@ it.skipIf(!ready)(
   },
   LIVE_TIMEOUT_MS,
 );
+
+for (const [how, command, at] of [
+  ["a script", (file: string) => `/bin/sh ${file}`, "api:code.0"],
+  ["a command", (file: string) => `/bin/sh -c '. ${file}; :'`, "notes:main.0"],
+] as const)
+  it.skipIf(!ready)(
+    `refuses --yes alone when a shell runs ${how}, which tmux shows as just a shell`,
+    async () => {
+      run(stock, [
+        ...["set-option", "-p", "-t", "api:code.1"],
+        ...["@agent_state", `idle:${Math.floor(Date.now() / 1000)}`],
+      ]);
+      const file = join(dir, "work.sh");
+      const started = join(dir, "started");
+      writeFileSync(file, `: > ${started}\nwhile :; do sleep 1; done\n`);
+      run(stock, ["send-keys", "-t", at, command(file), "Enter"]);
+      await vi.waitFor(() => expect(existsSync(started)).toBe(true), WAIT);
+      const oldPid = serverPid();
+      const refused = upgrade("--yes");
+      expect(refused).toMatchObject({ code: 1, status: "refused" });
+      expect(refused.message).toMatch(/1 program may be an agent/);
+      expect(serverPid()).toBe(oldPid);
+    },
+    LIVE_TIMEOUT_MS,
+  );
 
 /** More of what a user's server has: many panes, nested splits, a gap in the window numbers. */
 function growOldServer() {

@@ -172,6 +172,8 @@ export function buildUpgradePlan(input: {
   notRestored: string[];
   /** Panes of not-restored sessions that run an agent or a program. */
   ending?: EndingPane[];
+  /** What a shell runs, by pane, where the pane's own command is just the shell. */
+  shellWork?: ReadonlyMap<string, string>;
   /** The pane this command runs in, if any: the caller's own consent covers it. */
   selfPane?: string | null;
   resumeAgents: boolean;
@@ -199,8 +201,10 @@ export function buildUpgradePlan(input: {
             state: agentTurnState(pane.agentState, input.nowSec),
             resumes: paneResumeCommand(pane, { resumeAgents: input.resumeAgents }) !== null,
           });
-        } else if (pane.command && target !== input.selfPane)
-          programs.push({ target, command: pane.command });
+          continue;
+        }
+        const command = pane.command ?? input.shellWork?.get(target);
+        if (command && target !== input.selfPane) programs.push({ target, command });
       }
     if (!shown) paneCount += panes;
     return { name: session.name, windows: session.windows.length, panes };
@@ -217,7 +221,12 @@ export function buildUpgradePlan(input: {
       (agent) => agent.target !== input.selfPane && !["idle", "done"].includes(agent.state),
     ).length,
     programs,
-    ending: (input.ending ?? []).filter((pane) => pane.agent || pane.command),
+    ending: (input.ending ?? [])
+      .map((pane) => ({
+        ...pane,
+        command: pane.command ?? input.shellWork?.get(pane.target) ?? null,
+      }))
+      .filter((pane) => pane.agent || pane.command),
     notRestored: input.notRestored,
     resumeAgents: input.resumeAgents,
   };

@@ -248,7 +248,11 @@ describe("agentTurnState", () => {
 });
 
 describe("what --yes alone may not end", () => {
-  const plan = (mutate: (snapshot: FleetSnapshot) => void, ending: EndingPane[] = []) => {
+  const plan = (
+    mutate: (snapshot: FleetSnapshot) => void,
+    ending: EndingPane[] = [],
+    shellWork?: Map<string, string>,
+  ) => {
     const snapshot = fleet();
     mutate(snapshot);
     return buildUpgradePlan({
@@ -258,6 +262,7 @@ describe("what --yes alone may not end", () => {
       snapshotPath: "/s.json",
       notRestored: ["zz-scratch"],
       ending,
+      shellWork,
       resumeAgents: true,
       nowSec: NOW,
     });
@@ -284,6 +289,19 @@ describe("what --yes alone may not end", () => {
       kind: "refuse",
       reason: expect.stringMatching(/^1 program may be an agent\./),
     });
+  });
+  it("counts what a shell runs, where the pane's own command is just the shell", () => {
+    const idle = { target: "zz-scratch:0.0", cwd: "/w", agent: null, command: null };
+    const work = new Map([
+      ["notes:0.0", "sh deploy.sh"],
+      ["zz-scratch:0.0", "sh -c"],
+    ]);
+    const without = plan(() => {}, [idle]);
+    const p = plan(() => {}, [idle], work);
+    expect(atRisk(without)).toMatchObject({ programs: 1, ending: 0 });
+    expect(atRisk(p)).toMatchObject({ programs: 2, ending: 1 });
+    expect(p.programs).toContainEqual({ target: "notes:0.0", command: "sh deploy.sh" });
+    expect(p.ending).toEqual([{ ...idle, command: "sh -c" }]);
   });
   it("counts agents and programs in sessions that are not restored", () => {
     const p = plan(() => {}, [

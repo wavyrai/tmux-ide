@@ -59,6 +59,8 @@ export interface UpgradeIo {
   listPanes(client: string, socket: string): string[];
   /** Panes of sessions the snapshot skips (`_…`, `zz-…`), with what they run. */
   endingPanes(client: string, socket: string): EndingPane[];
+  /** Every pane in which a shell runs a script or a command, with that. */
+  shellWork(client: string, socket: string): ReadonlyMap<string, string>;
   collect(client: string, socket: string): FleetSnapshot;
   /** Write the snapshot to this run's own file (fsync'd), in place of an earlier one; returns its path. */
   saveSnapshot(snapshot: FleetSnapshot): string;
@@ -246,6 +248,7 @@ async function askAndStart(
       snapshotPath: path,
       notRestored,
       ending: io.endingPanes(client, server.socketPath),
+      shellWork: io.shellWork(client, server.socketPath),
       selfPane,
       resumeAgents,
       nowSec: io.nowSec(),
