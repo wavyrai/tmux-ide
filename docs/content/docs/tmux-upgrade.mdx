@@ -155,7 +155,7 @@ command itself just started. It never ends a session that a plugin, a script or
 you started. When one of those has a saved name, the command says that the saved
 session is not back, exits 1 and prints a line to run. That line first renames
 the other session, for example to `main-2`, so nothing in it ends, and then
-rebuilds the saved one.
+rebuilds the saved one. Run a second time, it renames nothing.
 
 `tmux-ide restore` does the same: with `--socket-path` or `--socket-name`, and
 without them when it starts the server.

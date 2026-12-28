@@ -709,13 +709,14 @@ describe("a session that is not the saved one (#1138)", () => {
   it("fails, and prints a line that renames it and restores", async () => {
     const f = fake();
     const api = "session api on this server is not the saved one";
-    f.set({ restores: [{ restored: [], failed: ["api"], others: ["api"], problems: [api] }] });
+    const other = { name: "api", id: "$3", startTime: "1700000000", freeName: "api-2" };
+    f.set({ restores: [{ restored: [], failed: ["api"], others: [other], problems: [api] }] });
     const result = await upgradeServer(f.io, YES);
     expect(result).toMatchObject({ status: "failed", restored: [], failed: ["api"] });
     expect(result.message).toContain(api);
-    expect(result.message).toContain(
-      `run: ${BUNDLED} -S ${SOCKET} rename-session -t '=api' api-2 && tmux-ide restore --from `,
-    );
+    expect(result.message).toContain("bring the saved api back and keep api as api-2, run: ");
+    expect(result.message).toContain(`run: ${BUNDLED} -S ${SOCKET} if-shell -F `);
+    expect(result.message).toContain("; tmux-ide restore --from ");
     expect(result.message).not.toMatch(/end it first/u);
   });
 

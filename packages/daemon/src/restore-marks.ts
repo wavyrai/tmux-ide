@@ -11,13 +11,14 @@
  *
  * Every call goes through `runTmux`: the caller chooses the server.
  */
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { runTmux } from "@tmux-ide/tmux-bridge";
 import { sessionTarget } from "./lib/chrome-front-door.ts";
 import { IdeError } from "./lib/errors.ts";
 import { processTicket, ticketRuns } from "./tmux-upgrade/lock.ts";
-import { isBareShell, type FleetSnapshot } from "./tui/chrome/snapshot.ts";
+import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
 /** On a session: `<snapshot>:done`, `:partial`, or the ticket of the process that builds it. */
 export const SESSION_MARK = "@tmux_ide_restore";
@@ -116,20 +117,59 @@ export function startedHere(nonce: string): boolean {
   return true;
 }
 
-/** Every pane runs a shell, or the program it was started with. */
+const SHELL = /^(zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu)$/u;
+
+/**
+ * PURE: whether process `pid` is a shell that waits at its prompt, from
+ * `ps -o pid=,ppid=,stat=,command=` lines: a shell with only options, no script
+ * and no `-c`, asleep, without a child. What can't be read counts as busy.
+ */
+export function waitsAtPrompt(table: readonly string[], pid: string, defaultShell = ""): boolean {
+  const rows = table.map((line) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/u.exec(line));
+  if (rows.some((row) => row?.[2] === pid)) return false;
+  const [, , , state = "", command = ""] = rows.find((row) => row?.[1] === pid) ?? [];
+  const [program = "", ...options] = command.trim().split(/\s+/u);
+  const name = basename(program).replace(/^-/u, "");
+  return (
+    /^[SI]/u.test(state) &&
+    (SHELL.test(name) || (name !== "" && name === defaultShell)) &&
+    options.every((word) => /^--[a-z][a-z-]*$/u.test(word) || /^-[abd-z]+$/u.test(word))
+  );
+}
+
+/**
+ * Whether every pane is as a restore makes it: opened without a command, and
+ * with nothing running in its shell. A restore types commands only after the
+ * last window of a session is there.
+ */
 function runsNothing(id: string): boolean {
-  const shell = basename(lines(["show-options", "-gv", "default-shell"])[0] ?? "");
   const panes = lines([
     ...["list-panes", "-s", "-t", `${id}:`],
-    ...["-F", "#{pane_current_command}\t#{pane_start_command}"],
+    ...["-F", "#{pane_pid}\t#{pane_start_command}"],
   ]);
+  // Read after the panes, so a program in a new pane can't be missed for a shell.
+  const table = processTable();
+  const shell = basename(lines(["show-options", "-gv", "default-shell"])[0] ?? "");
   return (
     panes.length > 0 &&
     panes.every((pane) => {
-      const [command = "", start = ""] = pane.split("\t");
-      return Boolean(start) || isBareShell(command) || command === shell;
+      const [pid = "", ...start] = pane.split("\t");
+      return start.join("") === "" && waitsAtPrompt(table, pid, shell);
     })
   );
+}
+
+function processTable(): string[] {
+  try {
+    return execFileSync("/bin/ps", ["-axww", "-o", "pid=,ppid=,stat=,command="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 5_000,
+    }).split("\n");
+  } catch {
+    return [];
+  }
 }
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -233,29 +273,54 @@ export interface RepairTarget {
 }
 
 const target = (name: string) => `'=${name.replaceAll("'", "'\\''")}'`;
+/** Text in quotes, for a shell and for tmux alike. */
+const literal = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+
+/** A session with a saved name that is not the saved one. */
+export interface OtherSession {
+  name: string;
+  id: string;
+  /** `#{start_time}` of its server: with the id it names this very session. */
+  startTime: string;
+  /** A name that is free, to keep it under. */
+  freeName: string;
+}
+
+/** Describes the live session `name`; null when it just ended. */
+export function otherSession(name: string, snapshot: FleetSnapshot): OtherSession | null {
+  const listing = lines(["list-sessions", "-F", "#{session_id}\t#{start_time}\t#{session_name}"]);
+  const live = listing.map((line) => line.split("\t"));
+  const [id = "", startTime = ""] = live.find((session) => session[2] === name) ?? [];
+  if (!id) return null;
+  const used = new Set([
+    ...live.map((session) => session[2]),
+    ...snapshot.sessions.map((s) => s.name),
+  ]);
+  let n = 2;
+  while (used.has(`${name}-${n}`)) n += 1;
+  return { name, id, startTime, freeName: `${name}-${n}` };
+}
 
 /**
  * PURE: how to get the saved sessions back when others have their names. The
- * line renames those, so nothing that runs in them ends.
+ * line renames those, so nothing that runs in them ends. It renames only the
+ * very sessions it was printed for: run again, it leaves the saved ones alone.
  */
 export function othersAdvice(
-  others: readonly string[],
-  taken: Iterable<string>,
+  others: readonly OtherSession[],
   { client, socketPath, retry }: RepairTarget,
 ): string {
-  const used = new Set([...taken, ...others]);
-  const moves = others.map((name) => {
-    let to = "";
-    for (let n = 2; !to || used.has(to); n += 1) to = `${name}-${n}`;
-    used.add(to);
-    return { name, to };
+  const renames = others.map(({ name, id, startTime, freeName }) => {
+    const same = [`#{==:#{session_id},${id}}`, `#{==:#{start_time},${startTime}}`].join(",");
+    const named = `#{==:#{session_name},${name.replace(/[#,}]/gu, "#$&")}}`;
+    const find = `#{S:#{?#{&&:#{&&:${same}},${named}},1,}}`;
+    const rename = `rename-session -t ${literal(id)} -- ${literal(freeName)}`;
+    const nothing = "display-message -p 'Nothing to rename.'";
+    return `${quoted(client)} -S ${quoted(socketPath)} if-shell -F ${[find, rename, nothing].map(literal).join(" ")}`;
   });
-  const renames = moves.map(
-    ({ name, to }) =>
-      `${quoted(client)} -S ${quoted(socketPath)} rename-session -t ${target(name)} ${quoted(to)}`,
-  );
-  const kept = moves.map(({ name, to }) => `${name} as ${to}`).join(", ");
-  return `To bring the saved ${others.join(", ")} back and keep ${kept}, run: ${[...renames, retry].join(" && ")}`;
+  const kept = others.map(({ name, freeName }) => `${name} as ${freeName}`).join(", ");
+  const saved = others.map(({ name }) => name).join(", ");
+  return `To bring the saved ${saved} back and keep ${kept}, run: ${[...renames, retry].join("; ")}`;
 }
 
 /** PURE: how to rebuild sessions that stayed incomplete. */

@@ -41,10 +41,12 @@ import {
   incompleteAdvice,
   markSession,
   otherProblem,
+  otherSession,
   othersAdvice,
   retryCommand,
   savedSessions,
   snapshotToken,
+  type OtherSession,
 } from "./restore-marks.ts";
 import {
   endHoldSession,
@@ -496,7 +498,7 @@ export interface RestoreOutcome {
   resumed: ResumedSession[];
   failed: string[];
   /** With `finish`: names that another session has. They are in `failed` too. */
-  others: string[];
+  others: OtherSession[];
   /** What is missing or incomplete, one line each. */
   problems: string[];
   resumeAgents: boolean;
@@ -543,7 +545,8 @@ function compareWithSnapshot(outcome: RestoreOutcome): void {
   const live = savedSessions(snapshot);
   // A session that never ended may have changed since: it is the newer one.
   const sessions = snapshot.sessions.filter(
-    ({ name }) => !others.includes(name) && live.get(name)?.state !== "original",
+    ({ name }) =>
+      !others.some((other) => other.name === name) && live.get(name)?.state !== "original",
   );
   let listing: string[] = [];
   try {
@@ -571,10 +574,12 @@ function repairAdvice(
     retry: retryCommand(from, socket, resumeAgents),
   };
   const live = savedSessions(snapshot);
-  const incomplete = failed.filter((name) => !others.includes(name) && live.has(name));
+  const incomplete = failed.filter(
+    (name) => !others.some((other) => other.name === name) && live.has(name),
+  );
   return [
     ...(incomplete.length ? [incompleteAdvice(incomplete, target)] : []),
-    ...(others.length ? [othersAdvice(others, liveSessions(), target)] : []),
+    ...(others.length ? [othersAdvice(others, target)] : []),
   ];
 }
 
@@ -660,7 +665,8 @@ export async function restoreFleet({
   const token = snapshotToken(snapshot);
   const isOther = (name: string) => {
     outcome.failed.push(name);
-    outcome.others.push(name);
+    const other = otherSession(name, snapshot);
+    if (other) outcome.others.push(other);
     outcome.problems.push(otherProblem(name));
   };
   const live = finish ? savedSessions(snapshot) : null;

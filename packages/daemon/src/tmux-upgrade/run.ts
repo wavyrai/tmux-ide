@@ -12,7 +12,12 @@
 import { IdeError } from "../lib/errors.ts";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
 import type { ServerFeatures } from "../lib/tmux-server-features.ts";
-import { incompleteAdvice, othersAdvice, retryCommand } from "../restore-marks.ts";
+import {
+  incompleteAdvice,
+  othersAdvice,
+  retryCommand,
+  type OtherSession,
+} from "../restore-marks.ts";
 import { sameShape } from "../restore-shape.ts";
 import type { UpgradeLock } from "./lock.ts";
 import {
@@ -96,7 +101,7 @@ export interface RestoreCounts {
   /** Sessions that are missing or incomplete. */
   failed: string[];
   /** Those of them whose name another session has. */
-  others?: string[];
+  others?: OtherSession[];
   /** What each of those misses. */
   problems: string[];
   /** Restored without the user's config: that it is not loaded, and why. */
@@ -366,7 +371,7 @@ async function stopAndRestore(
   const absent = () => names.filter((name) => shape.includes(`session ${name} did not come back`));
   let startError: string | null = null;
   let outcome: RestoreCounts = { restored: [], failed: [], problems: [] };
-  let others: string[] = [];
+  let others: OtherSession[] = [];
   let shape: string[] = [];
   /** Rebuilds what is missing. False when this tmux could not start a server. */
   const rebuild = async (executable: string, userConfig: boolean): Promise<boolean> => {
@@ -417,10 +422,9 @@ async function stopAndRestore(
     };
   }
   const missing = absent();
+  const isOther = (name: string) => others.some((other) => other.name === name);
   const incomplete = outcome.failed.filter((name) => !missing.includes(name));
-  const restored = outcome.restored.filter(
-    (name) => !missing.includes(name) && !others.includes(name),
-  );
+  const restored = outcome.restored.filter((name) => !missing.includes(name) && !isOther(name));
   const features = oldTmux ? null : io.features(client, server.socketPath);
   const problems = [
     ...outcome.problems.filter((line) =>
@@ -444,10 +448,10 @@ async function stopAndRestore(
   if (problems.length || notes.length) {
     const target = { client: oldTmux || client, socketPath: server.socketPath, retry: line };
     // An incomplete session may run something by now, so ending it is the user's choice.
-    const partial = incomplete.filter((name) => !others.includes(name));
+    const partial = incomplete.filter((name) => !isOther(name));
     const first = partial.length ? [incompleteAdvice(partial, target)] : [];
     const again = others.length
-      ? `Snapshot: ${snapshotPath}. ${othersAdvice(others, names, target)}`
+      ? `Snapshot: ${snapshotPath}. ${othersAdvice(others, target)}`
       : retry;
     const back = problems.length ? [`${problems.join("; ")}.`] : ["Every session is back."];
     return {

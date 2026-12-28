@@ -492,14 +492,14 @@ it.skipIf(!ready || !floats)(
 );
 
 /**
- * The bundled tmux behind a script that runs `trap` for each call that opens a
- * window on the real socket, so the trial run (on its own socket) succeeds.
+ * The bundled tmux behind a script that runs `trap` for each such `call`: one that
+ * opens a window on the real socket, so the trial run (on its own socket) succeeds.
  */
-function trapped(trap: string): string {
+function trapped(trap: string, call = `${socket} new-window`): string {
   const path = join(dir, "tmux-trapped");
   writeFileSync(
     path,
-    `#!/bin/sh\nexport HOME='${env.HOME}'\ncase "$*" in *"${socket} new-window"*) ${trap};; esac\nexec '${bundled}' "$@"\n`,
+    `#!/bin/sh\nexport HOME='${env.HOME}'\ncase "$*" in *"${call}"*) ${trap};; esac\nexec '${bundled}' "$@"\n`,
     { mode: 0o755 },
   );
   return path;
@@ -920,13 +920,25 @@ async function expectKept(result: { message?: string; code?: number | null }, be
   const bare = paste(line!.slice(line!.indexOf("tmux-ide restore")));
   expect(bare.code, bare.text).toBe(1);
   expect(bare.text).toMatch(/session api on this server is not the saved one/u);
-  expect(bare.text).toContain(line);
+  // The same line, though this command has its own path for the tmux client.
+  const rename = line!.slice(line!.indexOf(" -S "));
+  expect(bare.text).toContain(rename);
   expect(pids("api")).toBe(other);
 
   const repaired = paste(line!);
   expect(repaired.code, repaired.text).toBe(0);
   expect(pids("api-2")).toBe(other);
-  run(bundled, ["kill-session", "-t", "=api-2"]);
+  const saved = pids("api");
+
+  // The line again, and once more after the other session was closed.
+  for (const close of [false, true]) {
+    if (close) run(bundled, ["kill-session", "-t", "=api-2"]);
+    const again = paste(line!);
+    expect(again.code, again.text).toBe(0);
+    expect(again.text).toMatch(/Nothing to rename\./u);
+    expect(again.text).toMatch(/skipped api, notes \(already running\)/u);
+    expect(pids("api")).toBe(saved);
+  }
   expect(shape()).toEqual(before);
 }
 
@@ -945,6 +957,26 @@ for (const [who, prefix] of [
     },
     LIVE_TIMEOUT_MS,
   );
+
+it.skipIf(!ready)(
+  "never ends a session of the config that someone attached to",
+  async () => {
+    conf("new-session -d -s api\n");
+    const before = shape();
+    const list = `'${bundled}' -S '${socket}' list-sessions -F '#{session_name} #{session_attached}'`;
+    // At the last moment: right before the call that would end the session.
+    const client = `sleep 600 | '${bundled}' -S '${socket}' -C attach-session -t =api`;
+    const attach = `(${client}) >/dev/null 2>&1 & until ${list} | grep -q 'api 1'; do sleep .05; done`;
+    const result = await finishWith(trapped(attach, "if-shell -F -t"));
+    onTestFinished(() => {
+      for (const line of processesAt(join(dir, "s"))) process.kill(Number.parseInt(line, 10));
+    });
+    expect(result).toMatchObject({ status: "failed", restored: ["notes"], failed: ["api"] });
+    expect(run(bundled, ["list-clients", "-t", "=api"]).trim()).not.toBe("");
+    await expectKept(result, before);
+  },
+  LIVE_TIMEOUT_MS,
+);
 
 it.skipIf(!ready)(
   "never ends a session of a server that something else started",
@@ -1033,15 +1065,29 @@ it.skipIf(!ready)(
   LIVE_TIMEOUT_MS,
 );
 
-const programs = () =>
-  run(bundled, ["list-panes", "-s", "-t", "=api", "-F", "#{pane_pid} #{pane_current_command}"]);
+const panesOfApi = () => run(bundled, ["list-panes", "-s", "-t", "=api", "-F", "#{pane_pid}"]);
+/** Types a command, and waits for the process with this command line. */
+async function type(command: string, process = command) {
+  run(bundled, ["send-keys", "-t", "api:", command, "Enter"]);
+  await vi.waitFor(() => expect(processesAt(process)).not.toEqual([]), WAIT);
+}
 const USES = {
-  "runs something in": async () => {
-    run(bundled, ["send-keys", "-t", "api:", "sleep 600", "Enter"]);
-    await vi.waitFor(() => expect(programs()).toMatch(/ sleep$/mu), WAIT);
+  "runs a program in": () => type(`tail -f /dev/null ${join(dir, "a")}`),
+  "runs a script in": () => {
+    writeFileSync(join(dir, "work.sh"), "while :; do sleep 1; done\n");
+    return type(`/bin/bash ${join(dir, "work.sh")}`);
+  },
+  "runs a job behind the prompt of": () =>
+    type(`tail -f ${join(dir, "home", ".profile")} /dev/null &`, `tail -f ${dir}`),
+  "opened a window with a program in": async () => {
+    run(bundled, ["new-window", "-d", "-t", "api:", "sleep 600"]);
+  },
+  // At its prompt, but the restore opens no pane with a command.
+  "opened a shell of their own in": async () => {
+    run(bundled, ["new-window", "-d", "-t", "api:", "exec /bin/bash --norc"]);
   },
   // And left it again: what was typed there can't be seen any more.
-  opened: async () => {
+  "attached once to": async () => {
     const seen = () =>
       run(bundled, ["display-message", "-p", "-t", "api:", "#{session_last_attached}"]);
     const client = spawn(bundled, ["-S", socket, "-C", "attach-session", "-t", "=api"], { env });
@@ -1058,13 +1104,13 @@ for (const [use, start] of Object.entries(USES))
       const { before, exited, now } = await workerWith("kill -9 $PPID; sleep .3; exit 1");
       await exited;
       await start();
-      const kept = programs();
+      const kept = panesOfApi();
       const line = `tmux-ide ${restoreArgs().join(" ")}`;
       const refused = paste(line);
       expect(refused.code, refused.text).toBe(1);
       expect(refused.text).toMatch(/session api is only partly rebuilt/u);
       expect(refused.text).not.toMatch(/skipped api/u);
-      expect(programs()).toBe(kept);
+      expect(panesOfApi()).toBe(kept);
       // It says what to end; after that the same line brings it back.
       const end = /end it first \((.+)\)\./u.exec(refused.text)?.[1];
       const repaired = paste(`${end} && ${line}`);

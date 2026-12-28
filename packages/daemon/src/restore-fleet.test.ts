@@ -22,6 +22,8 @@ vi.mock("@tmux-ide/tmux-bridge", () => ({
     if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
     if (args.includes("#{session_id} #{session_name}")) return liveSessions;
     if (args.some((arg) => arg.includes("#{session_created}"))) return savedListing;
+    if (args.includes("#{session_id}\t#{start_time}\t#{session_name}"))
+      return savedListing.replace(/^(\S+)\t(\S+)\t.*\t(.+)$/gmu, "$1\t$2\t$3");
     if (args[0] === "list-sessions") return "";
     if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
     if (args[0] === "display-message") return "%1";
@@ -206,7 +208,8 @@ describe("restoreFleet", () => {
       return true;
     };
     const outcome = await restoreFleet({ from: file, snapshotOnly: true, finish: true });
-    expect(outcome).toMatchObject({ failed: ["api"], others: ["api"], restored: ["web"] });
+    expect(outcome).toMatchObject({ failed: ["api"], restored: ["web"] });
+    expect(outcome.others).toMatchObject([{ name: "api", id: "$9", freeName: "api-2" }]);
     expect(outcome.problems).toEqual([expect.stringMatching(/session api .* not the saved one/u)]);
     expect(calls.some((args) => args.join(" ").includes("kill-session"))).toBe(false);
   });
@@ -218,7 +221,8 @@ describe("restoreFleet", () => {
     const others = async (started: number, created: number) => {
       savedListing = `$1\t${started}\t${created}\t\tapi\n`;
       failOn = (args) => args[0] === "new-session" && args.includes("api");
-      return (await restoreFleet({ from: file, snapshotOnly: true, finish: true })).others;
+      const outcome = await restoreFleet({ from: file, snapshotOnly: true, finish: true });
+      return outcome.others.map(({ name }) => name);
     };
     expect(await others(saved - 60, saved)).toEqual([]);
     // Made after it, on the same server or on a new one.
