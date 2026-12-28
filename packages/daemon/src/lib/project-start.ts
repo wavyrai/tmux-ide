@@ -2,23 +2,17 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { launch, type LaunchOptions } from "../launch.ts";
-import { restart } from "../restart.ts";
 import { resolveCliCommand } from "./cli-command.ts";
 import { resolveProjectConfigContext } from "./config-context.ts";
 import { daemonTmuxSessionEnvironment } from "./daemon-tmux-server.ts";
 import { IdeError } from "./errors.ts";
 import { resolveRuntimeNamespace, runtimeOwnedPath } from "./runtime-namespace.ts";
 
-const HOOK_LIMIT_MS = 60_000;
-/** A whole start: its hook, and the session after it. */
+/** A whole start: its `before` hook, which may take 60 seconds, and the session after it. */
 const COMMAND_LIMIT_MS = 90_000;
 const STOP_MS = 2_000;
 /** What a failed program said last, enough to see why. */
 const OUTPUT_CHARS = 4_000;
-
-type Options = Pick<LaunchOptions, "json" | "attach">;
-type RunBefore = (command: string, dir: string) => Promise<void>;
 
 interface Start {
   readonly sessionName: string;
@@ -41,22 +35,14 @@ process.once("exit", () => {
 });
 
 /**
- * Start a project from the daemon. Its `before` hook can take a minute, so it
- * runs beside the daemon, and a second start in that time is refused.
- */
-export const launchProject = (dir: string, options: Options = {}): Promise<void> =>
-  startOnce(dir, (runBefore) => launch(dir, { ...options, runBefore }));
-
-export const restartProject = (dir: string, options: Options = {}): Promise<void> =>
-  startOnce(dir, (runBefore) => restart(dir, { ...options, runBefore }));
-
-/**
- * The same, by the `tmux-ide` command beside the daemon, for the HTTP routes: a
- * start is more than a hundred tmux calls, one after another. The command gets
- * the daemon's server in TMUX, so it cannot choose another one.
+ * Start a project with the `tmux-ide` command beside the daemon. A start is its
+ * `before` hook and more than a hundred tmux calls, one after another, and in
+ * the daemon all typing would wait for them. A second start in that time is
+ * refused. The command gets the daemon's server in TMUX, so it cannot choose
+ * another one.
  */
 export const runProjectCommand = (dir: string, command: "launch" | "restart"): Promise<void> =>
-  startOnce(dir, async (_, start) => {
+  startOnce(dir, async (start) => {
     const [file, ...args] = resolveCliCommand();
     // `start`: without a command, `--json` only lists the projects.
     args.push(command === "restart" ? "restart" : "start", "--json");
@@ -104,17 +90,14 @@ export const projectIsStarting = (sessionName: string): boolean => starting.has(
 export const alreadyStarting = (sessionName: string): string =>
   `"${sessionName}" is already starting. Try again when that has ended.`;
 
-async function startOnce(
-  dir: string,
-  run: (runBefore: RunBefore, start: Start) => Promise<void>,
-): Promise<void> {
+async function startOnce(dir: string, run: (start: Start) => Promise<void>): Promise<void> {
   // One step from name to `starting`: a Stop that waited for the lookup must find it.
   const lookup = resolveProjectConfigContext(dir).then(({ sessionName }) => register(sessionName));
   lookups.add(lookup);
   const { start, finish } = await lookup.finally(() => lookups.delete(lookup));
   let started = false;
   try {
-    await run((command, cwd) => runBefore(start, command, cwd), start);
+    await run(start);
     started = true;
   } finally {
     finish(started);
@@ -183,16 +166,6 @@ function endOf(path: string | undefined): string {
 
 const withOutput = (message: string, output: string): string =>
   output.trim() ? `${message}\n${output.trim()}` : message;
-
-const runBefore = (start: Start, command: string, cwd: string): Promise<void> =>
-  runProgram(
-    start,
-    { file: "/bin/sh", args: ["-c", command], cwd, limitMs: HOOK_LIMIT_MS },
-    (reason, output) =>
-      new IdeError(withOutput(`The before hook failed: ${command} (${reason})`, output), {
-        code: "BEFORE_HOOK_FAILED",
-      }),
-  );
 
 function runProgram(
   start: Start,

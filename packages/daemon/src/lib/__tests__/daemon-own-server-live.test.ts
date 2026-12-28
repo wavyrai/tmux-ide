@@ -249,11 +249,17 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
       }
     };
 
-    it("/restart leaves the work to a command beside the daemon", async () => {
+    it.each([
+      ...RESTARTS,
+      ["/api/v2/action/project.launch", { name: NAME }],
+      ["/api/v2/action/project.openTerminal", { name: NAME }],
+    ])("%s leaves the work to a command beside the daemon", async (path, body) => {
+      if (!path.endsWith("restart")) own("kill-session", "-t", `=${NAME}`);
       const from = daemonCalls().length;
-      expect(await post(`/api/project/${NAME}/restart`)).toMatchObject({ status: 200 });
+      expect(await post(path, body)).toMatchObject({ status: 200, body: { ok: true } });
+      expect(session(own)).toMatch(/^\d+$/u);
       expect(session(own)).not.toBe(before.own);
-      // In the daemon itself a restart is more than a hundred calls.
+      // In the daemon itself a start is more than a hundred calls, and typing waits for them.
       expect(daemonCalls().slice(from).length).toBeLessThan(30);
       otherUntouched();
     });

@@ -4,11 +4,11 @@
  * Idempotent programmatic launch. Resolves the project from the registry,
  * checks whether a session is already running, and returns
  * `{ started: false }` without invoking the launcher when so. Otherwise
- * delegates to `src/launch.ts` with `attach: false`.
+ * leaves the start to the `tmux-ide` command beside the daemon.
  */
 
 import { hasSession as hasSessionDefault } from "@tmux-ide/tmux-bridge";
-import { launchProject as launchDefault } from "../../../lib/project-start.ts";
+import { runProjectCommand } from "../../../lib/project-start.ts";
 import { ActionError } from "../errors.ts";
 import { type ActionInput, type ActionResult } from "../contract.ts";
 import { resolveProject, type ProjectResolverDeps } from "./_resolve-project.ts";
@@ -18,7 +18,7 @@ import { isProjectVolatile } from "../../../lib/project-registry.ts";
 
 export interface ProjectLaunchDeps extends ProjectResolverDeps {
   hasSession?: (session: string) => boolean;
-  launch?: (dir: string, options: { json: boolean; attach: boolean }) => Promise<void>;
+  launch?: (dir: string) => Promise<void>;
 }
 
 /**
@@ -68,9 +68,9 @@ export async function projectLaunchHandler(
     return { sessionName: project.sessionName, started: false };
   }
 
-  const launch = deps.launch ?? launchDefault;
+  const launch = deps.launch ?? ((dir) => runProjectCommand(dir, "launch"));
   try {
-    await launch(project.dir, { json: false, attach: false });
+    await launch(project.dir);
   } catch (err) {
     throw new ActionError({
       code: "launch_failed",

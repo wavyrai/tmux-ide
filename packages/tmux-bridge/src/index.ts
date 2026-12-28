@@ -2,6 +2,7 @@ export { TmuxError } from "./errors.ts";
 export { literalArgument } from "./literal-argument.ts";
 export {
   runTmux,
+  runTmuxJoined,
   configureTmuxClientResolver,
   runTmuxBinary,
   runTmuxBinaryAsync,

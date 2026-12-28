@@ -11,18 +11,18 @@ const fakeProject = (): RegisteredProject =>
   }) as RegisteredProject;
 
 describe("projectRestartHandler", () => {
-  it("calls restart with attach: false and reports success", async () => {
-    const calls: Array<{ dir: string; attach: boolean | undefined }> = [];
+  it("restarts the project in its folder and reports success", async () => {
+    const calls: string[] = [];
     const result = await projectRestartHandler(
       { name: "demo" },
       {
         getProject: fakeProject,
-        restart: async (dir, opts) => {
-          calls.push({ dir, attach: opts.attach });
+        restart: async (dir) => {
+          calls.push(dir);
         },
       },
     );
-    expect(calls).toEqual([{ dir: "/tmp/demo", attach: false }]);
+    expect(calls).toEqual(["/tmp/demo"]);
     expect(result).toEqual({ sessionName: "demo", restarted: true });
   });
 
