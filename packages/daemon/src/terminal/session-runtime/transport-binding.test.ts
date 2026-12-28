@@ -452,6 +452,52 @@ describe("SessionRuntimeTransportBinder", () => {
     await registry.dispose();
   });
 
+  it("a read-only stream takes no focus, no size and nothing its client holds elsewhere", async () => {
+    const registry = new SessionRuntimeRegistry({
+      generation: GENERATION,
+      createControllerToken: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    });
+    const connect = vi.spyOn(registry, "connect");
+    const binder = new SessionRuntimeTransportBinder(registry);
+    const bind = (hostClientId: string, lease: string, interactive: boolean) =>
+      binder.bind({
+        transport: "pane-stream",
+        transportLeaseId: `00000000-0000-4000-8000-00000000000${lease}`,
+        session: "alpha",
+        hostClientId,
+        allowedSourcePaneIds: ["pane.a"],
+        interactive,
+        explicitAuthority: true,
+      });
+    const typing = bind("host:shared", "1", true);
+    const watching = bind("host:shared", "2", false);
+    const stranger = bind("host:other", "3", false);
+    typing.updatePresence("foreground");
+    typing.requestAuthority("focus");
+    typing.requestAuthority("geometry");
+    const owners = registry.authoritySnapshot("alpha").owners;
+    expect(owners).toMatchObject({ focus: "host:shared", geometry: "host:shared" });
+
+    for (const stream of [watching, stranger]) {
+      stream.updatePresence("foreground");
+      for (const authority of ["input", "focus", "geometry"] as const) {
+        expect(stream.requestAuthority(authority)).toBeNull();
+        stream.releaseAuthority(authority);
+      }
+      stream.noteActivity("focus");
+      stream.noteActivity("geometry");
+      expect(registry.authoritySnapshot("alpha").owners).toEqual(owners);
+    }
+
+    const cells = connect.mock.results.map(({ value }) => vi.spyOn(value, "setCellPixels"));
+    watching.setCellPixels(8, 16);
+    stranger.setCellPixels(8, 16);
+    for (const cell of cells) expect(cell).not.toHaveBeenCalled();
+    typing.setCellPixels(9, 18);
+    expect(cells.flatMap((cell) => cell.mock.calls)).toEqual([[9, 18, undefined]]);
+    await Promise.all([watching.close(), stranger.close(), typing.close()]);
+  });
+
   it("never promotes a passive cross-transport pane into an authorship grant", async () => {
     const registry = new SessionRuntimeRegistry({
       generation: GENERATION,
