@@ -122,8 +122,8 @@ describe("native viewer identity lifetime", () => {
     await start(f);
     const args: string[] = spawned.spawn.mock.calls[0]![1];
     expect(args[args.indexOf("-t") + 1]).toBe("=api;:");
-    // At the end of an argument a bare `;` would end the command there.
-    expect(args[args.indexOf("-S") + 1]).toBe("/s/a\\;");
+    // tmux opens this path as it is written.
+    expect(args[args.indexOf("-S") + 1]).toBe("/s/a;");
     await f.channel.dispose();
   });
   it("keeps stock transport unchanged without owner capability", async () => {

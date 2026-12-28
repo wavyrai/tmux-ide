@@ -95,13 +95,27 @@ var init_errors = __esm({
 });
 
 // packages/tmux-bridge/src/literal-argument.ts
-var separatesCommands, tmuxTextArgument, tmuxArguments;
+function commandStart(args) {
+  let index = 0;
+  while (args[index]?.startsWith("-")) {
+    if (args[index] === "--") return index + 1;
+    index += OPTION_WITH_VALUE.test(args[index]) ? 2 : 1;
+  }
+  return index;
+}
+function tmuxArguments(args) {
+  const start3 = commandStart(args);
+  return args.map(
+    (arg, index) => index < start3 || separatesCommands(args, index) ? arg : tmuxTextArgument(arg)
+  );
+}
+var separatesCommands, tmuxTextArgument, OPTION_WITH_VALUE;
 var init_literal_argument = __esm({
   "packages/tmux-bridge/src/literal-argument.ts"() {
     "use strict";
     separatesCommands = (args, index) => args[index] === ";" && (args[index - 1] !== "--" || args[index - 2] === "--");
     tmuxTextArgument = (text2) => text2.endsWith(";") ? `${text2.slice(0, -1)}\\;` : text2;
-    tmuxArguments = (args) => args.map((arg, index) => separatesCommands(args, index) ? arg : tmuxTextArgument(arg));
+    OPTION_WITH_VALUE = /^-[2CDdhlNquUvV]*[cfLST]$/u;
   }
 });
 

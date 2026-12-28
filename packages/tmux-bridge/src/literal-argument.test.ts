@@ -36,6 +36,19 @@ describe("tmuxArguments", () => {
       ["send-keys", "-l", "--", "--", ";", "kill-server"],
       ["send-keys", "-l", "--", "--", ";", "kill-server"],
     ],
+    // tmux's own options are taken as they are; the command begins after them.
+    [
+      ["-S", "/s/a;", "-f", "/c;", "-C", "attach", "-t", "a;"],
+      ["-S", "/s/a;", "-f", "/c;", "-C", "attach", "-t", "a\\;"],
+    ],
+    [
+      ["-uNS", "/s/a;", "kill-session", "-t", "a;"],
+      ["-uNS", "/s/a;", "kill-session", "-t", "a\\;"],
+    ],
+    [
+      ["-u", "-S/s/a;", "send-keys", "-S", "a;"],
+      ["-u", "-S/s/a;", "send-keys", "-S", "a\\;"],
+    ],
   ])("%j", (args, wanted) => {
     expect(tmuxArguments(args)).toEqual(wanted);
   });
