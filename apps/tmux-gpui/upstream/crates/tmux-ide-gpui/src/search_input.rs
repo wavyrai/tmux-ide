@@ -179,8 +179,9 @@ impl SearchInput {
         self.tmux_name = true;
         self
     }
+    /// After an edit, and never while letters are being composed.
     fn settle(&mut self) {
-        if self.tmux_name && !self.is_composing() {
+        if self.tmux_name {
             self.edit.settle_tmux_name();
         }
     }
