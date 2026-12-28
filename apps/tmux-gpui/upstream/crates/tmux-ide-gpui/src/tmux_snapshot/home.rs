@@ -397,21 +397,39 @@ impl SnapshotView {
                         )
                         .when(whole, |field| {
                             field
+                                // One line high: a key without room beside
+                                // the words goes under it, out of sight.
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .truncate()
+                                        .h(px(typography::LABEL.line()))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_x(px(lattice::SNUG))
+                                        .gap_y(px(lattice::GAP))
                                         .typeset(typography::LABEL)
                                         .text_color(bezel.text_muted)
                                         .children(design::ink_probe(|| "home-browse".into()))
-                                        .child("Browse sessions…"),
-                                )
-                                .child(
-                                    design::key(&bezel, "⌘K")
-                                        .flex_none()
-                                        .text_color(bezel.text_muted)
-                                        .children(design::ink_probe(|| "home-browse-key".into())),
+                                        .child(
+                                            div()
+                                                .debug_selector(|| "home-browse-words".into())
+                                                .max_w_full()
+                                                .truncate()
+                                                .child("Browse sessions…"),
+                                        )
+                                        .child(
+                                            design::key(&bezel, "⌘K")
+                                                .debug_selector(|| "home-browse-key".into())
+                                                .flex_none()
+                                                .text_color(bezel.text_muted)
+                                                .children(design::ink_probe(|| {
+                                                    "home-browse-key".into()
+                                                })),
+                                        ),
                                 )
                         })
                         .when_some(action_focus.as_ref(), |control, focus| {

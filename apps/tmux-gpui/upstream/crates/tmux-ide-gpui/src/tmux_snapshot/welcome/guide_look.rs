@@ -14,8 +14,8 @@ use crate::tmux_snapshot::{
 use crate::typography::{self, Typeset as _};
 use bezel_ui::widgets::{ButtonStyle, Controls as _};
 
-/// Tiles per row under Light or Dark.
-const COLUMNS: u16 = 5;
+/// Tiles per row under Light or Dark: every theme's name fits under its tile.
+const COLUMNS: u16 = 4;
 pub(super) const UNAVAILABLE: &str = "Appearance loads with the background service.";
 pub(super) const MATCH_NOTE: &str =
     "Match macOS switches between these two themes when macOS changes between light and dark.";

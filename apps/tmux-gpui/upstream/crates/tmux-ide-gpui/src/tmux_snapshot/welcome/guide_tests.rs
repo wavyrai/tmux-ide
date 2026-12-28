@@ -471,7 +471,33 @@ fn the_footer_stays_while_the_step_scrolls_behind_it(cx: &mut TestAppContext) {
     assert_eq!(next.offset().y, px(0.));
 }
 
-/// Five tiles fill the row, however wide it is.
+/// No theme's name ends in dots, light or dark, down to the smallest window.
+/// Measured as the Mac draws them: a test window's own fonts are made up.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn every_themes_name_fits_under_its_tile(cx: &mut TestAppContext) {
+    use crate::{lattice, typography, typography::check::drawn_width};
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx, _rx) = at_look(cx, &dir, "tokyo");
+    for filter in [Filter::Light, Filter::Dark] {
+        act(&view, cx, G::Filter(filter));
+        for width in [640., 1400.] {
+            cx.simulate_resize(size(px(width), px(400.)));
+            draw(cx);
+            let themes = guide::themes(filter);
+            assert!(themes.len() > 4);
+            for (at, theme) in themes.iter().enumerate() {
+                let tile: &'static str = format!("welcome-theme-{at}").leak();
+                let tile = f32::from(cx.debug_bounds(tile).unwrap().size.width);
+                let room = tile - 2. * (2. + lattice::SNUG);
+                let name = drawn_width(&theme.name, typography::SMALL);
+                assert!(name <= room, "{}: {name} in {room} at {width}", theme.name);
+            }
+        }
+    }
+}
+
+/// Four tiles fill the row, however wide it is.
 #[gpui::test]
 fn the_theme_tiles_fill_the_row(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -481,8 +507,8 @@ fn the_theme_tiles_fill_the_row(cx: &mut TestAppContext) {
         draw(cx);
         let row = cx.debug_bounds("welcome-themes").unwrap();
         let first = cx.debug_bounds("welcome-theme-0").unwrap();
-        let last = cx.debug_bounds("welcome-theme-4").unwrap();
-        let next = cx.debug_bounds("welcome-theme-5").unwrap();
+        let last = cx.debug_bounds("welcome-theme-3").unwrap();
+        let next = cx.debug_bounds("welcome-theme-4").unwrap();
         assert_eq!(first.left(), row.left());
         assert!((last.right() - row.right()).abs() < px(1.), "{width}");
         assert!(next.top() > first.top() && next.left() == first.left());
