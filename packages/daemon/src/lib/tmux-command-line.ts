@@ -1,9 +1,12 @@
 import { literalArgument } from "@tmux-ide/tmux-bridge";
 import { tmuxArgument } from "./tmux-argument.ts";
 
-/** A lone `;` separates two tmux commands, except right after `--`: there it is somebody's text. */
+/**
+ * A lone `;` separates two tmux commands. Right after the `--` that ends the
+ * options it is somebody's text; a second `--` there is itself the text.
+ */
 const separates = (args: readonly string[], index: number): boolean =>
-  args[index] === ";" && args[index - 1] !== "--";
+  args[index] === ";" && (args[index - 1] !== "--" || args[index - 2] === "--");
 
 /** A tmux command line, for tmux to parse, from arguments. */
 export const tmuxCommandLine = (args: readonly string[]): string =>

@@ -31314,7 +31314,7 @@ var init_tmux_command_line = __esm({
     "use strict";
     init_src();
     init_tmux_argument();
-    separates = (args, index) => args[index] === ";" && args[index - 1] !== "--";
+    separates = (args, index) => args[index] === ";" && (args[index - 1] !== "--" || args[index - 2] === "--");
     tmuxCommandLine = (args) => args.map((arg, index) => separates(args, index) ? arg : tmuxArgument(arg)).join(" ");
     tmuxClientArguments = (args) => args.map((arg, index) => separates(args, index) ? arg : literalArgument(arg));
   }

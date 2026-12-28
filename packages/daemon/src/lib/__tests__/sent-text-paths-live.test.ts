@@ -18,7 +18,21 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const CLI = fileURLToPath(new URL("../../../../../bin/cli.js", import.meta.url));
-const TEXTS = ["a;", ";", ";;;", "a\\;", "\\;", "-a", "-a;", "a;b", "x\n;", "a; "];
+const TEXTS = [
+  "a;",
+  ";",
+  ";;;",
+  "a\\;",
+  "\\;",
+  "-a",
+  "-a;",
+  "--",
+  "--;",
+  "-- ;",
+  "a;b",
+  "x\n;",
+  "a; ",
+];
 const SLOW = 120_000;
 
 describe("a text that is sent", () => {
