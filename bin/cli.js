@@ -15384,7 +15384,7 @@ async function settleBefore(promise, deadline) {
   }
 }
 function toPlainJson(value) {
-  const refuse = (why2) => ({
+  const refuse2 = (why2) => ({
     ok: false,
     error: `E_INVALID: a host function returned ${why2}, not plain JSON data`
   });
@@ -15414,7 +15414,7 @@ function toPlainJson(value) {
     return null;
   };
   const why = check2(value, 0);
-  if (why) return refuse(why);
+  if (why) return refuse2(why);
   if (value === void 0 || value === null) return { ok: true, value: void 0 };
   return {
     ok: true,
@@ -33303,16 +33303,16 @@ var init_workspace_multiplexer_verbs = __esm({
        */
       adoptSessionPaneInventory(sessionName, rows) {
         if (this.#disposed || !boundedCacheIdentity(sessionName)) return false;
-        const refuse = () => {
+        const refuse2 = () => {
           this.#paneIdentityCache.delete(sessionName);
           return false;
         };
-        if (rows.length === 0 || rows.length > 512) return refuse();
+        if (rows.length === 0 || rows.length > 512) return refuse2();
         const identities = /* @__PURE__ */ new Map();
         const runtimePaneIds = /* @__PURE__ */ new Set();
         for (const row of rows) {
           if (row.sessionName !== sessionName || typeof row.semanticPaneId !== "string" || !boundedCacheIdentity(row.semanticPaneId) || !/^%(0|[1-9][0-9]*)$/u.test(row.runtimePaneId) || !/^@(0|[1-9][0-9]*)$/u.test(row.windowId) || identities.has(row.semanticPaneId) || runtimePaneIds.has(row.runtimePaneId))
-            return refuse();
+            return refuse2();
           identities.set(
             row.semanticPaneId,
             Object.freeze({ paneId: row.runtimePaneId, windowId: row.windowId })
@@ -37326,22 +37326,22 @@ var init_session_channel = __esm({
           this.sendStreamCut(sub, rows, true, current);
           return true;
         }
-        const refuse = (unavailable) => {
+        const refuse2 = (unavailable) => {
           if (!sub.closed && !this.disposed)
             sub.onEvent({ type: "cut", cut: null, ...unavailable ? { unavailable: true } : {} });
         };
         if (this.recoveryNowMs() < this.textReads.blockedUntilMs) {
-          queueMicrotask(() => refuse(true));
+          queueMicrotask(() => refuse2(true));
           return true;
         }
         this.io.commandInline(
           `display-message -p -t ${runtimeId} "${CAPTURE_HOOK_FORMAT}"`,
           (reply) => {
-            if (!reply.ok || !current()) return refuse(false);
+            if (!reply.ok || !current()) return refuse2(false);
             if (!hookMayWait(reply.lines.join("\n")))
               return this.sendStreamCut(sub, rows, false, current);
             this.textReads.blockedUntilMs = this.recoveryNowMs() + HOOK_WAITS_MS;
-            refuse(true);
+            refuse2(true);
           }
         );
         return true;
@@ -75669,7 +75669,7 @@ var init_transport_binding = __esm({
       }
       requestAuthority(authority2) {
         this.#assertOpen();
-        if (!this.#interactive && authority2 !== "focus") return null;
+        if (!this.#interactive) return null;
         if (authority2 === "input" && this.#explicitAuthority) {
           this.#binder.activateController(this.#shared);
         }
@@ -75684,6 +75684,7 @@ var init_transport_binding = __esm({
       }
       releaseAuthority(authority2) {
         this.#assertOpen();
+        if (!this.#interactive) return this.#shared.consumer.authoritySnapshot();
         if (authority2 === "geometry") {
           const geometryIndex = this.#shared.geometryTransportLeaseIds.indexOf(this.#transportLeaseId);
           const wasCurrent = geometryIndex >= 0 && geometryIndex === this.#shared.geometryTransportLeaseIds.length - 1;
@@ -75870,6 +75871,7 @@ var init_transport_binding = __esm({
       }
       setCellPixels(width, height, precise) {
         this.#assertOpen();
+        if (!this.#interactive) return;
         this.#shared.consumer.setCellPixels?.(width, height, precise);
       }
       fitViewport(expectedLease, cols, rows, semanticWindowId) {
@@ -77210,6 +77212,7 @@ var init_direct_websocket = __esm({
       #preAuth = /* @__PURE__ */ new Set();
       #live = /* @__PURE__ */ new Set();
       #retiringReleases = /* @__PURE__ */ new Set();
+      #deviceHolds = /* @__PURE__ */ new WeakMap();
       #pendingReservations = 0;
       #liveReservations = 0;
       #operationTail = Promise.resolve();
@@ -77296,6 +77299,7 @@ var init_direct_websocket = __esm({
           }
           const parsedRequest = TerminalAttachRequestSchemaZ.parse(request3);
           const origin = canonicalRendererOrigin(context.rendererOrigin);
+          const device = context.device ?? null;
           const requestId = z124.uuid().parse(context.requestId);
           const projectIdentity = BindingIdSchemaZ2.parse(context.projectIdentity);
           if (this.#pending.size + this.#pendingReservations >= this.#maxPending) {
@@ -77315,7 +77319,7 @@ var init_direct_websocket = __esm({
           } finally {
             this.#pendingReservations -= 1;
           }
-          if (this.#shuttingDown) {
+          if (this.#shuttingDown || device?.ended === true) {
             await this.#releaseLease(issued.descriptor.leaseId, {
               daemonInstanceId: this.#instanceId,
               requestId,
@@ -77361,6 +77365,8 @@ var init_direct_websocket = __esm({
             origin,
             ticketDigest,
             descriptor: structuredClone(issuedDescriptor),
+            device,
+            releaseDevice: null,
             cancelExpiry: null
           };
           const remainingMs = issuedDescriptor.expiresAt - this.#now();
@@ -77376,6 +77382,10 @@ var init_direct_websocket = __esm({
             void this.#exclusive(() => this.#retirePending(pending));
           }, remainingMs);
           this.#pending.set(pending.leaseId, pending);
+          if (device)
+            pending.releaseDevice = device.hold(() => {
+              void this.#exclusive(() => this.#retirePending(pending));
+            });
           return Object.freeze({
             protocolVersion: TERMINAL_ATTACHMENT_PROTOCOL_VERSION,
             webSocketUrl: this.#webSocketUrl,
@@ -77407,12 +77417,13 @@ var init_direct_websocket = __esm({
         } catch {
           return { accepted: false, code: "invalid-origin", httpStatus: 403 };
         }
+        const device = input.device ?? null;
         const hostClientId = input.hostClientId ? BindingIdSchemaZ2.safeParse(input.hostClientId).data : void 0;
         if (input.hostClientId && !hostClientId) {
           return { accepted: false, code: "origin-rejected", httpStatus: 403 };
         }
         if (![...this.#pending.values()].some(
-          (pending) => pending.origin === origin && (!hostClientId || pending.descriptor.hostClientId === hostClientId)
+          (pending) => pending.origin === origin && pending.device === device && (!hostClientId || pending.descriptor.hostClientId === hostClientId)
         )) {
           return { accepted: false, code: "origin-rejected", httpStatus: 403 };
         }
@@ -77422,6 +77433,7 @@ var init_direct_websocket = __esm({
         const admission = new PreAuthAdmission({
           origin,
           hostClientId: hostClientId ?? null,
+          device,
           timeoutMs: this.#redemptionTimeoutMs,
           processingTimeoutMs: this.#redemptionProcessingTimeoutMs,
           schedule: this.#schedule,
@@ -77479,7 +77491,7 @@ var init_direct_websocket = __esm({
             if (matchesDigest(entry.ticketDigest, candidateDigest)) pending = entry;
           }
           candidateDigest.fill(0);
-          if (!pending || pending.origin !== admission.origin || admission.hostClientId !== null && pending.descriptor.hostClientId !== admission.hostClientId || pending.requestId !== frame.requestId) {
+          if (!pending || pending.origin !== admission.origin || pending.device !== admission.device || pending.device?.ended === true || admission.hostClientId !== null && pending.descriptor.hostClientId !== admission.hostClientId || pending.requestId !== frame.requestId) {
             throw new TerminalAttachmentAdmissionError(
               "redemption-rejected",
               "Terminal attachment redemption was rejected."
@@ -77603,6 +77615,11 @@ var init_direct_websocket = __esm({
             this.#liveReservations -= 1;
             this.#live.add(live);
             admission.promote();
+            if (pending.device)
+              this.#deviceHolds.set(
+                live,
+                pending.device.hold(() => live.close(1008, "device-access-ended"))
+              );
             live.start();
             return live;
           } catch (error) {
@@ -77635,6 +77652,8 @@ var init_direct_websocket = __esm({
         this.#pending.delete(pending.leaseId);
         pending.cancelExpiry?.();
         pending.cancelExpiry = null;
+        pending.releaseDevice?.();
+        pending.releaseDevice = null;
         pending.ticketDigest.fill(0);
       }
       async #retirePending(pending) {
@@ -77651,6 +77670,7 @@ var init_direct_websocket = __esm({
       }
       #trackRetiringRelease(connection) {
         this.#live.delete(connection);
+        this.#deviceHolds.get(connection)?.();
         const release = connection.waitForRelease();
         this.#retiringReleases.add(release);
         void release.then(
@@ -77670,6 +77690,7 @@ var init_direct_websocket = __esm({
     PreAuthAdmission = class {
       origin;
       hostClientId;
+      device;
       #onRelease;
       #onRedeem;
       #schedule;
@@ -77682,6 +77703,7 @@ var init_direct_websocket = __esm({
       constructor(options) {
         this.origin = options.origin;
         this.hostClientId = options.hostClientId;
+        this.device = options.device;
         this.#onRelease = options.onRelease;
         this.#onRedeem = options.onRedeem;
         this.#schedule = options.schedule;
@@ -77692,7 +77714,7 @@ var init_direct_websocket = __esm({
         );
       }
       isOpen() {
-        return this.#open && !this.#promoted;
+        return this.#open && !this.#promoted && this.device?.ended !== true;
       }
       bind(socket) {
         if (!this.#open || this.#socket) {
@@ -82704,6 +82726,7 @@ var init_pane_stream_websocket = __esm({
       #preAuth = /* @__PURE__ */ new Set();
       #live = /* @__PURE__ */ new Set();
       #retiringReleases = /* @__PURE__ */ new Set();
+      #deviceHolds = /* @__PURE__ */ new WeakMap();
       #clientCounter = 0;
       #operationTail = Promise.resolve();
       #shuttingDown = false;
@@ -82775,6 +82798,7 @@ var init_pane_stream_websocket = __esm({
           if (origin === null) {
             throw new PaneStreamAdmissionError("invalid-origin", "Renderer Origin is invalid.");
           }
+          const device = context.device ?? null;
           const requestId = z128.uuid().parse(context.requestId);
           const projectIdentity = BindingIdSchemaZ4.parse(context.projectIdentity);
           if (this.#pending.size >= this.#maxPending) {
@@ -82854,7 +82878,7 @@ var init_pane_stream_websocket = __esm({
           });
           const descriptor = issued.descriptor;
           const ticket = issued.redemptionTicket;
-          const valid = TicketPattern3.test(ticket) && z128.uuid().safeParse(descriptor.leaseId).success && descriptor.requestId === requestId && (this.#mirror.describeSessionAuthority === void 0 || descriptor.runtimeSessionId === runtimeSessionId) && descriptor.status === "awaiting-redemption" && descriptor.viewerMode === request3.viewerMode && descriptor.workspaceName === request3.workspaceName && descriptor.panes.length === request3.panes.length && descriptor.panes.every((pane, index) => pane === request3.panes[index]) && descriptor.expiresAt > this.#now();
+          const valid = TicketPattern3.test(ticket) && z128.uuid().safeParse(descriptor.leaseId).success && descriptor.requestId === requestId && device?.ended !== true && (this.#mirror.describeSessionAuthority === void 0 || descriptor.runtimeSessionId === runtimeSessionId) && descriptor.status === "awaiting-redemption" && descriptor.viewerMode === request3.viewerMode && descriptor.workspaceName === request3.workspaceName && descriptor.panes.length === request3.panes.length && descriptor.panes.every((pane, index) => pane === request3.panes[index]) && descriptor.expiresAt > this.#now();
           const ticketDigest = digestSecret(ticket);
           const duplicate = [...this.#pending.values()].some(
             (pending2) => digestsEqual(pending2.ticketDigest, ticketDigest)
@@ -82878,6 +82902,8 @@ var init_pane_stream_websocket = __esm({
             origin,
             ticketDigest,
             descriptor: structuredClone(descriptor),
+            device,
+            releaseDevice: null,
             cancelExpiry: null
           };
           pending.cancelExpiry = this.#schedule(
@@ -82887,6 +82913,10 @@ var init_pane_stream_websocket = __esm({
             Math.max(1, descriptor.expiresAt - this.#now())
           );
           this.#pending.set(pending.leaseId, pending);
+          if (device)
+            pending.releaseDevice = device.hold(() => {
+              void this.#exclusive(() => this.#retirePending(pending));
+            });
           if (trace)
             this.#observability.recordSpan(
               "transport",
@@ -82921,6 +82951,7 @@ var init_pane_stream_websocket = __esm({
         if (origin === null) {
           return { accepted: false, code: "invalid-origin", httpStatus: 403 };
         }
+        const device = input.device ?? null;
         const hostClientId = input.hostClientId ? BindingIdSchemaZ4.safeParse(input.hostClientId).data : void 0;
         if (input.hostClientId && !hostClientId) {
           return { accepted: false, code: "origin-rejected", httpStatus: 403 };
@@ -82930,7 +82961,7 @@ var init_pane_stream_websocket = __esm({
           return { accepted: false, code: "origin-rejected", httpStatus: 403 };
         }
         if (![...this.#pending.values()].some(
-          (pending) => pending.origin === origin && (!requestId || pending.requestId === requestId) && (!hostClientId || pending.descriptor.hostClientId === hostClientId)
+          (pending) => pending.origin === origin && pending.device === device && (!requestId || pending.requestId === requestId) && (!hostClientId || pending.descriptor.hostClientId === hostClientId)
         )) {
           return { accepted: false, code: "origin-rejected", httpStatus: 403 };
         }
@@ -82955,6 +82986,7 @@ var init_pane_stream_websocket = __esm({
         const admission = new PreAuthAdmission2({
           origin,
           hostClientId: hostClientId ?? null,
+          device,
           timeoutMs: this.#redemptionTimeoutMs,
           schedule: this.#schedule,
           onRelease: (released) => this.#preAuth.delete(released),
@@ -83016,7 +83048,7 @@ var init_pane_stream_websocket = __esm({
             if (digestsEqual(entry.ticketDigest, candidateDigest)) pending = entry;
           }
           candidateDigest.fill(0);
-          if (!pending || pending.origin !== admission.origin || admission.hostClientId !== null && pending.descriptor.hostClientId !== admission.hostClientId || pending.requestId !== frame.requestId) {
+          if (!pending || pending.origin !== admission.origin || pending.device !== admission.device || pending.device?.ended === true || admission.hostClientId !== null && pending.descriptor.hostClientId !== admission.hostClientId || pending.requestId !== frame.requestId) {
             throw new PaneStreamAdmissionError(
               "redemption-rejected",
               "Pane-stream redemption was rejected."
@@ -83069,8 +83101,9 @@ var init_pane_stream_websocket = __esm({
             let live;
             try {
               live = new PaneStreamLiveConnection({
-                nativeSurfaces: this.#nativeSurfaces,
-                localImages: this.#localImages,
+                // Shared memory and image files of this Mac: nothing a device can use.
+                nativeSurfaces: pending.device ? void 0 : this.#nativeSurfaces,
+                localImages: pending.device ? void 0 : this.#localImages,
                 clientId: `psc-${this.#clientCounter}`,
                 socket,
                 descriptor: structuredClone(descriptor),
@@ -83105,6 +83138,11 @@ var init_pane_stream_websocket = __esm({
             }
             this.#live.add(live);
             admission.promote();
+            if (pending.device)
+              this.#deviceHolds.set(
+                live,
+                pending.device.hold(() => live.close(1008, "device-access-ended"))
+              );
             live.start();
             return live;
           } catch (error) {
@@ -83118,6 +83156,8 @@ var init_pane_stream_websocket = __esm({
         this.#pending.delete(pending.leaseId);
         pending.cancelExpiry?.();
         pending.cancelExpiry = null;
+        pending.releaseDevice?.();
+        pending.releaseDevice = null;
         pending.ticketDigest.fill(0);
       }
       async #retirePending(pending) {
@@ -83138,6 +83178,7 @@ var init_pane_stream_websocket = __esm({
       }
       #trackRetiringRelease(connection) {
         this.#live.delete(connection);
+        this.#deviceHolds.get(connection)?.();
         const release = connection.waitForRelease();
         this.#retiringReleases.add(release);
         void release.then(
@@ -83157,6 +83198,7 @@ var init_pane_stream_websocket = __esm({
     PreAuthAdmission2 = class {
       origin;
       hostClientId;
+      device;
       #onRelease;
       #onRedeem;
       #cancelDeadline;
@@ -83167,6 +83209,7 @@ var init_pane_stream_websocket = __esm({
       constructor(options) {
         this.origin = options.origin;
         this.hostClientId = options.hostClientId;
+        this.device = options.device;
         this.#onRelease = options.onRelease;
         this.#onRedeem = options.onRedeem;
         this.#cancelDeadline = options.schedule(
@@ -83175,7 +83218,7 @@ var init_pane_stream_websocket = __esm({
         );
       }
       isOpen() {
-        return this.#open && !this.#promoted;
+        return this.#open && !this.#promoted && this.device?.ended !== true;
       }
       bind(socket) {
         if (!this.#open || this.#socket) {
@@ -88505,6 +88548,362 @@ var init_tmux_server_owners = __esm({
   }
 });
 
+// packages/daemon/src/command-center/access-decisions.ts
+function decisionAllows(decision, rights) {
+  if (decision === "read") return true;
+  return decision === "full" && rights === "full";
+}
+var SERVER, ROUTE_ACCESS, ACTION_ACCESS, SOCKET_ACCESS, CHAT_COMMAND_ACCESS, EVENT_FRAME_ACCESS;
+var init_access_decisions = __esm({
+  "packages/daemon/src/command-center/access-decisions.ts"() {
+    "use strict";
+    SERVER = "/api/v1/tmux-servers/:serverId/:generation";
+    ROUTE_ACCESS = {
+      // Who and how this daemon is.
+      "GET /healthz": "read",
+      "GET /health": "read",
+      "GET /identity": "read",
+      "GET /api/daemon/health": "read",
+      "POST /api/v2/capabilities": "read",
+      // Sessions, agents, catalogs.
+      "GET /api/v1/tmux-servers": "read",
+      [`GET ${SERVER}/sessions`]: "read",
+      [`GET ${SERVER}/inventory/:workspaceName`]: "read",
+      [`GET ${SERVER}/catalog`]: "read",
+      [`GET ${SERVER}/application-shell/:workspaceName`]: "read",
+      [`POST ${SERVER}/split-layout/:workspaceName`]: "read",
+      "GET /api/sessions": "read",
+      "GET /api/resources/workspace-catalog": "read",
+      "GET /api/resources/fleet-catalog": "read",
+      "GET /api/project/:name": "read",
+      "GET /api/project/:name/panes": "read",
+      "GET /api/project/:name/terminal-runtime-inventory": "read",
+      "GET /api/project/:name/application-shell": "read",
+      "GET /api/project/:name/missions": "read",
+      // Changes and diffs.
+      "GET /api/project/:name/changes": "read",
+      "GET /api/project/:name/change-diff": "read",
+      // Events.
+      [`GET ${SERVER}/interaction-events`]: "read",
+      [`GET ${SERVER}/session-events/:workspaceName`]: "read",
+      "GET /api/project/:name/events": "read",
+      "GET /api/project/:name/stream": "read",
+      "GET /api/events": "read",
+      // Terminals: watching, scrollback, the reader and previews. They can show
+      // secrets, as the screen can. The issue routes refuse a Read-only device
+      // any stream that isn't read-only itself.
+      [`POST ${SERVER}/pane-streams/issue`]: "read",
+      "POST /api/v2/terminal/pane-streams/issue": "read",
+      [`POST ${SERVER}/history-anchor`]: "read",
+      [`GET ${SERVER}/native-backing/:workspaceName/:pane`]: "read",
+      "GET /api/project/:name/terminal-native-backing/:pane": "read",
+      [`POST ${SERVER}/reader`]: "read",
+      [`POST ${SERVER}/reader/asset`]: "read",
+      "GET /api/resources/fleet-preview": "read",
+      "POST /api/resources/fleet-preview": "read",
+      // Changing sessions. `open` and `attach` register the session on the host.
+      "POST /api/v2/action/:name": "by-action",
+      [`POST ${SERVER}/sessions/create`]: "full",
+      [`POST ${SERVER}/sessions/:liveSessionId/open`]: "full",
+      [`POST ${SERVER}/sessions/:liveSessionId/open-agent`]: "full",
+      [`POST ${SERVER}/sessions/:liveSessionId/attach`]: "full",
+      [`POST ${SERVER}/panes/create`]: "full",
+      [`POST ${SERVER}/mutations`]: "full",
+      "POST /api/v1/terminal/attachments/issue": "full",
+      "POST /api/project/:name/terminals": "full",
+      "POST /api/project/:name/terminals/:id/rename": "full",
+      "DELETE /api/project/:name/terminals/:id": "full",
+      "POST /api/project/:name/inject": "full",
+      "POST /api/project/:name/send": "full",
+      "POST /api/project/:name/restart": "full",
+      "POST /api/project/:name/launch": "full",
+      "POST /api/project/:name/stop": "full",
+      "GET /api/v1/automation/panes": "full",
+      "POST /api/v1/automation/reserve": "full",
+      "POST /api/v1/automation/execute": "full",
+      "GET /api/v1/automation/operations/:generation/:operationId": "full",
+      // One route that both reads and navigates.
+      [`POST ${SERVER}/native-browser`]: "full",
+      // Files, folders on disk and what programs were started with.
+      "GET /api/project/:name/files": "full",
+      "GET /api/project/:name/file-preview": "full",
+      [`POST ${SERVER}/pane-editor-context`]: "full",
+      [`POST ${SERVER}/native-surface-context`]: "full",
+      "GET /api/project/:name/terminals": "full",
+      "GET /api/widget/:name/spawn": "full",
+      "GET /api/widget-assets/:assetId": "full",
+      "POST /api/v2/uploads": "full",
+      // Settings of the host: registries, configuration, plugins.
+      "POST /api/v1/tmux-servers": "full",
+      "DELETE /api/v1/tmux-servers/:serverId": "full",
+      "GET /api/workspaces": "full",
+      "POST /api/workspaces": "full",
+      "GET /api/workspaces/:name": "full",
+      "DELETE /api/workspaces/:name": "full",
+      "GET /api/projects": "full",
+      "POST /api/projects": "full",
+      "GET /api/projects/templates": "full",
+      "DELETE /api/projects/:name": "full",
+      "POST /api/projects/:name/probe": "full",
+      "POST /api/projects/init": "full",
+      "POST /api/projects/onboard": "full",
+      "GET /api/project/:name/config": "full",
+      "POST /api/project/:name/config": "full",
+      "GET /api/resources/saved-machines": "full",
+      "POST /api/resources/saved-machines": "full",
+      "PATCH /api/resources/saved-machines": "full",
+      "GET /api/resources/saved-machines/watch": "full",
+      "GET /api/resources/fleet-client-state": "full",
+      "POST /api/resources/fleet-client-state": "full",
+      "GET /api/v2/plugins": "full",
+      "POST /api/v2/plugins/reload": "full",
+      "POST /api/v2/lua/run": "full",
+      "GET /api/resources/command-catalog": "full",
+      "POST /api/v2/commands/invoke": "full",
+      "POST /api/v2/commands/param-options": "full",
+      // Logs and diagnostics.
+      "GET /api/logs/:channel": "full",
+      "GET /api/diagnostics": "full",
+      [`GET ${SERVER}/diagnostics`]: "full",
+      "GET /api/resources/workspace-admission": "full",
+      "GET /api/resources/startup-readiness": "full",
+      // Signing in to a project's own access. A device has its own way in.
+      "POST /api/auth/challenge": "host-only",
+      "POST /api/auth/verify": "host-only",
+      "POST /api/auth/token": "host-only"
+    };
+    ACTION_ACCESS = {
+      "project.openTerminal": "full",
+      "project.launch": "full",
+      "project.stop": "full",
+      "project.restart": "full",
+      "project.activate": "full",
+      "terminal.respawn": "full",
+      "terminal.stop": "full",
+      "config.set": "full",
+      "config.addPane": "full",
+      "config.removePane": "full",
+      "config.addRow": "full",
+      "config.enableTeam": "full",
+      "config.disableTeam": "full",
+      // Who may reach this Mac is decided on this Mac.
+      "app.setRemoteAccess": "host-only",
+      "daemon.shutdown": "full",
+      "daemon.restart": "full",
+      "workspace.pane.create": "full",
+      "workspace.chat.create": "full",
+      "workspace.session.create": "full",
+      "fleet.agent.mutate": "full",
+      "fleet.agent.provision": "full",
+      "workspace.open": "full",
+      "workspace.open.prepare": "full",
+      "workspace.open.commit": "full",
+      "workspace.open.cancel": "full",
+      "workspace.promote": "full",
+      "workspace.app-window.mutate": "full",
+      "workspace.window.link.select": "full",
+      "workspace.window.link.unlink": "full",
+      "workspace.window.split": "full",
+      "workspace.window.kill": "full",
+      "workspace.pane.kill": "full",
+      "workspace.session.kill": "full",
+      "workspace.rename": "full",
+      "workspace.pane.zoom.toggle": "full",
+      "workspace.pane.select": "full",
+      "workspace.pane.send": "full",
+      "workspace.pane.swap": "full",
+      "workspace.pane.resize": "full"
+    };
+    SOCKET_ACCESS = {
+      "daemon-events": "read",
+      "pane-stream": "read",
+      chat: "read",
+      pty: "full",
+      "terminal-attachment": "full",
+      "remote-bridge": "full",
+      "port-forward": "full",
+      // A helper process of this Mac that draws into its app's windows.
+      "native-surface-provider": "host-only"
+    };
+    CHAT_COMMAND_ACCESS = {
+      prompt: "full",
+      cancel: "full",
+      // Allowing an agent's request can run a command.
+      answer: "full",
+      setMode: "full",
+      forceStop: "full",
+      close: "full",
+      resume: "full"
+    };
+    EVENT_FRAME_ACCESS = {
+      hello: "read",
+      snapshot: "read",
+      pong: "read",
+      "protocol.error": "read",
+      "sessions.changed": "read",
+      "projects.changed": "read",
+      "terminals.changed": "read",
+      "fleet.changed": "read",
+      "fleet.catalog": "read",
+      "agents.changed": "read",
+      "agent-status.changed": "read",
+      "agent.turn-completed": "read",
+      "resource.changed": "read",
+      "resource.observed": "read",
+      "resource.interests-ack": "read",
+      "snapshot-required": "read",
+      "interaction.receipt": "read",
+      "workspace.promotion-completed": "read",
+      "workspace.removed": "read",
+      // The session's name; not what changed.
+      "config.changed": "read",
+      // The registry's own record, with the paths of the configuration files.
+      "workspace.added": "full",
+      // The result of any action, so also of `config.*`.
+      "action.complete": "full",
+      // What a project's setup command prints.
+      "init.output": "full",
+      "init.error": "full",
+      "machines.registry": "full"
+    };
+  }
+});
+
+// packages/daemon/src/command-center/browser-origin-policy.ts
+import { timingSafeEqual as timingSafeEqual5 } from "node:crypto";
+function isLoopbackBindHostname(bindHostname) {
+  return bindHostname === "127.0.0.1" || bindHostname === "::1" || bindHostname === "localhost";
+}
+function ownHostnames(bindHostname) {
+  const hosts = new Set(LOOPBACK_HOSTS);
+  const bind = (bindHostname ?? "").toLowerCase();
+  if (!WILDCARD_BINDS.has(bind) && !isLoopbackBindHostname(bind)) {
+    hosts.add(bind.includes(":") && !bind.startsWith("[") ? `[${bind}]` : bind);
+  }
+  return hosts;
+}
+function isOwnHost(host, localPort, bindHostname) {
+  if (!host) return false;
+  const match = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+):([0-9]{1,5})$/u.exec(host.toLowerCase());
+  if (!match) return false;
+  const [, hostname4, port] = match;
+  if (localPort !== null && Number(port) !== localPort) return false;
+  return ownHostnames(bindHostname).has(hostname4);
+}
+function isWebOrigin(origin) {
+  return origin === "null" || /^(https?|file):/iu.test(origin);
+}
+function isBrowserRequest(input) {
+  return input.origins.length > 0 || input.fetchSites.length > 0;
+}
+function classifyBrowserRequest(input) {
+  const { origins, fetchSites } = input;
+  if (origins.length > 1 || fetchSites.length > 1) return "foreign";
+  const origin = origins[0];
+  const fetchSite = fetchSites[0];
+  if (origin === void 0 && fetchSite === void 0) return "not-browser";
+  if (input.allowAppOrigins === true && fetchSite === void 0 && origin !== void 0 && !isWebOrigin(origin)) {
+    return "not-browser";
+  }
+  if (fetchSite !== void 0 && !SAME_SITE_FETCH.has(fetchSite.toLowerCase())) return "foreign";
+  if (!isOwnHost(input.host, input.localPort, input.bindHostname)) return "foreign";
+  if (origin !== void 0 && origin !== `http://${input.host.toLowerCase()}`) return "foreign";
+  return "own-origin";
+}
+function rawHeaderValues(request3, name) {
+  const values2 = [];
+  for (let index = 0; index < request3.rawHeaders.length; index += 2) {
+    if (request3.rawHeaders[index]?.toLowerCase() === name) {
+      values2.push(request3.rawHeaders[index + 1] ?? "");
+    }
+  }
+  return values2;
+}
+function classifyIncomingBrowserRequest(request3, bindHostname) {
+  const hosts = rawHeaderValues(request3, "host");
+  if (hosts.length > 1) return "foreign";
+  return classifyBrowserRequest({
+    origins: rawHeaderValues(request3, "origin"),
+    fetchSites: rawHeaderValues(request3, "sec-fetch-site"),
+    host: hosts[0],
+    localPort: request3.socket.localPort ?? null,
+    bindHostname
+  });
+}
+function secretMatches(supplied, expected) {
+  if (supplied === null || !expected) return false;
+  const left = Buffer.from(supplied, "utf8");
+  const right = Buffer.from(expected, "utf8");
+  return left.byteLength === right.byteLength && timingSafeEqual5(left, right);
+}
+var LOOPBACK_HOSTS, WILDCARD_BINDS, SAME_SITE_FETCH;
+var init_browser_origin_policy = __esm({
+  "packages/daemon/src/command-center/browser-origin-policy.ts"() {
+    "use strict";
+    LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "[::1]"];
+    WILDCARD_BINDS = /* @__PURE__ */ new Set(["0.0.0.0", "::", "[::]", ""]);
+    SAME_SITE_FETCH = /* @__PURE__ */ new Set(["same-origin", "none"]);
+  }
+});
+
+// packages/daemon/src/command-center/device-access.ts
+import { createHash as createHash27 } from "node:crypto";
+function deviceMayUseClientId(grant, hostClientId) {
+  return hostClientId === void 0 || hostClientId === null || hostClientId.startsWith(`device:${grant.deviceId}:`);
+}
+var init_device_access = __esm({
+  "packages/daemon/src/command-center/device-access.ts"() {
+    "use strict";
+  }
+});
+
+// packages/daemon/src/server/upgrade-routes.ts
+function admitDeviceUpgrades(server, devices) {
+  devicesByServer.set(server, devices);
+}
+function refuse(socket) {
+  socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+}
+function onUpgrade(server, route, claims, handle) {
+  const listener = (request3, socket, head4) => {
+    if (!claims((request3.url ?? "").split("?", 1)[0])) return;
+    const device = devicesByServer.get(server)?.identify({ authorization: request3.headers.authorization, socket }) ?? null;
+    if (device) {
+      device.holdSocket(socket);
+      const clientIds = rawHeaderValues(request3, "x-tmux-ide-host-client-id");
+      if (rawHeaderValues(request3, "authorization").length > 1 || !decisionAllows(SOCKET_ACCESS[route], device.rights) || !clientIds.every((id2) => deviceMayUseClientId(device, id2)))
+        return refuse(socket);
+    }
+    handle(request3, socket, head4, device);
+  };
+  declared.add(listener);
+  server.on("upgrade", listener);
+  return () => {
+    server.off("upgrade", listener);
+  };
+}
+function onUnservedUpgrade(server, unserved, answer) {
+  const listener = (request3, socket) => {
+    if (unserved((request3.url ?? "").split("?", 1)[0])) socket.end(answer);
+  };
+  declared.add(listener);
+  server.on("upgrade", listener);
+  return () => {
+    server.off("upgrade", listener);
+  };
+}
+var devicesByServer, declared;
+var init_upgrade_routes = __esm({
+  "packages/daemon/src/server/upgrade-routes.ts"() {
+    "use strict";
+    init_access_decisions();
+    init_browser_origin_policy();
+    init_device_access();
+    devicesByServer = /* @__PURE__ */ new WeakMap();
+    declared = /* @__PURE__ */ new WeakSet();
+  }
+});
+
 // packages/daemon/src/lib/tmux-server-process.ts
 import { execFile as execFile12 } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -88580,7 +88979,7 @@ var init_tmux_server_process = __esm({
 // packages/daemon/src/lib/tmux-server-registration.ts
 import { execFile as execFile13 } from "node:child_process";
 import { promisify as promisify3 } from "node:util";
-import { createHash as createHash27, randomUUID as randomUUID39 } from "node:crypto";
+import { createHash as createHash28, randomUUID as randomUUID39 } from "node:crypto";
 import {
   mkdirSync as mkdirSync26,
   readFileSync as readFileSync30,
@@ -88718,7 +89117,7 @@ function createDiagnosedTmuxServerProbe(executable) {
       tmuxServerProcesses.remember(nativeServerIdentity);
       return {
         nativeServerIdentity,
-        fingerprint: createHash27("sha256").update(JSON.stringify([socket.path, match[2], match[3]])).digest("hex"),
+        fingerprint: createHash28("sha256").update(JSON.stringify([socket.path, match[2], match[3]])).digest("hex"),
         authority: { executablePath, socketSelector: { kind: "path", path: socket.path } },
         valid: () => {
           try {
@@ -89032,7 +89431,7 @@ function protocols(value) {
   if (typeof value !== "string") return [];
   return value.split(",").map((entry) => entry.trim());
 }
-function rawHeaderValues(request3, expectedName) {
+function rawHeaderValues2(request3, expectedName) {
   const values2 = [];
   for (let index = 0; index < request3.rawHeaders.length; index += 2) {
     if (request3.rawHeaders[index]?.toLowerCase() === expectedName) {
@@ -89042,7 +89441,7 @@ function rawHeaderValues(request3, expectedName) {
   return values2;
 }
 function upgradeRedeemFrame(request3) {
-  const values2 = rawHeaderValues(request3, PANE_STREAM_REDEEM_HEADER);
+  const values2 = rawHeaderValues2(request3, PANE_STREAM_REDEEM_HEADER);
   if (values2.length === 0) return null;
   const value = values2[0];
   if (values2.length > 1 || value.length === 0 || value.length > Math.ceil(PANE_STREAM_MAX_REDEMPTION_BYTES * 4 / 3) || !/^[A-Za-z0-9_-]+$/u.test(value))
@@ -89081,36 +89480,33 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
     if (compressed.has(request3))
       headers2.push(`X-Tmux-Ide-Compression: ${PANE_STREAM_COMPRESSION_DEFLATE_V1}`);
   });
-  const upgrade = (request3, socket, head4) => {
+  const upgrade = (request3, socket, head4, device) => {
     const rawPath = request3.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
     if (redemptionPath === PANE_STREAM_REDEEM_PATH && pathname.startsWith("/v1/terminal/pane-streams/")) {
       rejectUpgrade(socket, 426);
       return;
     }
-    if (redemptionPath !== PANE_STREAM_REDEEM_PATH && pathname !== redemptionPath) return;
-    if (redemptionPath === PANE_STREAM_REDEEM_PATH && !pathname.startsWith("/v2/terminal/pane-streams/"))
-      return;
     if (pathname !== redemptionPath) {
       rejectUpgrade(socket, 404);
       return;
     }
-    const originHeaders = rawHeaderValues(request3, "origin");
+    const originHeaders = rawHeaderValues2(request3, "origin");
     if (originHeaders.length !== 1) {
       rejectUpgrade(socket, 403);
       return;
     }
-    const protocolHeaders = rawHeaderValues(request3, "sec-websocket-protocol");
+    const protocolHeaders = rawHeaderValues2(request3, "sec-websocket-protocol");
     if (protocolHeaders.length !== 1) {
       rejectUpgrade(socket, 426);
       return;
     }
-    const hostClientHeaders = rawHeaderValues(request3, "x-tmux-ide-host-client-id");
+    const hostClientHeaders = rawHeaderValues2(request3, "x-tmux-ide-host-client-id");
     if (hostClientHeaders.length > 1) {
       rejectUpgrade(socket, 403);
       return;
     }
-    const requestIdHeaders = rawHeaderValues(request3, "x-tmux-ide-request-id");
+    const requestIdHeaders = rawHeaderValues2(request3, "x-tmux-ide-request-id");
     if (requestIdHeaders.length > 1) {
       rejectUpgrade(socket, 403);
       return;
@@ -89128,6 +89524,7 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
       path: rawPath,
       protocols: protocols(protocolHeaders[0]),
       origin: originHeaders[0],
+      device,
       ...hostClientHeaders[0] ? { hostClientId: hostClientHeaders[0] } : {},
       ...requestIdHeaders[0] ? { requestId: requestIdHeaders[0] } : {}
     });
@@ -89140,7 +89537,7 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
     socket.once("error", cancelUnbound);
     if (redeemFrame) redeemed.add(request3);
     const compress = paneStreamCompressionRequested(
-      rawHeaderValues(request3, PANE_STREAM_COMPRESSION_HEADER)
+      rawHeaderValues2(request3, PANE_STREAM_COMPRESSION_HEADER)
     );
     if (compress) compressed.add(request3);
     try {
@@ -89159,10 +89556,11 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
       socket.destroy();
     }
   };
-  server.on("upgrade", upgrade);
+  const claims = (pathname) => redemptionPath === PANE_STREAM_REDEEM_PATH ? /^\/v[12]\/terminal\/pane-streams\//u.test(pathname) : pathname === redemptionPath;
+  const stopListening = onUpgrade(server, "pane-stream", claims, upgrade);
   return {
     close: async () => {
-      server.off("upgrade", upgrade);
+      stopListening();
       await coordinator.shutdown();
       await new Promise((resolve47) => wss.close(() => resolve47()));
     }
@@ -89172,6 +89570,7 @@ var PANE_STREAM_REDEEM_HEADER;
 var init_pane_stream_upgrade = __esm({
   "packages/daemon/src/server/pane-stream-upgrade.ts"() {
     "use strict";
+    init_upgrade_routes();
     init_src2();
     init_websocket_heartbeat2();
     init_pane_stream_websocket();
@@ -89364,11 +89763,7 @@ async function createEmbeddedTmuxServerOwners(options) {
     await Promise.allSettled([owners.dispose(), retireDefault()]);
     throw error;
   }
-  const refuseUnknownScope = (request3, socket) => {
-    const route = (request3.url ?? "").split("?", 1)[0];
-    if (route.startsWith("/v2/tmux-servers/") && !pending.has(route))
-      socket.end("HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-  };
+  let stopRefusing = null;
   const sweep = () => {
     if (defaultAdopted && !defaultRetired && owners.list().length <= 1 && !newServerRestarts())
       return;
@@ -89410,7 +89805,11 @@ async function createEmbeddedTmuxServerOwners(options) {
     attach(server) {
       if (httpServer) throw new Error("Server owner transport already attached");
       httpServer = server;
-      server.on("upgrade", refuseUnknownScope);
+      stopRefusing = onUnservedUpgrade(
+        server,
+        (pathname) => pathname.startsWith("/v2/tmux-servers/") && !pending.has(pathname),
+        "HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+      );
       server.setMaxListeners(
         Math.max(
           server.getMaxListeners(),
@@ -89431,7 +89830,7 @@ async function createEmbeddedTmuxServerOwners(options) {
     async dispose(retirement = "shutdown") {
       clearInterval(sweepTimer);
       socketWatch.close();
-      httpServer?.off("upgrade", refuseUnknownScope);
+      stopRefusing?.();
       await owners.dispose(retirement);
     },
     /** Legacy default routes remain bound to their original authority; never retarget. */
@@ -89448,6 +89847,7 @@ var init_embedded_tmux_server_owners = __esm({
     init_src2();
     init_tmux_server_owners();
     init_pane_stream_websocket();
+    init_upgrade_routes();
     init_log();
     init_tmux_server_registration();
     init_tmux_socket_watch();
@@ -89459,12 +89859,38 @@ var init_embedded_tmux_server_owners = __esm({
 });
 
 // packages/daemon/src/command-center/owner-authority.ts
-import { timingSafeEqual as timingSafeEqual5 } from "node:crypto";
+import { timingSafeEqual as timingSafeEqual6 } from "node:crypto";
 function ownerBearerMatches(header, ownerToken) {
   if (!header || !ownerToken) return false;
   const supplied = Buffer.from(header, "utf8");
   const expected = Buffer.from(`Bearer ${ownerToken}`, "utf8");
-  return supplied.byteLength === expected.byteLength && timingSafeEqual5(supplied, expected);
+  return supplied.byteLength === expected.byteLength && timingSafeEqual6(supplied, expected);
+}
+function identifyOwner(c, ownerToken) {
+  if (!ownerBearerMatches(c.req.header("Authorization"), ownerToken)) return false;
+  principals.set(c, OWNER);
+  return true;
+}
+function rememberDevice(c, grant) {
+  principals.set(c, grant);
+}
+function principalOf(c) {
+  return principals.get(c) ?? c.env?.[HANDED_OVER] ?? null;
+}
+function handRequestOver(c, to, request3) {
+  const principal = principalOf(c);
+  return to.request(request3, void 0, principal ? { [HANDED_OVER]: principal } : {});
+}
+function deviceOf(c) {
+  const principal = principalOf(c);
+  return principal?.kind === "device" ? principal : null;
+}
+function requestHasAuthority(c, ownerToken) {
+  return principalOf(c) !== null || ownerBearerMatches(c.req.header("Authorization"), ownerToken);
+}
+function decideRequestAuthority(c, ownerToken, whenOwnerless) {
+  if (principalOf(c)) return { kind: "authorized" };
+  return decideOwnerAuthority(c.req.header("Authorization"), ownerToken, whenOwnerless);
 }
 function decideOwnerAuthority(header, ownerToken, whenOwnerless) {
   if (!ownerToken) {
@@ -89475,11 +89901,7 @@ function decideOwnerAuthority(header, ownerToken, whenOwnerless) {
 }
 function ownerAuthorityGate(ownerToken, policy) {
   return (c) => {
-    const decision = decideOwnerAuthority(
-      c.req.header("Authorization"),
-      ownerToken,
-      policy.whenOwnerless
-    );
+    const decision = decideRequestAuthority(c, ownerToken, policy.whenOwnerless);
     if (decision.kind !== "denied") return null;
     if (decision.reason === "no-owner-capability" && policy.whenOwnerless === "unavailable") {
       return c.json({ error: policy.unavailableMessage }, 503);
@@ -89491,9 +89913,13 @@ function requireOwnerAuthority(ownerToken, policy) {
   const gate = ownerAuthorityGate(ownerToken, policy);
   return async (c, next) => gate(c) ?? next();
 }
+var OWNER, principals, HANDED_OVER;
 var init_owner_authority = __esm({
   "packages/daemon/src/command-center/owner-authority.ts"() {
     "use strict";
+    OWNER = Object.freeze({ kind: "owner" });
+    principals = /* @__PURE__ */ new WeakMap();
+    HANDED_OVER = /* @__PURE__ */ Symbol("principal");
   }
 });
 
@@ -90003,83 +90429,6 @@ var init_runtime_trace_writer = __esm({
   "packages/daemon/src/lib/runtime-trace-writer.ts"() {
     "use strict";
     MAX_RECORD_BYTES2 = 64 * 1024;
-  }
-});
-
-// packages/daemon/src/command-center/browser-origin-policy.ts
-import { timingSafeEqual as timingSafeEqual6 } from "node:crypto";
-function isLoopbackBindHostname(bindHostname) {
-  return bindHostname === "127.0.0.1" || bindHostname === "::1" || bindHostname === "localhost";
-}
-function ownHostnames(bindHostname) {
-  const hosts = new Set(LOOPBACK_HOSTS);
-  const bind = (bindHostname ?? "").toLowerCase();
-  if (!WILDCARD_BINDS.has(bind) && !isLoopbackBindHostname(bind)) {
-    hosts.add(bind.includes(":") && !bind.startsWith("[") ? `[${bind}]` : bind);
-  }
-  return hosts;
-}
-function isOwnHost(host, localPort, bindHostname) {
-  if (!host) return false;
-  const match = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+):([0-9]{1,5})$/u.exec(host.toLowerCase());
-  if (!match) return false;
-  const [, hostname4, port] = match;
-  if (localPort !== null && Number(port) !== localPort) return false;
-  return ownHostnames(bindHostname).has(hostname4);
-}
-function isWebOrigin(origin) {
-  return origin === "null" || /^(https?|file):/iu.test(origin);
-}
-function isBrowserRequest(input) {
-  return input.origins.length > 0 || input.fetchSites.length > 0;
-}
-function classifyBrowserRequest(input) {
-  const { origins, fetchSites } = input;
-  if (origins.length > 1 || fetchSites.length > 1) return "foreign";
-  const origin = origins[0];
-  const fetchSite = fetchSites[0];
-  if (origin === void 0 && fetchSite === void 0) return "not-browser";
-  if (input.allowAppOrigins === true && fetchSite === void 0 && origin !== void 0 && !isWebOrigin(origin)) {
-    return "not-browser";
-  }
-  if (fetchSite !== void 0 && !SAME_SITE_FETCH.has(fetchSite.toLowerCase())) return "foreign";
-  if (!isOwnHost(input.host, input.localPort, input.bindHostname)) return "foreign";
-  if (origin !== void 0 && origin !== `http://${input.host.toLowerCase()}`) return "foreign";
-  return "own-origin";
-}
-function rawHeaderValues2(request3, name) {
-  const values2 = [];
-  for (let index = 0; index < request3.rawHeaders.length; index += 2) {
-    if (request3.rawHeaders[index]?.toLowerCase() === name) {
-      values2.push(request3.rawHeaders[index + 1] ?? "");
-    }
-  }
-  return values2;
-}
-function classifyIncomingBrowserRequest(request3, bindHostname) {
-  const hosts = rawHeaderValues2(request3, "host");
-  if (hosts.length > 1) return "foreign";
-  return classifyBrowserRequest({
-    origins: rawHeaderValues2(request3, "origin"),
-    fetchSites: rawHeaderValues2(request3, "sec-fetch-site"),
-    host: hosts[0],
-    localPort: request3.socket.localPort ?? null,
-    bindHostname
-  });
-}
-function secretMatches(supplied, expected) {
-  if (supplied === null || !expected) return false;
-  const left = Buffer.from(supplied, "utf8");
-  const right = Buffer.from(expected, "utf8");
-  return left.byteLength === right.byteLength && timingSafeEqual6(left, right);
-}
-var LOOPBACK_HOSTS, WILDCARD_BINDS, SAME_SITE_FETCH;
-var init_browser_origin_policy = __esm({
-  "packages/daemon/src/command-center/browser-origin-policy.ts"() {
-    "use strict";
-    LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "[::1]"];
-    WILDCARD_BINDS = /* @__PURE__ */ new Set(["0.0.0.0", "::", "[::]", ""]);
-    SAME_SITE_FETCH = /* @__PURE__ */ new Set(["same-origin", "none"]);
   }
 });
 
@@ -92042,7 +92391,7 @@ function mountTmuxServerNativeBackingRoute(app, options) {
         }
         const url = new URL(c.req.url);
         url.pathname = `/api/project/${encodeURIComponent(c.req.param("workspaceName"))}/terminal-native-backing/${encodeURIComponent(c.req.param("pane"))}`;
-        return await router.request(requestAtUrl(c.req.raw, url));
+        return await handRequestOver(c, router, requestAtUrl(c.req.raw, url));
       });
     } catch (error) {
       return c.json(
@@ -92058,6 +92407,7 @@ var init_tmux_server_native_backing = __esm({
     init_src2();
     init_tmux_server_owners();
     init_request_at_url();
+    init_owner_authority();
     init_terminal_native_backing_route();
   }
 });
@@ -92298,6 +92648,55 @@ var init_session_favicon = __esm({
   }
 });
 
+// packages/daemon/src/command-center/admit-devices.ts
+import { matchedRoutes } from "hono/route";
+function refuseDevice() {
+  return new Response(
+    JSON.stringify({ error: "This device may not do that", code: "device-not-allowed" }),
+    {
+      status: 403,
+      headers: { "Cache-Control": "no-store", "Content-Type": "application/json; charset=UTF-8" }
+    }
+  );
+}
+function routeAllows(c, grant) {
+  const routes = matchedRoutes(c).filter((route) => route.method !== "ALL");
+  return routes.length > 0 && routes.every((route) => {
+    const key2 = `${route.method} ${route.path}`;
+    const decision = Object.hasOwn(ROUTE_ACCESS, key2) ? ROUTE_ACCESS[key2] : void 0;
+    return decision === "by-action" || decisionAllows(decision, grant.rights);
+  });
+}
+function admitDeviceRequests(ownerToken, devices) {
+  return async (c, next) => {
+    if (!identifyOwner(c, ownerToken) && devices) {
+      const socket = c.env?.incoming?.socket ?? null;
+      const grant = devices.identify({ authorization: c.req.header("Authorization"), socket });
+      if (grant) {
+        if (socket) grant.holdSocket(socket);
+        if (!routeAllows(c, grant) || !deviceMayUseClientId(grant, c.req.header("X-Tmux-Ide-Host-Client-Id")))
+          return refuseDevice();
+        rememberDevice(c, grant);
+      }
+    }
+    return next();
+  };
+}
+function actionRefusedForDevice(c, actionName) {
+  const grant = deviceOf(c);
+  if (!grant) return false;
+  const decision = actionName !== void 0 && Object.hasOwn(ACTION_ACCESS, actionName) ? ACTION_ACCESS[actionName] : void 0;
+  return !decisionAllows(decision, grant.rights);
+}
+var init_admit_devices = __esm({
+  "packages/daemon/src/command-center/admit-devices.ts"() {
+    "use strict";
+    init_access_decisions();
+    init_device_access();
+    init_owner_authority();
+  }
+});
+
 // packages/daemon/src/command-center/pane-stream-issue.ts
 function issueError(code2, reason2, retryable = false) {
   return PaneStreamIssueResultSchemaZ.parse({
@@ -92401,12 +92800,7 @@ function mountPaneStreamIssueRoute(app, options) {
     const invalid = () => response(issueError("invalid-request", "Pane-stream request is invalid."));
     const request3 = c.req.raw;
     if (new URL(request3.url).search.length > 0) return invalid();
-    const owner = decideOwnerAuthority(
-      request3.headers.get("Authorization"),
-      options.ownerToken,
-      "reject"
-    );
-    if (owner.kind !== "authorized") {
+    if (!requestHasAuthority(c, options.ownerToken)) {
       return response(issueError("invalid-request", "Pane-stream request was rejected."));
     }
     if (exactHeader(request3, "Content-Type")?.toLowerCase() !== "application/json") {
@@ -92425,6 +92819,9 @@ function mountPaneStreamIssueRoute(app, options) {
     }
     const parsed = PaneStreamIssueMutationRequestSchemaZ.safeParse(raw);
     if (!parsed.success) return invalid();
+    const device = deviceOf(c);
+    if (device?.rights === "read-only" && parsed.data.stream.viewerMode !== "read-only")
+      return refuseDevice();
     if (parsed.data.requestId !== requestId || parsed.data.expectedDaemonInstanceId !== expectedInstanceId || parsed.data.expectedDaemonInstanceId !== options.daemonInstanceId) {
       return response(
         issueError(
@@ -92449,7 +92846,8 @@ function mountPaneStreamIssueRoute(app, options) {
         projectIdentity: workspace.name,
         sessionName: workspace.sessionName,
         rendererOrigin: origin,
-        hostClientId
+        hostClientId,
+        ...device && { device }
       });
       return response({
         status: "issued",
@@ -92468,6 +92866,7 @@ var init_pane_stream_issue = __esm({
   "packages/daemon/src/command-center/pane-stream-issue.ts"() {
     "use strict";
     init_src2();
+    init_admit_devices();
     init_owner_authority();
     init_lease_manager2();
     init_pane_stream_websocket();
@@ -92753,7 +93152,7 @@ function mountTmuxServerRoutes(app, options) {
   const resolveSessionFavicon = options.resolveSessionFavicon ?? createSessionFaviconResolver();
   const authorize = async (c, next) => {
     c.header("Cache-Control", "no-store");
-    if (!ownerBearerMatches(c.req.header("Authorization"), options.ownerToken))
+    if (!requestHasAuthority(c, options.ownerToken))
       return c.json({ error: { code: "owner-required" } }, 401);
     await next();
   };
@@ -92971,7 +93370,9 @@ function mountTmuxServerRoutes(app, options) {
         const headers2 = new Headers(c.req.raw.headers);
         headers2.delete("Content-Length");
         headers2.set("Content-Type", "application/json");
-        const issued = await issueApp.request(
+        const issued = await handRequestOver(
+          c,
+          issueApp,
           new Request(url, { method: "POST", headers: headers2, body: JSON.stringify(body) })
         );
         if (issued.status !== 200) return { kind: "refused", refused: issued };
@@ -93289,7 +93690,7 @@ function mountTmuxServerRoutes(app, options) {
         const url = new URL(c.req.url);
         url.pathname = PANE_STREAM_ISSUE_PATH;
         url.search = "";
-        return await issueApp.request(requestAtUrl(c.req.raw, url));
+        return await handRequestOver(c, issueApp, requestAtUrl(c.req.raw, url));
       });
     })
   );
@@ -93327,14 +93728,17 @@ var init_tmux_servers = __esm({
 });
 
 // packages/daemon/src/command-center/fleet-push.ts
-import { createHash as createHash28 } from "node:crypto";
+import { createHash as createHash29 } from "node:crypto";
 function negotiatePush(requested, socket) {
   if (requested === null || socket.mode !== "semantic" || !socket.ownerAuthorized) return [];
   const asked = new Set(requested.split(",").map((token2) => token2.trim()));
-  return DaemonEventPushGrantSchemaZ.options.filter((grant) => asked.has(grant));
+  const { device } = socket;
+  return DaemonEventPushGrantSchemaZ.options.filter(
+    (grant) => asked.has(grant) && (!device || grant !== "machines" || decisionAllows(EVENT_FRAME_ACCESS["machines.registry"], device.rights))
+  );
 }
 function faviconDigest(favicon) {
-  return createHash28("sha256").update(`${favicon.mime}\0${favicon.data}`).digest("hex").slice(0, 16);
+  return createHash29("sha256").update(`${favicon.mime}\0${favicon.data}`).digest("hex").slice(0, 16);
 }
 async function readFleetCatalogPush(source) {
   const servers = await source.owners.observe();
@@ -93424,6 +93828,7 @@ var init_fleet_push = __esm({
     "use strict";
     init_src2();
     init_daemon_fleet_facts_observer();
+    init_access_decisions();
     init_tmux_server_presence();
     init_tmux_servers();
     FLEET_CATALOG_PUSH_COALESCE_MS = 50;
@@ -93636,13 +94041,13 @@ var init_saved_machines3 = __esm({
 });
 
 // packages/daemon/src/command-center/resources/saved-machine-watch.ts
-import { createHash as createHash29 } from "node:crypto";
+import { createHash as createHash30 } from "node:crypto";
 import { z as z135 } from "zod";
 function savedMachineSnapshot(value) {
   const registry = SavedMachineRegistrySchema.parse(value);
   return {
     registry,
-    revision: createHash29("sha256").update(JSON.stringify(registry)).digest("hex")
+    revision: createHash30("sha256").update(JSON.stringify(registry)).digest("hex")
   };
 }
 function mountSavedMachineWatch(app, options) {
@@ -94189,6 +94594,7 @@ function buildSessionSnapshot(sessionName) {
 function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
   useResourceEventGeneration(daemonIdentity.instanceId);
   const ws = socket;
+  const device = options.device ?? null;
   const subscriptions = /* @__PURE__ */ new Set();
   const interestHandles = /* @__PURE__ */ new Map();
   const explicitInterestKeys = /* @__PURE__ */ new Set();
@@ -94216,6 +94622,7 @@ function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
   });
   const send2 = (frame) => {
     if (closed || ws.readyState !== WS_OPEN5) return;
+    if (device && !decisionAllows(EVENT_FRAME_ACCESS[frame.type], device.rights)) return;
     try {
       writer.send(JSON.stringify(frame));
     } catch {
@@ -94595,6 +95002,7 @@ var init_ws_events = __esm({
     init_daemon_fleet_facts_observer();
     init_tmux_server_presence();
     init_application_shell2();
+    init_access_decisions();
     init_project_registry();
     init_workspace_registry();
     init_src2();
@@ -94807,7 +95215,7 @@ var init_catalog_fleet_read = __esm({
 });
 
 // packages/daemon/src/lib/workspace-open.ts
-import { createHash as createHash30 } from "node:crypto";
+import { createHash as createHash31 } from "node:crypto";
 import { realpathSync as realpathSync23, statSync as statSync22 } from "node:fs";
 import { basename as basename19, isAbsolute as isAbsolute27 } from "node:path";
 function boundedAuthorityLimit3(value, fallback) {
@@ -94828,7 +95236,7 @@ function safeBaseName2(projectDir) {
   return value || "workspace";
 }
 function deriveWorkspaceOpenIdentity(canonicalProjectDir3) {
-  const projectKey = createHash30("sha256").update("tmux-ide.workspace.open.v1\0", "utf8").update(canonicalProjectDir3, "utf8").digest("hex").slice(0, 32);
+  const projectKey = createHash31("sha256").update("tmux-ide.workspace.open.v1\0", "utf8").update(canonicalProjectDir3, "utf8").digest("hex").slice(0, 32);
   const name = `${safeBaseName2(canonicalProjectDir3).slice(0, 64)}-${projectKey}`;
   return Object.freeze({
     workspaceName: name,
@@ -97417,10 +97825,9 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
       return offered.size === 1 && offered.has(TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL) ? TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL : false;
     }
   });
-  const upgrade = (request3, socket, head4) => {
+  const upgrade = (request3, socket, head4, device) => {
     const rawPath = request3.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
-    if (!pathname.startsWith("/v1/terminal/attachments/")) return;
     if (pathname !== TERMINAL_ATTACHMENT_REDEEM_PATH) {
       rejectUpgrade2(socket, 404);
       return;
@@ -97449,6 +97856,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
       path: rawPath,
       protocols: protocols2(protocolHeaders[0]),
       origin: originHeaders[0],
+      device,
       ...hostClientHeaders[0] ? { hostClientId: hostClientHeaders[0] } : {}
     });
     if (!decision.accepted) {
@@ -97471,10 +97879,15 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
       socket.destroy();
     }
   };
-  server.on("upgrade", upgrade);
+  const stopListening = onUpgrade(
+    server,
+    "terminal-attachment",
+    (pathname) => pathname.startsWith("/v1/terminal/attachments/"),
+    upgrade
+  );
   return {
     close: async () => {
-      server.off("upgrade", upgrade);
+      stopListening();
       await coordinator(false)?.shutdown();
       await new Promise((resolve47) => wss.close(() => resolve47()));
     }
@@ -97483,6 +97896,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
 var init_terminal_attachment_upgrade = __esm({
   "packages/daemon/src/server/terminal-attachment-upgrade.ts"() {
     "use strict";
+    init_upgrade_routes();
     init_terminal_attachment_stream();
     init_src2();
     init_direct_websocket();
@@ -97651,7 +98065,6 @@ function attachNativeSurfaceProvider(server, registry, ownerToken, isCurrent) {
   let channel = null;
   let closed = false;
   const upgrade = (request3, socket, head4) => {
-    if (request3.url?.split("?", 1)[0] !== NATIVE_SURFACE_PROVIDER_PATH) return;
     const headers2 = (name) => request3.rawHeaders.filter((_, i) => i % 2 === 0).filter((key2) => key2.toLowerCase() === name).length;
     const authorized = headers2("authorization") === 1 && ownerBearerMatches(request3.headers.authorization, ownerToken);
     const status2 = !authorized ? 403 : closed || !isCurrent() ? 410 : active3 || registry.available ? 409 : request3.url !== NATIVE_SURFACE_PROVIDER_PATH || headers2("sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== PROTOCOL ? 400 : 0;
@@ -97699,11 +98112,16 @@ Content-Length: 0\r
       });
     });
   };
-  server.on("upgrade", upgrade);
+  const stopListening = onUpgrade(
+    server,
+    "native-surface-provider",
+    (pathname) => pathname === NATIVE_SURFACE_PROVIDER_PATH,
+    upgrade
+  );
   return {
     close: () => {
       closed = true;
-      server.off("upgrade", upgrade);
+      stopListening();
       channel?.close();
       wss.close();
     }
@@ -97715,6 +98133,7 @@ var init_native_surface_provider_upgrade = __esm({
     "use strict";
     init_src2();
     init_owner_authority();
+    init_upgrade_routes();
     init_native_surface_provider_channel();
     NATIVE_SURFACE_PROVIDER_PATH = "/v1/terminal/native-surface-provider";
     PROTOCOL = "tmux-ide-native-surface-provider-v1";
@@ -97805,10 +98224,9 @@ function attachRemoteBridge(server, options) {
     ws.on("close", end);
     ws.on("error", end);
   };
-  const upgrade = (request3, socket, head4) => {
+  const upgrade = (request3, socket, head4, device) => {
     const url = request3.url ?? "";
-    if (url.split("?", 1)[0] !== REMOTE_BRIDGE_PATH) return;
-    const authorized = headerCount(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
+    const authorized = device !== null || headerCount(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
     if (!authorized) return reject(socket, 403);
     if (closed) return reject(socket, 410);
     if (url !== REMOTE_BRIDGE_PATH || headerCount(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== REMOTE_BRIDGE_SUBPROTOCOL)
@@ -97819,11 +98237,16 @@ function attachRemoteBridge(server, options) {
       socket.destroy();
     }
   };
-  server.on("upgrade", upgrade);
+  const stopListening = onUpgrade(
+    server,
+    "remote-bridge",
+    (pathname) => pathname === REMOTE_BRIDGE_PATH,
+    upgrade
+  );
   return {
     close: () => {
       closed = true;
-      server.off("upgrade", upgrade);
+      stopListening();
       for (const ws of [...open5]) ws.close(GOING_AWAY, "daemon-shutdown");
       wss.close();
     },
@@ -97836,6 +98259,7 @@ var init_remote_bridge_upgrade = __esm({
     "use strict";
     init_src2();
     init_owner_authority();
+    init_upgrade_routes();
     init_websocket_heartbeat2();
     MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
     HELLO_TIMEOUT_MS = 5e3;
@@ -97964,11 +98388,9 @@ function attachPortForward(server, options) {
     ws.on("close", finish);
     ws.on("error", finish);
   };
-  const upgrade = (request3, socket, head4) => {
+  const upgrade = (request3, socket, head4, device) => {
     const url = request3.url ?? "";
-    const path2 = url.split("?", 1)[0];
-    if (path2 !== PORT_FORWARD_PATH) return;
-    const authorized = headerCount2(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
+    const authorized = device !== null || headerCount2(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
     if (!authorized) return reject2(socket, 403);
     if (closed || !options.enabled()) return reject2(socket, 410);
     const port = requestedPort(url);
@@ -98028,11 +98450,16 @@ function attachPortForward(server, options) {
       }
     })();
   };
-  server.on("upgrade", upgrade);
+  const stopListening = onUpgrade(
+    server,
+    "port-forward",
+    (pathname) => pathname === PORT_FORWARD_PATH,
+    upgrade
+  );
   return {
     close: () => {
       closed = true;
-      server.off("upgrade", upgrade);
+      stopListening();
       for (const entry of [...live]) {
         entry.ws?.close(GOING_AWAY2, "daemon-shutdown");
         entry.target?.destroy();
@@ -98049,6 +98476,7 @@ var init_port_forward_upgrade = __esm({
     "use strict";
     init_src2();
     init_owner_authority();
+    init_upgrade_routes();
     init_websocket_heartbeat2();
     LOOPBACK = ["127.0.0.1", "::1"];
     HIGH_WATER_BYTES = 1024 * 1024;
@@ -98389,7 +98817,7 @@ function attachChatLane(server, options) {
   wss.on("headers", (headers2) => heartbeat.advertise(headers2));
   const open5 = /* @__PURE__ */ new Map();
   let closed = false;
-  const serve = (ws) => {
+  const serve = (ws, device) => {
     const viewer = `lane:${randomBytes8(6).toString("base64url")}`;
     const subscriptions = /* @__PURE__ */ new Map();
     const pending = /* @__PURE__ */ new Map();
@@ -98491,7 +98919,8 @@ function attachChatLane(server, options) {
     };
     const command4 = (frame) => {
       const session = options.chats.get(frame.chatId);
-      const outcome = session === null ? Promise.resolve({ ok: false, reason: "unknown_chat" }) : runCommand(session, viewer, frame.command);
+      const allowed = device === null || decisionAllows(CHAT_COMMAND_ACCESS[frame.command.type], device.rights);
+      const outcome = !allowed ? Promise.resolve({ ok: false, reason: "not_allowed" }) : session === null ? Promise.resolve({ ok: false, reason: "unknown_chat" }) : runCommand(session, viewer, frame.command);
       void outcome.then(
         (result2) => send2(
           result2.ok ? {
@@ -98545,25 +98974,29 @@ function attachChatLane(server, options) {
     ws.on("close", end);
     ws.on("error", end);
   };
-  const upgrade = (request3, socket, head4) => {
+  const upgrade = (request3, socket, head4, device) => {
     const url = request3.url ?? "";
-    if (url.split("?", 1)[0] !== CHAT_LANE_PATH) return;
-    const authorized = headerCount3(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
+    const authorized = device !== null || headerCount3(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
     if (!authorized) return reject3(socket, 403);
     if (closed) return reject3(socket, 410);
     if (url !== CHAT_LANE_PATH || headerCount3(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== CHAT_LANE_SUBPROTOCOL)
       return reject3(socket, 400);
     try {
-      wss.handleUpgrade(request3, socket, head4, serve);
+      wss.handleUpgrade(request3, socket, head4, (ws) => serve(ws, device));
     } catch {
       socket.destroy();
     }
   };
-  server.on("upgrade", upgrade);
+  const stopListening = onUpgrade(
+    server,
+    "chat",
+    (pathname) => pathname === CHAT_LANE_PATH,
+    upgrade
+  );
   return {
     close: () => {
       closed = true;
-      server.off("upgrade", upgrade);
+      stopListening();
       for (const [ws, lane] of [...open5]) {
         for (const detach of lane.subscriptions.values()) detach();
         lane.subscriptions.clear();
@@ -98590,7 +99023,9 @@ var init_chat_lane_upgrade = __esm({
     init_src2();
     init_chat_event_log();
     init_chat_lane_snapshot();
+    init_access_decisions();
     init_owner_authority();
+    init_upgrade_routes();
     init_websocket_heartbeat2();
     MAX_BUFFERED_BYTES2 = 16 * 1024 * 1024;
     HELLO_TIMEOUT_MS2 = 5e3;
@@ -101877,7 +102312,7 @@ async function startChatViewerSocket(options) {
     const send2 = (frame) => {
       if (!conn.destroyed && conn.writable) conn.write(encodeFrame(frame));
     };
-    const refuse = (code2) => {
+    const refuse2 = (code2) => {
       send2({ type: "refused", code: code2 });
       conn.end();
       conn.destroySoon();
@@ -101885,16 +102320,16 @@ async function startChatViewerSocket(options) {
     const hello = (raw) => {
       const parsed = helloFrameSchema.safeParse(raw);
       if (!parsed.success) {
-        refuse("bad_hello");
+        refuse2("bad_hello");
         return false;
       }
       if (!sameKey(parsed.data.key, key2)) {
-        refuse("bad_key");
+        refuse2("bad_key");
         return false;
       }
       const found = options.chats.get(parsed.data.chatId);
       if (found === null) {
-        refuse("unknown_chat");
+        refuse2("unknown_chat");
         return false;
       }
       session = found;
@@ -104792,7 +105227,7 @@ var init_daemon_plugins = __esm({
 });
 
 // packages/daemon/src/lib/automation-operation-registry.ts
-import { createHash as createHash31, randomUUID as randomUUID47 } from "node:crypto";
+import { createHash as createHash32, randomUUID as randomUUID47 } from "node:crypto";
 var AutomationOperationUnavailableError, AutomationOperationRegistry;
 var init_automation_operation_registry = __esm({
   "packages/daemon/src/lib/automation-operation-registry.ts"() {
@@ -104877,7 +105312,7 @@ var init_automation_operation_registry = __esm({
           if (entry.state !== "running" && entry.expiresAt <= now) this.#entries.delete(id2);
       }
       #fingerprint(intent) {
-        return createHash31("sha256").update(intent).digest("hex");
+        return createHash32("sha256").update(intent).digest("hex");
       }
     };
   }
@@ -104918,7 +105353,7 @@ function mountAutomationRoutes(app, options) {
   const base2 = AUTOMATION_API_PATH;
   app.use(`${base2}/*`, async (c, next) => {
     c.header("Cache-Control", "no-store");
-    if (!ownerBearerMatches(c.req.header("Authorization"), options.ownerToken))
+    if (!requestHasAuthority(c, options.ownerToken))
       return c.json({ error: { code: "owner-required" } }, 401);
     await next();
   });
@@ -105397,7 +105832,7 @@ var init_saved_machine_route = __esm({
 });
 
 // packages/daemon/src/command-center/upload-route.ts
-import { createHash as createHash32, randomBytes as randomBytes11 } from "node:crypto";
+import { createHash as createHash33, randomBytes as randomBytes11 } from "node:crypto";
 import { constants as constants22, promises as fs2 } from "node:fs";
 import { dirname as dirname47, join as join61 } from "node:path";
 function sniffImage(head4) {
@@ -105456,17 +105891,17 @@ function mountUploadRoute(app, options) {
     c.header("Cache-Control", "no-store");
     if (!options.ownerToken) return c.text("Uploads are unavailable", 503);
     const authorizations = headerValues(c, "authorization");
-    if (authorizations.length !== 1 || !ownerBearerMatches(authorizations[0], options.ownerToken))
+    if (authorizations.length !== 1 || !requestHasAuthority(c, options.ownerToken))
       return c.text("Uploads require owner authority", 401);
     const extensions = headerValues(c, extensionHeader);
     if (extensions.length > 1) return c.text("Invalid upload extension", 400);
     const requestedExt = extensions[0] ?? null;
     if (requestedExt !== null && !UPLOAD_EXTENSION_PATTERN.test(requestedExt))
       return c.text("Invalid upload extension", 400);
-    const declared = c.req.header("content-length");
-    if (declared !== void 0 && /^\d+$/.test(declared)) {
-      if (Number(declared) > maxBytes) return c.text("Upload is too large", 413);
-      if (Number(declared) === 0) return c.text("Upload is empty", 400);
+    const declared2 = c.req.header("content-length");
+    if (declared2 !== void 0 && /^\d+$/.test(declared2)) {
+      if (Number(declared2) > maxBytes) return c.text("Upload is too large", 413);
+      if (Number(declared2) === 0) return c.text("Upload is empty", 400);
     }
     const body = c.req.raw.body;
     if (!body) return c.text("Upload is empty", 400);
@@ -105491,7 +105926,7 @@ function mountUploadRoute(app, options) {
     const reader = body.getReader();
     try {
       await handle.chmod(384);
-      const hash = createHash32("sha256");
+      const hash = createHash33("sha256");
       let total = 0;
       let head4 = Buffer.alloc(0);
       for (; ; ) {
@@ -105818,14 +106253,14 @@ var init_schemas = __esm({
 });
 
 // packages/daemon/src/lib/terminals-store.ts
-import { createHash as createHash33 } from "node:crypto";
+import { createHash as createHash34 } from "node:crypto";
 import { realpathSync as realpathSync28 } from "node:fs";
 import { existsSync as existsSync38, mkdirSync as mkdirSync34, readFileSync as readFileSync39, renameSync as renameSync24, writeFileSync as writeFileSync28 } from "node:fs";
 import { dirname as dirname50, join as join64 } from "node:path";
 function path(dir) {
   const namespace = resolveRuntimeNamespace();
   if (namespace.development) {
-    const identity4 = createHash33("sha256").update(realpathSync28(dir)).digest("hex");
+    const identity4 = createHash34("sha256").update(realpathSync28(dir)).digest("hex");
     return runtimeOwnedPath(join64(namespace.stateHome, "projects", identity4, "terminals.json"));
   }
   return join64(dir, TERMINALS_FILE);
@@ -106183,9 +106618,9 @@ var init_sizes = __esm({
 
 // packages/daemon/src/lib/launch-plan.ts
 import { resolve as resolve28 } from "node:path";
-import { createHash as createHash34 } from "node:crypto";
+import { createHash as createHash35 } from "node:crypto";
 function semanticWindowIdForSession(session) {
-  const digest3 = createHash34("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
+  const digest3 = createHash35("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
   return `window.launch.${digest3}`;
 }
 function semanticPaneIdForPane(pane) {
@@ -106201,7 +106636,7 @@ function semanticPaneIdForPane(pane) {
       ([left], [right]) => left < right ? -1 : left > right ? 1 : 0
     )
   });
-  const digest3 = createHash34("sha256").update(metadata).digest("hex").slice(0, 16);
+  const digest3 = createHash35("sha256").update(metadata).digest("hex").slice(0, 16);
   const label4 = paneIdentityLabel(pane);
   return `pane-${label4}-${digest3}`;
 }
@@ -106686,7 +107121,7 @@ __export(launch_exports, {
 });
 import { resolve as resolve31 } from "node:path";
 import { execSync } from "node:child_process";
-import { createHash as createHash35 } from "node:crypto";
+import { createHash as createHash36 } from "node:crypto";
 function stripWidgetPanes(rows) {
   return rows.map((row) => ({
     ...row,
@@ -106697,7 +107132,7 @@ function sleepMs3(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function configHash(config2) {
-  return createHash35("sha256").update(JSON.stringify(config2)).digest("hex").slice(0, 12);
+  return createHash36("sha256").update(JSON.stringify(config2)).digest("hex").slice(0, 12);
 }
 function waitForPaneCommand(targetPane, expectedCommands, {
   attempts = 20,
@@ -109505,9 +109940,9 @@ var init_project_onboard = __esm({
 });
 
 // packages/daemon/src/command-center/resources/workspace-resource-ids.ts
-import { createHash as createHash36 } from "node:crypto";
+import { createHash as createHash37 } from "node:crypto";
 function opaqueDigest(...parts) {
-  const hash = createHash36("sha256");
+  const hash = createHash37("sha256");
   for (const part of parts) {
     hash.update(part, "utf8");
     hash.update("\0");
@@ -110236,7 +110671,16 @@ var init_workspace_changes_git = __esm({
 
 // packages/daemon/src/command-center/resources/workspace-changes-authority.ts
 import { spawnSync } from "node:child_process";
-import { readFileSync as readFileSync43, realpathSync as realpathSync31, statSync as statSync31 } from "node:fs";
+import {
+  closeSync as closeSync15,
+  constants as constants23,
+  fstatSync as fstatSync12,
+  lstatSync as lstatSync20,
+  openSync as openSync15,
+  readFileSync as readFileSync43,
+  readlinkSync as readlinkSync6,
+  realpathSync as realpathSync31
+} from "node:fs";
 import { basename as basename25, isAbsolute as isAbsolute37, relative as relative11, resolve as resolvePath2 } from "node:path";
 function runGit(args, cwd) {
   const result2 = spawnSync("git", args, {
@@ -110490,19 +110934,29 @@ var init_workspace_changes_authority = __esm({
       }
       untrackedDiff(changeId, base2, absPath) {
         let buffer;
+        let file = null;
         try {
-          const stat3 = statSync31(absPath);
-          if (stat3.size > DIFF_MAX_BYTES) {
-            return this.diffParse(changeId, {
-              status: "too-large",
-              ...base2,
-              totalBytes: stat3.size,
-              limitBytes: DIFF_MAX_BYTES
-            });
+          if (lstatSync20(absPath).isSymbolicLink()) {
+            buffer = readlinkSync6(absPath, { encoding: "buffer" });
+          } else {
+            file = openSync15(absPath, constants23.O_RDONLY | constants23.O_NOFOLLOW | constants23.O_NONBLOCK);
+            const stat3 = fstatSync12(file);
+            if (!stat3.isFile())
+              return this.diffUnavailable(changeId, "io-error", "The file could not be read.");
+            if (stat3.size > DIFF_MAX_BYTES) {
+              return this.diffParse(changeId, {
+                status: "too-large",
+                ...base2,
+                totalBytes: stat3.size,
+                limitBytes: DIFF_MAX_BYTES
+              });
+            }
+            buffer = readFileSync43(file);
           }
-          buffer = readFileSync43(absPath);
         } catch {
           return this.diffUnavailable(changeId, "io-error", "The file could not be read.");
+        } finally {
+          if (file !== null) closeSync15(file);
         }
         if (looksBinary(buffer)) {
           return this.diffParse(changeId, {
@@ -111838,11 +112292,7 @@ function mountTerminalAttachmentIssueRoute(app, options) {
     const invalid = () => response2(issueError2("invalid-request", "Terminal attachment request is invalid."));
     const request3 = c.req.raw;
     if (new URL(request3.url).search.length > 0) return invalid();
-    const owner = decideOwnerAuthority(
-      request3.headers.get("Authorization"),
-      options.ownerToken,
-      "reject"
-    );
+    const owner = decideRequestAuthority(c, options.ownerToken, "reject");
     if (owner.kind !== "authorized") {
       return response2(issueError2("invalid-request", "Terminal attachment request was rejected."));
     }
@@ -111880,12 +112330,14 @@ function mountTerminalAttachmentIssueRoute(app, options) {
     if (!workspace) {
       return response2(issueError2("workspace-not-found", "The requested workspace is unavailable."));
     }
+    const device = deviceOf(c);
     try {
       const descriptor = await options.backend.issue(parsed.data.attachment, {
         requestId: parsed.data.requestId,
         projectIdentity: workspace.name,
         rendererOrigin: origin,
-        hostClientId
+        hostClientId,
+        ...device && { device }
       });
       return response2({
         status: "issued",
@@ -112060,7 +112512,7 @@ var init_fleet_resource_route = __esm({
 });
 
 // packages/daemon/src/command-center/resources/agent-graph-overlay.ts
-import { createHash as createHash37 } from "node:crypto";
+import { createHash as createHash38 } from "node:crypto";
 function pairKey(a, b) {
   return a < b ? `${a}\0${b}` : `${b}\0${a}`;
 }
@@ -112076,7 +112528,7 @@ function nodeLabel(value) {
   return normalized.length > 0 ? normalized : null;
 }
 function groupId(missionId) {
-  const token2 = createHash37("sha256").update(missionId).digest("hex").slice(0, 32);
+  const token2 = createHash38("sha256").update(missionId).digest("hex").slice(0, 32);
   return `group.${token2}`;
 }
 function projectApplicationShellAgentGraphOverlay(input) {
@@ -112301,7 +112753,7 @@ function ownerKeepAlive(ownerToken, timeoutMs = OWNER_KEEP_ALIVE_MS) {
     const bindings = c.env;
     const outgoing = bindings?.outgoing;
     const socket = bindings?.incoming?.socket;
-    if (outgoing && socket && ownerBearerMatches(c.req.header("Authorization"), ownerToken)) {
+    if (outgoing && socket && requestHasAuthority(c, ownerToken)) {
       outgoing.once("finish", () => {
         if (!socket.destroyed && outgoing.shouldKeepAlive) socket.setTimeout(timeoutMs);
       });
@@ -112672,11 +113124,11 @@ __export(widget_asset_store_exports, {
   publishWidgetAsset: () => publishWidgetAsset,
   readWidgetAsset: () => readWidgetAsset
 });
-import { createHash as createHash38, randomUUID as randomUUID50 } from "node:crypto";
+import { createHash as createHash39, randomUUID as randomUUID50 } from "node:crypto";
 import {
   chmodSync as chmodSync9,
   existsSync as existsSync43,
-  lstatSync as lstatSync20,
+  lstatSync as lstatSync21,
   mkdirSync as mkdirSync35,
   readFileSync as readFileSync44,
   readdirSync as readdirSync14,
@@ -112734,7 +113186,7 @@ function pruneAssets(root, now = Date.now()) {
   const metadataFiles = readdirSync14(root).filter((name) => /^[0-9a-f]{64}\.json$/u.test(name)).map((name) => {
     const path2 = join67(root, name);
     try {
-      const stat3 = lstatSync20(path2);
+      const stat3 = lstatSync21(path2);
       return stat3.isFile() && !stat3.isSymbolicLink() ? { name, mtimeMs: stat3.mtimeMs } : null;
     } catch {
       return null;
@@ -112762,7 +113214,7 @@ function publishWidgetAsset(bytes2, options) {
     throw new WidgetAssetStoreError("unsupported-media", "The widget asset media type is unsafe.");
   }
   const root = ensureAssetRoot();
-  const assetId = createHash38("sha256").update(bytes2).digest("hex");
+  const assetId = createHash39("sha256").update(bytes2).digest("hex");
   const paths = assetPaths(root, assetId);
   const metadata = {
     version: 1,
@@ -112790,8 +113242,8 @@ function readWidgetAsset(assetIdInput) {
   const root = assetRoot();
   const paths = assetPaths(root, parsedId.data);
   try {
-    const metadataStat = lstatSync20(paths.metadata);
-    const dataStat = lstatSync20(paths.data);
+    const metadataStat = lstatSync21(paths.metadata);
+    const dataStat = lstatSync21(paths.data);
     if (metadataStat.isSymbolicLink() || dataStat.isSymbolicLink() || !metadataStat.isFile() || !dataStat.isFile() || dataStat.size < 1 || dataStat.size > WIDGET_ASSET_MAX_BYTES) {
       return null;
     }
@@ -112800,7 +113252,7 @@ function readWidgetAsset(assetIdInput) {
       return null;
     }
     const bytes2 = readFileSync44(paths.data);
-    if (createHash38("sha256").update(bytes2).digest("hex") !== parsedId.data) return null;
+    if (createHash39("sha256").update(bytes2).digest("hex") !== parsedId.data) return null;
     return { ...metadata, bytes: bytes2 };
   } catch {
     return null;
@@ -112872,11 +113324,11 @@ function browserVerdict(c, bindHostname) {
   };
   const incoming = c.env?.incoming;
   if (incoming) {
-    const hosts = rawHeaderValues2(incoming, "host");
+    const hosts = rawHeaderValues(incoming, "host");
     if (hosts.length > 1) return "foreign";
     return classifyBrowserRequest({
-      origins: rawHeaderValues2(incoming, "origin"),
-      fetchSites: rawHeaderValues2(incoming, "sec-fetch-site"),
+      origins: rawHeaderValues(incoming, "origin"),
+      fetchSites: rawHeaderValues(incoming, "sec-fetch-site"),
       host: hosts[0],
       localPort: incoming.socket.localPort ?? null,
       bindHostname,
@@ -112902,7 +113354,7 @@ function refuseForeignBrowser(bindHostname) {
 }
 function requireAuth(credentials) {
   return async (c, next) => {
-    if (credentials.length === 0) return next();
+    if (credentials.length === 0 || principalOf(c)) return next();
     const suppliedToken = bearerToken(c.req.header("Authorization"));
     if (credentials.some((credential) => secretMatches(suppliedToken, credential))) {
       return next();
@@ -112918,7 +113370,8 @@ function requireHostCapability(ownerToken) {
   });
   return async (c, next) => {
     const actionName = c.req.param("name");
-    const requirement = actionName ? GATED_ACTIONS[actionName] : void 0;
+    if (actionRefusedForDevice(c, actionName)) return refuseDevice();
+    const requirement = actionName && Object.hasOwn(GATED_ACTIONS, actionName) ? GATED_ACTIONS[actionName] : void 0;
     if (!requirement) return next();
     const semanticPrincipal = isSemanticMultiplexerActionName(actionName ?? "") && (c.req.header("X-Tmux-Ide-Host-Client-Id") !== void 0 || c.req.header(PANE_SOURCE_CREDENTIAL_HEADER) !== void 0);
     if (!semanticPrincipal) {
@@ -113040,6 +113493,10 @@ function createApp(options = {}) {
       origin: (origin, c) => browserVerdict(c, corsBindHostname) === "own-origin" ? origin : null
     })
   );
+  app.use(
+    "/*",
+    admitDeviceRequests(options.remoteAccess?.ownerToken ?? null, options.devices ?? null)
+  );
   app.use("/*", ownerKeepAlive(options.remoteAccess?.ownerToken ?? null));
   app.use("/api/*", refuseForeignBrowser(corsBindHostname));
   if (options.tmuxServerOwners) {
@@ -113069,9 +113526,11 @@ function createApp(options = {}) {
     backend: options.paneStreamIssueBackend ?? null
   });
   app.use("/api/*", requireAuth(apiCredentials(options)));
-  app.use("/*", authMiddleware(authService, authConfig));
+  const projectAuth = authMiddleware(authService, authConfig);
+  app.use("/*", (c, next) => deviceOf(c) ? next() : projectAuth(c, next));
   app.onError((err, c) => {
     console.error("[command-center]", err.message);
+    if (deviceOf(c)?.rights === "read-only") return c.json({ error: "The request failed" }, 500);
     return c.json({ error: err.message }, 500);
   });
   const uploads = options.uploads ? mountUploadRoute(app, {
@@ -114268,6 +114727,7 @@ var init_server2 = __esm({
     init_workspace_resource_routes();
     init_fleet_resource_route();
     init_workspace_missions_route();
+    init_admit_devices();
     init_owner_authority();
     init_owner_keep_alive();
     init_diagnostics();
@@ -114316,6 +114776,17 @@ var init_server2 = __esm({
       "project.restart": "owner",
       "project.activate": "owner",
       "project.openTerminal": "owner",
+      "terminal.respawn": "owner",
+      "terminal.stop": "owner",
+      "config.set": "owner",
+      "config.addPane": "owner",
+      "config.removePane": "owner",
+      "config.addRow": "owner",
+      "config.enableTeam": "owner",
+      "config.disableTeam": "owner",
+      "app.setRemoteAccess": "owner",
+      "workspace.window.link.select": "owner",
+      "workspace.window.link.unlink": "owner",
       "daemon.shutdown": "owner",
       "daemon.restart": "owner"
     };
@@ -114477,7 +114948,7 @@ function decideLegacyUpgrade(req, opts) {
   if (classifyIncomingBrowserRequest(req, opts.bindHostname) === "foreign") {
     return "forbidden";
   }
-  if (rawHeaderValues2(req, "authorization").length > 1) return "forbidden";
+  if (rawHeaderValues(req, "authorization").length > 1) return "forbidden";
   return secretMatches(requestToken(req), opts.localBypassToken) ? "authorized" : "credential-required";
 }
 function rejectUpgradeForbidden(socket) {
@@ -114495,14 +114966,17 @@ function rejectUpgradeWithPolicy(wss, req, socket, head4) {
 function attachWebSockets(server, opts) {
   const eventsWss = new WebSocketServer7({ noServer: true });
   const heartbeat = daemonWebSocketHeartbeat();
+  const eventDevices = /* @__PURE__ */ new WeakMap();
   const eventsSocket = (req) => {
     const url = new URL(req.url ?? "/ws/events", "http://daemon.local");
     const mode = url.searchParams.get("mode") === "semantic" ? "semantic" : "legacy";
-    const ownerAuthorized = ownerBearerMatches(req.headers.authorization, opts.ownerToken ?? null);
+    const device = eventDevices.get(req) ?? null;
+    const ownerAuthorized = device !== null || ownerBearerMatches(req.headers.authorization, opts.ownerToken ?? null);
     return {
       mode,
       ownerAuthorized,
-      push: negotiatePush(url.searchParams.get("push"), { mode, ownerAuthorized })
+      device,
+      push: negotiatePush(url.searchParams.get("push"), { mode, ownerAuthorized, device })
     };
   };
   eventsWss.on("headers", (headers2, req) => {
@@ -114517,20 +114991,25 @@ function attachWebSockets(server, opts) {
     ws.on("close", () => clients.delete(ws));
     ws.on("error", () => clients.delete(ws));
   };
-  const upgradeListener = (req, socket, head4) => {
-    const pathname = (req.url ?? "/").split("?")[0] ?? "/";
-    if (pathname === "/ws/events" || pathname.startsWith("/ws/pty/")) {
-      const decision = decideLegacyUpgrade(req, opts);
-      if (decision === "forbidden") {
-        rejectUpgradeForbidden(socket);
-        return;
-      }
-      if (decision === "credential-required") {
-        rejectUpgradeWithPolicy(pathname === "/ws/events" ? eventsWss : ptyWss, req, socket, head4);
-        return;
-      }
+  const admitted = (wss, req, socket, head4, device) => {
+    const decision = decideLegacyUpgrade(req, opts);
+    if (decision === "forbidden") {
+      rejectUpgradeForbidden(socket);
+      return false;
     }
-    if (pathname === "/ws/events") {
+    if (decision === "credential-required" && !device) {
+      rejectUpgradeWithPolicy(wss, req, socket, head4);
+      return false;
+    }
+    return true;
+  };
+  const stopEvents = onUpgrade(
+    server,
+    "daemon-events",
+    (pathname) => pathname === "/ws/events",
+    (req, socket, head4, device) => {
+      if (!admitted(eventsWss, req, socket, head4, device)) return;
+      if (device) eventDevices.set(req, device);
       eventsWss.handleUpgrade(req, socket, head4, (ws) => {
         track(ws);
         heartbeat.watch(ws, "ws-events");
@@ -114538,22 +115017,27 @@ function attachWebSockets(server, opts) {
         handleWsEventsConnection(ws, opts.daemonIdentity, {
           mode,
           ownerAuthorized,
-          ...push.length > 0 ? { push } : {}
+          ...push.length > 0 ? { push } : {},
+          ...device && { device }
         });
       });
-      return;
     }
-    const ptyMatch = pathname.match(/^\/ws\/pty\/([^/]+)$/);
-    if (ptyMatch) {
+  );
+  const stopPty = onUpgrade(
+    server,
+    "pty",
+    (pathname) => pathname.startsWith("/ws/pty/"),
+    (req, socket, head4, device) => {
+      if (!admitted(ptyWss, req, socket, head4, device)) return;
+      const ptyMatch = (req.url ?? "/").split("?")[0].match(/^\/ws\/pty\/([^/]+)$/);
+      if (!ptyMatch) return;
       const id2 = decodeURIComponent(ptyMatch[1]);
       ptyWss.handleUpgrade(req, socket, head4, (ws) => {
         track(ws);
         handlePtyWebSocket(ws, id2);
       });
-      return;
     }
-  };
-  server.on("upgrade", upgradeListener);
+  );
   return {
     closeClients: () => {
       for (const ws of clients) {
@@ -114563,7 +115047,8 @@ function attachWebSockets(server, opts) {
       }
     },
     closeServers: async () => {
-      server.off("upgrade", upgradeListener);
+      stopEvents();
+      stopPty();
       for (const ws of clients) {
         if (ws.readyState === WebSocket5.OPEN || ws.readyState === WebSocket5.CLOSING) {
           ws.terminate();
@@ -114825,7 +115310,9 @@ async function startHttpServer({
   fleetPreviewCapture,
   sessionRuntimeRegistry,
   serverOwners,
-  pluginBackend
+  pluginBackend,
+  devices,
+  inspectHttp
 }) {
   const { createApp: createApp3 } = await Promise.resolve().then(() => (init_server2(), server_exports2));
   const { getRequestListener: getRequestListener3 } = await import(requireFromHere2.resolve("@hono/node-server"));
@@ -114887,7 +115374,8 @@ async function startHttpServer({
     catalogLiveSessions,
     catalogFleet,
     fleetPreviewCapture,
-    pluginBackend
+    pluginBackend,
+    ...devices && { devices }
   });
   mountTerminalNativeBackingRoute(app, {
     ownerToken: localBypassToken ?? null,
@@ -114903,6 +115391,7 @@ async function startHttpServer({
     });
   });
   const server = createServer3(getRequestListener3(app.fetch));
+  if (devices) admitDeviceUpgrades(server, devices);
   const sockets = /* @__PURE__ */ new Set();
   server.on("connection", (socket) => {
     sockets.add(socket);
@@ -115005,6 +115494,7 @@ async function startHttpServer({
     ]);
     throw error;
   }
+  inspectHttp?.({ app, server });
   return {
     server,
     sockets,
@@ -116046,6 +116536,8 @@ async function startEmbeddedDaemonGeneration(opts) {
       startedServer = await startHttpServer({
         serverOwners,
         pluginBackend: pluginSupervisor,
+        devices: opts.devices,
+        inspectHttp: opts.inspectHttp,
         sessionName,
         requestedPort: port,
         bindHostname,
@@ -116566,6 +117058,7 @@ var init_daemon_embed = __esm({
     init_embedded_daemon_lifecycle();
     init_runtime_trace_writer();
     init_owner_authority();
+    init_upgrade_routes();
     init_browser_origin_policy();
     init_tmux_authority_replacement();
     init_tmux_named_socket_fence();
@@ -117554,7 +118047,7 @@ __export(open_browser_exports, {
   resolveTerminalBrowser: () => resolveTerminalBrowser,
   validateBrowserOpen: () => validateBrowserOpen
 });
-import { accessSync as accessSync11, constants as constants23, realpathSync as realpathSync34, statSync as statSync32 } from "node:fs";
+import { accessSync as accessSync11, constants as constants24, realpathSync as realpathSync34, statSync as statSync31 } from "node:fs";
 import { delimiter as delimiter6, isAbsolute as isAbsolute39, join as join71, resolve as resolve38 } from "node:path";
 import { homedir as homedir11 } from "node:os";
 function resolveTerminalBrowser(environment = process.env, platform2 = process.platform) {
@@ -117581,9 +118074,9 @@ function resolveTerminalBrowser(environment = process.env, platform2 = process.p
   for (const candidate of candidates) {
     try {
       if (!isAbsolute39(candidate)) continue;
-      accessSync11(candidate, constants23.X_OK);
+      accessSync11(candidate, constants24.X_OK);
       const path2 = realpathSync34(candidate);
-      if (statSync32(path2).isFile()) return path2;
+      if (statSync31(path2).isFile()) return path2;
     } catch {
     }
   }
@@ -117797,11 +118290,11 @@ __export(open_reader_exports, {
   createReaderPane: () => createReaderPane,
   openReader: () => openReader
 });
-import { realpathSync as realpathSync35, statSync as statSync33 } from "node:fs";
+import { realpathSync as realpathSync35, statSync as statSync32 } from "node:fs";
 import { relative as relative12, resolve as resolve39 } from "node:path";
 function classifyOpenTarget(arg, cwd, fs3 = {
   realpath: (path2) => realpathSync35(path2),
-  isFile: (path2) => statSync33(path2).isFile()
+  isFile: (path2) => statSync32(path2).isFile()
 }) {
   if (arg === void 0 || SCHEME_URL.test(arg) || !MARKDOWN_ARGUMENT.test(arg))
     return { kind: "browser" };
@@ -118045,7 +118538,7 @@ var init_daemon_service_manager = __esm({
 });
 
 // packages/daemon/src/lib/daemon-service-plan.ts
-import { createHash as createHash39 } from "node:crypto";
+import { createHash as createHash40 } from "node:crypto";
 import { isAbsolute as isAbsolute40, join as join72 } from "node:path";
 function safeValue(value, name) {
   if (!value || [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
@@ -118076,7 +118569,7 @@ function planDaemonService(options) {
     throw new TypeError("Development instances own their lifecycle; use dev:instance instead");
   const home = absolute(options.home, "Home directory");
   const executable = absolute(options.executable, "Stable CLI executable");
-  const identity4 = createHash39("sha256").update(absolute(namespace.daemonInfoDir, "Daemon state directory")).digest("hex").slice(0, 24);
+  const identity4 = createHash40("sha256").update(absolute(namespace.daemonInfoDir, "Daemon state directory")).digest("hex").slice(0, 24);
   const supervisionId = `tmux-ide.${identity4}`;
   const stdoutPath = join72(namespace.daemonInfoDir, "service.stdout.log");
   const stderrPath = join72(namespace.daemonInfoDir, "service.stderr.log");
@@ -118171,10 +118664,10 @@ __export(daemon_service_exports, {
 });
 import {
   accessSync as accessSync12,
-  constants as constants24,
-  openSync as openSync15,
-  closeSync as closeSync15,
-  fstatSync as fstatSync12,
+  constants as constants25,
+  openSync as openSync16,
+  closeSync as closeSync16,
+  fstatSync as fstatSync13,
   mkdirSync as mkdirSync37,
   readFileSync as readFileSync46,
   unlinkSync as unlinkSync11,
@@ -118215,8 +118708,8 @@ function refused(message2) {
 function ownedFile(path2) {
   let descriptor;
   try {
-    descriptor = openSync15(path2, constants24.O_RDONLY | constants24.O_NOFOLLOW | constants24.O_NONBLOCK);
-    const stat3 = fstatSync12(descriptor);
+    descriptor = openSync16(path2, constants25.O_RDONLY | constants25.O_NOFOLLOW | constants25.O_NONBLOCK);
+    const stat3 = fstatSync13(descriptor);
     if (!stat3.isFile() || stat3.uid !== process.getuid?.() || (stat3.mode & 18) !== 0 || stat3.size > 128 * 1024)
       refused(`Service file is not a bounded, user-owned regular file: ${path2}`);
     return readFileSync46(descriptor, "utf8");
@@ -118224,7 +118717,7 @@ function ownedFile(path2) {
     if (error.code === "ENOENT") return null;
     throw error;
   } finally {
-    if (descriptor !== void 0) closeSync15(descriptor);
+    if (descriptor !== void 0) closeSync16(descriptor);
   }
 }
 function boundTo(state, id2) {
@@ -118308,7 +118801,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
   if (record3 && !boundTo(deps2.inspect(), plan.supervisionId) && !(record3.removing && action === "remove" && deps2.inspect().status === "missing"))
     refused("Service reservation is missing or belongs to another owner");
   if (!record3) {
-    accessSync12(plan.executable, constants24.X_OK);
+    accessSync12(plan.executable, constants25.X_OK);
     deps2.reserve(plan.supervisionId);
   }
   const lock = `${plan.recordPath}.lock`;
@@ -119086,7 +119579,7 @@ __export(doctor_exports, {
   workspaceConfigRow: () => workspaceConfigRow
 });
 import { execSync as execSync3, execFileSync as execFileSync25 } from "node:child_process";
-import { accessSync as accessSync13, constants as constants25, existsSync as existsSync47, mkdtempSync, realpathSync as realpathSync37, rmSync as rmSync9 } from "node:fs";
+import { accessSync as accessSync13, constants as constants26, existsSync as existsSync47, mkdtempSync, realpathSync as realpathSync37, rmSync as rmSync9 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter as delimiter7, resolve as resolve41, dirname as dirname56, join as join75 } from "node:path";
 import { fileURLToPath as fileURLToPath14 } from "node:url";
@@ -119331,7 +119824,7 @@ function firstOnPath(name) {
     if (!directory2) continue;
     const candidate = join75(directory2, name);
     try {
-      accessSync13(candidate, constants25.X_OK);
+      accessSync13(candidate, constants26.X_OK);
       return realpathSync37(candidate);
     } catch {
     }
@@ -119578,7 +120071,7 @@ async function doctor({
       }
       let writable = false;
       try {
-        accessSync13(probe, constants25.W_OK);
+        accessSync13(probe, constants26.W_OK);
         writable = true;
       } catch {
       }
@@ -120680,13 +121173,13 @@ var init_plan = __esm({
 // packages/daemon/src/tmux-upgrade/io.ts
 import { execFileSync as execFileSync26, spawn as spawn16 } from "node:child_process";
 import {
-  closeSync as closeSync16,
+  closeSync as closeSync17,
   fsyncSync as fsyncSync2,
   mkdirSync as mkdirSync39,
   mkdtempSync as mkdtempSync2,
-  openSync as openSync16,
+  openSync as openSync17,
   readFileSync as readFileSync48,
-  readlinkSync as readlinkSync6,
+  readlinkSync as readlinkSync7,
   realpathSync as realpathSync38,
   renameSync as renameSync27,
   rmSync as rmSync10,
@@ -120742,7 +121235,7 @@ function procExePath(link3) {
 }
 function processExecutable(pid) {
   try {
-    if (process.platform === "linux") return procExePath(readlinkSync6(`/proc/${pid}/exe`));
+    if (process.platform === "linux") return procExePath(readlinkSync7(`/proc/${pid}/exe`));
     const lsof = executableFromLsof(
       execFileSync26("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"], {
         encoding: "utf8",
@@ -120820,19 +121313,19 @@ function answerIsYes(answer) {
 }
 function writeDurably(path2, text2) {
   mkdirSync39(dirname57(path2), { recursive: true, mode: 448 });
-  const fd = openSync16(path2, "wx", 384);
+  const fd = openSync17(path2, "wx", 384);
   try {
     writeSync5(fd, text2);
     fsyncSync2(fd);
   } finally {
-    closeSync16(fd);
+    closeSync17(fd);
   }
   try {
-    const dir = openSync16(dirname57(path2), "r");
+    const dir = openSync17(dirname57(path2), "r");
     try {
       fsyncSync2(dir);
     } finally {
-      closeSync16(dir);
+      closeSync17(dir);
     }
   } catch {
   }
@@ -121020,7 +121513,7 @@ function createUpgradeIo(options) {
       writeDurably(statePath, JSON.stringify(work, null, 2) + "\n");
       const log = join76(folder, "log");
       const resultPath = join76(folder, "result.json");
-      const fd = openSync16(log, "a", 384);
+      const fd = openSync17(log, "a", 384);
       let pid;
       try {
         const child = spawn16(
@@ -121034,7 +121527,7 @@ function createUpgradeIo(options) {
         if (!child.pid) throw new Error("the background worker did not start");
         pid = child.pid;
       } finally {
-        closeSync16(fd);
+        closeSync17(fd);
       }
       return { log, resultPath, pid };
     },
@@ -122091,7 +122584,7 @@ var machines_exports = {};
 __export(machines_exports, {
   machines: () => machines
 });
-import { readFileSync as readFileSync50, statSync as statSync34 } from "node:fs";
+import { readFileSync as readFileSync50, statSync as statSync33 } from "node:fs";
 import { randomUUID as randomUUID55 } from "node:crypto";
 async function machines(command4, argument, options) {
   const current = loadSavedMachines();
@@ -122168,7 +122661,7 @@ async function machines(command4, argument, options) {
   }
   let incoming;
   if (command4 === "import" && argument) {
-    if (statSync34(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
+    if (statSync33(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
     incoming = SavedMachineRegistrySchema.parse(JSON.parse(readFileSync50(argument, "utf8")));
   } else if (command4 === "add" && argument) {
     const existing = current.machines.find((machine) => machine.sshTarget === argument);
@@ -123425,14 +123918,14 @@ __export(cli_exports2, {
 });
 import { execFileSync as execFileSync29 } from "node:child_process";
 import {
-  closeSync as closeSync17,
+  closeSync as closeSync18,
   existsSync as existsSync48,
   realpathSync as realpathSync39,
   mkdirSync as mkdirSync40,
-  openSync as openSync17,
+  openSync as openSync18,
   readFileSync as readFileSync51,
   readSync as readSync6,
-  statSync as statSync35,
+  statSync as statSync34,
   writeFileSync as writeFileSync35
 } from "node:fs";
 import { basename as basename28, join as join78 } from "node:path";
@@ -123610,22 +124103,22 @@ ${LUA_USAGE}`, 2);
   }
 }
 async function followLog(path2, plugin, io) {
-  let offset = existsSync48(path2) ? statSync35(path2).size : 0;
+  let offset = existsSync48(path2) ? statSync34(path2).size : 0;
   let pending = "";
   for (; ; ) {
     await io.sleep(500);
     if (!existsSync48(path2)) continue;
-    const size = statSync35(path2).size;
+    const size = statSync34(path2).size;
     if (size < offset) offset = 0;
     if (size === offset) continue;
-    const fd = openSync17(path2, "r");
+    const fd = openSync18(path2, "r");
     try {
       const buffer = Buffer.alloc(size - offset);
       readSync6(fd, buffer, 0, buffer.length, offset);
       offset = size;
       pending += buffer.toString("utf8");
     } finally {
-      closeSync17(fd);
+      closeSync18(fd);
     }
     const lines = pending.split("\n");
     pending = lines.pop() ?? "";
@@ -124551,12 +125044,12 @@ import {
   readFileSync as readFileSync52,
   readdirSync as readdirSync17,
   renameSync as renameSync28,
-  statSync as statSync36,
+  statSync as statSync35,
   copyFileSync as copyFileSync3,
   unlinkSync as unlinkSync12,
   writeFileSync as writeFileSync36,
   accessSync as accessSync14,
-  constants as constants26
+  constants as constants27
 } from "node:fs";
 import { basename as basename29, delimiter as delimiter8, dirname as dirname60, join as join79 } from "node:path";
 function isOptOut(value) {
@@ -124606,8 +125099,8 @@ function agentTeamsPaths() {
 function claudeOnPath2(path2 = process.env.PATH ?? "") {
   return path2.split(delimiter8).filter(Boolean).some((dir) => {
     try {
-      accessSync14(join79(dir, "claude"), constants26.X_OK);
-      return statSync36(join79(dir, "claude")).isFile();
+      accessSync14(join79(dir, "claude"), constants27.X_OK);
+      return statSync35(join79(dir, "claude")).isFile();
     } catch {
       return false;
     }
@@ -124652,7 +125145,7 @@ function writeSettings(path2, settings, exists) {
   try {
     writeFileSync36(temporary, `${JSON.stringify(settings, null, 2)}
 `, { mode: 384 });
-    if (exists) chmodSync10(temporary, statSync36(path2).mode & 511);
+    if (exists) chmodSync10(temporary, statSync35(path2).mode & 511);
     renameSync28(temporary, path2);
   } catch (error) {
     try {
@@ -125768,7 +126261,7 @@ var init_chat_viewer = __esm({
 
 // packages/daemon/src/lib/local-access-token.ts
 import { randomBytes as randomBytes16 } from "node:crypto";
-import { closeSync as closeSync18, constants as constants27, fchmodSync as fchmodSync2, mkdirSync as mkdirSync42, openSync as openSync18, writeSync as writeSync6 } from "node:fs";
+import { closeSync as closeSync19, constants as constants28, fchmodSync as fchmodSync2, mkdirSync as mkdirSync42, openSync as openSync19, writeSync as writeSync6 } from "node:fs";
 import { dirname as dirname65, join as join84 } from "node:path";
 function generateAccessToken() {
   return randomBytes16(32).toString("base64url");
@@ -125778,9 +126271,9 @@ function accessTokenPath(name) {
 }
 function writeAccessTokenFile(path2, token2) {
   mkdirSync42(dirname65(path2), { recursive: true, mode: 448 });
-  const fd = openSync18(
+  const fd = openSync19(
     path2,
-    constants27.O_WRONLY | constants27.O_CREAT | constants27.O_TRUNC | constants27.O_NOFOLLOW,
+    constants28.O_WRONLY | constants28.O_CREAT | constants28.O_TRUNC | constants28.O_NOFOLLOW,
     384
   );
   try {
@@ -125788,7 +126281,7 @@ function writeAccessTokenFile(path2, token2) {
     writeSync6(fd, `${token2}
 `);
   } finally {
-    closeSync18(fd);
+    closeSync19(fd);
   }
 }
 var init_local_access_token = __esm({
@@ -125985,7 +126478,7 @@ async function startDeprecatedServer(options) {
   return { ...running2, tokenFile };
 }
 function bearerToken3(req) {
-  const authorizations = rawHeaderValues2(req, "authorization");
+  const authorizations = rawHeaderValues(req, "authorization");
   if (authorizations.length > 1) return null;
   const header = authorizations[0];
   return header?.startsWith("Bearer ") ? header.slice("Bearer ".length) : null;
@@ -127297,7 +127790,7 @@ try {
       break;
     }
     case "events": {
-      const { readFileSync: readFileSync55, existsSync: existsSync52, statSync: statSync37, openSync: openSync19, readSync: readSync7, closeSync: closeSync19 } = await import("node:fs");
+      const { readFileSync: readFileSync55, existsSync: existsSync52, statSync: statSync36, openSync: openSync20, readSync: readSync7, closeSync: closeSync20 } = await import("node:fs");
       const { eventsPath: eventsPath2, formatEventLine: formatEventLine2 } = await Promise.resolve().then(() => (init_events(), events_exports));
       const path2 = eventsPath2();
       const paintStatus = (status2, text2) => {
@@ -127344,12 +127837,12 @@ try {
       const allLines = readFileSync55(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
       for (const line of allLines.slice(-50)) printLine(line);
       if (!values.follow) break;
-      let offset = statSync37(path2).size;
+      let offset = statSync36(path2).size;
       let leftover = "";
       const timer = setInterval(() => {
         let size;
         try {
-          size = statSync37(path2).size;
+          size = statSync36(path2).size;
         } catch {
           return;
         }
@@ -127358,7 +127851,7 @@ try {
           leftover = "";
         }
         if (size <= offset) return;
-        const fd = openSync19(path2, "r");
+        const fd = openSync20(path2, "r");
         try {
           const buf = Buffer.alloc(size - offset);
           readSync7(fd, buf, 0, buf.length, offset);
@@ -127367,7 +127860,7 @@ try {
           leftover = parts.pop() ?? "";
           for (const line of parts) if (line.trim().length > 0) printLine(line);
         } finally {
-          closeSync19(fd);
+          closeSync20(fd);
         }
       }, 500);
       process.on("SIGINT", () => {

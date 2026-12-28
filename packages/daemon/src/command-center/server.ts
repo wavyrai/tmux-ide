@@ -12,6 +12,7 @@ import {
   UPLOAD_MAX_BYTES,
   UPLOADS_PATH,
   UPLOADS_VERSION,
+  type ActionName,
 } from "@tmux-ide/contracts";
 import { mountAutomationRoutes } from "./automation.ts";
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
@@ -433,9 +434,11 @@ function requireAuth(credentials: readonly string[]): MiddlewareHandler {
  * it: same effect, owner-gated, idempotent, and it answers with a verified
  * result instead of a boolean.
  *
- * Anything absent from this table is a read or a query and passes through.
+ * The `terminal.*`, `config.*` and `app.setRemoteAccess` actions and the two
+ * window-link ones sit under `owner` for the same reason: the CLI and plugins
+ * send no id. No action is a read, so every one is here.
  */
-const GATED_ACTIONS: Readonly<Record<string, "owner" | "owner-and-operation-id">> = {
+const GATED_ACTIONS: Readonly<Record<ActionName, "owner" | "owner-and-operation-id">> = {
   "workspace.pane.create": "owner-and-operation-id",
   "workspace.session.create": "owner-and-operation-id",
   "workspace.chat.create": "owner-and-operation-id",
@@ -462,6 +465,17 @@ const GATED_ACTIONS: Readonly<Record<string, "owner" | "owner-and-operation-id">
   "project.restart": "owner",
   "project.activate": "owner",
   "project.openTerminal": "owner",
+  "terminal.respawn": "owner",
+  "terminal.stop": "owner",
+  "config.set": "owner",
+  "config.addPane": "owner",
+  "config.removePane": "owner",
+  "config.addRow": "owner",
+  "config.enableTeam": "owner",
+  "config.disableTeam": "owner",
+  "app.setRemoteAccess": "owner",
+  "workspace.window.link.select": "owner",
+  "workspace.window.link.unlink": "owner",
   "daemon.shutdown": "owner",
   "daemon.restart": "owner",
 };
@@ -475,7 +489,11 @@ function requireHostCapability(ownerToken: string | null): MiddlewareHandler {
   return async (c, next) => {
     const actionName = c.req.param("name");
     if (actionRefusedForDevice(c, actionName)) return refuseDevice();
-    const requirement = actionName ? GATED_ACTIONS[actionName] : undefined;
+    // An unknown name goes on to the dispatcher, which says it doesn't know it.
+    const requirement =
+      actionName && Object.hasOwn(GATED_ACTIONS, actionName)
+        ? GATED_ACTIONS[actionName as ActionName]
+        : undefined;
     if (!requirement) return next();
     const semanticPrincipal =
       isSemanticMultiplexerActionName(actionName ?? "") &&
