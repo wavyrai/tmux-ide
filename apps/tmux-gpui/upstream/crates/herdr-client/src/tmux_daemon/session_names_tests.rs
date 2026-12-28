@@ -62,6 +62,9 @@ fn a_folder_gives_its_name_as_the_daemon_keeps_it() {
         ("/root", None),
         ("/", None),
         ("/srv/проект", None),
+        ("/srv/проект-2", None),
+        ("/srv/проект-api", Some("api")),
+        ("/srv/2024", Some("2024")),
     ] {
         assert_eq!(project(folder).as_deref(), name, "{folder}");
     }

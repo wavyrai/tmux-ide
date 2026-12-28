@@ -128,7 +128,9 @@ pub(super) fn project(directory: &str) -> Option<String> {
     {
         return None;
     }
-    Some(slug(last)).filter(|name| !name.is_empty())
+    // Of `проект-2` a daemon leaves the 2, which names nothing.
+    let letters = |text: &str| text.chars().any(char::is_alphabetic);
+    Some(slug(last)).filter(|name| !name.is_empty() && (letters(name) || !letters(last)))
 }
 /// `project`, or `project-2` and on while that is taken; without a project a
 /// name such as `calm-falcon`.

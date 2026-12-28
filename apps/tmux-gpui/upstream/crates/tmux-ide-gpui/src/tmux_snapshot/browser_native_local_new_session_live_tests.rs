@@ -279,8 +279,119 @@ fn live_new_sessions_get_their_names_and_can_be_renamed() {
     std::fs::remove_dir(&gone).unwrap();
     window.click(21, &token(&state));
     let (name, _, there) = window.opened(21);
+    let state = window.until("the notice", |state| state.session_notice.is_some());
+    let notice = state.session_notice.unwrap();
+    assert_eq!(notice.request, 21);
+    assert!(notice.text.contains("tmux-ide-gone-"), "{}", notice.text);
     assert_eq!((name.split('-').count(), there), (2, folder), "{name}");
     eprintln!("from a folder that is gone: {name}");
     second_owner.shutdown().unwrap();
+    owner.shutdown().unwrap();
+}
+/// Every name the field takes is in tmux as typed and opens again after Home;
+/// a session with any other name says so and Home goes on. And a folder with
+/// a name in another script is still the folder.
+#[test]
+#[ignore = "requires an owned scratch daemon and tmux server"]
+fn live_names_that_are_taken_open_and_the_others_say_so() {
+    let record = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap());
+    let (bridge, owner) = start(record, Default::default()).unwrap();
+    let window = Window(bridge);
+    let home = window.home(1);
+    window.click(2, &token(&home));
+    let (first, tmux_name, _) = window.opened(2);
+    let id = (tmux(&["list-sessions", "-F", "#{session_id} #{session_name}"]).lines())
+        .filter_map(|line| line.split_once(' '))
+        .find(|(_, name)| *name == tmux_name)
+        .map(|(id, _)| id.to_owned())
+        .unwrap();
+    let key = |state: &State, name: &str| {
+        let rows = &state.fleet.as_ref().unwrap().groups[0].sessions;
+        let row = rows.iter().find(|s| s.name == name);
+        let row = row.unwrap_or_else(|| panic!("{name} is not listed"));
+        (row.id.clone(), row.selection.clone().unwrap())
+    };
+    let one = key(&window.home(3), &first).0;
+    let mut request = 4;
+    for name in [
+        "a=b",
+        "+x",
+        "!x",
+        "{x}",
+        "*",
+        "x*",
+        "[ab]",
+        "x?",
+        "a;",
+        "a,b",
+        "a|b",
+        "'",
+        "a/b",
+        "#x",
+        "#{x}",
+        "a  b",
+        "a@b",
+        "a%b",
+        "a~b",
+        "проект",
+        "🚀",
+        "^",
+        "!",
+        "7",
+        "x",
+    ] {
+        assert_eq!(window.rename(&one, name), RenamePhase::Done, "{name}");
+        let names = tmux(&["list-sessions", "-F", "#{session_name}"]);
+        assert!(names.lines().any(|line| line == name), "{name}: {names}");
+        let selection = key(&window.home(request), name).1;
+        window.send(Command::FleetSession {
+            request: request + 1,
+            selection,
+        });
+        window.until(name, |s| {
+            assert_eq!(s.home_notice, None);
+            s.request == request + 1 && s.frame.is_some() && s.input_ready
+        });
+        request += 2;
+    }
+    window.home(request);
+    for name in ["=y", "@x", "%x", "~x", "$x", "$", "a$b", "x$", "a\"b"] {
+        let refused = window.rename(&one, name);
+        assert!(matches!(refused, RenamePhase::Failed(_)), "{name}");
+        tmux(&["rename-session", "-t", &id, name]);
+        request += 1;
+        let selection = key(&window.home(request), name).1;
+        request += 1;
+        window.send(Command::FleetSession { request, selection });
+        let state = window.until(name, |s| s.request == request && s.home_notice.is_some());
+        let notice = state.home_notice.unwrap();
+        assert!(notice.contains(name), "{notice}");
+        request += 1;
+    }
+    // Its folder has a name that gives the session none.
+    tmux(&["rename-session", "-t", &id, "x"]);
+    let folder = std::env::temp_dir().join(format!("проект-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let cd = format!("cd '{}'", folder.display());
+    tmux(&["send-keys", "-t", &format!("{id}:"), &cd, "Enter"]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !tmux(&["list-panes", "-a", "-F", "#{pane_current_path}"]).contains("проект-") {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let selection = key(&window.home(request), "x").1;
+    window.send(Command::FleetSession {
+        request: request + 1,
+        selection,
+    });
+    let state = window.until("open", |s| {
+        s.request == request + 1 && s.frame.is_some() && s.input_ready && s.fleet.is_some()
+    });
+    window.click(request + 2, &token(&state));
+    let (name, _, there) = window.opened(request + 2);
+    assert!(there.contains("проект-"), "{there}");
+    assert_eq!(name.split('-').count(), 2, "{name}");
+    eprintln!("in a folder without a name: {name}");
+    std::fs::remove_dir(&folder).unwrap();
     owner.shutdown().unwrap();
 }
