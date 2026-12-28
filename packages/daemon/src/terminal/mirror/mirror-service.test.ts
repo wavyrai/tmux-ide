@@ -265,6 +265,29 @@ describe("MirrorService refcounting", () => {
       }
     },
   );
+  it("tells which session was renamed by tmux's id, not by its name (#1170)", async () => {
+    const { service, sims } = rig();
+    const subscription = await subscribed(service, FIXTURE.session, "pane.alpha");
+    const renamed = vi.fn();
+    try {
+      const stop = service.onSessionRenamed(renamed);
+      const { runtimeSessionId: id } = (await service.retainedSessionIdentity(FIXTURE.session))!;
+      const sim = sims.get(FIXTURE.session)![0]!;
+      // Another session, one whose id only starts the same, and a name that is not new.
+      sim.feedLines(`%session-renamed $987 ${FIXTURE.session}`);
+      sim.feedLines(`%session-renamed ${id}0 other`);
+      sim.feedLines(`%session-renamed ${id} ${FIXTURE.session}`);
+      expect(renamed).not.toHaveBeenCalled();
+      sim.feedLines(`%session-renamed ${id} a new name`);
+      expect(renamed).toHaveBeenCalledExactlyOnceWith(FIXTURE.session);
+      stop();
+      sim.feedLines(`%session-renamed ${id} again`);
+      expect(renamed).toHaveBeenCalledOnce();
+    } finally {
+      await subscription.close();
+      await service.dispose();
+    }
+  });
   it("verifies registered ownership again by itself when a session comes or goes", async () => {
     // A session created and killed elsewhere left every stream's input refused
     // ("being verified") until some later issue request verified again.

@@ -102,7 +102,11 @@ describe.skipIf(!executable)("a session renamed while it is open", { timeout: 30
           daemonInstanceId: owner.generation,
         }),
       );
-      await vi.waitFor(() => expect(frames.map((f) => f.type)).toContain("seed-batch"), 10_000);
+      await vi.waitFor(
+        () => expect(closed !== null || frames.some((f) => f.type === "seed-batch")).toBe(true),
+        10_000,
+      );
+      if (closed) throw new Error(`the stream closed: ${JSON.stringify(closed)}`);
       const receipt = async (type: string, authority: string) => {
         const id = randomUUID();
         send({ type, requestId: id, authority });
@@ -125,12 +129,9 @@ describe.skipIf(!executable)("a session renamed while it is open", { timeout: 30
     const window = await open("old");
     await holdsInput(window);
     tmux("rename-session", "-t", "=old", "new");
-    // Two names for the same windows now: the daemon takes the input from both.
     await open("new").catch(() => undefined);
-    // Going Home.
-    expect(await window.receipt("authority-release", "input")).toMatchObject({
-      status: "released",
-    });
+    // Going Home. The daemon answers, or has closed this stream already.
+    window.send({ type: "authority-release", requestId: randomUUID(), authority: "input" });
     window.ws.close();
     // Home reads the sessions, and with that the old name goes.
     await owner.catalog();
@@ -151,5 +152,43 @@ describe.skipIf(!executable)("a session renamed while it is open", { timeout: 30
     );
     const again = await vi.waitFor(() => open("new"), { timeout: 10_000, interval: 100 });
     await holdsInput(again);
+  });
+
+  it("closes a window that says nothing, so another can open the new name", async () => {
+    const { tmux, open, owner } = await setup();
+    const quiet = await open("old");
+    tmux("rename-session", "-t", "=old", "new");
+    await owner.catalog();
+    const other = await vi.waitFor(() => open("new"), { timeout: 10_000, interval: 100 });
+    await holdsInput(other);
+    expect(quiet.closed()).toEqual({ code: 1011, reason: "stream-unavailable" });
+  });
+
+  it("tells a window its panes closed when the session itself is gone", async () => {
+    const { tmux, open, owner } = await setup();
+    const window = await open("old");
+    tmux("new-session", "-d", "-s", "other", "cat");
+    tmux("kill-session", "-t", "=old");
+    await owner.catalog();
+    await vi.waitFor(() => expect(window.closed()).toEqual({ code: 1000, reason: "panes-closed" }));
+  });
+
+  it("shows the new session when one takes the old name right after the rename", async () => {
+    const { tmux, open, owner } = await setup();
+    await open("old");
+    tmux("rename-session", "-t", "=old", "new");
+    tmux("new-session", "-d", "-s", "old", "-n", "one", "cat");
+    tmux("set-option", "-p", "-t", "=old:", "@tmux_ide_pane_id", "pane.one");
+    await owner.catalog();
+    const second = await vi.waitFor(() => open("old"), { timeout: 10_000, interval: 100 });
+    await holdsInput(second);
+    const type = (data: string) =>
+      second.ws.send(
+        JSON.stringify({ type: "input", kind: "text", pane: "pane.one", seq: 1, data }),
+      );
+    type("for the second");
+    const text = (name: string) => tmux("capture-pane", "-p", "-t", `=${name}:`);
+    await vi.waitFor(() => expect(text("old")).toContain("for the second"));
+    expect(text("new")).not.toContain("for the second");
   });
 });

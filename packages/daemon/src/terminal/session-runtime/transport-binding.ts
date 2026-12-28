@@ -263,6 +263,12 @@ export class SessionRuntimeTransportBinding {
     return this.#shared.consumer.onAuthoritySnapshot(listener);
   }
 
+  /** Told when the daemon drops the session under this transport. */
+  onSessionDropped(listener: () => void): () => void {
+    this.#assertOpen();
+    return this.#shared.consumer.onClosed?.(listener) ?? (() => undefined);
+  }
+
   updatePresence(state: SessionRuntimePresenceState): SessionRuntimeAuthoritySnapshot {
     this.#assertOpen();
     this.#shared.consumer.updatePresence(state);

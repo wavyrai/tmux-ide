@@ -196,6 +196,7 @@ export function paneStreamCloseForRetirement(
 export const PANE_STREAM_MAX_REDEMPTION_MS = 1_000;
 
 const WS_OPEN = 1;
+const SESSION_DROPPED_GRACE_MS = 100;
 const CANONICAL_KEY_INPUT_FRAME_PREFIX = Buffer.from('{"kind":"key",', "utf8");
 const CANONICAL_TEXT_INPUT_FRAME_PREFIX = Buffer.from('{"kind":"text",', "utf8");
 const SEMANTIC_BACKEND_REFUSALS = new Set([
@@ -424,6 +425,7 @@ export interface SessionRuntimePaneStreamTransportBinding {
   authoritySnapshot?(): SessionRuntimeAuthoritySnapshot;
   activateLegacyAuthority?(geometry: boolean): SessionRuntimeAuthoritySnapshot;
   onAuthoritySnapshot?(listener: (snapshot: SessionRuntimeAuthoritySnapshot) => void): () => void;
+  onSessionDropped?(listener: () => void): () => void;
   updatePresence?(state: SessionRuntimePresenceState): SessionRuntimeAuthoritySnapshot;
   noteActivity?(activity: SessionRuntimeActivityKind): SessionRuntimeAuthoritySnapshot;
   requestAuthority?(authority: SessionRuntimeAuthorityKind): SessionRuntimeAuthorityLease | null;
@@ -1532,6 +1534,7 @@ export class PaneStreamLiveConnection {
   #heldInput: boolean | null = null;
   #releasePromise: Promise<unknown> | null = null;
   #stopAuthoritySnapshots: (() => void) | null = null;
+  #stopSessionDropped: (() => void) | null = null;
   #sharedClockOriginMicros: number | null = null;
   #diagnosticFirstSeedObserved = false;
   readonly #diagnosticLifecycleStages: Set<string> | null;
@@ -1718,6 +1721,16 @@ export class PaneStreamLiveConnection {
       this.#sessionRuntimeBinding?.onAuthoritySnapshot?.((snapshot) =>
         this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot) : undefined,
       ) ?? null;
+    // A renamed session keeps its windows under the old name until its last
+    // stream is gone, also a quiet one (#1170). A closed session's panes end
+    // the stream by themselves first.
+    this.#stopSessionDropped =
+      this.#sessionRuntimeBinding?.onSessionDropped?.(() => {
+        this.#stopSessionDropped = this.#schedule(
+          () => this.#fail("session-dropped"),
+          SESSION_DROPPED_GRACE_MS,
+        );
+      }) ?? null;
     if (!this.#descriptor.terminalDelivery) this.#observeSurfaceDemand(this.#descriptor.panes);
     this.#inBackground(this.#subscribeAll());
   }
@@ -1794,6 +1807,8 @@ export class PaneStreamLiveConnection {
     this.#socket.off("error", this.#onSocketClose);
     this.#stopAuthoritySnapshots?.();
     this.#stopAuthoritySnapshots = null;
+    this.#stopSessionDropped?.();
+    this.#stopSessionDropped = null;
     const closures: Promise<unknown>[] = [];
     this.#localLeases.clear();
     if (this.#localImages)

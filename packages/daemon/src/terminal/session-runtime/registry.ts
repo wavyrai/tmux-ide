@@ -307,6 +307,8 @@ export interface SessionRuntimeConsumer {
     deliveryWorkspaceName?: string,
     options?: TerminalDeliveryOpenOptions,
   ): Promise<TerminalDeliveryConnection>;
+  /** Told once when this client ends, also when the daemon drops its session. */
+  onClosed?(listener: () => void): () => void;
   close(): Promise<void>;
 }
 
@@ -365,6 +367,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
   >();
   readonly #executionHandles = new WeakMap<object, ExecutionHandleState>();
   readonly #stopExitObserver: () => void;
+  readonly #stopRenameObserver: () => void;
   #disposed = false;
   #disposePromise: Promise<void> | null = null;
 
@@ -531,6 +534,10 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     this.#nativeGeometryHysteresisMs = options.nativeGeometryHysteresisMs;
     this.#stopExitObserver = this.#mirror.onSessionExit((session) => {
       this.#sessions.get(session)?.noteControlExit();
+    });
+    // At once: another session may take the old name before anyone lists them (#1170).
+    this.#stopRenameObserver = this.#mirror.onSessionRenamed((session) => {
+      void this.retireSession(session).catch(() => undefined);
     });
   }
 
@@ -1153,6 +1160,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     if (!this.#disposePromise) {
       this.#disposed = true;
       this.#stopExitObserver();
+      this.#stopRenameObserver();
       this.#disposePromise = (async () => {
         await this.#semanticMutations?.dispose();
         const runtimes = [...this.#sessions.values()];
@@ -2315,6 +2323,7 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
   readonly #subscriptions = new Set<MirrorSubscription>();
   readonly #replicaSubscriptions = new Set<TerminalReplicaSubscription>();
   readonly #deliveryConnections = new Set<TerminalDeliveryConnection>();
+  readonly #closedListeners = new Set<() => void>();
   #closed = false;
 
   constructor(
@@ -2572,9 +2581,17 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
     });
   }
 
+  onClosed(listener: () => void): () => void {
+    this.#assertOpen();
+    this.#closedListeners.add(listener);
+    return () => this.#closedListeners.delete(listener);
+  }
+
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    const closedListeners = [...this.#closedListeners];
+    this.#closedListeners.clear();
     const subscriptions = [...this.#subscriptions];
     const replicaSubscriptions = [...this.#replicaSubscriptions];
     const deliveryConnections = [...this.#deliveryConnections];
@@ -2584,6 +2601,7 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
     // Authority retirement is synchronous. A slow/frozen mirror subscription
     // must never keep controller leases or previously issued handles alive.
     this.#runtime.release(this);
+    for (const listener of closedListeners) listener();
     const mirrorResults = await Promise.allSettled(
       subscriptions.map((subscription) => subscription.close()),
     );

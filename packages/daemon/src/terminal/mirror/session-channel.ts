@@ -351,6 +351,8 @@ export interface SessionChannelOptions {
   hasSharedWindowConflict?: () => boolean;
   beforeIdentityRepair?: () => Promise<void>;
   onWindowTopologyChanged?: () => void;
+  /** tmux gave the attached session another name: `session` is not its name now. */
+  onSessionRenamed?: () => void;
   ownedViewer?: Pick<OwnedViewerAdapter, "bindIo" | "tryDispatch" | "dispose"> &
     Partial<Pick<OwnedViewerAdapter, "atomicSnapshotEpoch">>;
   executeWindowLinkGuard?: (args: string[]) => Promise<{ status: number | null; stdout: string }>;
@@ -3467,6 +3469,15 @@ export class SessionChannel {
     ) {
       this.opts.onWindowTopologyChanged?.();
       requestFleetFactsRead("next-poll");
+    }
+    if (
+      name === "session-renamed" &&
+      this.attachedIdentity !== null &&
+      rest.startsWith(`${this.attachedIdentity.runtimeSessionId} `) &&
+      rest !== `${this.attachedIdentity.runtimeSessionId} ${this.opts.session}`
+    ) {
+      this.opts.onSessionRenamed?.();
+      return;
     }
     if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
       // tmux reports an empty value for every new pane, before its semantic

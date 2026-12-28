@@ -38256,6 +38256,10 @@ var init_session_channel = __esm({
           this.opts.onWindowTopologyChanged?.();
           requestFleetFactsRead("next-poll");
         }
+        if (name === "session-renamed" && this.attachedIdentity !== null && rest.startsWith(`${this.attachedIdentity.runtimeSessionId} `) && rest !== `${this.attachedIdentity.runtimeSessionId} ${this.opts.session}`) {
+          this.opts.onSessionRenamed?.();
+          return;
+        }
         if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
           requestFleetFactsRead(/ :\s*\S/u.test(rest) ? "now" : "next-poll");
           return;
@@ -47069,6 +47073,7 @@ var init_mirror_service = __esm({
       pendingDisposals = /* @__PURE__ */ new Set();
       drainingChannels = /* @__PURE__ */ new Map();
       sessionExitListeners = /* @__PURE__ */ new Set();
+      sessionRenamedListeners = /* @__PURE__ */ new Set();
       owner = /* @__PURE__ */ Symbol("MirrorService control-mode owner");
       disposed = false;
       constructor(opts = {}) {
@@ -47427,6 +47432,12 @@ var init_mirror_service = __esm({
         this.sessionExitListeners.add(listener);
         return () => this.sessionExitListeners.delete(listener);
       }
+      /** Told the old name of a session that tmux renamed while a channel holds it. */
+      onSessionRenamed(listener) {
+        if (this.disposed) throw new Error("MirrorService is disposed");
+        this.sessionRenamedListeners.add(listener);
+        return () => this.sessionRenamedListeners.delete(listener);
+      }
       /** Fall-behind telemetry for an ACTIVE session channel; null when no
        *  channel is running for the session. */
       ageTelemetry(session) {
@@ -47483,6 +47494,7 @@ var init_mirror_service = __esm({
         this.ownershipRetry = null;
         this.registeredWindows?.dispose();
         this.sessionExitListeners.clear();
+        this.sessionRenamedListeners.clear();
         const entries = [...this.channels.values()];
         this.channels.clear();
         await Promise.allSettled(
@@ -47539,6 +47551,10 @@ var init_mirror_service = __esm({
                   current: this.channelSessions.has(channel)
                 });
                 if (this.channelSessions.has(channel)) this.invalidateRegisteredWindows();
+              },
+              onSessionRenamed: () => {
+                if (this.channelSessions.has(channel))
+                  for (const listener of this.sessionRenamedListeners) listener(session);
               },
               ownedViewer,
               createIo: (handlers) => this.opts.createIo?.(session, handlers) ?? new MirrorControlChannel({
@@ -73533,6 +73549,7 @@ var init_registry2 = __esm({
       #trustedInventoryTokens = /* @__PURE__ */ new WeakMap();
       #executionHandles = /* @__PURE__ */ new WeakMap();
       #stopExitObserver;
+      #stopRenameObserver;
       #disposed = false;
       #disposePromise = null;
       constructor(options) {
@@ -73665,6 +73682,9 @@ var init_registry2 = __esm({
         this.#nativeGeometryHysteresisMs = options.nativeGeometryHysteresisMs;
         this.#stopExitObserver = this.#mirror.onSessionExit((session) => {
           this.#sessions.get(session)?.noteControlExit();
+        });
+        this.#stopRenameObserver = this.#mirror.onSessionRenamed((session) => {
+          void this.retireSession(session).catch(() => void 0);
         });
       }
       connect(session, surface, clientId) {
@@ -74133,6 +74153,7 @@ var init_registry2 = __esm({
         if (!this.#disposePromise) {
           this.#disposed = true;
           this.#stopExitObserver();
+          this.#stopRenameObserver();
           this.#disposePromise = (async () => {
             await this.#semanticMutations?.dispose();
             const runtimes = [...this.#sessions.values()];
@@ -75054,6 +75075,7 @@ var init_registry2 = __esm({
       #subscriptions = /* @__PURE__ */ new Set();
       #replicaSubscriptions = /* @__PURE__ */ new Set();
       #deliveryConnections = /* @__PURE__ */ new Set();
+      #closedListeners = /* @__PURE__ */ new Set();
       #closed = false;
       controllerRole() {
         this.#assertOpen();
@@ -75231,9 +75253,16 @@ var init_registry2 = __esm({
           deliveryConnections: this.#deliveryConnections.size
         });
       }
+      onClosed(listener) {
+        this.#assertOpen();
+        this.#closedListeners.add(listener);
+        return () => this.#closedListeners.delete(listener);
+      }
       async close() {
         if (this.#closed) return;
         this.#closed = true;
+        const closedListeners = [...this.#closedListeners];
+        this.#closedListeners.clear();
         const subscriptions = [...this.#subscriptions];
         const replicaSubscriptions = [...this.#replicaSubscriptions];
         const deliveryConnections = [...this.#deliveryConnections];
@@ -75241,6 +75270,7 @@ var init_registry2 = __esm({
         this.#replicaSubscriptions.clear();
         this.#deliveryConnections.clear();
         this.#runtime.release(this);
+        for (const listener of closedListeners) listener();
         const mirrorResults = await Promise.allSettled(
           subscriptions.map((subscription) => subscription.close())
         );
@@ -75408,6 +75438,11 @@ var init_transport_binding = __esm({
       onAuthoritySnapshot(listener) {
         this.#assertOpen();
         return this.#shared.consumer.onAuthoritySnapshot(listener);
+      }
+      /** Told when the daemon drops the session under this transport. */
+      onSessionDropped(listener) {
+        this.#assertOpen();
+        return this.#shared.consumer.onClosed?.(listener) ?? (() => void 0);
       }
       updatePresence(state) {
         this.#assertOpen();
@@ -82335,7 +82370,7 @@ function manyPaneAtOpen(descriptor, panes, currentWindow) {
     ])
   );
 }
-var PANE_STREAM_MAX_REDEMPTION_BYTES, PANE_STREAM_MAX_CONTROL_BYTES, PANE_STREAM_DAEMON_SHUTDOWN_CLOSE, PANE_STREAM_OWNER_RETIRED_CLOSE, PANE_STREAM_DAEMON_RESTARTING_CLOSE, PANE_STREAM_MAX_REDEMPTION_MS, WS_OPEN3, CANONICAL_KEY_INPUT_FRAME_PREFIX, CANONICAL_TEXT_INPUT_FRAME_PREFIX, SEMANTIC_BACKEND_REFUSALS, TYPE_FIRST_INPUT_FRAME_PREFIX, TicketPattern3, BindingIdSchemaZ4, PaneStreamAdmissionError, PaneStreamAdmissionCoordinator, PreAuthAdmission2, PANE_STREAM_TOPOLOGY_SETTLE_MS, PANE_STREAM_OPEN_RETRY_DELAYS_MS, PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS, PANE_STREAM_PANE_REOPEN_DELAYS_MS, PANE_STREAM_PANE_BACKLOG_DEADLINE_MS, PANE_REOPEN_STREAK_RESET_MS, PANE_STREAM_OWNERSHIP_WAIT_MS, PANE_STREAM_OWNERSHIP_HELD_FRAMES, GRAPHICS_MAX_QUEUED_DIGESTS, GRAPHICS_SEND_WINDOW_BYTES, PaneStreamLiveConnection;
+var PANE_STREAM_MAX_REDEMPTION_BYTES, PANE_STREAM_MAX_CONTROL_BYTES, PANE_STREAM_DAEMON_SHUTDOWN_CLOSE, PANE_STREAM_OWNER_RETIRED_CLOSE, PANE_STREAM_DAEMON_RESTARTING_CLOSE, PANE_STREAM_MAX_REDEMPTION_MS, WS_OPEN3, SESSION_DROPPED_GRACE_MS, CANONICAL_KEY_INPUT_FRAME_PREFIX, CANONICAL_TEXT_INPUT_FRAME_PREFIX, SEMANTIC_BACKEND_REFUSALS, TYPE_FIRST_INPUT_FRAME_PREFIX, TicketPattern3, BindingIdSchemaZ4, PaneStreamAdmissionError, PaneStreamAdmissionCoordinator, PreAuthAdmission2, PANE_STREAM_TOPOLOGY_SETTLE_MS, PANE_STREAM_OPEN_RETRY_DELAYS_MS, PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS, PANE_STREAM_PANE_REOPEN_DELAYS_MS, PANE_STREAM_PANE_BACKLOG_DEADLINE_MS, PANE_REOPEN_STREAK_RESET_MS, PANE_STREAM_OWNERSHIP_WAIT_MS, PANE_STREAM_OWNERSHIP_HELD_FRAMES, GRAPHICS_MAX_QUEUED_DIGESTS, GRAPHICS_SEND_WINDOW_BYTES, PaneStreamLiveConnection;
 var init_pane_stream_websocket = __esm({
   "packages/daemon/src/terminal/pane-stream/pane-stream-websocket.ts"() {
     "use strict";
@@ -82370,6 +82405,7 @@ var init_pane_stream_websocket = __esm({
     });
     PANE_STREAM_MAX_REDEMPTION_MS = 1e3;
     WS_OPEN3 = 1;
+    SESSION_DROPPED_GRACE_MS = 100;
     CANONICAL_KEY_INPUT_FRAME_PREFIX = Buffer.from('{"kind":"key",', "utf8");
     CANONICAL_TEXT_INPUT_FRAME_PREFIX = Buffer.from('{"kind":"text",', "utf8");
     SEMANTIC_BACKEND_REFUSALS = /* @__PURE__ */ new Set([
@@ -83081,6 +83117,7 @@ var init_pane_stream_websocket = __esm({
       #heldInput = null;
       #releasePromise = null;
       #stopAuthoritySnapshots = null;
+      #stopSessionDropped = null;
       #sharedClockOriginMicros = null;
       #diagnosticFirstSeedObserved = false;
       #diagnosticLifecycleStages;
@@ -83214,6 +83251,12 @@ var init_pane_stream_websocket = __esm({
         this.#stopAuthoritySnapshots = this.#sessionRuntimeBinding?.onAuthoritySnapshot?.(
           (snapshot2) => this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot2) : void 0
         ) ?? null;
+        this.#stopSessionDropped = this.#sessionRuntimeBinding?.onSessionDropped?.(() => {
+          this.#stopSessionDropped = this.#schedule(
+            () => this.#fail("session-dropped"),
+            SESSION_DROPPED_GRACE_MS
+          );
+        }) ?? null;
         if (!this.#descriptor.terminalDelivery) this.#observeSurfaceDemand(this.#descriptor.panes);
         this.#inBackground(this.#subscribeAll());
       }
@@ -83282,6 +83325,8 @@ var init_pane_stream_websocket = __esm({
         this.#socket.off("error", this.#onSocketClose);
         this.#stopAuthoritySnapshots?.();
         this.#stopAuthoritySnapshots = null;
+        this.#stopSessionDropped?.();
+        this.#stopSessionDropped = null;
         const closures = [];
         this.#localLeases.clear();
         if (this.#localImages)

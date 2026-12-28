@@ -500,6 +500,8 @@ function harness(
     ownershipWaitMs?: number;
     /** What the session runtime does with a presence frame. */
     onPresence?: () => void;
+    /** Receives what the daemon calls when it drops the session. */
+    onSessionDropped?: (drop: () => void) => void;
   } = {},
 ) {
   const mirror = new FakeMirror(options.panes ?? ["pane.editor", "pane.shell"]);
@@ -599,6 +601,10 @@ function harness(
         deliveryRequestId: descriptor.requestId,
         authoritySnapshot,
         activateLegacyAuthority,
+        onSessionDropped: (drop: () => void) => {
+          options.onSessionDropped?.(drop);
+          return () => undefined;
+        },
         updatePresence: () => {
           options.onPresence?.();
           authorityRevision += 1;
@@ -7321,6 +7327,20 @@ describe("input while registered-window ownership is read again", () => {
       expect(other.socket.closed).toBeNull();
     },
   );
+
+  it("ends a quiet stream when the daemon drops its session (#1170)", async () => {
+    const drops: (() => void)[] = [];
+    const h = harness({ onSessionDropped: (drop) => drops.push(drop) });
+    const { socket } = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+    const gone = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+    for (const drop of drops) drop();
+    // The panes of a closed session end its stream first, and say why.
+    expect(socket.closed).toBeNull();
+    gone.socket.close(1000, "panes-closed");
+    h.scheduler.runDue();
+    expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" });
+    expect(gone.socket.closed).toEqual({ code: 1000, reason: "panes-closed" });
+  });
 
   it("does not let a release overtake a held request (review of #394, P1)", async () => {
     const h = harness();
