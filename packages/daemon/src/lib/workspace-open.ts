@@ -45,11 +45,12 @@ const SESSION_FORMAT = [
   `#{${SESSION_WORKSPACE_OPTION}}`,
   `#{${SESSION_OPERATION_OPTION}}`,
 ].join("\t");
+// No names: a person may rename the window and the pane, and still opens the
+// same workspace.
 const PANE_FORMAT = [
   "#{session_name}",
   "#{session_id}",
   "#{window_id}",
-  "#{window_name}",
   "#{window_panes}",
   "#{session_windows}",
   "#{pane_id}",
@@ -57,7 +58,6 @@ const PANE_FORMAT = [
   `#{${SEMANTIC_WINDOW_OPTION}}`,
   "#{@ide_type}",
   "#{@ide_role}",
-  "#{@ide_name}",
 ].join("\t");
 
 export type WorkspaceOpenErrorCode =
@@ -148,7 +148,6 @@ interface PaneRecord {
   readonly sessionName: string;
   readonly sessionId: string;
   readonly windowId: string;
-  readonly windowName: string;
   readonly windowPaneCount: number;
   readonly sessionWindowCount: number;
   readonly paneId: string;
@@ -156,7 +155,6 @@ interface PaneRecord {
   readonly semanticWindowId: string;
   readonly type: string;
   readonly role: string;
-  readonly name: string;
 }
 
 interface SuccessfulOperation {
@@ -332,13 +330,13 @@ function parsePaneRecords(output: string): PaneRecord[] {
   const records: PaneRecord[] = [];
   for (const line of normalized.split("\n")) {
     const fields = line.split("\t");
-    const windowPaneCount = positiveInteger(fields[4] ?? "");
-    const sessionWindowCount = positiveInteger(fields[5] ?? "");
+    const windowPaneCount = positiveInteger(fields[3] ?? "");
+    const sessionWindowCount = positiveInteger(fields[4] ?? "");
     if (
-      fields.length !== 12 ||
+      fields.length !== 10 ||
       !/^\$[0-9]+$/u.test(fields[1]!) ||
       !/^@[0-9]+$/u.test(fields[2]!) ||
-      !/^%[0-9]+$/u.test(fields[6]!) ||
+      !/^%[0-9]+$/u.test(fields[5]!) ||
       windowPaneCount === null ||
       sessionWindowCount === null
     ) {
@@ -350,15 +348,13 @@ function parsePaneRecords(output: string): PaneRecord[] {
       sessionName: fields[0]!,
       sessionId: fields[1]!,
       windowId: fields[2]!,
-      windowName: fields[3]!,
       windowPaneCount,
       sessionWindowCount,
-      paneId: fields[6]!,
-      semanticPaneId: fields[7]!,
-      semanticWindowId: fields[8]!,
-      type: fields[9]!,
-      role: fields[10]!,
-      name: fields[11]!,
+      paneId: fields[5]!,
+      semanticPaneId: fields[6]!,
+      semanticWindowId: fields[7]!,
+      type: fields[8]!,
+      role: fields[9]!,
     });
   }
   return records;
@@ -647,7 +643,9 @@ export class WorkspaceOpenAuthority {
       const args = ["list-panes", "-s", "-t", session.sessionId, "-F", PANE_FORMAT] as const;
       const before = boundedTmuxOutput(this.#runTmux(args));
       const after = boundedTmuxOutput(this.#runTmux(args));
-      if (before !== after) {
+      // A window that moved to another place in the session is still there.
+      const listed = (inventory: string) => inventory.split("\n").sort().join("\n");
+      if (listed(before) !== listed(after)) {
         throw new WorkspaceOpenError("workspace_resource_changed", {
           workspaceName: identity.workspaceName,
           reason: "tmux_pane_inventory_changed_during_proof",
@@ -714,7 +712,6 @@ export class WorkspaceOpenAuthority {
           rows.some(
             (row) =>
               row.windowPaneCount !== rows.length ||
-              row.windowName !== rows[0]!.windowName ||
               row.semanticWindowId !== rows[0]!.semanticWindowId,
           ),
       )
@@ -743,10 +740,8 @@ export class WorkspaceOpenAuthority {
     const initial = initialRows[0]!;
     if (
       initial.semanticPaneId !== identity.initialPaneId ||
-      initial.windowName !== "Terminal" ||
       initial.type !== "shell" ||
-      initial.role !== "shell" ||
-      initial.name !== "Terminal"
+      initial.role !== "shell"
     ) {
       throw new WorkspaceOpenError("workspace_resource_changed", {
         workspaceName: identity.workspaceName,

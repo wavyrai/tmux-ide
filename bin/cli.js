@@ -45207,7 +45207,7 @@ function parseScanPanes(output) {
   const panes = [];
   for (const line of normalized.split("\n")) {
     const fields = line.split(FIELD);
-    if (fields.length !== 18 || fields[17] !== SENTINEL || !/^\$[0-9]+$/u.test(fields[0]) || !/^@[0-9]+$/u.test(fields[1]) || !/^%[0-9]+$/u.test(fields[5])) {
+    if (fields.length !== 17 || fields[16] !== SENTINEL || !/^\$[0-9]+$/u.test(fields[0]) || !/^@[0-9]+$/u.test(fields[1]) || !/^%[0-9]+$/u.test(fields[4])) {
       throw new WorkspacePromotionError("promotion_verification_failed", {
         reason: "invalid_tmux_pane_inventory"
       });
@@ -45215,21 +45215,33 @@ function parseScanPanes(output) {
     panes.push({
       sessionId: fields[0],
       windowId: fields[1],
-      paneId: fields[5],
-      active: fields[6] === "1",
-      currentPath: fields[7],
-      currentCommand: fields[8],
-      semanticPaneId: fields[9],
-      semanticWindowId: fields[10],
-      ideType: fields[11],
-      ideRole: fields[12],
-      ideName: fields[13],
-      agentStateRaw: fields[14],
-      agentStatusTextRaw: fields[15],
-      agentDisplayNameRaw: fields[16]
+      paneId: fields[4],
+      active: fields[5] === "1",
+      currentPath: fields[6],
+      currentCommand: fields[7],
+      semanticPaneId: fields[8],
+      semanticWindowId: fields[9],
+      ideType: fields[10],
+      ideRole: fields[11],
+      ideName: fields[12],
+      agentStateRaw: fields[13],
+      agentStatusTextRaw: fields[14],
+      agentDisplayNameRaw: fields[15]
     });
   }
   return panes;
+}
+function paneIdentities2(panes) {
+  const identities = panes.map(
+    (pane) => JSON.stringify([
+      pane.sessionId,
+      pane.windowId,
+      pane.paneId,
+      pane.semanticPaneId,
+      pane.semanticWindowId
+    ])
+  );
+  return [...new Set(identities)].sort().join("\n");
 }
 function parseVerifyPanes(output) {
   const normalized = boundedTmuxOutput(output);
@@ -45237,9 +45249,9 @@ function parseVerifyPanes(output) {
   const panes = [];
   for (const line of normalized.split("\n")) {
     const fields = line.split(FIELD);
-    const windowPaneCount = positiveInteger2(fields[3] ?? "");
-    const sessionWindowCount = positiveInteger2(fields[4] ?? "");
-    if (fields.length !== 10 || fields[9] !== SENTINEL || !/^(0|[1-9][0-9]*)$/u.test(fields[8]) || !Number.isSafeInteger(Number(fields[8])) || !/^\$[0-9]+$/u.test(fields[0]) || !/^@[0-9]+$/u.test(fields[1]) || !/^%[0-9]+$/u.test(fields[5]) || windowPaneCount === null || sessionWindowCount === null) {
+    const windowPaneCount = positiveInteger2(fields[2] ?? "");
+    const sessionWindowCount = positiveInteger2(fields[3] ?? "");
+    if (fields.length !== 9 || fields[8] !== SENTINEL || !/^(0|[1-9][0-9]*)$/u.test(fields[7]) || !Number.isSafeInteger(Number(fields[7])) || !/^\$[0-9]+$/u.test(fields[0]) || !/^@[0-9]+$/u.test(fields[1]) || !/^%[0-9]+$/u.test(fields[4]) || windowPaneCount === null || sessionWindowCount === null) {
       throw new WorkspacePromotionError("promotion_verification_failed", {
         reason: "invalid_tmux_pane_inventory"
       });
@@ -45247,13 +45259,12 @@ function parseVerifyPanes(output) {
     panes.push({
       sessionId: fields[0],
       windowId: fields[1],
-      windowName: fields[2],
       windowPaneCount,
       sessionWindowCount,
-      paneId: fields[5],
-      semanticPaneId: fields[6],
-      semanticWindowId: fields[7],
-      windowIndex: Number(fields[8])
+      paneId: fields[4],
+      semanticPaneId: fields[5],
+      semanticWindowId: fields[6],
+      windowIndex: Number(fields[7])
     });
   }
   return panes;
@@ -45281,7 +45292,6 @@ var init_workspace_promotion_inventory = __esm({
     PANE_SCAN_FORMAT = [
       "#{session_id}",
       "#{window_id}",
-      "#{window_name}",
       "#{window_panes}",
       "#{session_windows}",
       "#{pane_id}",
@@ -45301,7 +45311,6 @@ var init_workspace_promotion_inventory = __esm({
     PANE_VERIFY_FORMAT = [
       "#{session_id}",
       "#{window_id}",
-      "#{window_name}",
       "#{window_panes}",
       "#{session_windows}",
       "#{pane_id}",
@@ -45514,9 +45523,7 @@ var init_workspace_promotion2 = __esm({
               workspaceName: alreadyRegistered.name,
               sessionName: session.sessionName
             };
-            const { stamped } = await this.#stampPaneInventory(request3, session, registeredIdentity);
-            this.#assertActive(request3.operationId);
-            await this.#verifyPromotedInventory(session.sessionId, registeredIdentity, stamped);
+            await this.#stampAndProve(request3, session, registeredIdentity);
             await this.#publishFleetEnrollment(request3, session, registeredIdentity);
             return this.#succeed(request3, fingerprint3, alreadyRegistered.name, session.sessionName, {
               replayed: true
@@ -45524,20 +45531,13 @@ var init_workspace_promotion2 = __esm({
           }
           const identity4 = alreadyRegistered ? { workspaceName: alreadyRegistered.name, sessionName: session.sessionName } : derivePromotionIdentity(session.sessionName);
           this.#assertConflictFreeIdentity(identity4);
-          let canonicalRoot;
-          for (let attempt = 1; ; attempt += 1) {
-            const stamp = await this.#stampSession(request3, session, identity4);
-            canonicalRoot = stamp.canonicalRoot;
-            this.#assertActive(request3.operationId);
-            try {
-              await this.#verifyPromotedInventory(session.sessionId, identity4, stamp.stamped);
-              break;
-            } catch (error) {
-              if (attempt >= PROMOTION_PROOF_ATTEMPTS || !(error instanceof WorkspacePromotionError) || error.context.reason !== "inventory_changed_during_proof")
-                throw error;
-              this.#assertActive(request3.operationId);
-            }
-          }
+          const scanned = await this.#stampAndProve(request3, session, identity4, [
+            [SESSION_OPERATION_OPTION, request3.operationId],
+            [SESSION_WORKSPACE_OPTION, identity4.workspaceName],
+            [SESSION_PROMOTED_MARKER_OPTION, "1"]
+          ]);
+          const canonicalRoot = await this.#resolveProjectDir(session, scanned);
+          this.#assertActive(request3.operationId);
           await this.#publishFleetEnrollment(request3, session, identity4);
           const discovered = this.#registeredSession(session.sessionName);
           if (discovered) {
@@ -45691,19 +45691,30 @@ var init_workspace_promotion2 = __esm({
         }
       }
       /**
-       * Stamp the session in place — additive, never overwriting a valid pane stamp
-       * — and return the canonical project dir captured from its active pane, with
-       * the inventory as it stood right after the last stamp. Every `set-option`
-       * failure maps to `stamp_failed`; the caller has not yet touched the
+       * Stamp the session in place and prove that every pane carries its stamp.
+       * Another tmux client may split or close a pane meanwhile (an agent does it
+       * all day). The proof then cannot hold: stamp what is there now and prove
+       * again, a bounded number of times. The caller has not yet touched the
        * registry, so a failure here leaves the session harmless.
        */
-      async #stampSession(request3, session, identity4) {
-        const { scanned, stamped } = await this.#stampPaneInventory(request3, session, identity4, [
-          [SESSION_OPERATION_OPTION, request3.operationId],
-          [SESSION_WORKSPACE_OPTION, identity4.workspaceName],
-          [SESSION_PROMOTED_MARKER_OPTION, "1"]
-        ]);
-        return { canonicalRoot: await this.#resolveProjectDir(session, scanned), stamped };
+      async #stampAndProve(request3, session, identity4, sessionOptions = []) {
+        for (let attempt = 1; ; attempt += 1) {
+          const { scanned, stamped } = await this.#stampPaneInventory(
+            request3,
+            session,
+            identity4,
+            sessionOptions
+          );
+          this.#assertActive(request3.operationId);
+          try {
+            await this.#verifyPromotedInventory(session.sessionId, identity4, stamped);
+            return scanned;
+          } catch (error) {
+            if (attempt >= PROMOTION_PROOF_ATTEMPTS || !(error instanceof WorkspacePromotionError) || error.context.reason !== "inventory_changed_during_proof")
+              throw error;
+            this.#assertActive(request3.operationId);
+          }
+        }
       }
       /**
        * Stamp every pane and window of the session — additive, never overwriting a
@@ -45738,7 +45749,7 @@ var init_workspace_promotion2 = __esm({
         const uniqueScan = /* @__PURE__ */ new Map();
         for (const pane of scanned) {
           const previous = uniqueScan.get(pane.paneId);
-          if (previous && JSON.stringify(previous) !== JSON.stringify(pane)) {
+          if (previous && (previous.windowId !== pane.windowId || previous.semanticPaneId !== pane.semanticPaneId || previous.semanticWindowId !== pane.semanticWindowId)) {
             throw new WorkspacePromotionError("promotion_verification_failed", {
               reason: "inconsistent_tmux_topology"
             });
@@ -45860,16 +45871,15 @@ var init_workspace_promotion2 = __esm({
       async #verifyPromotedInventory(sessionId, identity4, stamped) {
         let panes;
         try {
-          const before = boundedTmuxOutput(stamped);
-          const after = boundedTmuxOutput(
+          const before = parseVerifyPanes(stamped);
+          panes = parseVerifyPanes(
             await this.#server.runTmux(verifyInventoryArgs(sessionId), { inventory: true })
           );
-          if (before !== after) {
+          if (paneIdentities2(before) !== paneIdentities2(panes)) {
             throw new WorkspacePromotionError("promotion_verification_failed", {
               reason: "inventory_changed_during_proof"
             });
           }
-          panes = parseVerifyPanes(after);
         } catch (error) {
           if (error instanceof WorkspacePromotionError) throw error;
           if (this.#io.isMissingTmuxTarget(error)) {
@@ -45932,7 +45942,7 @@ var init_workspace_promotion2 = __esm({
         const sessionWindowCount = panes[0].sessionWindowCount;
         if (links.size !== sessionWindowCount || panes.some((pane) => pane.sessionWindowCount !== sessionWindowCount) || [...links.values(), ...backings.values()].some(
           (rows) => rows.length !== rows[0].windowPaneCount || rows.some(
-            (row) => row.windowPaneCount !== rows.length || row.windowName !== rows[0].windowName || row.semanticWindowId !== rows[0].semanticWindowId
+            (row) => row.windowPaneCount !== rows.length || row.semanticWindowId !== rows[0].semanticWindowId
           )
         )) {
           throw new WorkspacePromotionError("promotion_verification_failed", {
@@ -93423,6 +93433,8 @@ function failure(c, error) {
     route: c.req.routePath,
     errorName: error instanceof Error ? error.name : typeof error,
     ...typeof code2 === "string" ? { errorCode: code2.slice(0, 80) } : {},
+    // One of this daemon's own fixed words, never a name or a path.
+    ...error instanceof WorkspacePromotionError && error.context.reason ? { reason: error.context.reason } : {},
     error: (error instanceof Error ? error.message : String(error)).slice(0, 300)
   });
   if (error instanceof PanesUnavailableError)
@@ -94042,6 +94054,7 @@ var init_tmux_servers = __esm({
     init_session_favicon();
     init_workspace_multiplexer_verbs();
     init_workspace_pane_creation2();
+    init_workspace_promotion_inventory();
     init_owner_authority();
     init_log();
     init_fleet_facts_trigger();
@@ -95662,9 +95675,9 @@ function parsePaneRecords(output) {
   const records = [];
   for (const line of normalized.split("\n")) {
     const fields = line.split("	");
-    const windowPaneCount = positiveInteger4(fields[4] ?? "");
-    const sessionWindowCount = positiveInteger4(fields[5] ?? "");
-    if (fields.length !== 12 || !/^\$[0-9]+$/u.test(fields[1]) || !/^@[0-9]+$/u.test(fields[2]) || !/^%[0-9]+$/u.test(fields[6]) || windowPaneCount === null || sessionWindowCount === null) {
+    const windowPaneCount = positiveInteger4(fields[3] ?? "");
+    const sessionWindowCount = positiveInteger4(fields[4] ?? "");
+    if (fields.length !== 10 || !/^\$[0-9]+$/u.test(fields[1]) || !/^@[0-9]+$/u.test(fields[2]) || !/^%[0-9]+$/u.test(fields[5]) || windowPaneCount === null || sessionWindowCount === null) {
       throw new WorkspaceOpenError("workspace_resource_changed", {
         reason: "invalid_tmux_pane_inventory"
       });
@@ -95673,15 +95686,13 @@ function parsePaneRecords(output) {
       sessionName: fields[0],
       sessionId: fields[1],
       windowId: fields[2],
-      windowName: fields[3],
       windowPaneCount,
       sessionWindowCount,
-      paneId: fields[6],
-      semanticPaneId: fields[7],
-      semanticWindowId: fields[8],
-      type: fields[9],
-      role: fields[10],
-      name: fields[11]
+      paneId: fields[5],
+      semanticPaneId: fields[6],
+      semanticWindowId: fields[7],
+      type: fields[8],
+      role: fields[9]
     });
   }
   return records;
@@ -95726,15 +95737,13 @@ var init_workspace_open2 = __esm({
       "#{session_name}",
       "#{session_id}",
       "#{window_id}",
-      "#{window_name}",
       "#{window_panes}",
       "#{session_windows}",
       "#{pane_id}",
       `#{${SEMANTIC_PANE_OPTION4}}`,
       `#{${SEMANTIC_WINDOW_OPTION3}}`,
       "#{@ide_type}",
-      "#{@ide_role}",
-      "#{@ide_name}"
+      "#{@ide_role}"
     ].join("	");
     ERROR_MESSAGES6 = {
       daemon_instance_mismatch: "The daemon generation changed before the workspace was opened.",
@@ -95995,7 +96004,8 @@ var init_workspace_open2 = __esm({
           const args = ["list-panes", "-s", "-t", session.sessionId, "-F", PANE_FORMAT2];
           const before = boundedTmuxOutput2(this.#runTmux(args));
           const after = boundedTmuxOutput2(this.#runTmux(args));
-          if (before !== after) {
+          const listed = (inventory) => inventory.split("\n").sort().join("\n");
+          if (listed(before) !== listed(after)) {
             throw new WorkspaceOpenError("workspace_resource_changed", {
               workspaceName: identity4.workspaceName,
               reason: "tmux_pane_inventory_changed_during_proof"
@@ -96044,7 +96054,7 @@ var init_workspace_open2 = __esm({
         const sessionWindowCount = panes[0].sessionWindowCount;
         if (windows.size !== sessionWindowCount || panes.some((pane) => pane.sessionWindowCount !== sessionWindowCount) || [...windows.values()].some(
           (rows) => rows.length !== rows[0].windowPaneCount || rows.some(
-            (row) => row.windowPaneCount !== rows.length || row.windowName !== rows[0].windowName || row.semanticWindowId !== rows[0].semanticWindowId
+            (row) => row.windowPaneCount !== rows.length || row.semanticWindowId !== rows[0].semanticWindowId
           )
         )) {
           throw new WorkspaceOpenError("workspace_resource_changed", {
@@ -96063,7 +96073,7 @@ var init_workspace_open2 = __esm({
           });
         }
         const initial = initialRows[0];
-        if (initial.semanticPaneId !== identity4.initialPaneId || initial.windowName !== "Terminal" || initial.type !== "shell" || initial.role !== "shell" || initial.name !== "Terminal") {
+        if (initial.semanticPaneId !== identity4.initialPaneId || initial.type !== "shell" || initial.role !== "shell") {
           throw new WorkspaceOpenError("workspace_resource_changed", {
             workspaceName: identity4.workspaceName,
             reason: "initial_pane_metadata_changed"
@@ -107030,7 +107040,7 @@ function collectPaneStartupPlan(rows, paneMap, firstPanesOfRows, dir) {
   let focusPane = paneMap[0][0];
   const paneActions = [];
   const diagnostics = [];
-  const paneIdentities2 = assignPaneIdentities(rows, diagnostics);
+  const paneIdentities3 = assignPaneIdentities(rows, diagnostics);
   for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
     const row = rows[rowIdx];
     const panes = row.panes ?? [];
@@ -107057,7 +107067,7 @@ function collectPaneStartupPlan(rows, paneMap, firstPanesOfRows, dir) {
       }
       const action = {
         targetPane: tmuxPane,
-        semanticPaneId: paneIdentities2[rowIdx][paneIdx],
+        semanticPaneId: paneIdentities3[rowIdx][paneIdx],
         title: pane.title ?? null,
         chdir: null,
         exports: [],

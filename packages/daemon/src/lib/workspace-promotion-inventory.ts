@@ -37,7 +37,6 @@ export const SESSION_FORMAT = [
 export const PANE_SCAN_FORMAT = [
   "#{session_id}",
   "#{window_id}",
-  "#{window_name}",
   "#{window_panes}",
   "#{session_windows}",
   "#{pane_id}",
@@ -55,10 +54,14 @@ export const PANE_SCAN_FORMAT = [
   SENTINEL,
 ].join(FIELD);
 
+/**
+ * What says which panes these are, and nothing else. A window's name is not
+ * asked for: tmux renames a window by itself just after its program starts, so
+ * the name changes while the session opens, and it holds what a user types.
+ */
 export const PANE_VERIFY_FORMAT = [
   "#{session_id}",
   "#{window_id}",
-  "#{window_name}",
   "#{window_panes}",
   "#{session_windows}",
   "#{pane_id}",
@@ -135,7 +138,6 @@ export interface VerifyPane {
   readonly windowIndex: number;
   readonly sessionId: string;
   readonly windowId: string;
-  readonly windowName: string;
   readonly windowPaneCount: number;
   readonly sessionWindowCount: number;
   readonly paneId: string;
@@ -184,11 +186,11 @@ export function parseScanPanes(output: string): ScanPane[] {
   for (const line of normalized.split("\n")) {
     const fields = line.split(FIELD);
     if (
-      fields.length !== 18 ||
-      fields[17] !== SENTINEL ||
+      fields.length !== 17 ||
+      fields[16] !== SENTINEL ||
       !/^\$[0-9]+$/u.test(fields[0]!) ||
       !/^@[0-9]+$/u.test(fields[1]!) ||
-      !/^%[0-9]+$/u.test(fields[5]!)
+      !/^%[0-9]+$/u.test(fields[4]!)
     ) {
       throw new WorkspacePromotionError("promotion_verification_failed", {
         reason: "invalid_tmux_pane_inventory",
@@ -197,21 +199,38 @@ export function parseScanPanes(output: string): ScanPane[] {
     panes.push({
       sessionId: fields[0]!,
       windowId: fields[1]!,
-      paneId: fields[5]!,
-      active: fields[6] === "1",
-      currentPath: fields[7]!,
-      currentCommand: fields[8]!,
-      semanticPaneId: fields[9]!,
-      semanticWindowId: fields[10]!,
-      ideType: fields[11]!,
-      ideRole: fields[12]!,
-      ideName: fields[13]!,
-      agentStateRaw: fields[14]!,
-      agentStatusTextRaw: fields[15]!,
-      agentDisplayNameRaw: fields[16]!,
+      paneId: fields[4]!,
+      active: fields[5] === "1",
+      currentPath: fields[6]!,
+      currentCommand: fields[7]!,
+      semanticPaneId: fields[8]!,
+      semanticWindowId: fields[9]!,
+      ideType: fields[10]!,
+      ideRole: fields[11]!,
+      ideName: fields[12]!,
+      agentStateRaw: fields[13]!,
+      agentStatusTextRaw: fields[14]!,
+      agentDisplayNameRaw: fields[15]!,
     });
   }
   return panes;
+}
+
+/**
+ * Which panes a listing holds, in no order: a window that only moved to
+ * another place in its session holds the same ones.
+ */
+export function paneIdentities(panes: readonly VerifyPane[]): string {
+  const identities = panes.map((pane) =>
+    JSON.stringify([
+      pane.sessionId,
+      pane.windowId,
+      pane.paneId,
+      pane.semanticPaneId,
+      pane.semanticWindowId,
+    ]),
+  );
+  return [...new Set(identities)].sort().join("\n");
 }
 
 export function parseVerifyPanes(output: string): VerifyPane[] {
@@ -220,16 +239,16 @@ export function parseVerifyPanes(output: string): VerifyPane[] {
   const panes: VerifyPane[] = [];
   for (const line of normalized.split("\n")) {
     const fields = line.split(FIELD);
-    const windowPaneCount = positiveInteger(fields[3] ?? "");
-    const sessionWindowCount = positiveInteger(fields[4] ?? "");
+    const windowPaneCount = positiveInteger(fields[2] ?? "");
+    const sessionWindowCount = positiveInteger(fields[3] ?? "");
     if (
-      fields.length !== 10 ||
-      fields[9] !== SENTINEL ||
-      !/^(0|[1-9][0-9]*)$/u.test(fields[8]!) ||
-      !Number.isSafeInteger(Number(fields[8])) ||
+      fields.length !== 9 ||
+      fields[8] !== SENTINEL ||
+      !/^(0|[1-9][0-9]*)$/u.test(fields[7]!) ||
+      !Number.isSafeInteger(Number(fields[7])) ||
       !/^\$[0-9]+$/u.test(fields[0]!) ||
       !/^@[0-9]+$/u.test(fields[1]!) ||
-      !/^%[0-9]+$/u.test(fields[5]!) ||
+      !/^%[0-9]+$/u.test(fields[4]!) ||
       windowPaneCount === null ||
       sessionWindowCount === null
     ) {
@@ -240,13 +259,12 @@ export function parseVerifyPanes(output: string): VerifyPane[] {
     panes.push({
       sessionId: fields[0]!,
       windowId: fields[1]!,
-      windowName: fields[2]!,
       windowPaneCount,
       sessionWindowCount,
-      paneId: fields[5]!,
-      semanticPaneId: fields[6]!,
-      semanticWindowId: fields[7]!,
-      windowIndex: Number(fields[8]),
+      paneId: fields[4]!,
+      semanticPaneId: fields[5]!,
+      semanticWindowId: fields[6]!,
+      windowIndex: Number(fields[7]),
     });
   }
   return panes;
