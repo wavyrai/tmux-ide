@@ -45,7 +45,7 @@ fn press(cx: &mut VisualTestContext, name: &'static str) {
 fn renames(sent: &Sent) -> Vec<(String, String)> {
     (sent.try_iter())
         .filter_map(|command| match command {
-            browser::Command::RenameSession { id, name } => Some((id, name)),
+            browser::Command::RenameSession { id, name, .. } => Some((id, name)),
             _ => None,
         })
         .collect()
@@ -153,7 +153,7 @@ fn escape_and_the_same_name_change_nothing(cx: &mut TestAppContext) {
 /// A click elsewhere keeps a good name and drops one that can't be used.
 #[gpui::test]
 fn a_click_elsewhere_saves_a_good_name_only(cx: &mut TestAppContext) {
-    for (name, saved) in [("release", 1), ("v2.1", 0)] {
+    for (name, saved) in [("release", 1), ("v2.1", 1), ("$x", 0)] {
         let (view, cx, sent) = window(cx);
         begin(&view, cx, Place::Home);
         cx.simulate_input(name);
@@ -167,7 +167,7 @@ fn a_click_elsewhere_saves_a_good_name_only(cx: &mut TestAppContext) {
 fn a_new_session_saves_the_name_that_is_typed(cx: &mut TestAppContext) {
     for place in [Place::Home, Place::Sidebar] {
         for button in ["home-new-local-session", "application-new-session"] {
-            for (name, saved) in [("release", true), ("v2.1", false)] {
+            for (name, saved) in [("release", true), ("$x", false)] {
                 let (view, cx, sent) = window(cx);
                 begin(&view, cx, place);
                 cx.simulate_input(name);
@@ -302,12 +302,11 @@ fn a_second_name_waits_for_the_first_answer(cx: &mut TestAppContext) {
             .is_some()
     );
 }
-/// Return ends a character that is still being composed, not the name.
-/// Someone else has the shown session open: it can't be renamed now, another
-/// session can.
+/// Someone else has the shown session open: whether that matters is up to the
+/// daemon, and the command says so. Of another session nobody knows it.
 #[gpui::test]
-fn a_session_that_is_open_elsewhere_too_is_not_renamed(cx: &mut TestAppContext) {
-    for (shown, sent_names) in [("fleet-a", 0), ("fleet-b", 1)] {
+fn a_session_that_is_open_elsewhere_too_is_sent_as_such(cx: &mut TestAppContext) {
+    for (shown, expected) in [("fleet-a", true), ("fleet-b", false)] {
         let (view, cx, sent) = window(cx);
         view.update(cx, |view, _| {
             view.browser_state.surface = browser::Surface::Workspace;
@@ -317,20 +316,34 @@ fn a_session_that_is_open_elsewhere_too_is_not_renamed(cx: &mut TestAppContext) 
         begin(&view, cx, Place::Sidebar);
         cx.simulate_input("release");
         cx.simulate_keystrokes("enter");
-        draw(cx);
-        assert_eq!(renames(&sent).len(), sent_names, "{shown}");
-        view.read_with(cx, |view, _| {
-            let why = match view.session_edit.as_ref().map(|e| &e.step) {
-                Some(Step::Name { refused, .. }) => {
-                    refused.as_ref().map(|(_, why)| why.to_string())
-                }
+        let elsewhere: Vec<_> = (sent.try_iter())
+            .filter_map(|command| match command {
+                browser::Command::RenameSession { elsewhere, .. } => Some(elsewhere),
                 _ => None,
-            };
-            let expected = (sent_names == 0).then(|| OPEN_ELSEWHERE.to_owned());
-            assert_eq!(why, expected);
-        });
+            })
+            .collect();
+        assert_eq!(elsewhere, [expected], "{shown}");
+        assert!(!editing(&view, cx));
     }
 }
+/// What tmux can't have in a name is a "-" the moment it is typed.
+#[gpui::test]
+fn a_dot_and_a_colon_become_a_dash_while_typing(cx: &mut TestAppContext) {
+    let (view, cx, sent) = window(cx);
+    begin(&view, cx, Place::Home);
+    cx.simulate_input("v2.1:b");
+    let typed = |view: &SnapshotView, cx: &App| match &view.session_edit {
+        Some(SessionEdit {
+            step: Step::Name { input, .. },
+            ..
+        }) => input.read(cx).text().to_owned(),
+        _ => panic!("no field"),
+    };
+    assert_eq!(view.read_with(cx, typed), "v2-1-b");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(renames(&sent), [("fleet-a".into(), "v2-1-b".into())]);
+}
+/// Return ends a character that is still being composed, not the name.
 #[gpui::test]
 fn a_name_that_is_being_composed_is_not_sent(cx: &mut TestAppContext) {
     let (view, cx, sent) = window(cx);

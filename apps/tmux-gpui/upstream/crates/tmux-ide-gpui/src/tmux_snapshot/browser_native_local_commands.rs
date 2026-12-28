@@ -105,7 +105,11 @@ impl Local {
                 self.fleet_session(request, selection)
             }
             Command::CreateSession { request, from } => self.new_session(request, from),
-            Command::RenameSession { id, name } => self.rename_session(id, name),
+            Command::RenameSession {
+                id,
+                name,
+                elsewhere,
+            } => self.rename_session(id, name, elsewhere),
             Command::NativeHistory {
                 id,
                 request,

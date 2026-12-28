@@ -323,6 +323,8 @@ pub(in crate::tmux_snapshot) enum Command {
     RenameSession {
         id: String,
         name: String,
+        /// Something that isn't this app has it open too.
+        elsewhere: bool,
     },
     #[serde(rename = "open-editor")]
     OpenEditor {

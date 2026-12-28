@@ -52,9 +52,14 @@ impl Window {
     }
     #[track_caller]
     fn rename(&self, id: &str, name: &str) -> RenamePhase {
+        self.rename_open(id, name, false)
+    }
+    #[track_caller]
+    fn rename_open(&self, id: &str, name: &str, elsewhere: bool) -> RenamePhase {
         self.send(Command::RenameSession {
             id: id.into(),
             name: name.into(),
+            elsewhere,
         });
         let answered = self.until("renamed", |state| {
             (state.session_rename.as_ref())
@@ -231,6 +236,7 @@ fn live_new_sessions_get_their_names_and_can_be_renamed() {
     window.send(Command::RenameSession {
         id: one.clone(),
         name: "Saved first".into(),
+        elsewhere: false,
     });
     window.click(18, &token(&state));
     let (beside, _, there) = window.opened(18);
@@ -393,5 +399,147 @@ fn live_names_that_are_taken_open_and_the_others_say_so() {
     assert_eq!(name.split('-').count(), 2, "{name}");
     eprintln!("in a folder without a name: {name}");
     std::fs::remove_dir(&folder).unwrap();
+    owner.shutdown().unwrap();
+}
+/// The app on another device, in its own process: it has the session "shared"
+/// open and types in it, and is back in it after each rename.
+#[test]
+#[ignore = "started by live_a_session_is_renamed_while_another_app_types_in_it"]
+fn live_another_app_has_it_open() {
+    let record = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap());
+    let steps = PathBuf::from(std::env::var_os("OTHER_APP_STEPS").unwrap());
+    let (bridge, owner) = start(record, Default::default()).unwrap();
+    let window = Window(bridge);
+    let home = window.home(1);
+    let rows = &home.fleet.as_ref().unwrap().groups[0].sessions;
+    let row = rows.iter().find(|s| s.name == "shared").unwrap();
+    window.send(Command::FleetSession {
+        request: 2,
+        selection: row.selection.clone().unwrap(),
+    });
+    window.until("open", |s| {
+        s.request == 2 && s.frame.is_some() && s.input_ready
+    });
+    std::fs::write(steps.join("open"), "").unwrap();
+    for name in std::env::var("OTHER_APP_NAMES")
+        .unwrap()
+        .split_terminator(',')
+    {
+        window.until(name, |state| {
+            state.reconnect_attempt.is_none()
+                && state
+                    .frame
+                    .as_ref()
+                    .is_some_and(|frame| text(frame).contains(&format!("marker-{name}")))
+        });
+        std::fs::write(steps.join(name), "").unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !steps.join("done").exists() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    owner.shutdown().unwrap();
+}
+/// A daemon that can, renames it, and both apps come back. A released one
+/// can't: the window says so and keeps its stream.
+#[test]
+#[ignore = "requires an owned scratch daemon and tmux server"]
+fn live_a_session_is_renamed_while_another_app_types_in_it() {
+    let record = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap());
+    let released = std::env::var_os("SMOKE_CLI").is_some_and(|cli| !cli.is_empty());
+    let (bridge, owner) = start(record, Default::default()).unwrap();
+    let window = Window(bridge);
+    let home = window.home(1);
+    window.click(2, &token(&home));
+    let (first, _, _) = window.opened(2);
+    let rows = |state: &State| state.fleet.as_ref().unwrap().groups[0].sessions.clone();
+    let home = rows(&window.home(3));
+    let id = home.iter().find(|s| s.name == first).unwrap().id.clone();
+    assert_eq!(window.rename(&id, "shared"), RenamePhase::Done);
+
+    let steps = std::env::temp_dir().join(format!("tmux-ide-steps-{}", std::process::id()));
+    std::fs::create_dir(&steps).unwrap();
+    let names = ["home", "open"];
+    let own = std::any::type_name_of_val(&live_another_app_has_it_open);
+    let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            own.split_once("::").unwrap().1,
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("OTHER_APP_STEPS", &steps)
+        .env(
+            "OTHER_APP_NAMES",
+            if released {
+                String::new()
+            } else {
+                names.map(|n| format!("by-{n}")).join(",")
+            },
+        )
+        .spawn()
+        .unwrap();
+    let reached = |step: &str| {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        while !steps.join(step).exists() {
+            assert!(Instant::now() < deadline, "the other app never: {step}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    reached("open");
+    let elsewhere =
+        || RenamePhase::Failed(crate::tmux_snapshot::session_edit::OPEN_ELSEWHERE.into());
+    let marked = |name: &str| {
+        let marker = format!("marker-{name}");
+        tmux(&["send-keys", "-t", &format!("={name}:"), &marker]);
+        reached(name);
+    };
+    // From Home, where nobody knows that it is open.
+    let answer = window.rename(&id, "by-home");
+    if released {
+        assert_eq!(answer, elsewhere());
+    } else {
+        assert_eq!(answer, RenamePhase::Done);
+        marked("by-home");
+    }
+    // And from a window that has it open.
+    let row = rows(&window.home(4))
+        .into_iter()
+        .find(|s| s.id == id)
+        .unwrap();
+    window.send(Command::FleetSession {
+        request: 5,
+        selection: row.selection.unwrap(),
+    });
+    window.until("open elsewhere", |s| {
+        s.request == 5 && s.frame.is_some() && s.open_elsewhere
+    });
+    let answer = window.rename_open(&id, "by-open", true);
+    if released {
+        assert_eq!(answer, elsewhere());
+        std::thread::sleep(Duration::from_millis(300));
+        window.send(Command::RenameSession {
+            id: "nothing".into(),
+            name: "x".into(),
+            elsewhere: false,
+        });
+        let state = window.until("the next answer", |s| {
+            s.session_rename.as_ref().is_some_and(|r| r.id == "nothing")
+        });
+        assert!(state.reconnect_attempt.is_none() && state.frame.is_some());
+    } else {
+        assert_eq!(answer, RenamePhase::Done);
+        window.until("back", |s| {
+            s.reconnect_attempt.is_none() && s.frame.is_some() && s.open_elsewhere
+        });
+        marked("by-open");
+    }
+    std::fs::write(steps.join("done"), "").unwrap();
+    assert!(other.wait().unwrap().success());
+    for step in ["open", "by-home", "by-open", "done"] {
+        std::fs::remove_file(steps.join(step)).ok();
+    }
+    std::fs::remove_dir(&steps).unwrap();
     owner.shutdown().unwrap();
 }

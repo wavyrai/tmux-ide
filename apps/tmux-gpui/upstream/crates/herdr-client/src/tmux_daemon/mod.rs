@@ -224,6 +224,9 @@ pub enum Error {
     ResourceFormat,
     #[error("Daemon owner request failed with HTTP {0}")]
     RequestStatus(u16),
+    /// A daemon that renames no session while something else works in it.
+    #[error("The session is open in another window or on another device")]
+    OpenElsewhere,
     #[error("The session shares windows with another tmux session")]
     SharesWindows,
     #[error("Selected tmux server generation is no longer current")]

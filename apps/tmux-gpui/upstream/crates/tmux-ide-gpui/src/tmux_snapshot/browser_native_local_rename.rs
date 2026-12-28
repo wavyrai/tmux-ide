@@ -19,11 +19,14 @@ pub(super) struct Gate {
 struct Running {
     /// `None` until this window has let go of the session.
     worker: Option<CatalogWorker>,
+    /// The daemon is asked whether it renames a session that is open
+    /// elsewhere. Until it says so every window keeps its stream.
+    asking: bool,
     source: CatalogSource,
     name: String,
     machine: String,
     target: Target,
-    _hold: session_let_go::Hold,
+    hold: Option<session_let_go::Hold>,
 }
 impl Gate {
     pub(super) fn busy(&self) -> bool {
@@ -34,29 +37,48 @@ impl Gate {
     }
 }
 const GONE: &str = "This session isn't there any more.";
+const OTHER_WINDOW: &str = "Another window is renaming it.";
 
 impl Local {
     /// `id` is the session's key in the published fleet.
-    pub(super) fn rename_session(&mut self, id: String, name: String) -> Result<(), Error> {
+    pub(super) fn rename_session(
+        &mut self,
+        id: String,
+        name: String,
+        elsewhere: bool,
+    ) -> Result<(), Error> {
         if self.sessions.renames.busy() {
             return Ok(());
         }
         let found = self.renamed_session(&id);
-        let hold = (found.as_ref()).map(|(_, t, _)| session_let_go::hold(&t.scope, &t.live));
-        let started = match (found, hold.flatten()) {
-            (Some((machine, target, source)), Some(hold)) => {
+        let started = match found {
+            Some((_, target, _)) if Self::renaming(&target) => {
+                RenamePhase::Failed(OTHER_WINDOW.into())
+            }
+            Some((machine, target, source)) => {
+                let mut worker = None;
+                let mut hold = None;
+                if elsewhere {
+                    let mut asked = CatalogWorker::spawn_source(source.clone())?;
+                    asked.submit(CatalogAction::RenamesWhileOpen {
+                        scope: target.scope.clone(),
+                    })?;
+                    worker = Some(asked);
+                } else {
+                    hold = session_let_go::hold(&target.scope, &target.live);
+                }
                 self.sessions.renames.running = Some(Running {
-                    worker: None,
+                    worker,
+                    asking: elsewhere,
                     source,
                     name: name.clone(),
                     machine,
                     target,
-                    _hold: hold,
+                    hold,
                 });
                 RenamePhase::Pending
             }
-            (Some(_), None) => RenamePhase::Failed("Another window is renaming it.".into()),
-            (None, _) => RenamePhase::Failed(GONE.into()),
+            None => RenamePhase::Failed(GONE.into()),
         };
         self.sessions.renames.outcome = Some(SessionRename {
             id,
@@ -117,9 +139,27 @@ impl Local {
             }
             return Ok(());
         };
-        let Some(answer) = worker.poll()? else {
+        let Some(mut answer) = worker.poll()? else {
             return Ok(());
         };
+        let mut taken = false;
+        if running.asking {
+            answer = match answer {
+                Ok(CatalogResult::RenamesWhileOpen(true)) => {
+                    let target = &running.target;
+                    running.hold = session_let_go::hold(&target.scope, &target.live);
+                    if running.hold.is_some() {
+                        running.asking = false;
+                        running.worker = None;
+                        return Ok(());
+                    }
+                    taken = true;
+                    Err(DaemonError::OpenElsewhere)
+                }
+                Ok(_) => Err(DaemonError::OpenElsewhere),
+                Err(error) => Err(error),
+            };
+        }
         let Some(Running {
             machine, target, ..
         }) = self.sessions.renames.running.take()
@@ -134,15 +174,18 @@ impl Local {
                 self.show_renamed(&machine, &target, &outcome.id, &outcome.name);
                 RenamePhase::Done
             }
+            Err(_) if taken => RenamePhase::Failed(OTHER_WINDOW.into()),
             Err(error) => {
                 eprintln!("tmux-ide: renaming a session failed: {error}");
                 RenamePhase::Failed(
                     match error {
                         DaemonError::ServerChanged => GONE,
                         DaemonError::ActionInput => "Use another name.",
-                        DaemonError::RequestStatus(409) => {
+                        DaemonError::OpenElsewhere => {
                             crate::tmux_snapshot::session_edit::OPEN_ELSEWHERE
                         }
+                        // It is busy, or the session is changing.
+                        DaemonError::RequestStatus(409) => "Try again.",
                         DaemonError::RequestStatus(_) => "Couldn't rename it. Is the name taken?",
                         _ => "The connection dropped. The name may have changed.",
                     }

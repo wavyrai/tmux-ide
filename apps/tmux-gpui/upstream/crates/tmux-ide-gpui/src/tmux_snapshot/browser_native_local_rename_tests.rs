@@ -77,7 +77,7 @@ fn a_renamed_session_shows_its_name_everywhere_at_once() {
 #[test]
 fn a_session_that_is_gone_is_not_renamed() {
     let (mut local, _events) = home();
-    (local.rename_session("other".into(), "release".into())).unwrap();
+    (local.rename_session("other".into(), "release".into(), false)).unwrap();
     assert_eq!(phase(&local), RenamePhase::Failed(GONE.into()));
 }
 fn opened(local: &Local) -> (String, Route) {
@@ -122,7 +122,7 @@ fn an_open_session_is_let_go_first_and_opened_again_after() {
     local.state.panes = vec![local.listed_pane("pane.one")];
     local.state.selected_pane = Some("pane.one".into());
     local.active = Some(route);
-    local.rename_session(id, "release".into()).unwrap();
+    local.rename_session(id, "release".into(), false).unwrap();
     assert_eq!(closed(&events), 0);
     local.rename_tick().unwrap();
     assert_eq!(closed(&events), 1);
@@ -148,11 +148,13 @@ fn every_window_lets_go_while_one_renames() {
     other.active = Some(route);
     other.let_go_tick().unwrap();
     assert!(other.active.is_some());
-    local.rename_session(id.clone(), "release".into()).unwrap();
+    local
+        .rename_session(id.clone(), "release".into(), false)
+        .unwrap();
     other.let_go_tick().unwrap();
     assert_eq!(closed(&events), 1);
     assert!(other.active.is_none());
-    other.rename_session(id, "mine".into()).unwrap();
+    other.rename_session(id, "mine".into(), false).unwrap();
     assert!(matches!(phase(&other), RenamePhase::Failed(_)));
     other.recovery.as_mut().unwrap().make_due();
     other.reconnect_tick().unwrap();
@@ -187,7 +189,7 @@ fn an_open_waits_for_the_rename_under_way() {
 fn a_new_session_waits_for_the_rename_under_way() {
     let (mut local, _events) = home();
     let (id, _) = fleet_name(&local, 0);
-    local.rename_session(id, "release".into()).unwrap();
+    local.rename_session(id, "release".into(), false).unwrap();
     let group = &local.state.fleet.as_ref().unwrap().groups[0];
     let token = group.servers[0].selection.clone().unwrap();
     let request = local.state.request + 1;
@@ -209,7 +211,7 @@ fn a_parked_session_is_let_go_first() {
     local.home_parking(local.state.request).unwrap();
     listed(&mut local, run);
     assert_eq!(closed(&events), 0);
-    local.rename_session(id, "release".into()).unwrap();
+    local.rename_session(id, "release".into(), false).unwrap();
     local.rename_tick().unwrap();
     assert_eq!(closed(&events), 1);
     assert!(local.recovery.is_none(), "Home stays Home");
@@ -224,7 +226,7 @@ fn a_rename_waits_for_the_open_under_way() {
         preferred: None,
     });
     local.submitted = true;
-    local.rename_session(id, "release".into()).unwrap();
+    local.rename_session(id, "release".into(), false).unwrap();
     local.rename_tick().unwrap();
     let running = |local: &Local| {
         let running = local.sessions.renames.running.as_ref().unwrap();
@@ -241,10 +243,10 @@ fn a_rename_waits_for_the_open_under_way() {
 fn a_rename_without_an_answer_keeps_the_old_name() {
     let (mut local, _events) = home();
     let (id, name) = fleet_name(&local, 0);
-    (local.rename_session(id.clone(), "release".into())).unwrap();
+    (local.rename_session(id.clone(), "release".into(), false)).unwrap();
     assert_eq!(phase(&local), RenamePhase::Pending);
     // One at a time.
-    (local.rename_session(id.clone(), "other".into())).unwrap();
+    (local.rename_session(id.clone(), "other".into(), false)).unwrap();
     assert_eq!(
         local.sessions.renames.publication().unwrap().name,
         "release"
@@ -252,4 +254,23 @@ fn a_rename_without_an_answer_keeps_the_old_name() {
     answered(&mut local);
     assert!(matches!(phase(&local), RenamePhase::Failed(_)));
     assert_eq!(fleet_name(&local, 0), (id, name));
+}
+/// Someone else has it open too: this window keeps its stream until the daemon
+/// says that it can rename such a session, and for good when it doesn't.
+#[test]
+fn a_session_that_is_open_elsewhere_is_let_go_only_when_that_helps() {
+    let (mut local, events) = home();
+    let (id, route) = opened(&local);
+    let target = route.target.clone();
+    local.state.surface = Surface::Workspace;
+    local.active = Some(route);
+    (local.rename_session(id.clone(), "release".into(), true)).unwrap();
+    assert_eq!(phase(&local), RenamePhase::Pending);
+    assert!(local.sessions.renames.busy());
+    assert!(!Local::renaming(&target));
+    answered(&mut local);
+    local.let_go_tick().unwrap();
+    assert!(matches!(phase(&local), RenamePhase::Failed(_)));
+    assert_eq!(closed(&events), 0);
+    assert!(local.active.is_some());
 }

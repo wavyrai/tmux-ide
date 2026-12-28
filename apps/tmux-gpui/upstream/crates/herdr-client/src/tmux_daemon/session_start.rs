@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 /// The daemon answers within a tick; a busy tmux makes it wait.
 pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+const RENAME_CAPABILITY_PATH: &str = "api/v2/capabilities?sessionRename=1";
 /// How long a window that closed a session may still hold it.
 const LET_GO_WITHIN: Duration = Duration::from_secs(2);
 
@@ -66,9 +67,38 @@ impl ServerClient {
         }
         created
     }
-    /// Gives a session the name a person typed, in tmux as well. The daemon
-    /// refuses while a window works in the session; one that has just let go
-    /// may still count for a moment, so a refusal is asked again until then.
+    /// Whether the daemon renames a session while another window or device
+    /// works in it. Released daemons refuse that.
+    pub fn renames_while_open(&self) -> Result<bool, Error> {
+        #[derive(serde::Deserialize)]
+        struct Response {
+            capabilities: Capabilities,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Capabilities {
+            #[serde(default)]
+            session_rename: Option<Offer>,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Offer {
+            version: u64,
+            while_open: bool,
+        }
+        let answer = match self.daemon.post_resource(RENAME_CAPABILITY_PATH, b"{}") {
+            Err(Error::RequestStatus(400..=499)) => return Ok(false),
+            answer => answer?,
+        };
+        Ok(serde_json::from_slice::<Response>(&answer)
+            .ok()
+            .and_then(|response| response.capabilities.session_rename)
+            .is_some_and(|offer| offer.version == 1 && offer.while_open))
+    }
+    /// Gives a session the name a person typed, in tmux as well. A released
+    /// daemon refuses while a window works in the session; one that has just
+    /// let go may still count for a moment, and any daemon can be busy. So a
+    /// refusal is asked again for a while.
     pub fn rename_session(&self, live_session_id: &str, name: &str) -> Result<(), Error> {
         if name_fault(name).is_some() {
             return Err(Error::ActionInput);
@@ -109,6 +139,9 @@ impl ServerClient {
                 Err(Error::RequestStatus(409)) if Instant::now() < until => {
                     std::thread::sleep(Duration::from_millis(50));
                     self.assert_current()?;
+                }
+                Err(Error::RequestStatus(409)) if !self.renames_while_open()? => {
+                    return Err(Error::OpenElsewhere);
                 }
                 answer => break answer?,
             }

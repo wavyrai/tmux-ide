@@ -8,7 +8,7 @@ use bezel_ui::surface::Surfaced as _;
 use gpui::{prelude::*, *};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// A daemon can't rename a session for one of two that have it open.
+/// A released daemon can't rename a session for one of two that have it open.
 pub(super) const OPEN_ELSEWHERE: &str =
     "It's also open in a terminal or on another device. Close it there first.";
 
@@ -145,7 +145,7 @@ impl SnapshotView {
         self.end_session_notice();
         let theme = self.theme();
         let input = cx.new(|cx| {
-            let mut input = SearchInput::new(cx).with_max_bytes(400);
+            let mut input = SearchInput::new(cx).with_max_bytes(400).for_tmux_name();
             input.set_placeholder("Session name", cx);
             input.set_appearance(crate::config::Config::default().ui, theme, cx);
             input.set_text_selected(&name, cx);
@@ -203,11 +203,6 @@ impl SnapshotView {
             });
         }
         let (group, session) = self.fleet_session(id)?;
-        let open = self.browser_state.surface == browser::Surface::Workspace
-            && self.browser_state.selected_session == session.session_id;
-        if open && self.browser_state.open_elsewhere {
-            return Some(OPEN_ELSEWHERE.into());
-        }
         (group.sessions.iter())
             .any(|other| {
                 other.id != id && other.server_id == session.server_id && other.name == name
@@ -249,11 +244,21 @@ impl SnapshotView {
             }
         }
     }
+    /// Something that isn't this app has session `id` open too, as far as this
+    /// window knows: only of the one it shows.
+    fn open_elsewhere(&self, id: &str) -> bool {
+        let state = &self.browser_state;
+        state.open_elsewhere
+            && state.surface == browser::Surface::Workspace
+            && (self.fleet_session(id))
+                .is_some_and(|(_, session)| session.session_id == state.selected_session)
+    }
     /// One at a time: the loop answers for the last one only.
     fn send_session_name(&mut self, id: &str, name: &str) -> bool {
         let command = browser::Command::RenameSession {
             id: id.to_owned(),
             name: name.to_owned(),
+            elsewhere: self.open_elsewhere(id),
         };
         let sent = !self.renaming_any()
             && (self.browser_commands.as_ref())

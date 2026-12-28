@@ -287,6 +287,53 @@ fn a_rename_is_asked_again_while_the_session_is_being_let_go() {
     assert_eq!(asked.len(), 3);
     assert!(asked.iter().all(|line| *line == asked[0]), "{requests}");
 }
+fn capabilities(offer: Option<serde_json::Value>) -> String {
+    let mut capabilities = serde_json::json!({"semanticMultiplexer": {"available": true}});
+    if let Some(offer) = offer {
+        capabilities["sessionRename"] = offer;
+    }
+    response(&serde_json::json!({"status": "ok", "capabilities": capabilities}))
+}
+/// Refused to the end: someone else has it open for a released daemon, and
+/// for a newer one it is something else.
+#[test]
+fn a_refusal_says_open_elsewhere_only_for_a_daemon_that_minds() {
+    let offer = serde_json::json!({"version": 1, "whileOpen": true});
+    for (offer, elsewhere) in [(None, true), (Some(offer), false)] {
+        let mut replies = vec![("/open ", opened())];
+        replies.extend((0..60).map(|_| ("/mutations", refused("409 Conflict"))));
+        replies.push(("/capabilities?sessionRename=1", capabilities(offer)));
+        let (done, _) = against(replies, |c| c.rename_session(LIVE, "my build"));
+        match elsewhere {
+            true => assert!(matches!(done, Err(Error::OpenElsewhere)), "{done:?}"),
+            false => assert!(matches!(done, Err(Error::RequestStatus(409))), "{done:?}"),
+        }
+    }
+}
+#[test]
+fn only_a_daemon_that_says_so_renames_an_open_session() {
+    let offers = [
+        (capabilities(None), false),
+        (refused("404 Not Found"), false),
+        (
+            capabilities(Some(serde_json::json!({"version": 1, "whileOpen": true}))),
+            true,
+        ),
+        (
+            capabilities(Some(serde_json::json!({"version": 1, "whileOpen": false}))),
+            false,
+        ),
+        (
+            capabilities(Some(serde_json::json!({"version": 2, "whileOpen": true}))),
+            false,
+        ),
+    ];
+    for (answer, expected) in offers {
+        let replies = vec![("/capabilities?sessionRename=1", answer)];
+        let (offered, _) = against(replies, ServerClient::renames_while_open);
+        assert_eq!(offered.unwrap(), expected);
+    }
+}
 /// Any other refusal is the answer: a name that is taken stays taken.
 #[test]
 fn a_refused_rename_is_not_asked_again() {

@@ -29,6 +29,7 @@ pub struct SearchInput {
     /// clipboard: for secrets typed into settings.
     masked: bool,
     max_bytes: Option<usize>,
+    tmux_name: bool,
 }
 
 // Internal offsets are UTF-8 boundaries; only the platform input API uses UTF-16.
@@ -135,6 +136,17 @@ impl Editing {
     }
 }
 
+impl Editing {
+    /// tmux has no "." and ":" in a name. Each becomes a "-" as it is typed,
+    /// and none stands in front, where a name can't have a "-" either.
+    fn settle_tmux_name(&mut self) {
+        let front = self.text.len() - self.text.trim_start_matches(['.', ':']).len();
+        self.text = self.text[front..].replace(['.', ':'], "-");
+        self.anchor = self.anchor.saturating_sub(front);
+        self.cursor = self.cursor.saturating_sub(front);
+    }
+}
+
 impl SearchInput {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
@@ -149,6 +161,7 @@ impl SearchInput {
             selecting: false,
             masked: false,
             max_bytes: None,
+            tmux_name: false,
         }
     }
 
@@ -159,6 +172,17 @@ impl SearchInput {
             self.edit = Editing::default();
         }
         self
+    }
+    /// What is typed becomes a name that tmux can have. The text it starts
+    /// with stays as it is until someone edits it.
+    pub(crate) fn for_tmux_name(mut self) -> Self {
+        self.tmux_name = true;
+        self
+    }
+    fn settle(&mut self) {
+        if self.tmux_name && !self.is_composing() {
+            self.edit.settle_tmux_name();
+        }
     }
     fn accepts_replacement(&self, range: Option<Range<usize>>, text: &str) -> bool {
         let Some(limit) = self.max_bytes else {
@@ -382,6 +406,8 @@ impl EntityInputHandler for SearchInput {
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.edit.marked = None;
+        self.settle();
+        self.layout = None;
         cx.notify();
     }
 
@@ -396,6 +422,7 @@ impl EntityInputHandler for SearchInput {
             return;
         }
         let changed = self.edit.replace(range, text, false, None);
+        self.settle();
         self.did_edit(changed, cx);
     }
 

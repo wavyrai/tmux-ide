@@ -129,6 +129,10 @@ pub enum CatalogAction {
         live_session_id: String,
         name: String,
     },
+    /// Whether that works while something else has the session open.
+    RenamesWhileOpen {
+        scope: ServerScope,
+    },
     Issue {
         scope: ServerScope,
         selection: TerminalSelection,
@@ -174,6 +178,7 @@ pub enum CatalogResult {
     },
     SessionPlanned(super::SessionPlan),
     SessionRenamed,
+    RenamesWhileOpen(bool),
     Created(CreatedSession),
     Issued(Box<Handoff>),
 }
@@ -477,6 +482,7 @@ fn execute(
         | CatalogAction::PlanSession { scope, .. }
         | CatalogAction::Create { scope, .. }
         | CatalogAction::RenameSession { scope, .. }
+        | CatalogAction::RenamesWhileOpen { scope }
         | CatalogAction::Issue { scope, .. }
         | CatalogAction::SplitLayout { scope, .. }
         | CatalogAction::History { scope, .. } => scope,
@@ -611,6 +617,9 @@ fn execute(
         } => client
             .rename_session(&live_session_id, &name)
             .map(|()| CatalogResult::SessionRenamed),
+        CatalogAction::RenamesWhileOpen { .. } => client
+            .renames_while_open()
+            .map(CatalogResult::RenamesWhileOpen),
         CatalogAction::Issue {
             selection,
             retry_asked_by_person,
