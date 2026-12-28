@@ -52,4 +52,35 @@ describe("tmuxArguments", () => {
   ])("%j", (args, wanted) => {
     expect(tmuxArguments(args)).toEqual(wanted);
   });
+
+  it.each([
+    [["-L", "a;"]],
+    [["-c", "a;"]],
+    [["-T", "a;"]],
+    [["-S/a;"]],
+    [["-La;"]],
+    [["-u", "-N", "-C", "-2"]],
+    [["-uS", "/a;"]],
+    [["-V"]],
+    [["-S", "/a;"]],
+    [["-u", "--"]],
+  ])("leaves tmux's own options %j alone, with and without a command", (options) => {
+    expect(tmuxArguments(options)).toEqual(options);
+    const command = [
+      "new-window",
+      "-c",
+      "a;",
+      "-S",
+      "b;",
+      "-f",
+      "c;",
+      ";",
+      "kill-pane",
+      "-t",
+      "d;",
+    ];
+    const escaped = command.map((arg) => (arg.length > 1 ? arg.replace(/;$/u, "\\;") : arg));
+    expect(tmuxArguments([...options, ...command])).toEqual([...options, ...escaped]);
+  });
+  it("gives no arguments back for none", () => expect(tmuxArguments([])).toEqual([]));
 });
