@@ -255,6 +255,21 @@ fn a_new_service_that_lists_the_lost_session_ends_the_failure() {
         assert!(phase(&local) == CreatePhase::Idle);
     }
 }
+/// The same name on another tmux is another session.
+#[test]
+fn a_session_of_another_server_does_not_end_the_failure() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::OwnerExited));
+    let other = ServerScope {
+        server_id: "another-server".into(),
+        ..scope()
+    };
+    let same = listed(&format!("calm-falcon-{CODE}"), 'c');
+    lists(&mut local, &other, vec![same]);
+    assert!(why(&local).ends_with("The session may have been created."));
+}
 /// Not in its list yet: the same request goes to the new service, which gives
 /// the session of that name and folder when there is one.
 #[test]
@@ -401,6 +416,27 @@ fn a_folder_that_the_daemon_refuses_gives_way_to_the_home_folder() {
         // The next one has nothing to say.
         click_server(&mut local);
         assert_eq!(local.sessions.start.notice(), None);
+    }
+}
+/// A service that is another one by now says nothing about the folder.
+#[test]
+fn a_new_service_does_not_make_the_folder_a_gone_one() {
+    for status in [404, 409] {
+        let (mut local, _events) = home();
+        click_server(&mut local);
+        let start = planning(&local).clone();
+        let folder = SessionPlan {
+            cwd: Some("/srv/old-web".into()),
+            ..plan("old-web")
+        };
+        local.stage = Some(Stage::Create {
+            start,
+            plan: folder,
+            again: false,
+        });
+        fails(&mut local, lost(DaemonError::RequestStatus(status)));
+        assert!(local.stage.is_none());
+        assert!(why(&local).ends_with("no session was created."));
     }
 }
 /// The folder went away after the first try.
