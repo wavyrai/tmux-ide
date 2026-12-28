@@ -91,7 +91,10 @@ fn action_width(header: &Header, width: f32) -> f32 {
         0.
     }
 }
-const MODE_WIDTH: f32 = 56.;
+/// The room for a header's one word button. Its longest label, in Small, takes
+/// five and a half times the text's size.
+const MODE_WIDTH: f32 = 6. * typography::SMALL.size();
+const BACK_TO_LIVE: &str = "Back to live";
 fn has_mode(header: &Header, width: f32) -> bool {
     width.is_finite()
         && width > 0.
@@ -432,7 +435,7 @@ impl SnapshotView {
         let ink = header_ink(&theme);
         let rect = self.header_rect(header, width);
         let (label, hint) = if history > 0 {
-            ("Back to live", "Return to the live terminal")
+            (BACK_TO_LIVE, "Return to the live terminal")
         } else {
             ("Restore", "Restore pane")
         };

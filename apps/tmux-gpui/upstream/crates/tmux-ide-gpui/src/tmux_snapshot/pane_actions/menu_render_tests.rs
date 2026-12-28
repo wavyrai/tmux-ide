@@ -23,6 +23,8 @@ fn pane_menu_stays_within_accessible_flat_adapter_contract() {
             error: None,
         };
         let items = menu.items();
+        // The dots say that it asks for a name first.
+        assert!(matches!(&items[0], Item::Action { label, .. } if label == "Rename…"));
         assert!(
             items.iter().all(|item| matches!(
                 item,

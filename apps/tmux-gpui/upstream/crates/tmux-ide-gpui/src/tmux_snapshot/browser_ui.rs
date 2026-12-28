@@ -8,6 +8,7 @@ pub(super) mod sidebar_view;
 #[path = "workspace_agents.rs"]
 mod workspace_agents;
 use super::{SnapshotView, browser};
+use crate::typography::{self, Typeset as _};
 
 use bezel_ui::widgets::Status;
 use gpui::{prelude::*, *};
@@ -543,6 +544,7 @@ impl SnapshotView {
         // imposing the upstream status bar's fixed single-line height.
         let context = bezel
             .status_bar()
+            .typeset(typography::SMALL)
             .occlude()
             .h_auto()
             .px_0()

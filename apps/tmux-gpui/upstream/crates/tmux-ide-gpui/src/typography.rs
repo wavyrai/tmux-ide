@@ -6,7 +6,8 @@ use gpui::{App, FontWeight, Styled, px};
 
 pub(crate) const REGULAR: FontWeight = FontWeight::NORMAL;
 pub(crate) const MEDIUM: FontWeight = FontWeight::MEDIUM;
-pub(crate) const SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
+/// Part of the styles that have it, and of nothing else.
+const SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
 
 /// Every size and line height is multiplied by this. 1 until people can
 /// choose larger text.
@@ -44,7 +45,8 @@ impl Style {
         Self::new(self.size, self.line, MEDIUM)
     }
 
-    pub(crate) const fn semibold(self) -> Self {
+    /// For a document's smaller headings only.
+    const fn semibold(self) -> Self {
         Self::new(self.size, self.line, SEMIBOLD)
     }
 
@@ -129,4 +131,4 @@ pub(crate) fn install(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod check;
+pub(crate) mod check;

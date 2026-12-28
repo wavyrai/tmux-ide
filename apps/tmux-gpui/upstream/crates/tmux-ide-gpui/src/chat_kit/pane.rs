@@ -550,7 +550,7 @@ impl ChatPane {
                 .child(
                     div()
                         .text_color(theme.text)
-                        .weight(typography::SEMIBOLD)
+                        .weight(typography::MEDIUM)
                         .child(format!("{machine} is reconnecting")),
                 )
                 .child(format!(

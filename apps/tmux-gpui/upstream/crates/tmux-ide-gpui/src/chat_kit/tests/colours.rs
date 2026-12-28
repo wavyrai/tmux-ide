@@ -211,7 +211,7 @@ fn the_message_box_keeps_its_height_at_the_first_letter(cx: &mut TestAppContext)
     let empty = cx.debug_bounds("chat-composer").unwrap();
     let words = cx.debug_bounds("chat-placeholder").unwrap();
     let line = px(crate::typography::TEXT.line());
-    assert!((words.size.height - line).abs() < px(0.51), "{words:?}");
+    assert_eq!(words.size.height, line);
     cx.simulate_click(words.center(), Modifiers::default());
     cx.simulate_input("h");
     assert!(!draw(cx).inks.contains_key("chat-placeholder"));

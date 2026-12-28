@@ -154,11 +154,10 @@ fn show(
 
 /// How many lines `text` takes at the notice's width.
 fn lines(cx: &mut VisualTestContext, text: &str, width: Pixels) -> usize {
-    use bezel_theme::TextStyle as Role;
     let text = SharedString::from(text.to_owned());
     cx.update(|window, _| {
         let run = window.text_style().to_run(text.len());
-        let size = px(Role::Caption.size());
+        let size = px(crate::typography::SMALL.size());
         let shaped = window
             .text_system()
             .shape_text(text, size, &[run], Some(width), None)
@@ -202,6 +201,7 @@ fn the_sidebars_notice_shows_every_line_with(cx: &mut TestAppContext, glass: boo
     show(&view, cx, "Loading", false);
     let one = cx.debug_bounds("tmux-status-viewport").unwrap();
     let line = one.size.height - px(8.);
+    assert_eq!(line, px(crate::typography::SMALL.line()));
     let width = one.size.width - px(16.);
     let mut most = 0;
     for (status, interrupted) in LONGEST {

@@ -109,6 +109,34 @@ fn washes(cx: &mut VisualTestContext, bounds: Bounds<Pixels>, wash: Hsla) -> usi
         .count()
 }
 
+/// "Back to live" and "Restore" are drawn whole in the room the header keeps.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_headers_word_button_fits_its_words(cx: &mut TestAppContext) {
+    use crate::typography::{SMALL, check::drawn_width};
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| header_view(window, cx, sender));
+    cx.simulate_resize(size(px(900.), px(700.)));
+    for (history, words) in [(12, BACK_TO_LIVE), (0, "Restore")] {
+        view.update(cx, |view, cx| {
+            view.browser_state.history_offset = history;
+            cx.notify();
+        });
+        draw(cx);
+        let Some(button) = cx.debug_bounds("pane-mode:pane-a") else {
+            assert_eq!(history, 0, "scrolled back, the button shows");
+            continue;
+        };
+        let words = drawn_width(words, SMALL);
+        // Two points of air on each side, for its rounded hover.
+        assert!(
+            words + 4. <= f32::from(button.size.width),
+            "{words} {button:?}"
+        );
+    }
+    assert!(drawn_width("Restore", SMALL) < drawn_width(BACK_TO_LIVE, SMALL));
+}
+
 #[gpui::test]
 fn hovering_each_header_control_paints_bezels_wash(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(64);

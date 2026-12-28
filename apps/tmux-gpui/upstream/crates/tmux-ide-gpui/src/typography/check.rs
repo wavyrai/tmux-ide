@@ -50,7 +50,7 @@ const SETTERS: [&str; 13] = [
 const FIELDS: [&str; 3] = ["font_size", "line_height", "font_weight"];
 
 /// Bezel's elements with words in its own sizes.
-const BEZELS: [&str; 14] = [
+const BEZELS: [&str; 16] = [
     "control_size",
     "button",
     "toggle_group_item",
@@ -65,10 +65,18 @@ const BEZELS: [&str; 14] = [
     "menu_row",
     "key_cap",
     "popover_card",
+    "dialog_field",
+    "status_bar",
 ];
 
 /// Bezel's elements whose words are out of reach: draw them here instead.
-const NEVER: [&str; 4] = ["empty_state", "menu_heading", "key_hint", "key_hint_text"];
+const NEVER: [&str; 5] = [
+    "empty_state",
+    "menu_heading",
+    "key_hint",
+    "key_hint_text",
+    "ghost_label",
+];
 
 fn is(tree: Option<&TokenTree>, text: &str) -> bool {
     tree.is_some_and(|tree| tree.to_string() == text)
@@ -121,7 +129,10 @@ fn scan(file: &str, tokens: TokenStream, found: &mut Vec<String>) {
                 let ours = args
                     .clone()
                     .is_some_and(|args| starts_with_typography(args.into_iter().next().as_ref()));
-                let loose = (method && SETTERS.contains(&word) && sets && !ours)
+                // Semibold belongs to the styles that have it.
+                let bold = word == "SEMIBOLD" || word == "semibold";
+                let loose = bold
+                    || (method && SETTERS.contains(&word) && sets && !ours)
                     || (path && SETTERS.contains(&word) && args.is_none())
                     || (["FontWeight", "TextStyle"].contains(&word)
                         && is(trees.get(at + 1), ":")
@@ -132,7 +143,10 @@ fn scan(file: &str, tokens: TokenStream, found: &mut Vec<String>) {
                         && !is(trees.get(at + 2), ":")
                         && !starts_with_typography(trees.get(at + 2)));
                 let bezels = args.is_some()
-                    && (method || path && at > 2 && is(trees.get(at - 3), "popover"));
+                    && (method
+                        || path
+                            && at > 2
+                            && (is(trees.get(at - 3), "popover") || is(trees.get(at - 3), "drag")));
                 let untouched = bezels && BEZELS.contains(&word) && !typeset_later(&trees, at + 1);
                 if loose || untouched || (bezels && NEVER.contains(&word)) {
                     let line = trees[at].span().start().line;
@@ -206,6 +220,11 @@ fn loose_text_is_reported() {
         "field.with_metrics(TextStyle::Body.into())",
         "bezel.button(label, style, None).h(px(32.))",
         "bezel.error_strip(words)",
+        "bezel.status_bar().occlude()",
+        "bezel_ui::drag::ghost_label(text, palette).into_any_element()",
+        "bezel_ui::popover::dialog_field(palette, input)",
+        "div().weight(typography::SEMIBOLD)",
+        "div().typeset(typography::SMALL.semibold())",
         "bezel_ui::popover::dialog_title(bezel, title)",
         "bezel.empty_state(icon, title, hint).typeset(typography::TEXT)",
     ] {
@@ -247,9 +266,35 @@ fn a_document_has_our_sizes() {
         assert!(metrics.size() <= style.size() && metrics.line_height() <= style.line());
         assert_eq!(metrics.weight, style.weight);
     }
+    // Any size a small terminal's titles can take.
+    for tenth in 60..300 {
+        let style = LABEL.at_most(tenth as f32 / 10.);
+        let style = Style {
+            line: (style.line * 2.).round() / 2.,
+            ..style
+        };
+        let metrics = style.metrics();
+        assert!(metrics.size() <= style.size(), "{style:?}");
+        assert!(metrics.line_height() <= style.line(), "{style:?}");
+        assert!(style.line() - metrics.line_height() < 0.001, "{style:?}");
+    }
     assert_eq!(LABEL.at_most(26.), LABEL);
     let low = LABEL.at_most(6.5);
     assert_eq!((low.size(), low.line()), (6.5, 9.));
+}
+
+/// How wide the Mac draws `text`: a test window's own fonts are made up.
+#[cfg(target_os = "macos")]
+pub(crate) fn drawn_width(text: &str, style: Style) -> f32 {
+    use gpui::{FontRun, PlatformTextSystem as _};
+    let fonts = gpui_apple::AppleTextSystem::new();
+    let mut font = gpui::font(crate::config::Config::default().ui.family);
+    font.weight = style.weight;
+    let run = FontRun {
+        font_id: fonts.font_id(&font).unwrap(),
+        len: text.len(),
+    };
+    f32::from(fonts.layout_line(text, px(style.size()), &[run]).width)
 }
 
 /// The Mac's own Medium is drawn, not its Regular (the vendored
@@ -257,19 +302,7 @@ fn a_document_has_our_sizes() {
 #[cfg(target_os = "macos")]
 #[test]
 fn medium_is_drawn_heavier_than_regular() {
-    use gpui::{FontRun, PlatformTextSystem as _};
-    let fonts = gpui_apple::AppleTextSystem::new();
-    let family = crate::config::Config::default().ui.family;
-    let text = "Review the session cookies";
-    let width = |style: Style| {
-        let mut font = gpui::font(family.clone());
-        font.weight = style.weight;
-        let run = FontRun {
-            font_id: fonts.font_id(&font).unwrap(),
-            len: text.len(),
-        };
-        f32::from(fonts.layout_line(text, px(style.size()), &[run]).width)
-    };
+    let width = |style| drawn_width("Review the session cookies", style);
     assert!(width(LABEL) < width(LABEL.medium()));
     assert!(width(LABEL.medium()) < width(LABEL.semibold()));
 }

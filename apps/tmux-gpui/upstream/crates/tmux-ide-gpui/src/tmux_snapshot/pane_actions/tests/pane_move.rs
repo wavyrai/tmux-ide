@@ -125,8 +125,11 @@ fn dragging_a_header_onto_another_pane_sends_one_swap(cx: &mut TestAppContext) {
         });
         window.draw(cx).clear(cx);
     });
-    assert!(cx.debug_bounds("pane-move-toast").is_some());
+    let toast = cx.debug_bounds("pane-move-toast").unwrap();
     assert!(view.read_with(cx, |v, _| v.pointer.moving.undo.is_some()));
+    // Its key is in a keycap of its own.
+    let key = cx.debug_bounds("pane-move-undo-key").unwrap();
+    assert!(toast.contains(&key.origin) && toast.contains(&key.bottom_right()));
 }
 
 #[gpui::test]

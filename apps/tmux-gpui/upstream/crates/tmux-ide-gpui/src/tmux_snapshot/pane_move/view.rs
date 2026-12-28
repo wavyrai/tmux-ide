@@ -1,7 +1,10 @@
 //! The drag in the window: the press on a header, the pointer while the
 //! button is held, the layers that show it, the result and Cmd-Z.
 use super::*;
-use crate::tmux_snapshot::{design, pane_actions::Target};
+use crate::{
+    tmux_snapshot::{design, pane_actions::Target},
+    typography::{self, Typeset as _},
+};
 
 impl SnapshotView {
     /// What rules a drag out: at the press, and on every draw while one
@@ -331,7 +334,7 @@ impl SnapshotView {
             moving.cancel(now);
         }
         if moving.relayout(&self.browser_state.regions, now) {
-            self.pane_move_toast("A pane closed, so the drag was cancelled.", false, cx);
+            self.pane_move_toast("A pane closed, so the drag was canceled.", false, cx);
         }
         let pending = self
             .pointer
@@ -500,8 +503,19 @@ fn placed(bounds: Bounds<Pixels>) -> Div {
         .h(bounds.size.height)
 }
 
+/// Bezel's `ghost_label`, whose words can't be given one of our styles.
 fn chip(text: String, palette: &bezel_theme::Theme) -> AnyElement {
-    bezel_ui::drag::ghost_label(text, palette).into_any_element()
+    use bezel_ui::drag::Carried as _;
+    div()
+        .rounded(px(bezel_theme::Theme::control_radius()))
+        .px(px(crate::lattice::GAP))
+        .py(px(crate::lattice::TIGHT))
+        .typeset(typography::SMALL)
+        .text_color(palette.text)
+        .truncate()
+        .child(text)
+        .ghost(palette)
+        .into_any_element()
 }
 
 /// The source in place: faded, with a dashed outline.
@@ -621,7 +635,18 @@ fn toast_card(toast: &Toast, palette: &bezel_theme::Theme) -> AnyElement {
                     .text_color(palette.text)
                     .child(text)
                     .when(toast.undo, |t| {
-                        t.child(div().text_color(palette.text_muted).child("Undo ⌘Z"))
+                        t.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(crate::lattice::SNUG))
+                                .text_color(palette.text_muted)
+                                .child("Undo")
+                                .child(
+                                    design::key(palette, crate::tmux_snapshot::kbd::UNDO)
+                                        .debug_selector(|| "pane-move-undo-key".into()),
+                                ),
+                        )
                     })
                     .ghost(palette),
             ),
