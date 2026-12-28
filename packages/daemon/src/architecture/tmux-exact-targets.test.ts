@@ -60,7 +60,13 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
   ],
   "packages/daemon/src/restore.ts": ["`${target}${active}`", "activeId", "target"],
   "packages/daemon/src/terminal/attachments/native-runtime.ts": ["id"],
-  "packages/daemon/src/terminal/mirror/session-channel.ts": ["quoted", "runtime", "target"],
+  "packages/daemon/src/terminal/mirror/control-channel.ts": ["target"],
+  "packages/daemon/src/terminal/mirror/session-channel.ts": [
+    "quoted",
+    "runtime",
+    "target",
+    "this.ownSessionId()",
+  ],
   "packages/daemon/src/tui/chrome/menu.ts": ["menuQuoteName(`=${session.name}:`)"],
   "packages/daemon/src/tui/chrome/notify.ts": [
     "host",
@@ -82,7 +88,7 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
 /**
  * `agent-explain` passes on any target a person types, and only reads. The
  * attachment views have generated names (a UUID and a count) and most calls
- * check an id first. A session channel attaches exactly, then asks by name.
+ * check an id first.
  */
 const NOT_EXACT_YET: Readonly<Record<string, readonly string[]>> = {
   "packages/daemon/src/agent-explain.ts": ["target"],
@@ -110,7 +116,6 @@ const NOT_EXACT_YET: Readonly<Record<string, readonly string[]>> = {
     "viewGuard!.target",
     "viewGuard.target",
   ],
-  "packages/daemon/src/terminal/mirror/session-channel.ts": ["this.opts.session"],
 };
 
 /** The bridge's functions that make the target themselves: they take the plain name. */

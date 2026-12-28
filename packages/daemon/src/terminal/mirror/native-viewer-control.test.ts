@@ -126,6 +126,15 @@ describe("native viewer identity lifetime", () => {
     expect(args[args.indexOf("-S") + 1]).toBe("/s/a;");
     await f.channel.dispose();
   });
+  it("starts no control client when it is disposed while it looks for the session's id", async () => {
+    const f = fixture({ configured: false, session: "$x", socketPath: "/nowhere/s" });
+    spawned.spawn.mockReset();
+    const started = f.channel.start();
+    await f.channel.dispose();
+    await expect(started).rejects.toThrow();
+    await expect(f.channel.start()).rejects.toThrow("cannot restart");
+    expect(spawned.spawn).not.toHaveBeenCalled();
+  });
   it("keeps stock transport unchanged without owner capability", async () => {
     const f = fixture({ configured: false });
     await start(f);

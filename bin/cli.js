@@ -37232,7 +37232,7 @@ var init_session_channel = __esm({
         );
         this.discovery = new SessionDescriptorDiscovery({
           query: () => this.io.request(
-            `list-panes -s -t "${this.opts.session}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`
+            `list-panes -s -t "${this.ownSessionId()}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`
           ),
           onDescriptors: (descriptors, listed) => {
             void this.reconcileIdentity(descriptors, listed).catch(() => {
@@ -37348,6 +37348,16 @@ var init_session_channel = __esm({
         if (!this.attachedIdentity)
           throw new Error(`mirror session ${this.opts.session} identity is absent`);
         return this.attachedIdentity;
+      }
+      /**
+       * The session as commands on this connection name it. By its id: tmux reads
+       * `$`, `"`, `=` and others in a name as something else, and a rename or a
+       * new session with the old name changes nothing.
+       */
+      ownSessionId() {
+        if (!this.attachedIdentity)
+          throw new Error(`mirror session ${this.opts.session} identity is absent`);
+        return this.attachedIdentity.runtimeSessionId;
       }
       async captureAttachedSessionIdentity() {
         const lines2 = await this.io.request(
@@ -39477,7 +39487,7 @@ var init_session_channel = __esm({
         this.nativeClientProbePending = true;
         this.nativeClientProbeDirty = false;
         void this.io.request(
-          `list-clients -t "${this.opts.session}" -F "#{client_control_mode}	#{client_activity}"`
+          `list-clients -t "${this.ownSessionId()}" -F "#{client_control_mode}	#{client_activity}"`
         ).then((lines2) => {
           if (this.disposed || this.nativeClientProbeClosed || this.nativeClientProbeDirty) return;
           const valid = lines2.every((line) => /^[01]\t\d+$/u.test(line.trim()));
@@ -39635,7 +39645,7 @@ var init_session_channel = __esm({
         if (this.disposed) return;
         const syncOrdinal = ++this.syncOrdinal;
         const lines2 = await this.io.request(
-          `list-panes -s -t "${this.opts.session}" -F "#{pane_id}	#{pane_active}	#{window_id}	#{?window_active,1,0}"`
+          `list-panes -s -t "${this.ownSessionId()}" -F "#{pane_id}	#{pane_active}	#{window_id}	#{?window_active,1,0}"`
         );
         const truth = [];
         for (const line of lines2) {
@@ -39651,7 +39661,7 @@ var init_session_channel = __esm({
         const previousCurrentWindow = this.currentWindow;
         const { listed, movedWindowRuntimeIds } = this.applyPaneTruth(truth);
         await this.syncWindows(
-          this.opts.session,
+          this.ownSessionId(),
           movedWindowRuntimeIds,
           previousCurrentWindow,
           syncOrdinal
@@ -39897,7 +39907,7 @@ var init_session_channel = __esm({
           panes: Object.freeze(panes)
         });
       }
-      async syncWindows(target2 = this.opts.session, requiredLayoutEmits = /* @__PURE__ */ new Set(), previousCurrentWindow = this.currentWindow, syncOrdinal) {
+      async syncWindows(target2 = this.ownSessionId(), requiredLayoutEmits = /* @__PURE__ */ new Set(), previousCurrentWindow = this.currentWindow, syncOrdinal) {
         const stage = await this.stageWindows(target2).catch((error) => {
           this.windowLinkAuthority?.invalidate();
           this.latestWindowStage = null;
@@ -39989,7 +39999,7 @@ var init_session_channel = __esm({
         }
         return true;
       }
-      async stageWindows(target2 = this.opts.session) {
+      async stageWindows(target2 = this.ownSessionId()) {
         const observedAuthorityOrdinal = this.windowAuthorityOrdinal;
         const lines2 = await this.io.request(
           `list-windows -t "${target2}" -F "#{window_id}	#{qa:@tmux_ide_window_id}	#{qa:window_name}	#{window_active}	#{window_visible_layout}	#{?window_zoomed_flag,1,0}	#{pane-border-status}	#{window_layout}	#{mode-keys}	#{window_index}"`
@@ -48518,11 +48528,11 @@ function historyLimitRaise(current, minimum2) {
   if (!/^\d+$/u.test(text2) || Number(text2) >= minimum2) return null;
   return `set-option -g history-limit ${minimum2}`;
 }
-function mirrorControlAttachArgs(options, pauseAfterSeconds = DEFAULT_PAUSE_AFTER_SECONDS) {
+function mirrorControlAttachArgs(options, pauseAfterSeconds = DEFAULT_PAUSE_AFTER_SECONDS, target2 = exactName(options.session)) {
   const attach2 = [
     "attach",
     "-t",
-    exactName(options.session),
+    target2,
     "-f",
     `ignore-size,pause-after=${pauseAfterSeconds},active-pane`
   ];
@@ -48530,7 +48540,7 @@ function mirrorControlAttachArgs(options, pauseAfterSeconds = DEFAULT_PAUSE_AFTE
   if (expected && (!/^[1-9][0-9]*$/u.test(expected.pid) || !/^[1-9][0-9]*$/u.test(expected.startTime)))
     throw new Error("Invalid expected native server identity");
   return [
-    ...options.socketPath ? ["-S", options.socketPath] : options.socketName ? ["-L", options.socketName] : [],
+    ...serverArgs(options),
     ...options.configFile ? ["-f", options.configFile] : [],
     "-C",
     ...expected ? [
@@ -48557,13 +48567,14 @@ function waitForExit(proc, timeoutMs) {
     proc.once("exit", onExit);
   });
 }
-var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, ATOMIC_PREFIX, COLLECTOR_HELD_BYTES, RETIRED_ROW_BYTES, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
+var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, ATOMIC_PREFIX, COLLECTOR_HELD_BYTES, RETIRED_ROW_BYTES, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, serverArgs, ID_LOOKUP_TIMEOUT_MS, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
 var init_control_channel = __esm({
   "packages/daemon/src/terminal/mirror/control-channel.ts"() {
     "use strict";
     init_session_target();
     init_text_reply_end();
     init_src();
+    init_bounded_tmux_read();
     init_bundled_tmux();
     init_shell();
     init_src2();
@@ -49342,9 +49353,12 @@ var init_control_channel = __esm({
       "set-environment -g TMUX_IDE_GRAPHICS kitty"
     ];
     MINIMUM_HISTORY_LIMIT = 1e4;
+    serverArgs = (options) => options.socketPath ? ["-S", options.socketPath] : options.socketName ? ["-L", options.socketName] : [];
+    ID_LOOKUP_TIMEOUT_MS = 5e3;
     DEFAULT_PAUSE_AFTER_SECONDS = 2;
     MirrorControlChannel = class {
       proc = null;
+      lookup = null;
       core;
       opts;
       silence;
@@ -49392,21 +49406,32 @@ var init_control_channel = __esm({
         this.silence.commandWritten();
       }
       start() {
-        if (this.proc || this.exited)
+        if (this.proc || this.exited || this.lookup)
           return Promise.reject(new Error("Control channel cannot restart"));
-        const pauseAfter = this.opts.pauseAfterSeconds ?? DEFAULT_PAUSE_AFTER_SECONDS;
-        let args;
         try {
           const socketPath = this.opts.resolveSocketPath?.();
-          args = mirrorControlAttachArgs(
-            socketPath ? { ...this.opts, socketPath } : this.opts,
-            pauseAfter
-          );
           if (this.opts.resolveSocketPath && !socketPath)
             throw new Error("Tmux socket authority is unavailable");
+          const options = socketPath ? { ...this.opts, socketPath } : this.opts;
+          if (!needsId(options.session)) return this.attach(options);
+          const lookup2 = this.lookup = new AbortController();
+          const run = (args) => boundedTmuxRead(this.opts.executable ?? "tmux", [...serverArgs(options), ...args], {
+            env: { ...process.env, TMUX: "" },
+            signal: lookup2.signal,
+            timeoutMs: ID_LOOKUP_TIMEOUT_MS
+          });
+          return exactTargetAsync(run, options.session).then((target2) => {
+            if (this.exited || lookup2.signal.aborted)
+              throw new Error("Control channel ended before it attached");
+            return this.attach(options, target2);
+          });
         } catch (error) {
           return Promise.reject(error);
         }
+      }
+      attach(options, target2) {
+        const pauseAfter = this.opts.pauseAfterSeconds ?? DEFAULT_PAUSE_AFTER_SECONDS;
+        const args = mirrorControlAttachArgs(options, pauseAfter, target2);
         const proc = spawn8(this.opts.executable ?? "tmux", tmuxArguments(args), {
           stdio: ["pipe", "pipe", "pipe"],
           env: withBundledTmuxResources(this.opts.executable, { ...process.env, TMUX: "" })
@@ -49794,6 +49819,7 @@ display-message -p -l ${text2.marker}
        */
       async dispose() {
         this.silence.stop();
+        this.lookup?.abort();
         this.retireNativeViewer();
         const collectorOwner = this.atomicCollectorOwner;
         if (collectorOwner?.timer) clearTimeout(collectorOwner.timer);

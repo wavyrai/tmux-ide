@@ -731,11 +731,9 @@ describe("native client activity", () => {
     );
     rig.sim.feedLines(`%subscription-changed tmux-ide-native-clients $1 @1 0 %1 : 2`);
     await vi.waitFor(() => {
-      expect(
-        rig.sim.written.some((command) =>
-          command.startsWith(`list-clients -t "${FIXTURE.session}"`),
-        ),
-      ).toBe(true);
+      expect(rig.sim.written.some((command) => command.startsWith(`list-clients -t "$1"`))).toBe(
+        true,
+      );
     });
     rig.sim.reply(["0\t123"]);
     await vi.waitFor(() => expect(onNativeClientActivity).toHaveBeenCalledTimes(1));

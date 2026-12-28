@@ -867,7 +867,7 @@ export class SessionChannel {
     this.discovery = new SessionDescriptorDiscovery({
       query: () =>
         this.io.request(
-          `list-panes -s -t "${this.opts.session}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`,
+          `list-panes -s -t "${this.ownSessionId()}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`,
         ),
       onDescriptors: (descriptors, listed) => {
         void this.reconcileIdentity(descriptors, listed).catch(() => {});
@@ -1013,6 +1013,17 @@ export class SessionChannel {
     if (!this.attachedIdentity)
       throw new Error(`mirror session ${this.opts.session} identity is absent`);
     return this.attachedIdentity;
+  }
+
+  /**
+   * The session as commands on this connection name it. By its id: tmux reads
+   * `$`, `"`, `=` and others in a name as something else, and a rename or a
+   * new session with the old name changes nothing.
+   */
+  private ownSessionId(): string {
+    if (!this.attachedIdentity)
+      throw new Error(`mirror session ${this.opts.session} identity is absent`);
+    return this.attachedIdentity.runtimeSessionId;
   }
 
   private async captureAttachedSessionIdentity(): Promise<void> {
@@ -3807,7 +3818,7 @@ export class SessionChannel {
     this.nativeClientProbeDirty = false;
     void this.io
       .request(
-        `list-clients -t "${this.opts.session}" -F "#{client_control_mode}\t#{client_activity}"`,
+        `list-clients -t "${this.ownSessionId()}" -F "#{client_control_mode}\t#{client_activity}"`,
       )
       .then((lines) => {
         if (this.disposed || this.nativeClientProbeClosed || this.nativeClientProbeDirty) return;
@@ -4008,7 +4019,7 @@ export class SessionChannel {
     if (this.disposed) return;
     const syncOrdinal = ++this.syncOrdinal;
     const lines = await this.io.request(
-      `list-panes -s -t "${this.opts.session}" -F "#{pane_id}\t#{pane_active}\t#{window_id}\t#{?window_active,1,0}"`,
+      `list-panes -s -t "${this.ownSessionId()}" -F "#{pane_id}\t#{pane_active}\t#{window_id}\t#{?window_active,1,0}"`,
     );
     const truth: Array<{
       runtimePaneId: string;
@@ -4029,7 +4040,7 @@ export class SessionChannel {
     const previousCurrentWindow = this.currentWindow;
     const { listed, movedWindowRuntimeIds } = this.applyPaneTruth(truth);
     await this.syncWindows(
-      this.opts.session,
+      this.ownSessionId(),
       movedWindowRuntimeIds,
       previousCurrentWindow,
       syncOrdinal,
@@ -4368,7 +4379,7 @@ export class SessionChannel {
   }
 
   private async syncWindows(
-    target = this.opts.session,
+    target = this.ownSessionId(),
     requiredLayoutEmits: ReadonlySet<string> = new Set(),
     previousCurrentWindow = this.currentWindow,
     syncOrdinal?: number,
@@ -4513,7 +4524,7 @@ export class SessionChannel {
     return true;
   }
 
-  private async stageWindows(target = this.opts.session): Promise<WindowSyncStage> {
+  private async stageWindows(target = this.ownSessionId()): Promise<WindowSyncStage> {
     const observedAuthorityOrdinal = this.windowAuthorityOrdinal;
     const lines = await this.io.request(
       `list-windows -t "${target}" -F "#{window_id}\t#{qa:@tmux_ide_window_id}\t#{qa:window_name}\t#{window_active}\t#{window_visible_layout}\t#{?window_zoomed_flag,1,0}\t#{pane-border-status}\t#{window_layout}\t#{mode-keys}\t#{window_index}"`,
