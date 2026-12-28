@@ -7,6 +7,7 @@ import {
   findAdjacentPane,
   isPaneBusy,
   getPaneBusyStatus,
+  paneNoInputMessage,
   resolveTarget,
 } from "./pane-comms.ts";
 
@@ -30,6 +31,21 @@ afterEach(() => {
 function setMockPanes(output: string) {
   mockOutput = output;
 }
+
+describe("paneNoInputMessage", () => {
+  it("says why a pane takes no input, and nothing otherwise", () => {
+    for (const [state, message] of [
+      ["%0 pane_input_off\n%1 pane_in_mode\n", "copy mode"],
+      ["%0 \n%1 pane_input_off\n", "switched off"],
+    ] as const) {
+      setMockPanes(state);
+      expect(paneNoInputMessage("%1")).toContain(message);
+    }
+    setMockPanes("%0 pane_in_mode\n%1 \n%10 pane_in_mode\n");
+    expect(paneNoInputMessage("%1")).toBeNull();
+    expect(tmuxCalls[0]).toContain("%1");
+  });
+});
 
 const TWO_PANES = ["%0\t0\tFiles\tzsh\t80\t24\t0", "%1\t1\tClaude\tclaude\t80\t24\t1"].join("\n");
 

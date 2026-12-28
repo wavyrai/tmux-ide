@@ -1,3 +1,5 @@
+import { noInputRefusal } from "../../lib/pane-no-input.ts";
+import { paneSendKinds } from "../../lib/pane-send-text.ts";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -100,6 +102,8 @@ export interface SessionSemanticMutationExecutorOptions {
     execution?: AuthoredExecutionContext,
     /** Revalidate immediately before dispatch after any asynchronous preparation. */
     authorizeBeforeEffect?: () => void,
+    /** Aborted when this daemon stops and does not wait for tmux any longer. */
+    signal?: AbortSignal,
   ) => SessionRuntimeIntentResult | Promise<SessionRuntimeIntentResult>;
   /** Publishes through the daemon's existing replayable interaction journal. */
   readonly publishReceipt: (receipt: SessionRuntimeReceiptInput) => InteractionReceipt;
@@ -122,9 +126,17 @@ export interface SessionSemanticMutationMetrics {
   readonly ledgerEntries: number;
 }
 
+/**
+ * - `rejected`: tmux did not carry it out.
+ * - `timed-out`: a read was carried out, but tmux never reported it.
+ * - `busy`: refused before anything was done, not even a receipt.
+ * - `unknown`: a send that may have arrived, or may still arrive.
+ */
+export type SessionRuntimeIntentOutcome = "rejected" | "timed-out" | "busy" | "unknown";
+
 export class SessionRuntimeIntentError extends Error {
   constructor(
-    readonly outcome: "rejected" | "timed-out",
+    readonly outcome: SessionRuntimeIntentOutcome,
     message: string,
     options?: ErrorOptions,
   ) {
@@ -145,13 +157,55 @@ interface PendingObservation {
 interface OperationRecord {
   readonly fingerprint: string;
   readonly promise: Promise<SessionRuntimeIntentResult>;
-  status: "active" | "settled";
 }
+
+/** Exact replay and conflict protection. Active work is never evicted. */
+interface OperationLedger {
+  readonly active: Map<string, OperationRecord>;
+  readonly settled: Map<string, OperationRecord>;
+}
+
+interface PaneLane {
+  /** Settled when all that a next send or read of this pane waits for is done. */
+  tail: Promise<void>;
+  /** Running and waiting. */
+  unfinished: number;
+}
+
+/**
+ * The order of one session. Sends and reads of one pane follow each other.
+ * Every other action waits for all that came before it, and holds all after it.
+ */
+interface SessionLanes {
+  /** The newest of the other actions. */
+  barrier: Promise<void>;
+  readonly panes: Map<string, PaneLane>;
+  /** Running and waiting: sends and reads, and all other actions. */
+  paneOperations: number;
+  otherActions: number;
+}
+
+const settledQuietly = (work: Promise<unknown>): Promise<void> =>
+  work.then(
+    () => undefined,
+    () => undefined,
+  );
+
+const UNKNOWN_SEND =
+  "The text may have arrived or may still arrive; do not send it again. Read the pane first: a part of it can still be on the line.";
 
 /** Allows hook repair and a loaded tmux server to settle without false failure. */
 export const SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS = 10_000;
-/** Bounded replay/conflict horizon; active work is never evicted. */
+/** Settled operations that a session remembers for replay and conflicts. */
 export const SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY = 256;
+/** One operation runs, the rest waits. */
+export const SESSION_RUNTIME_PANE_OPERATION_CAPACITY = 65;
+/** Sends and reads of one session together, and apart from them its other actions. */
+export const SESSION_RUNTIME_SESSION_OPERATION_CAPACITY = 256;
+/** A pane always gets this many, so that a few slow panes cannot shut out the rest. */
+export const SESSION_RUNTIME_PANE_OPERATION_GUARANTEE = 4;
+/** How long a stop waits for sends and changes that tmux is busy with. */
+export const SESSION_RUNTIME_STOP_GRACE_MS = 2_000;
 const MISSING_SESSION_LEDGER = Symbol("missing-session-ledger");
 type SessionLedgerKey = string | typeof MISSING_SESSION_LEDGER;
 
@@ -171,18 +225,21 @@ function retainedResult(result: SessionRuntimeIntentResult): SessionRuntimeInten
 /**
  * The single semantic mutation lane for a daemon generation.
  *
- * FIFO is scoped to the resolved tmux session: work for one session cannot
- * overtake itself, while a stalled observation in another session does not
- * hold it hostage. Receipt publication is synchronous into the existing
+ * Order is scoped to the resolved tmux session, and for sends and reads to the
+ * pane: see `SessionLanes`. A slow pane holds up another pane only when an
+ * action on the whole session stands between them.
+ * Receipt publication is synchronous into the existing
  * journal; consumer callbacks are always detached from execution.
  */
 export class SessionSemanticMutationExecutor {
   readonly #options: SessionSemanticMutationExecutorOptions;
   readonly #scheduler: SessionRuntimeScheduler;
   readonly #observability: SessionRuntimeObservability;
-  readonly #tails = new Map<string, Promise<void>>();
+  readonly #lanes = new Map<string, SessionLanes>();
+  readonly #stopNow = new AbortController();
+  readonly #stopEffects = new AbortController();
   readonly #pending = new Map<string, Map<string, PendingObservation>>();
-  readonly #operations = new Map<SessionLedgerKey, Map<string, OperationRecord>>();
+  readonly #operations = new Map<SessionLedgerKey, OperationLedger>();
   readonly #listeners = new Set<(receipt: InteractionReceipt) => void>();
   #disposed = false;
   #accepted = 0;
@@ -206,8 +263,11 @@ export class SessionSemanticMutationExecutor {
         (sum, pending) => sum + pending.size,
         0,
       ),
-      activeSessionLanes: this.#tails.size,
-      ledgerEntries: [...this.#operations.values()].reduce((sum, ledger) => sum + ledger.size, 0),
+      activeSessionLanes: this.#lanes.size,
+      ledgerEntries: [...this.#operations.values()].reduce(
+        (sum, ledger) => sum + ledger.active.size + ledger.settled.size,
+        0,
+      ),
     });
   }
 
@@ -259,7 +319,8 @@ export class SessionSemanticMutationExecutor {
       origin,
       interactionContext,
     ]);
-    const existing = ledger.get(operationId);
+    const active = ledger.active.get(operationId);
+    const existing = active ?? ledger.settled.get(operationId);
     if (existing) {
       if (existing.fingerprint !== fingerprint) {
         return Promise.reject(
@@ -269,15 +330,20 @@ export class SessionSemanticMutationExecutor {
           ),
         );
       }
-      return existing.status === "active"
-        ? existing.promise
-        : existing.promise.then(replayedResult);
+      return active ? existing.promise : existing.promise.then(replayedResult);
     }
-    if (!this.#makeOperationRoom(ledger)) {
+    const paneId =
+      intent.verb === "workspace.pane.send" || intent.verb === "workspace.pane.read"
+        ? intent.semanticPaneId
+        : null;
+    if (
+      session !== null &&
+      !this.#hasRoom(session, paneId, interactionContext?.destination.kind === "pane")
+    ) {
       return Promise.reject(
         new SessionRuntimeIntentError(
-          "rejected",
-          "All session semantic mutation ledger slots are active",
+          "busy",
+          "Too many actions are waiting for this pane or session; nothing was done",
         ),
       );
     }
@@ -301,40 +367,73 @@ export class SessionSemanticMutationExecutor {
       return rejected;
     }
 
-    const previous = this.#tails.get(session) ?? Promise.resolve();
-    const result = previous.then(
-      () =>
-        this.#run(
-          session,
-          operationId,
-          intent,
-          authenticatedSourceSemanticPaneId,
-          accepted.sequence,
-          authority.authorizeBeforeEffect,
-          origin,
-          interactionContext,
-        ),
-      () =>
-        this.#run(
-          session,
-          operationId,
-          intent,
-          authenticatedSourceSemanticPaneId,
-          accepted.sequence,
-          authority.authorizeBeforeEffect,
-          origin,
-          interactionContext,
-        ),
+    const result = this.#enqueue(session, paneId, () =>
+      this.#run(
+        session,
+        operationId,
+        intent,
+        authenticatedSourceSemanticPaneId,
+        accepted.sequence,
+        authority.authorizeBeforeEffect,
+        origin,
+        interactionContext,
+      ),
     );
-    const tail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.#tails.set(session, tail);
     this.#remember(ledger, operationId, fingerprint, result, intent.verb === "workspace.pane.read");
-    void tail.finally(() => {
-      if (this.#tails.get(session) === tail) this.#tails.delete(session);
-    });
+    return result;
+  }
+
+  #hasRoom(session: string, paneId: string | null, paneIsKnown: boolean): boolean {
+    const lanes = this.#lanes.get(session);
+    if (!lanes) return true;
+    if (paneId === null) return lanes.otherActions < SESSION_RUNTIME_SESSION_OPERATION_CAPACITY;
+    const unfinished = lanes.panes.get(paneId)?.unfinished ?? 0;
+    if (unfinished >= SESSION_RUNTIME_PANE_OPERATION_CAPACITY) return false;
+    return (
+      lanes.paneOperations < SESSION_RUNTIME_SESSION_OPERATION_CAPACITY ||
+      // Only for panes that exist: a made-up name is no way around the limit.
+      (paneIsKnown && unfinished < SESSION_RUNTIME_PANE_OPERATION_GUARANTEE)
+    );
+  }
+
+  #enqueue<T>(session: string, paneId: string | null, run: () => Promise<T>): Promise<T> {
+    let lanes = this.#lanes.get(session);
+    if (!lanes) {
+      lanes = { barrier: Promise.resolve(), panes: new Map(), paneOperations: 0, otherActions: 0 };
+      this.#lanes.set(session, lanes);
+    }
+    const current = lanes;
+    let result: Promise<T>;
+    let finish: () => void;
+    if (paneId === null) {
+      const tails = [...current.panes.values()].map((pane) => pane.tail);
+      const before: Promise<unknown> =
+        tails.length === 0 ? current.barrier : Promise.all([current.barrier, ...tails]);
+      result = before.then(run);
+      current.barrier = settledQuietly(result);
+      for (const pane of current.panes.values()) pane.tail = current.barrier;
+      current.otherActions += 1;
+      finish = () => {
+        current.otherActions -= 1;
+      };
+    } else {
+      const pane = current.panes.get(paneId) ?? { tail: current.barrier, unfinished: 0 };
+      current.panes.set(paneId, pane);
+      result = pane.tail.then(run);
+      pane.tail = settledQuietly(result);
+      pane.unfinished += 1;
+      current.paneOperations += 1;
+      finish = () => {
+        pane.unfinished -= 1;
+        current.paneOperations -= 1;
+        if (pane.unfinished === 0) current.panes.delete(paneId);
+      };
+    }
+    const done = () => {
+      finish();
+      if (current.paneOperations + current.otherActions === 0) this.#lanes.delete(session);
+    };
+    void result.then(done, done);
     return result;
   }
 
@@ -357,7 +456,7 @@ export class SessionSemanticMutationExecutor {
 
   /** Only the same owner's proof authority can release the existing observation barrier. */
   observeOwnedNativePlan(proof: OwnedNativePlanCompletion): boolean {
-    if (this.#disposed || !isOwnedNativePlanCompletion(proof)) return false;
+    if (!isOwnedNativePlanCompletion(proof)) return false;
     const destination = proof.authoredDestination;
     const session = this.#options.resolveSession(destination.workspaceName);
     if (session === null) return false;
@@ -394,62 +493,67 @@ export class SessionSemanticMutationExecutor {
   async dispose(): Promise<void> {
     if (this.#disposed) return;
     this.#disposed = true;
-    const error = new SessionRuntimeIntentError(
-      "rejected",
-      "Session semantic mutation executor shut down",
-    );
-    for (const sessionPending of this.#pending.values()) {
-      for (const pending of sessionPending.values()) pending.reject(error);
+    // Whatever waits is refused as soon as its turn comes, and reads end now.
+    // A change that tmux already has gets a moment, to end with a known outcome.
+    this.#stopNow.abort();
+    this.#rejectPending("workspace.pane.read", "rejected", "The daemon stopped during the read");
+    const grace = this.#scheduler.timer(() => {
+      this.#stopEffects.abort();
+      this.#rejectPending("workspace.pane.send", "unknown", UNKNOWN_SEND);
+    }, SESSION_RUNTIME_STOP_GRACE_MS);
+    try {
+      await Promise.all(
+        [...this.#lanes.values()].flatMap((lanes) => [
+          lanes.barrier,
+          ...[...lanes.panes.values()].map((pane) => pane.tail),
+        ]),
+      );
+    } finally {
+      grace.cancel();
     }
-    await Promise.allSettled(this.#tails.values());
     this.#pending.clear();
-    this.#tails.clear();
+    this.#lanes.clear();
     this.#listeners.clear();
     this.#operations.clear();
   }
 
-  #ledger(key: SessionLedgerKey): Map<string, OperationRecord> {
+  #rejectPending(
+    kind: SessionRuntimeTmuxObservation["operationKind"],
+    outcome: SessionRuntimeIntentOutcome,
+    message: string,
+  ): void {
+    for (const sessionPending of this.#pending.values())
+      for (const pending of sessionPending.values())
+        if (pending.expected.operationKind === kind)
+          pending.reject(new SessionRuntimeIntentError(outcome, message));
+  }
+
+  #ledger(key: SessionLedgerKey): OperationLedger {
     const existing = this.#operations.get(key);
     if (existing) return existing;
-    const ledger = new Map<string, OperationRecord>();
+    const ledger: OperationLedger = { active: new Map(), settled: new Map() };
     this.#operations.set(key, ledger);
     return ledger;
   }
 
   #remember(
-    ledger: Map<string, OperationRecord>,
+    ledger: OperationLedger,
     operationId: string,
     fingerprint: string,
     promise: Promise<SessionRuntimeIntentResult>,
     containsSnapshot = false,
   ) {
     const retainedPromise = containsSnapshot ? promise.then(retainedResult) : promise;
-    const record: OperationRecord = { fingerprint, promise: retainedPromise, status: "active" };
-    ledger.set(operationId, record);
-    void retainedPromise.then(
-      () => {
-        record.status = "settled";
-      },
-      () => {
-        record.status = "settled";
-      },
-    );
-  }
-
-  /**
-   * Keep exact replay/conflict protection inside the bounded settled ledger
-   * horizon. A new unique operation may retire the oldest settled record, but
-   * pending work is never evicted or duplicated. This matches the daemon's
-   * bounded replay journal rather than imposing a lifetime mutation ceiling.
-   */
-  #makeOperationRoom(ledger: Map<string, OperationRecord>): boolean {
-    if (ledger.size < SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY) return true;
-    for (const [operationId, record] of ledger) {
-      if (record.status !== "settled") continue;
-      ledger.delete(operationId);
-      return true;
-    }
-    return false;
+    const record: OperationRecord = { fingerprint, promise: retainedPromise };
+    ledger.active.set(operationId, record);
+    const settle = () => {
+      ledger.active.delete(operationId);
+      ledger.settled.set(operationId, record);
+      if (ledger.settled.size <= SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY) return;
+      const [oldest] = ledger.settled.keys();
+      ledger.settled.delete(oldest!);
+    };
+    void retainedPromise.then(settle, settle);
   }
 
   async #run(
@@ -473,6 +577,7 @@ export class SessionSemanticMutationExecutor {
 
     const executionId = randomUUID();
     const needsTmuxObservation = sessionRuntimeIntentNeedsTmuxObservation(intent);
+    const isSend = intent.verb === "workspace.pane.send";
     let observed: Promise<void> | null = null;
     if (needsTmuxObservation) {
       let settleObservation!: () => void;
@@ -481,6 +586,8 @@ export class SessionSemanticMutationExecutor {
         settleObservation = resolve;
         rejectObservation = reject;
       });
+      // A stop can reject it while the command itself still runs.
+      observed.catch(() => undefined);
       let sessionPending = this.#pending.get(session);
       if (!sessionPending) {
         sessionPending = new Map();
@@ -492,8 +599,8 @@ export class SessionSemanticMutationExecutor {
         nativeCommands:
           intent.verb === "workspace.pane.read"
             ? ["capture-pane"]
-            : intent.verb === "workspace.pane.send" && intent.submit
-              ? ["paste-buffer", "send-keys"]
+            : intent.verb === "workspace.pane.send"
+              ? paneSendKinds(intent)
               : ["send-keys"],
         expected: {
           operationId,
@@ -570,20 +677,30 @@ export class SessionSemanticMutationExecutor {
           ? { interactionContext, origin, executionId, authoredReceiptAdmissionSequence }
           : undefined,
         revalidateBeforeEffect,
+        intent.verb === "workspace.pane.read" ? this.#stopNow.signal : this.#stopEffects.signal,
       );
     } catch (cause) {
       if (needsTmuxObservation) this.#deletePending(session, operationId);
+      const code = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
+      const unknown = code === "outcome_unknown";
       const error = new SessionRuntimeIntentError(
-        "rejected",
-        cause &&
-          typeof cause === "object" &&
-          "code" in cause &&
-          cause.code === "mutation_unverified"
-          ? "Mutation outcome is uncertain; do not retry with a new operation ID."
-          : "tmux rejected the semantic interaction",
+        unknown ? "unknown" : "rejected",
+        unknown
+          ? UNKNOWN_SEND
+          : code === "mutation_unverified"
+            ? "Mutation outcome is uncertain; do not retry with a new operation ID."
+            : (noInputRefusal(cause) ?? "tmux rejected the semantic interaction"),
         { cause },
       );
-      this.#publish(operationId, intent, "rejected", null, undefined, origin, interactionContext);
+      this.#publish(
+        operationId,
+        intent,
+        unknown ? "timed-out" : "rejected",
+        null,
+        undefined,
+        origin,
+        interactionContext,
+      );
       throw error;
     } finally {
       executionActive = false;
@@ -609,11 +726,19 @@ export class SessionSemanticMutationExecutor {
     } catch (cause) {
       if (needsTmuxObservation) this.#deletePending(session, operationId);
       const error = new SessionRuntimeIntentError(
-        "rejected",
-        "tmux returned invalid semantic mutation proof",
+        isSend ? "unknown" : "rejected",
+        isSend ? UNKNOWN_SEND : "tmux returned invalid semantic mutation proof",
         { cause },
       );
-      this.#publish(operationId, intent, "rejected", null, undefined, origin, interactionContext);
+      this.#publish(
+        operationId,
+        intent,
+        isSend ? "timed-out" : "rejected",
+        null,
+        undefined,
+        origin,
+        interactionContext,
+      );
       throw error;
     }
 
@@ -628,10 +753,12 @@ export class SessionSemanticMutationExecutor {
             timeout = this.#scheduler.timer(
               () =>
                 reject(
-                  new SessionRuntimeIntentError(
-                    "timed-out",
-                    "tmux did not expose the interaction through its observation hook in time",
-                  ),
+                  isSend
+                    ? new SessionRuntimeIntentError("unknown", UNKNOWN_SEND)
+                    : new SessionRuntimeIntentError(
+                        "timed-out",
+                        "tmux did not expose the interaction through its observation hook in time",
+                      ),
                 ),
               timeoutMs,
             );
@@ -647,7 +774,7 @@ export class SessionSemanticMutationExecutor {
         this.#publish(
           operationId,
           intent,
-          error.outcome,
+          error.outcome === "rejected" ? "rejected" : "timed-out",
           null,
           undefined,
           origin,

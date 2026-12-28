@@ -7,6 +7,7 @@ import {
   WorkspaceRegistry,
   _setDefaultWorkspaceRegistryForTests,
 } from "../lib/workspace-registry.ts";
+import { _setExecutor } from "../widgets/lib/pane-comms.ts";
 import { _setTmuxRunner } from "./discovery.ts";
 import { createApp } from "./server.ts";
 
@@ -94,4 +95,35 @@ describe("project routes when tmux cannot be asked (#753)", () => {
       expect(response.status).toBe(200);
     },
   );
+});
+
+describe("project routes that type into a pane", () => {
+  it.each([
+    ["/api/project/alpha/send", { target: "%1", message: "x" }],
+    ["/api/project/alpha/send", { target: "%1", message: "x", noEnter: true }],
+    ["/api/project/alpha/inject", { paneId: "%1", text: "x", sendEnter: true }],
+  ])("%s refuses a pane in a tmux mode and sends nothing", async (path, body) => {
+    let state = "pane_in_mode";
+    const sent: string[][] = [];
+    const restoreRunner = _setTmuxRunner((args) =>
+      args[0] === "list-sessions" ? "alpha" : args[0] === "display-message" ? dir : "",
+    );
+    const restoreExecutor = _setExecutor((_command, args) => {
+      if (args.at(-1)?.includes("pane_in_mode")) return `%1 ${state}`;
+      if (args.includes("list-panes")) return "%1\t0\tShell\tzsh\t80\t24\t1\t\t\t";
+      if (args.includes("send-keys")) sent.push(args);
+      return "";
+    });
+    restore = () => {
+      restoreRunner();
+      restoreExecutor();
+    };
+    const refused = await request("POST", path, body);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: expect.stringContaining("Nothing was sent") });
+    expect(sent).toEqual([]);
+    state = "";
+    expect((await request("POST", path, body)).status).toBe(200);
+    expect(sent.length).toBeGreaterThan(0);
+  });
 });

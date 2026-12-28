@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { randomSendText, SEND_TEXTS } from "./__tests__/send-texts.ts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
 import { createServerGenerationFencedTmuxRunner } from "./tmux-server-generation-runner.ts";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
@@ -48,6 +49,16 @@ it.skipIf(spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0)(
       await execute(async () => run(["set-option", "-t", "=owned:", "@fence-proof", "selected"]));
       expect(native(["show-options", "-qv", "-t", "=owned:", "@fence-proof"])).toBe("selected");
       expect(native(["show-options", "-qv", "-t", "=owned-other:", "@fence-proof"])).toBe("");
+      // Both fences put the command in quotes; every value must come through whole.
+      const values = Object.values(SEND_TEXTS).filter((value) => value.length < 1_000);
+      for (const value of [
+        ...values,
+        ...Array.from({ length: 20 }, (_, i) => randomSendText(i + 1)),
+      ]) {
+        await execute(async () => run(["set-buffer", "-b", "text", "--", value]));
+        const saved = execFileSync(executable, ["-S", socket, "save-buffer", "-b", "text", "-"]);
+        expect(saved.toString("utf8")).toBe(value);
+      }
       await expect(
         execute(async () => {
           native(["kill-session", "-t", "=owned"]);

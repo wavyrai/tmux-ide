@@ -408,10 +408,16 @@ export class OwnedNativeInteractionBindings {
     if (permit.acknowledgement) return [...released, this.#decide(item, permit)];
     if (this.#pending.length >= this.#maxPending)
       return [...released, this.#unknown(item, "overflow")];
+    // tmux reports a command before the user's hooks for it end, and replies
+    // after them. So the report of our own send or read waits for its command:
+    // whoever runs that gives the permit back when no reply comes.
     this.#pending.push({
       item,
       permit,
-      expiresAt: Math.min(permit.expiresAt, this.#now() + this.#pendingMs),
+      expiresAt:
+        permit.request.role === "authored"
+          ? permit.expiresAt
+          : Math.min(permit.expiresAt, this.#now() + this.#pendingMs),
     });
     return released;
   }
