@@ -88,19 +88,20 @@ export function savedSessions(snapshot: FleetSnapshot): Map<string, Live> {
   const listing = lines([
     "list-sessions",
     "-F",
-    `#{session_id}\t#{session_created}\t#{${SESSION_MARK}}\t#{session_name}`,
+    `#{session_id}\t#{start_time}\t#{session_created}\t#{${SESSION_MARK}}\t#{session_name}`,
   ]);
   return new Map(
     listing.flatMap((line) => {
-      const [id = "", created = "", mark = "", name = ""] = line.split("\t");
+      const [id = "", started = "", created = "", mark = "", name = ""] = line.split("\t");
       if (!saved.has(name)) return [];
       const state: SavedSession =
         mark === `${token}:done`
           ? "restored"
           : mark.startsWith(`${token}:`)
             ? "unfinished"
-            : // tmux gives whole seconds: in doubt it is another one, which is reported.
-              (Number(created) + 1) * 1000 <= taken
+            : // On the server the snapshot was taken of. tmux gives whole seconds: when the
+              // server started in that very one, it counts as another, which is reported.
+              (Number(started) + 1) * 1000 <= taken && Number(created) * 1000 <= taken
               ? "original"
               : "other";
       return [[name, { id, name, mark, state }] as const];

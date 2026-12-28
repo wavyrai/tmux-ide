@@ -1083,8 +1083,10 @@ it.skipIf(!ready)(
 
 it.skipIf(!ready)(
   "compares what runs with the snapshot when the printed line is run later",
-  () => {
+  async () => {
     const before = shape();
+    // Longer than the second that tmux counts in, from the start of the server.
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
     // The old server still runs: these are the saved sessions, nothing is missing.
     expect(upgrade().status).toBe("preview");
     const line = () => paste(`tmux-ide ${restoreArgs().join(" ")}`);

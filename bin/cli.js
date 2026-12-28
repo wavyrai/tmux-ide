@@ -118305,15 +118305,16 @@ function savedSessions(snapshot2) {
   const listing = lines([
     "list-sessions",
     "-F",
-    `#{session_id}	#{session_created}	#{${SESSION_MARK}}	#{session_name}`
+    `#{session_id}	#{start_time}	#{session_created}	#{${SESSION_MARK}}	#{session_name}`
   ]);
   return new Map(
     listing.flatMap((line) => {
-      const [id2 = "", created = "", mark2 = "", name = ""] = line.split("	");
+      const [id2 = "", started = "", created = "", mark2 = "", name = ""] = line.split("	");
       if (!saved.has(name)) return [];
       const state = mark2 === `${token2}:done` ? "restored" : mark2.startsWith(`${token2}:`) ? "unfinished" : (
-        // tmux gives whole seconds: in doubt it is another one, which is reported.
-        (Number(created) + 1) * 1e3 <= taken ? "original" : "other"
+        // On the server the snapshot was taken of. tmux gives whole seconds: when the
+        // server started in that very one, it counts as another, which is reported.
+        (Number(started) + 1) * 1e3 <= taken && Number(created) * 1e3 <= taken ? "original" : "other"
       );
       return [[name, { id: id2, name, mark: mark2, state }]];
     })

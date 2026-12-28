@@ -13,7 +13,7 @@ const calls: string[][] = [];
 let failOn: ((args: string[]) => boolean) | null = null;
 let prefs = { resumeAgents: false };
 let liveSessions = "";
-/** What `savedSessions` lists: id, creation time, mark and name. */
+/** What `savedSessions` lists: id, server start, creation time, mark and name. */
 let savedListing = "";
 
 vi.mock("@tmux-ide/tmux-bridge", () => ({
@@ -201,13 +201,31 @@ describe("restoreFleet", () => {
   it("says so when something else takes a saved name during the restore", async () => {
     failOn = (args) => {
       if (args[0] !== "new-session" || !args.includes("api")) return false;
-      savedListing = `$9\t${Math.floor(Date.now() / 1000)}\t\tapi\n`;
+      const now = Math.floor(Date.now() / 1000);
+      savedListing = `$9\t${now}\t${now}\t\tapi\n`;
       return true;
     };
     const outcome = await restoreFleet({ from: file, snapshotOnly: true, finish: true });
     expect(outcome).toMatchObject({ failed: ["api"], others: ["api"], restored: ["web"] });
     expect(outcome.problems).toEqual([expect.stringMatching(/session api .* not the saved one/u)]);
     expect(calls.some((args) => args.join(" ").includes("kill-session"))).toBe(false);
+  });
+
+  it("knows the sessions the snapshot was taken of from ones made after it", async () => {
+    // The snapshot is of 09:00:00.900.
+    const saved = Date.parse("2026-11-10T09:00:00.000Z") / 1000;
+    writeFileSync(file, JSON.stringify({ ...fleet(), savedAt: "2026-11-10T09:00:00.900Z" }));
+    const others = async (started: number, created: number) => {
+      savedListing = `$1\t${started}\t${created}\t\tapi\n`;
+      failOn = (args) => args[0] === "new-session" && args.includes("api");
+      return (await restoreFleet({ from: file, snapshotOnly: true, finish: true })).others;
+    };
+    expect(await others(saved - 60, saved)).toEqual([]);
+    // Made after it, on the same server or on a new one.
+    expect(await others(saved - 60, saved + 1)).toEqual(["api"]);
+    expect(await others(saved + 2, saved + 2)).toEqual(["api"]);
+    // The new server may have started in the same second: in doubt, it is reported.
+    expect(await others(saved, saved)).toEqual(["api"]);
   });
 
   it("gives a session of a group its leader's windows instead of copies", async () => {
