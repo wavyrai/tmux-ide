@@ -98835,17 +98835,22 @@ function readChatMeta(options) {
   if (!parsed.success || parsed.data.chatId !== options.chatId) return null;
   return { ...parsed.data, chatId: options.chatId };
 }
-var EVENTS_FILE, SNAPSHOT_FILE, META_FILE, SNAPSHOT_BYTE_CAP, ChatEventLog, chatMetaSchema;
+var EVENTS_FILE, SNAPSHOT_FILE, META_FILE, SNAPSHOT_BYTE_CAP, UNWRITTEN_BYTE_CAP, ChatEventLog, chatMetaSchema;
 var init_chat_event_log = __esm({
   "packages/daemon/src/chat/chat-event-log.ts"() {
     "use strict";
+    init_log();
     init_chat_model();
     EVENTS_FILE = "events.jsonl";
     SNAPSHOT_FILE = "snapshot.json";
     META_FILE = "meta.json";
     SNAPSHOT_BYTE_CAP = 4 * 1024 * 1024;
+    UNWRITTEN_BYTE_CAP = 4 * 1024 * 1024;
     ChatEventLog = class {
       fd;
+      /** Bytes a failed write left; they go first, or a reload would stop at the gap. */
+      unwritten = Buffer.alloc(0);
+      failing = false;
       dir;
       constructor(root, chatId) {
         mkdirSync28(root, { recursive: true, mode: 448 });
@@ -98858,15 +98863,39 @@ var init_chat_event_log = __esm({
       }
       append(event) {
         if (this.fd === null) return;
-        writeSync4(this.fd, `${JSON.stringify(event)}
+        const line = Buffer.from(`${JSON.stringify(event)}
 `);
+        if (this.unwritten.length + line.length <= UNWRITTEN_BYTE_CAP || this.unwritten.length === 0)
+          this.unwritten = Buffer.concat([this.unwritten, line]);
+        this.contain("events", () => this.flush());
+      }
+      flush() {
+        while (this.fd !== null && this.unwritten.length > 0)
+          this.unwritten = this.unwritten.subarray(writeSync4(this.fd, this.unwritten));
+      }
+      /** Reports the first failure of a row, not each of them. */
+      contain(what, write3) {
+        try {
+          write3();
+          this.failing = false;
+        } catch (error) {
+          if (this.failing) return;
+          this.failing = true;
+          logger.warn("chat", "a chat's history could not be saved", {
+            what,
+            dir: this.dir,
+            error: error instanceof Error ? error.message : String(error)
+          });
+        }
       }
       writeSnapshot(snapshot2, byteCap = SNAPSHOT_BYTE_CAP) {
         const path2 = join48(this.dir, SNAPSHOT_FILE);
         const temp = `${path2}.${process.pid}.tmp`;
-        writeFileSync24(temp, serializeSnapshot(snapshot2, byteCap), { mode: 384 });
-        chmodSync7(temp, 384);
-        renameSync19(temp, path2);
+        this.contain("snapshot", () => {
+          writeFileSync24(temp, serializeSnapshot(snapshot2, byteCap), { mode: 384 });
+          chmodSync7(temp, 384);
+          renameSync19(temp, path2);
+        });
       }
       writeMeta(meta) {
         const path2 = join48(this.dir, META_FILE);
@@ -98877,6 +98906,7 @@ var init_chat_event_log = __esm({
       }
       close() {
         if (this.fd === null) return;
+        this.contain("events", () => this.flush());
         closeSync12(this.fd);
         this.fd = null;
       }
@@ -99982,6 +100012,7 @@ var init_chat_session = __esm({
     init_chat_model();
     init_chat_transcript();
     init_json_rpc();
+    init_log();
     DAEMON_RESTART_NOTICE = "Daemon restarted: the turn was interrupted";
     NEW_SESSION_NOTICE = "The agent cannot load its earlier session, so this chat goes on in a new session that does not remember the turns above.";
     DEFAULT_TIMINGS = { closeGraceMs: 2e3, termGraceMs: 2e3 };
@@ -100186,24 +100217,28 @@ var init_chat_session = __esm({
         if (options.text.trim().length === 0) return Promise.resolve({ ok: false, reason: "empty" });
         const refused3 = this.promptRefusal();
         if (refused3 !== null) return Promise.resolve({ ok: false, reason: refused3 });
-        return new Promise((resolve47) => {
-          this.chain = this.chain.then(async () => {
-            if (this.isDormant() && !await this.wake()) {
-              resolve47({ ok: false, reason: "agent_gone" });
-              return;
-            }
-            if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
-            const late = this.promptRefusal();
-            if (late !== null) {
-              resolve47({ ok: false, reason: late });
-              return;
-            }
-            resolve47({
-              ok: true,
-              turn: this.beginTurn(options.viewer, options.text, options.clientMsgId ?? null)
-            });
-          });
+        return this.inOrder(async () => {
+          if (this.isDormant() && !await this.wake()) return { ok: false, reason: "agent_gone" };
+          if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
+          const late = this.promptRefusal();
+          if (late !== null) return { ok: false, reason: late };
+          return {
+            ok: true,
+            turn: this.beginTurn(options.viewer, options.text, options.clientMsgId ?? null)
+          };
         });
+      }
+      /** Runs after everything asked before. A failure is this caller's answer, not the queue's end. */
+      inOrder(work) {
+        const run = this.chain.then(work).catch((error) => {
+          logger.warn("chat", "a chat request failed", {
+            chatId: this.chatId,
+            error: error instanceof Error ? error.message : String(error)
+          });
+          return { ok: false, reason: "agent_gone" };
+        });
+        this.chain = run.then(() => void 0);
+        return run;
       }
       answer(options) {
         const pending = this.permissions.get(options.key);
@@ -100273,15 +100308,11 @@ var init_chat_session = __esm({
        * answers ok. Queued behind any prompt, like one.
        */
       resume() {
-        return new Promise((resolve47) => {
-          this.chain = this.chain.then(async () => {
-            if (this.isDormant()) {
-              resolve47(await this.wake() ? { ok: true } : { ok: false, reason: "agent_gone" });
-              return;
-            }
-            const refused3 = this.promptRefusal();
-            resolve47(refused3 === null ? { ok: true } : { ok: false, reason: refused3 });
-          });
+        return this.inOrder(async () => {
+          if (this.isDormant())
+            return await this.wake() ? { ok: true } : { ok: false, reason: "agent_gone" };
+          const refused3 = this.promptRefusal();
+          return refused3 === null ? { ok: true } : { ok: false, reason: refused3 };
         });
       }
       /**

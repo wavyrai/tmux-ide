@@ -42,6 +42,7 @@ import {
   type RpcId,
 } from "./json-rpc.js";
 import type { LoginReport } from "./claude-login.js";
+import { logger } from "../lib/log.ts";
 
 /**
  * One chat the daemon owns: an ACP agent child, its session, our items, the
@@ -393,24 +394,29 @@ export class ChatSession {
     if (options.text.trim().length === 0) return Promise.resolve({ ok: false, reason: "empty" });
     const refused = this.promptRefusal();
     if (refused !== null) return Promise.resolve({ ok: false, reason: refused });
-    return new Promise((resolve) => {
-      this.chain = this.chain.then(async () => {
-        if (this.isDormant() && !(await this.wake())) {
-          resolve({ ok: false, reason: "agent_gone" });
-          return;
-        }
-        if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
-        const late = this.promptRefusal();
-        if (late !== null) {
-          resolve({ ok: false, reason: late });
-          return;
-        }
-        resolve({
-          ok: true,
-          turn: this.beginTurn(options.viewer, options.text, options.clientMsgId ?? null),
-        });
-      });
+    return this.inOrder<PromptResult>(async () => {
+      if (this.isDormant() && !(await this.wake())) return { ok: false, reason: "agent_gone" };
+      if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
+      const late = this.promptRefusal();
+      if (late !== null) return { ok: false, reason: late };
+      return {
+        ok: true,
+        turn: this.beginTurn(options.viewer, options.text, options.clientMsgId ?? null),
+      };
     });
+  }
+
+  /** Runs after everything asked before. A failure is this caller's answer, not the queue's end. */
+  private inOrder<T>(work: () => Promise<T>): Promise<T | { ok: false; reason: "agent_gone" }> {
+    const run = this.chain.then(work).catch((error: unknown) => {
+      logger.warn("chat", "a chat request failed", {
+        chatId: this.chatId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { ok: false as const, reason: "agent_gone" as const };
+    });
+    this.chain = run.then(() => undefined);
+    return run;
   }
 
   answer(options: { viewer: ViewerId; key: PermissionKey; optionId: string }): AnswerResult {
@@ -485,15 +491,11 @@ export class ChatSession {
    * answers ok. Queued behind any prompt, like one.
    */
   resume(): Promise<ResumeResult> {
-    return new Promise((resolve) => {
-      this.chain = this.chain.then(async () => {
-        if (this.isDormant()) {
-          resolve((await this.wake()) ? { ok: true } : { ok: false, reason: "agent_gone" });
-          return;
-        }
-        const refused = this.promptRefusal();
-        resolve(refused === null ? { ok: true } : { ok: false, reason: refused });
-      });
+    return this.inOrder<ResumeResult>(async () => {
+      if (this.isDormant())
+        return (await this.wake()) ? { ok: true } : { ok: false, reason: "agent_gone" };
+      const refused = this.promptRefusal();
+      return refused === null ? { ok: true } : { ok: false, reason: refused };
     });
   }
 

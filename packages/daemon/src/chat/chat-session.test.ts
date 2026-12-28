@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -137,6 +137,26 @@ function isAlive(pid: number): boolean {
 }
 
 describe("chat session against the fake ACP agent", () => {
+  it.each(["removed", "read-only"])("keeps answering when its folder is %s", async (how) => {
+    const { session, root } = await startFakeChat();
+    const folder = join(root, session.chatId);
+    const turnEnds = () => waitFor(() => session.status().phase === "idle", "the turn to end");
+    if (how === "removed") rmSync(root, { recursive: true });
+    else chmodSync(folder, 0o500);
+    expect(await session.prompt({ viewer: "pane", text: "one" })).toEqual({ ok: true, turn: 1 });
+    await turnEnds();
+    await session.settled();
+    expect(await session.prompt({ viewer: "pane", text: "two" })).toEqual({ ok: true, turn: 2 });
+    await turnEnds();
+    await session.settled();
+    if (how === "removed") return;
+    chmodSync(folder, 0o700);
+    expect(loadChatFromDisk({ root, chatId: session.chatId })).toMatchObject({
+      seq: session.snapshot().seq,
+      items: session.snapshot().items,
+    });
+  });
+
   it("starts the agent with initialize (no fs, no terminal) and session/new {cwd}", async () => {
     const { session, agentLog } = await startFakeChat();
     const log = agentLog();
@@ -578,5 +598,30 @@ describe("catch-up ring (review round 1, item 5)", () => {
     );
     const current = session.attach({ viewer: "v", afterSeq: seq, onEvent: () => {} }).initial;
     expect(current).toEqual({ kind: "events", events: [] });
+  });
+
+  it("answers a prompt whose agent could not be prepared, and the next one too", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chat-891-"));
+    cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+    const chatId = "chat_prepare" as ChatSession["chatId"];
+    let attempts = 0;
+    const session = createChatSession({
+      harness: "custom",
+      cwd: dir,
+      root: join(dir, "chats"),
+      chatId,
+      launch: async () => {
+        attempts += 1;
+        throw new Error("no settings");
+      },
+      restore: {
+        loaded: { seq: 0, status: null, items: [], omittedItems: 0 },
+        meta: { version: 1, chatId, harness: "custom", cwd: dir, acpSessionId: null, pane: null },
+      },
+    });
+    const gone = { ok: false, reason: "agent_gone" };
+    expect(await session.prompt({ viewer: "pane", text: "one" })).toEqual(gone);
+    expect(await session.resume()).toEqual(gone);
+    expect(attempts).toBe(2);
   });
 });

@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { logger } from "../lib/log.ts";
 import {
   applyLoggedEvent,
   type ChatId,
@@ -33,8 +34,18 @@ export const SNAPSHOT_FILE = "snapshot.json";
 export const META_FILE = "meta.json";
 export const SNAPSHOT_BYTE_CAP = 4 * 1024 * 1024;
 
+/** How much a chat holds back while its events can't be written. */
+const UNWRITTEN_BYTE_CAP = 4 * 1024 * 1024;
+
+/**
+ * Writing the running chat's events and snapshot never throws: a full disk or
+ * a removed folder must not end the turn, or the daemon with it.
+ */
 export class ChatEventLog {
   private fd: number | null;
+  /** Bytes a failed write left; they go first, or a reload would stop at the gap. */
+  private unwritten: Buffer = Buffer.alloc(0);
+  private failing = false;
   readonly dir: string;
 
   constructor(root: string, chatId: ChatId) {
@@ -49,15 +60,42 @@ export class ChatEventLog {
 
   append(event: ChatLoggedEvent): void {
     if (this.fd === null) return;
-    writeSync(this.fd, `${JSON.stringify(event)}\n`);
+    const line = Buffer.from(`${JSON.stringify(event)}\n`);
+    // Past the cap this event is left out: the next snapshot still has it.
+    if (this.unwritten.length + line.length <= UNWRITTEN_BYTE_CAP || this.unwritten.length === 0)
+      this.unwritten = Buffer.concat([this.unwritten, line]);
+    this.contain("events", () => this.flush());
+  }
+
+  private flush(): void {
+    while (this.fd !== null && this.unwritten.length > 0)
+      this.unwritten = this.unwritten.subarray(writeSync(this.fd, this.unwritten));
+  }
+
+  /** Reports the first failure of a row, not each of them. */
+  private contain(what: "events" | "snapshot", write: () => void): void {
+    try {
+      write();
+      this.failing = false;
+    } catch (error) {
+      if (this.failing) return;
+      this.failing = true;
+      logger.warn("chat", "a chat's history could not be saved", {
+        what,
+        dir: this.dir,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   writeSnapshot(snapshot: ChatSnapshot, byteCap = SNAPSHOT_BYTE_CAP): void {
     const path = join(this.dir, SNAPSHOT_FILE);
     const temp = `${path}.${process.pid}.tmp`;
-    writeFileSync(temp, serializeSnapshot(snapshot, byteCap), { mode: 0o600 });
-    chmodSync(temp, 0o600);
-    renameSync(temp, path);
+    this.contain("snapshot", () => {
+      writeFileSync(temp, serializeSnapshot(snapshot, byteCap), { mode: 0o600 });
+      chmodSync(temp, 0o600);
+      renameSync(temp, path);
+    });
   }
 
   writeMeta(meta: ChatMeta): void {
@@ -70,6 +108,7 @@ export class ChatEventLog {
 
   close(): void {
     if (this.fd === null) return;
+    this.contain("events", () => this.flush());
     closeSync(this.fd);
     this.fd = null;
   }
