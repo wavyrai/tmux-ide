@@ -264,6 +264,14 @@ describe.skipIf(!hasTmux).sequential("config-free workspace open isolated tmux i
     expect(new Set(paneIds).size).toBe(3);
     expect(paneIds).not.toContain("");
 
+    // Broken out, the split keeps its id and stands in a window that has none.
+    run(["break-pane", "-d", "-s", splitPaneId]);
+    const windowId = () =>
+      run(["display-message", "-p", "-t", splitPaneId, "#{@tmux_ide_window_id}"]);
+    expect(windowId()).toBe("");
+    expect((await open(projectDir, createOperationId)).outcome).toBe("replayed");
+    expect(windowId()).not.toBe("");
+
     const [duplicatePaneId, duplicateWindowId] = run([
       "new-window",
       "-d",

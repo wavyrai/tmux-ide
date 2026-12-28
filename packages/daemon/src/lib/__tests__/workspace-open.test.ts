@@ -507,6 +507,24 @@ describe("WorkspaceOpenAuthority", () => {
     expect(stamped).toEqual([identity.sessionName, identity.sessionName]);
   });
 
+  it("has a window without an id given one, also when each of its panes has one", async () => {
+    // What `break-pane` leaves of a pane that had its id already.
+    const stamped: string[] = [];
+    const { authority, tmux, identity } = rig({
+      stampPanes: async (sessionName) => void stamped.push(sessionName),
+    });
+    await authority.open(request());
+    tmux.session!.extraPanes.push({
+      paneId: "%88",
+      windowId: "@88",
+      title: "Terminal",
+      paneOptions: new Map([["@tmux_ide_pane_id", "pane.30000000000040008000000000000003"]]),
+      windowOptions: new Map(),
+    });
+    await expect(authority.open(request())).resolves.toMatchObject({ outcome: "replayed" });
+    expect(stamped).toEqual([identity.sessionName]);
+  });
+
   it("refuses when the later panes get no id, or when nothing can give them one", async () => {
     const failing = rig({ stampPanes: () => Promise.reject(new Error("changed")) });
     await failing.authority.open(request());
