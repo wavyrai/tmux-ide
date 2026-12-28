@@ -15,6 +15,7 @@ import { WebSocket } from "ws";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { _setDefaultWorkspaceRegistryForTests, WorkspaceRegistry } from "../workspace-registry.ts";
 import { fleetSessionIdForName } from "../../command-center/resources/fleet-catalog.ts";
+import { WorkspacePromotionAuthority } from "../workspace-promotion.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 
@@ -455,6 +456,62 @@ describe.skipIf(!hasTmux).sequential("workspace promotion isolated tmux integrat
     expect(afterResources).toHaveLength(3);
     expect(afterResources.every((entry) => entry.attachability.status === "available")).toBe(true);
   }, 45_000);
+
+  // tmux names a window after its program by itself, up to half a second after
+  // the program starts: that is while a session just made is being opened.
+  it.each(["new", "registered"])(
+    "opens a %s session while tmux gives its window another name",
+    async (kind) => {
+      const name = `fleet-renamed-${randomUUID().slice(0, 8)}`;
+      const id = run([
+        "new-session",
+        "-d",
+        "-P",
+        "-F",
+        "#{session_id}",
+        "-s",
+        name,
+        "-c",
+        projectDir,
+        "exec sleep 300",
+      ]);
+      const names = new WorkspaceRegistry({ dir: join(root, name), listSessions: () => [name] });
+      if (kind === "registered")
+        names.add({
+          name,
+          sessionName: name,
+          projectDir,
+          ideConfigPath: null,
+          configKind: "none",
+          configPath: null,
+          hasWorkspaceConfig: false,
+        });
+      const seen: string[] = [];
+      const authority = new WorkspacePromotionAuthority({
+        daemonInstanceId: "50000000-0000-4000-8000-000000000005",
+        registry: names,
+        io: {
+          runTmux: async (args) => {
+            const output = run(args);
+            // tmux renames between any two commands of the opening.
+            run(["rename-window", "-t", id, `name ${seen.length}`]);
+            seen.push(run(["display-message", "-p", "-t", id, "#{window_name}"]));
+            return output;
+          },
+        },
+      });
+      const result = await authority.promote({
+        operationId: randomUUID(),
+        expectedDaemonInstanceId: "50000000-0000-4000-8000-000000000005",
+        intent: { sessionId: fleetSessionIdForName(name) },
+      });
+      expect(result.outcome).toBe(kind === "new" ? "promoted" : "replayed");
+      expect(new Set(seen).size).toBe(seen.length);
+      expect(seen.length).toBeGreaterThan(2);
+      await authority.dispose();
+      run(["kill-session", "-t", id]);
+    },
+  );
 
   it("promotes across dead pane cwds and fails typed only when nothing resolves", async () => {
     handle ??= await startEmbeddedDaemon({

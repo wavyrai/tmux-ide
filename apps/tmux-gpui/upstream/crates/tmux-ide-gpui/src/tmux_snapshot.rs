@@ -217,7 +217,7 @@ pub(crate) fn browse_native_remote(
     let target = target
         .to_str()
         .ok_or(Error::Invalid("invalid SSH destination"))?;
-    let target = herdr_client::tmux_ssh::SshTarget::parse(target)
+    let target = herdr_client::tmux_daemon::Route::parse(target)
         .map_err(|_| Error::Invalid("invalid SSH destination"))?;
     let environment = environment
         .map(|value| {
@@ -627,6 +627,12 @@ pub(crate) use remote_copy::probe as remote_copy_probe;
 #[cfg(test)]
 #[path = "tmux_snapshot/preview_window_tests.rs"]
 mod preview_window_tests;
+#[cfg(all(test, unix))]
+#[path = "tmux_snapshot/route_rule_tests.rs"]
+mod route_rule_tests;
+#[cfg(all(test, unix))]
+#[path = "tmux_snapshot/second_route_tests.rs"]
+mod second_route_tests;
 
 #[cfg(test)]
 #[path = "tmux_snapshot/reader_frame_time.rs"]

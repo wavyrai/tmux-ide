@@ -180,13 +180,14 @@ pub(in crate::tmux_snapshot) fn start(
 }
 #[cfg(unix)]
 pub(in crate::tmux_snapshot) fn start_remote(
-    target: herdr_client::tmux_ssh::SshTarget,
+    way: impl Into<herdr_client::tmux_daemon::Route>,
     expected_environment: Option<String>,
     local_record: Option<PathBuf>,
     kitty: crate::tmux_snapshot::kitty_graphics::Store,
 ) -> Result<(Bridge, NativeOwner), Error> {
-    let label = target.as_str().chars().take(160).collect();
-    let source = CatalogSource::remote(target, expected_environment);
+    let way = way.into();
+    let label = way.address().chars().take(160).collect();
+    let source = CatalogSource::remote(way, expected_environment);
     start_source(source, local_record, "native-ssh".into(), label, kitty)
 }
 fn start_source(

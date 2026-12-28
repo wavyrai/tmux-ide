@@ -230,10 +230,10 @@ impl CatalogWorker {
     }
     #[cfg(unix)]
     pub fn spawn_remote(
-        target: crate::tmux_ssh::SshTarget,
+        way: impl Into<super::Route>,
         expected_environment: Option<String>,
     ) -> Result<Self, WorkerError> {
-        Self::spawn_source(CatalogSource::remote(target, expected_environment))
+        Self::spawn_source(CatalogSource::remote(way, expected_environment))
     }
     pub fn spawn_source(source: CatalogSource) -> Result<Self, WorkerError> {
         let (commands, receiver) = mpsc::sync_channel::<Job>(1);

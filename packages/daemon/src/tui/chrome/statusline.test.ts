@@ -67,8 +67,8 @@ vi.mock("./updater.ts", async (importActual) => ({
 // filesystem or spawn a process. The welcome logic is tested in welcome.test.ts.
 vi.mock("./welcome.ts", () => ({ maybeShowWelcomePopup: () => {} }));
 
-function session(name: string, status: TeamSession["status"]): TeamSession {
-  return { name, attached: false, windows: 1, panes: 1, status, windowList: [] };
+function session(name: string, status: TeamSession["status"], id = "$1"): TeamSession {
+  return { name, id, attached: false, windows: 1, panes: 1, status, windowList: [] };
 }
 
 function project(name: string, overrides: Partial<TeamProject> = {}): TeamProject {
@@ -143,16 +143,20 @@ describe("buildStatusline", () => {
     expect(bar).not.toContain("_scratch");
   });
 
-  it("wraps each running project in a session-keyed click range", () => {
-    const bar = buildStatusline([project("web", { sessions: [session("web-dev", "idle")] })], null);
-    expect(bar).toContain("#[range=user|swweb-dev]");
+  it("wraps each running project in a click range with its session's id", () => {
+    const bar = buildStatusline(
+      [project("web", { sessions: [session("web-dev", "idle", "$12")] })],
+      null,
+    );
+    expect(bar).toContain("#[range=user|sw$12]");
+    expect(bar).not.toContain("web-dev");
     expect(bar).toContain("#[norange]");
   });
 
   it("does NOT range a stopped project (no session to switch to)", () => {
     const bar = buildStatusline([project("api", { running: false, sessions: [] })], null);
     // no project range for `api`; the only sw-range in the bar is the trigger
-    expect(bar).not.toContain("range=user|swapi");
+    expect(bar).not.toContain("range=user|sw$");
     expect(bar.match(/range=user\|sw/g)).toHaveLength(1); // just the switcher trigger
   });
 
@@ -162,7 +166,7 @@ describe("buildStatusline", () => {
     expect(bar).toContain("⧉ switch ^b j");
     expect(bar).toContain("#[align=right]");
     // the trigger's range sits after the project ranges (right side of the row)
-    expect(bar.indexOf("range=user|switcher")).toBeGreaterThan(bar.indexOf("range=user|sw"));
+    expect(bar.indexOf("range=user|switcher")).toBeGreaterThan(bar.indexOf("range=user|sw$"));
   });
 
   it("carries a muted `[ ? keys ]` trigger just left of the switch trigger", () => {

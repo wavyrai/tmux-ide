@@ -592,3 +592,41 @@ fn a_started_for_destination_is_refused_on_another_destination_or_environment() 
     let (local, _events) = direct_ssh_restart(PROFILE, None, same);
     selects_a_session(&local);
 }
+
+/// #1055: the same over a way that isn't SSH. The machine it was opened for is
+/// found again after its daemon restarted, and no other one is.
+#[cfg(unix)]
+#[test]
+fn a_window_over_another_way_than_ssh_finds_its_machine_again_and_no_other() {
+    use herdr_client::tmux_daemon::Route;
+    let after_restart = |way: Option<&str>, environment: &str| {
+        let source = |way: Option<&str>| {
+            NativeOwner::new(match way {
+                Some(name) => CatalogSource::remote(Route::stand_in(name, 1, "{}"), None),
+                None => CatalogSource::saved("target", None).unwrap(),
+            })
+        };
+        let (mut local, events) = attached();
+        local.sources = source(Some("target"));
+        local.catalog_identity = Some(identity("old-instance", Some(ENVIRONMENT)));
+        let mut target = through_the_update(&mut local);
+        local.sources = source(way);
+        local.catalog_identity = Some(identity("new-instance", Some(environment)));
+        target.scope.generation = "generation-after-restart".into();
+        local.targets.insert("token-after-restart".into(), target);
+        assert!(local.reconnect_catalog().unwrap());
+        (local, events)
+    };
+    let (local, _events) = after_restart(Some("target"), ENVIRONMENT);
+    reopened_the_same_session(&local);
+    let other = "33333333-3333-4333-8333-333333333333";
+    for (way, environment) in [
+        (Some("target"), other),
+        (Some("elsewhere"), ENVIRONMENT),
+        // The SSH destination of the same name is another way.
+        (None, ENVIRONMENT),
+    ] {
+        let (local, _events) = after_restart(way, environment);
+        selects_a_session(&local);
+    }
+}

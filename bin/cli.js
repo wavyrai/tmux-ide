@@ -16109,7 +16109,7 @@ var require_package = __commonJS({
   "package.json"(exports, module) {
     module.exports = {
       name: "tmux-ide",
-      version: "2.9.34",
+      version: "2.9.35",
       description: "The open-source workspace for coding agents: run Claude Code, Codex and other agents in tmux with live status",
       type: "module",
       bin: {
@@ -18131,13 +18131,13 @@ function listTeamSessions(tracker, opts = {}) {
   const raw = tmux([
     "list-sessions",
     "-F",
-    "#{session_name}	#{session_attached}	#{session_windows}"
+    "#{session_name}	#{session_attached}	#{session_windows}	#{session_id}"
   ]);
   if (!raw) return [];
   const panesBySession = collectPanes();
   const processTable = readProcessTable();
   return raw.split("\n").filter(Boolean).filter((line) => isListableSession(line.split("	")[0] ?? "")).map((line) => {
-    const [name = "", attached = "", windows = "0"] = line.split("	");
+    const [name = "", attached = "", windows = "0", id2] = line.split("	");
     const panes = excludeSidebarPanes(panesBySession.get(name) ?? []);
     const seen = opts.viewed === name;
     const nowSec = Math.floor(Date.now() / 1e3);
@@ -18190,6 +18190,7 @@ function listTeamSessions(tracker, opts = {}) {
     });
     return {
       name,
+      id: id2,
       attached: attached === "1",
       windows: Number(windows) || 0,
       panes: panes.length,
@@ -20153,7 +20154,7 @@ function buildStatusline(projects, active3, maxItems = 12, theme = DEFAULT_THEME
     const glyph = project.running ? `${statusStyle(project.status, theme)}${statusGlyph(project.status, theme)}#[default]` : `#[fg=${theme.muted}]${theme.glyphs.inactive}#[default]`;
     const name = isActive ? `#[fg=colour231,bold,underscore]${project.name}#[default]` : project.running ? `#[fg=${theme.fg}]${project.name}#[default]` : `#[fg=${theme.muted}]${project.name}#[default]`;
     const label4 = `${glyph} ${name}`;
-    const session = project.sessions[0]?.name;
+    const session = project.sessions[0]?.id;
     segments.push(
       project.running && session ? `#[range=user|sw${session}]${label4}#[norange]` : label4
     );
@@ -23934,6 +23935,7 @@ var init_workspace_registry = __esm({
           this.workspaces = previous;
           throw error;
         }
+        this.emitter.emit("workspace.renamed", renamed);
         return renamed;
       }
       remove(name) {
@@ -23945,7 +23947,7 @@ var init_workspace_registry = __esm({
         this.writeDisk();
         this.emitter.emit("workspace.removed", name);
       }
-      /** Subscribe to workspace.added | workspace.removed events. */
+      /** Subscribe to workspace.added | workspace.renamed | workspace.removed events. */
       on(event, handler) {
         this.emitter.on(event, handler);
         return () => this.emitter.off(event, handler);
@@ -39078,6 +39080,10 @@ var init_session_channel = __esm({
           this.opts.onWindowTopologyChanged?.();
           requestFleetFactsRead("next-poll");
         }
+        if (name === "session-renamed" && this.attachedIdentity !== null && rest.startsWith(`${this.attachedIdentity.runtimeSessionId} `) && rest !== `${this.attachedIdentity.runtimeSessionId} ${this.opts.session}`) {
+          this.opts.onSessionRenamed?.();
+          return;
+        }
         if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
           requestFleetFactsRead(/ :\s*\S/u.test(rest) ? "now" : "next-poll");
           return;
@@ -45206,7 +45212,7 @@ function parseScanPanes(output) {
   const panes = [];
   for (const line of normalized.split("\n")) {
     const fields = line.split(FIELD);
-    if (fields.length !== 18 || fields[17] !== SENTINEL || !/^\$[0-9]+$/u.test(fields[0]) || !/^@[0-9]+$/u.test(fields[1]) || !/^%[0-9]+$/u.test(fields[5])) {
+    if (fields.length !== 17 || fields[16] !== SENTINEL || !/^\$[0-9]+$/u.test(fields[0]) || !/^@[0-9]+$/u.test(fields[1]) || !/^%[0-9]+$/u.test(fields[4])) {
       throw new WorkspacePromotionError("promotion_verification_failed", {
         reason: "invalid_tmux_pane_inventory"
       });
@@ -45214,21 +45220,33 @@ function parseScanPanes(output) {
     panes.push({
       sessionId: fields[0],
       windowId: fields[1],
-      paneId: fields[5],
-      active: fields[6] === "1",
-      currentPath: fields[7],
-      currentCommand: fields[8],
-      semanticPaneId: fields[9],
-      semanticWindowId: fields[10],
-      ideType: fields[11],
-      ideRole: fields[12],
-      ideName: fields[13],
-      agentStateRaw: fields[14],
-      agentStatusTextRaw: fields[15],
-      agentDisplayNameRaw: fields[16]
+      paneId: fields[4],
+      active: fields[5] === "1",
+      currentPath: fields[6],
+      currentCommand: fields[7],
+      semanticPaneId: fields[8],
+      semanticWindowId: fields[9],
+      ideType: fields[10],
+      ideRole: fields[11],
+      ideName: fields[12],
+      agentStateRaw: fields[13],
+      agentStatusTextRaw: fields[14],
+      agentDisplayNameRaw: fields[15]
     });
   }
   return panes;
+}
+function paneIdentities2(panes) {
+  const identities = panes.map(
+    (pane) => JSON.stringify([
+      pane.sessionId,
+      pane.windowId,
+      pane.paneId,
+      pane.semanticPaneId,
+      pane.semanticWindowId
+    ])
+  );
+  return [...new Set(identities)].sort().join("\n");
 }
 function parseVerifyPanes(output) {
   const normalized = boundedTmuxOutput(output);
@@ -45236,9 +45254,9 @@ function parseVerifyPanes(output) {
   const panes = [];
   for (const line of normalized.split("\n")) {
     const fields = line.split(FIELD);
-    const windowPaneCount = positiveInteger2(fields[3] ?? "");
-    const sessionWindowCount = positiveInteger2(fields[4] ?? "");
-    if (fields.length !== 10 || fields[9] !== SENTINEL || !/^(0|[1-9][0-9]*)$/u.test(fields[8]) || !Number.isSafeInteger(Number(fields[8])) || !/^\$[0-9]+$/u.test(fields[0]) || !/^@[0-9]+$/u.test(fields[1]) || !/^%[0-9]+$/u.test(fields[5]) || windowPaneCount === null || sessionWindowCount === null) {
+    const windowPaneCount = positiveInteger2(fields[2] ?? "");
+    const sessionWindowCount = positiveInteger2(fields[3] ?? "");
+    if (fields.length !== 9 || fields[8] !== SENTINEL || !/^(0|[1-9][0-9]*)$/u.test(fields[7]) || !Number.isSafeInteger(Number(fields[7])) || !/^\$[0-9]+$/u.test(fields[0]) || !/^@[0-9]+$/u.test(fields[1]) || !/^%[0-9]+$/u.test(fields[4]) || windowPaneCount === null || sessionWindowCount === null) {
       throw new WorkspacePromotionError("promotion_verification_failed", {
         reason: "invalid_tmux_pane_inventory"
       });
@@ -45246,13 +45264,12 @@ function parseVerifyPanes(output) {
     panes.push({
       sessionId: fields[0],
       windowId: fields[1],
-      windowName: fields[2],
       windowPaneCount,
       sessionWindowCount,
-      paneId: fields[5],
-      semanticPaneId: fields[6],
-      semanticWindowId: fields[7],
-      windowIndex: Number(fields[8])
+      paneId: fields[4],
+      semanticPaneId: fields[5],
+      semanticWindowId: fields[6],
+      windowIndex: Number(fields[7])
     });
   }
   return panes;
@@ -45280,7 +45297,6 @@ var init_workspace_promotion_inventory = __esm({
     PANE_SCAN_FORMAT = [
       "#{session_id}",
       "#{window_id}",
-      "#{window_name}",
       "#{window_panes}",
       "#{session_windows}",
       "#{pane_id}",
@@ -45300,7 +45316,6 @@ var init_workspace_promotion_inventory = __esm({
     PANE_VERIFY_FORMAT = [
       "#{session_id}",
       "#{window_id}",
-      "#{window_name}",
       "#{window_panes}",
       "#{session_windows}",
       "#{pane_id}",
@@ -45513,9 +45528,7 @@ var init_workspace_promotion2 = __esm({
               workspaceName: alreadyRegistered.name,
               sessionName: session.sessionName
             };
-            const { stamped } = await this.#stampPaneInventory(request3, session, registeredIdentity);
-            this.#assertActive(request3.operationId);
-            await this.#verifyPromotedInventory(session.sessionId, registeredIdentity, stamped);
+            await this.#stampAndProve(request3, session, registeredIdentity);
             await this.#publishFleetEnrollment(request3, session, registeredIdentity);
             return this.#succeed(request3, fingerprint3, alreadyRegistered.name, session.sessionName, {
               replayed: true
@@ -45523,20 +45536,13 @@ var init_workspace_promotion2 = __esm({
           }
           const identity4 = alreadyRegistered ? { workspaceName: alreadyRegistered.name, sessionName: session.sessionName } : derivePromotionIdentity(session.sessionName);
           this.#assertConflictFreeIdentity(identity4);
-          let canonicalRoot;
-          for (let attempt = 1; ; attempt += 1) {
-            const stamp = await this.#stampSession(request3, session, identity4);
-            canonicalRoot = stamp.canonicalRoot;
-            this.#assertActive(request3.operationId);
-            try {
-              await this.#verifyPromotedInventory(session.sessionId, identity4, stamp.stamped);
-              break;
-            } catch (error) {
-              if (attempt >= PROMOTION_PROOF_ATTEMPTS || !(error instanceof WorkspacePromotionError) || error.context.reason !== "inventory_changed_during_proof")
-                throw error;
-              this.#assertActive(request3.operationId);
-            }
-          }
+          const scanned = await this.#stampAndProve(request3, session, identity4, [
+            [SESSION_OPERATION_OPTION, request3.operationId],
+            [SESSION_WORKSPACE_OPTION, identity4.workspaceName],
+            [SESSION_PROMOTED_MARKER_OPTION, "1"]
+          ]);
+          const canonicalRoot = await this.#resolveProjectDir(session, scanned);
+          this.#assertActive(request3.operationId);
           await this.#publishFleetEnrollment(request3, session, identity4);
           const discovered = this.#registeredSession(session.sessionName);
           if (discovered) {
@@ -45690,19 +45696,30 @@ var init_workspace_promotion2 = __esm({
         }
       }
       /**
-       * Stamp the session in place — additive, never overwriting a valid pane stamp
-       * — and return the canonical project dir captured from its active pane, with
-       * the inventory as it stood right after the last stamp. Every `set-option`
-       * failure maps to `stamp_failed`; the caller has not yet touched the
+       * Stamp the session in place and prove that every pane carries its stamp.
+       * Another tmux client may split or close a pane meanwhile (an agent does it
+       * all day). The proof then cannot hold: stamp what is there now and prove
+       * again, a bounded number of times. The caller has not yet touched the
        * registry, so a failure here leaves the session harmless.
        */
-      async #stampSession(request3, session, identity4) {
-        const { scanned, stamped } = await this.#stampPaneInventory(request3, session, identity4, [
-          [SESSION_OPERATION_OPTION, request3.operationId],
-          [SESSION_WORKSPACE_OPTION, identity4.workspaceName],
-          [SESSION_PROMOTED_MARKER_OPTION, "1"]
-        ]);
-        return { canonicalRoot: await this.#resolveProjectDir(session, scanned), stamped };
+      async #stampAndProve(request3, session, identity4, sessionOptions = []) {
+        for (let attempt = 1; ; attempt += 1) {
+          const { scanned, stamped } = await this.#stampPaneInventory(
+            request3,
+            session,
+            identity4,
+            sessionOptions
+          );
+          this.#assertActive(request3.operationId);
+          try {
+            await this.#verifyPromotedInventory(session.sessionId, identity4, stamped);
+            return scanned;
+          } catch (error) {
+            if (attempt >= PROMOTION_PROOF_ATTEMPTS || !(error instanceof WorkspacePromotionError) || error.context.reason !== "inventory_changed_during_proof")
+              throw error;
+            this.#assertActive(request3.operationId);
+          }
+        }
       }
       /**
        * Stamp every pane and window of the session — additive, never overwriting a
@@ -45737,7 +45754,7 @@ var init_workspace_promotion2 = __esm({
         const uniqueScan = /* @__PURE__ */ new Map();
         for (const pane of scanned) {
           const previous = uniqueScan.get(pane.paneId);
-          if (previous && JSON.stringify(previous) !== JSON.stringify(pane)) {
+          if (previous && (previous.windowId !== pane.windowId || previous.semanticPaneId !== pane.semanticPaneId || previous.semanticWindowId !== pane.semanticWindowId)) {
             throw new WorkspacePromotionError("promotion_verification_failed", {
               reason: "inconsistent_tmux_topology"
             });
@@ -45859,16 +45876,15 @@ var init_workspace_promotion2 = __esm({
       async #verifyPromotedInventory(sessionId, identity4, stamped) {
         let panes;
         try {
-          const before = boundedTmuxOutput(stamped);
-          const after = boundedTmuxOutput(
+          const before = parseVerifyPanes(stamped);
+          panes = parseVerifyPanes(
             await this.#server.runTmux(verifyInventoryArgs(sessionId), { inventory: true })
           );
-          if (before !== after) {
+          if (paneIdentities2(before) !== paneIdentities2(panes)) {
             throw new WorkspacePromotionError("promotion_verification_failed", {
               reason: "inventory_changed_during_proof"
             });
           }
-          panes = parseVerifyPanes(after);
         } catch (error) {
           if (error instanceof WorkspacePromotionError) throw error;
           if (this.#io.isMissingTmuxTarget(error)) {
@@ -45931,7 +45947,7 @@ var init_workspace_promotion2 = __esm({
         const sessionWindowCount = panes[0].sessionWindowCount;
         if (links.size !== sessionWindowCount || panes.some((pane) => pane.sessionWindowCount !== sessionWindowCount) || [...links.values(), ...backings.values()].some(
           (rows) => rows.length !== rows[0].windowPaneCount || rows.some(
-            (row) => row.windowPaneCount !== rows.length || row.windowName !== rows[0].windowName || row.semanticWindowId !== rows[0].semanticWindowId
+            (row) => row.windowPaneCount !== rows.length || row.semanticWindowId !== rows[0].semanticWindowId
           )
         )) {
           throw new WorkspacePromotionError("promotion_verification_failed", {
@@ -47944,6 +47960,7 @@ var init_mirror_service = __esm({
       pendingDisposals = /* @__PURE__ */ new Set();
       drainingChannels = /* @__PURE__ */ new Map();
       sessionExitListeners = /* @__PURE__ */ new Set();
+      sessionRenamedListeners = /* @__PURE__ */ new Set();
       owner = /* @__PURE__ */ Symbol("MirrorService control-mode owner");
       disposed = false;
       constructor(opts = {}) {
@@ -48302,6 +48319,12 @@ var init_mirror_service = __esm({
         this.sessionExitListeners.add(listener);
         return () => this.sessionExitListeners.delete(listener);
       }
+      /** Told the old name of a session that tmux renamed while a channel holds it. */
+      onSessionRenamed(listener) {
+        if (this.disposed) throw new Error("MirrorService is disposed");
+        this.sessionRenamedListeners.add(listener);
+        return () => this.sessionRenamedListeners.delete(listener);
+      }
       /** Fall-behind telemetry for an ACTIVE session channel; null when no
        *  channel is running for the session. */
       ageTelemetry(session) {
@@ -48358,6 +48381,7 @@ var init_mirror_service = __esm({
         this.ownershipRetry = null;
         this.registeredWindows?.dispose();
         this.sessionExitListeners.clear();
+        this.sessionRenamedListeners.clear();
         const entries = [...this.channels.values()];
         this.channels.clear();
         await Promise.allSettled(
@@ -48414,6 +48438,12 @@ var init_mirror_service = __esm({
                   current: this.channelSessions.has(channel)
                 });
                 if (this.channelSessions.has(channel)) this.invalidateRegisteredWindows();
+              },
+              onSessionRenamed: () => {
+                const active3 = this.channels.get(session);
+                if (active3?.channel !== channel) return;
+                for (const listener of this.sessionRenamedListeners) listener(session);
+                this.retire(session, active3);
               },
               ownedViewer,
               createIo: (handlers) => this.opts.createIo?.(session, handlers) ?? new MirrorControlChannel({
@@ -74477,6 +74507,7 @@ var init_registry2 = __esm({
       #trustedInventoryTokens = /* @__PURE__ */ new WeakMap();
       #executionHandles = /* @__PURE__ */ new WeakMap();
       #stopExitObserver;
+      #stopRenameObserver;
       #disposed = false;
       #disposePromise = null;
       constructor(options) {
@@ -74609,6 +74640,9 @@ var init_registry2 = __esm({
         this.#nativeGeometryHysteresisMs = options.nativeGeometryHysteresisMs;
         this.#stopExitObserver = this.#mirror.onSessionExit((session) => {
           this.#sessions.get(session)?.noteControlExit();
+        });
+        this.#stopRenameObserver = this.#mirror.onSessionRenamed((session) => {
+          void this.retireSession(session, "renamed").catch(() => void 0);
         });
       }
       connect(session, surface, clientId) {
@@ -74753,9 +74787,10 @@ var init_registry2 = __esm({
         return this.#mirror.setRegisteredWindowReader(reader);
       }
       /** Retire one no-longer-registered session without disturbing siblings. */
-      async retireSession(session) {
+      async retireSession(session, cause = "gone") {
         const runtime = this.#sessions.get(session);
         if (!runtime) return;
+        runtime.dropCause = cause;
         this.#sessions.delete(session);
         await runtime.dispose();
       }
@@ -75077,6 +75112,7 @@ var init_registry2 = __esm({
         if (!this.#disposePromise) {
           this.#disposed = true;
           this.#stopExitObserver();
+          this.#stopRenameObserver();
           this.#disposePromise = (async () => {
             await this.#semanticMutations?.dispose();
             const runtimes = [...this.#sessions.values()];
@@ -75233,6 +75269,8 @@ var init_registry2 = __esm({
       #createControllerToken;
       #submitAuthorized;
       #retention = null;
+      /** Why this runtime's clients end, should the daemon drop it now. */
+      dropCause = "gone";
       #startPromise = null;
       #restartBarrier = Promise.resolve();
       #controllerClientId = null;
@@ -75998,6 +76036,7 @@ var init_registry2 = __esm({
       #subscriptions = /* @__PURE__ */ new Set();
       #replicaSubscriptions = /* @__PURE__ */ new Set();
       #deliveryConnections = /* @__PURE__ */ new Set();
+      #closedListeners = /* @__PURE__ */ new Set();
       #closed = false;
       controllerRole() {
         this.#assertOpen();
@@ -76175,9 +76214,16 @@ var init_registry2 = __esm({
           deliveryConnections: this.#deliveryConnections.size
         });
       }
+      onClosed(listener) {
+        this.#assertOpen();
+        this.#closedListeners.add(listener);
+        return () => this.#closedListeners.delete(listener);
+      }
       async close() {
         if (this.#closed) return;
         this.#closed = true;
+        const closedListeners = [...this.#closedListeners];
+        this.#closedListeners.clear();
         const subscriptions = [...this.#subscriptions];
         const replicaSubscriptions = [...this.#replicaSubscriptions];
         const deliveryConnections = [...this.#deliveryConnections];
@@ -76185,6 +76231,7 @@ var init_registry2 = __esm({
         this.#replicaSubscriptions.clear();
         this.#deliveryConnections.clear();
         this.#runtime.release(this);
+        for (const listener of closedListeners) listener(this.#runtime.dropCause);
         const mirrorResults = await Promise.allSettled(
           subscriptions.map((subscription) => subscription.close())
         );
@@ -76237,6 +76284,17 @@ function holdsCurrentLease(shared2) {
   if (!lease) return false;
   const snapshot2 = shared2.consumer.controllerSnapshot();
   return snapshot2.controllerClientId === lease.clientId && snapshot2.revision === lease.revision;
+}
+function surrenderController(shared2) {
+  const { lease } = shared2;
+  shared2.lease = null;
+  if (!lease) return;
+  try {
+    shared2.consumer.releaseController(lease);
+  } catch (error) {
+    if (!(error instanceof SessionRuntimeControllerLeaseError) || error.code !== "stale-controller-lease")
+      throw error;
+  }
 }
 function authenticatedSurface(transport, hostClientId) {
   if (/^(?:web|dev-web):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
@@ -76342,6 +76400,11 @@ var init_transport_binding = __esm({
         this.#assertOpen();
         return this.#shared.consumer.onAuthoritySnapshot(listener);
       }
+      /** Told when the daemon drops the session under this transport. */
+      onSessionDropped(listener) {
+        this.#assertOpen();
+        return this.#shared.consumer.onClosed?.(listener) ?? (() => void 0);
+      }
       updatePresence(state) {
         this.#assertOpen();
         this.#shared.consumer.updatePresence(state);
@@ -76380,12 +76443,10 @@ var init_transport_binding = __esm({
           return this.#shared.consumer.authoritySnapshot();
         }
         if (authority2 === "input" && this.#explicitAuthority && this.#shared.lease) {
-          const controller = this.#shared.lease;
-          this.#shared.lease = null;
           this.#baseHandle = null;
           this.#baseHandleLease = null;
           this.#intentHandles.clear();
-          this.#shared.consumer.releaseController(controller);
+          surrenderController(this.#shared);
           this.#shared.consumer.releaseAuthority("input");
         } else {
           this.#shared.consumer.releaseAuthority(authority2);
@@ -76735,7 +76796,9 @@ var init_transport_binding = __esm({
             request3.explicitAuthority === true
           );
         } catch (error) {
-          void this.release(shared2, new Set(contributedSourcePaneIds), request3.interactive);
+          this.release(shared2, new Set(contributedSourcePaneIds), request3.interactive).catch(
+            () => void 0
+          );
           throw error;
         }
       }
@@ -76787,11 +76850,7 @@ var init_transport_binding = __esm({
         shared2.refs -= 1;
         if (shared2.refs > 0) return;
         try {
-          if (shared2.lease) {
-            const retired = shared2.lease;
-            shared2.lease = null;
-            shared2.consumer.releaseController(retired);
-          }
+          surrenderController(shared2);
         } finally {
           for (const [key2, candidate] of this.#clients) {
             if (candidate === shared2) this.#clients.delete(key2);
@@ -81304,6 +81363,7 @@ var init_native_runtime = __esm({
       #trustedSessionInventoryCurrent;
       #observeWorkspaceSession;
       #stopWorkspaceAddedObserver;
+      #stopWorkspaceRenamedObserver;
       #stopWorkspaceRemovedObserver;
       #orphanBarrier;
       #inventoryEpoch = 0;
@@ -81411,7 +81471,7 @@ var init_native_runtime = __esm({
             const previousSessionName = sessionsByWorkspace.get(workspaceName);
             sessionsByWorkspace.set(workspaceName, sessionName);
             if (previousSessionName && previousSessionName !== sessionName && ![...sessionsByWorkspace.values()].some((candidate) => candidate === previousSessionName)) {
-              void sessionRuntimeRegistry.retireSession(previousSessionName).catch(() => void 0);
+              void sessionRuntimeRegistry.retireSession(previousSessionName, "renamed").catch(() => void 0);
             }
           };
         } else {
@@ -81421,6 +81481,11 @@ var init_native_runtime = __esm({
           this.#observeWorkspaceSession = null;
         }
         this.#stopWorkspaceAddedObserver = options.registry.on("workspace.added", (workspace) => {
+          this.#registeredWindows?.invalidate();
+          this.invalidate();
+          this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+        });
+        this.#stopWorkspaceRenamedObserver = options.registry.on("workspace.renamed", (workspace) => {
           this.#registeredWindows?.invalidate();
           this.invalidate();
           this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
@@ -81868,6 +81933,7 @@ var init_native_runtime = __esm({
         this.#registeredWindows?.dispose();
         this.invalidate();
         this.#stopWorkspaceAddedObserver?.();
+        this.#stopWorkspaceRenamedObserver?.();
         this.#stopWorkspaceRemovedObserver?.();
       }
     };
@@ -81885,6 +81951,7 @@ var init_native_runtime = __esm({
       #prewarmSessionRuntime;
       #observeWorkspaceSession;
       #stopWorkspaceAddedObserver;
+      #stopWorkspaceRenamedObserver;
       #stopWorkspaceRemovedObserver;
       #inventoryEpoch = 0;
       #inventoryRead = null;
@@ -82027,7 +82094,7 @@ var init_native_runtime = __esm({
             const previousSessionName = sessionsByWorkspace.get(workspaceName);
             sessionsByWorkspace.set(workspaceName, sessionName);
             if (previousSessionName && previousSessionName !== sessionName && ![...sessionsByWorkspace.values()].some((candidate) => candidate === previousSessionName)) {
-              void sessionRuntimeRegistry.retireSession(previousSessionName).catch(() => void 0);
+              void sessionRuntimeRegistry.retireSession(previousSessionName, "renamed").catch(() => void 0);
             }
           };
         } else {
@@ -82036,6 +82103,10 @@ var init_native_runtime = __esm({
         }
         if (!options.inventoryRuntime) {
           this.#stopWorkspaceAddedObserver = options.registry.on("workspace.added", (workspace) => {
+            this.#invalidateReads();
+            this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+          });
+          this.#stopWorkspaceRenamedObserver = options.registry.on("workspace.renamed", (workspace) => {
             this.#invalidateReads();
             this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
           });
@@ -82050,6 +82121,7 @@ var init_native_runtime = __esm({
           });
         } else {
           this.#stopWorkspaceAddedObserver = null;
+          this.#stopWorkspaceRenamedObserver = null;
           this.#stopWorkspaceRemovedObserver = null;
         }
       }
@@ -82257,6 +82329,7 @@ var init_native_runtime = __esm({
       async #finishDispose(readBarriers) {
         try {
           this.#stopWorkspaceAddedObserver?.();
+          this.#stopWorkspaceRenamedObserver?.();
           this.#stopWorkspaceRemovedObserver?.();
           const admissionBarrier = this.admission.shutdown();
           this.#launcher.disposeAll();
@@ -83294,7 +83367,7 @@ function manyPaneAtOpen(descriptor, panes, currentWindow) {
     ])
   );
 }
-var PANE_STREAM_MAX_REDEMPTION_BYTES, PANE_STREAM_MAX_CONTROL_BYTES, PANE_STREAM_DAEMON_SHUTDOWN_CLOSE, PANE_STREAM_OWNER_RETIRED_CLOSE, PANE_STREAM_DAEMON_RESTARTING_CLOSE, PANE_STREAM_MAX_REDEMPTION_MS, WS_OPEN3, CANONICAL_KEY_INPUT_FRAME_PREFIX, CANONICAL_TEXT_INPUT_FRAME_PREFIX, SEMANTIC_BACKEND_REFUSALS, SEMANTIC_INTENT_REFUSAL_CODES, TYPE_FIRST_INPUT_FRAME_PREFIX, TicketPattern3, BindingIdSchemaZ4, PaneStreamAdmissionError, PaneStreamAdmissionCoordinator, PreAuthAdmission2, PANE_STREAM_TOPOLOGY_SETTLE_MS, PANE_STREAM_OPEN_RETRY_DELAYS_MS, PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS, PANE_STREAM_PANE_REOPEN_DELAYS_MS, PANE_STREAM_PANE_BACKLOG_DEADLINE_MS, PANE_REOPEN_STREAK_RESET_MS, PANE_STREAM_OWNERSHIP_WAIT_MS, PANE_STREAM_OWNERSHIP_HELD_FRAMES, GRAPHICS_MAX_QUEUED_DIGESTS, GRAPHICS_SEND_WINDOW_BYTES, PaneStreamLiveConnection;
+var PANE_STREAM_MAX_REDEMPTION_BYTES, PANE_STREAM_MAX_CONTROL_BYTES, PANE_STREAM_DAEMON_SHUTDOWN_CLOSE, PANE_STREAM_OWNER_RETIRED_CLOSE, PANE_STREAM_DAEMON_RESTARTING_CLOSE, PANE_STREAM_MAX_REDEMPTION_MS, WS_OPEN3, SESSION_DROPPED_GRACE_MS, CANONICAL_KEY_INPUT_FRAME_PREFIX, CANONICAL_TEXT_INPUT_FRAME_PREFIX, SEMANTIC_BACKEND_REFUSALS, SEMANTIC_INTENT_REFUSAL_CODES, TYPE_FIRST_INPUT_FRAME_PREFIX, TicketPattern3, BindingIdSchemaZ4, PaneStreamAdmissionError, PaneStreamAdmissionCoordinator, PreAuthAdmission2, PANE_STREAM_TOPOLOGY_SETTLE_MS, PANE_STREAM_OPEN_RETRY_DELAYS_MS, PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS, PANE_STREAM_PANE_REOPEN_DELAYS_MS, PANE_STREAM_PANE_BACKLOG_DEADLINE_MS, PANE_REOPEN_STREAK_RESET_MS, PANE_STREAM_OWNERSHIP_WAIT_MS, PANE_STREAM_OWNERSHIP_HELD_FRAMES, GRAPHICS_MAX_QUEUED_DIGESTS, GRAPHICS_SEND_WINDOW_BYTES, PaneStreamLiveConnection;
 var init_pane_stream_websocket = __esm({
   "packages/daemon/src/terminal/pane-stream/pane-stream-websocket.ts"() {
     "use strict";
@@ -83329,6 +83402,7 @@ var init_pane_stream_websocket = __esm({
     });
     PANE_STREAM_MAX_REDEMPTION_MS = 1e3;
     WS_OPEN3 = 1;
+    SESSION_DROPPED_GRACE_MS = 100;
     CANONICAL_KEY_INPUT_FRAME_PREFIX = Buffer.from('{"kind":"key",', "utf8");
     CANONICAL_TEXT_INPUT_FRAME_PREFIX = Buffer.from('{"kind":"text",', "utf8");
     SEMANTIC_BACKEND_REFUSALS = /* @__PURE__ */ new Set([
@@ -84054,6 +84128,9 @@ var init_pane_stream_websocket = __esm({
       #heldInput = null;
       #releasePromise = null;
       #stopAuthoritySnapshots = null;
+      #stopSessionDropped = null;
+      #sessionRenamed = false;
+      #unansweredIntents = 0;
       #sharedClockOriginMicros = null;
       #diagnosticFirstSeedObserved = false;
       #diagnosticLifecycleStages;
@@ -84187,8 +84264,22 @@ var init_pane_stream_websocket = __esm({
         this.#stopAuthoritySnapshots = this.#sessionRuntimeBinding?.onAuthoritySnapshot?.(
           (snapshot2) => this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot2) : void 0
         ) ?? null;
+        this.#stopSessionDropped = this.#sessionRuntimeBinding?.onSessionDropped?.((cause) => {
+          if (cause === "renamed") {
+            this.#sessionRenamed = true;
+            return this.#endRenamedSession();
+          }
+          this.#stopSessionDropped = this.#schedule(
+            () => this.#fail("session-dropped"),
+            SESSION_DROPPED_GRACE_MS
+          );
+        }) ?? null;
         if (!this.#descriptor.terminalDelivery) this.#observeSurfaceDemand(this.#descriptor.panes);
-        void this.#subscribeAll();
+        this.#inBackground(this.#subscribeAll());
+      }
+      /** The rename itself may have come over this stream: answer first, then close. */
+      #endRenamedSession() {
+        if (this.#sessionRenamed && this.#unansweredIntents === 0) this.#fail("session-renamed");
       }
       /**
        * 1011 "stream-unavailable" has ten different origins and the client is told
@@ -84255,6 +84346,8 @@ var init_pane_stream_websocket = __esm({
         this.#socket.off("error", this.#onSocketClose);
         this.#stopAuthoritySnapshots?.();
         this.#stopAuthoritySnapshots = null;
+        this.#stopSessionDropped?.();
+        this.#stopSessionDropped = null;
         const closures = [];
         this.#localLeases.clear();
         if (this.#localImages)
@@ -84539,11 +84632,11 @@ var init_pane_stream_websocket = __esm({
             const fault = this.#openFault(error, 0);
             if (!fault) continue;
             this.#sendPaneFault(channel, fault);
-            void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+            this.#inBackground(this.#reopenPane(binding, offer, channel, fault.retryInMs));
           }
         else if (deferrable)
           for (const { channel, error } of deferred)
-            void this.#deferPane(binding, offer, channel, error);
+            this.#inBackground(this.#deferPane(binding, offer, channel, error));
         this.#closeIfAllPanesGone();
       }
       /**
@@ -84697,7 +84790,8 @@ var init_pane_stream_websocket = __esm({
           channel.reopening = false;
           const again = channel.reopenAgainInMs;
           channel.reopenAgainInMs = void 0;
-          if (again !== void 0 && !gone()) void this.#reopenPane(binding, offer, channel, again);
+          if (again !== void 0 && !gone())
+            this.#inBackground(this.#reopenPane(binding, offer, channel, again));
         }
       }
       /**
@@ -84730,7 +84824,7 @@ var init_pane_stream_websocket = __esm({
         this.#sendPaneFault(channel, { reason: reason2, retryInMs });
         const binding = this.#sessionRuntimeBinding;
         const offer = this.#descriptor.terminalDelivery;
-        if (binding && offer) void this.#reopenPane(binding, offer, channel, retryInMs);
+        if (binding && offer) this.#inBackground(this.#reopenPane(binding, offer, channel, retryInMs));
       }
       /** Open one pane's delivery; its messages wait until the pane is announced. */
       async #openPaneDelivery(binding, offer, channel, retry = true) {
@@ -85068,7 +85162,7 @@ var init_pane_stream_websocket = __esm({
         for (const digest3 of digests)
           if (!channel.graphicsQueue.includes(digest3) && channel.graphicsQueue.length < GRAPHICS_MAX_QUEUED_DIGESTS)
             channel.graphicsQueue.push(digest3);
-        if (!channel.graphicsSending) void this.#drainGraphics(channel);
+        if (!channel.graphicsSending) this.#inBackground(this.#drainGraphics(channel));
       }
       /**
        * Blob bytes yield to terminal frames: each chunk waits until the socket's
@@ -85370,7 +85464,7 @@ var init_pane_stream_websocket = __esm({
         const frames = this.#validateInitialLayout(snapshot2.layouts, this.#semanticExpectedPaneIds);
         const windowChanged = frames !== null && this.#windowPaneSetChanged(snapshot2);
         if ((!frames || windowChanged) && this.#topologyInPlace) {
-          void this.#reconcileTopology(snapshot2);
+          this.#inBackground(this.#reconcileTopology(snapshot2));
           return;
         }
         const frame = frames && !windowChanged ? layoutSnapshotFrame({ ...snapshot2, layouts: frames }) : null;
@@ -85579,7 +85673,7 @@ var init_pane_stream_websocket = __esm({
             const fault = this.#openFault(error, 0);
             if (!fault) continue;
             this.#sendPaneFault(channel, fault);
-            void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+            this.#inBackground(this.#reopenPane(binding, offer, channel, fault.retryInMs));
           }
         return "applied";
       }
@@ -85791,7 +85885,19 @@ var init_pane_stream_websocket = __esm({
         }
       }
       // ── Client frames ─────────────────────────────────────────────────────────
+      /** Thrown further, an error here would end the daemon with everyone's streams (#1170). */
       #onMessage = (data, isBinary) => {
+        try {
+          this.#acceptMessage(data, isBinary);
+        } catch (error) {
+          this.#fail("message-failed", error);
+        }
+      };
+      /** Work nobody waits for: its failure ends this stream and nothing else. */
+      #inBackground(work) {
+        work.catch((error) => this.#fail("background-work-failed", error));
+      }
+      #acceptMessage(data, isBinary) {
         if (this.#closed) return;
         let callbackAtSharedMicros = null;
         let ingressAtSharedMicros = null;
@@ -86172,7 +86278,7 @@ var init_pane_stream_websocket = __esm({
           ingressAtSharedMicros,
           frame.expectedLifetime
         );
-      };
+      }
       #acceptAuthorityGeneration(generation) {
         if (!this.#sessionRuntimeBinding || generation !== this.#sessionRuntimeBinding.generation) {
           this.#failProtocol("protocol-error");
@@ -86234,6 +86340,7 @@ var init_pane_stream_websocket = __esm({
           return;
         }
         if (!this.#prepareInputAuthority(false)) return;
+        this.#unansweredIntents += 1;
         void (async () => this.#sessionRuntimeBinding.submitIntent(operationId, intent))().then((result2) => {
           this.#sendFrame(null, {
             type: "semantic-intent-ack",
@@ -86260,6 +86367,9 @@ var init_pane_stream_websocket = __esm({
               message: rawCode === "mutation_unverified" ? "Mutation outcome is uncertain; do not retry with a new operation ID." : error instanceof Error && error.message.slice(0, 512) || "Semantic intent failed"
             }
           });
+        }).finally(() => {
+          this.#unansweredIntents -= 1;
+          this.#endRenamedSession();
         });
       }
       #acceptConsumed(pane, seq) {
@@ -86483,7 +86593,7 @@ var init_pane_stream_websocket = __esm({
         if (!(error instanceof SessionRuntimeControllerLeaseError) || error.code !== "controller-conflict" || !this.#mirror.windowOwnershipPending?.())
           return false;
         this.#ownershipHeld.unshift(run);
-        if (!this.#ownershipDraining) void this.#drainWindowOwnership();
+        if (!this.#ownershipDraining) this.#inBackground(this.#drainWindowOwnership());
         return true;
       }
       #holdUntilWindowOwnership(run) {
@@ -86493,7 +86603,7 @@ var init_pane_stream_websocket = __esm({
           return;
         }
         this.#ownershipHeld.push(run);
-        if (!this.#ownershipDraining) void this.#drainWindowOwnership();
+        if (!this.#ownershipDraining) this.#inBackground(this.#drainWindowOwnership());
       }
       async #drainWindowOwnership() {
         this.#ownershipDraining = true;
@@ -93422,6 +93532,8 @@ function failure(c, error) {
     route: c.req.routePath,
     errorName: error instanceof Error ? error.name : typeof error,
     ...typeof code2 === "string" ? { errorCode: code2.slice(0, 80) } : {},
+    // One of this daemon's own fixed words, never a name or a path.
+    ...error instanceof WorkspacePromotionError && error.context.reason ? { reason: error.context.reason } : {},
     error: (error instanceof Error ? error.message : String(error)).slice(0, 300)
   });
   if (error instanceof PanesUnavailableError)
@@ -94041,6 +94153,7 @@ var init_tmux_servers = __esm({
     init_session_favicon();
     init_workspace_multiplexer_verbs();
     init_workspace_pane_creation2();
+    init_workspace_promotion_inventory();
     init_owner_authority();
     init_log();
     init_fleet_facts_trigger();
@@ -95661,9 +95774,9 @@ function parsePaneRecords(output) {
   const records = [];
   for (const line of normalized.split("\n")) {
     const fields = line.split("	");
-    const windowPaneCount = positiveInteger4(fields[4] ?? "");
-    const sessionWindowCount = positiveInteger4(fields[5] ?? "");
-    if (fields.length !== 12 || !/^\$[0-9]+$/u.test(fields[1]) || !/^@[0-9]+$/u.test(fields[2]) || !/^%[0-9]+$/u.test(fields[6]) || windowPaneCount === null || sessionWindowCount === null) {
+    const windowPaneCount = positiveInteger4(fields[3] ?? "");
+    const sessionWindowCount = positiveInteger4(fields[4] ?? "");
+    if (fields.length !== 10 || !/^\$[0-9]+$/u.test(fields[1]) || !/^@[0-9]+$/u.test(fields[2]) || !/^%[0-9]+$/u.test(fields[5]) || windowPaneCount === null || sessionWindowCount === null) {
       throw new WorkspaceOpenError("workspace_resource_changed", {
         reason: "invalid_tmux_pane_inventory"
       });
@@ -95672,15 +95785,13 @@ function parsePaneRecords(output) {
       sessionName: fields[0],
       sessionId: fields[1],
       windowId: fields[2],
-      windowName: fields[3],
       windowPaneCount,
       sessionWindowCount,
-      paneId: fields[6],
-      semanticPaneId: fields[7],
-      semanticWindowId: fields[8],
-      type: fields[9],
-      role: fields[10],
-      name: fields[11]
+      paneId: fields[5],
+      semanticPaneId: fields[6],
+      semanticWindowId: fields[7],
+      type: fields[8],
+      role: fields[9]
     });
   }
   return records;
@@ -95725,15 +95836,13 @@ var init_workspace_open2 = __esm({
       "#{session_name}",
       "#{session_id}",
       "#{window_id}",
-      "#{window_name}",
       "#{window_panes}",
       "#{session_windows}",
       "#{pane_id}",
       `#{${SEMANTIC_PANE_OPTION4}}`,
       `#{${SEMANTIC_WINDOW_OPTION3}}`,
       "#{@ide_type}",
-      "#{@ide_role}",
-      "#{@ide_name}"
+      "#{@ide_role}"
     ].join("	");
     ERROR_MESSAGES6 = {
       daemon_instance_mismatch: "The daemon generation changed before the workspace was opened.",
@@ -95994,7 +96103,8 @@ var init_workspace_open2 = __esm({
           const args = ["list-panes", "-s", "-t", session.sessionId, "-F", PANE_FORMAT2];
           const before = boundedTmuxOutput2(this.#runTmux(args));
           const after = boundedTmuxOutput2(this.#runTmux(args));
-          if (before !== after) {
+          const listed = (inventory) => inventory.split("\n").sort().join("\n");
+          if (listed(before) !== listed(after)) {
             throw new WorkspaceOpenError("workspace_resource_changed", {
               workspaceName: identity4.workspaceName,
               reason: "tmux_pane_inventory_changed_during_proof"
@@ -96043,7 +96153,7 @@ var init_workspace_open2 = __esm({
         const sessionWindowCount = panes[0].sessionWindowCount;
         if (windows.size !== sessionWindowCount || panes.some((pane) => pane.sessionWindowCount !== sessionWindowCount) || [...windows.values()].some(
           (rows) => rows.length !== rows[0].windowPaneCount || rows.some(
-            (row) => row.windowPaneCount !== rows.length || row.windowName !== rows[0].windowName || row.semanticWindowId !== rows[0].semanticWindowId
+            (row) => row.windowPaneCount !== rows.length || row.semanticWindowId !== rows[0].semanticWindowId
           )
         )) {
           throw new WorkspaceOpenError("workspace_resource_changed", {
@@ -96062,7 +96172,7 @@ var init_workspace_open2 = __esm({
           });
         }
         const initial = initialRows[0];
-        if (initial.semanticPaneId !== identity4.initialPaneId || initial.windowName !== "Terminal" || initial.type !== "shell" || initial.role !== "shell" || initial.name !== "Terminal") {
+        if (initial.semanticPaneId !== identity4.initialPaneId || initial.type !== "shell" || initial.role !== "shell") {
           throw new WorkspaceOpenError("workspace_resource_changed", {
             workspaceName: identity4.workspaceName,
             reason: "initial_pane_metadata_changed"
@@ -107029,7 +107139,7 @@ function collectPaneStartupPlan(rows, paneMap, firstPanesOfRows, dir) {
   let focusPane = paneMap[0][0];
   const paneActions = [];
   const diagnostics = [];
-  const paneIdentities2 = assignPaneIdentities(rows, diagnostics);
+  const paneIdentities3 = assignPaneIdentities(rows, diagnostics);
   for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
     const row = rows[rowIdx];
     const panes = row.panes ?? [];
@@ -107056,7 +107166,7 @@ function collectPaneStartupPlan(rows, paneMap, firstPanesOfRows, dir) {
       }
       const action = {
         targetPane: tmuxPane,
-        semanticPaneId: paneIdentities2[rowIdx][paneIdx],
+        semanticPaneId: paneIdentities3[rowIdx][paneIdx],
         title: pane.title ?? null,
         chdir: null,
         exports: [],

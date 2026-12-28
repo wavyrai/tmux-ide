@@ -35,6 +35,7 @@ fn main() {
             let kind = match &error {
                 UploadError::Unreachable(_) => "unreachable",
                 UploadError::Unsupported => "unsupported",
+                UploadError::ReadOnly => "read-only",
                 UploadError::Empty => "empty",
                 UploadError::TooLarge { .. } => "too-large",
                 UploadError::Refused(_) => "refused",

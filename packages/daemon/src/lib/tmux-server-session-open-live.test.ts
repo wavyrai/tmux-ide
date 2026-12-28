@@ -336,4 +336,182 @@ describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => 
       "before",
     );
   });
+  // The daemon reads the panes twice while it opens a session. `known` is a
+  // name it opened before, for a session that has since ended (#1179).
+  describe.each(["new", "known"])(
+    "a session of a %s name that changes between the reads",
+    (kind) => {
+      const panes = (id: string) =>
+        run(["list-panes", "-s", "-t", id, "-F", "#{pane_id} #{@tmux_ide_pane_id}"])
+          .split("\n")
+          .map((line) => line.split(" "));
+      const start = (name: string) =>
+        run([
+          "new-session",
+          "-d",
+          "-P",
+          "-F",
+          "#{session_id}",
+          "-s",
+          name,
+          "-n",
+          "first",
+          "exec sleep 300",
+        ]);
+      /** Runs `change` before the second read of each proof, at most `times`. */
+      async function changing(change: (id: string, name: string) => void, times = 1) {
+        const name = `changing-${randomUUID().slice(0, 8)}`;
+        if (kind === "known") {
+          const before = start(name);
+          const first = (await owner.catalog()).find((entry) => entry.sessionName === name)!;
+          await owner.openSession(first.liveSessionId);
+          run(["kill-session", "-t", before]);
+        }
+        const id = start(name);
+        run(["split-window", "-d", "-t", id, "exec sleep 300"]);
+        run(["new-window", "-d", "-t", id, "-n", "second", "exec sleep 300"]);
+        const selected = (await owner.catalog()).find((entry) => entry.sessionName === name)!;
+        const [pid, startTime] = run(["display-message", "-p", "#{pid}\t#{start_time}"]).split(
+          "\t",
+        );
+        const native = createServerGenerationFencedTmuxAsyncRunner(authority, {
+          pid: pid!,
+          startTime: startTime!,
+        });
+        let reads = 0;
+        const opener = createNativeTmuxSessionOpener({
+          generation: owner.generation,
+          registry: owner.workspaceRegistry,
+          assertOpen() {},
+          run: async (args) => {
+            const command = args.at(-2) ?? "";
+            const second = /^.?list-panes/u.test(command) && command.includes("window_index");
+            if (args[0] === "if-shell" && second && ++reads <= times) change(id, name);
+            return native(args);
+          },
+        });
+        const opened = await opener.openSession(selected.liveSessionId).then(
+          () => "opened",
+          (error: { context?: { reason?: string }; message: string }) =>
+            error.context?.reason ?? error.message,
+        );
+        await opener.dispose();
+        return { id, name, opened, reads };
+      }
+
+      it("opens at the first proof when only the window's name is another", async () => {
+        const { id, opened, reads } = await changing((id) =>
+          run(["rename-window", "-t", `${id}:first`, "renamed"]),
+        );
+        expect([opened, reads]).toEqual(["opened", 1]);
+        run(["kill-session", "-t", id]);
+      }, 20000);
+
+      it("opens when a pane is split, and the new pane is stamped", async () => {
+        const { id, opened, reads } = await changing((id) =>
+          run(["split-window", "-d", "-t", `${id}:first`, "exec sleep 300"]),
+        );
+        expect([opened, reads]).toEqual(["opened", 2]);
+        expect(panes(id)).toHaveLength(4);
+        expect(panes(id).every(([, stamp]) => stamp)).toBe(true);
+        run(["kill-session", "-t", id]);
+      }, 20000);
+
+      it("opens when a pane is closed", async () => {
+        const { id, opened, reads } = await changing((id) =>
+          run(["kill-pane", "-t", panes(id)[1]![0]!]),
+        );
+        expect([opened, reads]).toEqual(["opened", 2]);
+        expect(panes(id)).toHaveLength(2);
+        run(["kill-session", "-t", id]);
+      }, 20000);
+
+      // Why the name is no proof: tmux gives it to any window, but an id once.
+      it("proves again when another window takes the place and the name of one", async () => {
+        const { id, opened, reads } = await changing((id) => {
+          run(["kill-window", "-t", `${id}:second`]);
+          run(["new-window", "-d", "-t", id, "-n", "second", "exec sleep 300"]);
+        });
+        expect([opened, reads]).toEqual(["opened", 2]);
+        expect(panes(id).every(([, stamp]) => stamp)).toBe(true);
+        run(["kill-session", "-t", id]);
+      }, 20000);
+
+      it("refuses after three proofs when panes never stop changing", async () => {
+        const { id, opened, reads } = await changing(
+          (id) => run(["split-window", "-d", "-t", `${id}:second`, "exec sleep 300"]),
+          99,
+        );
+        expect([opened, reads]).toEqual(["inventory_changed_during_proof", 3]);
+        run(["kill-session", "-t", id]);
+      }, 20000);
+
+      it("refuses another session of the same name, and writes nothing to it", async () => {
+        let other = "";
+        const { opened, reads } = await changing((id, name) => {
+          run(["kill-session", "-t", id]);
+          other = start(name);
+        });
+        expect(opened).not.toBe("opened");
+        expect(reads).toBe(1);
+        expect(panes(other).map(([, stamp]) => stamp ?? "")).toEqual([""]);
+        run(["kill-session", "-t", other]);
+      }, 20000);
+    },
+  );
+
+  // A new server starts its ids again, so there the
+  // same ids and names stand for another session.
+  it("refuses another server with the same ids and names", async () => {
+    const socketB = join(root, "socket-b");
+    const runB = (args: string[]) =>
+      execFileSync(executablePath, ["-S", socketB, "-f", "/dev/null", ...args], {
+        encoding: "utf8",
+        env: { ...process.env, TMUX: "" },
+      }).trim();
+    const start = () =>
+      runB([
+        "new-session",
+        "-d",
+        "-P",
+        "-F",
+        "#{pid}\t#{start_time}\t#{session_id}\t#{pane_id}",
+        "-s",
+        "same",
+        "exec sleep 300",
+      ]).split("\t");
+    const [pid, startTime, session, pane] = start();
+    const native = createServerGenerationFencedTmuxAsyncRunner(
+      { executablePath, socketSelector: { kind: "path", path: socketB } },
+      { pid: pid!, startTime: startTime! },
+    );
+    const { liveSessionIdForNativeIdentity } =
+      await import("../terminal/protocol/live-session-identity.ts");
+    const created = runB(["display-message", "-p", "-t", session!, "#{session_created}"]);
+    let again: string[] = [];
+    const opener = createNativeTmuxSessionOpener({
+      generation: owner.generation,
+      registry: owner.workspaceRegistry,
+      assertOpen() {},
+      run: async (args) => {
+        const command = args.at(-2) ?? "";
+        if (!again.length && /^.?list-panes/u.test(command) && command.includes("window_index")) {
+          runB(["kill-server"]);
+          again = start();
+        }
+        return native(args);
+      },
+    });
+    try {
+      await expect(
+        opener.openSession(liveSessionIdForNativeIdentity(pid!, session!, created)!),
+      ).rejects.toThrow();
+      expect(again.slice(2)).toEqual([session, pane]);
+      expect(runB(["display-message", "-p", "-t", pane!, "#{@tmux_ide_pane_id}"])).toBe("");
+      expect(registered()).not.toContain("same");
+    } finally {
+      await opener.dispose();
+      spawnSync(executablePath, ["-S", socketB, "kill-server"], { stdio: "ignore" });
+    }
+  }, 20000);
 });
