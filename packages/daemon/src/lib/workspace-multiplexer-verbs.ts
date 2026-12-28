@@ -1,4 +1,5 @@
 import type { AuthoredExecutionContext } from "../terminal/session-runtime/semantic-mutation-executor.ts";
+import { tmuxClientArguments } from "./tmux-command-line.ts";
 import { discoverLiveSessionSummaries } from "../command-center/discovery.ts";
 /**
  * The multiplexer mutation authority: split, kill, rename, zoom, select, swap
@@ -389,6 +390,12 @@ export interface AuthoritativeWindowLinkActionResult {
   readonly windowLinks: WindowLinkTopology | null;
 }
 
+/** For a daemon that started before tmux. It takes the same arguments as the fenced runner. */
+function plainRunner(authority: WorkspacePaneTmuxAuthority): WorkspaceMultiplexerIo["runTmux"] {
+  const run = createPinnedWorkspaceTmuxRunner(authority);
+  return (args, options) => run(tmuxClientArguments(args), options);
+}
+
 export class WorkspaceMultiplexerAuthority {
   readonly #daemonInstanceId: string;
   readonly #registry: WorkspaceRegistry;
@@ -412,9 +419,7 @@ export class WorkspaceMultiplexerAuthority {
       ...options.io,
       runTmux:
         options.io?.runTmux ??
-        createPinnedWorkspaceTmuxRunner(
-          options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority(),
-        ),
+        plainRunner(options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority()),
     };
   }
 
