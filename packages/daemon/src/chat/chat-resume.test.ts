@@ -268,6 +268,23 @@ describe("chat restart recovery", () => {
     expect(itemsOf(session, "agent_text").map((item) => item.text)).toEqual(["Hello world"]);
   });
 
+  it("restores a chat again that had no prompt since the last time, when its folder was deleted", async () => {
+    const host = machine({ loadSession: true });
+    const { chatId } = await chatInterruptedBy(
+      host,
+      "permission",
+      (session) => session.status().phase === "waiting",
+    );
+    const meta = readChatMeta({ root: host.root, chatId });
+    const second = host.daemon();
+    const items = second.restore({ chatId })!.snapshot().items;
+    rmSync(join(host.root, chatId), { recursive: true });
+    await second.shutdown();
+
+    expect(readChatMeta({ root: host.root, chatId })).toEqual(meta);
+    expect(host.daemon().restore({ chatId })?.snapshot().items).toEqual(items);
+  });
+
   it("keeps item ids and permission keys unique after a restore", async () => {
     const host = machine({ loadSession: true });
     const { chatId } = await chatInterruptedBy(

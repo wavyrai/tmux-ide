@@ -99063,6 +99063,7 @@ var init_chat_event_log = __esm({
         this.root = root;
         this.options = options;
         this.dir = join48(root, chatId);
+        this.meta = options.meta ?? null;
         this.open();
         this.contain("events", () => this.flush());
       }
@@ -100493,7 +100494,8 @@ var init_chat_session = __esm({
         this.log = new ChatEventLog(options.root, this.chatId, {
           snapshot: () => this.snapshot(),
           onSaving: (problem) => this.tellViewers((viewer) => viewer.onSaving?.(problem)),
-          ...options.savingRetryMs !== void 0 && { retryMs: options.savingRetryMs }
+          ...options.savingRetryMs !== void 0 && { retryMs: options.savingRetryMs },
+          ...options.restore !== void 0 && { meta: options.restore.meta }
         });
         const status2 = {
           phase: "starting",

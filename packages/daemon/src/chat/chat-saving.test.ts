@@ -220,6 +220,29 @@ describe("a chat's folder", () => {
     expectWhole(one);
   });
 
+  it("is made again with the meta of a restored chat, which nothing has written since", async () => {
+    const one = chat();
+    one.say("one");
+    one.log.close();
+    const { chatId } = one.meta;
+    const again = new ChatEventLog(one.root, chatId, { snapshot: one.snapshot, meta: one.meta });
+    rmSync(one.dir, { recursive: true });
+    again.append({ seq: 2, type: "chat.state", status: one.snapshot().status });
+    await Promise.resolve();
+    expect(one.onDisk()).toEqual(one.meta);
+    again.close();
+  });
+
+  it("is made again when only the chat's meta is written", () => {
+    const one = chat();
+    one.say("one");
+    rmSync(one.dir, { recursive: true });
+    one.log.writeMeta(one.meta);
+    expect(one.onDisk()).toEqual(one.meta);
+    one.log.close();
+    expectWhole(one);
+  });
+
   it("gets a chat's meta after closing, but its event file stays closed", () => {
     const one = chat();
     one.log.close();

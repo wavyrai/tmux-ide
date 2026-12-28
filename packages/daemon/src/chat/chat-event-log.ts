@@ -50,6 +50,8 @@ export interface ChatEventLogOptions {
   readonly snapshot?: () => ChatSnapshot;
   /** Called on each change of `saving`. */
   readonly onSaving?: (problem: ChatSavingProblem | null) => void;
+  /** A restored chat's meta, as it is on disk: a folder made again needs it too. */
+  readonly meta?: ChatMeta;
   readonly retryMs?: number;
 }
 
@@ -78,6 +80,7 @@ export class ChatEventLog {
     private readonly options: ChatEventLogOptions = {},
   ) {
     this.dir = join(root, chatId);
+    this.meta = options.meta ?? null;
     this.open();
     this.contain("events", () => this.flush());
   }

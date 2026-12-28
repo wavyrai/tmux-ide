@@ -223,6 +223,7 @@ export class ChatSession {
       snapshot: () => this.snapshot(),
       onSaving: (problem) => this.tellViewers((viewer) => viewer.onSaving?.(problem)),
       ...(options.savingRetryMs !== undefined && { retryMs: options.savingRetryMs }),
+      ...(options.restore !== undefined && { meta: options.restore.meta }),
     });
     const status: ChatStatus = {
       phase: "starting",
