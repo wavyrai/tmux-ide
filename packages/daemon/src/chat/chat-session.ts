@@ -42,7 +42,7 @@ import {
   type RequestOutcome,
   type RpcId,
 } from "./json-rpc.js";
-import type { LoginReport } from "./claude-login.js";
+import { unknownLogin, type LoginReport } from "./claude-login.js";
 import { logger } from "../lib/log.ts";
 
 /**
@@ -311,7 +311,15 @@ export class ChatSession {
     this.rpc = rpc;
     this.exitHandled = agent.exited.then((exit) => this.onAgentExit(exit));
     const login = this.options.probeLogin
-      ? this.options.probeLogin().then((report) => this.transcript.setStatus({ login: report }))
+      ? this.options
+          .probeLogin()
+          .catch((error: unknown) => {
+            logger.warn("chat", "the login check failed", {
+              error: error instanceof Error ? error.message : String(error),
+            });
+            return unknownLogin("the login check failed");
+          })
+          .then((report) => this.transcript.setStatus({ login: report }))
       : Promise.resolve();
     try {
       const initialized = initializeResultSchema.parse(

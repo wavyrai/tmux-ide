@@ -35395,26 +35395,26 @@ function validModes(line, capture) {
   return ["0", "1", "on", "off", "unknown"].includes(fields[22]);
 }
 function decodeNativeAtomicSnapshot(reply, expected, maxBytes = NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES) {
-  const unknown2 = { status: "unknown" };
+  const unknown = { status: "unknown" };
   if (!reply.ok || !validLimit(maxBytes) || reply.lines.length < 4 || reply.lines.length > MAX_LINES || !TargetSchema.safeParse(expected).success)
-    return unknown2;
+    return unknown;
   let bytes2 = 0;
   for (const line of reply.lines) {
     bytes2 += line.length + 1;
-    if (bytes2 > maxBytes || /[^\x20-\x7e]/u.test(line)) return unknown2;
+    if (bytes2 > maxBytes || /[^\x20-\x7e]/u.test(line)) return unknown;
   }
   try {
     const parsed = MetadataSchema.safeParse(JSON.parse(reply.lines[0]));
-    if (!parsed.success) return unknown2;
+    if (!parsed.success) return unknown;
     const metadata = parsed.data;
     if (metadata.serverEpoch !== expected.serverEpoch || metadata.paneId !== expected.paneId || metadata.paneBirthId !== expected.paneBirthId)
-      return unknown2;
-    if (reply.lines.at(-1) !== `%continue ${expected.paneId}`) return unknown2;
+      return unknown;
+    if (reply.lines.at(-1) !== `%continue ${expected.paneId}`) return unknown;
     const capture = decodeNativeGridCapture(reply.lines.slice(1, -1).join("\n") + "\n", {
       tail: true
     });
     if (!capture || !isNativeBootstrapCapture(capture) || !validModes(metadata.cursor, capture))
-      return unknown2;
+      return unknown;
     return {
       status: "ok",
       inlineContinue: true,
@@ -35423,7 +35423,7 @@ function decodeNativeAtomicSnapshot(reply, expected, maxBytes = NATIVE_ATOMIC_SN
       target: Object.freeze({ ...expected })
     };
   } catch {
-    return unknown2;
+    return unknown;
   }
 }
 function nativeAtomicDualSnapshotPlan(target, maxBytes = NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES, historyRows) {
@@ -35449,18 +35449,18 @@ function nativeAtomicDualSnapshotPlan(target, maxBytes = NATIVE_ATOMIC_SNAPSHOT_
   };
 }
 function decodeNativeAtomicDualSnapshot(reply, expected, maxBytes = NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES) {
-  const unknown2 = { status: "unknown" };
+  const unknown = { status: "unknown" };
   if (!reply.ok || !validLimit(maxBytes) || reply.lines.length < 5 || reply.lines.length > NATIVE_ATOMIC_DUAL_MAX_RECORDS + 1 || !TargetSchema.safeParse(expected).success)
-    return unknown2;
+    return unknown;
   let wireBytes2 = 0;
   for (const line of reply.lines) {
     wireBytes2 += line.length + 1;
-    if (wireBytes2 > maxBytes || /[^\x20-\x7e]/u.test(line)) return unknown2;
+    if (wireBytes2 > maxBytes || /[^\x20-\x7e]/u.test(line)) return unknown;
   }
   try {
     const metadata = DualMetadataSchema.parse(JSON.parse(reply.lines[0]));
     const end = AnsiEndSchema.parse(JSON.parse(reply.lines.at(-2)));
-    if (reply.lines.at(-1) !== `%continue ${expected.paneId}`) return unknown2;
+    if (reply.lines.at(-1) !== `%continue ${expected.paneId}`) return unknown;
     let firstChunk = reply.lines.length - 2;
     const chunks = [];
     let bytes2 = 0;
@@ -35468,13 +35468,13 @@ function decodeNativeAtomicDualSnapshot(reply, expected, maxBytes = NATIVE_ATOMI
       const record3 = JSON.parse(reply.lines[index]);
       if (typeof record3 === "object" && record3 !== null && "ansiHex" in record3) {
         const chunk = AnsiChunkSchema.parse(record3).ansiHex;
-        if (chunks.length && chunks.at(-1).length !== 8192) return unknown2;
+        if (chunks.length && chunks.at(-1).length !== 8192) return unknown;
         firstChunk = Math.min(firstChunk, index);
         chunks.push(chunk);
         bytes2 += chunk.length / 2;
-      } else if (chunks.length) return unknown2;
+      } else if (chunks.length) return unknown;
     }
-    if (bytes2 !== end.bytes || chunks.length !== end.chunks || bytes2 > maxBytes / 2) return unknown2;
+    if (bytes2 !== end.bytes || chunks.length !== end.chunks || bytes2 > maxBytes / 2) return unknown;
     const native2 = decodeNativeAtomicSnapshot(
       {
         ok: true,
@@ -35494,13 +35494,13 @@ function decodeNativeAtomicDualSnapshot(reply, expected, maxBytes = NATIVE_ATOMI
       expected,
       maxBytes
     );
-    if (native2.status !== "ok") return unknown2;
+    if (native2.status !== "ok") return unknown;
     const ansiCapture = Buffer.allocUnsafe(bytes2);
     let offset = 0;
     for (const chunk of chunks) offset += ansiCapture.write(chunk, offset, "hex");
     return { ...native2, ansiCapture };
   } catch {
-    return unknown2;
+    return unknown;
   }
 }
 var NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES, NATIVE_ATOMIC_DUAL_MAX_RECORDS, MAX_LINES, TargetSchema, MetadataSchema, decimal, DualMetadataSchema, AnsiChunkSchema, AnsiEndSchema;
@@ -49248,16 +49248,16 @@ var init_semantic_mutation_executor = __esm({
         } catch (cause) {
           if (needsTmuxObservation) this.#deletePending(session, operationId);
           const code2 = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
-          const unknown2 = code2 === "outcome_unknown";
+          const unknown = code2 === "outcome_unknown";
           const error = new SessionRuntimeIntentError(
-            unknown2 ? "unknown" : "rejected",
-            unknown2 ? UNKNOWN_SEND : code2 === "mutation_unverified" ? "Mutation outcome is uncertain; do not retry with a new operation ID." : noInputRefusal(cause) ?? "tmux rejected the semantic interaction",
+            unknown ? "unknown" : "rejected",
+            unknown ? UNKNOWN_SEND : code2 === "mutation_unverified" ? "Mutation outcome is uncertain; do not retry with a new operation ID." : noInputRefusal(cause) ?? "tmux rejected the semantic interaction",
             { cause }
           );
           this.#publish(
             operationId,
             intent,
-            unknown2 ? "timed-out" : "rejected",
+            unknown ? "timed-out" : "rejected",
             null,
             void 0,
             origin,
@@ -100286,6 +100286,121 @@ var init_json_rpc = __esm({
   }
 });
 
+// packages/daemon/src/chat/claude-login.ts
+import { spawn as spawn10 } from "node:child_process";
+import { join as join49 } from "node:path";
+import { z as z140 } from "zod";
+function unknownLogin(reason2) {
+  return { kind: "unknown", reason: reason2, label: "Claude login unknown" };
+}
+function planLabel(plan) {
+  const words = plan.split(/[\s_-]+/).filter((word) => word.length > 0).filter((word, index, all2) => {
+    const lower = word.toLowerCase();
+    if (index === 0 && lower === "claude") return false;
+    return !(index === all2.length - 1 && lower === "subscription");
+  }).map((word) => word[0].toUpperCase() + word.slice(1).toLowerCase());
+  return words.length === 0 ? "Claude subscription" : `Claude ${words.join(" ")} subscription`;
+}
+function parseClaudeAuthStatus(value) {
+  const parsed = authStatusSchema.safeParse(value);
+  if (!parsed.success) return unknownLogin("unreadable auth status");
+  const status2 = parsed.data;
+  const provider = status2.apiProvider ? squash(status2.apiProvider) : null;
+  if (provider !== null && provider !== "firstparty") {
+    return {
+      kind: "cloud_provider",
+      provider,
+      label: PROVIDER_LABELS[provider] ?? status2.apiProvider
+    };
+  }
+  const keySource = status2.apiKeySource ? squash(status2.apiKeySource) : null;
+  if (status2.authMethod && API_KEY_METHODS.has(squash(status2.authMethod)) || keySource !== null && keySource !== "none") {
+    return { kind: "api_key", label: "Claude API key" };
+  }
+  if (status2.loggedIn === false) return { kind: "signed_out", label: "Signed out" };
+  if (status2.subscriptionType) {
+    return {
+      kind: "subscription",
+      plan: status2.subscriptionType,
+      label: planLabel(status2.subscriptionType)
+    };
+  }
+  if (status2.loggedIn === true)
+    return { kind: "subscription", plan: null, label: "Claude subscription" };
+  return unknownLogin("auth status names no login");
+}
+function claudeCommands(env) {
+  const home = env.HOME?.trim();
+  const installs = home ? [join49(home, ".local/bin/claude"), join49(home, ".claude/local/claude")] : [];
+  return ["claude", ...installs, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"];
+}
+async function probeClaudeLogin(options) {
+  const commands3 = options.command ? [options.command] : claudeCommands(options.env);
+  let report3 = unknownLogin("claude CLI not found");
+  for (const command4 of commands3) {
+    report3 = await probeOnce(command4, options);
+    if (!(report3.kind === "unknown" && report3.reason.startsWith(NOT_RUNNABLE))) return report3;
+  }
+  return report3;
+}
+function probeOnce(command4, options) {
+  const timeoutMs = options.timeoutMs ?? 1e4;
+  return new Promise((resolve47) => {
+    let stdout = "";
+    let settled = false;
+    const finish = (report3) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve47(report3);
+    };
+    const child = spawn10(command4, ["auth", "status", "--json"], {
+      env: options.env,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(unknownLogin(`claude auth status took over ${timeoutMs} ms`));
+    }, timeoutMs);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      if (stdout.length < 64 * 1024) stdout += chunk;
+    });
+    child.on("error", (error) => finish(unknownLogin(`${NOT_RUNNABLE}: ${error.message}`)));
+    child.on("close", () => {
+      let json3;
+      try {
+        json3 = JSON.parse(stdout);
+      } catch {
+        finish(unknownLogin("claude auth status printed no JSON"));
+        return;
+      }
+      finish(parseClaudeAuthStatus(json3));
+    });
+  });
+}
+var authStatusSchema, API_KEY_METHODS, PROVIDER_LABELS, squash, NOT_RUNNABLE;
+var init_claude_login = __esm({
+  "packages/daemon/src/chat/claude-login.ts"() {
+    "use strict";
+    authStatusSchema = z140.looseObject({
+      loggedIn: z140.boolean().optional(),
+      authMethod: z140.string().nullish(),
+      apiKeySource: z140.string().nullish(),
+      apiProvider: z140.string().nullish(),
+      subscriptionType: z140.string().nullish()
+    });
+    API_KEY_METHODS = /* @__PURE__ */ new Set(["apikey", "anthropicapikey", "anthropicauthtoken"]);
+    PROVIDER_LABELS = {
+      bedrock: "Amazon Bedrock",
+      vertex: "Google Vertex AI",
+      foundry: "Microsoft Foundry"
+    };
+    squash = (value) => value.toLowerCase().replace(/[\s_.-]+/g, "");
+    NOT_RUNNABLE = "claude CLI not runnable";
+  }
+});
+
 // packages/daemon/src/chat/chat-session.ts
 import { randomBytes as randomBytes10 } from "node:crypto";
 function startFailureText(help, exit) {
@@ -100327,6 +100442,7 @@ var init_chat_session = __esm({
     init_chat_model();
     init_chat_transcript();
     init_json_rpc();
+    init_claude_login();
     init_log();
     DAEMON_RESTART_NOTICE = "Daemon restarted: the turn was interrupted";
     NEW_SESSION_NOTICE = "The agent cannot load its earlier session, so this chat goes on in a new session that does not remember the turns above.";
@@ -100456,7 +100572,12 @@ var init_chat_session = __esm({
         });
         this.rpc = rpc;
         this.exitHandled = agent.exited.then((exit) => this.onAgentExit(exit));
-        const login = this.options.probeLogin ? this.options.probeLogin().then((report3) => this.transcript.setStatus({ login: report3 })) : Promise.resolve();
+        const login = this.options.probeLogin ? this.options.probeLogin().catch((error) => {
+          logger.warn("chat", "the login check failed", {
+            error: error instanceof Error ? error.message : String(error)
+          });
+          return unknownLogin("the login check failed");
+        }).then((report3) => this.transcript.setStatus({ login: report3 })) : Promise.resolve();
         try {
           const initialized2 = initializeResultSchema.parse(
             await rpc.request("initialize", {
@@ -100963,121 +101084,6 @@ ${signedOut}` : `Agent error: ${message2}`
         this.notifyChange();
       }
     };
-  }
-});
-
-// packages/daemon/src/chat/claude-login.ts
-import { spawn as spawn10 } from "node:child_process";
-import { join as join49 } from "node:path";
-import { z as z140 } from "zod";
-function unknown(reason2) {
-  return { kind: "unknown", reason: reason2, label: "Claude login unknown" };
-}
-function planLabel(plan) {
-  const words = plan.split(/[\s_-]+/).filter((word) => word.length > 0).filter((word, index, all2) => {
-    const lower = word.toLowerCase();
-    if (index === 0 && lower === "claude") return false;
-    return !(index === all2.length - 1 && lower === "subscription");
-  }).map((word) => word[0].toUpperCase() + word.slice(1).toLowerCase());
-  return words.length === 0 ? "Claude subscription" : `Claude ${words.join(" ")} subscription`;
-}
-function parseClaudeAuthStatus(value) {
-  const parsed = authStatusSchema.safeParse(value);
-  if (!parsed.success) return unknown("unreadable auth status");
-  const status2 = parsed.data;
-  const provider = status2.apiProvider ? squash(status2.apiProvider) : null;
-  if (provider !== null && provider !== "firstparty") {
-    return {
-      kind: "cloud_provider",
-      provider,
-      label: PROVIDER_LABELS[provider] ?? status2.apiProvider
-    };
-  }
-  const keySource = status2.apiKeySource ? squash(status2.apiKeySource) : null;
-  if (status2.authMethod && API_KEY_METHODS.has(squash(status2.authMethod)) || keySource !== null && keySource !== "none") {
-    return { kind: "api_key", label: "Claude API key" };
-  }
-  if (status2.loggedIn === false) return { kind: "signed_out", label: "Signed out" };
-  if (status2.subscriptionType) {
-    return {
-      kind: "subscription",
-      plan: status2.subscriptionType,
-      label: planLabel(status2.subscriptionType)
-    };
-  }
-  if (status2.loggedIn === true)
-    return { kind: "subscription", plan: null, label: "Claude subscription" };
-  return unknown("auth status names no login");
-}
-function claudeCommands(env) {
-  const home = env.HOME?.trim();
-  const installs = home ? [join49(home, ".local/bin/claude"), join49(home, ".claude/local/claude")] : [];
-  return ["claude", ...installs, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"];
-}
-async function probeClaudeLogin(options) {
-  const commands3 = options.command ? [options.command] : claudeCommands(options.env);
-  let report3 = unknown("claude CLI not found");
-  for (const command4 of commands3) {
-    report3 = await probeOnce(command4, options);
-    if (!(report3.kind === "unknown" && report3.reason.startsWith(NOT_RUNNABLE))) return report3;
-  }
-  return report3;
-}
-function probeOnce(command4, options) {
-  const timeoutMs = options.timeoutMs ?? 1e4;
-  return new Promise((resolve47) => {
-    let stdout = "";
-    let settled = false;
-    const finish = (report3) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve47(report3);
-    };
-    const child = spawn10(command4, ["auth", "status", "--json"], {
-      env: options.env,
-      stdio: ["ignore", "pipe", "ignore"]
-    });
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      finish(unknown(`claude auth status took over ${timeoutMs} ms`));
-    }, timeoutMs);
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      if (stdout.length < 64 * 1024) stdout += chunk;
-    });
-    child.on("error", (error) => finish(unknown(`${NOT_RUNNABLE}: ${error.message}`)));
-    child.on("close", () => {
-      let json3;
-      try {
-        json3 = JSON.parse(stdout);
-      } catch {
-        finish(unknown("claude auth status printed no JSON"));
-        return;
-      }
-      finish(parseClaudeAuthStatus(json3));
-    });
-  });
-}
-var authStatusSchema, API_KEY_METHODS, PROVIDER_LABELS, squash, NOT_RUNNABLE;
-var init_claude_login = __esm({
-  "packages/daemon/src/chat/claude-login.ts"() {
-    "use strict";
-    authStatusSchema = z140.looseObject({
-      loggedIn: z140.boolean().optional(),
-      authMethod: z140.string().nullish(),
-      apiKeySource: z140.string().nullish(),
-      apiProvider: z140.string().nullish(),
-      subscriptionType: z140.string().nullish()
-    });
-    API_KEY_METHODS = /* @__PURE__ */ new Set(["apikey", "anthropicapikey", "anthropicauthtoken"]);
-    PROVIDER_LABELS = {
-      bedrock: "Amazon Bedrock",
-      vertex: "Google Vertex AI",
-      foundry: "Microsoft Foundry"
-    };
-    squash = (value) => value.toLowerCase().replace(/[\s_.-]+/g, "");
-    NOT_RUNNABLE = "claude CLI not runnable";
   }
 });
 
