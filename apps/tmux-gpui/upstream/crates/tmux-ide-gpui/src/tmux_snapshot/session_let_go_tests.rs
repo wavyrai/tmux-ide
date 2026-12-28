@@ -25,7 +25,8 @@ fn a_session_is_held_by_one_window_until_it_lets_go() {
 #[test]
 fn a_sleeping_window_wakes_for_a_hold_and_for_its_end() {
     let (ready, started) = std::sync::mpsc::channel();
-    let window = std::thread::spawn(move || {
+    let within = std::time::Duration::from_secs(20);
+    std::thread::spawn(move || {
         let _listening = listen();
         ready.send(()).unwrap();
         while !held(&scope("sleeping"), "one") {
@@ -35,12 +36,13 @@ fn a_sleeping_window_wakes_for_a_hold_and_for_its_end() {
         while held(&scope("sleeping"), "one") {
             std::thread::park();
         }
+        ready.send(()).unwrap();
     });
     started.recv().unwrap();
     let hold = hold(&scope("sleeping"), "one").unwrap();
-    started.recv().unwrap();
+    started.recv_timeout(within).unwrap();
     drop(hold);
-    window.join().unwrap();
+    started.recv_timeout(within).unwrap();
 }
 #[test]
 fn only_a_stream_of_something_else_is_another() {
