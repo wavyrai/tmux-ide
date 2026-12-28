@@ -63,15 +63,28 @@ export function createTmuxServerProcesses(
   const now = options.now ?? (() => performance.now());
   type Seen = {
     mark: Promise<string | null>;
+    /** The last read gave nothing. */
+    unread: boolean;
     look: { readonly at: number; readonly other: Promise<boolean | null> } | null;
   };
   const servers = new Map<string, Seen>();
+  const read = (seen: Seen, pid: string): void => {
+    seen.unread = false;
+    seen.mark = readMark(pid).then((mark) => {
+      seen.unread = mark === null;
+      return mark;
+    });
+  };
   const keyOf = ({ pid, startTime }: TmuxServerProcessIdentity) => `${pid}:${startTime}`;
   return {
-    /** Call this when the server has just answered; only the first call for it reads. */
+    /**
+     * Call this when the server has just answered. It reads until it has a mark,
+     * and only here: at any other time another process can have the number.
+     */
     remember(identity: TmuxServerProcessIdentity): void {
       const key = keyOf(identity);
-      const seen = servers.get(key) ?? { mark: readMark(identity.pid), look: null };
+      const seen = servers.get(key) ?? { mark: Promise.resolve(null), unread: true, look: null };
+      if (seen.unread) read(seen, identity.pid);
       servers.delete(key);
       servers.set(key, seen);
       if (servers.size > MAX_SERVERS) servers.delete(servers.keys().next().value!);
@@ -85,12 +98,8 @@ export function createTmuxServerProcesses(
           at: now(),
           other: (async () => {
             const first = await seen.mark;
-            const current = await readMark(identity.pid);
-            if (first !== null) return current === null ? null : current !== first;
-            // The first read failed. This one can't tell anything about the time
-            // before it, but the looks after it have something to compare with.
-            seen.mark = Promise.resolve(current);
-            return null;
+            const current = first === null ? null : await readMark(identity.pid);
+            return current === null ? null : current !== first;
           })(),
         };
       return seen.look.other;

@@ -88554,12 +88554,23 @@ function createTmuxServerProcesses(options = {}) {
   };
   const now = options.now ?? (() => performance.now());
   const servers = /* @__PURE__ */ new Map();
+  const read = (seen, pid) => {
+    seen.unread = false;
+    seen.mark = readMark(pid).then((mark2) => {
+      seen.unread = mark2 === null;
+      return mark2;
+    });
+  };
   const keyOf = ({ pid, startTime }) => `${pid}:${startTime}`;
   return {
-    /** Call this when the server has just answered; only the first call for it reads. */
+    /**
+     * Call this when the server has just answered. It reads until it has a mark,
+     * and only here: at any other time another process can have the number.
+     */
     remember(identity4) {
       const key2 = keyOf(identity4);
-      const seen = servers.get(key2) ?? { mark: readMark(identity4.pid), look: null };
+      const seen = servers.get(key2) ?? { mark: Promise.resolve(null), unread: true, look: null };
+      if (seen.unread) read(seen, identity4.pid);
       servers.delete(key2);
       servers.set(key2, seen);
       if (servers.size > MAX_SERVERS) servers.delete(servers.keys().next().value);
@@ -88573,10 +88584,8 @@ function createTmuxServerProcesses(options = {}) {
           at: now(),
           other: (async () => {
             const first = await seen.mark;
-            const current = await readMark(identity4.pid);
-            if (first !== null) return current === null ? null : current !== first;
-            seen.mark = Promise.resolve(current);
-            return null;
+            const current = first === null ? null : await readMark(identity4.pid);
+            return current === null ? null : current !== first;
           })()
         };
       return seen.look.other;
@@ -88653,9 +88662,9 @@ function processIsNotTmuxServer(psLine, startTime, nowSeconds) {
   if (!Number.isSafeInteger(reported) || reported <= 0) return false;
   return Math.abs(nowSeconds - elapsed - reported) > SERVER_START_TOLERANCE_SECONDS;
 }
-async function tmuxServerProcessReplaced(identity4) {
+async function tmuxServerProcessReplaced(identity4, processes = tmuxServerProcesses) {
   if (!/^[1-9][0-9]*$/u.test(identity4.pid)) return false;
-  const other = await tmuxServerProcesses.isOther(identity4);
+  const other = await processes.isOther(identity4);
   if (other !== null) return other;
   try {
     const { stdout } = await exec2("/bin/ps", ["-o", "etime=,comm=", "-p", identity4.pid], {

@@ -42,20 +42,25 @@ describe("is a process number still that tmux server? (#1124)", () => {
     expect(await r.processes.isOther(server)).toBeNull();
   });
 
-  it("reads the first mark at the next look when it couldn't be read before", async () => {
+  it("reads a mark that failed again when the server answers, and never at a look", async () => {
     const r = rig();
     r.state.mark = null;
     r.processes.remember(server);
     expect(await r.processes.isOther(server)).toBeNull();
-    for (const [mark, other] of [
-      ["started 1", null],
-      ["started 1", false],
-      ["started 2", true],
-    ] as const) {
+    const look = (mark: string) => {
       r.state.mark = mark;
       r.state.now += 2_000;
-      expect(await r.processes.isOther(server)).toBe(other);
-    }
+      return r.processes.isOther(server);
+    };
+    // Whoever has the number now, it is not known to be the server.
+    for (let looks = 0; looks < 3; looks += 1) expect(await look("started 2")).toBeNull();
+    expect(r.readMark).toHaveBeenCalledTimes(1);
+    r.state.mark = "started 1";
+    r.processes.remember(server);
+    r.processes.remember(server);
+    expect(r.readMark).toHaveBeenCalledTimes(2);
+    expect(await look("started 1")).toBe(false);
+    expect(await look("started 2")).toBe(true);
   });
 
   it("takes a failing read for no answer", async () => {
