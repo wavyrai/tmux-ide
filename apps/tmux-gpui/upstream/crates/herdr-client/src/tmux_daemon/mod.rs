@@ -76,6 +76,8 @@ pub use upload::{MAX_UPLOAD_BYTES, UploadError, Uploaded, upload_bytes};
 mod create_pane;
 mod create_session;
 mod local_session;
+mod session_names;
+mod session_start;
 pub use capability::{
     IssueCode, TerminalSelection, enable_chat_preview, enable_chat_preview_from, withhold_many_pane,
 };
@@ -148,6 +150,8 @@ mod worker;
 pub use create_session::{CreateOutcome, CreatedSession};
 use serde::Deserialize;
 pub use servers::{ServerRegistration, forget_known_servers, starts_over_on_this_thread};
+pub use session_names::{memorable_session_name, plain_name as plain_session_name};
+pub use session_start::{SessionPlan, valid_name as valid_session_name};
 pub use sessions::{Favicon, ServerClient, Session};
 use std::{
     path::{Path, PathBuf},
