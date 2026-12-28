@@ -84,6 +84,8 @@ export interface SessionSnapshot {
   chrome?: boolean;
   /** Whether `unadopt` would leave it watched, because the app has it too. */
   app?: boolean;
+  /** The group whose windows this session shares; absent without one. */
+  group?: string;
   windows: WindowSnapshot[];
 }
 
@@ -122,6 +124,7 @@ const SessionSnapshotSchemaZ = z.object({
   adopted: z.boolean(),
   chrome: z.boolean().optional(),
   app: z.boolean().optional(),
+  group: z.string().optional(),
   windows: z.array(WindowSnapshotSchemaZ),
 });
 
@@ -158,6 +161,7 @@ export const SNAPSHOT_SESSION_FORMAT = [
   "#{@tmux_ide_adopted}",
   SHOWS_CHROME_FORMAT,
   KEEP_WATCHED_FORMAT,
+  "#{session_group}",
 ].join("\t");
 
 /** A bare interactive shell — restores as a plain pane, records no command. */
@@ -208,11 +212,13 @@ export function buildSnapshot(
   const adopted = new Set<string>();
   const chrome = new Set<string>();
   const app = new Set<string>();
+  const groups = new Map<string, string>();
   for (const line of rawSessions) {
-    const [name = "", flag = "", showsChrome = "", keep = ""] = line.split("\t");
+    const [name = "", flag = "", showsChrome = "", keep = "", group = ""] = line.split("\t");
     if (name && flag === "1") adopted.add(name);
     if (name && showsChrome === "1") chrome.add(name);
     if (name && keep === "1") app.add(name);
+    if (name && group) groups.set(name, group);
   }
 
   // Group panes → session → window, preserving insertion but sorting at the end.
@@ -292,6 +298,7 @@ export function buildSnapshot(
       adopted: adopted.has(name),
       chrome: chrome.has(name),
       app: app.has(name),
+      ...(groups.has(name) ? { group: groups.get(name) } : {}),
       windows: windowList,
     });
   }
@@ -317,6 +324,7 @@ export function snapshotFingerprint(snapshot: FleetSnapshot): string {
       adopted: s.adopted,
       chrome: s.chrome,
       app: s.app,
+      group: s.group,
       windows: s.windows.map((w) => ({
         index: w.index,
         name: w.name,

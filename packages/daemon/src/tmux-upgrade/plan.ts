@@ -4,10 +4,10 @@
  * question, and the confirmation rule. The io lives in ./run.ts.
  */
 import { paneResumeCommand } from "../restore.ts";
+import { COVERAGE_PANE_FORMAT, parseListing, sameShape } from "../restore-shape.ts";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
 import { parseAuthority } from "../tui/detect/classify.ts";
-import { isListableSession } from "../tui/team/sessions.ts";
-import { UPDATER_SESSION } from "../lib/chrome-front-door.ts";
+import { layoutGeometry } from "./layout.ts";
 import type { ServerFeatures } from "../lib/tmux-server-features.ts";
 
 /** The server to move, pinned by socket path and by pid plus start time. */
@@ -25,34 +25,11 @@ export interface ServerIdentity {
   features: ServerFeatures;
 }
 
-/** `list-panes -a` lines: `session \t window_index \t pane_index`. */
-export const COVERAGE_PANE_FORMAT = "#{session_name}\t#{window_index}\t#{pane_index}";
-
 export interface CoverageResult {
   ok: boolean;
   problems: string[];
   /** Sessions that end and are not restored (`_…`, `zz-…`), minus the updater's own. */
   notRestored: string[];
-}
-
-function parseListing(listing: readonly string[]) {
-  const sessions = new Map<string, Map<number, number[]>>();
-  const notRestored = new Set<string>();
-  for (const line of listing) {
-    if (!line) continue;
-    const [session = "", window = "", pane = ""] = line.split("\t");
-    if (!session) continue;
-    if (!isListableSession(session)) {
-      if (session !== UPDATER_SESSION) notRestored.add(session);
-      continue;
-    }
-    let windows = sessions.get(session);
-    if (!windows) sessions.set(session, (windows = new Map()));
-    const panes = windows.get(Number(window)) ?? [];
-    panes.push(Number(pane));
-    windows.set(Number(window), panes);
-  }
-  return { sessions, notRestored: [...notRestored].sort() };
 }
 
 /**
@@ -106,27 +83,27 @@ export function coverage(snapshot: FleetSnapshot, listing: readonly string[]): C
   return { ok: problems.length === 0, problems, notRestored: live.notRestored };
 }
 
-/**
- * After restore: the same sessions, with the same pane count per window in
- * order. Window indexes may differ (base-index), so they are not compared.
- */
-export function sameShape(snapshot: FleetSnapshot, listing: readonly string[]): string[] {
-  const live = parseListing(listing).sessions;
-  const problems: string[] = [];
-  for (const session of snapshot.sessions) {
-    const windows = live.get(session.name);
-    if (!windows) {
-      problems.push(`session ${session.name} did not come back`);
-      continue;
-    }
-    const got = [...windows.entries()].sort(([a], [b]) => a - b).map(([, panes]) => panes.length);
-    const want = session.windows.map((window) => window.panes.length);
-    if (got.join("+") !== want.join("+"))
-      problems.push(
-        `session ${session.name} came back with ${got.join("+")} panes, the snapshot has ${want.join("+")}`,
-      );
+/** `list-panes -a` lines of a trial restore; the first two fields are {@link COVERAGE_PANE_FORMAT}'s. */
+export const REHEARSAL_PANE_FORMAT = `${COVERAGE_PANE_FORMAT}\t#{window_layout}`;
+
+/** PURE: what a trial restore of the snapshot misses: sessions, windows, panes or a layout. */
+export function rehearsalProblems(snapshot: FleetSnapshot, listing: readonly string[]): string[] {
+  const shape = sameShape(snapshot, listing);
+  if (shape.length) return shape;
+  const layouts = new Map<string, Map<number, string>>();
+  for (const line of listing) {
+    const [session = "", window = "", , layout = ""] = line.split("\t");
+    const windows = layouts.get(session) ?? new Map<number, string>();
+    layouts.set(session, windows.set(Number(window), layout));
   }
-  return problems;
+  return snapshot.sessions.flatMap((session) => {
+    const got = [...(layouts.get(session.name) ?? [])].sort(([a], [b]) => a - b);
+    return session.windows.flatMap((window, at) =>
+      layoutGeometry(got[at]?.[1] ?? "") === layoutGeometry(window.layout)
+        ? []
+        : [`window ${session.name}:${window.index} gets another layout`],
+    );
+  });
 }
 
 export type AgentTurnState = "working" | "blocked" | "idle" | "done" | "unknown";
@@ -195,6 +172,8 @@ export function buildUpgradePlan(input: {
   notRestored: string[];
   /** Panes of not-restored sessions that run an agent or a program. */
   ending?: EndingPane[];
+  /** What a shell runs, by pane, where the pane's own command is just the shell. */
+  shellWork?: ReadonlyMap<string, string>;
   /** The pane this command runs in, if any: the caller's own consent covers it. */
   selfPane?: string | null;
   resumeAgents: boolean;
@@ -202,12 +181,17 @@ export function buildUpgradePlan(input: {
 }): UpgradePlan {
   const agents: PlannedAgent[] = [];
   const programs: UpgradePlan["programs"] = [];
+  const groups = new Set<string>();
   let paneCount = 0;
   const sessions = input.snapshot.sessions.map((session) => {
     let panes = 0;
+    // Sessions of one group show the same panes: list what runs there once.
+    const shown = session.group !== undefined && groups.has(session.group);
+    if (session.group !== undefined) groups.add(session.group);
     for (const window of session.windows)
       for (const pane of window.panes) {
         panes++;
+        if (shown) continue;
         const target = `${session.name}:${window.index}.${pane.index}`;
         if (pane.agent) {
           agents.push({
@@ -217,10 +201,12 @@ export function buildUpgradePlan(input: {
             state: agentTurnState(pane.agentState, input.nowSec),
             resumes: paneResumeCommand(pane, { resumeAgents: input.resumeAgents }) !== null,
           });
-        } else if (pane.command && target !== input.selfPane)
-          programs.push({ target, command: pane.command });
+          continue;
+        }
+        const command = pane.command ?? input.shellWork?.get(target);
+        if (command && target !== input.selfPane) programs.push({ target, command });
       }
-    paneCount += panes;
+    if (!shown) paneCount += panes;
     return { name: session.name, windows: session.windows.length, panes };
   });
   return {
@@ -235,10 +221,69 @@ export function buildUpgradePlan(input: {
       (agent) => agent.target !== input.selfPane && !["idle", "done"].includes(agent.state),
     ).length,
     programs,
-    ending: (input.ending ?? []).filter((pane) => pane.agent || pane.command),
+    ending: (input.ending ?? [])
+      .map((pane) => ({
+        ...pane,
+        command: pane.command ?? input.shellWork?.get(pane.target) ?? null,
+      }))
+      .filter((pane) => pane.agent || pane.command),
     notRestored: input.notRestored,
     resumeAgents: input.resumeAgents,
   };
+}
+
+/**
+ * PURE: what `now` would end that the user did not agree to in `agreed`: other
+ * sessions, windows, panes, agents or programs, or an agent that began a turn.
+ * An agent that finished its turn, or changed conversation, needs no new
+ * question: the newer snapshot has it.
+ */
+export function newSince(agreed: UpgradePlan, now: UpgradePlan, selfPane: string | null): string[] {
+  const other = <T>(before: readonly T[], after: readonly T[], text: (item: T) => string) => {
+    const known = new Set(before.map(text));
+    const left = new Set(after.map(text));
+    return [
+      ...[...left].filter((line) => !known.has(line)),
+      ...[...known].filter((line) => !left.has(line)).map((line) => `no longer ${line}`),
+    ];
+  };
+  const busy = (plan: UpgradePlan) =>
+    new Set(
+      plan.agents
+        .filter(({ target, state }) => target !== selfPane && !["idle", "done"].includes(state))
+        .map(({ target }) => target),
+    );
+  const wasBusy = busy(agreed);
+  return [
+    ...other(agreed.sessions, now.sessions, ({ name, windows, panes }) =>
+      [`session ${name} with ${plural(windows, "window")}`, plural(panes, "pane")].join(", "),
+    ),
+    ...other(
+      agreed.agents,
+      now.agents,
+      ({ target, agent, resumes }) =>
+        `${agent} in ${target}${resumes ? "" : ", without a saved conversation"}`,
+    ),
+    ...other(agreed.programs, now.programs, ({ target, command }) => `${command} in ${target}`),
+    ...other(
+      agreed.ending,
+      now.ending,
+      ({ target, agent, command }) => `${agent ?? command} in ${target}`,
+    ),
+    ...other(agreed.notRestored, now.notRestored, (name) => `session ${name}, not restored`),
+    ...[...busy(now)]
+      .filter((target) => !wasBusy.has(target))
+      .map((target) => `the agent in ${target} may be mid-turn now`),
+  ];
+}
+
+/** PURE: whether tmux version `a` is older than `b` (3.7c < 3.8 < 3.8a). */
+export function isOlderTmux(a: string, b: string): boolean {
+  const parse = (version: string) => /^(\d+)\.(\d+)([a-z]?)/u.exec(version);
+  const [left, right] = [parse(a), parse(b)];
+  if (!left || !right) return false;
+  const byNumber = Number(left[1]) - Number(right[1]) || Number(left[2]) - Number(right[2]);
+  return byNumber ? byNumber < 0 : left[3]! < right[3]!;
 }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -258,6 +303,11 @@ export function renderPlan(plan: UpgradePlan): string {
     `This ends ${plural(plan.sessions.length, "session")} and ${plural(plan.agents.length, "agent")} on ${server.host} (${server.socketPath}).`,
     `The server runs ${FEATURE_NAMES[server.features]} ${server.version}${server.executable ? ` (${server.executable})` : ""}.`,
     `tmux-ide's own tmux (${plan.bundled.version}) has every feature. Moving restarts the server.`,
+    ...(isOlderTmux(plan.bundled.version, server.version)
+      ? [
+          `${plan.bundled.version} is an older version than ${server.version}: settings in your tmux config that only ${server.version} knows stop working.`,
+        ]
+      : []),
     "",
     "These sessions close and come back:",
     ...plan.sessions.map(

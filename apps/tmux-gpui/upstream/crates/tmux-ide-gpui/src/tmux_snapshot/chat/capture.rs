@@ -169,6 +169,7 @@ impl Lane for Fixed {
             items: &self.items,
             status: self.status.as_ref(),
             link: ChatLink::Live,
+            saving: None,
             omitted: 0,
             version: 1,
         });

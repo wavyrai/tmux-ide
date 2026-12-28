@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { MiddlewareHandler } from "hono";
-import { ownerBearerMatches } from "./owner-authority.ts";
+import { requestHasAuthority } from "./owner-authority.ts";
 
 /**
  * How long an owner-authenticated HTTP connection may sit idle before the
@@ -28,7 +28,7 @@ export function ownerKeepAlive(
     const bindings = c.env as NodeBindings;
     const outgoing = bindings?.outgoing;
     const socket = bindings?.incoming?.socket;
-    if (outgoing && socket && ownerBearerMatches(c.req.header("Authorization"), ownerToken)) {
+    if (outgoing && socket && requestHasAuthority(c, ownerToken)) {
       outgoing.once("finish", () => {
         if (!socket.destroyed && outgoing.shouldKeepAlive) socket.setTimeout(timeoutMs);
       });

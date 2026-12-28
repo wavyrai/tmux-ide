@@ -62,12 +62,12 @@ describe("buildMenu", () => {
     expect(args[iWeb]).toContain("#[fg=colour221]●#[default]"); // working glyph, amber
     expect(args[iWeb]).toContain("web");
     expect(args[iWeb + 1]).toBe("1");
-    expect(args[iWeb + 2]).toBe("switch-client -t 'web'");
+    expect(args[iWeb + 2]).toBe("switch-client -t '=web:'");
 
     const iApi = args.findIndex((a) => a.includes("api"));
     expect(args[iApi]).toContain("#[fg=colour114]○#[default]"); // idle glyph, hollow green
     expect(args[iApi + 1]).toBe("2");
-    expect(args[iApi + 2]).toBe("switch-client -t 'api'");
+    expect(args[iApi + 2]).toBe("switch-client -t '=api:'");
   });
 
   it("maps every status to its bar-matching colour", () => {
@@ -202,8 +202,8 @@ describe("buildMenu", () => {
 
   it("quotes odd session names so shell/tmux metachars can't leak as tokens", () => {
     const args = buildMenu([sess("a; rm -rf", "idle"), sess("we ird#$", "idle")]);
-    expect(args).toContain("switch-client -t 'a; rm -rf'");
-    expect(args).toContain("switch-client -t 'we ird#$'");
+    expect(args).toContain("switch-client -t '=a; rm -rf:'");
+    expect(args).toContain("switch-client -t '=we ird#$:'");
   });
 });
 

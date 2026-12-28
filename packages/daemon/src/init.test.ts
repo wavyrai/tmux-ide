@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, expect } from "bun:test";
+import { describe, it, beforeEach, afterEach, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,

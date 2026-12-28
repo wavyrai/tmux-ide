@@ -1,6 +1,9 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { projectLaunchHandler } from "./project-launch.ts";
 import type { RegisteredProject } from "../../../schemas/registry.ts";
+import { useOwnStateHome } from "../../../../test-support/own-state-home.ts";
+
+useOwnStateHome();
 
 const fakeProject = (): RegisteredProject =>
   ({

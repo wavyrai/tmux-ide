@@ -23,7 +23,9 @@ import {
   setWindowOption,
   setSessionEnvironment,
   splitPane,
+  runTmux,
 } from "@tmux-ide/tmux-bridge";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { validateConfig } from "./validate.ts";
 import { resolveSidebarConfig } from "./tui/chrome/sidebar.ts";
 import { resolveWidgetCommand } from "./widgets/resolve.ts";
@@ -323,10 +325,11 @@ export async function launch(
     }
   }
 
+  const target = exactTarget(runTmux, session);
   runTmuxJoined([
-    ...buildSessionOptions(session, { theme }),
+    ...buildSessionOptions(target, session, { theme }),
     // Store config hash for drift detection on re-launch
-    ["set-option", "-t", session, "@config_hash", configHash(config)],
+    ["set-option", "-t", target, "@config_hash", configHash(config)],
   ]);
 
   // Sidebar sugar: `sidebar: true` (or `{ width }`) injects the app nav column

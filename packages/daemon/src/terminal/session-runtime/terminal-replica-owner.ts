@@ -150,6 +150,14 @@ export class SessionRuntimeTerminalReplicaOwner {
   // From the park until the next reseed lands, the replica is older than tmux.
   // Native backing and history anchors must not pair it with current tmux state.
   #stale = false;
+  /**
+   * The park that made the published frame old; null once a capture taken after
+   * that park is published. `#stale` ends when such a capture arrives, but the
+   * parser may still have older ones to publish first.
+   */
+  #framePark: object | null = null;
+  /** The same for the capture that the parser publishes next. */
+  #landingPark: object | null = null;
   readonly #historyAnchors = new HistoryAnchorOwner();
   #cols = 80;
   #rows = 24;
@@ -259,6 +267,9 @@ export class SessionRuntimeTerminalReplicaOwner {
         if (update.type === "terminal.seed") {
           this.#bootstrapped = true;
           this.#reseedRetryCount = 0;
+          // Before the listeners: this seed may be what they are held for.
+          if (this.#landingPark === this.#framePark) this.#framePark = null;
+          this.#landingPark = null;
         }
         options.onRevision?.(update.revision);
         for (const listener of this.#listeners) {
@@ -505,6 +516,7 @@ export class SessionRuntimeTerminalReplicaOwner {
       if (this.#disposed || this.#parked || this.#listeners.size > 0 || !this.#upstream) return;
       this.#parked = true;
       this.#stale = true;
+      this.#framePark = {};
       this.#cancelBackfill();
       this.#upstream.freeze();
     }, PARK_AFTER_MS);
@@ -518,9 +530,9 @@ export class SessionRuntimeTerminalReplicaOwner {
     this.#upstream?.thaw();
   }
 
-  /** True from a park until the return reseed lands: the retained frame is old. */
+  /** True from a park until the return reseed is published: the frame is old. */
   get stale(): boolean {
-    return this.#stale;
+    return this.#framePark !== null;
   }
 
   /** True while the pane is parked (tests and qualification). */
@@ -824,6 +836,7 @@ export class SessionRuntimeTerminalReplicaOwner {
       this.#reseed = null;
       // A completed capture after the park makes the replica current again.
       if (reseed && !this.#parked) this.#stale = false;
+      const park = this.#parked ? null : this.#framePark;
       const lease = reseed ? this.#qualifyReseed(reseed, event.x, event.y) : null;
       this.#supervise(
         reseed && lease
@@ -861,6 +874,7 @@ export class SessionRuntimeTerminalReplicaOwner {
                 bootstrap: "painted-capture",
                 validateBeforeCommit: () => {
                   if (history) this.#heldBeforeHistory = this.#interpreter.currentSnapshot();
+                  this.#landingPark = park;
                   return this.#leaseIsCurrent(lease, reseed.subscriptionEpoch);
                 },
                 onInvalidated: () =>

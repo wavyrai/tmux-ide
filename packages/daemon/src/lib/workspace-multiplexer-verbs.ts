@@ -36,6 +36,7 @@ import {
   type WindowLinkTarget,
   type WindowLinkTopology,
 } from "@tmux-ide/contracts";
+import { exactName, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
 
 import { paneSendKinds, paneSendParts } from "./pane-send-text.ts";
 import { noInputMessage } from "./pane-no-input.ts";
@@ -136,7 +137,7 @@ const ERROR_MESSAGES: Readonly<Record<WorkspaceMultiplexerErrorCode, string>> = 
   single_pane_window: "This window has only one pane, so it has no border to move.",
   zoomed_window_refused: "Unzoom this window before resizing its panes.",
   different_window_refused: "Panes can only be swapped inside the same window.",
-  busy: "Too many actions are waiting for this pane or session. Nothing was done; try again later.",
+  busy: "Too many actions are waiting, or tmux does not answer. Nothing was done; try again later.",
   outcome_unknown:
     "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again; read the pane first.",
 };
@@ -378,6 +379,19 @@ const tmuxAnswered = (failure: unknown): boolean =>
 function answeredOutput(failure: unknown): string {
   const { stdout } = failure as { stdout?: unknown };
   return typeof stdout === "string" ? stdout : "";
+}
+
+/** The target of a session by its name. A name that only an id can say is out of reach here. */
+function nameTarget(sessionName: string): ExactTarget {
+  try {
+    return exactName(sessionName);
+  } catch (cause) {
+    throw new WorkspaceMultiplexerError(
+      "workspace_unavailable",
+      { sessionName, reason: "session_unreachable" },
+      cause,
+    );
+  }
 }
 
 /** tmux command arguments may still be format-expanded; `##` is a literal `#`. */
@@ -1035,6 +1049,7 @@ export class WorkspaceMultiplexerAuthority {
       );
     }
     const tag = `split-${request.operationId}`;
+    const target = nameTarget(sessionName);
     // The same stamps as a created pane, so that every route finds this one too.
     const stamps: SplitPaneStamps = {
       semanticId: [SEMANTIC_PANE_OPTION, semanticPaneId],
@@ -1062,7 +1077,7 @@ export class WorkspaceMultiplexerAuthority {
     try {
       output = await this.#onPane(source, control, {
         commands: [
-          ...tmuxTruecolorEnvironmentCommands(sessionName),
+          ...tmuxTruecolorEnvironmentCommands(target),
           ...splitPaneCommands({
             ...{ tag, stamps, directory },
             source: source.paneId,
@@ -1278,7 +1293,7 @@ export class WorkspaceMultiplexerAuthority {
   /** The id of the session with this name now, or null when there is none. */
   async #sessionId(sessionName: string, control: PaneOperationControl): Promise<string | null> {
     // Not display-message: a user's hook on that can fail or print by itself.
-    const read = ["list-panes", "-s", "-t", `=${sessionName}`, "-F", "#{session_id}"];
+    const read = ["list-panes", "-s", "-t", nameTarget(sessionName), "-F", "#{session_id}"];
     const output = await this.#readSession(sessionName, read, control);
     if (output === null) return null;
     const id = /^\$[0-9]+$/mu.exec(output)?.[0];
@@ -1296,7 +1311,7 @@ export class WorkspaceMultiplexerAuthority {
     control: PaneOperationControl,
     sessionId?: string,
   ): Promise<string | null> {
-    const target = `${sessionId ?? `=${sessionName}`}:`;
+    const target = sessionId ? `${sessionId}:` : nameTarget(sessionName);
     const read = ["display-message", "-p", "-t", target, format];
     return this.#readSession(sessionName, read, control, sessionId);
   }
@@ -1947,7 +1962,7 @@ export class WorkspaceMultiplexerAuthority {
       "list-panes",
       "-s",
       "-t",
-      `=${sessionName}`,
+      exactName(sessionName),
       "-F",
       `${PANE_FIELDS}\t#{pane_width}\t#{pane_height}`,
     ];

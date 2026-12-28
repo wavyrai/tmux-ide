@@ -12,6 +12,7 @@
  * is refused; plugins mark actions that remove as dangerous so a person
  * confirms them.
  */
+import { exactName } from "@tmux-ide/tmux-bridge/session-target";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { z } from "zod";
@@ -94,13 +95,13 @@ export async function worktreeCall(
   if (from && op !== "create") fail(`E_INVALID: only ide.worktree.create takes from`);
 
   // The session must exist on the daemon's tmux server, by exact name
-  // (`=name`; display-message alone answers even for an unknown session).
+  // (display-message alone answers even for an unknown session).
   // The CLI then talks to that same server (TMUX names its socket), finds
   // the repository from that session's directory, and fails rather than
   // fall back to its own directory.
   let where: string;
   try {
-    await deps.tmux(["has-session", "-t", `=${session}`]);
+    await deps.tmux(["has-session", "-t", exactName(session)]);
     // "|" cannot be in a session name (see SESSION), so the first one splits.
     // (Not a tab: tmux prints control characters as "_" under LANG=C.)
     const line = (
@@ -108,7 +109,7 @@ export async function worktreeCall(
         "display-message",
         "-p",
         "-t",
-        `=${session}:`,
+        exactName(session),
         "#{session_name}|#{socket_path},#{pid}",
       ])
     ).trim();
@@ -129,10 +130,10 @@ export async function worktreeCall(
   // --plain: a plugin never starts the worktree's own layout, whose commands
   // come from that branch (which `from` may name).
   if (op === "create" || op === "open") args.push("--plain");
-  // `=name:`: the exact session (a bare `=name` names no pane for tmux).
+  // The CLI finds the session by exactly this name.
   // No git hook runs either: `git worktree add` would run post-checkout, and
   // a relative core.hooksPath takes the hook from the new worktree's branch.
-  args.push("--session", `=${session}:`, "--require-session", "--no-git-hooks", "--json");
+  args.push("--session", session, "--require-session", "--no-git-hooks", "--json");
   const env: NodeJS.ProcessEnv = { ...process.env, TMUX: `${where},0` };
   delete env.TMUX_PANE;
   const result = await deps.runCli(args, env);

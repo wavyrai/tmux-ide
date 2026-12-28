@@ -52,6 +52,7 @@ import { createTmuxAgentStatusProbe } from "../terminal/attachments/agent-status
 import { createPaneStreamRuntime } from "../terminal/pane-stream/runtime.ts";
 import { createNativeOwnerTeardown } from "./tmux-server-owner-teardown.ts";
 import type { TrackTeardownStep } from "./daemon-stop-progress.ts";
+import { readSessionKeys } from "../terminal/session-runtime/session-key.ts";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
 import { SessionRuntimeRegistry } from "../terminal/session-runtime/registry.ts";
 import { createSessionRuntimeMultiplexerBackend } from "../terminal/session-runtime/multiplexer-backend.ts";
@@ -375,6 +376,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
           throw new Error("Interaction target lifetime is no longer current");
       },
       resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
+      findSessionKeys: (signal) => readSessionKeys(generationRunAsync, signal),
       execute: (operationId, intent, timing, execution, authorizeBeforeEffect, signal) => {
         assertOpen();
         if (intent.verb === "workspace.window.split.resize")

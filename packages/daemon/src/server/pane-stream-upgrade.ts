@@ -1,6 +1,8 @@
 import type { Server } from "node:http";
 import type { Socket } from "node:net";
 import { WebSocketServer } from "ws";
+import type { DeviceGrant } from "../command-center/device-access.ts";
+import { onUpgrade } from "./upgrade-routes.ts";
 import { PANE_STREAM_REDEEM_PATH, PANE_STREAM_WEBSOCKET_SUBPROTOCOL } from "@tmux-ide/contracts";
 import type { DirectTerminalSocket } from "../terminal/attachments/direct-websocket.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
@@ -126,6 +128,7 @@ export function attachPaneStreamWebSocket(
     request: import("node:http").IncomingMessage,
     socket: Socket,
     head: Buffer,
+    device: DeviceGrant | null,
   ): void => {
     const rawPath = request.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
@@ -136,12 +139,6 @@ export function attachPaneStreamWebSocket(
       rejectUpgrade(socket, 426);
       return;
     }
-    if (redemptionPath !== PANE_STREAM_REDEEM_PATH && pathname !== redemptionPath) return;
-    if (
-      redemptionPath === PANE_STREAM_REDEEM_PATH &&
-      !pathname.startsWith("/v2/terminal/pane-streams/")
-    )
-      return;
     if (pathname !== redemptionPath) {
       rejectUpgrade(socket, 404);
       return;
@@ -179,6 +176,7 @@ export function attachPaneStreamWebSocket(
       path: rawPath,
       protocols: protocols(protocolHeaders[0]),
       origin: originHeaders[0],
+      device,
       ...(hostClientHeaders[0] ? { hostClientId: hostClientHeaders[0] } : {}),
       ...(requestIdHeaders[0] ? { requestId: requestIdHeaders[0] } : {}),
     });
@@ -211,10 +209,15 @@ export function attachPaneStreamWebSocket(
     }
   };
 
-  server.on("upgrade", upgrade);
+  // The default route also answers its older version and mistyped paths below it.
+  const claims = (pathname: string): boolean =>
+    redemptionPath === PANE_STREAM_REDEEM_PATH
+      ? /^\/v[12]\/terminal\/pane-streams\//u.test(pathname)
+      : pathname === redemptionPath;
+  const stopListening = onUpgrade(server, "pane-stream", claims, upgrade);
   return {
     close: async () => {
-      server.off("upgrade", upgrade);
+      stopListening();
       await coordinator.shutdown();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     },

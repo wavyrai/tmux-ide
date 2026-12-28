@@ -11,7 +11,7 @@ use crate::chat_kit::{
 use gpui::{App, Entity, EntityId, Global, WeakEntity};
 use herdr_client::tmux_daemon::{
     CatalogSource, ChatCommand, ChatHarness, ChatId, ChatItem, ChatLane, ChatLink, ChatStatus,
-    CommandOutcome, CommandReply, ItemId, LaneState, RequestId, SendError,
+    CommandOutcome, CommandReply, ItemId, LaneState, RequestId, SavingProblem, SendError,
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -32,6 +32,7 @@ pub(in crate::tmux_snapshot) struct Store<'a> {
     pub items: &'a [ChatItem],
     pub status: Option<&'a ChatStatus>,
     pub link: ChatLink,
+    pub saving: Option<SavingProblem>,
     pub omitted: u64,
     /// Changes whenever anything the view shows changes.
     pub version: u64,
@@ -53,6 +54,7 @@ impl Lane for ChatLane {
                 items: store.items(),
                 status: store.status(),
                 link: store.link(),
+                saving: store.saving_problem(),
                 omitted: store.omitted_items(),
                 version: store.version(),
             })
@@ -89,6 +91,7 @@ struct Seen {
     lane: Option<LaneState>,
     link: Option<ChatLink>,
     status: Option<ChatStatus>,
+    saving: Option<SavingProblem>,
     heads: Vec<(ItemId, u64)>,
     machine: Option<Machine>,
 }
@@ -346,6 +349,7 @@ fn update(
         && seen.lane == Some(lane)
         && seen.link == Some(store.link)
         && seen.status.as_ref() == store.status
+        && seen.saving == store.saving
         && seen.machine.as_ref() == Some(machine);
     let appended = streamed
         && match store.items.last() {
@@ -370,6 +374,7 @@ fn update(
             status: store.status,
             omitted: store.omitted,
             link: store.link,
+            saving: store.saving,
             lane,
             harness: follow.harness,
             machine: machine.clone(),
@@ -385,6 +390,7 @@ fn update(
         lane: Some(lane),
         link: Some(store.link),
         status: store.status.cloned(),
+        saving: store.saving,
         heads,
         machine: Some(machine.clone()),
     };

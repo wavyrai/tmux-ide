@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { computeAgentStates, computePortPanes } from "./session-monitor.ts";
 
 describe("computeAgentStates", () => {

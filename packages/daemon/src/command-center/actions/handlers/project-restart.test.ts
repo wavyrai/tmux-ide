@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { projectRestartHandler } from "./project-restart.ts";
 import type { RegisteredProject } from "../../../schemas/registry.ts";
 

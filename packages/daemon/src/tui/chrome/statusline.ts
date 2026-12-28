@@ -288,6 +288,9 @@ export function updatePopupCommand(updateCmd = "tmux-ide update --dry-run"): str
  */
 export const STATUS_CLICK_KEY = "MouseDown1Status";
 
+/** What a click on a session that has ended says, until the bar is drawn again. */
+export const SESSION_GONE = "This session has ended. The bar updates in a moment.";
+
 /**
  * Wrap a tmux command string as a double-quoted argument for embedding ONE
  * level deeper: escape backslashes first, then double quotes. Composable — the
@@ -338,7 +341,11 @@ export function statusClickBindCommand(
   const home = homePopupCommand();
   const update = updatePopupCommand();
   // run-shell re-enters tmux with the id/client already format-expanded.
-  const switchClient = `run-shell "tmux switch-client -c '#{client_name}' -t '#{s/^sw//:mouse_status_range}'"`;
+  // The bar can be up to a tick old. An error that run-shell sees would cover the
+  // person's pane and take their keys, so a session that is gone gets a message.
+  const switchTo = `tmux switch-client -c '#{client_name}' -t '#{s/^sw//:mouse_status_range}' 2>/dev/null`;
+  const gone = `tmux display-message -c '#{client_name}' '${SESSION_GONE}' 2>/dev/null`;
+  const switchClient = `run-shell "${switchTo} || ${gone} || true"`;
   // `sw*` → switch, else window-list default. Its args are one level deep here.
   const swBranch = `if-shell -F "#{m:sw*,#{mouse_status_range}}" ${dq(switchClient)} "select-window -t ="`;
   // `keys` → cheat sheet, else the sw branch. Both args nest one level deeper,

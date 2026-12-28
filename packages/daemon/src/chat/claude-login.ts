@@ -30,7 +30,7 @@ const PROVIDER_LABELS: Readonly<Record<string, string>> = {
 
 const squash = (value: string): string => value.toLowerCase().replace(/[\s_.-]+/g, "");
 
-function unknown(reason: string): LoginReport {
+export function unknownLogin(reason: string): LoginReport {
   return { kind: "unknown", reason, label: "Claude login unknown" };
 }
 
@@ -49,7 +49,7 @@ function planLabel(plan: string): string {
 
 export function parseClaudeAuthStatus(value: unknown): LoginReport {
   const parsed = authStatusSchema.safeParse(value);
-  if (!parsed.success) return unknown("unreadable auth status");
+  if (!parsed.success) return unknownLogin("unreadable auth status");
   const status = parsed.data;
   const provider = status.apiProvider ? squash(status.apiProvider) : null;
   if (provider !== null && provider !== "firstparty") {
@@ -76,7 +76,7 @@ export function parseClaudeAuthStatus(value: unknown): LoginReport {
   }
   if (status.loggedIn === true)
     return { kind: "subscription", plan: null, label: "Claude subscription" };
-  return unknown("auth status names no login");
+  return unknownLogin("auth status names no login");
 }
 
 export interface ProbeClaudeLoginOptions {
@@ -106,7 +106,7 @@ export function claudeCommands(env: NodeJS.ProcessEnv): string[] {
  */
 export async function probeClaudeLogin(options: ProbeClaudeLoginOptions): Promise<LoginReport> {
   const commands = options.command ? [options.command] : claudeCommands(options.env);
-  let report: LoginReport = unknown("claude CLI not found");
+  let report: LoginReport = unknownLogin("claude CLI not found");
   for (const command of commands) {
     report = await probeOnce(command, options);
     if (!(report.kind === "unknown" && report.reason.startsWith(NOT_RUNNABLE))) return report;
@@ -133,19 +133,19 @@ function probeOnce(command: string, options: ProbeClaudeLoginOptions): Promise<L
     });
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      finish(unknown(`claude auth status took over ${timeoutMs} ms`));
+      finish(unknownLogin(`claude auth status took over ${timeoutMs} ms`));
     }, timeoutMs);
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       if (stdout.length < 64 * 1024) stdout += chunk;
     });
-    child.on("error", (error) => finish(unknown(`${NOT_RUNNABLE}: ${error.message}`)));
+    child.on("error", (error) => finish(unknownLogin(`${NOT_RUNNABLE}: ${error.message}`)));
     child.on("close", () => {
       let json: unknown;
       try {
         json = JSON.parse(stdout);
       } catch {
-        finish(unknown("claude auth status printed no JSON"));
+        finish(unknownLogin("claude auth status printed no JSON"));
         return;
       }
       finish(parseClaudeAuthStatus(json));

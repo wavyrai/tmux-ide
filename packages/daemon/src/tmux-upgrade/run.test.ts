@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
 import type { ServerFeatures } from "../lib/tmux-server-features.ts";
-import { finishUpgrade, upgradeServer, type UpgradeIo, type UpgradeOptions } from "./run.ts";
+import { retryCommand } from "../restore-marks.ts";
+import type { EndingPane } from "./plan.ts";
+import {
+  finishUpgrade,
+  upgradeServer,
+  type RestoreCounts,
+  type ServerFacts,
+  type UpgradeIo,
+  type UpgradeOptions,
+  type WorkerState,
+} from "./run.ts";
 
 const NOW = 1_800_000_000;
 const SOCKET = "/tmp/tmux-1000/default";
@@ -79,6 +89,12 @@ interface FakeState {
   identities: (ServerFacts | null)[];
   ending: EndingPane[];
   self: string | null;
+  /** What the trial runs miss, one entry per run. */
+  rehearsals: string[][];
+  /** What restore() answers, one entry per call; then everything came back. */
+  restores: RestoreCounts[];
+  /** What the running server's settings would do to a new one. */
+  faults: string[];
   /** The worker never writes a result. */
   workerSilent: boolean;
 }
@@ -112,10 +128,15 @@ function fake(): Fake {
     ending: [],
     self: null,
     workerSilent: false,
+    rehearsals: [],
+    restores: [],
+    faults: [],
   };
   let work: WorkerState | null = null;
   const printedAtKill: string[] = [];
   let saved: FleetSnapshot | null = null;
+  // Between the kill and a restore that starts a server, nothing answers.
+  let down = false;
   const io: UpgradeIo = {
     host: () => "spark-04ad",
     bundled: () => state.bundled,
@@ -125,17 +146,27 @@ function fake(): Fake {
       return state.identities.length ? state.identities.shift()! : DEFAULT_FACTS;
     },
     endingPanes: () => state.ending,
+    shellWork: () => new Map(),
     ownPane: () => state.self,
     features: (client, socket) => {
       calls.push(`features ${client} ${socket}`);
       return state.features.shift() ?? "unknown";
     },
-    scratchFeatures: (client) => {
+    scratchFeatures: async (client) => {
       calls.push(`scratch ${client}`);
       return state.scratch;
     },
+    configFaults: () => state.faults,
+    lock: (socket) => {
+      calls.push(`lock ${socket}`);
+      return {
+        share: (pid) => void calls.push(`share ${pid}`),
+        release: () => void calls.push("release"),
+      };
+    },
     listPanes: (client, socket) => {
       calls.push(`list ${client} ${socket}`);
+      if (down) throw new Error("no server running");
       return state.listings.shift() ?? LISTING;
     },
     collect: (client, socket) => {
@@ -168,15 +199,23 @@ function fake(): Fake {
       calls.push(`kill ${client} ${server.pid}`);
       printedAtKill.push(...printed);
       if (state.killFails) throw new Error("kill refused");
+      down = true;
     },
     serverGone: () => {
       calls.push("gone?");
       return state.gone;
     },
-    restore: async ({ client, socket, snapshotPath, resumeAgents }) => {
-      calls.push(`restore ${client} ${socket} ${snapshotPath} resume=${resumeAgents}`);
+    rehearse: async ({ client }) => {
+      calls.push(`rehearse ${client}`);
+      return state.rehearsals.shift() ?? [];
+    },
+    restore: async ({ client, socket, snapshotPath, resumeAgents, userConfig }) => {
+      calls.push(
+        `restore ${client} ${socket} ${snapshotPath} resume=${resumeAgents}${userConfig ? "" : " without config"}`,
+      );
       if (state.restoreFailsWith && client === BUNDLED) throw new Error(state.restoreFailsWith);
-      return { restored: ["api"], failed: [] };
+      down = false;
+      return state.restores.shift() ?? { restored: ["api"], failed: [], problems: [] };
     },
     print: (text) => {
       printed.push(text);
@@ -283,22 +322,31 @@ describe("upgradeServer", () => {
       `identify ${BUNDLED}`,
       `features ${BUNDLED} ${SOCKET}`,
       `scratch ${BUNDLED}`,
+      `lock ${SOCKET}`,
       `collect ${BUNDLED} ${SOCKET}`,
       "save",
       "load /home/u/.tmux-ide/upgrades/t/snapshot.json",
       `list ${BUNDLED} ${SOCKET}`,
+      `rehearse ${BUNDLED}`,
       "confirm",
+      // What runs now is what is restored, not what ran before the question.
+      `collect ${BUNDLED} ${SOCKET}`,
+      "save",
+      "load /home/u/.tmux-ide/upgrades/t/snapshot.json",
       `list ${BUNDLED} ${SOCKET}`,
       "worker /home/u/.tmux-ide/upgrades/t/snapshot.json",
-      // The worker: the same server, the snapshot still covers it, then the kill.
+      "share 1",
+      // The worker: the same server, a trial run, the snapshot still covers it, then the kill.
       `identify ${BUNDLED}`,
+      `rehearse ${BUNDLED}`,
       "load /home/u/.tmux-ide/upgrades/t/snapshot.json",
       `list ${BUNDLED} ${SOCKET}`,
       `kill ${BUNDLED} 4242`,
       "gone?",
       `restore ${BUNDLED} ${SOCKET} /home/u/.tmux-ide/upgrades/t/snapshot.json resume=true`,
-      `features ${BUNDLED} ${SOCKET}`,
       `list ${BUNDLED} ${SOCKET}`,
+      `features ${BUNDLED} ${SOCKET}`,
+      "release",
     ]);
     expect(f.printed.at(-1)).toMatch(/bundled tmux: full features/);
   });
@@ -324,11 +372,16 @@ describe("upgradeServer", () => {
     f.set({
       snapshots: [snapshot(), grown],
       listings: [LISTING, after, after, after, after, after],
+      restores: [{ restored: ["api", "web"], failed: [], problems: [] }],
     });
     const result = await upgradeServer(f.io, ASK);
     expect(result.status).toBe("upgraded");
     expect(f.calls.filter((call) => call === "confirm")).toHaveLength(2);
-    expect(f.calls.filter((call) => call === "save")).toHaveLength(2);
+    // Before each question, and after the answer that held.
+    expect(f.calls.filter((call) => call === "save")).toHaveLength(3);
+    expect(f.printed.join("\n")).toMatch(
+      /changed since the snapshot: session web with 1 window, 1 pane\./,
+    );
   });
 
   it("stops before restore when the kill fails or the server stays", async () => {
@@ -349,13 +402,14 @@ describe("upgradeServer", () => {
     f.set({ restoreFailsWith: "server exited unexpectedly" });
     const result = await upgradeServer(f.io, YES);
     expect(result.status).toBe("failed");
+    expect(result.message).toMatch(/restored on \/opt\/homebrew\/bin\/tmux instead/);
     expect(f.calls.filter((call) => call.startsWith("restore"))).toEqual([
       `restore ${BUNDLED} ${SOCKET} /home/u/.tmux-ide/upgrades/t/snapshot.json resume=true`,
+      `restore ${BUNDLED} ${SOCKET} /home/u/.tmux-ide/upgrades/t/snapshot.json resume=true without config`,
       `restore ${STOCK} ${SOCKET} /home/u/.tmux-ide/upgrades/t/snapshot.json resume=true`,
     ]);
-    expect(result.message).toMatch(
-      /tmux-ide restore --from \/home\/u\/.tmux-ide\/upgrades\/t\/snapshot.json/,
-    );
+    // Nothing is left to retry: a restore skips the sessions that are back.
+    expect(result.message).toMatch(/^Every session is back\./);
   });
 
   it("goes ahead on --yes alone when no pane runs an agent", async () => {
@@ -388,20 +442,30 @@ describe("upgradeServer", () => {
     expect(result.status).toBe("failed");
     expect(f.calls.filter((call) => call.startsWith("restore"))).toEqual([
       `restore ${BUNDLED}`,
+      `restore ${BUNDLED}`,
+      `restore ${STOCK}`,
       `restore ${STOCK}`,
     ]);
-    expect(result.message).toMatch(/Neither tmux could start a server/);
+    expect(result.message).toMatch(/No session came back/);
     expect(result.message).toMatch(
-      /tmux-ide restore --from \/home\/u\/.tmux-ide\/upgrades\/t\/snapshot.json/,
+      /tmux-ide restore --from \/home\/u\/.tmux-ide\/upgrades\/t\/snapshot.json --socket-path \/tmp\/tmux-1000\/default --resume-agents/,
     );
   });
 
   it("reports a session that failed to rebuild and keeps the rest", async () => {
     const f = fake();
-    f.io.restore = async () => ({ restored: [], failed: ["api"] });
+    f.set({
+      restores: [
+        {
+          restored: [],
+          failed: ["api"],
+          problems: ["window api:0 misses panes (no space for new pane)"],
+        },
+      ],
+    });
     const result = await upgradeServer(f.io, YES);
     expect(result.status).toBe("failed");
-    expect(result.message).toMatch(/session api failed to rebuild/);
+    expect(result.message).toMatch(/window api:0 misses panes/);
     expect(result.message).toMatch(/restore --from/);
   });
 
@@ -418,7 +482,7 @@ describe("upgradeServer", () => {
 
 describe("before and after the kill", () => {
   const RETRY =
-    "tmux-ide restore --from /home/u/.tmux-ide/upgrades/t/snapshot.json --resume-agents";
+    "tmux-ide restore --from /home/u/.tmux-ide/upgrades/t/snapshot.json --socket-path /tmp/tmux-1000/default --resume-agents";
   it("prints the snapshot and the restore line before anything ends, with --yes and --json", async () => {
     for (const options of [YES, { ...YES, json: true }]) {
       const f = fake();
@@ -514,10 +578,11 @@ describe("guards the reviewer's mutants found unprotected", () => {
 
   it("gives up after three snapshots when the server keeps changing", async () => {
     const f = fake();
-    const changed = [...LISTING, "api\t0\t2"];
-    f.set({ listings: Array.from({ length: 10 }, () => [LISTING, changed]).flat() });
+    const other = snapshot();
+    other.sessions[0]!.windows[0]!.panes[1]!.command = "vim";
+    f.set({ snapshots: [snapshot(), other, snapshot(), other, snapshot()] });
     await expect(upgradeServer(f.io, ASK)).rejects.toThrow(/keeps changing/);
-    expect(f.calls.filter((call) => call === "save")).toHaveLength(3);
+    expect(f.calls.filter((call) => call === "save")).toHaveLength(4);
     expect(killed(f.calls)).toBe(false);
   });
 });
@@ -555,8 +620,9 @@ describe("finishUpgrade", () => {
       resumeAgents: false,
     });
     expect(result.status).toBe("upgraded");
-    expect(f.calls.slice(0, 3)).toEqual([
+    expect(f.calls.slice(0, 4)).toEqual([
       `identify ${BUNDLED}`,
+      `rehearse ${BUNDLED}`,
       `list ${BUNDLED} ${SOCKET}`,
       `kill ${BUNDLED} 4242`,
     ]);
@@ -589,4 +655,170 @@ describe("finishUpgrade", () => {
     expect(result.status).toBe("failed");
     expect(killed(f.calls)).toBe(false);
   });
+});
+
+describe("the trial run (#1138)", () => {
+  const LOST = "window api:0 lost its layout (invalid layout)";
+
+  it("refuses before it asks when the new tmux can't rebuild the snapshot", async () => {
+    for (const options of [ASK, YES, { ...ASK, dryRun: true }]) {
+      const f = fake();
+      f.set({ rehearsals: [[LOST]] });
+      await expect(upgradeServer(f.io, options)).rejects.toThrow(
+        /could not rebuild everything: window api:0 lost its layout .*keeps running.*Nothing was stopped/,
+      );
+      expect(f.calls).not.toContain("confirm");
+      expect(killed(f.calls)).toBe(false);
+    }
+  });
+
+  it("tries again right before the kill, and stops nothing when that fails", async () => {
+    const f = fake();
+    f.set({ rehearsals: [[], [LOST]] });
+    const result = await upgradeServer(f.io, YES);
+    expect(result).toMatchObject({ status: "failed" });
+    expect(result.message).toMatch(/Nothing was stopped/);
+    expect(killed(f.calls)).toBe(false);
+  });
+
+  it("rebuilds once more when a session did not come back", async () => {
+    const f = fake();
+    f.set({
+      restores: [
+        { restored: [], failed: ["api"], problems: ["session api is missing (lost server)"] },
+      ],
+      // Plan, before the worker, before the kill; then after each restore.
+      listings: [LISTING, LISTING, LISTING, [], LISTING],
+    });
+    const result = await upgradeServer(f.io, YES);
+    expect(result).toMatchObject({ status: "upgraded", restored: ["api"], failed: [] });
+    expect(f.calls.filter((call) => call.startsWith("restore"))).toHaveLength(2);
+  });
+
+  it("names what an incomplete session misses, and that it has to end before a retry", async () => {
+    const f = fake();
+    f.set({ restores: [{ restored: [], failed: ["api"], problems: [LOST] }] });
+    const result = await upgradeServer(f.io, YES);
+    expect(result).toMatchObject({ status: "failed", failed: ["api"] });
+    expect(result.message).toMatch(/window api:0 lost its layout/);
+    expect(result.message).toMatch(/To rebuild api from the snapshot, end it first/);
+    expect(f.calls.filter((call) => call.startsWith("restore"))).toHaveLength(1);
+  });
+});
+
+describe("a session that is not the saved one (#1138)", () => {
+  it("fails, and prints a line that renames it and restores", async () => {
+    const f = fake();
+    const api = "session api on this server is not the saved one";
+    const other = { name: "api", id: "$3", startTime: "1700000000", freeName: "api-2" };
+    f.set({ restores: [{ restored: [], failed: ["api"], others: [other], problems: [api] }] });
+    const result = await upgradeServer(f.io, YES);
+    expect(result).toMatchObject({ status: "failed", restored: [], failed: ["api"] });
+    expect(result.message).toContain(api);
+    expect(result.message).toContain("bring the saved api back and keep api as api-2, run: ");
+    expect(result.message).toContain(`run: ${BUNDLED} -S ${SOCKET} if-shell -F `);
+    expect(result.message).toContain("; tmux-ide restore --from ");
+    expect(result.message).not.toMatch(/end it first/u);
+  });
+
+  it("tells the io that the server ends now, before it ends", async () => {
+    const f = fake();
+    f.io.beforeKill = () => void f.calls.push("before kill");
+    await upgradeServer(f.io, YES);
+    const kill = f.calls.findIndex((call) => call.startsWith("kill"));
+    expect(f.calls[kill - 1]).toBe("before kill");
+  });
+});
+
+describe("between the question and the kill (#1138)", () => {
+  const agent = (snap: FleetSnapshot) => snap.sessions[0]!.windows[0]!.panes[0]!;
+
+  it("restores the conversation an agent switched to while the question was open", async () => {
+    const f = fake();
+    const switched = snapshot(`done:${NOW}`);
+    agent(switched).agentSessionId = "def-456";
+    f.set({ snapshots: [snapshot(), switched] });
+    let restored: FleetSnapshot | null = null;
+    const { restore } = f.io;
+    f.io.restore = (input) => {
+      restored = f.io.loadSnapshot(input.snapshotPath);
+      return restore(input);
+    };
+    expect((await upgradeServer(f.io, ASK)).status).toBe("upgraded");
+    expect(agent(restored!).agentSessionId).toBe("def-456");
+    expect(f.calls.filter((call) => call === "confirm")).toHaveLength(1);
+  });
+
+  it("asks again when an agent began a turn, or a program started", async () => {
+    const vim = snapshot();
+    vim.sessions[0]!.windows[0]!.panes[1]!.command = "vim";
+    for (const [changed, text] of [
+      [snapshot(`working:${NOW}`), /the agent in api:0\.0 may be mid-turn now/],
+      [vim, /vim in api:0\.1/],
+    ] as const) {
+      const f = fake();
+      f.set({ snapshots: [snapshot(), changed] });
+      expect((await upgradeServer(f.io, ASK)).status).toBe("upgraded");
+      expect(f.calls.filter((call) => call === "confirm")).toHaveLength(2);
+      expect(f.printed.join("\n")).toMatch(text);
+    }
+  });
+
+  it("refuses --yes alone when an agent began a turn during the trial run", async () => {
+    const f = fake();
+    f.set({ snapshots: [snapshot(), snapshot(`working:${NOW}`)] });
+    expect((await upgradeServer(f.io, YES)).status).toBe("refused");
+    expect(killed(f.calls)).toBe(false);
+    const g = fake();
+    g.set({ snapshots: [snapshot(), snapshot(`working:${NOW}`)] });
+    const forced = await upgradeServer(g.io, { ...YES, endRunningAgents: true });
+    expect(forced.status).toBe("upgraded");
+  });
+
+  it("locks the server for the whole upgrade, but not for a preview", async () => {
+    const f = fake();
+    f.set({ answer: false });
+    await upgradeServer(f.io, ASK);
+    expect(f.calls.at(-1)).toBe("release");
+    const g = fake();
+    await upgradeServer(g.io, { ...ASK, dryRun: true });
+    expect(g.calls).not.toContain(`lock ${SOCKET}`);
+  });
+});
+
+describe("a tmux config that ends every session (#1138)", () => {
+  it("refuses when the running server shows it", async () => {
+    for (const options of [ASK, YES, { ...ASK, dryRun: true }]) {
+      const f = fake();
+      f.set({ faults: ["destroy-unattached is on"] });
+      await expect(upgradeServer(f.io, options)).rejects.toThrow(
+        /destroy-unattached is on.*try again\. Nothing was stopped\./,
+      );
+      expect(killed(f.calls)).toBe(false);
+    }
+  });
+
+  it("restores without the config after two rebuilds kept nothing, and says so", async () => {
+    const f = fake();
+    const lost = { restored: ["api"], failed: [], problems: [] };
+    const note = "Your tmux config is not loaded, because …";
+    f.set({
+      restores: [lost, lost, { ...lost, note }],
+      listings: [LISTING, LISTING, LISTING, [], [], LISTING],
+    });
+    const result = await upgradeServer(f.io, YES);
+    expect(
+      f.calls
+        .filter((call) => call.startsWith("restore"))
+        .map((call) => call.endsWith("without config")),
+    ).toEqual([false, false, true]);
+    expect(result).toMatchObject({ status: "failed", restored: ["api"], failed: [] });
+    expect(result.message).toBe(`Every session is back. ${note}`);
+  });
+});
+
+it("quotes the paths of the restore line for a shell", () => {
+  expect(retryCommand("/Users/a b/s.json", "/tmp/it's", false)).toBe(
+    "tmux-ide restore --from '/Users/a b/s.json' --socket-path '/tmp/it'\\''s'",
+  );
 });

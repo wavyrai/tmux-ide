@@ -111,6 +111,32 @@ export function chooseLiveTmux(
   return describeTmux(choice);
 }
 
+/**
+ * Both tmux of a move from one to the other: an upstream one and ours. Without
+ * them the result is null, for a skip. In CI that is an error, and the upstream
+ * one must be named: a skipped test looks the same as one that passed.
+ */
+export function chooseUpgradeTmux(
+  environment: NodeJS.ProcessEnv = process.env,
+  places: { readonly bundle?: string; readonly stock?: readonly string[] } = {},
+): { readonly bundled: string; readonly stock: string } | null {
+  try {
+    const named = environment[LIVE_TMUX_CHOICE] ?? "";
+    const bundled =
+      isAbsolute(named) && hasBundleManifest(realpathSync(named))
+        ? describeTmux(named)
+        : chooseLiveTmux({ [LIVE_TMUX_CHOICE]: "bundled" }, places);
+    const wanted = environment.TMUX_IDE_TEST_STOCK_TMUX;
+    const stock = findStockTmux(environment, places.stock ?? USUAL_STOCK_PLACES);
+    if (environment.CI && (!wanted || realpathSync(wanted) !== stock.executable))
+      throw new Error("In CI, TMUX_IDE_TEST_STOCK_TMUX must name the upstream tmux to move from.");
+    return { bundled: bundled.executable, stock: stock.executable };
+  } catch (error) {
+    if (environment.CI) throw error;
+    return null;
+  }
+}
+
 /** Before the guard is installed: the guard wraps the first tmux on PATH. */
 export function putLiveTmuxFirst(tmux: LiveTmux, environment: NodeJS.ProcessEnv): void {
   environment.PATH = [dirname(tmux.executable), environment.PATH ?? ""].join(delimiter);

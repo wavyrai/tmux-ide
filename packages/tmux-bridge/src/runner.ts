@@ -14,6 +14,7 @@ const SESSION_NOT_FOUND_PATTERNS = [
   "can't find window",
   "can't find pane",
   "unknown target",
+  "no such session",
 ];
 const ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS = ["unknown variable:"];
 

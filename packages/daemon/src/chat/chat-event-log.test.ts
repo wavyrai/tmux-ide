@@ -47,6 +47,30 @@ describe("loadChatFromDisk", () => {
     expect(loaded.seq).toBe(1);
     expect(loaded.status?.phase).toBe("idle");
   });
+
+  it("reads on behind a line that can't be read, also an event stuck to half of one", () => {
+    const { root, chatId, write } = chatDir();
+    const half = state(2, "failed").slice(0, 20);
+    write(`${state(1, "idle")}\n${half}${state(2, "running")}\n${half}\n${state(3, "stopped")}\n`);
+    const loaded = loadChatFromDisk({ root, chatId });
+    expect(loaded.seq).toBe(3);
+    expect(loaded.status?.phase).toBe("stopped");
+  });
+
+  it("follows the last daemon where an earlier one could not read all of the log", () => {
+    const { root, chatId, write } = chatDir();
+    // The first got to 4; the second read up to 1 and went on from there.
+    write(
+      [
+        ...[state(1, "idle"), state(2, "failed"), state(3, "failed"), state(4, "failed")],
+        ...[state(2, "running"), state(3, "waiting")],
+        "",
+      ].join("\n"),
+    );
+    const loaded = loadChatFromDisk({ root, chatId });
+    expect(loaded.seq).toBe(3);
+    expect(loaded.status?.phase).toBe("waiting");
+  });
 });
 
 describe("serializeSnapshot", () => {

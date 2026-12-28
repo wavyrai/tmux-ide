@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +46,7 @@ interface FakeChatOptions {
   readonly env?: Readonly<Record<string, string>>;
   readonly eventRing?: number;
   readonly maxMessageChars?: number;
+  readonly probeLogin?: () => Promise<LoginReport>;
 }
 
 async function startFakeChat(options: FakeChatOptions = {}): Promise<Harness> {
@@ -66,7 +67,7 @@ async function startFakeChat(options: FakeChatOptions = {}): Promise<Harness> {
     cwd: dir,
     root,
     launch: { command: process.execPath, args: [FIXTURE], env },
-    probeLogin: async () => SUBSCRIPTION,
+    probeLogin: options.probeLogin ?? (async () => SUBSCRIPTION),
     timings: { closeGraceMs: 200, termGraceMs: 200 },
     ...(options.eventRing !== undefined && { eventRing: options.eventRing }),
     ...(options.maxMessageChars !== undefined && { maxMessageChars: options.maxMessageChars }),
@@ -137,6 +138,26 @@ function isAlive(pid: number): boolean {
 }
 
 describe("chat session against the fake ACP agent", () => {
+  it.each(["removed", "read-only"])("keeps answering when its folder is %s", async (how) => {
+    const { session, root } = await startFakeChat();
+    const folder = join(root, session.chatId);
+    const turnEnds = () => waitFor(() => session.status().phase === "idle", "the turn to end");
+    if (how === "removed") rmSync(root, { recursive: true });
+    else chmodSync(folder, 0o500);
+    expect(await session.prompt({ viewer: "pane", text: "one" })).toEqual({ ok: true, turn: 1 });
+    await turnEnds();
+    await session.settled();
+    expect(await session.prompt({ viewer: "pane", text: "two" })).toEqual({ ok: true, turn: 2 });
+    await turnEnds();
+    await session.settled();
+    if (how === "removed") return;
+    chmodSync(folder, 0o700);
+    expect(loadChatFromDisk({ root, chatId: session.chatId })).toMatchObject({
+      seq: session.snapshot().seq,
+      items: session.snapshot().items,
+    });
+  });
+
   it("starts the agent with initialize (no fs, no terminal) and session/new {cwd}", async () => {
     const { session, agentLog } = await startFakeChat();
     const log = agentLog();
@@ -148,6 +169,20 @@ describe("chat session against the fake ACP agent", () => {
     const created = log.find((message) => message.method === "session/new");
     expect(created?.params).toMatchObject({ cwd: session.cwd, mcpServers: [] });
     expect(session.status().phase).toBe("idle");
+  });
+
+  it("starts with an unknown login when the login check itself fails", async () => {
+    // It fails before the agent answers, while nothing waits for it yet. Left
+    // unhandled, that would end the daemon; here it would fail the test run.
+    const { session, started } = await startFakeChat({
+      probeLogin: () => Promise.reject(new Error("no such keychain")),
+    });
+    expect(started).toEqual({ ok: true });
+    expect(session.status().login).toEqual({
+      kind: "unknown",
+      reason: "the login check failed",
+      label: "Claude login unknown",
+    });
   });
 
   it("folds streamed text into one agent_text item", async () => {
@@ -578,5 +613,37 @@ describe("catch-up ring (review round 1, item 5)", () => {
     );
     const current = session.attach({ viewer: "v", afterSeq: seq, onEvent: () => {} }).initial;
     expect(current).toEqual({ kind: "events", events: [] });
+  });
+
+  it("answers a prompt whose agent could not be prepared, and the next one too", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chat-891-"));
+    cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+    const chatId = "chat_prepare" as ChatSession["chatId"];
+    let attempts = 0;
+    const session = createChatSession({
+      harness: "custom",
+      cwd: dir,
+      root: join(dir, "chats"),
+      chatId,
+      launch: async () => {
+        attempts += 1;
+        throw new Error("no settings");
+      },
+      restore: {
+        loaded: { seq: 0, status: null, items: [], omittedItems: 0 },
+        meta: { version: 1, chatId, harness: "custom", cwd: dir, acpSessionId: null, pane: null },
+      },
+    });
+    const gone = { ok: false, reason: "agent_gone" };
+    expect(await session.prompt({ viewer: "pane", text: "one" })).toEqual(gone);
+    expect(await session.resume()).toEqual(gone);
+    expect(attempts).toBe(2);
+    // The app offers Resume for a stopped chat, and the chat says why it stopped.
+    expect(session.status().phase).toBe("stopped");
+    expect(session.snapshot().items).toMatchObject([
+      { type: "error", text: "Agent start failed: no settings" },
+      { type: "error", text: "Agent start failed: no settings" },
+    ]);
+    expect(loadChatFromDisk({ root: join(dir, "chats"), chatId }).status?.phase).toBe("stopped");
   });
 });

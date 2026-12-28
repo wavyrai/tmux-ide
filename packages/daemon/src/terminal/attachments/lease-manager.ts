@@ -1,4 +1,8 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  TmuxAttachmentViewExecutorError,
+  type TmuxAttachmentViewExecutorErrorCode,
+} from "./tmux-view-executor.ts";
 import { z } from "zod";
 import {
   TerminalAttachRequestSchemaZ,
@@ -216,11 +220,18 @@ export type AttachmentLeaseErrorCode =
 
 export class AttachmentLeaseError extends Error {
   readonly code: AttachmentLeaseErrorCode;
+  /** Which of the executor's fixed codes was behind it, for the log. Never its text. */
+  readonly viewCode?: TmuxAttachmentViewExecutorErrorCode;
 
-  constructor(code: AttachmentLeaseErrorCode, message: string) {
+  constructor(
+    code: AttachmentLeaseErrorCode,
+    message: string,
+    viewCode?: TmuxAttachmentViewExecutorErrorCode,
+  ) {
     super(message);
     this.name = "AttachmentLeaseError";
     this.code = code;
+    if (viewCode !== undefined) this.viewCode = viewCode;
   }
 }
 
@@ -614,6 +625,7 @@ export class AttachmentLeaseManager {
           throw new AttachmentLeaseError(
             "view-operation-failed",
             "The guarded terminal view operation failed.",
+            error instanceof TmuxAttachmentViewExecutorError ? error.code : undefined,
           );
         }
         await this.#expireLeaseOrThrow(state);

@@ -1,4 +1,5 @@
 import { saveBundledTmuxChecks } from "./bundled-tmux-check.ts";
+import { exactTarget, exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 import { createPaneReaderResolver } from "./tmux-pane-reader.ts";
 import { createNativeBrowserResolver } from "./tmux-native-browser.ts";
 import {
@@ -51,6 +52,7 @@ import {
   createServerGenerationFencedTmuxAsyncRunner,
 } from "./tmux-server-generation-runner.ts";
 import { createNativeTmuxServerCatalog, type BuiltTmuxServerOwner } from "./tmux-server-owner.ts";
+import { readSessionKeys } from "../terminal/session-runtime/session-key.ts";
 import { createEmbeddedTmuxServerOwners } from "./embedded-tmux-server-owners.ts";
 import { retirementKeepsGeneration, type TmuxServerOwnerRetirement } from "./tmux-server-owners.ts";
 import {
@@ -85,7 +87,9 @@ import { createRequire } from "node:module";
 import type { Socket } from "node:net";
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
+import type { DeviceAccess, DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { admitDeviceUpgrades, onUpgrade } from "../server/upgrade-routes.ts";
 import {
   classifyIncomingBrowserRequest,
   rawHeaderValues,
@@ -315,6 +319,13 @@ export interface EmbeddedDaemonOptions {
    * with tmux-ide; live tests pass a scripted one.
    */
   chatHarnesses?: readonly ChatHarness[];
+  /**
+   * @internal Paired devices this daemon admits. Nothing in the product passes
+   * it yet, so a daemon answers its owner only; tests inject one.
+   */
+  devices?: DeviceAccess;
+  /** @internal The composed HTTP app and server, for the test that walks every route. */
+  inspectHttp?: (http: { readonly app: import("hono").Hono; readonly server: Server }) => void;
   /** @deprecated Use bindHostname. */
   hostname?: string;
 }
@@ -352,7 +363,7 @@ function assertTmuxSession(
   runTmux: (args: readonly string[]) => string,
 ): void {
   try {
-    runTmux(["has-session", "-t", sessionName]);
+    runTmux(["has-session", "-t", exactTarget((args) => runTmux(args), sessionName)]);
   } catch (err) {
     throw new DaemonStartupError(
       `tmux session "${sessionName}" does not exist`,
@@ -554,14 +565,18 @@ export function attachWebSockets(
   const eventsWss = new WebSocketServer({ noServer: true });
   const heartbeat = daemonWebSocketHeartbeat();
   // #979: one answer per upgrade, used for both the 101 header and the socket.
+  const eventDevices = new WeakMap<import("node:http").IncomingMessage, DeviceGrant>();
   const eventsSocket = (req: import("node:http").IncomingMessage) => {
     const url = new URL(req.url ?? "/ws/events", "http://daemon.local");
     const mode = url.searchParams.get("mode") === "semantic" ? "semantic" : "legacy";
-    const ownerAuthorized = ownerBearerMatches(req.headers.authorization, opts.ownerToken ?? null);
+    const device = eventDevices.get(req) ?? null;
+    const ownerAuthorized =
+      device !== null || ownerBearerMatches(req.headers.authorization, opts.ownerToken ?? null);
     return {
       mode,
       ownerAuthorized,
-      push: negotiatePush(url.searchParams.get("push"), { mode, ownerAuthorized }),
+      device,
+      push: negotiatePush(url.searchParams.get("push"), { mode, ownerAuthorized, device }),
     } as const;
   };
   eventsWss.on("headers", (headers, req) => {
@@ -578,25 +593,33 @@ export function attachWebSockets(
     ws.on("error", () => clients.delete(ws));
   };
 
-  const upgradeListener = (
+  /** Answers a refused upgrade; true when the caller may go on. */
+  const admitted = (
+    wss: WebSocketServer,
     req: import("node:http").IncomingMessage,
     socket: import("node:net").Socket,
     head: Buffer,
-  ): void => {
-    const pathname = (req.url ?? "/").split("?")[0] ?? "/";
-    if (pathname === "/ws/events" || pathname.startsWith("/ws/pty/")) {
-      const decision = decideLegacyUpgrade(req, opts);
-      if (decision === "forbidden") {
-        rejectUpgradeForbidden(socket);
-        return;
-      }
-      if (decision === "credential-required") {
-        rejectUpgradeWithPolicy(pathname === "/ws/events" ? eventsWss : ptyWss, req, socket, head);
-        return;
-      }
+    device: DeviceGrant | null,
+  ): boolean => {
+    const decision = decideLegacyUpgrade(req, opts);
+    if (decision === "forbidden") {
+      rejectUpgradeForbidden(socket);
+      return false;
     }
+    if (decision === "credential-required" && !device) {
+      rejectUpgradeWithPolicy(wss, req, socket, head);
+      return false;
+    }
+    return true;
+  };
 
-    if (pathname === "/ws/events") {
+  const stopEvents = onUpgrade(
+    server,
+    "daemon-events",
+    (pathname) => pathname === "/ws/events",
+    (req, socket, head, device) => {
+      if (!admitted(eventsWss, req, socket, head, device)) return;
+      if (device) eventDevices.set(req, device);
       eventsWss.handleUpgrade(req, socket, head, (ws) => {
         track(ws);
         heartbeat.watch(ws, "ws-events");
@@ -605,23 +628,26 @@ export function attachWebSockets(
           mode,
           ownerAuthorized,
           ...(push.length > 0 ? { push } : {}),
+          ...(device && { device }),
         });
       });
-      return;
-    }
-
-    const ptyMatch = pathname.match(/^\/ws\/pty\/([^/]+)$/);
-    if (ptyMatch) {
+    },
+  );
+  const stopPty = onUpgrade(
+    server,
+    "pty",
+    (pathname) => pathname.startsWith("/ws/pty/"),
+    (req, socket, head, device) => {
+      if (!admitted(ptyWss, req, socket, head, device)) return;
+      const ptyMatch = (req.url ?? "/").split("?")[0]!.match(/^\/ws\/pty\/([^/]+)$/);
+      if (!ptyMatch) return;
       const id = decodeURIComponent(ptyMatch[1]!);
       ptyWss.handleUpgrade(req, socket, head, (ws) => {
         track(ws);
         handlePtyWebSocket(ws, id);
       });
-      return;
-    }
-  };
-
-  server.on("upgrade", upgradeListener);
+    },
+  );
 
   return {
     closeClients: () => {
@@ -632,7 +658,8 @@ export function attachWebSockets(
       }
     },
     closeServers: async () => {
-      server.off("upgrade", upgradeListener);
+      stopEvents();
+      stopPty();
       for (const ws of clients) {
         if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) {
           ws.terminate();
@@ -960,7 +987,11 @@ async function startHttpServer({
   sessionRuntimeRegistry,
   serverOwners,
   pluginBackend,
+  devices,
+  inspectHttp,
 }: {
+  devices?: DeviceAccess;
+  inspectHttp?: EmbeddedDaemonOptions["inspectHttp"];
   serverOwners: Awaited<ReturnType<typeof createEmbeddedTmuxServerOwners>>;
   pluginBackend: PluginSupervisor | null;
   sessionName: string;
@@ -1082,6 +1113,7 @@ async function startHttpServer({
     catalogFleet,
     fleetPreviewCapture,
     pluginBackend,
+    ...(devices && { devices }),
   });
   mountTerminalNativeBackingRoute(app, {
     ownerToken: localBypassToken ?? null,
@@ -1099,6 +1131,7 @@ async function startHttpServer({
   });
 
   const server = createServer(getRequestListener(app.fetch));
+  if (devices) admitDeviceUpgrades(server, devices);
   const sockets = new Set<Socket>();
   server.on("connection", (socket) => {
     sockets.add(socket);
@@ -1214,6 +1247,7 @@ async function startHttpServer({
     throw error;
   }
 
+  inspectHttp?.({ app, server });
   return {
     server,
     sockets,
@@ -1867,6 +1901,7 @@ async function startEmbeddedDaemonGeneration(
           },
           resolveSession: (workspaceName) =>
             workspaceRegistry.get(workspaceName)?.sessionName ?? null,
+          findSessionKeys: (signal) => readSessionKeys(fleetFactsTmuxRunner, signal),
           execute: executeRuntimeIntent,
           traceAuthority: { generation: instanceId, incarnation: null },
           publishReceipt: (receipt) =>
@@ -2495,6 +2530,8 @@ async function startEmbeddedDaemonGeneration(
       startedServer = await startHttpServer({
         serverOwners,
         pluginBackend: pluginSupervisor,
+        devices: opts.devices,
+        inspectHttp: opts.inspectHttp,
         sessionName,
         requestedPort: port,
         bindHostname,
@@ -2788,6 +2825,8 @@ async function startEmbeddedDaemonGeneration(
       },
     });
 
+    const monitorTarget = (name: string, signal: AbortSignal) =>
+      exactTargetAsync((args) => fleetFactsTmuxRunner(args, signal), name);
     sessionMonitor = sessionless
       ? null
       : new DaemonSessionMonitor({
@@ -2795,7 +2834,10 @@ async function startEmbeddedDaemonGeneration(
           backend: {
             inspectSession: async (candidate, signal) => {
               try {
-                await fleetFactsTmuxRunner(["has-session", "-t", candidate], signal);
+                await fleetFactsTmuxRunner(
+                  ["has-session", "-t", await monitorTarget(candidate, signal)],
+                  signal,
+                );
                 return "yes";
               } catch (error) {
                 if (signal.aborted) return "unknown";
@@ -2826,7 +2868,7 @@ async function startEmbeddedDaemonGeneration(
                   [
                     "list-panes",
                     "-t",
-                    candidate,
+                    await monitorTarget(candidate, signal),
                     "-F",
                     "#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{pane_title}\t#{@ide_role}\t#{@ide_type}\t#{@ide_name}",
                   ],

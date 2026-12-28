@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 import { projectActivateHandler } from "./project-activate.ts";
 import type { RegisteredProject } from "../../../schemas/registry.ts";
 import { setActivationBackend } from "../../../lib/active-projects.ts";
@@ -13,34 +13,19 @@ const fakeProject = (): RegisteredProject =>
 
 describe("projectActivateHandler", () => {
   it("activates a registered project", async () => {
-    const activated: Array<{ name: string; orchestrate: boolean | undefined }> = [];
+    const activated: string[] = [];
     const result = await projectActivateHandler(
       { name: "demo" },
       {
         getProject: fakeProject,
-        activateProject: async (name, options) => {
-          activated.push({ name, orchestrate: options?.orchestrate });
+        activateProject: async (name) => {
+          activated.push(name);
         },
       },
     );
 
     expect(result).toEqual({ active: true, projectName: "demo" });
-    expect(activated).toEqual([{ name: "demo", orchestrate: false }]);
-  });
-
-  it("only opts into orchestration when explicitly requested", async () => {
-    const activated: boolean[] = [];
-    await projectActivateHandler(
-      { name: "demo", orchestrate: true },
-      {
-        getProject: fakeProject,
-        activateProject: async (_name, options) => {
-          activated.push(options?.orchestrate ?? false);
-        },
-      },
-    );
-
-    expect(activated).toEqual([true]);
+    expect(activated).toEqual(["demo"]);
   });
 
   it("raises project_not_found for unknown projects", async () => {

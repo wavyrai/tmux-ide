@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "vitest";
 import { EventEmitter, once } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -129,8 +129,8 @@ describe("PtyBridge", () => {
     bridge.kill("SIGTERM");
 
     const [exit] = await exitPromise;
-    expect(exit.code).toBeNumber();
-    expect(exit.signal).toBeNumber();
+    expect(exit.code).toBeTypeOf("number");
+    expect(exit.signal).toBeTypeOf("number");
     expect(bridge.running).toBe(false);
   });
 

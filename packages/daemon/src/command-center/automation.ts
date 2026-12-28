@@ -30,7 +30,7 @@ import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import { TmuxServerOwners } from "../lib/tmux-server-owners.ts";
 import { PANE_SOURCE_CREDENTIAL_HEADER } from "../lib/pane-source-credentials.ts";
 import { noInputRefusal } from "../lib/pane-no-input.ts";
-import { ownerBearerMatches } from "./owner-authority.ts";
+import { requestHasAuthority } from "./owner-authority.ts";
 
 type Endpoint = AutomationOperationIntent["target"];
 type ErrorCode = AutomationErrorResponse["error"]["code"];
@@ -89,7 +89,7 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
   const base = AUTOMATION_API_PATH;
   app.use(`${base}/*`, async (c, next) => {
     c.header("Cache-Control", "no-store");
-    if (!ownerBearerMatches(c.req.header("Authorization"), options.ownerToken))
+    if (!requestHasAuthority(c, options.ownerToken))
       return c.json({ error: { code: "owner-required" } }, 401);
     await next();
   });

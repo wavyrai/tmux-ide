@@ -1093,7 +1093,7 @@ export function missionTmuxPreflightCommands(
   intent: Extract<MissionDeepLinkIntent, { kind: "terminal" }>,
 ): MissionTmuxPreflightCommand[] {
   const commands: MissionTmuxPreflightCommand[] = [
-    { kind: "session", file: "tmux", args: ["has-session", "-t", `=${intent.session}`] },
+    { kind: "session", file: "tmux", args: ["has-session", "-t", `=${intent.session}:`] },
   ];
   if (intent.paneId) {
     commands.push({
