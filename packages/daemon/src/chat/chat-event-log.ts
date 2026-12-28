@@ -2,15 +2,18 @@ import {
   chmodSync,
   closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { logger } from "../lib/log.ts";
 import {
   applyLoggedEvent,
   type ChatId,
@@ -33,8 +36,18 @@ export const SNAPSHOT_FILE = "snapshot.json";
 export const META_FILE = "meta.json";
 export const SNAPSHOT_BYTE_CAP = 4 * 1024 * 1024;
 
+/** How much a chat holds back while its events can't be written. */
+const UNWRITTEN_BYTE_CAP = 4 * 1024 * 1024;
+
+/**
+ * Writing the running chat's events and snapshot never throws: a full disk or
+ * a removed folder must not end the turn, or the daemon with it.
+ */
 export class ChatEventLog {
   private fd: number | null;
+  /** Bytes a failed write left; they go first, or a reload would stop at the gap. */
+  private unwritten: Buffer = Buffer.alloc(0);
+  private failing = false;
   readonly dir: string;
 
   constructor(root: string, chatId: ChatId) {
@@ -43,21 +56,51 @@ export class ChatEventLog {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     chmodSync(this.dir, 0o700);
     const path = join(this.dir, EVENTS_FILE);
-    this.fd = openSync(path, "a", 0o600);
+    this.fd = openSync(path, "a+", 0o600);
     chmodSync(path, 0o600);
+    // A daemon that stopped on a full disk left half a line: end it first.
+    if (endsInsideLine(this.fd)) this.unwritten = Buffer.from("\n");
+    this.contain("events", () => this.flush());
   }
 
   append(event: ChatLoggedEvent): void {
     if (this.fd === null) return;
-    writeSync(this.fd, `${JSON.stringify(event)}\n`);
+    const line = Buffer.from(`${JSON.stringify(event)}\n`);
+    // Past the cap this event is left out: the next snapshot still has it.
+    if (this.unwritten.length + line.length <= UNWRITTEN_BYTE_CAP || this.unwritten.length === 0)
+      this.unwritten = Buffer.concat([this.unwritten, line]);
+    this.contain("events", () => this.flush());
+  }
+
+  private flush(): void {
+    while (this.fd !== null && this.unwritten.length > 0)
+      this.unwritten = this.unwritten.subarray(writeSync(this.fd, this.unwritten));
+  }
+
+  /** Reports the first failure of a row, not each of them. */
+  private contain(what: "events" | "snapshot", write: () => void): void {
+    try {
+      write();
+      this.failing = false;
+    } catch (error) {
+      if (this.failing) return;
+      this.failing = true;
+      logger.warn("chat", "a chat's history could not be saved", {
+        what,
+        dir: this.dir,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   writeSnapshot(snapshot: ChatSnapshot, byteCap = SNAPSHOT_BYTE_CAP): void {
     const path = join(this.dir, SNAPSHOT_FILE);
     const temp = `${path}.${process.pid}.tmp`;
-    writeFileSync(temp, serializeSnapshot(snapshot, byteCap), { mode: 0o600 });
-    chmodSync(temp, 0o600);
-    renameSync(temp, path);
+    this.contain("snapshot", () => {
+      writeFileSync(temp, serializeSnapshot(snapshot, byteCap), { mode: 0o600 });
+      chmodSync(temp, 0o600);
+      renameSync(temp, path);
+    });
   }
 
   writeMeta(meta: ChatMeta): void {
@@ -70,9 +113,48 @@ export class ChatEventLog {
 
   close(): void {
     if (this.fd === null) return;
+    this.contain("events", () => this.flush());
     closeSync(this.fd);
     this.fd = null;
   }
+}
+
+function endsInsideLine(fd: number): boolean {
+  const { size } = fstatSync(fd);
+  if (size === 0) return false;
+  const last = Buffer.alloc(1);
+  readSync(fd, last, 0, 1, size - 1);
+  return last.toString() !== "\n";
+}
+
+/** The event on this line, also one that an earlier daemon wrote straight behind half of another. */
+function eventOf(line: string): ChatLoggedEvent | null {
+  // Inside an event's text the quotes are escaped, so this finds only real starts.
+  for (const text of [line, line.slice(line.lastIndexOf('{"seq":'))]) {
+    try {
+      const event = JSON.parse(text) as ChatLoggedEvent | null;
+      if (Number.isSafeInteger(event?.seq)) return event;
+    } catch {
+      // Half a line.
+    }
+  }
+  return null;
+}
+
+/**
+ * The events that belong together. A daemon that could not read all of the
+ * log went on from the last number it knew, so a number that comes back
+ * replaces everything from there: the chat went on without it.
+ */
+function lastRun(lines: readonly string[]): ChatLoggedEvent[] {
+  const events: ChatLoggedEvent[] = [];
+  for (const line of lines) {
+    const event = eventOf(line);
+    if (event === null) continue;
+    while (events.length > 0 && events.at(-1)!.seq >= event.seq) events.pop();
+    events.push(event);
+  }
+  return events;
 }
 
 /** Drops the oldest items until the snapshot fits the cap, and counts them. */
@@ -108,14 +190,7 @@ export function loadChatFromDisk(options: { root: string; chatId: ChatId }): Loa
   let status = snapshot?.status ?? null;
   const eventsPath = join(dir, EVENTS_FILE);
   const lines = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8").split("\n") : [];
-  for (const line of lines) {
-    if (line.trim().length === 0) continue;
-    let event: ChatLoggedEvent;
-    try {
-      event = JSON.parse(line) as ChatLoggedEvent;
-    } catch {
-      break;
-    }
+  for (const event of lastRun(lines)) {
     if (event.seq <= seq) continue;
     if (event.seq !== seq + 1) break;
     seq = event.seq;
