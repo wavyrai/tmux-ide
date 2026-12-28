@@ -1,6 +1,6 @@
-// A hyperlinked cell is underlined, but only the line's extended attributes say
-// so: its packed words carry just the XTERM_HAS_EXTENDED flag. Read packed, the
-// row would lose the underline, so it takes the cell-by-cell path (#1000).
+// A link is not underlined unless the program asked for it, as in tmux's own
+// grid, so a pane looks the same however it was read (#1142). xterm itself
+// reports every link as underlined.
 import { expect, it } from "vitest";
 import { TerminalReplicaInterpreter } from "./terminal-replica-interpreter.ts";
 
@@ -42,24 +42,29 @@ const underlined = (row: Row) =>
     .map((cell) => cell.grapheme)
     .join("");
 
-it("underlines exactly the linked cells, on the screen and in history", async () => {
+it("adds no underline to a link, on the screen or in history", async () => {
   const pane = await openPane();
   await pane.write(`a ${link("link")} b`);
-  expect(underlined(pane.snapshot().grid[0]!)).toBe("link");
+  expect(underlined(pane.snapshot().grid[0]!)).toBe("");
   await pane.write("\r\n1\r\n2\r\n3");
   const { history } = pane.snapshot();
   expect(history[0]!.cells.map((cell) => cell.grapheme).join("")).toContain("a link b");
-  expect(underlined(history[0]!)).toBe("link");
+  expect(underlined(history[0]!)).toBe("");
   await pane.close();
 });
 
-it("follows a link put on, then taken off, text that stays the same", async () => {
+it.each(["4", "4:3", "4;58;5;9"])("keeps the underline SGR %s asked for", async (sgr) => {
   const pane = await openPane();
-  await pane.write("a link b");
-  expect(underlined(pane.snapshot().grid[0]!)).toBe("");
-  await pane.write(`\r${link("a link b")}`);
-  expect(underlined(pane.snapshot().grid[0]!)).toBe("a link b");
-  await pane.write("\ra link b");
-  expect(underlined(pane.snapshot().grid[0]!)).toBe("");
+  await pane.write(`\u001b[${sgr}ma${link("b")}c\u001b[24md${link("e")}`);
+  expect(underlined(pane.snapshot().grid[0]!)).toBe("abc");
+  await pane.write("\r\n1\r\n2\r\n3");
+  expect(underlined(pane.snapshot().history[0]!)).toBe("abc");
+  // Put on and taken off, over text that stays the same.
+  await pane.write(`\r${link("3")}`);
+  expect(underlined(pane.snapshot().grid[1]!)).toBe("");
+  await pane.write(`\r\u001b[4m${link("3")}`);
+  expect(underlined(pane.snapshot().grid[1]!)).toBe("3");
+  await pane.write("\r\u001b[24m3");
+  expect(underlined(pane.snapshot().grid[1]!)).toBe("");
   await pane.close();
 });

@@ -9,24 +9,22 @@ import {
 } from "@tmux-ide/core";
 import type { XtermBuffer } from "./xterm-terminal-interpreter-backend.ts";
 
-/** xterm's BG word: underline style, color or link kept beside the words. */
-const XTERM_HAS_EXTENDED = 0x10000000;
+/**
+ * xterm's FG word: the program asked for an underline. `isUnderline()` also says
+ * yes for every link, which tmux's own grid does not (#1142).
+ */
+const XTERM_UNDERLINE = 0x10000000;
 /** xterm's content word: the cell's text is in the line's `_combined`. */
 const XTERM_IS_COMBINED = 0x200000;
 
 let decodingCell: PackedDecodingCell | null = null;
 
-/**
- * #1000: every pane reads its rows through one packed reader. A cell with
- * extended attributes is refused, because a link or an underline style decides
- * whether it is underlined and the words don't hold them; its line is projected
- * cell by cell below.
- */
+/** #1000: every pane reads its rows through one packed reader. */
 const PACKED_READER = new TerminalReplicaPackedReader({
   combinedMask: XTERM_IS_COMBINED,
   decode: (content, foreground, background, combined) => {
     const cell = decodingCell;
-    if (!cell || (background & XTERM_HAS_EXTENDED) !== 0) return null;
+    if (!cell) return null;
     cell.content = content;
     cell.fg = foreground;
     cell.bg = background;
@@ -216,7 +214,7 @@ function cellAttributes(cell: ReturnType<XtermBuffer["getNullCell"]>): number {
     (cell.isBold() ? 1 : 0) |
     (cell.isDim() ? 2 : 0) |
     (cell.isItalic() ? 4 : 0) |
-    (cell.isUnderline() ? 8 : 0) |
+    (((cell as Partial<PackedDecodingCell>).fg ?? 0) & XTERM_UNDERLINE ? 8 : 0) |
     (cell.isBlink() ? 16 : 0) |
     (cell.isInverse() ? 32 : 0) |
     (cell.isInvisible() ? 64 : 0) |

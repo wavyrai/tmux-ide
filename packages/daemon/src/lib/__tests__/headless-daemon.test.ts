@@ -1571,9 +1571,19 @@ describe("a generation that cannot prove its own tmux server (soak o3)", () => {
       replacedAfterReady: (generation) => generation === 2,
       attachabilityTimeoutMs: 0,
     });
-    await expect(
-      runHeadlessDaemon({ tmuxServerIntent: intent as never }, h.deps),
-    ).rejects.toMatchObject({ reason: "tmux-server-unproven" });
+    // Each generation reads its proof a few times, with pauses in between.
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+    });
+    try {
+      const ended = expect(
+        runHeadlessDaemon({ tmuxServerIntent: intent as never }, h.deps),
+      ).rejects.toMatchObject({ reason: "tmux-server-unproven" });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await ended;
+    } finally {
+      vi.useRealTimers();
+    }
     expect(h.starts()).toBe(7);
     expect(h.delays).toEqual([250, 250, 500, 750, 1000]);
   });

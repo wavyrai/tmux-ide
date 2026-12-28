@@ -14203,9 +14203,7 @@ function rootCtrlQBindingCommands(rootBindings) {
   if (typeof rootBindings !== "string" || rootBindings.includes("\0") || Buffer.byteLength(rootBindings, "utf8") > 1024 * 1024) {
     return ["invalid-root-binding-list"];
   }
-  return rootBindings.split(/\r?\n/u).map(
-    (line) => line.match(/^\s*bind-key\s+-T\s+root\s+C-q\s+(?<command>.+?)\s*$/u)?.groups?.command
-  ).filter((command4) => command4 !== void 0);
+  return rootBindings.split(/\r?\n/u).map((line) => line.match(ROOT_CTRL_Q_LINE)?.groups).filter((groups) => groups !== void 0).map(({ flags, command: command4 }) => `${flags}${command4}`);
 }
 function hostedPutAwayBindingState(rootBindings) {
   const matches = rootCtrlQBindingCommands(rootBindings);
@@ -14214,7 +14212,7 @@ function hostedPutAwayBindingState(rootBindings) {
   if (matches[0] === listingCommand(PUT_AWAY)) return "owned";
   return matches[0] === listingCommand(OUTDATED_PUT_AWAY) ? "outdated" : "conflict";
 }
-var APP_HOST_SESSION, HOSTED_ENV, HOSTED_PUT_AWAY_KEY, HOST_RESIZE_HOOKS, PUT_AWAY, OUTDATED_PUT_AWAY, listingCommand;
+var APP_HOST_SESSION, HOSTED_ENV, HOSTED_PUT_AWAY_KEY, HOST_RESIZE_HOOKS, PUT_AWAY, OUTDATED_PUT_AWAY, listingCommand, ROOT_CTRL_Q_LINE;
 var init_hosted = __esm({
   "packages/daemon/src/tui/mirror/hosted.ts"() {
     "use strict";
@@ -14230,6 +14228,7 @@ var init_hosted = __esm({
     PUT_AWAY = "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'";
     OUTDATED_PUT_AWAY = "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'";
     listingCommand = (putAway) => `if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "${putAway}" "send-keys ${HOSTED_PUT_AWAY_KEY}"`;
+    ROOT_CTRL_Q_LINE = /^\s*bind-key\s+(?<flags>(?:-[A-Za-z]+\s+(?:(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"'-]\S*)\s+)?)*)-T\s+root\s+C-q\s+(?<command>.+?)\s*$/u;
   }
 });
 
@@ -16123,7 +16122,7 @@ var require_package = __commonJS({
         "test:pack-chat-agent": "node scripts/pack-chat-agent-check.mjs",
         "release:opentui:check": "node scripts/opentui-release-check.mjs",
         "check:native-deps": "node packages/daemon/scripts/check-native-deps.mjs",
-        check: "pnpm run lint:workspace && pnpm run check:control-bytes && pnpm run format:check && pnpm run typecheck:workspace && pnpm run test:postinstall && pnpm run test:portable-release-contract && pnpm run test:spark-qualification && pnpm run test:benchmark-comparative && pnpm run test:contracts-initializer-purity && pnpm run test:unit && pnpm run test:tui-testdrive && pnpm run test:product-test-rig && pnpm run test:daemon-bun && pnpm run test:tui-renderer && pnpm run typecheck:tui-gallery && pnpm run test:tui-gallery && pnpm run test:workbench-dock-package && pnpm run test:pane-frame-package && pnpm run docs:build && pnpm run pack:check && pnpm run test:pack-installed && pnpm run check:native-deps",
+        check: "pnpm run lint:workspace && pnpm run check:control-bytes && pnpm run check:docs-pages && pnpm run format:check && pnpm run typecheck:workspace && pnpm run test:postinstall && pnpm run test:portable-release-contract && pnpm run test:spark-qualification && pnpm run test:benchmark-comparative && pnpm run test:contracts-initializer-purity && pnpm run test:unit && pnpm run test:tui-testdrive && pnpm run test:product-test-rig && pnpm run test:daemon-bun && pnpm run test:tui-renderer && pnpm run typecheck:tui-gallery && pnpm run test:tui-gallery && pnpm run test:workbench-dock-package && pnpm run test:pane-frame-package && pnpm run docs:build && pnpm run pack:check && pnpm run test:pack-installed && pnpm run check:native-deps",
         postinstall: "node scripts/postinstall.js",
         docs: "turbo run dev --filter=@tmux-ide/docs",
         "test:tui-renderer": "bun test --preload @opentui/solid/preload --preload ./packages/daemon/test-support/opentui-renderer-preload.ts --preload ./packages/daemon/test-support/tmux-isolation-bun-preload.ts ./packages/daemon/src/tui/mirror/automatic-contrast-renderer.test.tsx ./packages/daemon/src/tui/mirror/pane-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/native-grid-projection-renderer.test.tsx ./packages/daemon/src/tui/mirror/widget-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/missions-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/recipes-gallery-renderer.test.tsx ./packages/daemon/src/tui/mirror/shell-chrome-renderer.test.tsx ./packages/daemon/src/tui/mirror/sidebar-renderer.test.tsx ./packages/daemon/src/tui/mirror/home-files-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/changes-terminal-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/activity-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/features/files/session-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-terminal-workspace-renderer.test.tsx ./packages/daemon/src/tui/mirror/testing/styled-frame-oracle.test.tsx ./packages/daemon/src/tui/mirror/runtime/terminal-transient-frame-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/terminal-draw-failure-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-shell-view-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-root-error-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-backpressure-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-demand-cadence-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/files-optional-feature-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/changes-optional-feature-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/missions-activity-optional-feature-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/dialogs-optional-feature-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/optional-feature-registry-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/palette-optional-feature-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/pane-scoped-terminal-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/features/rich-preview/feature.test.ts ./packages/daemon/src/tui/mirror/runtime/rich-preview-optional-feature-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/application-shell-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/pane-frame-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/terminal-pane-chrome-view.test.tsx ./packages/daemon/src/tui/mirror/workspace/terminal-window-strip-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/workbench-shell-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/workbench-dock-dual-host-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/agent-terminal-canvas-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/command-palette-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/opentui-insertion-stability-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-shell-home-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/terminal-pane-header-polish-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-home-agent-roster-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-home-agent-flow-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/guided-tour-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-shell-sidebar-catalog-renderer.test.tsx ./packages/daemon/src/tui/mirror/ui/ui-renderer.test.tsx ./packages/daemon/src/tui/mirror/ui/pane-interaction-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-machine-sidebar-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-add-machine-dialog-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-new-agent-dialog-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-fleet-switcher-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-palette-preview-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-fleet-palette-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-plugin-palette-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-fleet-session-actions-renderer.test.tsx ./packages/daemon/src/tui/mirror/ui/agent-team-renderer.test.tsx ./scripts/solid-conditional-props.test.tsx",
@@ -16147,6 +16146,7 @@ var require_package = __commonJS({
         "product:diagnose": "node scripts/product-test-rig.mjs diagnose",
         "test:product-test-rig": "node --test scripts/product-test-rig.test.mjs scripts/product-test-rig-journeys.test.mjs",
         "check:control-bytes": "node scripts/check-control-bytes.mjs",
+        "check:docs-pages": "node --test scripts/lib/docs-pages.test.mjs && node scripts/check-docs-pages.mjs",
         "test:dual-tui-live": "TMUX_IDE_DUAL_TUI_LIVE=1 node --test scripts/lib/product-dual-tui-live.test.mjs",
         "test:multi-tui-recovery-live": "TMUX_IDE_TUI_RECOVERY_LIVE=1 node --test scripts/lib/product-tui-recovery-live.test.mjs",
         "build:tmux": "node scripts/build-bundled-tmux.mjs",
@@ -28535,6 +28535,75 @@ var init_agent_lifecycle = __esm({
   }
 });
 
+// packages/daemon/src/lib/respawn-pane-held.ts
+async function respawnPaneHeld(run, paneId, respawn) {
+  const held = /* @__PURE__ */ new Map();
+  for (let look = 0; look < 3; look += 1) {
+    let added = false;
+    for (const { name, hold, shows } of await controlClients(run, paneId)) {
+      if (held.has(name)) {
+        if (shows && held.get(name) === null) held.set(name, "continue");
+        continue;
+      }
+      const state = shows ? hold : "pause";
+      try {
+        await run(outputArgs(name, paneId, state));
+        held.set(name, shows ? RELEASE[state] : null);
+        added = true;
+      } catch {
+      }
+    }
+    if (!added) break;
+  }
+  const releases = [...held].flatMap(
+    ([name, state]) => state ? [outputArgs(name, paneId, state)] : []
+  );
+  try {
+    await run([...respawn, ...releases.flatMap((args) => [";", ...args])]);
+  } catch (error) {
+    for (const args of releases) {
+      try {
+        await run(args);
+      } catch {
+      }
+    }
+    throw error;
+  }
+}
+async function controlClients(run, paneId) {
+  try {
+    const panes = await run(["list-panes", "-a", "-F", "#{pane_id} #{session_id}"]);
+    const sessions = new Set(
+      panes.split("\n").flatMap((line) => {
+        const [pane, session] = line.trim().split(" ");
+        return pane === paneId && session ? [session] : [];
+      })
+    );
+    return (await run(["list-clients", "-F", CLIENTS])).split("\n").flatMap((line) => {
+      const [, session, hold, name] = CONTROL_CLIENT.exec(line.trim()) ?? [];
+      return name ? [{ name, hold, shows: sessions.has(session) }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+var RELEASE, CLIENTS, CONTROL_CLIENT, outputArgs;
+var init_respawn_pane_held = __esm({
+  "packages/daemon/src/lib/respawn-pane-held.ts"() {
+    "use strict";
+    RELEASE = { off: "on", pause: "continue" };
+    CLIENTS = "#{client_control_mode} #{session_id} #{?#{m:*pause-after=*,#{client_flags}},off,pause} #{client_name}";
+    CONTROL_CLIENT = /^1 (\$\d+) (off|pause) (\S+)$/u;
+    outputArgs = (client, paneId, state) => [
+      "refresh-client",
+      "-t",
+      client,
+      "-A",
+      `${paneId}:${state}`
+    ];
+  }
+});
+
 // packages/daemon/src/control/lifecycle.ts
 import { execFile as execFile6 } from "node:child_process";
 function tmuxRun(args) {
@@ -28618,7 +28687,12 @@ async function restartAgent(paneId, command4) {
     return { paneId, command: command4, strategy: "relaunch" };
   }
   await clearAgentAuthority(paneId);
-  await tmuxTry(respawnArgs(paneId, command4, live.path || null));
+  await respawnPaneHeld(
+    (args) => tmuxRun([...args]),
+    paneId,
+    respawnArgs(paneId, command4, live.path || null)
+  ).catch(() => {
+  });
   return { paneId, command: command4, strategy: "respawn" };
 }
 var sleep;
@@ -28630,6 +28704,7 @@ var init_lifecycle = __esm({
     init_agent_lifecycle();
     init_manifest_loader();
     init_dispatch();
+    init_respawn_pane_held();
     init_tmux_terminal_color();
     sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
@@ -38632,7 +38707,8 @@ var init_session_channel = __esm({
           }
           this.emitLayout(change.windowId);
           this.emitLayoutAuthority();
-          if (!this.panesByRuntime.has(change.paneId)) this.scheduleSync();
+          if (this.windowsByRuntime.has(change.windowId) && !this.panesByRuntime.has(change.paneId))
+            this.scheduleSync();
           return;
         }
         if (name === "session-window-changed") {
@@ -43646,6 +43722,7 @@ var init_fleet_lifecycle_authority = __esm({
     init_chrome_front_door();
     init_chrome_updater_owner();
     init_fleet_agent_lifecycle();
+    init_respawn_pane_held();
     init_tmux_terminal_color();
     MAX_REPLAY_OPERATIONS = 128;
     sleep2 = (milliseconds) => new Promise((resolve47) => setTimeout(resolve47, milliseconds));
@@ -44068,7 +44145,12 @@ var init_fleet_lifecycle_authority = __esm({
           return;
         }
         for (const args of clearAuthorityArgs2(paneId)) this.#tryTmux(args);
-        this.#tryTmux(respawnArgs2(paneId, command4, live.path || null));
+        await respawnPaneHeld(
+          this.#runTmux,
+          paneId,
+          respawnArgs2(paneId, command4, live.path || null)
+        ).catch(() => {
+        });
       }
       async #canonicalDir(value) {
         if (!isAbsolute19(value))
@@ -66678,21 +66760,21 @@ function cellColorKind(cell, channel) {
   return "default";
 }
 function cellAttributes(cell) {
-  return (cell.isBold() ? 1 : 0) | (cell.isDim() ? 2 : 0) | (cell.isItalic() ? 4 : 0) | (cell.isUnderline() ? 8 : 0) | (cell.isBlink() ? 16 : 0) | (cell.isInverse() ? 32 : 0) | (cell.isInvisible() ? 64 : 0) | (cell.isStrikethrough() ? 128 : 0);
+  return (cell.isBold() ? 1 : 0) | (cell.isDim() ? 2 : 0) | (cell.isItalic() ? 4 : 0) | ((cell.fg ?? 0) & XTERM_UNDERLINE ? 8 : 0) | (cell.isBlink() ? 16 : 0) | (cell.isInverse() ? 32 : 0) | (cell.isInvisible() ? 64 : 0) | (cell.isStrikethrough() ? 128 : 0);
 }
-var XTERM_HAS_EXTENDED, XTERM_IS_COMBINED, decodingCell, PACKED_READER, SIGNATURE_UNITS;
+var XTERM_UNDERLINE, XTERM_IS_COMBINED, decodingCell, PACKED_READER, SIGNATURE_UNITS;
 var init_xterm_row_projection = __esm({
   "packages/daemon/src/terminal/session-runtime/xterm-row-projection.ts"() {
     "use strict";
     init_src3();
-    XTERM_HAS_EXTENDED = 268435456;
+    XTERM_UNDERLINE = 268435456;
     XTERM_IS_COMBINED = 2097152;
     decodingCell = null;
     PACKED_READER = new TerminalReplicaPackedReader({
       combinedMask: XTERM_IS_COMBINED,
       decode: (content, foreground, background, combined) => {
         const cell = decodingCell;
-        if (!cell || (background & XTERM_HAS_EXTENDED) !== 0) return null;
+        if (!cell) return null;
         cell.content = content;
         cell.fg = foreground;
         cell.bg = background;
@@ -76194,6 +76276,29 @@ function markerValue(attachmentId, generation) {
 function viewWindowTarget(viewSessionName, windowId) {
   return `${viewSessionName}:${windowId}`;
 }
+function endEmptyViewArgv(viewSessionName, sourceWindowId) {
+  return [
+    "if-shell",
+    "-F",
+    "-t",
+    `${viewSessionName}:`,
+    `#{&&:${onPlaceholder(sourceWindowId)},#{==:#{session_windows},1}}`,
+    `kill-session -t =${viewSessionName}`
+  ];
+}
+function removePlaceholderArgv(viewSessionName, sourceWindowId) {
+  const current = `${viewSessionName}:`;
+  const linked = `#{&&:#{==:#{session_windows},2},#{==:#{W:#{?#{==:#{window_id},${sourceWindowId}},linked,}},linked}}`;
+  return [
+    "if-shell",
+    "-F",
+    "-t",
+    current,
+    `#{&&:${onPlaceholder(sourceWindowId)},${linked}}`,
+    `unlink-window -k -t ${current}`,
+    `display-message -p ${VIEW_PROOF_MISMATCH_SENTINEL}`
+  ];
+}
 function reconcileCommands(args) {
   const windowTarget = viewWindowTarget(args.viewSessionName, args.sourceWindowId);
   return [
@@ -76260,9 +76365,7 @@ function planGroupedTmuxAttachment(input) {
     "-t",
     `${viewSessionName}:`,
     ";",
-    "unlink-window",
-    "-t",
-    `${viewSessionName}:`
+    ...removePlaceholderArgv(viewSessionName, parsed.source.windowId)
   ];
   return {
     identity: {
@@ -76283,7 +76386,8 @@ function planGroupedTmuxAttachment(input) {
     viewport: parsed.viewport,
     create: {
       absenceProbe: existenceProbe,
-      command: tmux4(createArgv)
+      command: tmux4(createArgv),
+      endEmptyView: tmux4(endEmptyViewArgv(viewSessionName, parsed.source.windowId))
     },
     attach: attach2,
     detach: tmux4(["detach-client", "-s", exactViewTarget]),
@@ -76300,7 +76404,7 @@ function planGroupedTmuxAttachment(input) {
     }
   };
 }
-var GROUPED_TMUX_VIEW_SESSION_PREFIX, GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT, GROUPED_TMUX_MAX_GENERATION, GROUPED_TMUX_PLACEHOLDER_WINDOW, GROUPED_TMUX_PLACEHOLDER_COMMAND, RuntimeSessionIdSchemaZ2, RuntimeWindowIdSchemaZ2, RuntimePaneIdSchemaZ2, GroupedTmuxAttachmentPlanInputSchemaZ;
+var GROUPED_TMUX_VIEW_SESSION_PREFIX, GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT, GROUPED_TMUX_MAX_GENERATION, GROUPED_TMUX_PLACEHOLDER_WINDOW, VIEW_PROOF_MISMATCH_SENTINEL, GROUPED_TMUX_PLACEHOLDER_COMMAND, RuntimeSessionIdSchemaZ2, RuntimeWindowIdSchemaZ2, RuntimePaneIdSchemaZ2, GroupedTmuxAttachmentPlanInputSchemaZ, onPlaceholder;
 var init_grouped_tmux = __esm({
   "packages/daemon/src/terminal/attachments/grouped-tmux.ts"() {
     "use strict";
@@ -76309,6 +76413,7 @@ var init_grouped_tmux = __esm({
     GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT = "TMUX_IDE_ATTACHMENT_VIEW";
     GROUPED_TMUX_MAX_GENERATION = 65535;
     GROUPED_TMUX_PLACEHOLDER_WINDOW = "__tmux_ide_attachment_placeholder";
+    VIEW_PROOF_MISMATCH_SENTINEL = "__tmux_ide_view_proof_mismatch_v1__";
     GROUPED_TMUX_PLACEHOLDER_COMMAND = "exec sleep 2147483647";
     RuntimeSessionIdSchemaZ2 = z122.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u, "source session id must be a tmux runtime id");
     RuntimeWindowIdSchemaZ2 = z122.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u, "source window id must be a tmux runtime id");
@@ -76333,6 +76438,7 @@ var init_grouped_tmux = __esm({
         windowPaneCount: z122.number().int().positive()
       }).strict()
     }).strict().superRefine(refuseReadOnlyGeometryOwner);
+    onPlaceholder = (sourceWindowId) => `#{&&:#{==:#{window_name},${GROUPED_TMUX_PLACEHOLDER_WINDOW}},#{!=:#{window_id},${sourceWindowId}}}`;
   }
 });
 
@@ -78577,7 +78683,7 @@ function canonicalPlanFor(operation) {
     throw new TmuxAttachmentViewExecutorError("invalid-request");
   }
 }
-var MAX_TMUX_OUTPUT_BYTES, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, SOURCE_PROOF_MISMATCH_SENTINEL, VIEW_PROOF_MISMATCH_SENTINEL, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern2, ViewNamePattern, TmuxAttachmentClientTransportError, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, productionRunner, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
+var MAX_TMUX_OUTPUT_BYTES, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern2, ViewNamePattern, TmuxAttachmentClientTransportError, SOURCE_PROOF_MISMATCH_SENTINEL, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, productionRunner, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
 var init_tmux_view_executor = __esm({
   "packages/daemon/src/terminal/attachments/tmux-view-executor.ts"() {
     "use strict";
@@ -78589,8 +78695,6 @@ var init_tmux_view_executor = __esm({
     MAX_ENUMERATED_WINDOWS_PER_VIEW = 16;
     MAX_WINDOW_PANES = 256;
     MAX_MARKER_OUTPUT_ROWS = 1;
-    SOURCE_PROOF_MISMATCH_SENTINEL = "__tmux_ide_source_proof_mismatch_v1__";
-    VIEW_PROOF_MISMATCH_SENTINEL = "__tmux_ide_view_proof_mismatch_v1__";
     RuntimeSessionIdSchemaZ3 = z125.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u);
     RuntimeWindowIdSchemaZ3 = z125.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u);
     RuntimePaneIdSchemaZ3 = z125.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u);
@@ -78604,6 +78708,7 @@ var init_tmux_view_executor = __esm({
         this.code = code2;
       }
     };
+    SOURCE_PROOF_MISMATCH_SENTINEL = "__tmux_ide_source_proof_mismatch_v1__";
     ERROR_MESSAGES4 = {
       "invalid-request": "The guarded tmux attachment request is invalid.",
       "invalid-tmux-output": "Trusted tmux attachment discovery returned invalid output.",
@@ -79048,6 +79153,10 @@ var init_tmux_view_executor = __esm({
             expectedMarkerValue: plan.identity.markerValue,
             expectedWindowId: plan.identity.durableSource.windowId
           });
+        } catch {
+        }
+        try {
+          this.#command(plan.create.endEmptyView);
         } catch {
         }
       }
@@ -91938,6 +92047,22 @@ var init_tmux_server_interaction_events2 = __esm({
   }
 });
 
+// packages/daemon/src/command-center/request-at-url.ts
+function requestAtUrl(request3, url) {
+  const { method, headers: headers2, signal, body } = request3;
+  return new Request(url, {
+    method,
+    headers: new Headers(headers2),
+    signal,
+    ...body ? { body, duplex: "half" } : {}
+  });
+}
+var init_request_at_url = __esm({
+  "packages/daemon/src/command-center/request-at-url.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/command-center/tmux-server-native-backing.ts
 import { Hono } from "hono";
 function mountTmuxServerNativeBackingRoute(app, options) {
@@ -91963,7 +92088,7 @@ function mountTmuxServerNativeBackingRoute(app, options) {
         }
         const url = new URL(c.req.url);
         url.pathname = `/api/project/${encodeURIComponent(c.req.param("workspaceName"))}/terminal-native-backing/${encodeURIComponent(c.req.param("pane"))}`;
-        return await router.request(new Request(url, c.req.raw));
+        return await router.request(requestAtUrl(c.req.raw, url));
       });
     } catch (error) {
       return c.json(
@@ -91978,6 +92103,7 @@ var init_tmux_server_native_backing = __esm({
     "use strict";
     init_src2();
     init_tmux_server_owners();
+    init_request_at_url();
     init_terminal_native_backing_route();
   }
 });
@@ -93209,7 +93335,7 @@ function mountTmuxServerRoutes(app, options) {
         const url = new URL(c.req.url);
         url.pathname = PANE_STREAM_ISSUE_PATH;
         url.search = "";
-        return await issueApp.request(new Request(url, c.req.raw));
+        return await issueApp.request(requestAtUrl(c.req.raw, url));
       });
     })
   );
@@ -93237,6 +93363,7 @@ var init_tmux_servers = __esm({
     init_log();
     init_fleet_facts_trigger();
     init_pane_stream_issue();
+    init_request_at_url();
     init_tmux_server_attach();
     init_terminal_runtime_inventory2();
     SESSIONS_RESOURCE_FAVICON_BUDGET_BYTES = 512 * 1024;
@@ -103012,12 +103139,25 @@ async function prepareExec(raw, deps2) {
   };
 }
 function killGroup(child) {
-  if (child.pid === void 0) return;
+  const { pid } = child;
+  if (pid === void 0) return;
   try {
-    process.kill(-child.pid, "SIGKILL");
+    process.kill(-pid, "SIGKILL");
   } catch {
     child.kill("SIGKILL");
+    return;
   }
+  let tries = 1;
+  const again = () => {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "EPERM") return;
+    }
+    tries += 1;
+    if (tries < GROUP_KILL_TRIES) setTimeout(again, GROUP_KILL_AGAIN_MS);
+  };
+  setTimeout(again, GROUP_KILL_AGAIN_MS);
 }
 async function runPluginExec(raw, deps2) {
   const prepared = await prepareExec(raw, deps2);
@@ -103075,7 +103215,7 @@ async function runPluginExec(raw, deps2) {
     child.stdin?.end(prepared.stdin ?? "");
   });
 }
-var EXEC_DEFAULT_TIMEOUT_MS, EXEC_MAX_TIMEOUT_MS, EXEC_OUTPUT_CAP_BYTES, PROGRAM_NAME, ENV_NAME, ALLOWED_ENV, ExecRequestSchemaZ, ExecError, Capture, PluginPrograms;
+var EXEC_DEFAULT_TIMEOUT_MS, EXEC_MAX_TIMEOUT_MS, EXEC_OUTPUT_CAP_BYTES, PROGRAM_NAME, ENV_NAME, ALLOWED_ENV, ExecRequestSchemaZ, ExecError, Capture, GROUP_KILL_AGAIN_MS, GROUP_KILL_TRIES, PluginPrograms;
 var init_plugin_exec = __esm({
   "packages/daemon/src/plugins/plugin-exec.ts"() {
     "use strict";
@@ -103123,6 +103263,8 @@ var init_plugin_exec = __esm({
         return Buffer.concat(this.#chunks).toString("utf8");
       }
     };
+    GROUP_KILL_AGAIN_MS = 10;
+    GROUP_KILL_TRIES = 100;
     PluginPrograms = class {
       #byPlugin = /* @__PURE__ */ new Map();
       /**

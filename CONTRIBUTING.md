@@ -52,6 +52,8 @@ resource bounds and evidence requirements.
 - `pnpm test:daemon-bun` and `pnpm test:tui-renderer` select their separate Bun suites.
 - `pnpm typecheck:workspace` checks package types; `pnpm build` bundles the CLI.
 - Live tests require their declared tmux/native prerequisites; a skipped platform case is not a qualification pass.
+- The daemon's live tests run on the tmux we ship: this checkout's own build in `packages/daemon/dist/native/tmux`. The first and the last line of a run name the version. `TMUX_IDE_LIVE_TMUX=/path/to/tmux` or `=stock` chooses another one.
+- `pnpm --dir packages/daemon run test:live-stock` runs the live tests that depend on tmux's own behavior on an upstream tmux. CI does this with 3.8a.
 - `pnpm docs:build` builds the docs preview app.
 
 Run a focused Vitest test from its owning package so that its configuration and

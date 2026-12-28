@@ -64,7 +64,8 @@
     "start": "node dist/lib/daemon.js",
     "lint": "eslint src",
     "test": "vitest run && vitest run --config vitest.live.config.ts",
-    "test:vitest": "vitest run && vitest run --config vitest.live.config.ts"
+    "test:vitest": "vitest run && vitest run --config vitest.live.config.ts",
+    "test:live-stock": "vitest run --config vitest.live-stock.config.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.0",
