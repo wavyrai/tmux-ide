@@ -23928,14 +23928,19 @@ var init_workspace_registry = __esm({
         if (existing.sessionName === sessionName) return existing;
         const renamed = { ...existing, sessionName };
         const previous = this.workspaces;
-        this.workspaces = previous.map((w) => w.name === name ? renamed : w);
+        const discovered = previous.filter(
+          (w) => w.name !== name && w.sessionName === sessionName && this.isVolatile(w.name)
+        );
+        this.workspaces = previous.filter((w) => !discovered.includes(w)).map((w) => w.name === name ? renamed : w);
         try {
           this.writeDisk();
         } catch (error) {
           this.workspaces = previous;
           throw error;
         }
+        for (const w of discovered) this.volatileNames.delete(w.name);
         this.emitter.emit("workspace.renamed", renamed);
+        for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
         return renamed;
       }
       remove(name) {
@@ -34206,7 +34211,7 @@ var init_workspace_multiplexer_verbs = __esm({
             };
           }
           const name = await this.#renameSession(sessionName, intent.name, envelope, control);
-          this.#registry.renameSession(workspace.name, name);
+          if (this.#registry.has(workspace.name)) this.#registry.renameSession(workspace.name, name);
           const cached2 = this.#paneIdentityCache.get(sessionName);
           this.#paneIdentityCache.delete(sessionName);
           if (cached2) this.#paneIdentityCache.set(name, cached2);
