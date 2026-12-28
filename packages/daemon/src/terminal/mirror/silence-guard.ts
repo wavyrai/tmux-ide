@@ -13,7 +13,11 @@ import { logger } from "../../lib/log.ts";
  * is unanswered there is no timer.
  */
 export const SILENCE_MS = 1_000;
-/** A tmux that hangs gets no pile of commands: each wait is twice the last. */
+/**
+ * A tmux that hangs gets no pile of commands: each wait is twice the last, and
+ * the count starts again only when every one of them is answered. A person's
+ * hook on `display-message` can hold up each answer for seconds.
+ */
 export const SILENCE_MAX_COMMANDS = 5;
 
 export interface SilenceGuardOptions {
@@ -22,13 +26,15 @@ export interface SilenceGuardOptions {
   readonly receivedBytes: () => number;
   readonly unanswered: () => number;
   /** Sends the command. It must call `commandWritten` like any other. */
-  readonly ask: () => void;
+  readonly ask: (answered: () => void) => void;
 }
 
 export class SilenceGuard {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private bytes = 0;
   private asked = 0;
+  /** Own commands without an answer. */
+  private open = 0;
   private stopped = false;
 
   constructor(private readonly options: SilenceGuardOptions) {}
@@ -45,9 +51,7 @@ export class SilenceGuard {
 
   private start(): void {
     if (this.stopped) return;
-    const bytes = this.options.receivedBytes();
-    if (bytes !== this.bytes) this.asked = 0;
-    this.bytes = bytes;
+    this.bytes = this.options.receivedBytes();
     this.schedule();
   }
 
@@ -70,6 +74,16 @@ export class SilenceGuard {
         session: this.options.session,
         unanswered,
       });
-    this.options.ask();
+    this.open += 1;
+    this.options.ask(() => this.answered());
+  }
+
+  private answered(): void {
+    this.open -= 1;
+    if (this.open > 0) return;
+    this.asked = 0;
+    // The wait that runs may be a long one.
+    if (this.timer) clearTimeout(this.timer);
+    this.start();
   }
 }
