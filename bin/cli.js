@@ -33437,7 +33437,7 @@ var init_workspace_multiplexer_verbs = __esm({
       single_pane_window: "This window has only one pane, so it has no border to move.",
       zoomed_window_refused: "Unzoom this window before resizing its panes.",
       different_window_refused: "Panes can only be swapped inside the same window.",
-      busy: "Too many actions are waiting for this pane or session. Nothing was done; try again later.",
+      busy: "Too many actions are waiting, or tmux does not answer. Nothing was done; try again later.",
       outcome_unknown: "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again; read the pane first."
     };
     WorkspaceMultiplexerError = class extends Error {
@@ -37186,6 +37186,16 @@ var init_session_channel = __esm({
         if (!this.attachedIdentity)
           throw new Error(`mirror session ${this.opts.session} identity is absent`);
         return this.attachedIdentity;
+      }
+      /** The session this client is attached to now, or null when that isn't sure. */
+      liveSessionId() {
+        if (this.disposed || !this.attachedIdentity || !this.attachedServerGeneration) return null;
+        const { serverPid, sessionCreated } = this.attachedServerGeneration;
+        return liveSessionIdForNativeIdentity(
+          serverPid,
+          this.attachedIdentity.runtimeSessionId,
+          sessionCreated
+        );
       }
       async captureAttachedSessionIdentity() {
         const lines2 = await this.io.request(
@@ -48017,6 +48027,11 @@ var init_mirror_service = __esm({
         const entry = this.channels.get(session);
         return entry !== void 0 && !entry.retired;
       }
+      /** At once, from the channel that is open for this name; null without one. */
+      liveSessionId(session) {
+        const entry = this.channels.get(session);
+        return entry && !entry.retired ? entry.channel.liveSessionId() : null;
+      }
       async retainedSessionIdentity(session) {
         const entry = this.channels.get(session);
         if (!entry || entry.retired) return null;
@@ -48853,7 +48868,7 @@ function replayedResult(result2) {
 function retainedResult(result2) {
   return result2?.verb === "workspace.pane.read" ? { ...result2, availability: "replay-unavailable", text: null } : result2;
 }
-var SessionRuntimeIntentError, settledQuietly, UNKNOWN_SEND, SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS, SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY, SESSION_RUNTIME_PANE_OPERATION_CAPACITY, SESSION_RUNTIME_SESSION_OPERATION_CAPACITY, SESSION_RUNTIME_PANE_OPERATION_GUARANTEE, SESSION_RUNTIME_STOP_GRACE_MS, MISSING_SESSION_LEDGER, SessionSemanticMutationExecutor;
+var SessionRuntimeIntentError, settledQuietly, stoppedBeforeStart, UNKNOWN_SEND, SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS, SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY, SESSION_RUNTIME_PANE_OPERATION_CAPACITY, SESSION_RUNTIME_SESSION_OPERATION_CAPACITY, SESSION_RUNTIME_PANE_OPERATION_GUARANTEE, SESSION_RUNTIME_STOP_GRACE_MS, SESSION_RUNTIME_SESSION_KEY_TIMEOUT_MS, SESSION_RUNTIME_LEDGER_CAPACITY, MISSING_SESSION_LEDGER, SessionSemanticMutationExecutor;
 var init_semantic_mutation_executor = __esm({
   "packages/daemon/src/terminal/session-runtime/semantic-mutation-executor.ts"() {
     "use strict";
@@ -48878,6 +48893,7 @@ var init_semantic_mutation_executor = __esm({
       () => void 0,
       () => void 0
     );
+    stoppedBeforeStart = () => new SessionRuntimeIntentError("rejected", "The daemon stopped; nothing was done");
     UNKNOWN_SEND = "The text may have arrived or may still arrive; do not send it again. Read the pane first: a part of it can still be on the line.";
     SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS = 1e4;
     SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY = 256;
@@ -48885,12 +48901,19 @@ var init_semantic_mutation_executor = __esm({
     SESSION_RUNTIME_SESSION_OPERATION_CAPACITY = 256;
     SESSION_RUNTIME_PANE_OPERATION_GUARANTEE = 4;
     SESSION_RUNTIME_STOP_GRACE_MS = 2e3;
+    SESSION_RUNTIME_SESSION_KEY_TIMEOUT_MS = 3e3;
+    SESSION_RUNTIME_LEDGER_CAPACITY = 256;
     MISSING_SESSION_LEDGER = /* @__PURE__ */ Symbol("missing-session-ledger");
     SessionSemanticMutationExecutor = class {
       #options;
       #scheduler;
       #observability;
       #lanes = /* @__PURE__ */ new Map();
+      /** In the order they came. Empty as long as every name is known. */
+      #admissions = [];
+      #admitting = false;
+      /** Workspaces whose session this daemon renames now: tmux and the registry can differ. */
+      #renaming = /* @__PURE__ */ new Map();
       #stopNow = new AbortController();
       #stopEffects = new AbortController();
       #pending = /* @__PURE__ */ new Map();
@@ -48935,8 +48958,6 @@ var init_semantic_mutation_executor = __esm({
           intent = { ...intent, origin: authority2.origin };
         }
         const authenticatedSourceSemanticPaneId = authority2.authenticatedSourceSemanticPaneId ?? null;
-        const session = intent.verb === "workspace.session.kill" && intent.fleetTarget ? intent.fleetTarget.sessionName : this.#options.resolveSession(intent.workspaceName);
-        const ledger2 = this.#ledger(session ?? MISSING_SESSION_LEDGER);
         const origin = authority2.origin;
         const paneInteraction = intent.verb === "workspace.pane.send" || intent.verb === "workspace.pane.read";
         let interactionContext = paneInteraction ? structuredClone(
@@ -48957,8 +48978,104 @@ var init_semantic_mutation_executor = __esm({
           origin,
           interactionContext
         ]);
-        const active3 = ledger2.active.get(operationId);
-        const existing = active3 ?? ledger2.settled.get(operationId);
+        const admit = (key2) => this.#admit(key2, {
+          operationId,
+          intent,
+          fingerprint: fingerprint3,
+          authenticatedSourceSemanticPaneId,
+          authorizeBeforeEffect: authority2.authorizeBeforeEffect,
+          origin,
+          interactionContext
+        });
+        const fleetTarget = intent.verb === "workspace.session.kill" ? intent.fleetTarget : void 0;
+        const sessionName = fleetTarget?.sessionName ?? this.#options.resolveSession(intent.workspaceName);
+        if (sessionName === null) return admit(null);
+        const { workspaceName } = intent;
+        const fleetKey = fleetTarget?.liveSessionId ?? null;
+        const known = fleetKey ?? this.#knownKey(sessionName, workspaceName);
+        if (known !== null && this.#admissions.length === 0) return admit(known);
+        if (this.#admissions.length >= SESSION_RUNTIME_SESSION_OPERATION_CAPACITY)
+          return Promise.reject(
+            new SessionRuntimeIntentError(
+              "busy",
+              "Too many actions are waiting for tmux; nothing was done"
+            )
+          );
+        return new Promise((resolve48, reject4) => {
+          this.#admissions.push({
+            sessionName,
+            workspaceName,
+            admit: (key2) => {
+              try {
+                resolve48(admit(fleetKey ?? key2));
+              } catch (error) {
+                reject4(error);
+              }
+            },
+            refuse: reject4
+          });
+          void this.#answerAdmissions();
+        });
+      }
+      #knownKey(sessionName, workspaceName) {
+        return this.#renaming.get(workspaceName) ?? this.#options.knownSessionKey(sessionName);
+      }
+      /** One question to tmux serves all that wait. They go on in the order they came. */
+      async #answerAdmissions() {
+        if (this.#admitting) return;
+        this.#admitting = true;
+        while (this.#admissions.length > 0) {
+          const waiting = [...this.#admissions];
+          const answer = await this.#askSessionKeys();
+          for (const admission of waiting) {
+            if (answer instanceof SessionRuntimeIntentError) admission.refuse(answer);
+            else
+              admission.admit(
+                this.#knownKey(admission.sessionName, admission.workspaceName) ?? answer.get(admission.sessionName) ?? null
+              );
+          }
+          this.#admissions.splice(0, waiting.length);
+        }
+        this.#admitting = false;
+      }
+      /** Never throws: without an answer nothing is done, and never by name alone. */
+      async #askSessionKeys() {
+        if (this.#disposed) return stoppedBeforeStart();
+        const timeout = new AbortController();
+        const signal = AbortSignal.any([timeout.signal, this.#stopNow.signal]);
+        let timer;
+        let stop3;
+        try {
+          return await Promise.race([
+            this.#options.findSessionKeys(signal),
+            new Promise((_, reject4) => {
+              stop3 = () => reject4(new Error("The daemon stopped"));
+              this.#stopNow.signal.addEventListener("abort", stop3, { once: true });
+              timer = this.#scheduler.timer(() => {
+                timeout.abort();
+                reject4(new Error("tmux did not answer in time"));
+              }, SESSION_RUNTIME_SESSION_KEY_TIMEOUT_MS);
+            })
+          ]);
+        } catch (cause) {
+          return this.#disposed ? stoppedBeforeStart() : new SessionRuntimeIntentError(
+            "busy",
+            "tmux did not say which session this is; nothing was done",
+            { cause }
+          );
+        } finally {
+          timer?.cancel();
+          this.#stopNow.signal.removeEventListener("abort", stop3);
+        }
+      }
+      /** Without a pause between the replay, the room, the receipt and the place in the queue. */
+      #admit(session, request3) {
+        const { operationId, intent, fingerprint: fingerprint3, origin, interactionContext } = request3;
+        if (this.#disposed) return Promise.reject(stoppedBeforeStart());
+        const ledger2 = this.#ledger(session ?? MISSING_SESSION_LEDGER);
+        const { workspaceName } = intent;
+        const active3 = this.#recordOf(ledger2, operationId, workspaceName, "active");
+        const existing = active3 ?? this.#recordOf(ledger2, operationId, workspaceName, "settled");
         if (existing) {
           if (existing.fingerprint !== fingerprint3) {
             return Promise.reject(
@@ -48995,7 +49112,7 @@ var init_semantic_mutation_executor = __esm({
           );
           this.#publish(operationId, intent, "rejected", null, void 0, origin, interactionContext);
           const rejected = Promise.reject(error);
-          this.#remember(ledger2, operationId, fingerprint3, rejected);
+          this.#remember(ledger2, operationId, workspaceName, fingerprint3, rejected);
           return rejected;
         }
         const result2 = this.#enqueue(
@@ -49005,14 +49122,21 @@ var init_semantic_mutation_executor = __esm({
             session,
             operationId,
             intent,
-            authenticatedSourceSemanticPaneId,
+            request3.authenticatedSourceSemanticPaneId,
             accepted.sequence,
-            authority2.authorizeBeforeEffect,
+            request3.authorizeBeforeEffect,
             origin,
             interactionContext
           )
         );
-        this.#remember(ledger2, operationId, fingerprint3, result2, intent.verb === "workspace.pane.read");
+        this.#remember(
+          ledger2,
+          operationId,
+          workspaceName,
+          fingerprint3,
+          result2,
+          intent.verb === "workspace.pane.read"
+        );
         return result2;
       }
       #hasRoom(session, paneId, paneIsKnown) {
@@ -49064,27 +49188,23 @@ var init_semantic_mutation_executor = __esm({
         return result2;
       }
       observe(observation2) {
-        const session = this.#options.resolveSession(observation2.workspaceName);
-        if (session === null) return false;
-        const pending = this.#pending.get(session)?.get(observation2.operationId);
-        if (!pending) return false;
-        const expected = pending.expected;
-        if (expected.workspaceName !== observation2.workspaceName || expected.semanticPaneId !== observation2.semanticPaneId || expected.operationKind !== observation2.operationKind) {
-          return false;
-        }
-        pending.resolve();
-        return true;
+        const pending = this.#pendingWith(
+          observation2.operationId,
+          ({ expected }) => expected.workspaceName === observation2.workspaceName && expected.semanticPaneId === observation2.semanticPaneId && expected.operationKind === observation2.operationKind
+        );
+        pending?.resolve();
+        return pending !== null;
       }
       /** Only the same owner's proof authority can release the existing observation barrier. */
       observeOwnedNativePlan(proof) {
         if (!isOwnedNativePlanCompletion(proof)) return false;
         const destination = proof.authoredDestination;
-        const session = this.#options.resolveSession(destination.workspaceName);
-        if (session === null) return false;
-        const pending = this.#pending.get(session)?.get(proof.acknowledgement.operationId);
+        const pending = this.#pendingWith(
+          proof.acknowledgement.operationId,
+          ({ executionId }) => executionId === proof.executionId
+        );
         const context = pending?.interactionContext;
-        if (!pending || !context || pending.executionId !== proof.executionId || !isDeepStrictEqual3(context.destination, destination))
-          return false;
+        if (!pending || !context || !isDeepStrictEqual3(context.destination, destination)) return false;
         const source = proof.source ? { endpoint: proof.source.endpoint, bindingId: proof.source.bindingId } : null;
         if (!isDeepStrictEqual3(context.source, source) || !isDeepStrictEqual3(
           pending.nativeCommands,
@@ -49093,6 +49213,14 @@ var init_semantic_mutation_executor = __esm({
           return false;
         pending.resolve();
         return true;
+      }
+      /** By what the operation itself says, not by its session's name: that can change meanwhile. */
+      #pendingWith(operationId, matches) {
+        for (const sessionPending of this.#pending.values()) {
+          const pending = sessionPending.get(operationId);
+          if (pending && matches(pending)) return pending;
+        }
+        return null;
       }
       onReceipt(listener) {
         this.#listeners.add(listener);
@@ -49129,15 +49257,34 @@ var init_semantic_mutation_executor = __esm({
               pending.reject(new SessionRuntimeIntentError(outcome, message2));
       }
       #ledger(key2) {
-        const existing = this.#operations.get(key2);
-        if (existing) return existing;
-        const ledger2 = { active: /* @__PURE__ */ new Map(), settled: /* @__PURE__ */ new Map() };
+        const ledger2 = this.#operations.get(key2) ?? { active: /* @__PURE__ */ new Map(), settled: /* @__PURE__ */ new Map() };
+        this.#operations.delete(key2);
         this.#operations.set(key2, ledger2);
+        if (this.#operations.size > SESSION_RUNTIME_LEDGER_CAPACITY) {
+          for (const [oldKey, old] of this.#operations)
+            if (oldKey !== key2 && old.active.size === 0) {
+              this.#operations.delete(oldKey);
+              break;
+            }
+        }
         return ledger2;
       }
-      #remember(ledger2, operationId, fingerprint3, promise, containsSnapshot = false) {
+      /**
+       * What this session remembers of the id, or any session under this workspace
+       * name: by the time a request is repeated, the name can stand for another one.
+       */
+      #recordOf(own2, operationId, workspaceName, state) {
+        const record3 = own2[state].get(operationId);
+        if (record3) return record3;
+        for (const ledger2 of this.#operations.values()) {
+          const other = ledger2[state].get(operationId);
+          if (other?.workspaceName === workspaceName) return other;
+        }
+        return null;
+      }
+      #remember(ledger2, operationId, workspaceName, fingerprint3, promise, containsSnapshot = false) {
         const retainedPromise = containsSnapshot ? promise.then(retainedResult) : promise;
-        const record3 = { fingerprint: fingerprint3, promise: retainedPromise };
+        const record3 = { workspaceName, fingerprint: fingerprint3, promise: retainedPromise };
         ledger2.active.set(operationId, record3);
         const settle = () => {
           ledger2.active.delete(operationId);
@@ -49225,6 +49372,7 @@ var init_semantic_mutation_executor = __esm({
           }
         }
         let executionActive = true;
+        const renamesSession = intent.verb === "workspace.rename" && intent.scope === "session";
         try {
           const revalidateBeforeEffect = () => {
             if (this.#disposed || !executionActive) {
@@ -49237,6 +49385,7 @@ var init_semantic_mutation_executor = __esm({
             authorizeBeforeEffect?.();
           };
           revalidateBeforeEffect();
+          if (renamesSession) this.#renaming.set(intent.workspaceName, session);
           result2 = await this.#options.execute(
             operationId,
             intent,
@@ -49266,6 +49415,7 @@ var init_semantic_mutation_executor = __esm({
           throw error;
         } finally {
           executionActive = false;
+          if (renamesSession) this.#renaming.delete(intent.workspaceName);
           if (tmuxStarted !== null)
             try {
               const tmuxEnded = this.#observability.nowMicros();
@@ -74637,6 +74787,7 @@ var init_registry2 = __esm({
           ...observeFlowRecovery ? { onFlowRecoveryObserved: observeFlowRecovery } : {}
         });
         this.#semanticMutations = options.semanticMutations ? new SessionSemanticMutationExecutor({
+          knownSessionKey: (session) => this.#mirror.liveSessionId(session),
           ...options.semanticMutations,
           scheduler: options.semanticMutations.scheduler ?? this.#scheduler,
           observability: options.semanticMutations.observability ?? this.#observability
@@ -86788,6 +86939,33 @@ var init_tmux_server_owner_teardown = __esm({
   }
 });
 
+// packages/daemon/src/terminal/session-runtime/session-key.ts
+async function readSessionKeys(run, signal) {
+  const output = await run(
+    [
+      "list-sessions",
+      "-F",
+      // The name stays last: whatever is in it, the other fields are read right.
+      "#{pid}	#{session_id}	#{session_created}	#{session_name}"
+    ],
+    signal
+  );
+  const keys = /* @__PURE__ */ new Map();
+  for (const line of output.split("\n")) {
+    if (line.length === 0) continue;
+    const match = /^(\d+)\t(\$\d+)\t(\d+)\t(.+)$/u.exec(line);
+    if (!match) throw new Error("tmux returned an invalid session list");
+    keys.set(match[4], liveSessionIdForNativeIdentity(match[1], match[2], match[3]));
+  }
+  return keys;
+}
+var init_session_key = __esm({
+  "packages/daemon/src/terminal/session-runtime/session-key.ts"() {
+    "use strict";
+    init_live_session_identity();
+  }
+});
+
 // packages/daemon/src/terminal/session-runtime/multiplexer-backend.ts
 function createSessionRuntimeMultiplexerBackend(options) {
   const owners = /* @__PURE__ */ new Map();
@@ -88401,6 +88579,7 @@ async function createNativeTmuxServerOwner(options) {
           throw new Error("Interaction target lifetime is no longer current");
       },
       resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
+      findSessionKeys: (signal) => readSessionKeys(generationRunAsync, signal),
       execute: (operationId, intent, timing, execution, authorizeBeforeEffect, signal) => {
         assertOpen();
         if (intent.verb === "workspace.window.split.resize")
@@ -88843,6 +89022,7 @@ var init_tmux_server_owner = __esm({
     init_agent_status_probe();
     init_runtime();
     init_tmux_server_owner_teardown();
+    init_session_key();
     init_live_session_identity();
     init_registry2();
     init_multiplexer_backend();
@@ -116516,6 +116696,7 @@ async function startEmbeddedDaemonGeneration(opts) {
               throw new Error("Interaction target lifetime is no longer current");
           },
           resolveSession: (workspaceName) => workspaceRegistry.get(workspaceName)?.sessionName ?? null,
+          findSessionKeys: (signal) => readSessionKeys(fleetFactsTmuxRunner, signal),
           execute: executeRuntimeIntent,
           traceAuthority: { generation: instanceId, incarnation: null },
           publishReceipt: (receipt) => publishOwnerInteractionReceipt(
@@ -117580,6 +117761,7 @@ var init_daemon_embed = __esm({
     init_tmux_pane_editor_context();
     init_tmux_server_generation_runner();
     init_tmux_server_owner();
+    init_session_key();
     init_embedded_tmux_server_owners();
     init_tmux_server_owners();
     init_pane_stream_websocket();

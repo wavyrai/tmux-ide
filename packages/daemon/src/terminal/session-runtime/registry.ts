@@ -108,7 +108,8 @@ async function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
 export interface SessionRuntimeRegistryOptions {
   readonly generation: string;
   readonly mirror?: MirrorServiceOptions;
-  readonly semanticMutations?: SessionSemanticMutationExecutorOptions;
+  readonly semanticMutations?: Omit<SessionSemanticMutationExecutorOptions, "knownSessionKey"> &
+    Partial<Pick<SessionSemanticMutationExecutorOptions, "knownSessionKey">>;
   /** Deterministic seam for lease tests. Production uses cryptographic UUIDs. */
   readonly createControllerToken?: () => string;
   /** Native terminal activity quiet period before tmux-ide may size again. */
@@ -527,6 +528,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     });
     this.#semanticMutations = options.semanticMutations
       ? new SessionSemanticMutationExecutor({
+          knownSessionKey: (session) => this.#mirror.liveSessionId(session),
           ...options.semanticMutations,
           scheduler: options.semanticMutations.scheduler ?? this.#scheduler,
           observability: options.semanticMutations.observability ?? this.#observability,

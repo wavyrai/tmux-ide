@@ -49,6 +49,7 @@ import {
   createServerGenerationFencedTmuxAsyncRunner,
 } from "./tmux-server-generation-runner.ts";
 import { createNativeTmuxServerCatalog, type BuiltTmuxServerOwner } from "./tmux-server-owner.ts";
+import { readSessionKeys } from "../terminal/session-runtime/session-key.ts";
 import { createEmbeddedTmuxServerOwners } from "./embedded-tmux-server-owners.ts";
 import { retirementKeepsGeneration, type TmuxServerOwnerRetirement } from "./tmux-server-owners.ts";
 import {
@@ -1879,6 +1880,7 @@ async function startEmbeddedDaemonGeneration(
           },
           resolveSession: (workspaceName) =>
             workspaceRegistry.get(workspaceName)?.sessionName ?? null,
+          findSessionKeys: (signal) => readSessionKeys(fleetFactsTmuxRunner, signal),
           execute: executeRuntimeIntent,
           traceAuthority: { generation: instanceId, incarnation: null },
           publishReceipt: (receipt) =>

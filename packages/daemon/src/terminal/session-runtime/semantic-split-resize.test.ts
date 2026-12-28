@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { WorkspaceMultiplexerError } from "../../lib/workspace-multiplexer-verbs.ts";
 import { expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -39,6 +40,7 @@ it("serializes split mutations, deduplicates exact operations and publishes clam
     } as const;
   });
   const executor = new SessionSemanticMutationExecutor({
+    ...testSessionKeys,
     resolveSession: () => "test",
     execute,
     publishReceipt: (draft) => {
@@ -90,6 +92,7 @@ it("keeps an uncertain operation terminal and never redispatches a duplicate", a
     throw new WorkspaceMultiplexerError("mutation_unverified");
   });
   const executor = new SessionSemanticMutationExecutor({
+    ...testSessionKeys,
     resolveSession: () => "test",
     execute,
     publishReceipt: (draft) => ({ type: "interaction.receipt", sequence: 1, ...draft }),

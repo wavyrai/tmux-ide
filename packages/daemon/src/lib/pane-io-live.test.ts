@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../test-support/session-key.ts";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
@@ -93,6 +94,7 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     const receipts: InteractionReceipt[] = [];
     const executor = new SessionSemanticMutationExecutor({
       captureInteractionContext: testInteractionContext,
+      ...testSessionKeys,
       resolveSession: () => "work",
       execute: (operationId, intent, _timing, execution, authorize, signal) => {
         const request = { operationId, expectedDaemonInstanceId: generation, intent };

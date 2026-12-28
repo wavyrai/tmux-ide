@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import type {
   SessionRuntimeSemanticIntent,
@@ -246,6 +247,7 @@ describe("createSessionRuntimeMultiplexerBackend", () => {
       generation: GENERATION,
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: () => "alpha-session",
         execute: (operationId, intent) => {
           if (intent.verb !== "workspace.pane.resize") throw new Error("unexpected intent");
@@ -293,6 +295,7 @@ describe("createSessionRuntimeMultiplexerBackend", () => {
         generation: GENERATION,
         semanticMutations: {
           captureInteractionContext: testInteractionContext,
+          ...testSessionKeys,
           resolveSession: () => "alpha-session",
           execute: () => {
             throw failure;
@@ -617,6 +620,7 @@ it("routes fenced ordinary close through the real registry and semantic ledger w
     generation: GENERATION,
     semanticMutations: {
       captureInteractionContext: testInteractionContext,
+      ...testSessionKeys,
       resolveSession: () => null,
       execute: (operationId, intent) => {
         if (intent.verb !== "workspace.session.kill") throw new Error("unexpected intent");

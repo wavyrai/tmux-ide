@@ -136,7 +136,7 @@ const ERROR_MESSAGES: Readonly<Record<WorkspaceMultiplexerErrorCode, string>> = 
   single_pane_window: "This window has only one pane, so it has no border to move.",
   zoomed_window_refused: "Unzoom this window before resizing its panes.",
   different_window_refused: "Panes can only be swapped inside the same window.",
-  busy: "Too many actions are waiting for this pane or session. Nothing was done; try again later.",
+  busy: "Too many actions are waiting, or tmux does not answer. Nothing was done; try again later.",
   outcome_unknown:
     "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again; read the pane first.",
 };

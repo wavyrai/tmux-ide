@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../test-support/session-key.ts";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
@@ -122,6 +123,7 @@ it.skipIf(!binary)(
           ...context,
           destination: { ...context.destination, semanticPaneId },
         }),
+        ...testSessionKeys,
         resolveSession: () => "proof",
         execute: (id, intent, _timing, execution) =>
           intent.verb === "workspace.pane.read"

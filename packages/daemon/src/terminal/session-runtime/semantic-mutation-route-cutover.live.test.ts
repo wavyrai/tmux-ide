@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -118,6 +119,7 @@ describe.skipIf(!hasTmux).sequential("semantic mutation production cutover, live
       generation,
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: (workspace) =>
           workspace === workspaceName
             ? (workspaceRegistry.get(workspace)?.sessionName ?? null)

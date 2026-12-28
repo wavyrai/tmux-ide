@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../test-support/session-key.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -96,6 +97,7 @@ describe("a pane read whose capture waits in a user's slow hook", () => {
     };
     executor = new SessionSemanticMutationExecutor({
       captureInteractionContext: () => context,
+      ...testSessionKeys,
       resolveSession: () => "work",
       execute: (id, intent) =>
         multiplexer.readPane(id, intent as Parameters<typeof multiplexer.readPane>[1]),
