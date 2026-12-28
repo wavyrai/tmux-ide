@@ -131,15 +131,15 @@ describe("a sent text", () => {
         expect(read(id, "#{session_name} #{pane_start_path}")).toBe(`api; ${folder}`);
       setPaneTitle(first, "title;");
       setPaneOption(first, "@value", "value;");
-      setSessionEnvironment("=api;", "KEY", "secret;");
+      setSessionEnvironment("api;", "KEY", "secret;");
       expect(read(first, "#{pane_title} #{@value}")).toBe("title; value;");
       expect(tmux("show-environment", "-t", first, "KEY")).toBe("KEY=secret;");
       // Not the session that has the same name without it.
-      expect(killSession("=api;")).toEqual({ stopped: true, reason: null });
+      expect(killSession("api;")).toEqual({ stopped: true, reason: null });
       const names = () => tmux("list-sessions", "-F", "#{session_name}").split("\n");
       expect(names()).toContain("api");
       expect(names()).not.toContain("api;");
-      killSession("=api");
+      killSession("api");
     } finally {
       undo();
     }
