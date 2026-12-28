@@ -121,6 +121,7 @@ import {
 import type { DirectTerminalSocket } from "../attachments/direct-websocket.ts";
 import type { SessionRuntimeObservability } from "../session-runtime/runtime-observability.ts";
 import {
+  type SessionDropCause,
   SessionRuntimeControllerLeaseError,
   SessionRuntimeInputLifetimeEndedError,
 } from "../session-runtime/registry.ts";
@@ -196,6 +197,7 @@ export function paneStreamCloseForRetirement(
 export const PANE_STREAM_MAX_REDEMPTION_MS = 1_000;
 
 const WS_OPEN = 1;
+const SESSION_DROPPED_GRACE_MS = 100;
 const CANONICAL_KEY_INPUT_FRAME_PREFIX = Buffer.from('{"kind":"key",', "utf8");
 const CANONICAL_TEXT_INPUT_FRAME_PREFIX = Buffer.from('{"kind":"text",', "utf8");
 const SEMANTIC_BACKEND_REFUSALS = new Set([
@@ -465,6 +467,7 @@ export interface SessionRuntimePaneStreamTransportBinding {
   authoritySnapshot?(): SessionRuntimeAuthoritySnapshot;
   activateLegacyAuthority?(geometry: boolean): SessionRuntimeAuthoritySnapshot;
   onAuthoritySnapshot?(listener: (snapshot: SessionRuntimeAuthoritySnapshot) => void): () => void;
+  onSessionDropped?(listener: (cause: SessionDropCause) => void): () => void;
   updatePresence?(state: SessionRuntimePresenceState): SessionRuntimeAuthoritySnapshot;
   noteActivity?(activity: SessionRuntimeActivityKind): SessionRuntimeAuthoritySnapshot;
   requestAuthority?(authority: SessionRuntimeAuthorityKind): SessionRuntimeAuthorityLease | null;
@@ -1573,6 +1576,9 @@ export class PaneStreamLiveConnection {
   #heldInput: boolean | null = null;
   #releasePromise: Promise<unknown> | null = null;
   #stopAuthoritySnapshots: (() => void) | null = null;
+  #stopSessionDropped: (() => void) | null = null;
+  #sessionRenamed = false;
+  #unansweredIntents = 0;
   #sharedClockOriginMicros: number | null = null;
   #diagnosticFirstSeedObserved = false;
   readonly #diagnosticLifecycleStages: Set<string> | null;
@@ -1759,8 +1765,26 @@ export class PaneStreamLiveConnection {
       this.#sessionRuntimeBinding?.onAuthoritySnapshot?.((snapshot) =>
         this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot) : undefined,
       ) ?? null;
+    // Also a quiet stream must let go of a dropped session (#1170). On a plain
+    // stream the panes of a closed session end it first, and say why.
+    this.#stopSessionDropped =
+      this.#sessionRuntimeBinding?.onSessionDropped?.((cause) => {
+        if (cause === "renamed") {
+          this.#sessionRenamed = true;
+          return this.#endRenamedSession();
+        }
+        this.#stopSessionDropped = this.#schedule(
+          () => this.#fail("session-dropped"),
+          SESSION_DROPPED_GRACE_MS,
+        );
+      }) ?? null;
     if (!this.#descriptor.terminalDelivery) this.#observeSurfaceDemand(this.#descriptor.panes);
-    void this.#subscribeAll();
+    this.#inBackground(this.#subscribeAll());
+  }
+
+  /** The rename itself may have come over this stream: answer first, then close. */
+  #endRenamedSession(): void {
+    if (this.#sessionRenamed && this.#unansweredIntents === 0) this.#fail("session-renamed");
   }
 
   /**
@@ -1835,6 +1859,8 @@ export class PaneStreamLiveConnection {
     this.#socket.off("error", this.#onSocketClose);
     this.#stopAuthoritySnapshots?.();
     this.#stopAuthoritySnapshots = null;
+    this.#stopSessionDropped?.();
+    this.#stopSessionDropped = null;
     const closures: Promise<unknown>[] = [];
     this.#localLeases.clear();
     if (this.#localImages)
@@ -2209,11 +2235,11 @@ export class PaneStreamLiveConnection {
         const fault = this.#openFault(error, 0);
         if (!fault) continue;
         this.#sendPaneFault(channel, fault);
-        void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+        this.#inBackground(this.#reopenPane(binding, offer, channel, fault.retryInMs));
       }
     else if (deferrable)
       for (const { channel, error } of deferred)
-        void this.#deferPane(binding, offer, channel, error);
+        this.#inBackground(this.#deferPane(binding, offer, channel, error));
     this.#closeIfAllPanesGone();
   }
 
@@ -2393,7 +2419,8 @@ export class PaneStreamLiveConnection {
       channel.reopening = false;
       const again = channel.reopenAgainInMs;
       channel.reopenAgainInMs = undefined;
-      if (again !== undefined && !gone()) void this.#reopenPane(binding, offer, channel, again);
+      if (again !== undefined && !gone())
+        this.#inBackground(this.#reopenPane(binding, offer, channel, again));
     }
   }
 
@@ -2432,7 +2459,7 @@ export class PaneStreamLiveConnection {
     this.#sendPaneFault(channel, { reason, retryInMs });
     const binding = this.#sessionRuntimeBinding;
     const offer = this.#descriptor.terminalDelivery;
-    if (binding && offer) void this.#reopenPane(binding, offer, channel, retryInMs);
+    if (binding && offer) this.#inBackground(this.#reopenPane(binding, offer, channel, retryInMs));
   }
 
   /** Open one pane's delivery; its messages wait until the pane is announced. */
@@ -2886,7 +2913,7 @@ export class PaneStreamLiveConnection {
         channel.graphicsQueue.length < GRAPHICS_MAX_QUEUED_DIGESTS
       )
         channel.graphicsQueue.push(digest);
-    if (!channel.graphicsSending) void this.#drainGraphics(channel);
+    if (!channel.graphicsSending) this.#inBackground(this.#drainGraphics(channel));
   }
 
   /**
@@ -3217,7 +3244,7 @@ export class PaneStreamLiveConnection {
     if ((!frames || windowChanged) && this.#topologyInPlace) {
       // The layout does not fit the pane set this stream knows. With
       // capability 119 that is a change to follow, not a reason to close.
-      void this.#reconcileTopology(snapshot);
+      this.#inBackground(this.#reconcileTopology(snapshot));
       return;
     }
     const frame =
@@ -3499,7 +3526,7 @@ export class PaneStreamLiveConnection {
         const fault = this.#openFault(error, 0);
         if (!fault) continue;
         this.#sendPaneFault(channel, fault);
-        void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+        this.#inBackground(this.#reopenPane(binding, offer, channel, fault.retryInMs));
       }
     return "applied";
   }
@@ -3788,10 +3815,24 @@ export class PaneStreamLiveConnection {
 
   // ── Client frames ─────────────────────────────────────────────────────────
 
+  /** Thrown further, an error here would end the daemon with everyone's streams (#1170). */
   readonly #onMessage = (
     data: string | Buffer | ArrayBuffer | readonly Buffer[],
     isBinary: boolean,
   ): void => {
+    try {
+      this.#acceptMessage(data, isBinary);
+    } catch (error) {
+      this.#fail("message-failed", error);
+    }
+  };
+
+  /** Work nobody waits for: its failure ends this stream and nothing else. */
+  #inBackground(work: Promise<void>): void {
+    work.catch((error: unknown) => this.#fail("background-work-failed", error));
+  }
+
+  #acceptMessage(data: string | Buffer | ArrayBuffer | readonly Buffer[], isBinary: boolean): void {
     if (this.#closed) return;
     let callbackAtSharedMicros: number | null = null;
     let ingressAtSharedMicros: number | null = null;
@@ -4252,7 +4293,7 @@ export class PaneStreamLiveConnection {
       ingressAtSharedMicros,
       frame.expectedLifetime,
     );
-  };
+  }
 
   #acceptAuthorityGeneration(generation: string): boolean {
     if (!this.#sessionRuntimeBinding || generation !== this.#sessionRuntimeBinding.generation) {
@@ -4348,6 +4389,7 @@ export class PaneStreamLiveConnection {
     }
     if (!this.#prepareInputAuthority(false)) return;
     // Normalize synchronous admission refusals into the same rejected ACK path.
+    this.#unansweredIntents += 1;
     void (async () => this.#sessionRuntimeBinding!.submitIntent(operationId, intent))()
       .then((result) => {
         this.#sendFrame(null, {
@@ -4388,6 +4430,10 @@ export class PaneStreamLiveConnection {
                   "Semantic intent failed",
           },
         });
+      })
+      .finally(() => {
+        this.#unansweredIntents -= 1;
+        this.#endRenamedSession();
       });
   }
 
@@ -4687,7 +4733,7 @@ export class PaneStreamLiveConnection {
     )
       return false;
     this.#ownershipHeld.unshift(run);
-    if (!this.#ownershipDraining) void this.#drainWindowOwnership();
+    if (!this.#ownershipDraining) this.#inBackground(this.#drainWindowOwnership());
     return true;
   }
 
@@ -4698,7 +4744,7 @@ export class PaneStreamLiveConnection {
       return;
     }
     this.#ownershipHeld.push(run);
-    if (!this.#ownershipDraining) void this.#drainWindowOwnership();
+    if (!this.#ownershipDraining) this.#inBackground(this.#drainWindowOwnership());
   }
 
   async #drainWindowOwnership(): Promise<void> {
