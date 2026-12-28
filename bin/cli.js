@@ -98951,15 +98951,44 @@ import {
   chmodSync as chmodSync7,
   closeSync as closeSync12,
   existsSync as existsSync30,
+  fstatSync as fstatSync10,
   mkdirSync as mkdirSync28,
   openSync as openSync12,
   readFileSync as readFileSync32,
+  readSync as readSync5,
   renameSync as renameSync19,
   writeFileSync as writeFileSync24,
   writeSync as writeSync4
 } from "node:fs";
 import { join as join48 } from "node:path";
 import { z as z137 } from "zod";
+function endsInsideLine(fd) {
+  const { size } = fstatSync10(fd);
+  if (size === 0) return false;
+  const last = Buffer.alloc(1);
+  readSync5(fd, last, 0, 1, size - 1);
+  return last.toString() !== "\n";
+}
+function eventOf(line) {
+  for (const text2 of [line, line.slice(line.lastIndexOf('{"seq":'))]) {
+    try {
+      const event = JSON.parse(text2);
+      if (Number.isSafeInteger(event?.seq)) return event;
+    } catch {
+    }
+  }
+  return null;
+}
+function lastRun(lines) {
+  const events = [];
+  for (const line of lines) {
+    const event = eventOf(line);
+    if (event === null) continue;
+    while (events.length > 0 && events.at(-1).seq >= event.seq) events.pop();
+    events.push(event);
+  }
+  return events;
+}
 function serializeSnapshot(snapshot2, byteCap) {
   let kept = snapshot2.items;
   let omitted = snapshot2.omittedItems;
@@ -98981,14 +99010,7 @@ function loadChatFromDisk(options) {
   let status2 = snapshot2?.status ?? null;
   const eventsPath2 = join48(dir, EVENTS_FILE);
   const lines = existsSync30(eventsPath2) ? readFileSync32(eventsPath2, "utf8").split("\n") : [];
-  for (const line of lines) {
-    if (line.trim().length === 0) continue;
-    let event;
-    try {
-      event = JSON.parse(line);
-    } catch {
-      break;
-    }
+  for (const event of lastRun(lines)) {
     if (event.seq <= seq) continue;
     if (event.seq !== seq + 1) break;
     seq = event.seq;
@@ -99008,17 +99030,22 @@ function readChatMeta(options) {
   if (!parsed.success || parsed.data.chatId !== options.chatId) return null;
   return { ...parsed.data, chatId: options.chatId };
 }
-var EVENTS_FILE, SNAPSHOT_FILE, META_FILE, SNAPSHOT_BYTE_CAP, ChatEventLog, chatMetaSchema;
+var EVENTS_FILE, SNAPSHOT_FILE, META_FILE, SNAPSHOT_BYTE_CAP, UNWRITTEN_BYTE_CAP, ChatEventLog, chatMetaSchema;
 var init_chat_event_log = __esm({
   "packages/daemon/src/chat/chat-event-log.ts"() {
     "use strict";
+    init_log();
     init_chat_model();
     EVENTS_FILE = "events.jsonl";
     SNAPSHOT_FILE = "snapshot.json";
     META_FILE = "meta.json";
     SNAPSHOT_BYTE_CAP = 4 * 1024 * 1024;
+    UNWRITTEN_BYTE_CAP = 4 * 1024 * 1024;
     ChatEventLog = class {
       fd;
+      /** Bytes a failed write left; they go first, or a reload would stop at the gap. */
+      unwritten = Buffer.alloc(0);
+      failing = false;
       dir;
       constructor(root, chatId) {
         mkdirSync28(root, { recursive: true, mode: 448 });
@@ -99026,20 +99053,46 @@ var init_chat_event_log = __esm({
         mkdirSync28(this.dir, { recursive: true, mode: 448 });
         chmodSync7(this.dir, 448);
         const path2 = join48(this.dir, EVENTS_FILE);
-        this.fd = openSync12(path2, "a", 384);
+        this.fd = openSync12(path2, "a+", 384);
         chmodSync7(path2, 384);
+        if (endsInsideLine(this.fd)) this.unwritten = Buffer.from("\n");
+        this.contain("events", () => this.flush());
       }
       append(event) {
         if (this.fd === null) return;
-        writeSync4(this.fd, `${JSON.stringify(event)}
+        const line = Buffer.from(`${JSON.stringify(event)}
 `);
+        if (this.unwritten.length + line.length <= UNWRITTEN_BYTE_CAP || this.unwritten.length === 0)
+          this.unwritten = Buffer.concat([this.unwritten, line]);
+        this.contain("events", () => this.flush());
+      }
+      flush() {
+        while (this.fd !== null && this.unwritten.length > 0)
+          this.unwritten = this.unwritten.subarray(writeSync4(this.fd, this.unwritten));
+      }
+      /** Reports the first failure of a row, not each of them. */
+      contain(what, write3) {
+        try {
+          write3();
+          this.failing = false;
+        } catch (error) {
+          if (this.failing) return;
+          this.failing = true;
+          logger.warn("chat", "a chat's history could not be saved", {
+            what,
+            dir: this.dir,
+            error: error instanceof Error ? error.message : String(error)
+          });
+        }
       }
       writeSnapshot(snapshot2, byteCap = SNAPSHOT_BYTE_CAP) {
         const path2 = join48(this.dir, SNAPSHOT_FILE);
         const temp = `${path2}.${process.pid}.tmp`;
-        writeFileSync24(temp, serializeSnapshot(snapshot2, byteCap), { mode: 384 });
-        chmodSync7(temp, 384);
-        renameSync19(temp, path2);
+        this.contain("snapshot", () => {
+          writeFileSync24(temp, serializeSnapshot(snapshot2, byteCap), { mode: 384 });
+          chmodSync7(temp, 384);
+          renameSync19(temp, path2);
+        });
       }
       writeMeta(meta) {
         const path2 = join48(this.dir, META_FILE);
@@ -99050,6 +99103,7 @@ var init_chat_event_log = __esm({
       }
       close() {
         if (this.fd === null) return;
+        this.contain("events", () => this.flush());
         closeSync12(this.fd);
         this.fd = null;
       }
@@ -100155,6 +100209,7 @@ var init_chat_session = __esm({
     init_chat_model();
     init_chat_transcript();
     init_json_rpc();
+    init_log();
     DAEMON_RESTART_NOTICE = "Daemon restarted: the turn was interrupted";
     NEW_SESSION_NOTICE = "The agent cannot load its earlier session, so this chat goes on in a new session that does not remember the turns above.";
     DEFAULT_TIMINGS = { closeGraceMs: 2e3, termGraceMs: 2e3 };
@@ -100359,24 +100414,28 @@ var init_chat_session = __esm({
         if (options.text.trim().length === 0) return Promise.resolve({ ok: false, reason: "empty" });
         const refused3 = this.promptRefusal();
         if (refused3 !== null) return Promise.resolve({ ok: false, reason: refused3 });
-        return new Promise((resolve47) => {
-          this.chain = this.chain.then(async () => {
-            if (this.isDormant() && !await this.wake()) {
-              resolve47({ ok: false, reason: "agent_gone" });
-              return;
-            }
-            if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
-            const late = this.promptRefusal();
-            if (late !== null) {
-              resolve47({ ok: false, reason: late });
-              return;
-            }
-            resolve47({
-              ok: true,
-              turn: this.beginTurn(options.viewer, options.text, options.clientMsgId ?? null)
-            });
-          });
+        return this.inOrder(async () => {
+          if (this.isDormant() && !await this.wake()) return { ok: false, reason: "agent_gone" };
+          if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
+          const late = this.promptRefusal();
+          if (late !== null) return { ok: false, reason: late };
+          return {
+            ok: true,
+            turn: this.beginTurn(options.viewer, options.text, options.clientMsgId ?? null)
+          };
         });
+      }
+      /** Runs after everything asked before. A failure is this caller's answer, not the queue's end. */
+      inOrder(work) {
+        const run = this.chain.then(work).catch((error) => {
+          logger.warn("chat", "a chat request failed", {
+            chatId: this.chatId,
+            error: error instanceof Error ? error.message : String(error)
+          });
+          return { ok: false, reason: "agent_gone" };
+        });
+        this.chain = run.then(() => void 0);
+        return run;
       }
       answer(options) {
         const pending = this.permissions.get(options.key);
@@ -100446,15 +100505,11 @@ var init_chat_session = __esm({
        * answers ok. Queued behind any prompt, like one.
        */
       resume() {
-        return new Promise((resolve47) => {
-          this.chain = this.chain.then(async () => {
-            if (this.isDormant()) {
-              resolve47(await this.wake() ? { ok: true } : { ok: false, reason: "agent_gone" });
-              return;
-            }
-            const refused3 = this.promptRefusal();
-            resolve47(refused3 === null ? { ok: true } : { ok: false, reason: refused3 });
-          });
+        return this.inOrder(async () => {
+          if (this.isDormant())
+            return await this.wake() ? { ok: true } : { ok: false, reason: "agent_gone" };
+          const refused3 = this.promptRefusal();
+          return refused3 === null ? { ok: true } : { ok: false, reason: refused3 };
         });
       }
       /**
@@ -100548,7 +100603,18 @@ var init_chat_session = __esm({
       async wake() {
         const from = this.resumeFrom;
         this.transcript.setStatus({ phase: "starting" });
-        const started = await this.launch(from);
+        const started = await this.launch(from).catch(async (error) => {
+          this.agent?.signalGroup("SIGKILL");
+          await this.exitHandled;
+          const reason2 = error instanceof Error ? error.message : String(error);
+          this.transcript.add(this.turnCounter, {
+            type: "error",
+            text: `Agent start failed: ${reason2}`
+          });
+          this.transcript.setStatus({ phase: "stopped" });
+          this.log.writeSnapshot(this.snapshot());
+          return { ok: false, reason: reason2 };
+        });
         if (started.ok) {
           this.resumeFrom = null;
           return true;
@@ -101529,12 +101595,12 @@ __export(daemon_provenance_exports, {
 import { execFileSync as execFileSync22 } from "node:child_process";
 import {
   closeSync as closeSync13,
-  fstatSync as fstatSync10,
+  fstatSync as fstatSync11,
   lstatSync as lstatSync17,
   openSync as openSync13,
   readdirSync as readdirSync9,
   readlinkSync as readlinkSync5,
-  readSync as readSync5,
+  readSync as readSync6,
   realpathSync as realpathSync25,
   statSync as statSync24
 } from "node:fs";
@@ -101593,7 +101659,7 @@ function defaultNullDevice() {
   }
 }
 function defaultFstat(fd) {
-  const stat3 = fstatSync10(fd);
+  const stat3 = fstatSync11(fd);
   return {
     isFile: stat3.isFile(),
     isFIFO: stat3.isFIFO(),
@@ -101882,10 +101948,10 @@ function readWindow(path2, size) {
   const fd = openSync13(path2, "r");
   try {
     const head4 = Buffer.alloc(Math.min(size, READ_WINDOW_BYTES));
-    const headRead = readSync5(fd, head4, 0, head4.length, 0);
+    const headRead = readSync6(fd, head4, 0, head4.length, 0);
     if (size <= READ_WINDOW_BYTES) return head4.subarray(0, headRead).toString("utf8");
     const tail2 = Buffer.alloc(READ_WINDOW_BYTES);
-    const tailRead = readSync5(fd, tail2, 0, tail2.length, size - READ_WINDOW_BYTES);
+    const tailRead = readSync6(fd, tail2, 0, tail2.length, size - READ_WINDOW_BYTES);
     return `${head4.subarray(0, headRead).toString("utf8")}
 ${tail2.subarray(0, tailRead).toString("utf8")}`;
   } finally {
@@ -106473,7 +106539,7 @@ var init_upload_route = __esm({
 // packages/daemon/src/lib/fleet-client-state.ts
 import {
   closeSync as closeSync14,
-  fstatSync as fstatSync11,
+  fstatSync as fstatSync12,
   mkdirSync as mkdirSync33,
   openSync as openSync14,
   readFileSync as readFileSync38,
@@ -106495,7 +106561,7 @@ function loadFleetClientState(path2 = fleetClientStatePath()) {
     throw new Error("Fleet view state is unavailable", { cause: error });
   }
   try {
-    if (fstatSync11(fd).size > MAX_BYTES3) throw new Error();
+    if (fstatSync12(fd).size > MAX_BYTES3) throw new Error();
     return FleetClientStateSchema.parse(JSON.parse(readFileSync38(fd, "utf8")));
   } catch {
     throw new Error("Fleet view state is invalid; the existing file was preserved");
@@ -119127,7 +119193,7 @@ import {
   constants as constants24,
   openSync as openSync15,
   closeSync as closeSync15,
-  fstatSync as fstatSync12,
+  fstatSync as fstatSync13,
   mkdirSync as mkdirSync37,
   readFileSync as readFileSync46,
   unlinkSync as unlinkSync11,
@@ -119169,7 +119235,7 @@ function ownedFile(path2) {
   let descriptor;
   try {
     descriptor = openSync15(path2, constants24.O_RDONLY | constants24.O_NOFOLLOW | constants24.O_NONBLOCK);
-    const stat3 = fstatSync12(descriptor);
+    const stat3 = fstatSync13(descriptor);
     if (!stat3.isFile() || stat3.uid !== process.getuid?.() || (stat3.mode & 18) !== 0 || stat3.size > 128 * 1024)
       refused(`Service file is not a bounded, user-owned regular file: ${path2}`);
     return readFileSync46(descriptor, "utf8");
@@ -124392,7 +124458,7 @@ import {
   mkdirSync as mkdirSync40,
   openSync as openSync17,
   readFileSync as readFileSync51,
-  readSync as readSync6,
+  readSync as readSync7,
   statSync as statSync35,
   writeFileSync as writeFileSync35
 } from "node:fs";
@@ -124582,7 +124648,7 @@ async function followLog(path2, plugin, io) {
     const fd = openSync17(path2, "r");
     try {
       const buffer = Buffer.alloc(size - offset);
-      readSync6(fd, buffer, 0, buffer.length, offset);
+      readSync7(fd, buffer, 0, buffer.length, offset);
       offset = size;
       pending += buffer.toString("utf8");
     } finally {
@@ -128265,7 +128331,7 @@ try {
       break;
     }
     case "events": {
-      const { readFileSync: readFileSync55, existsSync: existsSync52, statSync: statSync37, openSync: openSync19, readSync: readSync7, closeSync: closeSync19 } = await import("node:fs");
+      const { readFileSync: readFileSync55, existsSync: existsSync52, statSync: statSync37, openSync: openSync19, readSync: readSync8, closeSync: closeSync19 } = await import("node:fs");
       const { eventsPath: eventsPath2, formatEventLine: formatEventLine2 } = await Promise.resolve().then(() => (init_events(), events_exports));
       const path2 = eventsPath2();
       const paintStatus = (status2, text2) => {
@@ -128329,7 +128395,7 @@ try {
         const fd = openSync19(path2, "r");
         try {
           const buf = Buffer.alloc(size - offset);
-          readSync7(fd, buf, 0, buf.length, offset);
+          readSync8(fd, buf, 0, buf.length, offset);
           offset = size;
           const parts = (leftover + buf.toString("utf8")).split("\n");
           leftover = parts.pop() ?? "";
