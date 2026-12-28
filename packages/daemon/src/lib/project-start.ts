@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { launch, type LaunchOptions } from "../launch.ts";
 import { restart } from "../restart.ts";
@@ -58,7 +58,8 @@ export const restartProject = (dir: string, options: Options = {}): Promise<void
 export const runProjectCommand = (dir: string, command: "launch" | "restart"): Promise<void> =>
   startOnce(dir, async (_, start) => {
     const [file, ...args] = resolveCliCommand();
-    args.push(...(command === "restart" ? ["restart", "--json"] : ["--json"]));
+    // `start`: without a command, `--json` only lists the projects.
+    args.push(command === "restart" ? "restart" : "start", "--json");
     await runProgram(
       start,
       { file: file!, args, cwd: dir, limitMs: COMMAND_LIMIT_MS },
@@ -163,11 +164,20 @@ function openOutput(sessionName: string): { path: string; fd: number } | null {
   }
 }
 
+/** Only the end: a program that keeps writing can make the file very large. */
 function endOf(path: string | undefined): string {
+  if (!path) return "";
+  let fd: number | null = null;
   try {
-    return path ? readFileSync(path, "utf8").slice(-OUTPUT_CHARS) : "";
+    fd = openSync(path, "r");
+    const { size } = fstatSync(fd);
+    const bytes = Buffer.alloc(Math.min(size, OUTPUT_CHARS));
+    const read = readSync(fd, bytes, 0, bytes.length, size - bytes.length);
+    return bytes.toString("utf8", 0, read);
   } catch {
     return "";
+  } finally {
+    if (fd !== null) closeSync(fd);
   }
 }
 
