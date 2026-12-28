@@ -411,7 +411,7 @@ fn a_click_on_the_first_session_is_never_lost() {
     let action = offer(&events).unwrap();
     local.foreground = false;
     local.create_local_session(0, action.clone()).unwrap();
-    assert_ne!(offer(&events).expect("no answer"), action);
+    assert!(offer(&events).is_some_and(|now| now != action), "no answer");
 }
 
 /// A window that comes back does not wait out a failed question.
