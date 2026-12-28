@@ -703,3 +703,5 @@ mod tests;
 
 mod config_namespace;
 pub use config_namespace::LocalConfigNamespace;
+#[cfg(test)]
+mod future_tests;

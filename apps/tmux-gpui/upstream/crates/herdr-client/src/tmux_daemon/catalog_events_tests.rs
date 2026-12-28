@@ -181,13 +181,11 @@ fn malformed_oversized_or_out_of_order_input_fails_closed() {
     for sequence in [0, MAX_SEQUENCE + 1] {
         assert!(receive(&mut live(), change(sequence, "workspace-catalog")).is_err());
     }
-    let mut extra = change(11, "workspace-catalog");
-    extra["extra"] = json!(true);
     let mut missing = change(11, "workspace-catalog");
     missing.as_object_mut().unwrap().remove("workspaceName");
     let mut operation = change(11, "workspace-catalog");
     operation["causeOperationId"] = json!("not-a-uuid");
-    for frame in [extra, missing, operation] {
+    for frame in [missing, operation] {
         assert!(receive(&mut live(), frame).is_err());
     }
 }
@@ -296,6 +294,60 @@ fn a_resume_refuses_a_different_daemon() {
         ),
         Err(CatalogEventError::Identity)
     ));
+}
+/// #1190: what a later daemon adds never ends the lane. An unknown event may
+/// stand for any change, so it asks for a read; its sequence counts, and so
+/// the next event is no gap.
+#[test]
+fn events_of_a_later_daemon_keep_the_lane() {
+    use crate::from_the_future::{LATER, with_extra_fields, with_today};
+    for (adds, frame, today) in with_today("events") {
+        let mut lane = live();
+        let effect = receive(&mut lane, frame.clone()).unwrap_or_else(|e| panic!("{adds}: {e}"));
+        let expected = match adds.as_str() {
+            "frame type" | "snapshot reason" => CatalogEventEffect::Invalidate,
+            "resource" => CatalogEventEffect::Unchanged,
+            other => panic!("say here what a later {other} does"),
+        };
+        assert_eq!(effect, expected, "{adds}");
+        let at = ["sequence", "currentSequence"]
+            .iter()
+            .find_map(|key| frame[key].as_u64())
+            .unwrap_or(10);
+        assert_eq!(lane.sequence(), at, "{adds}");
+        assert_eq!(
+            receive(&mut lane, change(at + 1, "workspace-files")).unwrap(),
+            CatalogEventEffect::Unchanged,
+            "{adds}"
+        );
+        // A frame of today reads the same with fields of a later daemon.
+        let mut plain = live();
+        let mut extra = live();
+        assert_eq!(
+            receive(&mut extra, with_extra_fields(&today)).unwrap(),
+            receive(&mut plain, today).unwrap(),
+            "{adds}"
+        );
+        assert_eq!(extra.sequence(), plain.sequence());
+    }
+    // Who the daemon is stays exact, and the lane still begins with a hello.
+    let mut owner = identity();
+    owner[LATER] = json!(1);
+    let hello = json!({"type":"hello","daemon":owner,"sessions":[]});
+    assert!(receive(&mut lane(), hello).is_err());
+    assert!(receive(&mut lane(), json!({"type":LATER})).is_err());
+}
+/// A type of today that the lane did not ask for, or with the wrong fields,
+/// is not taken for a later one.
+#[test]
+fn types_of_today_are_not_taken_for_later_ones() {
+    for kind in TODAY.iter().filter(|kind| **kind != "pong") {
+        assert!(
+            receive(&mut live(), json!({"type":kind,"sequence":11})).is_ok()
+                == (*kind == "resource.observed"),
+            "{kind}"
+        );
+    }
 }
 #[path = "catalog_events_push_tests.rs"]
 mod push;

@@ -43,7 +43,9 @@ pub(super) fn view_model(inputs: &Inputs) -> ViewModel {
     let (items, permission) = transcript(inputs, &agent, turn);
     ViewModel {
         title: inputs.status.and_then(|s| match s.title.source {
-            TitleSource::Agent | TitleSource::FirstMessage => Some(s.title.text.clone()),
+            TitleSource::Agent | TitleSource::FirstMessage | TitleSource::Unknown => {
+                Some(s.title.text.clone())
+            }
             TitleSource::Default => None,
         }),
         machine: inputs.machine.clone(),
@@ -70,7 +72,7 @@ pub(super) fn view_model(inputs: &Inputs) -> ViewModel {
 pub(super) fn agent(harness: ChatHarness) -> Agent {
     match harness {
         ChatHarness::ClaudeCode => Agent::claude_code(),
-        ChatHarness::Custom => Agent {
+        ChatHarness::Custom | ChatHarness::Unknown => Agent {
             kind: AgentKind::Other,
             name: "Agent".into(),
         },
@@ -98,6 +100,7 @@ pub(super) fn link(lane: LaneState, chat: ChatLink) -> Link {
             // had, so a permission may show, but nothing can answer it.
             ChatLink::UnknownChat => Link::Gone(Gone::UnknownChat),
             ChatLink::TooMany => Link::Gone(Gone::TooMany),
+            ChatLink::Refused => Link::Gone(Gone::Refused),
             ChatLink::Opening => Link::Opening,
             ChatLink::Away => Link::Away {
                 attempt: 0,
@@ -121,7 +124,7 @@ fn turn(phase: Option<ChatPhase>) -> Turn {
         // A stopped chat has no agent running: the daemon restarted, and the
         // next message or Resume starts it again (#895 decision 9).
         Some(ChatPhase::Stopped) => Turn::Interrupted,
-        Some(ChatPhase::Idle | ChatPhase::Failed) | None => Turn::Idle,
+        Some(ChatPhase::Idle | ChatPhase::Failed | ChatPhase::Unknown) | None => Turn::Idle,
     }
 }
 
@@ -156,6 +159,9 @@ fn install(inputs: &Inputs, agent: &Agent) -> Install {
         command: DOCTOR.into(),
     })
 }
+
+/// An item of a type only a later daemon knows.
+const LATER_ITEM: &str = "This version can't show this item";
 
 /// The rows, and the oldest permission still waiting.
 fn transcript(inputs: &Inputs, agent: &Agent, turn: Turn) -> (Vec<Item>, Option<Permission>) {
@@ -227,6 +233,7 @@ fn transcript(inputs: &Inputs, agent: &Agent, turn: Turn) -> (Vec<Item>, Option<
                 }
                 state => out.push(Item::Notice(Notice::Text(settled(request, state)))),
             },
+            ChatItem::Later(_) => out.push(Item::Notice(Notice::Text(LATER_ITEM.into()))),
             ChatItem::Tool(_) | ChatItem::Thought(_) | ChatItem::Plan(_) => {}
         }
     }
@@ -244,6 +251,10 @@ fn transcript(inputs: &Inputs, agent: &Agent, turn: Turn) -> (Vec<Item>, Option<
         ChatLink::TooMany => out.push(Item::Notice(Notice::Text(
             "Too many chats are open on this machine to follow this one.".into(),
         ))),
+        ChatLink::Refused => out.push(Item::Notice(Notice::Text(format!(
+            "{} doesn't let this app follow this chat. Updating Tmux IDE may help.",
+            inputs.machine.name
+        )))),
         _ => {}
     }
     (out, permission)
@@ -265,8 +276,12 @@ fn step(tool: &ToolItem, turn: Turn) -> Step {
     let status = match (tool.status, turn) {
         (ToolStatus::Completed, _) => StepStatus::Done,
         (ToolStatus::Failed, _) => StepStatus::Failed,
-        (ToolStatus::Pending | ToolStatus::InProgress, Turn::Running) => StepStatus::Running,
-        (ToolStatus::Pending | ToolStatus::InProgress, _) => StepStatus::Stopped,
+        (ToolStatus::Pending | ToolStatus::InProgress | ToolStatus::Unknown, Turn::Running) => {
+            StepStatus::Running
+        }
+        (ToolStatus::Pending | ToolStatus::InProgress | ToolStatus::Unknown, _) => {
+            StepStatus::Stopped
+        }
     };
     // A title often starts with its own verb ("Read src/a.rs").
     let title = tool.title.trim();
@@ -295,6 +310,7 @@ fn option_words(option: &PermissionOption) -> String {
             PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways => "Allow",
             PermissionOptionKind::RejectOnce => "Deny",
             PermissionOptionKind::RejectAlways => "Deny, and remember it",
+            PermissionOptionKind::Unknown => "Other",
         }
         .to_owned()
     })
@@ -320,6 +336,8 @@ fn card(chat: &ChatId, request: &PermissionItem, agent: &Agent) -> Permission {
         more: request
             .options
             .iter()
+            // Which way an unknown answer goes can't be told: it is left out.
+            .filter(|o| o.kind != PermissionOptionKind::Unknown)
             .filter(|o| !main.iter().flatten().any(|m| m.option_id == o.option_id))
             .map(|o| KitOption {
                 id: o.option_id.clone(),
@@ -345,7 +363,7 @@ fn settled(request: &PermissionItem, state: &PermissionState) -> String {
         }
         PermissionState::Cancelled => format!("{title} · canceled"),
         PermissionState::AgentGone => format!("{title} · the agent exited"),
-        PermissionState::Pending => title.to_owned(),
+        PermissionState::Pending | PermissionState::Unknown => title.to_owned(),
     }
 }
 
@@ -371,7 +389,7 @@ pub(super) fn option_for(request: &PermissionItem, answer: &model::Answer) -> Op
         model::Answer::Option(id) => request
             .options
             .iter()
-            .any(|o| &o.option_id == id)
+            .any(|o| &o.option_id == id && o.kind != PermissionOptionKind::Unknown)
             .then(|| id.clone()),
     }
 }

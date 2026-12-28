@@ -90,13 +90,12 @@ enum Frame {
     Unknown,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Ready {
     version: u64,
     features: Vec<String>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 struct Write {
     session: String,
     pane_id: String,
@@ -105,7 +104,7 @@ struct Write {
     text: String,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 struct Refused {
     session: String,
     pane_id: String,

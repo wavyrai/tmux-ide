@@ -205,6 +205,7 @@ pub(super) fn fault_note(fault: &herdr_client::tmux_stream::PaneFault) -> String
         (PaneFaultReason::Held, _) => "failed to read",
         (PaneFaultReason::Backlog, _) => "fell behind",
         (PaneFaultReason::SinkFailed, _) => "delivery failed",
+        (PaneFaultReason::Unknown, _) => "stopped",
     };
     if fault.retry_in_ms == 0 {
         format!("{UNAVAILABLE}, {why}; reopening")

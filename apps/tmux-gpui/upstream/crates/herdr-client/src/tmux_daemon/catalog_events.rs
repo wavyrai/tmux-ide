@@ -2,6 +2,7 @@
 //! authority: every accepted invalidation requires a fresh scoped catalog read.
 use serde::Deserialize;
 const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
+/// Exact, also for a later daemon (#1190): it proves which daemon this is.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CatalogEventIdentity {
@@ -49,13 +50,14 @@ pub enum CatalogEventEffect {
     Agents(Box<super::PushedAgents>),
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 struct Interest {
     resource: String,
     workspace_name: serde_json::Value,
 }
+/// Fields this app does not know are a later daemon's, and are ignored (#1190).
 #[derive(Deserialize)]
-#[serde(tag = "type", deny_unknown_fields, rename_all_fields = "camelCase")]
+#[serde(tag = "type", rename_all_fields = "camelCase")]
 enum Frame {
     #[serde(rename = "hello")]
     Hello {
@@ -86,7 +88,8 @@ enum Frame {
         #[serde(deserialize_with = "required_nullable_sequence")]
         oldest_available_sequence: Option<u64>,
         current_sequence: u64,
-        reason: String,
+        #[serde(rename = "reason")]
+        _reason: String,
     },
     #[serde(rename = "pong")]
     Pong,
@@ -104,6 +107,50 @@ enum Frame {
         workspace_name: String,
         observation: serde_json::Value,
     },
+    /// An event of a later daemon. It may stand for any change, so the list
+    /// is read again; its place in the journal counts.
+    #[serde(untagged, rename_all = "camelCase")]
+    Later {
+        #[serde(rename = "type", deserialize_with = "later_type")]
+        _kind: String,
+        #[serde(default)]
+        sequence: Option<u64>,
+    },
+}
+/// What a daemon of this version sends. A type here that the lane does not
+/// take, or one with the wrong fields, still ends it.
+const TODAY: [&str; 25] = [
+    "hello",
+    "snapshot",
+    "sessions.changed",
+    "projects.changed",
+    "init.output",
+    "init.error",
+    "pong",
+    "action.complete",
+    "config.changed",
+    "terminals.changed",
+    "resource.changed",
+    "resource.observed",
+    "resource.interests-ack",
+    "interaction.receipt",
+    "snapshot-required",
+    "agent-status.changed",
+    "agent.turn-completed",
+    "fleet.changed",
+    "workspace.promotion-completed",
+    "workspace.added",
+    "workspace.removed",
+    "protocol.error",
+    "fleet.catalog",
+    "agents.changed",
+    "machines.registry",
+];
+fn later_type<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let kind = String::deserialize(deserializer)?;
+    (!TODAY.contains(&kind.as_str()))
+        .then_some(kind)
+        .ok_or_else(|| serde::de::Error::custom("a known type with the wrong fields"))
 }
 fn required_nullable_fleet<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -133,8 +180,7 @@ pub struct CatalogEvents {
     /// Subscribes after a cursor kept from an earlier lane on the same daemon.
     resumed: bool,
     /// What the daemon granted on this socket's upgrade (card #979). Pushed
-    /// frames are parsed only when granted; otherwise they retire the lane,
-    /// as any unknown frame does.
+    /// frames are parsed only when granted; otherwise they retire the lane.
     grant: super::PushGrant,
 }
 impl CatalogEvents {
@@ -234,6 +280,12 @@ impl CatalogEvents {
         match frame {
             Frame::Hello { .. } => Err(CatalogEventError::Frame),
             Frame::Pong => Ok(Unchanged),
+            Frame::Later { sequence, .. } => {
+                if let Some(sequence) = sequence {
+                    self.advance(sequence, false)?;
+                }
+                Ok(Invalidate)
+            }
             Frame::Observed { sequence } => {
                 let (_, gap) = self.advance(sequence, false)?;
                 Ok(if gap { Invalidate } else { Unchanged })
@@ -246,17 +298,7 @@ impl CatalogEvents {
                 cause_operation_id,
             } => {
                 let catalog = matches!(resource.as_str(), "workspace-catalog" | "fleet-catalog");
-                let valid_resource = catalog
-                    || matches!(
-                        resource.as_str(),
-                        "application-shell"
-                            | "terminal-runtime-inventory"
-                            | "workspace-files"
-                            | "workspace-changes"
-                            | "workspace-missions"
-                    );
-                if !valid_resource
-                    || revision > MAX_SEQUENCE
+                if revision > MAX_SEQUENCE
                     || !(workspace_name.is_null()
                         || workspace_name
                             .as_str()
@@ -362,12 +404,11 @@ impl CatalogEvents {
                 after_sequence,
                 oldest_available_sequence,
                 current_sequence,
-                reason,
+                ..
             } => {
                 if after_sequence > MAX_SEQUENCE
                     || current_sequence > MAX_SEQUENCE
                     || oldest_available_sequence.is_some_and(|s| s == 0 || s > MAX_SEQUENCE)
-                    || !matches!(reason.as_str(), "cursor-ahead" | "journal-gap")
                 {
                     return Err(CatalogEventError::Frame);
                 }
