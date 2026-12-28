@@ -107,6 +107,21 @@ describe("tmux cell widths", () => {
     expect(pane.width(GOOSE)).toBe(1);
   });
 
+  it("marks a width as known only after an answer of this server", async () => {
+    const widths = new TmuxCellWidths();
+    const pane = widths.reader(vi.fn());
+    const known = () => [GOOSE, WARNING].map((code) => pane.known![code]);
+    expect(known()).toEqual([2, 1]);
+    widths.connected("1", "1", server({ [GOOSE]: 1 }).send);
+    pane.width(GOOSE);
+    await settled();
+    expect(known()).toEqual([1 | 4, 1]);
+    widths.connected("1", "1", server().send);
+    expect(known()).toEqual([1, 1]);
+    widths.connected("2", "1", server().send);
+    expect(known()).toEqual([2, 1]);
+  });
+
   it("holds a bounded number of characters, whatever a program prints", async () => {
     const widths = new TmuxCellWidths();
     const pane = widths.reader(vi.fn());

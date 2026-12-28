@@ -26,6 +26,19 @@ describe("the parser joins characters as tmux does (#1157)", () => {
     ["a selector after a colour change", ["⚠", "\u001b[31m\ufe0f"], "⚠\ufe0f/2 @2"],
     ["a selector after a cursor move", ["⚠x", "\u001b[1;2H\ufe0f"], "⚠\ufe0f/2 @2"],
     ["a joined pair in three writes", ["👩", "\u200d", "💻"], "👩‍💻/2 @2"],
+    ["inserted characters", ["abc\r\u001b[4h─漢"], "─/1 漢/2 a/1 b/1 c/1 @3"],
+    ["a mark on an empty cell", ["\u001b[3G\u0301"], " \u0301/1 @2"],
+    [
+      "more marks than a cell holds",
+      [`a${"\u0301".repeat(20)}b`],
+      `a${"\u0301".repeat(15)}/1 b/1 @2`,
+    ],
+    [
+      "a joiner at the edge without autowrap",
+      ["\u001b[?7l\u001b[11Ga\u200d─é"],
+      // Only #1159's option keeps the cursor on the last column, as tmux does.
+      "a\u200d─/1 é/1 @12",
+    ],
     ["a skin tone", ["👍", "🏽"], "👍🏽/2 @2"],
     ["a skin tone that comes first", ["🏽👍"], "🏽👍/2 @2"],
     ["a tone does not join a letter", ["a🏽"], "a/1 🏽/2 @3"],
@@ -64,6 +77,44 @@ describe("the parser joins characters as tmux does (#1157)", () => {
       built.mockRestore();
       terminal.dispose();
     }
+  });
+
+  it("asks for a width only when it isn't known yet", async () => {
+    const known = new Uint8Array(0x10000);
+    known[0x4e00] = 2 | 4;
+    // Not known yet, whatever it says.
+    known[0x4e01] = 1;
+    const width = vi.fn(() => 2);
+    const terminal = new Terminal({
+      ...{ cols: 10, rows: 2, allowProposedApi: true },
+      tmuxCellWidths: { width, selectorAlwaysWide: true, known },
+    } as ConstructorParameters<typeof Terminal>[0]);
+    await new Promise<void>((done) => terminal.write("\u4e00\u4e01\u{20000}", done));
+    expect(width.mock.calls).toEqual([[0x4e01], [0x20000]]);
+    expect(terminal.buffer.active.cursorX).toBe(6);
+    terminal.dispose();
+  });
+
+  it("keeps the texts of many different joined characters apart", async () => {
+    const terminal = new Terminal({
+      ...{ cols: 100, rows: 40, allowProposedApi: true, tmuxCellWidths: GUESSED_CELL_WIDTHS },
+    } as ConstructorParameters<typeof Terminal>[0]);
+    // More than the parser shares, and each twice.
+    const texts = Array.from({ length: 1_500 }, (_, n) =>
+      String.fromCodePoint(0x61 + (n % 25), 0x300 + (Math.floor(n / 25) % 60), 0x300 + (n % 7)),
+    );
+    // The same letter with marks that differ in their high byte only.
+    texts.push("a\u0310", "a\u0610", "a\u0311", "a\u0611");
+    for (let round = 0; round < 2; round++)
+      await new Promise<void>((done) => terminal.write(`\x1b[H${texts.join("")}`, done));
+    const cells = texts.map((_, n) =>
+      terminal.buffer.active
+        .getLine(Math.floor(n / 100))!
+        .getCell(n % 100)!
+        .getChars(),
+    );
+    expect(cells).toEqual(texts);
+    terminal.dispose();
   });
 
   it("uses the widths and the option it was given", async () => {

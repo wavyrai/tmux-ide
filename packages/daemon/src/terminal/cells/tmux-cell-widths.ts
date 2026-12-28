@@ -13,6 +13,8 @@ export interface TmuxCellWidthReader {
   width(codepoint: number): number;
   /** tmux's variation-selector-always-wide: U+FE0F makes its character two cells wide. */
   readonly selectorAlwaysWide: boolean;
+  /** Widths that need no question, plus 4: the parser looks here before it calls `width`. */
+  readonly known?: Uint8Array;
 }
 
 /** Sends one command to the server and returns its reply lines. */
@@ -95,6 +97,10 @@ class Reader implements TmuxCellWidthReader {
     const value = this.shared.table[codepoint]!;
     if ((value & KNOWN) === 0) this.note(codepoint, this);
     return value & WIDTH;
+  }
+
+  get known(): Uint8Array {
+    return this.shared.table;
   }
 
   get selectorAlwaysWide(): boolean {

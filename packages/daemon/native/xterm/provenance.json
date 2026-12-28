@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "package": "@tmux-ide/xterm-headless",
-  "version": "6.0.0-tmuxide.3-local.13",
+  "version": "6.0.0-tmuxide.3-local.17",
   "repository": "https://github.com/wavyrai/xterm.js.git",
   "commit": "8f6d707f7c09410ae4f89ace7b6d1bfed5542428",
   "patch": "one-column.patch",
-  "patchSha256": "6ec01a3575ababb8b2b8b3fa0ea4a655ebece2bf3e7bae1cd465029a5447ccf0",
+  "patchSha256": "a5ee11386ac9f4be9d3da56e991972210ed7bd850e6df6b2cbe0db270d738790",
   "esbuild": "0.28.2"
 }
