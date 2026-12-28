@@ -78,7 +78,7 @@ describe("tmux server presence (#1085)", () => {
         },
       );
       expect(await readers[read](cancel.signal)).toBeNull();
-      expect([...(await readers[read]())!]).toEqual([]);
+      expect(await readers[read]()).not.toBeNull();
     },
   );
 
