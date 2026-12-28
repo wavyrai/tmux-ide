@@ -162,6 +162,40 @@ fn two_kinds_of_way_never_share_a_key() {
     assert_eq!(ssh, "ssh:box|");
 }
 
+/// One machine's proof, connection or refusal says nothing about the machine
+/// of the same name over another kind of way.
+#[test]
+fn two_kinds_of_way_with_the_same_address_share_nothing() {
+    let name = format!("m{}", uuid::Uuid::new_v4().simple());
+    let ways = || (ssh(&name), Route::stand_in(&name, 1, "{}"));
+    let (over_ssh, other) = ways();
+    assert_eq!(over_ssh.address(), other.address());
+    let one = "11111111-1111-4111-8111-111111111111";
+    let two = "22222222-2222-4222-8222-222222222222";
+    // What they proved, also for a source made later.
+    let first = CatalogSource::remote(over_ssh.clone(), None);
+    assert!(first.machine_answers_fixture(one));
+    let second = CatalogSource::remote(other.clone(), None);
+    assert_eq!(second.proven_machine(), None);
+    assert!(second.machine_answers_fixture(two));
+    let (ssh_again, other_again) = ways();
+    let proven = |way| CatalogSource::remote(way, None).proven_machine();
+    assert_eq!(proven(ssh_again).as_deref(), Some(one));
+    assert_eq!(proven(other_again).as_deref(), Some(two));
+    // The connection.
+    let (CatalogSource::Remote(first), CatalogSource::Remote(second)) = (&first, &second) else {
+        unreachable!()
+    };
+    assert!(!std::sync::Arc::ptr_eq(&first.route(), &second.route()));
+    // The refusal. Other tests let every parked machine try again.
+    let _alone =
+        (crate::tmux_ssh::TIMEOUTS.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = other.unsettled();
+    assert!(!super::super::machine_parked(&name));
+    let _ = over_ssh.unsettled();
+    assert!(super::super::machine_parked(&name));
+}
+
 #[test]
 fn another_way_reaches_its_daemon_and_refuses_a_different_one() {
     let one = "11111111-1111-4111-8111-111111111111";
