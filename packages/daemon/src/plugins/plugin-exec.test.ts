@@ -15,8 +15,8 @@ import { createServer as createNetServer } from "node:net";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-import { execFileSync } from "node:child_process";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync, type ChildProcess } from "node:child_process";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   darwinProfile,
   findOnPath,
@@ -507,6 +507,30 @@ describe("ide.exec running programs", () => {
     expect(result.signal).toBe("SIGKILL");
     expect(programs.running("tasks")).toBe(0);
     expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  live("kills a program that the first signal missed", async () => {
+    const programs = new PluginPrograms();
+    const running = runPluginExec(
+      { cmd: "sleep 30 & echo $!; wait", shell: true },
+      deps({ shell: true }, { track: (child) => trackOutput(child) }),
+    );
+    let sleeper = 0;
+    function trackOutput(child: ChildProcess) {
+      child.stdout!.once("data", (data: Buffer) => (sleeper = Number(data.toString())));
+      return programs.track("tasks", child);
+    }
+    await vi.waitFor(() => expect(sleeper).toBeGreaterThan(0), { timeout: 4_000 });
+    // A program that is being forked is not in the group yet: the first
+    // signal then reaches only the shell.
+    const kill = process.kill.bind(process);
+    const signal = vi.spyOn(process, "kill").mockImplementationOnce((pid, name) => {
+      return kill(Math.abs(pid), name);
+    });
+    onTestFinished(() => signal.mockRestore());
+    expect(programs.kill("tasks")).toBe(1);
+    expect((await running).signal).toBe("SIGKILL");
+    expect(() => kill(sleeper, 0)).toThrow();
   });
 
   live("kills only the programs a request started when asked to", async () => {
