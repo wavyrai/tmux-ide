@@ -13,6 +13,8 @@ const calls: string[][] = [];
 let failOn: ((args: string[]) => boolean) | null = null;
 let prefs = { resumeAgents: false };
 let liveSessions = "";
+/** What `savedSessions` lists: id, server start, creation time, mark and name. */
+let savedListing = "";
 
 vi.mock("@tmux-ide/tmux-bridge", async (original) => ({
   ...(await original<typeof import("@tmux-ide/tmux-bridge")>()),
@@ -20,6 +22,9 @@ vi.mock("@tmux-ide/tmux-bridge", async (original) => ({
     calls.push(args);
     if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
     if (args.includes("#{session_id} #{session_name}")) return liveSessions;
+    if (args.some((arg) => arg.includes("#{session_created}"))) return savedListing;
+    if (args.includes("#{session_id}\t#{start_time}\t#{session_name}"))
+      return savedListing.replace(/^(\S+)\t(\S+)\t.*\t(.+)$/gmu, "$1\t$2\t$3");
     if (args[0] === "list-sessions") return "";
     if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
     if (args[0] === "display-message") return "%1";
@@ -66,7 +71,7 @@ const fleet = (): FleetSnapshot => ({
             cwd: `/work/${name}`,
             command: "claude",
             agent: "claude",
-            agentSessionId: "0f3c9a2e-1111-4222-8333-944455556666",
+            agentSessionId: `0f3c9a2e-1111-4222-8333-944455556666-${name}`,
             agentState: null,
             title: "agent",
           },
@@ -92,6 +97,7 @@ beforeEach(() => {
   launched.length = 0;
   adopted.length = 0;
   failOn = null;
+  savedListing = "";
   liveSessions = "$1 api\n$2 web\n";
   prefs = { resumeAgents: false };
   dir = mkdtempSync(join(tmpdir(), "restore-fleet-"));
@@ -193,6 +199,115 @@ describe("restoreFleet", () => {
     const outcome = await restoreFleet({ from: file, snapshotOnly: true });
     expect(outcome.failed).toEqual(["api"]);
     expect(outcome.restored).toEqual(["web"]);
+  });
+
+  it("says so when something else takes a saved name during the restore", async () => {
+    failOn = (args) => {
+      if (args[0] !== "new-session" || !args.includes("api")) return false;
+      const now = Math.floor(Date.now() / 1000);
+      savedListing = `$9\t${now}\t${now}\t\tapi\n`;
+      return true;
+    };
+    const outcome = await restoreFleet({ from: file, snapshotOnly: true, finish: true });
+    expect(outcome).toMatchObject({ failed: ["api"], restored: ["web"] });
+    expect(outcome.others).toMatchObject([{ name: "api", id: "$9", freeName: "api-2" }]);
+    expect(outcome.problems).toEqual([expect.stringMatching(/session api .* not the saved one/u)]);
+    expect(calls.some((args) => args.join(" ").includes("kill-session"))).toBe(false);
+  });
+
+  it("knows the sessions the snapshot was taken of from ones made after it", async () => {
+    // The snapshot is of 09:00:00.900.
+    const saved = Date.parse("2026-11-10T09:00:00.000Z") / 1000;
+    writeFileSync(file, JSON.stringify({ ...fleet(), savedAt: "2026-11-10T09:00:00.900Z" }));
+    const others = async (started: number, created: number) => {
+      savedListing = `$1\t${started}\t${created}\t\tapi\n`;
+      failOn = (args) => args[0] === "new-session" && args.includes("api");
+      const outcome = await restoreFleet({ from: file, snapshotOnly: true, finish: true });
+      return outcome.others.map(({ name }) => name);
+    };
+    expect(await others(saved - 60, saved)).toEqual([]);
+    // Made after it, on the same server or on a new one.
+    expect(await others(saved - 60, saved + 1)).toEqual(["api"]);
+    expect(await others(saved + 2, saved + 2)).toEqual(["api"]);
+    // The new server may have started in the same second: in doubt, it is reported.
+    expect(await others(saved, saved)).toEqual(["api"]);
+  });
+
+  it("gives a session of a group its leader's windows instead of copies", async () => {
+    const snapshot = fleet();
+    for (const session of snapshot.sessions) session.group = "api";
+    writeFileSync(file, JSON.stringify(snapshot));
+    const outcome = await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
+    expect(outcome.restored).toEqual(["api", "web"]);
+    const joined = ["new-session", "-d", "-s", "web", "-t", "=api"];
+    expect(calls.map((args) => args.slice(0, joined.length))).toContainEqual(joined);
+    expect(resumes()).toHaveLength(1);
+
+    // When the first one can't be made, the next one gets the windows.
+    calls.length = 0;
+    failOn = (args) => args[0] === "new-session" && args.includes("api");
+    await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
+    expect(resumes()).toHaveLength(1);
+  });
+
+  it("starts no agent before every window is there, and marks a session at both ends", async () => {
+    const snapshot = fleet();
+    const [api] = snapshot.sessions;
+    api!.windows.push({ ...api!.windows[0]!, index: 1, active: false });
+    snapshot.sessions = [api!];
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
+    const at = (match: (args: string[]) => boolean) => calls.findIndex(match);
+    const typed = at((args) => args[0] === "send-keys");
+    expect(typed).toBeGreaterThan(at((args) => args[0] === "new-window"));
+    // The mark is in the command that makes the session, so none is ever without one.
+    const create = calls[at((args) => args[0] === "new-session")]!;
+    expect(create.slice(create.indexOf(";"))).toEqual([
+      ...[";", "set-option", "-t", "=api:", "@tmux_ide_restore"],
+      expect.stringMatching(new RegExp(`^[0-9a-f]{16}:${process.pid}-`, "u")),
+    ]);
+    expect(calls.at(-1)).toEqual([
+      ...["set-option", "-t", "$1:", "@tmux_ide_restore"],
+      expect.stringMatching(/^[0-9a-f]{16}:done$/u),
+    ]);
+  });
+
+  it("still makes a session whose name tmux can't address", async () => {
+    const snapshot = fleet();
+    snapshot.sessions[0]!.name = "a:b";
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file, snapshotOnly: true });
+    const create = calls.find((args) => args[0] === "new-session")!;
+    expect(create).toContain("a:b");
+    expect(create).not.toContain(";");
+  });
+
+  it("opens a conversation once when its window is linked into two sessions", async () => {
+    const snapshot = fleet();
+    for (const session of snapshot.sessions)
+      session.windows[0]!.panes[0]!.agentSessionId = "0f3c9a2e-1111-4222-8333-944455556666";
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
+    expect(resumes()).toHaveLength(1);
+  });
+
+  it("types each saved command once, or the agent's resume command in its place", async () => {
+    const snapshot = fleet();
+    for (const session of snapshot.sessions) session.windows[0]!.panes[1]!.command = "make watch;";
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({
+      ...{ from: file, snapshotOnly: true },
+      ...{ resumeAgents: true, runCommands: true },
+    });
+    const typed = calls.filter((args) => args[0] === "send-keys" && args.includes("-l"));
+    // `\\;` at the end of an argument is a `;` to tmux; a bare one would be lost.
+    expect(typed.map((args) => args.at(-1))).toEqual([
+      ...[expect.stringContaining("--resume"), "make watch\\;"],
+      ...[expect.stringContaining("--resume"), "make watch\\;"],
+    ]);
+    expect(calls.filter((args) => args[0] === "send-keys" && args.at(-1) === "Enter")).toHaveLength(
+      4,
+    );
   });
 
   it("refuses a missing or unreadable --from file", async () => {

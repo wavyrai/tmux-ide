@@ -354,7 +354,8 @@ describe("a program that prints the end of an ordinary reply", () => {
   it("closes the channel once for a hook that never returns, and does not try again", async () => {
     BlindChannel.blind = true;
     const first = await open();
-    tmux("set-hook", "-g", "after-capture-pane", "run-shell 'sleep 1000'");
+    // Longer than this test may take. The server ends only when the hook has.
+    tmux("set-hook", "-g", "after-capture-pane", "run-shell 'sleep 70'");
     const from = performance.now();
     expect(first.subscription.requestStreamCut!(1_000)).toBe(true);
     await vi.waitFor(() => expect(exits).toHaveLength(1), { timeout: 10_000, interval: 10 });

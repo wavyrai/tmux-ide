@@ -301,7 +301,7 @@ ${bold("Usage:")}
   ${cyan("tmux-ide daemon restart")}     ${dim("Reset the daemon runtime; preserve its process and tmux sessions")}
   ${cyan("tmux-ide daemon info")} [--json] ${dim("Daemon identity, supervisor and actual log destination (credential-free)")}
   ${cyan("tmux-ide restart")}            ${dim("Stop and relaunch the IDE session")}
-  ${cyan("tmux-ide restore")} [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]
+  ${cyan("tmux-ide restore")} [--from FILE] [--socket-path PATH|--socket-name NAME] [--dry-run] [--run-commands] [--resume-agents] [--json]
                               ${dim("Rebuild the fleet from the last snapshot after a tmux crash")}
                               ${dim("(--resume-agents resumes Claude Code, Codex, opencode and Cursor sessions by their captured ids, Copilot by a self-reported id)")}
   ${cyan("tmux-ide open")} [url|file.md]  ${dim("Open a URL in terminal-browser, or a Markdown file in a reader pane")}
@@ -799,9 +799,10 @@ try {
   if (
     (values["socket-name"] !== undefined || values["socket-path"] !== undefined) &&
     command !== "servers" &&
+    command !== "restore" &&
     !(command === "team" && ["assign", "unassign"].includes(positionals[1] ?? ""))
   )
-    throw new IdeError("Socket selector flags require servers add or team assign/unassign", {
+    throw new IdeError("Socket selector flags require servers, restore or team assign/unassign", {
       code: "USAGE",
       exitCode: 2,
     });
@@ -1095,6 +1096,13 @@ try {
         runCommands: values["run-commands"] === true,
         resumeAgents: values["resume-agents"] === true,
         from: values.from,
+        socket:
+          values["socket-path"] || values["socket-name"]
+            ? (await import("../packages/daemon/src/tmux-upgrade/io.ts")).targetSocket({
+                socketPath: values["socket-path"],
+                socketName: values["socket-name"],
+              })
+            : undefined,
       });
       break;
 

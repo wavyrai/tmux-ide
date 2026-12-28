@@ -54,6 +54,7 @@ resource bounds and evidence requirements.
 - Live tests require their declared tmux/native prerequisites; a skipped platform case is not a qualification pass.
 - The daemon's live tests run on the tmux we ship: this checkout's own build in `packages/daemon/dist/native/tmux`. The first and the last line of a run name the version. `TMUX_IDE_LIVE_TMUX=/path/to/tmux` or `=stock` chooses another one.
 - `pnpm --dir packages/daemon run test:live-stock` runs the live tests that depend on tmux's own behavior on an upstream tmux. CI does this with 3.8a.
+- The live tests of `servers upgrade` need both: ours, and an upstream one to move from (`TMUX_IDE_TEST_STOCK_TMUX`, else the first on PATH). Without both they are skipped; in CI they fail.
 - `pnpm docs:build` builds the docs preview app.
 
 Run a focused Vitest test from its owning package so that its configuration and
