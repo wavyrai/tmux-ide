@@ -70,8 +70,8 @@ pub(super) enum Header {
 }
 pub(super) fn header(home: f32) -> Header {
     match home {
-        600.0.. => Header::Whole,
-        430.0..600. => Header::Short,
+        620.0.. => Header::Whole,
+        430.0..620. => Header::Short,
         _ => Header::Icons,
     }
 }

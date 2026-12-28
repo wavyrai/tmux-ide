@@ -65,10 +65,16 @@ impl Render for GlassTooltip {
                 card.debug_selector(|| "tmux-full-text-tooltip".into())
                     .max_w(width)
             })
-            .child(div().min_w_0().child(self.text.clone()))
+            .child(
+                div()
+                    .debug_selector(|| "tooltip-words".into())
+                    .min_w_0()
+                    .child(self.text.clone()),
+            )
             .when_some(self.keystroke.clone(), |card, keystroke| {
                 card.child(
                     div()
+                        .debug_selector(|| "tooltip-key".into())
                         .typeset(typography::BADGE)
                         .text_color(theme.text_muted)
                         .child(keystroke),

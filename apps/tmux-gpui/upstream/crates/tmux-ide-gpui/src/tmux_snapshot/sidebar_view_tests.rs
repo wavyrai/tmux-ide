@@ -3,6 +3,7 @@
 //! publication alone must not render it again, and an assistive client must
 //! read the tree it reads on main.
 #![allow(clippy::unwrap_used)]
+use super::{digest, row_hash, sidebar};
 use crate::tmux_snapshot::{SnapshotView, agent_spinner, browser, fit_test_support};
 use core::prelude::v1::test;
 use gpui::*;
@@ -228,6 +229,23 @@ fn each_sidebar_input_changes_the_key(cx: &mut TestAppContext) {
         cx.update(|_, cx| snapshot.update(cx, |view, _| change(view)));
         assert_ne!(key(cx), before, "{name} does not change the sidebar key");
     }
+}
+
+/// A row's indent is part of what the sidebar's paint is kept under.
+#[test]
+fn a_rows_indent_changes_the_key() {
+    let key = |row: &sidebar::Row| digest(|hash| row_hash(row, hash));
+    let row = sidebar::Row::default();
+    let nested = sidebar::Row {
+        nested: !row.nested,
+        ..sidebar::Row::default()
+    };
+    let spaced = sidebar::Row {
+        spaced: !row.spaced,
+        ..sidebar::Row::default()
+    };
+    assert_ne!(key(&row), key(&nested));
+    assert_ne!(key(&row), key(&spaced));
 }
 
 /// The window's accessibility tree as an outline, in the order an assistive

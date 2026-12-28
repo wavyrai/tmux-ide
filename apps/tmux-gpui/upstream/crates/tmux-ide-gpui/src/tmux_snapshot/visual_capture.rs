@@ -693,7 +693,9 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     } else {
         (width, height)
     };
-    // `+h<N>`: the window N pt high (#1028).
+    // `+w<N>` and `+h<N>`: the window N pt wide, N pt high (#1028).
+    let wide = (extras.iter()).find_map(|extra| extra.strip_prefix('w')?.parse::<f32>().ok());
+    let width = wide.unwrap_or(width);
     let high = (extras.iter()).find_map(|extra| extra.strip_prefix('h')?.parse::<f32>().ok());
     let (height, owner_height) = (high.unwrap_or(height), high.unwrap_or(OWNER_HEIGHT));
     // `+home-empty` is Home with a live catalog and no sessions, `+home-error`
