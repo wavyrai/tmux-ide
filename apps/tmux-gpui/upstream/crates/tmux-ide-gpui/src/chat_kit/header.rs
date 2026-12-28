@@ -119,6 +119,9 @@ pub(crate) fn meta_row(
     row.children(meter(vm, theme))
 }
 
+/// The machine chip with room for its icon and a few letters.
+const MACHINE_MIN: f32 = 72.;
+
 /// The agent, machine and login chips, in that order. The machine shows only
 /// for a remote chat or with more than one machine connected.
 fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
@@ -129,10 +132,24 @@ fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
             .into_any_element(),
     ];
     if vm.shows_machine() {
+        let name = vm.machine.name.clone();
         chips.push(
             style::chip(theme)
+                .id("chat-machine")
+                .debug_selector(|| "chat-machine".into())
+                // The one part of the row that gives way: its name can have
+                // any length, and the tooltip has it whole.
+                .flex_shrink_1()
+                .min_w(px(MACHINE_MIN))
                 .child(style::icon(machine_icon(vm), 12., theme.text_muted))
-                .child(vm.machine.name.clone())
+                .child(
+                    div()
+                        .debug_selector(|| "chat-machine-name".into())
+                        .min_w_0()
+                        .truncate()
+                        .child(name.clone()),
+                )
+                .tooltip(move |_, cx| style::tooltip(name.clone(), cx))
                 .into_any_element(),
         );
     }
