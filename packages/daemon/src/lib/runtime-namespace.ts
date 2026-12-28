@@ -9,6 +9,7 @@
 import { homedir } from "node:os";
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { tmuxArguments } from "@tmux-ide/tmux-bridge";
 import { resolveDevelopmentInstance, type DevelopmentInstance } from "./development-instance.ts";
 import { captureUnixSocketIdentity } from "./unix-socket-authority.ts";
 
@@ -419,13 +420,13 @@ export const runtimeTmuxEnvironment = (): NodeJS.ProcessEnv =>
 /** Direct legacy tmux adapters must explicitly carry the resolved socket in development. */
 export function runtimeTmuxArgs(args: readonly string[]): string[] {
   const namespace = resolveRuntimeNamespace();
-  if (!namespace.development) return [...(plainTmuxTarget()?.args ?? []), ...args];
+  if (!namespace.development) return [...(plainTmuxTarget()?.args ?? []), ...tmuxArguments(args)];
   // This adapter accepts a command plus command-local options, not global flags.
   // In particular capture-pane -S is valid, while global -f/-S/-L are not.
   if (!args[0] || args[0].startsWith("-"))
     throw new Error("Conflicting development tmux global options");
   if (namespace.tmuxSocket.kind !== "path") throw new Error("Missing development tmux socket");
-  return ["-S", namespace.tmuxSocket.path, ...args];
+  return ["-S", namespace.tmuxSocket.path, ...tmuxArguments(args)];
 }
 
 /** Validate concrete file/asset destinations too, including existing symlink leaves. */

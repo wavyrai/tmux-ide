@@ -95,12 +95,14 @@ var init_errors = __esm({
 });
 
 // packages/tmux-bridge/src/literal-argument.ts
-function literalArgument(text2) {
-  return text2.endsWith(";") ? `${text2.slice(0, -1)}\\;` : text2;
-}
+var separatesCommands, tmuxArguments;
 var init_literal_argument = __esm({
   "packages/tmux-bridge/src/literal-argument.ts"() {
     "use strict";
+    separatesCommands = (args, index) => args[index] === ";" && (args[index - 1] !== "--" || args[index - 2] === "--");
+    tmuxArguments = (args) => args.map(
+      (arg, index) => arg.endsWith(";") && !separatesCommands(args, index) ? `${arg.slice(0, -1)}\\;` : arg
+    );
   }
 });
 
@@ -164,7 +166,7 @@ function runTmuxBinary(executable, args, options = {}) {
     env: sanitizeTmuxClientEnvironment(options.env ?? process.env)
   };
   try {
-    return _executor(executable, args, execOptions);
+    return _executor(executable, tmuxArguments(args), execOptions);
   } catch (error) {
     throw classifyTmuxError(error);
   }
@@ -176,7 +178,7 @@ function runTmuxBinaryAsync(executable, args, options = {}) {
   return new Promise((resolve48, reject4) => {
     execFile(
       executable,
-      args,
+      tmuxArguments(args),
       {
         windowsHide: true,
         ...options,
@@ -224,6 +226,7 @@ var init_runner = __esm({
   "packages/tmux-bridge/src/runner.ts"() {
     "use strict";
     init_errors();
+    init_literal_argument();
     DEBUG = process.env.TMUX_IDE_DEBUG === "1";
     SESSION_NOT_FOUND_PATTERNS = [
       "can't find session",
@@ -396,12 +399,12 @@ function splitPane(targetPane, direction, cwd, percent) {
   ).trim();
 }
 function sendLiteral(targetPane, text2) {
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", literalArgument(text2)], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2], { stdio: "inherit" });
   runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
 }
 function sendKeys(targetPane, text2, options = {}) {
   const { enter = true } = options;
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", literalArgument(text2)], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2], { stdio: "inherit" });
   if (enter) {
     runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
   }
@@ -438,7 +441,6 @@ function setWindowOption(targetPane, option, value) {
 var init_panes = __esm({
   "packages/tmux-bridge/src/panes.ts"() {
     "use strict";
-    init_literal_argument();
     init_runner();
   }
 });
@@ -587,7 +589,6 @@ __export(src_exports, {
   isProcessAlive: () => isProcessAlive,
   killSession: () => killSession,
   listPanes: () => listPanes,
-  literalArgument: () => literalArgument,
   resolveTarget: () => resolveTarget,
   runSessionCommand: () => runSessionCommand,
   runTmux: () => runTmux,
@@ -597,6 +598,7 @@ __export(src_exports, {
   selectPane: () => selectPane,
   sendKeys: () => sendKeys,
   sendLiteral: () => sendLiteral,
+  separatesCommands: () => separatesCommands,
   setPaneOption: () => setPaneOption,
   setPaneTitle: () => setPaneTitle,
   setSessionEnvironment: () => setSessionEnvironment,
@@ -604,7 +606,8 @@ __export(src_exports, {
   setWindowOption: () => setWindowOption,
   splitPane: () => splitPane,
   startSessionMonitor: () => startSessionMonitor,
-  stopSessionMonitor: () => stopSessionMonitor
+  stopSessionMonitor: () => stopSessionMonitor,
+  tmuxArguments: () => tmuxArguments
 });
 var init_src = __esm({
   "packages/tmux-bridge/src/index.ts"() {
@@ -1047,11 +1050,11 @@ function plainTmuxTarget(source = process.env) {
 }
 function runtimeTmuxArgs(args) {
   const namespace = resolveRuntimeNamespace();
-  if (!namespace.development) return [...plainTmuxTarget()?.args ?? [], ...args];
+  if (!namespace.development) return [...plainTmuxTarget()?.args ?? [], ...tmuxArguments(args)];
   if (!args[0] || args[0].startsWith("-"))
     throw new Error("Conflicting development tmux global options");
   if (namespace.tmuxSocket.kind !== "path") throw new Error("Missing development tmux socket");
-  return ["-S", namespace.tmuxSocket.path, ...args];
+  return ["-S", namespace.tmuxSocket.path, ...tmuxArguments(args)];
 }
 function runtimeOwnedPath(path2) {
   const namespace = resolveRuntimeNamespace();
@@ -1071,6 +1074,7 @@ var RUNTIME_MODE_ENV, STATE_HOME_ENV, REGISTRY_DIR_ENV, DAEMON_INFO_DIR_ENV, TMU
 var init_runtime_namespace = __esm({
   "packages/daemon/src/lib/runtime-namespace.ts"() {
     "use strict";
+    init_src();
     init_development_instance();
     init_unix_socket_authority();
     RUNTIME_MODE_ENV = "TMUX_IDE_RUNTIME_MODE";
@@ -19472,7 +19476,7 @@ function readOwn(run, scope2, option) {
   return readTmux(run, ["show-options", "-qv", ...scope2, option]).replace(/\n$/u, "");
 }
 function write(run, scope2, option, value) {
-  run(["set-option", ...scope2, option, value.replace(/;$/u, "\\;")]);
+  run(["set-option", ...scope2, option, value]);
 }
 function unset2(run, scope2, option) {
   run(["set-option", "-u", ...scope2, option]);
@@ -22120,10 +22124,10 @@ function paneNoInputMessage(paneId) {
   return noInputMessage(own2?.slice(paneId.length + 1));
 }
 function sendText(session, paneId, text2) {
-  tmux3("send-keys", "-t", paneId, "-l", "--", literalArgument(text2));
+  tmux3("send-keys", "-t", paneId, "-l", "--", text2);
 }
 function sendLiteralToPane(_session, paneId, text2) {
-  tmux3("send-keys", "-t", paneId, "-l", "--", literalArgument(text2));
+  tmux3("send-keys", "-t", paneId, "-l", "--", text2);
 }
 function sendEnterToPane(_session, paneId) {
   tmux3("send-keys", "-t", paneId, "Enter");
@@ -22134,7 +22138,7 @@ function sleepMs(ms) {
 function sendCommand(session, paneId, command4) {
   const status2 = getPaneBusyStatus(session, paneId);
   try {
-    tmux3("send-keys", "-t", paneId, "-l", "--", literalArgument(command4));
+    tmux3("send-keys", "-t", paneId, "-l", "--", command4);
   } catch {
     return false;
   }
@@ -22158,7 +22162,6 @@ var init_pane_comms = __esm({
     "use strict";
     init_pane_no_input();
     init_runtime_namespace();
-    init_src();
     _executor2 = (cmd, args, options) => execFileSync13(cmd, args, { encoding: "utf-8", ...options }).toString();
     SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
   }
@@ -22982,7 +22985,7 @@ function boundedTmuxRead(executable, args, options) {
     let escalation = null;
     const child = execFile4(
       executable,
-      [...args],
+      tmuxArguments(args),
       {
         encoding: "utf8",
         env: withBundledTmuxResources(executable, options.env),
@@ -23044,6 +23047,7 @@ var BOUNDED_TMUX_KILL_GRACE_MS, FAILURE_STDOUT_CHARS, FAILURE_STDERR_CHARS;
 var init_bounded_tmux_read = __esm({
   "packages/daemon/src/lib/bounded-tmux-read.ts"() {
     "use strict";
+    init_src();
     init_bundled_tmux();
     BOUNDED_TMUX_KILL_GRACE_MS = 250;
     FAILURE_STDOUT_CHARS = 2100;
@@ -42603,13 +42607,13 @@ var init_owned_native_interaction_bindings = __esm({
 });
 
 // packages/daemon/src/lib/tmux-command-line.ts
-var separates, tmuxCommandLine;
+var tmuxCommandLine;
 var init_tmux_command_line = __esm({
   "packages/daemon/src/lib/tmux-command-line.ts"() {
     "use strict";
+    init_src();
     init_tmux_word();
-    separates = (args, index) => args[index] === ";" && (args[index - 1] !== "--" || args[index - 2] === "--");
-    tmuxCommandLine = (args) => args.map((arg, index) => separates(args, index) ? arg : quotedTmuxWord(arg)).join(" ");
+    tmuxCommandLine = (args) => args.map((arg, index) => separatesCommands(args, index) ? arg : quotedTmuxWord(arg)).join(" ");
   }
 });
 
@@ -48358,6 +48362,7 @@ var init_control_channel = __esm({
   "packages/daemon/src/terminal/mirror/control-channel.ts"() {
     "use strict";
     init_text_reply_end();
+    init_src();
     init_bundled_tmux();
     init_shell();
     init_src2();
@@ -49189,7 +49194,7 @@ var init_control_channel = __esm({
         } catch (error) {
           return Promise.reject(error);
         }
-        const proc = spawn8(this.opts.executable ?? "tmux", args, {
+        const proc = spawn8(this.opts.executable ?? "tmux", tmuxArguments(args), {
           stdio: ["pipe", "pipe", "pipe"],
           env: withBundledTmuxResources(this.opts.executable, { ...process.env, TMUX: "" })
         });
@@ -120309,7 +120314,7 @@ __export(restore_exports, {
   restoreFleet: () => restoreFleet,
   restorePrefs: () => restorePrefs
 });
-import { mkdirSync as mkdirSync40 } from "node:fs";
+import { accessSync as accessSync13, constants as constants25, mkdirSync as mkdirSync40, statSync as statSync34 } from "node:fs";
 import { dirname as dirname56 } from "node:path";
 function buildRestorePlan(snapshot2, liveSessionNames, ideProjects = /* @__PURE__ */ new Map()) {
   const live = new Set(liveSessionNames);
@@ -120451,12 +120456,22 @@ function rebuildWindow(session, window2, windowId, windowCwd, { runCommands, res
     if (resumeCmd) opened.add(resumeCmd);
     const command4 = resumeCmd ?? (runCommands ? pane.command : null);
     if (!command4) return [];
+    const cwd = pane.cwd || windowCwd;
     return () => attempt(`did not start ${command4} in pane ${pane.index}`, () => {
-      runTmux(["send-keys", "-t", paneId, "-l", "--", literalArgument(command4)]);
+      if (!canEnter(cwd)) throw new Error(`its folder ${cwd} can't be opened`);
+      runTmux(["send-keys", "-t", paneId, "-l", "--", command4]);
       runTmux(["send-keys", "-t", paneId, "Enter"]);
       if (resumeCmd) resumed.push(pane.title || paneId);
     });
   });
+}
+function canEnter(folder) {
+  try {
+    accessSync13(folder, constants25.X_OK);
+    return statSync34(folder).isDirectory();
+  } catch {
+    return false;
+  }
 }
 function splitAfter(paneId, windowId, cwd) {
   const args = ["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", paneId, "-c", cwd];
@@ -121891,7 +121906,7 @@ __export(doctor_exports, {
   workspaceConfigRow: () => workspaceConfigRow
 });
 import { execSync as execSync3, execFileSync as execFileSync28 } from "node:child_process";
-import { accessSync as accessSync13, constants as constants25, existsSync as existsSync47, mkdtempSync as mkdtempSync2, realpathSync as realpathSync39, rmSync as rmSync11 } from "node:fs";
+import { accessSync as accessSync14, constants as constants26, existsSync as existsSync47, mkdtempSync as mkdtempSync2, realpathSync as realpathSync39, rmSync as rmSync11 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { delimiter as delimiter7, resolve as resolve42, dirname as dirname59, join as join78 } from "node:path";
 import { fileURLToPath as fileURLToPath14 } from "node:url";
@@ -122136,7 +122151,7 @@ function firstOnPath(name) {
     if (!directory2) continue;
     const candidate = join78(directory2, name);
     try {
-      accessSync13(candidate, constants25.X_OK);
+      accessSync14(candidate, constants26.X_OK);
       return realpathSync39(candidate);
     } catch {
     }
@@ -122383,7 +122398,7 @@ async function doctor({
       }
       let writable = false;
       try {
-        accessSync13(probe, constants25.W_OK);
+        accessSync14(probe, constants26.W_OK);
         writable = true;
       } catch {
       }
@@ -124295,7 +124310,7 @@ var machines_exports = {};
 __export(machines_exports, {
   machines: () => machines
 });
-import { readFileSync as readFileSync50, statSync as statSync34 } from "node:fs";
+import { readFileSync as readFileSync50, statSync as statSync35 } from "node:fs";
 import { randomUUID as randomUUID57 } from "node:crypto";
 async function machines(command4, argument, options) {
   const current = loadSavedMachines();
@@ -124372,7 +124387,7 @@ async function machines(command4, argument, options) {
   }
   let incoming;
   if (command4 === "import" && argument) {
-    if (statSync34(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
+    if (statSync35(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
     incoming = SavedMachineRegistrySchema.parse(JSON.parse(readFileSync50(argument, "utf8")));
   } else if (command4 === "add" && argument) {
     const existing = current.machines.find((machine) => machine.sshTarget === argument);
@@ -125644,7 +125659,7 @@ import {
   openSync as openSync18,
   readFileSync as readFileSync51,
   readSync as readSync8,
-  statSync as statSync35,
+  statSync as statSync36,
   writeFileSync as writeFileSync36
 } from "node:fs";
 import { basename as basename30, join as join80 } from "node:path";
@@ -125822,12 +125837,12 @@ ${LUA_USAGE}`, 2);
   }
 }
 async function followLog(path2, plugin, io) {
-  let offset2 = existsSync48(path2) ? statSync35(path2).size : 0;
+  let offset2 = existsSync48(path2) ? statSync36(path2).size : 0;
   let pending = "";
   for (; ; ) {
     await io.sleep(500);
     if (!existsSync48(path2)) continue;
-    const size2 = statSync35(path2).size;
+    const size2 = statSync36(path2).size;
     if (size2 < offset2) offset2 = 0;
     if (size2 === offset2) continue;
     const fd = openSync18(path2, "r");
@@ -126770,12 +126785,12 @@ import {
   readFileSync as readFileSync52,
   readdirSync as readdirSync18,
   renameSync as renameSync28,
-  statSync as statSync36,
+  statSync as statSync37,
   copyFileSync as copyFileSync3,
   unlinkSync as unlinkSync12,
   writeFileSync as writeFileSync37,
-  accessSync as accessSync14,
-  constants as constants26
+  accessSync as accessSync15,
+  constants as constants27
 } from "node:fs";
 import { basename as basename31, delimiter as delimiter8, dirname as dirname62, join as join81 } from "node:path";
 function isOptOut(value) {
@@ -126825,8 +126840,8 @@ function agentTeamsPaths() {
 function claudeOnPath2(path2 = process.env.PATH ?? "") {
   return path2.split(delimiter8).filter(Boolean).some((dir) => {
     try {
-      accessSync14(join81(dir, "claude"), constants26.X_OK);
-      return statSync36(join81(dir, "claude")).isFile();
+      accessSync15(join81(dir, "claude"), constants27.X_OK);
+      return statSync37(join81(dir, "claude")).isFile();
     } catch {
       return false;
     }
@@ -126871,7 +126886,7 @@ function writeSettings(path2, settings, exists) {
   try {
     writeFileSync37(temporary, `${JSON.stringify(settings, null, 2)}
 `, { mode: 384 });
-    if (exists) chmodSync10(temporary, statSync36(path2).mode & 511);
+    if (exists) chmodSync10(temporary, statSync37(path2).mode & 511);
     renameSync28(temporary, path2);
   } catch (error) {
     try {
@@ -127987,7 +128002,7 @@ var init_chat_viewer = __esm({
 
 // packages/daemon/src/lib/local-access-token.ts
 import { randomBytes as randomBytes17 } from "node:crypto";
-import { closeSync as closeSync19, constants as constants27, fchmodSync as fchmodSync2, mkdirSync as mkdirSync45, openSync as openSync19, writeSync as writeSync6 } from "node:fs";
+import { closeSync as closeSync19, constants as constants28, fchmodSync as fchmodSync2, mkdirSync as mkdirSync45, openSync as openSync19, writeSync as writeSync6 } from "node:fs";
 import { dirname as dirname67, join as join86 } from "node:path";
 function generateAccessToken() {
   return randomBytes17(32).toString("base64url");
@@ -127999,7 +128014,7 @@ function writeAccessTokenFile(path2, token2) {
   mkdirSync45(dirname67(path2), { recursive: true, mode: 448 });
   const fd = openSync19(
     path2,
-    constants27.O_WRONLY | constants27.O_CREAT | constants27.O_TRUNC | constants27.O_NOFOLLOW,
+    constants28.O_WRONLY | constants28.O_CREAT | constants28.O_TRUNC | constants28.O_NOFOLLOW,
     384
   );
   try {
@@ -128790,7 +128805,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
         tuiBin: process.env.TMUX_IDE_TUI_BIN
       })
     );
-    execFileSync36("tmux", hostCreateArgv({ cwd, commandLine }), { stdio: "ignore" });
+    execFileSync36("tmux", tmuxArguments(hostCreateArgv({ cwd, commandLine })), { stdio: "ignore" });
   }
   for (const args of hostSetupArgvs()) execFileSync36("tmux", args, { stdio: "ignore" });
   const rootBindings = execFileSync36("tmux", hostRootBindingsArgv(), {
@@ -129527,7 +129542,7 @@ try {
       break;
     }
     case "events": {
-      const { readFileSync: readFileSync55, existsSync: existsSync52, statSync: statSync37, openSync: openSync20, readSync: readSync9, closeSync: closeSync20 } = await import("node:fs");
+      const { readFileSync: readFileSync55, existsSync: existsSync52, statSync: statSync38, openSync: openSync20, readSync: readSync9, closeSync: closeSync20 } = await import("node:fs");
       const { eventsPath: eventsPath2, formatEventLine: formatEventLine2 } = await Promise.resolve().then(() => (init_events(), events_exports));
       const path2 = eventsPath2();
       const paintStatus = (status2, text2) => {
@@ -129574,12 +129589,12 @@ try {
       const allLines = readFileSync55(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
       for (const line of allLines.slice(-50)) printLine(line);
       if (!values.follow) break;
-      let offset2 = statSync37(path2).size;
+      let offset2 = statSync38(path2).size;
       let leftover = "";
       const timer = setInterval(() => {
         let size2;
         try {
-          size2 = statSync37(path2).size;
+          size2 = statSync38(path2).size;
         } catch {
           return;
         }
@@ -129959,7 +129974,7 @@ install failed: ${e.message}`);
           ...position,
           ...buildMenu2(sessions, getAppConfig2().theme, getUpdateStatus2())
         ];
-        execFileSync36("tmux", args, { stdio: "ignore", timeout: 2e3 });
+        execFileSync36("tmux", tmuxArguments(args), { stdio: "ignore", timeout: 2e3 });
       } catch {
       }
       break;

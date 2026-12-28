@@ -1,5 +1,5 @@
 export { TmuxError } from "./errors.ts";
-export { literalArgument } from "./literal-argument.ts";
+export { separatesCommands, tmuxArguments } from "./literal-argument.ts";
 export {
   runTmux,
   configureTmuxClientResolver,

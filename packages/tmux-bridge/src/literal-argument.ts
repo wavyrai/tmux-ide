@@ -1,8 +1,17 @@
 /**
- * Text as one argument of a tmux client. A `;` that ends an argument ends the
- * command for tmux, and is gone; `\\;` at the end is a `;` to it. For arguments
- * given to the tmux program only: a command line that tmux parses has quotes.
+ * A lone `;` separates two tmux commands. Right after the `--` that ends the
+ * options it is somebody's text; a second `--` there is itself the text.
  */
-export function literalArgument(text: string): string {
-  return text.endsWith(";") ? `${text.slice(0, -1)}\\;` : text;
-}
+export const separatesCommands = (args: readonly string[], index: number): boolean =>
+  args[index] === ";" && (args[index - 1] !== "--" || args[index - 2] === "--");
+
+/**
+ * Arguments for the tmux program. It takes a `;` that ends one, such as a
+ * folder or a name, for the end of the command: the `;` is gone, and tmux works
+ * in another folder or on another session. `\\;` at the end is a `;` to it.
+ * What starts tmux does this, once, so its callers pass plain text.
+ */
+export const tmuxArguments = (args: readonly string[]): string[] =>
+  args.map((arg, index) =>
+    arg.endsWith(";") && !separatesCommands(args, index) ? `${arg.slice(0, -1)}\\;` : arg,
+  );

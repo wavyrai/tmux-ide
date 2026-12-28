@@ -24,9 +24,9 @@
  * are PURE (unit-tested); {@link restore} is the thin io wrapper that reads the
  * snapshot + registry + live tmux + config, then executes the plan.
  */
-import { mkdirSync } from "node:fs";
+import { accessSync, constants, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { literalArgument, runTmux } from "@tmux-ide/tmux-bridge";
+import { runTmux } from "@tmux-ide/tmux-bridge";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
 import { listProjects } from "./lib/project-registry.ts";
@@ -400,13 +400,26 @@ function rebuildWindow(
     if (resumeCmd) opened.add(resumeCmd);
     const command = resumeCmd ?? (runCommands ? pane.command : null);
     if (!command) return [];
+    const cwd = pane.cwd || windowCwd;
     return () =>
       attempt(`did not start ${command} in pane ${pane.index}`, () => {
-        runTmux(["send-keys", "-t", paneId, "-l", "--", literalArgument(command)]);
+        // tmux opened the pane in the home folder instead: no place for this command.
+        if (!canEnter(cwd)) throw new Error(`its folder ${cwd} can't be opened`);
+        runTmux(["send-keys", "-t", paneId, "-l", "--", command]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
         if (resumeCmd) resumed.push(pane.title || paneId);
       });
   });
+}
+
+/** Whether a program can start in this folder. */
+function canEnter(folder: string): boolean {
+  try {
+    accessSync(folder, constants.X_OK);
+    return statSync(folder).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** Splits below `paneId`; when that pane got too small, evens the window out first. */

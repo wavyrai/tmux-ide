@@ -1,4 +1,5 @@
 import { TEXT_REPLY_STUCK, TextReplyEnd, watchTextReplyEnd } from "./text-reply-end.ts";
+import { tmuxArguments } from "@tmux-ide/tmux-bridge";
 import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
 /**
  * The MirrorService's tmux control-mode channel (m43 card 1).
@@ -1465,7 +1466,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
     } catch (error) {
       return Promise.reject(error);
     }
-    const proc = spawn(this.opts.executable ?? "tmux", args, {
+    const proc = spawn(this.opts.executable ?? "tmux", tmuxArguments(args), {
       stdio: ["pipe", "pipe", "pipe"],
       env: withBundledTmuxResources(this.opts.executable, { ...process.env, TMUX: "" }),
     });
