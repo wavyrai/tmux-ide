@@ -47553,8 +47553,10 @@ var init_mirror_service = __esm({
                 if (this.channelSessions.has(channel)) this.invalidateRegisteredWindows();
               },
               onSessionRenamed: () => {
-                if (this.channelSessions.has(channel))
-                  for (const listener of this.sessionRenamedListeners) listener(session);
+                const active3 = this.channels.get(session);
+                if (active3?.channel !== channel) return;
+                for (const listener of this.sessionRenamedListeners) listener(session);
+                this.retire(session, active3);
               },
               ownedViewer,
               createIo: (handlers) => this.opts.createIo?.(session, handlers) ?? new MirrorControlChannel({
@@ -73684,7 +73686,7 @@ var init_registry2 = __esm({
           this.#sessions.get(session)?.noteControlExit();
         });
         this.#stopRenameObserver = this.#mirror.onSessionRenamed((session) => {
-          void this.retireSession(session).catch(() => void 0);
+          void this.retireSession(session, "renamed").catch(() => void 0);
         });
       }
       connect(session, surface, clientId) {
@@ -73829,9 +73831,10 @@ var init_registry2 = __esm({
         return this.#mirror.setRegisteredWindowReader(reader);
       }
       /** Retire one no-longer-registered session without disturbing siblings. */
-      async retireSession(session) {
+      async retireSession(session, cause = "gone") {
         const runtime = this.#sessions.get(session);
         if (!runtime) return;
+        runtime.dropCause = cause;
         this.#sessions.delete(session);
         await runtime.dispose();
       }
@@ -74310,6 +74313,8 @@ var init_registry2 = __esm({
       #createControllerToken;
       #submitAuthorized;
       #retention = null;
+      /** Why this runtime's clients end, should the daemon drop it now. */
+      dropCause = "gone";
       #startPromise = null;
       #restartBarrier = Promise.resolve();
       #controllerClientId = null;
@@ -75270,7 +75275,7 @@ var init_registry2 = __esm({
         this.#replicaSubscriptions.clear();
         this.#deliveryConnections.clear();
         this.#runtime.release(this);
-        for (const listener of closedListeners) listener();
+        for (const listener of closedListeners) listener(this.#runtime.dropCause);
         const mirrorResults = await Promise.allSettled(
           subscriptions.map((subscription) => subscription.close())
         );
@@ -80483,7 +80488,7 @@ var init_native_runtime = __esm({
             const previousSessionName = sessionsByWorkspace.get(workspaceName);
             sessionsByWorkspace.set(workspaceName, sessionName);
             if (previousSessionName && previousSessionName !== sessionName && ![...sessionsByWorkspace.values()].some((candidate) => candidate === previousSessionName)) {
-              void sessionRuntimeRegistry.retireSession(previousSessionName).catch(() => void 0);
+              void sessionRuntimeRegistry.retireSession(previousSessionName, "renamed").catch(() => void 0);
             }
           };
         } else {
@@ -81106,7 +81111,7 @@ var init_native_runtime = __esm({
             const previousSessionName = sessionsByWorkspace.get(workspaceName);
             sessionsByWorkspace.set(workspaceName, sessionName);
             if (previousSessionName && previousSessionName !== sessionName && ![...sessionsByWorkspace.values()].some((candidate) => candidate === previousSessionName)) {
-              void sessionRuntimeRegistry.retireSession(previousSessionName).catch(() => void 0);
+              void sessionRuntimeRegistry.retireSession(previousSessionName, "renamed").catch(() => void 0);
             }
           };
         } else {
@@ -83251,7 +83256,8 @@ var init_pane_stream_websocket = __esm({
         this.#stopAuthoritySnapshots = this.#sessionRuntimeBinding?.onAuthoritySnapshot?.(
           (snapshot2) => this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot2) : void 0
         ) ?? null;
-        this.#stopSessionDropped = this.#sessionRuntimeBinding?.onSessionDropped?.(() => {
+        this.#stopSessionDropped = this.#sessionRuntimeBinding?.onSessionDropped?.((cause) => {
+          if (cause === "renamed") return this.#fail("session-renamed");
           this.#stopSessionDropped = this.#schedule(
             () => this.#fail("session-dropped"),
             SESSION_DROPPED_GRACE_MS

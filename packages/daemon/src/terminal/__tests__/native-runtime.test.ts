@@ -2642,7 +2642,9 @@ describe("native terminal attachment runtime lifecycle", () => {
     await expect(
       runtime.discoverApplicationShellSession("replacement:session"),
     ).resolves.toMatchObject({ name: "replacement:session" });
-    await vi.waitFor(() => expect(retireSession).toHaveBeenCalledWith("runtime:session"));
+    await vi.waitFor(() =>
+      expect(retireSession).toHaveBeenCalledWith("runtime:session", "renamed"),
+    );
     expect(prewarmSession).toHaveBeenLastCalledWith("replacement:session");
 
     registry.remove("workspace.alpha");
@@ -2678,7 +2680,7 @@ describe("native terminal attachment runtime lifecycle", () => {
       registry.renameSession("workspace.alpha", "runtime:session");
       expect(retireSession).not.toHaveBeenCalled();
       registry.renameSession("workspace.alpha", "replacement:session");
-      expect(retireSession).toHaveBeenCalledExactlyOnceWith("runtime:session");
+      expect(retireSession).toHaveBeenCalledExactlyOnceWith("runtime:session", "renamed");
       await runtime.dispose();
       registry.renameSession("workspace.alpha", "third:session");
       expect(retireSession).toHaveBeenCalledOnce();

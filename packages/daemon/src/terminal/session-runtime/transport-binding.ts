@@ -18,6 +18,7 @@ import {
   type TerminalDeliveryServerMessage,
 } from "@tmux-ide/contracts";
 import type {
+  SessionDropCause,
   SessionRuntimeConsumer,
   SessionRuntimeExecutionHandle,
   SessionRuntimeRegistry,
@@ -264,7 +265,7 @@ export class SessionRuntimeTransportBinding {
   }
 
   /** Told when the daemon drops the session under this transport. */
-  onSessionDropped(listener: () => void): () => void {
+  onSessionDropped(listener: (cause: SessionDropCause) => void): () => void {
     this.#assertOpen();
     return this.#shared.consumer.onClosed?.(listener) ?? (() => undefined);
   }

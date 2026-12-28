@@ -1646,7 +1646,9 @@ export class WorkspaceTerminalInventoryRuntime {
           previousSessionName !== sessionName &&
           ![...sessionsByWorkspace.values()].some((candidate) => candidate === previousSessionName)
         ) {
-          void sessionRuntimeRegistry.retireSession(previousSessionName).catch(() => undefined);
+          void sessionRuntimeRegistry
+            .retireSession(previousSessionName, "renamed")
+            .catch(() => undefined);
         }
       };
     } else {
@@ -2461,7 +2463,9 @@ export class NativeTerminalAttachmentRuntime {
           previousSessionName !== sessionName &&
           ![...sessionsByWorkspace.values()].some((candidate) => candidate === previousSessionName)
         ) {
-          void sessionRuntimeRegistry.retireSession(previousSessionName).catch(() => undefined);
+          void sessionRuntimeRegistry
+            .retireSession(previousSessionName, "renamed")
+            .catch(() => undefined);
         }
       };
     } else {

@@ -308,7 +308,7 @@ export interface SessionRuntimeConsumer {
     options?: TerminalDeliveryOpenOptions,
   ): Promise<TerminalDeliveryConnection>;
   /** Told once when this client ends, also when the daemon drops its session. */
-  onClosed?(listener: () => void): () => void;
+  onClosed?(listener: (cause: SessionDropCause) => void): () => void;
   close(): Promise<void>;
 }
 
@@ -319,6 +319,9 @@ export interface SessionRuntimeConsumer {
  * the live registry generation and consumer.
  */
 export type SessionRuntimeExecutionHandle = object;
+
+/** A renamed session is still there, under another name. */
+export type SessionDropCause = "renamed" | "gone";
 
 interface ExecutionHandleState {
   readonly runtime: SessionRuntime;
@@ -537,7 +540,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     });
     // At once: another session may take the old name before anyone lists them (#1170).
     this.#stopRenameObserver = this.#mirror.onSessionRenamed((session) => {
-      void this.retireSession(session).catch(() => undefined);
+      void this.retireSession(session, "renamed").catch(() => undefined);
     });
   }
 
@@ -732,9 +735,10 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
   }
 
   /** Retire one no-longer-registered session without disturbing siblings. */
-  async retireSession(session: string): Promise<void> {
+  async retireSession(session: string, cause: SessionDropCause = "gone"): Promise<void> {
     const runtime = this.#sessions.get(session);
     if (!runtime) return;
+    runtime.dropCause = cause;
     this.#sessions.delete(session);
     await runtime.dispose();
   }
@@ -1321,6 +1325,8 @@ class SessionRuntime {
     authorizeBeforeEffect: () => void,
   ) => Promise<SessionRuntimeIntentResult>;
   #retention: Awaited<ReturnType<MirrorService["retainSession"]>> | null = null;
+  /** Why this runtime's clients end, should the daemon drop it now. */
+  dropCause: SessionDropCause = "gone";
   #startPromise: Promise<void> | null = null;
   #restartBarrier: Promise<void> = Promise.resolve();
   #controllerClientId: string | null = null;
@@ -2323,7 +2329,7 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
   readonly #subscriptions = new Set<MirrorSubscription>();
   readonly #replicaSubscriptions = new Set<TerminalReplicaSubscription>();
   readonly #deliveryConnections = new Set<TerminalDeliveryConnection>();
-  readonly #closedListeners = new Set<() => void>();
+  readonly #closedListeners = new Set<(cause: SessionDropCause) => void>();
   #closed = false;
 
   constructor(
@@ -2581,7 +2587,7 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
     });
   }
 
-  onClosed(listener: () => void): () => void {
+  onClosed(listener: (cause: SessionDropCause) => void): () => void {
     this.#assertOpen();
     this.#closedListeners.add(listener);
     return () => this.#closedListeners.delete(listener);
@@ -2601,7 +2607,7 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
     // Authority retirement is synchronous. A slow/frozen mirror subscription
     // must never keep controller leases or previously issued handles alive.
     this.#runtime.release(this);
-    for (const listener of closedListeners) listener();
+    for (const listener of closedListeners) listener(this.#runtime.dropCause);
     const mirrorResults = await Promise.allSettled(
       subscriptions.map((subscription) => subscription.close()),
     );

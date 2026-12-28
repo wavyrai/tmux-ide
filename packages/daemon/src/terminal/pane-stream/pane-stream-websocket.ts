@@ -121,6 +121,7 @@ import {
 import type { DirectTerminalSocket } from "../attachments/direct-websocket.ts";
 import type { SessionRuntimeObservability } from "../session-runtime/runtime-observability.ts";
 import {
+  type SessionDropCause,
   SessionRuntimeControllerLeaseError,
   SessionRuntimeInputLifetimeEndedError,
 } from "../session-runtime/registry.ts";
@@ -425,7 +426,7 @@ export interface SessionRuntimePaneStreamTransportBinding {
   authoritySnapshot?(): SessionRuntimeAuthoritySnapshot;
   activateLegacyAuthority?(geometry: boolean): SessionRuntimeAuthoritySnapshot;
   onAuthoritySnapshot?(listener: (snapshot: SessionRuntimeAuthoritySnapshot) => void): () => void;
-  onSessionDropped?(listener: () => void): () => void;
+  onSessionDropped?(listener: (cause: SessionDropCause) => void): () => void;
   updatePresence?(state: SessionRuntimePresenceState): SessionRuntimeAuthoritySnapshot;
   noteActivity?(activity: SessionRuntimeActivityKind): SessionRuntimeAuthoritySnapshot;
   requestAuthority?(authority: SessionRuntimeAuthorityKind): SessionRuntimeAuthorityLease | null;
@@ -1721,11 +1722,11 @@ export class PaneStreamLiveConnection {
       this.#sessionRuntimeBinding?.onAuthoritySnapshot?.((snapshot) =>
         this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot) : undefined,
       ) ?? null;
-    // A renamed session keeps its windows under the old name until its last
-    // stream is gone, also a quiet one (#1170). A closed session's panes end
-    // the stream by themselves first.
+    // Also a quiet stream must let go of a dropped session (#1170). A closed
+    // session's panes end the stream by themselves first, and say why.
     this.#stopSessionDropped =
-      this.#sessionRuntimeBinding?.onSessionDropped?.(() => {
+      this.#sessionRuntimeBinding?.onSessionDropped?.((cause) => {
+        if (cause === "renamed") return this.#fail("session-renamed");
         this.#stopSessionDropped = this.#schedule(
           () => this.#fail("session-dropped"),
           SESSION_DROPPED_GRACE_MS,

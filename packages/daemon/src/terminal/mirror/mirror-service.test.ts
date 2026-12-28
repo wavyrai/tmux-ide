@@ -270,7 +270,7 @@ describe("MirrorService refcounting", () => {
     const subscription = await subscribed(service, FIXTURE.session, "pane.alpha");
     const renamed = vi.fn();
     try {
-      const stop = service.onSessionRenamed(renamed);
+      service.onSessionRenamed(renamed);
       const { runtimeSessionId: id } = (await service.retainedSessionIdentity(FIXTURE.session))!;
       const sim = sims.get(FIXTURE.session)![0]!;
       // Another session, one whose id only starts the same, and a name that is not new.
@@ -280,9 +280,11 @@ describe("MirrorService refcounting", () => {
       expect(renamed).not.toHaveBeenCalled();
       sim.feedLines(`%session-renamed ${id} a new name`);
       expect(renamed).toHaveBeenCalledExactlyOnceWith(FIXTURE.session);
-      stop();
-      sim.feedLines(`%session-renamed ${id} again`);
-      expect(renamed).toHaveBeenCalledOnce();
+      // Whoever asks for the old name now must not get the renamed session.
+      expect(service.hasRetainedSession(FIXTURE.session)).toBe(false);
+      const next = await subscribed(service, FIXTURE.session, "pane.alpha");
+      expect(sims.get(FIXTURE.session)).toHaveLength(2);
+      await next.close();
     } finally {
       await subscription.close();
       await service.dispose();

@@ -921,8 +921,12 @@ export class MirrorService {
             if (this.channelSessions.has(channel)) this.invalidateRegisteredWindows();
           },
           onSessionRenamed: () => {
-            if (this.channelSessions.has(channel))
-              for (const listener of this.sessionRenamedListeners) listener(session);
+            const active = this.channels.get(session);
+            if (active?.channel !== channel) return;
+            for (const listener of this.sessionRenamedListeners) listener(session);
+            // Not when its last reader goes: whoever opens the old name now
+            // would join this channel, and keep it on the renamed session.
+            this.retire(session, active);
           },
           ownedViewer,
           createIo: (handlers) =>
