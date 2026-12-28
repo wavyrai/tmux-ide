@@ -99108,11 +99108,12 @@ var init_chat_event_log = __esm({
       writeMeta(meta) {
         this.meta = meta;
         this.metaOnDisk = false;
-        this.ensureFolder();
+        if (!this.closed) this.ensureFolder();
         this.putMeta(meta);
       }
       close() {
         if (this.closed) return;
+        this.contain("events", () => this.ensureFolder());
         this.recover();
         this.contain("events", () => this.flush());
         this.closed = true;

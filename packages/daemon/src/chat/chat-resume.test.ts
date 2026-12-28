@@ -251,6 +251,23 @@ describe("chat restart recovery", () => {
     expect(itemsOf(session, "agent_text").map((item) => item.text)).toEqual(["Hello world"]);
   });
 
+  it("restores an idle chat whose folder was deleted before the daemon stopped", async () => {
+    const host = machine({ loadSession: true });
+    const first = host.daemon();
+    const created = await first.create({ harness: "custom", cwd: host.cwd });
+    if (!created.ok) throw new Error(created.reason);
+    const { chatId } = created.session;
+    await created.session.prompt({ viewer: "pane", text: "stream" });
+    await created.session.settled();
+    const meta = readChatMeta({ root: host.root, chatId });
+    rmSync(join(host.root, chatId), { recursive: true });
+    await first.shutdown();
+
+    expect(readChatMeta({ root: host.root, chatId })).toEqual(meta);
+    const session = host.daemon().restore({ chatId })!;
+    expect(itemsOf(session, "agent_text").map((item) => item.text)).toEqual(["Hello world"]);
+  });
+
   it("keeps item ids and permission keys unique after a restore", async () => {
     const host = machine({ loadSession: true });
     const { chatId } = await chatInterruptedBy(

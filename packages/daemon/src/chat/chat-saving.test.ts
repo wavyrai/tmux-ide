@@ -211,6 +211,25 @@ describe("a chat's folder", () => {
     expectWhole(one);
   });
 
+  it("is made again when an idle chat's daemon stops", () => {
+    const one = chat();
+    one.say("one");
+    one.turnEnds();
+    rmSync(one.dir, { recursive: true });
+    one.log.close();
+    expectWhole(one);
+  });
+
+  it("gets a chat's meta after closing, but its event file stays closed", () => {
+    const one = chat();
+    one.log.close();
+    const events = join(one.dir, "events.jsonl");
+    rmSync(events, { force: true });
+    one.log.writeMeta({ ...one.meta, pane: "%4" });
+    expect(one.onDisk()?.pane).toBe("%4");
+    expect(existsSync(events)).toBe(false);
+  });
+
   it("is said to be gone only while it can't be made again", () => {
     const one = chat();
     one.say("one");

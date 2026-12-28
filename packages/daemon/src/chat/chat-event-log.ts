@@ -115,12 +115,15 @@ export class ChatEventLog {
   writeMeta(meta: ChatMeta): void {
     this.meta = meta;
     this.metaOnDisk = false;
-    this.ensureFolder();
+    // After close the event file stays closed.
+    if (!this.closed) this.ensureFolder();
     this.putMeta(meta);
   }
 
   close(): void {
     if (this.closed) return;
+    // An idle chat has not noticed yet that its folder is gone.
+    this.contain("events", () => this.ensureFolder());
     this.recover();
     this.contain("events", () => this.flush());
     this.closed = true;
