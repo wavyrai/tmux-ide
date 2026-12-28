@@ -1043,10 +1043,14 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
         1000,
       );
       channel.retireAtomicPaneSnapshotCollector(nonce);
-      expect(vi.getTimerCount()).toBe(1);
+      // The watch, and the guard of the unanswered fence (silence-guard.ts).
+      expect(vi.getTimerCount()).toBe(2);
       if (how === "drained") {
         const fence = String(write.mock.calls[0]?.[0]).trim().split(" ").at(-1)!;
         core.feed(`%begin 1 2 1\n${fence}\n%end 1 2 1\n`);
+        expect(vi.getTimerCount()).toBe(1);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(write).toHaveBeenCalledOnce();
       } else await channel.dispose();
       expect(vi.getTimerCount()).toBe(0);
       await vi.advanceTimersByTimeAsync(120_000);

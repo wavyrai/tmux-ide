@@ -23,6 +23,7 @@ import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import type { Writable } from "node:stream";
 import { shellEscape } from "../../lib/shell.ts";
 import type { NativeTmuxServerIdentity } from "../../lib/tmux-server-generation-runner.ts";
 import {
@@ -34,6 +35,7 @@ import { nativeOperationWrapperArgs } from "../../lib/native-operation-command.t
 import { decodeNativeOperationReply } from "../../lib/native-operation-reply.ts";
 import { parseControlLine, type ControlEvent } from "../protocol/control.ts";
 import { watchDrain } from "./drain-watch.ts";
+import { SilenceGuard } from "./silence-guard.ts";
 
 const NATIVE_VIEWER_PRIMITIVES = new Set([
   "send-keys",
@@ -1407,6 +1409,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
   private proc: ChildProcess | null = null;
   private readonly core: ControlChannelCore;
   private readonly opts: MirrorControlChannelOptions;
+  private readonly silence: SilenceGuard;
   private exited = false;
   private viewerIdentity: NativeJournalIdentity | null = null;
   private viewerRetired = false;
@@ -1447,6 +1450,17 @@ export class MirrorControlChannel implements MirrorChannelIo {
       },
       opts.nowMicros,
     );
+    this.silence = new SilenceGuard({
+      session: opts.session,
+      receivedBytes: () => this.core.receivedBytes,
+      unanswered: () => this.core.pendingCount,
+      ask: () => this.send("display-message -p ''"),
+    });
+  }
+
+  private write(stdin: Writable, text: string): void {
+    stdin.write(text);
+    this.silence.commandWritten();
   }
 
   start(): Promise<void> {
@@ -1676,7 +1690,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       return false;
     this.viewerPending++;
     try {
-      proc.stdin.write(command + "\n");
+      this.write(proc.stdin!, command + "\n");
     } catch {
       this.core.fail("Native viewer write failed");
       this.retireNativeViewer();
@@ -1689,7 +1703,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
     if (!proc?.stdin?.writable) return Promise.reject(new Error("control channel not running"));
     return new Promise((resolve, reject) => {
       this.core.push({ kind: "promise", resolve, reject, lines: [] });
-      proc.stdin!.write(`${cmd}\n`);
+      this.write(proc.stdin!, `${cmd}\n`);
     });
   }
 
@@ -1700,7 +1714,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       return;
     }
     this.core.push({ kind: "inline", onReply, lines: [] });
-    proc.stdin.write(`${cmd}\n`);
+    this.write(proc.stdin!, `${cmd}\n`);
   }
 
   commandBoundedInline(
@@ -1713,7 +1727,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       onReply({ ok: false, lines: [] });
       return;
     }
-    proc.stdin.write(`${cmd}\n`);
+    this.write(proc.stdin!, `${cmd}\n`);
   }
 
   commandListInline(
@@ -1732,7 +1746,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       return;
     }
     this.core.pushCommandList(replyCount, resultIndex, onReply);
-    proc.stdin.write(`${cmd}\n`);
+    this.write(proc.stdin!, `${cmd}\n`);
   }
 
   commandListBoundedInline(
@@ -1751,7 +1765,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       onReply({ ok: false, lines: [] });
       return;
     }
-    proc.stdin.write(`${cmd}\n`);
+    this.write(proc.stdin!, `${cmd}\n`);
   }
 
   commandListTextInline(
@@ -1797,7 +1811,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       },
     });
     // A command of its own: tmux drops the rest of a list that fails.
-    proc.stdin.write(`${cmd}\ndisplay-message -p -l ${text.marker}\n`);
+    this.write(proc.stdin!, `${cmd}\ndisplay-message -p -l ${text.marker}\n`);
   }
 
   armAtomicPaneSnapshotCollector(spec: AtomicPaneSnapshotCollector, timeoutMs: number): boolean {
@@ -1914,7 +1928,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
     const proc = this.proc;
     if (!proc?.stdin?.writable) return;
     this.core.push({ kind: "discard", ...(onReply ? { onReply } : {}) });
-    proc.stdin.write(`${cmd}\n`);
+    this.write(proc.stdin!, `${cmd}\n`);
   }
 
   receivedBytes(): number {
@@ -1935,6 +1949,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
    * signals are a fallback, never the first move (wedged-server hazard).
    */
   async dispose(): Promise<void> {
+    this.silence.stop();
     this.retireNativeViewer();
     const collectorOwner = this.atomicCollectorOwner;
     if (collectorOwner?.timer) clearTimeout(collectorOwner.timer);
@@ -1970,6 +1985,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
   private noteExit(reason: string | null): void {
     if (this.exited) return;
     this.exited = true;
+    this.silence.stop();
     this.retireNativeViewer();
     this.guardedStart?.reject(new Error(reason ?? "Control channel exited before guarded attach"));
     this.opts.handlers.onExit(reason);
