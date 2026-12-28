@@ -30,6 +30,11 @@ import {
   TmuxServerSessionsResourceV3SchemaZ,
   TmuxServersResourceSchemaZ,
 } from "../tmux-server-scope.ts";
+import {
+  SavedMachineRegistryKeepSchema,
+  SavedMachineRegistryReadSchema,
+  SavedMachineRegistrySchema,
+} from "../saved-machines.ts";
 import { chatServerSets, literal } from "./chat-server-sets.ts";
 
 /**
@@ -140,5 +145,38 @@ describe.each(Object.entries(wires))("%s messages from the future", (name, { sch
   it("cover every set of values a daemon sends", () => {
     const covered = new Set(examples(name).map((example) => example.adds));
     expect(Object.keys(sets).filter((set) => !covered.has(set))).toEqual([]);
+  });
+});
+
+describe("saved machines from the future", () => {
+  const file = JSON.parse(
+    readFileSync(
+      new URL("../../fixtures/from-the-future/saved-machines.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { registry: { machines: object[] }; refused: unknown };
+  const today = {
+    version: 1,
+    machines: file.registry.machines.map((machine) => ({ ...machine, [LATER]: undefined })),
+  };
+
+  it("are refused from a client, read without the later fields, and kept whole for a writer", () => {
+    expect(SavedMachineRegistrySchema.safeParse(file.registry).success).toBe(false);
+    const now = JSON.parse(JSON.stringify(today));
+    expect(SavedMachineRegistrySchema.safeParse(now).success).toBe(true);
+    expect(SavedMachineRegistrySchema.safeParse({ ...now, [LATER]: 1 }).success).toBe(false);
+    const read = SavedMachineRegistryReadSchema.parse(file.registry);
+    expect(read).toEqual(today);
+    expect(JSON.stringify(read)).not.toContain(LATER);
+    expect(SavedMachineRegistryKeepSchema.parse(file.registry)).toEqual(file.registry);
+  });
+  it("are refused by every reader when their version says they reach machines another way", () => {
+    for (const schema of [SavedMachineRegistryReadSchema, SavedMachineRegistryKeepSchema])
+      expect(schema.safeParse(file.refused).success).toBe(false);
+  });
+  it("still need unique names", () => {
+    const machines = file.registry.machines.map((machine) => ({ ...machine, label: "Same" }));
+    for (const schema of [SavedMachineRegistryReadSchema, SavedMachineRegistryKeepSchema])
+      expect(schema.safeParse({ ...file.registry, machines }).success).toBe(false);
   });
 });

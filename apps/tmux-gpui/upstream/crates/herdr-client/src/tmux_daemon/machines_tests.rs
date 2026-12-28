@@ -57,13 +57,15 @@ fn rejects_unicode_alias_collisions_controls_and_shell_targets() {
     assert!(value.validated().is_err());
 }
 #[test]
-fn rejects_unknown_fields_and_empty_edits() {
-    assert!(
-        serde_json::from_value::<SavedMachineRegistry>(
-            serde_json::json!({"version":1,"machines":[],"token":"no"})
-        )
-        .is_err()
-    );
+fn rejects_unknown_fields_in_edits_and_empty_edits() {
+    let id = uuid::Uuid::new_v4().to_string();
+    for edit in [
+        serde_json::json!({"operation":"edit","id":id,"patch":{"label":"A","later":1}}),
+        serde_json::json!({"operation":"remove","id":id,"later":1}),
+        serde_json::json!({"operation":"later","id":id}),
+    ] {
+        assert!(serde_json::from_value::<MachineChange>(edit).is_err());
+    }
     let value = registry().validated().unwrap();
     assert!(
         MachineChange::Edit {
@@ -73,6 +75,48 @@ fn rejects_unknown_fields_and_empty_edits() {
         .validate(&value)
         .is_err()
     );
+}
+
+#[test]
+fn a_list_from_a_later_version_is_read_without_what_it_added() {
+    let file = crate::from_the_future::contracts("fixtures/from-the-future/saved-machines.json");
+    let read = SavedMachineRegistry::read(file["registry"].clone()).unwrap();
+    let names: Vec<_> = read.machines.iter().map(|m| m.label.as_str()).collect();
+    assert_eq!(names, ["Build host", "Mini"]);
+    assert!(read.machines[0].enabled && !read.machines[1].enabled);
+    // What the app sends back is exactly what it knows.
+    assert!(
+        !serde_json::to_string(&read)
+            .unwrap()
+            .contains("from_the_future")
+    );
+    for version in [2, 300] {
+        let mut refused = file["refused"].clone();
+        refused["version"] = version.into();
+        assert!(matches!(
+            SavedMachineRegistry::read(refused),
+            Err(Error::NewerMachines)
+        ));
+    }
+    for unreadable in [
+        serde_json::json!({"version":0,"machines":[]}),
+        serde_json::json!({"machines":[]}),
+        serde_json::json!({"version":1,"machines":[{"label":"No address"}]}),
+        serde_json::Value::Null,
+    ] {
+        assert!(matches!(
+            SavedMachineRegistry::read(unreadable),
+            Err(Error::ResourceFormat)
+        ));
+    }
+    assert!(matches!(
+        newer_machines(Error::RequestStatus(501)),
+        Error::NewerMachines
+    ));
+    assert!(matches!(
+        newer_machines(Error::RequestStatus(503)),
+        Error::RequestStatus(503)
+    ));
 }
 
 #[cfg(unix)]

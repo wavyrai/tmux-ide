@@ -12,7 +12,12 @@ import {
   watch,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { SavedMachineRegistrySchema, type SavedMachineRegistry } from "@tmux-ide/contracts";
+import {
+  SavedMachineRegistryKeepSchema,
+  SavedMachineRegistryReadSchema,
+  SavedMachineRegistrySchema,
+  type SavedMachineRegistry,
+} from "@tmux-ide/contracts";
 import { changeSavedMachines, type SavedMachineChange } from "@tmux-ide/core";
 import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
 
@@ -21,8 +26,22 @@ export function savedMachinesPath(): string {
   return runtimeOwnedPath(join(resolveRuntimeNamespace().registryDir, "machines.json"));
 }
 
-/** Missing means empty; corruption/unsupported versions fail closed, never reset profiles. */
+/** The list says of itself that this version could reach the wrong machine with it. */
+export class NewerSavedMachinesError extends Error {
+  constructor() {
+    super(
+      "A newer version of Tmux IDE saved this list of machines. Update Tmux IDE on this computer to use it. The list was left as it is.",
+    );
+  }
+}
+
+/** The list without what a later version added, which only a writer needs to keep. */
 export function loadSavedMachines(path = savedMachinesPath()): SavedMachineRegistry {
+  return SavedMachineRegistryReadSchema.parse(readSavedMachines(path));
+}
+
+/** Missing means empty; corruption/unsupported versions fail closed, never reset profiles. */
+function readSavedMachines(path: string): SavedMachineRegistry {
   let fd: number;
   try {
     fd = openSync(path, "r");
@@ -33,10 +52,30 @@ export function loadSavedMachines(path = savedMachinesPath()): SavedMachineRegis
   try {
     if (fstatSync(fd).size > MAX_REGISTRY_BYTES)
       throw new Error("Saved machine registry exceeds size limit");
-    return SavedMachineRegistrySchema.parse(JSON.parse(readFileSync(fd, "utf8")));
+    const saved: unknown = JSON.parse(readFileSync(fd, "utf8"));
+    refuseNewer(saved);
+    return SavedMachineRegistryKeepSchema.parse(saved);
   } finally {
     closeSync(fd);
   }
+}
+
+/** A list another computer exported, which may run a later version. */
+export function readExportedMachines(contents: string): SavedMachineRegistry {
+  const saved: unknown = JSON.parse(contents);
+  refuseNewer(saved);
+  return SavedMachineRegistryReadSchema.parse(saved);
+}
+
+function refuseNewer(saved: unknown): void {
+  if (
+    typeof saved === "object" &&
+    saved !== null &&
+    "version" in saved &&
+    typeof saved.version === "number" &&
+    saved.version > 1
+  )
+    throw new NewerSavedMachinesError();
 }
 
 /** Watch the directory so atomic registry replacement does not detach the watcher. */
@@ -82,11 +121,12 @@ export function updateSavedMachines(
   change: SavedMachineChange,
   path = savedMachinesPath(),
 ): SavedMachineRegistry {
-  const registry = changeSavedMachines(loadSavedMachines(path), change);
+  const registry = changeSavedMachines(readSavedMachines(path), change);
   return persistSavedMachines(registry, path);
 }
 
-function persistSavedMachines(registry: SavedMachineRegistry, path: string) {
+/** Writes the list whole, and answers without what this version does not know. */
+function persistSavedMachines(registry: SavedMachineRegistry, path: string): SavedMachineRegistry {
   const contents = JSON.stringify(registry, null, 2) + "\n";
   if (Buffer.byteLength(contents) > MAX_REGISTRY_BYTES)
     throw new Error("Saved machine registry exceeds size limit");
@@ -103,7 +143,7 @@ function persistSavedMachines(registry: SavedMachineRegistry, path: string) {
     }
     throw error;
   }
-  return registry;
+  return SavedMachineRegistryReadSchema.parse(registry);
 }
 
 /** Add-only merge: imports never silently overwrite trusted routes. */
@@ -112,9 +152,10 @@ export function planSavedMachineMerge(
   incoming: SavedMachineRegistry,
 ): SavedMachineRegistry {
   const verified = SavedMachineRegistrySchema.parse(incoming);
-  let next = SavedMachineRegistrySchema.parse(current);
+  const known = SavedMachineRegistryReadSchema.parse(current);
+  let next = current;
   for (const machine of verified.machines) {
-    const existing = next.machines.find((entry) => entry.id === machine.id);
+    const existing = known.machines.find((entry) => entry.id === machine.id);
     if (existing) {
       if (JSON.stringify(existing) !== JSON.stringify(machine))
         throw new Error("Imported machine conflicts with an existing route");
@@ -123,5 +164,5 @@ export function planSavedMachineMerge(
   return next;
 }
 export function mergeSavedMachines(incoming: SavedMachineRegistry, path = savedMachinesPath()) {
-  return persistSavedMachines(planSavedMachineMerge(loadSavedMachines(path), incoming), path);
+  return persistSavedMachines(planSavedMachineMerge(readSavedMachines(path), incoming), path);
 }

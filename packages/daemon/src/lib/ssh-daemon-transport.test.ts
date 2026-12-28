@@ -3,7 +3,7 @@ import { DAEMON_WIRE_PROTOCOL_VERSION } from "@tmux-ide/contracts";
 import { describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -293,7 +293,6 @@ describe("owned SSH daemon transport", () => {
       { authToken: null },
       { bindHostname: "evil.example" },
       { protocolVersion: 99 },
-      { extra: "bad" },
     ]) {
       const f = fixture({ version: 1, daemon: { ...daemon, ...modified } });
       await expect(openSshDaemonTransport({ alias: "host" }, f.dependencies)).rejects.toThrow(
@@ -301,9 +300,46 @@ describe("owned SSH daemon transport", () => {
       );
       expect(f.children).toHaveLength(1);
     }
+    // What this version answers itself stays exactly the contract.
     expect(RemoteDaemonHandshakeSchema.safeParse({ version: 1, daemon, extra: true }).success).toBe(
       false,
     );
+  });
+  it("reaches a later daemon, and reads its new reasons as unavailable", async () => {
+    const { examples } = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../contracts/fixtures/from-the-future/remote-daemon-info.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ) as {
+      examples: { adds: string; now: string; frame: { daemon?: object; error?: object } }[];
+    };
+    for (const { adds, now, frame } of examples) {
+      expect(RemoteDaemonHandshakeSchema.safeParse(frame).success, adds).toBe(false);
+      const later = {
+        ...frame,
+        later: 1,
+        ...(frame.daemon ? { daemon: { ...frame.daemon, later: 1 } } : {}),
+        ...(frame.error ? { error: { ...frame.error, later: 1 } } : {}),
+      };
+      const opened = openSshDaemonTransport({ alias: "host" }, fixture(later).dependencies);
+      if (frame.error) {
+        await expect(opened, adds).rejects.toMatchObject({ code: "unavailable" });
+        continue;
+      }
+      const transport = await opened;
+      const { provenance, ...known } = frame.daemon as Record<string, unknown>;
+      expect(provenance).toBeDefined();
+      expect(transport.daemon, adds).toEqual(known);
+      transport.dispose();
+      const today = JSON.parse(
+        JSON.stringify(frame).replaceAll('"from_the_future"', JSON.stringify(now)),
+      );
+      expect(RemoteDaemonHandshakeSchema.safeParse(today).error, adds).toBeUndefined();
+    }
   });
   it("rejects option injection before spawning", async () => {
     for (const alias of [

@@ -13,19 +13,41 @@ import {
   DesktopDaemonCapabilitiesResultSchemaZ,
 } from "@tmux-ide/contracts";
 
+const remoteDaemon = {
+  bindHostname: z.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
+  authToken: z.string().min(1).max(4096),
+};
 /** The remote CLI emits this over SSH stdout; it must never be logged or persisted. */
 export const RemoteDaemonHandshakeSchema = z
   .object({
     version: z.literal(1),
-    daemon: CanonicalDaemonInfoSchema.strict().extend({
-      bindHostname: z.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
-      authToken: z.string().min(1).max(4096),
-    }),
+    daemon: CanonicalDaemonInfoSchema.strict().extend(remoteDaemon),
   })
   .strict();
+/**
+ * The same from a CLI that may be newer (#1190): without the fields this
+ * version does not know. How that daemon was started only explains it, so a
+ * way this version does not know reads as not said.
+ */
+export const RemoteDaemonHandshakeReadSchema = z.object({
+  version: z.literal(1),
+  daemon: CanonicalDaemonInfoSchema.extend({
+    ...remoteDaemon,
+    provenance: CanonicalDaemonInfoSchema.shape.provenance.catch(undefined),
+  }),
+});
 export const RemoteDaemonHandshakeFailureSchema = z.strictObject({
   version: z.literal(1),
   error: z.strictObject({ code: z.enum(["daemon-missing", "incompatible", "unavailable"]) }),
+});
+/** A reason this version does not know still says that the daemon can't be used now. */
+const RemoteDaemonHandshakeFailureReadSchema = z.object({
+  version: z.literal(1),
+  error: z.object({
+    code: RemoteDaemonHandshakeFailureSchema.shape.error.shape.code.or(
+      z.string().transform(() => "unavailable" as const),
+    ),
+  }),
 });
 export type RemoteDaemonHandshake = z.infer<typeof RemoteDaemonHandshakeSchema>;
 type RemoteDaemon = RemoteDaemonHandshake["daemon"];
@@ -213,12 +235,12 @@ function discover(child: SshTransportChild, signal: AbortSignal): Promise<Remote
         const payload: unknown = JSON.parse(
           new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
         );
-        const failed = RemoteDaemonHandshakeFailureSchema.safeParse(payload);
+        const failed = RemoteDaemonHandshakeFailureReadSchema.safeParse(payload);
         if (failed.success) {
           finish(failure("remote daemon preflight failed", failed.data.error.code));
           return;
         }
-        const parsed = RemoteDaemonHandshakeSchema.parse(payload);
+        const parsed = RemoteDaemonHandshakeReadSchema.parse(payload);
         if (parsed.daemon.protocolVersion !== DAEMON_WIRE_PROTOCOL_VERSION) {
           finish(failure("invalid or incompatible remote daemon descriptor", "incompatible"));
           return;

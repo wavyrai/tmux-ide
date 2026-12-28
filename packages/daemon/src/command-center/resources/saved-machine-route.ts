@@ -1,4 +1,4 @@
-import { mountSavedMachineWatch } from "./saved-machine-watch.ts";
+import { mountSavedMachineWatch, newerSavedMachines as newer } from "./saved-machine-watch.ts";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -43,8 +43,8 @@ export function mountSavedMachineRoute(
     c.header("Cache-Control", "no-store");
     try {
       return c.json({ daemon: options.daemon, registry: (options.read ?? loadSavedMachines)() });
-    } catch {
-      return c.json({ error: "Machine registry unavailable" }, 503);
+    } catch (error) {
+      return newer(c, error) ?? c.json({ error: "Machine registry unavailable" }, 503);
     }
   });
   app.post("/api/resources/saved-machines", bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
@@ -60,7 +60,9 @@ export function mountSavedMachineRoute(
         daemon: options.daemon,
         registry: (options.merge ?? mergeSavedMachines)(parsed.data.registry),
       });
-    } catch {
+    } catch (error) {
+      const refused = newer(c, error);
+      if (refused) return refused;
       return c.json(
         {
           error:
@@ -97,7 +99,9 @@ export function mountSavedMachineRoute(
             },
       );
       return c.json({ daemon: options.daemon, registry });
-    } catch {
+    } catch (error) {
+      const refused = newer(c, error);
+      if (refused) return refused;
       return c.json(
         {
           error:

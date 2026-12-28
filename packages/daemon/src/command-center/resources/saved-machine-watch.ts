@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
   SavedMachineRegistrySchema,
   type SavedMachineRegistry,
   type DaemonInstanceIdentity,
 } from "@tmux-ide/contracts";
-import { loadSavedMachines, watchSavedMachines } from "../../lib/saved-machines.ts";
+import {
+  NewerSavedMachinesError,
+  loadSavedMachines,
+  watchSavedMachines,
+} from "../../lib/saved-machines.ts";
 import { ownerAuthorityGate } from "../owner-authority.ts";
 
 export const SAVED_MACHINE_WATCH_WAIT_MS = 20_000;
@@ -30,6 +34,14 @@ export function savedMachineSnapshot(value: SavedMachineRegistry): Snapshot {
     registry,
     revision: createHash("sha256").update(JSON.stringify(registry)).digest("hex"),
   };
+}
+
+/**
+ * 501 tells the app that the list needs a newer version, which the user can
+ * act on, apart from a list that can't be read (503).
+ */
+export function newerSavedMachines(c: Context, error: unknown): Response | null {
+  return error instanceof NewerSavedMachinesError ? c.json({ error: error.message }, 501) : null;
 }
 
 /** One bounded notification request. A new request always observes the latest registry. */
@@ -125,8 +137,8 @@ export function mountSavedMachineWatch(
         revision: result.revision,
         registry: result.registry,
       });
-    } catch {
-      return c.json({ error: "Machine registry unavailable" }, 503);
+    } catch (error) {
+      return newerSavedMachines(c, error) ?? c.json({ error: "Machine registry unavailable" }, 503);
     } finally {
       active--;
     }

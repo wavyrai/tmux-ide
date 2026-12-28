@@ -172,6 +172,8 @@ pub enum Error {
     FleetMutationUncertain(#[source] Box<Error>),
     #[error("Saved machines changed; refresh before trying again")]
     MachineRegistryChanged,
+    #[error("A newer version saved the list of machines")]
+    NewerMachines,
     #[error("Machine change outcome is unconfirmed; refresh before trying again")]
     MachineMutationUncertain(#[source] Box<Error>),
     #[error("This operation requires trusted local daemon provenance")]
