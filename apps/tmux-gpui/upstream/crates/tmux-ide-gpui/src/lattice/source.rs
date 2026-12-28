@@ -64,9 +64,14 @@ struct Scan {
 /// The crate's source files outside its tests, found through its `mod` lines.
 pub(crate) fn app_files() -> Vec<(String, TokenStream)> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    crate_files(&src, &["lib.rs", "tmux_main.rs"])
+}
+
+/// The same for the crate whose `src` holds these roots.
+pub(crate) fn crate_files(src: &Path, roots: &[&str]) -> Vec<(String, TokenStream)> {
     let mut files = BTreeMap::new();
-    for root in ["lib.rs", "tmux_main.rs"] {
-        load(&src, src.join(root), true, &mut files);
+    for root in roots {
+        load(src, src.join(root), true, &mut files);
     }
     files.into_iter().collect()
 }

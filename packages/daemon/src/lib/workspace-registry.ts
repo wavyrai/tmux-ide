@@ -109,6 +109,8 @@ export class WorkspaceNotFoundError extends Error {
  */
 export type WorkspaceEvent =
   | { type: "workspace.added"; workspace: Workspace }
+  /** Its tmux session has another name (see `renameSession`). */
+  | { type: "workspace.renamed"; workspace: Workspace }
   | { type: "workspace.removed"; name: string };
 
 export class WorkspaceRegistry {
@@ -249,6 +251,7 @@ export class WorkspaceRegistry {
       this.workspaces = previous;
       throw error;
     }
+    this.emitter.emit("workspace.renamed", renamed);
     return renamed;
   }
 
@@ -262,7 +265,7 @@ export class WorkspaceRegistry {
     this.emitter.emit("workspace.removed", name);
   }
 
-  /** Subscribe to workspace.added | workspace.removed events. */
+  /** Subscribe to workspace.added | workspace.renamed | workspace.removed events. */
   on<E extends WorkspaceEvent["type"]>(
     event: E,
     handler: (

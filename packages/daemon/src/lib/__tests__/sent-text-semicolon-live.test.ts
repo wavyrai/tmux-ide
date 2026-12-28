@@ -47,7 +47,7 @@ describe("a sent text", () => {
     }).trim();
 
   beforeAll(async () => {
-    root = realpathSync(mkdtempSync("/private/tmp/tmux-semicolon-"));
+    root = realpathSync(mkdtempSync("/tmp/tmux-semicolon-"));
     input = join(root, "input");
     pane = tmux(
       "new-session",

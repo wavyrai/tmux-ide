@@ -505,6 +505,10 @@ function harness(
     diagnosticAfterFrameParse?: () => void;
     explicitAuthorityReplay?: boolean;
     ownershipWaitMs?: number;
+    /** What the session runtime does with a presence frame. */
+    onPresence?: () => void;
+    /** Receives what the daemon calls when it drops the session. */
+    onSessionDropped?: (drop: (cause: "renamed" | "gone") => void) => void;
   } = {},
 ) {
   const mirror = new FakeMirror(options.panes ?? ["pane.editor", "pane.shell"]);
@@ -604,7 +608,12 @@ function harness(
         deliveryRequestId: descriptor.requestId,
         authoritySnapshot,
         activateLegacyAuthority,
+        onSessionDropped: (drop) => {
+          options.onSessionDropped?.(drop);
+          return () => undefined;
+        },
         updatePresence: () => {
+          options.onPresence?.();
           authorityRevision += 1;
           return authoritySnapshot();
         },
@@ -7415,6 +7424,89 @@ describe("input while registered-window ownership is read again", () => {
       ]),
     );
     expect(socket.closed).toBeNull();
+  });
+
+  it.each(["at once", "after the ownership read"])(
+    "ends only this stream when a message fails %s (#1170)",
+    async (when) => {
+      let broken = true;
+      const h = harness({
+        onPresence: () => {
+          if (broken) throw new Error("the runtime is gone");
+        },
+      });
+      const { socket } = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+      const other = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+      const presence = { type: "presence", generation: INSTANCE, state: "foreground" };
+      const state = ownership(h, when !== "at once");
+      // Input waits for the read, and the presence after it for the input.
+      if (state.pending)
+        socket.message({ type: "input", kind: "text", pane: "pane.editor", seq: 1, data: "a" });
+      socket.message(presence);
+      if (state.pending) {
+        expect(socket.closed).toBeNull();
+        state.settle();
+      }
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+      );
+      broken = false;
+      other.socket.message(presence);
+      await settled();
+      expect(other.socket.closed).toBeNull();
+    },
+  );
+
+  it("ends a quiet stream when the daemon drops its session (#1170)", async () => {
+    const drops: ((cause: "renamed" | "gone") => void)[] = [];
+    const h = harness({ onSessionDropped: (drop) => drops.push(drop) });
+    const { socket } = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+    const gone = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+    for (const drop of drops) drop("gone");
+    // The panes of a closed session end its stream first, and say why.
+    expect(socket.closed).toBeNull();
+    gone.socket.close(1000, "panes-closed");
+    h.scheduler.runDue();
+    expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" });
+    expect(gone.socket.closed).toEqual({ code: 1000, reason: "panes-closed" });
+
+    // Renamed: at once, before its panes could say they closed.
+    const renamed = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+    drops.at(-1)!("renamed");
+    expect(renamed.socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" });
+  });
+
+  it("answers a rename sent over the stream before it closes that stream (#1170)", async () => {
+    const drops: ((cause: "renamed" | "gone") => void)[] = [];
+    const h = harness({ onSessionDropped: (drop) => drops.push(drop) });
+    const { socket } = await connect(h, {
+      viewerMode: "interactive",
+      semanticDelivery: true,
+    });
+    let applied!: () => void;
+    h.submitIntent.mockReturnValueOnce(new Promise<void>((resolve) => (applied = resolve)));
+    socket.message({
+      type: "semantic-intent",
+      operationId: "00000000-0000-4000-8000-000000001170",
+      intent: {
+        verb: "workspace.rename",
+        workspaceName: "workspace.alpha",
+        scope: "session",
+        name: "new",
+      },
+    });
+    await vi.waitFor(() => expect(h.submitIntent).toHaveBeenCalledOnce());
+    // tmux tells the daemon before the command has returned.
+    drops[0]!("renamed");
+    h.scheduler.runDue();
+    expect(socket.closed).toBeNull();
+    applied();
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+    );
+    expect(socket.framesOfType("semantic-intent-ack")).toMatchObject([
+      { outcome: { status: "applied" } },
+    ]);
   });
 
   it("does not let a release overtake a held request (review of #394, P1)", async () => {
