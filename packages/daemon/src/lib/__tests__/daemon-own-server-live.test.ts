@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -297,6 +298,105 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
         own("display-message", "-p", "#{socket_path}"),
       ]);
     });
+
+    const STARTS = [
+      [`/api/project/${NAME}/restart`, {}, `/api/project/${NAME}/stop`, {}],
+      [
+        "/api/v2/action/project.restart",
+        { name: NAME },
+        "/api/v2/action/project.stop",
+        { name: NAME },
+      ],
+      [
+        "/api/v2/action/project.launch",
+        { name: NAME },
+        "/api/v2/action/project.stop",
+        { name: NAME },
+      ],
+    ] as const;
+    const STOPPED = /"status":"stopped"|"stopped":true/u;
+    const says = (answer: { body: unknown }) => JSON.stringify(answer.body);
+
+    it.each(STARTS)(
+      "%s: Stop ends the before hook (%o, %s)",
+      async (path, body, stop, stopBody) => {
+        const note = join(root, "stopped-child");
+        rmSync(note, { force: true });
+        if (path.endsWith("launch")) own("kill-session", "-t", `=${NAME}`);
+        config(`sh -c 'trap "" TERM; echo $$ > ${note}; sleep 30' & sleep 30`);
+        try {
+          const running = post(path, body);
+          const child = await vi.waitFor(() => {
+            const pid = Number(readFileSync(note, "utf8"));
+            expect(pid).toBeGreaterThan(0);
+            return pid;
+          }, 5_000);
+          // Twice at once: both say that it was stopped.
+          const [first, second] = await Promise.all([post(stop, stopBody), post(stop, stopBody)]);
+          expect(says(first)).toMatch(STOPPED);
+          expect(says(second)).toMatch(STOPPED);
+          expect(says(await running)).toContain("the project was stopped");
+          await vi.waitFor(() => expect(alive(child)).toBe(false), 2_000);
+          expect(session(own)).toBeNull();
+          // Once more: now there is nothing.
+          expect(says(await post(stop, stopBody))).not.toMatch(STOPPED);
+          config();
+          expect(await post("/api/v2/action/project.launch", { name: NAME })).toMatchObject({
+            status: 200,
+            body: { ok: true, result: { started: true } },
+          });
+          expect(session(own)).toMatch(/^\d+$/u);
+          otherUntouched();
+        } finally {
+          config();
+        }
+      },
+    );
+
+    it.each(STARTS)(
+      "%s: Stop at any moment of a start leaves no session (%o, %s)",
+      async (path, body, stop, stopBody) => {
+        const note = join(root, "hook-end");
+        config(`sleep 0.2; echo > ${note}`);
+        try {
+          // From before the hook to after its end; `end` is the moment it ends.
+          for (const wait of [
+            0,
+            5,
+            100,
+            190,
+            200,
+            210,
+            220,
+            240,
+            300,
+            "end",
+            "end",
+            "end",
+          ] as const) {
+            rmSync(note, { force: true });
+            if (path.endsWith("launch")) {
+              if (session(own)) own("kill-session", "-t", `=${NAME}`);
+            } else if (!session(own)) await post("/api/v2/action/project.launch", { name: NAME });
+            rmSync(note, { force: true });
+            const running = post(path, body);
+            if (wait !== "end") await pause(wait);
+            else while (!existsSync(note)) await pause(1);
+            const answer = await post(stop, stopBody);
+            await running;
+            const left = session(own);
+            // A Stop that got in before the start is the one case with a session.
+            if (left !== null) {
+              expect([wait, "early"]).toEqual([expect.toBeOneOf([0, 5]), "early"]);
+            } else expect([wait, says(answer)]).toEqual([wait, expect.stringMatching(STOPPED)]);
+          }
+          otherUntouched();
+        } finally {
+          config();
+        }
+      },
+      180_000,
+    );
 
     it("/launch does not take the other server's session for a running one", async () => {
       own("kill-session", "-t", `=${NAME}`);

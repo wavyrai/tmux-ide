@@ -15483,10 +15483,10 @@ var init_lua_state = __esm({
       /** The runner whose slice is executing right now, if any. */
       #active = null;
       #broken = null;
-      constructor(name, engine, hooks2) {
+      constructor(name, engine, hooks) {
         this.name = name;
         this.#engine = engine;
-        this.#hooks = hooks2;
+        this.#hooks = hooks;
       }
       static async create(options) {
         const engine = await new LuaFactory().createEngine({
@@ -19750,8 +19750,8 @@ function ownedCommand(hook, scriptPath) {
   return word === shellEscape(decoded) || !/[\s'";$`\\|&<>]/u.test(word) && word === decoded;
 }
 function strippedGroup(group, scriptPath) {
-  const hooks2 = group.hooks.filter((hook) => !ownedCommand(hook, scriptPath));
-  return hooks2.length ? { ...group, hooks: hooks2 } : null;
+  const hooks = group.hooks.filter((hook) => !ownedCommand(hook, scriptPath));
+  return hooks.length ? { ...group, hooks } : null;
 }
 function mergeHooks(settings, scriptPath) {
   const clean = removeHooks(settings, scriptPath);
@@ -19769,13 +19769,13 @@ function mergeHooks(settings, scriptPath) {
 }
 function removeHooks(settings, scriptPath) {
   if (!settings.hooks) return { ...settings };
-  const hooks2 = {};
+  const hooks = {};
   for (const [event, groups2] of Object.entries(settings.hooks)) {
     const kept = groups2.map((group) => strippedGroup(group, scriptPath)).filter((group) => group !== null);
-    if (kept.length) hooks2[event] = kept;
+    if (kept.length) hooks[event] = kept;
   }
-  const next = { ...settings, hooks: hooks2 };
-  if (!Object.keys(hooks2).length) delete next.hooks;
+  const next = { ...settings, hooks };
+  if (!Object.keys(hooks).length) delete next.hooks;
   return next;
 }
 function isInstalled(settings, scriptPath) {
@@ -20682,18 +20682,18 @@ function pickBool2(value, fallback) {
 function inQuietHours(now, quiet) {
   if (!quiet) return false;
   const start3 = parseHHMM(quiet.start);
-  const end = parseHHMM(quiet.end);
-  if (start3 === null || end === null || start3 === end) return false;
+  const end2 = parseHHMM(quiet.end);
+  if (start3 === null || end2 === null || start3 === end2) return false;
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  return start3 < end ? nowMin >= start3 && nowMin < end : nowMin >= start3 || nowMin < end;
+  return start3 < end2 ? nowMin >= start3 && nowMin < end2 : nowMin >= start3 || nowMin < end2;
 }
 function parseQuietHours(value) {
   const o = asObject2(value);
   const start3 = typeof o.start === "string" ? o.start : null;
-  const end = typeof o.end === "string" ? o.end : null;
-  if (start3 === null || end === null) return null;
-  if (parseHHMM(start3) === null || parseHHMM(end) === null) return null;
-  return { start: start3, end };
+  const end2 = typeof o.end === "string" ? o.end : null;
+  if (start3 === null || end2 === null) return null;
+  if (parseHHMM(start3) === null || parseHHMM(end2) === null) return null;
+  return { start: start3, end: end2 };
 }
 function parseNotificationPrefs(rawConfig) {
   const base2 = parseAppConfig(rawConfig).notifications;
@@ -29588,9 +29588,9 @@ function writeDevelopmentRecord(path2, value) {
 }
 function linuxDevelopmentProcessIdentity(pid, readStat = () => readFileSync28(`/proc/${pid}/stat`, "utf8"), readExecutable = () => realpathSync16(`/proc/${pid}/exe`)) {
   const parseStat = (stat3) => {
-    const end = stat3.lastIndexOf(") ");
-    const fields = stat3.slice(end + 2).split(" ");
-    if (!stat3.startsWith(`${pid} (`) || end < String(pid).length + 2 || !/^[RSDZTtXxKWPI]$/.test(fields[0] ?? "") || !/^\d+$/.test(fields[19] ?? ""))
+    const end2 = stat3.lastIndexOf(") ");
+    const fields = stat3.slice(end2 + 2).split(" ");
+    if (!stat3.startsWith(`${pid} (`) || end2 < String(pid).length + 2 || !/^[RSDZTtXxKWPI]$/.test(fields[0] ?? "") || !/^\d+$/.test(fields[19] ?? ""))
       throw new Error("Invalid Linux process stat");
     return { state: fields[0], started: fields[19] };
   };
@@ -31331,10 +31331,10 @@ function readDims(s, pos) {
   return { width: w.value, height: h.value, left: x.value, top: y.value, pos: y.pos };
 }
 function readInt(s, pos) {
-  let end = pos;
-  while (end < s.length && s.charCodeAt(end) >= 48 && s.charCodeAt(end) <= 57) end++;
-  if (end === pos) return null;
-  return { value: Number(s.slice(pos, end)), pos: end };
+  let end2 = pos;
+  while (end2 < s.length && s.charCodeAt(end2) >= 48 && s.charCodeAt(end2) <= 57) end2++;
+  if (end2 === pos) return null;
+  return { value: Number(s.slice(pos, end2)), pos: end2 };
 }
 function parseLayoutChange(rest) {
   const parts = rest.trim().split(/\s+/);
@@ -32094,13 +32094,13 @@ function parseTmuxInputHookRecords(raw) {
 }
 function ownedHooks(output, hookName) {
   const row = new RegExp(`^${hookName}\\[([0-9]+)\\]\\s+(.+)$`, "u");
-  const hooks2 = [];
+  const hooks = [];
   for (const line of output.split("\n")) {
     const match = row.exec(line);
     if (match && match[2].includes(OWNED_HOOK_MARKER))
-      hooks2.push({ index: Number(match[1]), owner: OWNER_NAME.exec(match[2])?.[0] ?? null });
+      hooks.push({ index: Number(match[1]), owner: OWNER_NAME.exec(match[2])?.[0] ?? null });
   }
-  return hooks2;
+  return hooks;
 }
 var HOOK_MARKER, OWNED_HOOK_MARKER, OWNER_NAME, OWNER_RECORD, liveLocalObservers, FIELD_SEPARATOR, EVENT_SEPARATOR2, RUNTIME_PANE, RETRY_MS, DEFAULT_HOOK_HEALTHCHECK_SCHEDULE, BLOCKING_CLIENT_KILL_GRACE_MS, TmuxExternalInteractionObserver;
 var init_tmux_external_interaction_observer = __esm({
@@ -32363,13 +32363,13 @@ var init_tmux_external_interaction_observer = __esm({
         const work = this.#serializeTmux(async () => {
           const finish = this.#beginDiagnostic("healthcheck");
           try {
-            const hooks2 = await this.#ownedHooksPresent(this.#abort.signal);
-            if (hooks2 === "present") {
+            const hooks = await this.#ownedHooksPresent(this.#abort.signal);
+            if (hooks === "present") {
               this.#lastHealthcheckOutcome = "healthy";
               finish(true);
               return;
             }
-            if (hooks2 === "unknown") {
+            if (hooks === "unknown") {
               this.#lastHealthcheckOutcome = "failed";
               finish(false);
               return;
@@ -33143,10 +33143,10 @@ var init_workspace_multiplexer_verbs = __esm({
           }
         };
         const record3 = (operation, start3) => {
-          const end = now();
-          if (start3 !== null && end !== null) {
+          const end2 = now();
+          if (start3 !== null && end2 !== null) {
             try {
-              timing?.record(operation, start3, end);
+              timing?.record(operation, start3, end2);
             } catch {
             }
           }
@@ -34278,28 +34278,28 @@ var init_native_operation_command = __esm({
 
 // packages/daemon/src/lib/native-operation-reply.ts
 function decodeNativeOperationReply(output, expected) {
-  const end = output.indexOf("\n");
-  if (end < 0 || end > 1024) throw new Error("Missing bounded native operation acknowledgement");
+  const end2 = output.indexOf("\n");
+  if (end2 < 0 || end2 > 1024) throw new Error("Missing bounded native operation acknowledgement");
   let acknowledgement;
   try {
-    acknowledgement = NativeOperationIdentitySchemaZ.parse(JSON.parse(output.slice(0, end)));
+    acknowledgement = NativeOperationIdentitySchemaZ.parse(JSON.parse(output.slice(0, end2)));
   } catch {
     throw new Error("Invalid native operation acknowledgement");
   }
   if (acknowledgement.serverEpoch !== expected.serverEpoch || acknowledgement.operationId !== expected.operationId)
     throw new Error("Native operation acknowledgement identity mismatch");
-  return { acknowledgement, output: output.slice(end + 1) };
+  return { acknowledgement, output: output.slice(end2 + 1) };
 }
 function decodeNativeOperationInvocation(output, expected) {
-  const end = output.indexOf("\n");
-  if (end < 0 || end > 1024) throw new Error("Missing bounded native connection identity");
+  const end2 = output.indexOf("\n");
+  if (end2 < 0 || end2 > 1024) throw new Error("Missing bounded native connection identity");
   let identity4;
   try {
-    identity4 = NativeJournalIdentitySchemaZ.parse(JSON.parse(output.slice(0, end)));
+    identity4 = NativeJournalIdentitySchemaZ.parse(JSON.parse(output.slice(0, end2)));
   } catch {
     throw new Error("Invalid native connection identity");
   }
-  const reply = decodeNativeOperationReply(output.slice(end + 1), expected);
+  const reply = decodeNativeOperationReply(output.slice(end2 + 1), expected);
   if (identity4.serverEpoch !== expected.serverEpoch || identity4.connectionId !== reply.acknowledgement.connectionId)
     throw new Error("Native execution connection identity mismatch");
   return { identity: identity4, ...reply };
@@ -34633,9 +34633,9 @@ function decodeNativeGridCapture(text2, options = {}) {
   const next = () => {
     if (offset >= text2.length) return null;
     const newline = text2.indexOf("\n", offset);
-    const end = newline < 0 ? text2.length : newline;
-    const record3 = JSON.parse(text2.slice(offset, end));
-    offset = end + 1;
+    const end2 = newline < 0 ? text2.length : newline;
+    const record3 = JSON.parse(text2.slice(offset, end2));
+    offset = end2 + 1;
     return record3;
   };
   try {
@@ -34886,7 +34886,7 @@ function decodeNativeAtomicDualSnapshot(reply, expected, maxBytes = NATIVE_ATOMI
   }
   try {
     const metadata = DualMetadataSchema.parse(JSON.parse(reply.lines[0]));
-    const end = AnsiEndSchema.parse(JSON.parse(reply.lines.at(-2)));
+    const end2 = AnsiEndSchema.parse(JSON.parse(reply.lines.at(-2)));
     if (reply.lines.at(-1) !== `%continue ${expected.paneId}`) return unknown2;
     let firstChunk = reply.lines.length - 2;
     const chunks = [];
@@ -34901,7 +34901,7 @@ function decodeNativeAtomicDualSnapshot(reply, expected, maxBytes = NATIVE_ATOMI
         bytes2 += chunk.length / 2;
       } else if (chunks.length) return unknown2;
     }
-    if (bytes2 !== end.bytes || chunks.length !== end.chunks || bytes2 > maxBytes / 2) return unknown2;
+    if (bytes2 !== end2.bytes || chunks.length !== end2.chunks || bytes2 > maxBytes / 2) return unknown2;
     const native2 = decodeNativeAtomicSnapshot(
       {
         ok: true,
@@ -37295,7 +37295,7 @@ var init_session_channel = __esm({
           Math.max(1, Math.floor(NATIVE_HISTORY_PIECE_CELL_BUDGET / cols))
         );
         const start3 = endRow - wanted - historySize;
-        const end = endRow - 1 - historySize;
+        const end2 = endRow - 1 - historySize;
         this.input.flush();
         const outputOrdinal = this.outputOrdinals.get(runtimeId) ?? 0;
         const feedEpoch = sub.feed.reseedEpoch();
@@ -37303,7 +37303,7 @@ var init_session_channel = __esm({
         let marker = null;
         this.captureWithViewer(
           runtimeId,
-          ["-R", "-S", String(start3), "-E", String(end)],
+          ["-R", "-S", String(start3), "-E", String(end2)],
           (value) => {
             marker = value;
           },
@@ -42186,17 +42186,17 @@ var init_native_journal_control_connection = __esm({
               this.#pending.phase = "payload";
               this.#pending.payloadDeadline = performance.now() + this.#replyMs;
             }
-            const end = this.#buffer.indexOf("\n");
-            if (end < 0) {
+            const end2 = this.#buffer.indexOf("\n");
+            if (end2 < 0) {
               if (this.#buffer.length > MAX_REPLY_BYTES)
                 throw new Error("Oversized native control line");
               if (this.#pending?.phase === "payload" && this.#phaseTimer === null)
                 this.#armPhaseDeadline(Math.max(0, this.#pending.payloadDeadline - performance.now()));
               return;
             }
-            if (end > MAX_REPLY_BYTES) throw new Error("Oversized native control line");
-            const line = this.#buffer.slice(0, end);
-            this.#buffer = this.#buffer.slice(end + 1);
+            if (end2 > MAX_REPLY_BYTES) throw new Error("Oversized native control line");
+            const line = this.#buffer.slice(0, end2);
+            this.#buffer = this.#buffer.slice(end2 + 1);
             const pending = this.#pending;
             if (!pending) throw new Error("Unsolicited native control data");
             const event = parseControlLine(line, this.#frame !== null);
@@ -47237,18 +47237,45 @@ function acceptProjectStarts() {
 }
 async function stopProjectStarts() {
   accepting = false;
-  await Promise.all([...hooks].map((stop3) => stop3("the daemon stopped")));
+  await Promise.all([...starting.values()].map((start3) => end(start3, "the daemon stopped")));
 }
-async function startOnce(dir, start3) {
-  const { sessionName } = await resolveProjectConfigContext(dir);
+async function stopProjectStart(sessionName) {
+  await Promise.allSettled(lookups);
+  const start3 = starting.get(sessionName);
+  if (!start3) return false;
+  await end(start3, "the project was stopped");
+  return !await start3.done;
+}
+async function end(start3, reason2) {
+  start3.stopped ??= reason2;
+  await start3.endHook?.();
+}
+async function startOnce(dir, run) {
+  const lookup2 = resolveProjectConfigContext(dir).then(({ sessionName }) => register(sessionName));
+  lookups.add(lookup2);
+  const { start: start3, finish } = await lookup2.finally(() => lookups.delete(lookup2));
+  let started = false;
+  try {
+    await run((command4, cwd) => runBefore(start3, command4, cwd));
+    started = true;
+  } finally {
+    finish(started);
+  }
+}
+function register(sessionName) {
   if (projectIsStarting(sessionName))
     throw new IdeError(alreadyStarting(sessionName), { code: "PROJECT_STARTING" });
-  starting.add(sessionName);
-  try {
-    await start3();
-  } finally {
-    starting.delete(sessionName);
-  }
+  let resolveDone = (_started) => void 0;
+  const done = new Promise((resolve47) => resolveDone = resolve47);
+  const start3 = { stopped: null, endHook: null, done };
+  starting.set(sessionName, start3);
+  return {
+    start: start3,
+    finish: (started) => {
+      starting.delete(sessionName);
+      resolveDone(started);
+    }
+  };
 }
 function signalGroup(pid, signal) {
   try {
@@ -47256,13 +47283,14 @@ function signalGroup(pid, signal) {
   } catch {
   }
 }
-function runBefore(command4, cwd) {
+function runBefore(start3, command4, cwd) {
   const fail5 = (reason2, output) => new IdeError(
     `The before hook failed: ${command4} (${reason2})${output.trim() && `
 ${output.trim()}`}`,
     { code: "BEFORE_HOOK_FAILED" }
   );
-  if (!accepting) return Promise.reject(fail5("the daemon stopped", ""));
+  if (!accepting) start3.stopped ??= "the daemon stopped";
+  if (start3.stopped) return Promise.reject(fail5(start3.stopped, ""));
   return new Promise((resolve47, reject4) => {
     const child = spawn7("/bin/sh", ["-c", command4], {
       cwd,
@@ -47271,7 +47299,7 @@ ${output.trim()}`}`,
       stdio: ["ignore", "pipe", "pipe"]
     });
     let output = "";
-    let ended = null;
+    let tooLong = null;
     let settled = false;
     let resolveExited = () => void 0;
     const exited = new Promise((done) => resolveExited = done);
@@ -47283,39 +47311,43 @@ ${output.trim()}`}`,
     const signal = (name) => {
       if (child.pid) signalGroup(child.pid, name);
     };
-    const stop3 = async (reason2) => {
-      ended ??= reason2;
+    const stop3 = async () => {
       signal("SIGTERM");
       const force = setTimeout(() => signal("SIGKILL"), HOOK_STOP_MS);
       await exited;
       clearTimeout(force);
       signal("SIGKILL");
     };
-    const limit = setTimeout(
-      () => void stop3(`longer than ${HOOK_LIMIT_MS / 1e3} seconds`),
-      HOOK_LIMIT_MS
-    );
+    const limit = setTimeout(() => {
+      tooLong = `longer than ${HOOK_LIMIT_MS / 1e3} seconds`;
+      void stop3();
+    }, HOOK_LIMIT_MS);
     const settle = (error) => {
       if (settled) return;
       settled = true;
       clearTimeout(limit);
-      hooks.delete(stop3);
+      start3.endHook = null;
       if (child.pid) groups.delete(child.pid);
       resolveExited();
       if (error) reject4(error);
       else resolve47();
     };
-    hooks.add(stop3);
+    start3.endHook = stop3;
     child.once("error", (error) => settle(fail5(error.message, output)));
     child.once("exit", (code2, name) => {
-      if (code2 === 0 && !ended) return settle(null);
-      const report3 = () => settle(fail5(ended ?? (name ? `ended by ${name}` : `exit code ${code2}`), output));
+      if (code2 === 0 && !start3.stopped && !tooLong) return settle(null);
+      const report3 = () => settle(
+        fail5(
+          start3.stopped ?? tooLong ?? (name ? `ended by ${name}` : `exit code ${code2}`),
+          output
+        )
+      );
       child.once("close", report3);
       setTimeout(report3, 200);
     });
   });
 }
-var HOOK_LIMIT_MS, HOOK_STOP_MS, HOOK_OUTPUT_CHARS, accepting, starting, hooks, groups, launchProject, restartProject, projectIsStarting, alreadyStarting;
+var HOOK_LIMIT_MS, HOOK_STOP_MS, HOOK_OUTPUT_CHARS, accepting, starting, lookups, groups, launchProject, restartProject, projectIsStarting, alreadyStarting;
 var init_project_start = __esm({
   "packages/daemon/src/lib/project-start.ts"() {
     "use strict";
@@ -47328,14 +47360,14 @@ var init_project_start = __esm({
     HOOK_STOP_MS = 2e3;
     HOOK_OUTPUT_CHARS = 4e3;
     accepting = true;
-    starting = /* @__PURE__ */ new Set();
-    hooks = /* @__PURE__ */ new Set();
+    starting = /* @__PURE__ */ new Map();
+    lookups = /* @__PURE__ */ new Set();
     groups = /* @__PURE__ */ new Set();
     process.once("exit", () => {
       for (const group of groups) signalGroup(group, "SIGKILL");
     });
-    launchProject = (dir, options = {}) => startOnce(dir, () => launch(dir, { ...options, runBefore }));
-    restartProject = (dir, options = {}) => startOnce(dir, () => restart(dir, { ...options, runBefore }));
+    launchProject = (dir, options = {}) => startOnce(dir, (runBefore2) => launch(dir, { ...options, runBefore: runBefore2 }));
+    restartProject = (dir, options = {}) => startOnce(dir, (runBefore2) => restart(dir, { ...options, runBefore: runBefore2 }));
     projectIsStarting = (sessionName) => starting.has(sessionName);
     alreadyStarting = (sessionName) => `"${sessionName}" is already starting. Try again when that has ended.`;
   }
@@ -47964,8 +47996,8 @@ var init_control_channel = __esm({
         const head4 = this.inReply && this.currentReplyConsumesPending ? this.pending[0] : void 0;
         if (head4?.kind !== "command-list" || !head4.state.text || head4.index !== head4.state.resultIndex)
           return this.handleProtocolLine(line, receivedAtMicros);
-        const { end, marker } = head4.state.text;
-        const text2 = end.take(line, receivedAtMicros, this.currentReplyGuard, marker);
+        const { end: end2, marker } = head4.state.text;
+        const text2 = end2.take(line, receivedAtMicros, this.currentReplyGuard, marker);
         for (const row of text2.rows) this.addReplyLine(row);
         for (const next of text2.ended ?? []) {
           this.handleProtocolLine(next.line, next.at);
@@ -52329,8 +52361,8 @@ var init_terminal_replica_packed_reader = __esm({
       /** Null when the line is not one packed row can hold: see PackedLineFormat.decode. */
       read(line, cols, arena) {
         const { words, wrapped } = line;
-        const end = cols * 3;
-        if (cols < 1 || words.length < end) return null;
+        const end2 = cols * 3;
+        if (cols < 1 || words.length < end2) return null;
         if (this.#segments > PACKED_SEGMENT_LIMIT || this.#fullTableCells > FULL_TABLE_CELLS)
           this.#restart();
         const combinedMask = this.#format.combinedMask;
@@ -52368,7 +52400,7 @@ var init_terminal_replica_packed_reader = __esm({
             if (segment?.key !== content)
               segment = this.#text(content, foreground, background, style === null);
             let next = at + 3;
-            while (next < end && words[next] === content && words[next + 1] === foreground && words[next + 2] === background)
+            while (next < end2 && words[next] === content && words[next + 1] === foreground && words[next + 2] === background)
               next += 3;
             run = next / 3 - column;
           }
@@ -52408,12 +52440,12 @@ var init_terminal_replica_packed_reader = __esm({
         if (!init2 || init2.cols !== cols || init2.wrapped !== line.wrapped) return false;
         const { words, offset, stored, combined } = init2;
         const source = line.words;
-        const end = cols * 3;
-        if (source.length < end) return false;
+        const end2 = cols * 3;
+        if (source.length < end2) return false;
         const last = (stored - 1) * 3;
         for (let index = 0; index < last; index += 1)
           if (source[index] !== words[offset + index]) return false;
-        for (let index = last; index < end; index += 3)
+        for (let index = last; index < end2; index += 3)
           if (source[index] !== words[offset + last] || source[index + 1] !== words[offset + last + 1] || source[index + 2] !== words[offset + last + 2])
             return false;
         if (combined) {
@@ -53308,16 +53340,16 @@ function deriveTerminalReplicaHistory(previous, trim, append) {
   recordHistoryWindow(previous, next, trim);
   return next;
 }
-function sliceTerminalReplicaRows(rows, start3, end = rows.length) {
-  if (!Object.isFrozen(rows)) return rows.slice(start3, end);
-  const stop3 = Math.min(end, rows.length);
+function sliceTerminalReplicaRows(rows, start3, end2 = rows.length) {
+  if (!Object.isFrozen(rows)) return rows.slice(start3, end2);
+  const stop3 = Math.min(end2, rows.length);
   if (16 * (stop3 - start3) < rows.length) {
     const few = [];
     for (let index = start3; index < stop3; index++) few.push(rows[index]);
     return few;
   }
   const copy = Array.from(rows);
-  if (end < copy.length) copy.length = Math.max(0, end);
+  if (end2 < copy.length) copy.length = Math.max(0, end2);
   copy.splice(0, start3);
   return copy;
 }
@@ -53338,10 +53370,10 @@ function rowsDeltaHash(previous, prior, trim, append) {
   );
   return BigInt.asUintN(64, hash * pow64(ROW_SEQUENCE_BASE, append.length) + appended);
 }
-function foldRowHashes(rows, start3, end, hashRow) {
+function foldRowHashes(rows, start3, end2, hashRow) {
   let low = 0;
   let high = 0;
-  for (let index = start3; index < end; index += 1) {
+  for (let index = start3; index < end2; index += 1) {
     const row = rows[index];
     const packed = packedRowInit(row);
     let rowLow;
@@ -55485,9 +55517,9 @@ function stringFromCodePoint(codePoint) {
   }
   return String.fromCharCode(codePoint);
 }
-function utf32ToString(data, start3 = 0, end = data.length) {
+function utf32ToString(data, start3 = 0, end2 = data.length) {
   let result2 = "";
-  for (let i = start3; i < end; ++i) {
+  for (let i = start3; i < end2; ++i) {
     let codepoint = data[i];
     if (codepoint > 65535) {
       codepoint -= 65536;
@@ -58013,9 +58045,9 @@ ${stackTraceFormattedLines.join("\n")}
         this.i = -1;
         this.end = 0;
       }
-      enqueue(emitter, value, end) {
+      enqueue(emitter, value, end2) {
         this.i = 0;
-        this.end = end;
+        this.end = end2;
         this.current = emitter;
         this.value = value;
       }
@@ -58415,15 +58447,15 @@ ${stackTraceFormattedLines.join("\n")}
           this.setCellFromCodepoint(pos, 0, 1, fillCellData);
         }
       }
-      replaceCells(start3, end, fillCellData, respectProtect = false) {
+      replaceCells(start3, end2, fillCellData, respectProtect = false) {
         if (respectProtect) {
           if (start3 && this.getWidth(start3 - 1) === 2 && !this.isProtected(start3 - 1)) {
             this.setCellFromCodepoint(start3 - 1, 0, 1, fillCellData);
           }
-          if (end < this.length && this.getWidth(end - 1) === 2 && !this.isProtected(end)) {
-            this.setCellFromCodepoint(end, 0, 1, fillCellData);
+          if (end2 < this.length && this.getWidth(end2 - 1) === 2 && !this.isProtected(end2)) {
+            this.setCellFromCodepoint(end2, 0, 1, fillCellData);
           }
-          while (start3 < end && start3 < this.length) {
+          while (start3 < end2 && start3 < this.length) {
             if (!this.isProtected(start3)) {
               this.setCell(start3, fillCellData);
             }
@@ -58434,10 +58466,10 @@ ${stackTraceFormattedLines.join("\n")}
         if (start3 && this.getWidth(start3 - 1) === 2) {
           this.setCellFromCodepoint(start3 - 1, 0, 1, fillCellData);
         }
-        if (end < this.length && this.getWidth(end - 1) === 2) {
-          this.setCellFromCodepoint(end, 0, 1, fillCellData);
+        if (end2 < this.length && this.getWidth(end2 - 1) === 2) {
+          this.setCellFromCodepoint(end2, 0, 1, fillCellData);
         }
-        while (start3 < end && start3 < this.length) {
+        while (start3 < end2 && start3 < this.length) {
           this.setCell(start3++, fillCellData);
         }
       }
@@ -59063,9 +59095,9 @@ ${stackTraceFormattedLines.join("\n")}
         clearTimeout(identifier);
       }
       _createDeadline(duration) {
-        const end = performance.now() + duration;
+        const end2 = performance.now() + duration;
         return {
-          timeRemaining: () => Math.max(0, end - performance.now())
+          timeRemaining: () => Math.max(0, end2 - performance.now())
         };
       }
     };
@@ -60973,9 +61005,9 @@ ${stackTraceFormattedLines.join("\n")}
         for (let i = 0; i < this.length; ++i) {
           res.push(this.params[i]);
           const start3 = this._subParamsIdx[i] >> 8;
-          const end = this._subParamsIdx[i] & 255;
-          if (end - start3 > 0) {
-            res.push(Array.prototype.slice.call(this._subParams, start3, end));
+          const end2 = this._subParamsIdx[i] & 255;
+          if (end2 - start3 > 0) {
+            res.push(Array.prototype.slice.call(this._subParams, start3, end2));
           }
         }
         return res;
@@ -61044,9 +61076,9 @@ ${stackTraceFormattedLines.join("\n")}
        */
       getSubParams(idx) {
         const start3 = this._subParamsIdx[idx] >> 8;
-        const end = this._subParamsIdx[idx] & 255;
-        if (end - start3 > 0) {
-          return this._subParams.subarray(start3, end);
+        const end2 = this._subParamsIdx[idx] & 255;
+        if (end2 - start3 > 0) {
+          return this._subParams.subarray(start3, end2);
         }
         return null;
       }
@@ -61058,9 +61090,9 @@ ${stackTraceFormattedLines.join("\n")}
         const result2 = {};
         for (let i = 0; i < this.length; ++i) {
           const start3 = this._subParamsIdx[i] >> 8;
-          const end = this._subParamsIdx[i] & 255;
-          if (end - start3 > 0) {
-            result2[i] = this._subParams.slice(start3, end);
+          const end2 = this._subParamsIdx[i] & 255;
+          if (end2 - start3 > 0) {
+            result2[i] = this._subParams.slice(start3, end2);
           }
         }
         return result2;
@@ -61142,12 +61174,12 @@ ${stackTraceFormattedLines.join("\n")}
           }
         }
       }
-      _put(data, start3, end) {
+      _put(data, start3, end2) {
         if (!this._active.length) {
-          this._handlerFb(this._id, "PUT", utf32ToString(data, start3, end));
+          this._handlerFb(this._id, "PUT", utf32ToString(data, start3, end2));
         } else {
           for (let j = this._active.length - 1; j >= 0; j--) {
-            this._active[j].put(data, start3, end);
+            this._active[j].put(data, start3, end2);
           }
         }
       }
@@ -61162,12 +61194,12 @@ ${stackTraceFormattedLines.join("\n")}
        * Payload chunks are not further processed and get
        * directly passed to the handlers.
        */
-      put(data, start3, end) {
+      put(data, start3, end2) {
         if (this._state === 3) {
           return;
         }
         if (this._state === 1) {
-          while (start3 < end) {
+          while (start3 < end2) {
             const code2 = data[start3++];
             if (code2 === 59) {
               this._state = 2;
@@ -61184,8 +61216,8 @@ ${stackTraceFormattedLines.join("\n")}
             this._id = this._id * 10 + code2 - 48;
           }
         }
-        if (this._state === 2 && end - start3 > 0) {
-          this._put(data, start3, end);
+        if (this._state === 2 && end2 - start3 > 0) {
+          this._put(data, start3, end2);
         }
       }
       /**
@@ -61253,11 +61285,11 @@ ${stackTraceFormattedLines.join("\n")}
         this._data = "";
         this._hitLimit = false;
       }
-      put(data, start3, end) {
+      put(data, start3, end2) {
         if (this._hitLimit) {
           return;
         }
-        this._data += utf32ToString(data, start3, end);
+        this._data += utf32ToString(data, start3, end2);
         if (this._data.length > PAYLOAD_LIMIT) {
           this._data = "";
           this._hitLimit = true;
@@ -61345,12 +61377,12 @@ ${stackTraceFormattedLines.join("\n")}
           }
         }
       }
-      put(data, start3, end) {
+      put(data, start3, end2) {
         if (!this._active.length) {
-          this._handlerFb(this._ident, "PUT", utf32ToString(data, start3, end));
+          this._handlerFb(this._ident, "PUT", utf32ToString(data, start3, end2));
         } else {
           for (let j = this._active.length - 1; j >= 0; j--) {
-            this._active[j].put(data, start3, end);
+            this._active[j].put(data, start3, end2);
           }
         }
       }
@@ -61409,11 +61441,11 @@ ${stackTraceFormattedLines.join("\n")}
         this._data = "";
         this._hitLimit = false;
       }
-      put(data, start3, end) {
+      put(data, start3, end2) {
         if (this._hitLimit) {
           return;
         }
-        this._data += utf32ToString(data, start3, end);
+        this._data += utf32ToString(data, start3, end2);
         if (this._data.length > PAYLOAD_LIMIT) {
           this._data = "";
           this._hitLimit = true;
@@ -61480,7 +61512,7 @@ ${stackTraceFormattedLines.join("\n")}
       const table2 = new TransitionTable(4095);
       const BYTE_VALUES = 256;
       const blueprint = Array.apply(null, Array(BYTE_VALUES)).map((unused, i) => i);
-      const r = (start3, end) => blueprint.slice(start3, end);
+      const r = (start3, end2) => blueprint.slice(start3, end2);
       const PRINTABLES = r(32, 127);
       const EXECUTABLES = r(0, 24);
       EXECUTABLES.push(25);
@@ -62129,7 +62161,7 @@ ${stackTraceFormattedLines.join("\n")}
         this._params.addParam(0);
         this._collect = 0;
         this.precedingJoinState = 0;
-        this._printHandlerFb = (data, start3, end) => {
+        this._printHandlerFb = (data, start3, end2) => {
         };
         this._executeHandlerFb = (code2) => {
         };
@@ -62673,7 +62705,7 @@ ${stackTraceFormattedLines.join("\n")}
           }
           this._logService.debug("Unknown DCS code: ", { identifier: this._parser.identToString(ident), action, payload });
         });
-        this._parser.setPrintHandler((data, start3, end) => this.print(data, start3, end));
+        this._parser.setPrintHandler((data, start3, end2) => this.print(data, start3, end2));
         this._parser.registerCsiHandler({ final: "@" }, (params) => this.insertChars(params));
         this._parser.registerCsiHandler({ intermediates: " ", final: "@" }, (params) => this.scrollLeft(params));
         this._parser.registerCsiHandler({ final: "A" }, (params) => this.cursorUp(params));
@@ -62860,8 +62892,8 @@ ${stackTraceFormattedLines.join("\n")}
         }
         if (data.length > MAX_PARSEBUFFER_LENGTH) {
           for (let i = start3; i < data.length; i += MAX_PARSEBUFFER_LENGTH) {
-            const end = i + MAX_PARSEBUFFER_LENGTH < data.length ? i + MAX_PARSEBUFFER_LENGTH : data.length;
-            const len = typeof data === "string" ? this._stringDecoder.decode(data.substring(i, end), this._parseBuffer) : this._utf8Decoder.decode(data.subarray(i, end), this._parseBuffer);
+            const end2 = i + MAX_PARSEBUFFER_LENGTH < data.length ? i + MAX_PARSEBUFFER_LENGTH : data.length;
+            const len = typeof data === "string" ? this._stringDecoder.decode(data.substring(i, end2), this._parseBuffer) : this._utf8Decoder.decode(data.subarray(i, end2), this._parseBuffer);
             if (result2 = this._parser.parse(this._parseBuffer, len)) {
               this._preserveStack(cursorStartX, cursorStartY, len, i);
               this._logSlowResolvingAsync(result2);
@@ -62890,7 +62922,7 @@ ${stackTraceFormattedLines.join("\n")}
           });
         }
       }
-      print(data, start3, end) {
+      print(data, start3, end2) {
         let code2;
         let chWidth;
         const charset = this._charsetService.charset;
@@ -62901,13 +62933,13 @@ ${stackTraceFormattedLines.join("\n")}
         const curAttr = this._curAttrData;
         let bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
-        if (this._activeBuffer.x && end - start3 > 0 && bufferRow.getWidth(this._activeBuffer.x - 1) === 2) {
-          while (start3 < end && this._unicodeService.wcwidth(data[start3]) === 0) start3++;
-          if (start3 === end) return;
+        if (this._activeBuffer.x && end2 - start3 > 0 && bufferRow.getWidth(this._activeBuffer.x - 1) === 2) {
+          while (start3 < end2 && this._unicodeService.wcwidth(data[start3]) === 0) start3++;
+          if (start3 === end2) return;
           bufferRow.setCellFromCodepoint(this._activeBuffer.x - 1, 0, 1, curAttr);
         }
         let precedingJoinState = this._parser.precedingJoinState;
-        for (let pos = start3; pos < end; ++pos) {
+        for (let pos = start3; pos < end2; ++pos) {
           code2 = data[pos];
           if (code2 < 127 && charset) {
             const ch = charset[String.fromCharCode(code2)];
@@ -63002,7 +63034,7 @@ ${stackTraceFormattedLines.join("\n")}
           }
         }
         this._parser.precedingJoinState = precedingJoinState;
-        if (end - start3 > 0) {
+        if (end2 - start3 > 0) {
           this._resetLoneSecondCell(bufferRow, this._activeBuffer.x, curAttr);
         }
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
@@ -63448,15 +63480,15 @@ ${stackTraceFormattedLines.join("\n")}
        * @param clearWrap clear the isWrapped flag
        * @param respectProtect Whether to respect the protection attribute (DECSCA).
        */
-      _eraseInBufferLine(y, start3, end, clearWrap = false, respectProtect = false) {
+      _eraseInBufferLine(y, start3, end2, clearWrap = false, respectProtect = false) {
         const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + y);
         line.replaceCells(
           start3,
-          end,
+          end2,
           this._activeBuffer.getNullCell(this._eraseAttrData()),
           respectProtect
         );
-        if (!respectProtect && start3 === 0 && end >= this._bufferService.cols) line.tmuxCellUsed = 0;
+        if (!respectProtect && start3 === 0 && end2 >= this._bufferService.cols) line.tmuxCellUsed = 0;
         if (clearWrap) {
           line.isWrapped = false;
         }
@@ -68383,11 +68415,11 @@ function lineDataSignature(data) {
     const high = data[cell * 3] >>> 16;
     const fg = data[cell * 3 + 1];
     const bg = data[cell * 3 + 2];
-    let end = cell + 1;
-    while (end < cells && data[end * 3] >>> 16 === high && data[end * 3 + 1] === fg && data[end * 3 + 2] === bg)
-      end += 1;
-    units.push(end - cell, high, fg & 65535, fg >>> 16, bg & 65535, bg >>> 16);
-    cell = end;
+    let end2 = cell + 1;
+    while (end2 < cells && data[end2 * 3] >>> 16 === high && data[end2 * 3 + 1] === fg && data[end2 * 3 + 2] === bg)
+      end2 += 1;
+    units.push(end2 - cell, high, fg & 65535, fg >>> 16, bg & 65535, bg >>> 16);
+    cell = end2;
   }
   let signature = "";
   for (let start3 = 0; start3 < units.length; start3 += 8192)
@@ -68995,8 +69027,8 @@ var init_xterm_terminal_interpreter_backend = __esm({
           };
         }
         const stats = { gridRowsRead: 0, historyRowsRead: 0, cellsRead: 0 };
-        const end = Math.min(total, prepared.rows.length + count);
-        for (let index = prepared.rows.length; index < end; index += 1)
+        const end2 = Math.min(total, prepared.rows.length + count);
+        for (let index = prepared.rows.length; index < end2; index += 1)
           prepared.rows.push(
             this.#readRow(
               this.#terminal.buffer.normal,
@@ -69008,7 +69040,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
               prepared.arena
             )
           );
-        return end < total;
+        return end2 < total;
       }
       project(previous, dirty) {
         const buffer = this.#terminal.buffer.active;
@@ -69452,9 +69484,9 @@ var init_kitty_graphics = __esm({
         const commands3 = [];
         let ground = -1;
         let escAt = -1;
-        const flushGround = (end) => {
+        const flushGround = (end2) => {
           if (ground >= 0) {
-            if (end > ground) parts.push(chunk.subarray(ground, end));
+            if (end2 > ground) parts.push(chunk.subarray(ground, end2));
             ground = -1;
           }
         };
@@ -69510,15 +69542,15 @@ var init_kitty_graphics = __esm({
               }
               break;
             case "apc-body": {
-              const end = chunk.indexOf(ESC, i);
-              const stop3 = end < 0 ? chunk.length : end;
+              const end2 = chunk.indexOf(ESC, i);
+              const stop3 = end2 < 0 ? chunk.length : end2;
               if (!this.#overflowed && this.#bodyBytes + (stop3 - i) <= MAX_COMMAND_BYTES2) {
                 this.#body.push(chunk.subarray(i, stop3).slice());
                 this.#bodyBytes += stop3 - i;
               } else this.#overflowed = true;
               i = stop3 - 1;
-              if (end >= 0) {
-                i = end;
+              if (end2 >= 0) {
+                i = end2;
                 this.#state = "apc-esc";
               }
               break;
@@ -70094,16 +70126,16 @@ var init_skipped_output = __esm({
         const fed = this.#fed;
         const kept = [];
         let index = 0;
-        const rest = (end) => kept.push(data.subarray(fed, end));
+        const rest = (end2) => kept.push(data.subarray(fed, end2));
         if (fed > 0 && data[0] !== ESC2) {
-          let end = 1;
-          while (end < data.length && end < 4 && data[end] >= 128 && data[end] < 192) end += 1;
-          if (end === data.length && unfinishedCharacter(data) === 0) {
+          let end2 = 1;
+          while (end2 < data.length && end2 < 4 && data[end2] >= 128 && data[end2] < 192) end2 += 1;
+          if (end2 === data.length && unfinishedCharacter(data) === 0) {
             this.#keep(data, 0, "text", false, fed);
             return EMPTY2;
           }
-          rest(end);
-          index = end;
+          rest(end2);
+          index = end2;
         }
         while ((index = nextControl(data, index, true)) < data.length) {
           const start3 = index;
@@ -70159,11 +70191,11 @@ var init_skipped_output = __esm({
           const start3 = Buffer.from(IGNORED_START[kind], "latin1");
           const held = this.#open.at(-1) === ESC2 ? Uint8Array.of(ESC2) : EMPTY2;
           const data = Buffer.concat([start3, held, chunk]);
-          const end = readSequence(data, 0).end;
+          const end2 = readSequence(data, 0).end;
           const fed = this.#fed > 0 ? start3.length + held.length : 0;
           this.#open = EMPTY2;
           this.#fed = 0;
-          if (end < 0) {
+          if (end2 < 0) {
             this.#open = chunk.at(-1) === ESC2 ? Buffer.concat([start3, Uint8Array.of(ESC2)]) : start3;
             this.#fed = fed > 0 ? this.#open.length : 0;
             return null;
@@ -70197,9 +70229,9 @@ var init_skipped_output = __esm({
         else if (body === "c" || body === "[!p") this.#savedCursorMoved = false;
       }
       #keepEffect(data, start3, sequence, kept) {
-        const { kind, end } = sequence;
-        const bytes2 = data.subarray(start3, end);
-        const final = data[end - 1];
+        const { kind, end: end2 } = sequence;
+        const bytes2 = data.subarray(start3, end2);
+        const final = data[end2 - 1];
         const first = data[start3 + 2];
         if (kind === "csi" && final === 109 && (first < 60 || first === final)) {
           const second = data[start3 + 3];
@@ -70213,7 +70245,7 @@ var init_skipped_output = __esm({
         if (kind === "esc")
           keep = bytes2.length > 2 || "78cno|}~".includes(String.fromCharCode(final));
         else if (kind === "csi") {
-          const body = Buffer.from(data.subarray(start3 + 2, end)).toString("latin1");
+          const body = Buffer.from(data.subarray(start3 + 2, end2)).toString("latin1");
           keep = body === "s" || body === "u" || body === "!p" || body.endsWith(" q") || // Leaving the alternate screen restores the rendition saved on entry.
           /^\?[0-9;]*(?:47|104[789])[0-9;]*[hl]$/u.test(body);
         }
@@ -70229,11 +70261,11 @@ var init_skipped_output = __esm({
 
 // packages/daemon/src/terminal/session-runtime/terminal-replica-interpreter.ts
 function parseTurnEnd(data, start3) {
-  const end = Math.min(data.length, start3 + MAX_PARSE_TURN_BYTES);
+  const end2 = Math.min(data.length, start3 + MAX_PARSE_TURN_BYTES);
   let lines = 0;
-  for (let index = start3; index < end; index += 1)
+  for (let index = start3; index < end2; index += 1)
     if (data[index] === 10 && ++lines === MAX_PARSE_TURN_LINES) return index + 1;
-  return end;
+  return end2;
 }
 function projectPlacements(rows, viewportRows, cols) {
   const marker = detectWidgetMarkerFromReplicaRows(rows);
@@ -70745,12 +70777,12 @@ var init_terminal_replica_interpreter = __esm({
           return;
         }
         for (let offset = 0; offset < forward.length; ) {
-          const end = parseTurnEnd(forward, offset);
+          const end2 = parseTurnEnd(forward, offset);
           if (offset > 0) await this.#nextParseTurn(this.#backend);
-          const turn = forward.subarray(offset, end);
+          const turn = forward.subarray(offset, end2);
           await this.#writeToBackend(this.#backend, turn);
           this.#skippedOutput.observe(turn, this.#backend.parserAtGround?.() ?? false);
-          offset = end;
+          offset = end2;
           const dirty = this.#backend.dirtyRange();
           const pending = this.#pendingWriteDirty;
           this.#pendingWriteDirty = pending === null ? dirty : pending === void 0 || dirty === void 0 ? void 0 : {
@@ -70818,10 +70850,10 @@ var init_terminal_replica_interpreter = __esm({
         for (const command4 of scanned.commands) this.#kittyPending.set(command4.marker, command4);
         const effects = this.#skippedOutput.skip(scanned.forward);
         for (let offset = 0; offset < effects.length; ) {
-          const end = parseTurnEnd(effects, offset);
+          const end2 = parseTurnEnd(effects, offset);
           if (offset > 0) await this.#nextParseTurn(this.#backend);
-          await this.#writeToBackend(this.#backend, effects.subarray(offset, end));
-          offset = end;
+          await this.#writeToBackend(this.#backend, effects.subarray(offset, end2));
+          offset = end2;
         }
         this.#pendingWriteDirty = void 0;
         const yieldTask = this.#scheduler.yieldTask;
@@ -71785,9 +71817,9 @@ var init_terminal_replica_owner = __esm({
         const data = cut.seed.data;
         const pieces = [];
         for (let start3 = 0; start3 < data.length && !cut.seed.native; ) {
-          const end = parseTurnEnd(data, start3);
-          pieces.push(data.subarray(start3, end));
-          start3 = end;
+          const end2 = parseTurnEnd(data, start3);
+          pieces.push(data.subarray(start3, end2));
+          start3 = end2;
         }
         const history = purpose === "history";
         this.#observePane(cut.reset, cut, history);
@@ -72998,13 +73030,13 @@ var init_terminal_delivery_hub = __esm({
             const pane = this.#panes.get(semanticPaneId3);
             attach2();
             if (!unsubscribe) pane?.ownerWaiters.add(attach2);
-            const end = () => {
+            const end2 = () => {
               ended = true;
               pane?.ownerWaiters.delete(attach2);
               unsubscribe?.();
             };
-            void closed.then(end);
-            return end;
+            void closed.then(end2);
+            return end2;
           },
           image: (digest3) => client.closed ? null : ownerNow()?.graphicsImage?.(digest3) ?? null
         };
@@ -86147,7 +86179,7 @@ var init_pane_stream_websocket = __esm({
               }
               if (this.#closed || channel.closed) return;
               if (offset > 0 && graphics.image(digest3) !== image) break;
-              const end = Math.min(total, offset + TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES);
+              const end2 = Math.min(total, offset + TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES);
               if (channel.graphicsBinary) {
                 const header = {
                   pane: channel.semanticPaneId,
@@ -86160,7 +86192,7 @@ var init_pane_stream_websocket = __esm({
                     offset
                   }
                 };
-                const compressed = channel.graphicsCompressed ? await compressGraphicsChunk(header, data.subarray(offset, end)) : null;
+                const compressed = channel.graphicsCompressed ? await compressGraphicsChunk(header, data.subarray(offset, end2)) : null;
                 if (this.#closed || channel.closed) return;
                 if (graphics.image(digest3) !== image) break;
                 if (compressed) {
@@ -86182,7 +86214,7 @@ var init_pane_stream_websocket = __esm({
                           offset
                         }
                       },
-                      data.subarray(offset, end)
+                      data.subarray(offset, end2)
                     )
                   ),
                   true
@@ -86200,7 +86232,7 @@ var init_pane_stream_websocket = __esm({
                   total,
                   offset
                 },
-                data: Buffer.from(data.subarray(offset, end)).toString("base64")
+                data: Buffer.from(data.subarray(offset, end2)).toString("base64")
               });
             }
           }
@@ -90917,7 +90949,7 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          stream.off("drain", end);
+          stream.off("drain", end2);
           stream.off("close", prematureClose);
           closeFailure = void 0;
           if (error) {
@@ -90927,7 +90959,7 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
           } else resolve47();
         };
         const prematureClose = () => finish(new Error("Runtime trace closed before final summary completion"));
-        const end = () => {
+        const end2 = () => {
           try {
             if (stream.destroyed || !stream.writable)
               throw new Error("Runtime trace stream unavailable");
@@ -90957,8 +90989,8 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
         closeFailure = finish;
         stream.on("close", prematureClose);
         if (stream.destroyed) finish(new Error("Runtime trace stream destroyed"));
-        else if (saturated && stream.writableNeedDrain) stream.once("drain", end);
-        else end();
+        else if (saturated && stream.writableNeedDrain) stream.once("drain", end2);
+        else end2();
       });
       return closing;
     }
@@ -98740,7 +98772,7 @@ function attachRemoteBridge(server, options) {
     let unsubscribe = null;
     const timer = setTimeout(() => ws.close(POLICY, "hello required"), helloTimeoutMs);
     timer.unref?.();
-    const end = () => {
+    const end2 = () => {
       clearTimeout(timer);
       unsubscribe?.();
       unsubscribe = null;
@@ -98756,7 +98788,7 @@ function attachRemoteBridge(server, options) {
         }
       }
       if (!hello) {
-        end();
+        end2();
         ws.close(POLICY, "unexpected frame");
         return;
       }
@@ -98768,8 +98800,8 @@ function attachRemoteBridge(server, options) {
       });
       unsubscribe = options.hub.subscribe((event) => send2(ws, event));
     });
-    ws.on("close", end);
-    ws.on("error", end);
+    ws.on("close", end2);
+    ws.on("error", end2);
   };
   const upgrade = (request3, socket, head4) => {
     const url = request3.url ?? "";
@@ -99365,7 +99397,7 @@ function attachChatLane(server, options) {
     let ended = false;
     const timer = setTimeout(() => shut(POLICY2, "hello required"), helloTimeoutMs);
     timer.unref?.();
-    const end = () => {
+    const end2 = () => {
       if (ended) return;
       ended = true;
       clearTimeout(timer);
@@ -99375,7 +99407,7 @@ function attachChatLane(server, options) {
       open5.delete(ws);
     };
     const shut = (code2, reason2) => {
-      end();
+      end2();
       ws.close(code2, reason2);
     };
     const sendText2 = (text2, catchUp = false) => {
@@ -99508,8 +99540,8 @@ function attachChatLane(server, options) {
       handleFrame(data, binary);
       pump();
     });
-    ws.on("close", end);
-    ws.on("error", end);
+    ws.on("close", end2);
+    ws.on("error", end2);
   };
   const upgrade = (request3, socket, head4) => {
     const url = request3.url ?? "";
@@ -107289,8 +107321,9 @@ function defaultKillOrphanDaemons(_session) {
 async function projectStopHandler(input, deps2 = {}) {
   const project = resolveProject2(input.name, deps2);
   const hasSession2 = deps2.hasSession ?? hasSession;
-  if (!hasSession2(project.sessionName)) {
-    return { sessionName: project.sessionName, stopped: false };
+  const prevented = await (deps2.stopStart ?? stopProjectStart)(project.sessionName);
+  if (!hasSession2(`=${project.sessionName}`)) {
+    return { sessionName: project.sessionName, stopped: prevented };
   }
   const stopSessionMonitor2 = deps2.stopSessionMonitor ?? stopSessionMonitor;
   const killSession2 = deps2.killSession ?? killSession;
@@ -107314,6 +107347,7 @@ var init_project_stop = __esm({
     "use strict";
     init_src();
     init_errors3();
+    init_project_start();
     init_resolve_project();
   }
 });
@@ -111669,9 +111703,9 @@ function emptyColumns() {
 }
 function durationMs(startedAt, finishedAt, asOf) {
   if (!startedAt) return null;
-  const end = finishedAt ?? asOf;
-  if (!end) return null;
-  return Date.parse(end) - Date.parse(startedAt);
+  const end2 = finishedAt ?? asOf;
+  if (!end2) return null;
+  return Date.parse(end2) - Date.parse(startedAt);
 }
 function lastMeaningfulTimelineEntry(entries) {
   return entries.at(-1) ?? null;
@@ -114073,6 +114107,9 @@ function createApp(options = {}) {
   });
   app.post("/api/project/:name/stop", async (c) => {
     const name = c.req.param("name");
+    const prevented = await stopProjectStart(name);
+    if (prevented && !getSessionState(`=${name}`).running)
+      return c.json({ ok: true, session: name, status: "stopped" });
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     const state = getSessionState(name);
@@ -122763,10 +122800,10 @@ function subscribeTmuxServerInteractions(options) {
         buffer += decoder2.decode(next.value, { stream: true });
         if (buffer.length > 1024 * 1024) throw new Error("Receipt frame exceeds size limit");
         for (; ; ) {
-          const end = buffer.indexOf("\n\n");
-          if (end < 0) break;
-          const event = buffer.slice(0, end);
-          buffer = buffer.slice(end + 2);
+          const end2 = buffer.indexOf("\n\n");
+          if (end2 < 0) break;
+          const event = buffer.slice(0, end2);
+          buffer = buffer.slice(end2 + 2);
           const data = event.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
           if (!data) continue;
           const frame = TmuxServerInteractionEventSchemaZ.parse(JSON.parse(data));

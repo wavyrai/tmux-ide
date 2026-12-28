@@ -51,6 +51,7 @@ import {
   launchProject,
   projectIsStarting,
   restartProject,
+  stopProjectStart,
 } from "../lib/project-start.ts";
 import { writeConfig } from "../lib/yaml-io.ts";
 import { resolveConfig } from "../lib/resolved-config.ts";
@@ -1785,6 +1786,9 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   // Stop a tmux-ide session
   app.post("/api/project/:name/stop", async (c) => {
     const name = c.req.param("name");
+    const prevented = await stopProjectStart(name);
+    if (prevented && !getSessionState(`=${name}`).running)
+      return c.json({ ok: true, session: name, status: "stopped" });
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 

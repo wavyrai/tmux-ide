@@ -14,9 +14,12 @@ import {
 } from "@tmux-ide/tmux-bridge";
 import { ActionError } from "../errors.ts";
 import { type ActionInput, type ActionResult } from "../contract.ts";
+import { stopProjectStart } from "../../../lib/project-start.ts";
 import { resolveProject, type ProjectResolverDeps } from "./_resolve-project.ts";
 
 export interface ProjectStopDeps extends ProjectResolverDeps {
+  /** Stops the project while it starts; true when no session came of it. */
+  stopStart?: (session: string) => Promise<boolean>;
   hasSession?: (session: string) => boolean;
   killSession?: (session: string) => { stopped: boolean; reason: string | null };
   stopSessionMonitor?: (session: string) => void;
@@ -38,8 +41,12 @@ export async function projectStopHandler(
   const project = resolveProject(input.name, deps);
   const hasSession = deps.hasSession ?? hasSessionDefault;
 
-  if (!hasSession(project.sessionName)) {
-    return { sessionName: project.sessionName, stopped: false };
+  // First a start that still runs its `before` hook, or its session comes later.
+  const prevented = await (deps.stopStart ?? stopProjectStart)(project.sessionName);
+
+  // `=`: only this name, not one that begins with it.
+  if (!hasSession(`=${project.sessionName}`)) {
+    return { sessionName: project.sessionName, stopped: prevented };
   }
 
   const stopSessionMonitor = deps.stopSessionMonitor ?? stopSessionMonitorDefault;
