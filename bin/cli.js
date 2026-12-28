@@ -70344,6 +70344,8 @@ var init_terminal_replica_owner = __esm({
             if (update.type === "terminal.seed") {
               this.#bootstrapped = true;
               this.#reseedRetryCount = 0;
+              if (this.#landingPark === this.#framePark) this.#framePark = null;
+              this.#landingPark = null;
             }
             options.onRevision?.(update.revision);
             for (const listener of this.#listeners) {
@@ -70410,6 +70412,14 @@ var init_terminal_replica_owner = __esm({
       // From the park until the next reseed lands, the replica is older than tmux.
       // Native backing and history anchors must not pair it with current tmux state.
       #stale = false;
+      /**
+       * The park that made the published frame old; null once a capture taken after
+       * that park is published. `#stale` ends when such a capture arrives, but the
+       * parser may still have older ones to publish first.
+       */
+      #framePark = null;
+      /** The same for the capture that the parser publishes next. */
+      #landingPark = null;
       #historyAnchors = new HistoryAnchorOwner();
       #cols = 80;
       #rows = 24;
@@ -70596,6 +70606,7 @@ var init_terminal_replica_owner = __esm({
           if (this.#disposed || this.#parked || this.#listeners.size > 0 || !this.#upstream) return;
           this.#parked = true;
           this.#stale = true;
+          this.#framePark = {};
           this.#cancelBackfill();
           this.#upstream.freeze();
         }, PARK_AFTER_MS);
@@ -70607,9 +70618,9 @@ var init_terminal_replica_owner = __esm({
         this.#parked = false;
         this.#upstream?.thaw();
       }
-      /** True from a park until the return reseed lands: the retained frame is old. */
+      /** True from a park until the return reseed is published: the frame is old. */
       get stale() {
-        return this.#stale;
+        return this.#framePark !== null;
       }
       /** True while the pane is parked (tests and qualification). */
       get parked() {
@@ -70861,6 +70872,7 @@ var init_terminal_replica_owner = __esm({
           const reseed = this.#reseed;
           this.#reseed = null;
           if (reseed && !this.#parked) this.#stale = false;
+          const park = this.#parked ? null : this.#framePark;
           const lease = reseed ? this.#qualifyReseed(reseed, event.x, event.y) : null;
           this.#supervise(
             reseed && lease ? this.#interpreter.enqueue({
@@ -70894,6 +70906,7 @@ var init_terminal_replica_owner = __esm({
               bootstrap: "painted-capture",
               validateBeforeCommit: () => {
                 if (history) this.#heldBeforeHistory = this.#interpreter.currentSnapshot();
+                this.#landingPark = park;
                 return this.#leaseIsCurrent(lease, reseed.subscriptionEpoch);
               },
               onInvalidated: () => this.#retryReseedOrFault(

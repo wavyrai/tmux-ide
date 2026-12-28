@@ -1932,6 +1932,23 @@ describe("parking a pane nobody watches (perf F2)", () => {
     await rig.owner.dispose();
   });
 
+  it("keeps a frame old when its capture arrived while the pane was still parked", async () => {
+    const rig = parkRig();
+    const first = await rig.owner.subscribe(() => undefined);
+    await first.close();
+    rig.fire();
+    const { revision } = rig.owner.qualificationSnapshot();
+    rig.reseed("PARKED");
+    await vi.waitFor(() => expect(rig.owner.qualificationSnapshot().revision).not.toBe(revision));
+    expect(rig.owner.stale).toBe(true);
+    const { seen, listener } = watchFrames(rig);
+    await rig.owner.subscribe(listener);
+    rig.reseed("RETURN");
+    await vi.waitFor(() => expect(seen.at(-1)).toContain("RETURN"));
+    expect(seen).toEqual(["old: PARKED", "current: RETURN"]);
+    await rig.owner.dispose();
+  });
+
   it("asks again after a return reseed it cannot use, and is current after the next", async () => {
     const rig = parkRig();
     const first = await rig.owner.subscribe(() => undefined);
