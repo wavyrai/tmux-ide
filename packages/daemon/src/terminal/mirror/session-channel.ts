@@ -1026,6 +1026,17 @@ export class SessionChannel {
     return this.attachedIdentity.runtimeSessionId;
   }
 
+  /** The session this client is attached to now, or null when that isn't sure. */
+  liveSessionId(): ReturnType<typeof liveSessionIdForNativeIdentity> | null {
+    if (this.disposed || !this.attachedIdentity || !this.attachedServerGeneration) return null;
+    const { serverPid, sessionCreated } = this.attachedServerGeneration;
+    return liveSessionIdForNativeIdentity(
+      serverPid,
+      this.attachedIdentity.runtimeSessionId,
+      sessionCreated,
+    );
+  }
+
   private async captureAttachedSessionIdentity(): Promise<void> {
     const lines = await this.io.request(
       `display-message -p "#{qa:session_name}\t#{session_id}\t#{pid}\t#{session_created}"`,

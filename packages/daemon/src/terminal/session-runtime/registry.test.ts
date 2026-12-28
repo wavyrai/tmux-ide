@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { OwnedSnapshotChannel } from "../mirror/__tests__/owned-snapshot-channel.ts";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import { describe, expect, it, vi } from "vitest";
@@ -98,6 +99,7 @@ function controllerRig(generation = GENERATION_A) {
     createControllerToken: () => tokens[tokenIndex++]!,
     semanticMutations: {
       captureInteractionContext: testInteractionContext,
+      ...testSessionKeys,
       resolveSession: (workspaceName) => `${workspaceName}-session`,
       execute: (operationId, intent) => {
         executed.push(intent.verb);
@@ -651,6 +653,7 @@ describe("SessionRuntimeRegistry", () => {
       mirror: base.mirror,
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: () => "alpha-session",
         execute: (operationId, intent) => {
           if (intent.verb === "workspace.pane.send") executed.push(intent);
@@ -703,6 +706,7 @@ describe("SessionRuntimeRegistry", () => {
       createControllerToken: () => TOKEN_A,
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: () => "alpha-session",
         execute: (operationId, intent) => {
           executed.push(operationId);
@@ -762,6 +766,7 @@ describe("SessionRuntimeRegistry", () => {
       mirror: base.mirror,
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: () => "alpha-session",
         execute: (operationId, intent) => {
           executed.push(operationId);
@@ -817,6 +822,7 @@ describe("SessionRuntimeRegistry", () => {
       createControllerToken: () => TOKEN_A,
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: () => "alpha-session",
         execute: (operationId, intent) => {
           if (intent.verb === "workspace.pane.send") executed.push(intent);
@@ -867,6 +873,7 @@ describe("SessionRuntimeRegistry", () => {
       createControllerToken: () => TOKEN_A,
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: () => "alpha-session",
         execute: (operationId, intent) => resultFor(operationId, intent),
         publishReceipt: (receipt) => {
@@ -897,6 +904,7 @@ describe("SessionRuntimeRegistry", () => {
       createControllerToken: () => TOKEN_A,
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: () => "alpha-session",
         execute: (operationId, intent) => {
           if (intent.verb === "workspace.pane.send") executed.push(intent);

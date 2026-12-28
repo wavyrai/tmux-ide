@@ -1,5 +1,68 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ROUTE_ACCESS, SOCKET_ACCESS } from "./access-decisions.ts";
+import { ACTION_NAMES } from "@tmux-ide/contracts";
+import { ACTION_ACCESS, ROUTE_ACCESS, SOCKET_ACCESS } from "./access-decisions.ts";
+import { mountTerminalNativeBackingRoute } from "./resources/terminal-native-backing-route.ts";
+import { createApp } from "./server.ts";
+
+/**
+ * The live test asks a running daemon the same. This one is for the unit run,
+ * so that a new route without a decision fails there too.
+ */
+it("has a decision for every route and action of the daemon, and none for others", () => {
+  const unused = () => {
+    throw new Error("Only the routes are read here");
+  };
+  // With each part that `createApp` leaves out when its option is missing.
+  // A new option that adds a route goes here too: only the live test sees it otherwise.
+  const app = createApp({
+    remoteAccess: { ownerToken: "owner-token" },
+    tmuxServerOwners: { withOwner: unused } as never,
+    uploads: {},
+  });
+  // Every line of the daemon that touches its app. Whoever adds a route there names it here.
+  const daemon = readFileSync(new URL("../lib/daemon-embed.ts", import.meta.url), "utf8");
+  const uses = daemon
+    .slice(daemon.indexOf("const app = createApp("))
+    .split("\n")
+    .filter((line) => /(?<![\w-])app(?![\w-])/u.test(line) && !/^\s*(?:\/\/|\*)/u.test(line))
+    .map((line) => line.trim());
+  expect(uses).toEqual([
+    "const app = createApp({",
+    "mountTerminalNativeBackingRoute(app, {",
+    'app.get("/api/daemon/health", (c: { json: (body: unknown, status?: number) => Response }) => {',
+    "const server = createServer(getRequestListener(app.fetch));",
+    "inspectHttp?.({ app, server });",
+  ]);
+  mountTerminalNativeBackingRoute(app, {
+    ownerToken: "owner-token",
+    generation: "",
+    resolveSession: unused,
+    capture: unused,
+  });
+  const routes = [
+    ...app.routes
+      .filter((route) => route.method !== "ALL")
+      .map((route) => `${route.method} ${route.path}`),
+    "GET /api/daemon/health",
+  ];
+  // Middleware may not answer for a route: these only pass on or refuse.
+  expect(
+    [...new Set(app.routes.filter((r) => r.method === "ALL").map((r) => r.path))].sort(),
+  ).toEqual([
+    "/*",
+    "/api/*",
+    "/api/v1/automation/*",
+    "/api/v1/tmux-servers",
+    "/api/v1/tmux-servers/*",
+  ]);
+  const decided = Object.keys(ROUTE_ACCESS);
+  expect({
+    routesWithoutDecision: routes.filter((route) => !decided.includes(route)),
+    decisionsWithoutRoute: decided.filter((route) => !routes.includes(route)),
+  }).toEqual({ routesWithoutDecision: [], decisionsWithoutRoute: [] });
+  expect(Object.keys(ACTION_ACCESS).sort()).toEqual([...ACTION_NAMES].sort());
+});
 
 /**
  * The live test follows the tables, so it can't tell a wrong decision from a

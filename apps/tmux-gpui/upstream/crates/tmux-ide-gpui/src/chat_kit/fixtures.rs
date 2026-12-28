@@ -97,6 +97,7 @@ fn local(turn: Turn, usage: u8, items: Vec<Item>) -> ViewModel {
         usage: Some(usage),
         mode: Some("Default".into()),
         link: Link::Live,
+        unsaved: None,
         turn,
         items,
         permission: None,
@@ -307,6 +308,7 @@ fn reconnecting() -> ViewModel {
             attempt: 3,
             next_in: Duration::from_secs(4),
         },
+        unsaved: None,
         turn: Turn::Running,
         items,
         permission: Some(Permission {
@@ -335,6 +337,7 @@ fn not_installed() -> ViewModel {
         usage: None,
         mode: None,
         link: Link::Live,
+        unsaved: None,
         turn: Turn::Idle,
         items: Vec::new(),
         permission: None,
@@ -348,5 +351,14 @@ fn not_installed() -> ViewModel {
             ],
             command: "tmux-ide doctor --agents".into(),
         }),
+    }
+}
+
+/// State 1 while its history can't be saved.
+#[cfg(any(test, feature = "visual-capture"))]
+pub(crate) fn unsaved(problem: herdr_client::tmux_daemon::SavingProblem) -> ViewModel {
+    ViewModel {
+        unsaved: Some(problem),
+        ..state(1)
     }
 }

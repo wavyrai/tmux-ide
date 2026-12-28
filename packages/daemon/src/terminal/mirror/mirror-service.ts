@@ -389,6 +389,12 @@ export class MirrorService {
     return entry !== undefined && !entry.retired;
   }
 
+  /** At once, from the channel that is open for this name; null without one. */
+  liveSessionId(session: string): ReturnType<SessionChannel["liveSessionId"]> {
+    const entry = this.channels.get(session);
+    return entry && !entry.retired ? entry.channel.liveSessionId() : null;
+  }
+
   async retainedSessionIdentity(
     session: string,
   ): Promise<{ sessionName: string; runtimeSessionId: string } | null> {

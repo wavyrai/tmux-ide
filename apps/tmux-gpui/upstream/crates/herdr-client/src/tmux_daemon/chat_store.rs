@@ -7,7 +7,7 @@
 //! and the daemon disagree, and the only safe repair is a new snapshot.
 use super::chat_wire::{
     ChatId, ChatItem, ChatSnapshot, ChatStatus, ItemId, LiveEvent, LoggedEvent, PermissionItem,
-    PermissionState,
+    PermissionState, SavingProblem,
 };
 
 /// The most text one chat keeps in the app. Past it the oldest items are
@@ -47,6 +47,7 @@ pub struct ChatStore {
     omitted: u64,
     bytes: usize,
     viewers: Option<u64>,
+    saving: Option<SavingProblem>,
     link: ChatLink,
     /// Bumped on every change the view can see.
     version: u64,
@@ -62,6 +63,7 @@ impl ChatStore {
             omitted: 0,
             bytes: 0,
             viewers: None,
+            saving: None,
             link: ChatLink::Opening,
             version: 0,
         }
@@ -90,6 +92,10 @@ impl ChatStore {
     pub fn viewers(&self) -> Option<u64> {
         self.viewers
     }
+    /// Why the chat's history can't be saved now; `None` while it is saved.
+    pub fn saving_problem(&self) -> Option<SavingProblem> {
+        self.saving
+    }
     pub fn link(&self) -> ChatLink {
         self.link
     }
@@ -105,7 +111,22 @@ impl ChatStore {
         })
     }
 
+    /// True when that changed. One that comes before the snapshot or catch-up
+    /// is an earlier subscription's, and may be old.
+    pub(super) fn set_saving(&mut self, problem: Option<SavingProblem>) -> bool {
+        let changed = self.link == ChatLink::Live && self.saving != problem;
+        if changed {
+            self.saving = problem;
+            self.version += 1;
+        }
+        changed
+    }
+
     pub(super) fn set_link(&mut self, link: ChatLink) {
+        // The daemon says it again after a subscribe while it is still so.
+        if link != ChatLink::Live {
+            self.saving = None;
+        }
         if self.link != link {
             self.link = link;
             self.version += 1;

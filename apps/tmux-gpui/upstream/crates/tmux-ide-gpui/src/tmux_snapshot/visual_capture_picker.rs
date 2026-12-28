@@ -11,6 +11,12 @@ use anyhow::{Context as _, Result};
 use gpui::*;
 use std::{path::Path, sync::Arc};
 
+/// A catalog theme's palette, for the chat's gallery.
+pub(crate) fn catalog_palette(id: &str) -> Result<bezel_theme::Theme> {
+    let theme = catalog_appearance(id)?.native();
+    Ok(crate::tmux_snapshot::design::palette(&theme))
+}
+
 const WIDTHS: [f32; 4] = [320., 400., 500., 800.];
 const HEIGHT: f32 = 620.;
 
