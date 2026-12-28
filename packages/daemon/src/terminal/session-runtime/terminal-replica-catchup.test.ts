@@ -500,9 +500,14 @@ it("reads the history of a pane that keeps printing, once it has kept up", async
   await pane.shows("cut");
   const since = clock.now();
   while (pane.requestStreamCut.mock.calls.length < 2 && clock.now() - since < 10_000) {
+    const { revision } = pane.proof();
     pane.output(".");
-    // Drawn before time goes on: this pane keeps up.
-    await pane.settled();
+    // Drawn before time goes on: this pane keeps up. `settled` is too early for
+    // that on a slow machine: it only says that the parser took the bytes.
+    await vi.waitFor(() => expect(pane.proof().revision).toBeGreaterThan(revision), {
+      timeout: 20_000,
+      interval: 1,
+    });
     await clock.advance(50);
   }
   expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000);
