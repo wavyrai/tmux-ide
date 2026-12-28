@@ -2,9 +2,11 @@ import {
   chmodSync,
   closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
   writeFileSync,
   writeSync,
@@ -54,8 +56,11 @@ export class ChatEventLog {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     chmodSync(this.dir, 0o700);
     const path = join(this.dir, EVENTS_FILE);
-    this.fd = openSync(path, "a", 0o600);
+    this.fd = openSync(path, "a+", 0o600);
     chmodSync(path, 0o600);
+    // A daemon that stopped on a full disk left half a line: end it first.
+    if (endsInsideLine(this.fd)) this.unwritten = Buffer.from("\n");
+    this.contain("events", () => this.flush());
   }
 
   append(event: ChatLoggedEvent): void {
@@ -114,6 +119,44 @@ export class ChatEventLog {
   }
 }
 
+function endsInsideLine(fd: number): boolean {
+  const { size } = fstatSync(fd);
+  if (size === 0) return false;
+  const last = Buffer.alloc(1);
+  readSync(fd, last, 0, 1, size - 1);
+  return last.toString() !== "\n";
+}
+
+/** The event on this line, also one that an earlier daemon wrote straight behind half of another. */
+function eventOf(line: string): ChatLoggedEvent | null {
+  // Inside an event's text the quotes are escaped, so this finds only real starts.
+  for (const text of [line, line.slice(line.lastIndexOf('{"seq":'))]) {
+    try {
+      const event = JSON.parse(text) as ChatLoggedEvent | null;
+      if (Number.isSafeInteger(event?.seq)) return event;
+    } catch {
+      // Half a line.
+    }
+  }
+  return null;
+}
+
+/**
+ * The events that belong together. A daemon that could not read all of the
+ * log went on from the last number it knew, so a number that comes back
+ * replaces everything from there: the chat went on without it.
+ */
+function lastRun(lines: readonly string[]): ChatLoggedEvent[] {
+  const events: ChatLoggedEvent[] = [];
+  for (const line of lines) {
+    const event = eventOf(line);
+    if (event === null) continue;
+    while (events.length > 0 && events.at(-1)!.seq >= event.seq) events.pop();
+    events.push(event);
+  }
+  return events;
+}
+
 /** Drops the oldest items until the snapshot fits the cap, and counts them. */
 export function serializeSnapshot(snapshot: ChatSnapshot, byteCap: number): string {
   let kept = snapshot.items;
@@ -147,14 +190,7 @@ export function loadChatFromDisk(options: { root: string; chatId: ChatId }): Loa
   let status = snapshot?.status ?? null;
   const eventsPath = join(dir, EVENTS_FILE);
   const lines = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8").split("\n") : [];
-  for (const line of lines) {
-    if (line.trim().length === 0) continue;
-    let event: ChatLoggedEvent;
-    try {
-      event = JSON.parse(line) as ChatLoggedEvent;
-    } catch {
-      break;
-    }
+  for (const event of lastRun(lines)) {
     if (event.seq <= seq) continue;
     if (event.seq !== seq + 1) break;
     seq = event.seq;

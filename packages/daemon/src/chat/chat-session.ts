@@ -600,7 +600,18 @@ export class ChatSession {
   private async wake(): Promise<boolean> {
     const from = this.resumeFrom!;
     this.transcript.setStatus({ phase: "starting" });
-    const started = await this.launch(from);
+    const started = await this.launch(from).catch(async (error: unknown) => {
+      this.agent?.signalGroup("SIGKILL");
+      await this.exitHandled;
+      const reason = error instanceof Error ? error.message : String(error);
+      this.transcript.add(this.turnCounter, {
+        type: "error",
+        text: `Agent start failed: ${reason}`,
+      });
+      this.transcript.setStatus({ phase: "stopped" });
+      this.log.writeSnapshot(this.snapshot());
+      return { ok: false as const, reason };
+    });
     if (started.ok) {
       this.resumeFrom = null;
       return true;

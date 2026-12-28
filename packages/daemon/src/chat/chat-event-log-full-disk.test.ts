@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type * as Fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,4 +46,37 @@ it("writes the events a full disk refused, whole and in order, once there is roo
   disk.free = Infinity;
   log.close();
   expect(seqOnDisk()).toBe(5);
+});
+
+it("reads everything again after a daemon stopped with half a line on a full disk", () => {
+  const chatId = "chat_torn" as ChatId;
+  const seqOnDisk = () => loadChatFromDisk({ root, chatId }).seq;
+  let log = new ChatEventLog(root, chatId);
+  for (let restart = 1; restart <= 3; restart += 1) {
+    const last = seqOnDisk();
+    log.append(event(last + 1));
+    disk.free = 20;
+    log.append(event(last + 2));
+    log.close();
+    // The disk is still full when the next daemon opens the chat.
+    log = new ChatEventLog(root, chatId);
+    expect(seqOnDisk()).toBe(last + 1);
+    disk.free = Infinity;
+    log.append(event(last + 2));
+    log.append(event(last + 3));
+    expect(seqOnDisk()).toBe(last + 3);
+  }
+  // Nothing is written straight behind a half line: an older daemon can't read that.
+  const text = readFileSync(join(root, chatId, "events.jsonl"), "utf8");
+  expect(text).not.toMatch(/[^\n]\{"seq"/u);
+  // An event left out above the limit, then a stop: the next daemon goes on before the gap.
+  log.append(event(11));
+  log.close();
+  expect(seqOnDisk()).toBe(9);
+  log = new ChatEventLog(root, chatId);
+  log.append(event(10));
+  log.append(event(11));
+  log.append(event(12));
+  log.close();
+  expect(seqOnDisk()).toBe(12);
 });

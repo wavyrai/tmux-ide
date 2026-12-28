@@ -623,5 +623,12 @@ describe("catch-up ring (review round 1, item 5)", () => {
     expect(await session.prompt({ viewer: "pane", text: "one" })).toEqual(gone);
     expect(await session.resume()).toEqual(gone);
     expect(attempts).toBe(2);
+    // The app offers Resume for a stopped chat, and the chat says why it stopped.
+    expect(session.status().phase).toBe("stopped");
+    expect(session.snapshot().items).toMatchObject([
+      { type: "error", text: "Agent start failed: no settings" },
+      { type: "error", text: "Agent start failed: no settings" },
+    ]);
+    expect(loadChatFromDisk({ root: join(dir, "chats"), chatId }).status?.phase).toBe("stopped");
   });
 });
