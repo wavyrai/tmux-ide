@@ -9,6 +9,10 @@ use browser::RenamePhase;
 use gpui::{prelude::*, *};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+/// A daemon can't rename a session for one of two that have it open.
+pub(super) const OPEN_ELSEWHERE: &str =
+    "It's also open in a terminal or on another device. Close it there first.";
+
 /// The same session has a row in both; only one of them is acted on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Place {
@@ -221,6 +225,11 @@ impl SnapshotView {
             return Some("Use up to 80 characters, and don't start with a hyphen.");
         }
         let (group, session) = self.fleet_session(id)?;
+        let open = self.browser_state.surface == browser::Surface::Workspace
+            && self.browser_state.selected_session == session.session_id;
+        if open && self.browser_state.open_elsewhere {
+            return Some(OPEN_ELSEWHERE);
+        }
         (group.sessions.iter())
             .any(|other| {
                 other.id != id && other.server_id == session.server_id && other.name == name

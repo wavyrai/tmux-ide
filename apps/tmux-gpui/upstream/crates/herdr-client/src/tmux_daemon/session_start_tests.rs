@@ -217,9 +217,8 @@ fn a_session_that_was_there_already_can_still_be_opened() {
     let live = format!("live-session.{:020x}", 1);
     assert_eq!(created.live_session_id, Some(live));
 }
-#[test]
-fn a_rename_goes_to_the_session_by_its_workspace() {
-    let renamed = response(&serde_json::json!({
+fn renamed() -> String {
+    response(&serde_json::json!({
         "operationId": uuid::Uuid::new_v4().to_string(),
         "daemonInstanceId": server_scope().generation,
         "workspaceName": "work-2",
@@ -227,21 +226,29 @@ fn a_rename_goes_to_the_session_by_its_workspace() {
         "outcome": "applied",
         "scope": "session",
         "name": "my build",
-    }));
-    // A session that nobody opened yet has no workspace: opening gives one.
+    }))
+}
+/// A session that nobody opened yet has no workspace: opening gives one.
+fn opened() -> String {
     let scope = server_scope();
-    let opened = response(&serde_json::json!({
+    response(&serde_json::json!({
         "version": 1,
         "server": {"serverId": scope.server_id, "generation": scope.generation},
         "workspaceName": "work-2",
         "liveSessionId": LIVE,
-    }));
+    }))
+}
+fn refused(status: &str) -> String {
+    format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}")
+}
+#[test]
+fn a_rename_goes_to_the_session_by_its_workspace() {
     let (done, requests) = against(
-        vec![("/open ", opened), ("/mutations", renamed)],
+        vec![("/open ", opened()), ("/mutations", renamed())],
         |client| client.rename_session(LIVE, "my build"),
     );
     done.unwrap();
-    assert!(requests.contains(&format!("/mutations?liveSessionId={LIVE} ")));
+    assert!(requests.contains("/mutations "), "{requests}");
     assert_eq!(
         body(&requests)["intent"],
         serde_json::json!({
@@ -251,6 +258,31 @@ fn a_rename_goes_to_the_session_by_its_workspace() {
             "name": "my build",
         })
     );
+}
+/// The window's own stream has just closed and the daemon still counts it.
+#[test]
+fn a_rename_is_asked_again_while_the_session_is_being_let_go() {
+    let replies = vec![
+        ("/open ", opened()),
+        ("/mutations", refused("409 Conflict")),
+        ("/mutations", refused("409 Conflict")),
+        ("/mutations", renamed()),
+    ];
+    let (done, requests) = against(replies, |c| c.rename_session(LIVE, "my build"));
+    done.unwrap();
+    let asked: Vec<_> = (requests.lines())
+        .filter(|line| line.contains("workspace.rename"))
+        .collect();
+    assert_eq!(asked.len(), 3);
+    assert!(asked.iter().all(|line| *line == asked[0]), "{requests}");
+}
+/// Any other refusal is the answer: a name that is taken stays taken.
+#[test]
+fn a_refused_rename_is_not_asked_again() {
+    let status = "503 Service Unavailable";
+    let replies = vec![("/open ", opened()), ("/mutations", refused(status))];
+    let (done, _) = against(replies, |c| c.rename_session(LIVE, "my build"));
+    assert!(matches!(done, Err(Error::RequestStatus(503))), "{done:?}");
 }
 /// tmux writes a dot and a colon as something else, and the daemon would look
 /// for a session that isn't there.

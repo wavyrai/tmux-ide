@@ -1,6 +1,7 @@
 //! Local native catalog owner. No helper process, pipe codec or owner token enters
 //! the terminal/UI loop. Development entry until remaining actions are migrated.
 use super::*;
+use crate::tmux_snapshot::session_let_go;
 use herdr_client::{
     tmux_daemon::{
         CatalogAction, CatalogResult, CatalogSource, CatalogWorker, ServerRegistration,
@@ -564,6 +565,7 @@ impl Local {
         self.state.appearance = self.appearance.as_ref().map(|owner| owner.publication());
         self.sources.start_watch(self.local_record.clone())?;
         self.publish()?;
+        let _listening = session_let_go::listen();
         let mut failures = 0u32;
         loop {
             match self.turn(&input) {
@@ -639,6 +641,7 @@ impl Local {
         self.sign_in_tick()?;
         self.reconnect_tick()?;
         self.empty_open_tick()?;
+        self.let_go_tick()?;
         self.home_recovery_tick()?;
         self.quiet_tick()?;
         if !self.submitted
@@ -646,7 +649,8 @@ impl Local {
         {
             // No new interactive lease for an inactive window, except to put
             // back the stream it already had (the daemon is told its presence).
-            if self.lease_allowed() || !matches!(stage, Stage::Issue { .. }) {
+            let renaming = (stage.session()).is_some_and(Self::renaming);
+            if !renaming && (self.lease_allowed() || !matches!(stage, Stage::Issue { .. })) {
                 let action = stage.action();
                 let worker = if stage.local_owner() {
                     self.registry_worker.as_mut()

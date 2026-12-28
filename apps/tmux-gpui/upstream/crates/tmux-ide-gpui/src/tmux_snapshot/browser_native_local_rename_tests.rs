@@ -4,13 +4,25 @@ use super::*;
 use herdr_client::tmux_daemon::{FleetCatalog, FleetCatalogSessions, Session};
 
 fn home() -> (Local, mpsc::Receiver<Incoming>) {
+    let (local, events, _) = home_of_run();
+    (local, events)
+}
+fn home_of_run() -> (Local, mpsc::Receiver<Incoming>, u64) {
     let (mut local, events) = window(false);
+    // A rename holds its session for every window: each test has its own.
+    static RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xe0);
+    let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    listed(&mut local, run);
+    (local, events, run)
+}
+/// The daemon's list is in.
+fn listed(local: &mut Local, run: u64) {
     let scope = ServerScope {
         server_id: format!("tmux-server.{}", "a".repeat(32)),
         generation: "11111111-1111-4111-8111-111111111111".into(),
     };
     let session = |name: &str, live: &str| Session {
-        live_session_id: format!("live-session.{}", live.repeat(20)),
+        live_session_id: format!("live-session.{run:019x}{live}"),
         session_name: name.into(),
         workspace_name: None,
         pane_count: 1,
@@ -33,7 +45,6 @@ fn home() -> (Local, mpsc::Receiver<Incoming>) {
     local.receive_catalog(catalog, false).unwrap();
     local.cancel_registry();
     local.stage = None;
-    (local, events)
 }
 fn fleet_name(local: &Local, at: usize) -> (String, String) {
     let session = &local.state.fleet.as_ref().unwrap().groups[0].sessions[at];
@@ -69,6 +80,124 @@ fn a_session_that_is_gone_is_not_renamed() {
     (local.rename_session("other".into(), "release".into())).unwrap();
     assert_eq!(phase(&local), RenamePhase::Failed(GONE.into()));
 }
+fn opened(local: &Local) -> (String, Route) {
+    let (id, name) = fleet_name(local, 0);
+    let target = (local.targets.values())
+        .find(|t| t.live.ends_with(if name == "work" { 'a' } else { 'b' }))
+        .unwrap();
+    let route = Route {
+        id: "stream".into(),
+        request: local.state.request,
+        target: target.clone(),
+        workspace: "work-1".into(),
+        window: None,
+        window_panes: Vec::new(),
+        notice: None,
+    };
+    (id, route)
+}
+fn closed(events: &mpsc::Receiver<Incoming>) -> usize {
+    (events.try_iter())
+        .filter(
+            |event| matches!(event, Incoming::Handoff(Event::Close { id, .. }) if id == "stream"),
+        )
+        .count()
+}
+fn answered(local: &mut Local) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while phase(local) == RenamePhase::Pending {
+        assert!(Instant::now() < deadline, "no answer");
+        local.rename_tick().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+/// The window closes its stream before the daemon is asked, and comes back to
+/// the session only when the answer is in, whatever it was.
+#[test]
+fn an_open_session_is_let_go_first_and_opened_again_after() {
+    let (mut local, events) = home();
+    let (id, route) = opened(&local);
+    let target = route.target.clone();
+    local.state.surface = Surface::Workspace;
+    local.state.panes = vec![local.listed_pane("pane.one")];
+    local.state.selected_pane = Some("pane.one".into());
+    local.active = Some(route);
+    local.rename_session(id, "release".into()).unwrap();
+    assert_eq!(closed(&events), 0);
+    local.rename_tick().unwrap();
+    assert_eq!(closed(&events), 1);
+    assert!(local.active.is_none());
+    assert_eq!(local.state.surface, Surface::Workspace);
+    // Its recovery is due at once, and waits.
+    local.recovery.as_mut().unwrap().make_due();
+    local.reconnect_tick().unwrap();
+    assert!(local.stage.is_none(), "opened during the rename");
+    answered(&mut local);
+    local.reconnect_tick().unwrap();
+    let opens = local.stage.as_ref().and_then(Stage::session).unwrap();
+    assert_eq!(opens.live, target.live);
+}
+/// Another window of the app has it open: that one lets go as well, waits,
+/// and comes back. A second rename of it has to wait its turn.
+#[test]
+fn every_window_lets_go_while_one_renames() {
+    let (mut local, _events, run) = home_of_run();
+    let (mut other, events) = window(false);
+    listed(&mut other, run);
+    let (id, route) = opened(&other);
+    other.active = Some(route);
+    other.let_go_tick().unwrap();
+    assert!(other.active.is_some());
+    local.rename_session(id.clone(), "release".into()).unwrap();
+    other.let_go_tick().unwrap();
+    assert_eq!(closed(&events), 1);
+    assert!(other.active.is_none());
+    other.rename_session(id, "mine".into()).unwrap();
+    assert!(matches!(phase(&other), RenamePhase::Failed(_)));
+    other.recovery.as_mut().unwrap().make_due();
+    other.reconnect_tick().unwrap();
+    assert!(other.recovery.as_ref().unwrap().waiting());
+    answered(&mut local);
+    other.reconnect_tick().unwrap();
+    assert!(!other.recovery.as_ref().unwrap().waiting());
+}
+/// Home keeps the last session's stream for a minute: that one goes too.
+#[test]
+fn a_parked_session_is_let_go_first() {
+    let (mut local, events, run) = home_of_run();
+    let (id, route) = opened(&local);
+    local.park.parkable = Some(route.id.clone());
+    local.active = Some(route);
+    local.home_parking(local.state.request).unwrap();
+    listed(&mut local, run);
+    assert_eq!(closed(&events), 0);
+    local.rename_session(id, "release".into()).unwrap();
+    local.rename_tick().unwrap();
+    assert_eq!(closed(&events), 1);
+    assert!(local.recovery.is_none(), "Home stays Home");
+}
+/// An open that was already asked for comes first; its stream is let go then.
+#[test]
+fn a_rename_waits_for_the_open_under_way() {
+    let (mut local, _events) = home();
+    let (id, route) = opened(&local);
+    local.stage = Some(Stage::Open {
+        target: route.target,
+        preferred: None,
+    });
+    local.submitted = true;
+    local.rename_session(id, "release".into()).unwrap();
+    local.rename_tick().unwrap();
+    let running = |local: &Local| {
+        let running = local.sessions.renames.running.as_ref().unwrap();
+        running.worker.is_some()
+    };
+    assert!(!running(&local));
+    local.stage = None;
+    local.submitted = false;
+    local.rename_tick().unwrap();
+    assert!(running(&local));
+}
 /// The daemon doesn't answer: the old name stays, and the person hears why.
 #[test]
 fn a_rename_without_an_answer_keeps_the_old_name() {
@@ -82,12 +211,7 @@ fn a_rename_without_an_answer_keeps_the_old_name() {
         local.sessions.renames.publication().unwrap().name,
         "release"
     );
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while phase(&local) == RenamePhase::Pending {
-        assert!(Instant::now() < deadline, "no answer");
-        local.rename_tick().unwrap();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    answered(&mut local);
     assert!(matches!(phase(&local), RenamePhase::Failed(_)));
     assert_eq!(fleet_name(&local, 0), (id, name));
 }

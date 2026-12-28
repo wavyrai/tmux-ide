@@ -158,6 +158,8 @@ impl Hold {
         result.still = Some(still::Still::of(state));
         result.agents_last_known = state.agents_last_known;
         result.fleet = state.fleet.clone();
+        // A rename lets go of the session: its answer comes while it is held.
+        result.session_rename = state.session_rename.clone();
         result.selected_server = state.selected_server.clone();
         result.appearance = state.appearance.clone();
         result.presence_revision = state.presence_revision;

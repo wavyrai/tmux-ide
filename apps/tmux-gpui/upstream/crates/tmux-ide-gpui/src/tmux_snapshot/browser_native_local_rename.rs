@@ -1,6 +1,12 @@
 //! Renaming a session where its name stands (#1156), on any machine that
 //! answers. The name goes to tmux, and every place that shows it changes when
 //! the daemon says it did.
+//!
+//! Every window of this app lets go of the session first and comes back to
+//! it afterwards, as after a dropped connection. A daemon sees a session that
+//! is renamed while a window has it open as two sessions with the same
+//! windows, and ends itself when that window then goes Home or loses the
+//! focus (2.9.33).
 use super::*;
 use crate::tmux_snapshot::browser::{RenamePhase, SessionRename};
 use herdr_client::tmux_daemon::Error as DaemonError;
@@ -11,9 +17,13 @@ pub(super) struct Gate {
     outcome: Option<SessionRename>,
 }
 struct Running {
-    worker: CatalogWorker,
+    /// `None` until this window has let go of the session.
+    worker: Option<CatalogWorker>,
+    source: CatalogSource,
+    name: String,
     machine: String,
     target: Target,
+    _hold: session_let_go::Hold,
 }
 impl Gate {
     pub(super) fn busy(&self) -> bool {
@@ -31,22 +41,22 @@ impl Local {
         if self.sessions.renames.busy() {
             return Ok(());
         }
-        let started = match self.renamed_session(&id) {
-            Some((machine, target, source)) => {
-                let mut worker = CatalogWorker::spawn_source(source)?;
-                worker.submit(CatalogAction::RenameSession {
-                    scope: target.scope.clone(),
-                    live_session_id: target.live.clone(),
-                    name: name.clone(),
-                })?;
+        let found = self.renamed_session(&id);
+        let hold = (found.as_ref()).map(|(_, t, _)| session_let_go::hold(&t.scope, &t.live));
+        let started = match (found, hold.flatten()) {
+            (Some((machine, target, source)), Some(hold)) => {
                 self.sessions.renames.running = Some(Running {
-                    worker,
+                    worker: None,
+                    source,
+                    name: name.clone(),
                     machine,
                     target,
+                    _hold: hold,
                 });
                 RenamePhase::Pending
             }
-            None => RenamePhase::Failed(GONE.into()),
+            (Some(_), None) => RenamePhase::Failed("Another window is renaming it.".into()),
+            (None, _) => RenamePhase::Failed(GONE.into()),
         };
         self.sessions.renames.outcome = Some(SessionRename {
             id,
@@ -68,11 +78,46 @@ impl Local {
         }
         self.background_fleet.session_source(id)
     }
+    /// Whether a window of this app is renaming `target`: nothing opens it
+    /// until that is done.
+    pub(super) fn renaming(target: &Target) -> bool {
+        session_let_go::held(&target.scope, &target.live)
+    }
+    /// Ends this window's streams of a session that is being renamed, here or
+    /// in another window, and keeps its picture.
+    pub(super) fn let_go_tick(&mut self) -> Result<(), Error> {
+        if self.park.target().is_some_and(Self::renaming) {
+            self.close_parked()?;
+        }
+        if (self.active.as_ref()).is_some_and(|route| Self::renaming(&route.target)) {
+            self.reconnect_start()?;
+        }
+        Ok(())
+    }
     pub(super) fn rename_tick(&mut self) -> Result<(), Error> {
         let Some(running) = &mut self.sessions.renames.running else {
             return Ok(());
         };
-        let Some(answer) = running.worker.poll()? else {
+        let Some(worker) = &mut running.worker else {
+            let target = running.target.clone();
+            // An open or a lease under way comes first.
+            let opening = self.stage.as_ref().and_then(Stage::session);
+            if self.submitted && opening.is_some_and(Self::renaming) {
+                return Ok(());
+            }
+            self.let_go_tick()?;
+            if let Some(running) = &mut self.sessions.renames.running {
+                let mut worker = CatalogWorker::spawn_source(running.source.clone())?;
+                worker.submit(CatalogAction::RenameSession {
+                    scope: target.scope,
+                    live_session_id: target.live,
+                    name: running.name.clone(),
+                })?;
+                running.worker = Some(worker);
+            }
+            return Ok(());
+        };
+        let Some(answer) = worker.poll()? else {
             return Ok(());
         };
         let Some(Running {
@@ -95,6 +140,9 @@ impl Local {
                     match error {
                         DaemonError::ServerChanged => GONE,
                         DaemonError::ActionInput => "Use another name.",
+                        DaemonError::RequestStatus(409) => {
+                            crate::tmux_snapshot::session_edit::OPEN_ELSEWHERE
+                        }
                         DaemonError::RequestStatus(_) => "Couldn't rename it. Is the name taken?",
                         _ => "The connection dropped. The name may have changed.",
                     }

@@ -224,6 +224,8 @@ pub(super) struct State {
     pub attention_agents: Option<super::picker::attention::Publication>,
     pub create_session: Option<CreateSession>,
     pub session_rename: Option<SessionRename>,
+    /// Something that isn't this app has the shown session open too.
+    pub open_elsewhere: bool,
     pub pane_actions: Option<PaneActions>,
     pub resize_token: Option<String>,
     pub surface: Surface,
@@ -715,6 +717,7 @@ impl Reader {
             fleet: p.fleet,
             selected_server: p.selected_server,
             session_rename: None,
+            open_elsewhere: false,
             split_layout: p.split_layout,
             split_gesture: p.split_gesture,
             resize_gesture_supported: p.resize_gesture_supported,

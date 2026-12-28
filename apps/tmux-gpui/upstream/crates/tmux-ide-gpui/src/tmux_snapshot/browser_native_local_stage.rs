@@ -86,6 +86,15 @@ pub(super) enum Stage {
     },
 }
 impl Stage {
+    /// The session this stage opens, or asks a stream of.
+    pub(super) fn session(&self) -> Option<&Target> {
+        match self {
+            Self::AgentOpen { target, .. }
+            | Self::Open { target, .. }
+            | Self::Issue { target, .. } => Some(target),
+            _ => None,
+        }
+    }
     pub(super) fn local_owner(&self) -> bool {
         self.registry()
             || matches!(

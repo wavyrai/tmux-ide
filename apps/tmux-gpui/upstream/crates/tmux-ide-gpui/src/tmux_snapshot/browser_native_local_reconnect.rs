@@ -550,6 +550,9 @@ impl Local {
         let Some(waiting) = self.recovery.as_ref().filter(|r| r.due.is_some()) else {
             return Ok(());
         };
+        if Self::renaming(&waiting.target) {
+            return Ok(());
+        }
         // A rewritten daemon record is a restarted daemon: try it now.
         let stamp = record_stamp(waiting.local_record.as_ref());
         let rewritten = stamp.is_some() && stamp != waiting.record;

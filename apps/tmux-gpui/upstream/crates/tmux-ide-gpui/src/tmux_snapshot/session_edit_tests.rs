@@ -181,6 +181,33 @@ fn a_name_that_cannot_be_used_says_why_and_keeps_the_field(cx: &mut TestAppConte
     assert_eq!(renames(&sent).len(), 1, "it can't be sent again");
 }
 /// Return ends a character that is still being composed, not the name.
+/// Someone else has the shown session open: it can't be renamed now, another
+/// session can.
+#[gpui::test]
+fn a_session_that_is_open_elsewhere_too_is_not_renamed(cx: &mut TestAppContext) {
+    for (shown, sent_names) in [("fleet-a", 0), ("fleet-b", 1)] {
+        let (view, cx, sent) = window(cx);
+        view.update(cx, |view, _| {
+            view.browser_state.surface = browser::Surface::Workspace;
+            view.browser_state.selected_session = Some(shown.into());
+            view.browser_state.open_elsewhere = true;
+        });
+        begin(&view, cx, Place::Sidebar);
+        cx.simulate_input("release");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(renames(&sent).len(), sent_names, "{shown}");
+        view.read_with(cx, |view, _| {
+            let Some(Step::Name { refused, .. }) = view.session_edit.as_ref().map(|e| &e.step)
+            else {
+                panic!("the field stays")
+            };
+            let why = refused.as_ref().map(|(_, why)| why.to_string());
+            let expected = (sent_names == 0).then(|| OPEN_ELSEWHERE.to_owned());
+            assert_eq!(why, expected);
+        });
+    }
+}
 #[gpui::test]
 fn a_name_that_is_being_composed_is_not_sent(cx: &mut TestAppContext) {
     let (view, cx, sent) = window(cx);

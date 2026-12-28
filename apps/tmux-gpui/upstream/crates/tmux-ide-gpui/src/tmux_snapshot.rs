@@ -79,6 +79,7 @@ mod roster_counts;
 mod selection;
 mod session_edit;
 mod session_history;
+mod session_let_go;
 mod session_open;
 mod session_tabs;
 mod shell;

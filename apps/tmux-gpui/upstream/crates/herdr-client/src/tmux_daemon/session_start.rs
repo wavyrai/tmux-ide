@@ -3,11 +3,13 @@
 //! Every daemon wants a name with a new session, and takes a folder. So the
 //! app reads what is there, chooses both, and sends them ([`SessionPlan`]).
 use super::{CreateOutcome, CreatedSession, EditorTarget, Error, ServerClient, session_names};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// The daemon answers within a tick; a busy tmux makes it wait.
 pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// How long a window that closed a session may still hold it.
+const LET_GO_WITHIN: Duration = Duration::from_secs(2);
 
 /// One new session. Sent again it gives the session it made, so an answer that
 /// was lost can be asked for once more.
@@ -63,7 +65,9 @@ impl ServerClient {
         }
         created
     }
-    /// Gives a session the name a person typed, in tmux as well.
+    /// Gives a session the name a person typed, in tmux as well. The daemon
+    /// refuses while a window works in the session; one that has just let go
+    /// may still count for a moment, so a refusal is asked again until then.
     pub fn rename_session(&self, live_session_id: &str, name: &str) -> Result<(), Error> {
         if !valid_name(name) {
             return Err(Error::ActionInput);
@@ -84,13 +88,30 @@ impl ServerClient {
             },
         })
         .to_string();
+        // Without the live id: given one, a daemon renames an open session in
+        // tmux, looks for it by its old name and says that it failed. The
+        // open above has just checked that the workspace is this session.
         let path = format!(
-            "api/v1/tmux-servers/{}/{}/mutations?liveSessionId={live_session_id}",
+            "api/v1/tmux-servers/{}/{}/mutations",
             scope.server_id, scope.generation
         );
         self.assert_current()?;
-        let answer =
-            (self.daemon).post_resource_with_options(&path, body.as_bytes(), &[], ANSWER_WITHIN)?;
+        let until = Instant::now() + LET_GO_WITHIN;
+        let answer = loop {
+            let answer = (self.daemon).post_resource_with_options(
+                &path,
+                body.as_bytes(),
+                &[],
+                ANSWER_WITHIN,
+            );
+            match answer {
+                Err(Error::RequestStatus(409)) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(50));
+                    self.assert_current()?;
+                }
+                answer => break answer?,
+            }
+        };
         #[derive(serde::Deserialize)]
         struct Renamed {
             verb: String,
