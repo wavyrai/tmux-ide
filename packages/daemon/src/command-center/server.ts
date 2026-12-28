@@ -908,6 +908,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
           ...(c.req.query("portForward") === "1" && options.portForwardAvailable?.() === true
             ? { portForward: { version: PORT_FORWARD_VERSION, path: PORT_FORWARD_PATH } }
             : {}),
+          // An older daemon refuses a session rename while another window works in it.
+          ...(c.req.query("sessionRename") === "1"
+            ? { sessionRename: { version: 1 as const, whileOpen: true as const } }
+            : {}),
           // Feature detection for uploads (#900); older apps never ask.
           ...(c.req.query("uploads") === "1" && uploads?.available() === true
             ? {
