@@ -44,6 +44,7 @@ function fixture(options?: {
   onIdentity?: (i: typeof identity) => boolean;
   configured?: boolean;
   session?: string;
+  socketPath?: string;
   late?: {
     ready: boolean;
     wake?: () => void;
@@ -75,6 +76,7 @@ function fixture(options?: {
     onIdentity = vi.fn(options?.onIdentity ?? (() => true));
   const channel = new MirrorControlChannel({
     session: options?.session ?? "test",
+    ...(options?.socketPath ? { socketPath: options.socketPath } : {}),
     handlers: { onOutput: vi.fn(), onNotify: vi.fn(), onExit: vi.fn() },
     ...(options?.late
       ? {
@@ -116,10 +118,12 @@ afterEach(() => {
 });
 describe("native viewer identity lifetime", () => {
   it("attaches to the session whose name ends in ;, not to the one without it", async () => {
-    const f = fixture({ configured: false, session: "api;" });
+    const f = fixture({ configured: false, session: "api;", socketPath: "/s/a;" });
     await start(f);
     const args: string[] = spawned.spawn.mock.calls[0]![1];
-    expect(args[args.indexOf("-t") + 1]).toBe("api\\;");
+    expect(args[args.indexOf("-t") + 1]).toBe("=api;:");
+    // At the end of an argument a bare `;` would end the command there.
+    expect(args[args.indexOf("-S") + 1]).toBe("/s/a\\;");
     await f.channel.dispose();
   });
   it("keeps stock transport unchanged without owner capability", async () => {
