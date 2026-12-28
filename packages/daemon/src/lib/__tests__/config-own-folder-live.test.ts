@@ -260,3 +260,10 @@ describe("config changes at the same moment", () => {
     60_000,
   );
 });
+
+it.each(["__proto__.x", "a..b"])("refuses config set %s with a clear message", (path) => {
+  const { status, err } = config(at("mine"), "set", path, "1");
+  expect(status).toBe(1);
+  expect(JSON.parse(err)).toMatchObject({ code: "USAGE", error: `Invalid config path "${path}"` });
+  expect(readFileSync(file("mine"), "utf8")).toBe(CONFIG("mine"));
+});

@@ -108905,14 +108905,8 @@ function mutateConfig(dir, mutator) {
   writeConfig(dir, cfg);
   return { config: cfg, result: result2 };
 }
-function assertDotPath(path2) {
-  const parts = path2.split(".");
-  if (!path2.trim() || parts.some((part) => !part) || parts.some((part) => part === "__proto__" || part === "prototype" || part === "constructor")) {
-    throw new Error(`Invalid config path "${path2}"`);
-  }
-}
 function configSetValue(dir, path2, value) {
-  assertDotPath(path2);
+  if (!isDotPath(path2)) throw new Error(`Invalid config path "${path2}"`);
   return mutateConfig(dir, (cfg) => {
     setByPath(cfg, path2, value);
   }).config;
@@ -109031,6 +109025,7 @@ function setConfig(dir, args, { json: json3 }) {
     outputError("Usage: tmux-ide config set <dotpath> <value>", "USAGE");
     return;
   }
+  if (!isDotPath(dotpath)) outputError(`Invalid config path "${dotpath}"`, "USAGE");
   const value = coerceConfigValue(rest.join(" "));
   withConfig(dir, (cfg) => {
     setByPath(cfg, dotpath, value);
@@ -109212,7 +109207,7 @@ function parseIndex(value) {
   if (!/^\d+$/.test(String(value))) return null;
   return Number.parseInt(value, 10);
 }
-var CHANGES;
+var NOT_A_KEY, isDotPath, CHANGES;
 var init_config = __esm({
   "packages/daemon/src/config.ts"() {
     "use strict";
@@ -109223,6 +109218,8 @@ var init_config = __esm({
     init_cli_action_bridge();
     init_config_context();
     init_workspace_config_lock();
+    NOT_A_KEY = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
+    isDotPath = (path2) => path2.split(".").every((part) => part.trim() && !NOT_A_KEY.has(part));
     CHANGES = {
       set: setConfig,
       "add-pane": addPane,
