@@ -18131,13 +18131,13 @@ function listTeamSessions(tracker, opts = {}) {
   const raw = tmux([
     "list-sessions",
     "-F",
-    "#{session_name}	#{session_attached}	#{session_windows}"
+    "#{session_name}	#{session_attached}	#{session_windows}	#{session_id}"
   ]);
   if (!raw) return [];
   const panesBySession = collectPanes();
   const processTable = readProcessTable();
   return raw.split("\n").filter(Boolean).filter((line) => isListableSession(line.split("	")[0] ?? "")).map((line) => {
-    const [name = "", attached = "", windows = "0"] = line.split("	");
+    const [name = "", attached = "", windows = "0", id2] = line.split("	");
     const panes = excludeSidebarPanes(panesBySession.get(name) ?? []);
     const seen = opts.viewed === name;
     const nowSec = Math.floor(Date.now() / 1e3);
@@ -18190,6 +18190,7 @@ function listTeamSessions(tracker, opts = {}) {
     });
     return {
       name,
+      id: id2,
       attached: attached === "1",
       windows: Number(windows) || 0,
       panes: panes.length,
@@ -20153,7 +20154,7 @@ function buildStatusline(projects, active3, maxItems = 12, theme = DEFAULT_THEME
     const glyph = project.running ? `${statusStyle(project.status, theme)}${statusGlyph(project.status, theme)}#[default]` : `#[fg=${theme.muted}]${theme.glyphs.inactive}#[default]`;
     const name = isActive ? `#[fg=colour231,bold,underscore]${project.name}#[default]` : project.running ? `#[fg=${theme.fg}]${project.name}#[default]` : `#[fg=${theme.muted}]${project.name}#[default]`;
     const label4 = `${glyph} ${name}`;
-    const session = project.sessions[0]?.name;
+    const session = project.sessions[0]?.id;
     segments.push(
       project.running && session ? `#[range=user|sw${session}]${label4}#[norange]` : label4
     );
