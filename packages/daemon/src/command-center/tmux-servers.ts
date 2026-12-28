@@ -42,6 +42,7 @@ import { ownerBearerMatches } from "./owner-authority.ts";
 import { logger } from "../lib/log.ts";
 import { requestFleetFactsRead } from "./fleet-facts-trigger.ts";
 import { mountPaneStreamIssueRoute } from "./pane-stream-issue.ts";
+import { requestAtUrl } from "./request-at-url.ts";
 import {
   attachVisiblePanes,
   chooseAttachSelection,
@@ -812,7 +813,7 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
         const url = new URL(c.req.url);
         url.pathname = PANE_STREAM_ISSUE_PATH;
         url.search = "";
-        return await issueApp.request(new Request(url, c.req.raw));
+        return await issueApp.request(requestAtUrl(c.req.raw, url));
       });
     }),
   );
