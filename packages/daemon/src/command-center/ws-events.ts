@@ -786,10 +786,13 @@ function rawDataToText(data: RawData | string): string {
  * Build the snapshot payload pushed to a client when they subscribe to a
  * session — the live project + pane state.
  */
-export function buildSessionSnapshot(sessionName: string): DaemonSessionSnapshot | null {
+export function buildSessionSnapshot(
+  sessionName: string,
+  device: DeviceGrant | null,
+): DaemonSessionSnapshot | null {
   const session = discoverSessions().find((s) => s.name === sessionName);
   if (!session) return null;
-  return { project: buildProjectDetail(session) };
+  return { project: buildProjectDetail(session, device) };
 }
 
 /**
@@ -993,7 +996,7 @@ export function handleWsEventsConnection(
       // Avoid a synchronous full-fleet scan for every subscribed session.
       const session = discoverSessions().find((s) => s.name === sessionName);
       if (!session) return;
-      const data = buildSessionSnapshot(sessionName);
+      const data = buildSessionSnapshot(sessionName, device);
       if (data) {
         send({ type: "snapshot", sessionName, data });
       }
@@ -1212,7 +1215,7 @@ export function handleWsEventsConnection(
     send({
       type: "hello",
       daemon: daemonIdentity,
-      sessions: options.mode === "semantic" ? [] : buildOverviews(sessions),
+      sessions: options.mode === "semantic" ? [] : buildOverviews(sessions, device),
       eventSequence: resourceEventSequence,
     });
   } catch {

@@ -345,6 +345,8 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
     };
 
     const handleFrame = (data: RawData, binary: boolean): void => {
+      // Frames that came in one packet still arrive after the socket is gone.
+      if (device?.ended) return;
       const frame = parseFrame(data, binary);
       if (frame === null || greeted !== (frame.type !== "hello")) {
         shut(POLICY, "unexpected frame");

@@ -23887,8 +23887,8 @@ function boundedName(value) {
 function commandBasename(value) {
   const command4 = boundedName(value);
   if (!command4) return null;
-  const basename32 = command4.split("/").at(-1)?.trim() ?? "";
-  return basename32.length > 0 ? basename32 : null;
+  const basename33 = command4.split("/").at(-1)?.trim() ?? "";
+  return basename33.length > 0 ? basename33 : null;
 }
 function stableHash(value) {
   let hash = 2166136261;
@@ -31611,6 +31611,7 @@ var init_live_session_identity = __esm({
 
 // packages/daemon/src/command-center/discovery.ts
 import { execFileSync as execFileSync17 } from "node:child_process";
+import { basename as basename13 } from "node:path";
 function tmuxSilent(args) {
   try {
     return _tmuxRunner(args);
@@ -31843,13 +31844,16 @@ function readSessions() {
   }
   return results;
 }
-function buildOverviews(sessions) {
-  return sessions.map((s) => ({ name: s.name, dir: s.dir }));
+function folderShownTo(device, dir) {
+  return device?.rights === "read-only" ? basename13(dir) : dir;
 }
-function buildProjectDetail(info) {
+function buildOverviews(sessions, device) {
+  return sessions.map((s) => ({ name: s.name, dir: folderShownTo(device, s.dir) }));
+}
+function buildProjectDetail(info, device) {
   return {
     session: info.name,
-    dir: info.dir,
+    dir: folderShownTo(device, info.dir),
     // Keep the historical project-detail response stable. The semantic stamp
     // is consumed by typed resources such as application-shell, not leaked by
     // adding an incidental field to this older endpoint.
@@ -40072,7 +40076,7 @@ import {
   rmdir as rmdir2,
   unlink as unlink2
 } from "node:fs/promises";
-import { basename as basename13, join as join39 } from "node:path";
+import { basename as basename14, join as join39 } from "node:path";
 import { z as z110 } from "zod";
 async function directory(path2, expected) {
   const stat3 = await lstat3(path2);
@@ -40279,8 +40283,8 @@ var init_local_image_owner = __esm({
           version: 1,
           owner: this.identity,
           directory: record2(this.pathIdentity),
-          store: { name: basename13(this.store.directory), identity: record2(this.storeIdentity) },
-          files: files.map((f) => ({ name: basename13(f.path), identity: record2(f.identity) }))
+          store: { name: basename14(this.store.directory), identity: record2(this.storeIdentity) },
+          files: files.map((f) => ({ name: basename14(f.path), identity: record2(f.identity) }))
         };
         const encoded = JSON.stringify(ManifestSchema.parse(manifest));
         const path2 = join39(this.path, "owner.json");
@@ -40377,7 +40381,7 @@ var init_local_image_owner = __esm({
 // packages/daemon/src/terminal/attachments/claude-team-names.ts
 import { createHash as createHash15 } from "node:crypto";
 import { open as open3, readdir as readdir2 } from "node:fs/promises";
-import { join as join40, basename as basename14 } from "node:path";
+import { join as join40, basename as basename15 } from "node:path";
 function parseClaudeTeamMembers(value, directory2) {
   if (!value || typeof value !== "object") return [];
   const config2 = value;
@@ -40394,7 +40398,7 @@ function parseClaudeTeamMembers(value, directory2) {
 function matchesProcess(command4, member) {
   const args = command4.trim().split(/\s+/u);
   const executable = args.shift() ?? "";
-  if (basename14(executable) !== "claude" && !/\/claude\/versions\/\d[\w.-]*$/u.test(executable))
+  if (basename15(executable) !== "claude" && !/\/claude\/versions\/\d[\w.-]*$/u.test(executable))
     return false;
   for (const [flag, expected] of [
     ["--team-name", member.team],
@@ -42974,7 +42978,7 @@ var init_semantic_resource_id = __esm({
 
 // packages/daemon/src/command-center/resources/application-shell.ts
 import { hostname as hostname2 } from "node:os";
-import { basename as basename15 } from "node:path";
+import { basename as basename16 } from "node:path";
 function agentIdForPaneStamp(stamp) {
   return semanticResourceId("agent", stamp);
 }
@@ -43259,7 +43263,7 @@ function deepFreeze2(value) {
 }
 function projectApplicationShellResourceV1Core(session, paneIds, nowSec, chats = false) {
   const sessionName = label(session.name, "tmux session");
-  const rootLabel = label(basename15(session.dir), sessionName);
+  const rootLabel = label(basename16(session.dir), sessionName);
   const projectId = semanticResourceId("project", session.dir);
   const sessionId = semanticResourceId("session", session.name);
   const focusedIndex = session.panes.findIndex((pane) => pane.active);
@@ -43502,7 +43506,7 @@ var init_application_shell2 = __esm({
 
 // packages/daemon/src/command-center/resources/fleet-catalog.ts
 import { createHash as createHash18 } from "node:crypto";
-import { basename as basename16 } from "node:path";
+import { basename as basename17 } from "node:path";
 function digest(value) {
   return createHash18("sha256").update(value).digest("hex").slice(0, 20);
 }
@@ -43534,7 +43538,7 @@ function fleetLabel(value, fallback) {
   return normalized || fallback;
 }
 function fleetProjectLabel(cwd, fallback) {
-  const base2 = basename16(cwd).replace(/[/\\]/gu, "");
+  const base2 = basename17(cwd).replace(/[/\\]/gu, "");
   return fleetLabel(base2, fallback);
 }
 function toPresentationPane(pane, index) {
@@ -43624,8 +43628,8 @@ function launchCommandForHarness(harness) {
 }
 function paneStartHostsShell(startCommand) {
   const token2 = startCommand.trim().split(/\s+/u)[0] ?? "";
-  const basename32 = token2.replace(/^-/, "").replace(/\\/gu, "/").split("/").pop()?.toLowerCase() ?? "";
-  return basename32 === "" || SHELLS.has(basename32.replace(/\.exe$/u, ""));
+  const basename33 = token2.replace(/^-/, "").replace(/\\/gu, "/").split("/").pop()?.toLowerCase() ?? "";
+  return basename33 === "" || SHELLS.has(basename33.replace(/\.exe$/u, ""));
 }
 function interruptArgs2(paneId) {
   return ["send-keys", "-t", paneId, "C-c"];
@@ -89157,7 +89161,7 @@ var init_tmux_server_registration = __esm({
 
 // packages/daemon/src/lib/tmux-socket-watch.ts
 import { statSync as statSync20, watch } from "node:fs";
-import { basename as basename17, dirname as dirname38 } from "node:path";
+import { basename as basename18, dirname as dirname38 } from "node:path";
 function socketFileMark(path2) {
   try {
     const file = statSync20(path2, { bigint: true });
@@ -89199,7 +89203,7 @@ function createTmuxSocketWatch(options) {
     update() {
       if (closed) return;
       const wanted = new Set(
-        options.paths().map((path2) => dirname38(path2)).filter((directory2) => basename17(directory2) === own)
+        options.paths().map((path2) => dirname38(path2)).filter((directory2) => basename18(directory2) === own)
       );
       for (const directory2 of watchers.keys()) if (!wanted.has(directory2)) drop(directory2);
       for (const directory2 of wanted) {
@@ -89209,7 +89213,7 @@ function createTmuxSocketWatch(options) {
         try {
           const watcher = watch(directory2, { persistent: false }, (_event, file) => {
             const name = file?.toString();
-            const ours = options.paths().some((path2) => dirname38(path2) === directory2 && basename17(path2) === name);
+            const ours = options.paths().some((path2) => dirname38(path2) === directory2 && basename18(path2) === name);
             if (name !== void 0 && !ours) {
               if (name === own && directoryId(directory2) !== id2) drop(directory2);
               return;
@@ -93942,7 +93946,7 @@ import {
   writeFileSync as writeFileSync23,
   watch as watch2
 } from "node:fs";
-import { basename as basename18, dirname as dirname40, join as join47 } from "node:path";
+import { basename as basename19, dirname as dirname40, join as join47 } from "node:path";
 function savedMachinesPath() {
   return runtimeOwnedPath(join47(resolveRuntimeNamespace().registryDir, "machines.json"));
 }
@@ -93976,7 +93980,7 @@ function watchSavedMachines(onChange, onError, path2 = savedMachinesPath()) {
   };
   mkdirSync27(dirname40(path2), { recursive: true, mode: 448 });
   const watcher = watch2(dirname40(path2), (_event, file) => {
-    if (stopped || file !== null && file.toString() !== basename18(path2)) return;
+    if (stopped || file !== null && file.toString() !== basename19(path2)) return;
     if (pending) clearTimeout(pending);
     pending = setTimeout(refresh, 50);
     pending.unref();
@@ -94586,10 +94590,10 @@ function rawDataToText2(data) {
   if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
   return Buffer.from(data).toString("utf8");
 }
-function buildSessionSnapshot(sessionName) {
+function buildSessionSnapshot(sessionName, device) {
   const session = discoverSessions().find((s) => s.name === sessionName);
   if (!session) return null;
-  return { project: buildProjectDetail(session) };
+  return { project: buildProjectDetail(session, device) };
 }
 function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
   useResourceEventGeneration(daemonIdentity.instanceId);
@@ -94728,7 +94732,7 @@ function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
     if (sendInitialSnapshot && legacyDeliveryEnabled) {
       const session = discoverSessions().find((s) => s.name === sessionName);
       if (!session) return;
-      const data = buildSessionSnapshot(sessionName);
+      const data = buildSessionSnapshot(sessionName, device);
       if (data) {
         send2({ type: "snapshot", sessionName, data });
       }
@@ -94921,7 +94925,7 @@ function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
     send2({
       type: "hello",
       daemon: daemonIdentity,
-      sessions: options.mode === "semantic" ? [] : buildOverviews(sessions),
+      sessions: options.mode === "semantic" ? [] : buildOverviews(sessions, device),
       eventSequence: resourceEventSequence
     });
   } catch {
@@ -95217,7 +95221,7 @@ var init_catalog_fleet_read = __esm({
 // packages/daemon/src/lib/workspace-open.ts
 import { createHash as createHash31 } from "node:crypto";
 import { realpathSync as realpathSync23, statSync as statSync22 } from "node:fs";
-import { basename as basename19, isAbsolute as isAbsolute27 } from "node:path";
+import { basename as basename20, isAbsolute as isAbsolute27 } from "node:path";
 function boundedAuthorityLimit3(value, fallback) {
   if (value === void 0) return fallback;
   if (!Number.isInteger(value) || value < 1 || value > MAX_OPERATIONS2) {
@@ -95232,7 +95236,7 @@ function boundedTmuxOutput2(value) {
   return value.replace(/(?:\r?\n)+$/u, "");
 }
 function safeBaseName2(projectDir) {
-  const value = basename19(projectDir).normalize("NFKD").replace(/[\u0300-\u036f]/gu, "").toLowerCase().replace(/[^a-z0-9_-]+/gu, "-").replace(/-+/gu, "-").replace(/^[-_]+|[-_]+$/gu, "").slice(0, 72);
+  const value = basename20(projectDir).normalize("NFKD").replace(/[\u0300-\u036f]/gu, "").toLowerCase().replace(/[^a-z0-9_-]+/gu, "-").replace(/-+/gu, "-").replace(/^[-_]+|[-_]+$/gu, "").slice(0, 72);
   return value || "workspace";
 }
 function deriveWorkspaceOpenIdentity(canonicalProjectDir3) {
@@ -98933,6 +98937,7 @@ function attachChatLane(server, options) {
       );
     };
     const handleFrame = (data, binary) => {
+      if (device?.ended) return;
       const frame = parseFrame(data, binary);
       if (frame === null || greeted !== (frame.type !== "hello")) {
         shut(POLICY2, "unexpected frame");
@@ -102468,7 +102473,7 @@ var init_chat_viewer_socket = __esm({
 // packages/daemon/src/chat/chat-runtime.ts
 import { execFile as execFile17, execFileSync as execFileSync23 } from "node:child_process";
 import { homedir as homedir6 } from "node:os";
-import { basename as basename20, isAbsolute as isAbsolute30 } from "node:path";
+import { basename as basename21, isAbsolute as isAbsolute30 } from "node:path";
 import { promisify as promisify5 } from "node:util";
 function runOn(slot2) {
   return (args) => {
@@ -102535,13 +102540,13 @@ async function psForegroundGroupAsync(pid) {
 }
 function isBareShell2(commandLine, isShell) {
   const [first = "", ...rest] = commandLine.trim().replace(/^"(.*)"$/u, "$1").split(/\s+/u);
-  return isShell(basename20(first)) && rest.every((word) => /^--[a-z][a-z-]*$/u.test(word) || /^-[abd-z]+$/u.test(word));
+  return isShell(basename21(first)) && rest.every((word) => /^--[a-z][a-z-]*$/u.test(word) || /^-[abd-z]+$/u.test(word));
 }
 function wrappedShell(line, isShell) {
   const match = /^(\S+) -c (.+)$/u.exec(line.trim());
   if (!match) return null;
   const [, runner = "", command4 = ""] = match;
-  if (!isShell(basename20(runner))) return null;
+  if (!isShell(basename21(runner))) return null;
   return isBareShell2(command4, isShell) ? command4.trim() : null;
 }
 async function psChildrenAsync(pid) {
@@ -102576,7 +102581,7 @@ async function psStoppedChildAsync(pid) {
   const stopped = rows.find(
     ([, child = "", , stat3 = ""]) => child !== pid && below.has(child) && stat3.startsWith("T")
   );
-  return stopped ? basename20((stopped[4] ?? "").trim()) || "a program" : null;
+  return stopped ? basename21((stopped[4] ?? "").trim()) || "a program" : null;
 }
 function psCommandLine(pid) {
   try {
@@ -102592,10 +102597,10 @@ function psCommandLine(pid) {
 }
 function isPlaceholderFor(commandLine, cli, chatId) {
   if (commandLine === null || !commandLine.endsWith(` chat ${chatId}`)) return false;
-  const entry = basename20(cli.at(-1) ?? "");
+  const entry = basename21(cli.at(-1) ?? "");
   if (entry.length === 0) return false;
   const words = commandLine.slice(0, -` chat ${chatId}`.length).split(" ");
-  return words.some((word) => basename20(word) === entry);
+  return words.some((word) => basename21(word) === entry);
 }
 function placeholderCommand(cli, chatId) {
   return [...cli, "chat", chatId];
@@ -103088,7 +103093,7 @@ var init_chat_runtime = __esm({
         const busy = foreground || "a program";
         let configured = "";
         try {
-          configured = basename20(
+          configured = basename21(
             (await tmuxAsync(server, ["show-options", "-gqv", "default-shell"])).trim()
           );
         } catch {
@@ -103288,7 +103293,7 @@ var init_plugin_log = __esm({
 
 // packages/daemon/src/plugins/exec-sandbox.ts
 import { accessSync as accessSync10, constants as constants21, existsSync as existsSync34, readdirSync as readdirSync10, realpathSync as realpathSync26, statSync as statSync27 } from "node:fs";
-import { basename as basename21, delimiter as delimiter5, dirname as dirname45, isAbsolute as isAbsolute31, join as join56 } from "node:path";
+import { basename as basename22, delimiter as delimiter5, dirname as dirname45, isAbsolute as isAbsolute31, join as join56 } from "node:path";
 function isDirectory(path2) {
   try {
     return statSync27(path2).isDirectory();
@@ -103299,7 +103304,7 @@ function isDirectory(path2) {
 function realPath(path2) {
   if (existsSync34(path2)) return realpathSync26(path2);
   const parent = dirname45(path2);
-  return parent === path2 ? path2 : join56(realPath(parent), basename21(path2));
+  return parent === path2 ? path2 : join56(realPath(parent), basename22(path2));
 }
 function sbplPrefixRegex(prefix) {
   const escaped = prefix.replace(/[\\^$.*+?()[\]{}|"]/gu, (char) => `\\${char}`);
@@ -103315,7 +103320,7 @@ function immovable(paths) {
 }
 function existingWithPrefix(prefix) {
   const dir = dirname45(prefix);
-  const name = basename21(prefix);
+  const name = basename22(prefix);
   try {
     return readdirSync10(dir).filter((entry) => entry.startsWith(name)).map((entry) => join56(dir, entry));
   } catch {
@@ -103326,7 +103331,7 @@ function sbplString(value) {
   return `"${value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"')}"`;
 }
 function writablePath(paths, resolve47 = realPath) {
-  return join56(resolve47(dirname45(paths.writable)), basename21(paths.writable));
+  return join56(resolve47(dirname45(paths.writable)), basename22(paths.writable));
 }
 function darwinProfile(paths, resolve47 = realPath) {
   return [
@@ -105130,7 +105135,7 @@ var init_supervisor = __esm({
 });
 
 // packages/daemon/src/plugins/daemon-plugins.ts
-import { basename as basename22, dirname as dirname46, extname as extname4, join as join60 } from "node:path";
+import { basename as basename23, dirname as dirname46, extname as extname4, join as join60 } from "node:path";
 import { fileURLToPath as fileURLToPath10 } from "node:url";
 async function notifyTmuxClients(tmux8, plugin, text2, level) {
   const prefix = level === "info" ? "" : `${level}: `;
@@ -105146,7 +105151,7 @@ function pluginsEnabled(env = process.env) {
   return env.TMUX_IDE_PLUGINS !== "0";
 }
 function resolvePluginHostCommand(here = fileURLToPath10(import.meta.url), runtime = process) {
-  if (basename22(here) === "cli.js") return [runtime.execPath, here, "__plugin-host"];
+  if (basename23(here) === "cli.js") return [runtime.execPath, here, "__plugin-host"];
   const entry = join60(dirname46(here), "host", `entry${extname4(here)}`);
   return [runtime.execPath, ...runtime.execArgv, entry];
 }
@@ -105155,7 +105160,7 @@ async function tmuxSocketDirs(tmux8, env = process.env, uid = process.getuid?.()
   if (env.TMUX_TMPDIR) dirs.add(join60("/tmp", `tmux-${uid}`));
   try {
     const socket = (await tmux8(["list-sessions", "-F", "#{socket_path}"])).split("\n")[0]?.trim();
-    if (socket?.startsWith("/") && basename22(dirname46(socket)).startsWith("tmux"))
+    if (socket?.startsWith("/") && basename23(dirname46(socket)).startsWith("tmux"))
       dirs.add(dirname46(socket));
   } catch {
   }
@@ -109592,7 +109597,7 @@ __export(detect_exports, {
   detectStack: () => detectStack,
   suggestConfig: () => suggestConfig
 });
-import { resolve as resolve35, basename as basename23 } from "node:path";
+import { resolve as resolve35, basename as basename24 } from "node:path";
 import { readFileSync as readFileSync41, existsSync as existsSync41 } from "node:fs";
 function fileExists(dir, name) {
   return existsSync41(resolve35(dir, name));
@@ -109694,7 +109699,7 @@ function detectStack(dir) {
   return detected2;
 }
 function suggestConfig(dir, detected2) {
-  const name = basename23(dir);
+  const name = basename24(dir);
   const pm = detected2.packageManager ?? "npm";
   const run = pm === "npm" ? "npm run" : pm;
   const config2 = {
@@ -109998,7 +110003,7 @@ var init_workspace_resource_ids = __esm({
 
 // packages/daemon/src/command-center/resources/workspace-files-authority.ts
 import { lstatSync as lstatSync19, readdirSync as readdirSync13, readFileSync as readFileSync42, realpathSync as realpathSync30 } from "node:fs";
-import { basename as basename24, dirname as dirname52, resolve as resolvePath, sep as sep14 } from "node:path";
+import { basename as basename25, dirname as dirname52, resolve as resolvePath, sep as sep14 } from "node:path";
 import ignore from "ignore";
 function extensionOf(name) {
   const dot = name.lastIndexOf(".");
@@ -110251,7 +110256,7 @@ var init_workspace_files_authority = __esm({
           if (WorkspaceFileEntrySafe(entry)) entries.push(entry);
         }
         const truncated = totalEntries > entries.length;
-        const rootLabel = safeName(basename24(realRoot), "workspace");
+        const rootLabel = safeName(basename25(realRoot), "workspace");
         const revision = filesRevision(
           JSON.stringify({ dir: relPath, entries: entries.map((e) => `${e.name}:${e.kind}`) })
         );
@@ -110261,7 +110266,7 @@ var init_workspace_files_authority = __esm({
         }
         const directory2 = relPath === "" ? { id: rootId, name: rootLabel, relativePath: null, parentId: null } : {
           id: targetId,
-          name: safeName(basename24(relPath), rootLabel),
+          name: safeName(basename25(relPath), rootLabel),
           relativePath: relPath,
           parentId: this.parentId(rootId, relPath)
         };
@@ -110354,7 +110359,7 @@ var init_workspace_files_authority = __esm({
             "The requested file is unavailable."
           );
         }
-        if (!isWithin2(realRoot, resolvePath(realParent, basename24(abs)))) {
+        if (!isWithin2(realRoot, resolvePath(realParent, basename25(abs)))) {
           return this.previewUnavailable(
             fileId,
             "outside-workspace",
@@ -110364,7 +110369,7 @@ var init_workspace_files_authority = __esm({
         if (stat3.isDirectory() || !stat3.isFile()) {
           return this.previewUnavailable(fileId, "not-a-file", "The resource is not a regular file.");
         }
-        const name = basename24(relPath);
+        const name = basename25(relPath);
         const catalogRevision = filesRevision(`${relPath}:${stat3.size}:${stat3.mtimeMs}`);
         const totalBytes = stat3.size;
         if (totalBytes > WORKSPACE_FILE_PREVIEW_MAX_CHARACTERS) {
@@ -110681,7 +110686,7 @@ import {
   readlinkSync as readlinkSync6,
   realpathSync as realpathSync31
 } from "node:fs";
-import { basename as basename25, isAbsolute as isAbsolute37, relative as relative11, resolve as resolvePath2 } from "node:path";
+import { basename as basename26, isAbsolute as isAbsolute37, relative as relative11, resolve as resolvePath2 } from "node:path";
 function runGit(args, cwd) {
   const result2 = spawnSync("git", args, {
     cwd,
@@ -110735,7 +110740,7 @@ function buildChangeEntry(raw, displayPath, originPath, counts) {
     id: changeResourceId(raw.group, displayPath),
     group: raw.group,
     status: raw.status,
-    name: basename25(displayPath),
+    name: basename26(displayPath),
     relativePath: displayPath,
     originPath: carriesOrigin ? originPath ?? null : null,
     binary: counts.binary,
@@ -113290,7 +113295,7 @@ __export(server_exports2, {
 import { execFile as execFile18 } from "node:child_process";
 import { promisify as promisify6 } from "node:util";
 import { existsSync as existsSync44, readdirSync as readdirSync15 } from "node:fs";
-import { basename as basename26 } from "node:path";
+import { basename as basename27 } from "node:path";
 import { Hono as Hono3 } from "hono";
 import { streamSSE as streamSSE3 } from "hono/streaming";
 import { cors } from "hono/cors";
@@ -113420,9 +113425,9 @@ function freezePayload(payload) {
   }
   return payload;
 }
-function buildProjectStreamSnapshot(session) {
+function buildProjectStreamSnapshot(session, device) {
   return {
-    project: buildProjectDetail(session)
+    project: buildProjectDetail(session, device)
   };
 }
 function sandboxResolveDir(rawDir) {
@@ -113757,7 +113762,7 @@ function createApp(options = {}) {
         { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
         503
       );
-    const overviews = buildOverviews(sessions);
+    const overviews = buildOverviews(sessions, deviceOf(c));
     return c.json({ sessions: overviews });
   });
   app.get("/api/workspaces", (c) => {
@@ -113834,7 +113839,7 @@ function createApp(options = {}) {
   app.post("/api/workspaces", zValidator("json", AddWorkspaceRequestSchemaZ), async (c) => {
     const body = c.req.valid("json");
     const registry = getDefaultWorkspaceRegistry();
-    const name = body.name ?? basename26(body.projectDir);
+    const name = body.name ?? basename27(body.projectDir);
     if (!name || name.length === 0) {
       return c.json({ error: "Cannot derive workspace name from projectDir" }, 400);
     }
@@ -113874,7 +113879,7 @@ function createApp(options = {}) {
     const name = c.req.param("name");
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
-    const detail = buildProjectDetail(session);
+    const detail = buildProjectDetail(session, deviceOf(c));
     return c.json({ ...detail });
   });
   const terminalRuntimeInventoryOwnerGate = ownerAuthorityGate(
@@ -114175,6 +114180,7 @@ function createApp(options = {}) {
     const name = c.req.param("name");
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
+    const device = deviceOf(c);
     return streamSSE3(c, async (stream) => {
       projectStreamConnections += 1;
       sseMetrics.connections = projectStreamConnections;
@@ -114186,7 +114192,7 @@ function createApp(options = {}) {
         void stream.writeSSE({ event, data: JSON.stringify(freezePayload(payload)) });
       }
       function writeChanges(currentSession) {
-        const snapshot2 = buildProjectStreamSnapshot(currentSession);
+        const snapshot2 = buildProjectStreamSnapshot(currentSession, device);
         const snapshotHash = JSON.stringify(snapshot2);
         if (snapshotHash !== previousSnapshotHash) {
           writeSse("snapshot", snapshot2);
@@ -114393,12 +114399,13 @@ function createApp(options = {}) {
     return c.json({ error: "Stop failed", reason: result2.reason }, 500);
   });
   app.get("/api/events", (c) => {
+    const device = deviceOf(c);
     return streamSSE3(c, async (stream) => {
       let prevOverviews = [];
       const poll = () => {
         const sessions = readSessions();
         if (sessions === null) return;
-        const overviews = buildOverviews(sessions);
+        const overviews = buildOverviews(sessions, device);
         const prevNames = new Set(prevOverviews.map((s) => s.name));
         const currNames = new Set(overviews.map((s) => s.name));
         for (const overview of overviews) {
@@ -117823,7 +117830,7 @@ import {
   readdirSync as readdirSync16,
   copyFileSync as copyFileSync2
 } from "node:fs";
-import { join as join70, basename as basename27 } from "node:path";
+import { join as join70, basename as basename28 } from "node:path";
 function copyTemplateSkills(targetDir) {
   const created = [];
   const templateSkillsDir = join70(templatesDir(), "skills");
@@ -117927,7 +117934,7 @@ async function init({
       outputError(`Template "${template}" not found`, "NOT_FOUND");
     }
     let content = readFileSync45(templatePath, "utf-8");
-    const name2 = basename27(dir);
+    const name2 = basename28(dir);
     content = content.replace(/^name: .+/m, `name: ${yamlScalar(name2)}`);
     const yaml6 = (await import("js-yaml")).default;
     const workspace = WorkspaceConfigV1SchemaZ.parse(yaml6.load(content));
@@ -117956,7 +117963,7 @@ async function init({
     return;
   }
   const detected2 = detectStack(dir);
-  const name = basename27(dir);
+  const name = basename28(dir);
   if (detected2.frameworks.length > 0) {
     const config2 = suggestConfig(dir, detected2);
     writeConfig(dir, config2);
@@ -123928,7 +123935,7 @@ import {
   statSync as statSync34,
   writeFileSync as writeFileSync35
 } from "node:fs";
-import { basename as basename28, join as join78 } from "node:path";
+import { basename as basename29, join as join78 } from "node:path";
 import { parseArgs as parseArgs2 } from "node:util";
 function terminalSafeIo(io) {
   return {
@@ -124072,7 +124079,7 @@ ${LUA_USAGE}`, 2);
           throw new PluginCliError(`Name a file, - for stdin, or use -e.
 ${LUA_USAGE}`, 2);
         code2 = file === "-" ? io.readStdin() : io.readFile(file);
-        chunkName = file === "-" ? "=stdin" : `@${basename28(file)}`;
+        chunkName = file === "-" ? "=stdin" : `@${basename29(file)}`;
       }
       let budgetMs;
       if (values2.timeout !== void 0) {
@@ -124136,7 +124143,7 @@ function givesFullControl(program, path2 = process.env.PATH ?? "") {
   const found = findOnPath(program, path2);
   if (!found) return false;
   try {
-    return !NOT_FULL_CONTROL_PROGRAMS.has(basename28(realpathSync39(found)));
+    return !NOT_FULL_CONTROL_PROGRAMS.has(basename29(realpathSync39(found)));
   } catch {
     return true;
   }
@@ -125051,7 +125058,7 @@ import {
   accessSync as accessSync14,
   constants as constants27
 } from "node:fs";
-import { basename as basename29, delimiter as delimiter8, dirname as dirname60, join as join79 } from "node:path";
+import { basename as basename30, delimiter as delimiter8, dirname as dirname60, join as join79 } from "node:path";
 function isOptOut(value) {
   if (value === false || value === 0) return true;
   return typeof value === "string" && /^\s*(0|false|off|no)\s*$/iu.test(value);
@@ -125122,7 +125129,7 @@ function readSettings2(path2) {
 }
 function existingBackup(settingsPath) {
   const dir = dirname60(settingsPath);
-  const prefix = `${basename29(settingsPath)}${BACKUP_INFIX}`;
+  const prefix = `${basename30(settingsPath)}${BACKUP_INFIX}`;
   try {
     const found = readdirSync17(dir).find((name) => name.startsWith(prefix));
     return found ? join79(dir, found) : null;
@@ -125141,7 +125148,7 @@ function writeSettings(path2, settings, exists) {
       copyFileSync3(path2, backup);
     }
   }
-  const temporary = join79(dirname60(path2), `.${basename29(path2)}.tmux-ide-${process.pid}.tmp`);
+  const temporary = join79(dirname60(path2), `.${basename30(path2)}.tmux-ide-${process.pid}.tmp`);
   try {
     writeFileSync36(temporary, `${JSON.stringify(settings, null, 2)}
 `, { mode: 384 });
@@ -125283,7 +125290,7 @@ __export(worktree_exports, {
   worktreeSessionName: () => worktreeSessionName
 });
 import { execFileSync as execFileSync31 } from "node:child_process";
-import { basename as basename30, dirname as dirname61, isAbsolute as isAbsolute42, join as join80, resolve as resolve45 } from "node:path";
+import { basename as basename31, dirname as dirname61, isAbsolute as isAbsolute42, join as join80, resolve as resolve45 } from "node:path";
 function sanitizeForTmux(part) {
   return part.replace(/[.:/\s]+/g, "-");
 }
@@ -125292,7 +125299,7 @@ function worktreeSessionName(project, branch) {
 }
 function defaultWorktreeBaseDir(repoDir) {
   const abs = resolve45(repoDir);
-  return join80(dirname61(abs), `${basename30(abs)}-worktrees`);
+  return join80(dirname61(abs), `${basename31(abs)}-worktrees`);
 }
 function worktreePath(repoDir, branch, configuredDir) {
   const base2 = configuredDir && configuredDir.length > 0 ? isAbsolute42(configuredDir) ? configuredDir : resolve45(repoDir, configuredDir) : defaultWorktreeBaseDir(repoDir);
@@ -125772,7 +125779,7 @@ __export(pane_widget_exports, {
   paneWidgetId: () => paneWidgetId,
   paneWidgetIdForFile: () => paneWidgetIdForFile
 });
-import { basename as basename31, extname as extname5 } from "node:path";
+import { basename as basename32, extname as extname5 } from "node:path";
 function imageMediaTypeFor(fileName) {
   return IMAGE_MEDIA_BY_EXTENSION.get(extname5(fileName).toLowerCase()) ?? null;
 }
@@ -125790,7 +125797,7 @@ function buildMarkdownAnnouncement(text2, title) {
   }
 }
 function buildImageAnnouncement(bytes2, filePath) {
-  const name = basename31(filePath);
+  const name = basename32(filePath);
   const media = imageMediaTypeFor(name);
   if (media === null) {
     throw new PaneWidgetRefusal(
@@ -125844,7 +125851,7 @@ function paneWidgetIdForFile(fileName) {
   if ([".md", ".markdown"].includes(extension)) return "markdown";
   if (IMAGE_MEDIA_BY_EXTENSION.has(extension)) return "image";
   if (extension === ".json") return "card";
-  const name = basename31(fileName) || fileName || "input";
+  const name = basename32(fileName) || fileName || "input";
   throw new PaneWidgetRefusal(
     "unsupported-source",
     `tmux-ide cannot infer how to show "${name}". Supported: Markdown (.md, .markdown), raster images (${[...IMAGE_MEDIA_BY_EXTENSION.keys()].join(", ")}), and declarative cards (.json).`
@@ -128598,7 +128605,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
       } = await Promise.resolve().then(() => (init_pane_widget(), pane_widget_exports));
       const { publishWidgetAsset: publishWidgetAsset2, WidgetAssetStoreError: WidgetAssetStoreError2 } = await Promise.resolve().then(() => (init_widget_asset_store(), widget_asset_store_exports));
       const { readFileSync: readFileSync55, watchFile, unwatchFile } = await import("node:fs");
-      const { basename: basename32 } = await import("node:path");
+      const { basename: basename33 } = await import("node:path");
       const readStdin = async () => {
         const chunks = [];
         for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
@@ -128619,9 +128626,9 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
             const publish = () => {
               const asset = publishWidgetAsset2(readFileSync55(file), {
                 media: "text/markdown",
-                name: basename32(file)
+                name: basename33(file)
               });
-              return buildMarkdownAssetAnnouncement2(asset.assetId, basename32(file));
+              return buildMarkdownAssetAnnouncement2(asset.assetId, basename33(file));
             };
             announcement = publish();
             watchedFile = file;
@@ -128636,14 +128643,14 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
             if (!media) {
               throw new PaneWidgetRefusal2(
                 "unsupported-media",
-                `"${basename32(file)}" is not a supported raster image.`
+                `"${basename33(file)}" is not a supported raster image.`
               );
             }
             const asset = publishWidgetAsset2(readFileSync55(file), {
               media,
-              name: basename32(file)
+              name: basename33(file)
             });
-            return buildImageAssetAnnouncement2(asset.assetId, { name: basename32(file) });
+            return buildImageAssetAnnouncement2(asset.assetId, { name: basename33(file) });
           };
           announcement = publish();
           watchedFile = file;

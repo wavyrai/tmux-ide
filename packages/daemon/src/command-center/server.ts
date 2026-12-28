@@ -181,6 +181,7 @@ import { mountWorkspaceResourceRoutes } from "./resources/workspace-resource-rou
 import { mountFleetResourceRoute } from "./resources/fleet-resource-route.ts";
 import { mountWorkspaceMissionsRoute } from "./resources/workspace-missions-route.ts";
 import { actionRefusedForDevice, admitDeviceRequests, refuseDevice } from "./admit-devices.ts";
+import type { DeviceGrant } from "./device-access.ts";
 import {
   deviceOf,
   ownerAuthorityGate,
@@ -583,9 +584,9 @@ function freezePayload<T>(payload: T): T {
 
 type DiscoveredSession = ReturnType<typeof discoverSessions>[number];
 
-function buildProjectStreamSnapshot(session: DiscoveredSession) {
+function buildProjectStreamSnapshot(session: DiscoveredSession, device: DeviceGrant | null) {
   return {
-    project: buildProjectDetail(session),
+    project: buildProjectDetail(session, device),
   };
 }
 
@@ -1040,7 +1041,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
         503,
       );
-    const overviews = buildOverviews(sessions);
+    const overviews = buildOverviews(sessions, deviceOf(c));
     return c.json({ sessions: overviews } satisfies DaemonSessionsResponse);
   });
 
@@ -1197,7 +1198,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const name = c.req.param("name");
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
-    const detail = buildProjectDetail(session);
+    const detail = buildProjectDetail(session, deviceOf(c));
     return c.json({ ...detail } satisfies DaemonProjectResponse);
   });
 
@@ -1578,6 +1579,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
+    const device = deviceOf(c);
     return streamSSE(c, async (stream) => {
       projectStreamConnections += 1;
       sseMetrics.connections = projectStreamConnections;
@@ -1591,7 +1593,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       }
 
       function writeChanges(currentSession: DiscoveredSession): void {
-        const snapshot = buildProjectStreamSnapshot(currentSession);
+        const snapshot = buildProjectStreamSnapshot(currentSession, device);
         const snapshotHash = JSON.stringify(snapshot);
         if (snapshotHash !== previousSnapshotHash) {
           writeSse("snapshot", snapshot);
@@ -1841,6 +1843,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   // SSE endpoint — cursor-based event streaming with orchestrator state
   app.get("/api/events", (c) => {
+    const device = deviceOf(c);
     return streamSSE(c, async (stream) => {
       let prevOverviews: SessionOverview[] = [];
 
@@ -1850,7 +1853,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         // empty list would announce every one as removed, then added (#753).
         // Keep the last answer and wait for the next poll.
         if (sessions === null) return;
-        const overviews = buildOverviews(sessions);
+        const overviews = buildOverviews(sessions, device);
 
         const prevNames = new Set(prevOverviews.map((s) => s.name));
         const currNames = new Set(overviews.map((s) => s.name));
