@@ -151,7 +151,7 @@ describe("createPaneTmux", () => {
   it("knows no refusal once a command that types has begun", async () => {
     const answering = (begun: boolean) => {
       const run = async (args: readonly string[]) => {
-        const mark = /^display-message -p ([0-9a-f]{16}) ; /u.exec(args[5]!)![1]!;
+        const mark = /^list-panes .* -F ([0-9a-f]{16}) ; /u.exec(args[5]!)![1]!;
         const stdout = `from a hook\n${begun ? `${mark}\nmeta\n` : ""}`;
         throw Object.assign(failure("can't find pane: %1\n"), { stdout });
       };

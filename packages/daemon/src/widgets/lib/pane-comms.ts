@@ -131,7 +131,10 @@ export function getPaneBusyStatus(session: string, paneId: string): PaneBusyStat
 
 /** Why the pane takes no input now, or null. tmux drops it then, and reports success. */
 export function paneNoInputMessage(paneId: string): string | null {
-  return noInputMessage(tmux("display-message", "-p", "-t", paneId, PANE_NO_INPUT_FORMAT));
+  // Not display-message: a user's hook on that can fail or print by itself.
+  const panes = tmux("list-panes", "-t", paneId, "-F", `#{pane_id} ${PANE_NO_INPUT_FORMAT}`);
+  const own = panes.split("\n").find((line) => line.startsWith(`${paneId} `));
+  return noInputMessage(own?.slice(paneId.length + 1));
 }
 
 export function sendText(session: string, paneId: string, text: string): void {

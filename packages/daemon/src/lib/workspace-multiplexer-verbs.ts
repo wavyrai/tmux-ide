@@ -950,7 +950,13 @@ export class WorkspaceMultiplexerAuthority {
       case "workspace.pane.kill":
         return this.#killPane(intent, sessionName, envelope, control);
       case "workspace.session.kill":
-        return this.#killSession(sessionName, null, envelope, control);
+        return this.#killSession(
+          sessionName,
+          // By id: another session can take the name before tmux gets the command.
+          await this.#sessionId(sessionName, control),
+          envelope,
+          control,
+        );
       case "workspace.rename":
         return this.#rename(intent, workspace, envelope, control);
       case "workspace.pane.zoom.toggle":
@@ -1269,18 +1275,42 @@ export class WorkspaceMultiplexerAuthority {
     );
   }
 
+  /** The id of the session with this name now, or null when there is none. */
+  async #sessionId(sessionName: string, control: PaneOperationControl): Promise<string | null> {
+    // Not display-message: a user's hook on that can fail or print by itself.
+    const read = ["list-panes", "-s", "-t", `=${sessionName}`, "-F", "#{session_id}"];
+    const output = await this.#readSession(sessionName, read, control);
+    if (output === null) return null;
+    const id = /^\$[0-9]+$/mu.exec(output)?.[0];
+    if (id) return id;
+    throw new WorkspaceMultiplexerError("workspace_unavailable", {
+      sessionName,
+      reason: "session_unreachable",
+    });
+  }
+
   /** What a session says about itself, or null when it isn't there. */
-  async #sessionFacts(
+  #sessionFacts(
     sessionName: string,
     format: string,
-    { signal }: PaneOperationControl,
+    control: PaneOperationControl,
     sessionId?: string,
   ): Promise<string | null> {
     const target = `${sessionId ?? `=${sessionName}`}:`;
+    const read = ["display-message", "-p", "-t", target, format];
+    return this.#readSession(sessionName, read, control, sessionId);
+  }
+
+  async #readSession(
+    sessionName: string,
+    command: readonly string[],
+    { signal }: PaneOperationControl,
+    sessionId?: string,
+  ): Promise<string | null> {
     try {
       return await this.#io.paneTmux.runOnSession({
         ...{ sessionName, sessionId, signal },
-        commands: [["display-message", "-p", "-t", target, format]],
+        commands: [command],
       });
     } catch (error) {
       if (error instanceof PaneCommandRefused && error.reason === "session-missing") return null;
@@ -1298,14 +1328,14 @@ export class WorkspaceMultiplexerAuthority {
     envelope: { operationId: string; daemonInstanceId: string; workspaceName: string },
     control: PaneOperationControl,
   ): Promise<WorkspaceMultiplexerMutationResult> {
-    let existed = true;
+    let existed = sessionId !== null;
     try {
-      await this.#io.paneTmux.runOnSession({
-        sessionName,
-        ...(sessionId ? { sessionId } : {}),
-        commands: [["kill-session", "-t", sessionId ?? `=${sessionName}`]],
-        ...control,
-      });
+      if (sessionId)
+        await this.#io.paneTmux.runOnSession({
+          ...{ sessionName, sessionId },
+          commands: [["kill-session", "-t", sessionId]],
+          ...control,
+        });
     } catch (error) {
       if (!(error instanceof PaneCommandRefused) || error.reason !== "session-missing") throw error;
       existed = false;
@@ -1430,8 +1460,8 @@ export class WorkspaceMultiplexerAuthority {
     { operationId }: { operationId: string },
     control: PaneOperationControl,
   ): Promise<string> {
-    const sessionId = await this.#sessionFacts(sessionName, "#{session_id}", control);
-    if (!sessionId || !/^\$[0-9]+$/u.test(sessionId))
+    const sessionId = await this.#sessionId(sessionName, control);
+    if (!sessionId)
       throw new WorkspaceMultiplexerError("workspace_unavailable", {
         sessionName,
         reason: "session_unreachable",

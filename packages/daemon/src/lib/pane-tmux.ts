@@ -166,6 +166,27 @@ export function createPaneTmux(options: {
       const at = types && typeof text === "string" ? text.indexOf(begun) : -1;
       return at < 0 ? null : (text as string).slice(at + begun.length);
     };
+    // A user's hook on the buffer or on display-message can print, or fail, by itself.
+    const refusalIn = (text: unknown): string | undefined =>
+      typeof text === "string"
+        ? text.split("\n").find((line) => line.startsWith(`${refusal} `))
+        : undefined;
+    /** What the refusal says about the pane, its session and its server. */
+    const refusedBy = (refused: string): PaneCommandRefused => {
+      const [, pid, startTime, sessionId, created, pane, newest = ""] = refused.split(" ");
+      if (server && (pid !== server.pid || startTime !== server.startTime))
+        return new PaneCommandRefused("server-changed");
+      if (session && (sessionId !== session.id || created !== session.created))
+        return new PaneCommandRefused("session-changed");
+      if (types && pane === "gone") return new PaneCommandRefused("not-delivered");
+      if (types && pane === "dead") return new PaneCommandRefused("pane-dead");
+      if (pane === "pane_in_mode" || pane === "pane_input_off") return new PaneCommandRefused(pane);
+      if (!sessionId) return new PaneCommandRefused("session-missing");
+      if (number === null) return new PaneCommandRefused("state-changed");
+      return new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
+    };
+    // Not display-message, so that a failing hook on it isn't taken for a failed send.
+    const start = `list-panes -t ${paneId} -f '#{==:#{pane_id},${paneId}}' -F ${begun.trimEnd()}`;
     let output: string;
     try {
       signal?.throwIfAborted();
@@ -174,7 +195,7 @@ export function createPaneTmux(options: {
         [
           ...(buffer ? ["load-buffer", "-b", buffer.name, "-", ";"] : []),
           ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"])],
-          types ? `display-message -p ${begun.trimEnd()} ; ${command}` : command,
+          types ? `${start} ; ${command}` : command,
           `display-message -p -t ${tmuxWord(target)} '${refusal} ${seen}'` +
             (buffer ? ` ; delete-buffer -b ${tmuxWord(buffer.name)}` : ""),
         ],
@@ -182,8 +203,11 @@ export function createPaneTmux(options: {
         buffer ? { ...runOptions, input: buffer.text } : runOptions,
       );
     } catch (error) {
-      const after = sinceBegun((error as { stdout?: unknown } | null)?.stdout);
+      const stdout = (error as { stdout?: unknown } | null)?.stdout;
+      const after = sinceBegun(stdout);
       if (after !== null) throw Object.assign(error as object, { stdout: after });
+      const refused = refusalIn(stdout);
+      if (refused !== undefined) throw refusedBy(refused);
       if (signal?.aborted && error === signal.reason)
         throw new PaneCommandRefused("not-delivered", { cause: error });
       if (provesRefusal(error, paneId))
@@ -192,20 +216,9 @@ export function createPaneTmux(options: {
     }
     const after = sinceBegun(output);
     if (after !== null) return after;
-    // A user's hook on the buffer can print something before it.
-    const refused = output.split("\n").find((line) => line.startsWith(`${refusal} `));
+    const refused = refusalIn(output);
     if (refused === undefined) return output;
-    const [, pid, startTime, sessionId, created, pane, newest = ""] = refused.split(" ");
-    if (server && (pid !== server.pid || startTime !== server.startTime))
-      throw new PaneCommandRefused("server-changed");
-    if (session && (sessionId !== session.id || created !== session.created))
-      throw new PaneCommandRefused("session-changed");
-    if (types && pane === "gone") throw new PaneCommandRefused("not-delivered");
-    if (types && pane === "dead") throw new PaneCommandRefused("pane-dead");
-    if (pane === "pane_in_mode" || pane === "pane_input_off") throw new PaneCommandRefused(pane);
-    if (!sessionId) throw new PaneCommandRefused("session-missing");
-    if (number === null) throw new PaneCommandRefused("state-changed");
-    throw new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
+    throw refusedBy(refused);
   };
 
   const nextNumber = (paneId: string): number => {

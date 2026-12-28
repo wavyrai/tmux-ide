@@ -206,7 +206,7 @@ class FakeTmux {
         return "";
       }
       case "kill-session": {
-        if (!this.alive || args[2] !== `=${this.sessionName}`) throw new Error("no such session");
+        if (!this.alive || args[2] !== "$0") throw new Error("no such session");
         this.alive = false;
         this.windows = [];
         this.panes = [];

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { paneNoInputMessage } from "../widgets/lib/pane-comms.ts";
 import { recordedInput, recordInput } from "./__tests__/send-texts.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
@@ -76,7 +77,26 @@ it.skipIf(!stock)(
         await send("after", true);
         expect(await recordedInput(file, from, "after\r"), enter[0]).toBe("after\r");
       }
+      // A user's own hook that fails or prints says nothing about the pane.
+      vi.stubEnv("TMUX", `${socket},1,0`);
+      for (const hook of ["select-pane -t no-such-pane", "display-message -p noise"]) {
+        tmux("set-hook", "-g", "after-display-message", hook);
+        expect(paneNoInputMessage(pane), hook).toBeNull();
+        for (const submit of [true, false]) {
+          const from = readFileSync(file).length;
+          await send("hooked", submit);
+          const wanted = submit ? "hooked\r" : "hooked";
+          expect(await recordedInput(file, from, wanted), hook).toBe(wanted);
+        }
+        tmux("copy-mode", "-u", "-t", pane);
+        expect(paneNoInputMessage(pane), hook).toContain("copy mode");
+        await expect(send("q", true), hook).rejects.toMatchObject({
+          context: expect.objectContaining({ reason: "pane_in_mode" }),
+        });
+        tmux("copy-mode", "-q", "-t", pane);
+      }
     } finally {
+      vi.unstubAllEnvs();
       tmux("kill-server");
       rmSync(dir, { recursive: true, force: true });
     }

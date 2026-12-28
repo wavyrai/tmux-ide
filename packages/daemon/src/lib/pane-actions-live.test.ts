@@ -393,6 +393,30 @@ describe.skipIf(!executable).sequential("actions on panes, live tmux", () => {
     expect(r.state()).toContain("other|");
   });
 
+  it("closes the session it found, not one that takes its name on the way", async () => {
+    const r = await rig();
+    r.justBefore("kill-session", () => {
+      r.tmux("rename-session", "-t", "=work", "renamed");
+      r.tmux("rename-session", "-t", "=other", "work");
+    });
+    expect(await r.act({ verb: "workspace.session.kill" })).toMatchObject({ outcome: "applied" });
+    expect(r.tmux("list-sessions", "-F", "#{session_name}")).toBe("work");
+    expect(r.state()).not.toContain("pane.a");
+  });
+
+  it.each(["select-pane -t no-such-pane", "display-message -p noise"])(
+    "closes a session though the user's own hook does `%s`",
+    async (command) => {
+      const r = await rig();
+      r.hook("after-display-message", command);
+      expect(await r.act({ verb: "workspace.session.kill" })).toMatchObject({ outcome: "applied" });
+      expect(r.state()).not.toContain("work|");
+      expect(await r.act({ verb: "workspace.session.kill" })).toMatchObject({
+        outcome: "unchanged",
+      });
+    },
+  );
+
   it("lets a split that tmux already has end with a known outcome on a stop", async () => {
     const r = await rig();
     r.hook("after-split-window", 'run-shell "sleep 1"');

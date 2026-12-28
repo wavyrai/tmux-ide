@@ -22016,7 +22016,9 @@ function getPaneBusyStatus(session, paneId) {
   return "busy";
 }
 function paneNoInputMessage(paneId) {
-  return noInputMessage(tmux3("display-message", "-p", "-t", paneId, PANE_NO_INPUT_FORMAT));
+  const panes = tmux3("list-panes", "-t", paneId, "-F", `#{pane_id} ${PANE_NO_INPUT_FORMAT}`);
+  const own = panes.split("\n").find((line) => line.startsWith(`${paneId} `));
+  return noInputMessage(own?.slice(paneId.length + 1));
 }
 function sendText(session, paneId, text2) {
   tmux3("send-keys", "-t", paneId, "-l", "--", text2);
@@ -31964,6 +31966,21 @@ function createPaneTmux(options) {
       const at = types && typeof text2 === "string" ? text2.indexOf(begun) : -1;
       return at < 0 ? null : text2.slice(at + begun.length);
     };
+    const refusalIn = (text2) => typeof text2 === "string" ? text2.split("\n").find((line) => line.startsWith(`${refusal2} `)) : void 0;
+    const refusedBy = (refused4) => {
+      const [, pid, startTime, sessionId, created, pane, newest = ""] = refused4.split(" ");
+      if (server && (pid !== server.pid || startTime !== server.startTime))
+        return new PaneCommandRefused("server-changed");
+      if (session && (sessionId !== session.id || created !== session.created))
+        return new PaneCommandRefused("session-changed");
+      if (types && pane === "gone") return new PaneCommandRefused("not-delivered");
+      if (types && pane === "dead") return new PaneCommandRefused("pane-dead");
+      if (pane === "pane_in_mode" || pane === "pane_input_off") return new PaneCommandRefused(pane);
+      if (!sessionId) return new PaneCommandRefused("session-missing");
+      if (number === null) return new PaneCommandRefused("state-changed");
+      return new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
+    };
+    const start3 = `list-panes -t ${paneId} -f '#{==:#{pane_id},${paneId}}' -F ${begun.trimEnd()}`;
     let output;
     try {
       signal?.throwIfAborted();
@@ -31971,15 +31988,18 @@ function createPaneTmux(options) {
         [
           ...buffer ? ["load-buffer", "-b", buffer.name, "-", ";"] : [],
           ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"])],
-          types ? `display-message -p ${begun.trimEnd()} ; ${command4}` : command4,
+          types ? `${start3} ; ${command4}` : command4,
           `display-message -p -t ${tmuxWord(target)} '${refusal2} ${seen}'` + (buffer ? ` ; delete-buffer -b ${tmuxWord(buffer.name)}` : "")
         ],
         signal,
         buffer ? { ...runOptions, input: buffer.text } : runOptions
       );
     } catch (error) {
-      const after2 = sinceBegun(error?.stdout);
+      const stdout = error?.stdout;
+      const after2 = sinceBegun(stdout);
       if (after2 !== null) throw Object.assign(error, { stdout: after2 });
+      const refused4 = refusalIn(stdout);
+      if (refused4 !== void 0) throw refusedBy(refused4);
       if (signal?.aborted && error === signal.reason)
         throw new PaneCommandRefused("not-delivered", { cause: error });
       if (provesRefusal(error, paneId))
@@ -31988,19 +32008,9 @@ function createPaneTmux(options) {
     }
     const after = sinceBegun(output);
     if (after !== null) return after;
-    const refused3 = output.split("\n").find((line) => line.startsWith(`${refusal2} `));
+    const refused3 = refusalIn(output);
     if (refused3 === void 0) return output;
-    const [, pid, startTime, sessionId, created, pane, newest = ""] = refused3.split(" ");
-    if (server && (pid !== server.pid || startTime !== server.startTime))
-      throw new PaneCommandRefused("server-changed");
-    if (session && (sessionId !== session.id || created !== session.created))
-      throw new PaneCommandRefused("session-changed");
-    if (types && pane === "gone") throw new PaneCommandRefused("not-delivered");
-    if (types && pane === "dead") throw new PaneCommandRefused("pane-dead");
-    if (pane === "pane_in_mode" || pane === "pane_input_off") throw new PaneCommandRefused(pane);
-    if (!sessionId) throw new PaneCommandRefused("session-missing");
-    if (number === null) throw new PaneCommandRefused("state-changed");
-    throw new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
+    throw refusedBy(refused3);
   };
   const nextNumber = (paneId) => {
     const number = nextRisingNumber(numbers.get(paneId) ?? 0);
@@ -33725,7 +33735,13 @@ var init_workspace_multiplexer_verbs = __esm({
           case "workspace.pane.kill":
             return this.#killPane(intent, sessionName, envelope, control);
           case "workspace.session.kill":
-            return this.#killSession(sessionName, null, envelope, control);
+            return this.#killSession(
+              sessionName,
+              // By id: another session can take the name before tmux gets the command.
+              await this.#sessionId(sessionName, control),
+              envelope,
+              control
+            );
           case "workspace.rename":
             return this.#rename(intent, workspace, envelope, control);
           case "workspace.pane.zoom.toggle":
@@ -33979,13 +33995,29 @@ var init_workspace_multiplexer_verbs = __esm({
           control
         );
       }
+      /** The id of the session with this name now, or null when there is none. */
+      async #sessionId(sessionName, control) {
+        const read = ["list-panes", "-s", "-t", `=${sessionName}`, "-F", "#{session_id}"];
+        const output = await this.#readSession(sessionName, read, control);
+        if (output === null) return null;
+        const id2 = /^\$[0-9]+$/mu.exec(output)?.[0];
+        if (id2) return id2;
+        throw new WorkspaceMultiplexerError("workspace_unavailable", {
+          sessionName,
+          reason: "session_unreachable"
+        });
+      }
       /** What a session says about itself, or null when it isn't there. */
-      async #sessionFacts(sessionName, format, { signal }, sessionId) {
+      #sessionFacts(sessionName, format, control, sessionId) {
         const target = `${sessionId ?? `=${sessionName}`}:`;
+        const read = ["display-message", "-p", "-t", target, format];
+        return this.#readSession(sessionName, read, control, sessionId);
+      }
+      async #readSession(sessionName, command4, { signal }, sessionId) {
         try {
           return await this.#io.paneTmux.runOnSession({
             ...{ sessionName, sessionId, signal },
-            commands: [["display-message", "-p", "-t", target, format]]
+            commands: [command4]
           });
         } catch (error) {
           if (error instanceof PaneCommandRefused && error.reason === "session-missing") return null;
@@ -33997,14 +34029,14 @@ var init_workspace_multiplexer_verbs = __esm({
         }
       }
       async #killSession(sessionName, sessionId, envelope, control) {
-        let existed = true;
+        let existed = sessionId !== null;
         try {
-          await this.#io.paneTmux.runOnSession({
-            sessionName,
-            ...sessionId ? { sessionId } : {},
-            commands: [["kill-session", "-t", sessionId ?? `=${sessionName}`]],
-            ...control
-          });
+          if (sessionId)
+            await this.#io.paneTmux.runOnSession({
+              ...{ sessionName, sessionId },
+              commands: [["kill-session", "-t", sessionId]],
+              ...control
+            });
         } catch (error) {
           if (!(error instanceof PaneCommandRefused) || error.reason !== "session-missing") throw error;
           existed = false;
@@ -34113,8 +34145,8 @@ var init_workspace_multiplexer_verbs = __esm({
       }
       /** Rename a session and return the name that tmux gave it. */
       async #renameSession(sessionName, name, { operationId }, control) {
-        const sessionId = await this.#sessionFacts(sessionName, "#{session_id}", control);
-        if (!sessionId || !/^\$[0-9]+$/u.test(sessionId))
+        const sessionId = await this.#sessionId(sessionName, control);
+        if (!sessionId)
           throw new WorkspaceMultiplexerError("workspace_unavailable", {
             sessionName,
             reason: "session_unreachable"
