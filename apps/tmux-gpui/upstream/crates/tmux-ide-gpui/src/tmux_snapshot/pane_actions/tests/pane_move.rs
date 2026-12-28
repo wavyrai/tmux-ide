@@ -1,6 +1,6 @@
 //! Swapping panes by dragging a header, in a drawn window.
 use super::*;
-use crate::tmux_snapshot::pending_input::Target as InputTarget;
+use crate::tmux_snapshot::{design, pending_input::Target as InputTarget};
 
 /// Two panes side by side, the left one selected.
 fn side_by_side(
@@ -115,6 +115,7 @@ fn dragging_a_header_onto_another_pane_sends_one_swap(cx: &mut TestAppContext) {
     );
     // The layout shows the swap: it settles with Undo on the toast.
     cx.update(|window, cx| {
+        cx.set_global(design::InkProbes::default());
         view.update(cx, |v, _| {
             v.browser_state.regions = right_left();
             v.browser_state.pane_actions = Some(browser::PaneActions {
@@ -130,6 +131,19 @@ fn dragging_a_header_onto_another_pane_sends_one_swap(cx: &mut TestAppContext) {
     // Its key is in a keycap of its own.
     let key = cx.debug_bounds("pane-move-undo-key").unwrap();
     assert!(toast.contains(&key.origin) && toast.contains(&key.bottom_right()));
+    let caps = cx.update(|window, _| {
+        let cap = key.scale(window.scale_factor());
+        let quads = window.painted_quads();
+        let filled = quads.iter().filter(|quad| {
+            quad.bounds == cap && quad.background.as_solid().is_some_and(|fill| fill.a > 0.)
+        });
+        filled.count()
+    });
+    assert_eq!(caps, 1, "the keycap's fill");
+    // As dark as "Undo" beside it; the library's own is fainter.
+    let ink = cx.update(|_, cx| cx.global::<design::InkProbes>().0["pane-move-undo-key"]);
+    let muted = view.read_with(cx, |v, _| design::palette(&v.theme()).text_muted);
+    assert_eq!(ink, muted);
 }
 
 #[gpui::test]

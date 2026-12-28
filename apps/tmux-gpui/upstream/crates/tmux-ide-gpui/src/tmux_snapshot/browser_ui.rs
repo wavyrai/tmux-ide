@@ -550,6 +550,9 @@ impl SnapshotView {
             .px_0()
             .gap_0()
             .id("workspace-context")
+            // Its line is for the developer's lane under the content; a
+            // notice has the edge of its card.
+            .when(!self.developer_mode.enabled, |bar| bar.border_t_0())
             .items_start()
             .min_w_0()
             .w_full()

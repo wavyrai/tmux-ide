@@ -47,7 +47,7 @@ impl SnapshotView {
             .collect()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "visual-capture"))]
     pub(in crate::tmux_snapshot) fn pane_move_cards_for_test(
         &self,
     ) -> Vec<(String, Bounds<Pixels>)> {
@@ -104,7 +104,7 @@ impl SnapshotView {
         }
     }
 
-    fn pane_move_pointer(
+    pub(in crate::tmux_snapshot) fn pane_move_pointer(
         &mut self,
         at: Point<Pixels>,
         window: &mut Window,
@@ -644,6 +644,8 @@ fn toast_card(toast: &Toast, palette: &bezel_theme::Theme) -> AnyElement {
                                 .child("Undo")
                                 .child(
                                     design::key(palette, crate::tmux_snapshot::kbd::UNDO)
+                                        .text_color(palette.text_muted)
+                                        .children(design::ink_probe(|| "pane-move-undo-key".into()))
                                         .debug_selector(|| "pane-move-undo-key".into()),
                                 ),
                         )

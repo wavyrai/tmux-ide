@@ -225,6 +225,17 @@ fn the_sidebars_notice_shows_every_line_with(cx: &mut TestAppContext, glass: boo
         assert!(card.top() >= home.bottom(), "{said}: covers Home");
     }
     assert!(most >= 4, "the longest notice wraps: {most}");
+    // Nothing inside the card has an edge of its own.
+    let card = cx.debug_bounds("sidebar-status-notice").unwrap();
+    let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+    let card = card.scale(scale);
+    let edged = quads.iter().filter(|quad| {
+        let (edge, inside) = (quad.border_widths, quad.bounds);
+        (edge.top.0 > 0. || edge.bottom.0 > 0.)
+            && card.contains(&inside.center())
+            && inside.size.width < card.size.width - ScaledPixels(4.)
+    });
+    assert_eq!(edged.count(), 0);
 }
 
 /// A text past the card's most lines ends in an ellipsis, and its tooltip
