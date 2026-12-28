@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as headless from "@tmux-ide/xterm-headless";
 import { GUESSED_CELL_WIDTHS } from "../cells/tmux-cell-widths.ts";
+import { parserCore } from "./xterm-parser-state.ts";
 
 const { Terminal } = headless as unknown as typeof import("@xterm/headless-stock");
 
@@ -36,9 +37,33 @@ describe("the parser joins characters as tmux does (#1157)", () => {
     ["a mark inside a wide character", ["漢\u001b[1;2H\u0301"], "漢/2 @1"],
     ["a vowel over the second half of a wide character", ["漢\b\u1161"], "\u1161/1 @2"],
     ["a cell of exactly 32 bytes", ["👩\u200d".repeat(4) + "👩|"], "|/1 @3"],
+    ["a box line after a joiner", ["a\u200d", "─"], "a\u200d─/1 @1"],
+    ["chinese after a wide character with a joiner", ["漢\u200d字"], "漢\u200d字/2 @2"],
+    ["boxes, accents and chinese", ["─é漢─字ü│"], "─/1 é/1 漢/2 ─/1 字/2 ü/1 │/1 @9"],
     ["repeat", ["🪿\u001b[2b"], "🪿/2 🪿/2 🪿/2 @6"],
   ])("%s", async (_name, parts, expected) => {
     expect(await print(parts)).toBe(expected);
+  });
+
+  // Interfaces draw boxes all day: this text was built for every character (#1157).
+  it("doesn't build the text to the left of characters that never join", async () => {
+    const terminal = new Terminal({
+      ...{ cols: 40, rows: 3, allowProposedApi: true, tmuxCellWidths: GUESSED_CELL_WIDTHS },
+    } as ConstructorParameters<typeof Terminal>[0]);
+    const lines = parserCore(terminal).buffers.active as unknown as {
+      lines: { get(row: number): object };
+    };
+    const built = vi.spyOn(Object.getPrototypeOf(lines.lines.get(0)), "getString");
+    const write = (text: string) => new Promise<void>((done) => terminal.write(text, done));
+    try {
+      await write("┌──┐ │█▓⠋● éüñ 漢字ｶ한글");
+      expect(built).not.toHaveBeenCalled();
+      await write("👍🏽");
+      expect(built).toHaveBeenCalled();
+    } finally {
+      built.mockRestore();
+      terminal.dispose();
+    }
   });
 
   it("uses the widths and the option it was given", async () => {

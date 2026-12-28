@@ -69,15 +69,50 @@ export const GUESSED_CELL_WIDTHS: TmuxCellWidthReader = {
   selectorAlwaysWide: true,
 };
 
-interface Reader extends TmuxCellWidthReader {
-  readonly corrected: () => void;
+/** What the readers of a server share with it. */
+interface Shared {
+  table: Uint8Array;
+  selectorAlwaysWide: boolean;
+}
+
+/**
+ * One pane's reader. It is asked for every character past ASCII, so the usual
+ * case must stay a method the engine can inline: with a getter in an object
+ * literal, or a function per pane, each question costs several times more.
+ */
+class Reader implements TmuxCellWidthReader {
+  constructor(
+    private readonly shared: Shared,
+    /** Asks tmux about a character of the table. */
+    private readonly note: (codepoint: number, reader: Reader) => void,
+    private readonly beyondTable: (codepoint: number, reader: Reader) => number,
+    readonly corrected: () => void,
+    private readonly closed: (reader: Reader) => void,
+  ) {}
+
+  width(codepoint: number): number {
+    if (codepoint >= TABLE_SIZE) return this.beyondTable(codepoint, this);
+    const value = this.shared.table[codepoint]!;
+    if ((value & KNOWN) === 0) this.note(codepoint, this);
+    return value & WIDTH;
+  }
+
+  get selectorAlwaysWide(): boolean {
+    return this.shared.selectorAlwaysWide;
+  }
+
+  close(): void {
+    this.closed(this);
+  }
 }
 
 /** One tmux server's widths, shared by its panes. */
 export class TmuxCellWidths {
-  #table = Uint8Array.from(guessTable());
+  readonly #shared: Shared = {
+    table: Uint8Array.from(guessTable()),
+    selectorAlwaysWide: true,
+  };
   #high = new Map<number, number>();
-  #selectorAlwaysWide = true;
   #server: string | null = null;
   /** Open control connections to that server; any of them can answer. */
   readonly #connections = new Set<{ readonly send: AskTmux }>();
@@ -97,10 +132,10 @@ export class TmuxCellWidths {
     if (this.#server !== server) {
       this.#server = server;
       this.#connections.clear();
-      this.#table = Uint8Array.from(guessTable());
+      this.#shared.table = Uint8Array.from(guessTable());
       this.#high.clear();
     } else {
-      for (let code = FIRST; code < TABLE_SIZE; code++) this.#table[code]! &= WIDTH;
+      for (let code = FIRST; code < TABLE_SIZE; code++) this.#shared.table[code]! &= WIDTH;
       for (const [code, value] of this.#high) this.#high.set(code, value & WIDTH);
     }
     this.#setSelector(selectorOption);
@@ -112,31 +147,22 @@ export class TmuxCellWidths {
 
   /** The widths for one pane. `corrected` runs when tmux gave another answer than the pane got. */
   reader(corrected: () => void): TmuxCellWidthReader & { close(): void } {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const widths = this;
-    const reader: Reader & { close(): void } = {
-      corrected,
-      width(codepoint) {
-        if (codepoint < TABLE_SIZE) {
-          const value = widths.#table[codepoint]!;
-          if ((value & KNOWN) === 0) widths.#note(codepoint, reader);
-          return value & WIDTH;
-        }
-        const held = widths.#high.get(codepoint);
+    return new Reader(
+      this.#shared,
+      (codepoint, reader) => this.#note(codepoint, reader),
+      (codepoint, reader) => {
+        const held = this.#high.get(codepoint);
         const value = held ?? guessedCellWidth(codepoint);
-        const full = held === undefined && widths.#high.size >= MAX_BEYOND_TABLE;
-        if ((value & KNOWN) === 0 && !full) widths.#note(codepoint, reader);
+        const full = held === undefined && this.#high.size >= MAX_BEYOND_TABLE;
+        if ((value & KNOWN) === 0 && !full) this.#note(codepoint, reader);
         return value & WIDTH;
       },
-      get selectorAlwaysWide() {
-        return widths.#selectorAlwaysWide;
+      corrected,
+      (reader) => {
+        for (const [code, readers] of this.#unasked)
+          if (readers.delete(reader) && readers.size === 0) this.#unasked.delete(code);
       },
-      close() {
-        for (const [code, readers] of widths.#unasked)
-          if (readers.delete(reader) && readers.size === 0) widths.#unasked.delete(code);
-      },
-    };
-    return reader;
+    );
   }
 
   /** How many characters are held besides the table, for tests and diagnostics. */
@@ -199,19 +225,19 @@ export class TmuxCellWidths {
   /** True when the option changed. A tmux without it always widens. */
   #setSelector(value: string | undefined): boolean {
     const wide = value?.trim() !== "0";
-    if (wide === this.#selectorAlwaysWide) return false;
-    this.#selectorAlwaysWide = wide;
+    if (wide === this.#shared.selectorAlwaysWide) return false;
+    this.#shared.selectorAlwaysWide = wide;
     return true;
   }
 
   #stored(code: number): number {
     return code < TABLE_SIZE
-      ? this.#table[code]!
+      ? this.#shared.table[code]!
       : (this.#high.get(code) ?? guessedCellWidth(code));
   }
 
   #store(code: number, value: number): void {
-    if (code < TABLE_SIZE) this.#table[code] = value;
+    if (code < TABLE_SIZE) this.#shared.table[code] = value;
     else if (this.#high.size < MAX_BEYOND_TABLE || this.#high.has(code))
       this.#high.set(code, value);
   }

@@ -127,7 +127,7 @@ provider and existing runtime/installed-package proofs still pass.
 ### Headless terminal parser
 
 [Parser provenance](../packages/daemon/native/xterm/provenance.json) identifies
-`@tmux-ide/xterm-headless` version `6.0.0-tmuxide.3-local.9`, fork commit
+`@tmux-ide/xterm-headless` version `6.0.0-tmuxide.3-local.12`, fork commit
 `8f6d707f7c09410ae4f89ace7b6d1bfed5542428`, esbuild 0.28.2 and
 [one-column.patch](../packages/daemon/native/xterm/one-column.patch). Despite its
 name, the patch covers one-column geometry, tmux's history semantics (ED2, ED0 at
