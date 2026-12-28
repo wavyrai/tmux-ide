@@ -39,6 +39,8 @@ describe("the parser joins characters as tmux does (#1157)", () => {
       // Only #1159's option keeps the cursor on the last column, as tmux does.
       "a\u200d─/1 é/1 @12",
     ],
+    // The cursor stays inside 漢, so `a` takes its second half and 漢 goes.
+    ["half of a wide character at the edge", ["\u001b[?7l\u001b[11G漢漢a"], "a/1 @12"],
     ["a skin tone", ["👍", "🏽"], "👍🏽/2 @2"],
     ["a skin tone that comes first", ["🏽👍"], "🏽👍/2 @2"],
     ["a tone does not join a letter", ["a🏽"], "a/1 🏽/2 @3"],
