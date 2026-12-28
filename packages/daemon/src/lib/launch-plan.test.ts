@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { WORKSPACE_SEMANTIC_PANE_OPTION } from "@tmux-ide/contracts";
 import {
   buildPaneCommand,

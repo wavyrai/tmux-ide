@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { log } from "./log.ts";
 
 function captureConsole(method: "log" | "warn" | "error" | "debug", fn: () => void): unknown[][] {
