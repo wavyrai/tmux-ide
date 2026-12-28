@@ -77140,9 +77140,735 @@ var init_grouped_tmux = __esm({
   }
 });
 
+// packages/daemon/src/terminal/attachments/tmux-view-executor.ts
+import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
+import { z as z123 } from "zod";
+function tmux5(argv) {
+  return { executable: "tmux", argv };
+}
+function quoteTmuxCommandArgument(value) {
+  if (value.includes("\0") || value.includes("\n") || value.includes("\r")) {
+    throw new TmuxAttachmentViewExecutorError("invalid-request");
+  }
+  return JSON.stringify(value);
+}
+function tmuxCommandString(command4) {
+  if (command4.executable !== "tmux") {
+    throw new TmuxAttachmentViewExecutorError("invalid-request");
+  }
+  return command4.argv.map((argument) => argument === ";" ? ";" : quoteTmuxCommandArgument(argument)).join(" ");
+}
+function tmuxCommandListString(commands3) {
+  return commands3.map(tmuxCommandString).join(" ; ");
+}
+function sourcePaneTarget(operation) {
+  return `${operation.source.sessionId}:${operation.source.windowId}.${operation.source.runtimePaneId}`;
+}
+function sourceProofFormat(operation) {
+  const source = operation.source;
+  return `#{&&:#{==:#{session_id},${source.sessionId}},#{&&:#{==:#{window_id},${source.windowId}},#{==:#{window_panes},${source.windowPaneCount}}}}`;
+}
+function planCanonicalTmuxAttachmentClientCommand(input) {
+  const parsed = TmuxAttachmentClientTransportInputSchemaZ.parse(input);
+  const identity4 = parsed.identity;
+  if (groupedTmuxViewSessionName(identity4.attachmentId, identity4.generation) !== identity4.viewSessionName || identity4.markerValue !== `v1:${identity4.attachmentId.toLowerCase()}:${identity4.generation}`) {
+    throw new TmuxAttachmentViewExecutorError("invalid-request");
+  }
+  const attach2 = attachCommand(
+    identity4.viewSessionName,
+    parsed.viewerMode,
+    parsed.geometryOwnership
+  );
+  const commands3 = parsed.operation === "attach" ? [attach2] : [
+    tmux5(["select-window", "-t", `${identity4.viewSessionName}:${identity4.expectedWindowId}`]),
+    tmux5(["set-option", "-t", identity4.viewSessionName, "status", "off"]),
+    tmux5(["set-option", "-t", identity4.viewSessionName, "destroy-unattached", "off"]),
+    attach2
+  ];
+  const mutation = tmuxCommandListString(commands3);
+  const viewTarget = `${identity4.expectedViewSessionId}:${identity4.expectedWindowId}.${identity4.expectedPaneId}`;
+  const viewFormat = `#{&&:#{==:#{session_id},${identity4.expectedViewSessionId}},#{&&:#{==:#{window_id},${identity4.expectedWindowId}},#{&&:#{==:#{session_windows},1},#{==:#{${GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT}},${identity4.markerValue}}}}}`;
+  const viewGuardedMutation = tmuxCommandString(
+    tmux5([
+      "if-shell",
+      "-F",
+      "-t",
+      viewTarget,
+      viewFormat,
+      mutation,
+      tmuxCommandString(tmux5(["display-message", "-p", VIEW_PROOF_MISMATCH_SENTINEL]))
+    ])
+  );
+  const sourceTarget = `${identity4.expectedSourceSessionId}:${identity4.expectedWindowId}.${identity4.expectedPaneId}`;
+  const sourceFormat = `#{&&:#{==:#{session_id},${identity4.expectedSourceSessionId}},#{&&:#{==:#{window_id},${identity4.expectedWindowId}},#{==:#{window_panes},${identity4.expectedWindowPaneCount}}}}`;
+  return tmux5([
+    "if-shell",
+    "-F",
+    "-t",
+    sourceTarget,
+    sourceFormat,
+    viewGuardedMutation,
+    tmuxCommandString(tmux5(["display-message", "-p", SOURCE_PROOF_MISMATCH_SENTINEL]))
+  ]);
+}
+function boundedOutput(stdout) {
+  if (typeof stdout !== "string" || stdout.includes("\0") || Buffer.byteLength(stdout, "utf8") > MAX_TMUX_OUTPUT_BYTES) {
+    throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+  }
+  return stdout.replace(/(?:\r?\n)+$/u, "");
+}
+function strictLines(stdout, maximum) {
+  const normalized = boundedOutput(stdout);
+  if (normalized === "") return [];
+  const lines = normalized.split("\n");
+  if (lines.length > maximum || lines.some((line) => line.includes("\r"))) {
+    throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+  }
+  return lines;
+}
+function uuidFromCompactHex(value) {
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
+}
+function parseViewSessionName(value) {
+  const match = ViewNamePattern.exec(value);
+  if (!match) return null;
+  const attachmentId = uuidFromCompactHex(match[1]);
+  if (!z123.uuid().safeParse(attachmentId).success) return null;
+  const generation = Number.parseInt(match[2], 36);
+  if (!Number.isSafeInteger(generation) || generation < 0 || generation > GROUPED_TMUX_MAX_GENERATION || generation.toString(36) !== match[2]) {
+    return null;
+  }
+  if (groupedTmuxViewSessionName(attachmentId, generation) !== value) return null;
+  return {
+    attachmentId,
+    generation,
+    viewSessionName: value,
+    exactTarget: `=${value}`
+  };
+}
+function canonicalMarker(attachmentId, generation) {
+  return `v1:${attachmentId}:${generation}`;
+}
+function parseCleanupIdentity(cleanup) {
+  if (cleanup.markerEnvironment !== GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT || !cleanup.exactViewSessionTarget.startsWith("=")) {
+    throw new TmuxAttachmentViewExecutorError("invalid-request");
+  }
+  const parsedName = parseViewSessionName(cleanup.exactViewSessionTarget.slice(1));
+  if (!parsedName) throw new TmuxAttachmentViewExecutorError("invalid-request");
+  const markerValue2 = canonicalMarker(parsedName.attachmentId, parsedName.generation);
+  if (cleanup.expectedMarkerValue !== markerValue2 || !RuntimeWindowIdSchemaZ3.safeParse(cleanup.expectedWindowId).success) {
+    throw new TmuxAttachmentViewExecutorError("invalid-request");
+  }
+  return { ...parsedName, markerValue: markerValue2 };
+}
+function canonicalPlanFor(operation) {
+  try {
+    if (!Number.isSafeInteger(operation.deadline) || operation.deadline < 0 || !["create", "attach", "recover"].includes(operation.operation)) {
+      throw new TmuxAttachmentViewExecutorError("invalid-request");
+    }
+    const canonical = planGroupedTmuxAttachment({
+      attachmentId: operation.plan.identity.attachmentId,
+      generation: operation.plan.identity.generation,
+      target: operation.plan.identity.semanticTarget,
+      viewerMode: operation.plan.viewerMode,
+      // Re-planned from the plan's OWN ownership, so a plan that claims to own
+      // geometry can only pass the deep-equality gate below if the ownership it
+      // claims is the ownership its attach argv was built with.
+      geometryOwnership: operation.plan.geometryOwnership,
+      viewport: operation.plan.viewport,
+      source: operation.source
+    });
+    if (operation.exactViewSessionTarget !== `=${canonical.identity.viewSessionName}` || !isDeepStrictEqual4(operation.plan, canonical)) {
+      throw new TmuxAttachmentViewExecutorError("invalid-request");
+    }
+    return canonical;
+  } catch {
+    throw new TmuxAttachmentViewExecutorError("invalid-request");
+  }
+}
+var MAX_TMUX_OUTPUT_BYTES, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern, ViewNamePattern, TmuxAttachmentClientTransportError, SOURCE_PROOF_MISMATCH_SENTINEL, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, productionRunner, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
+var init_tmux_view_executor = __esm({
+  "packages/daemon/src/terminal/attachments/tmux-view-executor.ts"() {
+    "use strict";
+    init_src();
+    init_src2();
+    init_grouped_tmux();
+    MAX_TMUX_OUTPUT_BYTES = 128 * 1024;
+    MAX_ENUMERATED_VIEWS = 256;
+    MAX_ENUMERATED_WINDOWS_PER_VIEW = 16;
+    MAX_WINDOW_PANES = 256;
+    MAX_MARKER_OUTPUT_ROWS = 1;
+    RuntimeSessionIdSchemaZ3 = z123.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u);
+    RuntimeWindowIdSchemaZ3 = z123.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u);
+    RuntimePaneIdSchemaZ3 = z123.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u);
+    MarkerPattern = /^v1:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(0|[1-9][0-9]*)$/u;
+    ViewNamePattern = /^_tmux-ide-view-v1-([0-9a-f]{32})-([0-9a-z]+)$/u;
+    TmuxAttachmentClientTransportError = class extends Error {
+      code;
+      constructor(code2) {
+        super("The requested terminal attachment transport mode is unavailable.");
+        this.name = "TmuxAttachmentClientTransportError";
+        this.code = code2;
+      }
+    };
+    SOURCE_PROOF_MISMATCH_SENTINEL = "__tmux_ide_source_proof_mismatch_v1__";
+    ERROR_MESSAGES4 = {
+      "invalid-request": "The guarded tmux attachment request is invalid.",
+      "invalid-tmux-output": "Trusted tmux attachment discovery returned invalid output.",
+      "tmux-command-failed": "The guarded tmux attachment command failed.",
+      "attachment-transport-unavailable": "A tmux client transport is required for this attachment operation.",
+      read_only_unavailable: "Read-only terminal attachment is not proven safe on this daemon.",
+      "view-state-mismatch": "The guarded tmux attachment view no longer matches its proof.",
+      "mutation-outcome-uncertain": "The guarded tmux attachment mutation outcome is uncertain."
+    };
+    TmuxAttachmentViewExecutorError = class extends Error {
+      code;
+      constructor(code2) {
+        super(ERROR_MESSAGES4[code2]);
+        this.name = "TmuxAttachmentViewExecutorError";
+        this.code = code2;
+      }
+    };
+    TmuxAttachmentOperationSerializer = class {
+      #tail = Promise.resolve();
+      run(operation) {
+        const run = this.#tail.then(operation, operation);
+        this.#tail = run.then(
+          () => void 0,
+          () => void 0
+        );
+        return run;
+      }
+      barrier() {
+        return this.#tail;
+      }
+    };
+    productionRunner = {
+      run(command4) {
+        try {
+          const stdout = runTmux([...command4.argv], {
+            encoding: "utf8",
+            maxBuffer: MAX_TMUX_OUTPUT_BYTES,
+            stdio: ["ignore", "pipe", "pipe"]
+          });
+          return { status: "ok", stdout: String(stdout) };
+        } catch (error) {
+          if (error instanceof TmuxError && error.code === "SESSION_NOT_FOUND") {
+            return { status: "not-found" };
+          }
+          if (error instanceof TmuxError && error.code === "ENVIRONMENT_VARIABLE_NOT_FOUND") {
+            return { status: "variable-not-found" };
+          }
+          return { status: "failed" };
+        }
+      }
+    };
+    TmuxAttachmentClientTransportInputSchemaZ = z123.object({
+      operation: z123.enum(["attach", "recover"]),
+      identity: z123.object({
+        attachmentId: z123.uuid(),
+        generation: z123.number().int().min(0).max(GROUPED_TMUX_MAX_GENERATION),
+        viewSessionName: z123.string(),
+        markerValue: z123.string(),
+        expectedSourceSessionId: RuntimeSessionIdSchemaZ3,
+        expectedViewSessionId: RuntimeSessionIdSchemaZ3,
+        expectedWindowId: RuntimeWindowIdSchemaZ3,
+        expectedPaneId: RuntimePaneIdSchemaZ3,
+        expectedWindowPaneCount: z123.number().int().positive()
+      }).strict(),
+      viewport: TerminalAttachmentViewportSchemaZ,
+      viewerMode: TerminalAttachmentViewerModeSchemaZ,
+      geometryOwnership: TerminalAttachmentGeometryOwnershipSchemaZ.default("passive")
+    }).strict().superRefine(refuseReadOnlyGeometryOwner);
+    TmuxAttachmentViewExecutor = class {
+      #runner;
+      #clientTransport;
+      #operationSerializer;
+      #now;
+      constructor(options = {}) {
+        this.#runner = options.runner ?? productionRunner;
+        this.#clientTransport = options.clientTransport ?? null;
+        this.#operationSerializer = options.operationSerializer ?? new TmuxAttachmentOperationSerializer();
+        this.#now = options.now ?? Date.now;
+      }
+      guardedCleanup(cleanup) {
+        return this.#operationSerializer.run(() => this.#guardedCleanup(cleanup));
+      }
+      executeGuardedViewOperation(operation) {
+        return this.#operationSerializer.run(() => this.#executeGuardedViewOperation(operation));
+      }
+      enumerateMarkedViews(prefix, markerEnvironment) {
+        return this.#operationSerializer.run(
+          () => this.#enumerateMarkedViews(prefix, markerEnvironment)
+        );
+      }
+      #command(command4, options = {}) {
+        if (command4.executable !== "tmux") {
+          throw new TmuxAttachmentViewExecutorError("invalid-request");
+        }
+        try {
+          const result2 = this.#runner.run({ executable: "tmux", argv: [...command4.argv] });
+          if (result2.status === "ok") boundedOutput(result2.stdout);
+          if (!["ok", "not-found", "variable-not-found", "failed"].includes(result2.status) || result2.status === "variable-not-found" && !options.allowVariableNotFound) {
+            throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
+          }
+          return result2;
+        } catch (error) {
+          if (error instanceof TmuxAttachmentViewExecutorError) throw error;
+          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
+        }
+      }
+      #clientCommand(command4, operation, plan, viewGuard, windowPaneCount) {
+        if (!this.#clientTransport) {
+          throw new TmuxAttachmentViewExecutorError("attachment-transport-unavailable");
+        }
+        try {
+          const input = {
+            operation,
+            identity: {
+              attachmentId: plan.identity.attachmentId,
+              generation: plan.identity.generation,
+              viewSessionName: plan.identity.viewSessionName,
+              markerValue: plan.identity.markerValue,
+              expectedSourceSessionId: plan.identity.durableSource.sessionId,
+              expectedViewSessionId: viewGuard.sessionId,
+              expectedWindowId: plan.identity.durableSource.windowId,
+              expectedPaneId: plan.identity.durableSource.runtimePaneId,
+              expectedWindowPaneCount: windowPaneCount
+            },
+            viewport: { ...plan.viewport },
+            viewerMode: plan.viewerMode,
+            geometryOwnership: plan.geometryOwnership
+          };
+          if (!isDeepStrictEqual4(command4, planCanonicalTmuxAttachmentClientCommand(input))) {
+            throw new TmuxAttachmentViewExecutorError("invalid-request");
+          }
+          const result2 = this.#clientTransport.beginGuardedAttach(input);
+          if (result2.status !== "claimed" || !z123.uuid().safeParse(result2.attemptId).success || result2.attachmentId !== plan.identity.attachmentId || result2.generation !== plan.identity.generation || !(result2.outcome instanceof Promise)) {
+            throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+          }
+          return result2;
+        } catch (error) {
+          if (error instanceof TmuxAttachmentViewExecutorError) throw error;
+          if (error instanceof TmuxAttachmentClientTransportError && error.code === "read_only_unavailable") {
+            throw new TmuxAttachmentViewExecutorError("read_only_unavailable");
+          }
+          throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+        }
+      }
+      #viewExists(exactTarget) {
+        const result2 = this.#command(tmux5(["has-session", "-t", exactTarget]));
+        if (result2.status === "not-found") return false;
+        if (result2.status === "failed") {
+          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
+        }
+        return true;
+      }
+      #sessionMarker(sessionId) {
+        if (!RuntimeSessionIdSchemaZ3.safeParse(sessionId).success) {
+          throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+        }
+        const result2 = this.#command(
+          tmux5(["show-environment", "-t", sessionId, GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT]),
+          { allowVariableNotFound: true }
+        );
+        if (result2.status === "not-found") return null;
+        if (result2.status === "variable-not-found") return null;
+        if (result2.status === "failed") {
+          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
+        }
+        const rows = strictLines(result2.stdout, MAX_MARKER_OUTPUT_ROWS);
+        const assignmentPrefix = `${GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT}=`;
+        if (rows.length !== 1 || !rows[0].startsWith(assignmentPrefix)) {
+          throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+        }
+        return rows[0].slice(assignmentPrefix.length);
+      }
+      #marker(exactTarget) {
+        const result2 = this.#command(tmux5(["list-panes", "-t", exactTarget, "-F", "#{session_id}"]));
+        if (result2.status === "not-found") return null;
+        if (result2.status === "failed") {
+          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
+        }
+        const sessionIds = strictLines(result2.stdout, MAX_WINDOW_PANES);
+        if (sessionIds.length === 0 || new Set(sessionIds).size !== 1 || !RuntimeSessionIdSchemaZ3.safeParse(sessionIds[0]).success) {
+          throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+        }
+        return this.#sessionMarker(sessionIds[0]);
+      }
+      #windowIds(exactTarget) {
+        const result2 = this.#command(tmux5(["list-windows", "-t", exactTarget, "-F", "#{window_id}"]));
+        if (result2.status === "not-found") return null;
+        if (result2.status === "failed") {
+          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
+        }
+        const lines = strictLines(result2.stdout, MAX_ENUMERATED_WINDOWS_PER_VIEW);
+        if (lines.some((line) => !RuntimeWindowIdSchemaZ3.safeParse(line).success) || new Set(lines).size !== lines.length) {
+          throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+        }
+        return lines;
+      }
+      /**
+       * Proves the WHOLE linked view window (m41 attach-2). The former single-pane
+       * shape is gone: a linked window may carry many panes, so every pane row is
+       * validated to share one session, the expected window id, a `window_panes`
+       * equal to the observed row count, and single-window topology, plus session
+       * marker ownership. When `expectedPaneId` is given it must be present; the
+       * returned guard targets that pane (else the first pane). The guard `format`
+       * is window-level and no longer gates on `window_panes == 1`.
+       */
+      #viewServerGuard(exactTarget, expectedMarker, expectedWindowId, expectedPaneId) {
+        const result2 = this.#command(
+          tmux5([
+            "list-panes",
+            "-t",
+            exactTarget,
+            "-F",
+            "#{session_id}	#{window_id}	#{pane_id}	#{window_panes}	#{session_windows}"
+          ])
+        );
+        if (result2.status === "not-found") return null;
+        if (result2.status === "failed") {
+          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
+        }
+        const rows = strictLines(result2.stdout, MAX_WINDOW_PANES);
+        if (rows.length === 0) return null;
+        const parsed = rows.map((row) => {
+          const fields = row.split("	");
+          if (fields.length !== 5) {
+            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+          }
+          const [sessionId2, windowId, paneId, paneCount, sessionWindowCount] = fields;
+          if (!RuntimeSessionIdSchemaZ3.safeParse(sessionId2).success || !RuntimeWindowIdSchemaZ3.safeParse(windowId).success || !RuntimePaneIdSchemaZ3.safeParse(paneId).success || !/^(?:0|[1-9][0-9]*)$/u.test(paneCount) || !/^(?:0|[1-9][0-9]*)$/u.test(sessionWindowCount)) {
+            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+          }
+          return {
+            sessionId: sessionId2,
+            windowId,
+            paneId,
+            paneCount,
+            sessionWindowCount
+          };
+        });
+        const sessionIds = new Set(parsed.map((row) => row.sessionId));
+        const paneIds = parsed.map((row) => row.paneId);
+        if (sessionIds.size !== 1 || new Set(paneIds).size !== paneIds.length || parsed.some(
+          (row) => row.windowId !== expectedWindowId || row.paneCount !== String(rows.length) || row.sessionWindowCount !== "1"
+        )) {
+          return null;
+        }
+        const sessionId = [...sessionIds][0];
+        if (this.#sessionMarker(sessionId) !== expectedMarker) return null;
+        const targetPaneId = expectedPaneId ?? paneIds[0];
+        if (!paneIds.includes(targetPaneId)) return null;
+        return {
+          sessionId,
+          windowId: expectedWindowId,
+          paneId: targetPaneId,
+          target: `${sessionId}:${expectedWindowId}.${targetPaneId}`,
+          format: `#{&&:#{==:#{session_id},${sessionId}},#{&&:#{==:#{window_id},${expectedWindowId}},#{&&:#{==:#{session_windows},1},#{==:#{${GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT}},${expectedMarker}}}}}`
+        };
+      }
+      #guardedCleanup(cleanup) {
+        const identity4 = parseCleanupIdentity(cleanup);
+        if (!this.#viewExists(identity4.exactTarget)) return "absent";
+        const marker = this.#marker(identity4.exactTarget);
+        if (marker === null) {
+          return this.#viewExists(identity4.exactTarget) ? "ownership-mismatch" : "absent";
+        }
+        if (marker !== identity4.markerValue) return "ownership-mismatch";
+        const windows = this.#windowIds(identity4.exactTarget);
+        if (windows === null) return "absent";
+        if (windows.length !== 1 || windows[0] !== cleanup.expectedWindowId) {
+          return "topology-mismatch";
+        }
+        const viewGuard = this.#viewServerGuard(
+          identity4.exactTarget,
+          identity4.markerValue,
+          cleanup.expectedWindowId
+        );
+        if (!viewGuard) return "topology-mismatch";
+        let killed;
+        try {
+          killed = this.#command(
+            tmux5([
+              "if-shell",
+              "-F",
+              "-t",
+              viewGuard.target,
+              viewGuard.format,
+              tmuxCommandString(tmux5(["kill-session", "-t", identity4.exactTarget])),
+              tmuxCommandString(tmux5(["display-message", "-p", VIEW_PROOF_MISMATCH_SENTINEL]))
+            ])
+          );
+        } catch {
+          throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+        }
+        if (killed.status === "not-found") return "absent";
+        if (killed.status !== "ok") {
+          throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+        }
+        if (boundedOutput(killed.stdout) === VIEW_PROOF_MISMATCH_SENTINEL) {
+          if (this.#marker(identity4.exactTarget) !== identity4.markerValue) {
+            return "ownership-mismatch";
+          }
+          return "topology-mismatch";
+        }
+        return "cleaned";
+      }
+      #sourceProofMatches(operation) {
+        const source = operation.source;
+        if (!RuntimeSessionIdSchemaZ3.safeParse(source.sessionId).success || !RuntimeWindowIdSchemaZ3.safeParse(source.windowId).success || !RuntimePaneIdSchemaZ3.safeParse(source.runtimePaneId).success || !Number.isSafeInteger(source.windowPaneCount) || source.windowPaneCount <= 0) {
+          throw new TmuxAttachmentViewExecutorError("invalid-request");
+        }
+        const result2 = this.#command(
+          tmux5([
+            "list-panes",
+            "-t",
+            `${source.sessionId}:${source.windowId}`,
+            "-F",
+            "#{session_id}	#{window_id}	#{pane_id}	#{window_panes}"
+          ])
+        );
+        if (result2.status === "not-found") return false;
+        if (result2.status === "failed") {
+          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
+        }
+        const rows = strictLines(result2.stdout, MAX_WINDOW_PANES);
+        if (rows.length === 0) return false;
+        const parsed = rows.map((row) => {
+          const fields = row.split("	");
+          if (fields.length !== 4) {
+            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+          }
+          const [sessionId, windowId, paneId, paneCount] = fields;
+          if (!RuntimeSessionIdSchemaZ3.safeParse(sessionId).success || !RuntimeWindowIdSchemaZ3.safeParse(windowId).success || !RuntimePaneIdSchemaZ3.safeParse(paneId).success || !/^(?:0|[1-9][0-9]*)$/u.test(paneCount)) {
+            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+          }
+          return { sessionId, windowId, paneId, paneCount };
+        });
+        const paneIds = parsed.map((row) => row.paneId);
+        return parsed.every(
+          (row) => row.sessionId === source.sessionId && row.windowId === source.windowId && row.paneCount === String(rows.length)
+        ) && rows.length === source.windowPaneCount && new Set(paneIds).size === paneIds.length && paneIds.includes(source.runtimePaneId);
+      }
+      #viewMatchesPlan(plan) {
+        const exactTarget = `=${plan.identity.viewSessionName}`;
+        if (!this.#viewExists(exactTarget)) return null;
+        if (this.#marker(exactTarget) !== plan.identity.markerValue) return null;
+        const windows = this.#windowIds(exactTarget);
+        if (windows?.length !== 1 || windows[0] !== plan.identity.durableSource.windowId) return null;
+        const guard = this.#viewServerGuard(
+          exactTarget,
+          plan.identity.markerValue,
+          plan.identity.durableSource.windowId,
+          plan.identity.durableSource.runtimePaneId
+        );
+        return guard?.paneId === plan.identity.durableSource.runtimePaneId ? guard : null;
+      }
+      #runServerGuardedMutation(operation, plan, commands3, viewGuard) {
+        const mutation = tmuxCommandListString(commands3);
+        const viewGuardedMutation = operation.operation === "create" ? mutation : tmuxCommandString(
+          tmux5([
+            "if-shell",
+            "-F",
+            "-t",
+            viewGuard.target,
+            viewGuard.format,
+            mutation,
+            tmuxCommandString(tmux5(["display-message", "-p", VIEW_PROOF_MISMATCH_SENTINEL]))
+          ])
+        );
+        const guarded2 = tmux5([
+          "if-shell",
+          "-F",
+          "-t",
+          sourcePaneTarget(operation),
+          sourceProofFormat(operation),
+          viewGuardedMutation,
+          tmuxCommandString(tmux5(["display-message", "-p", SOURCE_PROOF_MISMATCH_SENTINEL]))
+        ]);
+        if (operation.operation === "create") {
+          let result2;
+          try {
+            result2 = this.#command(guarded2);
+          } catch {
+            throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+          }
+          if (result2.status !== "ok") {
+            throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+          }
+          const output = boundedOutput(result2.stdout);
+          if (output === SOURCE_PROOF_MISMATCH_SENTINEL) return "source-proof-mismatch";
+          if (output === VIEW_PROOF_MISMATCH_SENTINEL) {
+            throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
+          }
+          return "executed";
+        }
+        let attempt;
+        try {
+          attempt = this.#clientCommand(
+            guarded2,
+            operation.operation,
+            plan,
+            viewGuard,
+            operation.source.windowPaneCount
+          );
+        } catch (error) {
+          if (error instanceof TmuxAttachmentViewExecutorError) throw error;
+          throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+        }
+        return attempt.outcome.then(
+          (result2) => {
+            if (!result2 || !["executed", "source-proof-mismatch", "view-proof-mismatch", "failed"].includes(
+              result2.status
+            )) {
+              throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+            }
+            switch (result2.status) {
+              case "executed":
+                return {
+                  status: "executed",
+                  clientClaim: {
+                    attachmentId: attempt.attachmentId,
+                    generation: attempt.generation,
+                    attemptId: attempt.attemptId
+                  }
+                };
+              case "source-proof-mismatch":
+                return "source-proof-mismatch";
+              case "view-proof-mismatch":
+                throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
+              case "failed":
+                throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+            }
+          },
+          () => {
+            throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+          }
+        );
+      }
+      #bestEffortRollbackCreate(plan) {
+        try {
+          this.#guardedCleanup({
+            exactViewSessionTarget: `=${plan.identity.viewSessionName}`,
+            markerEnvironment: GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT,
+            expectedMarkerValue: plan.identity.markerValue,
+            expectedWindowId: plan.identity.durableSource.windowId
+          });
+        } catch {
+        }
+        try {
+          this.#command(plan.create.endEmptyView);
+        } catch {
+        }
+      }
+      #executeGuardedViewOperation(operation) {
+        const plan = canonicalPlanFor(operation);
+        if (operation.operation !== "create" && !this.#clientTransport) {
+          throw new TmuxAttachmentViewExecutorError("attachment-transport-unavailable");
+        }
+        let viewGuard = null;
+        if (operation.operation === "create") {
+          if (this.#viewExists(operation.exactViewSessionTarget)) {
+            throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
+          }
+        } else {
+          viewGuard = this.#viewMatchesPlan(plan);
+          if (!viewGuard) throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
+        }
+        if (!this.#sourceProofMatches(operation)) return "source-proof-mismatch";
+        if (this.#now() >= operation.deadline) return "lease-expired";
+        try {
+          switch (operation.operation) {
+            case "create":
+              return this.#runServerGuardedMutation(operation, plan, [plan.create.command], null);
+            case "attach":
+              return this.#runServerGuardedMutation(operation, plan, [plan.attach], viewGuard);
+            case "recover":
+              return this.#runServerGuardedMutation(
+                operation,
+                plan,
+                [...plan.recover.reconcile, plan.recover.attach],
+                viewGuard
+              );
+          }
+        } catch (error) {
+          if (operation.operation === "create") this.#bestEffortRollbackCreate(plan);
+          if (error instanceof TmuxAttachmentViewExecutorError) throw error;
+          throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+        }
+      }
+      #enumerateMarkedViews(prefix, markerEnvironment) {
+        if (prefix !== GROUPED_TMUX_VIEW_SESSION_PREFIX || markerEnvironment !== GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT) {
+          throw new TmuxAttachmentViewExecutorError("invalid-request");
+        }
+        const separator = "|tmux-ide-view-field-v1|";
+        const result2 = this.#command(
+          tmux5(["list-sessions", "-F", `#{session_name}${separator}#{session_id}`])
+        );
+        if (result2.status === "not-found") return [];
+        if (result2.status === "failed") {
+          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
+        }
+        const rows = strictLines(result2.stdout, MAX_ENUMERATED_VIEWS * 4);
+        const found = /* @__PURE__ */ new Map();
+        const runtimeSessionIds = /* @__PURE__ */ new Set();
+        for (const row of rows) {
+          const separatorIndex = row.indexOf(separator);
+          if (separatorIndex < 0 || row.indexOf(separator, separatorIndex + separator.length) >= 0) {
+            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+          }
+          const sessionName = row.slice(0, separatorIndex);
+          if (!sessionName.startsWith(prefix)) continue;
+          const parsedName = parseViewSessionName(sessionName);
+          if (!parsedName || found.has(sessionName)) {
+            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+          }
+          const sessionId = row.slice(separatorIndex + separator.length);
+          if (!RuntimeSessionIdSchemaZ3.safeParse(sessionId).success || runtimeSessionIds.has(sessionId)) {
+            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+          }
+          runtimeSessionIds.add(sessionId);
+          const rawMarker = this.#sessionMarker(sessionId);
+          let markerValue2 = null;
+          const markerMatch = rawMarker === null ? null : MarkerPattern.exec(rawMarker);
+          if (rawMarker !== null && markerMatch) {
+            const generation = Number.parseInt(markerMatch[2], 10);
+            if (Number.isSafeInteger(generation) && generation <= GROUPED_TMUX_MAX_GENERATION && canonicalMarker(markerMatch[1], generation) === rawMarker) {
+              markerValue2 = rawMarker;
+            }
+          }
+          found.set(sessionName, {
+            identity: {
+              ...parsedName,
+              markerValue: canonicalMarker(parsedName.attachmentId, parsedName.generation)
+            },
+            markerValue: markerValue2
+          });
+          if (found.size > MAX_ENUMERATED_VIEWS) {
+            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
+          }
+        }
+        const enumerated = [];
+        for (const candidate of found.values()) {
+          const windowIds = this.#windowIds(candidate.identity.exactTarget);
+          if (windowIds === null) continue;
+          enumerated.push({
+            viewSessionName: candidate.identity.viewSessionName,
+            markerValue: candidate.markerValue,
+            windowIds
+          });
+        }
+        return enumerated;
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/attachments/lease-manager.ts
 import { createHash as createHash24, randomBytes as randomBytes7, randomUUID as randomUUID32, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
-import { z as z123 } from "zod";
+import { z as z124 } from "zod";
 function positiveDuration(value, fallback, label4) {
   const resolved2 = value ?? fallback;
   if (!Number.isSafeInteger(resolved2) || resolved2 <= 0) {
@@ -77172,24 +77898,28 @@ function sameLinkedWindow(left, right) {
 function exactViewSessionTarget(plan) {
   return `=${plan.identity.viewSessionName}`;
 }
-var BindingIdSchemaZ, RequestIdSchemaZ2, RuntimeWindowId, AttachmentViewOperationSchemaZ, RedemptionTicketPattern, MarkerPattern, AttachmentLeaseError, AttachmentLeaseManager;
+var BindingIdSchemaZ, RequestIdSchemaZ2, RuntimeWindowId, AttachmentViewOperationSchemaZ, RedemptionTicketPattern, MarkerPattern2, AttachmentLeaseError, AttachmentLeaseManager;
 var init_lease_manager = __esm({
   "packages/daemon/src/terminal/attachments/lease-manager.ts"() {
     "use strict";
+    init_tmux_view_executor();
     init_src2();
     init_grouped_tmux();
-    BindingIdSchemaZ = z123.string().min(1).max(4096).refine((value) => !value.includes("\0"));
-    RequestIdSchemaZ2 = z123.uuid();
+    BindingIdSchemaZ = z124.string().min(1).max(4096).refine((value) => !value.includes("\0"));
+    RequestIdSchemaZ2 = z124.uuid();
     RuntimeWindowId = /^@(?:0|[1-9][0-9]*)$/u;
-    AttachmentViewOperationSchemaZ = z123.enum(["create", "attach", "recover"]);
+    AttachmentViewOperationSchemaZ = z124.enum(["create", "attach", "recover"]);
     RedemptionTicketPattern = /^ta1_[A-Za-z0-9_-]{43}$/u;
-    MarkerPattern = /^v1:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(0|[1-9][0-9]*)$/iu;
+    MarkerPattern2 = /^v1:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(0|[1-9][0-9]*)$/iu;
     AttachmentLeaseError = class extends Error {
       code;
-      constructor(code2, message2) {
+      /** Which of the executor's fixed codes was behind it, for the log. Never its text. */
+      viewCode;
+      constructor(code2, message2, viewCode) {
         super(message2);
         this.name = "AttachmentLeaseError";
         this.code = code2;
+        if (viewCode !== void 0) this.viewCode = viewCode;
       }
     };
     AttachmentLeaseManager = class {
@@ -77448,7 +78178,8 @@ var init_lease_manager = __esm({
               }
               throw new AttachmentLeaseError(
                 "view-operation-failed",
-                "The guarded terminal view operation failed."
+                "The guarded terminal view operation failed.",
+                error instanceof TmuxAttachmentViewExecutorError ? error.code : void 0
               );
             }
             await this.#expireLeaseOrThrow(state);
@@ -77472,7 +78203,7 @@ var init_lease_manager = __esm({
             throw new AttachmentLeaseError("lease-expired", "The attachment lease has expired.");
           }
           const clientClaim = typeof executionResult === "object" && executionResult.status === "executed" ? executionResult.clientClaim : null;
-          if (clientClaim && (!z123.uuid().safeParse(clientClaim.attemptId).success || clientClaim.attachmentId !== state.plan.identity.attachmentId || clientClaim.generation !== state.plan.identity.generation || parsedOperation === "create")) {
+          if (clientClaim && (!z124.uuid().safeParse(clientClaim.attemptId).success || clientClaim.attachmentId !== state.plan.identity.attachmentId || clientClaim.generation !== state.plan.identity.generation || parsedOperation === "create")) {
             this.#removeState(state);
             await this.#cleanupPlan(state);
             throw new AttachmentLeaseError(
@@ -77631,7 +78362,7 @@ var init_lease_manager = __esm({
       #freshId() {
         for (let attempt = 0; attempt < 16; attempt += 1) {
           const candidate = this.#createId();
-          if (z123.uuid().safeParse(candidate).success && !this.#leases.has(candidate)) return candidate;
+          if (z124.uuid().safeParse(candidate).success && !this.#leases.has(candidate)) return candidate;
         }
         throw new AttachmentLeaseError(
           "identity-generation-failed",
@@ -77763,7 +78494,7 @@ var init_lease_manager = __esm({
         if (!candidate.viewSessionName.startsWith(GROUPED_TMUX_VIEW_SESSION_PREFIX) || candidate.markerValue === null || candidate.windowIds.length !== 1 || !RuntimeWindowId.test(candidate.windowIds[0] ?? "")) {
           return null;
         }
-        const marker = candidate.markerValue.match(MarkerPattern);
+        const marker = candidate.markerValue.match(MarkerPattern2);
         if (!marker) return null;
         const attachmentId = marker[1].toLowerCase();
         const generation = Number(marker[2]);
@@ -77817,7 +78548,16 @@ var init_lease_manager = __esm({
 });
 
 // packages/daemon/src/terminal/attachments/direct-websocket.ts
-import { z as z124 } from "zod";
+import { z as z125 } from "zod";
+function reasonOf(error) {
+  if (!(error instanceof Error)) return { message: typeof error };
+  const { code: code2, viewCode } = error;
+  return {
+    message: error.message.slice(0, 500),
+    ...typeof code2 === "string" ? { reason: code2 } : {},
+    ...typeof viewCode === "string" ? { viewReason: viewCode } : {}
+  };
+}
 function defaultSchedule(callback, delayMs) {
   const timer = setTimeout(callback, delayMs);
   timer.unref?.();
@@ -77868,7 +78608,7 @@ function sameTarget(left, right) {
   return left.workspaceName === right.workspaceName && left.semanticPaneId === right.semanticPaneId;
 }
 function validDescriptorIdentity(descriptor) {
-  return z124.uuid().safeParse(descriptor.leaseId).success && z124.uuid().safeParse(descriptor.requestId).success && Number.isSafeInteger(descriptor.issuedAt) && Number.isSafeInteger(descriptor.expiresAt) && Number.isSafeInteger(descriptor.bindingGeneration) && descriptor.bindingGeneration >= 0 && Number.isSafeInteger(descriptor.viewGeneration) && descriptor.viewGeneration >= 0;
+  return z125.uuid().safeParse(descriptor.leaseId).success && z125.uuid().safeParse(descriptor.requestId).success && Number.isSafeInteger(descriptor.issuedAt) && Number.isSafeInteger(descriptor.expiresAt) && Number.isSafeInteger(descriptor.bindingGeneration) && descriptor.bindingGeneration >= 0 && Number.isSafeInteger(descriptor.viewGeneration) && descriptor.viewGeneration >= 0;
 }
 function boundedInputCapability(client, viewerMode) {
   const input = viewerMode === "interactive" ? client.boundedInput : null;
@@ -77901,6 +78641,7 @@ var init_direct_websocket = __esm({
     init_src2();
     init_lease_manager();
     init_registry2();
+    init_log();
     TERMINAL_ATTACHMENT_WEBSOCKET_PROTOCOL = TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL;
     TERMINAL_ATTACHMENT_MAX_REDEMPTION_BYTES = 4 * 1024;
     TERMINAL_ATTACHMENT_MAX_CONTROL_BYTES = 4 * 1024;
@@ -77909,18 +78650,18 @@ var init_direct_websocket = __esm({
     TERMINAL_ATTACHMENT_MAX_LIVE_CONTROL_FRAMES = 1024;
     WS_OPEN2 = 1;
     TicketPattern = /^ta1_[A-Za-z0-9_-]{43}$/u;
-    BindingIdSchemaZ2 = z124.string().min(1).max(4096).refine((value) => !value.includes("\0"));
-    RedemptionFrameSchemaZ = z124.object({
-      type: z124.literal("redeem"),
-      protocolVersion: z124.literal(TERMINAL_ATTACHMENT_PROTOCOL_VERSION),
-      ticket: z124.string().regex(TicketPattern),
-      requestId: z124.uuid(),
+    BindingIdSchemaZ2 = z125.string().min(1).max(4096).refine((value) => !value.includes("\0"));
+    RedemptionFrameSchemaZ = z125.object({
+      type: z125.literal("redeem"),
+      protocolVersion: z125.literal(TERMINAL_ATTACHMENT_PROTOCOL_VERSION),
+      ticket: z125.string().regex(TicketPattern),
+      requestId: z125.uuid(),
       daemonInstanceId: BindingIdSchemaZ2
     }).strict();
-    ResizeFrameSchemaZ = z124.object({
-      type: z124.literal("resize"),
-      protocolVersion: z124.literal(TERMINAL_ATTACHMENT_PROTOCOL_VERSION),
-      generation: z124.number().int().nonnegative(),
+    ResizeFrameSchemaZ = z125.object({
+      type: z125.literal("resize"),
+      protocolVersion: z125.literal(TERMINAL_ATTACHMENT_PROTOCOL_VERSION),
+      generation: z125.number().int().nonnegative(),
       viewport: TerminalAttachmentViewportSchemaZ
     }).strict();
     GridSchemaZ = TerminalAttachmentViewportSchemaZ;
@@ -78040,7 +78781,7 @@ var init_direct_websocket = __esm({
           }
           const parsedRequest = TerminalAttachRequestSchemaZ.parse(request3);
           const origin = canonicalRendererOrigin(context.rendererOrigin);
-          const requestId = z124.uuid().parse(context.requestId);
+          const requestId = z125.uuid().parse(context.requestId);
           const projectIdentity = BindingIdSchemaZ2.parse(context.projectIdentity);
           if (this.#pending.size + this.#pendingReservations >= this.#maxPending) {
             throw new TerminalAttachmentAdmissionError(
@@ -78504,6 +79245,7 @@ var init_direct_websocket = __esm({
         void this.#onRedeem(this, frame, socket).catch((error) => {
           if (!this.#open) return;
           const code2 = error instanceof TerminalAttachmentAdmissionError ? error.code : error instanceof AttachmentLeaseError && error.code === "ticket-expired" ? "ticket-expired" : error instanceof SessionRuntimeControllerLeaseError && error.code === "controller-conflict" ? "interactive-viewer-conflict" : "attachment-unavailable";
+          logger.warn("terminal-attachment", "attachment refused", { code: code2, ...reasonOf(error) });
           try {
             sendControl(socket, {
               type: "error",
@@ -79232,732 +79974,6 @@ var init_NodePtyAdapter = __esm({
       }
     };
     defaultNodePtyAdapter = new NodePtyAdapter();
-  }
-});
-
-// packages/daemon/src/terminal/attachments/tmux-view-executor.ts
-import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
-import { z as z125 } from "zod";
-function tmux5(argv) {
-  return { executable: "tmux", argv };
-}
-function quoteTmuxCommandArgument(value) {
-  if (value.includes("\0") || value.includes("\n") || value.includes("\r")) {
-    throw new TmuxAttachmentViewExecutorError("invalid-request");
-  }
-  return JSON.stringify(value);
-}
-function tmuxCommandString(command4) {
-  if (command4.executable !== "tmux") {
-    throw new TmuxAttachmentViewExecutorError("invalid-request");
-  }
-  return command4.argv.map((argument) => argument === ";" ? ";" : quoteTmuxCommandArgument(argument)).join(" ");
-}
-function tmuxCommandListString(commands3) {
-  return commands3.map(tmuxCommandString).join(" ; ");
-}
-function sourcePaneTarget(operation) {
-  return `${operation.source.sessionId}:${operation.source.windowId}.${operation.source.runtimePaneId}`;
-}
-function sourceProofFormat(operation) {
-  const source = operation.source;
-  return `#{&&:#{==:#{session_id},${source.sessionId}},#{&&:#{==:#{window_id},${source.windowId}},#{==:#{window_panes},${source.windowPaneCount}}}}`;
-}
-function planCanonicalTmuxAttachmentClientCommand(input) {
-  const parsed = TmuxAttachmentClientTransportInputSchemaZ.parse(input);
-  const identity4 = parsed.identity;
-  if (groupedTmuxViewSessionName(identity4.attachmentId, identity4.generation) !== identity4.viewSessionName || identity4.markerValue !== `v1:${identity4.attachmentId.toLowerCase()}:${identity4.generation}`) {
-    throw new TmuxAttachmentViewExecutorError("invalid-request");
-  }
-  const attach2 = attachCommand(
-    identity4.viewSessionName,
-    parsed.viewerMode,
-    parsed.geometryOwnership
-  );
-  const commands3 = parsed.operation === "attach" ? [attach2] : [
-    tmux5(["select-window", "-t", `${identity4.viewSessionName}:${identity4.expectedWindowId}`]),
-    tmux5(["set-option", "-t", identity4.viewSessionName, "status", "off"]),
-    tmux5(["set-option", "-t", identity4.viewSessionName, "destroy-unattached", "off"]),
-    attach2
-  ];
-  const mutation = tmuxCommandListString(commands3);
-  const viewTarget = `${identity4.expectedViewSessionId}:${identity4.expectedWindowId}.${identity4.expectedPaneId}`;
-  const viewFormat = `#{&&:#{==:#{session_id},${identity4.expectedViewSessionId}},#{&&:#{==:#{window_id},${identity4.expectedWindowId}},#{&&:#{==:#{session_windows},1},#{==:#{${GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT}},${identity4.markerValue}}}}}`;
-  const viewGuardedMutation = tmuxCommandString(
-    tmux5([
-      "if-shell",
-      "-F",
-      "-t",
-      viewTarget,
-      viewFormat,
-      mutation,
-      tmuxCommandString(tmux5(["display-message", "-p", VIEW_PROOF_MISMATCH_SENTINEL]))
-    ])
-  );
-  const sourceTarget = `${identity4.expectedSourceSessionId}:${identity4.expectedWindowId}.${identity4.expectedPaneId}`;
-  const sourceFormat = `#{&&:#{==:#{session_id},${identity4.expectedSourceSessionId}},#{&&:#{==:#{window_id},${identity4.expectedWindowId}},#{==:#{window_panes},${identity4.expectedWindowPaneCount}}}}`;
-  return tmux5([
-    "if-shell",
-    "-F",
-    "-t",
-    sourceTarget,
-    sourceFormat,
-    viewGuardedMutation,
-    tmuxCommandString(tmux5(["display-message", "-p", SOURCE_PROOF_MISMATCH_SENTINEL]))
-  ]);
-}
-function boundedOutput(stdout) {
-  if (typeof stdout !== "string" || stdout.includes("\0") || Buffer.byteLength(stdout, "utf8") > MAX_TMUX_OUTPUT_BYTES) {
-    throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-  }
-  return stdout.replace(/(?:\r?\n)+$/u, "");
-}
-function strictLines(stdout, maximum) {
-  const normalized = boundedOutput(stdout);
-  if (normalized === "") return [];
-  const lines = normalized.split("\n");
-  if (lines.length > maximum || lines.some((line) => line.includes("\r"))) {
-    throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-  }
-  return lines;
-}
-function uuidFromCompactHex(value) {
-  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
-}
-function parseViewSessionName(value) {
-  const match = ViewNamePattern.exec(value);
-  if (!match) return null;
-  const attachmentId = uuidFromCompactHex(match[1]);
-  if (!z125.uuid().safeParse(attachmentId).success) return null;
-  const generation = Number.parseInt(match[2], 36);
-  if (!Number.isSafeInteger(generation) || generation < 0 || generation > GROUPED_TMUX_MAX_GENERATION || generation.toString(36) !== match[2]) {
-    return null;
-  }
-  if (groupedTmuxViewSessionName(attachmentId, generation) !== value) return null;
-  return {
-    attachmentId,
-    generation,
-    viewSessionName: value,
-    exactTarget: `=${value}`
-  };
-}
-function canonicalMarker(attachmentId, generation) {
-  return `v1:${attachmentId}:${generation}`;
-}
-function parseCleanupIdentity(cleanup) {
-  if (cleanup.markerEnvironment !== GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT || !cleanup.exactViewSessionTarget.startsWith("=")) {
-    throw new TmuxAttachmentViewExecutorError("invalid-request");
-  }
-  const parsedName = parseViewSessionName(cleanup.exactViewSessionTarget.slice(1));
-  if (!parsedName) throw new TmuxAttachmentViewExecutorError("invalid-request");
-  const markerValue2 = canonicalMarker(parsedName.attachmentId, parsedName.generation);
-  if (cleanup.expectedMarkerValue !== markerValue2 || !RuntimeWindowIdSchemaZ3.safeParse(cleanup.expectedWindowId).success) {
-    throw new TmuxAttachmentViewExecutorError("invalid-request");
-  }
-  return { ...parsedName, markerValue: markerValue2 };
-}
-function canonicalPlanFor(operation) {
-  try {
-    if (!Number.isSafeInteger(operation.deadline) || operation.deadline < 0 || !["create", "attach", "recover"].includes(operation.operation)) {
-      throw new TmuxAttachmentViewExecutorError("invalid-request");
-    }
-    const canonical = planGroupedTmuxAttachment({
-      attachmentId: operation.plan.identity.attachmentId,
-      generation: operation.plan.identity.generation,
-      target: operation.plan.identity.semanticTarget,
-      viewerMode: operation.plan.viewerMode,
-      // Re-planned from the plan's OWN ownership, so a plan that claims to own
-      // geometry can only pass the deep-equality gate below if the ownership it
-      // claims is the ownership its attach argv was built with.
-      geometryOwnership: operation.plan.geometryOwnership,
-      viewport: operation.plan.viewport,
-      source: operation.source
-    });
-    if (operation.exactViewSessionTarget !== `=${canonical.identity.viewSessionName}` || !isDeepStrictEqual4(operation.plan, canonical)) {
-      throw new TmuxAttachmentViewExecutorError("invalid-request");
-    }
-    return canonical;
-  } catch {
-    throw new TmuxAttachmentViewExecutorError("invalid-request");
-  }
-}
-var MAX_TMUX_OUTPUT_BYTES, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern2, ViewNamePattern, TmuxAttachmentClientTransportError, SOURCE_PROOF_MISMATCH_SENTINEL, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, productionRunner, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
-var init_tmux_view_executor = __esm({
-  "packages/daemon/src/terminal/attachments/tmux-view-executor.ts"() {
-    "use strict";
-    init_src();
-    init_src2();
-    init_grouped_tmux();
-    MAX_TMUX_OUTPUT_BYTES = 128 * 1024;
-    MAX_ENUMERATED_VIEWS = 256;
-    MAX_ENUMERATED_WINDOWS_PER_VIEW = 16;
-    MAX_WINDOW_PANES = 256;
-    MAX_MARKER_OUTPUT_ROWS = 1;
-    RuntimeSessionIdSchemaZ3 = z125.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u);
-    RuntimeWindowIdSchemaZ3 = z125.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u);
-    RuntimePaneIdSchemaZ3 = z125.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u);
-    MarkerPattern2 = /^v1:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(0|[1-9][0-9]*)$/u;
-    ViewNamePattern = /^_tmux-ide-view-v1-([0-9a-f]{32})-([0-9a-z]+)$/u;
-    TmuxAttachmentClientTransportError = class extends Error {
-      code;
-      constructor(code2) {
-        super("The requested terminal attachment transport mode is unavailable.");
-        this.name = "TmuxAttachmentClientTransportError";
-        this.code = code2;
-      }
-    };
-    SOURCE_PROOF_MISMATCH_SENTINEL = "__tmux_ide_source_proof_mismatch_v1__";
-    ERROR_MESSAGES4 = {
-      "invalid-request": "The guarded tmux attachment request is invalid.",
-      "invalid-tmux-output": "Trusted tmux attachment discovery returned invalid output.",
-      "tmux-command-failed": "The guarded tmux attachment command failed.",
-      "attachment-transport-unavailable": "A tmux client transport is required for this attachment operation.",
-      read_only_unavailable: "Read-only terminal attachment is not proven safe on this daemon.",
-      "view-state-mismatch": "The guarded tmux attachment view no longer matches its proof.",
-      "mutation-outcome-uncertain": "The guarded tmux attachment mutation outcome is uncertain."
-    };
-    TmuxAttachmentViewExecutorError = class extends Error {
-      code;
-      constructor(code2) {
-        super(ERROR_MESSAGES4[code2]);
-        this.name = "TmuxAttachmentViewExecutorError";
-        this.code = code2;
-      }
-    };
-    TmuxAttachmentOperationSerializer = class {
-      #tail = Promise.resolve();
-      run(operation) {
-        const run = this.#tail.then(operation, operation);
-        this.#tail = run.then(
-          () => void 0,
-          () => void 0
-        );
-        return run;
-      }
-      barrier() {
-        return this.#tail;
-      }
-    };
-    productionRunner = {
-      run(command4) {
-        try {
-          const stdout = runTmux([...command4.argv], {
-            encoding: "utf8",
-            maxBuffer: MAX_TMUX_OUTPUT_BYTES,
-            stdio: ["ignore", "pipe", "pipe"]
-          });
-          return { status: "ok", stdout: String(stdout) };
-        } catch (error) {
-          if (error instanceof TmuxError && error.code === "SESSION_NOT_FOUND") {
-            return { status: "not-found" };
-          }
-          if (error instanceof TmuxError && error.code === "ENVIRONMENT_VARIABLE_NOT_FOUND") {
-            return { status: "variable-not-found" };
-          }
-          return { status: "failed" };
-        }
-      }
-    };
-    TmuxAttachmentClientTransportInputSchemaZ = z125.object({
-      operation: z125.enum(["attach", "recover"]),
-      identity: z125.object({
-        attachmentId: z125.uuid(),
-        generation: z125.number().int().min(0).max(GROUPED_TMUX_MAX_GENERATION),
-        viewSessionName: z125.string(),
-        markerValue: z125.string(),
-        expectedSourceSessionId: RuntimeSessionIdSchemaZ3,
-        expectedViewSessionId: RuntimeSessionIdSchemaZ3,
-        expectedWindowId: RuntimeWindowIdSchemaZ3,
-        expectedPaneId: RuntimePaneIdSchemaZ3,
-        expectedWindowPaneCount: z125.number().int().positive()
-      }).strict(),
-      viewport: TerminalAttachmentViewportSchemaZ,
-      viewerMode: TerminalAttachmentViewerModeSchemaZ,
-      geometryOwnership: TerminalAttachmentGeometryOwnershipSchemaZ.default("passive")
-    }).strict().superRefine(refuseReadOnlyGeometryOwner);
-    TmuxAttachmentViewExecutor = class {
-      #runner;
-      #clientTransport;
-      #operationSerializer;
-      #now;
-      constructor(options = {}) {
-        this.#runner = options.runner ?? productionRunner;
-        this.#clientTransport = options.clientTransport ?? null;
-        this.#operationSerializer = options.operationSerializer ?? new TmuxAttachmentOperationSerializer();
-        this.#now = options.now ?? Date.now;
-      }
-      guardedCleanup(cleanup) {
-        return this.#operationSerializer.run(() => this.#guardedCleanup(cleanup));
-      }
-      executeGuardedViewOperation(operation) {
-        return this.#operationSerializer.run(() => this.#executeGuardedViewOperation(operation));
-      }
-      enumerateMarkedViews(prefix, markerEnvironment) {
-        return this.#operationSerializer.run(
-          () => this.#enumerateMarkedViews(prefix, markerEnvironment)
-        );
-      }
-      #command(command4, options = {}) {
-        if (command4.executable !== "tmux") {
-          throw new TmuxAttachmentViewExecutorError("invalid-request");
-        }
-        try {
-          const result2 = this.#runner.run({ executable: "tmux", argv: [...command4.argv] });
-          if (result2.status === "ok") boundedOutput(result2.stdout);
-          if (!["ok", "not-found", "variable-not-found", "failed"].includes(result2.status) || result2.status === "variable-not-found" && !options.allowVariableNotFound) {
-            throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
-          }
-          return result2;
-        } catch (error) {
-          if (error instanceof TmuxAttachmentViewExecutorError) throw error;
-          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
-        }
-      }
-      #clientCommand(command4, operation, plan, viewGuard, windowPaneCount) {
-        if (!this.#clientTransport) {
-          throw new TmuxAttachmentViewExecutorError("attachment-transport-unavailable");
-        }
-        try {
-          const input = {
-            operation,
-            identity: {
-              attachmentId: plan.identity.attachmentId,
-              generation: plan.identity.generation,
-              viewSessionName: plan.identity.viewSessionName,
-              markerValue: plan.identity.markerValue,
-              expectedSourceSessionId: plan.identity.durableSource.sessionId,
-              expectedViewSessionId: viewGuard.sessionId,
-              expectedWindowId: plan.identity.durableSource.windowId,
-              expectedPaneId: plan.identity.durableSource.runtimePaneId,
-              expectedWindowPaneCount: windowPaneCount
-            },
-            viewport: { ...plan.viewport },
-            viewerMode: plan.viewerMode,
-            geometryOwnership: plan.geometryOwnership
-          };
-          if (!isDeepStrictEqual4(command4, planCanonicalTmuxAttachmentClientCommand(input))) {
-            throw new TmuxAttachmentViewExecutorError("invalid-request");
-          }
-          const result2 = this.#clientTransport.beginGuardedAttach(input);
-          if (result2.status !== "claimed" || !z125.uuid().safeParse(result2.attemptId).success || result2.attachmentId !== plan.identity.attachmentId || result2.generation !== plan.identity.generation || !(result2.outcome instanceof Promise)) {
-            throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-          }
-          return result2;
-        } catch (error) {
-          if (error instanceof TmuxAttachmentViewExecutorError) throw error;
-          if (error instanceof TmuxAttachmentClientTransportError && error.code === "read_only_unavailable") {
-            throw new TmuxAttachmentViewExecutorError("read_only_unavailable");
-          }
-          throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-        }
-      }
-      #viewExists(exactTarget) {
-        const result2 = this.#command(tmux5(["has-session", "-t", exactTarget]));
-        if (result2.status === "not-found") return false;
-        if (result2.status === "failed") {
-          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
-        }
-        return true;
-      }
-      #sessionMarker(sessionId) {
-        if (!RuntimeSessionIdSchemaZ3.safeParse(sessionId).success) {
-          throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-        }
-        const result2 = this.#command(
-          tmux5(["show-environment", "-t", sessionId, GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT]),
-          { allowVariableNotFound: true }
-        );
-        if (result2.status === "not-found") return null;
-        if (result2.status === "variable-not-found") return null;
-        if (result2.status === "failed") {
-          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
-        }
-        const rows = strictLines(result2.stdout, MAX_MARKER_OUTPUT_ROWS);
-        const assignmentPrefix = `${GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT}=`;
-        if (rows.length !== 1 || !rows[0].startsWith(assignmentPrefix)) {
-          throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-        }
-        return rows[0].slice(assignmentPrefix.length);
-      }
-      #marker(exactTarget) {
-        const result2 = this.#command(tmux5(["list-panes", "-t", exactTarget, "-F", "#{session_id}"]));
-        if (result2.status === "not-found") return null;
-        if (result2.status === "failed") {
-          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
-        }
-        const sessionIds = strictLines(result2.stdout, MAX_WINDOW_PANES);
-        if (sessionIds.length === 0 || new Set(sessionIds).size !== 1 || !RuntimeSessionIdSchemaZ3.safeParse(sessionIds[0]).success) {
-          throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-        }
-        return this.#sessionMarker(sessionIds[0]);
-      }
-      #windowIds(exactTarget) {
-        const result2 = this.#command(tmux5(["list-windows", "-t", exactTarget, "-F", "#{window_id}"]));
-        if (result2.status === "not-found") return null;
-        if (result2.status === "failed") {
-          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
-        }
-        const lines = strictLines(result2.stdout, MAX_ENUMERATED_WINDOWS_PER_VIEW);
-        if (lines.some((line) => !RuntimeWindowIdSchemaZ3.safeParse(line).success) || new Set(lines).size !== lines.length) {
-          throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-        }
-        return lines;
-      }
-      /**
-       * Proves the WHOLE linked view window (m41 attach-2). The former single-pane
-       * shape is gone: a linked window may carry many panes, so every pane row is
-       * validated to share one session, the expected window id, a `window_panes`
-       * equal to the observed row count, and single-window topology, plus session
-       * marker ownership. When `expectedPaneId` is given it must be present; the
-       * returned guard targets that pane (else the first pane). The guard `format`
-       * is window-level and no longer gates on `window_panes == 1`.
-       */
-      #viewServerGuard(exactTarget, expectedMarker, expectedWindowId, expectedPaneId) {
-        const result2 = this.#command(
-          tmux5([
-            "list-panes",
-            "-t",
-            exactTarget,
-            "-F",
-            "#{session_id}	#{window_id}	#{pane_id}	#{window_panes}	#{session_windows}"
-          ])
-        );
-        if (result2.status === "not-found") return null;
-        if (result2.status === "failed") {
-          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
-        }
-        const rows = strictLines(result2.stdout, MAX_WINDOW_PANES);
-        if (rows.length === 0) return null;
-        const parsed = rows.map((row) => {
-          const fields = row.split("	");
-          if (fields.length !== 5) {
-            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-          }
-          const [sessionId2, windowId, paneId, paneCount, sessionWindowCount] = fields;
-          if (!RuntimeSessionIdSchemaZ3.safeParse(sessionId2).success || !RuntimeWindowIdSchemaZ3.safeParse(windowId).success || !RuntimePaneIdSchemaZ3.safeParse(paneId).success || !/^(?:0|[1-9][0-9]*)$/u.test(paneCount) || !/^(?:0|[1-9][0-9]*)$/u.test(sessionWindowCount)) {
-            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-          }
-          return {
-            sessionId: sessionId2,
-            windowId,
-            paneId,
-            paneCount,
-            sessionWindowCount
-          };
-        });
-        const sessionIds = new Set(parsed.map((row) => row.sessionId));
-        const paneIds = parsed.map((row) => row.paneId);
-        if (sessionIds.size !== 1 || new Set(paneIds).size !== paneIds.length || parsed.some(
-          (row) => row.windowId !== expectedWindowId || row.paneCount !== String(rows.length) || row.sessionWindowCount !== "1"
-        )) {
-          return null;
-        }
-        const sessionId = [...sessionIds][0];
-        if (this.#sessionMarker(sessionId) !== expectedMarker) return null;
-        const targetPaneId = expectedPaneId ?? paneIds[0];
-        if (!paneIds.includes(targetPaneId)) return null;
-        return {
-          sessionId,
-          windowId: expectedWindowId,
-          paneId: targetPaneId,
-          target: `${sessionId}:${expectedWindowId}.${targetPaneId}`,
-          format: `#{&&:#{==:#{session_id},${sessionId}},#{&&:#{==:#{window_id},${expectedWindowId}},#{&&:#{==:#{session_windows},1},#{==:#{${GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT}},${expectedMarker}}}}}`
-        };
-      }
-      #guardedCleanup(cleanup) {
-        const identity4 = parseCleanupIdentity(cleanup);
-        if (!this.#viewExists(identity4.exactTarget)) return "absent";
-        const marker = this.#marker(identity4.exactTarget);
-        if (marker === null) {
-          return this.#viewExists(identity4.exactTarget) ? "ownership-mismatch" : "absent";
-        }
-        if (marker !== identity4.markerValue) return "ownership-mismatch";
-        const windows = this.#windowIds(identity4.exactTarget);
-        if (windows === null) return "absent";
-        if (windows.length !== 1 || windows[0] !== cleanup.expectedWindowId) {
-          return "topology-mismatch";
-        }
-        const viewGuard = this.#viewServerGuard(
-          identity4.exactTarget,
-          identity4.markerValue,
-          cleanup.expectedWindowId
-        );
-        if (!viewGuard) return "topology-mismatch";
-        let killed;
-        try {
-          killed = this.#command(
-            tmux5([
-              "if-shell",
-              "-F",
-              "-t",
-              viewGuard.target,
-              viewGuard.format,
-              tmuxCommandString(tmux5(["kill-session", "-t", identity4.exactTarget])),
-              tmuxCommandString(tmux5(["display-message", "-p", VIEW_PROOF_MISMATCH_SENTINEL]))
-            ])
-          );
-        } catch {
-          throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-        }
-        if (killed.status === "not-found") return "absent";
-        if (killed.status !== "ok") {
-          throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-        }
-        if (boundedOutput(killed.stdout) === VIEW_PROOF_MISMATCH_SENTINEL) {
-          if (this.#marker(identity4.exactTarget) !== identity4.markerValue) {
-            return "ownership-mismatch";
-          }
-          return "topology-mismatch";
-        }
-        return "cleaned";
-      }
-      #sourceProofMatches(operation) {
-        const source = operation.source;
-        if (!RuntimeSessionIdSchemaZ3.safeParse(source.sessionId).success || !RuntimeWindowIdSchemaZ3.safeParse(source.windowId).success || !RuntimePaneIdSchemaZ3.safeParse(source.runtimePaneId).success || !Number.isSafeInteger(source.windowPaneCount) || source.windowPaneCount <= 0) {
-          throw new TmuxAttachmentViewExecutorError("invalid-request");
-        }
-        const result2 = this.#command(
-          tmux5([
-            "list-panes",
-            "-t",
-            `${source.sessionId}:${source.windowId}`,
-            "-F",
-            "#{session_id}	#{window_id}	#{pane_id}	#{window_panes}"
-          ])
-        );
-        if (result2.status === "not-found") return false;
-        if (result2.status === "failed") {
-          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
-        }
-        const rows = strictLines(result2.stdout, MAX_WINDOW_PANES);
-        if (rows.length === 0) return false;
-        const parsed = rows.map((row) => {
-          const fields = row.split("	");
-          if (fields.length !== 4) {
-            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-          }
-          const [sessionId, windowId, paneId, paneCount] = fields;
-          if (!RuntimeSessionIdSchemaZ3.safeParse(sessionId).success || !RuntimeWindowIdSchemaZ3.safeParse(windowId).success || !RuntimePaneIdSchemaZ3.safeParse(paneId).success || !/^(?:0|[1-9][0-9]*)$/u.test(paneCount)) {
-            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-          }
-          return { sessionId, windowId, paneId, paneCount };
-        });
-        const paneIds = parsed.map((row) => row.paneId);
-        return parsed.every(
-          (row) => row.sessionId === source.sessionId && row.windowId === source.windowId && row.paneCount === String(rows.length)
-        ) && rows.length === source.windowPaneCount && new Set(paneIds).size === paneIds.length && paneIds.includes(source.runtimePaneId);
-      }
-      #viewMatchesPlan(plan) {
-        const exactTarget = `=${plan.identity.viewSessionName}`;
-        if (!this.#viewExists(exactTarget)) return null;
-        if (this.#marker(exactTarget) !== plan.identity.markerValue) return null;
-        const windows = this.#windowIds(exactTarget);
-        if (windows?.length !== 1 || windows[0] !== plan.identity.durableSource.windowId) return null;
-        const guard = this.#viewServerGuard(
-          exactTarget,
-          plan.identity.markerValue,
-          plan.identity.durableSource.windowId,
-          plan.identity.durableSource.runtimePaneId
-        );
-        return guard?.paneId === plan.identity.durableSource.runtimePaneId ? guard : null;
-      }
-      #runServerGuardedMutation(operation, plan, commands3, viewGuard) {
-        const mutation = tmuxCommandListString(commands3);
-        const viewGuardedMutation = operation.operation === "create" ? mutation : tmuxCommandString(
-          tmux5([
-            "if-shell",
-            "-F",
-            "-t",
-            viewGuard.target,
-            viewGuard.format,
-            mutation,
-            tmuxCommandString(tmux5(["display-message", "-p", VIEW_PROOF_MISMATCH_SENTINEL]))
-          ])
-        );
-        const guarded2 = tmux5([
-          "if-shell",
-          "-F",
-          "-t",
-          sourcePaneTarget(operation),
-          sourceProofFormat(operation),
-          viewGuardedMutation,
-          tmuxCommandString(tmux5(["display-message", "-p", SOURCE_PROOF_MISMATCH_SENTINEL]))
-        ]);
-        if (operation.operation === "create") {
-          let result2;
-          try {
-            result2 = this.#command(guarded2);
-          } catch {
-            throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-          }
-          if (result2.status !== "ok") {
-            throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-          }
-          const output = boundedOutput(result2.stdout);
-          if (output === SOURCE_PROOF_MISMATCH_SENTINEL) return "source-proof-mismatch";
-          if (output === VIEW_PROOF_MISMATCH_SENTINEL) {
-            throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
-          }
-          return "executed";
-        }
-        let attempt;
-        try {
-          attempt = this.#clientCommand(
-            guarded2,
-            operation.operation,
-            plan,
-            viewGuard,
-            operation.source.windowPaneCount
-          );
-        } catch (error) {
-          if (error instanceof TmuxAttachmentViewExecutorError) throw error;
-          throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-        }
-        return attempt.outcome.then(
-          (result2) => {
-            if (!result2 || !["executed", "source-proof-mismatch", "view-proof-mismatch", "failed"].includes(
-              result2.status
-            )) {
-              throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-            }
-            switch (result2.status) {
-              case "executed":
-                return {
-                  status: "executed",
-                  clientClaim: {
-                    attachmentId: attempt.attachmentId,
-                    generation: attempt.generation,
-                    attemptId: attempt.attemptId
-                  }
-                };
-              case "source-proof-mismatch":
-                return "source-proof-mismatch";
-              case "view-proof-mismatch":
-                throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
-              case "failed":
-                throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-            }
-          },
-          () => {
-            throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-          }
-        );
-      }
-      #bestEffortRollbackCreate(plan) {
-        try {
-          this.#guardedCleanup({
-            exactViewSessionTarget: `=${plan.identity.viewSessionName}`,
-            markerEnvironment: GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT,
-            expectedMarkerValue: plan.identity.markerValue,
-            expectedWindowId: plan.identity.durableSource.windowId
-          });
-        } catch {
-        }
-        try {
-          this.#command(plan.create.endEmptyView);
-        } catch {
-        }
-      }
-      #executeGuardedViewOperation(operation) {
-        const plan = canonicalPlanFor(operation);
-        if (operation.operation !== "create" && !this.#clientTransport) {
-          throw new TmuxAttachmentViewExecutorError("attachment-transport-unavailable");
-        }
-        let viewGuard = null;
-        if (operation.operation === "create") {
-          if (this.#viewExists(operation.exactViewSessionTarget)) {
-            throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
-          }
-        } else {
-          viewGuard = this.#viewMatchesPlan(plan);
-          if (!viewGuard) throw new TmuxAttachmentViewExecutorError("view-state-mismatch");
-        }
-        if (!this.#sourceProofMatches(operation)) return "source-proof-mismatch";
-        if (this.#now() >= operation.deadline) return "lease-expired";
-        try {
-          switch (operation.operation) {
-            case "create":
-              return this.#runServerGuardedMutation(operation, plan, [plan.create.command], null);
-            case "attach":
-              return this.#runServerGuardedMutation(operation, plan, [plan.attach], viewGuard);
-            case "recover":
-              return this.#runServerGuardedMutation(
-                operation,
-                plan,
-                [...plan.recover.reconcile, plan.recover.attach],
-                viewGuard
-              );
-          }
-        } catch (error) {
-          if (operation.operation === "create") this.#bestEffortRollbackCreate(plan);
-          if (error instanceof TmuxAttachmentViewExecutorError) throw error;
-          throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
-        }
-      }
-      #enumerateMarkedViews(prefix, markerEnvironment) {
-        if (prefix !== GROUPED_TMUX_VIEW_SESSION_PREFIX || markerEnvironment !== GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT) {
-          throw new TmuxAttachmentViewExecutorError("invalid-request");
-        }
-        const separator = "|tmux-ide-view-field-v1|";
-        const result2 = this.#command(
-          tmux5(["list-sessions", "-F", `#{session_name}${separator}#{session_id}`])
-        );
-        if (result2.status === "not-found") return [];
-        if (result2.status === "failed") {
-          throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
-        }
-        const rows = strictLines(result2.stdout, MAX_ENUMERATED_VIEWS * 4);
-        const found = /* @__PURE__ */ new Map();
-        const runtimeSessionIds = /* @__PURE__ */ new Set();
-        for (const row of rows) {
-          const separatorIndex = row.indexOf(separator);
-          if (separatorIndex < 0 || row.indexOf(separator, separatorIndex + separator.length) >= 0) {
-            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-          }
-          const sessionName = row.slice(0, separatorIndex);
-          if (!sessionName.startsWith(prefix)) continue;
-          const parsedName = parseViewSessionName(sessionName);
-          if (!parsedName || found.has(sessionName)) {
-            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-          }
-          const sessionId = row.slice(separatorIndex + separator.length);
-          if (!RuntimeSessionIdSchemaZ3.safeParse(sessionId).success || runtimeSessionIds.has(sessionId)) {
-            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-          }
-          runtimeSessionIds.add(sessionId);
-          const rawMarker = this.#sessionMarker(sessionId);
-          let markerValue2 = null;
-          const markerMatch = rawMarker === null ? null : MarkerPattern2.exec(rawMarker);
-          if (rawMarker !== null && markerMatch) {
-            const generation = Number.parseInt(markerMatch[2], 10);
-            if (Number.isSafeInteger(generation) && generation <= GROUPED_TMUX_MAX_GENERATION && canonicalMarker(markerMatch[1], generation) === rawMarker) {
-              markerValue2 = rawMarker;
-            }
-          }
-          found.set(sessionName, {
-            identity: {
-              ...parsedName,
-              markerValue: canonicalMarker(parsedName.attachmentId, parsedName.generation)
-            },
-            markerValue: markerValue2
-          });
-          if (found.size > MAX_ENUMERATED_VIEWS) {
-            throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
-          }
-        }
-        const enumerated = [];
-        for (const candidate of found.values()) {
-          const windowIds = this.#windowIds(candidate.identity.exactTarget);
-          if (windowIds === null) continue;
-          enumerated.push({
-            viewSessionName: candidate.identity.viewSessionName,
-            markerValue: candidate.markerValue,
-            windowIds
-          });
-        }
-        return enumerated;
-      }
-    };
   }
 });
 

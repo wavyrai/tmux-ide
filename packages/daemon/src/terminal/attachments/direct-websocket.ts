@@ -40,8 +40,20 @@ import type {
   PtyTmuxAttachmentClaimKey,
 } from "./pty-tmux-attachment-launcher.ts";
 import { SessionRuntimeControllerLeaseError } from "../session-runtime/registry.ts";
+import { logger } from "../../lib/log.ts";
 
 export { TERMINAL_ATTACHMENT_REDEEM_PATH };
+
+/** For the log. Never the cause: that can hold a whole tmux command and its output. */
+function reasonOf(error: unknown): Record<string, string> {
+  if (!(error instanceof Error)) return { message: typeof error };
+  const { code, viewCode } = error as { code?: unknown; viewCode?: unknown };
+  return {
+    message: error.message.slice(0, 500),
+    ...(typeof code === "string" ? { reason: code } : {}),
+    ...(typeof viewCode === "string" ? { viewReason: viewCode } : {}),
+  };
+}
 /** @deprecated Import the authoritative shared subprotocol constant from contracts. */
 export const TERMINAL_ATTACHMENT_WEBSOCKET_PROTOCOL = TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL;
 export const TERMINAL_ATTACHMENT_MAX_REDEMPTION_BYTES = 4 * 1024;
@@ -1011,6 +1023,8 @@ class PreAuthAdmission implements TerminalAttachmentPreAuthAdmission {
                 error.code === "controller-conflict"
               ? "interactive-viewer-conflict"
               : "attachment-unavailable";
+      // The client gets only the code; what went wrong is for the daemon's log.
+      logger.warn("terminal-attachment", "attachment refused", { code, ...reasonOf(error) });
       try {
         sendControl(socket, {
           type: "error",

@@ -26,6 +26,7 @@ import { DEFAULT_PTY_INPUT_LIMITS, MonotonicPtyInput } from "../MonotonicPtyInpu
 import type { PtyInputLimits } from "../PtyAdapter.ts";
 import { attachTerminalAttachmentWebSocket } from "../../server/terminal-attachment-upgrade.ts";
 import { SessionRuntimeControllerLeaseError } from "../session-runtime/registry.ts";
+import { logger } from "../../lib/log.ts";
 
 const INSTANCE_ID = "daemon-instance-1";
 const ORIGIN = "tmux-ide://app";
@@ -427,6 +428,42 @@ describe("TerminalAttachmentAdmissionCoordinator", () => {
         (entry) => typeof entry.data === "string" && JSON.parse(entry.data).type === "ready",
       ),
     ).toBe(false);
+    await coordinator.shutdown();
+  });
+
+  it("logs why an attachment was refused, without the tmux command behind it", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const { coordinator } = rig({
+      bindSessionRuntime: () => {
+        const cause = new Error("Command failed: tmux secret-argument");
+        throw Object.assign(new Error("The view failed.", { cause }), {
+          code: "view-operation-failed",
+          viewCode: "mutation-outcome-uncertain",
+        });
+      },
+    });
+    const issued = await issue(coordinator);
+    const socket = new FakeSocket();
+    admission(coordinator).bind(socket);
+    socket.frame(redemption(issued.redemptionTicket));
+
+    await vi.waitFor(() =>
+      expect(warn.mock.calls).toEqual([
+        [
+          "terminal-attachment",
+          "attachment refused",
+          {
+            code: "attachment-unavailable",
+            message: "The view failed.",
+            reason: "view-operation-failed",
+            viewReason: "mutation-outcome-uncertain",
+          },
+        ],
+      ]),
+    );
+    // The client still learns only the code.
+    expect(String(socket.sent.at(-1)!.data)).not.toContain("uncertain");
+    warn.mockRestore();
     await coordinator.shutdown();
   });
 
