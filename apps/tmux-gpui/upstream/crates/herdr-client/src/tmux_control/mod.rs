@@ -89,6 +89,7 @@ pub struct Policy {
     split_scope: Option<(String, WindowLink)>,
     /// Input requests sent again since the last presence change.
     input_retries: u8,
+    reclaim: authority_retry::Reclaim,
 }
 impl Policy {
     pub fn new(
@@ -135,6 +136,7 @@ impl Policy {
             split_layout: None,
             split_scope: None,
             input_retries: 0,
+            reclaim: Default::default(),
         })
     }
     /// Call once for the exact redeemed socket; this policy cannot be reused on reconnect.
@@ -337,6 +339,7 @@ impl Policy {
             self.paste = None;
             self.foreground = false;
             self.grants.clear();
+            self.reclaim = Default::default();
         }
         if !self.barrier_ready() {
             return Err(Error::Busy);
