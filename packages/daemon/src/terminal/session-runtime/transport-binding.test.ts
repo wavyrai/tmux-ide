@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { CausalCellProbeV1 } from "@tmux-ide/contracts";
@@ -968,6 +969,7 @@ describe("SessionRuntimeTransportBinder", () => {
         .mockReturnValueOnce("cccccccc-cccc-4ccc-8ccc-cccccccccccc"),
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: (workspaceName) => `${workspaceName}-session`,
         execute: (operationId, intent) => {
           if (intent.verb !== "workspace.pane.send") throw new Error("unexpected intent");
@@ -1070,6 +1072,7 @@ describe("SessionRuntimeTransportBinder", () => {
       createControllerToken: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: (workspaceName) => `${workspaceName}-session`,
         execute: (operationId, intent) => {
           if (intent.verb !== "workspace.pane.send") throw new Error("unexpected intent");

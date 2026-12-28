@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import type { NativeJournalRecord } from "@tmux-ide/contracts";
@@ -110,6 +111,7 @@ function rig() {
   const journal = new InteractionReceiptJournal();
   const executor = new SessionSemanticMutationExecutor({
     captureInteractionContext: () => context,
+    ...testSessionKeys,
     resolveSession: () => "session",
     execute,
     publishReceipt: (draft) => journal.publish(draft),
