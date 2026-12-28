@@ -14,17 +14,26 @@ it("has a decision for every route and action of the daemon, and none for others
     throw new Error("Only the routes are read here");
   };
   // With each part that `createApp` leaves out when its option is missing.
+  // A new option that adds a route goes here too: only the live test sees it otherwise.
   const app = createApp({
     remoteAccess: { ownerToken: "owner-token" },
     tmuxServerOwners: { withOwner: unused } as never,
     uploads: {},
   });
-  // The daemon adds these two itself. Whoever adds a third names it here.
+  // Every line of the daemon that touches its app. Whoever adds a route there names it here.
   const daemon = readFileSync(new URL("../lib/daemon-embed.ts", import.meta.url), "utf8");
-  const added = [...daemon.matchAll(/\bapp\.\w+\([^,]*|\bmount\w+\(\s*app\b/gu)].map(
-    ([call]) => call,
-  );
-  expect(added).toEqual(["mountTerminalNativeBackingRoute(app", 'app.get("/api/daemon/health"']);
+  const uses = daemon
+    .slice(daemon.indexOf("const app = createApp("))
+    .split("\n")
+    .filter((line) => /(?<![\w-])app(?![\w-])/u.test(line) && !/^\s*(?:\/\/|\*)/u.test(line))
+    .map((line) => line.trim());
+  expect(uses).toEqual([
+    "const app = createApp({",
+    "mountTerminalNativeBackingRoute(app, {",
+    'app.get("/api/daemon/health", (c: { json: (body: unknown, status?: number) => Response }) => {',
+    "const server = createServer(getRequestListener(app.fetch));",
+    "inspectHttp?.({ app, server });",
+  ]);
   mountTerminalNativeBackingRoute(app, {
     ownerToken: "owner-token",
     generation: "",
@@ -37,6 +46,16 @@ it("has a decision for every route and action of the daemon, and none for others
       .map((route) => `${route.method} ${route.path}`),
     "GET /api/daemon/health",
   ];
+  // Middleware may not answer for a route: these only pass on or refuse.
+  expect(
+    [...new Set(app.routes.filter((r) => r.method === "ALL").map((r) => r.path))].sort(),
+  ).toEqual([
+    "/*",
+    "/api/*",
+    "/api/v1/automation/*",
+    "/api/v1/tmux-servers",
+    "/api/v1/tmux-servers/*",
+  ]);
   const decided = Object.keys(ROUTE_ACCESS);
   expect({
     routesWithoutDecision: routes.filter((route) => !decided.includes(route)),
