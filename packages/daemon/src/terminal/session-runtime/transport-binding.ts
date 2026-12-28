@@ -284,7 +284,7 @@ export class SessionRuntimeTransportBinding {
 
   requestAuthority(authority: SessionRuntimeAuthorityKind): SessionRuntimeAuthorityLease | null {
     this.#assertOpen();
-    if (!this.#interactive && authority !== "focus") return null;
+    if (!this.#interactive) return null;
     if (authority === "input" && this.#explicitAuthority) {
       // Synchronize the historical execution controller first. Its internal
       // handoff updates the arbiter without publishing; the explicit claim
@@ -303,6 +303,8 @@ export class SessionRuntimeTransportBinding {
 
   releaseAuthority(authority: SessionRuntimeAuthorityKind): SessionRuntimeAuthoritySnapshot {
     this.#assertOpen();
+    // It holds nothing itself; what its client holds belongs to another stream.
+    if (!this.#interactive) return this.#shared.consumer.authoritySnapshot();
     if (authority === "geometry") {
       const geometryIndex = this.#shared.geometryTransportLeaseIds.indexOf(this.#transportLeaseId);
       const wasCurrent =
@@ -530,6 +532,9 @@ export class SessionRuntimeTransportBinding {
 
   setCellPixels(width: number, height: number, precise?: { width: number; height: number }): void {
     this.#assertOpen();
+    // The size counts for every viewer of the session. Not an error: a client
+    // may report it on each stream without knowing which ones may set it.
+    if (!this.#interactive) return;
     this.#shared.consumer.setCellPixels?.(width, height, precise);
   }
 

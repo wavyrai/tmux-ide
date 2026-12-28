@@ -308,6 +308,8 @@ export const ChatCommandRefusalSchemaZ = z.enum([
   "already_answered",
   "not_pending",
   "unknown_option",
+  /** Only to a paired device whose rights are read-only. */
+  "not_allowed",
 ]);
 export type ChatCommandRefusal = z.infer<typeof ChatCommandRefusalSchemaZ>;
 

@@ -25,6 +25,7 @@ import type {
 import type { ClaimedPtyTmuxAttachment } from "../attachments/pty-tmux-attachment-launcher.ts";
 import { DEFAULT_PTY_INPUT_LIMITS, MonotonicPtyInput } from "../MonotonicPtyInput.ts";
 import type { PtyInputLimits } from "../PtyAdapter.ts";
+import { DeviceAccess } from "../../command-center/device-access.ts";
 import { attachTerminalAttachmentWebSocket } from "../../server/terminal-attachment-upgrade.ts";
 import { SessionRuntimeControllerLeaseError } from "../session-runtime/registry.ts";
 import { logger } from "../../lib/log.ts";
@@ -641,6 +642,94 @@ describe("TerminalAttachmentAdmissionCoordinator", () => {
       }).accepted,
     ).toBe(true);
     await coordinator.shutdown();
+  });
+
+  describe("for a paired device", () => {
+    const devices = () => {
+      const access = new DeviceAccess();
+      const admit = (deviceId: string) =>
+        access.admit({ deviceId, rights: "full", credential: `${deviceId}-${"x".repeat(40)}` });
+      return { access, phone: admit("phone"), tablet: admit("tablet") };
+    };
+    const issueFor = (
+      coordinator: TerminalAttachmentAdmissionCoordinator,
+      device: ReturnType<typeof devices>["phone"],
+    ) =>
+      coordinator.issue(request(), {
+        requestId: REQUEST_ID,
+        projectIdentity: "project-alpha",
+        rendererOrigin: ORIGIN,
+        device,
+      });
+    const reserve = (
+      coordinator: TerminalAttachmentAdmissionCoordinator,
+      device: ReturnType<typeof devices>["phone"] | null,
+    ) =>
+      coordinator.reserveUpgrade({
+        path: TERMINAL_ATTACHMENT_REDEEM_PATH,
+        protocols: [TERMINAL_ATTACHMENT_WEBSOCKET_PROTOCOL],
+        origin: ORIGIN,
+        device,
+      });
+
+    it("keeps its ticket from anyone else, and the owner's from it", async () => {
+      const { phone, tablet } = devices();
+      const { coordinator } = rig();
+      await issueFor(coordinator, phone);
+      expect(reserve(coordinator, null).accepted).toBe(false);
+      expect(reserve(coordinator, tablet).accepted).toBe(false);
+      expect(reserve(coordinator, phone).accepted).toBe(true);
+      await coordinator.shutdown();
+      const owned = rig().coordinator;
+      await issue(owned);
+      expect(reserve(owned, phone).accepted).toBe(false);
+      expect(reserve(owned, null).accepted).toBe(true);
+      await owned.shutdown();
+    });
+
+    it("retires its ticket and closes its connection when its rights end", async () => {
+      const { access, phone } = devices();
+      const waiting = rig();
+      await issueFor(waiting.coordinator, phone);
+      const live = rig();
+      await issueFor(live.coordinator, phone);
+      const decision = reserve(live.coordinator, phone);
+      if (!decision.accepted) throw new Error(decision.code);
+      const socket = new FakeSocket();
+      decision.admission.bind(socket);
+      socket.frame(redemption());
+      await vi.waitFor(() => expect(live.coordinator.snapshot().liveConnections).toBe(1));
+
+      access.setRights("phone", "read-only");
+      expect(socket.closes).toContainEqual({ code: 1008, reason: "device-access-ended" });
+      await vi.waitFor(() => {
+        expect(waiting.manager.releases).toHaveLength(1);
+        expect(live.manager.releases).toHaveLength(1);
+      });
+      expect(waiting.coordinator.snapshot().pendingTickets).toBe(0);
+      await expect(issueFor(live.coordinator, phone)).rejects.toThrow();
+    });
+
+    it("opens nothing for rights that end during the redemption", async () => {
+      const { access, phone } = devices();
+      const { coordinator, manager, claim } = rig();
+      let open!: () => void;
+      manager.createGate = new Promise((resolve) => {
+        open = resolve;
+      });
+      await issueFor(coordinator, phone);
+      const decision = reserve(coordinator, phone);
+      if (!decision.accepted) throw new Error(decision.code);
+      const socket = new FakeSocket();
+      decision.admission.bind(socket);
+      socket.frame(redemption());
+      await vi.waitFor(() => expect(manager.calls).toContain("create"));
+      access.setRights("phone", null);
+      open();
+      await vi.waitFor(() => expect(manager.releases).toHaveLength(1));
+      expect(claim).not.toHaveBeenCalled();
+      expect(coordinator.snapshot().liveConnections).toBe(0);
+    });
   });
 
   it("enforces one text redemption frame, 4 KiB, and the deadline with exact reclamation", async () => {

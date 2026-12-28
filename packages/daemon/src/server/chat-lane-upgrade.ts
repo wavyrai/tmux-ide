@@ -23,7 +23,10 @@ import {
 import { SNAPSHOT_BYTE_CAP } from "../chat/chat-event-log.ts";
 import { wireSnapshotText } from "./chat-lane-snapshot.ts";
 import type { ChatSession } from "../chat/chat-session.ts";
+import { CHAT_COMMAND_ACCESS, decisionAllows } from "../command-center/access-decisions.ts";
+import type { DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { onUpgrade } from "./upgrade-routes.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
 
 /** Events wait for one viewer up to this much; past it the viewer is closed and resubscribes. */
@@ -189,7 +192,7 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
   >();
   let closed = false;
 
-  const serve = (ws: WebSocket): void => {
+  const serve = (ws: WebSocket, device: DeviceGrant | null): void => {
     const viewer = `lane:${randomBytes(6).toString("base64url")}`;
     const subscriptions = new Map<ChatId, () => void>();
     /**
@@ -319,8 +322,11 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
 
     const command = (frame: Extract<ChatLaneClientFrame, { type: "command" }>): void => {
       const session = options.chats.get(frame.chatId);
-      const outcome: Promise<CommandOutcome> =
-        session === null
+      const allowed =
+        device === null || decisionAllows(CHAT_COMMAND_ACCESS[frame.command.type], device.rights);
+      const outcome: Promise<CommandOutcome> = !allowed
+        ? Promise.resolve({ ok: false, reason: "not_allowed" })
+        : session === null
           ? Promise.resolve({ ok: false, reason: "unknown_chat" })
           : runCommand(session, viewer, frame.command);
       void outcome.then(
@@ -339,6 +345,8 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
     };
 
     const handleFrame = (data: RawData, binary: boolean): void => {
+      // Frames that came in one packet still arrive after the socket is gone.
+      if (device?.ended) return;
       const frame = parseFrame(data, binary);
       if (frame === null || greeted !== (frame.type !== "hello")) {
         shut(POLICY, "unexpected frame");
@@ -382,12 +390,17 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
     ws.on("error", end);
   };
 
-  const upgrade = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
+  const upgrade = (
+    request: IncomingMessage,
+    socket: Socket,
+    head: Buffer,
+    device: DeviceGrant | null,
+  ): void => {
     const url = request.url ?? "";
-    if (url.split("?", 1)[0] !== CHAT_LANE_PATH) return;
     const authorized =
-      headerCount(request, "authorization") === 1 &&
-      ownerBearerMatches(request.headers.authorization, options.ownerToken);
+      device !== null ||
+      (headerCount(request, "authorization") === 1 &&
+        ownerBearerMatches(request.headers.authorization, options.ownerToken));
     if (!authorized) return reject(socket, 403);
     if (closed) return reject(socket, 410);
     if (
@@ -397,17 +410,22 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
     )
       return reject(socket, 400);
     try {
-      wss.handleUpgrade(request, socket, head, serve);
+      wss.handleUpgrade(request, socket, head, (ws) => serve(ws, device));
     } catch {
       socket.destroy();
     }
   };
 
-  server.on("upgrade", upgrade);
+  const stopListening = onUpgrade(
+    server,
+    "chat",
+    (pathname) => pathname === CHAT_LANE_PATH,
+    upgrade,
+  );
   return {
     close: () => {
       closed = true;
-      server.off("upgrade", upgrade);
+      stopListening();
       for (const [ws, lane] of [...open]) {
         for (const detach of lane.subscriptions.values()) detach();
         lane.subscriptions.clear();

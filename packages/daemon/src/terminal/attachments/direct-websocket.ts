@@ -40,6 +40,7 @@ import type {
   PtyTmuxAttachmentClaimKey,
 } from "./pty-tmux-attachment-launcher.ts";
 import { SemanticPaneCatalogError } from "./semantic-pane-catalog.ts";
+import type { DeviceGrant } from "../../command-center/device-access.ts";
 import { SessionRuntimeControllerLeaseError } from "../session-runtime/registry.ts";
 import { logger } from "../../lib/log.ts";
 
@@ -128,6 +129,8 @@ export interface DirectTerminalAttachmentDescriptor {
 export interface DirectTerminalAttachmentIssueContext extends AttachmentIssueContext {
   /** Canonical trusted renderer Origin supplied by the host, never the renderer request body. */
   readonly rendererOrigin: string;
+  /** The device this attachment is for. */
+  readonly device?: DeviceGrant;
 }
 
 export interface DirectTerminalAttachmentLeaseManager {
@@ -269,6 +272,9 @@ interface PendingTicket {
   readonly origin: string;
   readonly ticketDigest: Buffer;
   readonly descriptor: AttachmentLeaseDescriptor;
+  /** The device that asked, or null for the owner. Only the same grant may redeem. */
+  readonly device: DeviceGrant | null;
+  releaseDevice: (() => void) | null;
   cancelExpiry: (() => void) | null;
 }
 
@@ -376,6 +382,7 @@ export class TerminalAttachmentAdmissionCoordinator {
   readonly #preAuth = new Set<PreAuthAdmission>();
   readonly #live = new Set<TerminalAttachmentLiveConnection>();
   readonly #retiringReleases = new Set<Promise<void>>();
+  readonly #deviceHolds = new WeakMap<TerminalAttachmentLiveConnection, () => void>();
   #pendingReservations = 0;
   #liveReservations = 0;
   #operationTail: Promise<void> = Promise.resolve();
@@ -469,6 +476,7 @@ export class TerminalAttachmentAdmissionCoordinator {
       }
       const parsedRequest = TerminalAttachRequestSchemaZ.parse(request);
       const origin = canonicalRendererOrigin(context.rendererOrigin);
+      const device = context.device ?? null;
       const requestId = z.uuid().parse(context.requestId);
       const projectIdentity = BindingIdSchemaZ.parse(context.projectIdentity);
       if (this.#pending.size + this.#pendingReservations >= this.#maxPending) {
@@ -488,7 +496,7 @@ export class TerminalAttachmentAdmissionCoordinator {
       } finally {
         this.#pendingReservations -= 1;
       }
-      if (this.#shuttingDown) {
+      if (this.#shuttingDown || device?.ended === true) {
         await this.#releaseLease(issued.descriptor.leaseId, {
           daemonInstanceId: this.#instanceId,
           requestId,
@@ -544,6 +552,8 @@ export class TerminalAttachmentAdmissionCoordinator {
         origin,
         ticketDigest,
         descriptor: structuredClone(issuedDescriptor),
+        device,
+        releaseDevice: null,
         cancelExpiry: null,
       };
       const remainingMs = issuedDescriptor.expiresAt - this.#now();
@@ -559,6 +569,10 @@ export class TerminalAttachmentAdmissionCoordinator {
         void this.#exclusive(() => this.#retirePending(pending));
       }, remainingMs);
       this.#pending.set(pending.leaseId, pending);
+      if (device)
+        pending.releaseDevice = device.hold(() => {
+          void this.#exclusive(() => this.#retirePending(pending));
+        });
       return Object.freeze({
         protocolVersion: TERMINAL_ATTACHMENT_PROTOCOL_VERSION,
         webSocketUrl: this.#webSocketUrl,
@@ -577,6 +591,7 @@ export class TerminalAttachmentAdmissionCoordinator {
     readonly protocols: readonly string[];
     readonly origin: string | null | undefined;
     readonly hostClientId?: string | undefined;
+    readonly device?: DeviceGrant | null;
   }): TerminalAttachmentUpgradeDecision {
     if (this.#shuttingDown) {
       return { accepted: false, code: "daemon-shutting-down", httpStatus: 503 };
@@ -599,6 +614,7 @@ export class TerminalAttachmentAdmissionCoordinator {
     } catch {
       return { accepted: false, code: "invalid-origin", httpStatus: 403 };
     }
+    const device = input.device ?? null;
     const hostClientId = input.hostClientId
       ? BindingIdSchemaZ.safeParse(input.hostClientId).data
       : undefined;
@@ -609,6 +625,7 @@ export class TerminalAttachmentAdmissionCoordinator {
       ![...this.#pending.values()].some(
         (pending) =>
           pending.origin === origin &&
+          pending.device === device &&
           (!hostClientId || pending.descriptor.hostClientId === hostClientId),
       )
     ) {
@@ -620,6 +637,7 @@ export class TerminalAttachmentAdmissionCoordinator {
     const admission = new PreAuthAdmission({
       origin,
       hostClientId: hostClientId ?? null,
+      device,
       timeoutMs: this.#redemptionTimeoutMs,
       processingTimeoutMs: this.#redemptionProcessingTimeoutMs,
       schedule: this.#schedule,
@@ -695,6 +713,8 @@ export class TerminalAttachmentAdmissionCoordinator {
       if (
         !pending ||
         pending.origin !== admission.origin ||
+        pending.device !== admission.device ||
+        pending.device?.ended === true ||
         (admission.hostClientId !== null &&
           pending.descriptor.hostClientId !== admission.hostClientId) ||
         pending.requestId !== frame.requestId
@@ -822,6 +842,12 @@ export class TerminalAttachmentAdmissionCoordinator {
         this.#liveReservations -= 1;
         this.#live.add(live);
         admission.promote();
+        // Closes when the device's rights end. Kept until the connection retires.
+        if (pending.device)
+          this.#deviceHolds.set(
+            live,
+            pending.device.hold(() => live.close(1008, "device-access-ended")),
+          );
         live.start();
         return live;
       } catch (error) {
@@ -868,6 +894,8 @@ export class TerminalAttachmentAdmissionCoordinator {
     this.#pending.delete(pending.leaseId);
     pending.cancelExpiry?.();
     pending.cancelExpiry = null;
+    pending.releaseDevice?.();
+    pending.releaseDevice = null;
     pending.ticketDigest.fill(0);
   }
 
@@ -889,6 +917,7 @@ export class TerminalAttachmentAdmissionCoordinator {
 
   #trackRetiringRelease(connection: TerminalAttachmentLiveConnection): void {
     this.#live.delete(connection);
+    this.#deviceHolds.get(connection)?.();
     const release = connection.waitForRelease();
     this.#retiringReleases.add(release);
     void release.then(
@@ -910,6 +939,7 @@ export class TerminalAttachmentAdmissionCoordinator {
 interface PreAuthAdmissionOptions {
   readonly origin: string;
   readonly hostClientId: string | null;
+  readonly device: DeviceGrant | null;
   readonly timeoutMs: number;
   readonly processingTimeoutMs: number;
   readonly schedule: (callback: () => void, delayMs: number) => () => void;
@@ -924,6 +954,7 @@ interface PreAuthAdmissionOptions {
 class PreAuthAdmission implements TerminalAttachmentPreAuthAdmission {
   readonly origin: string;
   readonly hostClientId: string | null;
+  readonly device: DeviceGrant | null;
   readonly #onRelease: PreAuthAdmissionOptions["onRelease"];
   readonly #onRedeem: PreAuthAdmissionOptions["onRedeem"];
   readonly #schedule: PreAuthAdmissionOptions["schedule"];
@@ -938,6 +969,7 @@ class PreAuthAdmission implements TerminalAttachmentPreAuthAdmission {
   constructor(options: PreAuthAdmissionOptions) {
     this.origin = options.origin;
     this.hostClientId = options.hostClientId;
+    this.device = options.device;
     this.#onRelease = options.onRelease;
     this.#onRedeem = options.onRedeem;
     this.#schedule = options.schedule;
@@ -949,7 +981,7 @@ class PreAuthAdmission implements TerminalAttachmentPreAuthAdmission {
   }
 
   isOpen(): boolean {
-    return this.#open && !this.#promoted;
+    return this.#open && !this.#promoted && this.device?.ended !== true;
   }
 
   bind(socket: DirectTerminalSocket): void {

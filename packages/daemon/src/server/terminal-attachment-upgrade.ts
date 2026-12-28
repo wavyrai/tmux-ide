@@ -1,6 +1,8 @@
 import type { Server } from "node:http";
 import type { Socket } from "node:net";
 import { WebSocketServer } from "ws";
+import type { DeviceGrant } from "../command-center/device-access.ts";
+import { onUpgrade } from "./upgrade-routes.ts";
 import { TERMINAL_ATTACHMENT_MAX_INPUT_WIRE_BYTES } from "@tmux-ide/contracts/terminal-attachment-stream";
 import {
   TERMINAL_ATTACHMENT_REDEEM_PATH,
@@ -87,10 +89,10 @@ export function attachTerminalAttachmentWebSocket(
     request: import("node:http").IncomingMessage,
     socket: Socket,
     head: Buffer,
+    device: DeviceGrant | null,
   ): void => {
     const rawPath = request.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
-    if (!pathname.startsWith("/v1/terminal/attachments/")) return;
     if (pathname !== TERMINAL_ATTACHMENT_REDEEM_PATH) {
       rejectUpgrade(socket, 404);
       return;
@@ -119,6 +121,7 @@ export function attachTerminalAttachmentWebSocket(
       path: rawPath,
       protocols: protocols(protocolHeaders[0]),
       origin: originHeaders[0],
+      device,
       ...(hostClientHeaders[0] ? { hostClientId: hostClientHeaders[0] } : {}),
     });
     if (!decision.accepted) {
@@ -142,10 +145,15 @@ export function attachTerminalAttachmentWebSocket(
     }
   };
 
-  server.on("upgrade", upgrade);
+  const stopListening = onUpgrade(
+    server,
+    "terminal-attachment",
+    (pathname) => pathname.startsWith("/v1/terminal/attachments/"),
+    upgrade,
+  );
   return {
     close: async () => {
-      server.off("upgrade", upgrade);
+      stopListening();
       await coordinator(false)?.shutdown();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     },

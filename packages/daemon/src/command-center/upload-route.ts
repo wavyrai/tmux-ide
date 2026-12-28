@@ -11,7 +11,7 @@ import {
   type UploadResponse,
 } from "@tmux-ide/contracts";
 import { stateHome } from "../lib/state-home.ts";
-import { ownerBearerMatches } from "./owner-authority.ts";
+import { requestHasAuthority } from "./owner-authority.ts";
 
 export interface UploadRouteOptions {
   readonly ownerToken: string | null;
@@ -108,7 +108,7 @@ export function mountUploadRoute(app: Hono, options: UploadRouteOptions): { avai
     c.header("Cache-Control", "no-store");
     if (!options.ownerToken) return c.text("Uploads are unavailable", 503);
     const authorizations = headerValues(c, "authorization");
-    if (authorizations.length !== 1 || !ownerBearerMatches(authorizations[0], options.ownerToken))
+    if (authorizations.length !== 1 || !requestHasAuthority(c, options.ownerToken))
       return c.text("Uploads require owner authority", 401);
 
     const extensions = headerValues(c, extensionHeader);

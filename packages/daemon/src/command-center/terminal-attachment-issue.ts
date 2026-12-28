@@ -20,14 +20,18 @@ import {
   type DirectTerminalAttachmentDescriptor,
 } from "../terminal/attachments/direct-websocket.ts";
 import { SemanticPaneCatalogError } from "../terminal/attachments/semantic-pane-catalog.ts";
-import { decideOwnerAuthority } from "./owner-authority.ts";
+import type { DeviceGrant } from "./device-access.ts";
+import { decideRequestAuthority, deviceOf } from "./owner-authority.ts";
 
 const MAX_ISSUE_REQUEST_BYTES = 16 * 1024;
 
 export interface TerminalAttachmentIssueBackend {
   issue(
     request: TerminalAttachRequest,
-    context: AttachmentIssueContext & { readonly rendererOrigin: string },
+    context: AttachmentIssueContext & {
+      readonly rendererOrigin: string;
+      readonly device?: DeviceGrant;
+    },
   ): Promise<DirectTerminalAttachmentDescriptor>;
 }
 
@@ -187,11 +191,7 @@ export function mountTerminalAttachmentIssueRoute(
     if (new URL(request.url).search.length > 0) return invalid();
     // Owner-only; ownerless rejects, because this route answers a typed issue
     // envelope rather than a status code and must never leak which half failed.
-    const owner = decideOwnerAuthority(
-      request.headers.get("Authorization"),
-      options.ownerToken,
-      "reject",
-    );
+    const owner = decideRequestAuthority(c, options.ownerToken, "reject");
     if (owner.kind !== "authorized") {
       return response(issueError("invalid-request", "Terminal attachment request was rejected."));
     }
@@ -235,12 +235,14 @@ export function mountTerminalAttachmentIssueRoute(
       return response(issueError("workspace-not-found", "The requested workspace is unavailable."));
     }
 
+    const device = deviceOf(c);
     try {
       const descriptor = await options.backend.issue(parsed.data.attachment, {
         requestId: parsed.data.requestId,
         projectIdentity: workspace.name,
         rendererOrigin: origin,
         hostClientId,
+        ...(device && { device }),
       });
       return response({
         status: "issued",

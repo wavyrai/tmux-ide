@@ -1,6 +1,5 @@
 import type { LocalImageOwner } from "../terminal/graphics/local-image-owner.ts";
-import type { Server, IncomingMessage } from "node:http";
-import type { Socket } from "node:net";
+import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tmuxServerPaneStreamPath, type TmuxServerScope } from "@tmux-ide/contracts";
@@ -15,6 +14,7 @@ import {
   type TmuxServerRegistration,
 } from "./tmux-server-owners.ts";
 import { paneStreamCloseForRetirement } from "../terminal/pane-stream/pane-stream-websocket.ts";
+import { onUnservedUpgrade } from "../server/upgrade-routes.ts";
 import { logger } from "./log.ts";
 import type { TrackTeardownStep } from "./daemon-stop-progress.ts";
 import {
@@ -286,11 +286,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
     await Promise.allSettled([owners.dispose(), retireDefault()]);
     throw error;
   }
-  const refuseUnknownScope = (request: IncomingMessage, socket: Socket) => {
-    const route = (request.url ?? "").split("?", 1)[0]!;
-    if (route.startsWith("/v2/tmux-servers/") && !pending.has(route))
-      socket.end("HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-  };
+  let stopRefusing: (() => void) | null = null;
   // Read routes no longer check liveness, so this does. While the adopted
   // default is the only server, its replacement belongs to the embedder's
   // restart adapter (tmuxAuthorityReplaced), which rebuilds the generation.
@@ -339,7 +335,11 @@ export async function createEmbeddedTmuxServerOwners(options: {
     attach(server: Server) {
       if (httpServer) throw new Error("Server owner transport already attached");
       httpServer = server;
-      server.on("upgrade", refuseUnknownScope);
+      stopRefusing = onUnservedUpgrade(
+        server,
+        (pathname) => pathname.startsWith("/v2/tmux-servers/") && !pending.has(pathname),
+        "HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+      );
       server.setMaxListeners(
         Math.max(
           server.getMaxListeners(),
@@ -357,7 +357,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
     async dispose(retirement: "shutdown" | "generation-restart" = "shutdown") {
       clearInterval(sweepTimer);
       socketWatch.close();
-      httpServer?.off("upgrade", refuseUnknownScope);
+      stopRefusing?.();
       await owners.dispose(retirement);
     },
     /** Legacy default routes remain bound to their original authority; never retarget. */
