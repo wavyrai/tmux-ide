@@ -141,7 +141,7 @@ it.skipIf(!binary)(
       const identity = () =>
         run("list-panes", "-a", "-F", "#{pid}|#{start_time}|#{session_id}|#{pane_id}|#{pane_pid}");
       before = identity();
-      const probe = runResult("capture-pane", "-p", "-R", "-S", "-", "-t", "tabs:bad");
+      const probe = runResult("capture-pane", "-p", "-V", "-R", "-S", "-", "-t", "tabs:bad");
       expect(probe.status === 0).toBe(expectedNative === "1");
       await qualifyStockTabWire({
         binary: binary!,

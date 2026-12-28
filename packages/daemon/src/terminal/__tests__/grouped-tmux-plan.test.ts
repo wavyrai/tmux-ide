@@ -70,7 +70,7 @@ describe("grouped tmux attachment planner", () => {
         plan.identity.markerValue,
         "link-window",
         "$12:@34",
-        "unlink-window",
+        `unlink-window -k -t ${view}:`,
       ]),
     });
     expect(plan.create.command.argv.slice(0, 3)).toEqual(["new-session", "-d", "-s"]);

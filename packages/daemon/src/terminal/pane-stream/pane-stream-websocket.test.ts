@@ -2376,6 +2376,22 @@ describe("PaneStreamAdmissionCoordinator", () => {
       });
     }
 
+    // A code that apps don't know goes out as one that they do.
+    h.submitIntent.mockRejectedValueOnce(new WorkspaceMultiplexerError("mutation_failed"));
+    socket.message({
+      type: "semantic-intent",
+      operationId: "00000000-0000-4000-8000-000000000072",
+      intent: {
+        verb: "workspace.pane.select",
+        workspaceName: "workspace.alpha",
+        semanticPaneId: "pane.editor",
+      },
+    });
+    await vi.waitFor(() => expect(socket.framesOfType("semantic-intent-ack")).toHaveLength(8));
+    expect(socket.framesOfType("semantic-intent-ack")[7]).toMatchObject({
+      outcome: { status: "rejected", code: "stream-unavailable" },
+    });
+
     // Apps close the whole connection on an answer that the contract doesn't allow.
     for (const frame of socket.framesOfType("semantic-intent-ack"))
       expect(PaneStreamServerFrameSchemaZ.safeParse(frame).error).toBeUndefined();

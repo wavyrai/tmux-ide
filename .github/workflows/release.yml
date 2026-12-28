@@ -146,6 +146,16 @@ jobs:
           export TMUX_IDE_REQUIRE_NATIVE_CAPABILITIES=1
           export PATH="$bundle:$PATH"
           pnpm test:tmux-boundary 2>&1 | tee "$proof/boundary.log"
+      # About half a minute a round, nearly all of it fixed waits.
+      - name: Check that a flood can't end the bundled tmux server
+        timeout-minutes: 8
+        shell: bash
+        env:
+          PROOF: ${{ steps.tmux_boundary.outputs.evidence }}
+        run: |
+          set -euo pipefail
+          bundle="$PWD/packages/daemon/dist/native/tmux/$(node -p 'process.platform + "-" + process.arch')"
+          python3 native/tmux/tests/control-flood-lifecycle.py "$bundle/tmux" 3 2>&1 | tee "$PROOF/control-flood.log"
       - name: Qualify native split ownership and bridge gestures
         timeout-minutes: 15
         shell: bash

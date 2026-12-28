@@ -3751,8 +3751,10 @@ export class SessionChannel {
       // A floating pane that opens takes the focus, and tmux 3.8 leaves it out
       // of the layout: this is the only notice that names it. Without a read
       // it stayed unknown until tmux's next sampled subscription, up to a
-      // second later.
-      if (!this.panesByRuntime.has(change.paneId)) this.scheduleSync();
+      // second later. tmux also names panes of other sessions' windows here;
+      // those are never read into this mirror, so they would ask every time.
+      if (this.windowsByRuntime.has(change.windowId) && !this.panesByRuntime.has(change.paneId))
+        this.scheduleSync();
       return;
     }
     if (name === "session-window-changed") {

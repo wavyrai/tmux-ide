@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   CanonicalTerminalReplicaUpdate,
   TerminalReplicaDeliveryMetadata,
@@ -450,7 +450,14 @@ describe("OpenTUI workspace terminal fast lane", () => {
     }
   });
 
+  // The limit is long because this is computing, not waiting: the time is fake,
+  // but the sampler keeps up to 512 timers (its own limit), and the fake clock
+  // searches all of them for each one it runs. That is a second on a free
+  // machine, and several on a busy one.
   it("resets pre-arm lateness once and retains post-arm peaks across sibling endpoints", async () => {
+    // Undone when the test ends in any way. After a timeout a `finally` would run
+    // late or never, and the next test could not install its own observer.
+    onTestFinished(() => void vi.useRealTimers());
     vi.useFakeTimers();
     const samples: Array<Record<string, unknown>> = [];
     const uninstall = installTuiPerformanceEventSink({
@@ -459,6 +466,7 @@ describe("OpenTUI workspace terminal fast lane", () => {
       terminalDelivery: vi.fn(),
       terminalResourceSample: (event) => samples.push(event),
     });
+    onTestFinished(uninstall);
     const client = {
       getSnapshot: () => ({
         target: { workspaceName: "workspace", daemon: { instanceId: GENERATION } },
@@ -477,158 +485,151 @@ describe("OpenTUI workspace terminal fast lane", () => {
       external: 10,
       arrayBuffers: 5,
     });
-    let now: ReturnType<typeof vi.spyOn> | null = null;
-    try {
-      const fastLane = createOpenTuiWorkspaceTerminalFastLane(client, "opentui:test");
-      now = vi.spyOn(performance, "now").mockReturnValue(6_000);
-      await vi.advanceTimersByTimeAsync(16);
-      const settledCounters = fastLane.lane.counters();
-      const counters = vi
-        .spyOn(fastLane.lane, "counters")
-        .mockReturnValueOnce(settledCounters)
-        .mockReturnValueOnce({
-          ...settledCounters,
-          inputPending: 1,
-          inputInFlight: 1,
-          inputPendingBytes: 8,
-        })
-        .mockReturnValue(settledCounters);
-      memory
-        .mockReturnValueOnce({
-          rss: 100,
-          heapTotal: 90,
-          heapUsed: 80,
-          external: 10,
-          arrayBuffers: 5,
-        })
-        .mockReturnValueOnce({
-          rss: 1_073_741_825,
-          heapTotal: 536_870_914,
-          heapUsed: 536_870_913,
-          external: 10,
-          arrayBuffers: 5,
-        })
-        .mockReturnValue({
-          rss: 100,
-          heapTotal: 90,
-          heapUsed: 80,
-          external: 10,
-          arrayBuffers: 5,
-        });
-      const fence = (revision: number, semanticPaneId: string) =>
-        fastLane.resourceSampler?.afterFence({
-          processId: "opentui:1",
-          clockId: "opentui-performance-now",
-          clockKind: "performance-now",
-          semanticPaneId,
-          generation: GENERATION,
-          incarnation: `${GENERATION}:0`,
-          revision,
-          stateHash: revision.toString(16).padStart(16, "0"),
-          cols: 132,
-          rows: 41,
-          sourceEpoch: 1,
-          viewportCols: 132,
-          viewportRows: 40,
-          acceptedUpdateType: "terminal.patch",
-          acceptedRevision: revision,
-          rendererEpoch: 1,
-        });
-      fence(1, "pane.baseline");
-      await vi.advanceTimersByTimeAsync(60);
-      expect(samples[0]).toMatchObject({
-        resourceEpochArmed: true,
-        eventLoopDelayMicros: 0,
-        eventLoopDelayPeakMicros: 0,
-        eventLoopDelayPeakSource: "endpoint",
+    onTestFinished(() => memory.mockRestore());
+    const fastLane = createOpenTuiWorkspaceTerminalFastLane(client, "opentui:test");
+    const now = vi.spyOn(performance, "now").mockReturnValue(6_000);
+    onTestFinished(() => now.mockRestore());
+    await vi.advanceTimersByTimeAsync(16);
+    const settledCounters = fastLane.lane.counters();
+    const counters = vi
+      .spyOn(fastLane.lane, "counters")
+      .mockReturnValueOnce(settledCounters)
+      .mockReturnValueOnce({
+        ...settledCounters,
+        inputPending: 1,
+        inputInFlight: 1,
+        inputPendingBytes: 8,
+      })
+      .mockReturnValue(settledCounters);
+    memory
+      .mockReturnValueOnce({
+        rss: 100,
+        heapTotal: 90,
+        heapUsed: 80,
+        external: 10,
+        arrayBuffers: 5,
+      })
+      .mockReturnValueOnce({
+        rss: 1_073_741_825,
+        heapTotal: 536_870_914,
+        heapUsed: 536_870_913,
+        external: 10,
+        arrayBuffers: 5,
+      })
+      .mockReturnValue({
+        rss: 100,
+        heapTotal: 90,
+        heapUsed: 80,
+        external: 10,
+        arrayBuffers: 5,
       });
-      expect(samples[0]?.resourceEpochIdentity).toMatchObject({
-        semanticPaneId: "pane.baseline",
-        revision: 1,
+    const fence = (revision: number, semanticPaneId: string) =>
+      fastLane.resourceSampler?.afterFence({
+        processId: "opentui:1",
+        clockId: "opentui-performance-now",
+        clockKind: "performance-now",
+        semanticPaneId,
+        generation: GENERATION,
+        incarnation: `${GENERATION}:0`,
+        revision,
+        stateHash: revision.toString(16).padStart(16, "0"),
+        cols: 132,
+        rows: 41,
+        sourceEpoch: 1,
+        viewportCols: 132,
+        viewportRows: 40,
+        acceptedUpdateType: "terminal.patch",
+        acceptedRevision: revision,
+        rendererEpoch: 1,
       });
-      now.mockReturnValue(6_076);
-      await vi.advanceTimersByTimeAsync(16);
-      for (let revision = 2; revision <= 24; revision += 1) {
-        fence(revision, revision === 2 ? "pane.sibling" : "pane.target");
-      }
-      await vi.advanceTimersByTimeAsync(60);
-      expect(samples).toHaveLength(24);
-      expect(
-        samples.every(
-          ({ resourceEpochArmed, resourceEpochIdentity }) =>
-            resourceEpochArmed === true &&
-            (resourceEpochIdentity as { semanticPaneId?: string; revision?: number })
-              ?.semanticPaneId === "pane.baseline" &&
-            (resourceEpochIdentity as { semanticPaneId?: string; revision?: number })?.revision ===
-              1,
-        ),
-      ).toBe(true);
-      expect(samples.every(({ operation }) => operation === "post-fence")).toBe(true);
-      expect(samples.map(({ ordinal }) => ordinal)).toEqual(
-        Array.from({ length: 24 }, (_, index) => index + 1),
-      );
-      expect(samples[0]?.eventLoopDelayPeakMicros).toBe(0);
-      expect(
-        samples
-          .slice(1)
-          .every(
-            ({ eventLoopDelayPeakMicros, eventLoopDelayPeakSource }) =>
-              eventLoopDelayPeakMicros === 60_000 && eventLoopDelayPeakSource === "heartbeat",
-          ),
-      ).toBe(true);
-      expect(samples[1]).toMatchObject({
-        heartbeatPeakExpectedAtMicros: 6_016_000,
-        heartbeatPeakActualAtMicros: 6_076_000,
-        heartbeatPeakWallLatenessMicros: 0,
-        heartbeatPeakPhase: "terminal-runtime",
-        heartbeatPeakRevision: 1,
-        heartbeatPeakStateHash: "0000000000000001",
-      });
-      expect(Number.isSafeInteger(samples[1]?.heartbeatPeakCpuUserMicros)).toBe(true);
-      expect(Number.isSafeInteger(samples[1]?.heartbeatPeakCpuSystemMicros)).toBe(true);
-      expect(
-        samples
-          .slice(1)
-          .every(
-            ({ heartbeatPeakExpectedAtMicros, heartbeatPeakActualAtMicros }) =>
-              heartbeatPeakActualAtMicros - heartbeatPeakExpectedAtMicros === 60_000,
-          ),
-      ).toBe(true);
-      expect(samples[2]).toMatchObject({
-        semanticPaneId: "pane.target",
-        rssBytes: 100,
-        rssPeakBytes: 1_073_741_825,
-        heapUsedBytes: 80,
-        heapUsedPeakBytes: 536_870_913,
-        inputPending: 0,
-        inputPendingPeak: 1,
-        inputInFlightPeak: 1,
-        inputPendingBytesPeak: 8,
-      });
-      // Completed samples must not exhaust the lifetime of a long-running
-      // renderer. Only concurrent diagnostic work should consume the budget.
-      for (let revision = 25; revision <= 514; revision += 1) {
-        fence(revision, "pane.target");
-        await vi.advanceTimersByTimeAsync(60);
-      }
-      expect(samples).toHaveLength(514);
-      expect(samples.at(-1)).toMatchObject({ revision: 514, ordinal: 514 });
-      // A producer flood is still bounded and makes dropped evidence explicit.
-      for (let revision = 515; revision < 1515; revision += 1) fence(revision, "pane.target");
-      expect(vi.getTimerCount()).toBeLessThanOrEqual(522);
-      await vi.advanceTimersByTimeAsync(60);
-      expect(samples).toHaveLength(1026);
-      expect(samples.at(-1)).toMatchObject({ resourceSamplingFailureCount: 488 });
-      fastLane.dispose();
-      expect(vi.getTimerCount()).toBe(0);
-      counters.mockRestore();
-    } finally {
-      now?.mockRestore();
-      memory.mockRestore();
-      uninstall();
-      vi.useRealTimers();
+    fence(1, "pane.baseline");
+    await vi.advanceTimersByTimeAsync(60);
+    expect(samples[0]).toMatchObject({
+      resourceEpochArmed: true,
+      eventLoopDelayMicros: 0,
+      eventLoopDelayPeakMicros: 0,
+      eventLoopDelayPeakSource: "endpoint",
+    });
+    expect(samples[0]?.resourceEpochIdentity).toMatchObject({
+      semanticPaneId: "pane.baseline",
+      revision: 1,
+    });
+    now.mockReturnValue(6_076);
+    await vi.advanceTimersByTimeAsync(16);
+    for (let revision = 2; revision <= 24; revision += 1) {
+      fence(revision, revision === 2 ? "pane.sibling" : "pane.target");
     }
-  });
+    await vi.advanceTimersByTimeAsync(60);
+    expect(samples).toHaveLength(24);
+    expect(
+      samples.every(
+        ({ resourceEpochArmed, resourceEpochIdentity }) =>
+          resourceEpochArmed === true &&
+          (resourceEpochIdentity as { semanticPaneId?: string; revision?: number })
+            ?.semanticPaneId === "pane.baseline" &&
+          (resourceEpochIdentity as { semanticPaneId?: string; revision?: number })?.revision === 1,
+      ),
+    ).toBe(true);
+    expect(samples.every(({ operation }) => operation === "post-fence")).toBe(true);
+    expect(samples.map(({ ordinal }) => ordinal)).toEqual(
+      Array.from({ length: 24 }, (_, index) => index + 1),
+    );
+    expect(samples[0]?.eventLoopDelayPeakMicros).toBe(0);
+    expect(
+      samples
+        .slice(1)
+        .every(
+          ({ eventLoopDelayPeakMicros, eventLoopDelayPeakSource }) =>
+            eventLoopDelayPeakMicros === 60_000 && eventLoopDelayPeakSource === "heartbeat",
+        ),
+    ).toBe(true);
+    expect(samples[1]).toMatchObject({
+      heartbeatPeakExpectedAtMicros: 6_016_000,
+      heartbeatPeakActualAtMicros: 6_076_000,
+      heartbeatPeakWallLatenessMicros: 0,
+      heartbeatPeakPhase: "terminal-runtime",
+      heartbeatPeakRevision: 1,
+      heartbeatPeakStateHash: "0000000000000001",
+    });
+    expect(Number.isSafeInteger(samples[1]?.heartbeatPeakCpuUserMicros)).toBe(true);
+    expect(Number.isSafeInteger(samples[1]?.heartbeatPeakCpuSystemMicros)).toBe(true);
+    expect(
+      samples
+        .slice(1)
+        .every(
+          ({ heartbeatPeakExpectedAtMicros, heartbeatPeakActualAtMicros }) =>
+            heartbeatPeakActualAtMicros - heartbeatPeakExpectedAtMicros === 60_000,
+        ),
+    ).toBe(true);
+    expect(samples[2]).toMatchObject({
+      semanticPaneId: "pane.target",
+      rssBytes: 100,
+      rssPeakBytes: 1_073_741_825,
+      heapUsedBytes: 80,
+      heapUsedPeakBytes: 536_870_913,
+      inputPending: 0,
+      inputPendingPeak: 1,
+      inputInFlightPeak: 1,
+      inputPendingBytesPeak: 8,
+    });
+    // Completed samples must not exhaust the lifetime of a long-running
+    // renderer. Only concurrent diagnostic work should consume the budget.
+    for (let revision = 25; revision <= 514; revision += 1) {
+      fence(revision, "pane.target");
+      await vi.advanceTimersByTimeAsync(60);
+    }
+    expect(samples).toHaveLength(514);
+    expect(samples.at(-1)).toMatchObject({ revision: 514, ordinal: 514 });
+    // A producer flood is still bounded and makes dropped evidence explicit.
+    for (let revision = 515; revision < 1515; revision += 1) fence(revision, "pane.target");
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(522);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(samples).toHaveLength(1026);
+    expect(samples.at(-1)).toMatchObject({ resourceSamplingFailureCount: 488 });
+    fastLane.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+    counters.mockRestore();
+  }, 30_000);
 
   it("publishes an explicit zero queue snapshot before the fresh lane can accept input", () => {
     const terminalInputQueueState = vi.fn();

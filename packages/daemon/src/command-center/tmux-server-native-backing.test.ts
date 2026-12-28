@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { mountTmuxServerNativeBackingRoute } from "./tmux-server-native-backing.ts";
+import { standInRequest } from "../../test-support/stand-in-request.ts";
 import { TmuxServerScopeError, type TmuxServerOwners } from "../lib/tmux-server-owners.ts";
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 const generation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -40,7 +41,13 @@ describe("scoped native backing", () => {
     expect((await app.request(path(a))).status).toBe(401);
     expect(captureA).not.toHaveBeenCalled();
     expect(
-      (await app.request(path(b), { headers: { Authorization: "Bearer owner" } })).status,
+      (
+        await app.request(
+          standInRequest(`http://127.0.0.1${path(b)}`, {
+            headers: { Authorization: "Bearer owner" },
+          }),
+        )
+      ).status,
     ).toBe(409);
     expect(captureA).not.toHaveBeenCalled();
     expect(captureB).toHaveBeenCalledWith("same", "pane.same", {

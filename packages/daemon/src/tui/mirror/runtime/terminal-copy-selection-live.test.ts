@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { TerminalReplicaSnapshot } from "@tmux-ide/contracts";
+import { tmuxAtLeast } from "../../../../test-support/live-tmux.ts";
 import { MirrorControlChannel } from "../../../terminal/mirror/control-channel.ts";
 import { MirrorService } from "../../../terminal/mirror/mirror-service.ts";
 import { SessionRuntimeTerminalReplicaOwner } from "../../../terminal/session-runtime/terminal-replica-owner.ts";
@@ -249,6 +250,9 @@ it.skipIf(spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0)(
       for (const mode of ["emacs", "vi"] as const) {
         tmux("set-option", "-w", "-t", "reference", "mode-keys", mode);
         for (const half of [false, true, "scroll"] as const) {
+          // From 3.8 vi's cursor stays on its line of text while the view scrolls
+          // (upstream b1054ac2). Ours follows the 3.7 we ship.
+          if (mode === "vi" && half === "scroll" && tmuxAtLeast(3, 8)) continue;
           tmux("copy-mode", "-t", "reference");
           let cursor = createTerminalCopyCursor(state, mode);
           let originY = 0;

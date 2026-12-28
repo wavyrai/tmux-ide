@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { CanonicalTerminalReplicaUpdate, TerminalReplicaSnapshot } from "@tmux-ide/contracts";
 import { createTerminalFastLane } from "@tmux-ide/daemon-client/terminal-fast-lane";
+import { tmuxAtLeast } from "../../../../test-support/live-tmux.ts";
 import { TerminalFastLaneRendererAdapter } from "./terminal-fast-lane-renderer-adapter.ts";
 import { applyTerminalReplicaPatch } from "@tmux-ide/core";
 import { createTerminalScrollback } from "../workspace/terminal-scrollback.ts";
@@ -77,7 +78,9 @@ const nativeCapabilities = (() => {
     return {
       captureModes: modes.status === 0 && /^\d+\|\d+\|\d+\|\d+\|\d+$/u.test(modes.stdout.trim()),
       frozenCopy: command("capture-pane", "-p", "-M", "-L", "-S", "-", "-t", "probe").status === 0,
-      physicalGrid: command("capture-pane", "-p", "-R", "-S", "-", "-t", "probe").status === 0,
+      // -V first: tmux 3.8 has a -R of its own that prints text, not our grid.
+      physicalGrid:
+        command("capture-pane", "-p", "-V", "-R", "-S", "-", "-t", "probe").status === 0,
     };
   } finally {
     command("kill-server");
@@ -1885,7 +1888,7 @@ describe.skipIf(!available)("native history reader continuity", () => {
                 let physical: string | null = null;
                 if (width === 8) {
                   try {
-                    physical = tmux("capture-pane", "-p", "-R", "-S", "-", "-t", target);
+                    physical = tmux("capture-pane", "-p", "-V", "-R", "-S", "-", "-t", target);
                   } catch {
                     // Stock tmux has no physical-grid export; retain its text oracle.
                   }
@@ -2016,7 +2019,13 @@ describe.skipIf(!available)("native wrapped selection", () => {
   }, 10000);
 });
 
-describe.skipIf(!available || !nativeCapabilities.frozenCopy)(
+// Before 3.8 tmux counted the second half of a wide character as a column when
+// its cell was stored compactly (upstream f9b4ce5f), so such a row broke one
+// column early. reflowNativeRows models that storage. The product uses it only
+// with its own build's native capture, so a later tmux has nothing to compare.
+const compactPaddingTakesAColumn = !tmuxAtLeast(3, 8);
+
+describe.skipIf(!available || !nativeCapabilities.frozenCopy || !compactPaddingTakesAColumn)(
   "native physical padding reflow",
   () => {
     it.each([false, true])(

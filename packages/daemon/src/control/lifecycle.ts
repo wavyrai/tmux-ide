@@ -24,6 +24,7 @@ import {
 } from "../tui/mirror/agent-lifecycle.ts";
 import { getManifests } from "../tui/detect/manifest-loader.ts";
 import { ControlVerbError } from "./dispatch.ts";
+import { respawnPaneHeld } from "../lib/respawn-pane-held.ts";
 import { tmuxTruecolorEnvironmentCommands } from "../lib/tmux-terminal-color.ts";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -162,6 +163,10 @@ export async function restartAgent(
     return { paneId, command, strategy: "relaunch" };
   }
   await clearAgentAuthority(paneId);
-  await tmuxTry(respawnArgs(paneId, command, live.path || null));
+  await respawnPaneHeld(
+    (args) => tmuxRun([...args]),
+    paneId,
+    respawnArgs(paneId, command, live.path || null),
+  ).catch(() => {});
   return { paneId, command, strategy: "respawn" };
 }
