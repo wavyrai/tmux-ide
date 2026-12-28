@@ -180,6 +180,18 @@ fn a_new_session_saves_the_name_that_is_typed(cx: &mut TestAppContext) {
         }
     }
 }
+/// The same without the pointer, as from the keyboard or the welcome.
+#[gpui::test]
+fn a_new_session_from_the_keyboard_saves_the_name_too(cx: &mut TestAppContext) {
+    let (view, cx, sent) = window(cx);
+    begin(&view, cx, Place::Home);
+    cx.simulate_input("release");
+    view.update_in(cx, |view, window, cx| {
+        view.open_local_session(view.browser_request, window, cx);
+    });
+    assert_eq!(renames(&sent), [("fleet-a".into(), "release".into())]);
+    assert!(view.read_with(cx, |view, _| view.creating_session()));
+}
 /// The field stands where the name stood, and the agent beside it stays.
 #[gpui::test]
 fn the_field_leaves_the_agents_in_sight(cx: &mut TestAppContext) {

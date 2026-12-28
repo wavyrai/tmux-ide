@@ -22,6 +22,8 @@ const RETRY_CAP: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(super) struct Gate {
     pub(super) offer: Option<(String, LocalSessionProof)>,
+    /// A click on the offer that waits until the loop is free.
+    clicked: Option<(u64, String)>,
     question: Option<Question>,
     /// Questions that failed in a row.
     failures: u32,
@@ -307,12 +309,13 @@ impl Local {
         request: u64,
         action: String,
     ) -> Result<(), Error> {
-        if request != self.state.request
-            || !self.foreground
+        if request != self.state.request {
+            return Ok(());
+        }
+        if !self.foreground
             || self.machine_id != "local"
             || self.state.surface != Surface::Home
             || self.state.home_phase != HomePhase::Live
-            || !matches!(self.stage, None | Some(Stage::Machines { change: None }))
             || self.uncertain_create.is_some()
             || self
                 .local_creation
@@ -320,6 +323,10 @@ impl Local {
                 .as_ref()
                 .is_none_or(|(token, _)| token != &action)
         {
+            return self.first_click_refused();
+        }
+        if !matches!(self.stage, None | Some(Stage::Machines { change: None })) {
+            self.local_creation.clicked = Some((request, action));
             return Ok(());
         }
         // A read-only registry refresh must not swallow a valid foreground click.
@@ -341,6 +348,28 @@ impl Local {
             name: herdr_client::tmux_daemon::memorable_session_name(),
         });
         self.publish()
+    }
+    /// Nothing comes of the click. The window waits for an answer to the offer
+    /// it took, so what still holds is offered anew.
+    fn first_click_refused(&mut self) -> Result<(), Error> {
+        if let Some((token, _)) = &mut self.local_creation.offer {
+            *token = uuid::Uuid::new_v4().to_string();
+            self.state.local_session_create = Some(local_session::Capability {
+                action: token.clone(),
+            });
+        }
+        self.publish()
+    }
+    /// A click on a first session, here or on another machine, that came
+    /// while the loop had something else to do.
+    pub(super) fn first_click_tick(&mut self) -> Result<(), Error> {
+        if self.stage.is_some() {
+            return Ok(());
+        }
+        if let Some((request, action)) = self.local_creation.clicked.take() {
+            self.create_local_session(request, action)?;
+        }
+        self.remote_click_tick()
     }
     pub(super) fn local_creation_failed(
         &mut self,

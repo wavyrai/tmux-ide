@@ -758,6 +758,7 @@ impl Local {
         self.start_waiting_history();
         self.rename_tick()?;
         self.start_waiting_session();
+        self.first_click_tick()?;
         if let Some(response) = self.split.poll(self.active.as_ref())? {
             self.emit(Incoming::Split(response))?;
         }

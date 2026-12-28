@@ -540,3 +540,38 @@ fn another_machine_starts_without_the_last_ones_words() {
         .unwrap();
     assert!(home.shown().is_none());
 }
+/// A click while something else runs is kept until that is done, and Home
+/// says so meanwhile. One that nothing comes of is answered.
+#[test]
+fn a_click_is_never_lost() {
+    for leaves in [false, true] {
+        let mut home = Home::new();
+        let action = home.new_action();
+        home.local.stage = Some(Stage::Machines {
+            change: Some((
+                herdr_client::tmux_daemon::SavedMachineRegistry {
+                    version: 1,
+                    machines: Vec::new(),
+                },
+                herdr_client::tmux_daemon::MachineChange::Disable { id: "x".into() },
+            )),
+        });
+        home.click(action, false);
+        let shown = home.shown().unwrap();
+        assert!(shown.busy && shown.next.is_none());
+        home.local.first_click_tick().unwrap();
+        assert!(matches!(home.local.stage, Some(Stage::Machines { .. })));
+        if leaves {
+            presence(&mut home.local, false);
+        }
+        home.local.stage = None;
+        home.local.first_click_tick().unwrap();
+        let sent = matches!(home.local.stage, Some(Stage::RemoteCreate(_)));
+        assert_eq!(sent, !leaves);
+        assert_eq!(home.shown().is_some_and(|shown| shown.busy), sent);
+    }
+    let mut home = Home::new();
+    home.new_action();
+    home.click("old".into(), false);
+    assert!(home.events.try_iter().count() > 0, "no answer");
+}

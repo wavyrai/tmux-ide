@@ -382,6 +382,38 @@ fn only_the_window_in_front_creates_a_session() {
     }
 }
 
+/// A click while something else runs is kept until that is done, and one that
+/// nothing comes of is answered: the window says "Creating…" until then.
+#[test]
+fn a_click_on_the_first_session_is_never_lost() {
+    let offer = |events: &mpsc::Receiver<Incoming>| {
+        (events.try_iter())
+            .filter_map(|event| match event {
+                Incoming::Catalog(state) => Some(state.local_session_create.map(|c| c.action)),
+                _ => None,
+            })
+            .last()
+            .flatten()
+    };
+    let (mut local, events) = fixture();
+    local.local_creation_proved(proof()).unwrap();
+    let action = offer(&events).unwrap();
+    local.stage = Some(Stage::Preferences { change: None });
+    local.create_local_session(0, action.clone()).unwrap();
+    local.first_click_tick().unwrap();
+    assert!(matches!(local.stage, Some(Stage::Preferences { .. })));
+    local.stage = None;
+    local.first_click_tick().unwrap();
+    assert!(matches!(local.stage, Some(Stage::LocalCreate { .. })));
+
+    let (mut local, events) = fixture();
+    local.local_creation_proved(proof()).unwrap();
+    let action = offer(&events).unwrap();
+    local.foreground = false;
+    local.create_local_session(0, action.clone()).unwrap();
+    assert_ne!(offer(&events).expect("no answer"), action);
+}
+
 /// A window that comes back does not wait out a failed question.
 #[test]
 fn coming_back_asks_a_failed_question_at_once() {
