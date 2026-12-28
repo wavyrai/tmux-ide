@@ -222,27 +222,13 @@ fn a_rename_goes_to_the_session_by_its_workspace() {
     let renamed = response(&serde_json::json!({
         "operationId": uuid::Uuid::new_v4().to_string(),
         "daemonInstanceId": server_scope().generation,
-        "workspaceName": "work",
+        "workspaceName": "work-2",
         "verb": "workspace.rename",
         "outcome": "applied",
         "scope": "session",
         "name": "my build",
     }));
-    let (done, requests) = against(vec![("/mutations", renamed.clone())], |client| {
-        client.rename_session(LIVE, Some("work"), "my build")
-    });
-    done.unwrap();
-    assert!(requests.contains(&format!("/mutations?liveSessionId={LIVE} ")));
-    assert_eq!(
-        body(&requests)["intent"],
-        serde_json::json!({
-            "verb": "workspace.rename",
-            "scope": "session",
-            "workspaceName": "work",
-            "name": "my build",
-        })
-    );
-    // Nobody opened it yet, so it has no workspace: opening it gives one.
+    // A session that nobody opened yet has no workspace: opening gives one.
     let scope = server_scope();
     let opened = response(&serde_json::json!({
         "version": 1,
@@ -252,10 +238,19 @@ fn a_rename_goes_to_the_session_by_its_workspace() {
     }));
     let (done, requests) = against(
         vec![("/open ", opened), ("/mutations", renamed)],
-        |client| client.rename_session(LIVE, None, "my build"),
+        |client| client.rename_session(LIVE, "my build"),
     );
     done.unwrap();
-    assert_eq!(body(&requests)["intent"]["workspaceName"], "work-2");
+    assert!(requests.contains(&format!("/mutations?liveSessionId={LIVE} ")));
+    assert_eq!(
+        body(&requests)["intent"],
+        serde_json::json!({
+            "verb": "workspace.rename",
+            "scope": "session",
+            "workspaceName": "work-2",
+            "name": "my build",
+        })
+    );
 }
 /// tmux writes a dot and a colon as something else, and the daemon would look
 /// for a session that isn't there.
@@ -263,7 +258,7 @@ fn a_rename_goes_to_the_session_by_its_workspace() {
 fn a_name_that_tmux_would_change_is_not_sent() {
     for name in ["", " a", "a ", "-a", "a.b", "a:b", "a\nb", &"x".repeat(81)] {
         assert!(!valid_session_name(name), "{name:?}");
-        let (done, _) = against(vec![], |c| c.rename_session(LIVE, Some("work"), name));
+        let (done, _) = against(vec![], |c| c.rename_session(LIVE, name));
         assert!(matches!(done, Err(Error::ActionInput)));
     }
     assert!(valid_session_name("Mijn build één"));

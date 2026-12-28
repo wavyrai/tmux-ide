@@ -127,7 +127,6 @@ pub enum CatalogAction {
     RenameSession {
         scope: ServerScope,
         live_session_id: String,
-        workspace_name: Option<String>,
         name: String,
     },
     Issue {
@@ -607,11 +606,10 @@ fn execute(
         }
         CatalogAction::RenameSession {
             live_session_id,
-            workspace_name,
             name,
             ..
         } => client
-            .rename_session(&live_session_id, workspace_name.as_deref(), &name)
+            .rename_session(&live_session_id, &name)
             .map(|()| CatalogResult::SessionRenamed),
         CatalogAction::Issue {
             selection,

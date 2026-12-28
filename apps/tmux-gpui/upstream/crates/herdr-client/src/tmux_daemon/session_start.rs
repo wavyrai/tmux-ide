@@ -64,21 +64,13 @@ impl ServerClient {
         created
     }
     /// Gives a session the name a person typed, in tmux as well.
-    pub fn rename_session(
-        &self,
-        live_session_id: &str,
-        workspace_name: Option<&str>,
-        name: &str,
-    ) -> Result<(), Error> {
+    pub fn rename_session(&self, live_session_id: &str, name: &str) -> Result<(), Error> {
         if !valid_name(name) {
             return Err(Error::ActionInput);
         }
-        // The daemon renames by workspace, and a session that nobody opened
-        // yet has none.
-        let workspace = match workspace_name {
-            Some(workspace) => workspace.to_owned(),
-            None => self.open_session(live_session_id)?,
-        };
+        // The daemon renames by workspace; a session that nobody opened yet
+        // gets its one here.
+        let workspace = self.open_session(live_session_id)?;
         let scope = self.scope();
         let operation_id = Uuid::new_v4();
         let body = serde_json::json!({
