@@ -7,7 +7,6 @@ All notable changes to this project will be documented in this file.
 Daemon and CLI:
 
 - `tmux-ide stop`, `restart`, `attach`, `send` and the other commands that take a session name reach only the session with exactly that name (#1176). Until now, `app` could reach `app2` when `app` wasn't running. `--session` of the worktree and sidebar commands no longer accepts a tmux id or a window.
-- Renaming a session while a window has it open no longer ends the daemon, and the session opens under its new name (#1170).
 - A pane that prints more than tmux-ide can read no longer stops for good when tmux pauses it without saying so (#1158). Seen with tmux 3.7c from other sources.
 - Text that ends with `;` arrives complete through `tmux-ide send` without a daemon and through the older HTTP routes; a text of only `;` is no longer refused (#1162). A pane `command` that ends in `\;` arrives as written.
 - `tmux-ide config set` and the commands that add or remove panes, rows and teams change the project they run in, also when the daemon was started in another folder (#1175).

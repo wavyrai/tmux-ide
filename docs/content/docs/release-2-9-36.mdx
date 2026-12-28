@@ -1,11 +1,12 @@
 ---
 title: tmux-ide 2.9.36
 metaTitle: "What's new in 2.9.36"
-description: "Commands reach only the session you name, a flooding pane no longer stops, and the daemon survives a renamed session."
+description: "Commands reach only the session you name, a flooding pane no longer stops, and text keeps its last semicolon."
 ---
 
-`2.9.36` is a small release with six fixes. Four of them can cost you work or a connection, so
-we recommend it to everyone. There is no new Mac app; 0.1.28 works with this version.
+`2.9.36` is a small release with five fixes. Without the first one, a command can end or type
+into the wrong session, so we recommend it to everyone. There is no new Mac app; 0.1.28 works with
+this version.
 
 ## Commands reach only the session you name
 
@@ -17,17 +18,10 @@ the command says so and changes nothing.
 The `--session` option of the worktree and sidebar commands takes only a session name now. A
 tmux id such as `$1`, or a window such as `app:0`, worked there by accident and is refused.
 
-## Renaming a session no longer stops the daemon
-
-Renaming a session while a window had it open could end the daemon, whether you renamed it in
-tmux-ide or in tmux itself. The app then lost its connection. The daemon now keeps running, and
-the session opens under its new name. A window that still shows the old name can close; open the
-session again.
-
 ## A pane that prints a lot no longer stops
 
-With tmux 3.7c or 3.8a from another source than tmux-ide, a pane that printed faster than
-tmux-ide could read sometimes stopped for good, while its program went on. tmux had paused it
+With a tmux that didn't come with tmux-ide, a pane that printed faster than tmux-ide could
+read sometimes stopped for good, while its program went on. We saw this with tmux 3.7c. tmux had paused it
 without saying so. tmux-ide now notices this and wakes it; the pane continues after a second or
 two. The tmux that comes with tmux-ide didn't have this problem in our tests.
 
@@ -53,7 +47,9 @@ running. It now ends by itself.
 
 ## Known limits
 
-- If you rename a session, a window that still has the old name open can close.
+- Renaming a session while a window has it open, in tmux-ide or in tmux itself, can end the
+  daemon. The app then loses its connection; your tmux sessions keep running. Close the
+  session's windows in tmux-ide before you rename it. Earlier versions have this too.
 - A pane that prints a lot while the machine can't keep up can lose text that a program copied
   to the clipboard.
 - A folder name that ends in `;` still makes splitting a pane fail.
