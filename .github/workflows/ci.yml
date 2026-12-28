@@ -385,5 +385,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The website builds these pages with stricter rules than the build below,
+      # and only after a merge: a page it refuses stops the site's updates.
+      - name: Check docs page descriptions and titles
+        run: pnpm run check:docs-pages
+
       - name: Build docs
         run: pnpm docs:build
