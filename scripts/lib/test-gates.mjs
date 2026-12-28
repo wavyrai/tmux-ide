@@ -1,11 +1,12 @@
 /**
  * Which gate runs which test file. A gate is a command that CI or `pnpm check`
- * runs: vitest and `bun test` collect a package by glob, everything else is
+ * runs: the `test` script of a package collects by glob, everything else is
  * named in a script or a workflow, or found by `test:scripts`.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const git = (root, ...args) =>
   execFileSync("git", ["-C", root, ...args], { encoding: "utf8" })
@@ -53,33 +54,64 @@ function namedTests(root) {
     .map((word) => word.replace(/^\.\//u, ""));
 }
 
-const strings = (text) => [...text.matchAll(/"([^"\n]+)"/gu)].map((match) => match[1]);
+/** The packages whose own `test` script a gate runs: `pnpm --filter … run test`. */
+const packagesInGates = (root) =>
+  new Set(
+    gateCommands(root)
+      .flatMap((text) => text.split(/&&|\n/u))
+      .filter((command) => /\bpnpm\b.* run test(?![\w:-])/u.test(command))
+      .flatMap((command) => [...command.matchAll(/--filter @tmux-ide\/([\w-]+)/gu)])
+      .map((match) => match[1]),
+  );
 
-/** The files that the daemon's vitest runs leave out, by its two configs. */
-function vitestOfDaemon(root) {
-  const unit = read(root, "packages/daemon/vitest.config.ts");
-  const excluded = strings(unit.slice(unit.indexOf("exclude: ["), unit.indexOf("coverage: {")));
-  const live = read(root, "packages/daemon/vitest.live.config.ts");
-  const included = strings(live.slice(live.indexOf("include: ["), live.indexOf("exclude: [")));
+const vitestConfig = async (path) =>
+  existsSync(path) ? ((await import(pathToFileURL(path).href)).default.test ?? {}) : {};
+
+/** Which files of a package one `vitest run` or `bun test` collects. */
+async function collectedBy(folder, command) {
+  const words = command.trim().split(/\s+/u);
+  const flag = (name) => words.flatMap((word, at) => (word === name ? [words[at + 1]] : []));
+  const named = words
+    .slice(2)
+    .filter((word, at) => /^[^-]/u.test(word) && !/^--(?:config|exclude)$/u.test(words[at + 1]));
+  const isNamed = (file) => named.length === 0 || named.some((name) => file.startsWith(name));
+  if (words[0] === "bun") return (file) => isNamed(file) && /\.(?:test|spec)\.[jt]sx?$/u.test(file);
+  if (words[0] !== "vitest") return () => false;
+  const { include, exclude = [] } = await vitestConfig(
+    `${folder}/${flag("--config")[0] ?? "vitest.config.ts"}`,
+  );
+  const out = [...exclude, ...flag("--exclude")];
+  const matches = (globs, file) => globs.some((glob) => matchesGlob(file, glob));
+  // Without `include`, vitest takes every name that testFiles() knows.
+  return (file) => isNamed(file) && (!include || matches(include, file)) && !matches(out, file);
+}
+
+/** Whether the `test` script of a package that a gate runs takes this file. */
+async function collectedInPackages(root) {
+  const packages = new Map();
+  for (const name of packagesInGates(root)) {
+    const folder = `${root}/packages/${name}`;
+    const { test = "" } = JSON.parse(readFileSync(`${folder}/package.json`, "utf8")).scripts;
+    const commands = test.split("&&").map((command) => collectedBy(folder, command));
+    packages.set(name, await Promise.all(commands));
+  }
   return (file) => {
-    const inPackage = file.slice("packages/daemon/".length);
-    const matches = (glob) => matchesGlob(inPackage, glob);
-    return inPackage.startsWith("src/") && (!excluded.some(matches) || included.some(matches));
+    const [, name, inPackage] = /^packages\/([^/]+)\/(.+)$/u.exec(file) ?? [];
+    return (packages.get(name) ?? []).some((takes) => takes(inPackage));
   };
 }
 
 const importsBun = (root, file) => /from "bun:test"/u.test(read(root, file));
 
-export function testsInNoGate(root) {
+export async function testsInNoGate(root) {
   const named = namedTests(root);
-  const vitest = vitestOfDaemon(root);
+  const collected = await collectedInPackages(root);
   return testFiles(root).filter((file) => {
     if (named.some((name) => name === file || (name.includes("*") && matchesGlob(file, name))))
       return false;
-    if (file.startsWith("packages/daemon/")) return importsBun(root, file) || !vitest(file);
-    return !/^packages\/(?:contracts|core|daemon-client|presentation|sdk|tmux-bridge)\/src\//u.test(
-      file,
-    );
+    if (file.startsWith("packages/tmux-bridge/src/")) return !/\.[jt]sx?$/u.test(file);
+    if (file.startsWith("packages/daemon/") && importsBun(root, file)) return true;
+    return !collected(file);
   });
 }
 
@@ -156,18 +188,24 @@ export const KNOWN_IN_NO_GATE = {
   "src/integration.test.ts": "starts or ends processes; not yet checked on a shared machine",
 };
 
+/** Tests that make a folder in /private/tmp. Only macOS has that; /tmp leads to it there. */
+export const testsOnlyForMac = (root) =>
+  testFiles(root).filter((file) =>
+    /\bmk(?:dtemp|dir)(?:Sync)?\(\s*["'`]\/private\//u.test(read(root, file)),
+  );
+
 /** What `test:scripts` runs: the tests beside the packages that no other script names. */
-export const scriptTests = (root) =>
-  testsInNoGate(root).filter(
+export const scriptTests = async (root) =>
+  (await testsInNoGate(root)).filter(
     (file) => /^(?:apps|docker|scripts)\//u.test(file) && !(file in KNOWN_IN_NO_GATE),
   );
 
 /** What is wrong with the gates: a test that none runs, or a list that is out of date. */
-export function testGateProblems(root) {
-  const none = testsInNoGate(root);
-  const scripts = new Set(scriptTests(root));
+export async function testGateProblems(root) {
+  const none = await testsInNoGate(root);
+  const scripts = new Set(await scriptTests(root));
   const renderers = namedTests(root);
-  const unit = read(root, "packages/daemon/vitest.config.ts");
+  const unit = await vitestConfig(`${root}/packages/daemon/vitest.config.ts`);
   return [
     ...none
       .filter((file) => !(file in KNOWN_IN_NO_GATE) && !scripts.has(file))
@@ -176,6 +214,7 @@ export function testGateProblems(root) {
           ? `${file} runs in no gate. Import vitest, or name it in test:tui-renderer if it renders.`
           : `${file} runs in no gate.`,
       ),
+    ...testsOnlyForMac(root).map((file) => `${file} makes a folder in /private/tmp; use /tmp.`),
     ...Object.keys(KNOWN_IN_NO_GATE)
       .filter((file) => !none.includes(file))
       .map((file) => `${file} is in KNOWN_IN_NO_GATE, but it is gone or a gate runs it.`),
@@ -183,7 +222,7 @@ export function testGateProblems(root) {
       .filter((name) => !name.includes("*") && name.includes("/") && read(root, name) === null)
       .filter((name) => /^(?:apps|docker|packages|scripts)\//u.test(name))
       .map((name) => `${name} is named in a script or workflow, but it doesn't exist.`),
-    ...strings(unit.slice(unit.indexOf("exclude: ["), unit.indexOf("coverage: {")))
+    ...unit.exclude
       .filter((name) => !name.includes("*") && read(root, `packages/daemon/${name}`) === null)
       .map((name) => `${name} is excluded in packages/daemon/vitest.config.ts, but it is gone.`),
   ];

@@ -13,7 +13,8 @@ for (const name of ["TMUX", "TMUX_PANE", "TMUX_IDE_REGISTRY_DIR", "TMUX_IDE_DAEM
   delete env[name];
 env.TMUX_IDE_CLI_NO_AUTOSTART = "1";
 try {
-  const args = ["--import", "tsx", "--test", "--test-concurrency=2", ...scriptTests(root)];
+  const files = await scriptTests(root);
+  const args = ["--import", "tsx", "--test", "--test-concurrency=2", ...files];
   const run = spawnSync(process.execPath, args, { cwd: root, env, stdio: "inherit" });
   if (run.error) throw run.error;
   process.exitCode = run.status ?? 1;
