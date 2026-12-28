@@ -655,7 +655,7 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     // `+mockhome` is Home as the #746 mockup draws it, at the mockup's size.
     let mockhome = extras.contains(&"mockhome");
     if mockhome {
-        state = mock::with_mock_home(state)?;
+        state = mock::with_mock_home(state, &extras)?;
     }
     // `+chats`: the mockup's Home with chats among its agents (#896).
     if mockhome && extras.contains(&"chats") {
