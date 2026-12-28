@@ -1,0 +1,496 @@
+//! A new session at once (#1156): a click starts it and opens it.
+//!
+//! The app chooses the name, since every daemon wants one. It first reads
+//! which names are taken and, beside an open session, the folder to start in
+//! ([`Stage::PlanSession`]), and then sends one request ([`Stage::Create`]).
+//! The window shows the click before the answer, so each one gets an answer:
+//! the session, or why there is none and "Try again".
+use super::*;
+use crate::tmux_snapshot::browser::NewSessionFrom;
+use herdr_client::tmux_daemon::{CreatedSession, EditorTarget, Error as DaemonError, SessionPlan};
+
+/// How often a name may turn out to be taken: another window or a person in
+/// tmux was first.
+const TRIES: usize = 5;
+const NO_SERVER: &str = "Couldn't create a session: tmux on this machine doesn't answer.";
+const NOT_FOUND: &str = "The new session isn't in the list yet.";
+
+/// What a click asked for.
+#[derive(Clone, PartialEq)]
+pub(super) struct Start {
+    machine: String,
+    scope: ServerScope,
+    /// The pane in front of the person: the session starts in its folder.
+    beside: Option<EditorTarget>,
+    /// Names that turned out to be taken.
+    refused: Vec<String>,
+}
+/// What a person does with sessions as such: start one, rename one.
+#[derive(Default)]
+pub(super) struct Sessions {
+    pub(super) start: Gate,
+    pub(super) renames: rename::Gate,
+    /// The names in tmux of the sessions of Home's machine, by live id. The
+    /// window shows [`herdr_client::tmux_daemon::Session::plain_name`]; the
+    /// daemon marks a remote copy with this one.
+    pub(super) tmux_names: BTreeMap<String, String>,
+}
+impl Start {
+    pub(super) fn plan(&self) -> CatalogAction {
+        CatalogAction::PlanSession {
+            scope: self.scope.clone(),
+            beside: self.beside.clone(),
+            refused: self.refused.clone(),
+        }
+    }
+    pub(super) fn scope(&self) -> &ServerScope {
+        &self.scope
+    }
+}
+#[derive(Default)]
+pub(super) struct Gate {
+    /// A click that waits for the catalog worker to be free.
+    /// With a request that was sent before, that one goes again.
+    waiting: Option<(Start, Option<SessionPlan>)>,
+    failed: Option<Failed>,
+}
+struct Failed {
+    /// None when there was no server to start it on.
+    start: Option<Start>,
+    /// A request that was sent and whose answer never came. It goes again as
+    /// it is: the daemon then answers with the session it made, if it did.
+    sent: Option<SessionPlan>,
+    why: String,
+    /// The machine Home showed; elsewhere it says nothing.
+    on: String,
+}
+/// What Home does after a failure.
+enum Then {
+    Stay,
+    /// The list may be old.
+    Read,
+    /// The daemon didn't answer.
+    Reconnect(DaemonError),
+}
+impl Gate {
+    /// A person asked for the list and reads there what became of it.
+    pub(super) fn forget_failure(&mut self) {
+        self.failed = None;
+    }
+}
+impl Local {
+    pub(super) fn new_session(&mut self, request: u64, from: NewSessionFrom) -> Result<(), Error> {
+        if request <= self.state.request {
+            return Ok(());
+        }
+        if self.sessions.start.waiting.is_some() || self.starting_session() {
+            // One click, one session: the first one answers this one too.
+            self.state.request = request;
+            return self.publish();
+        }
+        let (start, sent) = match from {
+            NewSessionFrom::Server(token) => (self.server_start(&token), None),
+            NewSessionFrom::Selected => {
+                let start = self.state.selected_server.as_ref().map(|server| Start {
+                    machine: server.machine_id.clone(),
+                    scope: ServerScope {
+                        server_id: server.server_id.clone(),
+                        generation: server.generation.clone(),
+                    },
+                    beside: None,
+                    refused: Vec::new(),
+                });
+                (start, None)
+            }
+            NewSessionFrom::Again => match self.sessions.start.failed.take() {
+                None => {
+                    self.state.request = request;
+                    return self.publish();
+                }
+                Some(Failed { start, sent, .. }) => self.once_more(start, sent),
+            },
+        };
+        match start {
+            Some(start) if self.foreground && self.background_fleet.allows_current() => {
+                self.start_session(request, start, sent)
+            }
+            start => self.no_server(request, start, sent),
+        }
+    }
+    /// A server that restarted has none of its sessions: that request is over.
+    fn once_more(
+        &self,
+        start: Option<Start>,
+        sent: Option<SessionPlan>,
+    ) -> (Option<Start>, Option<SessionPlan>) {
+        let Some(mut start) = start else {
+            return (self.any_server(), None);
+        };
+        if start.machine != self.machine_id {
+            return (Some(start), sent);
+        }
+        match self.online(&start.scope.server_id) {
+            Some(scope) if scope == start.scope => (Some(start), sent),
+            Some(scope) => {
+                start.scope = scope;
+                (Some(start), None)
+            }
+            None => (self.any_server(), None),
+        }
+    }
+    fn any_server(&self) -> Option<Start> {
+        let group = self.state.fleet.as_ref()?.groups.first()?;
+        let scope = group.servers.iter().find_map(|s| self.online(&s.id))?;
+        Some(Start {
+            machine: self.machine_id.clone(),
+            scope,
+            beside: None,
+            refused: Vec::new(),
+        })
+    }
+    fn starting_session(&self) -> bool {
+        matches!(
+            self.stage,
+            Some(Stage::PlanSession(_) | Stage::Create { .. })
+        )
+    }
+    /// The click can't start anything. It is answered, or the window would
+    /// wait for it.
+    fn no_server(
+        &mut self,
+        request: u64,
+        start: Option<Start>,
+        sent: Option<SessionPlan>,
+    ) -> Result<(), Error> {
+        if self.state.surface == Surface::Workspace {
+            self.home(request)?;
+        }
+        self.state.request = request;
+        self.sessions.start.failed = Some(Failed {
+            start,
+            sent,
+            why: NO_SERVER.into(),
+            on: self.machine_id.clone(),
+        });
+        self.creation_status();
+        self.publish()
+    }
+    /// The server behind a published token, and the pane in front of the
+    /// person when that is on the same server.
+    fn server_start(&self, token: &str) -> Option<Start> {
+        let (machine, scope) = self.background_fleet.server(token).or_else(|| {
+            let server = self.state.fleet.as_ref()?.server(token)?;
+            let scope = ServerScope {
+                server_id: server.id.clone(),
+                generation: server.generation.clone()?,
+            };
+            Some((self.machine_id.clone(), scope))
+        })?;
+        let beside = self
+            .active
+            .as_ref()
+            .filter(|route| {
+                self.state.surface == Surface::Workspace
+                    && machine == self.machine_id
+                    && route.target.scope == scope
+            })
+            .and_then(|route| {
+                Some(EditorTarget {
+                    generation: scope.generation.clone(),
+                    workspace_name: route.workspace.clone(),
+                    live_session_id: route.target.live.clone(),
+                    semantic_pane_id: self.state.selected_pane.clone()?,
+                })
+            });
+        Some(Start {
+            machine,
+            scope,
+            beside,
+            refused: Vec::new(),
+        })
+    }
+    /// The server with this id as Home's machine runs it now.
+    fn online(&self, server_id: &str) -> Option<ServerScope> {
+        let group = self.state.fleet.as_ref()?.groups.first()?;
+        (group.servers.iter())
+            .find(|server| server.id == server_id && server.state == fleet::ServerPhase::Online)
+            .and_then(|server| {
+                Some(ServerScope {
+                    server_id: server.id.clone(),
+                    generation: server.generation.clone()?,
+                })
+            })
+    }
+    fn start_session(
+        &mut self,
+        request: u64,
+        start: Start,
+        sent: Option<SessionPlan>,
+    ) -> Result<(), Error> {
+        let workspace = self.state.surface == Surface::Workspace;
+        let listed = self.catalog_identity.is_some()
+            && (workspace || self.state.home_phase == HomePhase::Live);
+        if start.machine != self.machine_id || !listed {
+            // Its catalog comes first, and starts the session.
+            let (machine, scope) = (start.machine.clone(), start.scope.clone());
+            self.start_after_catalog(request, machine, scope)?;
+            if self.state.request != request {
+                return self.no_server(request, Some(start), sent);
+            }
+            return Ok(());
+        }
+        self.sessions.start = Gate::default();
+        if workspace {
+            self.navigate()?;
+            self.state.panes.clear();
+            self.state.selected_session = None;
+            self.state.selected_pane = None;
+            self.listed_panes.clear();
+        } else {
+            // Reads give way to a click; anything else ends first.
+            match &self.stage {
+                Some(Stage::Servers) => {
+                    self.worker.cancel();
+                    self.stage = None;
+                }
+                Some(Stage::Machines { change: None }) => {
+                    self.cancel_registry();
+                    self.stage = None;
+                }
+                _ => {}
+            }
+            if self.stage.is_none() {
+                self.submitted = false;
+            }
+        }
+        self.state.request = request;
+        self.state.status = "Creating session…".into();
+        self.sessions.start.waiting = Some((start, sent));
+        self.start_waiting_session();
+        self.creation_status();
+        self.republish_kept_agents();
+        self.publish()
+    }
+    pub(super) fn start_waiting_session(&mut self) {
+        if self.stage.is_none()
+            && let Some((start, sent)) = self.sessions.start.waiting.take()
+        {
+            self.stage = Some(match sent {
+                Some(plan) => Stage::Create {
+                    start,
+                    plan,
+                    again: true,
+                },
+                None => Stage::PlanSession(start),
+            });
+            self.submitted = false;
+        }
+    }
+    /// The catalog of another machine is in, and a session was asked for
+    /// there: on the same server, whatever its generation is by now.
+    pub(super) fn start_on_catalog(&mut self, scope: ServerScope) -> Result<(), Error> {
+        let scope = self.online(&scope.server_id).unwrap_or(scope);
+        let start = Start {
+            machine: self.machine_id.clone(),
+            scope,
+            beside: None,
+            refused: Vec::new(),
+        };
+        self.start_session(self.state.request, start, None)
+    }
+    pub(super) fn session_planned(&mut self, start: Start, plan: SessionPlan) {
+        self.stage = Some(Stage::Create {
+            start,
+            plan,
+            again: false,
+        });
+    }
+    pub(super) fn session_created(
+        &mut self,
+        mut start: Start,
+        plan: SessionPlan,
+        again: bool,
+        receipt: CreatedSession,
+    ) -> Result<(), Error> {
+        if receipt.name_was_taken() && !again {
+            // It gave another session, and made none.
+            start.refused.push(plan.name);
+            if start.refused.len() < TRIES {
+                self.stage = Some(Stage::PlanSession(start));
+                return Ok(());
+            }
+            let why = "Couldn't find a free name for the session.";
+            return self.session_not_started(start, None, why.into(), Then::Read);
+        }
+        let Some(live) = receipt.live_session_id else {
+            return self.session_not_started(start, Some(plan), NOT_FOUND.into(), Then::Read);
+        };
+        let key = uuid::Uuid::new_v4().to_string();
+        let scope = start.scope;
+        self.targets.insert(key.clone(), Target { scope, live });
+        self.state.sessions.push(Choice {
+            id: key.clone(),
+            label: plan.name,
+            pane_count: Some(1),
+            window_id: None,
+            browser_icon: None,
+            display_name_source: None,
+            window_label: None,
+            largest_window: None,
+        });
+        self.creation_status();
+        self.open(self.state.request, key, None)
+    }
+    pub(super) fn session_failed(&mut self, stage: Stage, error: DaemonError) -> Result<(), Error> {
+        eprintln!("tmux-ide: creating a session failed: {error}");
+        let (start, plan) = match stage {
+            Stage::PlanSession(start) => (start, None),
+            Stage::Create { start, plan, .. } => (start, Some(plan)),
+            _ => return Ok(()),
+        };
+        const FAILED: &str = "Couldn't create the session.";
+        let (sent, why, then) = match error {
+            DaemonError::ActionUncertain { source, .. } => match *source {
+                DaemonError::ServerChanged | DaemonError::RequestStatus(404 | 409) => (
+                    None,
+                    "tmux restarted, and no session was created.",
+                    Then::Read,
+                ),
+                DaemonError::RequestStatus(_) | DaemonError::ResourceFormat => {
+                    (plan, FAILED, Then::Read)
+                }
+                source => (
+                    plan,
+                    "The connection dropped. The session may have been created.",
+                    Then::Reconnect(source),
+                ),
+            },
+            DaemonError::ServerChanged => (None, NO_SERVER, Then::Read),
+            DaemonError::RequestStatus(_) | DaemonError::ResourceFormat => {
+                (None, FAILED, Then::Stay)
+            }
+            error => (None, FAILED, Then::Reconnect(error)),
+        };
+        self.session_not_started(start, sent, why.into(), then)
+    }
+    /// Home says why, with "Try again".
+    fn session_not_started(
+        &mut self,
+        start: Start,
+        sent: Option<SessionPlan>,
+        why: String,
+        then: Then,
+    ) -> Result<(), Error> {
+        self.sessions.start.failed = Some(Failed {
+            start: Some(start),
+            sent,
+            why,
+            on: self.machine_id.clone(),
+        });
+        if self.state.surface == Surface::Workspace {
+            self.state = State {
+                request: self.state.request,
+                home_phase: HomePhase::Live,
+                fleet: self.state.fleet.take(),
+                sessions: std::mem::take(&mut self.state.sessions),
+                session_catalog_complete: true,
+                ..State::default()
+            };
+        }
+        self.state.status = self.listed_status().into();
+        self.creation_status();
+        match then {
+            Then::Stay => self.publish(),
+            Then::Read => self.home_try_again(),
+            Then::Reconnect(error) => self.home_catalog_failed(error),
+        }
+    }
+    /// The link ends with a click under way. One that was sent may have made
+    /// its session, so it can be asked about again.
+    pub(super) fn cancel_new_session(&mut self) {
+        self.sessions.start.waiting = None;
+        if self.submitted
+            && let Some(Stage::Create { start, plan, .. }) = &self.stage
+        {
+            self.sessions.start.failed = Some(Failed {
+                start: Some(start.clone()),
+                sent: Some(plan.clone()),
+                why: "Creating a session was interrupted. It may have been created.".into(),
+                on: self.machine_id.clone(),
+            });
+        }
+    }
+    /// A list arrived. A session whose answer was lost may be in it: then
+    /// there is nothing to try again.
+    pub(super) fn new_session_listed(
+        &mut self,
+        sessions: &[herdr_client::tmux_daemon::FleetCatalogSessions],
+    ) {
+        let made = self.sessions.start.failed.as_ref().is_some_and(|failed| {
+            let (Some(start), Some(plan)) = (&failed.start, &failed.sent) else {
+                return false;
+            };
+            sessions
+                .iter()
+                .filter(|group| start.machine == self.machine_id && group.scope == start.scope)
+                .flat_map(|group| &group.sessions)
+                .any(|session| session.plain_name() == plan.name)
+        });
+        if made {
+            self.sessions.start.failed = None;
+        }
+    }
+    /// What Home says about creating a session, for the next publication.
+    pub(super) fn creation_status(&mut self) {
+        let start = &self.sessions.start;
+        let under_way = start.waiting.is_some() || self.starting_session();
+        let error = (start.failed.as_ref())
+            .filter(|failed| failed.on == self.machine_id)
+            .map(|failed| failed.why.clone());
+        let phase = match (under_way, &error) {
+            (true, _) => Some(CreatePhase::Pending),
+            (false, Some(_)) => Some(CreatePhase::Failed),
+            (false, None) => (self.state.selected_server.is_some()).then_some(CreatePhase::Idle),
+        };
+        let revision = self
+            .state
+            .create_session
+            .as_ref()
+            .map_or(0, |s| s.revision + 1);
+        self.state.create_session = phase.map(|phase| CreateSession {
+            phase,
+            error: error.filter(|_| !under_way),
+            revision,
+        });
+    }
+}
+/// A request that is on its way to the daemon.
+#[cfg(test)]
+pub(super) fn sent_for_test(scope: ServerScope) -> Stage {
+    let start = Start {
+        machine: "local".into(),
+        scope,
+        beside: None,
+        refused: Vec::new(),
+    };
+    let plan = SessionPlan {
+        operation_id: uuid::Uuid::new_v4(),
+        name: "calm-falcon".into(),
+        cwd: None,
+    };
+    Stage::Create {
+        start,
+        plan,
+        again: false,
+    }
+}
+#[cfg(test)]
+impl Gate {
+    /// The answer to a request was lost: it can only be sent again as it was.
+    pub(super) fn may_have_made_one(&self) -> bool {
+        self.failed.as_ref().is_some_and(|f| f.sent.is_some())
+    }
+}
+#[cfg(test)]
+#[path = "browser_native_local_new_session_tests.rs"]
+mod tests;

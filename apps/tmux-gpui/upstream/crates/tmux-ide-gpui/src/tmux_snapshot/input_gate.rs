@@ -9,7 +9,7 @@ impl SnapshotView {
             && !self.browser_state.retained_preview
             && self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.presence.ready()
             && self.session_tabs.pending.is_none()
             && self.browser_state.input_ready
@@ -30,7 +30,7 @@ impl SnapshotView {
             && !self.resize_gesture.busy()
             && self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.about.is_none()
     }
     pub(super) fn historical_selection_ready(&self) -> bool {
@@ -39,7 +39,7 @@ impl SnapshotView {
             && !self.resize_gesture.busy()
             && self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.presence.ready()
             && self.browser_commands.is_some()
             && self.browser_state.request == self.browser_request
@@ -140,7 +140,7 @@ impl SnapshotView {
     fn offer_terminal(&mut self, cx: &mut Context<Self>) -> bool {
         if self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.about.is_some()
         {
             return false;

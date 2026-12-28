@@ -131,7 +131,7 @@ impl Gate {
                         machine_label: Some(display(&slot.context.machine_label, 160)),
                         machine: Some(slot.context.machine.clone()),
                         server_label: slot.context.server_label.as_ref().map(|s| display(s, 160)),
-                        project_name: Some(display(&result.project_name, 160)),
+                        project_name: Some(display(plain_session_name(&result.project_name), 160)),
                         harness: Some(
                             match agent.harness {
                                 ObservedHarness::Codex => "codex",

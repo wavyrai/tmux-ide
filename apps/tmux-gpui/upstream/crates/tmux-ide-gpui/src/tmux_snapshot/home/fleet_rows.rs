@@ -8,6 +8,7 @@ use super::fleet::{
 use super::tracks::{Layout, NAME_MIN, Tracks};
 use super::*;
 use crate::tmux_snapshot::agent_indicator;
+use crate::tmux_snapshot::session_edit::{Place, session_menu};
 use crate::typography;
 
 impl SnapshotView {
@@ -150,6 +151,14 @@ impl SnapshotView {
                     .size_full(),
                 )
         });
+        let field = self.session_name_field(&session.id, Place::Home, &bezel, cx);
+        let editing = field.is_some();
+        // Nothing beside a name that is being typed.
+        let (name, agents) = match field {
+            Some(field) => (name_column().child(field), None),
+            None => (name, agents),
+        };
+        let id = session.id.clone();
         let layout = tracks
             .layout
             .map(|shown| (shown.width(), layout(session, shown)));
@@ -220,13 +229,23 @@ impl SnapshotView {
                                 })),
                         )
                     })
+                    .when(enabled && !cursor && !editing, |cell| {
+                        cell.child(self.session_more((index, row), &id, &bezel, cx))
+                    })
             }))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                cx.stop_propagation();
-                if let Some(token) = &token {
-                    view.open_fleet_session(request, token, window, cx);
-                }
-            }))
+            .children(self.session_menu_layer(&session.id, Place::Home, cx))
+            .when(enabled && !editing, |row| {
+                let id = session.id.clone();
+                row.on_mouse_down(MouseButton::Right, session_menu(id, Place::Home, cx))
+            })
+            .when(!editing, |row| {
+                row.on_click(cx.listener(move |view, _, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(token) = &token {
+                        view.open_fleet_session(request, token, window, cx);
+                    }
+                }))
+            })
             .into_any_element()
     }
 
@@ -479,6 +498,45 @@ impl SnapshotView {
                     }))
             })
             .into_any_element()
+    }
+}
+
+impl SnapshotView {
+    /// The row's … button, under the pointer: what a right click opens.
+    fn session_more(
+        &self,
+        (index, row): (usize, usize),
+        id: &str,
+        bezel: &bezel_theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        use bezel_ui::widgets::Buttons as _;
+        let hover = bezel.element_hover;
+        let group: SharedString = format!("fleet-row-{index}-{row}").into();
+        div()
+            .id(("fleet-session-menu", index * 128 + row))
+            .debug_selector(move || format!("fleet-session-menu-{index}-{row}"))
+            .role(Role::Button)
+            .aria_label("Session actions")
+            .flex_none()
+            .invisible()
+            .group_hover(group, |s| s.visible())
+            .child(
+                bezel
+                    .tinted_icon_button(
+                        bezel_ui::icons::Icon::asset("icons/more.svg"),
+                        bezel.text_muted,
+                    )
+                    .rounded(px(lattice::size::PILL))
+                    .min_h_0()
+                    .size(px(HINT_WIDTH))
+                    .hover(move |s| s.bg(hover)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                session_menu(id.to_owned(), Place::Home, cx),
+            )
+            .on_click(|_, _, cx| cx.stop_propagation())
     }
 }
 

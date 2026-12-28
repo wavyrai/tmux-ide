@@ -247,7 +247,7 @@ impl SnapshotView {
             && self.browser_commands.is_some()
             && self.browser_request == request
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
     }
     pub(super) fn home_refresh(
@@ -295,7 +295,7 @@ impl SnapshotView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.refresh_new_session(cx);
+        self.refresh_new_session();
         self.prepare_home_filter(cx);
         // First run: the welcome takes Home's place (onboarding A1).
         self.observe_welcome(cx);

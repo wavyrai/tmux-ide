@@ -59,7 +59,7 @@ impl SnapshotView {
         cx: &mut Context<Self>,
     ) {
         if !self.agent_identity_current(identity)
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
         {
             return;

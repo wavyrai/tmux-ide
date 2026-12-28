@@ -291,7 +291,7 @@ const MAIN_OUTLINE: &str = r#"Window
   Button label="Settings and commands"
   Button label="Browse sessions"
   Button label="Refresh"
-  Button label="New session…" description="Connect to a local tmux server from Your fleet, then create a session."
+  Button label="New session" description="Connect to a local tmux server from Your fleet, then create a session."
   TabList label="Fleet"
     Tab label="All sessions" selected=true
     Tab label="Favorites" selected=false

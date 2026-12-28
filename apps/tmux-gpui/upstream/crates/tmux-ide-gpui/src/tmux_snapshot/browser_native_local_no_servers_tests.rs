@@ -325,9 +325,7 @@ fn focus_lost_after_the_offer_keeps_home_live_and_the_offer_comes_back() {
     // The old offer is gone, in the background and back in front.
     for active in [false, true] {
         presence(&mut local, active);
-        local
-            .create_local_session(0, action.clone(), "Fixture".into())
-            .unwrap();
+        local.create_local_session(0, action.clone()).unwrap();
         assert!(local.stage.is_none(), "an old offer created a session");
     }
     asks(&mut local, &events);
@@ -378,9 +376,7 @@ fn only_the_window_in_front_creates_a_session() {
         local.local_creation_proved(proof()).unwrap();
         let action = local.state.local_session_create.clone().unwrap().action;
         local.foreground = foreground;
-        local
-            .create_local_session(0, action, "Fixture".into())
-            .unwrap();
+        local.create_local_session(0, action).unwrap();
         let creates = matches!(local.stage, Some(Stage::LocalCreate { .. }));
         assert_eq!(creates, foreground);
     }
@@ -675,7 +671,6 @@ fn journey(record: PathBuf, start_elsewhere: impl Fn(usize)) {
             .send(Command::CreateLocalSession {
                 request: offer.request,
                 action: offer.local_session_create.unwrap().action,
-                name: "Fixture".into(),
             })
             .unwrap();
         window.stays(8);
@@ -913,7 +908,6 @@ fn live_first_session_opens_after_it_is_created() {
     let create = Command::CreateLocalSession {
         request: offer.request,
         action: offer.local_session_create.unwrap().action,
-        name: "Fixture".into(),
     };
     window.bridge.commands.send(create).unwrap();
     let clicked = Instant::now();

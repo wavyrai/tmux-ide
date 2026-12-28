@@ -39,16 +39,14 @@ impl Local {
             command @ (Command::OpenAgent { .. } | Command::OpenWorkspaceAgent { .. }) => {
                 self.open_agent(command)
             }
-            Command::CreateLocalSession {
-                request,
-                action,
-                name,
-            } => self.create_local_session(request, action, name),
+            Command::CreateLocalSession { request, action } => {
+                self.create_local_session(request, action)
+            }
             Command::CreateRemoteSession {
                 request,
                 action,
-                name,
-            } => self.create_remote_session(request, action, name),
+                again,
+            } => self.create_remote_session(request, action, again),
             Command::LocalSetup { request } => self.start_local_setup(request),
             Command::SessionTab {
                 request,
@@ -106,7 +104,8 @@ impl Local {
             Command::FleetSession { request, selection } if request > self.state.request => {
                 self.fleet_session(request, selection)
             }
-            Command::CreateSession { request, name } => self.create(request, name),
+            Command::CreateSession { request, from } => self.new_session(request, from),
+            Command::RenameSession { id, name } => self.rename_session(id, name),
             Command::NativeHistory {
                 id,
                 request,

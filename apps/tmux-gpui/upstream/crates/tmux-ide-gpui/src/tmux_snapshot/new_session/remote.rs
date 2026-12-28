@@ -1,5 +1,5 @@
 //! The first session on the machine Home shows, when no tmux server runs there
-//! (#1095). The button, the form and every notice name that machine.
+//! (#1095). The button and every notice name that machine.
 use super::*;
 use browser::remote_session::{Next, RemoteSession};
 
@@ -7,7 +7,7 @@ use browser::remote_session::{Next, RemoteSession};
 pub(super) fn words(next: &Next, machine: &str) -> (String, String) {
     match next {
         Next::New { .. } => (
-            format!("New session on {machine}…"),
+            format!("{NEW_SESSION} on {machine}"),
             format!("Create a session on {machine}"),
         ),
         Next::Again { .. } => (
@@ -15,11 +15,6 @@ pub(super) fn words(next: &Next, machine: &str) -> (String, String) {
             format!("Try again to create the session on {machine}"),
         ),
     }
-}
-/// The form's title.
-pub(super) fn title(machine: &str) -> String {
-    let machine = crate::notifications::safe_text(machine, 160);
-    format!("First session on {machine}")
 }
 
 impl SnapshotView {
@@ -30,53 +25,24 @@ impl SnapshotView {
             && self.browser_state.surface == browser::Surface::Home
             && self.browser_state.home_phase == browser::HomePhase::Live
             && self.browser_state.request == self.browser_request
-            && self.new_session_queued.is_none())
+            && self.new_session_queued.is_none()
+            && self.session_edit.is_none())
         .then_some(self.browser_state.remote_session.as_ref()?.next.as_ref()?)
     }
-    pub(super) fn remote_offered(&self, action: &str) -> bool {
-        matches!(self.remote_next(), Some(Next::New { action: now }) if now == action)
-    }
-    pub(super) fn remote_machine(&self) -> Option<&str> {
-        self.browser_state
-            .remote_session
-            .as_ref()
-            .map(|remote| remote.machine.as_str())
-    }
-    fn remote_session_click(
-        &mut self,
-        request: u64,
-        clicked: &Next,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if request != self.browser_request
-            || self.new_session.is_some()
-            || self.remote_next() != Some(clicked)
-        {
+    fn remote_session_click(&mut self, request: u64, clicked: &Next, cx: &mut Context<Self>) {
+        if request != self.browser_request || self.remote_next() != Some(clicked) {
             return;
         }
-        match clicked {
-            Next::New { action } => {
-                self.begin_session_dialog(request, Target::Remote(action.clone()), window, cx);
-            }
-            Next::Again { action } => {
-                let command = browser::Command::CreateRemoteSession {
-                    request,
-                    action: action.clone(),
-                    name: None,
-                };
-                if (self.browser_commands.as_ref())
-                    .is_some_and(|sender| sender.try_send(command).is_ok())
-                {
-                    self.new_session_queued = Some(Queued {
-                        request,
-                        revision: 0,
-                        offer: Some(action.clone()),
-                    });
-                    cx.notify();
-                }
-            }
-        }
+        let (action, again) = match clicked {
+            Next::New { action } => (action.clone(), false),
+            Next::Again { action } => (action.clone(), true),
+        };
+        let command = browser::Command::CreateRemoteSession {
+            request,
+            action: action.clone(),
+            again,
+        };
+        self.take_offer(action, command, cx);
     }
     /// The last click's outcome, and the button. None for this Mac.
     pub(super) fn remote_session_controls(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -120,8 +86,8 @@ impl SnapshotView {
                 &palette,
             )
             .self_start()
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.remote_session_click(request, &next, window, cx);
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.remote_session_click(request, &next, cx);
             }))
         });
         Some(

@@ -78,6 +78,14 @@ impl Local {
         self.uncertain_create = uuid::Uuid::parse_str(&receipt.operation_id).ok();
         self.local_creation.awaited = self.uncertain_create.zip(receipt.live_session_id.clone());
     }
+    /// A person asks for the list after a first session whose answer was lost.
+    /// They may create one again: the daemon takes a proof only while no tmux
+    /// server runs, so a session that was made after all stops a second one.
+    pub(super) fn local_creation_asked_again(&mut self) {
+        if self.local_creation.awaited.is_none() {
+            self.uncertain_create = None;
+        }
+    }
     /// A list of this Mac's sessions: the one waited for may be there now.
     pub(super) fn created_listed(&mut self, sessions: &[FleetCatalogSessions]) {
         let Some((operation, live)) = &self.local_creation.awaited else {
@@ -185,6 +193,9 @@ impl Local {
             fleet: self.state.fleet.take(),
             home_phase: HomePhase::Live,
             session_catalog_complete: true,
+            // Why the last click made nothing.
+            create_session: (self.state.create_session.take())
+                .filter(|create| create.phase == CreatePhase::Failed),
             status,
             ..State::default()
         };
@@ -295,7 +306,6 @@ impl Local {
         &mut self,
         request: u64,
         action: String,
-        name: String,
     ) -> Result<(), Error> {
         if request != self.state.request
             || !self.foreground
@@ -312,15 +322,6 @@ impl Local {
         {
             return Ok(());
         }
-        let name = name.trim();
-        if name.is_empty()
-            || name.encode_utf16().count() > 100
-            || name.starts_with('-')
-            || name.chars().any(char::is_control)
-        {
-            self.state.status = "Enter a valid session name".into();
-            return self.publish();
-        }
         // A read-only registry refresh must not swallow a valid foreground click.
         if matches!(self.stage, Some(Stage::Machines { change: None })) {
             self.cancel_registry();
@@ -331,12 +332,13 @@ impl Local {
             return Ok(());
         };
         self.state.local_session_create = None;
+        self.state.create_session = None;
         self.state.home_phase = HomePhase::Loading;
-        self.state.status = "Creating local session".into();
+        self.state.status = "Creating session…".into();
         self.stage = Some(Stage::LocalCreate {
             proof,
             operation_id: uuid::Uuid::new_v4(),
-            name: name.into(),
+            name: herdr_client::tmux_daemon::memorable_session_name(),
         });
         self.publish()
     }
@@ -356,13 +358,19 @@ impl Local {
                 self.created_unlisted(&receipt);
                 return self.unavailable_retrying(NOT_LISTED);
             }
-            _ => {}
+            _ => {
+                // Nothing was made: Home asks again, and offers "Try again".
+                self.state.create_session = Some(CreateSession {
+                    phase: CreatePhase::Failed,
+                    error: Some("Couldn't create the session.".into()),
+                    revision: 0,
+                });
+                return self.local_question_failed(error);
+            }
         }
-        self.unavailable(if self.uncertain_create.is_some() {
-            "Local creation outcome unconfirmed — inspect sessions before creating another"
-        } else {
-            "Local session creation unavailable — refresh sessions"
-        })
+        self.unavailable_retrying(
+            "The session may have been created. Tmux IDE is checking your sessions.",
+        )
     }
     pub(super) fn local_creation_catalog(
         &mut self,

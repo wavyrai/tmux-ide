@@ -342,7 +342,7 @@ fn start_using_without_setup_closes_to_home(cx: &mut TestAppContext) {
     act(&view, cx, G::Next);
     click(cx, "welcome-next");
     assert!(!shown(cx));
-    assert!(view.read_with(cx, |v, _| v.new_session.is_none()));
+    assert!(view.read_with(cx, |v, _| v.session_edit.is_none()));
     assert!(
         rx.try_iter()
             .all(|c| !matches!(c, browser::Command::Session { .. }))

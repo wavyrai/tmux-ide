@@ -1,6 +1,7 @@
 //! Exact displayed-session keyboard focus; terminal authority remains independent.
 use super::*;
 use crate::tmux_snapshot::SnapshotView;
+use crate::tmux_snapshot::session_edit::Place;
 
 #[derive(Default)]
 pub(in crate::tmux_snapshot) struct Keyboard {
@@ -82,7 +83,7 @@ impl SnapshotView {
             && self.presence.ready()
             && self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.marked.is_empty()
             && self.divider.is_none()
     }
@@ -159,7 +160,7 @@ impl SnapshotView {
                 && self.marked.is_empty()
                 && self.picker.is_none()
                 && self.pane_actions.is_none()
-                && self.new_session.is_none()
+                && self.session_edit.is_none()
                 && self.presence.ready()
                 && self.browser_commands.is_some()
             {
@@ -233,6 +234,16 @@ impl SnapshotView {
         {
             if !event.is_held {
                 self.open_pane_menu(&id, window, cx);
+            }
+            return true;
+        }
+        if key.key == "f10"
+            && key.modifiers.shift
+            && let Some(Target::FleetSession { id, .. }) = &self.sidebar_keyboard.selected
+        {
+            let id = id.clone();
+            if !event.is_held {
+                self.open_session_menu(&id, Place::Sidebar, None, cx);
             }
             return true;
         }

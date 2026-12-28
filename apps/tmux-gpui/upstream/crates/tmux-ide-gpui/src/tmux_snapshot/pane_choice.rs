@@ -49,7 +49,7 @@ impl SnapshotView {
                 && !self.resize_gesture.busy()
                 && self.picker.is_none()
                 && self.pane_actions.is_none()
-                && self.new_session.is_none()
+                && self.session_edit.is_none()
                 && self.session_tabs.pending.is_none()
                 && (state.history_offset > 0 || self.typing.awaits_pane(self.browser_request)))
     }

@@ -334,7 +334,7 @@ impl SnapshotView {
             || self.pane_actions.is_some()
             || self.pane_close.is_some()
             || self.browser_address.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.about.is_some()
     }
 

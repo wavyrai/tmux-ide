@@ -98,7 +98,7 @@ impl SnapshotView {
             .picker
             .as_ref()
             .is_none_or(|picker| picker.mode != Mode::Commands || picker.agent.is_some())
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
         {
             return;

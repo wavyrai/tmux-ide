@@ -223,6 +223,7 @@ pub(super) struct State {
     pub attention_selection_rejected: Option<super::picker::attention::Rejected>,
     pub attention_agents: Option<super::picker::attention::Publication>,
     pub create_session: Option<CreateSession>,
+    pub session_rename: Option<SessionRename>,
     pub pane_actions: Option<PaneActions>,
     pub resize_token: Option<String>,
     pub surface: Surface,
@@ -415,7 +416,7 @@ struct Publication {
 }
 #[path = "browser_commands.rs"]
 mod commands;
-pub(super) use commands::{Cause, Command, PaneHeld};
+pub(super) use commands::{Cause, Command, NewSessionFrom, PaneHeld, RenamePhase, SessionRename};
 #[path = "browser_mailbox.rs"]
 mod mailbox;
 pub(super) use mailbox::{MailboxSlot, tick_or_publication};
@@ -713,6 +714,7 @@ impl Reader {
             machines: p.machines,
             fleet: p.fleet,
             selected_server: p.selected_server,
+            session_rename: None,
             split_layout: p.split_layout,
             split_gesture: p.split_gesture,
             resize_gesture_supported: p.resize_gesture_supported,

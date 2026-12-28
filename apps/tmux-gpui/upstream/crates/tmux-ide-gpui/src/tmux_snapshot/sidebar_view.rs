@@ -14,6 +14,7 @@
 //! elements, inside this view's render, so every handler and helper is
 //! unchanged.
 use super::{focus_ring, sidebar};
+use crate::tmux_snapshot::session_edit::{Place, session_menu};
 use crate::tmux_snapshot::{SnapshotView, browser};
 use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
@@ -101,7 +102,10 @@ impl SnapshotView {
             }
         };
         let fresh =
-            self.sidebar_view.key.replace(key) != Some(key) || !self.sidebar_view.faded_in.get();
+            // A name being typed changes outside the key: its field draws it.
+            self.sidebar_view.key.replace(key) != Some(key)
+                || !self.sidebar_view.faded_in.get()
+                || self.session_edit.is_some();
         // Tests read probes that only a fresh paint records.
         #[cfg(test)]
         let fresh = fresh
@@ -209,6 +213,7 @@ impl SnapshotView {
                 .iter()
                 .map(|agent| self.agent_last_known(agent))
                 .collect(),
+            session_edit: self.session_edit_key_part(),
             keyboard_active: keyboard.active,
             keyboard_selected: keyboard.selected.clone(),
             keyboard_request: keyboard.request,
@@ -320,6 +325,7 @@ impl SnapshotView {
         };
         let plan = self.sidebar_view.rows.plan(&shapes, frame, &list, |index| {
             rows[index].selected
+                || (rows[index].session()).is_some_and(|id| self.session_edited(id, Place::Sidebar))
                 || (rows[index].target.is_some() && rows[index].target == keyboard_row)
         });
         for (index, (mut row, placeholder)) in rows.into_iter().zip(plan).enumerate() {
@@ -345,6 +351,13 @@ impl SnapshotView {
                     .as_ref()
                     .is_some_and(|target| Some(target) == self.sidebar_keyboard.selected.as_ref());
             row.keyboard = keyboard_here;
+            let session = row.session().map(str::to_owned);
+            if let Some(field) = (session.as_deref())
+                .and_then(|id| self.session_name_field(id, Place::Sidebar, &bezel, cx))
+            {
+                sidebar = sidebar.child(sidebar::name_row(index, &row, &theme, field));
+                continue;
+            }
             let mut element = sidebar::render_row(index, &row, &theme, &bezel, painter)
                 .map(|element| focus_ring(element, keyboard_here, &bezel));
             element = sidebar::pane_row::spoken(element, &row, state);
@@ -396,6 +409,11 @@ impl SnapshotView {
                             cx,
                         )),
                 );
+            }
+            if let Some(id) = session {
+                element = element
+                    .children(self.session_menu_layer(&id, Place::Sidebar, cx))
+                    .on_mouse_down(MouseButton::Right, session_menu(id, Place::Sidebar, cx));
             }
             if let Some(target) = row.target {
                 element =
@@ -471,6 +489,8 @@ pub(in crate::tmux_snapshot) struct Inputs {
     /// The roster the Home row counts waiting agents from.
     pub waiting: u64,
     pub waiting_last_known: Vec<bool>,
+    /// A row's menu, or its name being typed.
+    pub session_edit: Option<u64>,
     pub keyboard_active: bool,
     pub keyboard_selected: Option<sidebar::Target>,
     pub keyboard_request: u64,

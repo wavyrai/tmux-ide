@@ -135,7 +135,7 @@ pub(super) fn fixture_view(
         guide_page: Default::default(),
         browser_address: None,
         about: None,
-        new_session: None,
+        session_edit: None,
         new_session_queued: None,
         agent_animation: Default::default(),
         idle_tick: Default::default(),

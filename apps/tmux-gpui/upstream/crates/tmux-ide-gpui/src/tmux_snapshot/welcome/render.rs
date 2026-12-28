@@ -681,7 +681,7 @@ impl SnapshotView {
     fn welcome_may_take_focus(&self, window: &Window, cx: &App) -> bool {
         self.picker.is_none()
             && self.about.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_close.is_none()
             && self.pane_actions.is_none()
             && self.browser_address.is_none()

@@ -82,7 +82,7 @@ impl SnapshotView {
             || !matches!(event.keystroke.key.as_str(), "l" | "r")
             || self.browser_address.is_some()
             || self.picker.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
             || !self.marked.is_empty()
             || !self.terminal_focus.is_focused(window)

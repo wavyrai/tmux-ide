@@ -138,11 +138,12 @@ fn connection_request_counts() {
             && s.home_phase == HomePhase::Live
             && (s.create_session.as_ref()).is_some_and(|c| c.phase == CreatePhase::Idle)
     });
+    let request = request + 1;
     bridge
         .commands
         .send(Command::CreateSession {
             request,
-            name: "soak-created".into(),
+            from: NewSessionFrom::Selected,
         })
         .unwrap();
     let create = phase(&bridge, &mut tally, &mut last, limit, attached(request));

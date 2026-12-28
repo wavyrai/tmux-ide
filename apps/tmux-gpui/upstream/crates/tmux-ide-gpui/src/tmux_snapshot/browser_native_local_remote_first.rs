@@ -115,12 +115,12 @@ impl Local {
         }
         Ok(())
     }
-    /// `name` for a new session; none to send the last request again.
+    /// `resend` sends the last request again.
     pub(super) fn create_remote_session(
         &mut self,
         request: u64,
         action: String,
-        name: Option<String>,
+        resend: bool,
     ) -> Result<(), Error> {
         if request != self.state.request
             || !self.remote_ready()
@@ -129,19 +129,19 @@ impl Local {
             return Ok(());
         }
         let gate = &mut self.local_creation.remote;
-        let send = match (name, &gate.lost) {
-            (None, Some(lost)) => RemoteSessionRequest {
+        let send = match (resend, &gate.lost) {
+            (true, Some(lost)) => RemoteSessionRequest {
                 again: true,
                 ..lost.clone()
             },
-            (Some(name), None) => {
+            (false, None) => {
                 let Some(daemon) = self.catalog_identity.clone() else {
                     return Ok(());
                 };
                 RemoteSessionRequest {
                     daemon,
                     operation_id: uuid::Uuid::new_v4(),
-                    display_name: name,
+                    display_name: herdr_client::tmux_daemon::memorable_session_name(),
                     again: false,
                 }
             }
@@ -219,7 +219,9 @@ impl Local {
                 format!("Couldn't create the session on {machine}: {reason}"),
                 None,
             ),
-            DaemonError::ActionInput => ("Enter a valid session name.".into(), None),
+            DaemonError::ActionInput => {
+                (format!("Couldn't create the session on {machine}."), None)
+            }
             // Before anything was sent.
             error => {
                 let notice = if request.again {

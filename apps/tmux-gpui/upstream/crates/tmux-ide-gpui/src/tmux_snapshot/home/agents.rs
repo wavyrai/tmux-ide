@@ -20,7 +20,7 @@ impl SnapshotView {
             && self.browser_request == request
             && self.browser_state.request == request
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
             && self
                 .browser_state

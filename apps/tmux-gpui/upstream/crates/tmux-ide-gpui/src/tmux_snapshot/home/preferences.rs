@@ -12,7 +12,7 @@ impl SnapshotView {
             && self.browser_commands.is_some()
             && self.presence.ready()
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
             && self.marked.is_empty()
             && self.home_filter.as_ref().is_some_and(|c| {

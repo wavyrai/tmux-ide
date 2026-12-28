@@ -335,7 +335,7 @@ impl SnapshotView {
             .is_some_and(|tx| tx.try_send(command).is_ok());
         self.welcome.guide.note = (!sent).then_some("Theme change unavailable — try again");
     }
-    /// The guide's last button: the most recent session, or New session…
+    /// The guide's last button: the most recent session, or New session
     /// when there is none; just Home while setup isn't done.
     fn start_using(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.welcome.guide.finished = true;

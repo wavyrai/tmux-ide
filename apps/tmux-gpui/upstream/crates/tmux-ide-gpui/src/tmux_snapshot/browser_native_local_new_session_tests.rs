@@ -1,0 +1,377 @@
+#![allow(clippy::unwrap_used)]
+//! #1156: one click, one session, under a name that the app chose.
+use super::super::agents::quiet_link_fixture::{presence, snapshot, window};
+use super::*;
+use herdr_client::tmux_daemon::{CreateOutcome, FleetCatalog, FleetCatalogSessions, Session};
+
+const CODE: &str = "0123456789abcdef0123";
+
+fn scope() -> ServerScope {
+    ServerScope {
+        server_id: format!("tmux-server.{}", "a".repeat(32)),
+        generation: "11111111-1111-4111-8111-111111111111".into(),
+    }
+}
+fn listed(name: &str, live: char) -> Session {
+    Session {
+        live_session_id: format!("live-session.{}", live.to_string().repeat(20)),
+        session_name: name.into(),
+        workspace_name: None,
+        pane_count: 1,
+        window_count: None,
+        last_activity: None,
+        favicon: None,
+        largest_window_pane_count: None,
+    }
+}
+fn catalog(scope: &ServerScope, sessions: Vec<Session>) -> FleetCatalog {
+    FleetCatalog {
+        servers: vec![ServerRegistration::Online {
+            label: "default".into(),
+            scope: scope.clone(),
+        }],
+        sessions: vec![FleetCatalogSessions {
+            scope: scope.clone(),
+            sessions,
+        }],
+        ..snapshot()
+    }
+}
+fn lists(local: &mut Local, scope: &ServerScope, sessions: Vec<Session>) {
+    local.stage = None;
+    local.submitted = false;
+    local.home_recovered();
+    (local.receive_catalog(catalog(scope, sessions), false)).unwrap();
+    // The machines that are read after a list are not what is tested.
+    local.cancel_registry();
+    local.stage = None;
+}
+/// Home, with one session on this Mac's server.
+fn home() -> (Local, mpsc::Receiver<Incoming>) {
+    let (mut local, events) = window(false);
+    lists(&mut local, &scope(), vec![listed("work", 'a')]);
+    (local, events)
+}
+fn server_token(local: &Local) -> String {
+    let group = &local.state.fleet.as_ref().unwrap().groups[0];
+    group.servers[0].selection.clone().unwrap()
+}
+fn click(local: &mut Local, from: NewSessionFrom) {
+    let request = local.state.request + 1;
+    (local.command(Command::CreateSession { request, from })).unwrap();
+    assert_eq!(local.state.request, request, "the click has no answer");
+}
+fn click_server(local: &mut Local) {
+    let token = server_token(local);
+    click(local, NewSessionFrom::Server(token));
+}
+#[track_caller]
+fn planning(local: &Local) -> &Start {
+    match &local.stage {
+        Some(Stage::PlanSession(start)) => start,
+        _ => panic!("no session is planned"),
+    }
+}
+fn plan(name: &str) -> SessionPlan {
+    SessionPlan {
+        operation_id: uuid::Uuid::new_v4(),
+        name: name.into(),
+        cwd: None,
+    }
+}
+/// The names are read, and the request goes out.
+fn planned(local: &mut Local, name: &str) -> uuid::Uuid {
+    let start = planning(local).clone();
+    let plan = plan(name);
+    let operation = plan.operation_id;
+    local.session_planned(start, plan);
+    local.submitted = true;
+    operation
+}
+fn answers(local: &mut Local, outcome: CreateOutcome, live: Option<String>) {
+    local.submitted = false;
+    let Some(Stage::Create { start, plan, again }) = local.stage.take() else {
+        panic!("nothing was sent")
+    };
+    let receipt = CreatedSession {
+        operation_id: plan.operation_id.to_string(),
+        daemon_instance_id: snapshot().identity.instance_id,
+        outcome,
+        live_session_id: live,
+        fleet_session_id: "session.0123456789abcdef".into(),
+        workspace_name: format!("{}-{CODE}", plan.name),
+        display_name: plan.name.clone(),
+    };
+    local.session_created(start, plan, again, receipt).unwrap();
+}
+/// A change of the saved machines is on its way, which a click never ends.
+fn busy(local: &mut Local) {
+    let registry = herdr_client::tmux_daemon::SavedMachineRegistry {
+        version: 1,
+        machines: Vec::new(),
+    };
+    let change = herdr_client::tmux_daemon::MachineChange::Disable { id: "x".into() };
+    local.stage = Some(Stage::Machines {
+        change: Some((registry, change)),
+    });
+    local.submitted = true;
+}
+fn fails(local: &mut Local, error: DaemonError) {
+    local.submitted = false;
+    let stage = local.stage.take().unwrap();
+    local.session_failed(stage, error).unwrap();
+    local.cancel_registry();
+    local.stage = None;
+}
+fn lost(source: DaemonError) -> DaemonError {
+    DaemonError::ActionUncertain {
+        operation_id: uuid::Uuid::new_v4(),
+        source: Box::new(source),
+    }
+}
+fn phase(local: &Local) -> CreatePhase {
+    (local.state.create_session.as_ref()).map_or(CreatePhase::Idle, |c| c.phase.clone())
+}
+fn why(local: &Local) -> &str {
+    let create = local.state.create_session.as_ref().unwrap();
+    create.error.as_deref().unwrap_or_default()
+}
+#[test]
+fn a_click_starts_one_session_and_opens_it() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    assert!(planning(&local).beside.is_none());
+    assert!(phase(&local) == CreatePhase::Pending);
+    // Home keeps its list meanwhile.
+    assert_eq!(local.state.surface, Surface::Home);
+    assert_eq!(local.state.home_phase, HomePhase::Live);
+    assert_eq!(local.state.sessions[0].label, "work");
+    // The second half of a double click, before and after the names are read.
+    click_server(&mut local);
+    planning(&local);
+    let operation = planned(&mut local, "calm-falcon");
+    click_server(&mut local);
+    assert!(matches!(
+        &local.stage,
+        Some(Stage::Create { plan, .. }) if plan.operation_id == operation
+    ));
+    let live = format!("live-session.{}", "c".repeat(20));
+    answers(&mut local, CreateOutcome::Created, Some(live.clone()));
+    assert!(matches!(local.stage, Some(Stage::Open { .. })));
+    assert_eq!(local.state.surface, Surface::Workspace);
+    let selected = local.state.selected_session.clone().unwrap();
+    assert_eq!(local.targets.get(&selected).map(|t| &t.live), Some(&live));
+    let shown = local.state.sessions.iter().find(|s| s.id == selected);
+    assert_eq!(shown.unwrap().label, "calm-falcon");
+}
+/// Two windows took the same name at once: the daemon gives the second one the
+/// first one's session, which must not open as if it were new.
+#[test]
+fn a_name_that_was_just_taken_gives_way_to_another() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    for n in 1..TRIES {
+        let name = format!("name-{n}");
+        planned(&mut local, &name);
+        let live = format!("live-session.{}", "a".repeat(20));
+        answers(&mut local, CreateOutcome::Adopted, Some(live));
+        assert_eq!(local.state.surface, Surface::Home);
+        assert_eq!(planning(&local).refused.len(), n);
+        assert_eq!(planning(&local).refused.last(), Some(&name));
+    }
+    planned(&mut local, "last");
+    answers(&mut local, CreateOutcome::Adopted, None);
+    assert!(phase(&local) == CreatePhase::Failed);
+    assert_eq!(why(&local), "Couldn't find a free name for the session.");
+}
+/// The daemon answers a repeated request with the session it made for it.
+#[test]
+fn a_lost_answer_is_asked_for_again_with_the_same_request() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    let operation = planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::OwnerExited));
+    assert!(phase(&local) == CreatePhase::Failed);
+    assert_eq!(
+        why(&local),
+        "The connection dropped. The session may have been created."
+    );
+    lists(&mut local, &scope(), vec![listed("work", 'a')]);
+    assert!(phase(&local) == CreatePhase::Failed, "the list changed it");
+    // Also when something else runs at the click, and it goes later.
+    busy(&mut local);
+    click(&mut local, NewSessionFrom::Again);
+    assert!(matches!(local.stage, Some(Stage::Machines { .. })));
+    local.stage = None;
+    local.start_waiting_session();
+    let Some(Stage::Create { plan, again, .. }) = &local.stage else {
+        panic!("another session is made")
+    };
+    assert_eq!((plan.operation_id, *again), (operation, true));
+    let live = format!("live-session.{}", "c".repeat(20));
+    answers(&mut local, CreateOutcome::Replayed, Some(live));
+    assert!(matches!(local.stage, Some(Stage::Open { .. })));
+}
+#[test]
+fn a_list_with_the_lost_session_ends_the_failure() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::OwnerExited));
+    let made = listed(&format!("calm-falcon-{CODE}"), 'c');
+    lists(&mut local, &scope(), vec![made]);
+    assert!(phase(&local) == CreatePhase::Idle);
+    assert_eq!(local.state.sessions[0].label, "calm-falcon");
+}
+/// Nothing was made, so "Try again" is a new request on the server that runs.
+#[test]
+fn a_restarted_server_gets_a_new_request() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::RequestStatus(409)));
+    assert_eq!(why(&local), "tmux restarted, and no session was created.");
+    let restarted = ServerScope {
+        generation: "22222222-2222-4222-8222-222222222222".into(),
+        ..scope()
+    };
+    lists(&mut local, &restarted, vec![]);
+    click(&mut local, NewSessionFrom::Again);
+    assert_eq!(planning(&local).scope, restarted);
+}
+#[test]
+fn a_refusal_says_so_and_can_be_tried_again() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    fails(&mut local, DaemonError::RequestStatus(500));
+    assert!(phase(&local) == CreatePhase::Failed);
+    assert_eq!(why(&local), "Couldn't create the session.");
+    assert_eq!(local.state.home_phase, HomePhase::Live);
+    click(&mut local, NewSessionFrom::Again);
+    planning(&local);
+    assert!(phase(&local) == CreatePhase::Pending);
+}
+/// A failure belongs to a click: asking for the list ends it.
+#[test]
+fn a_refresh_ends_the_failure() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    fails(&mut local, DaemonError::RequestStatus(500));
+    let request = local.state.request + 1;
+    local.command(Command::Refresh { request }).unwrap();
+    lists(&mut local, &scope(), vec![]);
+    assert!(phase(&local) == CreatePhase::Idle);
+}
+/// In a project, the session starts in the folder of the pane in front.
+#[test]
+fn beside_an_open_session_it_starts_in_the_panes_folder() {
+    for same_server in [true, false] {
+        let (mut local, _events) = home();
+        let live = format!("live-session.{}", "a".repeat(20));
+        let mut open = scope();
+        if !same_server {
+            open.server_id = format!("tmux-server.{}", "b".repeat(32));
+        }
+        local.active = Some(Route {
+            id: "route".into(),
+            request: local.state.request,
+            target: Target { scope: open, live },
+            workspace: "work".into(),
+            window: None,
+            notice: None,
+            window_panes: Vec::new(),
+        });
+        local.state.surface = Surface::Workspace;
+        local.state.selected_pane = Some("pane-a".into());
+        click_server(&mut local);
+        let beside = planning(&local).beside.as_ref();
+        assert_eq!(
+            beside.map(|pane| (&*pane.workspace_name, &*pane.semantic_pane_id)),
+            same_server.then_some(("work", "pane-a"))
+        );
+        // It is not in front any more, so it takes no keys.
+        assert!(local.active.is_none());
+        assert_eq!(local.state.selected_session, None);
+        // A failure goes back to the list, which says why.
+        fails(&mut local, DaemonError::RequestStatus(500));
+        assert_eq!(local.state.surface, Surface::Home);
+        assert_eq!(local.state.sessions[0].label, "work");
+        assert!(phase(&local) == CreatePhase::Failed);
+    }
+}
+/// The owner's window read "Unavailable" and "0 of 0 sessions observed": the
+/// loop was busy and dropped the click, and the window waited for its answer.
+#[test]
+fn a_click_while_the_loop_is_busy_is_answered() {
+    let (mut local, _events) = home();
+    busy(&mut local);
+    click_server(&mut local);
+    assert!(phase(&local) == CreatePhase::Pending);
+    assert!(matches!(local.stage, Some(Stage::Machines { .. })));
+    local.stage = None;
+    local.start_waiting_session();
+    planning(&local);
+
+    let (mut local, _events) = home();
+    let token = server_token(&local);
+    busy(&mut local);
+    let request = local.state.request + 1;
+    let command = Command::FleetServer {
+        request,
+        selection: token,
+    };
+    local.command(command).unwrap();
+    assert_eq!(local.state.request, request);
+    assert_eq!(local.state.sessions[0].label, "work");
+}
+/// The window left the front with the click under way: the session still
+/// comes, and a click from behind starts none.
+#[test]
+fn a_click_needs_the_window_in_front() {
+    let (mut local, _events) = home();
+    presence(&mut local, false);
+    click_server(&mut local);
+    assert!(!matches!(local.stage, Some(Stage::PlanSession(_))));
+    assert!(phase(&local) == CreatePhase::Failed);
+}
+#[test]
+fn without_a_server_the_click_says_so() {
+    let (mut local, _events) = home();
+    click(&mut local, NewSessionFrom::Server("old".into()));
+    assert!(phase(&local) == CreatePhase::Failed);
+    assert_eq!(why(&local), NO_SERVER);
+    // There is one after all, and "Try again" finds it.
+    click(&mut local, NewSessionFrom::Again);
+    assert_eq!(planning(&local).scope, scope());
+}
+/// Another machine's list comes first; its tmux may have restarted since.
+#[test]
+fn on_another_machine_the_session_starts_once_its_list_is_in() {
+    let (mut local, _events) = home();
+    local.machine_id = "build".into();
+    let now = ServerScope {
+        generation: "22222222-2222-4222-8222-222222222222".into(),
+        ..scope()
+    };
+    lists(&mut local, &now, vec![]);
+    local.start_on_catalog(scope()).unwrap();
+    let start = planning(&local);
+    assert_eq!((&*start.machine, &start.scope), ("build", &now));
+    // Its failure is not shown on another machine's list.
+    fails(&mut local, DaemonError::RequestStatus(500));
+    assert!(phase(&local) == CreatePhase::Failed);
+    local.machine_id = "local".into();
+    local.creation_status();
+    assert!((local.state.create_session.as_ref()).is_none_or(|c| c.phase != CreatePhase::Failed));
+}
+/// tmux has the daemon's code in the name; the window never shows it.
+#[test]
+fn the_code_after_a_name_is_not_shown() {
+    let (mut local, _events) = window(false);
+    let coded = format!("work-{CODE}");
+    lists(&mut local, &scope(), vec![listed(&coded, 'a')]);
+    assert_eq!(local.state.sessions[0].label, "work");
+    let group = &local.state.fleet.as_ref().unwrap().groups[0];
+    assert_eq!(group.sessions[0].name, "work");
+    assert_eq!(local.sessions.tmux_names.values().next(), Some(&coded));
+}
