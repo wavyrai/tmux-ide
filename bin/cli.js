@@ -83123,6 +83123,8 @@ var init_pane_stream_websocket = __esm({
       #releasePromise = null;
       #stopAuthoritySnapshots = null;
       #stopSessionDropped = null;
+      #sessionRenamed = false;
+      #unansweredIntents = 0;
       #sharedClockOriginMicros = null;
       #diagnosticFirstSeedObserved = false;
       #diagnosticLifecycleStages;
@@ -83257,7 +83259,10 @@ var init_pane_stream_websocket = __esm({
           (snapshot2) => this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot2) : void 0
         ) ?? null;
         this.#stopSessionDropped = this.#sessionRuntimeBinding?.onSessionDropped?.((cause) => {
-          if (cause === "renamed") return this.#fail("session-renamed");
+          if (cause === "renamed") {
+            this.#sessionRenamed = true;
+            return this.#endRenamedSession();
+          }
           this.#stopSessionDropped = this.#schedule(
             () => this.#fail("session-dropped"),
             SESSION_DROPPED_GRACE_MS
@@ -83265,6 +83270,10 @@ var init_pane_stream_websocket = __esm({
         }) ?? null;
         if (!this.#descriptor.terminalDelivery) this.#observeSurfaceDemand(this.#descriptor.panes);
         this.#inBackground(this.#subscribeAll());
+      }
+      /** The rename itself may have come over this stream: answer first, then close. */
+      #endRenamedSession() {
+        if (this.#sessionRenamed && this.#unansweredIntents === 0) this.#fail("session-renamed");
       }
       /**
        * 1011 "stream-unavailable" has ten different origins and the client is told
@@ -85325,6 +85334,7 @@ var init_pane_stream_websocket = __esm({
           return;
         }
         if (!this.#prepareInputAuthority(false)) return;
+        this.#unansweredIntents += 1;
         void (async () => this.#sessionRuntimeBinding.submitIntent(operationId, intent))().then((result2) => {
           this.#sendFrame(null, {
             type: "semantic-intent-ack",
@@ -85363,6 +85373,9 @@ var init_pane_stream_websocket = __esm({
               message: code2 === "mutation_unverified" ? "Mutation outcome is uncertain; do not retry with a new operation ID." : error instanceof Error ? error.message.slice(0, 512) : "Semantic intent failed"
             }
           });
+        }).finally(() => {
+          this.#unansweredIntents -= 1;
+          this.#endRenamedSession();
         });
       }
       #acceptConsumed(pane, seq) {

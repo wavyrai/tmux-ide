@@ -1536,6 +1536,8 @@ export class PaneStreamLiveConnection {
   #releasePromise: Promise<unknown> | null = null;
   #stopAuthoritySnapshots: (() => void) | null = null;
   #stopSessionDropped: (() => void) | null = null;
+  #sessionRenamed = false;
+  #unansweredIntents = 0;
   #sharedClockOriginMicros: number | null = null;
   #diagnosticFirstSeedObserved = false;
   readonly #diagnosticLifecycleStages: Set<string> | null;
@@ -1722,11 +1724,14 @@ export class PaneStreamLiveConnection {
       this.#sessionRuntimeBinding?.onAuthoritySnapshot?.((snapshot) =>
         this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot) : undefined,
       ) ?? null;
-    // Also a quiet stream must let go of a dropped session (#1170). A closed
-    // session's panes end the stream by themselves first, and say why.
+    // Also a quiet stream must let go of a dropped session (#1170). On a plain
+    // stream the panes of a closed session end it first, and say why.
     this.#stopSessionDropped =
       this.#sessionRuntimeBinding?.onSessionDropped?.((cause) => {
-        if (cause === "renamed") return this.#fail("session-renamed");
+        if (cause === "renamed") {
+          this.#sessionRenamed = true;
+          return this.#endRenamedSession();
+        }
         this.#stopSessionDropped = this.#schedule(
           () => this.#fail("session-dropped"),
           SESSION_DROPPED_GRACE_MS,
@@ -1734,6 +1739,11 @@ export class PaneStreamLiveConnection {
       }) ?? null;
     if (!this.#descriptor.terminalDelivery) this.#observeSurfaceDemand(this.#descriptor.panes);
     this.#inBackground(this.#subscribeAll());
+  }
+
+  /** The rename itself may have come over this stream: answer first, then close. */
+  #endRenamedSession(): void {
+    if (this.#sessionRenamed && this.#unansweredIntents === 0) this.#fail("session-renamed");
   }
 
   /**
@@ -4338,6 +4348,7 @@ export class PaneStreamLiveConnection {
     }
     if (!this.#prepareInputAuthority(false)) return;
     // Normalize synchronous admission refusals into the same rejected ACK path.
+    this.#unansweredIntents += 1;
     void (async () => this.#sessionRuntimeBinding!.submitIntent(operationId, intent))()
       .then((result) => {
         this.#sendFrame(null, {
@@ -4393,6 +4404,10 @@ export class PaneStreamLiveConnection {
                   : "Semantic intent failed",
           },
         });
+      })
+      .finally(() => {
+        this.#unansweredIntents -= 1;
+        this.#endRenamedSession();
       });
   }
 

@@ -7347,6 +7347,39 @@ describe("input while registered-window ownership is read again", () => {
     expect(renamed.socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" });
   });
 
+  it("answers a rename sent over the stream before it closes that stream (#1170)", async () => {
+    const drops: ((cause: "renamed" | "gone") => void)[] = [];
+    const h = harness({ onSessionDropped: (drop) => drops.push(drop) });
+    const { socket } = await connect(h, {
+      viewerMode: "interactive",
+      semanticDelivery: true,
+    });
+    let applied!: () => void;
+    h.submitIntent.mockReturnValueOnce(new Promise<void>((resolve) => (applied = resolve)));
+    socket.message({
+      type: "semantic-intent",
+      operationId: "00000000-0000-4000-8000-000000001170",
+      intent: {
+        verb: "workspace.rename",
+        workspaceName: "workspace.alpha",
+        scope: "session",
+        name: "new",
+      },
+    });
+    await vi.waitFor(() => expect(h.submitIntent).toHaveBeenCalledOnce());
+    // tmux tells the daemon before the command has returned.
+    drops[0]!("renamed");
+    h.scheduler.runDue();
+    expect(socket.closed).toBeNull();
+    applied();
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+    );
+    expect(socket.framesOfType("semantic-intent-ack")).toMatchObject([
+      { outcome: { status: "applied" } },
+    ]);
+  });
+
   it("does not let a release overtake a held request (review of #394, P1)", async () => {
     const h = harness();
     const { socket } = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
