@@ -1,10 +1,14 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { launch, type LaunchOptions } from "../launch.ts";
 import { restart } from "../restart.ts";
 import { resolveCliCommand } from "./cli-command.ts";
 import { resolveProjectConfigContext } from "./config-context.ts";
 import { daemonTmuxSessionEnvironment } from "./daemon-tmux-server.ts";
 import { IdeError } from "./errors.ts";
+import { resolveRuntimeNamespace, runtimeOwnedPath } from "./runtime-namespace.ts";
 
 const HOOK_LIMIT_MS = 60_000;
 /** A whole start: its hook, and the session after it. */
@@ -17,6 +21,7 @@ type Options = Pick<LaunchOptions, "json" | "attach">;
 type RunBefore = (command: string, dir: string) => Promise<void>;
 
 interface Start {
+  readonly sessionName: string;
   /** Why it may not go on. */
   stopped: string | null;
   /** Ends the program that runs for it now, with all that it started. */
@@ -120,7 +125,7 @@ function register(sessionName: string): { start: Start; finish: (started: boolea
     throw new IdeError(alreadyStarting(sessionName), { code: "PROJECT_STARTING" });
   let resolveDone = (_started: boolean): void => undefined;
   const done = new Promise<boolean>((resolve) => (resolveDone = resolve));
-  const start: Start = { stopped: null, endProgram: null, done };
+  const start: Start = { sessionName, stopped: null, endProgram: null, done };
   starting.set(sessionName, start);
   return {
     start,
@@ -136,6 +141,33 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
     process.kill(-pid, signal);
   } catch {
     // The group is gone.
+  }
+}
+
+/**
+ * Where a start writes. A file, not a pipe: a hook may leave a program running
+ * (`npm run dev &`), and that one must be able to write after the daemon ended.
+ */
+function openOutput(sessionName: string): { path: string; fd: number } | null {
+  const id = createHash("sha256").update(sessionName).digest("hex").slice(0, 8);
+  const name = `${encodeURIComponent(sessionName).slice(0, 80)}-${id}.log`;
+  try {
+    const directory = runtimeOwnedPath(join(resolveRuntimeNamespace().registryDir, "project-logs"));
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const path = join(directory, name);
+    closeSync(openSync(path, "w", 0o600));
+    return { path, fd: openSync(path, "a") };
+  } catch {
+    // No place to write is no reason not to start.
+    return null;
+  }
+}
+
+function endOf(path: string | undefined): string {
+  try {
+    return path ? readFileSync(path, "utf8").slice(-OUTPUT_CHARS) : "";
+  } catch {
+    return "";
   }
 }
 
@@ -160,22 +192,20 @@ function runProgram(
   if (!accepting) start.stopped ??= "the daemon stopped";
   if (start.stopped) return Promise.reject(fail(start.stopped, ""));
   return new Promise((resolve, reject) => {
+    const written = openOutput(start.sessionName);
+    const output = written?.fd ?? "ignore";
     // A process group of its own, so that it can end with everything it started.
     const child = spawn(program.file, program.args, {
       cwd: program.cwd,
       env: daemonTmuxSessionEnvironment(),
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", output, output],
     });
-    let output = "";
+    if (written) closeSync(written.fd);
     let tooLong: string | null = null;
     let settled = false;
     let resolveExited = (): void => undefined;
     const exited = new Promise<void>((done) => (resolveExited = done));
-    for (const stream of [child.stdout, child.stderr])
-      stream.setEncoding("utf8").on("data", (text: string) => {
-        output = (output + text).slice(-OUTPUT_CHARS);
-      });
     if (child.pid) groups.add(child.pid);
     const signal = (name: NodeJS.Signals) => {
       if (child.pid) signalGroup(child.pid, name);
@@ -203,20 +233,11 @@ function runProgram(
       else resolve();
     };
     start.endProgram = stop;
-    child.once("error", (error) => settle(fail(error.message, output)));
-    // `exit`, not `close`: a hook may leave a server running that holds the pipes.
+    child.once("error", (error) => settle(fail(error.message, "")));
     child.once("exit", (code, name) => {
       if (code === 0 && !start.stopped && !tooLong) return settle(null);
-      // Its last output can still be on the way.
-      const report = () =>
-        settle(
-          fail(
-            start.stopped ?? tooLong ?? (name ? `ended by ${name}` : `exit code ${code}`),
-            output,
-          ),
-        );
-      child.once("close", report);
-      setTimeout(report, 200);
+      const reason = start.stopped ?? tooLong ?? (name ? `ended by ${name}` : `exit code ${code}`);
+      settle(fail(reason, endOf(written?.path)));
     });
   });
 }

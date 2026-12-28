@@ -10,6 +10,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -303,6 +304,22 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
       for (const part of ["before hook failed", "exit code 3", "no-such-package"])
         expect(JSON.stringify(answer.body)).toContain(part);
       expect(session(own)).toBeNull();
+    });
+
+    it.each(RESTARTS)("%s: what a before hook leaves running can write on", async (path, body) => {
+      const note = join(root, "output");
+      rmSync(note, { force: true });
+      // A pipe would end with the daemon, and with it most programs that write to it.
+      config(
+        `(k=; [ -p /dev/fd/1 ] && k=pipe; [ -p /dev/fd/2 ] && k=$k-pipe; sleep 1; echo later; echo "is:$k" > ${note}.new; mv ${note}.new ${note}) &`,
+      );
+      const answer = await post(path, body).finally(() => config());
+      expect(answer).toMatchObject({ status: 200, body: { ok: true } });
+      await vi.waitFor(() => expect(existsSync(note)).toBe(true), 5_000);
+      expect(readFileSync(note, "utf8").trim()).toBe("is:");
+      const logs = join(root, "registry", "project-logs");
+      expect(readdirSync(logs)).toHaveLength(1);
+      expect(readFileSync(join(logs, readdirSync(logs)[0]!), "utf8")).toContain("later");
     });
 
     it("gives the before hook the project's folder and the daemon's server", async () => {
