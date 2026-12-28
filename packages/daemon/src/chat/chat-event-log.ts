@@ -8,6 +8,8 @@ import {
   readFileSync,
   readSync,
   renameSync,
+  statSync,
+  unlinkSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -19,6 +21,7 @@ import {
   type ChatId,
   type ChatItem,
   type ChatLoggedEvent,
+  type ChatSavingProblem,
   type ChatSnapshot,
   type ChatStatus,
   type HarnessId,
@@ -39,37 +42,137 @@ export const SNAPSHOT_BYTE_CAP = 4 * 1024 * 1024;
 /** How much a chat holds back while its events can't be written. */
 const UNWRITTEN_BYTE_CAP = 4 * 1024 * 1024;
 
+/** How long until saving is tried again: an idle chat writes nothing by itself. */
+export const SAVING_RETRY_MS = 5000;
+
+export interface ChatEventLogOptions {
+  /** The chat as it is now, to write whole once saving works again. */
+  readonly snapshot?: () => ChatSnapshot;
+  /** Called on each change of `saving`. */
+  readonly onSaving?: (problem: ChatSavingProblem | null) => void;
+  /** A restored chat's meta, as it is on disk: a folder made again needs it too. */
+  readonly meta?: ChatMeta;
+  readonly retryMs?: number;
+}
+
 /**
  * Writing the running chat's events and snapshot never throws: a full disk or
- * a removed folder must not end the turn, or the daemon with it.
+ * a removed folder must not end the turn, or the daemon with it. While it
+ * fails, `saving` says why. That ends only when a whole snapshot is on disk,
+ * which also has the events that were left out.
  */
 export class ChatEventLog {
-  private fd: number | null;
+  private fd: number | null = null;
+  private closed = false;
   /** Bytes a failed write left; they go first, or a reload would stop at the gap. */
   private unwritten: Buffer = Buffer.alloc(0);
-  private failing = false;
+  private problem: ChatSavingProblem | null = null;
+  /** The folder was made again, and its snapshot is not in it yet. */
+  private bare = false;
+  private meta: ChatMeta | null = null;
+  private metaOnDisk = true;
+  private retry: NodeJS.Timeout | null = null;
   readonly dir: string;
 
-  constructor(root: string, chatId: ChatId) {
-    mkdirSync(root, { recursive: true, mode: 0o700 });
+  constructor(
+    private readonly root: string,
+    chatId: ChatId,
+    private readonly options: ChatEventLogOptions = {},
+  ) {
     this.dir = join(root, chatId);
+    this.meta = options.meta ?? null;
+    this.open();
+    this.contain("events", () => this.flush());
+  }
+
+  /** Why the history can't be saved now; null while it is saved. */
+  get saving(): ChatSavingProblem | null {
+    return this.problem;
+  }
+
+  append(event: ChatLoggedEvent): void {
+    if (this.closed) return;
+    const line = Buffer.from(`${JSON.stringify(event)}\n`);
+    this.contain("events", () => this.ensureFolder());
+    // Past the cap this event is left out: the next snapshot still has it.
+    if (this.unwritten.length + line.length <= UNWRITTEN_BYTE_CAP || this.unwritten.length === 0)
+      this.unwritten = Buffer.concat([this.unwritten, line]);
+    if (this.fd !== null) this.contain("events", () => this.flush());
+    // Not now: the chat may be halfway through applying this event.
+    if (this.bare && this.problem === null) queueMicrotask(() => this.recover());
+  }
+
+  writeSnapshot(snapshot: ChatSnapshot, byteCap = SNAPSHOT_BYTE_CAP): void {
+    if (this.closed) return;
+    const saved = this.contain("snapshot", () => {
+      this.ensureFolder();
+      this.flush();
+      if (!this.metaOnDisk && this.meta !== null) this.putMeta(this.meta);
+      this.replace(SNAPSHOT_FILE, serializeSnapshot(snapshot, byteCap));
+    });
+    if (!saved) return;
+    this.bare = false;
+    if (this.problem !== null) this.setProblem(null);
+  }
+
+  writeMeta(meta: ChatMeta): void {
+    this.meta = meta;
+    this.metaOnDisk = false;
+    // After close the event file stays closed.
+    if (!this.closed) this.ensureFolder();
+    this.putMeta(meta);
+  }
+
+  close(): void {
+    if (this.closed) return;
+    // An idle chat has not noticed yet that its folder is gone.
+    this.contain("events", () => this.ensureFolder());
+    this.recover();
+    this.contain("events", () => this.flush());
+    this.closed = true;
+    if (this.retry !== null) clearTimeout(this.retry);
+    this.retry = null;
+    this.closeFile();
+  }
+
+  private open(): void {
+    mkdirSync(this.root, { recursive: true, mode: 0o700 });
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     chmodSync(this.dir, 0o700);
     const path = join(this.dir, EVENTS_FILE);
     this.fd = openSync(path, "a+", 0o600);
     chmodSync(path, 0o600);
     // A daemon that stopped on a full disk left half a line: end it first.
-    if (endsInsideLine(this.fd)) this.unwritten = Buffer.from("\n");
-    this.contain("events", () => this.flush());
+    if (endsInsideLine(this.fd))
+      this.unwritten = Buffer.concat([Buffer.from("\n"), this.unwritten]);
   }
 
-  append(event: ChatLoggedEvent): void {
-    if (this.fd === null) return;
-    const line = Buffer.from(`${JSON.stringify(event)}\n`);
-    // Past the cap this event is left out: the next snapshot still has it.
-    if (this.unwritten.length + line.length <= UNWRITTEN_BYTE_CAP || this.unwritten.length === 0)
-      this.unwritten = Buffer.concat([this.unwritten, line]);
-    this.contain("events", () => this.flush());
+  private closeFile(): void {
+    if (this.fd !== null) closeSync(this.fd);
+    this.fd = null;
+  }
+
+  /**
+   * Makes a deleted folder again. Writing to a deleted file gives no error, so
+   * the file at the path is compared with the open one.
+   */
+  private ensureFolder(): void {
+    if (this.fd !== null) {
+      const there = statSync(join(this.dir, EVENTS_FILE), { throwIfNoEntry: false });
+      const open = fstatSync(this.fd);
+      if (there !== undefined && there.ino === open.ino && there.dev === open.dev) return;
+      this.closeFile();
+      this.bare = true;
+      this.metaOnDisk = false;
+      // The first of these bytes may be the rest of a line in the lost file.
+      this.unwritten = Buffer.alloc(0);
+    }
+    try {
+      this.open();
+    } catch (error) {
+      this.closeFile();
+      throw new FolderGoneError(error);
+    }
   }
 
   private flush(): void {
@@ -77,46 +180,86 @@ export class ChatEventLog {
       this.unwritten = this.unwritten.subarray(writeSync(this.fd, this.unwritten));
   }
 
-  /** Reports the first failure of a row, not each of them. */
-  private contain(what: "events" | "snapshot", write: () => void): void {
+  private putMeta(meta: ChatMeta): void {
+    this.replace(META_FILE, JSON.stringify(meta));
+    this.metaOnDisk = true;
+  }
+
+  private replace(file: string, text: string): void {
+    const path = join(this.dir, file);
+    const temp = `${path}.${process.pid}.tmp`;
     try {
-      write();
-      this.failing = false;
+      writeFileSync(temp, text, { mode: 0o600 });
+      chmodSync(temp, 0o600);
+      renameSync(temp, path);
     } catch (error) {
-      if (this.failing) return;
-      this.failing = true;
-      logger.warn("chat", "a chat's history could not be saved", {
-        what,
-        dir: this.dir,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      // Half a file would take room a full disk doesn't have.
+      try {
+        unlinkSync(temp);
+      } catch {
+        // It was never made.
+      }
+      throw error;
     }
   }
 
-  writeSnapshot(snapshot: ChatSnapshot, byteCap = SNAPSHOT_BYTE_CAP): void {
-    const path = join(this.dir, SNAPSHOT_FILE);
-    const temp = `${path}.${process.pid}.tmp`;
-    this.contain("snapshot", () => {
-      writeFileSync(temp, serializeSnapshot(snapshot, byteCap), { mode: 0o600 });
-      chmodSync(temp, 0o600);
-      renameSync(temp, path);
-    });
+  private recover(): void {
+    if (this.closed || (!this.bare && this.problem === null)) return;
+    if (this.options.snapshot !== undefined) this.writeSnapshot(this.options.snapshot());
   }
 
-  writeMeta(meta: ChatMeta): void {
-    const path = join(this.dir, META_FILE);
-    const temp = `${path}.${process.pid}.tmp`;
-    writeFileSync(temp, JSON.stringify(meta), { mode: 0o600 });
-    chmodSync(temp, 0o600);
-    renameSync(temp, path);
+  /** True when `write` worked. Reports the first failure of a row, not each of them. */
+  private contain(what: "events" | "snapshot", write: () => void): boolean {
+    try {
+      write();
+      return true;
+    } catch (error) {
+      if (this.problem === null)
+        logger.warn("chat", "a chat's history could not be saved", {
+          what,
+          dir: this.dir,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      this.setProblem(savingProblem(error));
+      this.retryLater();
+      return false;
+    }
   }
 
-  close(): void {
-    if (this.fd === null) return;
-    this.contain("events", () => this.flush());
-    closeSync(this.fd);
-    this.fd = null;
+  private setProblem(problem: ChatSavingProblem | null): void {
+    if (this.problem === problem) return;
+    this.problem = problem;
+    try {
+      this.options.onSaving?.(problem);
+    } catch {
+      // A broken observer must not stop the chat.
+    }
   }
+
+  private retryLater(): void {
+    if (this.retry !== null || this.closed) return;
+    this.retry = setTimeout(() => {
+      this.retry = null;
+      this.recover();
+    }, this.options.retryMs ?? SAVING_RETRY_MS);
+    this.retry.unref();
+  }
+}
+
+/** The chat's folder is gone and could not be made again. */
+class FolderGoneError extends Error {
+  constructor(override readonly cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+  }
+}
+
+function savingProblem(error: unknown): ChatSavingProblem {
+  const gone = error instanceof FolderGoneError;
+  const code = ((gone ? error.cause : error) as NodeJS.ErrnoException | null)?.code;
+  if (code === "ENOSPC" || code === "EDQUOT") return "disk_full";
+  if (gone || code === "ENOENT" || code === "ENOTDIR") return "folder_gone";
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "not_allowed";
+  return "other";
 }
 
 function endsInsideLine(fd: number): boolean {

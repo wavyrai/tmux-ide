@@ -46,6 +46,7 @@ interface FakeChatOptions {
   readonly env?: Readonly<Record<string, string>>;
   readonly eventRing?: number;
   readonly maxMessageChars?: number;
+  readonly probeLogin?: () => Promise<LoginReport>;
 }
 
 async function startFakeChat(options: FakeChatOptions = {}): Promise<Harness> {
@@ -66,7 +67,7 @@ async function startFakeChat(options: FakeChatOptions = {}): Promise<Harness> {
     cwd: dir,
     root,
     launch: { command: process.execPath, args: [FIXTURE], env },
-    probeLogin: async () => SUBSCRIPTION,
+    probeLogin: options.probeLogin ?? (async () => SUBSCRIPTION),
     timings: { closeGraceMs: 200, termGraceMs: 200 },
     ...(options.eventRing !== undefined && { eventRing: options.eventRing }),
     ...(options.maxMessageChars !== undefined && { maxMessageChars: options.maxMessageChars }),
@@ -168,6 +169,20 @@ describe("chat session against the fake ACP agent", () => {
     const created = log.find((message) => message.method === "session/new");
     expect(created?.params).toMatchObject({ cwd: session.cwd, mcpServers: [] });
     expect(session.status().phase).toBe("idle");
+  });
+
+  it("starts with an unknown login when the login check itself fails", async () => {
+    // It fails before the agent answers, while nothing waits for it yet. Left
+    // unhandled, that would end the daemon; here it would fail the test run.
+    const { session, started } = await startFakeChat({
+      probeLogin: () => Promise.reject(new Error("no such keychain")),
+    });
+    expect(started).toEqual({ ok: true });
+    expect(session.status().login).toEqual({
+      kind: "unknown",
+      reason: "the login check failed",
+      label: "Claude login unknown",
+    });
   });
 
   it("folds streamed text into one agent_text item", async () => {

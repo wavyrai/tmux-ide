@@ -52,8 +52,8 @@ pub use chat_wire::{
     ChatCommand, ChatHarness, ChatId, ChatItem, ChatPhase, ChatSnapshot, ChatStatus, ChatTitle,
     ChatWireError, ItemHead, ItemId, LoginReport, MAX_PROMPT_UTF16 as CHAT_PROMPT_MAX_UTF16,
     PermissionItem, PermissionKey, PermissionOption, PermissionOptionKind, PermissionState,
-    PlanEntry, PlanItem, RequestId, StopReason, TextItem, TitleSource, ToolDiff, ToolItem,
-    ToolKind, ToolStatus, Usage, UserItem,
+    PlanEntry, PlanItem, RequestId, SavingProblem, StopReason, TextItem, TitleSource, ToolDiff,
+    ToolItem, ToolKind, ToolStatus, Usage, UserItem,
 };
 mod remote_bridge;
 mod remote_bridge_wire;
