@@ -271,6 +271,15 @@ const listingCommand = (putAway: string): string =>
   `if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" ` +
   `"${putAway}" "send-keys ${HOSTED_PUT_AWAY_KEY}"`;
 
+/**
+ * One root Ctrl-Q line of `list-keys`. tmux prints `-r` (the key repeats) before
+ * the table. It never prints the note of `-N`; that and any other flag are read
+ * too, so that a binding with a flag is never taken for no binding.
+ */
+const ROOT_CTRL_Q_LINE =
+  /^\s*bind-key\s+(?<flags>(?:-[A-Za-z]+\s+(?:(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"'-]\S*)\s+)?)*)-T\s+root\s+C-q\s+(?<command>.+?)\s*$/u;
+
+/** The commands bound to root Ctrl-Q, each after its flags: we bind with none, so those aren't ours. */
 function rootCtrlQBindingCommands(rootBindings: string): readonly string[] {
   if (
     typeof rootBindings !== "string" ||
@@ -281,11 +290,9 @@ function rootCtrlQBindingCommands(rootBindings: string): readonly string[] {
   }
   return rootBindings
     .split(/\r?\n/u)
-    .map(
-      (line) =>
-        line.match(/^\s*bind-key\s+-T\s+root\s+C-q\s+(?<command>.+?)\s*$/u)?.groups?.command,
-    )
-    .filter((command): command is string => command !== undefined);
+    .map((line) => line.match(ROOT_CTRL_Q_LINE)?.groups)
+    .filter((groups) => groups !== undefined)
+    .map(({ flags, command }) => `${flags}${command}`);
 }
 
 /**
