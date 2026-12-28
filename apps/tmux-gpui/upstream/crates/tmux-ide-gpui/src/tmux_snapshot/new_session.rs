@@ -243,8 +243,10 @@ impl SnapshotView {
         )
         .debug_selector(|| "home-new-local-session".into())
         .when(available, |button| {
-            button.on_click(cx.listener(move |view, _, window, cx| {
-                view.open_local_session(request, window, cx);
+            button.on_click(cx.listener(move |view, click, window, cx| {
+                if first_press(click) {
+                    view.open_local_session(request, window, cx);
+                }
             }))
         })
         .when(!available, |button| {
@@ -405,8 +407,10 @@ impl SnapshotView {
         .debug_selector(|| "new-session-again".into())
         .flex_none()
         .when(ready, |button| {
-            button.on_click(cx.listener(move |view, _, window, cx| {
-                view.try_session_again(request, window, cx);
+            button.on_click(cx.listener(move |view, click, window, cx| {
+                if first_press(click) {
+                    view.try_session_again(request, window, cx);
+                }
             }))
         })
     }
@@ -440,13 +444,21 @@ impl SnapshotView {
         .debug_selector(|| "home-new-session".into())
         .self_start()
         .when(ready, |button| {
-            button.on_click(cx.listener(move |view, _, window, cx| {
-                if request == view.browser_request && view.can_create_session() {
+            button.on_click(cx.listener(move |view, click, window, cx| {
+                if first_press(click)
+                    && request == view.browser_request
+                    && view.can_create_session()
+                {
                     view.start_session(NewSessionFrom::Selected, window, cx);
                 }
             }))
         })
     }
+}
+/// The later presses of a double click are part of it, also when the first
+/// one's session is open already and the button stands somewhere else.
+pub(super) fn first_press(click: &ClickEvent) -> bool {
+    click.click_count() <= 1
 }
 /// The clicked button, with "Creating…" in place of its words.
 fn creating(

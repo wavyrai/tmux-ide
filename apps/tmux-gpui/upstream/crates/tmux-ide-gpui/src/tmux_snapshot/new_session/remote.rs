@@ -101,8 +101,10 @@ impl SnapshotView {
                 &palette,
             )
             .self_start()
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.remote_session_click(request, &next, window, cx);
+            .on_click(cx.listener(move |view, click, window, cx| {
+                if first_press(click) {
+                    view.remote_session_click(request, &next, window, cx);
+                }
             }))
         });
         let button = button.or_else(|| {

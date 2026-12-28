@@ -113,6 +113,44 @@ fn one_click_or_a_double_click_starts_one_session(cx: &mut TestAppContext) {
         assert!(!view.browser_state.input_ready);
     });
 }
+/// The first press's session is open after 200 ms, and the plus stands in
+/// that window too: the second press of the same double click does nothing.
+#[gpui::test]
+fn the_end_of_a_double_click_starts_nothing(cx: &mut TestAppContext) {
+    for button in [
+        "home-new-session",
+        "home-new-local-session",
+        "application-new-session",
+    ] {
+        for (click_count, started) in [(2, 0), (3, 0), (1, 1)] {
+            let (sender, receiver) = mpsc::sync_channel(64);
+            let (_view, cx) = cx.add_window_view(|window, cx| {
+                let mut view = make_view(window, cx, sender);
+                let fleet = crate::tmux_snapshot::session_edit::fleet_for_test();
+                view.browser_state.fleet = Some(fleet);
+                view
+            });
+            cx.simulate_resize(size(px(1300.), px(800.)));
+            draw(cx);
+            receiver.try_iter().for_each(drop);
+            let position = cx.debug_bounds(button).unwrap().center();
+            cx.simulate_event(MouseDownEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+            });
+            assert_eq!(asked(&receiver).len(), started, "{button} {click_count}");
+        }
+    }
+}
 #[gpui::test]
 fn a_failure_says_why_and_try_again_asks_once_more(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(64);
