@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { registerProject } from "../project-registry.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
@@ -225,6 +225,60 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
       expect(await post(path, body)).toMatchObject({ status: 200, body: { ok: true } });
       expect(session(own)).toBeNull();
       otherUntouched();
+    });
+
+    describe("next to a newer session whose name begins the same", () => {
+      const LONGER = `${NAME}-long`;
+      const STOPS = [
+        [`/api/project/${NAME}/stop`, {}],
+        ["/api/v2/action/project.stop", { name: NAME }],
+      ] as const;
+      // By whole name: `list-panes -t =twin` also finds `twin-long`.
+      const running = () => own("list-sessions", "-F", "#{session_name}").split("\n");
+      const pidOfLonger = () => own("list-panes", "-s", "-t", `=${LONGER}:`, "-F", "#{pane_pid}");
+      let longer: string;
+
+      beforeEach(() => {
+        own("new-session", "-d", "-s", LONGER, "-c", root, "exec cat");
+        longer = pidOfLonger();
+      });
+      afterEach(() => {
+        config();
+        if (running().includes(LONGER)) own("kill-session", "-t", `=${LONGER}`);
+      });
+
+      it.each(STOPS)("%s ends the project's own session", async (path, body) => {
+        expect(running()).toContain(NAME);
+        const answer = await post(path, body);
+        expect(running()).not.toContain(NAME);
+        expect(JSON.stringify(answer.body)).toMatch(/"status":"stopped"|"stopped":true/u);
+        // Once more: the longer name is no reason to say or to end anything.
+        const again = await post(path, body);
+        expect(JSON.stringify(again.body)).not.toMatch(/"status":"stopped"|"stopped":true/u);
+        expect(pidOfLonger()).toBe(longer);
+        otherUntouched();
+      });
+
+      it.each(STOPS)(
+        "%s during a before hook ends a session that came in that time",
+        async (path, body) => {
+          const note = join(root, "hook-runs");
+          rmSync(note, { force: true });
+          config(`echo > ${note}; sleep 30`);
+          const restart = post(`/api/project/${NAME}/restart`);
+          await vi.waitFor(() => expect(existsSync(note)).toBe(true), 5_000);
+          expect(running()).not.toContain(NAME);
+          own("new-session", "-d", "-s", NAME, "-c", project, "exec cat");
+          const answer = await post(path, body);
+          // "Stopped" is only true when nothing of that name runs.
+          expect(running()).not.toContain(NAME);
+          expect(JSON.stringify(answer.body)).toMatch(/"status":"stopped"|"stopped":true/u);
+          expect(JSON.stringify((await restart).body)).toContain("the project was stopped");
+          expect(running()).not.toContain(NAME);
+          expect(pidOfLonger()).toBe(longer);
+          otherUntouched();
+        },
+      );
     });
 
     it.each([
