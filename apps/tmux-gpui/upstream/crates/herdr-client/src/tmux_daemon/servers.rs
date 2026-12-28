@@ -1,4 +1,4 @@
-use super::{Error, LocalDaemon};
+use super::{Error, LocalDaemon, later_rows::readable};
 use crate::tmux_handoff::ServerScope;
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -10,13 +10,12 @@ pub enum ServerRegistration {
     Offline { label: String, server_id: String },
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Resource {
     version: u8,
-    servers: Vec<Registration>,
+    servers: Vec<serde_json::Value>,
 }
 #[derive(Deserialize)]
-#[serde(tag = "state", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(tag = "state", rename_all = "lowercase")]
 enum Registration {
     Online {
         #[serde(rename = "serverId")]
@@ -28,7 +27,9 @@ enum Registration {
         #[serde(rename = "serverId")]
         server_id: String,
         label: String,
-        generation: (),
+        /// Null: an offline server has none.
+        #[serde(rename = "generation")]
+        _generation: (),
     },
 }
 impl LocalDaemon {
@@ -153,72 +154,86 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<ServerRegistration>, Error> {
     if resource.version != 1 {
         return Err(Error::ResourceFormat);
     }
-    validate(resource.servers)
+    parse_list(resource.servers)?.ok_or(Error::ResourceFormat)
 }
-/// A pushed catalog's server rows (card #979), checked as a read's are.
-pub(super) fn parse_list(values: Vec<serde_json::Value>) -> Result<Vec<ServerRegistration>, Error> {
-    validate(
-        values
-            .into_iter()
-            .map(serde_json::from_value)
-            .collect::<Result<_, _>>()
-            .map_err(|_| Error::ResourceFormat)?,
-    )
-}
-fn validate(servers: Vec<Registration>) -> Result<Vec<ServerRegistration>, Error> {
-    if servers.len() > 4096 {
+/// The servers of a read, or of a pushed catalog (card #979). `None`: there
+/// are servers, and this app can read none of them (#1190).
+pub(super) fn parse_list(
+    values: Vec<serde_json::Value>,
+) -> Result<Option<Vec<ServerRegistration>>, Error> {
+    if values.len() > 4096 {
         return Err(Error::ResourceFormat);
     }
+    let Some(rows) = readable("servers", values, |row: &Registration| row.valid()) else {
+        return Ok(None);
+    };
+    let servers: Vec<_> = rows.into_iter().map(ServerRegistration::from).collect();
     let mut seen = HashSet::new();
-    servers
-        .into_iter()
-        .map(|entry| {
-            let (server_id, label, generation) = match entry {
-                Registration::Online {
+    // Two rows for one server leave open which one it is.
+    if !servers.iter().all(|server| seen.insert(server.server_id())) {
+        return Err(Error::ResourceFormat);
+    }
+    Ok(Some(servers))
+}
+impl ServerRegistration {
+    fn server_id(&self) -> &str {
+        match self {
+            Self::Online { scope, .. } => &scope.server_id,
+            Self::Offline { server_id, .. } => server_id,
+        }
+    }
+}
+impl Registration {
+    fn valid(&self) -> bool {
+        let (server_id, label, generation) = match self {
+            Self::Online {
+                server_id,
+                label,
+                generation,
+            } => (server_id, label, Some(generation)),
+            Self::Offline {
+                server_id, label, ..
+            } => (server_id, label, None),
+        };
+        let label = label.trim();
+        server_id
+            .strip_prefix("tmux-server.")
+            .is_some_and(|suffix| {
+                suffix.len() == 32
+                    && suffix
+                        .bytes()
+                        .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
+            })
+            && !label.is_empty()
+            && label.encode_utf16().count() <= 160
+            && !label.chars().any(|v| v < ' ' || v == '\u{7f}')
+            && generation.is_none_or(|generation| {
+                generation.len() == 36 && uuid::Uuid::parse_str(generation).is_ok()
+            })
+    }
+}
+impl From<Registration> for ServerRegistration {
+    fn from(row: Registration) -> Self {
+        match row {
+            Registration::Online {
+                server_id,
+                label,
+                generation,
+            } => Self::Online {
+                label: label.trim().to_owned(),
+                scope: ServerScope {
                     server_id,
-                    label,
                     generation,
-                } => (server_id, label, Some(generation)),
-                Registration::Offline {
-                    server_id,
-                    label,
-                    generation: (),
-                } => (server_id, label, None),
-            };
-            let Some(suffix) = server_id.strip_prefix("tmux-server.") else {
-                return Err(Error::ResourceFormat);
-            };
-            if suffix.len() != 32
-                || !suffix
-                    .bytes()
-                    .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
-                || !seen.insert(server_id.clone())
-            {
-                return Err(Error::ResourceFormat);
-            }
-            let label = label.trim().to_owned();
-            if label.is_empty()
-                || label.encode_utf16().count() > 160
-                || label.chars().any(|v| v < ' ' || v == '\u{7f}')
-            {
-                return Err(Error::ResourceFormat);
-            }
-            if let Some(generation) = generation {
-                if generation.len() != 36 || uuid::Uuid::parse_str(&generation).is_err() {
-                    return Err(Error::ResourceFormat);
-                }
-                Ok(ServerRegistration::Online {
-                    label,
-                    scope: ServerScope {
-                        server_id,
-                        generation,
-                    },
-                })
-            } else {
-                Ok(ServerRegistration::Offline { label, server_id })
-            }
-        })
-        .collect()
+                },
+            },
+            Registration::Offline {
+                server_id, label, ..
+            } => Self::Offline {
+                label: label.trim().to_owned(),
+                server_id,
+            },
+        }
+    }
 }
 
 #[cfg(test)]

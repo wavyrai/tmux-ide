@@ -97,6 +97,7 @@ mod editor_launch;
 mod history;
 pub use editor::{EditorContext, EditorTarget};
 mod inventory;
+mod later_rows;
 mod machine_watch;
 mod machine_watch_worker;
 pub use machine_watch_worker::{MachineWatchNotice, MachineWatchWorker};

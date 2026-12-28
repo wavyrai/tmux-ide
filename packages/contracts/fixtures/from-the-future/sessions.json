@@ -1,0 +1,41 @@
+{
+  "about": "Session lists of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is one of today. Every reader must keep the rest of the list on all of them (#1190).",
+  "examples": [
+    {
+      "adds": "favicon type",
+      "now": "image/png",
+      "frame": {
+        "version": 3,
+        "server": {
+          "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+          "generation": "6f1c1d0e-8a51-4b8e-9d2b-3c4f5a6b7c8d"
+        },
+        "sessions": [
+          {
+            "liveSessionId": "live-session.0123456789abcdef0123",
+            "sessionName": "one",
+            "workspaceName": null,
+            "paneCount": 1,
+            "windowCount": 1,
+            "lastActivity": null,
+            "favicon": {
+              "mime": "from_the_future",
+              "data": "AAAA"
+            },
+            "largestWindowPaneCount": 1
+          },
+          {
+            "liveSessionId": "live-session.abcdef0123456789abcd",
+            "sessionName": "two",
+            "workspaceName": null,
+            "paneCount": 1,
+            "windowCount": 1,
+            "lastActivity": null,
+            "favicon": null,
+            "largestWindowPaneCount": 1
+          }
+        ]
+      }
+    }
+  ]
+}

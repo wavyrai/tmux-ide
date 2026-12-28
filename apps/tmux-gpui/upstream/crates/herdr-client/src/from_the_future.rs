@@ -40,13 +40,16 @@ pub(crate) fn with_today(name: &str) -> Vec<(String, Value, Value)> {
         .collect()
 }
 /// `value` with a field no one knows in every object, except where the
-/// contract itself allows anything.
+/// contract itself allows anything, and in what proves which daemon, server
+/// or pane this is.
 pub(crate) fn with_extra_fields(value: &Value) -> Value {
     match value {
         Value::Object(fields) => {
             let mut fields: serde_json::Map<_, _> = (fields.iter())
                 .map(|(key, value)| match key.as_str() {
-                    "input" => (key.clone(), value.clone()),
+                    "input" | "server" | "nativeIdentity" | "interactionEndpoint" => {
+                        (key.clone(), value.clone())
+                    }
                     _ => (key.clone(), with_extra_fields(value)),
                 })
                 .collect();

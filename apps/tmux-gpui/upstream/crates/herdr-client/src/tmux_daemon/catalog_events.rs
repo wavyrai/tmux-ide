@@ -329,10 +329,12 @@ impl CatalogEvents {
                 if !self.grant.catalog || read_start > MAX_SEQUENCE {
                     return Err(CatalogEventError::Frame);
                 }
-                let catalog = catalog
-                    .map(|catalog| catalog.validated().map(Box::new))
-                    .transpose()
-                    .map_err(|_| CatalogEventError::Frame)?;
+                let catalog = match catalog {
+                    Some(catalog) => {
+                        (catalog.validated().map_err(|_| CatalogEventError::Frame)?).map(Box::new)
+                    }
+                    None => None,
+                };
                 Ok(CatalogEventEffect::Catalog {
                     read_start,
                     catalog,

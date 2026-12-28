@@ -1,0 +1,104 @@
+{
+  "about": "Terminal lists of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is one of today. Every reader must keep the rest of the list on all of them (#1190).",
+  "examples": [
+    {
+      "adds": "kind",
+      "now": "agent",
+      "frame": {
+        "activeResourceId": null,
+        "resources": [
+          {
+            "id": "pane.one",
+            "title": "Build",
+            "kind": "from_the_future",
+            "active": false,
+            "attachability": {
+              "status": "available",
+              "semanticPaneId": "pane.one"
+            },
+            "interactionEndpoint": null,
+            "nativeIdentity": null
+          },
+          {
+            "id": "pane.two",
+            "title": "Build",
+            "kind": "agent",
+            "active": false,
+            "attachability": {
+              "status": "available",
+              "semanticPaneId": "pane.two"
+            },
+            "interactionEndpoint": null,
+            "nativeIdentity": null
+          }
+        ]
+      }
+    },
+    {
+      "adds": "status",
+      "now": "unavailable",
+      "frame": {
+        "activeResourceId": null,
+        "resources": [
+          {
+            "id": "pane.one",
+            "title": "Build",
+            "kind": "agent",
+            "active": false,
+            "attachability": {
+              "status": "from_the_future",
+              "reason": "missing-window-stamp"
+            },
+            "interactionEndpoint": null,
+            "nativeIdentity": null
+          },
+          {
+            "id": "pane.two",
+            "title": "Build",
+            "kind": "agent",
+            "active": false,
+            "attachability": {
+              "status": "available",
+              "semanticPaneId": "pane.two"
+            },
+            "interactionEndpoint": null,
+            "nativeIdentity": null
+          }
+        ]
+      }
+    },
+    {
+      "adds": "unavailable reason",
+      "now": "missing-window-stamp",
+      "frame": {
+        "activeResourceId": null,
+        "resources": [
+          {
+            "id": "pane.one",
+            "title": "Build",
+            "kind": "agent",
+            "active": false,
+            "attachability": {
+              "status": "unavailable",
+              "reason": "from_the_future"
+            },
+            "interactionEndpoint": null,
+            "nativeIdentity": null
+          },
+          {
+            "id": "pane.two",
+            "title": "Build",
+            "kind": "agent",
+            "active": false,
+            "attachability": {
+              "status": "available",
+              "semanticPaneId": "pane.two"
+            },
+            "interactionEndpoint": null,
+            "nativeIdentity": null
+          }
+        ]
+      }
+    }
+  ]
+}

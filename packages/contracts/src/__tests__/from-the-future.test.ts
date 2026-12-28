@@ -1,10 +1,18 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import {
+  ApplicationShellTerminalInventorySchemaZ,
+  ApplicationShellTerminalResourceSchemaZ,
+  TerminalResourceAttachabilitySchemaZ,
+  TerminalResourceUnavailableReasonSchemaZ,
+} from "../application-shell.ts";
 import { ChatLaneServerFrameSchemaZ } from "../chat.ts";
 import {
+  DaemonEventAgentsChangedFrameSchemaZ,
   DaemonEventResourceKindSchemaZ,
   DaemonEventServerFrameSchemaZ,
   DaemonEventSnapshotRequiredFrameSchemaZ,
+  PushedAgentSchemaZ,
 } from "../daemon-events.ts";
 import {
   PaneStreamLayoutFrameSchemaZ,
@@ -16,6 +24,12 @@ import {
   RemoteBridgeServerFrameSchemaZ,
   RemoteClipboardRefusedSchemaZ,
 } from "../remote-bridge.ts";
+import {
+  TmuxServerDescriptorSchemaZ,
+  TmuxServerSessionFaviconMimeSchemaZ,
+  TmuxServerSessionsResourceV3SchemaZ,
+  TmuxServersResourceSchemaZ,
+} from "../tmux-server-scope.ts";
 import { chatServerSets, literal } from "./chat-server-sets.ts";
 
 /**
@@ -86,6 +100,32 @@ const wires: Record<string, Wire> = {
       "frame type": RemoteBridgeServerFrameSchemaZ.options.map(literal),
       feature: REMOTE_BRIDGE_FEATURES,
       "refusal reason": [RemoteClipboardRefusedSchemaZ.shape.reason.value],
+    },
+  },
+  servers: {
+    schema: TmuxServersResourceSchemaZ,
+    sets: { state: TmuxServerDescriptorSchemaZ.options.map((option) => option.shape.state.value) },
+  },
+  sessions: {
+    schema: TmuxServerSessionsResourceV3SchemaZ,
+    sets: { "favicon type": TmuxServerSessionFaviconMimeSchemaZ.options },
+  },
+  agents: {
+    schema: DaemonEventAgentsChangedFrameSchemaZ,
+    sets: {
+      "agent type": PushedAgentSchemaZ.shape.harness.options,
+      activity: PushedAgentSchemaZ.shape.activity.options,
+      "team source": PushedAgentSchemaZ.shape.team.unwrap().shape.source.options,
+    },
+  },
+  terminals: {
+    schema: ApplicationShellTerminalInventorySchemaZ,
+    sets: {
+      kind: ApplicationShellTerminalResourceSchemaZ.shape.kind.options,
+      status: TerminalResourceAttachabilitySchemaZ.options.map(
+        (option) => option.shape.status.value,
+      ),
+      "unavailable reason": TerminalResourceUnavailableReasonSchemaZ.options,
     },
   },
 };

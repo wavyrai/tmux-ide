@@ -1,4 +1,4 @@
-use super::{Error, LocalDaemon, ServerRegistration};
+use super::{Error, LocalDaemon, ServerRegistration, later_rows::readable};
 use crate::tmux_handoff::ServerScope;
 use serde::Deserialize;
 use std::sync::{
@@ -17,7 +17,7 @@ pub struct ServerClient {
     pub(super) prepared: std::sync::Mutex<Option<crate::tmux_stream::PreparedSocket>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Session {
     pub live_session_id: String,
     pub session_name: String,
@@ -41,7 +41,7 @@ pub struct Session {
 }
 /// A project's favicon as the daemon found it: the raw file, base64-encoded.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Favicon {
     pub mime: String,
     pub data: String,
@@ -52,11 +52,10 @@ fn nullable_workspace<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(deserializer)
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Resource {
     version: u8,
     server: ServerScope,
-    sessions: Vec<Session>,
+    sessions: Vec<serde_json::Value>,
 }
 
 impl LocalDaemon {
@@ -183,49 +182,31 @@ fn parse(bytes: &[u8], scope: &ServerScope) -> Result<Vec<Session>, Error> {
         3 => (true, true),
         _ => return Err(Error::ResourceFormat),
     };
-    if resource.sessions.len() > 4096 {
-        return Err(Error::ResourceFormat);
-    }
     if &resource.server != scope {
         return Err(Error::ServerChanged);
     }
-    validate_rows(&resource.sessions, v2, v3)?;
-    Ok(resource.sessions)
-}
-/// The row rules of a `sessions` read at `v2`/`v3`; a pushed catalog's rows
-/// (card #979) are version 3.
-pub(super) fn validate_rows(sessions: &[Session], v2: bool, v3: bool) -> Result<(), Error> {
-    if sessions.len() > 4096 {
+    if resource.sessions.len() > 4096 {
         return Err(Error::ResourceFormat);
     }
-    for entry in sessions {
-        let Some(suffix) = entry.live_session_id.strip_prefix("live-session.") else {
-            return Err(Error::ResourceFormat);
-        };
-        if suffix.len() != 20
-            || !suffix
+    readable("sessions", resource.sessions, |row| valid_row(row, v2, v3))
+        .ok_or(Error::ResourceFormat)
+}
+/// The rules for a row of a `sessions` read at `v2`/`v3`; a pushed catalog's
+/// rows (card #979) are version 3.
+pub(super) fn valid_row(entry: &Session, v2: bool, v3: bool) -> bool {
+    let live = entry.live_session_id.strip_prefix("live-session.");
+    live.is_some_and(|suffix| {
+        suffix.len() == 20
+            && suffix
                 .bytes()
                 .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
-            || !valid_name(&entry.session_name)
-            || entry
-                .workspace_name
-                .as_ref()
-                .is_some_and(|v| !valid_name(v))
-            || (v2 && entry.window_count.is_none())
-            || (!v2
-                && (entry.window_count.is_some()
-                    || entry.last_activity.is_some()
-                    || entry.favicon.is_some()))
-            || entry.window_count == Some(0)
-            || v3 != entry.largest_window_pane_count.is_some()
-            || entry
-                .largest_window_pane_count
-                .is_some_and(|largest| largest > entry.pane_count)
-        {
-            return Err(Error::ResourceFormat);
-        }
-    }
-    Ok(())
+    }) && valid_name(&entry.session_name)
+        && entry.workspace_name.as_deref().is_none_or(valid_name)
+        && v2 == entry.window_count.is_some()
+        && (v2 || (entry.last_activity.is_none() && entry.favicon.is_none()))
+        && entry.window_count != Some(0)
+        && v3 == entry.largest_window_pane_count.is_some()
+        && (entry.largest_window_pane_count).is_none_or(|largest| largest <= entry.pane_count)
 }
 fn valid_name(value: &str) -> bool {
     !value.is_empty() && value.encode_utf16().count() <= 160

@@ -1,0 +1,26 @@
+{
+  "about": "Server lists of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is one of today. Every reader must keep the rest of the list on all of them (#1190).",
+  "examples": [
+    {
+      "adds": "state",
+      "now": "online",
+      "frame": {
+        "version": 1,
+        "servers": [
+          {
+            "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+            "label": "Default",
+            "state": "online",
+            "generation": "6f1c1d0e-8a51-4b8e-9d2b-3c4f5a6b7c8d"
+          },
+          {
+            "serverId": "tmux-server.fedcba9876543210fedcba9876543210",
+            "label": "Work",
+            "state": "from_the_future",
+            "generation": "6f1c1d0e-8a51-4b8e-9d2b-3c4f5a6b7c8d"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -2,7 +2,10 @@
 //! granted in the upgrade response (`x-tmux-ide-push: catalog,agents`), and
 //! this client parses them only then: an older daemon sends no header and the
 //! lane stays on invalidations and reads.
-use super::{AgentObservation, Error, FleetCatalogSessions, ServerRegistration, Session};
+use super::{
+    AgentObservation, Error, FleetCatalogSessions, ServerRegistration, Session,
+    later_rows::readable,
+};
 use crate::tmux_handoff::ServerScope;
 use serde::Deserialize;
 
@@ -97,19 +100,17 @@ pub struct PushedAgents {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct WireFleet {
     servers: Vec<serde_json::Value>,
     sessions: Vec<WireGroup>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct WireGroup {
     server: ServerScope,
-    sessions: Vec<WireSession>,
+    sessions: Vec<serde_json::Value>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct WireSession {
     live_session_id: String,
     session_name: String,
@@ -148,58 +149,71 @@ pub(super) fn digest_of(favicon: &super::Favicon) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
+impl WireSession {
+    fn row(self) -> (Session, Option<String>) {
+        let session = Session {
+            live_session_id: self.live_session_id,
+            session_name: self.session_name,
+            workspace_name: self.workspace_name,
+            pane_count: self.pane_count,
+            window_count: Some(self.window_count),
+            last_activity: self.last_activity,
+            favicon: None,
+            largest_window_pane_count: Some(self.largest_window_pane_count),
+        };
+        (session, self.favicon_digest)
+    }
+    fn valid(&self) -> bool {
+        self.favicon_digest.as_deref().is_none_or(favicon_digest)
+            && super::sessions::valid_row(&self.clone().row().0, true, true)
+    }
+}
 impl WireFleet {
     /// The same rules as a read: at most 32 servers, each listed once, and
     /// version 3 session rows (at most 4096 in all) only for online servers.
-    pub(super) fn validated(self) -> Result<PushedFleet, Error> {
-        if self.servers.len() > 32 || self.sessions.len() > 32 {
+    /// `None`: this app can read none of the servers, or none of one server's
+    /// sessions, so the lane reads them and says so (#1190).
+    pub(super) fn validated(self) -> Result<Option<PushedFleet>, Error> {
+        if self.servers.len() > 32
+            || self.sessions.len() > 32
+            || self
+                .sessions
+                .iter()
+                .map(|g| g.sessions.len())
+                .sum::<usize>()
+                > 4096
+        {
             return Err(Error::ResourceFormat);
         }
-        let servers = super::servers::parse_list(self.servers)?;
-        let mut total = 0usize;
-        let mut groups = Vec::with_capacity(self.sessions.len());
+        let listed = self.servers.len();
+        let Some(servers) = super::servers::parse_list(self.servers)? else {
+            return Ok(None);
+        };
+        let mut groups: Vec<(ServerScope, PushedRows)> = Vec::with_capacity(self.sessions.len());
         for group in self.sessions {
+            if groups.iter().any(|(scope, _)| scope == &group.server) {
+                return Err(Error::ResourceFormat);
+            }
             let online = servers.iter().any(|server| {
                 matches!(server, ServerRegistration::Online { scope, .. } if scope == &group.server)
             });
-            if !online || groups.iter().any(|(scope, _)| scope == &group.server) {
-                return Err(Error::ResourceFormat);
-            }
-            total += group.sessions.len();
-            if total > 4096 {
-                return Err(Error::ResourceFormat);
-            }
-            let mut rows = Vec::with_capacity(group.sessions.len());
-            for row in group.sessions {
-                if row
-                    .favicon_digest
-                    .as_deref()
-                    .is_some_and(|digest| !favicon_digest(digest))
-                {
-                    return Err(Error::ResourceFormat);
+            if !online {
+                // The sessions of a server whose own row was left out.
+                if servers.len() < listed {
+                    continue;
                 }
-                rows.push((
-                    Session {
-                        live_session_id: row.live_session_id,
-                        session_name: row.session_name,
-                        workspace_name: row.workspace_name,
-                        pane_count: row.pane_count,
-                        window_count: Some(row.window_count),
-                        last_activity: row.last_activity,
-                        favicon: None,
-                        largest_window_pane_count: Some(row.largest_window_pane_count),
-                    },
-                    row.favicon_digest,
-                ));
+                return Err(Error::ResourceFormat);
             }
-            let sessions: Vec<_> = rows.iter().map(|(session, _)| session.clone()).collect();
-            super::sessions::validate_rows(&sessions, true, true)?;
+            let Some(rows) = readable("sessions", group.sessions, WireSession::valid) else {
+                return Ok(None);
+            };
+            let rows = rows.into_iter().map(WireSession::row).collect();
             groups.push((group.server, rows));
         }
-        Ok(PushedFleet {
+        Ok(Some(PushedFleet {
             servers,
             sessions: groups,
-        })
+        }))
     }
 }
 

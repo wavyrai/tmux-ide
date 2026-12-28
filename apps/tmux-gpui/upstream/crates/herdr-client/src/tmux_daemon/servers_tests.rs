@@ -21,17 +21,44 @@ fn projects_online_scope_and_offline_without_granting_generation() {
     ));
 }
 #[test]
-fn rejects_duplicates_bad_generations_and_unknown_authority_fields() {
+fn rejects_duplicates_and_a_list_of_only_unreadable_rows() {
     assert!(parse(&resource(vec![online(), online()])).is_err());
     for (key, value) in [
         ("generation", serde_json::json!("stale")),
         ("serverId", serde_json::json!("/tmp/socket")),
         ("label", serde_json::json!("bad\nlabel")),
-        ("extra", serde_json::json!(true)),
         ("state", serde_json::json!("offline")),
     ] {
         let mut entry = online();
         entry[key] = value;
         assert!(parse(&resource(vec![entry])).is_err());
+    }
+}
+
+/// #1190: a server this app can't read is left out, and the others stand.
+#[test]
+fn a_row_of_a_later_daemon_is_left_out_and_later_fields_are_ignored() {
+    use crate::from_the_future::{with_extra_fields, with_today};
+    for (adds, list, today) in with_today("servers") {
+        assert_eq!(adds, "state", "say here what a later {adds} does");
+        let read = |list: &serde_json::Value| parse(list.to_string().as_bytes()).unwrap();
+        let both = read(&today);
+        assert_eq!(both.len(), 2);
+        assert_eq!(read(&with_extra_fields(&today)), both);
+        assert_eq!(read(&list), both[..1]);
+    }
+    for (key, value) in [
+        ("generation", serde_json::json!("stale")),
+        ("serverId", serde_json::json!("/tmp/socket")),
+        ("label", serde_json::json!("bad\nlabel")),
+    ] {
+        let mut broken = online();
+        broken["serverId"] = "tmux-server.fedcba9876543210fedcba9876543210".into();
+        broken[key] = value;
+        assert_eq!(
+            parse(&resource(vec![broken, online()])).unwrap().len(),
+            1,
+            "{key}"
+        );
     }
 }
