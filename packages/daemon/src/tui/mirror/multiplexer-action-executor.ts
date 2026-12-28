@@ -1,3 +1,4 @@
+import { exactName } from "@tmux-ide/tmux-bridge/session-target";
 import { applicationDaemonEndpoint } from "./runtime/application-daemon-authority.ts";
 import {
   readApplicationDaemonInfo as readCanonicalDaemonInfo,
@@ -85,19 +86,29 @@ function tmuxQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+/** The session as a quoted tmux target, or null for a name only an id can say. */
+function sessionWord(sessionName: string): string | null {
+  try {
+    return tmuxQuote(exactName(sessionName));
+  } catch {
+    return null;
+  }
+}
+
 function localCommand(action: TuiMultiplexerAction, context: TuiMultiplexerContext): string | null {
   const pane = context.focusedRuntimePaneId;
+  const session = sessionWord(context.sessionName);
   switch (action.kind) {
     case "rename-session":
-      return `rename-session -t ${context.sessionName} ${tmuxQuote(action.name)}`;
+      return session ? `rename-session -t ${session} ${tmuxQuote(action.name)}` : null;
     case "kill-session":
-      return `kill-session -t ${context.sessionName}`;
+      return session ? `kill-session -t ${session}` : null;
     case "new-window": {
       // tmux 3.5a can crash or retire a control-mode client when `new-window`
       // runs on that channel. Tmuxy's production-proven equivalent is a split
       // immediately broken into its own window. Geometry belongs to the
       // SessionRuntime viewport lease and is never embedded in this command.
-      return `split-window -t ${tmuxQuote(context.sessionName)} ; break-pane`;
+      return session ? `split-window -t ${session} ; break-pane` : null;
     }
     case "rename-window":
       return pane ? `rename-window -t ${pane} ${tmuxQuote(action.name)}` : null;

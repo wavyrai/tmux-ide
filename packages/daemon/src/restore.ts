@@ -27,6 +27,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { literalArgument, runTmux } from "@tmux-ide/tmux-bridge";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
 import { listProjects } from "./lib/project-registry.ts";
@@ -301,7 +302,7 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
               session.name,
               opts.token,
             )
-          : ["new-window", ...open, "-t", `${session.name}:`, "-c", windowCwd],
+          : ["new-window", ...open, "-t", exactTarget(runTmux, session.name), "-c", windowCwd],
       );
     } catch (error) {
       if (w === 0) throw error;
@@ -327,13 +328,14 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
 /** A session that shares the windows of `leader`, which is there already. */
 function joinGroup(session: SessionSnapshot, leader: string, token: string): Rebuilt {
   const rebuilt: Rebuilt = { resumed: [], problems: [] };
-  const create = ["new-session", "-d", "-s", session.name, "-t", `=${leader}`];
+  const create = ["new-session", "-d", "-s", session.name, "-t", exactTarget(runTmux, leader)];
   runTmux(createMarked(create, session.name, token));
   try {
     // By place: the numbers can differ from the snapshot's (base-index, gaps).
-    const ids = tmuxCapture(["list-windows", "-t", `=${session.name}`, "-F", "#{window_id}"]);
+    const target = exactTarget(runTmux, session.name);
+    const ids = tmuxCapture(["list-windows", "-t", target, "-F", "#{window_id}"]);
     const active = ids.split("\n")[session.windows.findIndex((window) => window.active)];
-    if (active) runTmux(["select-window", "-t", `=${session.name}:${active}`]);
+    if (active) runTmux(["select-window", "-t", `${target}${active}`]);
   } catch (error) {
     rebuilt.problems.push(`session ${session.name} shows another window (${reason(error)})`);
   }

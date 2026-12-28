@@ -228,6 +228,33 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
     });
 
     it.each([
+      [`/api/project/${NAME}/stop`, {}],
+      ["/api/v2/action/project.stop", { name: NAME }],
+      [`/api/project/${NAME}/send`, { target: "Longer", message: "x" }],
+      [`/api/project/${NAME}/inject`, { text: "x" }],
+      [`/api/project/${NAME}/restart`, {}],
+      ["/api/v2/action/project.restart", { name: NAME }],
+    ])("%s does not reach a session whose name only begins like it", async (path, body) => {
+      const longer = `=${NAME}-long:`;
+      own("kill-session", "-t", `=${NAME}:`);
+      own("new-session", "-d", "-s", `${NAME}-long`, "-c", project, "exec cat");
+      try {
+        own("select-pane", "-t", longer, "-T", "Longer");
+        const facts = () => [
+          own("list-panes", "-s", "-t", longer, "-F", "#{pane_pid} #{window_id} #{pane_title}"),
+          own("capture-pane", "-p", "-t", longer),
+        ];
+        const was = facts();
+        const answer = await post(path, body);
+        expect(JSON.stringify(answer.body)).not.toMatch(/"status":"stopped"|"stopped":true/u);
+        expect(facts()).toEqual(was);
+      } finally {
+        own("kill-session", "-t", longer);
+      }
+      otherUntouched();
+    });
+
+    it.each([
       [`/api/project/${NAME}/restart`, {}],
       ["/api/v2/action/project.restart", { name: NAME }],
     ])("%s ends that session and makes it again", async (path, body) => {

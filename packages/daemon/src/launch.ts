@@ -26,7 +26,9 @@ import {
   setSessionEnvironment,
   setSessionVariable,
   splitPane,
+  runTmux,
 } from "@tmux-ide/tmux-bridge";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { validateConfig } from "./validate.ts";
 import { resolveSidebarConfig } from "./tui/chrome/sidebar.ts";
 import { resolveWidgetCommand } from "./widgets/resolve.ts";
@@ -326,7 +328,7 @@ export async function launch(
     }
   }
 
-  for (const command of buildSessionOptions(session, { theme })) {
+  for (const command of buildSessionOptions(exactTarget(runTmux, session), session, { theme })) {
     runSessionCommand(command);
   }
 

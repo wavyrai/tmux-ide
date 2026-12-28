@@ -113,7 +113,8 @@ import {
   upsertTerminal as upsertTerminalRecord,
 } from "../lib/terminals-store.ts";
 import { defaultPtyBridgeRegistry } from "../server/ws-route.ts";
-import { broadcastTerminalsChanged } from "./ws-events.ts";
+import { broadcastConfigChanged, broadcastTerminalsChanged } from "./ws-events.ts";
+import { withWorkspaceConfigLock } from "../lib/workspace-config-lock.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import { authMiddleware } from "../lib/auth/middleware.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
@@ -1730,7 +1731,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
     try {
       const context = await resolveProjectConfigContext(session.dir);
-      const configPath = writeConfig(context.configWriteRoot, parsed.data);
+      const dir = context.configWriteRoot;
+      const configPath = await withWorkspaceConfigLock(dir, () => writeConfig(dir, parsed.data));
       const resolved = await resolveConfig(session.dir);
       return c.json({
         ok: true,
@@ -1745,6 +1747,12 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       const message = err instanceof Error ? err.message : String(err);
       return c.json({ error: "Failed to write workspace config", detail: message }, 500);
     }
+  });
+
+  // `tmux-ide config` changed the file itself; this only tells the open apps.
+  app.post("/api/project/:name/config-changed", (c) => {
+    broadcastConfigChanged(c.req.param("name"));
+    return c.json({ ok: true });
   });
 
   const startStatus = (error: unknown) =>
@@ -1789,7 +1797,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   app.post("/api/project/:name/stop", async (c) => {
     const name = c.req.param("name");
     const prevented = await stopProjectStart(name);
-    if (prevented && !getSessionState(`=${name}`).running)
+    if (prevented && !getSessionState(name).running)
       return c.json({ ok: true, session: name, status: "stopped" });
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);

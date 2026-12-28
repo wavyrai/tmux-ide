@@ -15,6 +15,7 @@ import {
   WorkspaceConfigWriteError,
 } from "../../../lib/resolved-config.ts";
 import { resolveProjectConfigContext } from "../../../lib/config-context.ts";
+import { withWorkspaceConfigLock } from "../../../lib/workspace-config-lock.ts";
 
 interface ConfigActionDeps extends ProjectContextDeps {
   broadcastConfigChanged?: (sessionName: string) => void;
@@ -41,7 +42,8 @@ async function mutateConfigAction<Result>(
     });
   }
   try {
-    const result = fn(configContext.configWriteRoot);
+    const dir = configContext.configWriteRoot;
+    const result = await withWorkspaceConfigLock(dir, () => fn(dir));
     (deps.broadcastConfigChanged ?? broadcastConfigChangedDefault)(context.sessionName);
     return result;
   } catch (err) {

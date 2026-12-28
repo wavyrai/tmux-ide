@@ -332,13 +332,13 @@ describe("WorkspaceOpenAuthority", () => {
       "set-environment",
       "-r",
       "-t",
-      `=${identity.sessionName}`,
+      `=${identity.sessionName}:`,
       "NO_COLOR",
     ]);
     expect(tmux.calls).toContainEqual([
       "set-environment",
       "-t",
-      `=${identity.sessionName}`,
+      `=${identity.sessionName}:`,
       "COLORTERM",
       "truecolor",
     ]);

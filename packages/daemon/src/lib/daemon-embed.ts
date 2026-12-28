@@ -1,4 +1,5 @@
 import { saveBundledTmuxChecks } from "./bundled-tmux-check.ts";
+import { exactTarget, exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 import { createPaneReaderResolver } from "./tmux-pane-reader.ts";
 import { createNativeBrowserResolver } from "./tmux-native-browser.ts";
 import {
@@ -352,7 +353,7 @@ function assertTmuxSession(
   runTmux: (args: readonly string[]) => string,
 ): void {
   try {
-    runTmux(["has-session", "-t", sessionName]);
+    runTmux(["has-session", "-t", exactTarget((args) => runTmux(args), sessionName)]);
   } catch (err) {
     throw new DaemonStartupError(
       `tmux session "${sessionName}" does not exist`,
@@ -2788,6 +2789,8 @@ async function startEmbeddedDaemonGeneration(
       },
     });
 
+    const monitorTarget = (name: string, signal: AbortSignal) =>
+      exactTargetAsync((args) => fleetFactsTmuxRunner(args, signal), name);
     sessionMonitor = sessionless
       ? null
       : new DaemonSessionMonitor({
@@ -2795,7 +2798,10 @@ async function startEmbeddedDaemonGeneration(
           backend: {
             inspectSession: async (candidate, signal) => {
               try {
-                await fleetFactsTmuxRunner(["has-session", "-t", candidate], signal);
+                await fleetFactsTmuxRunner(
+                  ["has-session", "-t", await monitorTarget(candidate, signal)],
+                  signal,
+                );
                 return "yes";
               } catch (error) {
                 if (signal.aborted) return "unknown";
@@ -2826,7 +2832,7 @@ async function startEmbeddedDaemonGeneration(
                   [
                     "list-panes",
                     "-t",
-                    candidate,
+                    await monitorTarget(candidate, signal),
                     "-F",
                     "#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{pane_title}\t#{@ide_role}\t#{@ide_type}\t#{@ide_name}",
                   ],
