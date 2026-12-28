@@ -396,6 +396,7 @@ impl SnapshotView {
                     (Some(i), true) => (i + order.len() - 1) % order.len(),
                 };
                 self.welcome.focus[order[to].0].clone().focus(window, cx);
+                self.guide_page.reveal.set(true);
             }
             "escape" => self.close_welcome(cx),
             "enter" | "space" => {
@@ -430,6 +431,7 @@ impl SnapshotView {
                     return;
                 };
                 self.guide_act(act, window, cx);
+                self.guide_page.reveal.set(true);
             }
             _ => return,
         }

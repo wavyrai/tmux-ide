@@ -7,14 +7,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TerminalReplicaSnapshot } from "@tmux-ide/contracts";
 import { terminalReplicaRowsEqual } from "@tmux-ide/core";
+import { respawnPaneHeld } from "../../lib/respawn-pane-held.ts";
 import { MirrorService } from "../mirror/mirror-service.ts";
 import { daemonRemoteClipboardHub } from "../remote-bridge/clipboard-hub.ts";
 import type { HistoryAnchorIdentity } from "./history-anchor-owner.ts";
 import { OutputBacklogBudget } from "./output-backlog.ts";
 import { SessionRuntimeTerminalReplicaOwner } from "./terminal-replica-owner.ts";
 
-const version = (spawnSync("tmux", ["-V"], { encoding: "utf8" }).stdout ?? "").trim();
-const hasTmux = version !== "";
+const hasTmux = spawnSync("tmux", ["-V"]).status === 0;
 afterEach(() => void vi.restoreAllMocks());
 
 /**
@@ -80,6 +80,16 @@ function server() {
   const owners: SessionRuntimeTerminalReplicaOwner[] = [];
   return {
     tmux,
+    /** The tmux we ship answers with its own grid; upstream has no -V here. */
+    sendsHistoryInPieces: () =>
+      spawnSync(
+        "tmux",
+        ["-S", socketPath, "capture-pane", "-p", "-V", "-R", "-S", "0", "-E", "0"],
+        {
+          env: { ...process.env, TMUX: "" },
+          stdio: "ignore",
+        },
+      ).status === 0,
     program: (lines: number, label: string) => `${process.execPath} ${script} ${lines} ${label}`,
     mirror() {
       const mirror = new MirrorService({ socketPath, configFile: "/dev/null" });
@@ -177,6 +187,28 @@ async function shows(pane: Pane, text: string): Promise<void> {
   });
 }
 
+/**
+ * The state once it holds all of tmux's history. The tmux we ship sends the
+ * newest rows with the screen and the older ones in pieces after it (#873).
+ */
+async function whole(
+  rig: Rig,
+  pane: Pane,
+  target = "a",
+  timeout = 30_000,
+): Promise<TerminalReplicaSnapshot> {
+  return await vi.waitFor(
+    async () => {
+      const state = await pane.state();
+      expect(state.history).toHaveLength(
+        Number(rig.tmux("display-message", "-p", "-t", target, "#{history_size}")),
+      );
+      return state;
+    },
+    { timeout, interval: 100 },
+  );
+}
+
 /** The last line but one of the flood, at the tab stops the flood set. */
 const TABBED = `${" ".repeat(4)}a${" ".repeat(11)}b`;
 
@@ -241,12 +273,9 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
       );
       expect(images).toHaveLength(LINES / 20_000);
 
-      const state = await pane.state();
+      const state = await whole(rig, pane);
       await pane.close();
-      const truth = await (await rig.owner("a", 0)).state();
-      expect(state.history.length).toBe(
-        Number(rig.tmux("display", "-p", "-t", "a", "#{history_size}")),
-      );
+      const truth = await whole(rig, await rig.owner("a", 0));
       expectSame(state, truth);
       expect(state.cursor).toMatchObject({ style: "bar", blink: true });
       expect(state.grid.map(lineText)).toContain(TABBED);
@@ -274,7 +303,7 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
       for (const [index, pane] of panes.entries()) await shows(pane, `p${index}-END`);
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       expect(panes.reduce((sum, pane) => sum + pane.cuts.taken, 0)).toBeGreaterThan(0);
-      const states = await Promise.all(panes.map((pane) => pane.state()));
+      const states = await Promise.all(panes.map((pane, index) => whole(rig, pane, `a.${index}`)));
       for (const index of [0, 1, 2]) {
         expect(clips(`p${index}`)).toEqual(
           Array.from({ length: LINES / 1000 }, (_, n) => `p${index}${(n + 1) * 1000}`),
@@ -285,7 +314,10 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
       expect(budget.bytes).toBe(0);
       const fresh = rig.mirror();
       for (const index of [0, 1, 2])
-        expectSame(states[index]!, await (await rig.owner("a", index, undefined, fresh)).state());
+        expectSame(
+          states[index]!,
+          await whole(rig, await rig.owner("a", index, undefined, fresh), `a.${index}`),
+        );
     } finally {
       await rig.dispose();
     }
@@ -347,12 +379,11 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
     }
   }, 120_000);
 
-  // tmux 3.7's server can die when a pane respawns while a control client reads
-  // its flood; it does so with a bare `tmux -C` client too, and 3.8a does not.
-  // The letter releases have it as well (#1136), so all of 3.7 is left out.
+  // Respawns as a relaunch does: with a plain respawn-pane an upstream tmux 3.7
+  // server can die while a control client reads the pane's flood (#1136).
   it.each([
     ["resizes", false],
-    ...(version.startsWith("tmux 3.7") ? [] : [["resizes and a respawn", true] as const]),
+    ["resizes and a respawn", true],
   ] as const)(
     "ends in tmux's state after %s in the middle of a flood",
     async (_name, respawn) => {
@@ -383,17 +414,21 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
         }
         await new Promise((resolve) => setTimeout(resolve, 500));
         if (respawn) {
-          rig.tmux("respawn-pane", "-k", "-t", "a", rig.program(100_000, "again"));
+          const id = rig.tmux("display-message", "-p", "-t", "a", "#{pane_id}").trim();
+          await respawnPaneHeld((args) => rig.tmux(...args), id, [
+            ...["respawn-pane", "-k", "-t", id],
+            rig.program(100_000, "again"),
+          ]);
           await new Promise((resolve) => setTimeout(resolve, 700));
           rig.tmux("send-keys", "-t", "a", "Enter");
         }
         await shows(pane, respawn ? "again-END" : "x-END");
         await new Promise((resolve) => setTimeout(resolve, 1_500));
         expect(pane.cuts.taken).toBeGreaterThan(0);
-        const state = await pane.state();
+        const state = await whole(rig, pane);
         await pane.close();
         expect(budget.bytes).toBe(0);
-        expectSame(state, await (await rig.owner("a", 0)).state());
+        expectSame(state, await whole(rig, await rig.owner("a", 0)));
       } finally {
         await rig.dispose();
       }
@@ -469,17 +504,20 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
     const rig = server();
     try {
       rig.tmux("start-server", ";", "set-option", "-g", "history-limit", "10000");
-      // 10,000 rows of 2,000 columns: 20 MB, and a capture may have 16.
+      // 10,000 rows of 2,000 columns: 20 MB, and a capture may have 16. Only the
+      // tmux we ship can send the rest, in pieces after it.
       const flood = "read x; yes $(printf %02000d 7) | head -n 12000; printf WIDE-END; exec cat";
       rig.tmux("new-session", "-d", "-s", "a", "-x", "2000", "-y", "20", "sh", "-c", flood);
       const pane = await rig.owner("a", 0, skipOften());
       rig.tmux("send-keys", "-t", "a", "Enter");
       await shows(pane, "WIDE-END");
       expect(pane.cuts.taken).toBeGreaterThan(0);
-      await vi.waitFor(async () => expect((await pane.state()).history).toHaveLength(5_000), {
-        timeout: 15_000,
-        interval: 250,
-      });
+      if (rig.sendsHistoryInPieces()) await whole(rig, pane, "a", 90_000);
+      else
+        await vi.waitFor(async () => expect((await pane.state()).history).toHaveLength(5_000), {
+          timeout: 15_000,
+          interval: 250,
+        });
       const { taken, refused } = pane.cuts;
       await new Promise((resolve) => setTimeout(resolve, 2_000));
       expect(pane.cuts).toMatchObject({ taken, refused, reseeds: [] });

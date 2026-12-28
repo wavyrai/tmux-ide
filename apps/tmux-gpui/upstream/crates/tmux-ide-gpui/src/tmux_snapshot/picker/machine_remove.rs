@@ -1,4 +1,4 @@
-use super::super::controls::{self, ButtonStyle, Icon};
+use super::super::controls::{self, ButtonStyle};
 use super::*;
 use bezel_ui::widgets::Status;
 pub(super) struct Confirmation {
@@ -7,6 +7,8 @@ pub(super) struct Confirmation {
     revision: u64,
     profile: browser::machines::Profile,
     submitted: bool,
+    /// Return or Space went down on Remove itself, not before it had focus.
+    pressed: bool,
     confirm_focus: FocusHandle,
     cancel_focus: FocusHandle,
 }
@@ -62,6 +64,7 @@ impl SnapshotView {
                 revision,
                 profile,
                 submitted: false,
+                pressed: false,
                 confirm_focus: cx.focus_handle(),
                 cancel_focus: cx.focus_handle(),
             });
@@ -102,15 +105,25 @@ impl SnapshotView {
             captured.confirm_focus.is_focused(window) || captured.cancel_focus.is_focused(window);
         match event.keystroke.key.as_str() {
             "escape" => self.close_picker(window, cx),
+            // The Return that opened the dialog may still be down: its repeats
+            // press nothing.
+            "enter" | "space" if event.is_held => {}
             // GPUI activates focused buttons on key-up through their captured identity.
-            "enter" | "space" if footer_focused => return,
-            "enter" => self.confirm_machine_removal(window, cx),
+            "enter" | "space" if footer_focused => {
+                let pressed = captured.confirm_focus.is_focused(window);
+                if let Some(captured) = self.picker.as_mut().and_then(|p| p.removal.as_mut()) {
+                    captured.pressed = pressed;
+                }
+                return;
+            }
+            // Return cancels until the user moves to Remove.
+            "enter" => self.close_picker(window, cx),
             "tab" => {
-                let mut order = Vec::with_capacity(2);
+                // As they stand in the footer.
+                let mut order = vec![captured.cancel_focus.clone()];
                 if !captured.submitted {
                     order.push(captured.confirm_focus.clone());
                 }
-                order.push(captured.cancel_focus.clone());
                 let current = order.iter().position(|focus| focus.is_focused(window));
                 let next = match (current, event.keystroke.modifiers.shift) {
                     (Some(index), true) => (index + order.len() - 1) % order.len(),
@@ -200,13 +213,13 @@ impl SnapshotView {
         super::super::design::dialog_overlay("machine-remove-overlay", &theme)
             .child(bezel_motion::dialog_in(
                 "machine-remove-dialog-in",
-                bezel_ui::popover::dialog_card(&super::super::design::palette(&theme))
+                super::super::design::dialog_card(&super::super::design::palette(&theme))
                     .id("machine-remove-dialog")
                     .w(px(480.))
                     .max_w_full()
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap(px(crate::lattice::BLOCK))
                     .child(bezel_ui::popover::dialog_title(
                         &super::super::design::palette(&theme),
                         "Remove saved machine",
@@ -214,36 +227,31 @@ impl SnapshotView {
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
-                            .child(captured.profile.label.clone()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(captured.profile.ssh_target.clone()),
+                            .flex()
+                            .flex_col()
+                            .gap(px(crate::lattice::TIGHT))
+                            .child(div().truncate().child(captured.profile.label.clone()))
+                            .child(
+                                super::super::design::dialog_note(
+                                    &theme,
+                                    captured.profile.ssh_target.clone(),
+                                )
+                                .truncate(),
+                            ),
                     )
                     .child(
                         if captured.submitted && !removed && registry.is_none_or(|r| !r.pending) {
-                            super::super::design::palette(&theme)
-                                .warning_strip(status)
-                                .mt_0()
-                                .px_2()
-                                .py_1()
-                                .min_w_0()
-                                .w_full()
+                            super::super::design::dialog_strip(
+                                super::super::design::palette(&theme).warning_strip(status),
+                            )
                         } else {
                             div().child(status)
                         },
                     )
                     .children(picker.error.map(|error| {
-                        super::super::design::palette(&theme)
-                            .error_strip(error)
-                            .mt_0()
-                            .px_2()
-                            .py_1()
-                            .min_w_0()
-                            .w_full()
+                        super::super::design::dialog_strip(
+                            super::super::design::palette(&theme).error_strip(error),
+                        )
                     }))
                     .children(registry.and_then(|r| {
                         // Preserve message precedence; informational registry messages
@@ -253,69 +261,83 @@ impl SnapshotView {
                             .map(|message| div().child(message.clone()))
                             .or_else(|| {
                                 r.error.as_ref().map(|error| {
-                                    super::super::design::palette(&theme)
-                                        .error_strip(error.clone())
-                                        .mt_0()
-                                        .px_2()
-                                        .py_1()
-                                        .min_w_0()
-                                        .w_full()
+                                    super::super::design::dialog_strip(
+                                        super::super::design::palette(&theme)
+                                            .error_strip(error.clone()),
+                                    )
                                 })
                             })
                     }))
-                    .when(!captured.submitted, |d| {
-                        d.child(
-                            controls::action_button(
-                                "machine-remove-confirm",
-                                Some("Remove saved connection"),
-                                "Remove saved connection",
-                                Icon::Trash,
-                                ButtonStyle::Destructive,
-                                &theme,
-                            )
-                            .track_focus(&captured.confirm_focus)
-                            .tab_index(0)
-                            .focus_visible({
-                                let theme = theme.clone();
-                                move |style| {
-                                    style.border_color(super::super::design::palette(&theme).ring)
-                                }
-                            })
-                            .on_click(cx.listener(
-                                move |view, _, window, cx| {
-                                    view.confirm_machine_removal_identity(
-                                        &confirm_identity,
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            )),
-                        )
-                    })
                     .child(
-                        controls::action_button(
-                            "machine-remove-cancel",
-                            Some(if removed { "Done" } else { "Cancel" }),
-                            "Close dialog",
-                            Icon::Close,
-                            ButtonStyle::Quiet,
-                            &theme,
-                        )
-                        .track_focus(&captured.cancel_focus)
-                        .tab_index(0)
-                        .focus_visible({
-                            let theme = theme.clone();
-                            move |style| {
-                                style.border_color(super::super::design::palette(&theme).ring)
-                            }
-                        })
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| {
-                                if view.machine_removal_identity_current(&cancel_identity) {
-                                    view.close_picker(window, cx);
-                                }
-                            },
-                        )),
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(crate::lattice::GAP))
+                            .child(
+                                controls::text_button(
+                                    "machine-remove-cancel",
+                                    if removed { "Done" } else { "Cancel" },
+                                    "Close dialog",
+                                    ButtonStyle::Quiet,
+                                    &theme,
+                                )
+                                .track_focus(&captured.cancel_focus)
+                                .tab_index(0)
+                                .focus_visible({
+                                    let theme = theme.clone();
+                                    move |style| {
+                                        style.border_color(
+                                            super::super::design::palette(&theme).ring,
+                                        )
+                                    }
+                                })
+                                .on_click(cx.listener(
+                                    move |view, _, window, cx| {
+                                        if view.machine_removal_identity_current(&cancel_identity) {
+                                            view.close_picker(window, cx);
+                                        }
+                                    },
+                                )),
+                            )
+                            .when(!captured.submitted, |d| {
+                                d.child(
+                                    controls::text_button(
+                                        "machine-remove-confirm",
+                                        "Remove saved connection",
+                                        "Remove saved connection",
+                                        ButtonStyle::Destructive,
+                                        &theme,
+                                    )
+                                    .track_focus(&captured.confirm_focus)
+                                    .tab_index(0)
+                                    .focus_visible({
+                                        let theme = theme.clone();
+                                        move |style| {
+                                            style.border_color(
+                                                super::super::design::palette(&theme).ring,
+                                            )
+                                        }
+                                    })
+                                    .on_click(cx.listener(
+                                        move |view, event, window, cx| {
+                                            // GPUI counts a held key's repeats as a press.
+                                            let fresh = view
+                                                .picker
+                                                .as_ref()
+                                                .and_then(|p| p.removal.as_ref())
+                                                .is_some_and(|c| c.pressed);
+                                            if matches!(event, ClickEvent::Keyboard(_)) && !fresh {
+                                                return;
+                                            }
+                                            view.confirm_machine_removal_identity(
+                                                &confirm_identity,
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    )),
+                                )
+                            }),
                     ),
             ))
             .into_any_element()

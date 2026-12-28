@@ -16,17 +16,17 @@ use gpui::{prelude::*, *};
 pub(crate) fn title_row(vm: &ViewModel, theme: &Theme) -> Div {
     div()
         .debug_selector(|| "chat-title-row".into())
-        .h(px(34.))
+        .h(px(crate::lattice::size::PANE_HEADER))
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .px(px(10.))
+        .gap(px(crate::lattice::GAP))
+        .px(px(crate::lattice::INSET))
         .text_color(theme.text)
         .child(mark::chat_mark(&vm.agent, 11., theme))
         .child(
             div()
-                .ml(px(4.))
+                .ml(px(crate::lattice::TIGHT))
                 .min_w_0()
                 .truncate()
                 .text_size(px(13.))
@@ -62,7 +62,7 @@ pub(crate) fn state_mark(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(5.))
+                .gap(px(crate::lattice::SNUG))
                 .text_size(px(12.))
                 .text_color(theme.text_muted)
                 .child(style::spinner(theme))
@@ -88,11 +88,10 @@ pub(crate) fn meta_row(
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .px(px(10.))
-        .border_t_1()
-        .border_b_1()
-        .border_color(theme.border)
+        .gap(px(crate::lattice::SNUG))
+        // Space keeps it apart, not lines; its chips stand on the edge the
+        // text and the message box share (#1028).
+        .px(px(crate::lattice::BLOCK))
         .overflow_hidden()
         .text_size(px(11.5))
         .text_color(theme.text_muted);
@@ -162,12 +161,15 @@ fn machine_icon(vm: &ViewModel) -> Icon {
 fn menu(vm: &ViewModel, theme: &Theme) -> AnyElement {
     let line = |icon: AnyElement, label: String| {
         div()
-            .h(px(26.))
-            .px(px(8.))
+            .h(px(crate::lattice::size::SIDEBAR_ROW))
+            .px(px(crate::lattice::GAP))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .rounded(px(5.))
+            .gap(px(crate::lattice::GAP))
+            .rounded(px(Theme::inset_radius(
+                Theme::surface_radius(),
+                crate::lattice::TIGHT,
+            )))
             .text_size(px(12.))
             .text_color(theme.text)
             .child(icon)
@@ -176,7 +178,7 @@ fn menu(vm: &ViewModel, theme: &Theme) -> AnyElement {
     let mut body = div()
         .debug_selector(|| "chat-meta-menu-open".into())
         .min_w(px(220.))
-        .p(px(4.))
+        .p(px(crate::lattice::TIGHT))
         .flex()
         .flex_col()
         .rounded(px(Theme::surface_radius()))
@@ -202,8 +204,8 @@ fn menu(vm: &ViewModel, theme: &Theme) -> AnyElement {
     }
     deferred(
         anchored()
-            .snap_to_window_with_margin(px(8.))
-            .child(div().mt(px(24.)).occlude().child(body)),
+            .snap_to_window_with_margin(px(crate::lattice::GAP))
+            .child(div().mt(px(crate::lattice::MARGIN)).occlude().child(body)),
     )
     .with_priority(1)
     .into_any_element()
@@ -228,7 +230,7 @@ fn meter(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.))
+            .gap(px(crate::lattice::SNUG))
             .whitespace_nowrap()
             .child(
                 div()
@@ -252,10 +254,10 @@ fn meter(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
             .children(vm.mode.clone().map(|mode| {
                 div()
                     .h(px(20.))
-                    .px(px(6.))
+                    .px(px(crate::lattice::SNUG))
                     .flex()
                     .items_center()
-                    .gap(px(3.))
+                    .gap(px(crate::lattice::TIGHT))
                     .text_color(theme.text_muted)
                     .child(mode)
                     .child(style::icon(glyph::ChevronDown, 11., theme.text_muted))

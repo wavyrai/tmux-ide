@@ -270,6 +270,8 @@ fn the_button_is_back_after_the_first_session(cx: &mut TestAppContext) {
             .update(shown.cx, |view, cx| view.apply_browser_state(state, cx));
         shown.cx.update(|window, cx| window.draw(cx).clear(cx));
     };
+    let says = |shown: &mut Shown| shown.cx.debug_bounds("new-session-controls").is_some();
+    assert!(!says(&mut shown), "nothing to say yet");
     submit(&mut shown);
     // The same publication again, and the creation under way, settle nothing.
     apply(&mut shown, &state);
@@ -283,6 +285,7 @@ fn the_button_is_back_after_the_first_session(cx: &mut TestAppContext) {
             .view
             .read_with(shown.cx, |v, _| v.new_session_queued.is_some())
     );
+    assert!(says(&mut shown), "Home says it creates the session");
     // A new offer: the button works again.
     let mut again = state.clone();
     again.local_session_create.as_mut().unwrap().action = uuid::Uuid::new_v4().to_string();

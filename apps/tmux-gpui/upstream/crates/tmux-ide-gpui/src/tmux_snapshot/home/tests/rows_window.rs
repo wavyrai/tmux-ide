@@ -96,6 +96,9 @@ fn far_rows_are_spacers_and_the_page_keeps_its_length(cx: &mut TestAppContext) {
 #[gpui::test]
 fn scrolling_builds_rows_before_they_show(cx: &mut TestAppContext) {
     let (view, cx, _receiver) = open(cx, 100);
+    // The header's line comes with the scroll and moves nothing (#1028).
+    let title = cx.debug_bounds("home-title").unwrap();
+    assert!(cx.debug_bounds("home-header-line").is_none());
     let page = cx.debug_bounds("tmux-home-page").unwrap();
     cx.simulate_event(ScrollWheelEvent {
         position: page.center(),
@@ -108,6 +111,10 @@ fn scrolling_builds_rows_before_they_show(cx: &mut TestAppContext) {
         v.home_filter.as_ref().unwrap().page_scroll.offset().y
     });
     assert!(offset < px(-2000.), "scrolled: {offset:?}");
+    let line = cx.debug_bounds("home-header-line").unwrap();
+    let header = cx.debug_bounds("home-header").unwrap();
+    assert_eq!((line.bottom(), line.size.height), (header.bottom(), px(1.)));
+    assert_eq!(cx.debug_bounds("home-title").unwrap(), title);
     // Every row now on screen is built, in its place.
     let shown: Vec<usize> = (0..100).filter(|row| built(cx, *row)).collect();
     assert!(!shown.is_empty());

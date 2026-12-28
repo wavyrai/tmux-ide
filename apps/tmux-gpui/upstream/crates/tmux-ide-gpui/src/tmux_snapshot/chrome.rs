@@ -30,6 +30,11 @@ pub(super) fn passed_to_window() -> Option<WindowBackgroundAppearance> {
 pub(super) struct Chrome {
     applied: Option<WindowBackgroundAppearance>,
     allowed: bool,
+    /// macOS "Increase contrast", as of the last [`Self::refresh`].
+    contrast: bool,
+    /// Tests and offscreen captures stand in for it here.
+    #[cfg(any(test, feature = "visual-capture"))]
+    forced_contrast: Option<bool>,
     /// The user's "Opaque window" switch (setup guide, Look).
     pub(super) opaque: super::opaque_window::Setting,
     #[cfg(target_os = "macos")]
@@ -70,6 +75,25 @@ impl Chrome {
         self.allowed
     }
 
+    /// Whether macOS "Increase contrast" is on, as of the last
+    /// [`Self::refresh`].
+    pub(super) fn contrast_increased(&self) -> bool {
+        #[cfg(any(test, feature = "visual-capture"))]
+        {
+            self.forced_contrast.unwrap_or(false)
+        }
+        #[cfg(not(any(test, feature = "visual-capture")))]
+        {
+            self.contrast
+        }
+    }
+
+    /// Draws as if macOS "Increase contrast" were `on`.
+    #[cfg(any(test, feature = "visual-capture"))]
+    pub(super) fn force_contrast(&mut self, on: bool) {
+        self.forced_contrast = Some(on);
+    }
+
     /// Reads the accessibility settings. Runs once per render, before the
     /// palette is prepared.
     /// "Opaque window" counts as a setting that doesn't allow it.
@@ -87,6 +111,7 @@ impl Chrome {
                 super::connection::network_watch::start();
             }
             self.allowed = macos::translucency_allowed();
+            self.contrast = macos::contrast_increased();
         }
         self.allowed &= !self.opaque.enabled;
         self.allowed

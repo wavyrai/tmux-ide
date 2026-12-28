@@ -1,17 +1,20 @@
 //! A row of Home's session table (#705, Option A) and the table's column
 //! labels: the favicon, the name, the session's agent, windows and panes,
 //! and when it was last active.
+use super::chip_fit::{self, Fit, Shown};
 use super::fleet::{
-    ACTIVE_WIDTH, AGENT_CHIPS, AGENTS_WIDTH, CHIP_NAME_MAX, FAVICON, HINT_WIDTH, LAYOUT_WIDTH,
-    NAME_MIN, ROW_GAP, ROW_HEIGHT, glyph, panes,
+    ACTIVE_WIDTH, AGENTS_WIDTH, FAVICON, HINT_WIDTH, ROW_GAP, ROW_HEIGHT, glyph, panes,
 };
+use super::tracks::{Layout, NAME_MIN, Tracks};
 use super::*;
+use crate::tmux_snapshot::agent_indicator;
 
 impl SnapshotView {
-    /// One 34px session row with no rule (#705, Option A): the star (shown
+    /// One session row with no rule (#705, Option A): the star (shown
     /// on a favourite, or under the pointer), the project's favicon or the
     /// terminal glyph, the name with "attached" and its agent, then windows
     /// and panes, when it was last active, and the keyboard row's ↵ hint.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn fleet_session_row(
         &self,
         index: usize,
@@ -19,6 +22,7 @@ impl SnapshotView {
         session: &browser::fleet::Session,
         cursor: bool,
         now: i64,
+        tracks: Tracks,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bezel = self.home_palette();
@@ -72,11 +76,15 @@ impl SnapshotView {
         };
         // r4: a machine away for 8 s keeps its last known rows, muted and tagged.
         let away = self.session_away(session).is_some();
+        let has_agents = !self.fleet_session_agents(index, session).is_empty();
+        // Where the columns are tight a name with agents beside it has no
+        // room to share with "attached".
+        let attached = session.active && (!has_agents || tracks.layout == Some(Layout::Whole));
         let name = name_column()
             .debug_selector(move || format!("fleet-session-name-{index}-{row}"))
             .flex()
             .items_center()
-            .gap(px(SPACE * 1.5))
+            .gap(px(lattice::GAP))
             .child(
                 div()
                     .debug_selector(move || format!("fleet-session-label-{index}-{row}"))
@@ -89,6 +97,11 @@ impl SnapshotView {
                     }))
                     .child(crate::sidebar::label_text(&session.name)),
             )
+            .children(
+                too_large(session)
+                    .filter(|_| enabled)
+                    .map(|why| too_large_mark((index, row), why, &bezel)),
+            )
             .when(away, |line| {
                 line.child(
                     div()
@@ -99,7 +112,7 @@ impl SnapshotView {
                         .child("away"),
                 )
             })
-            .when(session.active, |line| {
+            .when(attached, |line| {
                 // Plain words, not a pill: one box fewer on the row.
                 line.child(
                     div()
@@ -113,11 +126,32 @@ impl SnapshotView {
                         .child("attached"),
                 )
             });
-        // The session's agents, in their own column (#746).
-        let agents = agents_column()
-            .debug_selector(move || format!("fleet-session-agents-{index}-{row}"))
-            .children(self.fleet_session_agents(index, row, session, cx));
-        let layout = layout(session);
+        // The session's agents, in their own column (#746). Without any, the
+        // name takes the column's room.
+        let agents = has_agents.then(|| {
+            let (view, session) = (cx.entity(), session.clone());
+            agents_column(tracks)
+                .debug_selector(move || format!("fleet-session-agents-{index}-{row}"))
+                .h(px(CHIP_HEIGHT))
+                // The chips' words are chosen when the column's width is known.
+                .child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            let mut chips = view.update(cx, |view, cx| {
+                                let room = bounds.size.width;
+                                view.fleet_chips((index, row), &session, tracks, room, window, cx)
+                            });
+                            chips.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                            chips
+                        },
+                        |_, mut chips, window, cx| chips.paint(window, cx),
+                    )
+                    .size_full(),
+                )
+        });
+        let layout = tracks
+            .layout
+            .map(|shown| (shown.width(), layout(session, shown)));
         div()
             .id(("fleet-session", index * 128 + row))
             .group(group)
@@ -129,18 +163,18 @@ impl SnapshotView {
             .items_center()
             .gap(px(ROW_GAP))
             .min_w_0()
-            .rounded(px(bezel_theme::Theme::control_radius()))
+            .rounded(px(lattice::size::ROW_RADIUS))
             .when(cursor, |d| d.bg(bezel.card_selected_bg()))
             .when(enabled && !cursor, |d| d.hover(move |d| d.bg(hover)))
             .when(enabled, |d| d.cursor_pointer())
             .child(star)
             .child(icon)
-            .child(name_and_agents().child(name).child(agents))
-            .child(
+            .child(name_and_agents().child(name).children(agents))
+            .children(layout.map(|(width, layout)| {
                 div()
                     .debug_selector(move || format!("fleet-session-status-{index}-{row}"))
                     .flex_none()
-                    .w(px(LAYOUT_WIDTH))
+                    .w(px(width))
                     .text_style(TextStyle::Callout)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(move || {
@@ -150,9 +184,9 @@ impl SnapshotView {
                         layout
                     } else {
                         "Unavailable".into()
-                    }),
-            )
-            .child(
+                    })
+            }))
+            .children(tracks.last_active.then(|| {
                 div()
                     .debug_selector(move || format!("fleet-session-active-{index}-{row}"))
                     .flex_none()
@@ -164,10 +198,10 @@ impl SnapshotView {
                     .children(design::ink_probe(move || {
                         format!("fleet-session-active-{index}-{row}")
                     }))
-                    .children(session.last_activity.map(|then| last_active(now, then))),
-            )
+                    .children(session.last_activity.map(|then| last_active(now, then)))
+            }))
             // The ↵ hint holds its width on every row so the columns line up.
-            .child(
+            .children(tracks.last_active.then(|| {
                 div()
                     .flex_none()
                     .w(px(HINT_WIDTH))
@@ -184,8 +218,8 @@ impl SnapshotView {
                                     format!("fleet-session-enter-{index}-{row}")
                                 })),
                         )
-                    }),
-            )
+                    })
+            }))
             .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
                 if let Some(token) = &token {
@@ -195,16 +229,12 @@ impl SnapshotView {
             .into_any_element()
     }
 
-    /// The session's agents, inline after its name (#746): one chip per agent
-    /// with its mark, its name and its state on one line, up to
-    /// [`AGENT_CHIPS`] of them, then "+N" for more. A click opens that agent.
+    /// The session's agents, the most urgent first (#1028).
     fn fleet_session_agents(
         &self,
         index: usize,
-        row: usize,
         session: &browser::fleet::Session,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Shown<'_>> {
         let Some(roster) = self.browser_state.home_agents.as_ref() else {
             return Vec::new();
         };
@@ -215,65 +245,127 @@ impl SnapshotView {
         // machine that observed it, not to every namesake.
         let machine = self.browser_state.fleet.as_ref();
         let machine = machine.and_then(|f| f.groups.get(index)).map(|g| &*g.id);
-        let agents: Vec<_> = roster
+        let mut agents: Vec<_> = roster
             .rows
             .iter()
             .filter(|r| r.session_id == live && machine.is_none_or(|m| r.observed_on(m)))
-            .collect();
-        let more = agents.len().saturating_sub(AGENT_CHIPS);
-        let bezel = self.home_palette();
-        // An away machine's agents are last known too (#360's away, r4),
-        // judged by the machine each agent was observed on (#366).
-        let mut chips: Vec<AnyElement> = agents
-            .iter()
-            .take(AGENT_CHIPS)
-            .enumerate()
-            .map(|(n, agent)| {
-                let last_known = self.agent_last_known(agent);
-                self.fleet_agent_chip(index, row, n, agent, last_known, cx)
+            .map(|agent| Shown {
+                agent,
+                unavailable: unavailable(roster, agent),
+                // An away machine's agents are last known too (#360's away,
+                // r4), judged by the machine each was observed on (#366).
+                last_known: self.agent_last_known(agent),
             })
             .collect();
-        if more > 0 {
-            chips.push(
+        // Stable: agents in the same state keep the roster's order.
+        agents.sort_by_key(|shown| agent_indicator::urgency(shown.agent, shown.unavailable));
+        agents
+    }
+
+    /// The session's agents, inline after its name (#746): one chip per agent
+    /// with its mark, its name and its state on one line, up to
+    /// [`Tracks::agents`] of them, then "+N" for more. The most urgent come
+    /// first, so "+N" never hides one that needs you behind one that doesn't
+    /// (#1028). A click opens that agent.
+    fn fleet_chips(
+        &self,
+        (index, row): (usize, usize),
+        session: &browser::fleet::Session,
+        tracks: Tracks,
+        room: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut agents = self.fleet_session_agents(index, session);
+        let hidden: Vec<_> = agents
+            .split_off(tracks.agents.min(agents.len()))
+            .iter()
+            .map(|shown| {
+                let state =
+                    agent_indicator::said_state(shown.agent, shown.unavailable, shown.last_known);
+                format!("{}, {state}", shown.agent.name)
+            })
+            .collect();
+        let bezel = self.home_palette();
+        let more = (!hidden.is_empty()).then(|| format!("+{}", hidden.len()));
+        let room = more.as_ref().map_or(room, |more| {
+            let style = gpui::TextStyle {
+                font_size: px(TextStyle::Callout.painted()).into(),
+                font_weight: TextStyle::Callout.weight(),
+                ..window.text_style()
+            };
+            let more = crate::tmux_snapshot::cut::width(more, &style, window);
+            room - more - px(chip_fit::BETWEEN)
+        });
+        let fits = chip_fit::fit(&agents, tracks.agent_names, room, window);
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .gap(px(chip_fit::BETWEEN))
+            .children(
+                agents
+                    .iter()
+                    .zip(fits)
+                    .enumerate()
+                    .map(|(n, (shown, fit))| {
+                        self.fleet_agent_chip((index, row, n), shown, fit, tracks.agent_names, cx)
+                    }),
+            )
+            .children(more.map(|more| {
+                let names: SharedString = hidden.join("\n").into();
                 div()
+                    .id(SharedString::from(format!(
+                        "fleet-session-more-{index}-{row}"
+                    )))
+                    .debug_selector(move || format!("fleet-session-more-{index}-{row}"))
+                    .role(Role::Label)
+                    .aria_label(format!(
+                        "{}: {}",
+                        crate::plural::count(hidden.len() as u64, "more agent", "more agents"),
+                        hidden.join("; ")
+                    ))
+                    .tooltip(move |_, cx| {
+                        crate::tmux_snapshot::glass_ink::wrapped_tooltip(names.clone(), cx)
+                    })
                     .flex_none()
                     .text_style(TextStyle::Callout)
                     .text_color(bezel.text_muted)
-                    .child(format!("+{more}"))
-                    .into_any_element(),
-            );
-        }
-        chips
+                    .child(more)
+            }))
+            .into_any_element()
     }
 
-    /// One agent's chip: a 22 pt outlined capsule with the harness mark, the
-    /// agent's name and "· Done", "· Idle" or the spinner and "Working"; on
-    /// the accent wash, its words in the accent, when it needs input.
+    /// One agent's chip: its harness mark, its name and "· Done", "· Idle"
+    /// or the spinner and "Working", with no outline or fill (#1028); its
+    /// words in the attention ink when it needs input. The
+    /// name and a permission's title give way before the state does; what
+    /// may be cut, or has no room at all (`named`), the tooltip has.
     fn fleet_agent_chip(
         &self,
-        index: usize,
-        row: usize,
-        n: usize,
-        agent: &browser::home_agents::Row,
-        last_known: bool,
+        (index, row, n): (usize, usize, usize),
+        shown: &Shown,
+        fit: Fit,
+        named: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(roster) = self.browser_state.home_agents.as_ref() else {
             return div().into_any_element();
         };
+        let &Shown {
+            agent,
+            unavailable,
+            last_known,
+        } = shown;
         let bezel = self.home_palette();
         let request = self.browser_request;
         let revision = roster.revision;
         let key = agent.key.clone();
         let enabled = self.browser_commands.is_some() && roster.available(&key);
-        let unavailable = !agent.available
-            || !matches!(
-                roster.phase,
-                browser::home_agents::Phase::Live | browser::home_agents::Phase::Partial
-            );
-        let asks =
-            crate::tmux_snapshot::agent_indicator::state_label(agent, unavailable) == "Needs input";
-        let (wash, ink) = needs_input_chip(&self.theme(), self.canvas());
+        let asks = shown.asks();
+        let ink = needs_input_ink(&self.theme(), self.canvas());
+        let said = agent_indicator::said_state(agent, unavailable, last_known);
+        let spoken: SharedString = format!("{}, {said}", agent.name).into();
         // The first chip keeps the selectors tests and the keyboard know.
         let suffix = if n == 0 {
             format!("{index}-{row}")
@@ -290,7 +382,7 @@ impl SnapshotView {
         let mark = bezel_ui::icons::icon(bezel_ui::icons::Icon::asset(
             crate::tmux_snapshot::pane_chrome::agent_icon_path(agent.harness.as_deref()),
         ))
-        .size(px(CHIP_MARK))
+        .size(px(chip_fit::MARK))
         .flex_none()
         .text_color(if asks { rgb(ink).into() } else { bezel.text });
         // A chat wears the chat badge on its agent's mark; a terminal agent
@@ -300,10 +392,10 @@ impl SnapshotView {
                 .debug_selector(move || chat_id.clone())
                 .relative()
                 .flex_none()
-                .size(px(CHIP_MARK))
+                .size(px(chip_fit::MARK))
                 .child(mark)
                 .child(
-                    crate::chat_kit::mark::chat_badge(CHIP_MARK, &bezel)
+                    crate::chat_kit::mark::chat_badge(chip_fit::MARK, &bezel)
                         .debug_selector(move || format!("fleet-session-chat-badge-{badge}")),
                 )
                 .into_any_element(),
@@ -313,61 +405,69 @@ impl SnapshotView {
             .id(SharedString::from(chip_id.clone()))
             .debug_selector(move || chip_id.clone())
             .flex_none()
+            .whitespace_nowrap()
             .flex()
             .items_center()
-            .gap(px(5.))
+            .gap(px(chip_fit::PARTS))
             .text_style(TextStyle::Callout)
-            .h(px(22.))
-            .pl(px(6.))
-            .pr(px(8.))
-            .rounded_full()
-            .border_1()
-            .map(|chip| match asks {
-                true => chip
-                    .border_color(transparent_black())
-                    .bg(rgb(wash))
-                    .text_color(rgb(ink)),
-                false => chip.border_color(bezel.border),
-            })
+            .h(px(CHIP_HEIGHT))
+            .when(asks, |chip| chip.text_color(rgb(ink)))
             .child(mark)
-            .child(
+            .when(!named || fit.is_cut, |chip| {
+                chip.role(Role::Button)
+                    .aria_label(spoken.clone())
+                    .tooltip(move |_, cx| {
+                        crate::tmux_snapshot::glass_ink::wrapped_tooltip(spoken.clone(), cx)
+                    })
+            })
+            .children(named.then(|| {
+                let name_id = format!("fleet-session-chip-name-{suffix}");
                 div()
-                    .max_w(px(CHIP_NAME_MAX))
-                    .truncate()
+                    .debug_selector(move || name_id.clone())
+                    .flex_none()
                     .when(!asks, |name| name.text_color(bezel.text))
                     .children(design::ink_probe(move || probe_id.clone()))
-                    .child(crate::sidebar::label_text(&agent.name)),
-            )
+                    .child(crate::sidebar::label_text(&fit.name))
+            }))
             .map(|chip| match asks {
                 true => chip.child(
                     div()
-                        .debug_selector(move || asks_id.clone())
-                        .font_weight(FontWeight::MEDIUM)
-                        .children(design::ink_probe({
-                            let asks_id = format!("fleet-session-asks-{suffix}");
-                            move || asks_id.clone()
-                        }))
-                        // Full strength, but tagged when it may be old (#362).
-                        .map(|asks| {
-                            // A chat names the permission it waits on (#896).
-                            let mut words = match agent
-                                .chat
-                                .as_ref()
-                                .and_then(|chat| chat.status_text.as_deref())
-                            {
-                                Some(text) => format!("· Needs input: {text}"),
-                                None => "· Needs input".into(),
-                            };
-                            if last_known {
-                                words.push_str(&format!(
-                                    " · {}",
-                                    crate::tmux_snapshot::agent_indicator::LAST_KNOWN
-                                ));
-                            }
-                            let key = format!("fleet-session-asks-{suffix}");
-                            asks.children(design::text_probe(move || key.clone(), words.clone()))
-                                .child(words)
-                        }),
+                        .flex_none()
+                        .flex()
+                        .child(
+                            // Never cut, whatever follows it (#1028).
+                            div()
+                                .debug_selector(move || asks_id.clone())
+                                .flex_none()
+                                .font_weight(FontWeight::MEDIUM)
+                                .children(design::ink_probe({
+                                    let asks_id = format!("fleet-session-asks-{suffix}");
+                                    move || asks_id.clone()
+                                }))
+                                .children(design::text_probe(
+                                    {
+                                        let asks_id = format!("fleet-session-asks-{suffix}");
+                                        move || asks_id.clone()
+                                    },
+                                    format!("· {said}"),
+                                ))
+                                .child(chip_fit::NEEDS_INPUT),
+                        )
+                        // A chat names the permission it waits on (#896), and a
+                        // state that may be old is tagged (#362), at full
+                        // strength.
+                        .children((!fit.after.is_empty()).then(|| {
+                            let id = format!("fleet-session-after-{suffix}");
+                            div()
+                                .debug_selector(move || id.clone())
+                                .flex_none()
+                                // A permission's colon stands against the state.
+                                .when(!fit.after.starts_with(':'), |after| {
+                                    after.ml(px(chip_fit::PARTS))
+                                })
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(fit.after)
+                        })),
                 ),
                 false => chip.child(self.agent_chip_state(
                     agent,
@@ -385,71 +485,25 @@ impl SnapshotView {
             })
             .into_any_element()
     }
-
-    /// The table's column labels, once at its top, on the rows' tracks.
-    pub(super) fn fleet_column_header(&self) -> Div {
-        let bezel = self.home_palette();
-        div()
-            .debug_selector(|| "fleet-columns".into())
-            .px(px(ROW_GAP))
-            .pb(px(4.))
-            .flex()
-            .items_center()
-            .gap(px(ROW_GAP))
-            .min_w_0()
-            .text_style(TextStyle::Caption)
-            .text_color(bezel.text_muted)
-            // In line with the session names, past the star and the icon.
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(bezel_theme::Theme::BUTTON_HEIGHT + ROW_GAP + FAVICON)),
-            )
-            .child(
-                name_and_agents()
-                    .child(
-                        name_column()
-                            // Inside a cell: a probe beside the cells would
-                            // take a gap and move the columns in tests.
-                            .children(design::ink_probe(|| "fleet-columns".into()))
-                            .child("Session"),
-                    )
-                    .child(
-                        agents_column()
-                            .debug_selector(|| "fleet-columns-agents".into())
-                            .child("Agents"),
-                    ),
-            )
-            .child(div().flex_none().w(px(LAYOUT_WIDTH)).child("Windows"))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(ACTIVE_WIDTH))
-                    .flex()
-                    .justify_end()
-                    .child("Last active"),
-            )
-            .child(div().flex_none().w(px(HINT_WIDTH)))
-    }
 }
 
-/// A chip's mark, a chat's badged one included: 12 pt.
-const CHIP_MARK: f32 = 12.;
+const CHIP_HEIGHT: f32 = 22.;
 
-/// A needs-input chip's wash and the ink of its words: the attention
-/// colour at 14% over the canvas, and that colour moved only as far as it
-/// must to read at 4.6:1 on the wash.
-pub(super) fn needs_input_chip(theme: &crate::config::Theme, canvas: u32) -> (u32, u32) {
-    let accent = crate::tmux_snapshot::agent_indicator::attention_ink(theme);
-    let wash = pack(bezel_theme::flatten(
-        Hsla::from(rgb(accent)).opacity(0.14),
-        rgb(canvas).into(),
-    ));
-    (wash, crate::contrast::ink(accent, &[wash], 4.6))
+/// The ink of a needs-input chip's words: the attention colour, moved only
+/// as far as it must to read at 4.6:1 on the page and on a row's fills.
+pub(super) fn needs_input_ink(theme: &crate::config::Theme, canvas: u32) -> u32 {
+    let bezel = design::palette(theme);
+    let on = |fill| pack(bezel_theme::flatten(fill, rgb(canvas).into()));
+    let plates = [
+        canvas,
+        on(bezel.element_hover),
+        on(bezel.card_selected_bg()),
+    ];
+    crate::contrast::ink(agent_indicator::attention_ink(theme), &plates, 4.6)
 }
 
 /// The name and agents columns' shared box (#746): the width the fixed
-/// columns leave, the same in the header and every row.
+/// columns leave, the same in every row.
 fn name_and_agents() -> Div {
     div()
         .flex_1()
@@ -466,44 +520,85 @@ fn name_column() -> Div {
 
 /// The agents column: half the shared box, between the names' minimum and
 /// its own width, so it sits
-/// at the same place in the header and in every row, whatever they hold.
-fn agents_column() -> Div {
+/// at the same place in every row, whatever they hold.
+fn agents_column(tracks: Tracks) -> Div {
     div()
         .flex_none()
         .w(relative(0.5))
         .max_w(px(AGENTS_WIDTH))
-        // Room for one agent's mark and state in the narrowest window.
-        .min_w(px(NAME_MIN))
+        .min_w(px(tracks.agents_min))
         .overflow_hidden()
         .flex()
         .items_center()
-        // Chips sit 6 pt apart, as in the mockup.
-        .gap(px(6.))
+        .gap(px(lattice::SNUG))
 }
 
-/// A session's windows and panes; a version 1 daemon reports panes only. A
-/// session over the native pane limit shows its pane count and that it can't
-/// be opened here; selecting it says what to do instead.
-pub(super) fn layout(session: &browser::fleet::Session) -> String {
-    if browser::too_many_panes(session.pane_count, session.largest_window) {
-        return format!(
-            "{} · {}",
-            panes(session.pane_count),
-            browser::TOO_MANY_PANES
-        );
+/// Whether an agent's state can't be known now, and reads "Unavailable".
+fn unavailable(roster: &browser::home_agents::Roster, agent: &browser::home_agents::Row) -> bool {
+    use browser::home_agents::Phase;
+    !agent.available || !matches!(roster.phase, Phase::Live | Phase::Partial)
+}
+
+/// Why a session, or a window of it, won't open here, in the words of the
+/// notice that selecting it shows; `None` when it opens.
+pub(super) fn too_large(session: &browser::fleet::Session) -> Option<String> {
+    let (count, largest) = (session.pane_count, session.largest_window);
+    let most = browser::NATIVE_STREAM_MAX_PANES;
+    if !browser::too_many_panes(count, largest) && !browser::window_too_large(count, largest) {
+        return None;
     }
-    let layout = match session.window_count {
+    Some(match largest.filter(|count| *count > 0) {
+        Some(largest) => format!(
+            "The largest window has {largest} panes. This app opens windows with up to {most}."
+        ),
+        None => {
+            format!("This session has {count} panes. This app opens sessions with up to {most}.")
+        }
+    })
+}
+
+/// The small mark a too-large session's row wears (#1028): an amber "!",
+/// `why` in its tooltip.
+fn too_large_mark(
+    (index, row): (usize, usize),
+    why: String,
+    bezel: &bezel_theme::Theme,
+) -> AnyElement {
+    let why: SharedString = why.into();
+    div()
+        .id(SharedString::from(format!(
+            "fleet-session-too-large-{index}-{row}"
+        )))
+        .debug_selector(move || format!("fleet-session-too-large-{index}-{row}"))
+        .role(Role::Image)
+        .aria_label(why.clone())
+        .tooltip(move |_, cx| crate::tmux_snapshot::glass_ink::wrapped_tooltip(why.clone(), cx))
+        .flex_none()
+        .size(px(lattice::size::ICON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_style(TextStyle::Callout)
+        .font_weight(FontWeight::BOLD)
+        .text_color(bezel.warning_muted)
+        .child("!")
+        .into_any_element()
+}
+
+/// A session's windows and panes; a version 1 daemon reports panes only. One
+/// too large to open here wears [`too_large_mark`].
+pub(super) fn layout(session: &browser::fleet::Session, shown: Layout) -> String {
+    if shown == Layout::Panes {
+        return panes(session.pane_count);
+    }
+    match session.window_count {
         Some(windows) => format!(
             "{} · {}",
             crate::plural::count(windows, "window", "windows"),
             panes(session.pane_count)
         ),
         None => panes(session.pane_count),
-    };
-    if browser::window_too_large(session.pane_count, session.largest_window) {
-        return format!("{layout} · {}", browser::WINDOW_TOO_LARGE);
     }
-    layout
 }
 
 /// When a session was last active, said the way a person would.

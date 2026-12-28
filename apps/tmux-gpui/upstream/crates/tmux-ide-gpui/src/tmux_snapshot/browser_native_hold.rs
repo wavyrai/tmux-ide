@@ -200,6 +200,7 @@ fn live(state: &State) -> Option<Held> {
         width: frame.width,
         height: frame.height,
         cursor: None,
+        resting: Vec::new(),
     }));
     Some(Held {
         attempt: 1,

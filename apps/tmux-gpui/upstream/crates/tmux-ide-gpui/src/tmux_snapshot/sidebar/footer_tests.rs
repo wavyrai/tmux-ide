@@ -1,11 +1,11 @@
-//! The sidebar footer: two clear-glass capsules (#746 v3).
+//! The sidebar footer: two pairs of round icon buttons (#1028).
 use super::*;
 
 /// Sessions and machines on the left, theme and settings on the right, each
-/// pair in a capsule at Bezel's control height, no "Switch" label, and each
+/// pair 28 pt round buttons with no fill round them, no "Switch" label, and each
 /// button still acts on a press.
 #[gpui::test]
-fn footer_capsules_hold_their_buttons_and_each_still_acts(cx: &mut TestAppContext) {
+fn footer_buttons_are_round_and_each_still_acts(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = make_view(window, cx, sender);
@@ -23,22 +23,19 @@ fn footer_capsules_hold_their_buttons_and_each_still_acts(cx: &mut TestAppContex
     assert_eq!(viewport.right() - footer.right(), px(8.));
     assert_eq!(left.left(), footer.left());
     assert_eq!(right.right(), footer.right());
-    let height = px(bezel_theme::ControlSize::Regular.height() + 4.);
-    for capsule in [left, right] {
-        assert_eq!(capsule.size.height, height);
+    let height = px(28.);
+    for pair in [left, right] {
+        assert_eq!(pair.size.height, height);
     }
-    for (id, capsule) in [
+    for (id, pair) in [
         ("open-picker", left),
         ("open-machines", left),
         ("open-theme-picker", right),
         ("open-commands", right),
     ] {
         let b = cx.debug_bounds(id).unwrap();
-        assert!(capsule.contains(&b.center()), "{id}");
-        assert_eq!(
-            b.size.height,
-            px(bezel_theme::ControlSize::Regular.height())
-        );
+        assert!(pair.contains(&b.center()), "{id}");
+        assert_eq!(b.size.height, px(28.));
     }
     // No "Switch" label: the sessions button is a square icon button.
     let sessions = cx.debug_bounds("open-picker").unwrap();

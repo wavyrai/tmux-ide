@@ -99,6 +99,8 @@ fn only_needs_input_wears_the_pill(cx: &mut TestAppContext) {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(cx.debug_bounds("agent-glyph").is_some(), glyph, "{status}");
         assert_eq!(cx.debug_bounds("agent-badge").is_some(), pill, "{status}");
+        // Words and a dot, with no pill round them (#1028).
+        assert!(cx.debug_bounds("attention-pill").is_none(), "{status}");
     }
 }
 
@@ -114,11 +116,7 @@ fn rows_tell_a_screen_reader_their_role_label_and_selection(cx: &mut TestAppCont
     let theme = Theme::default();
     let bezel = crate::tmux_snapshot::design::palette(&theme);
     let read = |row: &Row, state| {
-        let element = pane_row::spoken(
-            render_row(0, row, &theme, &bezel, painter, false),
-            row,
-            state,
-        );
+        let element = pane_row::spoken(render_row(0, row, &theme, &bezel, painter), row, state);
         let role = element.a11y_role();
         let mut node = Node::new(A11y::GenericContainer);
         element.write_a11y_info(&mut node);
@@ -261,13 +259,14 @@ fn the_rows_menu_is_reachable_by_keyboard_and_screen_reader_with_every_item(
     // Screen reader: the … button is a button VoiceOver can press; the
     // row claims no menu action VoiceOver cannot send.
     view.update(cx, |view, cx| {
-        let more = view.pane_row_more(1, "pane-a", cx);
+        let more = view.pane_row_more(1, "pane-a", pane_row::Look::default(), cx);
         assert_eq!(more.a11y_role(), Some(A11y::Button));
         let mut node = Node::new(A11y::Button);
         more.write_a11y_info(&mut node);
         assert_eq!(node.label(), Some("Pane actions"));
         assert!(node.supports_action(Action::Click));
-        let row = view.sidebar_pane_row(div().id("row"), 1, "pane-a", cx);
+        let row =
+            view.sidebar_pane_row(div().id("row"), 1, "pane-a", pane_row::Look::default(), cx);
         let mut node = Node::new(A11y::Button);
         row.write_a11y_info(&mut node);
         assert!(!node.supports_action(Action::ShowContextMenu));
@@ -372,7 +371,7 @@ fn the_home_row_counts_agents_that_need_input(cx: &mut TestAppContext) {
                 if request == 7 { expected } else { 0 }
             );
             let mut node = Node::new(A11y::Button);
-            view.sidebar_home_row(bezel_motion::Painter::of(cx), cx)
+            view.sidebar_home_row(bezel_motion::Painter::of(cx), false, cx)
                 .write_a11y_info(&mut node);
             assert_eq!(
                 node.label(),
@@ -401,4 +400,185 @@ fn home_counts_waiting_agents_from_homes_roster_without_a_fleet_publication() {
         .unwrap(),
     );
     assert_eq!(pane_row::waiting_agents(&state), 1);
+}
+
+/// The … button lies on the state, at the edge other rows' states have. The
+/// state goes under the pointer or the keyboard and nothing moves (#1028).
+#[gpui::test]
+fn the_more_button_takes_the_states_place_and_moves_nothing(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = menu_view(window, cx, sender);
+        view.browser_state.workspace_agents = Some(
+            serde_json::from_value(serde_json::json!({"sessionId":"session-a","revision":1,
+                "phase":"live","rows":[{"key":"agent","sessionId":"session-a","paneId":"pane-a",
+                "name":"Rate limiting for the upload route","sessionLabel":"x",
+                "harness":"claude-code","status":"IDLE","attention":true,"available":true}],
+                "observedSessions":1,"totalSessions":1,"truncatedSessions":0,
+                "truncatedRows":0,"note":null}))
+            .unwrap(),
+        );
+        view
+    });
+    cx.simulate_resize(size(px(900.), px(400.)));
+    let places = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        [
+            "tmux-sidebar-pane:pane-a",
+            "tmux-sidebar-title-1",
+            "tmux-sidebar-pane-state-1",
+            "tmux-sidebar-pane-menu-1",
+        ]
+        .map(|id| cx.debug_bounds(id).unwrap())
+    };
+    let rest = places(cx);
+    let [row, title, state, more] = rest;
+    assert_eq!(row.right() - state.right(), px(8.));
+    assert_eq!(more.right(), state.right());
+    assert!(title.right() <= state.left(), "{title:?} {state:?}");
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    assert_eq!(places(cx), rest, "under the pointer");
+    cx.simulate_mouse_move(point(px(800.), px(300.)), None, Modifiers::default());
+    cx.simulate_keystrokes("ctrl-g home down");
+    assert!(view.read_with(cx, |view, _| view.sidebar_keyboard.active));
+    assert_eq!(places(cx), rest, "on the keyboard");
+    // What is out of sight is still said.
+    let tree = cx.update(|window, cx| {
+        window.set_a11y_active_for_test(true);
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    assert!(tree.contains("Needs input"), "{tree}");
+}
+
+/// The … button has no plate of its own: an opaque one shows as a disc on the
+/// see-through selected row. A long title in a row with no state has the whole
+/// row at rest, and fades out before the button only while that shows, under
+/// the pointer or the keyboard. Nothing moves (#1028).
+#[gpui::test]
+fn a_title_gives_way_to_the_more_button_only_while_it_shows(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::faded::last_end;
+    let name = "a-shell-with-a-title-that-is-far-too-long-for-its-row";
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = menu_view(window, cx, sender);
+        view.browser_state.panes = vec![choice("pane-a", name)];
+        view
+    });
+    cx.simulate_resize(size(px(900.), px(400.)));
+    let draw = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let places = ["tmux-sidebar-pane:pane-a", "tmux-sidebar-label-1"]
+            .map(|id| cx.debug_bounds(id).unwrap());
+        (places, last_end(name).unwrap())
+    };
+    let more = |cx: &mut VisualTestContext| cx.debug_bounds("tmux-sidebar-pane-menu-1").unwrap();
+    let (places, end) = draw(cx);
+    let [row, title] = places;
+    assert!(cx.debug_bounds("tmux-sidebar-pane-state-1").is_none());
+    assert_eq!(row.right() - title.right(), px(lattice::GAP));
+    assert_eq!(end, Some(title.right()), "the whole row at rest");
+    let covered = Some(more(cx).left());
+    assert!(covered < end);
+
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    assert_eq!(draw(cx), (places, covered), "under the pointer");
+    // Also with the pointer on the button itself.
+    let button = more(cx).center();
+    cx.simulate_mouse_move(button, None, Modifiers::default());
+    assert_eq!(draw(cx), (places, covered), "on the button");
+    cx.simulate_mouse_move(point(px(800.), px(300.)), None, Modifiers::default());
+    assert_eq!(draw(cx), (places, end), "the pointer has left");
+    cx.simulate_keystrokes("ctrl-g home down");
+    assert_eq!(draw(cx), (places, covered), "on the keyboard");
+
+    view.update(cx, |view, cx| {
+        for selected in [true, false] {
+            for focused in [true, false] {
+                let look = pane_row::Look { selected, focused };
+                let mut more = view.pane_row_more(1, "pane-a", look, cx);
+                assert!(more.style().background.is_none(), "{selected} {focused}");
+            }
+        }
+    });
+}
+
+/// The words after a title go under the … button the same way.
+#[gpui::test]
+fn the_words_after_a_title_give_way_to_the_more_button(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::faded::last_end;
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = menu_view(window, cx, sender);
+        view.browser_state.workspace_agents = Some(
+            serde_json::from_value(serde_json::json!({"sessionId":"session-a","revision":1,
+                "phase":"live","rows":[{"key":"agent","sessionId":"session-a","paneId":"pane-a",
+                "name":"Session cookies","sessionLabel":"x",
+                "harness":"claude-code","status":"IDLE","attention":false,"available":true}],
+                "observedSessions":1,"totalSessions":1,"truncatedSessions":0,
+                "truncatedRows":0,"note":null}))
+            .unwrap(),
+        );
+        view
+    });
+    cx.simulate_resize(size(px(900.), px(400.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let words = cx.debug_bounds("tmux-sidebar-words-1").unwrap();
+    let label = cx.debug_bounds("tmux-sidebar-label-1").unwrap();
+    // A sidebar in which they just fit.
+    let width = lattice::size::SIDEBAR - f32::from(label.right() - words.right()).floor();
+    view.update(cx, |view, cx| {
+        view.sidebar_resize
+            .set_width(width.max(lattice::size::SIDEBAR_MIN));
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = cx.debug_bounds("tmux-sidebar-pane:pane-a").unwrap();
+    let words = cx.debug_bounds("tmux-sidebar-words-1").unwrap();
+    let more = cx.debug_bounds("tmux-sidebar-pane-menu-1").unwrap();
+    assert!(words.right() > more.left(), "{words:?} {more:?}");
+    assert_eq!(last_end(" · Claude"), Some(None), "whole at rest");
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(last_end(" · Claude"), Some(Some(more.left())));
+}
+
+/// A title that is whole at rest but goes under the … button is in the row's
+/// tooltip, and one that never fades has none.
+#[gpui::test]
+fn a_title_that_fades_only_on_hover_is_in_the_tooltip(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::faded::last;
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = menu_view(window, cx, sender);
+        view.browser_state.panes = vec![choice("pane-a", "a shell with a title that just fits")];
+        view.sidebar_resize.set_width(lattice::size::SIDEBAR_MAX);
+        view
+    });
+    cx.simulate_resize(size(px(900.), px(400.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let title = cx.debug_bounds("tmux-sidebar-title-1").unwrap();
+    let label = cx.debug_bounds("tmux-sidebar-label-1").unwrap();
+    let spare = f32::from(label.right() - title.right());
+    let fits = lattice::size::SIDEBAR_MAX - spare.floor();
+    assert!(fits > lattice::size::SIDEBAR_MIN, "{fits}");
+    for (width, told) in [(fits, true), (fits + pane_row::MORE_ROOM, false)] {
+        view.update(cx, |view, cx| {
+            view.sidebar_resize.set_width(width);
+            cx.notify();
+        });
+        cx.simulate_mouse_move(point(px(800.), px(300.)), None, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let row = cx.debug_bounds("tmux-sidebar-pane:pane-a").unwrap();
+        let title = cx.debug_bounds("tmux-sidebar-title-1").unwrap();
+        assert!(title.right() <= row.right() - px(lattice::GAP), "{width}");
+        assert_eq!(last("a shell with a title that just fits"), Some(false));
+        cx.simulate_mouse_move(title.center(), None, Modifiers::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let shows = cx.debug_bounds("tmux-full-text-tooltip").is_some();
+        assert_eq!(shows, told, "{width}");
+    }
 }

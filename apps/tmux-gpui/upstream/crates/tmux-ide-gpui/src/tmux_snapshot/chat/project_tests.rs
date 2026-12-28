@@ -213,7 +213,8 @@ fn a_waiting_permission_is_the_card_and_a_settled_one_a_line() {
         card.more,
         vec![KitOption {
             id: "never".into(),
-            label: "Never".into()
+            label: "Never".into(),
+            lasting: false,
         }]
     );
     assert!(vm.items.is_empty(), "the card is not a row");
@@ -436,5 +437,39 @@ fn a_chat_the_daemon_lost_or_left_out_says_so() {
         vec![Item::Notice(Notice::Text(
             "3 earlier items not shown".into()
         ))]
+    );
+}
+
+/// An answer under More always says something, and one that lasts says so.
+#[test]
+fn more_never_offers_a_blank_or_an_unmarked_lasting_answer() {
+    let ChatItem::Permission(mut request) = permission(1, json!({"status": "pending"})) else {
+        unreachable!()
+    };
+    let extra = |id: &str, name: &str, kind| PermissionOption {
+        option_id: id.into(),
+        name: name.into(),
+        kind,
+    };
+    request.options.pop();
+    request.options.extend([
+        extra("a", "OK", PermissionOptionKind::AllowAlways),
+        extra("b", " ", PermissionOptionKind::AllowAlways),
+        extra("c", "", PermissionOptionKind::RejectAlways),
+    ]);
+    let vm = project(
+        &[ChatItem::Permission(request)],
+        Some(&status("waiting")),
+        ChatLink::Live,
+    );
+    let more: Vec<_> = vm.permission.unwrap().more;
+    let labels: Vec<_> = more.iter().map(|o| (o.label.as_str(), o.lasting)).collect();
+    assert_eq!(
+        labels,
+        [
+            ("OK", true),
+            ("Allow", true),
+            ("Deny, and remember it", false)
+        ]
     );
 }

@@ -13,6 +13,7 @@ fn live(request: u64) -> State {
             width: 80,
             height: 24,
             cursor: None,
+            resting: Vec::new(),
         }))),
         ..State::default()
     }

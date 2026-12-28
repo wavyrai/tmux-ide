@@ -133,17 +133,123 @@ fn cmd_return_allows_and_cmd_backspace_denies_from_the_composer(cx: &mut TestApp
 fn a_card_taller_than_the_pane_is_still_answered_by_key(cx: &mut TestAppContext) {
     let mut vm = fixtures::state(2);
     vm.permission.as_mut().unwrap().body = "rm -rf build\n".repeat(200);
-    let (_, events, cx) = open(cx, vm, 700.);
-    let card = cx.debug_bounds("chat-permission").unwrap();
-    assert!(
-        card.size.height > px(1600.),
-        "{card:?} in a window 800 high"
-    );
+    let (pane, events, cx) = open(cx, vm, 700.);
+    cx.simulate_resize(size(px(700.), px(220.)));
+    draw(cx);
+    let card = cx.debug_bounds("chat-permission").unwrap().size.height;
+    let room = cx.update(|_, cx| pane.read(cx).shown()).size.height;
+    assert!(card > room * 2., "{card} in {room}");
+    cx.executor().advance_clock(in_view::READ);
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(
         events.borrow().as_slice(),
         [Event::Answer(Asked::default(), Answer::Allow)]
     );
+}
+
+/// In a low pane the title alone can fill half the room. A key answers only
+/// once 80 points of the card's start are in view.
+#[gpui::test]
+fn a_card_that_shows_only_its_title_is_not_read(cx: &mut TestAppContext) {
+    let mut vm = fixtures::state(2);
+    vm.permission.as_mut().unwrap().body = "rm -rf build\n".repeat(200);
+    for (shown, answers) in [(px(70.), 0), (px(90.), 1)] {
+        let mut cx = cx.clone();
+        let (pane, events, cx) = open(&mut cx, vm.clone(), 700.);
+        let room = |cx: &mut VisualTestContext| cx.update(|_, cx| pane.read(cx).shown());
+        let other = f32::from(px(800.) - room(cx).size.height);
+        cx.simulate_resize(size(px(700.), px(other + 130.)));
+        draw(cx);
+        let mut next = vm.clone();
+        next.permission.as_mut().unwrap().key.number = 1;
+        cx.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(next, cx)));
+        draw(cx);
+        let room = room(cx);
+        let start = |cx: &mut VisualTestContext| cx.debug_bounds("chat-permission").unwrap().top();
+        assert!(room.size.height < px(140.), "{room:?}: 70 is half of it");
+        let by = room.bottom() - shown - start(cx);
+        assert!(by > px(0.));
+        cx.simulate_event(ScrollWheelEvent {
+            position: room.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), by)),
+            ..Default::default()
+        });
+        draw(cx);
+        assert_eq!(room.bottom() - start(cx), shown);
+        cx.executor().advance_clock(in_view::READ);
+        cx.simulate_keystrokes("cmd-enter");
+        assert_eq!(events.borrow().len(), answers, "{shown} in view");
+    }
+}
+
+/// The agent's menu of a narrow pane can lie over the card, and stays until
+/// its button is clicked again: a card under it is not read, and its time
+/// starts over once the menu is gone.
+#[gpui::test]
+fn a_card_under_the_compact_agent_menu_is_not_read(cx: &mut TestAppContext) {
+    let (pane, events, cx) = open(cx, fixtures::state(1), 560.);
+    cx.simulate_resize(size(px(560.), px(300.)));
+    draw(cx);
+    let button = cx.debug_bounds("chat-meta-compact").unwrap().center();
+    cx.simulate_click(button, Modifiers::none());
+    cx.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(fixtures::state(2), cx)));
+    draw(cx);
+    let menu = cx.debug_bounds("chat-meta-menu-open").unwrap();
+    let title = cx.debug_bounds("chat-permission-title").unwrap();
+    assert!(menu.intersects(&title), "{menu:?} over {title:?}");
+    for key in ["cmd-enter", "cmd-backspace"] {
+        cx.executor().advance_clock(in_view::READ);
+        cx.simulate_keystrokes(key);
+        draw(cx);
+        assert!(events.borrow().is_empty(), "{key}: {:?}", events.borrow());
+    }
+    cx.simulate_click(button, Modifiers::none());
+    draw(cx);
+    assert!(!shown(cx, "chat-meta-menu-open"));
+    cx.simulate_keystrokes("cmd-enter");
+    assert!(events.borrow().is_empty(), "only now in view");
+    cx.executor().advance_clock(in_view::READ);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(
+        events.borrow().as_slice(),
+        [Event::Answer(Asked::default(), Answer::Allow)]
+    );
+}
+
+/// The end of a tall card says nothing of the command: a key answers there
+/// only if the start was in view long enough before, and else goes to it.
+#[gpui::test]
+fn the_end_of_a_tall_card_is_not_enough_for_a_key(cx: &mut TestAppContext) {
+    let mut vm = fixtures::state(2);
+    vm.permission.as_mut().unwrap().body = "rm -rf build\n".repeat(200);
+    let (pane, events, cx) = open(cx, vm.clone(), 700.);
+    cx.simulate_resize(size(px(700.), px(280.)));
+    draw(cx);
+    vm.permission.as_mut().unwrap().key.number = 1;
+    cx.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(vm, cx)));
+    draw(cx);
+    let top = |cx: &mut VisualTestContext| cx.debug_bounds("chat-permission").unwrap().top();
+    let start = top(cx);
+    let to_end = |cx: &mut VisualTestContext| {
+        let position = cx.debug_bounds("chat-permission-title").unwrap().center();
+        cx.simulate_event(ScrollWheelEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+            ..Default::default()
+        });
+        draw(cx);
+        assert!(top(cx) < start, "only the end is in view");
+    };
+    to_end(cx);
+    cx.executor().advance_clock(in_view::READ);
+    cx.simulate_keystrokes("cmd-enter");
+    draw(cx);
+    assert!(events.borrow().is_empty(), "{:?}", events.borrow());
+    assert_eq!(top(cx), start, "the start is back");
+    cx.executor().advance_clock(in_view::READ);
+    to_end(cx);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(events.borrow().len(), 1, "read, then scrolled to its end");
 }
 
 #[gpui::test]

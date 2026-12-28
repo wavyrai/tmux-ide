@@ -457,3 +457,23 @@ fn a_scrolled_row_keeps_its_converted_cells() {
     assert!(Arc::ptr_eq(&scrolled.frame.rows[1], &first.frame.rows[2]));
     assert_eq!(scrolled.frame.rows[2][0].symbol, "d");
 }
+/// The panes that aren't selected keep their cursors, to be drawn hollow
+/// (#1028); a cursor its program hides is not drawn at all.
+#[test]
+fn the_other_panes_cursors_rest_beside_the_selected_ones() {
+    let source = snapshot();
+    let mut hidden = snapshot();
+    hidden.cursor.hidden = true;
+    let (a, b, c) = (region("a", 0, 0), region("b", 3, 0), region("c", 6, 0));
+    let mut projection = DirectProjection::default();
+    let mut at = |selected: &str| {
+        let panes = [(&a, &source), (&b, &source), (&c, &hidden)]
+            .map(|(region, snapshot)| PaneSurface { region, snapshot });
+        let frame = projection.project(8, 2, &panes, selected).unwrap().frame;
+        let resting: Vec<_> = frame.resting.iter().map(|c| (c.x, c.y)).collect();
+        (frame.cursor.as_ref().map(|c| (c.x, c.y)), resting)
+    };
+    assert_eq!(at("a"), (Some((1, 1)), vec![(4, 1)]));
+    assert_eq!(at("b"), (Some((4, 1)), vec![(1, 1)]));
+    assert_eq!(at("c"), (None, vec![(1, 1), (4, 1)]));
+}

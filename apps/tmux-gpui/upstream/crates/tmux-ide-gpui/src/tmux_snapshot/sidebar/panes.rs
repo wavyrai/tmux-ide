@@ -61,33 +61,32 @@ fn label(state: &browser::State, pane: &browser::Choice, agent: Option<&Agent>) 
     }
 }
 
-fn pane_row(state: &browser::State, session: &str, pane: &browser::Choice, depth: u8) -> Row {
+fn pane_row(state: &browser::State, session: &str, pane: &browser::Choice) -> Row {
     let agent = pane_agent(state, &pane.id).map(|(agent, _)| agent);
     // A chat pane the window knows before the daemon lists its agent takes
-    // its badge's agent for its mark.
+    // its badge's agent for its words.
     let badge = state.drawn_chat(&pane.id);
-    let kind = crate::tmux_snapshot::pane_chrome::pane_kind(
-        agent
-            .and_then(|a| a.harness.as_deref())
-            .or_else(|| badge.map(|badge| crate::tmux_snapshot::chat::harness(badge.harness))),
-        Some(pane),
-    );
+    let harness = agent
+        .and_then(|a| a.harness.as_deref())
+        .or_else(|| badge.map(|badge| crate::tmux_snapshot::chat::harness(badge.harness)));
+    let chat = badge.is_some() || agent.is_some_and(|a| a.chat.is_some());
+    let label = label(state, pane, agent);
     Row {
-        label: label(state, pane, agent),
-        chat: badge.is_some() || agent.is_some_and(|a| a.chat.is_some()),
+        words: (agent.is_some() || chat)
+            .then(|| kind_words(&label, harness, chat))
+            .flatten(),
+        label,
         selected: state.chosen_pane() == Some(pane.id.as_str()),
         target: Some(Target::Pane {
             session: session.to_owned(),
             id: pane.id.clone(),
         }),
-        depth,
-        icon: Some(kind.icon()),
         pane: Some(pane.id.clone()),
         ..Row::default()
     }
 }
 
-pub(super) fn rows(state: &browser::State, depth: u8) -> Vec<Row> {
+pub(super) fn rows(state: &browser::State) -> Vec<Row> {
     let Some(session) = state.selected_session.clone() else {
         return Vec::new();
     };
@@ -101,7 +100,6 @@ pub(super) fn rows(state: &browser::State, depth: u8) -> Vec<Row> {
         if windows.len() > 1 {
             out.push(Row {
                 label: window.label.clone(),
-                depth,
                 kind: Kind::Window,
                 ..Row::default()
             });
@@ -111,7 +109,7 @@ pub(super) fn rows(state: &browser::State, depth: u8) -> Vec<Row> {
                 .panes
                 .iter()
                 .filter(|p| p.window_id.as_ref() == Some(&window.id))
-                .map(|pane| pane_row(state, &session, pane, depth)),
+                .map(|pane| pane_row(state, &session, pane)),
         );
     }
     // Panes the topology has not placed in a window yet.
@@ -120,7 +118,7 @@ pub(super) fn rows(state: &browser::State, depth: u8) -> Vec<Row> {
             .panes
             .iter()
             .filter(|p| p.window_id.is_none())
-            .map(|pane| pane_row(state, &session, pane, depth)),
+            .map(|pane| pane_row(state, &session, pane)),
     );
     out
 }

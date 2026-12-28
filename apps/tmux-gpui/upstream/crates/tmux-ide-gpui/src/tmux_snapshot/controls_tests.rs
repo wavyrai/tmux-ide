@@ -24,7 +24,7 @@ impl Render for Controls {
 }
 
 #[gpui::test]
-fn compact_controls_share_height(cx: &mut TestAppContext) {
+fn compact_controls_have_the_approved_sizes(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(|_, _| Controls);
     cx.simulate_resize(size(px(640.), px(400.)));
     cx.update(|window, cx| {
@@ -33,8 +33,9 @@ fn compact_controls_share_height(cx: &mut TestAppContext) {
     });
     let icon = cx.debug_bounds("icon-only").unwrap();
     let labelled = cx.debug_bounds("labelled").unwrap();
-    assert_eq!(icon.size, size(px(32.), px(32.)));
-    assert_eq!(labelled.size.height, icon.size.height);
+    // An icon alone is 28 pt, a button with words 32 (#1028).
+    assert_eq!(icon.size, size(px(28.), px(28.)));
+    assert_eq!(labelled.size.height, px(32.));
     assert_eq!(labelled.left(), icon.right());
 }
 

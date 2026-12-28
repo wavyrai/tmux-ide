@@ -167,7 +167,7 @@ fn one_tab_on_the_welcome_moves_one_stop(cx: &mut TestAppContext) {
         cx.update(|window, cx| view.read_with(cx, |v, _| v.welcome.focus[i].is_focused(window)))
     };
     use guide::slot::*;
-    for expected in [SKIP, RAIL, SECONDARY, PRIMARY] {
+    for expected in [SKIP, SECONDARY, PRIMARY] {
         press(cx, "tab", false);
         assert!(focused(cx, expected), "Tab to {expected}");
     }
@@ -493,7 +493,7 @@ fn the_newest_notes_are_not_older_than_the_shipped_app() {
 }
 
 /// Tab visits every stop in the order they are drawn, once each: the
-/// rail, the step's controls, then Skip, Back and Continue; the theme grid
+/// rail's other steps, the step's controls, then Skip, Back and Continue; the theme grid
 /// is one stop, its arrows move inside it.
 #[gpui::test]
 fn tab_reaches_every_stop_in_order(cx: &mut TestAppContext) {
@@ -536,9 +536,9 @@ fn tab_reaches_every_stop_in_order(cx: &mut TestAppContext) {
             NEXT,
             RAIL,
             RAIL + 1,
-            RAIL + 2,
             RAIL + 3,
-            SEGMENT
+            SEGMENT,
+            GRID,
         ],
         "Match macOS: a row for each side"
     );
@@ -566,8 +566,7 @@ fn a_focused_stop_that_disappears_hands_the_keyboard_on(cx: &mut TestAppContext)
     };
     assert!(on(cx, guide::slot::SKIP), "Skip setup takes the keyboard");
     press(cx, "tab", false);
-    assert!(on(cx, guide::slot::RAIL));
-    press(cx, "tab", false);
+    assert!(on(cx, guide::slot::SKIP), "the only stop there is");
     press(cx, "enter", false);
     assert!(!shown(cx), "Return on Skip setup closes the guide");
 }

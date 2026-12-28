@@ -3,6 +3,7 @@ mod access;
 mod frame;
 pub(crate) use frame::{FrameView, NativeFrame};
 mod area;
+mod cursor;
 mod cursor_glide;
 pub(crate) use cursor_glide::{Cell as CursorCell, Target as CursorTarget};
 mod glyphs;
@@ -42,7 +43,7 @@ const SELECTION_ALPHA: u32 = 0x59;
 /// find at a glance among the others.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 const SLOW_PAINT: Duration = Duration::from_millis(16);
-const SCROLLBAR_INSET: f32 = 1.;
+const SCROLLBAR_INSET: f32 = crate::lattice::NUDGE;
 
 /// The colours the painter draws over the grid, from the theme's Bezel
 /// palette: the scrollbar thumb, the cursor and the IME composition.
@@ -50,6 +51,8 @@ const SCROLLBAR_INSET: f32 = 1.;
 pub(crate) struct Overlay {
     pub thumb: Hsla,
     pub cursor: Hsla,
+    /// The outline of a cursor in a pane that isn't selected.
+    pub resting: Hsla,
     pub composition_text: Hsla,
     pub composition_bg: Hsla,
 }
@@ -59,7 +62,8 @@ impl Overlay {
         let palette = crate::tmux_snapshot::design::palette(theme);
         Self {
             thumb: palette.ink(0.2),
-            cursor: palette.cursor.opacity(0.5),
+            cursor: palette.cursor,
+            resting: palette.text_faint,
             composition_text: palette.text,
             composition_bg: palette.terminal_bg,
         }
@@ -692,6 +696,15 @@ impl TerminalPainter {
                         }
                     }
                 }
+                for cursor in frame.resting().iter().filter(|c| {
+                    c.x < frame.width() && c.y < frame.height() && covers(area, c.x, c.y)
+                }) {
+                    self.paint_resting(frame, cursor, origin, cell_width, window);
+                    #[cfg(feature = "integration-test")]
+                    {
+                        counts.decorations += 1;
+                    }
+                }
                 if let Some(cursor) = frame.cursor().filter(|c| {
                     c.visible
                         && c.x < frame.width()
@@ -702,23 +715,8 @@ impl TerminalPainter {
                         x: cursor.x,
                         y: cursor.y,
                     });
-                    let position =
-                        origin + point(px(drawn.x * cell_width), px(drawn.y * self.cell_height));
-                    let (offset, dimensions) = match cursor.shape {
-                        3 | 4 => (
-                            point(px(0.), px(self.cell_height - 2.)),
-                            size(px(cell_width), px(2.)),
-                        ),
-                        5 | 6 => (point(px(0.), px(0.)), size(px(2.), px(self.cell_height))),
-                        _ => (
-                            point(px(0.), px(0.)),
-                            size(px(cell_width), px(self.cell_height)),
-                        ),
-                    };
-                    window.paint_quad(fill(
-                        Bounds::new(position + offset, dimensions),
-                        self.overlay.cursor,
-                    ));
+                    paint_errors +=
+                        self.paint_cursor(frame, cursor, drawn, origin, cell_width, font, window);
                     #[cfg(feature = "integration-test")]
                     {
                         counts.decorations += 1;

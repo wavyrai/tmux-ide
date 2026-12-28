@@ -101,6 +101,7 @@ fn native_wrapped_links_borrow_rows_and_preserve_fail_closed_edges() {
             .chunks(usize::from(flat.width))
             .map(|row| Arc::from(row.to_vec()))
             .collect(),
+        resting: Vec::new(),
     };
     let before = Arc::clone(&native.rows[0]);
     assert_eq!(

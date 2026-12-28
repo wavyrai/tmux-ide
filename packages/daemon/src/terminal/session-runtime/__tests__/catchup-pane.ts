@@ -8,6 +8,7 @@ import type { MirrorStreamCut } from "../../mirror/stream-cut.ts";
 import {
   BACKLOG_SKIP_HISTORY_ROWS,
   BACKLOG_SKIP_INTERVAL_MS,
+  OutputBacklogBudget,
   daemonOutputBacklog,
 } from "../output-backlog.ts";
 import type { HistoryAnchorProof } from "../history-anchor-owner.ts";
@@ -79,6 +80,8 @@ export function manualClock() {
         return { cancel: () => void timers.delete(timer) };
       },
     },
+    /** Time that work itself takes; a timer due by then runs at the next `advance`. */
+    pass: (ms: number) => void (now += ms),
     async advance(ms: number) {
       const until = now + ms;
       for (;;) {
@@ -96,9 +99,15 @@ export function manualClock() {
   };
 }
 
+/**
+ * `limits`: what the pane's queue counts against, null for the daemon's own.
+ * Those also hold when a pane may next read its history, on the real clock, so
+ * a pane with a manual clock gets its own.
+ */
 export async function open(
   upstream: Partial<MirrorSubscription> = {},
   clock?: ReturnType<typeof manualClock>,
+  limits: OutputBacklogBudget | null = clock ? new OutputBacklogBudget() : null,
 ) {
   let emit!: (event: MirrorPaneEvent) => void;
   let relayout!: (event: MirrorLayoutEvent) => void;
@@ -128,6 +137,7 @@ export async function open(
       incarnation: "test:0",
       initialRevision: 0,
       ...(clock ? { scheduler: clock.scheduler } : {}),
+      ...(limits ? { backlogBudget: limits } : {}),
       onFault: (error) => void faults.push(error),
     },
   );
@@ -156,8 +166,10 @@ export async function open(
   else await new Promise((resolve) => setTimeout(resolve, BACKLOG_SKIP_INTERVAL_MS + 50));
   const output = (data: string | Uint8Array) =>
     emit({ type: "delta", data: typeof data === "string" ? bytes(data) : data });
+  const budget = limits ?? daemonOutputBacklog;
   return {
     owner,
+    budget,
     faults,
     proof: () => proof,
     requestStreamCut,
@@ -166,8 +178,7 @@ export async function open(
     output,
     read,
     /** Every byte sent so far is parsed. */
-    settled: () =>
-      vi.waitFor(() => expect(daemonOutputBacklog.bytes).toBe(0), { timeout: 20_000, interval: 1 }),
+    settled: () => vi.waitFor(() => expect(budget.bytes).toBe(0), { timeout: 20_000, interval: 1 }),
     answer: (cut: MirrorStreamCut | null) => emit({ type: "cut", cut }),
     unavailable: () => emit({ type: "cut", cut: null, unavailable: true }),
     tooLarge: () => emit({ type: "cut", cut: null, failed: true }),

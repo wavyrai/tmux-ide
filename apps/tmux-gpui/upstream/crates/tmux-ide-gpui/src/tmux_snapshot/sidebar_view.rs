@@ -13,7 +13,7 @@
 //! isolated view renders on every frame, so the client reads the whole tree. `SnapshotView` still builds the sidebar's
 //! elements, inside this view's render, so every handler and helper is
 //! unchanged.
-use super::{SIDEBAR_WIDTH, focus_ring, sidebar};
+use super::{focus_ring, sidebar};
 use crate::tmux_snapshot::{SnapshotView, browser};
 use bezel_theme::{TextStyle, Typeset};
 use gpui::{prelude::*, *};
@@ -61,15 +61,21 @@ impl Render for SidebarView {
         // Hover washes ask their painter for the frames of their fade: that
         // must be this view, or those frames would replay it.
         let painter = bezel_motion::Painter::of(cx);
+        let width = self
+            .parent
+            .read_with(cx, |view, _| view.sidebar_width(window));
         let frame = sidebar::window::Frame {
             rem: window.rem_size(),
+            width: px(width.unwrap_or(crate::lattice::size::SIDEBAR)),
             viewport: window.viewport_size().height,
             every: window.is_a11y_active(),
             reveal: None,
         };
         self.parent
             .update(cx, |view, cx| {
-                view.sidebar_viewport(owner, painter, frame, cx)
+                let home_focused = window.last_input_was_keyboard()
+                    && view.sidebar_control_index(window) == Some(sidebar::pane_row::HOME_STOP);
+                view.sidebar_viewport(owner, painter, frame, home_focused, cx)
                     .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
@@ -109,7 +115,7 @@ impl SnapshotView {
         };
         div()
             .id("sidebar-host")
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(self.sidebar_width(window)))
             .h_full()
             .min_h_0()
             .flex_shrink_0()
@@ -180,6 +186,7 @@ impl SnapshotView {
         let offset = keyboard.scroll.offset();
         let slots = &self.agent_animation;
         Inputs {
+            width: self.sidebar_width(window).to_bits(),
             rows: digest(|hash| rows.iter().for_each(|row| row_hash(row, hash))),
             favorites_enabled: rows
                 .iter()
@@ -253,6 +260,7 @@ impl SnapshotView {
         owner: EntityId,
         painter: bezel_motion::Painter,
         frame: sidebar::window::Frame,
+        home_focused: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         self.agent_animation.begin_render(owner);
@@ -267,12 +275,11 @@ impl SnapshotView {
             .w_full()
             .flex_1()
             .min_h_0()
-            .p(px(bezel_theme::Theme::SPACE))
+            .px(px(crate::lattice::GAP))
             .flex()
             .flex_col()
-            // Rows sit 2 pt apart, as in the mockup (#746 v3).
-            .gap(px(2.));
-        sidebar = sidebar.child(self.sidebar_home_row(painter, cx));
+            .gap(sidebar::window::GAP);
+        sidebar = sidebar.child(self.sidebar_home_row(painter, home_focused, cx));
         let request = self.browser_request;
         let now = (self.connection.clock)().0;
         let local_last_known = self.agents_shown_last_known();
@@ -315,29 +322,11 @@ impl SnapshotView {
             rows[index].selected
                 || (rows[index].target.is_some() && rows[index].target == keyboard_row)
         });
-        for (index, (row, placeholder)) in rows.into_iter().zip(plan).enumerate() {
+        for (index, (mut row, placeholder)) in rows.into_iter().zip(plan).enumerate() {
             if let Some(space) = placeholder {
                 sidebar = sidebar.child(sidebar::window::placeholder(space));
                 continue;
             }
-            let mut element = sidebar::render_row(
-                index,
-                &row,
-                &theme,
-                &bezel,
-                painter,
-                self.sidebar_keyboard.active,
-            )
-            .map(|element| {
-                focus_ring(
-                    element,
-                    self.sidebar_keyboard.active
-                        && row.target.as_ref().is_some_and(|target| {
-                            Some(target) == self.sidebar_keyboard.selected.as_ref()
-                        }),
-                    &bezel,
-                )
-            });
             // What a screen reader says: the row and its agent's state.
             let state = row
                 .pane
@@ -347,6 +336,17 @@ impl SnapshotView {
                 .map(|(agent, unavailable)| {
                     crate::tmux_snapshot::agent_indicator::state_label(agent, unavailable)
                 });
+            if row.pane.is_some() && state.is_some() {
+                row.tip = Some(sidebar::pane_row::label(&row, state));
+            }
+            let keyboard_here = self.sidebar_keyboard.active
+                && row
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| Some(target) == self.sidebar_keyboard.selected.as_ref());
+            row.keyboard = keyboard_here;
+            let mut element = sidebar::render_row(index, &row, &theme, &bezel, painter)
+                .map(|element| focus_ring(element, keyboard_here, &bezel));
             element = sidebar::pane_row::spoken(element, &row, state);
             if let Some((agent, unavailable)) = row
                 .agent
@@ -361,7 +361,16 @@ impl SnapshotView {
                 ));
             }
             if let Some(pane) = &row.pane {
-                element = self.sidebar_pane_row(element, index, pane, cx);
+                let look = sidebar::pane_row::Look {
+                    selected: row.selected,
+                    focused: keyboard_here,
+                };
+                element = self.sidebar_pane_row(element, index, pane, look, cx);
+            }
+            if let Some(tip) = row.tip.clone() {
+                element = element.tooltip(move |_, cx| {
+                    crate::tmux_snapshot::glass_ink::wrapped_tooltip(tip.clone().into(), cx)
+                });
             }
             if let Some((action, favorite)) = &row.favorite {
                 element = element.child(
@@ -413,7 +422,7 @@ impl SnapshotView {
             .id("sidebar-viewport")
             .debug_selector(|| "tmux-sidebar-viewport".into())
             .relative()
-            .w(px(SIDEBAR_WIDTH))
+            .w(frame.width)
             .h_full()
             .min_h_0()
             .flex_shrink_0()
@@ -443,6 +452,8 @@ pub(in crate::tmux_snapshot) fn row_shape(row: &sidebar::Row, agent: bool, pane:
 /// What the sidebar shows, one field per thing its render reads.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::tmux_snapshot) struct Inputs {
+    /// The sidebar's width.
+    pub width: u32,
     /// The rows as the render resolves them (labels, selection, badges).
     pub rows: u64,
     /// Whether each row's favourite button takes a press.
@@ -499,8 +510,7 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         pane_count,
         selected,
         target,
-        depth,
-        machine,
+        on,
         agent,
         icon,
         favorite,
@@ -512,18 +522,20 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         pane,
         away,
         last_known,
-        chat,
+        words,
+        // Made of the label, the words and the agent's state.
+        tip: _,
+        spaced,
+        // Set after this, from the keyboard's row, which the key holds.
+        keyboard: _,
     } = row;
-    (
-        label, pane_count, selected, target, depth, machine, agent, icon,
-    )
-        .hash(hash);
+    (label, pane_count, selected, target, on, agent, icon).hash(hash);
     (
         favorite, summary, attention, kind, aside, pane, away, last_known,
     )
         .hash(hash);
     favicon.as_ref().map(std::sync::Arc::as_ptr).hash(hash);
-    chat.hash(hash);
+    (words, spaced).hash(hash);
 }
 
 pub(in crate::tmux_snapshot) fn agent_hash(

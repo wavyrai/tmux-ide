@@ -74,13 +74,9 @@ fn keyboard_focus_moves_no_row(cx: &mut TestAppContext) {
     receiver.try_iter().for_each(drop);
     crate::tmux_snapshot::fit_test_support::settle(&view, cx, &receiver);
     let resting = row_bounds(cx);
-    // Project headings, and the open project's pane row on its 20pt tile.
+    // Every row is 30 pt, a project's heading as a pane's (#1028).
     let heights: Vec<_> = resting.iter().map(|row| row.size.height).collect();
-    assert_eq!(
-        heights,
-        [px(26.), px(26.), px(30.), px(26.), px(26.)],
-        "{resting:?}"
-    );
+    assert_eq!(heights, [px(30.); 5], "{resting:?}");
     assert!(cx.debug_bounds("tmux-sidebar-focus-ring").is_none());
     cx.simulate_keystrokes("ctrl-g");
     draw(cx);
@@ -116,9 +112,8 @@ fn the_focused_row_alone_shows_the_ring(cx: &mut TestAppContext) {
         assert_eq!(style.border_widths.bottom, width);
         assert_eq!(style.border_widths.left, width);
         assert_eq!(style.border_widths.right, width);
-        let radius = Some(AbsoluteLength::Pixels(px(
-            bezel_theme::Theme::control_radius(),
-        )));
+        // A row's own corners (#1028).
+        let radius = Some(AbsoluteLength::Pixels(px(crate::lattice::size::ROW_RADIUS)));
         assert_eq!(style.corner_radii.top_left, radius);
         // The row itself draws no border, focused or not.
         for focused in [true, false] {
@@ -214,27 +209,52 @@ fn the_empty_pane_shows_bezels_empty_state_on_the_opaque_fill(cx: &mut TestAppCo
     });
 }
 
+/// The approved corners (#1028): a menu or a card 16, its items 12, which is
+/// 16 less the 4 round them, and a text button a pill.
+#[gpui::test]
+fn menus_cards_and_buttons_take_the_approved_corners(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        design::prepare(&crate::config::Theme::default(), false, cx);
+        let bezel = bezel_theme::Theme::of(cx).clone();
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        assert!(near(bezel_theme::Theme::surface_radius(), 16.));
+        let mut item = bezel_ui::popover::menu_row(&bezel, false, None);
+        let Some(AbsoluteLength::Pixels(corner)) = item.style().corner_radii.top_left else {
+            panic!("a menu item has corners");
+        };
+        assert!(near(f32::from(corner), 12.), "{corner:?}");
+    });
+}
+
+/// The page Home and the panes are on: 12 pt round where it meets the top of
+/// the sidebar, square elsewhere, its line over it (#1028).
 #[test]
-fn the_home_panel_takes_bezels_panel_corner_and_inset() {
-    let border: Hsla = rgb(0xe1dbcf).into();
-    let mut panel = super::super::shell::content_panel(0x123456, border, true);
-    let style = panel.style();
-    let radius = Some(AbsoluteLength::Pixels(px(
-        bezel_theme::Theme::panel_radius(),
-    )));
-    assert_eq!(style.corner_radii.top_left, radius);
-    assert_eq!(style.corner_radii.bottom_right, radius);
-    let inset = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(
-        bezel_theme::Theme::CONTENT_INSET / 2.,
-    ))));
-    assert_eq!(style.padding.top, inset);
-    assert_eq!(style.padding.left, inset);
-    // The same 1 px border as the pane cards (#746).
-    assert_eq!(style.border_color, Some(border));
-    assert_eq!(
-        style.border_widths.top,
-        Some(AbsoluteLength::Pixels(px(1.)))
-    );
+fn the_page_is_round_beside_the_sidebar_and_outlined_only_with_more_contrast() {
+    use super::super::shell::{content_line, content_panel};
+    let line: Hsla = rgb(0xe1dbcf).into();
+    let pt = |n| Some(AbsoluteLength::Pixels(px(n)));
+    for beside in [true, false] {
+        let mut panel = content_panel(0x123456, beside);
+        let style = panel.style();
+        assert_eq!(
+            style.corner_radii.top_left,
+            beside.then(|| pt(12.)).flatten()
+        );
+        assert_eq!(style.corner_radii.bottom_right, None);
+        assert_eq!((style.padding.top, style.padding.left), (None, None));
+        assert_eq!(style.border_widths.left, None, "the line takes no room");
+        let mut rest = content_line(line, beside, false);
+        let widths = &rest.style().border_widths;
+        assert_eq!(widths.top, pt(1.));
+        assert_eq!(widths.left, beside.then(|| pt(1.)).flatten());
+        assert_eq!((widths.right, widths.bottom), (None, None));
+        let mut outlined = content_line(line, beside, true);
+        let widths = &outlined.style().border_widths;
+        assert_eq!(
+            (widths.left, widths.right, widths.bottom),
+            (pt(1.), pt(1.), pt(1.))
+        );
+    }
 }
 
 #[derive(serde::Deserialize)]

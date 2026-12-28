@@ -181,7 +181,9 @@ fn home_text_reads_where_bezels_muted_does_not(cx: &mut TestAppContext) {
         for key in [
             "home-text",
             "home-agents-attention",
-            "fleet-session-agent-0-0",
+            // The working agent's: the waiting one's chip comes first and
+            // has its own wash.
+            "fleet-session-agent-0-0-1",
             "fleet-session-status-0-0",
             "fleet-session-active-0-0",
             "fleet-machine-label-0",
@@ -192,7 +194,6 @@ fn home_text_reads_where_bezels_muted_does_not(cx: &mut TestAppContext) {
             "home-title",
             "home-browse-key",
             "home-nav-count-0",
-            "fleet-columns",
             "fleet-session-attached-0-0",
             "fleet-session-enter-0-0",
             "fleet-server-default-0-0",

@@ -3,9 +3,9 @@
 //! spacer of the same height, so the page lays out exactly as before and its
 //! scroll position doesn't move.
 //!
-//! Home scrolls as one page: its header, filters, table and agent line move
-//! together. A `uniform_list` needs a scroll area of its own, which would pin
-//! the header and change the page. So the window is worked out against the
+//! Home scrolls as one page under its header: filters, table and agent line
+//! move together. A `uniform_list` needs a scroll area of its own, which would
+//! pin the filters and change the page. So the window is worked out against the
 //! page's scroll instead: rows are a fixed height (`fleet::ROW_HEIGHT`), and a
 //! zero-height marker at the top of each run records where the run sat on
 //! the last frame. Scrolling notifies the view, so the next render widens the
@@ -245,7 +245,7 @@ pub(in crate::tmux_snapshot) fn visible(
     first.min(count)..last.min(count).max(first.min(count))
 }
 
-use super::{SnapshotView, browser, fleet::ROW_HEIGHT, row_root::row_root};
+use super::{SnapshotView, browser, fleet::ROW_HEIGHT, row_root::row_root, tracks::Tracks};
 
 const ROW_HEIGHT_PX: Pixels = px(ROW_HEIGHT);
 use crate::tmux_snapshot::motion;
@@ -255,6 +255,7 @@ impl SnapshotView {
     /// and spacers of the same height for the rest (perf plan, finding 2).
     /// `time` is the clock for "last active", the motion clock, and whether
     /// motion is reduced.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn fleet_run(
         &self,
         run: Run,
@@ -262,9 +263,9 @@ impl SnapshotView {
         group: &browser::fleet::Group,
         is_cursor: &dyn Fn(usize, usize) -> bool,
         time: (i64, std::time::Instant, bool),
+        tracks: Tracks,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let (now, clock, reduced) = time;
         let (index, _) = run;
         let height = px(ROW_HEIGHT);
         let mut out = Vec::new();
@@ -274,7 +275,9 @@ impl SnapshotView {
             .filter(|controls| !rows.is_empty() && !controls.rows.every_row())
         else {
             for &(row, session) in rows {
-                out.push(self.fleet_run_row(group, index, row, session, is_cursor, time, cx));
+                out.push(
+                    self.fleet_run_row(group, index, row, session, is_cursor, time, tracks, cx),
+                );
             }
             return out;
         };
@@ -293,15 +296,7 @@ impl SnapshotView {
                 Span::Gap(count) => spacer(count, height),
                 Span::Row(at) => {
                     let (row, session) = rows[at];
-                    self.fleet_run_row(
-                        group,
-                        index,
-                        row,
-                        session,
-                        is_cursor,
-                        (now, clock, reduced),
-                        cx,
-                    )
+                    self.fleet_run_row(group, index, row, session, is_cursor, time, tracks, cx)
                 }
             });
         }
@@ -317,12 +312,14 @@ impl SnapshotView {
         session: &browser::fleet::Session,
         is_cursor: &dyn Fn(usize, usize) -> bool,
         (now, clock, reduced): (i64, std::time::Instant, bool),
+        tracks: Tracks,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = motion::fleet_row_key(&group.id, &session.id, session.server_id.as_deref());
         let entered = self.home_entered(&key, clock, reduced);
         // Laid out on its own: the page's measure passes stop at its box.
-        let row = self.fleet_session_row(index, row, session, is_cursor(index, row), now, cx);
+        let cursor = is_cursor(index, row);
+        let row = self.fleet_session_row(index, row, session, cursor, now, tracks, cx);
         motion::enter_any(row_root(ROW_HEIGHT_PX, row).into_any_element(), entered)
     }
 }

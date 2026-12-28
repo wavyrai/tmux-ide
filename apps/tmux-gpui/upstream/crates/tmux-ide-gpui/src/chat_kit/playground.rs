@@ -380,10 +380,7 @@ impl Playground {
         let allowed = !matches!(answer, Answer::Deny);
         let note = match &answer {
             Answer::Allow => "Allowed once".to_owned(),
-            Answer::AllowAlways => format!(
-                "Always allowed {} in this chat",
-                permission.always.as_deref().unwrap_or("this command")
-            ),
+            Answer::AllowAlways => permission.always.clone().unwrap_or("Allowed always".into()),
             Answer::Deny => "Denied".to_owned(),
             Answer::Option(id) => format!("Answered: {id}"),
         };
@@ -495,10 +492,11 @@ fn turn_script(turn: usize) -> Vec<Act> {
         title: "Claude Code wants to run a command".into(),
         body: "npm test -- reconnect --repeat 20".into(),
         context: Some("in ~/Developer/tmux-ide".into()),
-        always: Some("npm test".into()),
+        always: Some("Yes, and don't ask again for npm test commands".into()),
         more: vec![PermissionOption {
             id: "allow_session".into(),
             label: "Allow for this session".into(),
+            lasting: false,
         }],
         waiting: Some("waiting".into()),
     }));
@@ -546,7 +544,7 @@ impl Render for Playground {
                 div()
                     .id(("chat-playground-state", state))
                     .h(px(24.))
-                    .px(px(9.))
+                    .px(px(crate::lattice::GAP))
                     .flex()
                     .items_center()
                     .rounded(px(6.))
@@ -563,10 +561,10 @@ impl Render for Playground {
         let bar = div()
             .flex_none()
             .h(px(36.))
-            .px(px(8.))
+            .px(px(crate::lattice::GAP))
             .flex()
             .items_center()
-            .gap(px(2.))
+            .gap(px(crate::lattice::NUDGE))
             .border_b_1()
             .border_color(theme.border)
             .child(tab("Live demo", 0, &theme))
@@ -595,8 +593,8 @@ impl Render for Playground {
             );
         let hint = div()
             .flex_none()
-            .px(px(10.))
-            .py(px(4.))
+            .px(px(crate::lattice::INSET))
+            .py(px(crate::lattice::TIGHT))
             .text_size(px(11.))
             .text_color(theme.text_faint)
             .child(
@@ -627,7 +625,7 @@ impl Render for Playground {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .m(px(8.))
+                    .m(px(crate::lattice::GAP))
                     .mt(px(0.))
                     .rounded(px(10.))
                     .overflow_hidden()

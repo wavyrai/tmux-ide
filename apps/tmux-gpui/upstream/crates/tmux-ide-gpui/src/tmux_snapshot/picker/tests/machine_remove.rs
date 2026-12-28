@@ -16,12 +16,15 @@ fn remove_machine_requires_confirmation_and_waits_for_registry_without_replay(
     cx.simulate_input("remove build");
     cx.simulate_keystrokes("enter");
     assert!(receiver.try_recv().is_err());
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("tab tab enter");
+    cx.simulate_event(KeyUpEvent {
+        layout: None,
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
     assert_eq!(
         serde_json::to_value(receiver.try_recv().unwrap()).unwrap(),
         serde_json::json!({"type":"machines","request":7,"operation":"mutate","revision":12,"change":{"operation":"remove","id":ID}})
     );
-    cx.simulate_keystrokes("enter");
     assert!(receiver.try_recv().is_err());
     view.read_with(cx, |v, _| {
         assert_eq!(v.browser_state.machines.as_ref().unwrap().machines.len(), 1);

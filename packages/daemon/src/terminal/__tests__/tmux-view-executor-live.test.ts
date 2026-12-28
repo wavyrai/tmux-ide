@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT,
   GROUPED_TMUX_VIEW_SESSION_PREFIX,
+  VIEW_PROOF_MISMATCH_SENTINEL,
   planGroupedTmuxAttachment,
   type TmuxArgvPlan,
 } from "../attachments/grouped-tmux.ts";
@@ -388,5 +389,111 @@ describe.skipIf(!hasTmux)("TmuxAttachmentViewExecutor live server guards", () =>
     expect(runOnSocket(["display-message", "-p", "-t", paneId, "#{window_panes}"]).trim()).toBe(
       "1",
     );
+  });
+
+  describe("when the source window closes during the create (#1141)", () => {
+    const format = (target: string, text: string) =>
+      runOnSocket(["display-message", "-p", "-t", target, text]).trim();
+    const windowsOf = (session: string) =>
+      runOnSocket(["list-windows", "-t", `=${session}`, "-F", "#{window_id}"])
+        .trim()
+        .split("\n");
+    const alive = (id: string) =>
+      runOnSocket(["list-windows", "-a", "-F", "#{window_id}"]).split("\n").includes(id);
+
+    /** A session of its own with a second window, and the plan to view the first. */
+    function closable(name: string, attachmentId: string) {
+      runOnSocket(["new-session", "-d", "-s", name, "-n", "shown", sleepCommand]);
+      runOnSocket(["new-window", "-d", "-t", `${name}:`, "-n", "other", sleepCommand]);
+      const source = {
+        sessionId: format(`${name}:shown`, "#{session_id}"),
+        windowId: format(`${name}:shown`, "#{window_id}"),
+        runtimePaneId: format(`${name}:shown`, "#{pane_id}"),
+        windowPaneCount: 1,
+      };
+      const closing = planGroupedTmuxAttachment({
+        attachmentId,
+        generation: 0,
+        target: { workspaceName: "workspace.live", semanticPaneId: "pane.closing" },
+        viewerMode: "read-only",
+        viewport: { cols: 120, rows: 40 },
+        source,
+      });
+      const { argv } = closing.create.command;
+      const unlink = argv.lastIndexOf("if-shell");
+      return {
+        plan: closing,
+        source,
+        view: closing.identity.viewSessionName,
+        /** The create in two parts, so something can happen after the link. */
+        link: () => runOnSocket(argv.slice(0, unlink - 1)),
+        removePlaceholder: () => runOnSocket(argv.slice(unlink)).trim(),
+      };
+    }
+
+    it("keeps the view as it is when the source closed after the link", () => {
+      const made = closable("closed-after", "4d0a5d0e-16b2-4f0c-8d53-3b6a5f1f7a01");
+      made.link();
+      runOnSocket(["kill-window", "-t", made.source.windowId]);
+      expect(made.removePlaceholder()).toBe(VIEW_PROOF_MISMATCH_SENTINEL);
+      expect(windowsOf(made.view)).toHaveLength(1);
+      // The rollback then ends it, and only it.
+      runOnSocket(made.plan.create.endEmptyView.argv);
+      expect(() => runOnSocket(["has-session", "-t", `=${made.view}`])).toThrow();
+      expect(windowsOf("closed-after")).toHaveLength(1);
+      runOnSocket(["kill-session", "-t", "=closed-after"]);
+    });
+
+    it("never ends a source window that is left in the view alone", () => {
+      const made = closable("left-session", "4d0a5d0e-16b2-4f0c-8d53-3b6a5f1f7a02");
+      made.link();
+      runOnSocket(["unlink-window", "-t", `left-session:${made.source.windowId}`]);
+      expect(made.removePlaceholder()).toBe("");
+      expect(windowsOf(made.view)).toEqual([made.source.windowId]);
+      runOnSocket(made.plan.create.endEmptyView.argv);
+      expect(alive(made.source.windowId)).toBe(true);
+      runOnSocket(["kill-session", "-t", `=${made.view}`]);
+      runOnSocket(["kill-session", "-t", "=left-session"]);
+    });
+
+    it("never ends a source window that became the view's current one", () => {
+      const made = closable("selected", "4d0a5d0e-16b2-4f0c-8d53-3b6a5f1f7a03");
+      made.link();
+      runOnSocket(["unlink-window", "-t", `selected:${made.source.windowId}`]);
+      runOnSocket(["select-window", "-t", `${made.view}:${made.source.windowId}`]);
+      expect(made.removePlaceholder()).toBe(VIEW_PROOF_MISMATCH_SENTINEL);
+      runOnSocket(made.plan.create.endEmptyView.argv);
+      expect(alive(made.source.windowId)).toBe(true);
+      runOnSocket(["kill-session", "-t", `=${made.view}`]);
+      runOnSocket(["kill-session", "-t", "=selected"]);
+    });
+
+    it("leaves no view behind when a hook closes the source before the link", async () => {
+      const made = closable("closed-before", "4d0a5d0e-16b2-4f0c-8d53-3b6a5f1f7a04");
+      const executor = new TmuxAttachmentViewExecutor({ runner, now: () => 1_000 });
+      // The only place where something of the user's runs inside the create.
+      runOnSocket([
+        "set-hook",
+        "-g",
+        "after-new-session",
+        `kill-window -t ${made.source.windowId}`,
+      ]);
+      try {
+        await expect(
+          executor.executeGuardedViewOperation({
+            operation: "create",
+            exactViewSessionTarget: `=${made.view}`,
+            deadline: 10_000,
+            source: made.source,
+            plan: made.plan,
+          }),
+        ).rejects.toMatchObject({ code: "mutation-outcome-uncertain" });
+      } finally {
+        runOnSocket(["set-hook", "-gu", "after-new-session"]);
+      }
+      expect(() => runOnSocket(["has-session", "-t", `=${made.view}`])).toThrow();
+      expect(windowsOf("closed-before")).toHaveLength(1);
+      runOnSocket(["kill-session", "-t", "=closed-before"]);
+    });
   });
 });

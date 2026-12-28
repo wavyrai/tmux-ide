@@ -52,12 +52,12 @@ impl SnapshotView {
                 .role(Role::ListItem)
                 .aria_label(spoken)
                 .w(px(268.))
-                .px(px(10.))
-                .py(px(6.))
+                .px(px(crate::lattice::GAP))
+                .py(px(crate::lattice::SNUG))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .rounded(px(6.))
+                .gap(px(crate::lattice::GAP))
+                .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .cursor_pointer()
                 .child(mark(if done { Mark::Done } else { Mark::Pending }, bezel))
                 .child(
@@ -72,7 +72,7 @@ impl SnapshotView {
                     div()
                         .flex_none()
                         .flex()
-                        .gap(px(4.))
+                        .gap(px(crate::lattice::TIGHT))
                         .children(keys.into_iter().map(|k| super::super::kbd::badge(bezel, k))),
                 )
                 .on_click(cx.listener(move |view, _, window, cx| {
@@ -85,7 +85,7 @@ impl SnapshotView {
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(12.))
+            .gap(px(crate::lattice::INSET))
             .child(
                 div()
                     .id("welcome-keys")
@@ -96,7 +96,7 @@ impl SnapshotView {
                     .flex()
                     .flex_wrap()
                     .justify_between()
-                    .gap(px(6.))
+                    .gap(px(crate::lattice::SNUG))
                     .children(rows),
             )
             .child(

@@ -948,6 +948,30 @@ fn the_pane_header_shows_the_title_and_state_once(cx: &mut TestAppContext) {
     draw(cx);
     assert!(cx.debug_bounds("chat-header-state:Working").is_none());
     assert!(cx.debug_bounds("chat-header-state:Needs input").is_some());
+    // The daemon lists the chat's agent too; its header says it once (#1028),
+    // where a terminal's header has the agent's mark.
+    view.update(cx, |view, _| {
+        let regions = &mut view.browser_state.regions;
+        (regions[0].width, regions[1].left, regions[1].width) = (50, 51, 29);
+    });
+    for (listed, marked) in [("pane-a", false), ("pane-b", true)] {
+        view.update(cx, |view, cx| {
+            view.browser_state.workspace_agents = Some(
+                serde_json::from_value(serde_json::json!({
+                "sessionId": "session", "revision": 1, "phase": "live",
+                "rows": [{"key": "agent", "paneId": listed, "sessionId": "session",
+                    "name": "hello", "sessionLabel": "s", "harness": "claude-code",
+                    "status": "BLOCKED", "attention": true, "available": true}],
+                "observedSessions": 1, "totalSessions": 1, "truncatedSessions": 0,
+                "truncatedRows": 0, "note": null}))
+                .unwrap(),
+            );
+            cx.notify();
+        });
+        draw(cx);
+        let mark = cx.debug_bounds("agent-badge").is_some();
+        assert_eq!(mark, marked, "{listed}");
+    }
     lane.edit(|chat| {
         chat.items.truncate(2);
         chat.status = Some(status("idle"));
@@ -958,6 +982,5 @@ fn the_pane_header_shows_the_title_and_state_once(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-header-title:hello").is_some());
 }
 
-/// Permissions answered by keys.
 #[path = "answer_tests.rs"]
 mod answer_tests;

@@ -209,7 +209,8 @@ describe.skipIf(!available)("native concurrent runtime opening", () => {
             expect(incarnations[0]!.get(index)).toBe(incarnations[1]!.get(index));
           }
         };
-        verifyNative();
+        // The tmux we ship sends the newest rows first and the older ones after (#873).
+        await vi.waitFor(verifyNative, { timeout: 10_000 });
         const priorIncarnations = new Map(incarnations[0]);
         await clients[1]!.close();
         clients[1] = registry.connect(session, "web", "opening:web:reconnected");

@@ -66,6 +66,45 @@ fn chip_words(row: &Row, unavailable: bool) -> String {
         _ => words.to_owned(),
     }
 }
+/// All a Home chip has to say after the agent's name, for a tooltip and a
+/// screen reader: a waiting chat's permission and "last known" included.
+pub(super) fn said_state(row: &Row, unavailable: bool, last_known: bool) -> String {
+    let mut words = chip_words(row, unavailable);
+    if let Some(text) = waits_on(row, unavailable) {
+        words = format!("{words}: {text}");
+    }
+    if last_known {
+        words = format!("{words} · {LAST_KNOWN}");
+    }
+    words
+}
+/// A Home chip's state as drawn, for an agent that isn't waiting: its words,
+/// after a dot or (`true`) after the spinner.
+pub(super) fn drawn_state(row: &Row, unavailable: bool, last_known: bool) -> (String, bool) {
+    let words = chip_words(row, unavailable);
+    match animated(row, unavailable) && !last_known {
+        true => (words, true),
+        false => (format!("· {words}"), false),
+    }
+}
+/// The spinner's own width, and the room between it and "Working".
+pub(super) const SPINNER: f32 = 16.;
+pub(super) const SPINNER_GAP: f32 = crate::lattice::NUDGE;
+/// The permission a waiting chat names (#896).
+pub(super) fn waits_on(row: &Row, unavailable: bool) -> Option<&str> {
+    let text = row.chat.as_ref()?.status_text.as_deref()?;
+    (label(row, unavailable) == "Needs input").then_some(text)
+}
+/// The order agents take a session row's few chips in (#1028): the ones that
+/// need you, then working, then done, then the rest.
+pub(super) fn urgency(row: &Row, unavailable: bool) -> u8 {
+    match label(row, unavailable) {
+        "Needs input" => 0,
+        "Working" => 1,
+        "Done" => 2,
+        _ => 3,
+    }
+}
 /// The one colour "needs input" wears everywhere, in every theme: the agent's
 /// badge and Home's pill (#705).
 pub(super) fn attention_ink(theme: &crate::config::Theme) -> u32 {
@@ -95,6 +134,31 @@ pub(super) fn attention_pill(
     let (wash, ink) = attention_pill_colors(theme, on);
     pill(wash, ink, words)
 }
+/// "Needs input" on a sidebar row and in a pane's header (#1028): a dot and
+/// the words in the attention colour, with no fill, moved only as far as they
+/// must to read on every plate they are drawn on.
+pub(super) fn attention_words(
+    theme: &crate::config::Theme,
+    on: Plate,
+    words: impl Into<SharedString>,
+) -> Div {
+    let ink = attention_words_ink(theme, on);
+    marked(ink, words).children(super::design::ink_probe(move || {
+        format!("agent-state-{on:?}")
+    }))
+}
+pub(super) fn attention_words_ink(theme: &crate::config::Theme, on: Plate) -> u32 {
+    let accent = attention_ink(theme);
+    match on {
+        Plate::Chrome => accent,
+        Plate::Sidebar => super::design::row_text(theme, accent),
+        Plate::Header => crate::contrast::ink_on_chrome(
+            accent,
+            super::pane_chrome::header_plates(theme),
+            super::ink::TARGET,
+        ),
+    }
+}
 /// What a last-known pill and chip add after their words (#362).
 pub(super) const LAST_KNOWN: &str = "last known";
 /// A last-known "needs input" mark's words.
@@ -102,16 +166,20 @@ pub(super) fn last_known_words() -> String {
     format!("Needs input · {LAST_KNOWN}")
 }
 fn pill(wash: Hsla, ink: u32, words: impl Into<SharedString>) -> Div {
-    div()
+    marked(ink, words)
         .debug_selector(|| "attention-pill".into())
-        .flex_none()
-        .h(px(18.))
-        .px(px(7.))
-        .flex()
-        .items_center()
-        .gap(px(4.))
+        .px(px(crate::lattice::GAP))
         .rounded_full()
         .bg(wash)
+}
+/// A 5 pt dot and words, both in `ink`.
+fn marked(ink: u32, words: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .h(px(18.))
+        .flex()
+        .items_center()
+        .gap(px(crate::lattice::TIGHT))
         .text_color(rgb(ink))
         .text_size(px(bezel_theme::TextStyle::Caption.size()))
         .font_weight(FontWeight::SEMIBOLD)
@@ -271,18 +339,11 @@ impl SnapshotView {
         probe: String,
     ) -> AnyElement {
         let theme = self.theme();
-        let words = chip_words(row, unavailable);
+        let (words, spinning) = drawn_state(row, unavailable, last_known);
         let ink: Hsla = if !last_known && !unavailable && matches!(row.status, Status::Failed) {
             rgb(color(row, unavailable, &theme, Plate::Chrome)).into()
         } else {
             rgb(theme.ink(theme.muted)).into()
-        };
-        let spinning = animated(row, unavailable) && !last_known;
-        // The words as drawn: after the spinner, or after a dot.
-        let words = if spinning {
-            words
-        } else {
-            format!("· {words}")
         };
         let state = div()
             .debug_selector(|| "agent-badge".into())
@@ -297,15 +358,15 @@ impl SnapshotView {
             ));
         if spinning {
             state
-                .gap(px(2.))
                 .child(self.agent_glyph(row, unavailable, last_known))
-                .child(words)
+                // Not a flex gap: the tests' probes would each add one.
+                .child(div().ml(px(SPINNER_GAP)).child(words))
                 .into_any_element()
         } else {
             state.child(words).into_any_element()
         }
     }
-    /// A sidebar pane row's state (#746): the full pill only when the agent
+    /// A sidebar pane row's state (#746): a dot and its words when the agent
     /// needs input; otherwise its bare glyph (the spinner, a check, a cross),
     /// and nothing for an idle agent.
     /// `last_known`: this agent's state may be old (`agents_shown_last_known`,
@@ -324,7 +385,7 @@ impl SnapshotView {
                 "Needs input".into()
             };
             return Some(
-                attention_pill(&self.theme(), on, words.clone())
+                attention_words(&self.theme(), on, words.clone())
                     .debug_selector(|| "agent-badge".into())
                     .children(super::design::text_probe(
                         move || format!("agent-state-{on:?}"),
@@ -358,7 +419,7 @@ impl SnapshotView {
             animated(row, unavailable) && slots.attached() && self.agent_motion() && !still;
         div()
             .relative()
-            .w(px(16.))
+            .w(px(SPINNER))
             .flex_shrink_0()
             .child(
                 div()
