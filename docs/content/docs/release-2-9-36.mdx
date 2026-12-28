@@ -76,9 +76,9 @@ running. It now ends by itself.
   server and then brings back only the first window of each session. A complete snapshot stays
   in `~/.tmux-ide/upgrades`. On any version, a tmux setting such as `destroy-unattached on`
   can make it lose every session.
-- `tmux-ide servers upgrade --yes` should refuse while a program runs, but it doesn't notice
-  shell scripts such as `sh deploy.sh`, and ends them. Check that nothing important runs before
-  you use it.
+- `tmux-ide servers upgrade` doesn't notice running shell scripts such as `sh deploy.sh`. Its
+  plan doesn't list them, and with `--yes` it ends them instead of refusing. Check yourself that
+  no script runs on that server before you use it.
 - With a session name longer than 13 characters, a click on it in the tmux status bar can open
   another session or do nothing.
 - `tmux-ide servers upgrade` and `tmux-ide restore` bring back at most four panes of a window
