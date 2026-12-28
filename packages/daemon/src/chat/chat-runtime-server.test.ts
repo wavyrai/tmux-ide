@@ -144,6 +144,14 @@ describe("the chat runtime's tmux server", () => {
     expect(await b.chat()).toMatchObject({ ok: true, pane: "%7" });
   });
 
+  it("stamps no status for a chat that was still being made when the daemon stopped", async () => {
+    const server = fakeServer("1:100");
+    const b = await bench(server);
+    b.whileStarting(() => void b.runtime.dispose());
+    await b.chat();
+    expect(server.writes().some((args) => args.join(" ").includes("@agent_state"))).toBe(false);
+  });
+
   it("ends the chats of a replaced server, and writes nothing to the pane with their id", async () => {
     const [old, next] = [fakeServer("1:100"), fakeServer("2:200")];
     const b = await bench(old);
@@ -152,7 +160,7 @@ describe("the chat runtime's tmux server", () => {
     const session = b.service.get(created.chatId)!;
     await session.prompt({ viewer: "lane:app", text: "hang please" });
     await settled();
-    expect(old.writes().some((args) => args.includes("working:1000"))).toBe(true);
+    expect(old.writes().some((args) => args.join(" ").includes("working:1000"))).toBe(true);
     old.alive = false;
     b.runtime.useServer(next.tmux);
 
@@ -209,7 +217,9 @@ describe("the chat runtime's tmux server", () => {
     server.calls.length = 0;
     await b.service.get(created.chatId)!.prompt({ viewer: "lane:app", text: "hello" });
     await settled();
-    expect(again.writes().some((args) => args.includes("@agent_display_name"))).toBe(true);
+    expect(again.writes().some((args) => args.join(" ").includes("@agent_display_name"))).toBe(
+      true,
+    );
     expect(server.calls).toEqual([]);
   });
 
@@ -273,6 +283,6 @@ describe("the chat runtime's tmux server", () => {
     b.runtime.useServer(server.tmux);
     expect(b.service.get(created.chatId)).not.toBeNull();
     expect(b.runtime.panes.trackedPane(created.chatId)).toBe("%7");
-    expect(server.writes().some((args) => args.includes("@agent_state"))).toBe(true);
+    expect(server.writes().some((args) => args.join(" ").includes("@agent_state"))).toBe(true);
   });
 });

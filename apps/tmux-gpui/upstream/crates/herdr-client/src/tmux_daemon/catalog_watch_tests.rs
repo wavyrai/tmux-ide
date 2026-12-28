@@ -388,6 +388,88 @@ fn a_resumed_lane_subscribes_after_its_cursor_and_reads_nothing() {
     server.join().unwrap();
 }
 
+/// #1095: a daemon up to 2.9.33 says hello but acknowledges nothing while its
+/// tmux server does not run. The lane stays open and passes on what changes;
+/// the acknowledgement that follows the first server has the list read again.
+#[test]
+fn a_lane_without_an_acknowledgement_stays_and_hears_of_the_first_server() {
+    for after in [None, Some(0)] {
+        let (_sandbox, listener, source, identity, expected) = fixture();
+        let (go, next) = mpsc::sync_channel(1);
+        let server = thread::spawn(move || {
+            let mut socket = proofs(&listener, &identity);
+            response(&mut socket, &identity, false);
+            let mut socket = upgrade(socket);
+            socket
+                .get_mut()
+                .set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            socket.send(daemon_hello(&identity, 0)).unwrap();
+            assert!(matches!(socket.read().unwrap(), Message::Text(_)));
+            next.recv().unwrap();
+            socket.send(catalog_change(1)).unwrap();
+            next.recv().unwrap();
+            socket.send(ack(1)).unwrap();
+            assert!(socket.read().is_err());
+        });
+        let worker = CatalogWatchWorker::resume(source, expected, after, || {}).unwrap();
+        assert!(!worker.settled());
+        let start = Instant::now();
+        while !worker.settled() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            assert!(worker.poll().unwrap().is_none(), "ended or read too early");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(start.elapsed() >= Duration::from_secs(4));
+        // One read for what this lane was never told, and then none.
+        until(&worker).unwrap();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(3) {
+            assert!(worker.poll().unwrap().is_none(), "read by the clock");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(worker.settled() && !worker.live());
+        assert_eq!(worker.read_start(), None, "no cursor without the barrier");
+        go.send(()).unwrap();
+        until(&worker).unwrap();
+        assert!(!worker.live());
+        go.send(()).unwrap();
+        until(&worker).unwrap();
+        assert!(worker.live() && worker.settled());
+        assert_eq!(worker.read_start(), Some(1));
+        worker.shutdown().unwrap();
+        assert!(!worker.settled());
+        server.join().unwrap();
+    }
+}
+/// A daemon that never says who it is does not answer: that lane still ends.
+#[test]
+fn a_lane_without_a_hello_ends_after_five_seconds() {
+    let (_sandbox, listener, source, identity, expected) = fixture();
+    let server = thread::spawn(move || {
+        let mut socket = proofs(&listener, &identity);
+        response(&mut socket, &identity, false);
+        let mut socket = upgrade(socket);
+        socket
+            .get_mut()
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        assert!(socket.read().is_err());
+    });
+    let worker = CatalogWatchWorker::spawn(source, expected, || {}).unwrap();
+    let start = Instant::now();
+    let end = loop {
+        if let Some(result) = worker.poll().unwrap() {
+            break result;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "never ended");
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert!(matches!(end, Err(CatalogWatchError::Timeout)));
+    assert!(!worker.settled());
+    server.join().unwrap();
+}
+
 /// A live lane on a daemon that advertised `heartbeat` (or not) and then
 /// sends nothing and reads nothing. Returns how the lane ended within `watch`.
 fn silent_after_ready(

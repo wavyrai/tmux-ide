@@ -12,12 +12,12 @@ import { MirrorControlChannel } from "../mirror/control-channel.ts";
 import { MirrorService } from "../mirror/mirror-service.ts";
 import { SessionRuntimeTerminalReplicaOwner } from "./terminal-replica-owner.ts";
 
-const experimentalTmux = process.env.TMUX_IDE_NATIVE_GRID_TMUX;
+// The live setup names the run's tmux here only when it has our native grid.
+const nativeTmux = process.env.TMUX_IDE_NATIVE_GRID_TMUX;
 for (const target of [
-  { name: "system fallback", executable: "tmux", native: false },
-  ...(experimentalTmux
-    ? [{ name: "experimental native grid", executable: experimentalTmux, native: true }]
-    : []),
+  nativeTmux
+    ? { name: "native grid", executable: nativeTmux, native: true }
+    : { name: "system fallback", executable: "tmux", native: false },
 ]) {
   const available = spawnSync(target.executable, ["-V"], { stdio: "ignore" }).status === 0;
   describe.skipIf(!available)(`native backing revision admission: ${target.name}`, () => {

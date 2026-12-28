@@ -17,6 +17,12 @@ pub(super) enum Stage {
         proof: herdr_client::tmux_daemon::LocalSessionProof,
         receipt: herdr_client::tmux_daemon::CreatedSession,
     },
+    /// Sent on the selected machine's own route, not by this Mac's owner.
+    RemoteCreate(herdr_client::tmux_daemon::RemoteSessionRequest),
+    RemoteCatalog {
+        daemon: herdr_client::tmux_daemon::CatalogIdentity,
+        receipt: herdr_client::tmux_daemon::CreatedSession,
+    },
     Preferences {
         change: Option<(
             herdr_client::tmux_daemon::LocalOwnerStamp,
@@ -114,6 +120,11 @@ impl Stage {
             },
             Self::LocalCatalog { proof, receipt } => CatalogAction::LocalSessionCatalog {
                 proof: proof.clone(),
+                live_session_id: receipt.live_session_id.clone(),
+            },
+            Self::RemoteCreate(request) => CatalogAction::CreateRemoteSession(request.clone()),
+            Self::RemoteCatalog { daemon, receipt } => CatalogAction::RemoteSessionCatalog {
+                daemon: daemon.clone(),
                 live_session_id: receipt.live_session_id.clone(),
             },
             Self::Preferences { change } => CatalogAction::FleetPreferences {

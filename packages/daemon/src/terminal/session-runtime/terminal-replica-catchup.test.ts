@@ -612,8 +612,11 @@ it("neither asks for a cut nor takes one while a pausing capture is on its way",
 }, 60_000);
 
 /** A pane after a flood, whose history the skip cut to `held` rows of `whole`. */
-async function shortened(upstream: Partial<MirrorSubscription> = {}) {
-  const pane = await open(upstream);
+async function shortened(
+  upstream: Partial<MirrorSubscription> = {},
+  clock?: ReturnType<typeof manualClock>,
+) {
+  const pane = await open(upstream, clock);
   pane.output(flood(9 * MB));
   pane.answer(skipCut("cut"));
   await pane.shows("cut");
@@ -693,54 +696,54 @@ it.each<[string, (pane: Awaited<ReturnType<typeof open>>) => unknown]>([
 ])(
   "reads the rest of the history at once for a person who %s",
   async (_does, act) => {
-    const pane = await open({ captureNativeBacking: async () => ({ status: "changed" }) });
-    pane.output(flood(9 * MB));
-    let landed!: () => void;
-    const shown = new Promise<void>((resolve) => (landed = resolve));
-    await pane.owner.subscribe((update) => {
-      if (update.type === "terminal.seed" && update.snapshot.history.length > 0) landed();
-    });
-    pane.answer(skipCut("cut"));
-    await shown;
-    // The pane still prints, so without a person nothing is asked for seconds.
-    const printing = setInterval(() => pane.output("."), 20);
-    await pause(100);
+    // A clock of its own: on a slow machine the pane would count as quiet, and
+    // the history would be read without the person.
+    const clock = manualClock();
+    const pane = await shortened(
+      { captureNativeBacking: async () => ({ status: "changed" }) },
+      clock,
+    );
+    // The daemon's turn for a history is on the real clock of earlier tests.
+    vi.spyOn(daemonOutputBacklog, "takeHistoryTurn").mockReturnValue(true);
+    await clock.advance(100);
     expect(pane.requestStreamCut).toHaveBeenCalledTimes(1);
+    const askedAfter = async (times: number) => {
+      const since = clock.now();
+      while (pane.requestStreamCut.mock.calls.length < times && clock.now() - since < 1_000) {
+        // Drawn before time goes on: the pane still prints, and keeps up.
+        pane.output(".");
+        await pane.settled();
+        await clock.advance(5);
+      }
+      expect(pane.requestStreamCut).toHaveBeenCalledTimes(times);
+      expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000);
+      return clock.now() - since;
+    };
     await act(pane);
-    await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000), {
-      timeout: 10_000,
-      interval: 5,
-    });
+    expect(await askedAfter(2)).toBeLessThan(BACKLOG_QUIET_MS);
     // A refused read is asked again soon, not when the pane is next quiet.
-    const waits: number[] = [];
     for (let refused = 1; refused <= 4; refused += 1) {
-      const at = performance.now();
       pane.answer(null);
-      await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenCalledTimes(2 + refused), {
-        timeout: 10_000,
-        interval: 5,
-      });
-      waits.push(performance.now() - at);
+      expect(await askedAfter(2 + refused)).toBeLessThan(BACKLOG_QUIET_MS);
     }
-    expect(Math.min(...waits)).toBeLessThan(200);
-    clearInterval(printing);
     await pane.owner.dispose();
   },
   60_000,
 );
 
 it("captures the whole history at the next skip for a person who reads back in a flood", async () => {
-  const pane = await shortened();
+  const clock = manualClock();
+  const pane = await shortened({}, clock);
   // tmux does not answer yet, and the flood goes on.
   vi.spyOn(daemonOutputBacklog, "takeHistoryTurn").mockReturnValue(false);
   pane.owner.wantHistory();
-  await pause(BACKLOG_SKIP_INTERVAL_MS);
+  await clock.advance(BACKLOG_SKIP_INTERVAL_MS);
   pane.output(flood(9 * MB));
   expect(pane.requestStreamCut.mock.calls).toEqual([[BACKLOG_SKIP_HISTORY_ROWS], [10_000]]);
   pane.answer(deepCut("whole"));
   await pane.shows("whole");
   // Once: the next flood's skips are short again.
-  await pause(BACKLOG_SKIP_INTERVAL_MS);
+  await clock.advance(BACKLOG_SKIP_INTERVAL_MS);
   pane.output(flood(9 * MB));
   expect(pane.requestStreamCut).toHaveBeenLastCalledWith(BACKLOG_SKIP_HISTORY_ROWS);
   await pane.owner.dispose();

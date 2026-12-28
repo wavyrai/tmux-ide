@@ -12,7 +12,7 @@ export const CHAT_PANE_OPTION = "@tmux_ide_chat";
  * pid tie is S2's `parseChatOption`; the daemon's own binding is
  * `ChatRuntime.isBoundChatPane`.
  */
-function stampedChat(value: string): { chatId: ChatId; harness: HarnessId } | null {
+function stampedChat(value: string): { chatId: ChatId; harness: HarnessId; pid: number } | null {
   let pid: unknown;
   try {
     pid = (JSON.parse(value) as { pid?: unknown } | null)?.pid;
@@ -20,18 +20,19 @@ function stampedChat(value: string): { chatId: ChatId; harness: HarnessId } | nu
     return null;
   }
   if (typeof pid !== "number") return null;
-  return parseChatOption(
+  const badge = parseChatOption(
     value,
     String(pid),
     () => true,
     () => true,
   );
+  return badge && { ...badge, pid };
 }
 
 /** One synchronous tmux call on the daemon's pinned server; throws on failure. */
 export type TmuxRun = (args: readonly string[]) => string;
-/** The same, without blocking. It must reject after a time limit of its own. */
-export type TmuxRunAsync = (args: readonly string[]) => Promise<string>;
+/** The same, without blocking. It must reject after a time limit of its own, and on abort. */
+export type TmuxRunAsync = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
 
 export type ChatPaneTarget =
   | { session: string; window: string; sourcePane: string }
@@ -120,6 +121,23 @@ function respawnArgs(pane: string, launch: readonly string[], kill: boolean): st
     pane,
     "#{pane_pid}",
   ];
+}
+
+/**
+ * `respawnArgs` that also stamps the new pid, so that a placeholder tmux
+ * starts late, after the caller stopped waiting, is stamped all the same.
+ */
+function respawnAndStampArgs(
+  pane: string,
+  launch: readonly string[],
+  chatId: ChatId,
+  harness: HarnessId,
+): string[] {
+  const [set, ...stamp] = stampArgs(pane, 0, chatId, harness);
+  const value = stamp.pop()!.replace('"pid":0', '"pid":#{pane_pid}');
+  const respawn = respawnArgs(pane, launch, false);
+  const read = respawn.lastIndexOf(";");
+  return [...respawn.slice(0, read), ";", set!, "-F", ...stamp, value, ...respawn.slice(read)];
 }
 
 function stampArgs(pane: string, pid: number, chatId: ChatId, harness: HarnessId): string[] {
@@ -298,6 +316,13 @@ export interface ChatPaneWatcherOptions {
  */
 export const RESPAWN_LIMIT = { count: 5, windowMs: 30_000 } as const;
 
+interface TrackedPane {
+  harness: HarnessId;
+  pane: string;
+  /** A respawn was sent, and no answer with its pid came. */
+  unanswered?: boolean;
+}
+
 /**
  * Keeps each tracked chat's placeholder pane alive and reports a pane that is
  * gone as the user closing the chat. A dead pane (kept by `remain-on-exit`)
@@ -307,7 +332,7 @@ export const RESPAWN_LIMIT = { count: 5, windowMs: 30_000 } as const;
  * closes nothing.
  */
 export class ChatPaneWatcher {
-  private readonly tracked = new Map<ChatId, { harness: HarnessId; pane: string }>();
+  private readonly tracked = new Map<ChatId, TrackedPane>();
   private readonly respawns = new Map<ChatId, number[]>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private errorCount = 0;
@@ -368,7 +393,12 @@ export class ChatPaneWatcher {
         }
         continue;
       }
-      if (!listed.dead) continue;
+      if (!listed.dead) {
+        // tmux carried out a respawn after all, and stamped it.
+        if (entry.unanswered && String(owner.pid) === listed.pid)
+          this.respawned(report, chatId, entry, owner.pid);
+        continue;
+      }
       const now = (this.options.now ?? Date.now)();
       const recent = (this.respawns.get(chatId) ?? []).filter(
         (at) => now - at < RESPAWN_LIMIT.windowMs,
@@ -388,19 +418,28 @@ export class ChatPaneWatcher {
           this.options.env(chatId),
           this.options.command(chatId),
         );
-        const pid = (await run(respawnArgs(pane, launch, false))).trim();
-        if (this.tracked.get(chatId) !== entry) continue;
-        if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
-        await run(stampArgs(pane, Number(pid), chatId, harness));
+        entry.unanswered = true;
+        const pid = (await run(respawnAndStampArgs(pane, launch, chatId, harness))).trim();
         if (this.stopped || this.tracked.get(chatId) !== entry) continue;
-        report.respawned.push({ chatId, pane, pid: Number(pid) });
-        this.options.onRespawned?.(chatId, pane, Number(pid));
+        if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
+        this.respawned(report, chatId, entry, Number(pid));
       } catch (error) {
         // Stays tracked: the next tick tries again.
         report.failed.push({ chatId, error: String(error) });
       }
     }
     return report;
+  }
+
+  private respawned(
+    report: ChatPaneTickReport,
+    chatId: ChatId,
+    entry: TrackedPane,
+    pid: number,
+  ): void {
+    entry.unanswered = false;
+    report.respawned.push({ chatId, pane: entry.pane, pid });
+    this.options.onRespawned?.(chatId, entry.pane, pid);
   }
 
   /**

@@ -2151,6 +2151,32 @@ server. Real-daemon creation and packaged GUI qualification remain outstanding.
 Client/GUI all-target/all-feature Clippy passed (`native-local-session-clippy.log`).
 Formatting, source-size and whitespace checks passed. No launcher change or release.
 
+### The first session on another machine
+
+Since #1095 the app may also create the first session on another machine. The
+rule above stays as it was for this Mac: only a verified LocalDaemon can mint or
+use a local proof, and a remote owner has no local authority.
+
+A remote owner uses a different authority, the one that further sessions on that
+machine are created with: a connection that proved its daemon, reached over the
+person's own SSH login, with that daemon's own token. The daemon has one such
+right for both requests, so the first session needs no new one. Before this rule
+the app refused a first session there while it created every later one; no reason
+for that was recorded.
+
+The list of servers is read first with the same token, so a machine that refuses
+the token gets no creation request. The request names the daemon instance whose
+list was empty, and that instance is checked again before it is sent. An online
+server stops it, except when a person repeats a request whose answer was lost.
+
+Creation needs a person's click in the window in front, on the machine Home
+shows, while its daemon answers. Connecting, reconnecting and the background
+never create. One click sends one request. After a lost answer, "Try again" sends
+the same operation ID, and the daemon answers with the session it already made.
+It forgets its operations when it restarts, so a restarted daemon is not asked
+again. An `internal` error counts as a lost answer: it can come after the session
+was made.
+
 ### Native default-local creation in Home
 
 The opt-in native Home path now requests a private, single-use local creation
