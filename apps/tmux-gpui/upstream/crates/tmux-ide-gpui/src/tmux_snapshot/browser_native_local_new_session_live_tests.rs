@@ -1,0 +1,228 @@
+//! #1156 on a real daemon and tmux server of its own, also a released one.
+//! `SMOKE_TEST=live_new_sessions_get_their_names_and_can_be_renamed [SMOKE_CLI=/path/to/a/release/bin/cli.js] node --import tsx apps/tmux-gpui/bridge/manual/native-home-requests-smoke.mjs ABS_GUI_TEST_BINARY`
+use super::*;
+use crate::tmux_snapshot::{DisplayFrame, browser::RenamePhase};
+
+/// The scratch server's own tmux, never the default one.
+fn tmux(args: &[&str]) -> String {
+    let socket = std::env::var("TMUX_IDE_TMUX_SOCKET_NAME").unwrap();
+    assert!(!socket.is_empty() && socket != "default");
+    let output = std::process::Command::new(std::env::var_os("TMUX_IDE_TMUX_BIN").unwrap())
+        .args(["-L", &socket])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+struct Window(Bridge);
+impl Window {
+    fn send(&self, command: Command) {
+        self.0.commands.send(command).unwrap();
+    }
+    #[track_caller]
+    fn until(&self, what: &str, wanted: impl Fn(&State) -> bool) -> State {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut last = String::new();
+        loop {
+            if let Some(state) = self.0.mailbox.lock().unwrap().take() {
+                let state = state.unwrap();
+                last = format!("{:?} {}", state.home_phase, state.status);
+                if wanted(&state) {
+                    return state;
+                }
+            }
+            assert!(Instant::now() < deadline, "never {what}: {last}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fn home(&self, request: u64) -> State {
+        self.send(Command::Home { request });
+        self.until("home", |state| {
+            state.request == request
+                && state.home_phase == HomePhase::Live
+                && state.fleet.as_ref().is_some_and(|fleet| {
+                    fleet.groups[0]
+                        .sessions
+                        .iter()
+                        .all(|s| s.selection.is_some())
+                        && !fleet.groups[0].sessions.is_empty()
+                })
+        })
+    }
+    #[track_caller]
+    fn rename(&self, id: &str, name: &str) -> RenamePhase {
+        self.send(Command::RenameSession {
+            id: id.into(),
+            name: name.into(),
+        });
+        let answered = self.until("renamed", |state| {
+            (state.session_rename.as_ref())
+                .is_some_and(|r| r.id == id && r.name == name && r.phase != RenamePhase::Pending)
+        });
+        answered.session_rename.unwrap().phase
+    }
+    fn click(&self, request: u64, token: &str) {
+        self.send(Command::CreateSession {
+            request,
+            from: NewSessionFrom::Server(token.into()),
+        });
+    }
+    /// The open session's name in the window, in tmux, and its folder.
+    #[track_caller]
+    fn opened(&self, request: u64) -> (String, String, String) {
+        let state = self.until("opened", |state| {
+            let create = state.create_session.as_ref();
+            let failed = create.is_some_and(|c| c.phase == CreatePhase::Failed);
+            assert!(!failed, "{:?}", create.and_then(|c| c.error.clone()));
+            state.request == request && state.frame.is_some() && state.input_ready
+        });
+        let open = state.selected_session.as_ref().unwrap();
+        let name = &state.sessions.iter().find(|s| &s.id == open).unwrap().label;
+        let format = "#{session_name}\t#{pane_current_path}";
+        let listed = tmux(&["list-panes", "-a", "-F", format]);
+        let (tmux_name, folder) = (listed.lines())
+            .filter_map(|line| line.split_once('\t'))
+            .find(|(session, _)| {
+                (session.strip_prefix(name.as_str())).is_some_and(|rest| rest.len() == 21)
+            })
+            .unwrap_or_else(|| panic!("{name} is not in {listed}"));
+        (name.clone(), tmux_name.into(), folder.into())
+    }
+}
+fn token(state: &State) -> String {
+    let group = &state.fleet.as_ref().unwrap().groups[0];
+    group.servers[0].selection.clone().unwrap()
+}
+fn text(frame: &DisplayFrame) -> String {
+    match frame {
+        DisplayFrame::Native(frame) => (frame.rows.iter())
+            .flat_map(|row| row.iter())
+            .map(|cell| cell.symbol.as_str())
+            .collect(),
+        DisplayFrame::Legacy(frame) => (frame.cells.iter())
+            .map(|cell| cell.symbol.as_str())
+            .collect(),
+    }
+}
+fn sessions() -> usize {
+    let names = tmux(&["list-sessions", "-F", "#{session_name}"]);
+    names.lines().filter(|name| !name.starts_with('_')).count()
+}
+
+#[test]
+#[ignore = "requires an owned scratch daemon and tmux server"]
+fn live_new_sessions_get_their_names_and_can_be_renamed() {
+    let record = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap());
+    let (bridge, owner) = start(record.clone(), Default::default()).unwrap();
+    let window = Window(bridge);
+    let before = sessions();
+    // From Home, with a double click: a readable name, in the
+    // daemon's own folder. That is the home folder for an installed service,
+    // and here it is the harness's.
+    let home = window.home(1);
+    window.click(2, &token(&home));
+    window.click(3, &token(&home));
+    let (name, _, folder) = window.opened(3);
+    assert_eq!(name.split('-').count(), 2, "{name}");
+    assert_eq!(sessions(), before + 1);
+    eprintln!("from Home: {name}");
+
+    // In a project, from two windows at once: its folder and its name.
+    let (bridge, second_owner) = start(record, Default::default()).unwrap();
+    let second = Window(bridge);
+    let mut tokens = Vec::new();
+    for window in [&window, &second] {
+        let home = window.home(4);
+        let project = &home.fleet.as_ref().unwrap().groups[0].sessions;
+        let project = project.iter().find(|s| s.name != name).unwrap();
+        window.send(Command::FleetSession {
+            request: 5,
+            selection: project.selection.clone().unwrap(),
+        });
+        let open = window.until("project", |s| {
+            s.request == 5 && s.frame.is_some() && s.input_ready
+        });
+        tokens.push(token(&open));
+    }
+    window.click(6, &tokens[0]);
+    second.click(6, &tokens[1]);
+    let mut made = [window.opened(6), second.opened(6)];
+    made.sort();
+    let project = std::path::Path::new(&made[0].2).file_name().unwrap();
+    let project = project.to_str().unwrap().to_lowercase();
+    assert_eq!(made[0].0, project);
+    assert_eq!(made[1].0, format!("{project}-2"));
+    assert_eq!(made[0].2, made[1].2);
+    assert_ne!(made[0].2, folder);
+    assert_eq!(sessions(), before + 3);
+    eprintln!("in a project: {} and {}", made[0].0, made[1].0);
+
+    // Renamed while it is open, which is what a person does most. tmux has
+    // exactly what was typed, and the terminal goes on.
+    let id = |state: &State, name: &str| {
+        let rows = &state.fleet.as_ref().unwrap().groups[0].sessions;
+        let row = rows.iter().find(|s| s.name == name);
+        row.unwrap_or_else(|| panic!("{name} is not listed"))
+            .id
+            .clone()
+    };
+    let open = |window: &Window, request: u64, id: &str| {
+        let state = window.home(request);
+        let rows = &state.fleet.as_ref().unwrap().groups[0].sessions;
+        let row = rows.iter().find(|s| s.id == id).unwrap();
+        window.send(Command::FleetSession {
+            request: request + 1,
+            selection: row.selection.clone().unwrap(),
+        });
+        window.until("open", |s| {
+            s.request == request + 1 && s.frame.is_some() && s.input_ready
+        });
+    };
+    let one = id(&window.home(7), &made[0].0);
+    // The other window lets go of whichever it had.
+    second.home(7);
+    open(&window, 8, &one);
+    for name in ["Release build", "één naam"] {
+        assert_eq!(window.rename(&one, name), RenamePhase::Done);
+        let names = tmux(&["list-sessions", "-F", "#{session_name}"]);
+        assert!(names.lines().any(|line| line == name), "{names}");
+        window.until("back in the session", |state| {
+            state.surface == Surface::Workspace && state.input_ready
+        });
+        let marker = format!("still-here-{}", name.len());
+        tmux(&["send-keys", "-t", &format!("={name}:"), &marker]);
+        window.until("the terminal after the rename", |state| {
+            state.surface == Surface::Workspace
+                && state.input_ready
+                && state
+                    .frame
+                    .as_ref()
+                    .is_some_and(|frame| text(frame).contains(&marker))
+        });
+    }
+    // Both windows have it open, and either can rename it: both let go, and
+    // both come back. (2.9.33 ended itself when a window had renamed a session
+    // it had open and went Home, and kept the other name for its last viewer.)
+    open(&second, 10, &one);
+    for (by, name) in [(&window, "Two eyes"), (&second, "Four eyes")] {
+        assert_eq!(by.rename(&one, name), RenamePhase::Done);
+        for window in [&window, &second] {
+            window.until("back in the session", |state| {
+                assert!(!state.open_elsewhere);
+                state.reconnect_attempt.is_none() && state.frame.is_some()
+            });
+        }
+    }
+    // From Home, closed.
+    let home = window.home(14);
+    let other = id(&home, &made[1].0);
+    assert_eq!(window.rename(&other, "Second"), RenamePhase::Done);
+    let home = window.home(15);
+    assert_eq!(id(&home, "Second"), other, "the next list has the old name");
+    assert_eq!(id(&home, "Four eyes"), one);
+    second.home(14);
+    assert_eq!(sessions(), before + 3);
+    second_owner.shutdown().unwrap();
+    owner.shutdown().unwrap();
+}

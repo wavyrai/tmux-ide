@@ -375,3 +375,7 @@ fn the_code_after_a_name_is_not_shown() {
     assert_eq!(group.sessions[0].name, "work");
     assert_eq!(local.sessions.tmux_names.values().next(), Some(&coded));
 }
+
+#[cfg(unix)]
+#[path = "browser_native_local_new_session_live_tests.rs"]
+mod live;
