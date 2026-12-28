@@ -254,6 +254,14 @@ export const ChatViewerCountEventSchemaZ = z.object({
 export const ChatLiveEventSchemaZ = z.union([ChatLoggedEventSchemaZ, ChatViewerCountEventSchemaZ]);
 export type ChatLiveEvent = z.infer<typeof ChatLiveEventSchemaZ>;
 
+/** Why a chat's history can't be saved now. */
+export const ChatSavingProblemSchemaZ = z.object({
+  reason: z.enum(["disk_full", "not_allowed", "folder_gone", "other"]),
+  /** The chat's folder on its machine, or null for a viewer that may not know it. */
+  folder: z.string().min(1).max(4096).nullable(),
+});
+export type ChatSavingProblem = z.infer<typeof ChatSavingProblemSchemaZ>;
+
 export const ChatSnapshotSchemaZ = z.object({
   version: z.literal(CHAT_CONTRACT_VERSION),
   chatId: ChatIdSchemaZ,
@@ -358,6 +366,19 @@ export const ChatLaneServerFrameSchemaZ = z.discriminatedUnion("type", [
     .strict(),
   z
     .object({ type: z.literal("event"), chatId: ChatIdSchemaZ, event: ChatLiveEventSchemaZ })
+    .strict(),
+  /**
+   * Why the chat's history isn't being saved, or null once it is again: sent
+   * on each change, and after a snapshot or catch-up while there is a problem.
+   * Never logged, so it does not depend on being saved itself. An app that
+   * does not know this frame ignores it.
+   */
+  z
+    .object({
+      type: z.literal("history.saving"),
+      chatId: ChatIdSchemaZ,
+      problem: ChatSavingProblemSchemaZ.nullable(),
+    })
     .strict(),
   z
     .object({

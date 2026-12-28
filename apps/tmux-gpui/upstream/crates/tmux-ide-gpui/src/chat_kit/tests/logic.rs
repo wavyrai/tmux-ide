@@ -235,3 +235,60 @@ fn idle_hint() -> &'static str {
         false => "",
     }
 }
+
+#[test]
+fn an_unsaved_history_says_why_and_what_to_do() {
+    use herdr_client::tmux_daemon::SavingReason::*;
+    let folder = "/chats/chat_a";
+    let vm = |reason, local| ViewModel {
+        unsaved: Some(Unsaved {
+            reason,
+            folder: Some(folder.into()),
+        }),
+        machine: match local {
+            true => Machine::this_mac(),
+            false => Machine {
+                name: "devbox".into(),
+                local,
+            },
+        },
+        ..idle()
+    };
+    for (reason, here, there, names_folder) in [
+        (
+            DiskFull,
+            "The disk is full. Free some space and saving continues by itself.",
+            "The disk on devbox is full. Free some space and saving continues by itself.",
+            false,
+        ),
+        (
+            NotAllowed,
+            "tmux-ide isn't allowed to write to its folder.",
+            "tmux-ide isn't allowed to write to its folder on devbox.",
+            true,
+        ),
+        (
+            FolderGone,
+            "Its folder is gone and can't be made again.",
+            "Its folder on devbox is gone and can't be made again.",
+            true,
+        ),
+        (
+            Other,
+            "tmux-ide can't write to its folder.",
+            "tmux-ide can't write to its folder on devbox.",
+            true,
+        ),
+    ] {
+        assert_eq!(vm(reason, true).unsaved_reason().as_deref(), Some(here));
+        assert_eq!(vm(reason, false).unsaved_reason().as_deref(), Some(there));
+        let named = vm(reason, true).unsaved_folder().map(str::to_owned);
+        assert_eq!(named, names_folder.then(|| folder.to_owned()));
+    }
+    assert_eq!(idle().unsaved_reason(), None);
+    let away = ViewModel {
+        unsaved: vm(DiskFull, true).unsaved,
+        ..fixtures::state(4)
+    };
+    assert_eq!(away.unsaved_reason(), None, "it may be old");
+}

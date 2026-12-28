@@ -8,6 +8,7 @@ use crate::chat_kit::{
 };
 use core::prelude::v1::test;
 use gpui::*;
+use herdr_client::tmux_daemon::SavingReason;
 use std::{cell::RefCell, rc::Rc};
 
 type Events = Rc<RefCell<Vec<Event>>>;
@@ -448,4 +449,56 @@ fn always_allow_is_unticked_for_the_next_permission(cx: &mut TestAppContext) {
             Event::Answer(Asked::default(), Answer::Allow)
         ]
     );
+}
+
+/// The line stands between the header and the transcript while the history
+/// isn't saved, and takes nothing from the keyboard.
+#[gpui::test]
+fn an_unsaved_history_shows_one_line_until_it_is_saved(cx: &mut TestAppContext) {
+    let (pane, events, cx) = open(cx, fixtures::unsaved(SavingReason::DiskFull), 700.);
+    let line = cx.debug_bounds("chat-unsaved").expect("the line");
+    assert!(line.top() >= cx.debug_bounds("chat-meta-full").unwrap().bottom());
+    assert!(line.bottom() < cx.debug_bounds("chat-composer").unwrap().top());
+    assert!(!shown(cx, "chat-unsaved-folder"), "a full disk names none");
+    cx.simulate_click(line.center(), Modifiers::default());
+    cx.simulate_input("go on");
+    assert_eq!(text(&pane, cx), "go on");
+    assert!(events.borrow().is_empty());
+    pane.update(cx, |pane, cx| pane.set_view_model(fixtures::state(1), cx));
+    draw(cx);
+    assert!(!shown(cx, "chat-unsaved"));
+}
+
+#[gpui::test]
+fn the_folder_shows_where_there_is_room(cx: &mut TestAppContext) {
+    for (width, room) in [(700., true), (400., false)] {
+        let mut cx = cx.clone();
+        let (_, _, cx) = open(&mut cx, fixtures::unsaved(SavingReason::NotAllowed), width);
+        assert!(shown(cx, "chat-unsaved-reason"), "{width}");
+        assert_eq!(shown(cx, "chat-unsaved-folder"), room, "{width}");
+    }
+}
+
+/// VoiceOver reads a live node by its value, when it appears or changes: one
+/// node with the same words on each frame is read once.
+#[gpui::test]
+fn voice_over_gets_the_line_as_one_live_node(cx: &mut TestAppContext) {
+    let (pane, _, cx) = open(cx, fixtures::unsaved(SavingReason::DiskFull), 700.);
+    let mut node = || {
+        cx.update(|window, cx| {
+            window.set_a11y_active_for_test(true);
+            window.draw(cx).clear(cx);
+            window.debug_a11y_tree_json().unwrap()
+        })
+    };
+    let words = "This chat's history isn't being saved. The disk is full. Free some space and saving continues by itself.";
+    let first = node();
+    assert_eq!(first.matches(words).count(), 1, "{first}");
+    assert_eq!(node().matches(words).count(), 1);
+    pane.update(cx, |pane, cx| pane.set_view_model(fixtures::state(1), cx));
+    let after = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    assert!(!after.contains("history isn't being saved"));
 }

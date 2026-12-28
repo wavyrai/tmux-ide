@@ -3,13 +3,13 @@
 use super::diff;
 use crate::chat_kit::model::{
     self, Agent, AgentKind, Asked, Gone, Install, Item, Link, Machine, Missing, Notice, Permission,
-    PermissionOption as KitOption, Presence, Step, StepStatus, Turn, ViewModel,
+    PermissionOption as KitOption, Presence, Step, StepStatus, Turn, Unsaved, ViewModel,
 };
 use crate::chat_kit::permission;
 use herdr_client::tmux_daemon::{
     ChatHarness, ChatId, ChatItem, ChatLink, ChatPhase, ChatStatus, LaneState, PermissionItem,
-    PermissionOption, PermissionOptionKind, PermissionState, TitleSource, ToolItem, ToolKind,
-    ToolStatus,
+    PermissionOption, PermissionOptionKind, PermissionState, SavingProblem, TitleSource, ToolItem,
+    ToolKind, ToolStatus,
 };
 use std::time::Duration;
 
@@ -29,6 +29,7 @@ pub(super) struct Inputs<'a> {
     pub status: Option<&'a ChatStatus>,
     pub omitted: u64,
     pub link: ChatLink,
+    pub saving: Option<&'a SavingProblem>,
     pub lane: LaneState,
     /// The agent the pane's badge names, until the status says.
     pub harness: ChatHarness,
@@ -57,6 +58,10 @@ pub(super) fn view_model(inputs: &Inputs) -> ViewModel {
         }),
         mode: inputs.status.and_then(|s| s.mode.clone()),
         link: link(inputs.lane, inputs.link),
+        unsaved: inputs.saving.map(|problem| Unsaved {
+            reason: problem.reason,
+            folder: problem.folder.clone(),
+        }),
         install: install(inputs, &agent),
         agent,
         turn,

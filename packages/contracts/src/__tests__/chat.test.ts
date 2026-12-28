@@ -91,6 +91,13 @@ const serverFrames: ChatLaneServerFrame[] = [
   },
   { type: "event", chatId, event: { seq: 10, type: "item.upsert", item: items[0]! } },
   { type: "event", chatId, event: { type: "viewer.count", count: 2 } },
+  {
+    type: "history.saving",
+    chatId,
+    problem: { reason: "not_allowed", folder: "/home/me/.tmux-ide/chats/chat_a" },
+  },
+  { type: "history.saving", chatId, problem: { reason: "disk_full", folder: null } },
+  { type: "history.saving", chatId, problem: null },
   { type: "subscribe.refused", chatId, reason: "unknown_chat" },
   { type: "result", requestId: "r1", turn: 3 },
   { type: "result", requestId: "r2" },
@@ -124,6 +131,7 @@ describe("chat contract round-trips", () => {
     expect(kinds.sort()).toEqual([
       "catchup",
       "event",
+      "history.saving",
       "ready",
       "refused",
       "result",

@@ -2,6 +2,7 @@
 //! pure decisions the view makes from it (#895 owner decisions, 30 Nov 2026).
 //! Nothing here knows GPUI beyond `Pixels`, so tests read it without a window.
 use gpui::Pixels;
+use herdr_client::tmux_daemon::SavingReason;
 use std::time::Duration;
 
 /// Below this pane width the agent, machine and login row folds into one
@@ -36,6 +37,8 @@ pub(crate) struct ViewModel {
     /// The agent's current mode, when it advertises modes.
     pub mode: Option<String>,
     pub link: Link,
+    /// Why the chat's history can't be saved now; `None` while it is saved.
+    pub unsaved: Option<Unsaved>,
     pub turn: Turn,
     pub items: Vec<Item>,
     pub permission: Option<Permission>,
@@ -93,6 +96,14 @@ impl Machine {
             local: true,
         }
     }
+}
+
+/// Why a chat's history can't be saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Unsaved {
+    pub reason: SavingReason,
+    /// The chat's folder on its machine, when the app may know it.
+    pub folder: Option<String>,
 }
 
 /// The link to the machine the chat runs on.
@@ -349,6 +360,38 @@ impl ViewModel {
 
     pub(crate) fn away(&self) -> bool {
         matches!(self.link, Link::Away { .. })
+    }
+
+    /// What the line about an unsaved history says after its first words:
+    /// why, and what the person can do. While the machine is away its last
+    /// word on this may be old, so there is no line.
+    pub(crate) fn unsaved_reason(&self) -> Option<String> {
+        let unsaved = self.unsaved.as_ref().filter(|_| !self.away())?;
+        let on = match self.machine.local {
+            true => String::new(),
+            false => format!(" on {}", self.machine.name),
+        };
+        Some(match unsaved.reason {
+            SavingReason::DiskFull => {
+                format!("The disk{on} is full. Free some space and saving continues by itself.")
+            }
+            SavingReason::NotAllowed => {
+                format!("tmux-ide isn't allowed to write to its folder{on}.")
+            }
+            SavingReason::FolderGone => {
+                format!("Its folder{on} is gone and can't be made again.")
+            }
+            SavingReason::Other => format!("tmux-ide can't write to its folder{on}."),
+        })
+    }
+
+    /// The folder to name after that, when naming it helps.
+    pub(crate) fn unsaved_folder(&self) -> Option<&str> {
+        let unsaved = self.unsaved.as_ref()?;
+        match unsaved.reason {
+            SavingReason::DiskFull => None,
+            _ => unsaved.folder.as_deref(),
+        }
     }
 
     /// Whether a message or a Stop can go out now: the link is up. While

@@ -520,6 +520,24 @@ pub struct ChatSnapshot {
     pub omitted_items: u64,
 }
 
+/// Why a chat's history can't be saved now.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct SavingProblem {
+    pub reason: SavingReason,
+    /// The chat's folder on its machine, when this app may know it.
+    pub folder: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SavingReason {
+    DiskFull,
+    NotAllowed,
+    FolderGone,
+    /// Any other reason, a later daemon's too.
+    #[serde(other)]
+    Other,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubscribeRefusal {
@@ -555,6 +573,8 @@ pub(super) enum ServerFrame {
     Catchup(CatchupFrame),
     #[serde(rename = "event")]
     Event(EventFrame),
+    #[serde(rename = "history.saving")]
+    Saving(SavingFrame),
     #[serde(rename = "subscribe.refused")]
     SubscribeRefused(SubscribeRefusedFrame),
     #[serde(rename = "result")]
@@ -590,6 +610,13 @@ pub(super) struct CatchupFrame {
 pub(super) struct EventFrame {
     pub(super) chat_id: ChatId,
     pub(super) event: LiveEvent,
+}
+/// Whether the chat's history is being saved; `None` when it is.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct SavingFrame {
+    pub(super) chat_id: ChatId,
+    pub(super) problem: Option<SavingProblem>,
 }
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

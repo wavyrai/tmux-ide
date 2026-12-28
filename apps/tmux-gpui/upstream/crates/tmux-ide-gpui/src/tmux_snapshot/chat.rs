@@ -97,6 +97,7 @@ fn opening() -> ViewModel {
         login: None,
         usage: None,
         mode: None,
+        unsaved: None,
         link: Link::Opening,
         turn: Turn::Idle,
         items: Vec::new(),

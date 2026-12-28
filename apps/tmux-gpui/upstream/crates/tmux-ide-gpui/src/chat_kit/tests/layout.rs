@@ -4,17 +4,21 @@
 //! button keeps its label or its icon.
 use crate::chat_kit::{
     fixtures,
-    model::{PermissionOption, Turn, ViewModel},
+    model::{Machine, PermissionOption, Turn, Unsaved, ViewModel},
     pane::ChatPane,
     permission,
 };
 use core::prelude::v1::test;
 use gpui::*;
+use herdr_client::tmux_daemon::SavingReason;
 
 const WIDTHS: [f32; 7] = [320., 400., 436., 440., 444., 500., 800.];
 
 /// Everything the pane draws that could run past it.
-const PARTS: [&str; 15] = [
+const PARTS: [&str; 18] = [
+    "chat-unsaved",
+    "chat-unsaved-reason",
+    "chat-unsaved-folder",
     "chat-permission-title",
     "chat-permission-always",
     "chat-permission-answers",
@@ -61,8 +65,26 @@ fn permission() -> ViewModel {
     vm
 }
 
-fn states() -> [(&'static str, ViewModel, &'static str); 3] {
+/// The longest words the line can have, with a long folder.
+fn unsaved() -> ViewModel {
+    let mut vm = fixtures::state(1);
+    vm.machine = Machine {
+        name: "devbox".into(),
+        local: false,
+    };
+    vm.unsaved = Some(Unsaved {
+        reason: SavingReason::NotAllowed,
+        folder: Some(format!(
+            "/home/{}/.tmux-ide/chats",
+            "a-long-name/".repeat(20)
+        )),
+    });
+    vm
+}
+
+fn states() -> [(&'static str, ViewModel, &'static str); 4] {
     [
+        ("unsaved", unsaved(), "chat-primary-stop"),
         ("streaming", fixtures::state(1), "chat-primary-stop"),
         ("permission", permission(), "chat-primary-send"),
         ("interrupted", interrupted(), "chat-primary-resume"),

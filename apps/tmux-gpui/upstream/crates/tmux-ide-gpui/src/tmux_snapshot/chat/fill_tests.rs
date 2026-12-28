@@ -104,3 +104,29 @@ fn a_reader_has_the_pages_shade(cx: &mut TestAppContext) {
         assert_eq!(shell, Some(page), "{selected} selected: the reader's shell");
     }
 }
+
+/// Text for the last item alone goes to its row; with word that the history
+/// isn't saved in the same change, the pane gets both.
+#[gpui::test]
+fn an_unsaved_history_shows_also_when_it_comes_with_more_text(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    for (text, problem) in [("Hello", true), ("Hello wor", false)] {
+        open.lane.edit(|chat| {
+            chat.items[1] = said(2, 2, text);
+            chat.saving = problem.then(|| SavingProblem {
+                reason: herdr_client::tmux_daemon::SavingReason::DiskFull,
+                folder: None,
+            });
+        });
+        tick(&open.view, open.cx);
+        draw(open.cx);
+        let line = open.cx.debug_bounds("chat-unsaved").is_some();
+        assert_eq!(line, problem, "{text}");
+        let vm = pane(&open.view, open.cx);
+        let vm = open.cx.update(|_, cx| vm.read(cx).view_model().clone());
+        assert!(
+            matches!(vm.items.last(), Some(Item::Assistant { markdown, .. }) if markdown == text)
+        );
+    }
+}

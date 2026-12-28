@@ -847,3 +847,31 @@ fn a_changed_identity_on_the_lane_socket_receives_no_credential() {
         );
     }
 }
+
+#[test]
+fn a_chats_saving_problem_reaches_its_store_and_goes() {
+    let fixture = fixture();
+    let (go, wait) = mpsc::channel::<()>();
+    let script: Script = Box::new(move |mut peer| {
+        peer.greet();
+        peer.recv();
+        for frame in follow_until(33) {
+            peer.send(&frame);
+        }
+        for chat in ["chat_other", "chat_recorded"] {
+            peer.send(&json!({"type":"history.saving","chatId":chat,
+                "problem":{"reason":"disk_full","folder":"/chats"}}));
+        }
+        wait.recv().unwrap();
+        peer.send(&json!({"type":"history.saving","chatId":"chat_recorded","problem":null}));
+        peer.hold();
+    });
+    daemon(&fixture, offer(), vec![script]);
+    let lane = ChatLane::spawn_with(fixture.source, fast(), || {}).unwrap();
+    lane.follow(chat_id());
+    let failing = |store: &ChatStore| store.saving_problem().is_some();
+    until(|| lane.read(&chat_id(), failing).filter(|failing| *failing));
+    assert!(matches_final(&lane), "the chat itself is unchanged");
+    go.send(()).unwrap();
+    until(|| lane.read(&chat_id(), failing).filter(|failing| !failing));
+}

@@ -11,6 +11,7 @@ import {
   ChatLoggedEventSchemaZ,
   ChatLoginReportSchemaZ,
   ChatPhaseSchemaZ,
+  ChatSavingProblemSchemaZ,
   ChatStopReasonSchemaZ,
   ChatTitleSchemaZ,
   ChatToolKindSchemaZ,
@@ -84,6 +85,7 @@ const expected = {
   "command type": ChatCommandSchemaZ.options.map(literal),
   "client frame type": ChatLaneClientFrameSchemaZ.options.map(literal),
   "refusal reason": ChatCommandRefusalSchemaZ.options,
+  "saving reason": ChatSavingProblemSchemaZ.shape.reason.options,
   "subscribe.refused reason": ChatLaneServerFrameSchemaZ.options.flatMap((option) =>
     option.shape.type.value === "subscribe.refused" && "reason" in option.shape
       ? option.shape.reason.options
@@ -132,6 +134,8 @@ function observe(server: ChatLaneServerFrame[], client: ChatLaneClientFrame[]): 
       if (frame.event.type === "viewer.count") seen["event type"].add(frame.event.type);
       else logged(frame.event);
     }
+    if (frame.type === "history.saving" && frame.problem !== null)
+      seen["saving reason"].add(frame.problem.reason);
     if (frame.type === "subscribe.refused") seen["subscribe.refused reason"].add(frame.reason);
     if (frame.type === "refused") seen["refusal reason"].add(frame.reason);
   }
