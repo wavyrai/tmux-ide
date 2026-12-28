@@ -75293,6 +75293,17 @@ function holdsCurrentLease(shared2) {
   const snapshot2 = shared2.consumer.controllerSnapshot();
   return snapshot2.controllerClientId === lease.clientId && snapshot2.revision === lease.revision;
 }
+function surrenderController(shared2) {
+  const { lease } = shared2;
+  shared2.lease = null;
+  if (!lease) return;
+  try {
+    shared2.consumer.releaseController(lease);
+  } catch (error) {
+    if (!(error instanceof SessionRuntimeControllerLeaseError) || error.code !== "stale-controller-lease")
+      throw error;
+  }
+}
 function authenticatedSurface(transport, hostClientId) {
   if (/^(?:web|dev-web):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
     hostClientId
@@ -75435,12 +75446,10 @@ var init_transport_binding = __esm({
           return this.#shared.consumer.authoritySnapshot();
         }
         if (authority2 === "input" && this.#explicitAuthority && this.#shared.lease) {
-          const controller = this.#shared.lease;
-          this.#shared.lease = null;
           this.#baseHandle = null;
           this.#baseHandleLease = null;
           this.#intentHandles.clear();
-          this.#shared.consumer.releaseController(controller);
+          surrenderController(this.#shared);
           this.#shared.consumer.releaseAuthority("input");
         } else {
           this.#shared.consumer.releaseAuthority(authority2);
@@ -75790,7 +75799,9 @@ var init_transport_binding = __esm({
             request3.explicitAuthority === true
           );
         } catch (error) {
-          void this.release(shared2, new Set(contributedSourcePaneIds), request3.interactive);
+          this.release(shared2, new Set(contributedSourcePaneIds), request3.interactive).catch(
+            () => void 0
+          );
           throw error;
         }
       }
@@ -75842,11 +75853,7 @@ var init_transport_binding = __esm({
         shared2.refs -= 1;
         if (shared2.refs > 0) return;
         try {
-          if (shared2.lease) {
-            const retired = shared2.lease;
-            shared2.lease = null;
-            shared2.consumer.releaseController(retired);
-          }
+          surrenderController(shared2);
         } finally {
           for (const [key2, candidate] of this.#clients) {
             if (candidate === shared2) this.#clients.delete(key2);
@@ -83193,7 +83200,7 @@ var init_pane_stream_websocket = __esm({
           (snapshot2) => this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot2) : void 0
         ) ?? null;
         if (!this.#descriptor.terminalDelivery) this.#observeSurfaceDemand(this.#descriptor.panes);
-        void this.#subscribeAll();
+        this.#inBackground(this.#subscribeAll());
       }
       /**
        * 1011 "stream-unavailable" has ten different origins and the client is told
@@ -83544,11 +83551,11 @@ var init_pane_stream_websocket = __esm({
             const fault = this.#openFault(error, 0);
             if (!fault) continue;
             this.#sendPaneFault(channel, fault);
-            void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+            this.#inBackground(this.#reopenPane(binding, offer, channel, fault.retryInMs));
           }
         else if (deferrable)
           for (const { channel, error } of deferred)
-            void this.#deferPane(binding, offer, channel, error);
+            this.#inBackground(this.#deferPane(binding, offer, channel, error));
         this.#closeIfAllPanesGone();
       }
       /**
@@ -83702,7 +83709,8 @@ var init_pane_stream_websocket = __esm({
           channel.reopening = false;
           const again = channel.reopenAgainInMs;
           channel.reopenAgainInMs = void 0;
-          if (again !== void 0 && !gone()) void this.#reopenPane(binding, offer, channel, again);
+          if (again !== void 0 && !gone())
+            this.#inBackground(this.#reopenPane(binding, offer, channel, again));
         }
       }
       /**
@@ -83735,7 +83743,7 @@ var init_pane_stream_websocket = __esm({
         this.#sendPaneFault(channel, { reason, retryInMs });
         const binding = this.#sessionRuntimeBinding;
         const offer = this.#descriptor.terminalDelivery;
-        if (binding && offer) void this.#reopenPane(binding, offer, channel, retryInMs);
+        if (binding && offer) this.#inBackground(this.#reopenPane(binding, offer, channel, retryInMs));
       }
       /** Open one pane's delivery; its messages wait until the pane is announced. */
       async #openPaneDelivery(binding, offer, channel, retry = true) {
@@ -84073,7 +84081,7 @@ var init_pane_stream_websocket = __esm({
         for (const digest3 of digests)
           if (!channel.graphicsQueue.includes(digest3) && channel.graphicsQueue.length < GRAPHICS_MAX_QUEUED_DIGESTS)
             channel.graphicsQueue.push(digest3);
-        if (!channel.graphicsSending) void this.#drainGraphics(channel);
+        if (!channel.graphicsSending) this.#inBackground(this.#drainGraphics(channel));
       }
       /**
        * Blob bytes yield to terminal frames: each chunk waits until the socket's
@@ -84375,7 +84383,7 @@ var init_pane_stream_websocket = __esm({
         const frames = this.#validateInitialLayout(snapshot2.layouts, this.#semanticExpectedPaneIds);
         const windowChanged = frames !== null && this.#windowPaneSetChanged(snapshot2);
         if ((!frames || windowChanged) && this.#topologyInPlace) {
-          void this.#reconcileTopology(snapshot2);
+          this.#inBackground(this.#reconcileTopology(snapshot2));
           return;
         }
         const frame = frames && !windowChanged ? layoutSnapshotFrame({ ...snapshot2, layouts: frames }) : null;
@@ -84584,7 +84592,7 @@ var init_pane_stream_websocket = __esm({
             const fault = this.#openFault(error, 0);
             if (!fault) continue;
             this.#sendPaneFault(channel, fault);
-            void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+            this.#inBackground(this.#reopenPane(binding, offer, channel, fault.retryInMs));
           }
         return "applied";
       }
@@ -84796,7 +84804,19 @@ var init_pane_stream_websocket = __esm({
         }
       }
       // ── Client frames ─────────────────────────────────────────────────────────
+      /** Thrown further, an error here would end the daemon with everyone's streams (#1170). */
       #onMessage = (data, isBinary) => {
+        try {
+          this.#acceptMessage(data, isBinary);
+        } catch (error) {
+          this.#fail("message-failed", error);
+        }
+      };
+      /** Work nobody waits for: its failure ends this stream and nothing else. */
+      #inBackground(work) {
+        work.catch((error) => this.#fail("background-work-failed", error));
+      }
+      #acceptMessage(data, isBinary) {
         if (this.#closed) return;
         let callbackAtSharedMicros = null;
         let ingressAtSharedMicros = null;
@@ -85177,7 +85197,7 @@ var init_pane_stream_websocket = __esm({
           ingressAtSharedMicros,
           frame.expectedLifetime
         );
-      };
+      }
       #acceptAuthorityGeneration(generation) {
         if (!this.#sessionRuntimeBinding || generation !== this.#sessionRuntimeBinding.generation) {
           this.#failProtocol("protocol-error");
@@ -85500,7 +85520,7 @@ var init_pane_stream_websocket = __esm({
         if (!(error instanceof SessionRuntimeControllerLeaseError) || error.code !== "controller-conflict" || !this.#mirror.windowOwnershipPending?.())
           return false;
         this.#ownershipHeld.unshift(run);
-        if (!this.#ownershipDraining) void this.#drainWindowOwnership();
+        if (!this.#ownershipDraining) this.#inBackground(this.#drainWindowOwnership());
         return true;
       }
       #holdUntilWindowOwnership(run) {
@@ -85510,7 +85530,7 @@ var init_pane_stream_websocket = __esm({
           return;
         }
         this.#ownershipHeld.push(run);
-        if (!this.#ownershipDraining) void this.#drainWindowOwnership();
+        if (!this.#ownershipDraining) this.#inBackground(this.#drainWindowOwnership());
       }
       async #drainWindowOwnership() {
         this.#ownershipDraining = true;

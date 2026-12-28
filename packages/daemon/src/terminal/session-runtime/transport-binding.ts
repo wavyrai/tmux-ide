@@ -113,6 +113,25 @@ function holdsCurrentLease(shared: SharedClient): boolean {
   return snapshot.controllerClientId === lease.clientId && snapshot.revision === lease.revision;
 }
 
+/**
+ * Gives the controller back. The session may have taken it away meanwhile, as
+ * when a rename left its windows with two names; then there is nothing to give.
+ */
+function surrenderController(shared: SharedClient): void {
+  const { lease } = shared;
+  shared.lease = null;
+  if (!lease) return;
+  try {
+    shared.consumer.releaseController(lease);
+  } catch (error) {
+    if (
+      !(error instanceof SessionRuntimeControllerLeaseError) ||
+      error.code !== "stale-controller-lease"
+    )
+      throw error;
+  }
+}
+
 const clientsByRegistry = new WeakMap<object, Map<string, SharedClient>>();
 
 function authenticatedSurface(transport: SessionRuntimeTransport, hostClientId: string): string {
@@ -289,12 +308,10 @@ export class SessionRuntimeTransportBinding {
       return this.#shared.consumer.authoritySnapshot();
     }
     if (authority === "input" && this.#explicitAuthority && this.#shared.lease) {
-      const controller = this.#shared.lease;
-      this.#shared.lease = null;
       this.#baseHandle = null;
       this.#baseHandleLease = null;
       this.#intentHandles.clear();
-      this.#shared.consumer.releaseController(controller);
+      surrenderController(this.#shared);
       // releaseController uses the compatibility adapter directly; publish
       // the now-empty input authority snapshot through the typed seam.
       this.#shared.consumer.releaseAuthority("input");
@@ -718,7 +735,9 @@ export class SessionRuntimeTransportBinder {
         request.explicitAuthority === true,
       );
     } catch (error) {
-      void this.release(shared, new Set(contributedSourcePaneIds), request.interactive);
+      this.release(shared, new Set(contributedSourcePaneIds), request.interactive).catch(
+        () => undefined,
+      );
       throw error;
     }
   }
@@ -803,15 +822,11 @@ export class SessionRuntimeTransportBinder {
     shared.refs -= 1;
     if (shared.refs > 0) return;
     try {
-      if (shared.lease) {
-        // A same-host passive session channel keeps the controller PRINCIPAL
-        // continuous across interactive pane retargeting. It contributes no
-        // source-pane grant and cannot type; the lease retires with the last
-        // host/session ref, while a passive-only host never acquires one.
-        const retired = shared.lease;
-        shared.lease = null;
-        shared.consumer.releaseController(retired);
-      }
+      // A same-host passive session channel keeps the controller PRINCIPAL
+      // continuous across interactive pane retargeting. It contributes no
+      // source-pane grant and cannot type; the lease retires with the last
+      // host/session ref, while a passive-only host never acquires one.
+      surrenderController(shared);
     } finally {
       // A refused surrender must never strand the controller on a client with
       // no transport: closing the consumer retires whatever it still owns.

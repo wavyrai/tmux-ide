@@ -498,6 +498,8 @@ function harness(
     diagnosticAfterFrameParse?: () => void;
     explicitAuthorityReplay?: boolean;
     ownershipWaitMs?: number;
+    /** What the session runtime does with a presence frame. */
+    onPresence?: () => void;
   } = {},
 ) {
   const mirror = new FakeMirror(options.panes ?? ["pane.editor", "pane.shell"]);
@@ -598,6 +600,7 @@ function harness(
         authoritySnapshot,
         activateLegacyAuthority,
         updatePresence: () => {
+          options.onPresence?.();
           authorityRevision += 1;
           return authoritySnapshot();
         },
@@ -7287,6 +7290,37 @@ describe("input while registered-window ownership is read again", () => {
     );
     expect(socket.closed).toBeNull();
   });
+
+  it.each(["at once", "after the ownership read"])(
+    "ends only this stream when a message fails %s (#1170)",
+    async (when) => {
+      let broken = true;
+      const h = harness({
+        onPresence: () => {
+          if (broken) throw new Error("the runtime is gone");
+        },
+      });
+      const { socket } = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+      const other = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+      const presence = { type: "presence", generation: INSTANCE, state: "foreground" };
+      const state = ownership(h, when !== "at once");
+      // Input waits for the read, and the presence after it for the input.
+      if (state.pending)
+        socket.message({ type: "input", kind: "text", pane: "pane.editor", seq: 1, data: "a" });
+      socket.message(presence);
+      if (state.pending) {
+        expect(socket.closed).toBeNull();
+        state.settle();
+      }
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+      );
+      broken = false;
+      other.socket.message(presence);
+      await settled();
+      expect(other.socket.closed).toBeNull();
+    },
+  );
 
   it("does not let a release overtake a held request (review of #394, P1)", async () => {
     const h = harness();

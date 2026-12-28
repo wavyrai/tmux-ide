@@ -1719,7 +1719,7 @@ export class PaneStreamLiveConnection {
         this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot) : undefined,
       ) ?? null;
     if (!this.#descriptor.terminalDelivery) this.#observeSurfaceDemand(this.#descriptor.panes);
-    void this.#subscribeAll();
+    this.#inBackground(this.#subscribeAll());
   }
 
   /**
@@ -2168,11 +2168,11 @@ export class PaneStreamLiveConnection {
         const fault = this.#openFault(error, 0);
         if (!fault) continue;
         this.#sendPaneFault(channel, fault);
-        void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+        this.#inBackground(this.#reopenPane(binding, offer, channel, fault.retryInMs));
       }
     else if (deferrable)
       for (const { channel, error } of deferred)
-        void this.#deferPane(binding, offer, channel, error);
+        this.#inBackground(this.#deferPane(binding, offer, channel, error));
     this.#closeIfAllPanesGone();
   }
 
@@ -2352,7 +2352,8 @@ export class PaneStreamLiveConnection {
       channel.reopening = false;
       const again = channel.reopenAgainInMs;
       channel.reopenAgainInMs = undefined;
-      if (again !== undefined && !gone()) void this.#reopenPane(binding, offer, channel, again);
+      if (again !== undefined && !gone())
+        this.#inBackground(this.#reopenPane(binding, offer, channel, again));
     }
   }
 
@@ -2391,7 +2392,7 @@ export class PaneStreamLiveConnection {
     this.#sendPaneFault(channel, { reason, retryInMs });
     const binding = this.#sessionRuntimeBinding;
     const offer = this.#descriptor.terminalDelivery;
-    if (binding && offer) void this.#reopenPane(binding, offer, channel, retryInMs);
+    if (binding && offer) this.#inBackground(this.#reopenPane(binding, offer, channel, retryInMs));
   }
 
   /** Open one pane's delivery; its messages wait until the pane is announced. */
@@ -2845,7 +2846,7 @@ export class PaneStreamLiveConnection {
         channel.graphicsQueue.length < GRAPHICS_MAX_QUEUED_DIGESTS
       )
         channel.graphicsQueue.push(digest);
-    if (!channel.graphicsSending) void this.#drainGraphics(channel);
+    if (!channel.graphicsSending) this.#inBackground(this.#drainGraphics(channel));
   }
 
   /**
@@ -3176,7 +3177,7 @@ export class PaneStreamLiveConnection {
     if ((!frames || windowChanged) && this.#topologyInPlace) {
       // The layout does not fit the pane set this stream knows. With
       // capability 119 that is a change to follow, not a reason to close.
-      void this.#reconcileTopology(snapshot);
+      this.#inBackground(this.#reconcileTopology(snapshot));
       return;
     }
     const frame =
@@ -3458,7 +3459,7 @@ export class PaneStreamLiveConnection {
         const fault = this.#openFault(error, 0);
         if (!fault) continue;
         this.#sendPaneFault(channel, fault);
-        void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+        this.#inBackground(this.#reopenPane(binding, offer, channel, fault.retryInMs));
       }
     return "applied";
   }
@@ -3747,10 +3748,24 @@ export class PaneStreamLiveConnection {
 
   // ── Client frames ─────────────────────────────────────────────────────────
 
+  /** Thrown further, an error here would end the daemon with everyone's streams (#1170). */
   readonly #onMessage = (
     data: string | Buffer | ArrayBuffer | readonly Buffer[],
     isBinary: boolean,
   ): void => {
+    try {
+      this.#acceptMessage(data, isBinary);
+    } catch (error) {
+      this.#fail("message-failed", error);
+    }
+  };
+
+  /** Work nobody waits for: its failure ends this stream and nothing else. */
+  #inBackground(work: Promise<void>): void {
+    work.catch((error: unknown) => this.#fail("background-work-failed", error));
+  }
+
+  #acceptMessage(data: string | Buffer | ArrayBuffer | readonly Buffer[], isBinary: boolean): void {
     if (this.#closed) return;
     let callbackAtSharedMicros: number | null = null;
     let ingressAtSharedMicros: number | null = null;
@@ -4211,7 +4226,7 @@ export class PaneStreamLiveConnection {
       ingressAtSharedMicros,
       frame.expectedLifetime,
     );
-  };
+  }
 
   #acceptAuthorityGeneration(generation: string): boolean {
     if (!this.#sessionRuntimeBinding || generation !== this.#sessionRuntimeBinding.generation) {
@@ -4661,7 +4676,7 @@ export class PaneStreamLiveConnection {
     )
       return false;
     this.#ownershipHeld.unshift(run);
-    if (!this.#ownershipDraining) void this.#drainWindowOwnership();
+    if (!this.#ownershipDraining) this.#inBackground(this.#drainWindowOwnership());
     return true;
   }
 
@@ -4672,7 +4687,7 @@ export class PaneStreamLiveConnection {
       return;
     }
     this.#ownershipHeld.push(run);
-    if (!this.#ownershipDraining) void this.#drainWindowOwnership();
+    if (!this.#ownershipDraining) this.#inBackground(this.#drainWindowOwnership());
   }
 
   async #drainWindowOwnership(): Promise<void> {
