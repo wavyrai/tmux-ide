@@ -4,11 +4,13 @@
  * folder and a tmux server of their own.
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -156,3 +158,105 @@ it("tells an open app that the config changed", async () => {
     socket.terminate();
   }
 }, 60_000);
+
+describe("config changes at the same moment", () => {
+  const TITLES = Array.from({ length: 10 }, (_, index) => `at-once-${index}`);
+  const LOCKS = () => at("home/state/config-locks");
+  /** The lock as a config command takes it, held by the process `pid`. */
+  const hold = (pid: number) => {
+    const name = createHash("sha256").update(at("mine", ".tmux-ide")).digest("hex");
+    mkdirSync(join(LOCKS(), name), { recursive: true, mode: 0o700 });
+    const owner = `owner-${crypto.randomUUID()}`;
+    writeFileSync(join(LOCKS(), name, owner), `${pid}\n`, { mode: 0o600 });
+  };
+  const command = (cwd: string, title: string) =>
+    new Promise<boolean>((done, fail) => {
+      const args = [CLI, "config", "add-pane", "--row", "0", "--title", title, "--json"];
+      spawn(process.execPath, args, { cwd: at(cwd), env, stdio: "ignore" })
+        .once("error", fail)
+        .once("exit", (code) => done(code === 0));
+    });
+  /** As the command up to 2.9.35 did it: by the daemon, in the daemon's folder. */
+  const action = async (title: string) =>
+    (await post("/api/v2/action/config.addPane", { rowIndex: 0, title })).status === 200;
+  const post = async (path: string, body: object) => {
+    const { port, authToken } = daemonInfo();
+    const answer = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify(body),
+    });
+    return { status: answer.status, text: await answer.text() };
+  };
+
+  it("keeps all of them: commands, through a link, and the daemon's own actions", async () => {
+    await startDaemon(at("mine"));
+    for (let round = 0; round < 10; round++) {
+      writeFileSync(file("mine"), CONFIG("mine"));
+      const done = await Promise.all(
+        TITLES.map(async (title, index) => {
+          if (index % 3 < 2) return command(index % 3 ? "link" : "mine", title);
+          // A command takes a moment to begin; the action must meet it.
+          await new Promise((wait) => setTimeout(wait, 150 + 60 * index));
+          return action(title);
+        }),
+      );
+      expect(done).toEqual(TITLES.map(() => true));
+      const saved = rows("mine").rows[0]!.panes.map(({ title }) => title);
+      expect({ round, saved: saved.toSorted() }).toEqual({
+        round,
+        saved: ["Shell", "Second", ...TITLES].toSorted(),
+      });
+    }
+    expect(readdirSync(at("mine", ".tmux-ide"))).toEqual(["workspace.yml"]);
+    expect(readdirSync(LOCKS())).toEqual([]);
+  }, 180_000);
+
+  it("takes over the lock of a process that was killed", async () => {
+    const killed = spawn("/bin/sleep", ["60"]);
+    const ended = new Promise((done) => killed.once("exit", done));
+    hold(killed.pid!);
+    killed.kill("SIGKILL");
+    await ended;
+    expect(await command("mine", "after")).toBe(true);
+    expect(rows("mine").rows[0]!.panes).toHaveLength(3);
+    expect(readdirSync(LOCKS())).toEqual([]);
+  }, 30_000);
+
+  it("gives up after a few seconds, with a clear text and without writing", () => {
+    hold(process.pid);
+    const from = performance.now();
+    const { status, err } = config(at("mine"), "add-row");
+    expect(status).toBe(1);
+    expect(JSON.parse(err)).toMatchObject({
+      code: "CONFIG_BUSY",
+      error: expect.stringContaining("still changing this project's config"),
+    });
+    expect(performance.now() - from).toBeLessThan(12_000);
+    expect(readFileSync(file("mine"), "utf8")).toBe(CONFIG("mine"));
+  }, 30_000);
+
+  it.each([
+    ["/api/v2/action/config.addPane", { rowIndex: 0, title: "late" }],
+    ["/api/project/mine/config", { name: "late", rows: [{ panes: [{ title: "late" }] }] }],
+  ])(
+    "%s waits for a command that changes the config",
+    async (path, body) => {
+      tmux("new-session", "-d", "-s", "mine", "-c", at("mine"), "cat");
+      try {
+        await startDaemon(at("mine"));
+        const project = { name: "mine", projectDir: at("mine") };
+        expect((await post("/api/workspaces", project)).status).toBeLessThan(300);
+        hold(process.pid);
+        expect((await post(path, body)).text).toContain("still changing this project's config");
+        expect(readFileSync(file("mine"), "utf8")).toBe(CONFIG("mine"));
+        rmSync(LOCKS(), { recursive: true });
+        expect(await post(path, body)).toMatchObject({ status: 200 });
+        expect(readFileSync(file("mine"), "utf8")).toContain("late");
+      } finally {
+        tmux("kill-session", "-t", "=mine");
+      }
+    },
+    60_000,
+  );
+});

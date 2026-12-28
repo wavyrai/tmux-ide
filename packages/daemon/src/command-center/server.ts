@@ -109,6 +109,7 @@ import {
 } from "../lib/terminals-store.ts";
 import { defaultPtyBridgeRegistry } from "../server/ws-route.ts";
 import { broadcastConfigChanged, broadcastTerminalsChanged } from "./ws-events.ts";
+import { withWorkspaceConfigLock } from "../lib/workspace-config-lock.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import { authMiddleware } from "../lib/auth/middleware.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
@@ -1725,7 +1726,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
     try {
       const context = await resolveProjectConfigContext(session.dir);
-      const configPath = writeConfig(context.configWriteRoot, parsed.data);
+      const dir = context.configWriteRoot;
+      const configPath = await withWorkspaceConfigLock(dir, () => writeConfig(dir, parsed.data));
       const resolved = await resolveConfig(session.dir);
       return c.json({
         ok: true,
