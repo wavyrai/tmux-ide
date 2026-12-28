@@ -71,6 +71,12 @@ pub(in crate::tmux_snapshot) struct SessionRename {
     pub name: String,
     pub phase: RenamePhase,
 }
+/// What a person has to know about the session that `request` made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tmux_snapshot) struct SessionNotice {
+    pub request: u64,
+    pub text: String,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tmux_snapshot) enum RenamePhase {
     Pending,

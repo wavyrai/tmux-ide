@@ -93,6 +93,10 @@ impl Burst {
     pub(super) fn reached_pane(&mut self) {
         self.awaiting = None;
     }
+    /// `event` did something else than type: its repeats don't either.
+    pub(super) fn ignore_repeats(&mut self, event: &KeyDownEvent) {
+        self.held = Some(event.keystroke.key.clone());
+    }
     fn refuse(&mut self, now: Instant) {
         self.refused = Some(now);
         self.notice = Some(now + NOTICE);

@@ -13,7 +13,7 @@ impl SnapshotView {
             && self.presence.ready()
             && self.session_tabs.pending.is_none()
             && self.browser_state.input_ready
-            && !self.browser_state.link_probe
+            && !self.stream_in_doubt()
             && self.frame.is_some()
             && self.browser_state.selected_pane.is_some()
     }
@@ -78,7 +78,7 @@ impl SnapshotView {
             self.connection.keys_refused = false;
             self.connection.keys_not_sent = 0;
         } else if state.reconnect_attempt.is_none()
-            && !state.link_probe
+            && !self.stream_in_doubt()
             && state.input_ready
             && !state.retained_preview
         {
@@ -97,7 +97,7 @@ impl SnapshotView {
         // Only a latch that every cause was a reconnect hold lifts by itself.
         // A key refused while a probe hold's notice shows is such a cause:
         // a key on repeat goes on after the hold was dropped.
-        let probing = self.connection.keys_refused && self.browser_state.link_probe;
+        let probing = self.connection.keys_refused && self.stream_in_doubt();
         let hold = self.reconnect_hold() || held.is_some() || probing;
         self.connection.keys_refused =
             hold && (self.connection.keys_refused || !self.input_interrupted);

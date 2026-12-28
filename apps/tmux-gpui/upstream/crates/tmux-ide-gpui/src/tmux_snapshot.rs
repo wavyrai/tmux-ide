@@ -81,6 +81,7 @@ mod session_edit;
 mod session_history;
 mod session_let_go;
 mod session_open;
+mod session_renaming;
 mod session_tabs;
 mod shell;
 mod status;
@@ -402,6 +403,7 @@ fn show_owned(
                         session_edit: None,
                         new_session_queued: None,
                         new_session_asked: Default::default(),
+                        renaming: Default::default(),
                         agent_animation: Default::default(),
                         idle_tick: Default::default(),
                         sidebar_view: Default::default(),
@@ -515,6 +517,7 @@ struct SnapshotView {
     session_edit: Option<session_edit::SessionEdit>,
     new_session_queued: Option<new_session::Queued>,
     new_session_asked: new_session::Asked,
+    renaming: session_renaming::Renaming,
     agent_animation: agent_spinner::Slots,
     idle_tick: browser_tick::IdleTick,
     sidebar_view: browser_ui::sidebar_view::Cache,

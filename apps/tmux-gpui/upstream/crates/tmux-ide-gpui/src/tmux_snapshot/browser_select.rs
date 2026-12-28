@@ -85,6 +85,7 @@ impl SnapshotView {
         self.pane_actions = None;
         self.browser_address = None;
         self.session_edit = None;
+        self.end_session_notice();
         self.pending_session_open = None;
         self.header_controls = Default::default();
         let opening_session = match &selection {

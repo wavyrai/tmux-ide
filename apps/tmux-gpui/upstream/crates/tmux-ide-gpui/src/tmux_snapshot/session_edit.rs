@@ -5,13 +5,14 @@ use crate::search_input::SearchInput;
 use crate::tmux_snapshot::design::Notes as _;
 use crate::{lattice, typography, typography::Typeset as _};
 use bezel_ui::surface::Surfaced as _;
-use browser::RenamePhase;
 use gpui::{prelude::*, *};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// A daemon can't rename a session for one of two that have it open.
 pub(super) const OPEN_ELSEWHERE: &str =
     "It's also open in a terminal or on another device. Close it there first.";
+
+const NOT_NOW: &str = "Couldn't rename it now. Try again.";
 
 /// The same session has a row in both; only one of them is acted on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,8 +37,6 @@ enum Step {
         input: Entity<SearchInput>,
         /// A name that can't be used, and why.
         refused: Option<(String, SharedString)>,
-        /// The name that was sent and has no answer yet.
-        sent: Option<String>,
     },
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,7 +69,7 @@ pub(super) fn session_menu(
     })
 }
 impl SnapshotView {
-    fn fleet_session(
+    pub(super) fn fleet_session(
         &self,
         id: &str,
     ) -> Option<(&browser::fleet::Group, &browser::fleet::Session)> {
@@ -143,6 +142,7 @@ impl SnapshotView {
             return;
         };
         self.discard_composition(cx);
+        self.end_session_notice();
         let theme = self.theme();
         let input = cx.new(|cx| {
             let mut input = SearchInput::new(cx).with_max_bytes(400);
@@ -159,7 +159,6 @@ impl SnapshotView {
             step: Step::Name {
                 input,
                 refused: None,
-                sent: None,
             },
         });
         cx.notify();
@@ -181,71 +180,52 @@ impl SnapshotView {
         self.terminal_focus.focus(window, cx);
         cx.notify();
     }
-    /// Drops what belongs to another view of the sessions, and takes the
-    /// answer to a name that was sent.
+    /// Drops what belongs to another view of the sessions.
     pub(super) fn refresh_session_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = &self.session_edit else {
-            return;
-        };
-        if edit.request != self.browser_request || self.fleet_session(&edit.id).is_none() {
+        self.refresh_renaming(cx);
+        if let Some(edit) = &self.session_edit
+            && (edit.request != self.browser_request || self.fleet_session(&edit.id).is_none())
+        {
             self.session_edit = None;
             cx.notify();
-            return;
         }
-        let answer = (self.browser_state.session_rename.clone()).filter(|r| r.id == edit.id);
-        let Some(SessionEdit {
-            step: Step::Name { refused, sent, .. },
-            ..
-        }) = &mut self.session_edit
-        else {
-            return;
-        };
-        let Some(answer) = answer.filter(|answer| sent.as_ref() == Some(&answer.name)) else {
-            return;
-        };
-        match answer.phase {
-            RenamePhase::Pending => return,
-            RenamePhase::Done => self.session_edit = None,
-            RenamePhase::Failed(why) => {
-                *sent = None;
-                *refused = Some((answer.name, why.into()));
-            }
-        }
-        cx.notify();
     }
     /// Why `name` can't be the name of session `id`.
-    fn session_name_refused(&self, id: &str, name: &str) -> Option<&'static str> {
-        if name.is_empty() {
-            return Some("Type a name.");
-        }
-        if name.contains(['.', ':']) {
-            return Some("A name can't have a dot or a colon.");
-        }
-        if !herdr_client::tmux_daemon::valid_session_name(name) {
-            return Some("Use up to 80 characters, and don't start with a hyphen.");
+    fn session_name_refused(&self, id: &str, name: &str) -> Option<SharedString> {
+        use herdr_client::tmux_daemon::{NameFault, session_name_fault};
+        if let Some(fault) = session_name_fault(name) {
+            return Some(match fault {
+                NameFault::Empty => "Type a name.".into(),
+                NameFault::Unusable => "Use up to 80 characters.".into(),
+                NameFault::OnlySemicolon => "A name can't be only a semicolon.".into(),
+                NameFault::StartsWith(c) => format!("A name can't start with “{c}”.").into(),
+                NameFault::Has(c) => format!("A name can't have “{c}” in it.").into(),
+            });
         }
         let (group, session) = self.fleet_session(id)?;
         let open = self.browser_state.surface == browser::Surface::Workspace
             && self.browser_state.selected_session == session.session_id;
         if open && self.browser_state.open_elsewhere {
-            return Some(OPEN_ELSEWHERE);
+            return Some(OPEN_ELSEWHERE.into());
         }
         (group.sessions.iter())
             .any(|other| {
                 other.id != id && other.server_id == session.server_id && other.name == name
             })
-            .then_some("Another session has this name.")
+            .then(|| "Another session has this name.".into())
     }
+    /// Sends the name that is typed. The field closes with it and the keys
+    /// are the pane's again; a name that can't be sent keeps it open.
     pub(super) fn submit_session_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(SessionEdit {
             id,
-            step: Step::Name { input, sent, .. },
+            step: Step::Name { input, .. },
             ..
         }) = &self.session_edit
         else {
             return;
         };
-        if sent.is_some() || input.read(cx).is_composing() {
+        if input.read(cx).is_composing() {
             return;
         }
         let (id, name) = (id.clone(), input.read(cx).text().trim().to_owned());
@@ -253,28 +233,37 @@ impl SnapshotView {
             self.close_session_edit(window, cx);
             return;
         }
+        let why = (self.session_name_refused(&id, &name))
+            .or_else(|| (!self.send_session_name(&id, &name)).then(|| NOT_NOW.into()));
+        match why {
+            None => self.close_session_edit(window, cx),
+            Some(why) => {
+                if let Some(SessionEdit {
+                    step: Step::Name { refused, .. },
+                    ..
+                }) = &mut self.session_edit
+                {
+                    *refused = Some((name, why));
+                }
+                cx.notify();
+            }
+        }
+    }
+    /// One at a time: the loop answers for the last one only.
+    fn send_session_name(&mut self, id: &str, name: &str) -> bool {
         let command = browser::Command::RenameSession {
-            id: id.clone(),
-            name: name.clone(),
+            id: id.to_owned(),
+            name: name.to_owned(),
         };
-        let why = self.session_name_refused(&id, &name).or_else(|| {
-            let sent = (self.browser_commands.as_ref())
+        let sent = !self.renaming_any()
+            && (self.browser_commands.as_ref())
                 .is_some_and(|sender| sender.try_send(command).is_ok());
-            (!sent).then_some("Couldn't rename it now. Try again.")
-        });
-        if why.is_none() {
+        if sent {
             // An older answer about this name is not this one's.
             self.browser_state.session_rename = None;
+            self.name_sent(id.to_owned(), name.to_owned());
         }
-        if let Some(SessionEdit {
-            step: Step::Name { refused, sent, .. },
-            ..
-        }) = &mut self.session_edit
-        {
-            *refused = why.map(|why| (name.clone(), why.into()));
-            *sent = why.is_none().then_some(name);
-        }
-        cx.notify();
+        sent
     }
     fn session_act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.session_edit.take() else {
@@ -330,6 +319,11 @@ impl SnapshotView {
                     "enter" => self.submit_session_name(window, cx),
                     _ => return,
                 }
+                // Held down, the key goes on in the pane that has the
+                // keyboard now, and was never meant for it.
+                if self.session_edit.is_none() {
+                    self.typing.ignore_repeats(event);
+                }
             }
             Step::Menu { lit, .. } => {
                 let now = *lit;
@@ -372,8 +366,15 @@ impl SnapshotView {
     }
     /// What the rows draw of this: part of the sidebar's key and the table's.
     pub(super) fn session_edit_key_part(&self) -> Option<u64> {
-        let edit = self.session_edit.as_ref()?;
+        let sent = self.renaming_key();
+        if self.session_edit.is_none() && sent.is_none() {
+            return None;
+        }
         let mut hash = DefaultHasher::new();
+        sent.hash(&mut hash);
+        let Some(edit) = &self.session_edit else {
+            return Some(hash.finish());
+        };
         (&edit.id, edit.place).hash(&mut hash);
         match &edit.step {
             Step::Menu { at, lit } => {
@@ -381,11 +382,7 @@ impl SnapshotView {
                     .hash(&mut hash);
                 lit.hash(&mut hash);
             }
-            Step::Name {
-                input,
-                refused,
-                sent,
-            } => (input.entity_id(), refused, sent).hash(&mut hash),
+            Step::Name { input, refused } => (input.entity_id(), refused).hash(&mut hash),
         }
         Some(hash.finish())
     }
@@ -401,12 +398,7 @@ impl SnapshotView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let edit = (self.session_edit.as_ref()).filter(|_| self.session_edited(id, place))?;
-        let Step::Name {
-            input,
-            refused,
-            sent,
-        } = &edit.step
-        else {
+        let Step::Name { input, refused } = &edit.step else {
             return None;
         };
         let text = input.read(cx).text().trim();
@@ -420,7 +412,6 @@ impl SnapshotView {
                 .relative()
                 .flex_1()
                 .min_w_0()
-                .when(sent.is_some(), |field| field.opacity(0.6))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 // As in a list of files: a click elsewhere keeps the name.
                 .on_mouse_down_out(cx.listener(|view, _, window, cx| {
@@ -434,7 +425,10 @@ impl SnapshotView {
                                 .snap_to_window_with_margin(px(lattice::GAP))
                                 .child(
                                     bezel_ui::popover::popover_card(bezel)
+                                        .id("session-name-refused")
                                         .debug_selector(|| "session-name-refused".into())
+                                        .role(Role::Alert)
+                                        .aria_label(why.clone())
                                         .mt(px(lattice::TIGHT))
                                         .p(px(lattice::TIGHT))
                                         .max_w(px(280.))
@@ -465,21 +459,24 @@ impl SnapshotView {
         }
     }
     /// The pointer went elsewhere: a good name is kept, any other dropped.
+    /// One that can't be sent now says so where the person is by then.
     fn leave_session_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let good = match &self.session_edit {
-            Some(SessionEdit {
-                id,
-                step: Step::Name { input, sent, .. },
-                ..
-            }) => {
-                let name = input.read(cx).text().trim().to_owned();
-                sent.is_some() || self.session_name_refused(id, &name).is_none()
-            }
-            _ => return,
+        let Some(SessionEdit {
+            id,
+            step: Step::Name { input, .. },
+            ..
+        }) = &self.session_edit
+        else {
+            return;
         };
-        match good {
-            true => self.submit_session_name(window, cx),
-            false => self.close_session_edit(window, cx),
+        let (id, name) = (id.clone(), input.read(cx).text().trim().to_owned());
+        let same = (self.fleet_session(&id)).is_none_or(|(_, session)| session.name == name);
+        self.close_session_edit(window, cx);
+        if !same
+            && self.session_name_refused(&id, &name).is_none()
+            && !self.send_session_name(&id, &name)
+        {
+            self.say_not_renamed(&id, NOT_NOW, cx);
         }
     }
     /// The row's open menu, over everything else.

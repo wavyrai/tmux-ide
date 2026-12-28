@@ -22,8 +22,9 @@ pub struct SessionPlan {
 }
 impl ServerClient {
     /// A free name on this server, and the folder of `beside`, a pane that a
-    /// person has in front of them, when that is a project's. `refused` are
-    /// names that turned out to be taken.
+    /// person has in front of them. The name is the folder's when it is a
+    /// project's and a daemon can write it. `refused` are names that turned
+    /// out to be taken.
     pub fn plan_session(
         &self,
         beside: Option<&EditorTarget>,
@@ -49,7 +50,7 @@ impl ServerClient {
         Ok(SessionPlan {
             operation_id: Uuid::new_v4(),
             name: session_names::free(project.as_deref(), taken),
-            cwd: folder.filter(|_| project.is_some()),
+            cwd: folder,
         })
     }
     /// The answer with the session's live id: a daemon leaves it out when it
@@ -69,7 +70,7 @@ impl ServerClient {
     /// refuses while a window works in the session; one that has just let go
     /// may still count for a moment, so a refusal is asked again until then.
     pub fn rename_session(&self, live_session_id: &str, name: &str) -> Result<(), Error> {
-        if !valid_name(name) {
+        if name_fault(name).is_some() {
             return Err(Error::ActionInput);
         }
         // The daemon renames by workspace; a session that nobody opened yet
@@ -125,15 +126,54 @@ impl ServerClient {
         Ok(())
     }
 }
-/// A name that tmux keeps as it is: it turns a dot and a colon into
-/// something else, and the daemon would lose the session.
-pub fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name == name.trim()
-        && name.encode_utf16().count() <= 80
-        && !name.starts_with('-')
-        && !name.contains(['.', ':'])
-        && !name.chars().any(char::is_control)
+/// Why a session can't have a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameFault {
+    Empty,
+    /// More than 80 characters, a control character or space around it.
+    Unusable,
+    StartsWith(char),
+    Has(char),
+    /// tmux takes it for the end of a command.
+    OnlySemicolon,
+}
+/// tmux reads these at the start of a target as something other than a name:
+/// an exact match, a window, a pane, the marked pane.
+const NOT_FIRST: [char; 4] = ['=', '@', '%', '~'];
+/// Released daemons put the name between double quotes in a tmux command,
+/// where these three mean something else.
+const NOT_IN_QUOTES: [char; 3] = ['$', '\\', '"'];
+
+/// tmux turns a dot and a colon into something else, and the daemon would lose
+/// the session. The other names are ones that tmux takes and the daemon then
+/// can't open.
+pub fn name_fault(name: &str) -> Option<NameFault> {
+    let first = name.chars().next();
+    if first.is_none() {
+        Some(NameFault::Empty)
+    } else if name == ";" {
+        Some(NameFault::OnlySemicolon)
+    } else if name != name.trim()
+        || name.encode_utf16().count() > 80
+        || name.chars().any(char::is_control)
+    {
+        Some(NameFault::Unusable)
+    } else if name.starts_with('-') {
+        Some(NameFault::StartsWith('-'))
+    } else if let Some(c) = name.chars().find(|c| ['.', ':'].contains(c)) {
+        Some(NameFault::Has(c))
+    } else {
+        cannot_open(name)
+    }
+}
+/// Why no released daemon opens a session that already has this name.
+pub fn cannot_open(name: &str) -> Option<NameFault> {
+    if let Some(c) = name.chars().find(|c| NOT_IN_QUOTES.contains(c)) {
+        return Some(NameFault::Has(c));
+    }
+    (name.chars().next())
+        .filter(|c| NOT_FIRST.contains(c))
+        .map(NameFault::StartsWith)
 }
 impl CreatedSession {
     /// Whether a first request found its name in use: what it was given is

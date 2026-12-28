@@ -151,7 +151,9 @@ pub use create_session::{CreateOutcome, CreatedSession};
 use serde::Deserialize;
 pub use servers::{ServerRegistration, forget_known_servers, starts_over_on_this_thread};
 pub use session_names::{memorable_session_name, plain_name as plain_session_name};
-pub use session_start::{SessionPlan, valid_name as valid_session_name};
+pub use session_start::{
+    NameFault, SessionPlan, cannot_open as session_cannot_open, name_fault as session_name_fault,
+};
 pub use sessions::{Favicon, ServerClient, Session};
 use std::{
     path::{Path, PathBuf},

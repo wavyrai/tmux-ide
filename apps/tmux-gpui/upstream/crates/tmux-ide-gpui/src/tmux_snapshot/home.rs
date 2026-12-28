@@ -575,7 +575,9 @@ impl SnapshotView {
             body = body.child(self.act_card(card, cx));
         }
         // The pane-limit notice is always loud: it shows beside a card too.
-        let notice = self.browser_state.home_notice.as_ref().filter(|_| is_live);
+        let said = self.said_of_session().map(String::from);
+        let notice =
+            (said.as_ref()).or(self.browser_state.home_notice.as_ref().filter(|_| is_live));
         let status_shown = (act.is_some() && notice.is_some())
             || (act.is_none()
                 && ((connected && setup_phase.is_some())
@@ -595,11 +597,15 @@ impl SnapshotView {
             && self.browser_state.fleet.is_none()
             && notice.is_none();
         if status_shown && !lost_said {
-            let status = match notice.filter(|_| act.is_some()) {
+            let status = match notice.filter(|_| act.is_some() || said.is_some()) {
                 Some(notice) => crate::notifications::safe_text(notice, 480),
                 None => status_message(&self.browser_state, connected),
             };
-            let line = match status_tone(&self.browser_state, connected) {
+            let tone = match said {
+                Some(_) => StatusTone::Warning,
+                None => status_tone(&self.browser_state, connected),
+            };
+            let line = match tone {
                 StatusTone::Normal => bezel
                     .page_subtitle(status)
                     .typeset(typography::SMALL)
@@ -615,7 +621,9 @@ impl SnapshotView {
             };
             let line = line
                 .w_full()
-                .children(design::ink_probe(|| "home-status".into()));
+                .children(design::ink_probe(|| "home-status".into()))
+                .id("home-status-line")
+                .when_some(said, |line, said| line.role(Role::Alert).aria_label(said));
             // The slot fades in over FADE_QUICK and leaves at once (#761).
             body = body.child(bezel_motion::fade_quick("home-status-in", line));
         }

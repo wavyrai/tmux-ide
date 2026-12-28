@@ -263,6 +263,7 @@ fn capture_view(
         session_edit: None,
         new_session_queued: None,
         new_session_asked: Default::default(),
+        renaming: Default::default(),
         agent_animation: Default::default(),
         idle_tick: Default::default(),
         sidebar_view: Default::default(),

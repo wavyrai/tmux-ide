@@ -358,7 +358,13 @@ impl SnapshotView {
                 sidebar = sidebar.child(sidebar::name_row(index, &row, &theme, field));
                 continue;
             }
+            // The new name, dimmed until the daemon has it.
+            let renamed = session.as_deref().and_then(|id| self.renaming_to(id));
+            if let Some(name) = renamed {
+                name.clone_into(&mut row.label);
+            }
             let mut element = sidebar::render_row(index, &row, &theme, &bezel, painter)
+                .when(renamed.is_some(), |element| element.opacity(0.6))
                 .map(|element| focus_ring(element, keyboard_here, &bezel));
             element = sidebar::pane_row::spoken(element, &row, state);
             if let Some((agent, unavailable)) = row

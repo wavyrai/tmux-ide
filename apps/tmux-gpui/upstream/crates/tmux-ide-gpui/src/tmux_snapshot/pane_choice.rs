@@ -38,7 +38,7 @@ impl SnapshotView {
         let state = &self.browser_state;
         self.terminal_input_ready()
             || (!state.retained_preview
-                && !state.link_probe
+                && !self.stream_in_doubt()
                 && state.reconnect_attempt.is_none()
                 && state.surface == Surface::Workspace
                 && state.selected_pane.is_some()

@@ -1,6 +1,9 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::tmux_snapshot::{browser::SessionRename, fit_test_support::fixture_view};
+use crate::tmux_snapshot::{
+    browser::{RenamePhase, SessionRename},
+    fit_test_support::fixture_view,
+};
 use core::prelude::v1::test;
 use gpui::{TestAppContext, VisualTestContext};
 use std::sync::mpsc;
@@ -116,13 +119,20 @@ fn a_session_is_renamed_where_its_name_stands(cx: &mut TestAppContext) {
         draw(cx);
         let wanted = ("fleet-a".to_owned(), "release build".to_owned());
         assert_eq!(renames(&sent), [wanted], "{place:?}");
-        // Return again sends nothing while there is no answer.
-        cx.simulate_keystrokes("enter");
-        assert!(renames(&sent).is_empty());
-        assert!(editing(&view, cx));
-        answer(&view, cx, "release build", RenamePhase::Done);
+        // The field is gone, and the row has the new name already.
         assert!(!editing(&view, cx));
         assert!(cx.debug_bounds("session-name-field").is_none());
+        let shown = |view: &SnapshotView| view.renaming_to("fleet-a").map(str::to_owned);
+        assert_eq!(
+            view.read_with(cx, |view, _| shown(view)).as_deref(),
+            Some("release build")
+        );
+        answer(&view, cx, "release build", RenamePhase::Done);
+        assert_eq!(view.read_with(cx, |view, _| shown(view)), None);
+        assert!(
+            view.read_with(cx, |view, _| view.said_of_session())
+                .is_none()
+        );
     }
 }
 #[gpui::test]
@@ -149,7 +159,7 @@ fn a_click_elsewhere_saves_a_good_name_only(cx: &mut TestAppContext) {
         cx.simulate_input(name);
         click(cx, point(px(900.), px(700.)), MouseButton::Left);
         assert_eq!(renames(&sent).len(), saved, "{name}");
-        assert_eq!(editing(&view, cx), saved == 1);
+        assert!(!editing(&view, cx));
     }
 }
 /// "New session" works while a name is typed: a good name is saved first.
@@ -221,7 +231,7 @@ fn the_field_leaves_the_agents_in_sight(cx: &mut TestAppContext) {
 fn a_name_that_cannot_be_used_says_why_and_keeps_the_field(cx: &mut TestAppContext) {
     let (view, cx, sent) = window(cx);
     begin(&view, cx, Place::Home);
-    for name in ["v2.1", "a:b", "-x", "notes", " "] {
+    for name in ["v2.1", "a:b", "-x", "notes", " ", "$x", "a\\b", "=y", ";"] {
         view.update_in(cx, |view, window, cx| {
             view.type_session_name(name, window, cx)
         });
@@ -238,12 +248,59 @@ fn a_name_that_cannot_be_used_says_why_and_keeps_the_field(cx: &mut TestAppConte
     assert!(cx.debug_bounds("session-name-refused").is_none());
     cx.simulate_keystrokes("enter");
     assert_eq!(renames(&sent).len(), 1);
-    // The daemon refuses it: the same field, with the reason.
-    let why = RenamePhase::Failed("Couldn't rename it.".into());
-    answer(&view, cx, "release", why);
-    assert!(cx.debug_bounds("session-name-refused").is_some());
+}
+/// The old name stays, and a notice says of which session, also when the
+/// person is at something else by then.
+#[gpui::test]
+fn a_name_that_the_daemon_refuses_says_so_wherever_the_person_is(cx: &mut TestAppContext) {
+    const WHY: &str = "“api” wasn't renamed. Couldn't rename it.";
+    for new_session in [false, true] {
+        let (view, cx, _sent) = window(cx);
+        begin(&view, cx, Place::Home);
+        cx.simulate_input("release");
+        draw(cx);
+        if new_session {
+            press(cx, "home-new-local-session");
+        } else {
+            cx.simulate_keystrokes("enter");
+        }
+        let why = RenamePhase::Failed("Couldn't rename it.".into());
+        answer(&view, cx, "release", why);
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.said_of_session().as_deref(), Some(WHY));
+            assert_eq!(view.renaming_to("fleet-a"), None);
+            let now = cx.background_executor().now();
+            assert_eq!(view.status_or_window_size_notice(now), WHY);
+        });
+        assert!(cx.debug_bounds("home-status-warning").is_some());
+        // It goes by itself, and an old answer doesn't bring it back.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(13));
+        draw(cx);
+        assert!(cx.debug_bounds("home-status-warning").is_none());
+    }
+}
+/// One rename at a time has an answer. A second name keeps its field, and
+/// says so in the notice when the person left it.
+#[gpui::test]
+fn a_second_name_waits_for_the_first_answer(cx: &mut TestAppContext) {
+    let (view, cx, sent) = window(cx);
+    begin(&view, cx, Place::Home);
+    cx.simulate_input("release");
     cx.simulate_keystrokes("enter");
-    assert_eq!(renames(&sent).len(), 1, "it can't be sent again");
+    assert_eq!(renames(&sent).len(), 1);
+    begin(&view, cx, Place::Home);
+    cx.simulate_input("other");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(cx.debug_bounds("session-name-refused").is_some());
+    click(cx, point(px(900.), px(700.)), MouseButton::Left);
+    assert!(!editing(&view, cx));
+    assert!(renames(&sent).is_empty());
+    assert!(
+        view.read_with(cx, |view, _| view.said_of_session())
+            .is_some()
+    );
 }
 /// Return ends a character that is still being composed, not the name.
 /// Someone else has the shown session open: it can't be renamed now, another
@@ -263,11 +320,12 @@ fn a_session_that_is_open_elsewhere_too_is_not_renamed(cx: &mut TestAppContext) 
         draw(cx);
         assert_eq!(renames(&sent).len(), sent_names, "{shown}");
         view.read_with(cx, |view, _| {
-            let Some(Step::Name { refused, .. }) = view.session_edit.as_ref().map(|e| &e.step)
-            else {
-                panic!("the field stays")
+            let why = match view.session_edit.as_ref().map(|e| &e.step) {
+                Some(Step::Name { refused, .. }) => {
+                    refused.as_ref().map(|(_, why)| why.to_string())
+                }
+                _ => None,
             };
-            let why = refused.as_ref().map(|(_, why)| why.to_string());
             let expected = (sent_names == 0).then(|| OPEN_ELSEWHERE.to_owned());
             assert_eq!(why, expected);
         });

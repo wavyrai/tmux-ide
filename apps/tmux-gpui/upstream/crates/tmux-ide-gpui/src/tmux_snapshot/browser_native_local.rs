@@ -372,6 +372,7 @@ impl Local {
             &self.sessions.tmux_names,
         );
         state.session_rename = self.sessions.renames.publication();
+        state.session_notice = self.sessions.start.notice();
         state.act = home_recovery::act(self.home.fault(), &state);
         // Shown on Home only, and only while the list that reported it is
         // live: a terminal names its own service, which may be another
@@ -507,7 +508,10 @@ impl Local {
         let Some(target) = self.targets.get(&key).cloned() else {
             return Ok(());
         };
-        if self.home_open_blocked()? || self.pane_limit_refused(request, &key)? {
+        if self.home_open_blocked()?
+            || self.pane_limit_refused(request, &key)?
+            || self.name_refused(request, &target)?
+        {
             return Ok(());
         }
         // #978: Back to the route Home parked resumes it; taken first, so

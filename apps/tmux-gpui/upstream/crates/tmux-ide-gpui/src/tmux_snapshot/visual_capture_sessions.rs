@@ -1,5 +1,6 @@
 //! `+creating`, `+failed`, `+retrying`, `+started`, `+session-menu`,
-//! `+session-rename` and `+session-refused` (#1156): a new session from the
+//! `+session-rename`, `+session-refused`, `+session-sent`,
+//! `+session-not-renamed` and `+home-folder` (#1156): a new session from the
 //! click to the open window, and a session's name typed where it stands.
 use super::{SnapshotView, browser};
 use crate::terminal_painter::NativeFrame;
@@ -8,7 +9,7 @@ use gpui::*;
 use herdr_client::protocol::CursorState;
 use std::sync::Arc;
 
-pub(super) const EXTRAS: [&str; 7] = [
+pub(super) const EXTRAS: [&str; 10] = [
     "creating",
     "failed",
     "retrying",
@@ -16,6 +17,9 @@ pub(super) const EXTRAS: [&str; 7] = [
     "session-menu",
     "session-rename",
     "session-refused",
+    "session-sent",
+    "session-not-renamed",
+    "home-folder",
 ];
 
 pub(super) fn open(
@@ -53,6 +57,18 @@ pub(super) fn open(
                 .and_then(|fleet| fleet.groups[0].sessions.get(usize::from(!home)))
                 .map(|session| session.id.clone());
             let Some(id) = session else { return };
+            match extra {
+                "session-sent" => return view.name_sent(id, "release-build".into()),
+                "session-not-renamed" => {
+                    let why = crate::tmux_snapshot::session_edit::OPEN_ELSEWHERE;
+                    return view.say_not_renamed(&id, why, cx);
+                }
+                "home-folder" => {
+                    let text = "Couldn't start in “old-web”. The session is in the home folder.";
+                    return view.say_of_session(text.into(), cx);
+                }
+                _ => {}
+            }
             if extra == "session-menu" {
                 let at = if home { (470., 164.) } else { (96., 428.) };
                 view.open_session_menu(&id, place, Some(point(px(at.0), px(at.1))), cx);

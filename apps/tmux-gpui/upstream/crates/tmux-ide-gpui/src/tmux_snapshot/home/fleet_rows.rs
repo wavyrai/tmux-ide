@@ -82,6 +82,7 @@ impl SnapshotView {
         // Where the columns are tight a name with agents beside it has no
         // room to share with "attached".
         let attached = session.active && (!has_agents || tracks.layout == Some(Layout::Whole));
+        let renamed = self.renaming_to(&session.id);
         let name = name_column()
             .debug_selector(move || format!("fleet-session-name-{index}-{row}"))
             .flex()
@@ -94,10 +95,12 @@ impl SnapshotView {
                     .truncate()
                     .typeset(typography::LABEL.medium())
                     .when(away, |label| label.text_color(bezel.text_muted))
+                    // The new name, dimmed until the daemon has it.
+                    .when(renamed.is_some(), |label| label.opacity(0.6))
                     .children(design::ink_probe(move || {
                         format!("fleet-session-label-{index}-{row}")
                     }))
-                    .child(crate::sidebar::label_text(&session.name)),
+                    .child(crate::sidebar::label_text(renamed.unwrap_or(&session.name))),
             )
             .children(
                 too_large(session)

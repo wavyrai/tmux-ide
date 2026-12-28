@@ -54,6 +54,7 @@ fn composition_commits_once_and_rejects_retired_input(cx: &mut TestAppContext) {
             session_edit: None,
             new_session_queued: None,
             new_session_asked: Default::default(),
+            renaming: Default::default(),
             agent_animation: Default::default(),
             idle_tick: Default::default(),
             sidebar_view: Default::default(),

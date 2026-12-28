@@ -6,13 +6,14 @@
 //! The window shows the click before the answer, so each one gets an answer:
 //! the session, or why there is none and "Try again".
 use super::*;
-use crate::tmux_snapshot::browser::NewSessionFrom;
+use crate::tmux_snapshot::browser::{NewSessionFrom, SessionNotice};
 use herdr_client::tmux_daemon::{CreatedSession, EditorTarget, Error as DaemonError, SessionPlan};
 
 /// How often a name may turn out to be taken: another window or a person in
 /// tmux was first.
 const TRIES: usize = 5;
 const NO_SERVER: &str = "Couldn't create a session: tmux on this machine doesn't answer.";
+const MAYBE_MADE: &str = "tmux-ide's service restarted. The session may have been created.";
 const NOT_FOUND: &str = "The new session isn't in the list yet.";
 
 /// What a click asked for.
@@ -24,6 +25,8 @@ pub(super) struct Start {
     beside: Option<EditorTarget>,
     /// Names that turned out to be taken.
     refused: Vec<String>,
+    /// The folder of that pane, when no session could start in it.
+    left: Option<String>,
 }
 /// What a person does with sessions as such: start one, rename one.
 #[derive(Default)]
@@ -36,6 +39,27 @@ pub(super) struct Sessions {
     pub(super) tmux_names: BTreeMap<String, String>,
 }
 impl Start {
+    fn on(machine: String, scope: ServerScope) -> Self {
+        Self {
+            machine,
+            scope,
+            beside: None,
+            refused: Vec::new(),
+            left: None,
+        }
+    }
+    /// The same session in the home folder, since `folder` can't be used.
+    fn at_home(mut self, folder: String) -> Self {
+        self.beside = None;
+        self.left = Some(folder);
+        self
+    }
+    /// A pane can stay in a folder that was deleted or closed off since. The
+    /// daemon would refuse it without saying why. Another machine's folders
+    /// can't be seen from here.
+    fn sees_gone(&self, folder: &str) -> bool {
+        self.machine == "local" && !std::path::Path::new(folder).join(".").is_dir()
+    }
     pub(super) fn plan(&self) -> CatalogAction {
         CatalogAction::PlanSession {
             scope: self.scope.clone(),
@@ -53,6 +77,7 @@ pub(super) struct Gate {
     /// With a request that was made before, that one goes again.
     waiting: Option<(Start, Option<Before>)>,
     failed: Option<Failed>,
+    said: Option<SessionNotice>,
 }
 /// What "Try again" asks for once more: the same name in the same folder.
 #[derive(Clone)]
@@ -63,7 +88,7 @@ struct Before {
     maybe_made: bool,
 }
 impl Before {
-    /// The server has nothing of it, so a session with its name is another's.
+    /// It made nothing, so a session with its name is another's.
     fn not_made(mut self) -> Self {
         self.plan.operation_id = uuid::Uuid::new_v4();
         self.maybe_made = false;
@@ -91,6 +116,10 @@ impl Gate {
     pub(super) fn forget_failure(&mut self) {
         self.failed = None;
     }
+    /// What a person has to know about the session they just got.
+    pub(super) fn notice(&self) -> Option<SessionNotice> {
+        self.said.clone()
+    }
 }
 impl Local {
     pub(super) fn new_session(&mut self, request: u64, from: NewSessionFrom) -> Result<(), Error> {
@@ -105,14 +134,12 @@ impl Local {
         let (start, before) = match from {
             NewSessionFrom::Server(token) => (self.server_start(&token), None),
             NewSessionFrom::Selected => {
-                let start = self.state.selected_server.as_ref().map(|server| Start {
-                    machine: server.machine_id.clone(),
-                    scope: ServerScope {
+                let start = self.state.selected_server.as_ref().map(|server| {
+                    let scope = ServerScope {
                         server_id: server.server_id.clone(),
                         generation: server.generation.clone(),
-                    },
-                    beside: None,
-                    refused: Vec::new(),
+                    };
+                    Start::on(server.machine_id.clone(), scope)
                 });
                 (start, None)
             }
@@ -131,7 +158,10 @@ impl Local {
             start => self.no_server(request, start, before),
         }
     }
-    /// A server that restarted has none of its sessions: that request is over.
+    /// The generation is the service's, not tmux's: one that restarted may
+    /// have made the session before it ended, and tmux still has it then. So
+    /// a request without an answer goes to the new one as it is, and gives
+    /// that session or makes it. On another server it is over.
     fn once_more(
         &self,
         start: Option<Start>,
@@ -143,25 +173,19 @@ impl Local {
         if start.machine != self.machine_id {
             return (Some(start), before);
         }
-        let before_restart = before.clone().map(Before::not_made);
         match self.online(&start.scope.server_id) {
             Some(scope) if scope == start.scope => (Some(start), before),
             Some(scope) => {
                 start.scope = scope;
-                (Some(start), before_restart)
+                (Some(start), before)
             }
-            None => (self.any_server(), before_restart),
+            None => (self.any_server(), before.map(Before::not_made)),
         }
     }
     fn any_server(&self) -> Option<Start> {
         let group = self.state.fleet.as_ref()?.groups.first()?;
         let scope = group.servers.iter().find_map(|s| self.online(&s.id))?;
-        Some(Start {
-            machine: self.machine_id.clone(),
-            scope,
-            beside: None,
-            refused: Vec::new(),
-        })
+        Some(Start::on(self.machine_id.clone(), scope))
     }
     fn starting_session(&self) -> bool {
         matches!(
@@ -218,10 +242,8 @@ impl Local {
                 })
             });
         Some(Start {
-            machine,
-            scope,
             beside,
-            refused: Vec::new(),
+            ..Start::on(machine, scope)
         })
     }
     /// The server with this id as Home's machine runs it now.
@@ -293,13 +315,18 @@ impl Local {
             && !self.sessions.renames.busy()
             && let Some((start, before)) = self.sessions.start.waiting.take()
         {
-            self.stage = Some(match before {
-                Some(before) => Stage::Create {
+            let gone = (before.as_ref())
+                .filter(|before| !before.maybe_made)
+                .and_then(|before| before.plan.cwd.clone())
+                .filter(|folder| start.sees_gone(folder));
+            self.stage = Some(match (gone, before) {
+                (Some(folder), _) => Stage::PlanSession(start.at_home(folder)),
+                (None, Some(before)) => Stage::Create {
                     start,
                     plan: before.plan,
                     again: before.maybe_made,
                 },
-                None => Stage::PlanSession(start),
+                (None, None) => Stage::PlanSession(start),
             });
             self.submitted = false;
         }
@@ -308,21 +335,12 @@ impl Local {
     /// there: on the same server, whatever its generation is by now.
     pub(super) fn start_on_catalog(&mut self, scope: ServerScope) -> Result<(), Error> {
         let scope = self.online(&scope.server_id).unwrap_or(scope);
-        let start = Start {
-            machine: self.machine_id.clone(),
-            scope,
-            beside: None,
-            refused: Vec::new(),
-        };
+        let start = Start::on(self.machine_id.clone(), scope);
         self.start_session(self.state.request, start, None)
     }
-    pub(super) fn session_planned(&mut self, mut start: Start, plan: SessionPlan) {
-        // A pane can stay in a folder that was deleted or closed off since.
-        // The daemon would refuse it without saying why.
-        let gone = |folder: &str| !std::path::Path::new(folder).join(".").is_dir();
-        if start.machine == "local" && plan.cwd.as_deref().is_some_and(gone) {
-            start.beside = None;
-            self.stage = Some(Stage::PlanSession(start));
+    pub(super) fn session_planned(&mut self, start: Start, plan: SessionPlan) {
+        if let Some(folder) = plan.cwd.clone().filter(|folder| start.sees_gone(folder)) {
+            self.stage = Some(Stage::PlanSession(start.at_home(folder)));
             return;
         }
         self.stage = Some(Stage::Create {
@@ -357,6 +375,16 @@ impl Local {
         };
         let key = uuid::Uuid::new_v4().to_string();
         let scope = start.scope;
+        self.sessions.start.said = start.left.map(|folder| {
+            let name = folder.rsplit('/').find(|part| !part.is_empty());
+            SessionNotice {
+                request: self.state.request,
+                text: format!(
+                    "Couldn't start in “{}”. The session is in the home folder.",
+                    name.unwrap_or("/")
+                ),
+            }
+        });
         self.targets.insert(key.clone(), Target { scope, live });
         self.state.sessions.push(Choice {
             id: key.clone(),
@@ -373,23 +401,35 @@ impl Local {
     }
     pub(super) fn session_failed(&mut self, stage: Stage, error: DaemonError) -> Result<(), Error> {
         eprintln!("tmux-ide: creating a session failed: {error}");
+        let stage = match self.folder_refused(stage, &error) {
+            Ok(start) => {
+                self.stage = Some(Stage::PlanSession(start));
+                return Ok(());
+            }
+            Err(stage) => *stage,
+        };
         // A second try that fails says nothing about the first.
-        let (start, before) = match stage {
-            Stage::PlanSession(start) => (start, None),
+        let (start, before, again) = match stage {
+            Stage::PlanSession(start) => (start, None, false),
             Stage::Create { start, plan, again } => {
                 let maybe_made = again || matches!(error, DaemonError::ActionUncertain { .. });
-                (start, Some(Before { plan, maybe_made }))
+                (start, Some(Before { plan, maybe_made }), again)
             }
             _ => return Ok(()),
         };
         const FAILED: &str = "Couldn't create the session.";
         let (before, why, then) = match error {
             DaemonError::ActionUncertain { source, .. } => match *source {
-                DaemonError::ServerChanged | DaemonError::RequestStatus(404 | 409) => (
+                // The service that answers isn't the one that was asked, and
+                // took nothing. An earlier request may still have made one.
+                DaemonError::RequestStatus(404 | 409) if !again => (
                     before.map(Before::not_made),
-                    "tmux restarted, and no session was created.",
+                    "tmux-ide's service restarted, and no session was created.",
                     Then::Read,
                 ),
+                DaemonError::ServerChanged | DaemonError::RequestStatus(404 | 409) => {
+                    (before, MAYBE_MADE, Then::Read)
+                }
                 DaemonError::RequestStatus(_) | DaemonError::ResourceFormat => {
                     (before, FAILED, Then::Read)
                 }
@@ -406,6 +446,23 @@ impl Local {
             error => (before, FAILED, Then::Reconnect(error)),
         };
         self.session_not_started(start, before, why.into(), then)
+    }
+    /// The daemon answered that it won't, and made nothing: on another machine
+    /// the folder may be gone, which its answer doesn't say. The home folder
+    /// is there in any case.
+    fn folder_refused(&self, stage: Stage, error: &DaemonError) -> Result<Start, Box<Stage>> {
+        let refused = matches!(error, DaemonError::ActionUncertain { source, .. }
+            if matches!(**source, DaemonError::RequestStatus(status) if status != 404 && status != 409));
+        match stage {
+            Stage::Create {
+                start,
+                plan: SessionPlan {
+                    cwd: Some(folder), ..
+                },
+                ..
+            } if refused => Ok(start.at_home(folder)),
+            stage => Err(Box::new(stage)),
+        }
     }
     /// Home says why, with "Try again".
     fn session_not_started(
@@ -458,7 +515,8 @@ impl Local {
         }
     }
     /// A list arrived. A session whose answer was lost may be in it: then
-    /// there is nothing to try again.
+    /// there is nothing to try again. The service may be another one by now,
+    /// on the same tmux.
     pub(super) fn new_session_listed(
         &mut self,
         sessions: &[herdr_client::tmux_daemon::FleetCatalogSessions],
@@ -472,7 +530,10 @@ impl Local {
             }
             sessions
                 .iter()
-                .filter(|group| start.machine == self.machine_id && group.scope == start.scope)
+                .filter(|group| {
+                    start.machine == self.machine_id
+                        && group.scope.server_id == start.scope.server_id
+                })
                 .flat_map(|group| &group.sessions)
                 .any(|session| session.plain_name() == before.plan.name)
         });
@@ -507,12 +568,7 @@ impl Local {
 /// A request that is on its way to the daemon.
 #[cfg(test)]
 pub(super) fn sent_for_test(scope: ServerScope) -> Stage {
-    let start = Start {
-        machine: "local".into(),
-        scope,
-        beside: None,
-        refused: Vec::new(),
-    };
+    let start = Start::on("local".into(), scope);
     let plan = SessionPlan {
         operation_id: uuid::Uuid::new_v4(),
         name: "calm-falcon".into(),

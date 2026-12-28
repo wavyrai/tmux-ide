@@ -123,6 +123,18 @@ fn fails(local: &mut Local, error: DaemonError) {
     local.cancel_registry();
     local.stage = None;
 }
+/// As [`fails`], and what the loop does next stays.
+fn fails_at(local: &mut Local, error: DaemonError) {
+    local.submitted = false;
+    let stage = local.stage.take().unwrap();
+    local.session_failed(stage, error).unwrap();
+}
+fn tempfile_folder() -> String {
+    let name = format!("tmux-ide-{}", uuid::Uuid::new_v4());
+    let folder = std::env::temp_dir().join(name);
+    std::fs::create_dir(&folder).unwrap();
+    folder.to_str().unwrap().to_owned()
+}
 fn lost(source: DaemonError) -> DaemonError {
     DaemonError::ActionUncertain {
         operation_id: uuid::Uuid::new_v4(),
@@ -223,6 +235,42 @@ fn a_list_with_the_lost_session_ends_the_failure() {
     assert!(phase(&local) == CreatePhase::Idle);
     assert_eq!(local.state.sessions[0].label, "calm-falcon");
 }
+fn restarted() -> ServerScope {
+    ServerScope {
+        generation: "22222222-2222-4222-8222-222222222222".into(),
+        ..scope()
+    }
+}
+/// The service restarted on the same tmux, which has the session.
+#[test]
+fn a_new_service_that_lists_the_lost_session_ends_the_failure() {
+    for error in [DaemonError::OwnerExited, DaemonError::ServerChanged] {
+        let (mut local, _events) = home();
+        click_server(&mut local);
+        planned(&mut local, "calm-falcon");
+        fails(&mut local, lost(error));
+        assert!(why(&local).ends_with("The session may have been created."));
+        let made = listed(&format!("calm-falcon-{CODE}"), 'c');
+        lists(&mut local, &restarted(), vec![made]);
+        assert!(phase(&local) == CreatePhase::Idle);
+    }
+}
+/// Not in its list yet: the same request goes to the new service, which gives
+/// the session of that name and folder when there is one.
+#[test]
+fn try_again_on_a_new_service_makes_no_second_session() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    let operation = planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::OwnerExited));
+    lists(&mut local, &restarted(), vec![]);
+    click(&mut local, NewSessionFrom::Again);
+    let (plan, again) = sends(&local);
+    assert_eq!((plan.operation_id, again), (operation, true));
+    let live = format!("live-session.{}", "c".repeat(20));
+    answers(&mut local, CreateOutcome::Adopted, Some(live));
+    assert!(matches!(local.stage, Some(Stage::Open { .. })));
+}
 #[track_caller]
 fn sends(local: &Local) -> (&SessionPlan, bool) {
     match &local.stage {
@@ -319,19 +367,73 @@ fn a_folder_that_is_gone_is_not_used() {
         }
     }
 }
-/// tmux restarted and has nothing of it: the same name goes to the server
-/// that runs now, as a new request.
+/// Another machine's folder can't be looked at. Its daemon refuses the
+/// request, and the session starts in the home folder, which it says.
+#[test]
+fn a_folder_that_the_daemon_refuses_gives_way_to_the_home_folder() {
+    for again in [false, true] {
+        let (mut local, _events) = home();
+        click_server(&mut local);
+        let mut start = planning(&local).clone();
+        start.machine = "build".into();
+        let refused = SessionPlan {
+            cwd: Some("/srv/old-web".into()),
+            ..plan("old-web")
+        };
+        local.stage = Some(Stage::Create {
+            start,
+            plan: refused,
+            again,
+        });
+        fails_at(&mut local, lost(DaemonError::RequestStatus(500)));
+        assert!(planning(&local).beside.is_none());
+        assert_eq!(local.sessions.start.notice(), None);
+        planned(&mut local, "calm-falcon");
+        assert_eq!(sends(&local).0.cwd, None);
+        let live = format!("live-session.{}", "c".repeat(20));
+        answers(&mut local, CreateOutcome::Created, Some(live));
+        let notice = local.sessions.start.notice().unwrap();
+        assert_eq!(notice.request, local.state.request);
+        assert_eq!(
+            notice.text,
+            "Couldn't start in “old-web”. The session is in the home folder."
+        );
+        // The next one has nothing to say.
+        click_server(&mut local);
+        assert_eq!(local.sessions.start.notice(), None);
+    }
+}
+/// The folder went away after the first try.
+#[test]
+fn try_again_leaves_a_folder_that_is_gone_since() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    let start = planning(&local).clone();
+    let folder = tempfile_folder();
+    let first = SessionPlan {
+        cwd: Some(folder.clone()),
+        ..plan("api")
+    };
+    local.session_planned(start, first);
+    fails(&mut local, DaemonError::RequestStatus(500));
+    std::fs::remove_dir(&folder).unwrap();
+    lists(&mut local, &scope(), vec![listed("work", 'a')]);
+    click(&mut local, NewSessionFrom::Again);
+    assert_eq!(planning(&local).left.as_ref(), Some(&folder));
+}
+/// The service that was asked is gone and took nothing: the same name goes to
+/// the one that runs now, as a new request.
 #[test]
 fn a_restarted_server_gets_a_new_request() {
     let (mut local, _events) = home();
     click_server(&mut local);
     let operation = planned(&mut local, "calm-falcon");
     fails(&mut local, lost(DaemonError::RequestStatus(409)));
-    assert_eq!(why(&local), "tmux restarted, and no session was created.");
-    let restarted = ServerScope {
-        generation: "22222222-2222-4222-8222-222222222222".into(),
-        ..scope()
-    };
+    assert_eq!(
+        why(&local),
+        "tmux-ide's service restarted, and no session was created."
+    );
+    let restarted = restarted();
     lists(&mut local, &restarted, vec![]);
     click(&mut local, NewSessionFrom::Again);
     let (plan, again) = sends(&local);
@@ -479,3 +581,32 @@ fn the_code_after_a_name_is_not_shown() {
 #[cfg(unix)]
 #[path = "browser_native_local_new_session_live_tests.rs"]
 mod live;
+/// No released daemon opens a session with such a name, which would look like
+/// a connection that never comes. Home says so and keeps the others.
+#[test]
+fn a_session_that_no_daemon_can_open_says_so() {
+    for (name, says) in [
+        ("=y", Some("starts with “=”. Rename it, then")),
+        ("a$b", Some("has “$” in it. Rename it, then")),
+        (
+            "$x",
+            Some("has “$” in it. Rename it with tmux in Terminal, then"),
+        ),
+        ("a=b", None),
+    ] {
+        for surface in [Surface::Home, Surface::Workspace] {
+            let (mut local, _events) = home();
+            lists(&mut local, &scope(), vec![listed(name, 'b')]);
+            local.state.surface = surface;
+            let key = local.state.sessions[0].id.clone();
+            let request = local.state.request + 1;
+            (local.command(Command::Session { request, id: key })).unwrap();
+            assert_eq!(local.state.request, request);
+            let opens = matches!(local.stage, Some(Stage::Open { .. }));
+            assert_eq!(opens, says.is_none(), "{name}");
+            let notice = local.state.home_notice.clone().unwrap_or_default();
+            assert!(notice.contains(says.unwrap_or_default()), "{notice}");
+            local.cancel_registry();
+        }
+    }
+}

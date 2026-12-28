@@ -131,14 +131,25 @@ fn a_session_beside_a_pane_takes_its_folder_and_a_free_name() {
         ("api-5", Some("/srv/api"))
     );
 }
+/// The pane's folder counts, whatever its name: only the session's name is
+/// made up when the folder's can't be one.
 #[test]
-fn without_a_project_the_daemon_chooses_the_folder() {
+fn a_folder_that_gives_no_name_is_still_the_folder() {
+    for directory in ["/srv/проект", "/srv/プロジェクト", "/Users/me", "/"] {
+        let replies = vec![
+            ("/pane-editor-context", folder(directory)),
+            ("/sessions?", sessions(&[])),
+        ];
+        let (plan, _) = against(replies, |c| c.plan_session(Some(&pane()), &[]));
+        let plan = plan.unwrap();
+        assert_eq!(plan.cwd.as_deref(), Some(directory));
+        assert_eq!(plan.name.split('-').count(), 2, "{}", plan.name);
+    }
+}
+#[test]
+fn without_a_pane_the_daemon_chooses_the_folder() {
     for replies in [
         vec![("/sessions?", sessions(&[]))],
-        vec![
-            ("/pane-editor-context", folder("/Users/me")),
-            ("/sessions?", sessions(&[])),
-        ],
         // The pane is gone, or its folder can't be read.
         vec![
             (
@@ -289,9 +300,58 @@ fn a_refused_rename_is_not_asked_again() {
 #[test]
 fn a_name_that_tmux_would_change_is_not_sent() {
     for name in ["", " a", "a ", "-a", "a.b", "a:b", "a\nb", &"x".repeat(81)] {
-        assert!(!valid_session_name(name), "{name:?}");
+        assert!(session_name_fault(name).is_some(), "{name:?}");
         let (done, _) = against(vec![], |c| c.rename_session(LIVE, name));
         assert!(matches!(done, Err(Error::ActionInput)));
     }
-    assert!(valid_session_name("Mijn build één"));
+}
+/// tmux 3.8a takes all of these names. A daemon can open a session with one
+/// of the first list, and with none of the second.
+#[test]
+fn a_name_that_a_daemon_cannot_open_is_not_sent() {
+    for name in [
+        "Mijn build één",
+        "a=b",
+        "+x",
+        "!x",
+        "{x}",
+        "*",
+        "x*",
+        "[ab]",
+        "x?",
+        "a;",
+        "a,b",
+        "a|b",
+        "'",
+        "a/b",
+        "#x",
+        "a  b",
+        "проект",
+        "a@b",
+        "a%b",
+        "a~b",
+        "🚀",
+    ] {
+        assert_eq!(session_name_fault(name), None, "{name}");
+    }
+    for (name, fault) in [
+        ("=y", NameFault::StartsWith('=')),
+        ("@x", NameFault::StartsWith('@')),
+        ("%x", NameFault::StartsWith('%')),
+        ("~x", NameFault::StartsWith('~')),
+        ("$x", NameFault::Has('$')),
+        ("$", NameFault::Has('$')),
+        ("x$", NameFault::Has('$')),
+        ("a$b", NameFault::Has('$')),
+        ("a\\b", NameFault::Has('\\')),
+        ("a\"b", NameFault::Has('"')),
+    ] {
+        assert_eq!(session_name_fault(name), Some(fault), "{name}");
+        assert_eq!(session_cannot_open(name), Some(fault), "{name}");
+    }
+    // Such a session may be there already, and opens as before.
+    for name in [";", "a.b"] {
+        assert!(session_name_fault(name).is_some());
+        assert_eq!(session_cannot_open(name), None);
+    }
 }
