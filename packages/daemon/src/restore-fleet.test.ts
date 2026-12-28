@@ -13,12 +13,15 @@ const calls: string[][] = [];
 let failOn: ((args: string[]) => boolean) | null = null;
 let prefs = { resumeAgents: false };
 let liveSessions = "";
+/** What `savedSessions` lists: id, creation time, mark and name. */
+let savedListing = "";
 
 vi.mock("@tmux-ide/tmux-bridge", () => ({
   runTmux: (args: string[]) => {
     calls.push(args);
     if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
     if (args.includes("#{session_id} #{session_name}")) return liveSessions;
+    if (args.some((arg) => arg.includes("#{session_created}"))) return savedListing;
     if (args[0] === "list-sessions") return "";
     if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
     if (args[0] === "display-message") return "%1";
@@ -91,6 +94,7 @@ beforeEach(() => {
   launched.length = 0;
   adopted.length = 0;
   failOn = null;
+  savedListing = "";
   liveSessions = "$1 api\n$2 web\n";
   prefs = { resumeAgents: false };
   dir = mkdtempSync(join(tmpdir(), "restore-fleet-"));
@@ -192,6 +196,18 @@ describe("restoreFleet", () => {
     const outcome = await restoreFleet({ from: file, snapshotOnly: true });
     expect(outcome.failed).toEqual(["api"]);
     expect(outcome.restored).toEqual(["web"]);
+  });
+
+  it("says so when something else takes a saved name during the restore", async () => {
+    failOn = (args) => {
+      if (args[0] !== "new-session" || !args.includes("api")) return false;
+      savedListing = `$9\t${Math.floor(Date.now() / 1000)}\t\tapi\n`;
+      return true;
+    };
+    const outcome = await restoreFleet({ from: file, snapshotOnly: true, finish: true });
+    expect(outcome).toMatchObject({ failed: ["api"], others: ["api"], restored: ["web"] });
+    expect(outcome.problems).toEqual([expect.stringMatching(/session api .* not the saved one/u)]);
+    expect(calls.some((args) => args.join(" ").includes("kill-session"))).toBe(false);
   });
 
   it("gives a session of a group its leader's windows instead of copies", async () => {

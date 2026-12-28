@@ -47,7 +47,7 @@ var __toESM = (mod, isNodeMode, target2) => (target2 = mod != null ? __create(__
   mod
 ));
 
-// src/lib/node-requirement.ts
+// packages/daemon/src/lib/node-requirement.ts
 function isSupportedNodeVersion(version) {
   const major = Number(version.split(".")[0]);
   return Number.isInteger(major) && major >= MINIMUM_NODE_MAJOR;
@@ -62,16 +62,16 @@ Upgrade Node.js, or use the installer, which brings its own runtime:
 }
 var MINIMUM_NODE_MAJOR;
 var init_node_requirement = __esm({
-  "src/lib/node-requirement.ts"() {
+  "packages/daemon/src/lib/node-requirement.ts"() {
     "use strict";
     MINIMUM_NODE_MAJOR = 24;
   }
 });
 
-// ../tmux-bridge/src/errors.ts
+// packages/tmux-bridge/src/errors.ts
 var TmuxError;
 var init_errors = __esm({
-  "../tmux-bridge/src/errors.ts"() {
+  "packages/tmux-bridge/src/errors.ts"() {
     "use strict";
     TmuxError = class extends Error {
       code;
@@ -94,7 +94,7 @@ var init_errors = __esm({
   }
 });
 
-// ../tmux-bridge/src/runner.ts
+// packages/tmux-bridge/src/runner.ts
 import {
   execFile,
   execFileSync,
@@ -211,7 +211,7 @@ function getErrorDetail(error) {
 }
 var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver;
 var init_runner = __esm({
-  "../tmux-bridge/src/runner.ts"() {
+  "packages/tmux-bridge/src/runner.ts"() {
     "use strict";
     init_errors();
     DEBUG = process.env.TMUX_IDE_DEBUG === "1";
@@ -233,7 +233,7 @@ var init_runner = __esm({
   }
 });
 
-// ../tmux-bridge/src/sessions.ts
+// packages/tmux-bridge/src/sessions.ts
 function getSessionState(session) {
   try {
     runTmux(["has-session", "-t", session]);
@@ -336,14 +336,14 @@ function runSessionCommand(args) {
   runTmux(args, { stdio: "inherit" });
 }
 var init_sessions = __esm({
-  "../tmux-bridge/src/sessions.ts"() {
+  "packages/tmux-bridge/src/sessions.ts"() {
     "use strict";
     init_errors();
     init_runner();
   }
 });
 
-// ../tmux-bridge/src/panes.ts
+// packages/tmux-bridge/src/panes.ts
 function listPanes(session) {
   const raw = runTmux(
     [
@@ -426,13 +426,13 @@ function setWindowOption(targetPane, option, value) {
   runTmux(["set-option", "-wqt", targetPane, option, value]);
 }
 var init_panes = __esm({
-  "../tmux-bridge/src/panes.ts"() {
+  "packages/tmux-bridge/src/panes.ts"() {
     "use strict";
     init_runner();
   }
 });
 
-// ../tmux-bridge/src/monitor.ts
+// packages/tmux-bridge/src/monitor.ts
 function isProcessAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -488,13 +488,13 @@ function stopSessionMonitor(session) {
   }
 }
 var init_monitor = __esm({
-  "../tmux-bridge/src/monitor.ts"() {
+  "packages/tmux-bridge/src/monitor.ts"() {
     "use strict";
     init_runner();
   }
 });
 
-// ../tmux-bridge/src/targeting.ts
+// packages/tmux-bridge/src/targeting.ts
 function resolveTarget(panes, target2, session) {
   switch (target2.kind) {
     case "byId": {
@@ -550,12 +550,12 @@ function paneTarget(session, index) {
   return session ? `${session}.${index}` : String(index);
 }
 var init_targeting = __esm({
-  "../tmux-bridge/src/targeting.ts"() {
+  "packages/tmux-bridge/src/targeting.ts"() {
     "use strict";
   }
 });
 
-// ../tmux-bridge/src/index.ts
+// packages/tmux-bridge/src/index.ts
 var src_exports = {};
 __export(src_exports, {
   TmuxError: () => TmuxError,
@@ -595,7 +595,7 @@ __export(src_exports, {
   stopSessionMonitor: () => stopSessionMonitor
 });
 var init_src = __esm({
-  "../tmux-bridge/src/index.ts"() {
+  "packages/tmux-bridge/src/index.ts"() {
     "use strict";
     init_errors();
     init_runner();
@@ -606,7 +606,7 @@ var init_src = __esm({
   }
 });
 
-// src/lib/development-instance.ts
+// packages/daemon/src/lib/development-instance.ts
 import { createHash } from "node:crypto";
 import { execFileSync as execFileSync2 } from "node:child_process";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
@@ -694,12 +694,12 @@ function resolveDevelopmentInstancePaths(input) {
   });
 }
 var init_development_instance = __esm({
-  "src/lib/development-instance.ts"() {
+  "packages/daemon/src/lib/development-instance.ts"() {
     "use strict";
   }
 });
 
-// src/lib/unix-socket-authority.ts
+// packages/daemon/src/lib/unix-socket-authority.ts
 import { lstatSync as lstatSync2, realpathSync as realpathSync2 } from "node:fs";
 import { basename, dirname as dirname2, isAbsolute as isAbsolute2, join as join2, resolve as resolve2 } from "node:path";
 function unixSocketPathLimit(platform2 = process.platform) {
@@ -756,7 +756,7 @@ function birthtimeIdentifiesFile(platform2) {
 }
 var MAX_SOCKET_PATH_BYTES, UnixSocketPathTooLongError;
 var init_unix_socket_authority = __esm({
-  "src/lib/unix-socket-authority.ts"() {
+  "packages/daemon/src/lib/unix-socket-authority.ts"() {
     "use strict";
     MAX_SOCKET_PATH_BYTES = 4096;
     UnixSocketPathTooLongError = class extends TypeError {
@@ -770,7 +770,7 @@ var init_unix_socket_authority = __esm({
   }
 });
 
-// src/lib/runtime-namespace.ts
+// packages/daemon/src/lib/runtime-namespace.ts
 import { homedir as homedir2 } from "node:os";
 import { lstatSync as lstatSync3, realpathSync as realpathSync3 } from "node:fs";
 import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute3, join as join3, relative, resolve as resolve3, sep } from "node:path";
@@ -1045,7 +1045,7 @@ function resolveTmuxServerIntent(options = {}) {
 }
 var RUNTIME_MODE_ENV, STATE_HOME_ENV, REGISTRY_DIR_ENV, DAEMON_INFO_DIR_ENV, TMUX_SOCKET_NAME_ENV, TMUX_SOCKET_PATH_ENV, CLEANUP_TOKEN_ENV, ISOLATED_MODES, SAFE_SOCKET_NAME, SAFE_CLEANUP_TOKEN;
 var init_runtime_namespace = __esm({
-  "src/lib/runtime-namespace.ts"() {
+  "packages/daemon/src/lib/runtime-namespace.ts"() {
     "use strict";
     init_development_instance();
     init_unix_socket_authority();
@@ -1068,7 +1068,7 @@ var init_runtime_namespace = __esm({
   }
 });
 
-// src/plugins/safe-files.ts
+// packages/daemon/src/plugins/safe-files.ts
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
@@ -1147,14 +1147,14 @@ function ensureRealDirectory(path2) {
 }
 var UnsafeFileError;
 var init_safe_files = __esm({
-  "src/plugins/safe-files.ts"() {
+  "packages/daemon/src/plugins/safe-files.ts"() {
     "use strict";
     UnsafeFileError = class extends Error {
     };
   }
 });
 
-// src/lib/bundled-tmux-check.ts
+// packages/daemon/src/lib/bundled-tmux-check.ts
 import { createHash as createHash2 } from "node:crypto";
 import {
   closeSync as closeSync2,
@@ -1274,7 +1274,7 @@ function sha256(path2) {
 }
 var passed, RECORD_FORMAT, RECORD_NAME, MAX_RECORD_BYTES, SETTLED_MS, TERMINFO, record, recorded;
 var init_bundled_tmux_check = __esm({
-  "src/lib/bundled-tmux-check.ts"() {
+  "packages/daemon/src/lib/bundled-tmux-check.ts"() {
     "use strict";
     init_safe_files();
     passed = /* @__PURE__ */ new Map();
@@ -1288,7 +1288,7 @@ var init_bundled_tmux_check = __esm({
   }
 });
 
-// src/lib/development-build.ts
+// packages/daemon/src/lib/development-build.ts
 import { createHash as createHash3 } from "node:crypto";
 import {
   openSync as openSync3,
@@ -1451,13 +1451,13 @@ function developmentBuildLaunch(manifest) {
 }
 var HASH_BUFFER;
 var init_development_build = __esm({
-  "src/lib/development-build.ts"() {
+  "packages/daemon/src/lib/development-build.ts"() {
     "use strict";
     HASH_BUFFER = Buffer.allocUnsafe(64 * 1024);
   }
 });
 
-// src/lib/bundled-tmux.ts
+// packages/daemon/src/lib/bundled-tmux.ts
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { createHash as createHash4 } from "node:crypto";
 import {
@@ -1630,7 +1630,7 @@ function withBundledTmuxResources(executable, environment) {
 }
 var resourceEnvironments;
 var init_bundled_tmux = __esm({
-  "src/lib/bundled-tmux.ts"() {
+  "packages/daemon/src/lib/bundled-tmux.ts"() {
     "use strict";
     init_bundled_tmux_check();
     init_runtime_namespace();
@@ -1639,7 +1639,7 @@ var init_bundled_tmux = __esm({
   }
 });
 
-// src/lib/tmux-client-execution.ts
+// packages/daemon/src/lib/tmux-client-execution.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { accessSync as accessSync2, constants as constants5, realpathSync as realpathSync7, statSync as statSync2 } from "node:fs";
@@ -1753,7 +1753,7 @@ function resolveOrdinaryTmuxClient(environment, cwd, options = {}) {
 }
 var SAFE_TERMINAL_VALUE, SAFE_LOCALE_VALUE, answering;
 var init_tmux_client_execution = __esm({
-  "src/lib/tmux-client-execution.ts"() {
+  "packages/daemon/src/lib/tmux-client-execution.ts"() {
     "use strict";
     init_runtime_namespace();
     init_bundled_tmux();
@@ -1763,7 +1763,7 @@ var init_tmux_client_execution = __esm({
   }
 });
 
-// src/lib/private-operation-lock.ts
+// packages/daemon/src/lib/private-operation-lock.ts
 import { randomUUID } from "node:crypto";
 import {
   closeSync as closeSync4,
@@ -1946,12 +1946,12 @@ async function acquirePrivateOperationLock(lock, waitMs) {
   }
 }
 var init_private_operation_lock = __esm({
-  "src/lib/private-operation-lock.ts"() {
+  "packages/daemon/src/lib/private-operation-lock.ts"() {
     "use strict";
   }
 });
 
-// src/lib/semver.ts
+// packages/daemon/src/lib/semver.ts
 function parseStrictSemver(value) {
   if (value.length > 256) return null;
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
@@ -1984,15 +1984,15 @@ function compareProductVersions(actual, expected) {
   return 0;
 }
 var init_semver = __esm({
-  "src/lib/semver.ts"() {
+  "packages/daemon/src/lib/semver.ts"() {
     "use strict";
   }
 });
 
-// src/tui/detect/manifests.ts
+// packages/daemon/src/tui/detect/manifests.ts
 var BRAILLE_SPINNER, CLAUDE, CODEX, OPENCODE, GEMINI, AIDER, COPILOT, CURSOR, GOOSE, AMP, DEVIN, KIMI, PI, GROK, KIRO, CLINE, DROID, KILO, SHELL, BUNDLED_MANIFESTS;
 var init_manifests = __esm({
-  "src/tui/detect/manifests.ts"() {
+  "packages/daemon/src/tui/detect/manifests.ts"() {
     "use strict";
     BRAILLE_SPINNER = "[\u280B\u2819\u2839\u2838\u283C\u2834\u2826\u2827\u2807\u280F]";
     CLAUDE = {
@@ -2524,7 +2524,7 @@ var init_manifests = __esm({
   }
 });
 
-// src/tui/detect/manifest-loader.ts
+// packages/daemon/src/tui/detect/manifest-loader.ts
 import { readdirSync as readdirSync4, readFileSync as readFileSync4 } from "node:fs";
 import { join as join9 } from "node:path";
 function overrideDir() {
@@ -2658,7 +2658,7 @@ function getManifests() {
 }
 var warned, cache;
 var init_manifest_loader = __esm({
-  "src/tui/detect/manifest-loader.ts"() {
+  "packages/daemon/src/tui/detect/manifest-loader.ts"() {
     "use strict";
     init_runtime_namespace();
     init_runtime_namespace();
@@ -2667,11 +2667,11 @@ var init_manifest_loader = __esm({
   }
 });
 
-// ../contracts/src/lib-internal/auth.ts
+// packages/contracts/src/lib-internal/auth.ts
 import { z } from "zod";
 var AuthConfigSchema;
 var init_auth = __esm({
-  "../contracts/src/lib-internal/auth.ts"() {
+  "packages/contracts/src/lib-internal/auth.ts"() {
     "use strict";
     AuthConfigSchema = z.object({
       /** Auth method: "none" disables auth (default), "ssh" enables SSH key challenge-response. */
@@ -2684,11 +2684,11 @@ var init_auth = __esm({
   }
 });
 
-// ../contracts/src/lib-internal/hq.ts
+// packages/contracts/src/lib-internal/hq.ts
 import { z as z2 } from "zod";
 var RegistrationPayloadSchema, HQConfigSchema;
 var init_hq = __esm({
-  "../contracts/src/lib-internal/hq.ts"() {
+  "packages/contracts/src/lib-internal/hq.ts"() {
     "use strict";
     RegistrationPayloadSchema = z2.object({
       id: z2.string().min(1),
@@ -2707,11 +2707,11 @@ var init_hq = __esm({
   }
 });
 
-// ../contracts/src/semantic-identity.ts
+// packages/contracts/src/semantic-identity.ts
 import { z as z3 } from "zod";
 var RESERVED_RECORD_KEYS, PORTABLE_WORKSPACE_ID_MAX_LENGTH, PortableWorkspaceIdSchemaZ, RESERVED_DISCOVERED_TERMINAL_ID_PREFIX, TerminalAttachmentSemanticPaneIdSchemaZ, TerminalAttachmentSemanticWindowIdSchemaZ;
 var init_semantic_identity = __esm({
-  "../contracts/src/semantic-identity.ts"() {
+  "packages/contracts/src/semantic-identity.ts"() {
     "use strict";
     RESERVED_RECORD_KEYS = /* @__PURE__ */ (() => /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]))();
     PORTABLE_WORKSPACE_ID_MAX_LENGTH = /* @__PURE__ */ (() => 128)();
@@ -2728,7 +2728,7 @@ var init_semantic_identity = __esm({
   }
 });
 
-// ../contracts/src/workspace-state.ts
+// packages/contracts/src/workspace-state.ts
 import { z as z4 } from "zod";
 function projectRelativePathStaysContained(path2) {
   if (/^(?:[/\\]|[A-Za-z]:)/u.test(path2)) return false;
@@ -2746,7 +2746,7 @@ function projectRelativePathStaysContained(path2) {
 }
 var WORKSPACE_SEMANTIC_PANE_OPTION, WORKSPACE_SEMANTIC_WINDOW_OPTION, SafeStringSchemaZ, WorkspaceIdSchemaZ, WorkspacePaneCwdSchemaZ;
 var init_workspace_state = __esm({
-  "../contracts/src/workspace-state.ts"() {
+  "packages/contracts/src/workspace-state.ts"() {
     "use strict";
     init_semantic_identity();
     WORKSPACE_SEMANTIC_PANE_OPTION = /* @__PURE__ */ (() => "@tmux_ide_pane_id")();
@@ -2766,11 +2766,11 @@ var init_workspace_state = __esm({
   }
 });
 
-// ../contracts/src/ide-config.ts
+// packages/contracts/src/ide-config.ts
 import { z as z5 } from "zod";
 var sizeField, ThemeConfigSchema, PaneSchema, RowSchema, WebhookConfigSchema, OrchestratorYamlConfigSchema, TunnelConfigSchema, CommandCenterConfigSchema, DashboardConfigSchema, SidebarConfigSchema, IdeConfigSchema;
 var init_ide_config = __esm({
-  "../contracts/src/ide-config.ts"() {
+  "packages/contracts/src/ide-config.ts"() {
     "use strict";
     init_auth();
     init_hq();
@@ -2904,7 +2904,7 @@ var init_ide_config = __esm({
   }
 });
 
-// ../contracts/src/domain.ts
+// packages/contracts/src/domain.ts
 import { z as z6 } from "zod";
 function checkUnique(values2, path2, label4, ctx) {
   const seen = /* @__PURE__ */ new Set();
@@ -2922,7 +2922,7 @@ function checkUnique(values2, path2, label4, ctx) {
 }
 var MissionIdPattern, TaskIdPattern, AttemptIdPattern, ProofIdPattern, ReferenceIdPattern, TmuxPaneIdPattern, TimestampSchemaZ, MissionDomainVersionSchemaZ, MissionIdSchemaZ, MissionTaskIdSchemaZ, MissionAttemptIdSchemaZ, MissionProofIdSchemaZ, MissionReferenceIdSchemaZ, MissionTerminalReferenceSchemaZ, MissionActorSchemaZ, MissionSourceSchemaZ, MissionStatusSchemaZ, MissionTaskStatusSchemaZ, MissionAttemptStatusSchemaZ, MissionAttemptOutcomeSchemaZ, MissionProofTestSchemaZ, MissionProofSchemaZ, MissionEventBaseSchemaZ, MissionEventSchemas, MissionEventSchemaZ, MissionTaskSchemaZ, MissionAttemptSchemaZ, MissionSnapshotSchemaZ, MissionProjectStateSchemaZ, PaneInfoSchemaZ, SessionOverviewSchemaZ;
 var init_domain = __esm({
-  "../contracts/src/domain.ts"() {
+  "packages/contracts/src/domain.ts"() {
     "use strict";
     MissionIdPattern = /* @__PURE__ */ (() => /^mis_[A-Za-z0-9][A-Za-z0-9_-]{0,96}$/u)();
     TaskIdPattern = /* @__PURE__ */ (() => /^tsk_[A-Za-z0-9][A-Za-z0-9_-]{0,96}$/u)();
@@ -3339,11 +3339,11 @@ var init_domain = __esm({
   }
 });
 
-// ../contracts/src/mission-projections.ts
+// packages/contracts/src/mission-projections.ts
 import { z as z7 } from "zod";
 var TimestampSchemaZ2, UniqueStringArraySchemaZ, MissionProjectionVersionSchemaZ, MissionBoardColumnSchemaZ, MissionProgressSummarySchemaZ, MissionProofSummarySchemaZ, MissionAttemptSummarySchemaZ, MissionCardViewSchemaZ, MissionBoardViewSchemaZ, MissionTimelineEntrySchemaZ, MissionHistorySummarySchemaZ;
 var init_mission_projections = __esm({
-  "../contracts/src/mission-projections.ts"() {
+  "packages/contracts/src/mission-projections.ts"() {
     "use strict";
     init_domain();
     TimestampSchemaZ2 = /* @__PURE__ */ (() => z7.string().refine(
@@ -3527,19 +3527,19 @@ var init_mission_projections = __esm({
   }
 });
 
-// ../contracts/src/tmux.ts
+// packages/contracts/src/tmux.ts
 import { z as z8 } from "zod";
 var init_tmux = __esm({
-  "../contracts/src/tmux.ts"() {
+  "packages/contracts/src/tmux.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/workspace.ts
+// packages/contracts/src/workspace.ts
 import { z as z9 } from "zod";
 var WorkspaceSchemaZ, AddWorkspaceRequestSchemaZ;
 var init_workspace = __esm({
-  "../contracts/src/workspace.ts"() {
+  "packages/contracts/src/workspace.ts"() {
     "use strict";
     WorkspaceSchemaZ = /* @__PURE__ */ (() => z9.object({
       /** Stable workspace name (typically equal to tmux session name). */
@@ -3578,7 +3578,7 @@ var init_workspace = __esm({
   }
 });
 
-// ../contracts/src/app-window-state.ts
+// packages/contracts/src/app-window-state.ts
 import { z as z10 } from "zod";
 function dockTreeLimitFailure(value) {
   const stack = [{ value, depth: 1 }];
@@ -3726,7 +3726,7 @@ function refineScene(scene, ctx) {
 }
 var APP_WINDOW_DOCUMENT_VERSION, APP_WINDOW_MAX_WINDOWS, APP_WINDOW_MAX_LAYOUTS, APP_WINDOW_MAX_TREE_DEPTH, APP_WINDOW_MAX_TREE_NODES, APP_WINDOW_MAX_ID_LENGTH, APP_WINDOW_MAX_TITLE_LENGTH, APP_WINDOW_TIMESTAMP_MAX_LENGTH, RESERVED_RECORD_KEYS2, finiteCoordinate, finiteExtent, VisibleTextSchemaZ, AppWindowIdSchemaZ, AppWindowTimestampSchemaZ, AppWindowNativeSurfaceSchemaZ, AppWindowSourceSchemaZ, AppWindowRectSchemaZ, AppWindowDockMemorySchemaZ, AppWindowPlacementSchemaZ, AppWindowDockStateSchemaZ, AppWindowInstanceSchemaZ, AppWindowDockNodeRecursiveSchemaZ, AppWindowDockNodeSchemaZ, AppWindowSceneShapeSchemaZ, AppWindowSceneSchemaZ, AppWindowNamedLayoutSchemaZ, AppWindowDocumentV1SchemaZ;
 var init_app_window_state = __esm({
-  "../contracts/src/app-window-state.ts"() {
+  "packages/contracts/src/app-window-state.ts"() {
     "use strict";
     APP_WINDOW_DOCUMENT_VERSION = /* @__PURE__ */ (() => 1)();
     APP_WINDOW_MAX_WINDOWS = /* @__PURE__ */ (() => 128)();
@@ -3912,7 +3912,7 @@ var init_app_window_state = __esm({
   }
 });
 
-// ../contracts/src/plain-text.ts
+// packages/contracts/src/plain-text.ts
 import { z as z11 } from "zod";
 function hasUnsafeText(text2) {
   return UNSAFE.test(text2);
@@ -3943,7 +3943,7 @@ function plainTextSchema(min, max) {
 }
 var UNSAFE_CLASS, UNSAFE, UNSAFE_GLOBAL;
 var init_plain_text = __esm({
-  "../contracts/src/plain-text.ts"() {
+  "packages/contracts/src/plain-text.ts"() {
     "use strict";
     UNSAFE_CLASS = /* @__PURE__ */ (() => "[\\p{Cc}\\p{Cf}\\u2028\\u2029]")();
     UNSAFE = /* @__PURE__ */ (() => new RegExp(UNSAFE_CLASS, "u"))();
@@ -3951,11 +3951,11 @@ var init_plain_text = __esm({
   }
 });
 
-// ../contracts/src/commands.ts
+// packages/contracts/src/commands.ts
 import { z as z12 } from "zod";
 var COMMAND_PROTOCOL_VERSION, CommandIdSchemaZ, CommandOwnerSchemaZ, CommandSourceKindSchemaZ, CommandSourceSchemaZ, CommandSchemaReferencesSchemaZ, CommandConfirmationSchemaZ, CommandDescriptorSchemaZ, CommandArgumentsSchemaZ, CommandInvocationSchemaZ, CommandAvailabilitySchemaZ, APPLICATION_SHELL_COMMAND_IDS;
 var init_commands = __esm({
-  "../contracts/src/commands.ts"() {
+  "packages/contracts/src/commands.ts"() {
     "use strict";
     init_plain_text();
     COMMAND_PROTOCOL_VERSION = /* @__PURE__ */ (() => 1)();
@@ -4021,11 +4021,11 @@ var init_commands = __esm({
   }
 });
 
-// ../contracts/src/experience-identifiers.ts
+// packages/contracts/src/experience-identifiers.ts
 import { z as z13 } from "zod";
 var SEMANTIC_ICON_IDS, SemanticIconIdSchemaZ, PANE_ROLE_IDS, PaneRoleIdSchemaZ;
 var init_experience_identifiers = __esm({
-  "../contracts/src/experience-identifiers.ts"() {
+  "packages/contracts/src/experience-identifiers.ts"() {
     "use strict";
     SEMANTIC_ICON_IDS = /* @__PURE__ */ (() => [
       "home",
@@ -4071,11 +4071,11 @@ var init_experience_identifiers = __esm({
   }
 });
 
-// ../contracts/src/pane-appearance.ts
+// packages/contracts/src/pane-appearance.ts
 import { z as z14 } from "zod";
 var SemanticProductIdSchemaZ, PANE_STRUCTURE_IDS, PaneStructureSchemaZ, AGENT_ACTIVITY_IDS, AgentActivitySchemaZ, CANONICAL_DOMAIN_STATUS_IDS, CanonicalDomainStatusSchemaZ, PANE_ATTENTION_IDS, PaneAttentionSchemaZ, PaneVisualStateV1SchemaZ;
 var init_pane_appearance = __esm({
-  "../contracts/src/pane-appearance.ts"() {
+  "packages/contracts/src/pane-appearance.ts"() {
     "use strict";
     SemanticProductIdSchemaZ = /* @__PURE__ */ (() => z14.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u, "semantic id contains a transport-only character"))();
     PANE_STRUCTURE_IDS = /* @__PURE__ */ (() => ["docked", "floating", "maximized"])();
@@ -4132,7 +4132,7 @@ var init_pane_appearance = __esm({
   }
 });
 
-// ../contracts/src/experience-shell.ts
+// packages/contracts/src/experience-shell.ts
 import { z as z15 } from "zod";
 function deepFreezeData(value) {
   if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value;
@@ -4141,7 +4141,7 @@ function deepFreezeData(value) {
 }
 var PRIMARY_WORKSPACE_MODE_IDS, PrimaryWorkspaceModeIdSchemaZ, DOCK_TOOL_IDS, DockToolIdSchemaZ, PRODUCT_SURFACE_IDS, ProductSurfaceIdSchemaZ, SurfaceKindSchemaZ, ApplicationShellDockModeSchemaZ, SurfaceCommandTemplateSchemaZ, ProductSurfaceDefinitionSchemaZ, modeCommand, dockCommand, CANONICAL_SURFACE_REGISTRY;
 var init_experience_shell = __esm({
-  "../contracts/src/experience-shell.ts"() {
+  "packages/contracts/src/experience-shell.ts"() {
     "use strict";
     init_commands();
     init_experience_identifiers();
@@ -4285,11 +4285,11 @@ var init_experience_shell = __esm({
   }
 });
 
-// ../contracts/src/focus-overlay.ts
+// packages/contracts/src/focus-overlay.ts
 import { z as z16 } from "zod";
 var FocusZoneSchemaZ, SemanticFocusTargetSchemaZ, OverlayKindSchemaZ, SemanticOverlaySchemaZ, FocusOverlayStateV1SchemaZ;
 var init_focus_overlay = __esm({
-  "../contracts/src/focus-overlay.ts"() {
+  "packages/contracts/src/focus-overlay.ts"() {
     "use strict";
     init_experience_shell();
     init_pane_appearance();
@@ -4350,19 +4350,19 @@ var init_focus_overlay = __esm({
   }
 });
 
-// ../contracts/src/client-view-state.ts
+// packages/contracts/src/client-view-state.ts
 import { z as z17 } from "zod";
 var init_client_view_state = __esm({
-  "../contracts/src/client-view-state.ts"() {
+  "packages/contracts/src/client-view-state.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/desktop-daemon-capability-error.ts
+// packages/contracts/src/desktop-daemon-capability-error.ts
 import { z as z18 } from "zod";
 var DesktopDaemonCapabilityErrorCodeSchemaZ, DesktopDaemonCapabilityErrorSchemaZ;
 var init_desktop_daemon_capability_error = __esm({
-  "../contracts/src/desktop-daemon-capability-error.ts"() {
+  "packages/contracts/src/desktop-daemon-capability-error.ts"() {
     "use strict";
     DesktopDaemonCapabilityErrorCodeSchemaZ = /* @__PURE__ */ (() => z18.enum([
       "preview-only",
@@ -4387,11 +4387,11 @@ var init_desktop_daemon_capability_error = __esm({
   }
 });
 
-// ../contracts/src/desktop-workspace-name.ts
+// packages/contracts/src/desktop-workspace-name.ts
 import { z as z19 } from "zod";
 var DesktopWorkspaceNameSchemaZ;
 var init_desktop_workspace_name = __esm({
-  "../contracts/src/desktop-workspace-name.ts"() {
+  "packages/contracts/src/desktop-workspace-name.ts"() {
     "use strict";
     DesktopWorkspaceNameSchemaZ = /* @__PURE__ */ (() => z19.string().trim().min(1).max(160).refine(
       (value) => [...value].every((character) => {
@@ -4403,11 +4403,11 @@ var init_desktop_workspace_name = __esm({
   }
 });
 
-// ../contracts/src/app-window-mutation.ts
+// packages/contracts/src/app-window-mutation.ts
 import { z as z20 } from "zod";
 var AppWindowMutationCommandSchemaZ, AppWindowMutationArgumentsSchemaZ, AppWindowMutationRequestSchemaZ, AppWindowMutationResultSchemaZ;
 var init_app_window_mutation = __esm({
-  "../contracts/src/app-window-mutation.ts"() {
+  "packages/contracts/src/app-window-mutation.ts"() {
     "use strict";
     init_app_window_state();
     init_desktop_workspace_name();
@@ -4465,7 +4465,7 @@ var init_app_window_mutation = __esm({
   }
 });
 
-// ../contracts/src/workspace-config.ts
+// packages/contracts/src/workspace-config.ts
 import { z as z21 } from "zod";
 function validateWorkspaceLayoutTree(root, path2, context) {
   const seen = /* @__PURE__ */ new Map();
@@ -4525,7 +4525,7 @@ function validateWorkspaceLayoutTree(root, path2, context) {
 }
 var NonEmptyStringSchema, ProfileNameSchema, WorkspaceCommandSchemaZ, WorkspaceTerminalPaneSchemaZ, WorkspaceTerminalRowSchemaZ, WorkspaceTerminalConfigSchemaZ, WorkspacePanelKindSchemaZ, WorkspaceLayoutIdSchemaZ, WorkspaceAppLayoutNodeSchemaZ, WorkspaceFullPanelViewSchemaZ, WorkspaceCompositeViewSchemaZ, WorkspaceAppViewSchemaZ, WorkspaceAppConfigSchemaZ, WorkspaceHarnessProfileSchemaZ, WorkspaceAgentRoleSchemaZ, WorkspaceAgentProfileSchemaZ, WorkspaceMissionDefaultsSchemaZ, WorkspaceConfigV1ObjectSchemaZ, WorkspaceConfigV1SchemaZ;
 var init_workspace_config = __esm({
-  "../contracts/src/workspace-config.ts"() {
+  "packages/contracts/src/workspace-config.ts"() {
     "use strict";
     init_ide_config();
     NonEmptyStringSchema = /* @__PURE__ */ (() => z21.string().min(1))();
@@ -4689,7 +4689,7 @@ var init_workspace_config = __esm({
   }
 });
 
-// ../contracts/src/workspace-pane-creation.ts
+// packages/contracts/src/workspace-pane-creation.ts
 import { z as z22 } from "zod";
 function hasControlCharacters(value) {
   return [...value].some((character) => {
@@ -4699,7 +4699,7 @@ function hasControlCharacters(value) {
 }
 var WorkspacePaneCreationReferenceSchemaZ, WorkspacePaneCreationWorkspaceNameSchemaZ, WorkspacePaneDisplayTitleSchemaZ, WorkspacePaneCreationPlacementSchemaZ, WorkspacePaneCreationBaseArgumentsSchemaZ, WorkspaceTerminalCreateArgumentsSchemaZ, WorkspaceAgentCreateArgumentsSchemaZ, WorkspacePaneCreateArgumentsSchemaZ, WorkspacePaneCreateMutationRequestSchemaZ, WorkspacePaneCreatedResourceBaseSchemaZ, WorkspacePaneCreatedResourceSchemaZ, WorkspacePaneCreateMutationResultSchemaZ;
 var init_workspace_pane_creation = __esm({
-  "../contracts/src/workspace-pane-creation.ts"() {
+  "packages/contracts/src/workspace-pane-creation.ts"() {
     "use strict";
     init_desktop_workspace_name();
     init_workspace_config();
@@ -4778,11 +4778,11 @@ var init_workspace_pane_creation = __esm({
   }
 });
 
-// ../contracts/src/chat-actions.ts
+// packages/contracts/src/chat-actions.ts
 import { z as z23 } from "zod";
 var ChatHarnessIdSchemaZ, WorkspaceChatCreateArgumentsSchemaZ, WorkspaceChatCreateResultSchemaZ;
 var init_chat_actions = __esm({
-  "../contracts/src/chat-actions.ts"() {
+  "packages/contracts/src/chat-actions.ts"() {
     "use strict";
     init_semantic_identity();
     init_workspace_pane_creation();
@@ -4825,11 +4825,11 @@ var init_chat_actions = __esm({
   }
 });
 
-// ../contracts/src/workspace-open.ts
+// packages/contracts/src/workspace-open.ts
 import { z as z24 } from "zod";
 var WorkspaceOpenArgumentsSchemaZ, WorkspaceOpenMutationRequestSchemaZ, WorkspaceOpenedResourceSchemaZ, WorkspaceOpenMutationResultSchemaZ;
 var init_workspace_open = __esm({
-  "../contracts/src/workspace-open.ts"() {
+  "packages/contracts/src/workspace-open.ts"() {
     "use strict";
     init_desktop_workspace_name();
     init_pane_appearance();
@@ -4855,11 +4855,11 @@ var init_workspace_open = __esm({
   }
 });
 
-// ../contracts/src/pane-team.ts
+// packages/contracts/src/pane-team.ts
 import { z as z25 } from "zod";
 var PaneTeamMembershipSchemaZ;
 var init_pane_team = __esm({
-  "../contracts/src/pane-team.ts"() {
+  "packages/contracts/src/pane-team.ts"() {
     "use strict";
     PaneTeamMembershipSchemaZ = /* @__PURE__ */ (() => z25.object({
       id: z25.string().regex(/^team\.[a-zA-Z0-9_-]{16,64}$/u),
@@ -4874,14 +4874,14 @@ var init_pane_team = __esm({
   }
 });
 
-// ../contracts/src/daemon-wire.ts
+// packages/contracts/src/daemon-wire.ts
 import { z as z26 } from "zod";
 function isDaemonWireProtocolCompatible(protocolVersion) {
   return protocolVersion === DAEMON_WIRE_PROTOCOL_VERSION;
 }
 var DAEMON_WIRE_PROTOCOL_VERSION, DaemonWireProtocolVersionSchema, DaemonInstanceIdSchema, EnvironmentIdSchema, DaemonInstanceIdentitySchemaZ, DaemonSupervisionIdSchema, CanonicalDaemonReservationSchema, DaemonLogStreamSchema, DaemonSupervisorKindSchema, DaemonProvenanceSchema, TmuxServerProofSchema, CanonicalDaemonInfoSchema, DaemonHealthSchema, DaemonIdentitySchema;
 var init_daemon_wire = __esm({
-  "../contracts/src/daemon-wire.ts"() {
+  "packages/contracts/src/daemon-wire.ts"() {
     "use strict";
     DAEMON_WIRE_PROTOCOL_VERSION = /* @__PURE__ */ (() => 4)();
     DaemonWireProtocolVersionSchema = /* @__PURE__ */ (() => z26.number().int().positive())();
@@ -4956,11 +4956,11 @@ var init_daemon_wire = __esm({
   }
 });
 
-// ../contracts/src/owner-scope-identity.ts
+// packages/contracts/src/owner-scope-identity.ts
 import { z as z27 } from "zod";
 var TmuxServerIdSchemaZ, TmuxServerGenerationSchemaZ, TmuxServerScopeSchemaZ;
 var init_owner_scope_identity = __esm({
-  "../contracts/src/owner-scope-identity.ts"() {
+  "packages/contracts/src/owner-scope-identity.ts"() {
     "use strict";
     TmuxServerIdSchemaZ = /* @__PURE__ */ (() => z27.string().regex(/^tmux-server\.[a-f0-9]{32}$/u))();
     TmuxServerGenerationSchemaZ = /* @__PURE__ */ (() => z27.uuid())();
@@ -4968,11 +4968,11 @@ var init_owner_scope_identity = __esm({
   }
 });
 
-// ../contracts/src/interaction-evidence.ts
+// packages/contracts/src/interaction-evidence.ts
 import { z as z28 } from "zod";
 var uuid, time, authority, NativeInteractionSequenceSchemaZ, NativePaneIdentitySchemaZ, InteractionPaneEndpointSchemaZ, InteractionActorEvidenceSchemaZ, NativeInteractionCursorSchemaZ, command, InteractionObservationEvidenceSchemaZ, InteractionEffectEvidenceSchemaZ, InteractionEvidenceSchemaZ, InteractionObservationGapSchemaZ, InteractionObservationStatusSchemaZ;
 var init_interaction_evidence = __esm({
-  "../contracts/src/interaction-evidence.ts"() {
+  "packages/contracts/src/interaction-evidence.ts"() {
     "use strict";
     init_daemon_wire();
     init_desktop_workspace_name();
@@ -5163,7 +5163,7 @@ var init_interaction_evidence = __esm({
   }
 });
 
-// ../contracts/src/agent-graph-overlay.ts
+// packages/contracts/src/agent-graph-overlay.ts
 import { z as z29 } from "zod";
 function isControlFree(value) {
   return [...value].every((character) => {
@@ -5254,7 +5254,7 @@ function projectAgentGraphOverlay(input) {
 }
 var AGENT_GRAPH_MAX_NODES, AGENT_GRAPH_MAX_EDGES, AGENT_GRAPH_MAX_GROUPS, AGENT_GRAPH_MAX_GROUP_MEMBERS, AGENT_GRAPH_LABEL_MAX_LENGTH, AGENT_GRAPH_GROUP_TOKEN_MIN, AGENT_GRAPH_GROUP_TOKEN_MAX, RESERVED_RECORD_KEYS3, AgentGraphLabelSchemaZ, AgentGraphGroupIdSchemaZ, AgentGraphNodeStatusSchemaZ, AgentGraphStatusSourceSchemaZ, AgentGraphEdgeKindSchemaZ, AgentGraphNodeSchemaZ, AgentGraphEdgeSchemaZ, AgentGraphGroupSchemaZ, AgentGraphOverlayShapeSchemaZ, AgentGraphOverlaySchemaZ, FRESH_STATUS_PRESENTATION, STALE_STATUS_PRESENTATION;
 var init_agent_graph_overlay = __esm({
-  "../contracts/src/agent-graph-overlay.ts"() {
+  "packages/contracts/src/agent-graph-overlay.ts"() {
     "use strict";
     init_app_window_state();
     AGENT_GRAPH_MAX_NODES = /* @__PURE__ */ (() => 256)();
@@ -5392,7 +5392,7 @@ var init_agent_graph_overlay = __esm({
   }
 });
 
-// ../contracts/src/fleet-catalog.ts
+// packages/contracts/src/fleet-catalog.ts
 import { z as z30 } from "zod";
 function isControlFree2(value) {
   return [...value].every((character) => {
@@ -5410,7 +5410,7 @@ function namespacedIdSchema(namespace) {
 }
 var FLEET_CATALOG_RESOURCE_VERSION, FleetCatalogRevisionSchemaZ, FLEET_MAX_SESSIONS, FLEET_MAX_AGENTS_PER_SESSION, FLEET_MAX_TOTAL_AGENTS, FLEET_MAX_PANES_PER_SESSION, FLEET_LABEL_MAX_LENGTH, FLEET_ID_TOKEN_MIN, FLEET_ID_TOKEN_MAX, RESERVED_RECORD_KEYS4, FleetSessionIdSchemaZ, FleetAgentIdSchemaZ, FleetLabelSchemaZ, FleetProjectLabelSchemaZ, FLEET_AGENT_HARNESS_IDS, FleetAgentHarnessSchemaZ, FleetCatalogAgentEntryV1SchemaZ, FleetCatalogSessionEntryV1SchemaZ, FleetCatalogResourceV1SchemaZ;
 var init_fleet_catalog = __esm({
-  "../contracts/src/fleet-catalog.ts"() {
+  "packages/contracts/src/fleet-catalog.ts"() {
     "use strict";
     init_pane_team();
     init_interaction_evidence();
@@ -5498,11 +5498,11 @@ var init_fleet_catalog = __esm({
   }
 });
 
-// ../contracts/src/issue-error.ts
+// packages/contracts/src/issue-error.ts
 import { z as z31 } from "zod";
 var TERMINAL_ISSUE_ERROR_CODES, TerminalIssueErrorCodeSchemaZ, LEGACY_TERMINAL_ISSUE_ERROR_CODES, TerminalIssueErrorCodeCompatSchemaZ, RendererSafeIssueReasonSchemaZ, TerminalIssueErrorSchemaZ, TerminalIssueErrorCompatSchemaZ;
 var init_issue_error = __esm({
-  "../contracts/src/issue-error.ts"() {
+  "packages/contracts/src/issue-error.ts"() {
     "use strict";
     TERMINAL_ISSUE_ERROR_CODES = /* @__PURE__ */ (() => [
       "preview-only",
@@ -5547,7 +5547,7 @@ var init_issue_error = __esm({
   }
 });
 
-// ../contracts/src/terminal-attachments.ts
+// packages/contracts/src/terminal-attachments.ts
 import { z as z32 } from "zod";
 function refuseReadOnlyGeometryOwner(value, ctx) {
   if (value.viewerMode === "read-only" && value.geometryOwnership === "owner") {
@@ -5560,7 +5560,7 @@ function refuseReadOnlyGeometryOwner(value, ctx) {
 }
 var TERMINAL_ATTACHMENT_PROTOCOL_VERSION, TERMINAL_ATTACHMENT_MIN_COLS, TERMINAL_ATTACHMENT_MAX_COLS, TERMINAL_ATTACHMENT_MIN_ROWS, TERMINAL_ATTACHMENT_MAX_ROWS, TerminalAttachmentSemanticTargetSchemaZ, TerminalAttachmentViewerModeSchemaZ, TerminalAttachmentGeometryOwnershipSchemaZ, TerminalAttachmentViewportSchemaZ, TerminalAttachRequestSchemaZ, TERMINAL_ATTACHMENT_ISSUE_PATH, TERMINAL_ATTACHMENT_REDEEM_PATH, TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL, TerminalAttachmentRequestIdSchemaZ, TerminalAttachmentRedemptionTicketSchemaZ, TerminalAttachmentLoopbackWebSocketUrlSchemaZ, TerminalAttachmentIssueDescriptorSchemaZ, TerminalAttachmentIssueErrorSchemaZ, TerminalAttachmentIssueResultSchemaZ, TerminalAttachmentIssueMutationRequestSchemaZ;
 var init_terminal_attachments = __esm({
-  "../contracts/src/terminal-attachments.ts"() {
+  "packages/contracts/src/terminal-attachments.ts"() {
     "use strict";
     init_daemon_wire();
     init_issue_error();
@@ -5628,11 +5628,11 @@ var init_terminal_attachments = __esm({
   }
 });
 
-// ../contracts/src/workspace-open-handoff.ts
+// packages/contracts/src/workspace-open-handoff.ts
 import { z as z33 } from "zod";
 var WorkspaceOperationIdSchemaZ, ProjectSourceZ, LiveSessionSourceZ, HostSelectionSourceZ, WorkspaceOpenPrepareArgumentsSchemaZ, WorkspaceOpenPreparedProofSchemaZ, WorkspaceOpenPreparedResultSchemaZ, WorkspaceOpenDecisionArgumentsSchemaZ, DecisionBaseZ, WorkspaceOpenCommittedResultSchemaZ, WorkspaceOpenCancelledResultSchemaZ;
 var init_workspace_open_handoff = __esm({
-  "../contracts/src/workspace-open-handoff.ts"() {
+  "packages/contracts/src/workspace-open-handoff.ts"() {
     "use strict";
     init_desktop_workspace_name();
     init_fleet_catalog();
@@ -5684,11 +5684,11 @@ var init_workspace_open_handoff = __esm({
   }
 });
 
-// ../contracts/src/workspace-promotion.ts
+// packages/contracts/src/workspace-promotion.ts
 import { z as z34 } from "zod";
 var WorkspacePromoteArgumentsSchemaZ, WorkspacePromoteMutationRequestSchemaZ, WorkspacePromotedResourceSchemaZ, WorkspacePromoteMutationResultSchemaZ;
 var init_workspace_promotion = __esm({
-  "../contracts/src/workspace-promotion.ts"() {
+  "packages/contracts/src/workspace-promotion.ts"() {
     "use strict";
     init_desktop_workspace_name();
     init_fleet_catalog();
@@ -5713,7 +5713,7 @@ var init_workspace_promotion = __esm({
   }
 });
 
-// ../contracts/src/workspace-catalog-resource.ts
+// packages/contracts/src/workspace-catalog-resource.ts
 import { z as z35 } from "zod";
 function projectWorkspaceCatalogV2(daemon, intents, liveSessions2) {
   const observed = new Set(liveSessions2.map(({ sessionName }) => sessionName));
@@ -5741,7 +5741,7 @@ function projectWorkspaceCatalogV3(daemon, intents, liveSessions2) {
 }
 var WORKSPACE_CATALOG_RESOURCE_VERSION, WORKSPACE_CATALOG_RESOURCE_V2_VERSION, WorkspaceCatalogIntentV2SchemaZ, WorkspaceCatalogLiveSessionV2SchemaZ, WorkspaceCatalogResourceV2SchemaZ, WORKSPACE_CATALOG_RESOURCE_V3_VERSION, WorkspaceCatalogLiveSessionIdSchemaZ, WorkspaceCatalogLiveSessionV3SchemaZ, WorkspaceCatalogResourceV3SchemaZ;
 var init_workspace_catalog_resource = __esm({
-  "../contracts/src/workspace-catalog-resource.ts"() {
+  "packages/contracts/src/workspace-catalog-resource.ts"() {
     "use strict";
     init_daemon_wire();
     init_fleet_catalog();
@@ -5800,11 +5800,11 @@ var init_workspace_catalog_resource = __esm({
   }
 });
 
-// ../contracts/src/window-links.ts
+// packages/contracts/src/window-links.ts
 import { z as z36 } from "zod";
 var WINDOW_LINK_MAX_LINKS, WindowLinkIdSchemaZ, WindowLinkRevisionSchemaZ, WindowLinkTargetSchemaZ, WindowLinkObservationSchemaZ, WindowLinkTopologySchemaZ;
 var init_window_links = __esm({
-  "../contracts/src/window-links.ts"() {
+  "packages/contracts/src/window-links.ts"() {
     "use strict";
     init_semantic_identity();
     init_workspace_catalog_resource();
@@ -5860,11 +5860,11 @@ var init_window_links = __esm({
   }
 });
 
-// ../contracts/src/window-split-layout.ts
+// packages/contracts/src/window-split-layout.ts
 import { z as z37 } from "zod";
 var dimension, coordinate, boundary, WindowSplitLayoutResourceSchemaZ, WindowSplitResizeTargetSchemaZ, WindowSplitSuccessorSchemaZ;
 var init_window_split_layout = __esm({
-  "../contracts/src/window-split-layout.ts"() {
+  "packages/contracts/src/window-split-layout.ts"() {
     "use strict";
     init_window_links();
     init_semantic_identity();
@@ -5957,11 +5957,11 @@ var init_window_split_layout = __esm({
   }
 });
 
-// ../contracts/src/interaction-receipts.ts
+// packages/contracts/src/interaction-receipts.ts
 import { z as z38 } from "zod";
 var InteractionOriginSchemaZ, AuthoredInteractionOriginSchemaZ, InteractionOperationKindSchemaZ, InteractionPhaseSchemaZ, InteractionWindowReferenceSchemaZ, InteractionTargetSchemaZ, MutationOutcomeSchemaZ, InteractionSafeSummarySchemaZ, InteractionProofSchemaZ, InteractionReceiptV1SchemaZ, InteractionReceiptV2SchemaZ, InteractionReceiptSchemaZ;
 var init_interaction_receipts = __esm({
-  "../contracts/src/interaction-receipts.ts"() {
+  "packages/contracts/src/interaction-receipts.ts"() {
     "use strict";
     init_window_split_layout();
     init_window_links();
@@ -6395,11 +6395,11 @@ var init_interaction_receipts = __esm({
   }
 });
 
-// ../contracts/src/workspace-multiplexer.ts
+// packages/contracts/src/workspace-multiplexer.ts
 import { z as z39 } from "zod";
 var WorkspaceMultiplexerWindowTargetSchemaZ, WorkspaceSplitDirectionSchemaZ, WorkspaceMultiplexerNameSchemaZ, WorkspaceScopedSchemaZ, WorkspaceWindowSplitArgumentsSchemaZ, WorkspaceWindowKillArgumentsSchemaZ, WorkspacePaneKillArgumentsSchemaZ, WorkspaceSessionKillArgumentsSchemaZ, WorkspaceRenameArgumentsSchemaZ, WorkspacePaneZoomToggleArgumentsSchemaZ, WorkspacePaneSelectArgumentsSchemaZ, WorkspaceWindowLinkSelectArgumentsSchemaZ, WorkspaceWindowLinkUnlinkArgumentsSchemaZ, WorkspacePaneSendArgumentsSchemaZ, WorkspacePaneSwapArgumentsSchemaZ, RESIZE_CELL_MAXIMUM, WorkspaceResizeAxisSchemaZ, WorkspacePaneResizeArgumentsSchemaZ, WorkspaceWindowSplitResizeArgumentsSchemaZ, WorkspaceMultiplexerIntentSchemaZ, WorkspaceMultiplexerMutationRequestSchemaZ, MutationEnvelopeSchemaZ, WorkspaceWindowLinkSelectResultSchemaZ, WorkspaceWindowLinkUnlinkResultSchemaZ, WorkspaceWindowSplitResultSchemaZ, WorkspaceWindowKillResultSchemaZ, WorkspacePaneKillResultSchemaZ, WorkspaceSessionKillResultSchemaZ, WorkspaceRenameResultSchemaZ, WorkspacePaneZoomToggleResultSchemaZ, WorkspacePaneSelectResultSchemaZ, WorkspacePaneSendResultSchemaZ, WorkspacePaneSwapResultSchemaZ, WorkspacePaneResizeResultSchemaZ, WorkspaceWindowSplitResizeResultSchemaZ, WorkspaceMultiplexerMutationResultSchemaZ;
 var init_workspace_multiplexer = __esm({
-  "../contracts/src/workspace-multiplexer.ts"() {
+  "packages/contracts/src/workspace-multiplexer.ts"() {
     "use strict";
     init_window_split_layout();
     init_semantic_identity();
@@ -6674,11 +6674,11 @@ var init_workspace_multiplexer = __esm({
   }
 });
 
-// ../contracts/src/fleet-lifecycle.ts
+// packages/contracts/src/fleet-lifecycle.ts
 import { z as z40 } from "zod";
 var SafeDisplayNameSchemaZ, OwnerPathSchemaZ, WorkspaceSessionCreateArgumentsSchemaZ, WorkspaceSessionCreateResultSchemaZ, FleetAgentMutateArgumentsSchemaZ, FleetAgentMutateResultSchemaZ, AgentCommandSchemaZ, ExistingFleetProvisionTargetSchemaZ, FreshFleetProvisionTargetSchemaZ, FleetAgentProvisionArgumentsSchemaZ, FleetAgentProvisionResultSchemaZ;
 var init_fleet_lifecycle = __esm({
-  "../contracts/src/fleet-lifecycle.ts"() {
+  "packages/contracts/src/fleet-lifecycle.ts"() {
     "use strict";
     init_workspace_catalog_resource();
     init_fleet_catalog();
@@ -6772,14 +6772,14 @@ var init_fleet_lifecycle = __esm({
   }
 });
 
-// ../contracts/src/actions-contract.ts
+// packages/contracts/src/actions-contract.ts
 import { z as z41 } from "zod";
 function isActionName(name) {
   return name in ActionContractsZ;
 }
 var ProjectOpenTerminalInputZ, ProjectOpenTerminalResultZ, ProjectLaunchInputZ, ProjectLaunchResultZ, ProjectStopInputZ, ProjectStopResultZ, ProjectRestartInputZ, ProjectRestartResultZ, ProjectActivateInputZ, ProjectActivateResultZ, TerminalRespawnInputZ, TerminalRespawnResultZ, TerminalStopInputZ, TerminalStopResultZ, ConfigSetInputZ, ConfigResultZ, ConfigAddPaneInputZ, ConfigAddPaneResultZ, ConfigRemovePaneInputZ, ConfigRemovePaneResultZ, ConfigAddRowInputZ, ConfigAddRowResultZ, ConfigEnableTeamInputZ, ConfigEnableTeamResultZ, ConfigDisableTeamInputZ, ConfigDisableTeamResultZ, AppSetRemoteAccessInputZ, AppSetRemoteAccessResultZ, DaemonShutdownInputZ, DaemonShutdownResultZ, DaemonRestartInputZ, DaemonRestartResultZ, WorkspacePaneCreateInputZ, WorkspacePaneCreateResultZ, WorkspaceOpenInputZ, WorkspaceOpenResultZ, WorkspaceOpenPrepareInputZ, WorkspaceOpenPrepareResultZ, WorkspaceOpenCommitInputZ, WorkspaceOpenCommitResultZ, WorkspaceOpenCancelInputZ, WorkspaceOpenCancelResultZ, WorkspacePromoteInputZ, WorkspacePromoteResultZ, AppWindowMutationInputZ, AppWindowMutationResultZ, WorkspaceWindowSplitInputZ, WorkspaceWindowSplitResultZ, WorkspaceWindowKillInputZ, WorkspaceWindowKillResultZ, WorkspacePaneKillInputZ, WorkspacePaneKillResultZ, WorkspaceSessionKillInputZ, WorkspaceSessionKillResultZ, WorkspaceRenameInputZ, WorkspaceRenameResultZ, WorkspacePaneZoomToggleInputZ, WorkspacePaneZoomToggleResultZ, WorkspacePaneSelectInputZ, WorkspacePaneSelectResultZ, WorkspacePaneSendInputZ, WorkspacePaneSendResultZ, WorkspacePaneSwapInputZ, WorkspacePaneSwapResultZ, WorkspacePaneResizeInputZ, WorkspacePaneResizeResultZ, ActionContractsZ, ACTION_NAMES;
 var init_actions_contract = __esm({
-  "../contracts/src/actions-contract.ts"() {
+  "packages/contracts/src/actions-contract.ts"() {
     "use strict";
     init_ide_config();
     init_chat_actions();
@@ -7103,14 +7103,14 @@ var init_actions_contract = __esm({
   }
 });
 
-// ../contracts/src/actions-errors.ts
+// packages/contracts/src/actions-errors.ts
 var init_actions_errors = __esm({
-  "../contracts/src/actions-errors.ts"() {
+  "packages/contracts/src/actions-errors.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/terminals.ts
+// packages/contracts/src/terminals.ts
 import { z as z42 } from "zod";
 async function createScriptTerminalId(args) {
   const scope2 = args.scopeId ?? args.taskId;
@@ -7124,7 +7124,7 @@ async function createScriptTerminalId(args) {
 }
 var terminalKindSchema, terminalCreateRequestSchema, terminalRenameRequestSchema;
 var init_terminals = __esm({
-  "../contracts/src/terminals.ts"() {
+  "packages/contracts/src/terminals.ts"() {
     "use strict";
     terminalKindSchema = /* @__PURE__ */ (() => z42.enum(["shell", "setup", "run", "teardown"]))();
     terminalCreateRequestSchema = /* @__PURE__ */ (() => z42.object({
@@ -7146,11 +7146,11 @@ var init_terminals = __esm({
   }
 });
 
-// ../contracts/src/chat.ts
+// packages/contracts/src/chat.ts
 import { z as z43 } from "zod";
 var CHAT_CONTRACT_VERSION, CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL, CHAT_LANE_FEATURES, CHAT_LANE_MAX_CLIENT_FRAME_BYTES, CHAT_PROMPT_MAX_CHARS, CHAT_LANE_MAX_SUBSCRIPTIONS, CHAT_LANE_MAX_REPLAY_EVENTS, CHAT_LANE_MAX_REPLAY_BYTES, CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS, ID_TEXT, boundedId, seqSchema, ChatIdSchemaZ, PermissionKeySchemaZ, ClientMsgIdSchemaZ, ChatHarnessSchemaZ, ChatCommandSchemaZ, RequestIdSchemaZ, ChatLaneClientFrameSchemaZ, ChatPaneBadgeSchemaZ;
 var init_chat = __esm({
-  "../contracts/src/chat.ts"() {
+  "packages/contracts/src/chat.ts"() {
     "use strict";
     CHAT_CONTRACT_VERSION = /* @__PURE__ */ (() => 1)();
     CHAT_LANE_PATH = /* @__PURE__ */ (() => "/api/v2/chat")();
@@ -7207,11 +7207,11 @@ var init_chat = __esm({
   }
 });
 
-// ../contracts/src/pane-editor-context.ts
+// packages/contracts/src/pane-editor-context.ts
 import { z as z44 } from "zod";
 var PaneEditorContextTargetSchemaZ, DirectorySchema, PaneEditorContextObservationSchemaZ, PaneEditorContextResponseSchemaZ;
 var init_pane_editor_context = __esm({
-  "../contracts/src/pane-editor-context.ts"() {
+  "packages/contracts/src/pane-editor-context.ts"() {
     "use strict";
     init_semantic_identity();
     init_owner_scope_identity();
@@ -7245,7 +7245,7 @@ var init_pane_editor_context = __esm({
   }
 });
 
-// ../contracts/src/pane-reader.ts
+// packages/contracts/src/pane-reader.ts
 import { z as z45 } from "zod";
 function hasControlCharacter(value) {
   for (const character of value) {
@@ -7256,7 +7256,7 @@ function hasControlCharacter(value) {
 }
 var PANE_READER_PAGE_BYTES, PANE_READER_MAX_BYTES, PANE_READER_ASSET_MAX_BYTES, PaneReaderRevisionSchemaZ, PaneReaderPageSchemaZ, PaneReaderRequestSchemaZ, PaneReaderAssetRequestSchemaZ, NameSchema, FolderSchema, Base64Schema, SizeSchema, Named, PaneReaderResponseSchemaZ, PaneReaderAssetMimeSchemaZ, PaneReaderAssetResponseSchemaZ;
 var init_pane_reader = __esm({
-  "../contracts/src/pane-reader.ts"() {
+  "packages/contracts/src/pane-reader.ts"() {
     "use strict";
     init_pane_editor_context();
     PANE_READER_PAGE_BYTES = /* @__PURE__ */ (() => 512 * 1024)();
@@ -7326,11 +7326,11 @@ var init_pane_reader = __esm({
   }
 });
 
-// ../contracts/src/terminal-replica.ts
+// packages/contracts/src/terminal-replica.ts
 import { z as z46 } from "zod";
 var TerminalReplicaColorSchemaZ, TerminalReplicaCellAttributesSchemaZ, TerminalReplicaCellSchemaZ, TerminalReplicaRowSchemaZ, TerminalReplicaCursorSchemaZ, TerminalReplicaModesSchemaZ, TerminalReplicaPlacementSchemaZ, TerminalReplicaSnapshotSchemaZ, TerminalReplicaPatchPayloadSchemaZ, TerminalReplicaTombstonePayloadSchemaZ;
 var init_terminal_replica = __esm({
-  "../contracts/src/terminal-replica.ts"() {
+  "packages/contracts/src/terminal-replica.ts"() {
     "use strict";
     TerminalReplicaColorSchemaZ = /* @__PURE__ */ (() => z46.discriminatedUnion("kind", [
       z46.object({ kind: z46.literal("default") }).strict(),
@@ -7407,11 +7407,11 @@ var init_terminal_replica = __esm({
   }
 });
 
-// ../contracts/src/session-runtime.ts
+// packages/contracts/src/session-runtime.ts
 import { z as z47 } from "zod";
 var SessionRuntimeGenerationSchemaZ, SessionRuntimeClientIdSchemaZ, SessionRuntimeSessionNameSchemaZ, SessionRuntimeControllerLeaseSchemaZ, SessionRuntimeAuthorityKindSchemaZ, SessionRuntimeClientSurfaceSchemaZ, SessionRuntimePresenceStateSchemaZ, SessionRuntimeActivityKindSchemaZ, SESSION_RUNTIME_MAX_TERMINAL_INPUT_TEXT_CHARS, SessionRuntimeTerminalKeyNameSchemaZ, SessionRuntimeTerminalTextInputSchemaZ, SessionRuntimeTerminalKeyInputSchemaZ, SessionRuntimeTerminalBytesInputSchemaZ, SessionRuntimeTerminalInputSchemaZ, SessionRuntimeAuthorityLeaseSchemaZ, SessionRuntimeClientPresenceSchemaZ, SessionRuntimeAuthoritySnapshotSchemaZ, SessionRuntimePaneReadIntentSchemaZ, SESSION_RUNTIME_PANE_READ_MAX_BYTES, SESSION_RUNTIME_PANE_CAPTURE_MAX_BYTES, paneReadResultShape, SessionRuntimePaneReadResultSchemaZ, SessionRuntimeSemanticIntentSchemaZ;
 var init_session_runtime = __esm({
-  "../contracts/src/session-runtime.ts"() {
+  "packages/contracts/src/session-runtime.ts"() {
     "use strict";
     init_daemon_wire();
     init_interaction_receipts();
@@ -7535,11 +7535,11 @@ var init_session_runtime = __esm({
   }
 });
 
-// ../contracts/src/terminal-surfaces.ts
+// packages/contracts/src/terminal-surfaces.ts
 import { z as z48 } from "zod";
 var TERMINAL_SURFACE_MAX_BYTES, TERMINAL_SURFACE_CAPABILITY_VERSION, TERMINAL_SURFACE_MAX_OUTSTANDING, TERMINAL_SURFACE_MAX_CONTROL_BYTES, NonNilUuid, Sequence, TerminalSurfaceAuditTokenSchemaZ, scope, TerminalSurfaceWatchSchemaZ, TerminalSurfaceAvailableSchemaZ, TerminalSurfaceReceiverSchemaZ, TerminalSurfacePeerSchemaZ, TerminalSurfacePlacementSchemaZ, TerminalSurfaceOfferSchemaZ, TerminalSurfaceRetiredSchemaZ, TerminalSurfaceFallbackSchemaZ;
 var init_terminal_surfaces = __esm({
-  "../contracts/src/terminal-surfaces.ts"() {
+  "packages/contracts/src/terminal-surfaces.ts"() {
     "use strict";
     init_semantic_identity();
     init_session_runtime();
@@ -7619,11 +7619,11 @@ var init_terminal_surfaces = __esm({
   }
 });
 
-// ../contracts/src/causal-cell.ts
+// packages/contracts/src/causal-cell.ts
 import { z as z49 } from "zod";
 var CAUSAL_CELL_CAPABILITY_V1, CausalCellCapabilitySchemaZ, CanonicalStateHashSchemaZ, CanonicalRevisionSchemaZ, GridExtentSchemaZ, GridCoordinateSchemaZ, CausalCellGeometryV1SchemaZ, CausalCellBindingShape, CausalCellProbeV1SchemaZ, CausalCellProofV1SchemaZ, CausalCellFailureReasonV1SchemaZ, CausalCellChangedCoordinateV1SchemaZ, CausalCellStructuralDiffV1SchemaZ, CausalCellFailureV1SchemaZ;
 var init_causal_cell = __esm({
-  "../contracts/src/causal-cell.ts"() {
+  "packages/contracts/src/causal-cell.ts"() {
     "use strict";
     init_session_runtime();
     init_semantic_identity();
@@ -7748,11 +7748,11 @@ var init_causal_cell = __esm({
   }
 });
 
-// ../contracts/src/terminal-delivery.ts
+// packages/contracts/src/terminal-delivery.ts
 import { z as z50 } from "zod";
 var STOCK_CAPTURE_TAB_UNAVAILABLE, TERMINAL_DELIVERY_BINARY_CAPABILITY_VERSION, TERMINAL_DELIVERY_BINARY_LOCAL_CAPABILITY_VERSION, TERMINAL_DELIVERY_PROTOCOL_VERSION, TERMINAL_DELIVERY_PARTIAL_HISTORY_CAPABILITY_VERSION, TERMINAL_DELIVERY_HISTORY_TAIL_ROWS, TERMINAL_DELIVERY_PIPELINING_CAPABILITY_VERSION, TERMINAL_DELIVERY_MAX_PIPELINED, TERMINAL_DELIVERY_HISTORY_CHUNK_MAX_ROWS, TERMINAL_DELIVERY_MAX_OFFERED_VERSIONS, TERMINAL_DELIVERY_CHUNK_BYTES, TERMINAL_DELIVERY_PATCH_TO_SEED_BYTES, TERMINAL_DELIVERY_MAX_REPRESENTATION_BYTES, TerminalDeliveryEncodingSchemaZ, TerminalDeliveryOfferSchemaZ, TerminalDeliveryNegotiatedSchemaZ, TerminalDeliveryNegotiationResultSchemaZ, TERMINAL_HISTORY_EMPTY_DIGEST, TerminalDeliveryHistoryCommitmentSchemaZ, DeliveryAddressSchemaZ, TerminalDeliveryEnvelopeSchemaZ, TerminalDeliveryFaultSchemaZ, TerminalDeliveryAckSchemaZ, TerminalDeliveryNackSchemaZ, TerminalDeliveryHistoryRequestSchemaZ, TerminalDeliveryVisibilitySchemaZ, TERMINAL_DELIVERY_MAX_WARM_PANES, TERMINAL_DELIVERY_WARM_CADENCE_MS, TerminalDeliveryScrollSchemaZ, TerminalDeliveryPatchPayloadSchemaZ, TerminalSemanticDeliveryPayloadSchemaZ, TerminalSemanticHistoryPayloadSchemaZ;
 var init_terminal_delivery = __esm({
-  "../contracts/src/terminal-delivery.ts"() {
+  "packages/contracts/src/terminal-delivery.ts"() {
     "use strict";
     init_causal_cell();
     init_semantic_identity();
@@ -7990,11 +7990,11 @@ var init_terminal_delivery = __esm({
   }
 });
 
-// ../contracts/src/terminal-projection.ts
+// packages/contracts/src/terminal-projection.ts
 import { z as z51 } from "zod";
 var TERMINAL_PROJECTION_CAPABILITY_VERSION, TERMINAL_PROJECTION_LOCAL_CAPABILITY_VERSION, Hash, Revision, TerminalDeferredHistorySchemaZ, ProjectionModes, TerminalProjectionSnapshotSchemaZ, TerminalProjectionPatchSchemaZ, TerminalProjectionPayloadSchemaZ, Address, Proof, TerminalProjectionEnvelopeSchemaZ, TerminalProjectionReceiptSchemaZ, TerminalProjectionMaterializeSchemaZ;
 var init_terminal_projection = __esm({
-  "../contracts/src/terminal-projection.ts"() {
+  "packages/contracts/src/terminal-projection.ts"() {
     "use strict";
     init_terminal_replica();
     init_semantic_identity();
@@ -8101,7 +8101,7 @@ var init_terminal_projection = __esm({
   }
 });
 
-// ../contracts/src/tmux-server-scope.ts
+// packages/contracts/src/tmux-server-scope.ts
 var tmux_server_scope_exports = {};
 __export(tmux_server_scope_exports, {
   TMUX_SERVERS_API_PATH: () => TMUX_SERVERS_API_PATH,
@@ -8158,7 +8158,7 @@ function base64DecodedLength(data) {
 }
 var descriptorShape, TmuxServerDescriptorSchemaZ, TMUX_SERVERS_API_PATH, TmuxServersResourceSchemaZ, TmuxServerSessionTargetSchemaZ, TmuxServerWindowTargetSchemaZ, TmuxServerPaneTargetSchemaZ, TmuxServerSessionsResourceSchemaZ, TMUX_SERVER_SESSION_FAVICON_MAX_BYTES, TmuxServerSessionFaviconMimeSchemaZ, TmuxServerSessionFaviconSchemaZ, TmuxServerSessionsResourceV2SchemaZ, TmuxServerSessionsResourceV3SchemaZ, TmuxServerRegistrationRequestSchemaZ;
 var init_tmux_server_scope = __esm({
-  "../contracts/src/tmux-server-scope.ts"() {
+  "packages/contracts/src/tmux-server-scope.ts"() {
     "use strict";
     init_semantic_identity();
     init_workspace_catalog_resource();
@@ -8270,7 +8270,7 @@ var init_tmux_server_scope = __esm({
   }
 });
 
-// ../contracts/src/terminal-graphics.ts
+// packages/contracts/src/terminal-graphics.ts
 import { z as z53 } from "zod";
 function encodeTerminalGraphicsBinary(header, bytes2) {
   const parsed = TerminalGraphicsBinaryHeaderSchemaZ.parse(header);
@@ -8286,7 +8286,7 @@ function encodeTerminalGraphicsBinary(header, bytes2) {
 }
 var TERMINAL_GRAPHICS_CAPABILITY_VERSION, TERMINAL_GRAPHICS_BINARY_CAPABILITY_VERSION, TERMINAL_GRAPHICS_COMPRESSED_CAPABILITY_VERSION, TERMINAL_GRAPHICS_COMPRESSED_LOCAL_CAPABILITY_VERSION, TERMINAL_GRAPHICS_LOCAL_CAPABILITY_VERSION, TERMINAL_GRAPHICS_ZLIB_CAPABILITY_VERSION, TERMINAL_GRAPHICS_CELL_PIXELS_CAPABILITY_VERSION, TERMINAL_GRAPHICS_PRECISE_PIXELS_CAPABILITY_VERSION, TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES, TERMINAL_GRAPHICS_MAX_IMAGE_BYTES, TERMINAL_GRAPHICS_LEGACY_MAX_IMAGE_BYTES, TERMINAL_GRAPHICS_MAX_IMAGES, TERMINAL_GRAPHICS_MAX_PLACEMENTS, TERMINAL_GRAPHICS_MAX_REQUEST_DIGESTS, TerminalGraphicsDigestSchemaZ, TerminalGraphicsFormatSchemaZ, Dimension, Cells, CellIndex, TerminalGraphicsImageSchemaZ, TerminalGraphicsPlacementSchemaZ, TerminalGraphicsStateSchemaZ, TerminalGraphicsBlobSchemaZ, TERMINAL_GRAPHICS_BINARY_HEADER_BYTES, TerminalGraphicsBinaryHeaderSchemaZ;
 var init_terminal_graphics = __esm({
-  "../contracts/src/terminal-graphics.ts"() {
+  "packages/contracts/src/terminal-graphics.ts"() {
     "use strict";
     init_semantic_identity();
     TERMINAL_GRAPHICS_CAPABILITY_VERSION = /* @__PURE__ */ (() => 101)();
@@ -8363,14 +8363,14 @@ var init_terminal_graphics = __esm({
   }
 });
 
-// ../contracts/src/pane-stream.ts
+// packages/contracts/src/pane-stream.ts
 import { z as z54 } from "zod";
 function paneHeldCloseReason(hold) {
   return `pane-held:${Math.max(1, Math.ceil(hold.retryInMs))}:${hold.why}`;
 }
 var PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1, PaneStreamDiagnosticCapabilitySchemaZ, PANE_STREAM_PROTOCOL_VERSION, PANE_STREAM_ISSUE_PATH, PANE_STREAM_REDEEM_PATH, PANE_STREAM_WEBSOCKET_SUBPROTOCOL, PANE_STREAM_MAX_PANES, PANE_STREAM_MAX_WINDOWS, PANE_STREAM_MAX_OUTPUT_BYTES, PANE_STREAM_MAX_OUTPUT_BASE64_CHARS, PANE_STREAM_MAX_SEED_BYTES, PANE_STREAM_MAX_SEED_BASE64_CHARS, PANE_STREAM_MAX_HELD_DELTAS, PANE_STREAM_MAX_LAYOUT_PANES, PANE_STREAM_MAX_GRID_CELLS, PANE_STREAM_MAX_INPUT_SEQUENCE, PaneStreamSemanticPaneIdSchemaZ, PaneStreamViewerModeSchemaZ, PaneSetSchemaZ, PaneStreamResumeCursorSchemaZ, PaneStreamManyPaneSelectionSchemaZ, PaneStreamLeaseRequestSchemaZ, PANE_STREAM_PANE_HELD_CLOSE_CODE, PaneStreamRedemptionTicketSchemaZ, PaneStreamLoopbackWebSocketUrlSchemaZ, PaneStreamIssueDescriptorSchemaZ, PaneStreamIssueErrorSchemaZ, PaneStreamIssueResultSchemaZ, PaneStreamIssueMutationRequestSchemaZ, BoundedIdentitySchemaZ, PaneStreamRedeemFrameSchemaZ, PANE_STREAM_INPUT_LIFETIME_CAPABILITY_VERSION, PANE_STREAM_INPUT_BYTES_CAPABILITY_VERSION, PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION, PANE_STREAM_READER_CAPABILITY_VERSION, PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION, PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION, PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION, PaneStreamInputLifetimeSchemaZ, PaneStreamInputFrameMetadataShape, PaneStreamInputFrameSchemaZ, PaneStreamConsumedFrameSchemaZ, PaneStreamTerminalDeliveryAckFrameSchemaZ, PaneStreamTerminalProjectionReceiptFrameSchemaZ, PaneStreamTerminalProjectionMaterializeFrameSchemaZ, PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ, PaneStreamTerminalDeliveryNackFrameSchemaZ, PaneStreamTerminalDeliveryVisibilityFrameSchemaZ, PaneStreamSemanticIntentFrameSchemaZ, PaneStreamViewportFrameSchemaZ, PaneStreamAuthorityRequestIdSchemaZ, PaneStreamAuthorityGenerationSchemaZ, PaneStreamPresenceFrameSchemaZ, PaneStreamActivityFrameSchemaZ, PaneStreamAuthorityRequestFrameSchemaZ, PaneStreamAuthorityReleaseFrameSchemaZ, SharedMonotonicMicrosSchemaZ, PaneStreamClockProbeFrameSchemaZ, PaneStreamTerminalGraphicsRequestFrameSchemaZ, PaneStreamTerminalGraphicsLocalReleaseFrameSchemaZ, PaneStreamTerminalCellPixelsFrameSchemaZ, PaneStreamClientFrameSchemaZ, Base64SchemaZ, ServerSeqSchemaZ, GridCellSchemaZ, CellCoordinateSchemaZ, PaneStreamReadyFrameSchemaZ, PaneStreamSeedBatchFrameSchemaZ, PaneStreamOutputFrameSchemaZ, PaneStreamCursorFrameSchemaZ, BoundedDisplayNameSchemaZ, PaneDisplayNameSourceSchemaZ, PaneStreamLayoutFrameSchemaZ, PaneStreamLayoutSnapshotV1FrameSchemaZ, PaneStreamLayoutSnapshotV2FrameSchemaZ, PaneStreamLayoutSnapshotFrameSchemaZ, PaneStreamFlowFrameSchemaZ, PaneStreamTopologyFrameSchemaZ, PaneStreamClosedFrameSchemaZ, PaneStreamInputAckFrameSchemaZ, PaneStreamClockProbeAckFrameSchemaZ, PaneStreamCausalCellProofFrameSchemaZ, PaneStreamCausalCellFailureFrameSchemaZ, PaneStreamTerminalDeliveryReadyFrameSchemaZ, PaneStreamTerminalDeliveryEnvelopeFrameSchemaZ, PaneStreamTerminalProjectionEnvelopeFrameSchemaZ, PaneStreamTerminalDeliveryChunkFrameSchemaZ, PaneStreamTerminalDeliveryFaultFrameSchemaZ, PANE_STREAM_PANE_FAULT_REASONS, PANE_STREAM_PANE_FAULT_MAX_RETRY_MS, PaneStreamPaneFaultFrameSchemaZ, PaneStreamTerminalGraphicsFrameSchemaZ, PaneStreamTerminalGraphicsBlobFrameSchemaZ, PaneStreamTerminalGraphicsLocalFrameSchemaZ, PaneStreamSemanticIntentAckFrameSchemaZ, PaneStreamViewportAckFrameSchemaZ, PaneStreamAuthoritySnapshotFrameSchemaZ, PaneStreamAuthorityReceiptFrameSchemaZ, PaneStreamErrorFrameCodeSchemaZ, PaneStreamErrorFrameSchemaZ, PaneStreamServerFrameSchemaZ;
 var init_pane_stream = __esm({
-  "../contracts/src/pane-stream.ts"() {
+  "packages/contracts/src/pane-stream.ts"() {
     "use strict";
     init_chat();
     init_pane_reader();
@@ -9046,11 +9046,11 @@ var init_pane_stream = __esm({
   }
 });
 
-// ../contracts/src/remote-bridge.ts
+// packages/contracts/src/remote-bridge.ts
 import { z as z55 } from "zod";
 var REMOTE_BRIDGE_PATH, REMOTE_BRIDGE_SUBPROTOCOL, REMOTE_BRIDGE_VERSION, REMOTE_BRIDGE_FEATURES, REMOTE_CLIPBOARD_MAX_BYTES, REMOTE_BRIDGE_MAX_CLIENT_FRAME_BYTES, RemoteBridgeHelloSchemaZ, RemoteBridgeClientFrameSchemaZ;
 var init_remote_bridge = __esm({
-  "../contracts/src/remote-bridge.ts"() {
+  "packages/contracts/src/remote-bridge.ts"() {
     "use strict";
     REMOTE_BRIDGE_PATH = /* @__PURE__ */ (() => "/api/v2/bridge")();
     REMOTE_BRIDGE_SUBPROTOCOL = /* @__PURE__ */ (() => "tmux-ide-bridge-v1")();
@@ -9063,7 +9063,7 @@ var init_remote_bridge = __esm({
   }
 });
 
-// ../contracts/src/port-forward.ts
+// packages/contracts/src/port-forward.ts
 import { z as z56 } from "zod";
 function parseForwardPort(raw) {
   if (raw == null || !/^[1-9][0-9]{0,4}$/.test(raw)) return null;
@@ -9072,7 +9072,7 @@ function parseForwardPort(raw) {
 }
 var PORT_FORWARD_PATH, PORT_FORWARD_SUBPROTOCOL, PORT_FORWARD_VERSION, PORT_FORWARD_MAX_CONNECTIONS, PORT_FORWARD_MAX_NEW_PER_SECOND, PORT_FORWARD_DIAL_TIMEOUT_MS, PORT_FORWARD_MAX_FRAME_BYTES;
 var init_port_forward = __esm({
-  "../contracts/src/port-forward.ts"() {
+  "packages/contracts/src/port-forward.ts"() {
     "use strict";
     PORT_FORWARD_PATH = /* @__PURE__ */ (() => "/api/v2/port")();
     PORT_FORWARD_SUBPROTOCOL = /* @__PURE__ */ (() => "tmux-ide-port-v1")();
@@ -9084,11 +9084,11 @@ var init_port_forward = __esm({
   }
 });
 
-// ../contracts/src/uploads.ts
+// packages/contracts/src/uploads.ts
 import { z as z57 } from "zod";
 var UPLOADS_PATH, UPLOADS_VERSION, UPLOAD_MAX_BYTES, UPLOAD_EXTENSION_HEADER, UPLOAD_EXTENSION_PATTERN;
 var init_uploads = __esm({
-  "../contracts/src/uploads.ts"() {
+  "packages/contracts/src/uploads.ts"() {
     "use strict";
     UPLOADS_PATH = /* @__PURE__ */ (() => "/api/v2/uploads")();
     UPLOADS_VERSION = /* @__PURE__ */ (() => 1)();
@@ -9098,11 +9098,11 @@ var init_uploads = __esm({
   }
 });
 
-// ../contracts/src/control.ts
+// packages/contracts/src/control.ts
 import { z as z58 } from "zod";
 var CONTROL_PROTOCOL_VERSION, controlIdSchema, agentStatusSchema, controlRequestSchema, controlErrorSchema, controlResponseSchema, controlEventSchema, agentsParamsSchema, sendParamsSchema, CONTROL_WAIT_MAX_TIMEOUT_MS, waitTimeoutSchema, waitParamsSchema, spawnPlacementSchema, spawnParamsSchema, restartAgentParamsSchema, stopAgentParamsSchema, explainParamsSchema;
 var init_control = __esm({
-  "../contracts/src/control.ts"() {
+  "packages/contracts/src/control.ts"() {
     "use strict";
     CONTROL_PROTOCOL_VERSION = /* @__PURE__ */ (() => 1)();
     controlIdSchema = /* @__PURE__ */ (() => z58.union([z58.string(), z58.number()]))();
@@ -9194,11 +9194,11 @@ var init_control = __esm({
   }
 });
 
-// ../contracts/src/command-catalog.ts
+// packages/contracts/src/command-catalog.ts
 import { z as z59 } from "zod";
 var COMMAND_CATALOG_VERSION, CommandParamTypeSchemaZ, CommandParamNameSchemaZ, CommandChoiceSchemaZ, CommandParamSchemaZ, CommandCatalogEntrySchemaZ, CommandInvocationContextSchemaZ, CommandArgValueSchemaZ, CommandInvokeRequestSchemaZ, CommandParamOptionsRequestSchemaZ;
 var init_command_catalog = __esm({
-  "../contracts/src/command-catalog.ts"() {
+  "packages/contracts/src/command-catalog.ts"() {
     "use strict";
     init_plain_text();
     init_commands();
@@ -9251,11 +9251,11 @@ var init_command_catalog = __esm({
   }
 });
 
-// ../contracts/src/desktop-missions.ts
+// packages/contracts/src/desktop-missions.ts
 import { z as z60 } from "zod";
 var DESKTOP_MISSION_MAX_VISIBLE, DESKTOP_MISSION_MAX_HISTORY, DESKTOP_MISSION_MAX_ACTIVITY, TimestampSchemaZ3, BoundedReasonSchemaZ, DesktopMissionProofSummarySchemaZ, DesktopMissionLatestAttemptSchemaZ, DesktopMissionSummarySchemaZ, DesktopMissionHistorySummarySchemaZ, DesktopMissionActivityEventSchemaZ, DesktopMissionCountsSchemaZ, DesktopMissionWorkspacePayloadSchemaZ, DesktopMissionWorkspaceResourceSchemaZ;
 var init_desktop_missions = __esm({
-  "../contracts/src/desktop-missions.ts"() {
+  "packages/contracts/src/desktop-missions.ts"() {
     "use strict";
     init_domain();
     init_mission_projections();
@@ -9363,7 +9363,7 @@ var init_desktop_missions = __esm({
   }
 });
 
-// ../contracts/src/visual-tokens.ts
+// packages/contracts/src/visual-tokens.ts
 import { z as z61 } from "zod";
 function mixSrgbColors(left, right, rightWeight) {
   const weight = Math.max(0, Math.min(1, rightWeight));
@@ -9393,7 +9393,7 @@ function readableForeground(background, dark, light) {
 }
 var VISUAL_THEME_VERSION, RendererNeutralColorSchemaZ, RhythmValueSchemaZ, RatioValueSchemaZ, DurationValueSchemaZ, ElevationValueSchemaZ, TypographyValueSchemaZ, MotionEasingSchemaZ, WindowActivityValueSchemaZ, SurfacesSchemaZ, TextSchemaZ, BordersSchemaZ, StatusToneSchemaZ, SelectionSchemaZ, DensitySchemaZ, ShapeSchemaZ, ElevationSchemaZ, MotionSchemaZ, TypographySchemaZ, FocusSchemaZ, WindowActivitySchemaZ, VisualTokenOverridesV1SchemaZ, ThemeIdSchemaZ, ThemeNameSchemaZ, ThemeAppearanceSchemaZ, VisualThemeDocumentV1SchemaZ, ThemeAccessibilityPreferencesSchemaZ;
 var init_visual_tokens = __esm({
-  "../contracts/src/visual-tokens.ts"() {
+  "packages/contracts/src/visual-tokens.ts"() {
     "use strict";
     VISUAL_THEME_VERSION = /* @__PURE__ */ (() => 1)();
     RendererNeutralColorSchemaZ = /* @__PURE__ */ (() => z61.object({
@@ -9528,11 +9528,11 @@ var init_visual_tokens = __esm({
   }
 });
 
-// ../contracts/src/cohesion-fixture.ts
+// packages/contracts/src/cohesion-fixture.ts
 import { z as z62 } from "zod";
 var COHESION_FIXTURE_VERSION, LabelSchemaZ, OptionalLabelSchemaZ, ReadinessSchemaZ, SessionSidebarItemSchemaZ, AgentSidebarItemSchemaZ, PaneActionSchemaZ, PaneFixtureSchemaZ, DockToolDataSchemaZ, DockToolFixtureSchemaZ, ConnectionRecoverySchemaZ, CohesionFixtureV1SchemaZ;
 var init_cohesion_fixture = __esm({
-  "../contracts/src/cohesion-fixture.ts"() {
+  "packages/contracts/src/cohesion-fixture.ts"() {
     "use strict";
     init_pane_team();
     init_commands();
@@ -9794,7 +9794,7 @@ var init_cohesion_fixture = __esm({
   }
 });
 
-// ../contracts/src/application-shell.ts
+// packages/contracts/src/application-shell.ts
 import { z as z63 } from "zod";
 function refineUniqueAgentPaneIds(agents, ctx, pathPrefix) {
   const paneIds = /* @__PURE__ */ new Set();
@@ -9906,7 +9906,7 @@ function projectApplicationShellV1(input) {
 }
 var APPLICATION_SHELL_PROJECTION_VERSION, TerminalResourceUnavailableReasonSchemaZ, TerminalWindowResourceIdSchemaZ, TerminalResourceAttachabilitySchemaZ, ApplicationShellTerminalResourceSchemaZ, ApplicationShellTerminalInventorySchemaZ, ApplicationShellProjectionInputV1Fields, ApplicationShellProjectionInputV1WireSchemaZ, ApplicationShellProjectionInputV1SchemaZ, ApplicationShellProjectionInputV2SchemaZ, ApplicationShellProjectionInputV3SchemaZ, WorkspaceFixtureSchemaZ, ApplicationShellSurfaceProjectionSchemaZ, ApplicationShellProjectionV1SchemaZ;
 var init_application_shell = __esm({
-  "../contracts/src/application-shell.ts"() {
+  "packages/contracts/src/application-shell.ts"() {
     "use strict";
     init_interaction_evidence();
     init_desktop_missions();
@@ -10203,7 +10203,7 @@ var init_application_shell = __esm({
   }
 });
 
-// ../contracts/src/startup-readiness.ts
+// packages/contracts/src/startup-readiness.ts
 import { z as z64 } from "zod";
 function buildStartupReadinessLadder(verdicts, observedAt) {
   const rungs = [];
@@ -10236,7 +10236,7 @@ function buildStartupReadinessLadder(verdicts, observedAt) {
 }
 var STARTUP_READINESS_RESOURCE_VERSION, STARTUP_READINESS_RUNG_ORDER;
 var init_startup_readiness = __esm({
-  "../contracts/src/startup-readiness.ts"() {
+  "packages/contracts/src/startup-readiness.ts"() {
     "use strict";
     STARTUP_READINESS_RESOURCE_VERSION = /* @__PURE__ */ (() => 1)();
     STARTUP_READINESS_RUNG_ORDER = /* @__PURE__ */ (() => [
@@ -10249,11 +10249,11 @@ var init_startup_readiness = __esm({
   }
 });
 
-// ../contracts/src/application-shell-resource.ts
+// packages/contracts/src/application-shell-resource.ts
 import { z as z65 } from "zod";
 var APPLICATION_SHELL_RESOURCE_V1_VERSION, APPLICATION_SHELL_RESOURCE_V2_VERSION, APPLICATION_SHELL_RESOURCE_V3_VERSION;
 var init_application_shell_resource = __esm({
-  "../contracts/src/application-shell-resource.ts"() {
+  "packages/contracts/src/application-shell-resource.ts"() {
     "use strict";
     APPLICATION_SHELL_RESOURCE_V1_VERSION = /* @__PURE__ */ (() => 1)();
     APPLICATION_SHELL_RESOURCE_V2_VERSION = /* @__PURE__ */ (() => 2)();
@@ -10261,14 +10261,14 @@ var init_application_shell_resource = __esm({
   }
 });
 
-// ../contracts/src/workspace-resource-identity.ts
+// packages/contracts/src/workspace-resource-identity.ts
 import { z as z66 } from "zod";
 function opaqueIdentity(prefix) {
   return z66.string().max(prefix.length + 64).regex(new RegExp(`^${prefix.replace(".", "\\.")}[A-Za-z0-9_-]{16,64}$`, "u")).refine((value) => !RESERVED_RECORD_KEYS5.has(value), "reserved record key is not allowed");
 }
 var RESERVED_RECORD_KEYS5, WorkspaceResourceWorkspaceNameSchemaZ, WorkspaceFileResourceIdSchemaZ, WorkspaceChangeResourceIdSchemaZ, WorkspaceFilesRevisionSchemaZ, WorkspaceChangesRevisionSchemaZ, WorkspaceResourceNameSchemaZ, WorkspaceRelativeDisplayPathSchemaZ;
 var init_workspace_resource_identity = __esm({
-  "../contracts/src/workspace-resource-identity.ts"() {
+  "packages/contracts/src/workspace-resource-identity.ts"() {
     "use strict";
     RESERVED_RECORD_KEYS5 = /* @__PURE__ */ (() => /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]))();
     WorkspaceResourceWorkspaceNameSchemaZ = /* @__PURE__ */ (() => z66.string().trim().min(1).max(160).refine(
@@ -10302,11 +10302,11 @@ var init_workspace_resource_identity = __esm({
   }
 });
 
-// ../contracts/src/workspace-files-resource.ts
+// packages/contracts/src/workspace-files-resource.ts
 import { z as z67 } from "zod";
 var WORKSPACE_FILES_CATALOG_RESOURCE_VERSION, WORKSPACE_FILE_PREVIEW_RESOURCE_VERSION, WORKSPACE_FILES_CATALOG_MAX_ENTRIES, WORKSPACE_FILES_MAX_BREADCRUMBS, WORKSPACE_FILE_PREVIEW_MAX_CHARACTERS, WORKSPACE_FILE_PREVIEW_MAX_LINES, WorkspaceFileGitStatusSchemaZ, WorkspaceFileEntryKindSchemaZ, WorkspaceFileEntrySchemaZ, WorkspaceFileBreadcrumbSchemaZ, WorkspaceFilesCatalogReadySchemaZ, WorkspaceFilesCatalogUnavailableReasonSchemaZ, WorkspaceFilesCatalogUnavailableSchemaZ, WorkspaceFilesCatalogResourceV1SchemaZ, WorkspaceFilesCatalogEnvelopeV1SchemaZ, WorkspaceFilePreviewBase, WorkspaceFilePreviewReadySchemaZ, WorkspaceFilePreviewBinarySchemaZ, WorkspaceFilePreviewTooLargeSchemaZ, WorkspaceFilePreviewUnavailableReasonSchemaZ, WorkspaceFilePreviewUnavailableSchemaZ, WorkspaceFilePreviewResourceV1SchemaZ, WorkspaceFilePreviewEnvelopeV1SchemaZ;
 var init_workspace_files_resource = __esm({
-  "../contracts/src/workspace-files-resource.ts"() {
+  "packages/contracts/src/workspace-files-resource.ts"() {
     "use strict";
     init_daemon_wire();
     init_workspace_resource_identity();
@@ -10568,11 +10568,11 @@ var init_workspace_files_resource = __esm({
   }
 });
 
-// ../contracts/src/workspace-changes-resource.ts
+// packages/contracts/src/workspace-changes-resource.ts
 import { z as z68 } from "zod";
 var WORKSPACE_CHANGES_CATALOG_RESOURCE_VERSION, WORKSPACE_CHANGE_DIFF_RESOURCE_VERSION, WORKSPACE_CHANGES_CATALOG_MAX_ENTRIES, WORKSPACE_CHANGE_MAX_LINE_DELTA, WORKSPACE_CHANGE_BRANCH_MAX_LENGTH, WORKSPACE_CHANGE_DIFF_MAX_HUNKS, WORKSPACE_CHANGE_DIFF_MAX_LINES, WORKSPACE_CHANGE_DIFF_MAX_LINE_LENGTH, WorkspaceChangeGroupSchemaZ, WorkspaceChangeStatusSchemaZ, DiffCountSchemaZ, WorkspaceChangeEntrySchemaZ, WorkspaceChangesCatalogReadySchemaZ, WorkspaceChangesCatalogUnavailableReasonSchemaZ, WorkspaceChangesCatalogUnavailableSchemaZ, WorkspaceChangesCatalogResourceV1SchemaZ, WorkspaceChangesCatalogEnvelopeV1SchemaZ, WorkspaceDiffLineKindSchemaZ, WorkspaceDiffLineSchemaZ, WorkspaceDiffHunkSchemaZ, WorkspaceChangeDiffBase, WorkspaceChangeDiffReadySchemaZ, WorkspaceChangeDiffBinarySchemaZ, WorkspaceChangeDiffTooLargeSchemaZ, WorkspaceChangeDiffUnavailableReasonSchemaZ, WorkspaceChangeDiffUnavailableSchemaZ, WorkspaceChangeDiffResourceV1SchemaZ, WorkspaceChangeDiffEnvelopeV1SchemaZ;
 var init_workspace_changes_resource = __esm({
-  "../contracts/src/workspace-changes-resource.ts"() {
+  "packages/contracts/src/workspace-changes-resource.ts"() {
     "use strict";
     init_daemon_wire();
     init_workspace_resource_identity();
@@ -10926,11 +10926,11 @@ var init_workspace_changes_resource = __esm({
   }
 });
 
-// ../contracts/src/workspace-missions-resource.ts
+// packages/contracts/src/workspace-missions-resource.ts
 import { z as z69 } from "zod";
 var WORKSPACE_MISSIONS_RESOURCE_VERSION, WorkspaceMissionsResourceV1SchemaZ, WorkspaceMissionsEnvelopeV1SchemaZ;
 var init_workspace_missions_resource = __esm({
-  "../contracts/src/workspace-missions-resource.ts"() {
+  "packages/contracts/src/workspace-missions-resource.ts"() {
     "use strict";
     init_agent_graph_overlay();
     init_desktop_missions();
@@ -10950,11 +10950,11 @@ var init_workspace_missions_resource = __esm({
   }
 });
 
-// ../contracts/src/daemon-resources.ts
+// packages/contracts/src/daemon-resources.ts
 import { z as z70 } from "zod";
 var DaemonSessionOverviewSchemaZ, DaemonPaneInfoSchemaZ, DaemonProjectResponseSchemaZ, DaemonWorkspaceSchemaZ, DaemonRegisteredProjectSchemaZ;
 var init_daemon_resources = __esm({
-  "../contracts/src/daemon-resources.ts"() {
+  "packages/contracts/src/daemon-resources.ts"() {
     "use strict";
     init_domain();
     init_workspace();
@@ -10981,7 +10981,7 @@ var init_daemon_resources = __esm({
   }
 });
 
-// ../contracts/src/saved-machines.ts
+// packages/contracts/src/saved-machines.ts
 var saved_machines_exports = {};
 __export(saved_machines_exports, {
   LOCAL_MACHINE_ID: () => LOCAL_MACHINE_ID,
@@ -10994,7 +10994,7 @@ __export(saved_machines_exports, {
 import { z as z71 } from "zod";
 var LOCAL_MACHINE_ID, MAX_SAVED_MACHINES, SavedMachineIdSchema, SshTargetSchema, SavedMachineSchema, SavedMachineRegistrySchema, SavedMachineMutationSchema;
 var init_saved_machines = __esm({
-  "../contracts/src/saved-machines.ts"() {
+  "packages/contracts/src/saved-machines.ts"() {
     "use strict";
     LOCAL_MACHINE_ID = /* @__PURE__ */ (() => "local")();
     MAX_SAVED_MACHINES = /* @__PURE__ */ (() => 64)();
@@ -11047,11 +11047,11 @@ var init_saved_machines = __esm({
   }
 });
 
-// ../contracts/src/daemon-events.ts
+// packages/contracts/src/daemon-events.ts
 import { z as z72 } from "zod";
 var SessionNamesSchemaZ, DaemonEventResourceInterestSchemaZ, DaemonEventResourceInterestsSchemaZ, DaemonEventSubscribeFrameSchemaZ, DaemonEventUnsubscribeFrameSchemaZ, DaemonEventPingFrameSchemaZ, DaemonEventClientFrameSchemaZ, DaemonSessionSnapshotSchemaZ, DaemonEventHelloFrameSchemaZ, DaemonEventSnapshotFrameSchemaZ, DaemonEventSessionsChangedFrameSchemaZ, DaemonEventProjectsChangedFrameSchemaZ, DaemonEventInitOutputFrameSchemaZ, DaemonEventInitErrorFrameSchemaZ, DaemonEventPongFrameSchemaZ, DaemonEventActionCompleteFrameSchemaZ, DaemonEventConfigChangedFrameSchemaZ, DaemonEventTerminalsChangedFrameSchemaZ, DaemonEventResourceKindSchemaZ, DaemonEventResourceChangedFrameSchemaZ, DaemonEventResourceObservedFrameSchemaZ, DaemonEventResourceInterestsAckFrameSchemaZ, DaemonEventSnapshotRequiredFrameSchemaZ, DaemonEventAgentStatusChangedFrameSchemaZ, DaemonEventFleetChangedFrameSchemaZ, DaemonEventAgentTurnCompletedFrameSchemaZ, DaemonEventWorkspacePromotionCompletedFrameSchemaZ, DaemonEventWorkspaceAddedFrameSchemaZ, DaemonEventWorkspaceRemovedFrameSchemaZ, DAEMON_EVENTS_PUSH_HEADER, DaemonEventPushGrantSchemaZ, PushReadStartSchemaZ, FleetCatalogFaviconDigestSchemaZ, FleetCatalogSessionRowSchemaZ, FLEET_CATALOG_PUSH_MAX_SERVERS, FLEET_CATALOG_PUSH_MAX_SESSIONS, FLEET_CATALOG_PUSH_MAX_BYTES, FleetCatalogPushSchemaZ, DaemonEventFleetCatalogFrameSchemaZ, PushedAgentSchemaZ, AGENTS_PUSH_MAX_AGENTS, DaemonEventAgentsChangedFrameSchemaZ, DaemonEventMachinesRegistryFrameSchemaZ, DaemonEventProtocolErrorCodeSchemaZ, DaemonEventProtocolErrorFrameSchemaZ, DaemonEventServerFrameSchemaZ;
 var init_daemon_events = __esm({
-  "../contracts/src/daemon-events.ts"() {
+  "packages/contracts/src/daemon-events.ts"() {
     "use strict";
     init_daemon_resources();
     init_daemon_wire();
@@ -11300,11 +11300,11 @@ var init_daemon_events = __esm({
   }
 });
 
-// ../contracts/src/desktop-host.ts
+// packages/contracts/src/desktop-host.ts
 import { z as z73 } from "zod";
 var DesktopDaemonCapabilitiesResultSchemaZ;
 var init_desktop_host = __esm({
-  "../contracts/src/desktop-host.ts"() {
+  "packages/contracts/src/desktop-host.ts"() {
     "use strict";
     init_desktop_daemon_capability_error();
     init_daemon_wire();
@@ -11323,19 +11323,19 @@ var init_desktop_host = __esm({
   }
 });
 
-// ../contracts/src/multiplexer-verbs.ts
+// packages/contracts/src/multiplexer-verbs.ts
 import { z as z74 } from "zod";
 var init_multiplexer_verbs = __esm({
-  "../contracts/src/multiplexer-verbs.ts"() {
+  "packages/contracts/src/multiplexer-verbs.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/widget-asset.ts
+// packages/contracts/src/widget-asset.ts
 import { z as z75 } from "zod";
 var WidgetAssetIdSchemaZ, WIDGET_ASSET_MEDIA_TYPES, WidgetAssetMediaTypeSchemaZ;
 var init_widget_asset = __esm({
-  "../contracts/src/widget-asset.ts"() {
+  "packages/contracts/src/widget-asset.ts"() {
     "use strict";
     WidgetAssetIdSchemaZ = /* @__PURE__ */ (() => z75.string().regex(/^[0-9a-f]{64}$/u))();
     WIDGET_ASSET_MEDIA_TYPES = /* @__PURE__ */ (() => [
@@ -11350,15 +11350,15 @@ var init_widget_asset = __esm({
   }
 });
 
-// ../contracts/src/daemon-resource-request.ts
+// packages/contracts/src/daemon-resource-request.ts
 import { z as z76 } from "zod";
 var init_daemon_resource_request = __esm({
-  "../contracts/src/daemon-resource-request.ts"() {
+  "packages/contracts/src/daemon-resource-request.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/terminal-graphics-compressed.ts
+// packages/contracts/src/terminal-graphics-compressed.ts
 import { z as z77 } from "zod";
 function encodeTerminalGraphicsCompressed(header, bytes2) {
   const parsed = TerminalGraphicsCompressedHeaderSchemaZ.parse(header);
@@ -11374,7 +11374,7 @@ function encodeTerminalGraphicsCompressed(header, bytes2) {
 }
 var TerminalGraphicsCompressedHeaderSchemaZ;
 var init_terminal_graphics_compressed = __esm({
-  "../contracts/src/terminal-graphics-compressed.ts"() {
+  "packages/contracts/src/terminal-graphics-compressed.ts"() {
     "use strict";
     init_terminal_graphics();
     TerminalGraphicsCompressedHeaderSchemaZ = /* @__PURE__ */ (() => TerminalGraphicsBinaryHeaderSchemaZ.extend({
@@ -11387,11 +11387,11 @@ var init_terminal_graphics_compressed = __esm({
   }
 });
 
-// ../contracts/src/terminal-runtime-inventory.ts
+// packages/contracts/src/terminal-runtime-inventory.ts
 import { z as z78 } from "zod";
 var TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION, TERMINAL_RUNTIME_INVENTORY_MAX_PANES, TerminalRuntimeInventoryProjectionV1SchemaZ, TerminalRuntimeInventoryWindowSchemaZ, TerminalRuntimeInventoryProjectionV2SchemaZ;
 var init_terminal_runtime_inventory = __esm({
-  "../contracts/src/terminal-runtime-inventory.ts"() {
+  "packages/contracts/src/terminal-runtime-inventory.ts"() {
     "use strict";
     init_desktop_workspace_name();
     init_terminal_attachments();
@@ -11449,25 +11449,25 @@ var init_terminal_runtime_inventory = __esm({
   }
 });
 
-// ../contracts/src/workspace-files-tree.ts
+// packages/contracts/src/workspace-files-tree.ts
 var init_workspace_files_tree = __esm({
-  "../contracts/src/workspace-files-tree.ts"() {
+  "packages/contracts/src/workspace-files-tree.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/workspace-changes-view.ts
+// packages/contracts/src/workspace-changes-view.ts
 var init_workspace_changes_view = __esm({
-  "../contracts/src/workspace-changes-view.ts"() {
+  "packages/contracts/src/workspace-changes-view.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/interaction-journal.ts
+// packages/contracts/src/interaction-journal.ts
 import { z as z79 } from "zod";
 var InteractionEvidenceRecordSchemaZ, InteractionJournalEntrySchemaZ;
 var init_interaction_journal = __esm({
-  "../contracts/src/interaction-journal.ts"() {
+  "packages/contracts/src/interaction-journal.ts"() {
     "use strict";
     init_interaction_evidence();
     init_interaction_receipts();
@@ -11486,29 +11486,29 @@ var init_interaction_journal = __esm({
   }
 });
 
-// ../contracts/src/visual-recipes.ts
+// packages/contracts/src/visual-recipes.ts
 var init_visual_recipes = __esm({
-  "../contracts/src/visual-recipes.ts"() {
+  "packages/contracts/src/visual-recipes.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/fleet-agent-graph.ts
+// packages/contracts/src/fleet-agent-graph.ts
 var init_fleet_agent_graph = __esm({
-  "../contracts/src/fleet-agent-graph.ts"() {
+  "packages/contracts/src/fleet-agent-graph.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/desktop-update.ts
+// packages/contracts/src/desktop-update.ts
 import { z as z80 } from "zod";
 var init_desktop_update = __esm({
-  "../contracts/src/desktop-update.ts"() {
+  "packages/contracts/src/desktop-update.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/pane-widget-marker.ts
+// packages/contracts/src/pane-widget-marker.ts
 function widgetMarkerDigest(id2, payload) {
   const subject = `${WIDGET_MARKER_SENTINEL}:${id2}:${payload}`;
   let hash = 2166136261;
@@ -11592,7 +11592,7 @@ function detectWidgetMarkerFromReplicaRows(rows) {
 }
 var WIDGET_MARKER_SENTINEL, WIDGET_MARKER_CONCEAL_PREFIX, WIDGET_MARKER_CONCEAL_SUFFIX, WIDGET_MARKER_MAX_PAYLOAD_CHARACTERS, WIDGET_ID_PATTERN, BASE64URL_PATTERN, DIGEST_PATTERN, EMPTY_PAYLOAD, WidgetMarkerTooLargeError;
 var init_pane_widget_marker = __esm({
-  "../contracts/src/pane-widget-marker.ts"() {
+  "packages/contracts/src/pane-widget-marker.ts"() {
     "use strict";
     WIDGET_MARKER_SENTINEL = /* @__PURE__ */ (() => "TMUXIDE-WIDGET/1")();
     WIDGET_MARKER_CONCEAL_PREFIX = /* @__PURE__ */ (() => "\x1B[8m")();
@@ -11615,11 +11615,11 @@ var init_pane_widget_marker = __esm({
   }
 });
 
-// ../contracts/src/rich-card-widget.ts
+// packages/contracts/src/rich-card-widget.ts
 import { z as z81 } from "zod";
 var RichCardToneSchemaZ, RichCardItemSchemaZ, RichCardWidgetArgsSchemaZ;
 var init_rich_card_widget = __esm({
-  "../contracts/src/rich-card-widget.ts"() {
+  "packages/contracts/src/rich-card-widget.ts"() {
     "use strict";
     RichCardToneSchemaZ = /* @__PURE__ */ (() => z81.enum(["neutral", "info", "success", "warning", "danger"]))();
     RichCardItemSchemaZ = /* @__PURE__ */ (() => z81.discriminatedUnion("type", [
@@ -11656,31 +11656,31 @@ var init_rich_card_widget = __esm({
   }
 });
 
-// ../contracts/src/pane-widget-descriptor.ts
+// packages/contracts/src/pane-widget-descriptor.ts
 import { z as z82 } from "zod";
 var init_pane_widget_descriptor = __esm({
-  "../contracts/src/pane-widget-descriptor.ts"() {
+  "packages/contracts/src/pane-widget-descriptor.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/performance-qualification.ts
+// packages/contracts/src/performance-qualification.ts
 import { z as z83 } from "zod";
 var init_performance_qualification = __esm({
-  "../contracts/src/performance-qualification.ts"() {
+  "packages/contracts/src/performance-qualification.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/performance-metrics.ts
+// packages/contracts/src/performance-metrics.ts
 import { z as z84 } from "zod";
 var init_performance_metrics = __esm({
-  "../contracts/src/performance-metrics.ts"() {
+  "packages/contracts/src/performance-metrics.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/shared-monotonic-clock.ts
+// packages/contracts/src/shared-monotonic-clock.ts
 function sharedMonotonicMicros() {
   const processLike = globalThis.process;
   const now = processLike?.hrtime?.bigint?.();
@@ -11691,18 +11691,18 @@ function sharedMonotonicMicros() {
   return micros;
 }
 var init_shared_monotonic_clock = __esm({
-  "../contracts/src/shared-monotonic-clock.ts"() {
+  "packages/contracts/src/shared-monotonic-clock.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/visual-theme-presets.ts
+// packages/contracts/src/visual-theme-presets.ts
 function findVisualThemePreset(id2) {
   return typeof id2 === "string" ? VISUAL_THEME_PRESETS.find((p) => p.id === id2) : void 0;
 }
 var palettes, VISUAL_THEME_PRESETS;
 var init_visual_theme_presets = __esm({
-  "../contracts/src/visual-theme-presets.ts"() {
+  "packages/contracts/src/visual-theme-presets.ts"() {
     "use strict";
     init_visual_tokens();
     palettes = /* @__PURE__ */ (() => ({
@@ -12216,19 +12216,19 @@ var init_visual_theme_presets = __esm({
   }
 });
 
-// ../contracts/src/semantic-icons.ts
+// packages/contracts/src/semantic-icons.ts
 import { z as z85 } from "zod";
 var init_semantic_icons = __esm({
-  "../contracts/src/semantic-icons.ts"() {
+  "packages/contracts/src/semantic-icons.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/workspace-admission.ts
+// packages/contracts/src/workspace-admission.ts
 import { z as z86 } from "zod";
 var WorkspaceAdmissionSnapshotSchemaZ;
 var init_workspace_admission = __esm({
-  "../contracts/src/workspace-admission.ts"() {
+  "packages/contracts/src/workspace-admission.ts"() {
     "use strict";
     WorkspaceAdmissionSnapshotSchemaZ = /* @__PURE__ */ (() => z86.object({
       pending: z86.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
@@ -12242,11 +12242,11 @@ var init_workspace_admission = __esm({
   }
 });
 
-// ../contracts/src/tmux-server-interaction-events.ts
+// packages/contracts/src/tmux-server-interaction-events.ts
 import { z as z87 } from "zod";
 var TMUX_INTERACTION_BATCH_LIMIT, cursor, TmuxInteractionCursorSchemaZ, base, TmuxServerInteractionEventSchemaZ;
 var init_tmux_server_interaction_events = __esm({
-  "../contracts/src/tmux-server-interaction-events.ts"() {
+  "packages/contracts/src/tmux-server-interaction-events.ts"() {
     "use strict";
     init_tmux_server_scope();
     init_interaction_evidence();
@@ -12301,11 +12301,11 @@ var init_tmux_server_interaction_events = __esm({
   }
 });
 
-// ../contracts/src/automation-operations.ts
+// packages/contracts/src/automation-operations.ts
 import { z as z88 } from "zod";
 var AUTOMATION_API_PATH, AUTOMATION_INPUT_MAX_BYTES, AutomationOperationHandleSchemaZ, AutomationPaneEndpointSchemaZ, endpoints, AutomationOperationIntentSchemaZ, AutomationReserveRequestSchemaZ, AutomationExecuteRequestSchemaZ, AutomationOperationSummarySchemaZ, AutomationOperationStatusSchemaZ, displayLabel, AutomationPanesResponseSchemaZ, AutomationReserveResponseSchemaZ, readContent, AutomationExecuteResponseSchemaZ, statusEnvelope, AutomationStatusResponseSchemaZ, AutomationErrorResponseSchemaZ;
 var init_automation_operations = __esm({
-  "../contracts/src/automation-operations.ts"() {
+  "packages/contracts/src/automation-operations.ts"() {
     "use strict";
     init_interaction_evidence();
     AUTOMATION_API_PATH = /* @__PURE__ */ (() => "/api/v1/automation")();
@@ -12423,11 +12423,11 @@ var init_automation_operations = __esm({
   }
 });
 
-// ../contracts/src/native-interaction-journal.ts
+// packages/contracts/src/native-interaction-journal.ts
 import { z as z89 } from "zod";
 var NativeJournalUint64SchemaZ, positive, NATIVE_JOURNAL_COVERAGE, NativeJournalCapabilitySchemaZ, NativeJournalRecordSchemaZ, NativeJournalBatchSchemaZ, NativeJournalResetSchemaZ, NativeJournalReadSchemaZ, NativeJournalCursorSchemaZ, NativeJournalIdentitySchemaZ;
 var init_native_interaction_journal = __esm({
-  "../contracts/src/native-interaction-journal.ts"() {
+  "packages/contracts/src/native-interaction-journal.ts"() {
     "use strict";
     NativeJournalUint64SchemaZ = /* @__PURE__ */ (() => z89.string().regex(/^(0|[1-9][0-9]{0,19})$/u).refine(
       (value) => /^(0|[1-9][0-9]{0,19})$/u.test(value) && BigInt(value) <= 18446744073709551615n,
@@ -12513,11 +12513,11 @@ var init_native_interaction_journal = __esm({
   }
 });
 
-// ../contracts/src/native-operation-identity.ts
+// packages/contracts/src/native-operation-identity.ts
 import { z as z90 } from "zod";
 var positive2, NativeOperationIdentitySchemaZ;
 var init_native_operation_identity = __esm({
-  "../contracts/src/native-operation-identity.ts"() {
+  "packages/contracts/src/native-operation-identity.ts"() {
     "use strict";
     init_native_interaction_journal();
     positive2 = /* @__PURE__ */ (() => NativeJournalUint64SchemaZ.refine((value) => value !== "0"))();
@@ -12532,18 +12532,18 @@ var init_native_operation_identity = __esm({
   }
 });
 
-// ../contracts/src/visual-terminal-palette.ts
+// packages/contracts/src/visual-terminal-palette.ts
 var init_visual_terminal_palette = __esm({
-  "../contracts/src/visual-terminal-palette.ts"() {
+  "packages/contracts/src/visual-terminal-palette.ts"() {
     "use strict";
   }
 });
 
-// ../contracts/src/native-browser.ts
+// packages/contracts/src/native-browser.ts
 import { z as z91 } from "zod";
 var text, identity, NativeBrowserStateSchemaZ, NativeBrowserCommandSchemaZ;
 var init_native_browser = __esm({
-  "../contracts/src/native-browser.ts"() {
+  "packages/contracts/src/native-browser.ts"() {
     "use strict";
     text = (limit) => z91.string().max(limit).refine((value) => !/[\x00-\x1f\x7f]/u.test(value));
     identity = /* @__PURE__ */ (() => ({
@@ -12573,11 +12573,11 @@ var init_native_browser = __esm({
   }
 });
 
-// ../contracts/src/tmux-agent-open.ts
+// packages/contracts/src/tmux-agent-open.ts
 import { z as z92 } from "zod";
 var TmuxAgentOpenRequestSchemaZ, TmuxAgentOpenResponseSchemaZ;
 var init_tmux_agent_open = __esm({
-  "../contracts/src/tmux-agent-open.ts"() {
+  "packages/contracts/src/tmux-agent-open.ts"() {
     "use strict";
     init_pane_appearance();
     init_fleet_catalog();
@@ -12599,11 +12599,11 @@ var init_tmux_agent_open = __esm({
   }
 });
 
-// ../contracts/src/tmux-server-diagnostics.ts
+// packages/contracts/src/tmux-server-diagnostics.ts
 import { z as z93 } from "zod";
 var TmuxServerVersionSchemaZ, TmuxServerDiagnosticsSchemaZ;
 var init_tmux_server_diagnostics = __esm({
-  "../contracts/src/tmux-server-diagnostics.ts"() {
+  "packages/contracts/src/tmux-server-diagnostics.ts"() {
     "use strict";
     init_tmux_server_scope();
     TmuxServerVersionSchemaZ = /* @__PURE__ */ (() => z93.string().max(32).regex(/^[0-9]+\.[0-9]+[a-z]?$/u))();
@@ -12615,11 +12615,11 @@ var init_tmux_server_diagnostics = __esm({
   }
 });
 
-// ../contracts/src/terminal-history-anchor.ts
+// packages/contracts/src/terminal-history-anchor.ts
 import { z as z94 } from "zod";
 var HistoryAnchorProofSchemaZ, HistoryAnchorIdentitySchemaZ, HistoryAnchorRequestSchemaZ, HistoryAnchorResultSchemaZ, HistoryAnchorResponseSchemaZ;
 var init_terminal_history_anchor = __esm({
-  "../contracts/src/terminal-history-anchor.ts"() {
+  "packages/contracts/src/terminal-history-anchor.ts"() {
     "use strict";
     init_workspace_state();
     init_semantic_identity();
@@ -12670,7 +12670,7 @@ var init_terminal_history_anchor = __esm({
   }
 });
 
-// ../contracts/src/terminal-delivery-binary-chunk.ts
+// packages/contracts/src/terminal-delivery-binary-chunk.ts
 import { z as z95 } from "zod";
 function encodeTerminalDeliveryBinaryChunk(header, bytes2) {
   const parsed = TerminalDeliveryBinaryChunkHeaderSchemaZ.parse(header);
@@ -12686,7 +12686,7 @@ function encodeTerminalDeliveryBinaryChunk(header, bytes2) {
 }
 var TerminalDeliveryBinaryChunkHeaderSchemaZ;
 var init_terminal_delivery_binary_chunk = __esm({
-  "../contracts/src/terminal-delivery-binary-chunk.ts"() {
+  "packages/contracts/src/terminal-delivery-binary-chunk.ts"() {
     "use strict";
     init_semantic_identity();
     init_terminal_delivery();
@@ -12698,13 +12698,13 @@ var init_terminal_delivery_binary_chunk = __esm({
   }
 });
 
-// ../contracts/src/websocket-heartbeat.ts
+// packages/contracts/src/websocket-heartbeat.ts
 function formatWebSocketHeartbeatHeader(policy) {
   return `interval-ms=${policy.intervalMs}, missed-limit=${policy.missedLimit}`;
 }
 var WEBSOCKET_HEARTBEAT_HEADER, WEBSOCKET_HEARTBEAT_INTERVAL_MS, WEBSOCKET_HEARTBEAT_MISSED_LIMIT, WEBSOCKET_HEARTBEAT_MIN_INTERVAL_MS, WEBSOCKET_HEARTBEAT_MAX_INTERVAL_MS;
 var init_websocket_heartbeat = __esm({
-  "../contracts/src/websocket-heartbeat.ts"() {
+  "packages/contracts/src/websocket-heartbeat.ts"() {
     "use strict";
     WEBSOCKET_HEARTBEAT_HEADER = /* @__PURE__ */ (() => "x-tmux-ide-heartbeat")();
     WEBSOCKET_HEARTBEAT_INTERVAL_MS = /* @__PURE__ */ (() => 1e4)();
@@ -12714,9 +12714,9 @@ var init_websocket_heartbeat = __esm({
   }
 });
 
-// ../contracts/src/index.ts
+// packages/contracts/src/index.ts
 var init_src2 = __esm({
-  "../contracts/src/index.ts"() {
+  "packages/contracts/src/index.ts"() {
     "use strict";
     init_auth();
     init_hq();
@@ -12824,7 +12824,7 @@ var init_src2 = __esm({
   }
 });
 
-// src/lib/legacy-theme-compat.ts
+// packages/daemon/src/lib/legacy-theme-compat.ts
 function legacyThemeOverrideProvenance(explicitIds = /* @__PURE__ */ new Set()) {
   return Object.freeze(
     Object.fromEntries(LEGACY_THEME_OVERRIDE_IDS.map((id2) => [id2, explicitIds.has(id2)]))
@@ -12832,7 +12832,7 @@ function legacyThemeOverrideProvenance(explicitIds = /* @__PURE__ */ new Set()) 
 }
 var LEGACY_THEME_OVERRIDE_IDS, LEGACY_THEME_OVERRIDE_PROVENANCE;
 var init_legacy_theme_compat = __esm({
-  "src/lib/legacy-theme-compat.ts"() {
+  "packages/daemon/src/lib/legacy-theme-compat.ts"() {
     "use strict";
     LEGACY_THEME_OVERRIDE_IDS = [
       "accent",
@@ -12852,7 +12852,7 @@ var init_legacy_theme_compat = __esm({
   }
 });
 
-// src/lib/app-config.ts
+// packages/daemon/src/lib/app-config.ts
 var app_config_exports = {};
 __export(app_config_exports, {
   DEFAULT_APP_CONFIG: () => DEFAULT_APP_CONFIG,
@@ -13055,7 +13055,7 @@ function updateAppConfig(patch) {
 }
 var DEFAULT_APP_CONFIG, DEFAULT_THEME, DEFAULT_KEYS, cached, cachedPath;
 var init_app_config = __esm({
-  "src/lib/app-config.ts"() {
+  "packages/daemon/src/lib/app-config.ts"() {
     "use strict";
     init_runtime_namespace();
     init_src2();
@@ -13107,7 +13107,7 @@ var init_app_config = __esm({
   }
 });
 
-// src/lib/manifest-pack.ts
+// packages/daemon/src/lib/manifest-pack.ts
 var manifest_pack_exports = {};
 __export(manifest_pack_exports, {
   MANIFEST_PACK_ASSET: () => MANIFEST_PACK_ASSET,
@@ -13240,7 +13240,7 @@ async function maybeRefreshManifestPack() {
 }
 var MANIFEST_PACK_SCHEMA, MANIFEST_PACK_ASSET, MANIFEST_PACK_URL_ENV;
 var init_manifest_pack = __esm({
-  "src/lib/manifest-pack.ts"() {
+  "packages/daemon/src/lib/manifest-pack.ts"() {
     "use strict";
     init_runtime_namespace();
     init_manifest_loader();
@@ -13253,7 +13253,7 @@ var init_manifest_pack = __esm({
   }
 });
 
-// src/lib/update-check.ts
+// packages/daemon/src/lib/update-check.ts
 var update_check_exports = {};
 __export(update_check_exports, {
   CHECK_INTERVAL_MS: () => CHECK_INTERVAL_MS,
@@ -13439,7 +13439,7 @@ function markUpdateNotified(version, scope2 = {}) {
 }
 var REGISTRY_URL, CHECK_INTERVAL_MS, compareSemver;
 var init_update_check = __esm({
-  "src/lib/update-check.ts"() {
+  "packages/daemon/src/lib/update-check.ts"() {
     "use strict";
     init_runtime_namespace();
     init_runtime_namespace();
@@ -13450,7 +13450,7 @@ var init_update_check = __esm({
   }
 });
 
-// src/lib/tui-binary.ts
+// packages/daemon/src/lib/tui-binary.ts
 var tui_binary_exports = {};
 __export(tui_binary_exports, {
   MAX_TUI_BINARY_BYTES: () => MAX_TUI_BINARY_BYTES,
@@ -13793,7 +13793,7 @@ async function downloadTuiBinary(opts = {}) {
 }
 var RELEASE_REPO, MIN_TUI_BINARY_BYTES, MAX_TUI_COMPRESSED_BYTES, MAX_TUI_BINARY_BYTES, TUI_DOWNLOAD_STALL_TIMEOUT_MS, TUI_DOWNLOAD_TOTAL_TIMEOUT_MS, TUI_DOWNLOAD_MAX_ATTEMPTS, TUI_DOWNLOAD_RETRY_DELAY_MS, MAX_CHECKSUM_MANIFEST_BYTES, TUI_DOWNLOAD_LOCK_NOTICE_MS, TUI_DOWNLOAD_LOCK_MARGIN_MS, SUPPORTED, PermanentDownloadError;
 var init_tui_binary = __esm({
-  "src/lib/tui-binary.ts"() {
+  "packages/daemon/src/lib/tui-binary.ts"() {
     "use strict";
     init_runtime_namespace();
     init_private_operation_lock();
@@ -13819,7 +13819,7 @@ var init_tui_binary = __esm({
   }
 });
 
-// src/tui/compiled.ts
+// packages/daemon/src/tui/compiled.ts
 import { existsSync as existsSync6, mkdirSync as mkdirSync7 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { dirname as dirname12, join as join13, resolve as resolve7, sep as sep4 } from "node:path";
@@ -13954,7 +13954,7 @@ function ensureCompiledTuiRuntimeDir(home = homedir3()) {
 }
 var __dirname, BINARY_RELS;
 var init_compiled = __esm({
-  "src/tui/compiled.ts"() {
+  "packages/daemon/src/tui/compiled.ts"() {
     "use strict";
     init_development_build();
     init_runtime_namespace();
@@ -13970,10 +13970,10 @@ var init_compiled = __esm({
   }
 });
 
-// src/lib/errors.ts
+// packages/daemon/src/lib/errors.ts
 var IdeError, ConfigError, DaemonStartupError, DaemonShutdownError;
 var init_errors2 = __esm({
-  "src/lib/errors.ts"() {
+  "packages/daemon/src/lib/errors.ts"() {
     "use strict";
     init_src();
     IdeError = class extends Error {
@@ -14017,7 +14017,7 @@ var init_errors2 = __esm({
   }
 });
 
-// src/lib/output.ts
+// packages/daemon/src/lib/output.ts
 function printLayout(config2) {
   const INNER = 40;
   const rows = config2.rows ?? [];
@@ -14076,13 +14076,13 @@ function printCommandError(error, { json: json3 = false } = {}) {
   process.exit(error.exitCode ?? 1);
 }
 var init_output = __esm({
-  "src/lib/output.ts"() {
+  "packages/daemon/src/lib/output.ts"() {
     "use strict";
     init_errors2();
   }
 });
 
-// src/lib/state-home.ts
+// packages/daemon/src/lib/state-home.ts
 var state_home_exports = {};
 __export(state_home_exports, {
   stateHome: () => stateHome
@@ -14091,13 +14091,13 @@ function stateHome() {
   return resolveRuntimeNamespace().stateHome;
 }
 var init_state_home = __esm({
-  "src/lib/state-home.ts"() {
+  "packages/daemon/src/lib/state-home.ts"() {
     "use strict";
     init_runtime_namespace();
   }
 });
 
-// src/lib/invocation-directory.ts
+// packages/daemon/src/lib/invocation-directory.ts
 import { homedir as homedir4 } from "node:os";
 function invocationDirectory(io = {
   cwd: () => process.cwd(),
@@ -14111,12 +14111,12 @@ function invocationDirectory(io = {
   }
 }
 var init_invocation_directory = __esm({
-  "src/lib/invocation-directory.ts"() {
+  "packages/daemon/src/lib/invocation-directory.ts"() {
     "use strict";
   }
 });
 
-// src/tui/mirror/hosted.ts
+// packages/daemon/src/tui/mirror/hosted.ts
 function wantsHostedApp(input) {
   if (input.hostedEnv) return false;
   return input.flagDetachable || input.flagHosted || input.configDetachable;
@@ -14202,7 +14202,7 @@ function hostedPutAwayBindingState(rootBindings) {
 }
 var APP_HOST_SESSION, HOSTED_ENV, HOSTED_PUT_AWAY_KEY, HOST_RESIZE_HOOKS, HOSTED_PUT_AWAY_LISTING_COMMAND;
 var init_hosted = __esm({
-  "src/tui/mirror/hosted.ts"() {
+  "packages/daemon/src/tui/mirror/hosted.ts"() {
     "use strict";
     init_runtime_namespace();
     APP_HOST_SESSION = "_tmux-ide-app";
@@ -14217,11 +14217,11 @@ var init_hosted = __esm({
   }
 });
 
-// src/plugins/protocol.ts
+// packages/daemon/src/plugins/protocol.ts
 import { z as z96 } from "zod";
 var PLUGIN_API_VERSION, PLUGIN_HOST_PROTOCOL_VERSION, PLUGIN_NAME_PATTERN, PluginNameSchemaZ, INIT_PLUGIN_NAME, RUN_STATE_NAME, RESERVED_PLUGIN_NAMES, PluginLimitsSchemaZ, DEFAULT_PLUGIN_LIMITS, PluginSpecSchemaZ, HOST_CALL_METHODS, HostCommandSchemaZ, LogLevelSchemaZ, TripKindSchemaZ, HostEventSchemaZ, MAX_PROTOCOL_LINE_BYTES;
 var init_protocol = __esm({
-  "src/plugins/protocol.ts"() {
+  "packages/daemon/src/plugins/protocol.ts"() {
     "use strict";
     PLUGIN_API_VERSION = "1.0";
     PLUGIN_HOST_PROTOCOL_VERSION = 1;
@@ -14407,7 +14407,7 @@ var init_protocol = __esm({
   }
 });
 
-// src/plugins/consent.ts
+// packages/daemon/src/plugins/consent.ts
 import { createHash as createHash6 } from "node:crypto";
 import {
   lstatSync as lstatSync9,
@@ -14490,7 +14490,7 @@ function revokeConsent(stateHome2, name) {
 }
 var CONSENT_DIR, CONSENT_FILE, MAX_PLUGIN_FILES, MAX_PLUGIN_BYTES, ConsentFileSchemaZ;
 var init_consent = __esm({
-  "src/plugins/consent.ts"() {
+  "packages/daemon/src/plugins/consent.ts"() {
     "use strict";
     CONSENT_DIR = "consent";
     CONSENT_FILE = "plugins.json";
@@ -14506,10 +14506,10 @@ var init_consent = __esm({
   }
 });
 
-// src/plugins/host/actions-prelude.ts
+// packages/daemon/src/plugins/host/actions-prelude.ts
 var MAX_ACTIONS_PER_PLUGIN, MAX_PARAMS_PER_ACTION, MAX_LOCAL_ACTION_ID, ACTIONS_PRELUDE;
 var init_actions_prelude = __esm({
-  "src/plugins/host/actions-prelude.ts"() {
+  "packages/daemon/src/plugins/host/actions-prelude.ts"() {
     "use strict";
     MAX_ACTIONS_PER_PLUGIN = 200;
     MAX_PARAMS_PER_ACTION = 32;
@@ -14782,10 +14782,10 @@ end
   }
 });
 
-// src/plugins/host/host-api-prelude.ts
+// packages/daemon/src/plugins/host/host-api-prelude.ts
 var MAX_TIMERS_PER_PLUGIN, MIN_REPEAT_MS, HOST_API_PRELUDE;
 var init_host_api_prelude = __esm({
-  "src/plugins/host/host-api-prelude.ts"() {
+  "packages/daemon/src/plugins/host/host-api-prelude.ts"() {
     "use strict";
     MAX_TIMERS_PER_PLUGIN = 64;
     MIN_REPEAT_MS = 250;
@@ -15016,10 +15016,10 @@ end
   }
 });
 
-// src/plugins/host/sandbox.ts
+// packages/daemon/src/plugins/host/sandbox.ts
 var HOOK_INSTRUCTION_COUNT, TIMEOUT_MESSAGE, SANDBOX_PRELUDE;
 var init_sandbox = __esm({
-  "src/plugins/host/sandbox.ts"() {
+  "packages/daemon/src/plugins/host/sandbox.ts"() {
     "use strict";
     HOOK_INSTRUCTION_COUNT = 1e4;
     TIMEOUT_MESSAGE = "E_TIMEOUT: the callback ran past its time budget";
@@ -15303,7 +15303,7 @@ __ide_internal = {
   }
 });
 
-// src/plugins/host/lua-state.ts
+// packages/daemon/src/plugins/host/lua-state.ts
 import { readFileSync as readFileSync10, realpathSync as realpathSync8, statSync as statSync4 } from "node:fs";
 import { isAbsolute as isAbsolute6, join as join15, normalize, relative as relative4, sep as sep5 } from "node:path";
 import { LuaFactory, LuaMultiReturn, LuaReturn, LUA_REGISTRYINDEX } from "wasmoon";
@@ -15435,7 +15435,7 @@ function classify(message2) {
 }
 var MAX_SOURCE_BYTES, PluginRunError, TIMER_GAP_MS, WALL_CLOCK_MESSAGE, FOREIGN_YIELD_MESSAGE, PluginLuaState;
 var init_lua_state = __esm({
-  "src/plugins/host/lua-state.ts"() {
+  "packages/daemon/src/plugins/host/lua-state.ts"() {
     "use strict";
     init_actions_prelude();
     init_host_api_prelude();
@@ -15721,7 +15721,7 @@ var init_lua_state = __esm({
   }
 });
 
-// src/plugins/host/main.ts
+// packages/daemon/src/plugins/host/main.ts
 var main_exports = {};
 __export(main_exports, {
   HEARTBEAT_INTERVAL_MS: () => HEARTBEAT_INTERVAL_MS,
@@ -15787,7 +15787,7 @@ async function runPluginHost() {
 }
 var HEARTBEAT_INTERVAL_MS, EVENT_FD, LOAD_QUEUE, sleeper, PluginHost;
 var init_main = __esm({
-  "src/plugins/host/main.ts"() {
+  "packages/daemon/src/plugins/host/main.ts"() {
     "use strict";
     init_protocol();
     init_consent();
@@ -16033,9 +16033,9 @@ var init_main = __esm({
   }
 });
 
-// ../../package.json
+// package.json
 var require_package = __commonJS({
-  "../../package.json"(exports, module) {
+  "package.json"(exports, module) {
     module.exports = {
       name: "tmux-ide",
       version: "2.9.34",
@@ -16210,7 +16210,7 @@ var require_package = __commonJS({
   }
 });
 
-// src/tui/detect/manifest.ts
+// packages/daemon/src/tui/detect/manifest.ts
 function resolveRegion(snapshot2, region) {
   switch (region) {
     case "text":
@@ -16294,13 +16294,13 @@ function pickManifest(command4, manifests) {
 }
 var PRECEDENCE;
 var init_manifest = __esm({
-  "src/tui/detect/manifest.ts"() {
+  "packages/daemon/src/tui/detect/manifest.ts"() {
     "use strict";
     PRECEDENCE = ["blocked", "working", "done"];
   }
 });
 
-// src/tui/detect/classify.ts
+// packages/daemon/src/tui/detect/classify.ts
 var classify_exports = {};
 __export(classify_exports, {
   AGENT_TEXT_MAX: () => AGENT_TEXT_MAX,
@@ -16403,7 +16403,7 @@ function createStatusTracker() {
 }
 var AUTHORITY_STALE_SECONDS, AUTHORITY_STATES, AGENT_TEXT_MAX;
 var init_classify = __esm({
-  "src/tui/detect/classify.ts"() {
+  "packages/daemon/src/tui/detect/classify.ts"() {
     "use strict";
     init_manifest();
     init_manifests();
@@ -16413,11 +16413,11 @@ var init_classify = __esm({
   }
 });
 
-// src/schemas/registry.ts
+// packages/daemon/src/schemas/registry.ts
 import { z as z98 } from "zod";
 var RegisteredProjectSchemaZ, RegisterProjectRequestSchemaZ, InitProjectRequestSchemaZ;
 var init_registry = __esm({
-  "src/schemas/registry.ts"() {
+  "packages/daemon/src/schemas/registry.ts"() {
     "use strict";
     init_src2();
     RegisteredProjectSchemaZ = DaemonRegisteredProjectSchemaZ;
@@ -16433,7 +16433,7 @@ var init_registry = __esm({
   }
 });
 
-// src/lib/project-resolver.ts
+// packages/daemon/src/lib/project-resolver.ts
 import { execFile as execFile2 } from "node:child_process";
 import { createHash as createHash7 } from "node:crypto";
 import { existsSync as existsSync7, realpathSync as realpathSync9 } from "node:fs";
@@ -16585,7 +16585,7 @@ async function resolveProject(dir, options = {}) {
 }
 var GIT_TIMEOUT_MS, WORKSPACE_ROOT_MARKERS, PACKAGE_ROOT_MARKERS, PROJECT_ROOT_MARKERS, defaultProjectResolverIo;
 var init_project_resolver = __esm({
-  "src/lib/project-resolver.ts"() {
+  "packages/daemon/src/lib/project-resolver.ts"() {
     "use strict";
     GIT_TIMEOUT_MS = 2e3;
     WORKSPACE_ROOT_MARKERS = [
@@ -16642,7 +16642,7 @@ var init_project_resolver = __esm({
   }
 });
 
-// src/lib/project-probe.ts
+// packages/daemon/src/lib/project-probe.ts
 import { basename as basename4, isAbsolute as isAbsolute8, resolve as resolve9 } from "node:path";
 function sanitizeName(raw) {
   return raw.trim().replace(/\s+/g, "-").replace(/[^A-Za-z0-9._-]/g, "").replace(/^-+|-+$/g, "");
@@ -16687,14 +16687,14 @@ async function runGitSafely(io, args, cwd) {
 }
 var realIo;
 var init_project_probe = __esm({
-  "src/lib/project-probe.ts"() {
+  "packages/daemon/src/lib/project-probe.ts"() {
     "use strict";
     init_project_resolver();
     realIo = defaultProjectResolverIo;
   }
 });
 
-// src/lib/project-registry.ts
+// packages/daemon/src/lib/project-registry.ts
 import { EventEmitter } from "node:events";
 import { existsSync as existsSync8, mkdirSync as mkdirSync9, readFileSync as readFileSync12, renameSync as renameSync7, writeFileSync as writeFileSync7 } from "node:fs";
 import { dirname as dirname15, isAbsolute as isAbsolute9, join as join17, resolve as resolve10 } from "node:path";
@@ -16852,7 +16852,7 @@ async function refreshProject(name, options = {}) {
 }
 var RegistryFileSchemaZ, ProjectRegistryError, ProjectAlreadyRegisteredError, ProjectNotFoundError, ProjectDirNotFoundError, projectRegistryEmitter, cache2, cacheRegistryPath, volatileProjectNames;
 var init_project_registry = __esm({
-  "src/lib/project-registry.ts"() {
+  "packages/daemon/src/lib/project-registry.ts"() {
     "use strict";
     init_runtime_namespace();
     init_registry();
@@ -16898,7 +16898,7 @@ var init_project_registry = __esm({
   }
 });
 
-// src/tui/detect/agent-resolution.ts
+// packages/daemon/src/tui/detect/agent-resolution.ts
 function resolveAgentStatus(input) {
   const authority2 = parseAuthority(input.authorityRaw, input.nowSec);
   if (authority2 !== null) {
@@ -16921,13 +16921,13 @@ function agentDisplayMetadata(statusTextRaw, displayNameRaw, authorityFresh) {
   };
 }
 var init_agent_resolution = __esm({
-  "src/tui/detect/agent-resolution.ts"() {
+  "packages/daemon/src/tui/detect/agent-resolution.ts"() {
     "use strict";
     init_classify();
   }
 });
 
-// src/tui/detect/process-tree.ts
+// packages/daemon/src/tui/detect/process-tree.ts
 import { execFile as execFile3, execFileSync as execFileSync6 } from "node:child_process";
 function parsePsOutput(raw) {
   const entries = [];
@@ -17044,14 +17044,14 @@ function resolveAgentCommand(paneCmd, panePid, table2, opts = {}) {
   return best ? { manifest: best.manifest, matchedCommand: best.matchedCommand, source: "tree" } : { manifest: void 0, matchedCommand: "", source: "none" };
 }
 var init_process_tree = __esm({
-  "src/tui/detect/process-tree.ts"() {
+  "packages/daemon/src/tui/detect/process-tree.ts"() {
     "use strict";
     init_manifest();
     init_manifest_loader();
   }
 });
 
-// src/lib/canonical-daemon.ts
+// packages/daemon/src/lib/canonical-daemon.ts
 var canonical_daemon_exports = {};
 __export(canonical_daemon_exports, {
   CanonicalDaemonReservationError: () => CanonicalDaemonReservationError,
@@ -17806,7 +17806,7 @@ async function probeCanonicalDaemonIdentity(info, parentSignal, includeTmuxServe
 }
 var DAEMON_INFO_FILE, DAEMON_CLAIM_DIR, DAEMON_CLAIM_OWNER_FILE, MAX_DAEMON_INFO_BYTES, MAX_DAEMON_CLAIM_BYTES, activeClaims, CanonicalDaemonReservationError;
 var init_canonical_daemon = __esm({
-  "src/lib/canonical-daemon.ts"() {
+  "packages/daemon/src/lib/canonical-daemon.ts"() {
     "use strict";
     init_src2();
     init_runtime_namespace();
@@ -17825,7 +17825,7 @@ var init_canonical_daemon = __esm({
   }
 });
 
-// src/lib/tmux-interaction-options.ts
+// packages/daemon/src/lib/tmux-interaction-options.ts
 import { createHmac, randomBytes as randomBytes2, randomUUID as randomUUID5, timingSafeEqual } from "node:crypto";
 function authenticatedReadPayload(daemonInstanceId2, runtimePaneId, issuedAtMs, nonce) {
   return `${daemonInstanceId2}\0${runtimePaneId}\0${issuedAtMs}\0${nonce}`;
@@ -17878,7 +17878,7 @@ function consumeInternalReadOperation(marker, runtimePaneId, operationKind) {
 }
 var INTERNAL_SEND_OPERATION_OPTION, INTERNAL_READ_OPERATION_OPTION, HOOKLESS_CAPTURE_OPERATION_OPTION, CARRIED_READ_MARK_PREFIX, INTERNAL_READ_PREFIX, INTERNAL_READ_TTL_MS, INTERNAL_READ_CAPACITY, internalReads, AUTHENTICATED_INTERNAL_READ_PREFIX, AUTHENTICATED_INTERNAL_READ_NONCE_BYTES, AUTHENTICATED_INTERNAL_READ_SIGNATURE_BYTES, AUTHENTICATED_INTERNAL_READ_CLOCK_SKEW_MS, AUTHENTICATED_INTERNAL_READ_PATTERN, AuthenticatedInternalReadVerifier;
 var init_tmux_interaction_options = __esm({
-  "src/lib/tmux-interaction-options.ts"() {
+  "packages/daemon/src/lib/tmux-interaction-options.ts"() {
     "use strict";
     INTERNAL_SEND_OPERATION_OPTION = "@tmux_ide_send_operation";
     INTERNAL_READ_OPERATION_OPTION = "@tmux_ide_read_operation";
@@ -17945,7 +17945,7 @@ var init_tmux_interaction_options = __esm({
   }
 });
 
-// src/tui/detect/snapshot.ts
+// packages/daemon/src/tui/detect/snapshot.ts
 function stripAnsi(input) {
   return input.replace(ANSI, "");
 }
@@ -17991,7 +17991,7 @@ function readPaneSnapshot(target2, opts = {}) {
 }
 var ANSI, DEFAULT_LINES;
 var init_snapshot = __esm({
-  "src/tui/detect/snapshot.ts"() {
+  "packages/daemon/src/tui/detect/snapshot.ts"() {
     "use strict";
     init_src();
     init_canonical_daemon();
@@ -18001,7 +18001,7 @@ var init_snapshot = __esm({
   }
 });
 
-// src/tui/team/sessions.ts
+// packages/daemon/src/tui/team/sessions.ts
 var sessions_exports = {};
 __export(sessions_exports, {
   SIDEBAR_PANE_OPTION: () => SIDEBAR_PANE_OPTION,
@@ -18217,7 +18217,7 @@ function rollupWindows(panes, statuses) {
 }
 var SIDEBAR_PANE_OPTION, SEVERITY;
 var init_sessions2 = __esm({
-  "src/tui/team/sessions.ts"() {
+  "packages/daemon/src/tui/team/sessions.ts"() {
     "use strict";
     init_runtime_namespace();
     init_classify();
@@ -18229,7 +18229,7 @@ var init_sessions2 = __esm({
   }
 });
 
-// src/tui/team/projects.ts
+// packages/daemon/src/tui/team/projects.ts
 var projects_exports = {};
 __export(projects_exports, {
   groupSessions: () => groupSessions,
@@ -18326,7 +18326,7 @@ function listTeamProjects(tracker, opts = {}) {
   return groupSessions(projects, sessions, cwd);
 }
 var init_projects = __esm({
-  "src/tui/team/projects.ts"() {
+  "packages/daemon/src/tui/team/projects.ts"() {
     "use strict";
     init_src();
     init_project_registry();
@@ -18334,7 +18334,7 @@ var init_projects = __esm({
   }
 });
 
-// src/tui/team/report.ts
+// packages/daemon/src/tui/team/report.ts
 var report_exports = {};
 __export(report_exports, {
   findSessionStatus: () => findSessionStatus,
@@ -18372,12 +18372,12 @@ function findSessionStatus(sessions, name) {
   return match ? match.status : null;
 }
 var init_report = __esm({
-  "src/tui/team/report.ts"() {
+  "packages/daemon/src/tui/team/report.ts"() {
     "use strict";
   }
 });
 
-// src/control/frames.ts
+// packages/daemon/src/control/frames.ts
 function encodeFrame(message2) {
   return `${JSON.stringify(message2)}
 `;
@@ -18397,13 +18397,13 @@ function createFrameSplitter() {
 }
 var MAX_FRAME_BYTES;
 var init_frames = __esm({
-  "src/control/frames.ts"() {
+  "packages/daemon/src/control/frames.ts"() {
     "use strict";
     MAX_FRAME_BYTES = 4 * 1024 * 1024;
   }
 });
 
-// src/tui/chrome/events.ts
+// packages/daemon/src/tui/chrome/events.ts
 var events_exports = {};
 __export(events_exports, {
   EVENTS_MAX_BYTES: () => EVENTS_MAX_BYTES,
@@ -18460,7 +18460,7 @@ function appendEvents(events, now = () => (/* @__PURE__ */ new Date()).toISOStri
 }
 var EVENTS_MAX_BYTES;
 var init_events = __esm({
-  "src/tui/chrome/events.ts"() {
+  "packages/daemon/src/tui/chrome/events.ts"() {
     "use strict";
     init_runtime_namespace();
     init_state_home();
@@ -18468,7 +18468,7 @@ var init_events = __esm({
   }
 });
 
-// src/lib/cli-command.ts
+// packages/daemon/src/lib/cli-command.ts
 import { basename as basename6, dirname as dirname17, extname, join as join20 } from "node:path";
 import { fileURLToPath as fileURLToPath6 } from "node:url";
 function resolveCliCommand(here = fileURLToPath6(import.meta.url), runtime = process) {
@@ -18477,22 +18477,22 @@ function resolveCliCommand(here = fileURLToPath6(import.meta.url), runtime = pro
   return [runtime.execPath, ...runtime.execArgv, cli];
 }
 var init_cli_command = __esm({
-  "src/lib/cli-command.ts"() {
+  "packages/daemon/src/lib/cli-command.ts"() {
     "use strict";
   }
 });
 
-// src/lib/shell.ts
+// packages/daemon/src/lib/shell.ts
 function shellEscape(s) {
   return "'" + s.replace(/'/g, "'\\''") + "'";
 }
 var init_shell = __esm({
-  "src/lib/shell.ts"() {
+  "packages/daemon/src/lib/shell.ts"() {
     "use strict";
   }
 });
 
-// src/lib/chrome-front-door.ts
+// packages/daemon/src/lib/chrome-front-door.ts
 import { existsSync as existsSync10 } from "node:fs";
 function sessionTarget(run, name) {
   const line = run(["-u", "list-sessions", "-F", "#{session_id} #{session_name}"]).toString().split("\n").find((entry) => entry.slice(entry.indexOf(" ") + 1) === name);
@@ -18512,7 +18512,7 @@ function updaterSpawnArgv(cli = resolveCliCommand()) {
 }
 var ADOPTED_OPTION, STATUS_OPTION, SAVED_STATUS_OPTION, SHOWS_CHROME_FORMAT, DRAWN_FORMAT, APP_SESSION_OPTION, KEEP_WATCHED_FORMAT, WATCHED_FOR_APP_FORMAT, UPDATER_SESSION;
 var init_chrome_front_door = __esm({
-  "src/lib/chrome-front-door.ts"() {
+  "packages/daemon/src/lib/chrome-front-door.ts"() {
     "use strict";
     init_cli_command();
     init_errors2();
@@ -18529,26 +18529,26 @@ var init_chrome_front_door = __esm({
   }
 });
 
-// src/lib/pane-chrome.ts
+// packages/daemon/src/lib/pane-chrome.ts
 var PANE_CHROME_CHIP_OPTION, PANE_CHROME_BORDER_FORMAT;
 var init_pane_chrome = __esm({
-  "src/lib/pane-chrome.ts"() {
+  "packages/daemon/src/lib/pane-chrome.ts"() {
     "use strict";
     PANE_CHROME_CHIP_OPTION = "@tmux_ide_chip";
     PANE_CHROME_BORDER_FORMAT = ` #{?#{${PANE_CHROME_CHIP_OPTION}},#{${PANE_CHROME_CHIP_OPTION}},#{pane_title}} `;
   }
 });
 
-// src/tui/chrome/front-door.ts
+// packages/daemon/src/tui/chrome/front-door.ts
 var init_front_door = __esm({
-  "src/tui/chrome/front-door.ts"() {
+  "packages/daemon/src/tui/chrome/front-door.ts"() {
     "use strict";
     init_chrome_front_door();
     init_pane_chrome();
   }
 });
 
-// src/lib/chrome-updater-owner.ts
+// packages/daemon/src/lib/chrome-updater-owner.ts
 import { execFileSync as execFileSync8 } from "node:child_process";
 function claimUpdaterRecord(run, pid, version, seen) {
   run(
@@ -18619,7 +18619,7 @@ function replaceOtherUpdater(run, version, spawn18 = updaterSpawnArgv()) {
 }
 var UPDATER_PID_OPTION, UPDATER_VERSION_OPTION, UPDATER_IDLE_OPTION, ANY_WATCHED, NOT_LAST_SESSION, NO_UPDATER_SESSION, command2, commands, when, set, unset, FORGET, startUpdaterArgv, mark, watchForAppArgv, watchForAdoptArgv, unwatchForUnadoptArgv, resumeUpdaterArgv, stopUnneededUpdaterArgv, retireUpdaterArgv, readUpdaterRecord, forgetUpdaterArgv;
 var init_chrome_updater_owner = __esm({
-  "src/lib/chrome-updater-owner.ts"() {
+  "packages/daemon/src/lib/chrome-updater-owner.ts"() {
     "use strict";
     init_chrome_front_door();
     init_shell();
@@ -18680,7 +18680,7 @@ var init_chrome_updater_owner = __esm({
   }
 });
 
-// src/tui/detect/session-id.ts
+// packages/daemon/src/tui/detect/session-id.ts
 import { execFileSync as execFileSync9 } from "node:child_process";
 import { createHash as createHash8 } from "node:crypto";
 import { readdirSync as readdirSync6, readFileSync as readFileSync14, readlinkSync as readlinkSync3, statSync as statSync7 } from "node:fs";
@@ -18895,7 +18895,7 @@ function defaultProbe(pane) {
 }
 var SAFE_SESSION_ID, CODEX_ROLLOUT_RE, CURSOR_STORE_RE, START_SLACK_MS, MAX_SCAN_DAYS, KIND_BINS, CAPTURE_PROBES, PROBED_KINDS, CAPTURE_EVERY_TICKS, liveStateDirIo;
 var init_session_id = __esm({
-  "src/tui/detect/session-id.ts"() {
+  "packages/daemon/src/tui/detect/session-id.ts"() {
     "use strict";
     init_runtime_namespace();
     init_process_tree();
@@ -18942,12 +18942,12 @@ var init_session_id = __esm({
   }
 });
 
-// src/tui/team/keymap.ts
+// packages/daemon/src/tui/team/keymap.ts
 import { existsSync as existsSync11, readFileSync as readFileSync15 } from "node:fs";
 import { join as join22 } from "node:path";
 var ACTION_ORDER, DEFAULT_KEYMAP;
 var init_keymap = __esm({
-  "src/tui/team/keymap.ts"() {
+  "packages/daemon/src/tui/team/keymap.ts"() {
     "use strict";
     init_runtime_namespace();
     ACTION_ORDER = [
@@ -18985,10 +18985,10 @@ var init_keymap = __esm({
   }
 });
 
-// src/widgets/lib/grammar.ts
+// packages/daemon/src/widgets/lib/grammar.ts
 var GRAMMAR_HELP;
 var init_grammar = __esm({
-  "src/widgets/lib/grammar.ts"() {
+  "packages/daemon/src/widgets/lib/grammar.ts"() {
     "use strict";
     GRAMMAR_HELP = [
       { keys: "j / \u2193", label: "move down" },
@@ -19002,7 +19002,7 @@ var init_grammar = __esm({
   }
 });
 
-// src/tui/chrome/panels.ts
+// packages/daemon/src/tui/chrome/panels.ts
 var panels_exports = {};
 __export(panels_exports, {
   PANEL_POPUPS: () => PANEL_POPUPS,
@@ -19043,7 +19043,7 @@ function panelPopupUnbindCommand(key2) {
 }
 var PANEL_POPUPS, POPUP_WIDGETS;
 var init_panels = __esm({
-  "src/tui/chrome/panels.ts"() {
+  "packages/daemon/src/tui/chrome/panels.ts"() {
     "use strict";
     PANEL_POPUPS = [
       { widget: "explorer", label: "\u229E Files", width: "60%", height: "85%" },
@@ -19054,7 +19054,7 @@ var init_panels = __esm({
   }
 });
 
-// src/tui/chrome/cheatsheet.ts
+// packages/daemon/src/tui/chrome/cheatsheet.ts
 var cheatsheet_exports = {};
 __export(cheatsheet_exports, {
   CHEATSHEET_KEY: () => CHEATSHEET_KEY,
@@ -19206,7 +19206,7 @@ function cheatsheetUnbindCommand(key2 = CHEATSHEET_KEY) {
 }
 var CHEATSHEET_KEY, bold, dim, cyan, head, color;
 var init_cheatsheet = __esm({
-  "src/tui/chrome/cheatsheet.ts"() {
+  "packages/daemon/src/tui/chrome/cheatsheet.ts"() {
     "use strict";
     init_app_config();
     init_keymap();
@@ -19221,7 +19221,7 @@ var init_cheatsheet = __esm({
   }
 });
 
-// src/tui/chrome/menu.ts
+// packages/daemon/src/tui/chrome/menu.ts
 var menu_exports = {};
 __export(menu_exports, {
   MENU_KEY: () => MENU_KEY,
@@ -19353,7 +19353,7 @@ function menuPaneUnbindCommand() {
 }
 var PANEL_MENU_KEYS, MAX_SESSION_ITEMS;
 var init_menu = __esm({
-  "src/tui/chrome/menu.ts"() {
+  "packages/daemon/src/tui/chrome/menu.ts"() {
     "use strict";
     init_app_config();
     init_statusline();
@@ -19364,7 +19364,7 @@ var init_menu = __esm({
   }
 });
 
-// src/tui/chrome/saved-options.ts
+// packages/daemon/src/tui/chrome/saved-options.ts
 function readOwn(run, scope2, option) {
   const entry = /^(.+)\[(\d+)\]$/u.exec(option);
   const set2 = entry ? ownEntries(run, scope2, entry[1]).includes(entry[2]) : readTmux(run, ["show-options", "-q", ...scope2, option]) !== "";
@@ -19451,7 +19451,7 @@ function overrideWindowOptions(run, target2) {
 }
 var statusRow, SESSION_OVERRIDES, borderFormat, WINDOW_OVERRIDES, readTmux, sessionScope, windowScope, ownEntries, FIRST_ROW, FIRST_ROW_COPY, copyRecord, WINDOW_BORDER_FIELDS, windowWasDrawn, restoreWindowOptions;
 var init_saved_options = __esm({
-  "src/tui/chrome/saved-options.ts"() {
+  "packages/daemon/src/tui/chrome/saved-options.ts"() {
     "use strict";
     init_chrome_updater_owner();
     init_chrome_front_door();
@@ -19496,7 +19496,7 @@ var init_saved_options = __esm({
   }
 });
 
-// src/tui/chrome/sidebar.ts
+// packages/daemon/src/tui/chrome/sidebar.ts
 var sidebar_exports = {};
 __export(sidebar_exports, {
   DEFAULT_SIDEBAR_WIDTH: () => DEFAULT_SIDEBAR_WIDTH,
@@ -19605,7 +19605,7 @@ function closeSidebarPane(paneId) {
 }
 var __dirname2, SIDEBAR_KEY, DEFAULT_SIDEBAR_WIDTH;
 var init_sidebar = __esm({
-  "src/tui/chrome/sidebar.ts"() {
+  "packages/daemon/src/tui/chrome/sidebar.ts"() {
     "use strict";
     init_src();
     init_shell();
@@ -19617,7 +19617,7 @@ var init_sidebar = __esm({
   }
 });
 
-// src/tui/chrome/welcome.ts
+// packages/daemon/src/tui/chrome/welcome.ts
 var welcome_exports = {};
 __export(welcome_exports, {
   buildWelcomeText: () => buildWelcomeText,
@@ -19678,7 +19678,7 @@ function maybeShowWelcomePopup() {
 }
 var bold2, dim2, head2;
 var init_welcome = __esm({
-  "src/tui/chrome/welcome.ts"() {
+  "packages/daemon/src/tui/chrome/welcome.ts"() {
     "use strict";
     init_runtime_namespace();
     init_runtime_namespace();
@@ -19689,7 +19689,7 @@ var init_welcome = __esm({
   }
 });
 
-// src/tui/integrations/claude.ts
+// packages/daemon/src/tui/integrations/claude.ts
 var claude_exports = {};
 __export(claude_exports, {
   EVENT_STATES: () => EVENT_STATES,
@@ -19875,7 +19875,7 @@ function claudeIntegrationStatus(paths = integrationPaths()) {
 }
 var HOOK_SCRIPT_RELPATH, HOOK_SCRIPT, EVENT_STATES;
 var init_claude = __esm({
-  "src/tui/integrations/claude.ts"() {
+  "packages/daemon/src/tui/integrations/claude.ts"() {
     "use strict";
     init_runtime_namespace();
     init_shell();
@@ -19923,7 +19923,7 @@ exit 0
   }
 });
 
-// src/tui/integrations/offer.ts
+// packages/daemon/src/tui/integrations/offer.ts
 var offer_exports = {};
 __export(offer_exports, {
   buildOfferText: () => buildOfferText,
@@ -20000,7 +20000,7 @@ function claudeOnPath() {
   }
 }
 var init_offer = __esm({
-  "src/tui/integrations/offer.ts"() {
+  "packages/daemon/src/tui/integrations/offer.ts"() {
     "use strict";
     init_runtime_namespace();
     init_runtime_namespace();
@@ -20009,7 +20009,7 @@ var init_offer = __esm({
   }
 });
 
-// src/tui/chrome/kitty-keys.ts
+// packages/daemon/src/tui/chrome/kitty-keys.ts
 function kittyEscapeFor(key2) {
   const m = /^M-(.)$/.exec(key2);
   const ch = m?.[1];
@@ -20025,12 +20025,12 @@ function kittyUserKeyName(slot2) {
   return `User${kittyUserKeyIndex(slot2)}`;
 }
 var init_kitty_keys = __esm({
-  "src/tui/chrome/kitty-keys.ts"() {
+  "packages/daemon/src/tui/chrome/kitty-keys.ts"() {
     "use strict";
   }
 });
 
-// src/tui/chrome/statusline.ts
+// packages/daemon/src/tui/chrome/statusline.ts
 var statusline_exports = {};
 __export(statusline_exports, {
   HOME_KEY: () => HOME_KEY,
@@ -20258,7 +20258,7 @@ function unadoptSession(session) {
 }
 var POPUP_KEY, HOME_KEY, MENU_KEY, MENU_STATUS_KEY, MENU_PANE_KEY, STATUS_CLICK_KEY, PREFIX_TAKEN, PREFIX_REMAP, LEGACY_BINDS;
 var init_statusline = __esm({
-  "src/tui/chrome/statusline.ts"() {
+  "packages/daemon/src/tui/chrome/statusline.ts"() {
     "use strict";
     init_src();
     init_app_config();
@@ -20295,31 +20295,31 @@ var init_statusline = __esm({
   }
 });
 
-// src/tui/chrome/chip.ts
+// packages/daemon/src/tui/chrome/chip.ts
 function paneChip(agent, status2, theme = DEFAULT_THEME) {
   if (!agent) return "";
   return `${statusStyle(status2, theme)}${agent} \xB7 ${status2}#[default]`;
 }
 var init_chip = __esm({
-  "src/tui/chrome/chip.ts"() {
+  "packages/daemon/src/tui/chrome/chip.ts"() {
     "use strict";
     init_app_config();
     init_statusline();
   }
 });
 
-// src/tui/mirror/selection.ts
+// packages/daemon/src/tui/mirror/selection.ts
 function tmuxPassthrough(seq) {
   const doubled = seq.split("\x1B").join("\x1B\x1B");
   return `\x1BPtmux;${doubled}\x1B\\`;
 }
 var init_selection = __esm({
-  "src/tui/mirror/selection.ts"() {
+  "packages/daemon/src/tui/mirror/selection.ts"() {
     "use strict";
   }
 });
 
-// src/tui/chrome/notify-prefs.ts
+// packages/daemon/src/tui/chrome/notify-prefs.ts
 function parseHHMM(value) {
   if (typeof value !== "string") return null;
   const m = /^(\d{2}):(\d{2})$/.exec(value.trim());
@@ -20330,12 +20330,12 @@ function parseHHMM(value) {
   return hours * 60 + minutes;
 }
 var init_notify_prefs = __esm({
-  "src/tui/chrome/notify-prefs.ts"() {
+  "packages/daemon/src/tui/chrome/notify-prefs.ts"() {
     "use strict";
   }
 });
 
-// src/tui/chrome/notify.ts
+// packages/daemon/src/tui/chrome/notify.ts
 import { execFileSync as execFileSync11, spawn as spawn4 } from "node:child_process";
 import { dirname as dirname22, resolve as resolve12 } from "node:path";
 import { fileURLToPath as fileURLToPath8 } from "node:url";
@@ -20713,7 +20713,7 @@ function readNotificationPrefs() {
 }
 var NOTIFY_STATES, NOTIFY_DEBOUNCE_MS, NOTIFY_MAX_LEN, APP_FOCUS_OPTION, APP_FOCUS_STALE_MS, DARWIN_SOUND_FILE, LINUX_SOUND_FILE, APP_JUMP_OPTION, NATIVE_MACOS_NOTIFIER_RELATIVE_PATH, NATIVE_MACOS_NOTIFIER_EXECUTABLE, DEFAULT_NOTIFICATION_PREFS;
 var init_notify = __esm({
-  "src/tui/chrome/notify.ts"() {
+  "packages/daemon/src/tui/chrome/notify.ts"() {
     "use strict";
     init_runtime_namespace();
     init_src();
@@ -20745,7 +20745,7 @@ var init_notify = __esm({
   }
 });
 
-// src/tui/chrome/notify-state.ts
+// packages/daemon/src/tui/chrome/notify-state.ts
 import { existsSync as existsSync17, mkdirSync as mkdirSync15, readFileSync as readFileSync18, writeFileSync as writeFileSync12 } from "node:fs";
 import { join as join25 } from "node:path";
 function notifyStatePath() {
@@ -20791,7 +20791,7 @@ function saveLastNotified(map, nowMs = Date.now()) {
   }
 }
 var init_notify_state = __esm({
-  "src/tui/chrome/notify-state.ts"() {
+  "packages/daemon/src/tui/chrome/notify-state.ts"() {
     "use strict";
     init_runtime_namespace();
     init_state_home();
@@ -20799,7 +20799,7 @@ var init_notify_state = __esm({
   }
 });
 
-// src/lib/daemon-crash-snapshot.ts
+// packages/daemon/src/lib/daemon-crash-snapshot.ts
 function snapshotIsRestorePoint(existing, live) {
   if (!existing || !(live.serverStartMs > Date.parse(existing.savedAt))) return false;
   const running2 = new Set(live.sessions);
@@ -20877,14 +20877,14 @@ function startDaemonCrashSnapshot(deps2) {
 }
 var DAEMON_CRASH_SNAPSHOT_INTERVAL_MS;
 var init_daemon_crash_snapshot = __esm({
-  "src/lib/daemon-crash-snapshot.ts"() {
+  "packages/daemon/src/lib/daemon-crash-snapshot.ts"() {
     "use strict";
     init_chrome_front_door();
     DAEMON_CRASH_SNAPSHOT_INTERVAL_MS = 3e4;
   }
 });
 
-// src/tui/chrome/snapshot.ts
+// packages/daemon/src/tui/chrome/snapshot.ts
 var snapshot_exports = {};
 __export(snapshot_exports, {
   SNAPSHOT_EVERY: () => SNAPSHOT_EVERY,
@@ -21111,7 +21111,7 @@ function createSnapshotter(deps2) {
 }
 var PaneSnapshotSchemaZ, WindowSnapshotSchemaZ, SessionSnapshotSchemaZ, FleetSnapshotSchemaZ, SNAPSHOT_PANE_FORMAT, SNAPSHOT_SESSION_FORMAT, defaultIo, SNAPSHOT_EVERY, fleetCrashSnapshotSource;
 var init_snapshot2 = __esm({
-  "src/tui/chrome/snapshot.ts"() {
+  "packages/daemon/src/tui/chrome/snapshot.ts"() {
     "use strict";
     init_runtime_namespace();
     init_runtime_namespace();
@@ -21189,7 +21189,7 @@ var init_snapshot2 = __esm({
   }
 });
 
-// src/tui/chrome/updater.ts
+// packages/daemon/src/tui/chrome/updater.ts
 var updater_exports = {};
 __export(updater_exports, {
   ADOPTED_OPTION: () => ADOPTED_OPTION,
@@ -21612,7 +21612,7 @@ function runUpdaterLoop() {
 }
 var TICK_MS, SESSION_WINDOW, UPDATER_UNREACHABLE_EXIT_TICKS, UPDATER_IDLE_EXIT_TICKS;
 var init_updater = __esm({
-  "src/tui/chrome/updater.ts"() {
+  "packages/daemon/src/tui/chrome/updater.ts"() {
     "use strict";
     init_src();
     init_front_door();
@@ -21639,7 +21639,7 @@ var init_updater = __esm({
   }
 });
 
-// src/control/dispatch.ts
+// packages/daemon/src/control/dispatch.ts
 function extractId(value) {
   if (typeof value === "object" && value !== null && "id" in value) {
     const id2 = value.id;
@@ -21680,7 +21680,7 @@ async function dispatchLine(line, handlers, ctx) {
 }
 var ControlVerbError, ok, fail;
 var init_dispatch = __esm({
-  "src/control/dispatch.ts"() {
+  "packages/daemon/src/control/dispatch.ts"() {
     "use strict";
     init_src2();
     init_errors2();
@@ -21706,7 +21706,7 @@ var init_dispatch = __esm({
   }
 });
 
-// src/control/fanout.ts
+// packages/daemon/src/control/fanout.ts
 function createFanout(edges = {}) {
   const sinks = /* @__PURE__ */ new Set();
   const remove = (sink) => {
@@ -21732,12 +21732,12 @@ function createFanout(edges = {}) {
   };
 }
 var init_fanout = __esm({
-  "src/control/fanout.ts"() {
+  "packages/daemon/src/control/fanout.ts"() {
     "use strict";
   }
 });
 
-// src/agent-explain.ts
+// packages/daemon/src/agent-explain.ts
 var agent_explain_exports = {};
 __export(agent_explain_exports, {
   agentExplain: () => agentExplain,
@@ -21908,7 +21908,7 @@ function agentExplain(target2, opts = {}) {
 }
 var AUTHORITY_STALE_SECONDS2, STATUS_COLOR;
 var init_agent_explain = __esm({
-  "src/agent-explain.ts"() {
+  "packages/daemon/src/agent-explain.ts"() {
     "use strict";
     init_runtime_namespace();
     init_manifest();
@@ -21933,7 +21933,7 @@ var init_agent_explain = __esm({
   }
 });
 
-// src/widgets/lib/pane-comms.ts
+// packages/daemon/src/widgets/lib/pane-comms.ts
 import { execFileSync as execFileSync13 } from "node:child_process";
 function tmux3(...args) {
   try {
@@ -22023,7 +22023,7 @@ function sendCommand(session, paneId, command4) {
 }
 var _executor2, SHELL_COMMANDS;
 var init_pane_comms = __esm({
-  "src/widgets/lib/pane-comms.ts"() {
+  "packages/daemon/src/widgets/lib/pane-comms.ts"() {
     "use strict";
     init_runtime_namespace();
     _executor2 = (cmd, args, options) => execFileSync13(cmd, args, { encoding: "utf-8", ...options }).toString();
@@ -22031,7 +22031,7 @@ var init_pane_comms = __esm({
   }
 });
 
-// src/lib/workspace-config-loader.ts
+// packages/daemon/src/lib/workspace-config-loader.ts
 import { existsSync as existsSync19, readFileSync as readFileSync20, realpathSync as realpathSync10 } from "node:fs";
 import { dirname as dirname24, join as join27 } from "node:path";
 import yaml from "js-yaml";
@@ -22241,7 +22241,7 @@ async function loadWorkspaceConfig(dir, options = {}) {
 }
 var WorkspaceConfigLoadError, WorkspaceConfigMergeError, defaultLoaderIo;
 var init_workspace_config_loader = __esm({
-  "src/lib/workspace-config-loader.ts"() {
+  "packages/daemon/src/lib/workspace-config-loader.ts"() {
     "use strict";
     init_src2();
     init_project_resolver();
@@ -22278,15 +22278,15 @@ var init_workspace_config_loader = __esm({
   }
 });
 
-// src/schemas/ide-config.ts
+// packages/daemon/src/schemas/ide-config.ts
 var init_ide_config2 = __esm({
-  "src/schemas/ide-config.ts"() {
+  "packages/daemon/src/schemas/ide-config.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/lib/legacy-config-adapter.ts
+// packages/daemon/src/lib/legacy-config-adapter.ts
 import { existsSync as existsSync20, readFileSync as readFileSync21 } from "node:fs";
 import { resolve as resolve13 } from "node:path";
 import yaml2 from "js-yaml";
@@ -22306,13 +22306,13 @@ function readLegacyConfigAt(dir) {
   return { config: config2, configPath, raw };
 }
 var init_legacy_config_adapter = __esm({
-  "src/lib/legacy-config-adapter.ts"() {
+  "packages/daemon/src/lib/legacy-config-adapter.ts"() {
     "use strict";
     init_ide_config2();
   }
 });
 
-// src/lib/legacy-config-migration.ts
+// packages/daemon/src/lib/legacy-config-migration.ts
 import yaml3 from "js-yaml";
 function pushDiagnostic(diagnostics, code2, path2, message2) {
   diagnostics.push({ code: code2, path: path2, message: message2 });
@@ -22395,7 +22395,7 @@ function workspaceConfigToYaml(workspace) {
 }
 var ROOT_UNSUPPORTED, PANE_UNSUPPORTED;
 var init_legacy_config_migration = __esm({
-  "src/lib/legacy-config-migration.ts"() {
+  "packages/daemon/src/lib/legacy-config-migration.ts"() {
     "use strict";
     init_src2();
     ROOT_UNSUPPORTED = [
@@ -22421,7 +22421,7 @@ var init_legacy_config_migration = __esm({
   }
 });
 
-// src/lib/resolved-config.ts
+// packages/daemon/src/lib/resolved-config.ts
 var resolved_config_exports = {};
 __export(resolved_config_exports, {
   UnsupportedLegacyConfigMutationError: () => UnsupportedLegacyConfigMutationError,
@@ -22726,7 +22726,7 @@ function readLegacyConfigAtCompat(dir) {
 }
 var WorkspaceConfigWriteError, UnsupportedLegacyConfigMutationError, LAUNCH_CONFIG_KEYS, ROW_KEYS, PANE_KEYS;
 var init_resolved_config = __esm({
-  "src/lib/resolved-config.ts"() {
+  "packages/daemon/src/lib/resolved-config.ts"() {
     "use strict";
     init_src2();
     init_workspace_config_loader();
@@ -22787,7 +22787,7 @@ var init_resolved_config = __esm({
   }
 });
 
-// src/lib/config-context.ts
+// packages/daemon/src/lib/config-context.ts
 var config_context_exports = {};
 __export(config_context_exports, {
   resolveProjectConfigContext: () => resolveProjectConfigContext
@@ -22824,21 +22824,21 @@ async function resolveProjectConfigContext(targetDir, options = {}) {
   };
 }
 var init_config_context = __esm({
-  "src/lib/config-context.ts"() {
+  "packages/daemon/src/lib/config-context.ts"() {
     "use strict";
     init_resolved_config();
   }
 });
 
-// src/command-center/actions/contract.ts
+// packages/daemon/src/command-center/actions/contract.ts
 var init_contract = __esm({
-  "src/command-center/actions/contract.ts"() {
+  "packages/daemon/src/command-center/actions/contract.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/lib/bounded-tmux-read.ts
+// packages/daemon/src/lib/bounded-tmux-read.ts
 import { execFile as execFile4 } from "node:child_process";
 function boundedTmuxRead(executable, args, options) {
   if (options.signal?.aborted) return Promise.reject(new Error("Tmux read cancelled"));
@@ -22899,14 +22899,14 @@ function boundedTmuxRead(executable, args, options) {
 }
 var BOUNDED_TMUX_KILL_GRACE_MS;
 var init_bounded_tmux_read = __esm({
-  "src/lib/bounded-tmux-read.ts"() {
+  "packages/daemon/src/lib/bounded-tmux-read.ts"() {
     "use strict";
     init_bundled_tmux();
     BOUNDED_TMUX_KILL_GRACE_MS = 250;
   }
 });
 
-// src/lib/tmux-named-socket-fence.ts
+// packages/daemon/src/lib/tmux-named-socket-fence.ts
 import { execFileSync as execFileSync14 } from "node:child_process";
 function createNamedSocketFence(authority2, executable, environment) {
   if (authority2.socketSelector.kind !== "name")
@@ -22965,7 +22965,7 @@ function isNamedSocketAuthorityUnbound(authority2) {
 }
 var states;
 var init_tmux_named_socket_fence = __esm({
-  "src/lib/tmux-named-socket-fence.ts"() {
+  "packages/daemon/src/lib/tmux-named-socket-fence.ts"() {
     "use strict";
     init_bounded_tmux_read();
     init_unix_socket_authority();
@@ -22973,7 +22973,7 @@ var init_tmux_named_socket_fence = __esm({
   }
 });
 
-// src/lib/tmux-server-proof.ts
+// packages/daemon/src/lib/tmux-server-proof.ts
 import { realpathSync as realpathSync12, statSync as statSync9 } from "node:fs";
 import { createHash as createHash9 } from "node:crypto";
 function captureTmuxServerProof(run) {
@@ -23041,21 +23041,21 @@ function captureUnboundTmuxSelectorProof(authority2) {
   }
 }
 var init_tmux_server_proof = __esm({
-  "src/lib/tmux-server-proof.ts"() {
+  "packages/daemon/src/lib/tmux-server-proof.ts"() {
     "use strict";
     init_tmux_named_socket_fence();
     init_unix_socket_authority();
   }
 });
 
-// src/lib/project-readiness.ts
+// packages/daemon/src/lib/project-readiness.ts
 var init_project_readiness = __esm({
-  "src/lib/project-readiness.ts"() {
+  "packages/daemon/src/lib/project-readiness.ts"() {
     "use strict";
   }
 });
 
-// src/lib/project-readiness-probe.ts
+// packages/daemon/src/lib/project-readiness-probe.ts
 import { execFile as execFile5 } from "node:child_process";
 import { accessSync as accessSync5, constants as constants9, existsSync as existsSync22, realpathSync as realpathSync13, statSync as statSync10 } from "node:fs";
 import { delimiter as delimiter2, isAbsolute as isAbsolute11, basename as basename9, resolve as resolve16, sep as sep7 } from "node:path";
@@ -23330,7 +23330,7 @@ async function probeProjectReadiness(requestedPath, options = {}) {
 }
 var DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MAX_OUTPUT_BYTES, BUILTIN_HARNESSES, defaultIo2;
 var init_project_readiness_probe = __esm({
-  "src/lib/project-readiness-probe.ts"() {
+  "packages/daemon/src/lib/project-readiness-probe.ts"() {
     "use strict";
     init_project_readiness();
     init_project_probe();
@@ -23434,7 +23434,7 @@ var init_project_readiness_probe = __esm({
   }
 });
 
-// src/tui/integrations/opencode.ts
+// packages/daemon/src/tui/integrations/opencode.ts
 var opencode_exports = {};
 __export(opencode_exports, {
   PLUGIN_FILENAME: () => PLUGIN_FILENAME,
@@ -23479,7 +23479,7 @@ function opencodeIntegrationStatus() {
 }
 var PLUGIN_MARKER, PLUGIN_FILENAME, PLUGIN_SOURCE;
 var init_opencode = __esm({
-  "src/tui/integrations/opencode.ts"() {
+  "packages/daemon/src/tui/integrations/opencode.ts"() {
     "use strict";
     init_runtime_namespace();
     init_runtime_namespace();
@@ -23520,7 +23520,7 @@ export const TmuxIde = async () => {
   }
 });
 
-// src/lib/agent-discovery.ts
+// packages/daemon/src/lib/agent-discovery.ts
 var agent_discovery_exports = {};
 __export(agent_discovery_exports, {
   KNOWN_AGENTS: () => KNOWN_AGENTS,
@@ -23550,7 +23550,7 @@ function presentAgents(agents) {
 }
 var KNOWN_AGENTS, defaultWhich, defaultIntegrationProbe;
 var init_agent_discovery = __esm({
-  "src/lib/agent-discovery.ts"() {
+  "packages/daemon/src/lib/agent-discovery.ts"() {
     "use strict";
     init_claude();
     init_opencode();
@@ -23588,7 +23588,7 @@ var init_agent_discovery = __esm({
   }
 });
 
-// src/lib/agent-kind.ts
+// packages/daemon/src/lib/agent-kind.ts
 function agentHintForCommand(command4) {
   if (!command4) return null;
   const parts = command4.trim().split(/\s+/u).filter(Boolean);
@@ -23602,13 +23602,13 @@ function agentHintForCommand(command4) {
   return null;
 }
 var init_agent_kind = __esm({
-  "src/lib/agent-kind.ts"() {
+  "packages/daemon/src/lib/agent-kind.ts"() {
     "use strict";
     init_agent_discovery();
   }
 });
 
-// src/lib/workspace-registry.ts
+// packages/daemon/src/lib/workspace-registry.ts
 import { EventEmitter as EventEmitter2 } from "node:events";
 import { existsSync as existsSync24, mkdirSync as mkdirSync19, readFileSync as readFileSync24, renameSync as renameSync12, writeFileSync as writeFileSync16 } from "node:fs";
 import { dirname as dirname28, join as join30 } from "node:path";
@@ -23682,7 +23682,7 @@ function defaultListSessions() {
 }
 var RegistryFileSchemaZ2, WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS, WorkspaceAlreadyExistsError, WorkspaceNotFoundError, WorkspaceRegistry, _default, _defaultNamespaceKey;
 var init_workspace_registry = __esm({
-  "src/lib/workspace-registry.ts"() {
+  "packages/daemon/src/lib/workspace-registry.ts"() {
     "use strict";
     init_runtime_namespace();
     init_src2();
@@ -23880,7 +23880,7 @@ var init_workspace_registry = __esm({
   }
 });
 
-// src/terminal/protocol/pane-display-name.ts
+// packages/daemon/src/terminal/protocol/pane-display-name.ts
 function boundedName(value) {
   const name = value?.trim() ?? "";
   return name.length > 0 && name.length <= 80 && [...name].every((c) => {
@@ -23962,7 +23962,7 @@ function resolvePaneDisplayName(input) {
 }
 var ADJECTIVES, NOUNS, GENERIC_SHELLS, GENERIC_TITLES;
 var init_pane_display_name = __esm({
-  "src/terminal/protocol/pane-display-name.ts"() {
+  "packages/daemon/src/terminal/protocol/pane-display-name.ts"() {
     "use strict";
     ADJECTIVES = Object.freeze([
       "amber",
@@ -24046,10 +24046,10 @@ var init_pane_display_name = __esm({
   }
 });
 
-// src/lib/project-runtime-errors.ts
+// packages/daemon/src/lib/project-runtime-errors.ts
 var ProjectRuntimeRepositoryError, RevisionConflictError;
 var init_project_runtime_errors = __esm({
-  "src/lib/project-runtime-errors.ts"() {
+  "packages/daemon/src/lib/project-runtime-errors.ts"() {
     "use strict";
     ProjectRuntimeRepositoryError = class extends Error {
       code;
@@ -24078,7 +24078,7 @@ var init_project_runtime_errors = __esm({
   }
 });
 
-// src/lib/project-runtime-repository.ts
+// packages/daemon/src/lib/project-runtime-repository.ts
 import { createHash as createHash10, randomUUID as randomUUID6 } from "node:crypto";
 import {
   closeSync as closeSync7,
@@ -24310,7 +24310,7 @@ function isCanonicalTimestamp(value) {
 }
 var DOCUMENT_ENVELOPE_VERSION, EVENT_ENVELOPE_VERSION, SAFE_ID_PATTERN, PROJECT_RUNTIME_WRITER_LOCK_FILENAME, PROJECT_RUNTIME_PROCESS_INSTANCE_ID, InvalidRuntimePathError, InvalidEventStreamError, MissingRuntimeDocumentError, CorruptRuntimeDocumentError, UnsupportedRuntimeDocumentVersionError, InvalidJsonValueError, ProjectRuntimeWriterLockTimeoutError, EventSequenceConflictError, CorruptEventLogError, ProjectRuntimeIoError, defaultIo3, tempCounter, ProjectRuntimeRepository;
 var init_project_runtime_repository = __esm({
-  "src/lib/project-runtime-repository.ts"() {
+  "packages/daemon/src/lib/project-runtime-repository.ts"() {
     "use strict";
     init_runtime_namespace();
     init_project_resolver();
@@ -24962,7 +24962,7 @@ var init_project_runtime_repository = __esm({
   }
 });
 
-// src/lib/mission-repository.ts
+// packages/daemon/src/lib/mission-repository.ts
 import { randomUUID as randomUUID7 } from "node:crypto";
 function replayMissionEvents(events) {
   const state = { sequence: 0, missions: {} };
@@ -25459,7 +25459,7 @@ function isCanonicalTimestamp2(value) {
 }
 var MISSIONS_STREAM, MissionRepositoryError, MissionRepository, MISSION_TRANSITIONS, TASK_TRANSITIONS;
 var init_mission_repository = __esm({
-  "src/lib/mission-repository.ts"() {
+  "packages/daemon/src/lib/mission-repository.ts"() {
     "use strict";
     init_src2();
     init_errors2();
@@ -25926,7 +25926,7 @@ var init_mission_repository = __esm({
   }
 });
 
-// src/lib/tmux-terminal-color.ts
+// packages/daemon/src/lib/tmux-terminal-color.ts
 function tmuxTruecolorEnvironmentCommands(sessionName) {
   return [
     ["set-environment", "-r", "-t", `=${sessionName}`, "NO_COLOR"],
@@ -25942,7 +25942,7 @@ function truecolorShellCommand(command4) {
 }
 var TMUX_TRUECOLOR_ENVIRONMENT_ARGS, TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND;
 var init_tmux_terminal_color = __esm({
-  "src/lib/tmux-terminal-color.ts"() {
+  "packages/daemon/src/lib/tmux-terminal-color.ts"() {
     "use strict";
     TMUX_TRUECOLOR_ENVIRONMENT_ARGS = [
       "-e",
@@ -25954,7 +25954,7 @@ var init_tmux_terminal_color = __esm({
   }
 });
 
-// src/lib/workspace-pane-creation.ts
+// packages/daemon/src/lib/workspace-pane-creation.ts
 import { accessSync as accessSync6, constants as constants10, realpathSync as realpathSync14, statSync as statSync11 } from "node:fs";
 import { isAbsolute as isAbsolute13, relative as relative7, sep as sep9 } from "node:path";
 function canonicalProjectDir(path2) {
@@ -26329,7 +26329,7 @@ function boundedAuthorityLimit(value, fallback) {
 }
 var MAX_LIVE_OR_UNSAFE_OPERATIONS, MAX_REPLAYABLE_FAILURES, MAX_COMMAND_ARGUMENTS, MAX_COMMAND_ARGUMENT_BYTES, MAX_COMMAND_BYTES, MAX_ENVIRONMENT_ENTRIES, MAX_ENVIRONMENT_BYTES, TMUX_OUTPUT_BYTES, TMUX_INVENTORY_OUTPUT_BYTES, CREATION_OPTION, HARNESS_OPTION, MISSION_OPTION, SEMANTIC_PANE_OPTION, ERROR_MESSAGES, WorkspacePaneCreationError, PINNED_SYNC_TMUX_TIMEOUT_MS, DEFAULT_IO, WorkspacePaneCreationAuthority;
 var init_workspace_pane_creation2 = __esm({
-  "src/lib/workspace-pane-creation.ts"() {
+  "packages/daemon/src/lib/workspace-pane-creation.ts"() {
     "use strict";
     init_bounded_tmux_read();
     init_src2();
@@ -26994,7 +26994,7 @@ var init_workspace_pane_creation2 = __esm({
   }
 });
 
-// ../daemon-client/src/runtime-resource-ledger.ts
+// packages/daemon-client/src/runtime-resource-ledger.ts
 function ledger() {
   if (!ledgerGlobal[LEDGER_SLOT]) {
     ledgerGlobal[LEDGER_SLOT] = new Map(
@@ -27018,7 +27018,7 @@ function acquireRuntimeResource(kind, count = 1) {
 }
 var RESOURCE_KINDS, LEDGER_SLOT, ledgerGlobal;
 var init_runtime_resource_ledger = __esm({
-  "../daemon-client/src/runtime-resource-ledger.ts"() {
+  "packages/daemon-client/src/runtime-resource-ledger.ts"() {
     "use strict";
     RESOURCE_KINDS = [
       "pane-stream-socket",
@@ -27033,10 +27033,10 @@ var init_runtime_resource_ledger = __esm({
   }
 });
 
-// ../daemon-client/src/bootstrap-coordinator.ts
+// packages/daemon-client/src/bootstrap-coordinator.ts
 var DaemonBootstrapError, defaultSleep, defaultPollMs, DaemonBootstrapCoordinator;
 var init_bootstrap_coordinator = __esm({
-  "../daemon-client/src/bootstrap-coordinator.ts"() {
+  "packages/daemon-client/src/bootstrap-coordinator.ts"() {
     "use strict";
     init_runtime_resource_ledger();
     DaemonBootstrapError = class extends Error {
@@ -27219,7 +27219,7 @@ var init_bootstrap_coordinator = __esm({
   }
 });
 
-// src/lib/canonical-daemon-bootstrap.ts
+// packages/daemon/src/lib/canonical-daemon-bootstrap.ts
 var canonical_daemon_bootstrap_exports = {};
 __export(canonical_daemon_bootstrap_exports, {
   assertCanonicalDaemonServerIntent: () => assertCanonicalDaemonServerIntent,
@@ -27577,7 +27577,7 @@ async function assertCanonicalDaemonServerIntent(info, intent = resolveTmuxServe
 }
 var ShutdownTransportError, defaultDependencies, DAEMON_PROOF_PENDING;
 var init_canonical_daemon_bootstrap = __esm({
-  "src/lib/canonical-daemon-bootstrap.ts"() {
+  "packages/daemon/src/lib/canonical-daemon-bootstrap.ts"() {
     "use strict";
     init_tmux_server_proof();
     init_invocation_directory();
@@ -27621,7 +27621,7 @@ var init_canonical_daemon_bootstrap = __esm({
   }
 });
 
-// src/lib/tmux-setting-batches.ts
+// packages/daemon/src/lib/tmux-setting-batches.ts
 function tmuxWord(value) {
   if (PLAIN_WORD.test(value)) return value;
   return value.split(/([\r\n])/u).map((part) => part === "\n" ? "\\n" : part === "\r" ? "\\r" : part && shellEscape(part)).join("") || "''";
@@ -27654,7 +27654,7 @@ function tmuxSettingBatches(groups, read = []) {
 }
 var TMUX_SETTING_BATCH_BYTES, PLAIN_WORD;
 var init_tmux_setting_batches = __esm({
-  "src/lib/tmux-setting-batches.ts"() {
+  "packages/daemon/src/lib/tmux-setting-batches.ts"() {
     "use strict";
     init_shell();
     TMUX_SETTING_BATCH_BYTES = 12 * 1024;
@@ -27662,7 +27662,7 @@ var init_tmux_setting_batches = __esm({
   }
 });
 
-// src/lib/pane-source-credentials.ts
+// packages/daemon/src/lib/pane-source-credentials.ts
 import { randomBytes as randomBytes3, randomUUID as randomUUID8 } from "node:crypto";
 async function reconcilePaneSourceCredentialsAtStartup(authority2, sessions, timeoutMs = STARTUP_PANE_CREDENTIAL_TIMEOUT_MS) {
   const uniqueSessions = [...new Set(sessions)];
@@ -27684,7 +27684,7 @@ async function reconcilePaneSourceCredentialsAtStartup(authority2, sessions, tim
 }
 var PANE_SOURCE_CREDENTIAL_OPTION, PANE_SOURCE_CREDENTIAL_HEADER, STARTUP_PANE_CREDENTIAL_TIMEOUT_MS, PaneSourceCredentialAuthority;
 var init_pane_source_credentials = __esm({
-  "src/lib/pane-source-credentials.ts"() {
+  "packages/daemon/src/lib/pane-source-credentials.ts"() {
     "use strict";
     init_tmux_setting_batches();
     PANE_SOURCE_CREDENTIAL_OPTION = "@tmux_ide_source_credential_v1";
@@ -27856,7 +27856,7 @@ var init_pane_source_credentials = __esm({
   }
 });
 
-// src/lib/cli-action-bridge.ts
+// packages/daemon/src/lib/cli-action-bridge.ts
 var cli_action_bridge_exports = {};
 __export(cli_action_bridge_exports, {
   CliActionInvocationError: () => CliActionInvocationError,
@@ -28000,7 +28000,7 @@ function cliBridgeFetch() {
 }
 var FailureEnvelopeZ, GuardRefusalZ, RETRY_SAFE_OWNER_ACTIONS, ACTION_OPERATION_TIMEOUT_MS, OPERATION_TIMEOUT_MS, deps, CliActionInvocationError, requireFromHere;
 var init_cli_action_bridge = __esm({
-  "src/lib/cli-action-bridge.ts"() {
+  "packages/daemon/src/lib/cli-action-bridge.ts"() {
     "use strict";
     init_runtime_namespace();
     init_development_build();
@@ -28058,7 +28058,7 @@ var init_cli_action_bridge = __esm({
   }
 });
 
-// src/send.ts
+// packages/daemon/src/send.ts
 var send_exports = {};
 __export(send_exports, {
   LONG_MESSAGE_THRESHOLD: () => LONG_MESSAGE_THRESHOLD,
@@ -28288,7 +28288,7 @@ async function send(targetDir, opts) {
 }
 var LONG_MESSAGE_THRESHOLD;
 var init_send = __esm({
-  "src/send.ts"() {
+  "packages/daemon/src/send.ts"() {
     "use strict";
     init_runtime_namespace();
     init_src();
@@ -28302,7 +28302,7 @@ var init_send = __esm({
   }
 });
 
-// src/tui/team/wait.ts
+// packages/daemon/src/tui/team/wait.ts
 var wait_exports = {};
 __export(wait_exports, {
   WAIT_DEFAULT_TIMEOUT_MS: () => WAIT_DEFAULT_TIMEOUT_MS,
@@ -28364,7 +28364,7 @@ function defaultCapture(target2) {
 }
 var WAIT_DEFAULT_TIMEOUT_MS, WAIT_STATUS_POLL_MS, WAIT_OUTPUT_POLL_MS, sleepMs2;
 var init_wait = __esm({
-  "src/tui/team/wait.ts"() {
+  "packages/daemon/src/tui/team/wait.ts"() {
     "use strict";
     init_src();
     init_classify();
@@ -28377,10 +28377,10 @@ var init_wait = __esm({
   }
 });
 
-// src/tui/team/home.ts
+// packages/daemon/src/tui/team/home.ts
 var ROLLUP_ORDER;
 var init_home = __esm({
-  "src/tui/team/home.ts"() {
+  "packages/daemon/src/tui/team/home.ts"() {
     "use strict";
     init_grammar();
     init_panels();
@@ -28388,10 +28388,10 @@ var init_home = __esm({
   }
 });
 
-// src/tui/mirror/agent-rows.ts
+// packages/daemon/src/tui/mirror/agent-rows.ts
 var STATE_RANK;
 var init_agent_rows = __esm({
-  "src/tui/mirror/agent-rows.ts"() {
+  "packages/daemon/src/tui/mirror/agent-rows.ts"() {
     "use strict";
     init_home();
     STATE_RANK = (() => {
@@ -28403,7 +28403,7 @@ var init_agent_rows = __esm({
   }
 });
 
-// src/tui/mirror/agent-lifecycle.ts
+// packages/daemon/src/tui/mirror/agent-lifecycle.ts
 function launchCommandFor(kind, manifests) {
   const mapped = AGENT_LAUNCH_COMMANDS[kind];
   if (mapped) return mapped;
@@ -28486,7 +28486,7 @@ function clearAuthorityArgs(paneId) {
 }
 var AGENT_LAUNCH_COMMANDS, PRINT_PANE_ID, EXTRA_SHELLS, INTERRUPT_TAP_GAP_MS, RESTART_GRACE_MS;
 var init_agent_lifecycle = __esm({
-  "src/tui/mirror/agent-lifecycle.ts"() {
+  "packages/daemon/src/tui/mirror/agent-lifecycle.ts"() {
     "use strict";
     init_agent_rows();
     init_tmux_terminal_color();
@@ -28522,7 +28522,7 @@ var init_agent_lifecycle = __esm({
   }
 });
 
-// src/control/lifecycle.ts
+// packages/daemon/src/control/lifecycle.ts
 import { execFile as execFile6 } from "node:child_process";
 function tmuxRun(args) {
   return new Promise((resolve48, reject4) => {
@@ -28610,7 +28610,7 @@ async function restartAgent(paneId, command4) {
 }
 var sleep;
 var init_lifecycle = __esm({
-  "src/control/lifecycle.ts"() {
+  "packages/daemon/src/control/lifecycle.ts"() {
     "use strict";
     init_runtime_namespace();
     init_src();
@@ -28622,7 +28622,7 @@ var init_lifecycle = __esm({
   }
 });
 
-// src/control/verbs.ts
+// packages/daemon/src/control/verbs.ts
 function parse(schema, params) {
   const result2 = schema.safeParse(params);
   if (!result2.success) {
@@ -28693,7 +28693,7 @@ function createVerbHandlers(ctx) {
   };
 }
 var init_verbs = __esm({
-  "src/control/verbs.ts"() {
+  "packages/daemon/src/control/verbs.ts"() {
     "use strict";
     init_src2();
     init_agent_explain();
@@ -28707,7 +28707,7 @@ var init_verbs = __esm({
   }
 });
 
-// src/control/server.ts
+// packages/daemon/src/control/server.ts
 var server_exports = {};
 __export(server_exports, {
   defaultControlSocketPath: () => defaultControlSocketPath,
@@ -28851,7 +28851,7 @@ Pass a shorter path: tmux-ide serve --socket /tmp/tmux-ide-control.sock`,
   };
 }
 var init_server = __esm({
-  "src/control/server.ts"() {
+  "packages/daemon/src/control/server.ts"() {
     "use strict";
     init_src2();
     init_errors2();
@@ -28867,7 +28867,7 @@ var init_server = __esm({
   }
 });
 
-// src/control/client.ts
+// packages/daemon/src/control/client.ts
 var client_exports = {};
 __export(client_exports, {
   ControlRequestError: () => ControlRequestError,
@@ -28954,7 +28954,7 @@ function wrap(socket) {
 }
 var ControlRequestError;
 var init_client = __esm({
-  "src/control/client.ts"() {
+  "packages/daemon/src/control/client.ts"() {
     "use strict";
     init_src2();
     init_frames();
@@ -28969,7 +28969,7 @@ var init_client = __esm({
   }
 });
 
-// src/lib/app-settings.ts
+// packages/daemon/src/lib/app-settings.ts
 import {
   existsSync as existsSync27,
   mkdirSync as mkdirSync23,
@@ -29017,7 +29017,7 @@ function writeAppSettings(next) {
 }
 var DEFAULT_SETTINGS;
 var init_app_settings = __esm({
-  "src/lib/app-settings.ts"() {
+  "packages/daemon/src/lib/app-settings.ts"() {
     "use strict";
     init_runtime_namespace();
     init_runtime_namespace();
@@ -29030,7 +29030,7 @@ var init_app_settings = __esm({
   }
 });
 
-// src/lib/log-sanitize.ts
+// packages/daemon/src/lib/log-sanitize.ts
 function isSecretKey(key2) {
   return SECRET_KEY.test(key2.toLowerCase().replace(/[^a-z0-9]/gu, ""));
 }
@@ -29144,7 +29144,7 @@ function safeStringify(value) {
 }
 var REDACTED, RESERVED_LOG_KEYS, RESERVED, RESERVED_COLLISION_PREFIX, DEFAULT_LOG_BUDGET, DEFAULT_LOG_RING_BYTES, SECRET_KEY, BEARER, BASIC, URL_QUERY_SECRET, URL_USERINFO, KEY_VALUE_SECRET, EMPTY;
 var init_log_sanitize = __esm({
-  "src/lib/log-sanitize.ts"() {
+  "packages/daemon/src/lib/log-sanitize.ts"() {
     "use strict";
     REDACTED = "[redacted]";
     RESERVED_LOG_KEYS = Object.freeze([
@@ -29176,7 +29176,7 @@ var init_log_sanitize = __esm({
   }
 });
 
-// src/lib/log.ts
+// packages/daemon/src/lib/log.ts
 function setLogIdentity(next) {
   identity2 = next ? { ...next } : {};
 }
@@ -29275,7 +29275,7 @@ function writeStructuredLog(level, component, message2, data) {
 }
 var LEVEL_RANK, minLevel, identity2, secrets, recordStream, LOG_BUFFER_SIZE, logBuffer, entryBytes, ringBytes, budget, ringBudgetBytes, subscribers, streamState, logger;
 var init_log = __esm({
-  "src/lib/log.ts"() {
+  "packages/daemon/src/lib/log.ts"() {
     "use strict";
     init_log_sanitize();
     LEVEL_RANK = { debug: 0, info: 1, warn: 2, error: 3 };
@@ -29303,7 +29303,7 @@ var init_log = __esm({
   }
 });
 
-// src/lib/remote-access-removal.ts
+// packages/daemon/src/lib/remote-access-removal.ts
 var remote_access_removal_exports = {};
 __export(remote_access_removal_exports, {
   REMOTE_ACCESS_REMOVED_MESSAGE: () => REMOTE_ACCESS_REMOVED_MESSAGE,
@@ -29428,7 +29428,7 @@ function takeRemoteAccessNotice() {
 }
 var REMOTE_ACCESS_REMOVED_MESSAGE, REMOTE_ACCESS_NOTICE, SETTINGS_TEMP_FILE, SETTINGS_WRITE_MAX_MS;
 var init_remote_access_removal = __esm({
-  "src/lib/remote-access-removal.ts"() {
+  "packages/daemon/src/lib/remote-access-removal.ts"() {
     "use strict";
     init_app_settings();
     init_log();
@@ -29446,7 +29446,7 @@ More: https://tmux-ide.com/docs/remote-machines
   }
 });
 
-// src/lib/development-state.ts
+// packages/daemon/src/lib/development-state.ts
 import { randomUUID as randomUUID11 } from "node:crypto";
 import { execFile as execFile7 } from "node:child_process";
 import { promisify } from "node:util";
@@ -29583,7 +29583,7 @@ function readDevelopmentOwner(instance, filename = "owner.json") {
 }
 var execute, DevelopmentOperationError;
 var init_development_state = __esm({
-  "src/lib/development-state.ts"() {
+  "packages/daemon/src/lib/development-state.ts"() {
     "use strict";
     execute = promisify(execFile7);
     DevelopmentOperationError = class extends Error {
@@ -29600,7 +29600,7 @@ var init_development_state = __esm({
   }
 });
 
-// src/lib/development-suspension.ts
+// packages/daemon/src/lib/development-suspension.ts
 import { createHash as createHash11 } from "node:crypto";
 import { readFileSync as readFileSync29, readlinkSync as readlinkSync4, lstatSync as lstatSync14, opendirSync as opendirSync2 } from "node:fs";
 import { join as join36, dirname as dirname33 } from "node:path";
@@ -29665,7 +29665,7 @@ function requireDevelopmentNotSuspended(instance) {
 }
 var HASH, UUID;
 var init_development_suspension = __esm({
-  "src/lib/development-suspension.ts"() {
+  "packages/daemon/src/lib/development-suspension.ts"() {
     "use strict";
     init_development_instance();
     init_development_state();
@@ -29674,7 +29674,7 @@ var init_development_suspension = __esm({
   }
 });
 
-// src/lib/development-log.ts
+// packages/daemon/src/lib/development-log.ts
 import { close, closeSync as closeSync9, constants as constants12, fstatSync as fstatSync7, ftruncate, openSync as openSync9, write as write2 } from "node:fs";
 function createBoundedDevelopmentLog(path2, options = {}) {
   const limit = options.limitBytes ?? 1024 * 1024;
@@ -29775,12 +29775,12 @@ function createBoundedDevelopmentLog(path2, options = {}) {
   };
 }
 var init_development_log = __esm({
-  "src/lib/development-log.ts"() {
+  "packages/daemon/src/lib/development-log.ts"() {
     "use strict";
   }
 });
 
-// src/terminal/protocol/browser-icon.ts
+// packages/daemon/src/terminal/protocol/browser-icon.ts
 function browserIcon(value, alive = processAlive) {
   const match = /^([1-9][0-9]{0,9}):([0-9a-f]{2048}|)$/u.exec(value);
   if (!match || !alive(Number(match[1]))) return null;
@@ -29795,12 +29795,12 @@ function processAlive(pid) {
   }
 }
 var init_browser_icon = __esm({
-  "src/terminal/protocol/browser-icon.ts"() {
+  "packages/daemon/src/terminal/protocol/browser-icon.ts"() {
     "use strict";
   }
 });
 
-// src/terminal/protocol/chat-option.ts
+// packages/daemon/src/terminal/protocol/chat-option.ts
 function formatChatOption(option) {
   return JSON.stringify({
     version: 1,
@@ -29840,7 +29840,7 @@ function parseChatOption(value, panePid, alive = processAlive, isBound = isBound
 }
 var CHAT_OPTION_MAX_LENGTH, chatPaneBindings;
 var init_chat_option = __esm({
-  "src/terminal/protocol/chat-option.ts"() {
+  "packages/daemon/src/terminal/protocol/chat-option.ts"() {
     "use strict";
     init_src2();
     init_browser_icon();
@@ -29849,7 +29849,7 @@ var init_chat_option = __esm({
   }
 });
 
-// src/terminal/protocol/reader-option.ts
+// packages/daemon/src/terminal/protocol/reader-option.ts
 import { basename as basename11, isAbsolute as isAbsolute14 } from "node:path";
 function isMarkdownPath(path2) {
   const name = basename11(path2);
@@ -29887,14 +29887,14 @@ function processAlive2(pid) {
 }
 var MARKDOWN;
 var init_reader_option = __esm({
-  "src/terminal/protocol/reader-option.ts"() {
+  "packages/daemon/src/terminal/protocol/reader-option.ts"() {
     "use strict";
     init_src2();
     MARKDOWN = /\.(?:md|markdown)$/iu;
   }
 });
 
-// src/terminal/protocol/session-descriptor-discovery.ts
+// packages/daemon/src/terminal/protocol/session-descriptor-discovery.ts
 function sameSessionPaneInventory(before, after) {
   const stable = (line) => line.split("	").map((field, index) => VOLATILE_DESCRIPTOR_FIELDS.has(index) ? "" : field).join("	");
   return before.length === after.length && before.every((line, index) => line === after[index] || stable(line) === stable(after[index]));
@@ -30057,7 +30057,7 @@ function terminalBrowserKind(control, currentCommand, alive = processAlive) {
 }
 var SESSION_PANE_DESCRIPTOR_FORMAT, VOLATILE_DESCRIPTOR_FIELDS, SessionDescriptorDiscovery, STRICT_UTF8_DECODER;
 var init_session_descriptor_discovery = __esm({
-  "src/terminal/protocol/session-descriptor-discovery.ts"() {
+  "packages/daemon/src/terminal/protocol/session-descriptor-discovery.ts"() {
     "use strict";
     init_browser_icon();
     init_chat_option();
@@ -30206,7 +30206,7 @@ var init_session_descriptor_discovery = __esm({
   }
 });
 
-// src/lib/pane-reader-files.ts
+// packages/daemon/src/lib/pane-reader-files.ts
 import { createHash as createHash12 } from "node:crypto";
 import {
   closeSync as closeSync10,
@@ -30367,7 +30367,7 @@ function readReaderAssetPage(markdown, src, request3, seams = NO_SEAMS) {
 }
 var IMAGE_MIME, NO_SEAMS, SCHEME;
 var init_pane_reader_files = __esm({
-  "src/lib/pane-reader-files.ts"() {
+  "packages/daemon/src/lib/pane-reader-files.ts"() {
     "use strict";
     init_src2();
     init_reader_option();
@@ -30384,7 +30384,7 @@ var init_pane_reader_files = __esm({
   }
 });
 
-// src/lib/tmux-pane-reader.ts
+// packages/daemon/src/lib/tmux-pane-reader.ts
 import { basename as basename12, dirname as dirname35 } from "node:path";
 function createPaneReaderResolver(options) {
   let readers = 0;
@@ -30476,7 +30476,7 @@ function createPaneReaderResolver(options) {
 }
 var PaneReaderUnavailable;
 var init_tmux_pane_reader = __esm({
-  "src/lib/tmux-pane-reader.ts"() {
+  "packages/daemon/src/lib/tmux-pane-reader.ts"() {
     "use strict";
     init_src2();
     init_session_descriptor_discovery();
@@ -30490,7 +30490,7 @@ var init_tmux_pane_reader = __esm({
   }
 });
 
-// src/lib/native-browser-rpc.ts
+// packages/daemon/src/lib/native-browser-rpc.ts
 import { randomUUID as randomUUID12 } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { isAbsolute as isAbsolute16 } from "node:path";
@@ -30570,7 +30570,7 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
 }
 var NativeBrowserEndpointSchema, NativeBrowserUnavailable, responseSchema;
 var init_native_browser_rpc = __esm({
-  "src/lib/native-browser-rpc.ts"() {
+  "packages/daemon/src/lib/native-browser-rpc.ts"() {
     "use strict";
     init_src2();
     NativeBrowserEndpointSchema = z103.object({
@@ -30592,7 +30592,7 @@ var init_native_browser_rpc = __esm({
   }
 });
 
-// src/lib/tmux-native-browser.ts
+// packages/daemon/src/lib/tmux-native-browser.ts
 import { z as z104 } from "zod";
 function createNativeBrowserResolver(options) {
   let readers = 0;
@@ -30660,7 +30660,7 @@ function createNativeBrowserResolver(options) {
 }
 var NativeBrowserRequestSchema;
 var init_tmux_native_browser = __esm({
-  "src/lib/tmux-native-browser.ts"() {
+  "packages/daemon/src/lib/tmux-native-browser.ts"() {
     "use strict";
     init_src2();
     init_session_descriptor_discovery();
@@ -30672,7 +30672,7 @@ var init_tmux_native_browser = __esm({
   }
 });
 
-// src/lib/native-surface-context.ts
+// packages/daemon/src/lib/native-surface-context.ts
 import { isAbsolute as isAbsolute17 } from "node:path";
 import { z as z105 } from "zod";
 function createNativeSurfaceContextResolver(options) {
@@ -30749,7 +30749,7 @@ function createNativeSurfaceContextResolver(options) {
 }
 var NativeSurfaceLocationSchema;
 var init_native_surface_context = __esm({
-  "src/lib/native-surface-context.ts"() {
+  "packages/daemon/src/lib/native-surface-context.ts"() {
     "use strict";
     init_src2();
     NativeSurfaceLocationSchema = z105.object({
@@ -30761,10 +30761,10 @@ var init_native_surface_context = __esm({
   }
 });
 
-// src/terminal/graphics/native-surface-demand.ts
+// packages/daemon/src/terminal/graphics/native-surface-demand.ts
 var NativeSurfaceDemand;
 var init_native_surface_demand = __esm({
-  "src/terminal/graphics/native-surface-demand.ts"() {
+  "packages/daemon/src/terminal/graphics/native-surface-demand.ts"() {
     "use strict";
     NativeSurfaceDemand = class {
       #viewers = /* @__PURE__ */ new Set();
@@ -30850,10 +30850,10 @@ var init_native_surface_demand = __esm({
   }
 });
 
-// src/terminal/graphics/native-surface-provider.ts
+// packages/daemon/src/terminal/graphics/native-surface-provider.ts
 var NativeSurfaceProviderRegistry, Session;
 var init_native_surface_provider = __esm({
-  "src/terminal/graphics/native-surface-provider.ts"() {
+  "packages/daemon/src/terminal/graphics/native-surface-provider.ts"() {
     "use strict";
     init_native_surface_demand();
     init_src2();
@@ -31094,7 +31094,7 @@ var init_native_surface_provider = __esm({
   }
 });
 
-// src/terminal/protocol/layout-parse.ts
+// packages/daemon/src/terminal/protocol/layout-parse.ts
 function splitFloating(s) {
   if (!s.endsWith(">")) return { tiled: s, floating: [] };
   const open5 = s.lastIndexOf("<");
@@ -31266,13 +31266,13 @@ function parseSessionWindowChanged(rest) {
 }
 var MAX_TREE_LEAVES;
 var init_layout_parse = __esm({
-  "src/terminal/protocol/layout-parse.ts"() {
+  "packages/daemon/src/terminal/protocol/layout-parse.ts"() {
     "use strict";
     MAX_TREE_LEAVES = 512;
   }
 });
 
-// src/terminal/protocol/native-split-resize.ts
+// packages/daemon/src/terminal/protocol/native-split-resize.ts
 function object(value, keys) {
   return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key2) => Object.hasOwn(value, key2));
 }
@@ -31403,13 +31403,13 @@ async function resizeNativeSplit(request3, runTmux2) {
   }
 }
 var init_native_split_resize = __esm({
-  "src/terminal/protocol/native-split-resize.ts"() {
+  "packages/daemon/src/terminal/protocol/native-split-resize.ts"() {
     "use strict";
     init_layout_parse();
   }
 });
 
-// src/lib/native-split-capability.ts
+// packages/daemon/src/lib/native-split-capability.ts
 function createNativeSplitCapabilityProbe(options) {
   return async (epoch) => {
     const observation2 = options.observation();
@@ -31473,14 +31473,14 @@ function createStockSplitProbe(options) {
   };
 }
 var init_native_split_capability = __esm({
-  "src/lib/native-split-capability.ts"() {
+  "packages/daemon/src/lib/native-split-capability.ts"() {
     "use strict";
     init_src2();
     init_native_split_resize();
   }
 });
 
-// src/terminal/attachments/manual-pane-team.ts
+// packages/daemon/src/terminal/attachments/manual-pane-team.ts
 import { createHash as createHash13 } from "node:crypto";
 function manualPaneTeamStamp(name, pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Invalid pane process");
@@ -31505,14 +31505,14 @@ function readManualPaneTeam(raw, pid) {
 }
 var PANE_TEAM_OPTION;
 var init_manual_pane_team = __esm({
-  "src/terminal/attachments/manual-pane-team.ts"() {
+  "packages/daemon/src/terminal/attachments/manual-pane-team.ts"() {
     "use strict";
     init_src2();
     PANE_TEAM_OPTION = "@tmux_ide_team";
   }
 });
 
-// src/lib/native-pane-identity.ts
+// packages/daemon/src/lib/native-pane-identity.ts
 function nativePaneIdentity(serverEpoch, paneBirthId) {
   if (!serverEpoch || typeof paneBirthId !== "string" || !paneBirthId || paneBirthId === "0")
     return null;
@@ -31520,25 +31520,25 @@ function nativePaneIdentity(serverEpoch, paneBirthId) {
   return parsed.success ? parsed.data : null;
 }
 var init_native_pane_identity = __esm({
-  "src/lib/native-pane-identity.ts"() {
+  "packages/daemon/src/lib/native-pane-identity.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/terminal/protocol/live-session-identity.ts
+// packages/daemon/src/terminal/protocol/live-session-identity.ts
 import { createHash as createHash14 } from "node:crypto";
 function liveSessionIdForNativeIdentity(serverPid, sessionId, sessionCreated) {
   const digest3 = createHash14("sha256").update(`${serverPid}\0${sessionId}\0${sessionCreated}`).digest("hex").slice(0, 20);
   return `live-session.${digest3}`;
 }
 var init_live_session_identity = __esm({
-  "src/terminal/protocol/live-session-identity.ts"() {
+  "packages/daemon/src/terminal/protocol/live-session-identity.ts"() {
     "use strict";
   }
 });
 
-// src/command-center/discovery.ts
+// packages/daemon/src/command-center/discovery.ts
 import { execFileSync as execFileSync17 } from "node:child_process";
 function tmuxSilent(args) {
   try {
@@ -31787,7 +31787,7 @@ function buildProjectDetail(info) {
 }
 var _tmuxRunner, ADOPTED_SESSIONS_ARGS, FLEET_FIELD_SEPARATOR, FLEET_LINE_SENTINEL, FLEET_PANE_FORMAT, FLEET_PANES_ARGS;
 var init_discovery = __esm({
-  "src/command-center/discovery.ts"() {
+  "packages/daemon/src/command-center/discovery.ts"() {
     "use strict";
     init_manual_pane_team();
     init_chat_option();
@@ -31832,7 +31832,7 @@ var init_discovery = __esm({
   }
 });
 
-// src/lib/tmux-interaction-retention.ts
+// packages/daemon/src/lib/tmux-interaction-retention.ts
 function tmuxInteractionOption(bufferName) {
   if (!/^[A-Za-z0-9._-]{1,256}$/u.test(bufferName)) throw new TypeError("Invalid observer name");
   return `@${bufferName}`;
@@ -31846,7 +31846,7 @@ function boundedTmuxInteractionAppendCommand(bufferName, record3) {
 }
 var EVENT_SEPARATOR, TMUX_INTERACTION_RETAINED_CHARS, TMUX_INTERACTION_GAP_RECORD, TMUX_INTERACTION_MAX_DRAIN_BYTES;
 var init_tmux_interaction_retention = __esm({
-  "src/lib/tmux-interaction-retention.ts"() {
+  "packages/daemon/src/lib/tmux-interaction-retention.ts"() {
     "use strict";
     EVENT_SEPARATOR = "|tmux-ide-input-event-v1|";
     TMUX_INTERACTION_RETAINED_CHARS = 8192;
@@ -31855,7 +31855,7 @@ var init_tmux_interaction_retention = __esm({
   }
 });
 
-// src/lib/tmux-external-interaction-observer.ts
+// packages/daemon/src/lib/tmux-external-interaction-observer.ts
 import { execFile as execFile8 } from "node:child_process";
 import { z as z106 } from "zod";
 function processIsAlive(pid) {
@@ -32015,7 +32015,7 @@ function ownedHooks(output, hookName) {
 }
 var HOOK_MARKER, OWNED_HOOK_MARKER, OWNER_NAME, OWNER_RECORD, liveLocalObservers, FIELD_SEPARATOR, EVENT_SEPARATOR2, RUNTIME_PANE, RETRY_MS, DEFAULT_HOOK_HEALTHCHECK_SCHEDULE, BLOCKING_CLIENT_KILL_GRACE_MS, TmuxExternalInteractionObserver;
 var init_tmux_external_interaction_observer = __esm({
-  "src/lib/tmux-external-interaction-observer.ts"() {
+  "packages/daemon/src/lib/tmux-external-interaction-observer.ts"() {
     "use strict";
     init_src2();
     init_src2();
@@ -32646,11 +32646,11 @@ var init_tmux_external_interaction_observer = __esm({
   }
 });
 
-// src/terminal/mirror/window-link-authority.ts
+// packages/daemon/src/terminal/mirror/window-link-authority.ts
 import { randomUUID as randomUUID13 } from "node:crypto";
 var WindowLinkResolutionError, WindowLinkAuthority;
 var init_window_link_authority = __esm({
-  "src/terminal/mirror/window-link-authority.ts"() {
+  "packages/daemon/src/terminal/mirror/window-link-authority.ts"() {
     "use strict";
     init_src2();
     WindowLinkResolutionError = class extends Error {
@@ -32787,7 +32787,7 @@ var init_window_link_authority = __esm({
   }
 });
 
-// src/lib/workspace-multiplexer-verbs.ts
+// packages/daemon/src/lib/workspace-multiplexer-verbs.ts
 import { realpathSync as realpathSync18, statSync as statSync14 } from "node:fs";
 function boundedCacheIdentity(value) {
   if (value.length === 0 || value.length > 256) return false;
@@ -32911,7 +32911,7 @@ function canonicalProjectDir2(path2) {
 }
 var CREATION_OPTION2, SEMANTIC_PANE_OPTION2, SEMANTIC_WINDOW_OPTION, DISPLAY_TITLE_OPTION, DISPLAY_NAME_SOURCE_OPTION, ERROR_MESSAGES2, WorkspaceMultiplexerError, PANE_FIELDS, RUNTIME_PANE2, RUNTIME_WINDOW, DEFAULT_IO2, MAX_CACHED_SESSIONS, WorkspaceMultiplexerAuthority;
 var init_workspace_multiplexer_verbs = __esm({
-  "src/lib/workspace-multiplexer-verbs.ts"() {
+  "packages/daemon/src/lib/workspace-multiplexer-verbs.ts"() {
     "use strict";
     init_discovery();
     init_src2();
@@ -34084,7 +34084,7 @@ var init_workspace_multiplexer_verbs = __esm({
   }
 });
 
-// src/lib/canonical-split-mutation.ts
+// packages/daemon/src/lib/canonical-split-mutation.ts
 async function executeCanonicalSplitMutation(options, operationId, input, authorizeBeforeEffect) {
   const intent = WorkspaceMultiplexerIntentSchemaZ.parse(input);
   if (intent.verb !== "workspace.window.split.resize") throw new TypeError("Expected split resize");
@@ -34125,14 +34125,14 @@ async function executeCanonicalSplitMutation(options, operationId, input, author
   });
 }
 var init_canonical_split_mutation = __esm({
-  "src/lib/canonical-split-mutation.ts"() {
+  "packages/daemon/src/lib/canonical-split-mutation.ts"() {
     "use strict";
     init_src2();
     init_workspace_multiplexer_verbs();
   }
 });
 
-// src/lib/native-operation-command.ts
+// packages/daemon/src/lib/native-operation-command.ts
 import { z as z107 } from "zod";
 function supportsNativeSessionGuard(session) {
   return typeof session.name === "string" && session.name.length > 0 && !session.name.includes("\0") && Buffer.byteLength(session.name, "utf8") <= 4096 && /^\$(0|[1-9][0-9]*)$/u.test(session.id) && BigInt(session.id.slice(1)) <= 4294967295n && NativeJournalUint64SchemaZ.safeParse(session.created).success;
@@ -34177,7 +34177,7 @@ function nativeOperationWrapperArgs(operationId, commands3, serverEpoch, target2
 }
 var MAX_COMMAND_ARGUMENTS2, MAX_COMMANDS, MAX_BODY_BYTES;
 var init_native_operation_command = __esm({
-  "src/lib/native-operation-command.ts"() {
+  "packages/daemon/src/lib/native-operation-command.ts"() {
     "use strict";
     init_src2();
     init_shell();
@@ -34187,7 +34187,7 @@ var init_native_operation_command = __esm({
   }
 });
 
-// src/lib/native-operation-reply.ts
+// packages/daemon/src/lib/native-operation-reply.ts
 function decodeNativeOperationReply(output, expected) {
   const end = output.indexOf("\n");
   if (end < 0 || end > 1024) throw new Error("Missing bounded native operation acknowledgement");
@@ -34216,13 +34216,13 @@ function decodeNativeOperationInvocation(output, expected) {
   return { identity: identity4, ...reply };
 }
 var init_native_operation_reply = __esm({
-  "src/lib/native-operation-reply.ts"() {
+  "packages/daemon/src/lib/native-operation-reply.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/lib/guarded-native-split-resize.ts
+// packages/daemon/src/lib/guarded-native-split-resize.ts
 import { randomUUID as randomUUID14 } from "node:crypto";
 function hasPane(tree, paneId) {
   return tree.kind === "leaf" ? tree.id === paneId : tree.children.some((child) => hasPane(child, paneId));
@@ -34293,7 +34293,7 @@ function createGuardedNativeSplitResize(options) {
   };
 }
 var init_guarded_native_split_resize = __esm({
-  "src/lib/guarded-native-split-resize.ts"() {
+  "packages/daemon/src/lib/guarded-native-split-resize.ts"() {
     "use strict";
     init_layout_parse();
     init_native_split_resize();
@@ -34302,7 +34302,7 @@ var init_guarded_native_split_resize = __esm({
   }
 });
 
-// src/terminal/protocol/stock-split-resize.ts
+// packages/daemon/src/terminal/protocol/stock-split-resize.ts
 import { randomUUID as randomUUID15 } from "node:crypto";
 function minimum(node, axis, sizes, root) {
   if (node.kind === "leaf") {
@@ -34444,7 +34444,7 @@ async function resizeStockSplit(request3, sessionCreated, authorizeBeforeEffect,
 }
 var span, start, STOCK_SPLIT_OPTIONS_FORMAT;
 var init_stock_split_resize = __esm({
-  "src/terminal/protocol/stock-split-resize.ts"() {
+  "packages/daemon/src/terminal/protocol/stock-split-resize.ts"() {
     "use strict";
     init_layout_parse();
     init_native_split_resize();
@@ -34454,7 +34454,7 @@ var init_stock_split_resize = __esm({
   }
 });
 
-// src/terminal/mirror/layout-content-rows.ts
+// packages/daemon/src/terminal/mirror/layout-content-rows.ts
 function layoutContentRows(paneTop, paneHeight, windowRows, border) {
   if (border === "off") return paneHeight;
   const touchesStatusEdge = border === "top" ? paneTop === 0 : paneTop + paneHeight === windowRows;
@@ -34465,12 +34465,12 @@ function tiledPaneBorderStatus(option) {
   return option === "top-floating" || option === "bottom-floating" ? "off" : null;
 }
 var init_layout_content_rows = __esm({
-  "src/terminal/mirror/layout-content-rows.ts"() {
+  "packages/daemon/src/terminal/mirror/layout-content-rows.ts"() {
     "use strict";
   }
 });
 
-// src/terminal/mirror/native-grid-capture.ts
+// packages/daemon/src/terminal/mirror/native-grid-capture.ts
 function isStockRawGridCapture(lines2) {
   return /^G [1-9][0-9]*x[1-9][0-9]* \([0-9]+\/[0-9]+\)$/.test(lines2[0] ?? "") && /^\tL 0 \((?:-|0)\) flags=/.test(lines2[1] ?? "");
 }
@@ -34660,7 +34660,7 @@ function decodeNativeHistoryPiece(text2) {
 }
 var NATIVE_BOOTSTRAP_PROBE_FLAGS, NATIVE_BOOTSTRAP_PROBE_LIMITS, MAX_BYTES, MAX_ROWS, MAX_CELLS, NATIVE_SEED_CELL_BUDGET, NATIVE_HISTORY_PIECE_CELL_BUDGET, utf8, uint, signed, object2;
 var init_native_grid_capture = __esm({
-  "src/terminal/mirror/native-grid-capture.ts"() {
+  "packages/daemon/src/terminal/mirror/native-grid-capture.ts"() {
     "use strict";
     NATIVE_BOOTSTRAP_PROBE_FLAGS = ["-V", "-R", "-S", "0", "-E", "0"];
     NATIVE_BOOTSTRAP_PROBE_LIMITS = { maxBytes: 1024 * 1024, maxLines: 4 };
@@ -34676,7 +34676,7 @@ var init_native_grid_capture = __esm({
   }
 });
 
-// src/terminal/mirror/native-atomic-snapshot.ts
+// packages/daemon/src/terminal/mirror/native-atomic-snapshot.ts
 import { z as z108 } from "zod";
 function validLimit(limit) {
   return Number.isSafeInteger(limit) && limit > 0 && limit <= NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES;
@@ -34843,7 +34843,7 @@ function decodeNativeAtomicDualSnapshot(reply, expected, maxBytes = NATIVE_ATOMI
 }
 var NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES, NATIVE_ATOMIC_DUAL_MAX_RECORDS, MAX_LINES, TargetSchema, MetadataSchema, decimal, DualMetadataSchema, AnsiChunkSchema, AnsiEndSchema;
 var init_native_atomic_snapshot = __esm({
-  "src/terminal/mirror/native-atomic-snapshot.ts"() {
+  "packages/daemon/src/terminal/mirror/native-atomic-snapshot.ts"() {
     "use strict";
     init_src2();
     init_native_grid_capture();
@@ -34874,7 +34874,7 @@ var init_native_atomic_snapshot = __esm({
   }
 });
 
-// src/terminal/protocol/control.ts
+// packages/daemon/src/terminal/protocol/control.ts
 function decodeControlBytes(escaped) {
   const out = new Uint8Array(escaped.length);
   let n = 0;
@@ -34951,12 +34951,12 @@ function textToHexKeys(text2) {
   return hex;
 }
 var init_control2 = __esm({
-  "src/terminal/protocol/control.ts"() {
+  "packages/daemon/src/terminal/protocol/control.ts"() {
     "use strict";
   }
 });
 
-// src/terminal/protocol/chunk-bytes.ts
+// packages/daemon/src/terminal/protocol/chunk-bytes.ts
 function chunkByBytes(text2, maxBytes) {
   const enc = new TextEncoder();
   const chunks = [];
@@ -34976,15 +34976,15 @@ function chunkByBytes(text2, maxBytes) {
   return chunks;
 }
 var init_chunk_bytes = __esm({
-  "src/terminal/protocol/chunk-bytes.ts"() {
+  "packages/daemon/src/terminal/protocol/chunk-bytes.ts"() {
     "use strict";
   }
 });
 
-// src/terminal/protocol/input-coalescer.ts
+// packages/daemon/src/terminal/protocol/input-coalescer.ts
 var SEND_KEYS_CHUNK_BYTES, MAX_INPUT_TRACE_IDS, InputCoalescer;
 var init_input_coalescer = __esm({
-  "src/terminal/protocol/input-coalescer.ts"() {
+  "packages/daemon/src/terminal/protocol/input-coalescer.ts"() {
     "use strict";
     init_chunk_bytes();
     SEND_KEYS_CHUNK_BYTES = 256;
@@ -35066,10 +35066,10 @@ var init_input_coalescer = __esm({
   }
 });
 
-// src/terminal/mirror/native-grid-reader.ts
+// packages/daemon/src/terminal/mirror/native-grid-reader.ts
 var NativeGridCaptureReader;
 var init_native_grid_reader = __esm({
-  "src/terminal/mirror/native-grid-reader.ts"() {
+  "packages/daemon/src/terminal/mirror/native-grid-reader.ts"() {
     "use strict";
     init_native_grid_capture();
     NativeGridCaptureReader = class {
@@ -35155,7 +35155,7 @@ var init_native_grid_reader = __esm({
   }
 });
 
-// src/terminal/protocol/workspace-tmux-adapter.ts
+// packages/daemon/src/terminal/protocol/workspace-tmux-adapter.ts
 function planWorkspaceTmuxReconciliation(input) {
   const diagnostics = [];
   const panes = [];
@@ -35350,7 +35350,7 @@ function diagnostic(code2, runtimePaneId, semanticPaneId3, message2, degraded) {
 }
 var RUNTIME_PANE_ID, DEFAULT_GENERATION_ATTEMPTS;
 var init_workspace_tmux_adapter = __esm({
-  "src/terminal/protocol/workspace-tmux-adapter.ts"() {
+  "packages/daemon/src/terminal/protocol/workspace-tmux-adapter.ts"() {
     "use strict";
     init_src2();
     RUNTIME_PANE_ID = /^%[0-9]+$/u;
@@ -35358,7 +35358,7 @@ var init_workspace_tmux_adapter = __esm({
   }
 });
 
-// src/lib/tmux-window-link-guard.ts
+// packages/daemon/src/lib/tmux-window-link-guard.ts
 function buildNativeWindowLinkGuard(address, action) {
   const { sessionId, windowIndex, expectedWindowId } = address;
   if (!/^\$(?:0|[1-9]\d{0,15})$/u.test(sessionId) || !/^@(?:0|[1-9]\d{0,15})$/u.test(expectedWindowId) || !Number.isSafeInteger(Number(sessionId.slice(1))) || !Number.isSafeInteger(Number(expectedWindowId.slice(1))) || !Number.isSafeInteger(windowIndex) || windowIndex < 0 || address.expectedServerPid !== void 0 && !/^[1-9][0-9]{0,15}$/u.test(address.expectedServerPid) || address.expectedSessionCreated !== void 0 && !/^(?:0|[1-9][0-9]{0,15})$/u.test(address.expectedSessionCreated) || action !== "select" && action !== "unlink") {
@@ -35414,20 +35414,20 @@ function classifyNativeWindowLinkGuardResult(status2, stdout) {
 }
 var WINDOW_LINK_GUARD_APPLIED, WINDOW_LINK_GUARD_STALE;
 var init_tmux_window_link_guard = __esm({
-  "src/lib/tmux-window-link-guard.ts"() {
+  "packages/daemon/src/lib/tmux-window-link-guard.ts"() {
     "use strict";
     WINDOW_LINK_GUARD_APPLIED = "link-guard.ok";
     WINDOW_LINK_GUARD_STALE = "link-guard.stale";
   }
 });
 
-// src/terminal/mirror/unviewed-panes.ts
+// packages/daemon/src/terminal/mirror/unviewed-panes.ts
 function pausePanesCommand(runtimePaneIds) {
   return `refresh-client${runtimePaneIds.map((pane) => ` -A '${pane}:pause'`).join("")}`;
 }
 var UNVIEWED_PAUSE_AFTER_MS, unrefTimer, LeftPanes;
 var init_unviewed_panes = __esm({
-  "src/terminal/mirror/unviewed-panes.ts"() {
+  "packages/daemon/src/terminal/mirror/unviewed-panes.ts"() {
     "use strict";
     UNVIEWED_PAUSE_AFTER_MS = 1e4;
     unrefTimer = (callback, delayMs) => {
@@ -35485,13 +35485,13 @@ var init_unviewed_panes = __esm({
   }
 });
 
-// src/terminal/mirror/capture-hook.ts
+// packages/daemon/src/terminal/mirror/capture-hook.ts
 function hookMayWait(hook) {
   return /\b(?:run-shell|command-prompt|confirm-before|display-panes)\b(?! -[a-zA-Z]*b)/u.test(hook) || /\bif-shell\b(?! -[a-zA-Z]*[bF])/u.test(hook) || /\bwait-for\b(?! -[SU])/u.test(hook) || /\b(?:source-file|load-buffer|save-buffer|display-popup|display-menu)\b/u.test(hook);
 }
 var CAPTURE_HOOK_FORMAT, HOOK_WAITS_MS, READ_STUCK_MS;
 var init_capture_hook = __esm({
-  "src/terminal/mirror/capture-hook.ts"() {
+  "packages/daemon/src/terminal/mirror/capture-hook.ts"() {
     "use strict";
     CAPTURE_HOOK_FORMAT = "#{after-capture-pane} #{command-error}";
     HOOK_WAITS_MS = 5e3;
@@ -35499,7 +35499,7 @@ var init_capture_hook = __esm({
   }
 });
 
-// src/terminal/mirror/drain-watch.ts
+// packages/daemon/src/terminal/mirror/drain-watch.ts
 function watchDrain(options) {
   const first = options.channelBytes();
   let last = first;
@@ -35535,7 +35535,7 @@ function watchDrain(options) {
 }
 var TICK_MS2, SILENT_TICKS, TOTAL_TICKS;
 var init_drain_watch = __esm({
-  "src/terminal/mirror/drain-watch.ts"() {
+  "packages/daemon/src/terminal/mirror/drain-watch.ts"() {
     "use strict";
     init_log();
     TICK_MS2 = 5e3;
@@ -35544,7 +35544,7 @@ var init_drain_watch = __esm({
   }
 });
 
-// src/terminal/mirror/text-reply-end.ts
+// packages/daemon/src/terminal/mirror/text-reply-end.ts
 function watchTextReplyEnd(options) {
   let seen = 0;
   let ticks = 0;
@@ -35567,7 +35567,7 @@ function watchTextReplyEnd(options) {
 }
 var HELD, TextReplyEnd, TEXT_REPLY_STUCK, TICK_MS3, STUCK_TICKS;
 var init_text_reply_end = __esm({
-  "src/terminal/mirror/text-reply-end.ts"() {
+  "packages/daemon/src/terminal/mirror/text-reply-end.ts"() {
     "use strict";
     init_log();
     HELD = { rows: [] };
@@ -35615,10 +35615,10 @@ var init_text_reply_end = __esm({
   }
 });
 
-// src/terminal/mirror/flow-ledger.ts
+// packages/daemon/src/terminal/mirror/flow-ledger.ts
 var FlowLedger;
 var init_flow_ledger = __esm({
-  "src/terminal/mirror/flow-ledger.ts"() {
+  "packages/daemon/src/terminal/mirror/flow-ledger.ts"() {
     "use strict";
     FlowLedger = class {
       /** Panes tmux told us it paused (`%pause`). */
@@ -35661,7 +35661,7 @@ var init_flow_ledger = __esm({
   }
 });
 
-// src/command-center/fleet-facts-trigger.ts
+// packages/daemon/src/command-center/fleet-facts-trigger.ts
 function onFleetFactsReadRequested(listener) {
   listeners.add(listener);
   return () => {
@@ -35678,13 +35678,13 @@ function requestFleetFactsRead(timing = "now") {
 }
 var listeners;
 var init_fleet_facts_trigger = __esm({
-  "src/command-center/fleet-facts-trigger.ts"() {
+  "packages/daemon/src/command-center/fleet-facts-trigger.ts"() {
     "use strict";
     listeners = /* @__PURE__ */ new Set();
   }
 });
 
-// src/terminal/mirror/pane-feed.ts
+// packages/daemon/src/terminal/mirror/pane-feed.ts
 function parseCursorProbe(line) {
   const [x, y, cols, rows] = line.trim().split(/\s+/).map(Number);
   if (![x, y, cols, rows].every((n) => Number.isInteger(n) && n !== void 0 && n >= 0) || !cols || !rows) {
@@ -35704,7 +35704,7 @@ function captureLinesFromAnsiBytes(ansiCapture) {
 }
 var PaneFeed;
 var init_pane_feed = __esm({
-  "src/terminal/mirror/pane-feed.ts"() {
+  "packages/daemon/src/terminal/mirror/pane-feed.ts"() {
     "use strict";
     PaneFeed = class _PaneFeed {
       static MAX_HELD_CHUNKS = 512;
@@ -35885,7 +35885,7 @@ var init_pane_feed = __esm({
   }
 });
 
-// src/terminal/mirror/stream-cut.ts
+// packages/daemon/src/terminal/mirror/stream-cut.ts
 function readStreamCut(capture, probe, historyRows) {
   const [fields, sync, tabs] = probe.split("|");
   if (fields === void 0 || sync === void 0 || tabs === void 0) return null;
@@ -35907,7 +35907,7 @@ function readStreamCut(capture, probe, historyRows) {
 }
 var orUnknown, STREAM_CUT_PROBE_SUFFIX, OutputOrder;
 var init_stream_cut = __esm({
-  "src/terminal/mirror/stream-cut.ts"() {
+  "packages/daemon/src/terminal/mirror/stream-cut.ts"() {
     "use strict";
     init_pane_feed();
     orUnknown = (field) => `#{?#{==:#{${field}},},unknown,#{${field}}}`;
@@ -35933,10 +35933,10 @@ var init_stream_cut = __esm({
   }
 });
 
-// src/terminal/mirror/stock-pane-snapshot.ts
+// packages/daemon/src/terminal/mirror/stock-pane-snapshot.ts
 var StockPaneSnapshot;
 var init_stock_pane_snapshot = __esm({
-  "src/terminal/mirror/stock-pane-snapshot.ts"() {
+  "packages/daemon/src/terminal/mirror/stock-pane-snapshot.ts"() {
     "use strict";
     StockPaneSnapshot = class _StockPaneSnapshot {
       static MAX_BYTES = 1024 * 1024;
@@ -36071,7 +36071,7 @@ var init_stock_pane_snapshot = __esm({
   }
 });
 
-// src/terminal/mirror/session-channel.ts
+// packages/daemon/src/terminal/mirror/session-channel.ts
 import { randomBytes as randomBytes4 } from "node:crypto";
 import { hostname } from "node:os";
 function nativeBootstrapUnsupported(lines2, native2) {
@@ -36092,7 +36092,7 @@ function defaultMirrorWindowId() {
 }
 var TMUX_SERVER_HOSTNAME, STRUCTURAL_NOTIFICATIONS, NATIVE_CLIENT_NOTIFICATIONS, NATIVE_CLIENT_SUBSCRIPTION, AGENT_STATE_SUBSCRIPTION, PANE_NAME_SUBSCRIPTION, SYNC_DEBOUNCE_MS, DISPLAY_NAME_SYNC_INTERVAL_MS, RECOVERY_COMMAND_DEADLINE_MS, RECOVERY_NO_PROGRESS_DEADLINE_MS, RECOVERY_ABSOLUTE_DEADLINE_MS, RECOVERY_MAX_ATTEMPTS, LAYOUT_HOLD_PANE_MAX_BYTES, LAYOUT_HOLD_PANE_MAX_RECORDS, RECOVERY_HOLD_AFTER_FAILURES, RECOVERY_HOLD_BASE_MS, RECOVERY_HOLD_MAX_MS, MAX_QUEUED_SNAPSHOTS, RECOVERY_CAPTURE_MAX_BYTES, RECOVERY_CAPTURE_MAX_LINES, RECOVERY_CURSOR_MAX_BYTES, RECOVERY_REDUCED_HISTORY_ROWS, FULL_CAPTURE_RETRY_BASE_MS, FULL_CAPTURE_RETRY_MAX_MS, NATIVE_SEED_FALLBACK_COLS, NATIVE_HISTORY_PIECE_LIMITS, RECOVERY_CURSOR_PROBE_FORMAT, FAILED_RESEED_RESULT, SplitLayoutPublicationPending, SessionChannel;
 var init_session_channel = __esm({
-  "src/terminal/mirror/session-channel.ts"() {
+  "packages/daemon/src/terminal/mirror/session-channel.ts"() {
     "use strict";
     init_stock_split_resize();
     init_layout_content_rows();
@@ -39543,12 +39543,12 @@ var init_session_channel = __esm({
   }
 });
 
-// src/terminal/mirror/window-split-authority.ts
+// packages/daemon/src/terminal/mirror/window-split-authority.ts
 import { randomUUID as randomUUID16 } from "node:crypto";
 import { z as z109 } from "zod";
 var MAX_RETAINED_WINDOWS, WindowSplitLayoutUnavailable, WindowSplitAuthority;
 var init_window_split_authority = __esm({
-  "src/terminal/mirror/window-split-authority.ts"() {
+  "packages/daemon/src/terminal/mirror/window-split-authority.ts"() {
     "use strict";
     init_src2();
     init_native_operation_command();
@@ -39746,7 +39746,7 @@ var init_window_split_authority = __esm({
   }
 });
 
-// src/lib/tmux-version.ts
+// packages/daemon/src/lib/tmux-version.ts
 function requireSupportedTmuxVersion(value) {
   const match = /^(?:tmux\s+)?(\d+)\.(\d+)[a-z]?(?:\s|$)/u.exec(value.trim());
   if (match && (Number(match[1]) > 3 || Number(match[1]) === 3 && Number(match[2]) >= 7)) return;
@@ -39755,19 +39755,19 @@ function requireSupportedTmuxVersion(value) {
   );
 }
 var init_tmux_version = __esm({
-  "src/lib/tmux-version.ts"() {
+  "packages/daemon/src/lib/tmux-version.ts"() {
     "use strict";
   }
 });
 
-// src/terminal/graphics/local-image-store.ts
+// packages/daemon/src/terminal/graphics/local-image-store.ts
 import { randomUUID as randomUUID17, webcrypto } from "node:crypto";
 import { constants as constants14 } from "node:fs";
 import { chmod, link, lstat as lstat2, mkdtemp, open, realpath, rmdir, unlink } from "node:fs/promises";
 import { join as join38 } from "node:path";
 var IMAGE_LIMIT, same2, privateDirectory, bounded, identity3, LocalImageStore;
 var init_local_image_store = __esm({
-  "src/terminal/graphics/local-image-store.ts"() {
+  "packages/daemon/src/terminal/graphics/local-image-store.ts"() {
     "use strict";
     IMAGE_LIMIT = 64 * 1024 * 1024;
     same2 = (a, b) => a.dev === b.dev && a.ino === b.ino;
@@ -39985,7 +39985,7 @@ var init_local_image_store = __esm({
   }
 });
 
-// src/terminal/graphics/local-image-owner.ts
+// packages/daemon/src/terminal/graphics/local-image-owner.ts
 import { randomUUID as randomUUID18 } from "node:crypto";
 import { constants as constants15 } from "node:fs";
 import {
@@ -40100,7 +40100,7 @@ async function cleanupLocalImageOwner(options) {
 }
 var OwnerSchema, FileSchema, ManifestSchema, record2, same3, privateDir, privateFile, LocalImageOwner;
 var init_local_image_owner = __esm({
-  "src/terminal/graphics/local-image-owner.ts"() {
+  "packages/daemon/src/terminal/graphics/local-image-owner.ts"() {
     "use strict";
     init_local_image_store();
     OwnerSchema = z110.object({
@@ -40301,7 +40301,7 @@ var init_local_image_owner = __esm({
   }
 });
 
-// src/terminal/attachments/claude-team-names.ts
+// packages/daemon/src/terminal/attachments/claude-team-names.ts
 import { createHash as createHash15 } from "node:crypto";
 import { open as open3, readdir as readdir2 } from "node:fs/promises";
 import { join as join40, basename as basename14 } from "node:path";
@@ -40415,17 +40415,17 @@ function createClaudeTeamMembershipReader(directory2, deps2 = {}) {
 }
 var token;
 var init_claude_team_names = __esm({
-  "src/terminal/attachments/claude-team-names.ts"() {
+  "packages/daemon/src/terminal/attachments/claude-team-names.ts"() {
     "use strict";
     init_process_tree();
     token = (value) => typeof value === "string" && /^[a-zA-Z0-9_.@-]{1,160}$/u.test(value) && value !== "." && value !== "..";
   }
 });
 
-// src/lib/pane-source-discovery.ts
+// packages/daemon/src/lib/pane-source-discovery.ts
 var PaneSourceDiscovery;
 var init_pane_source_discovery = __esm({
-  "src/lib/pane-source-discovery.ts"() {
+  "packages/daemon/src/lib/pane-source-discovery.ts"() {
     "use strict";
     init_pane_source_credentials();
     PaneSourceDiscovery = class {
@@ -40498,7 +40498,7 @@ var init_pane_source_discovery = __esm({
   }
 });
 
-// src/lib/background-native-capture.ts
+// packages/daemon/src/lib/background-native-capture.ts
 import { randomUUID as randomUUID19 } from "node:crypto";
 function createBackgroundNativeCapture(options) {
   return async (request3, signal) => {
@@ -40625,18 +40625,18 @@ function createBackgroundNativeCapture(options) {
   };
 }
 var init_background_native_capture = __esm({
-  "src/lib/background-native-capture.ts"() {
+  "packages/daemon/src/lib/background-native-capture.ts"() {
     "use strict";
     init_native_operation_command();
     init_native_operation_reply();
   }
 });
 
-// src/terminal/mirror/owned-viewer-adapter.ts
+// packages/daemon/src/terminal/mirror/owned-viewer-adapter.ts
 import { randomUUID as randomUUID20 } from "node:crypto";
 var commands2, OwnedViewerAdapter;
 var init_owned_viewer_adapter = __esm({
-  "src/terminal/mirror/owned-viewer-adapter.ts"() {
+  "packages/daemon/src/terminal/mirror/owned-viewer-adapter.ts"() {
     "use strict";
     commands2 = /* @__PURE__ */ new Set(["send-keys", "capture-pane", "paste-buffer", "send-prefix"]);
     OwnedViewerAdapter = class {
@@ -40790,7 +40790,7 @@ var init_owned_viewer_adapter = __esm({
   }
 });
 
-// src/lib/owned-viewer-factory.ts
+// packages/daemon/src/lib/owned-viewer-factory.ts
 function createOwnedViewerAdapterFactory(options) {
   const owner = options.observation;
   return () => new OwnedViewerAdapter({
@@ -40811,25 +40811,25 @@ function createOwnedViewerAdapterFactory(options) {
   });
 }
 var init_owned_viewer_factory = __esm({
-  "src/lib/owned-viewer-factory.ts"() {
+  "packages/daemon/src/lib/owned-viewer-factory.ts"() {
     "use strict";
     init_owned_viewer_adapter();
   }
 });
 
-// src/lib/interaction-receipt-publication.ts
+// packages/daemon/src/lib/interaction-receipt-publication.ts
 function publishOwnerInteractionReceipt(journal, draft, notify) {
   const retained = journal.publish(draft);
   notify(draft);
   return retained;
 }
 var init_interaction_receipt_publication = __esm({
-  "src/lib/interaction-receipt-publication.ts"() {
+  "packages/daemon/src/lib/interaction-receipt-publication.ts"() {
     "use strict";
   }
 });
 
-// src/lib/authored-native-command-runner.ts
+// packages/daemon/src/lib/authored-native-command-runner.ts
 function failurePrefix(error) {
   let candidate = error;
   for (let depth = 0; depth < 2 && candidate && typeof candidate === "object"; depth++) {
@@ -40944,7 +40944,7 @@ function createAuthoredNativeCommandRunner(options) {
   };
 }
 var init_authored_native_command_runner = __esm({
-  "src/lib/authored-native-command-runner.ts"() {
+  "packages/daemon/src/lib/authored-native-command-runner.ts"() {
     "use strict";
     init_native_pane_identity();
     init_native_operation_command();
@@ -40952,7 +40952,7 @@ var init_authored_native_command_runner = __esm({
   }
 });
 
-// ../core/src/interaction-evidence.ts
+// packages/core/src/interaction-evidence.ts
 function canEnrichInteractionEvidence(previous, next) {
   const before = InteractionEvidenceSchemaZ.safeParse(previous);
   const after = InteractionEvidenceSchemaZ.safeParse(next);
@@ -40985,14 +40985,14 @@ function canEnrichInteractionEvidence(previous, next) {
 }
 var same4;
 var init_interaction_evidence2 = __esm({
-  "../core/src/interaction-evidence.ts"() {
+  "packages/core/src/interaction-evidence.ts"() {
     "use strict";
     init_src2();
     same4 = (left, right) => JSON.stringify(left) === JSON.stringify(right);
   }
 });
 
-// src/lib/native-journal-validation.ts
+// packages/daemon/src/lib/native-journal-validation.ts
 function freezeMetadata(value) {
   if (value === null || typeof value !== "object" || Object.isFrozen(value)) return;
   for (const child of Object.values(value)) freezeMetadata(child);
@@ -41011,14 +41011,14 @@ function parseNativeJournalBatch(input) {
 }
 var immutableBatches;
 var init_native_journal_validation = __esm({
-  "src/lib/native-journal-validation.ts"() {
+  "packages/daemon/src/lib/native-journal-validation.ts"() {
     "use strict";
     init_src2();
     immutableBatches = /* @__PURE__ */ new WeakSet();
   }
 });
 
-// src/lib/native-interaction-projector.ts
+// packages/daemon/src/lib/native-interaction-projector.ts
 import { createHash as createHash16 } from "node:crypto";
 function nativeInteractionReference(scope2) {
   return referenceDigest(
@@ -41034,7 +41034,7 @@ function referenceDigest(hash) {
 }
 var sameContext, commandName, NativeInteractionProjector;
 var init_native_interaction_projector = __esm({
-  "src/lib/native-interaction-projector.ts"() {
+  "packages/daemon/src/lib/native-interaction-projector.ts"() {
     "use strict";
     init_src2();
     init_native_journal_validation();
@@ -41250,7 +41250,7 @@ var init_native_interaction_projector = __esm({
   }
 });
 
-// src/lib/authored-native-receipt-enrichment.ts
+// packages/daemon/src/lib/authored-native-receipt-enrichment.ts
 import { isDeepStrictEqual } from "node:util";
 function matchingProof(receipt, decision) {
   if (!InteractionReceiptSchemaZ.safeParse(receipt).success || !InteractionEvidenceSchemaZ.safeParse(decision.evidence).success)
@@ -41328,7 +41328,7 @@ function isAdditionalAuthoredNativeEvidence(receipt, decision) {
 }
 var same5;
 var init_authored_native_receipt_enrichment = __esm({
-  "src/lib/authored-native-receipt-enrichment.ts"() {
+  "packages/daemon/src/lib/authored-native-receipt-enrichment.ts"() {
     "use strict";
     init_src2();
     init_interaction_evidence2();
@@ -41337,10 +41337,10 @@ var init_authored_native_receipt_enrichment = __esm({
   }
 });
 
-// src/lib/authored-native-receipt-staging.ts
+// packages/daemon/src/lib/authored-native-receipt-staging.ts
 var AuthoredNativeReceiptEnricher;
 var init_authored_native_receipt_staging = __esm({
-  "src/lib/authored-native-receipt-staging.ts"() {
+  "packages/daemon/src/lib/authored-native-receipt-staging.ts"() {
     "use strict";
     init_authored_native_receipt_enrichment();
     AuthoredNativeReceiptEnricher = class {
@@ -41453,7 +41453,7 @@ var init_authored_native_receipt_staging = __esm({
   }
 });
 
-// src/lib/owned-native-interaction-bindings.ts
+// packages/daemon/src/lib/owned-native-interaction-bindings.ts
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 import { randomUUID as randomUUID21 } from "node:crypto";
 function isOwnedNativePlanCompletion(value) {
@@ -41474,7 +41474,7 @@ function bound(value, fallback, maximum) {
 }
 var ownedCompletions, same6, OwnedNativeInteractionBindings;
 var init_owned_native_interaction_bindings = __esm({
-  "src/lib/owned-native-interaction-bindings.ts"() {
+  "packages/daemon/src/lib/owned-native-interaction-bindings.ts"() {
     "use strict";
     init_src2();
     init_native_interaction_projector();
@@ -41882,7 +41882,7 @@ var init_owned_native_interaction_bindings = __esm({
   }
 });
 
-// src/lib/tmux-server-generation-runner.ts
+// packages/daemon/src/lib/tmux-server-generation-runner.ts
 import { randomUUID as randomUUID22 } from "node:crypto";
 function fenceNativeTmuxCommand(args, expected) {
   const { pid, startTime } = expected;
@@ -41932,19 +41932,19 @@ function createServerGenerationFencedTmuxAsyncRunner(authority2, expected, optio
   };
 }
 var init_tmux_server_generation_runner = __esm({
-  "src/lib/tmux-server-generation-runner.ts"() {
+  "packages/daemon/src/lib/tmux-server-generation-runner.ts"() {
     "use strict";
     init_workspace_pane_creation2();
     init_shell();
   }
 });
 
-// src/lib/native-journal-control-connection.ts
+// packages/daemon/src/lib/native-journal-control-connection.ts
 import { spawn as spawn6 } from "node:child_process";
 import { isAbsolute as isAbsolute18 } from "node:path";
 var MAX_REPLY_BYTES, NativeJournalControlConnection;
 var init_native_journal_control_connection = __esm({
-  "src/lib/native-journal-control-connection.ts"() {
+  "packages/daemon/src/lib/native-journal-control-connection.ts"() {
     "use strict";
     init_src2();
     init_control2();
@@ -42173,7 +42173,7 @@ var init_native_journal_control_connection = __esm({
   }
 });
 
-// src/lib/native-tmux-interaction-observer.ts
+// packages/daemon/src/lib/native-tmux-interaction-observer.ts
 function freezeMetadata2(value) {
   if (value === null || typeof value !== "object" || Object.isFrozen(value)) return;
   for (const child of Object.values(value)) freezeMetadata2(child);
@@ -42222,7 +42222,7 @@ function validateNativeJournalBatch(batch, cursor2) {
 }
 var NativeJournalLeaseExpired, NativeJournalCleanupFailed, NativeTmuxInteractionObserver;
 var init_native_tmux_interaction_observer = __esm({
-  "src/lib/native-tmux-interaction-observer.ts"() {
+  "packages/daemon/src/lib/native-tmux-interaction-observer.ts"() {
     "use strict";
     init_src2();
     init_tmux_server_generation_runner();
@@ -42505,10 +42505,10 @@ var init_native_tmux_interaction_observer = __esm({
   }
 });
 
-// src/lib/owner-interaction-observation.ts
+// packages/daemon/src/lib/owner-interaction-observation.ts
 var nativeInteractionObservationRequested, OwnerInteractionObservation;
 var init_owner_interaction_observation = __esm({
-  "src/lib/owner-interaction-observation.ts"() {
+  "packages/daemon/src/lib/owner-interaction-observation.ts"() {
     "use strict";
     init_native_interaction_projector();
     init_owned_native_interaction_bindings();
@@ -42885,7 +42885,7 @@ var init_owner_interaction_observation = __esm({
   }
 });
 
-// src/lib/semantic-resource-id.ts
+// packages/daemon/src/lib/semantic-resource-id.ts
 import { createHash as createHash17 } from "node:crypto";
 function semanticResourceDigest(value) {
   return createHash17("sha256").update(value).digest("hex").slice(0, 20);
@@ -42894,12 +42894,12 @@ function semanticResourceId(namespace, value) {
   return `${namespace}.${semanticResourceDigest(value)}`;
 }
 var init_semantic_resource_id = __esm({
-  "src/lib/semantic-resource-id.ts"() {
+  "packages/daemon/src/lib/semantic-resource-id.ts"() {
     "use strict";
   }
 });
 
-// src/command-center/resources/application-shell.ts
+// packages/daemon/src/command-center/resources/application-shell.ts
 import { hostname as hostname2 } from "node:os";
 import { basename as basename15 } from "node:path";
 function agentIdForPaneStamp(stamp) {
@@ -43415,7 +43415,7 @@ function projectDeprecatedStandaloneApplicationShellResourceV1(session) {
 }
 var AGENT_STATE_STAMP;
 var init_application_shell2 = __esm({
-  "src/command-center/resources/application-shell.ts"() {
+  "packages/daemon/src/command-center/resources/application-shell.ts"() {
     "use strict";
     init_pane_display_name();
     init_src2();
@@ -43427,7 +43427,7 @@ var init_application_shell2 = __esm({
   }
 });
 
-// src/command-center/resources/fleet-catalog.ts
+// packages/daemon/src/command-center/resources/fleet-catalog.ts
 import { createHash as createHash18 } from "node:crypto";
 import { basename as basename16 } from "node:path";
 function digest(value) {
@@ -43538,14 +43538,14 @@ function projectFleetCatalog(sessions, daemon, nowSec) {
   });
 }
 var init_fleet_catalog2 = __esm({
-  "src/command-center/resources/fleet-catalog.ts"() {
+  "packages/daemon/src/command-center/resources/fleet-catalog.ts"() {
     "use strict";
     init_src2();
     init_application_shell2();
   }
 });
 
-// src/lib/fleet-agent-lifecycle.ts
+// packages/daemon/src/lib/fleet-agent-lifecycle.ts
 function launchCommandForHarness(harness) {
   return LAUNCH_COMMANDS[harness] ?? harness;
 }
@@ -43577,7 +43577,7 @@ function clearAuthorityArgs2(paneId) {
 }
 var LAUNCH_COMMANDS, SHELLS, INTERRUPT_TAP_GAP_MS2, RESTART_GRACE_MS2;
 var init_fleet_agent_lifecycle = __esm({
-  "src/lib/fleet-agent-lifecycle.ts"() {
+  "packages/daemon/src/lib/fleet-agent-lifecycle.ts"() {
     "use strict";
     init_tmux_terminal_color();
     LAUNCH_COMMANDS = {
@@ -43616,13 +43616,13 @@ var init_fleet_agent_lifecycle = __esm({
   }
 });
 
-// src/lib/fleet-lifecycle-authority.ts
+// packages/daemon/src/lib/fleet-lifecycle-authority.ts
 import { createHash as createHash19, randomUUID as randomUUID23 } from "node:crypto";
 import { isAbsolute as isAbsolute19, resolve as resolve22 } from "node:path";
 import { realpath as realpath3, stat } from "node:fs/promises";
 var MAX_REPLAY_OPERATIONS, sleep2, FleetLifecycleAuthorityError, FleetLifecycleAuthority;
 var init_fleet_lifecycle_authority = __esm({
-  "src/lib/fleet-lifecycle-authority.ts"() {
+  "packages/daemon/src/lib/fleet-lifecycle-authority.ts"() {
     "use strict";
     init_live_session_identity();
     init_src2();
@@ -44073,7 +44073,7 @@ var init_fleet_lifecycle_authority = __esm({
   }
 });
 
-// src/lib/tmux-server-session-create.ts
+// packages/daemon/src/lib/tmux-server-session-create.ts
 function createNativeTmuxSessionCreator(options) {
   let disposed = false;
   const pending = /* @__PURE__ */ new Set();
@@ -44111,14 +44111,14 @@ function createNativeTmuxSessionCreator(options) {
   };
 }
 var init_tmux_server_session_create = __esm({
-  "src/lib/tmux-server-session-create.ts"() {
+  "packages/daemon/src/lib/tmux-server-session-create.ts"() {
     "use strict";
     init_src2();
     init_fleet_lifecycle_authority();
   }
 });
 
-// src/lib/tmux-session-mutation-fence.ts
+// packages/daemon/src/lib/tmux-session-mutation-fence.ts
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID as randomUUID24 } from "node:crypto";
 function createTmuxSessionMutationFence() {
@@ -44168,7 +44168,7 @@ function createTmuxSessionMutationFence() {
   };
 }
 var init_tmux_session_mutation_fence = __esm({
-  "src/lib/tmux-session-mutation-fence.ts"() {
+  "packages/daemon/src/lib/tmux-session-mutation-fence.ts"() {
     "use strict";
     init_src2();
     init_live_session_identity();
@@ -44176,7 +44176,7 @@ var init_tmux_session_mutation_fence = __esm({
   }
 });
 
-// src/lib/once-per-turn.ts
+// packages/daemon/src/lib/once-per-turn.ts
 function oncePerTurn(read) {
   let held = null;
   return () => {
@@ -44191,12 +44191,12 @@ function oncePerTurn(read) {
   };
 }
 var init_once_per_turn = __esm({
-  "src/lib/once-per-turn.ts"() {
+  "packages/daemon/src/lib/once-per-turn.ts"() {
     "use strict";
   }
 });
 
-// src/lib/tmux-server-agent-admission.ts
+// packages/daemon/src/lib/tmux-server-agent-admission.ts
 import { z as z111 } from "zod";
 async function captureAgentAdmission(run, session, observed) {
   const scan = async () => {
@@ -44253,7 +44253,7 @@ async function captureAgentAdmission(run, session, observed) {
 }
 var observedAgentSchema;
 var init_tmux_server_agent_admission = __esm({
-  "src/lib/tmux-server-agent-admission.ts"() {
+  "packages/daemon/src/lib/tmux-server-agent-admission.ts"() {
     "use strict";
     init_src2();
     init_application_shell2();
@@ -44264,7 +44264,7 @@ var init_tmux_server_agent_admission = __esm({
   }
 });
 
-// src/terminal/attachments/semantic-pane-catalog.ts
+// packages/daemon/src/terminal/attachments/semantic-pane-catalog.ts
 import { z as z112 } from "zod";
 function analyzeTrustedSemanticPaneCatalog(candidates) {
   const rows = [];
@@ -44311,7 +44311,7 @@ function proofFingerprint(proof) {
 }
 var RuntimeSessionIdSchemaZ, RuntimeWindowIdSchemaZ, RuntimePaneIdSchemaZ, TrustedSemanticPaneSnapshotSchemaZ, SemanticPaneCatalogError, SemanticPaneCatalog;
 var init_semantic_pane_catalog = __esm({
-  "src/terminal/attachments/semantic-pane-catalog.ts"() {
+  "packages/daemon/src/terminal/attachments/semantic-pane-catalog.ts"() {
     "use strict";
     init_src2();
     RuntimeSessionIdSchemaZ = z112.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u);
@@ -44488,7 +44488,7 @@ var init_semantic_pane_catalog = __esm({
   }
 });
 
-// src/lib/workspace-promotion-inventory.ts
+// packages/daemon/src/lib/workspace-promotion-inventory.ts
 function boundedTmuxOutput(value) {
   if (value.includes("\0") || Buffer.byteLength(value, "utf8") > TMUX_INVENTORY_OUTPUT_BYTES) {
     throw new WorkspacePromotionError("promotion_verification_failed", {
@@ -44579,7 +44579,7 @@ function parseVerifyPanes(output) {
 }
 var ADOPTED_OPTION2, SESSION_PROMOTED_MARKER_OPTION, SESSION_WORKSPACE_OPTION, SESSION_OPERATION_OPTION, SEMANTIC_PANE_OPTION3, SEMANTIC_WINDOW_OPTION2, FIELD, SENTINEL, SESSION_FORMAT, PANE_SCAN_FORMAT, PANE_VERIFY_FORMAT, ERROR_MESSAGES3, WorkspacePromotionError;
 var init_workspace_promotion_inventory = __esm({
-  "src/lib/workspace-promotion-inventory.ts"() {
+  "packages/daemon/src/lib/workspace-promotion-inventory.ts"() {
     "use strict";
     init_workspace_pane_creation2();
     ADOPTED_OPTION2 = "@tmux_ide_adopted";
@@ -44653,7 +44653,7 @@ var init_workspace_promotion_inventory = __esm({
   }
 });
 
-// src/lib/workspace-promotion.ts
+// packages/daemon/src/lib/workspace-promotion.ts
 import { createHash as createHash20 } from "node:crypto";
 import { realpath as realpath4, stat as stat2 } from "node:fs/promises";
 function boundedAuthorityLimit2(value, fallback) {
@@ -44710,7 +44710,7 @@ function digest2(value) {
 }
 var MAX_OPERATIONS, MAX_REPLAYABLE_FAILURES2, PROMOTION_PROOF_ATTEMPTS, VALID_SEMANTIC_PANE_ID, RESERVED_DISCOVERED_PREFIX, DEFAULT_IO3, WorkspacePromotionAuthority;
 var init_workspace_promotion2 = __esm({
-  "src/lib/workspace-promotion.ts"() {
+  "packages/daemon/src/lib/workspace-promotion.ts"() {
     "use strict";
     init_src2();
     init_src();
@@ -45312,7 +45312,7 @@ var init_workspace_promotion2 = __esm({
   }
 });
 
-// src/lib/tmux-server-session-open.ts
+// packages/daemon/src/lib/tmux-server-session-open.ts
 import { randomUUID as randomUUID25 } from "node:crypto";
 function sessionNameIs(name) {
   const pattern = name.replace(/[\\*?[]/gu, "\\$&").replaceAll("#", "?").replace(/[,}]/gu, "#$&");
@@ -45443,7 +45443,7 @@ function createNativeTmuxSessionOpener(options) {
   };
 }
 var init_tmux_server_session_open = __esm({
-  "src/lib/tmux-server-session-open.ts"() {
+  "packages/daemon/src/lib/tmux-server-session-open.ts"() {
     "use strict";
     init_tmux_server_agent_admission();
     init_src2();
@@ -45456,7 +45456,7 @@ var init_tmux_server_session_open = __esm({
   }
 });
 
-// src/lib/workspace-state.ts
+// packages/daemon/src/lib/workspace-state.ts
 import { createHash as createHash21 } from "node:crypto";
 import { isAbsolute as isAbsolute20, relative as relative9, resolve as resolve23, sep as sep11 } from "node:path";
 function requireProjectRoot(projectRoot) {
@@ -45486,13 +45486,13 @@ function cleanRequiredText(value, max) {
   return typeof value === "string" && value.length > 0 && value.length <= max && !value.includes("\0") ? value : null;
 }
 var init_workspace_state2 = __esm({
-  "src/lib/workspace-state.ts"() {
+  "packages/daemon/src/lib/workspace-state.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/lib/tmux-pane-editor-context.ts
+// packages/daemon/src/lib/tmux-pane-editor-context.ts
 import { isAbsolute as isAbsolute21, resolve as resolve24 } from "node:path";
 import { z as z113 } from "zod";
 function createPaneEditorContextResolver(options) {
@@ -45567,14 +45567,14 @@ function createPaneEditorContextResolver(options) {
   };
 }
 var init_tmux_pane_editor_context = __esm({
-  "src/lib/tmux-pane-editor-context.ts"() {
+  "packages/daemon/src/lib/tmux-pane-editor-context.ts"() {
     "use strict";
     init_src2();
     init_workspace_state2();
   }
 });
 
-// src/terminal/session-runtime/runtime-observability.ts
+// packages/daemon/src/terminal/session-runtime/runtime-observability.ts
 import { randomUUID as randomUUID26 } from "node:crypto";
 import { z as z114 } from "zod";
 function createSessionRuntimeObservability(options = {}) {
@@ -45634,7 +45634,7 @@ function createSessionRuntimeObservability(options = {}) {
 }
 var EMPTY_SNAPSHOT, DISABLED_SESSION_RUNTIME_OBSERVABILITY;
 var init_runtime_observability = __esm({
-  "src/terminal/session-runtime/runtime-observability.ts"() {
+  "packages/daemon/src/terminal/session-runtime/runtime-observability.ts"() {
     "use strict";
     EMPTY_SNAPSHOT = Object.freeze({
       spans: Object.freeze([]),
@@ -45650,13 +45650,13 @@ var init_runtime_observability = __esm({
   }
 });
 
-// src/terminal/session-runtime/stock-capture-fidelity.ts
+// packages/daemon/src/terminal/session-runtime/stock-capture-fidelity.ts
 function assertStockCaptureRepresentable(chunks) {
   if (chunks.some((chunk) => chunk.includes(9))) throw new StockCaptureTabUnavailableError();
 }
 var StockCaptureTabUnavailableError;
 var init_stock_capture_fidelity = __esm({
-  "src/terminal/session-runtime/stock-capture-fidelity.ts"() {
+  "packages/daemon/src/terminal/session-runtime/stock-capture-fidelity.ts"() {
     "use strict";
     init_src2();
     StockCaptureTabUnavailableError = class extends Error {
@@ -45668,10 +45668,10 @@ var init_stock_capture_fidelity = __esm({
   }
 });
 
-// src/terminal/mirror/shared-window-index.ts
+// packages/daemon/src/terminal/mirror/shared-window-index.ts
 var SharedWindowIndex;
 var init_shared_window_index = __esm({
-  "src/terminal/mirror/shared-window-index.ts"() {
+  "packages/daemon/src/terminal/mirror/shared-window-index.ts"() {
     "use strict";
     SharedWindowIndex = class {
       #windows = /* @__PURE__ */ new Map();
@@ -45715,10 +45715,10 @@ var init_shared_window_index = __esm({
   }
 });
 
-// src/terminal/mirror/registered-window-guard.ts
+// packages/daemon/src/terminal/mirror/registered-window-guard.ts
 var RegisteredWindowGuard;
 var init_registered_window_guard = __esm({
-  "src/terminal/mirror/registered-window-guard.ts"() {
+  "packages/daemon/src/terminal/mirror/registered-window-guard.ts"() {
     "use strict";
     RegisteredWindowGuard = class {
       constructor(reader) {
@@ -45777,7 +45777,7 @@ var init_registered_window_guard = __esm({
   }
 });
 
-// src/terminal/mirror/control-channel.ts
+// packages/daemon/src/terminal/mirror/control-channel.ts
 import { spawn as spawn7 } from "node:child_process";
 import { randomBytes as randomBytes5 } from "node:crypto";
 function notifyNativeWrapper(state, reply) {
@@ -45833,7 +45833,7 @@ function waitForExit(proc, timeoutMs) {
 }
 var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, ATOMIC_PREFIX, COLLECTOR_HELD_BYTES, RETIRED_ROW_BYTES, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
 var init_control_channel = __esm({
-  "src/terminal/mirror/control-channel.ts"() {
+  "packages/daemon/src/terminal/mirror/control-channel.ts"() {
     "use strict";
     init_text_reply_end();
     init_bundled_tmux();
@@ -47091,14 +47091,14 @@ display-message -p -l ${text2.marker}
   }
 });
 
-// src/terminal/mirror/control-mode-ownership.ts
+// packages/daemon/src/terminal/mirror/control-mode-ownership.ts
 function controlModeAuthorityKey(session, selector) {
   const server = selector.socketPath ? `path:${selector.socketPath}` : `name:${selector.socketName ?? "default"}`;
   return `${server}/session:${session}`;
 }
 var ControlModeOwnershipRegistry, processControlModeOwnershipRegistry;
 var init_control_mode_ownership = __esm({
-  "src/terminal/mirror/control-mode-ownership.ts"() {
+  "packages/daemon/src/terminal/mirror/control-mode-ownership.ts"() {
     "use strict";
     ControlModeOwnershipRegistry = class {
       #owners = /* @__PURE__ */ new Map();
@@ -47120,7 +47120,7 @@ var init_control_mode_ownership = __esm({
   }
 });
 
-// src/terminal/mirror/mirror-service.ts
+// packages/daemon/src/terminal/mirror/mirror-service.ts
 import { randomUUID as randomUUID27 } from "node:crypto";
 import { setTimeout as waitForPublication } from "node:timers/promises";
 import { accessSync as accessSync7, constants as constants16, realpathSync as realpathSync19, statSync as statSync15 } from "node:fs";
@@ -47128,7 +47128,7 @@ import { isAbsolute as isAbsolute22 } from "node:path";
 import { execFile as execFile9 } from "node:child_process";
 var OWNERSHIP_RETRY_MS, MirrorService;
 var init_mirror_service = __esm({
-  "src/terminal/mirror/mirror-service.ts"() {
+  "packages/daemon/src/terminal/mirror/mirror-service.ts"() {
     "use strict";
     init_src2();
     init_window_split_authority();
@@ -47842,7 +47842,7 @@ var init_mirror_service = __esm({
   }
 });
 
-// src/terminal/session-runtime/interaction-evidence-facts.ts
+// packages/daemon/src/terminal/session-runtime/interaction-evidence-facts.ts
 function authoredInteractionEvidence(operationId, intent, phase, context, receivedAt, result2) {
   const snapshot2 = phase === "observed" && intent.verb === "workspace.pane.read" && result2?.verb === "workspace.pane.read" && result2.availability === "available";
   return InteractionEvidenceSchemaZ.parse({
@@ -47864,13 +47864,13 @@ function authoredInteractionEvidence(operationId, intent, phase, context, receiv
   });
 }
 var init_interaction_evidence_facts = __esm({
-  "src/terminal/session-runtime/interaction-evidence-facts.ts"() {
+  "packages/daemon/src/terminal/session-runtime/interaction-evidence-facts.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/terminal/session-runtime/interaction-receipt-facts.ts
+// packages/daemon/src/terminal/session-runtime/interaction-receipt-facts.ts
 function sessionRuntimeInteractionFacts(intent) {
   switch (intent.verb) {
     case "workspace.window.split.resize":
@@ -48049,16 +48049,16 @@ function sessionRuntimeIntentNeedsTmuxObservation(intent) {
   return intent.verb === "workspace.pane.send" || intent.verb === "workspace.pane.read";
 }
 var init_interaction_receipt_facts = __esm({
-  "src/terminal/session-runtime/interaction-receipt-facts.ts"() {
+  "packages/daemon/src/terminal/session-runtime/interaction-receipt-facts.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/terminal/session-runtime/runtime-scheduler.ts
+// packages/daemon/src/terminal/session-runtime/runtime-scheduler.ts
 var SYSTEM_SESSION_RUNTIME_SCHEDULER;
 var init_runtime_scheduler = __esm({
-  "src/terminal/session-runtime/runtime-scheduler.ts"() {
+  "packages/daemon/src/terminal/session-runtime/runtime-scheduler.ts"() {
     "use strict";
     SYSTEM_SESSION_RUNTIME_SCHEDULER = Object.freeze({
       nowMs: () => performance.now(),
@@ -48077,7 +48077,7 @@ var init_runtime_scheduler = __esm({
   }
 });
 
-// src/terminal/session-runtime/semantic-mutation-resource-changes.ts
+// packages/daemon/src/terminal/session-runtime/semantic-mutation-resource-changes.ts
 function semanticMutationResourceChanges(raw) {
   const parsed = WorkspaceMultiplexerMutationResultSchemaZ.safeParse(raw);
   if (!parsed.success || parsed.data.outcome !== "applied") return [];
@@ -48104,13 +48104,13 @@ function semanticMutationResourceChanges(raw) {
   return Object.freeze(changes.map((change) => Object.freeze(change)));
 }
 var init_semantic_mutation_resource_changes = __esm({
-  "src/terminal/session-runtime/semantic-mutation-resource-changes.ts"() {
+  "packages/daemon/src/terminal/session-runtime/semantic-mutation-resource-changes.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/terminal/session-runtime/semantic-mutation-executor.ts
+// packages/daemon/src/terminal/session-runtime/semantic-mutation-executor.ts
 import { randomUUID as randomUUID28 } from "node:crypto";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 import { z as z115 } from "zod";
@@ -48124,7 +48124,7 @@ function retainedResult(result2) {
 }
 var SessionRuntimeIntentError, SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS, SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY, MISSING_SESSION_LEDGER, SessionSemanticMutationExecutor;
 var init_semantic_mutation_executor = __esm({
-  "src/terminal/session-runtime/semantic-mutation-executor.ts"() {
+  "packages/daemon/src/terminal/session-runtime/semantic-mutation-executor.ts"() {
     "use strict";
     init_owned_native_interaction_bindings();
     init_src2();
@@ -48596,10 +48596,10 @@ var init_semantic_mutation_executor = __esm({
   }
 });
 
-// src/terminal/mirror/pane-hold.ts
+// packages/daemon/src/terminal/mirror/pane-hold.ts
 var MirrorPaneHeldError;
 var init_pane_hold = __esm({
-  "src/terminal/mirror/pane-hold.ts"() {
+  "packages/daemon/src/terminal/mirror/pane-hold.ts"() {
     "use strict";
     MirrorPaneHeldError = class extends Error {
       hold;
@@ -48612,7 +48612,7 @@ var init_pane_hold = __esm({
   }
 });
 
-// src/terminal/session-runtime/pane-output-fault.ts
+// packages/daemon/src/terminal/session-runtime/pane-output-fault.ts
 function paneOutputFaultOrigin(error) {
   if (!(error instanceof Error)) return { error: typeof error, at: null };
   const stack = error.stack ?? "";
@@ -48626,7 +48626,7 @@ function paneOutputFaultOrigin(error) {
 }
 var HOLD_AFTER_FAULTS, HOLD_BASE_MS, HOLD_MAX_MS, STREAK_RESET_MS, PaneOutputFaults;
 var init_pane_output_fault = __esm({
-  "src/terminal/session-runtime/pane-output-fault.ts"() {
+  "packages/daemon/src/terminal/session-runtime/pane-output-fault.ts"() {
     "use strict";
     HOLD_AFTER_FAULTS = 2;
     HOLD_BASE_MS = 2e3;
@@ -48659,7 +48659,7 @@ var init_pane_output_fault = __esm({
   }
 });
 
-// src/terminal/session-runtime/history-anchor-owner.ts
+// packages/daemon/src/terminal/session-runtime/history-anchor-owner.ts
 import { randomUUID as randomUUID29 } from "node:crypto";
 function sameText(left, right) {
   if (!left || !right) return false;
@@ -48678,7 +48678,7 @@ function historyRowsAbove(held, next) {
 }
 var MAX_TOKENS, PROOF_TTL_MS, COMPARED_ROWS, HistoryAnchorOwner;
 var init_history_anchor_owner = __esm({
-  "src/terminal/session-runtime/history-anchor-owner.ts"() {
+  "packages/daemon/src/terminal/session-runtime/history-anchor-owner.ts"() {
     "use strict";
     MAX_TOKENS = 32;
     PROOF_TTL_MS = 5 * 6e4;
@@ -48844,31 +48844,31 @@ var init_history_anchor_owner = __esm({
   }
 });
 
-// ../core/src/application-shell-session.ts
+// packages/core/src/application-shell-session.ts
 var init_application_shell_session = __esm({
-  "../core/src/application-shell-session.ts"() {
+  "packages/core/src/application-shell-session.ts"() {
     "use strict";
   }
 });
 
-// ../core/src/interaction-flow.ts
+// packages/core/src/interaction-flow.ts
 var init_interaction_flow = __esm({
-  "../core/src/interaction-flow.ts"() {
+  "packages/core/src/interaction-flow.ts"() {
     "use strict";
   }
 });
 
-// ../core/src/workspace-selection.ts
+// packages/core/src/workspace-selection.ts
 var init_workspace_selection = __esm({
-  "../core/src/workspace-selection.ts"() {
+  "packages/core/src/workspace-selection.ts"() {
     "use strict";
   }
 });
 
-// ../core/src/terminal-conformance.ts
+// packages/core/src/terminal-conformance.ts
 var DEFAULT, indexed, rgb, TERMINAL_CONFORMANCE_FIXTURES;
 var init_terminal_conformance = __esm({
-  "../core/src/terminal-conformance.ts"() {
+  "packages/core/src/terminal-conformance.ts"() {
     "use strict";
     DEFAULT = Object.freeze({ kind: "default" });
     indexed = (index) => ({ kind: "indexed", index });
@@ -49179,7 +49179,7 @@ var init_terminal_conformance = __esm({
   }
 });
 
-// ../core/src/terminal-compact-capability.ts
+// packages/core/src/terminal-compact-capability.ts
 function consumeCompactReplicaCapability(owner, baseline, hash) {
   const capability = compactReplicaCapabilities.get(owner);
   compactReplicaCapabilities.delete(owner);
@@ -49193,13 +49193,13 @@ function consumeVerifiedTombstoneInterval(owner, baseline, hash, baseRevision, r
 }
 var compactReplicaCapabilities;
 var init_terminal_compact_capability = __esm({
-  "../core/src/terminal-compact-capability.ts"() {
+  "packages/core/src/terminal-compact-capability.ts"() {
     "use strict";
     compactReplicaCapabilities = /* @__PURE__ */ new WeakMap();
   }
 });
 
-// ../core/src/terminal-replica-packed-row.ts
+// packages/core/src/terminal-replica-packed-row.ts
 function createPackedTerminalReplicaRow(init2) {
   return new PackedTerminalReplicaRow(init2);
 }
@@ -49225,7 +49225,7 @@ function packedRowsEqual(left, right) {
 }
 var PACKED_ROW_CELLS_KEPT, PackedTerminalReplicaRow;
 var init_terminal_replica_packed_row = __esm({
-  "../core/src/terminal-replica-packed-row.ts"() {
+  "packages/core/src/terminal-replica-packed-row.ts"() {
     "use strict";
     PACKED_ROW_CELLS_KEPT = 512;
     PackedTerminalReplicaRow = class _PackedTerminalReplicaRow {
@@ -49263,7 +49263,7 @@ var init_terminal_replica_packed_row = __esm({
   }
 });
 
-// ../core/src/terminal-replica-owned-row.ts
+// packages/core/src/terminal-replica-owned-row.ts
 function isSchemaValidProjectedTerminalReplicaRow(row) {
   return typeof row === "object" && row !== null && (isPackedTerminalReplicaRow(row) || SCHEMA_VALID_PROJECTED_ROWS.has(row));
 }
@@ -49379,7 +49379,7 @@ function createProjectedTerminalReplicaRowBuilder() {
 }
 var OWNED_ROWS, SCHEMA_VALID_PROJECTED_ROWS, TERMINAL_REPLICA_DEFAULT_COLOR, TERMINAL_REPLICA_EMPTY_CELL, TERMINAL_REPLICA_SPACE_CELL, ProjectedTerminalReplicaRowBuilder, INDEXED_COLORS, PROJECTED_CELL_INTERN_LIMIT, internedCells, internedCellCount, rgbColorIds, RGB_COLOR_ID_LIMIT, DEFAULT_COLOR_ID, INDEXED_COLOR_IDS;
 var init_terminal_replica_owned_row = __esm({
-  "../core/src/terminal-replica-owned-row.ts"() {
+  "packages/core/src/terminal-replica-owned-row.ts"() {
     "use strict";
     init_terminal_replica_packed_row();
     OWNED_ROWS = /* @__PURE__ */ new WeakSet();
@@ -49447,7 +49447,7 @@ var init_terminal_replica_owned_row = __esm({
   }
 });
 
-// ../core/src/terminal-fnv64-cells.ts
+// packages/core/src/terminal-fnv64-cells.ts
 function fnv64Bytes(low, high, bytes2) {
   for (let index = 0; index < bytes2.length; index += 1) {
     const mixed = (low ^ bytes2[index]) >>> 0;
@@ -49459,7 +49459,7 @@ function fnv64Bytes(low, high, bytes2) {
 }
 var FNV64_CELL_TABLE_LIMIT, PRIME_LOW, Fnv64CellTables;
 var init_terminal_fnv64_cells = __esm({
-  "../core/src/terminal-fnv64-cells.ts"() {
+  "packages/core/src/terminal-fnv64-cells.ts"() {
     "use strict";
     FNV64_CELL_TABLE_LIMIT = 1024;
     PRIME_LOW = 435;
@@ -49584,10 +49584,10 @@ var init_terminal_fnv64_cells = __esm({
   }
 });
 
-// ../core/src/terminal-fnv64-wasm-bytes.ts
+// packages/core/src/terminal-fnv64-wasm-bytes.ts
 var TERMINAL_FNV64_WASM_BYTES;
 var init_terminal_fnv64_wasm_bytes = __esm({
-  "../core/src/terminal-fnv64-wasm-bytes.ts"() {
+  "packages/core/src/terminal-fnv64-wasm-bytes.ts"() {
     "use strict";
     TERMINAL_FNV64_WASM_BYTES = new Uint8Array([
       0,
@@ -49893,7 +49893,7 @@ var init_terminal_fnv64_wasm_bytes = __esm({
   }
 });
 
-// ../core/src/terminal-fnv64-wasm.ts
+// packages/core/src/terminal-fnv64-wasm.ts
 function initialize() {
   if (initialized) return native;
   initialized = true;
@@ -49921,7 +49921,7 @@ function createBufferedFnv64(initialState = OFFSET_BASIS) {
 }
 var SCRATCH_BYTES, OFFSET_BASIS, initialized, native, FNV64_OFFSET_BASIS, BufferedHasher;
 var init_terminal_fnv64_wasm = __esm({
-  "../core/src/terminal-fnv64-wasm.ts"() {
+  "packages/core/src/terminal-fnv64-wasm.ts"() {
     "use strict";
     init_terminal_fnv64_wasm_bytes();
     SCRATCH_BYTES = 4096;
@@ -49978,7 +49978,7 @@ var init_terminal_fnv64_wasm = __esm({
   }
 });
 
-// ../core/src/terminal-replica-hash-cache.ts
+// packages/core/src/terminal-replica-hash-cache.ts
 function hashCanonicalTerminalValue(value) {
   const hash = new CanonicalFnv64(true);
   hash.value(value);
@@ -50231,7 +50231,7 @@ function hashRowBytes(row, native2) {
 }
 var ROW_HASH_CACHE, DEEPLY_FROZEN_ROWS, UTF8_ENCODER, SHORT_ASCII_HEADERS, DEFAULT_COLOR_KEYS, DEFAULT_COLOR_KEY_ORDER, CanonicalFnv64, compactColorKey, TerminalReplicaRunEncodingCache, DECODED_DEFAULT_COLOR, ASCII_ENCODER, CELL_BYTES_LIMIT, PLAIN_CELL_BYTES, STYLED_CELL_BYTES, ROW_TRAILER;
 var init_terminal_replica_hash_cache = __esm({
-  "../core/src/terminal-replica-hash-cache.ts"() {
+  "packages/core/src/terminal-replica-hash-cache.ts"() {
     "use strict";
     init_terminal_replica_owned_row();
     init_terminal_replica_packed_row();
@@ -50485,7 +50485,7 @@ var init_terminal_replica_hash_cache = __esm({
   }
 });
 
-// ../core/src/terminal-replica-packed-reader.ts
+// packages/core/src/terminal-replica-packed-reader.ts
 function textSegment(content, cell, whole) {
   const text2 = encodeCanonicalCellText(cell);
   if (!whole) return new Segment(content, cell.width, text2);
@@ -50497,7 +50497,7 @@ function textSegment(content, cell, whole) {
 }
 var PackedRowArena, Segment, TABLE_AFTER_USES, PACKED_SEGMENT_LIMIT, FULL_TABLE_CELLS, RECENT, HEADER_ENCODER, TerminalReplicaPackedReader, ROW_TRAILER2;
 var init_terminal_replica_packed_reader = __esm({
-  "../core/src/terminal-replica-packed-reader.ts"() {
+  "packages/core/src/terminal-replica-packed-reader.ts"() {
     "use strict";
     init_terminal_fnv64_cells();
     init_terminal_replica_hash_cache();
@@ -50771,7 +50771,7 @@ var init_terminal_replica_packed_reader = __esm({
   }
 });
 
-// ../core/src/terminal-replica.ts
+// packages/core/src/terminal-replica.ts
 function blankTerminalReplicaSnapshot(cols, rows) {
   const row = blankRow(cols);
   return freezeSnapshot({
@@ -51644,7 +51644,7 @@ function terminalReplicaRowIsValid(row) {
 }
 var VALIDATED_PATCH_ROWS, ROW_ARRAY_HASH_CACHE, ROW_SEQUENCE_BASE, ROW_SEQUENCE_BASE_INVERSE, verifiedTombstoneBases, TERMINAL_REPLICA_COOPERATIVE_SEED_CELLS, HISTORY_WINDOWS;
 var init_terminal_replica2 = __esm({
-  "../core/src/terminal-replica.ts"() {
+  "packages/core/src/terminal-replica.ts"() {
     "use strict";
     init_terminal_compact_capability();
     init_terminal_replica_owned_row();
@@ -51667,10 +51667,10 @@ var init_terminal_replica2 = __esm({
   }
 });
 
-// ../core/src/terminal-delivery-binary.ts
+// packages/core/src/terminal-delivery-binary.ts
 var MAX_BYTES2, MAX_STRING, MAX_NODES, MAX_ARRAY, encoder, decoder, BinaryTerminalLimitError, BinaryTerminalWriter;
 var init_terminal_delivery_binary = __esm({
-  "../core/src/terminal-delivery-binary.ts"() {
+  "packages/core/src/terminal-delivery-binary.ts"() {
     "use strict";
     MAX_BYTES2 = 16 * 1024 * 1024;
     MAX_STRING = 4096;
@@ -51759,7 +51759,7 @@ var init_terminal_delivery_binary = __esm({
   }
 });
 
-// ../core/src/terminal-partial-history.ts
+// packages/core/src/terminal-partial-history.ts
 function terminalHistoryPrefixCommitment(history, unloadedRows) {
   if (!Number.isSafeInteger(unloadedRows) || unloadedRows < 0 || unloadedRows > history.length)
     throw new RangeError("Unloaded rows outside the history");
@@ -51798,7 +51798,7 @@ function popTerminalHistoryCommitmentSuffix(commitment, taken) {
 }
 var PREFIX_COMMITMENTS;
 var init_terminal_partial_history = __esm({
-  "../core/src/terminal-partial-history.ts"() {
+  "packages/core/src/terminal-partial-history.ts"() {
     "use strict";
     init_src2();
     init_terminal_replica2();
@@ -51806,7 +51806,7 @@ var init_terminal_partial_history = __esm({
   }
 });
 
-// ../core/src/terminal-delivery.ts
+// packages/core/src/terminal-delivery.ts
 import { z as z116 } from "zod";
 function negotiateTerminalDelivery(offer, generation, deliveryNonce) {
   if (!offer.protocolVersions.includes(TERMINAL_DELIVERY_PROTOCOL_VERSION))
@@ -52679,7 +52679,7 @@ function encodeTerminalProjectionMetadataTuple(value) {
 }
 var TerminalDeliveryStateTooLargeError, COMPACT_SEMANTIC_KIND, COMPACT_MAX_DIMENSION, COMPACT_MAX_ROWS, COMPACT_MAX_RUNS, COMPACT_MAX_EXPANDED_CELLS, COMPACT_MAX_EXPANSION_RATIO, COMPACT_MAX_PLACEMENTS, COMPACT_MAX_STRING_BYTES, UTF8_ENCODER2, COMPACT_DEFAULT_COLOR, validatedOwnedEncodingRows, CompactCellSliceSchema, trustedBlankCellsValidated, CompactOwnedCellSchema, CompactOwnedCellSliceSchema, CompactOwnedEncodingRowSchema, CompactEncodingRowSchema, CompactPatchRowFailure, StrictCompactPatchRowSchema, CompactPatchEncodingRowSchema, CompactPatchEncodingPayloadSchema, CompactEncodingPayloadSchema, HistoryEncodingPayloadSchema, TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS, CompactSeedHeaderSchema, CompactSeedMetadataSchema, CompactRowHeaderSchema, COOPERATIVE_JSON_WORK_CHARS, COOPERATIVE_JSON_MAX_STRING_CHARS, TerminalDeliveryRepresentationHasher;
 var init_terminal_delivery2 = __esm({
-  "../core/src/terminal-delivery.ts"() {
+  "packages/core/src/terminal-delivery.ts"() {
     "use strict";
     init_src2();
     init_terminal_delivery_binary();
@@ -52827,25 +52827,25 @@ var init_terminal_delivery2 = __esm({
   }
 });
 
-// ../core/src/interaction-receipts.ts
+// packages/core/src/interaction-receipts.ts
 var init_interaction_receipts2 = __esm({
-  "../core/src/interaction-receipts.ts"() {
+  "packages/core/src/interaction-receipts.ts"() {
     "use strict";
     init_interaction_evidence2();
   }
 });
 
-// ../core/src/agent-provisioning.ts
+// packages/core/src/agent-provisioning.ts
 var init_agent_provisioning = __esm({
-  "../core/src/agent-provisioning.ts"() {
+  "packages/core/src/agent-provisioning.ts"() {
     "use strict";
   }
 });
 
-// ../core/src/navigator.ts
+// packages/core/src/navigator.ts
 var SCOPE_TOKENS, STATUS_TOKENS;
 var init_navigator = __esm({
-  "../core/src/navigator.ts"() {
+  "packages/core/src/navigator.ts"() {
     "use strict";
     SCOPE_TOKENS = Object.freeze({
       "@all": "all",
@@ -52867,45 +52867,45 @@ var init_navigator = __esm({
   }
 });
 
-// ../core/src/performance-qualification.ts
+// packages/core/src/performance-qualification.ts
 var init_performance_qualification2 = __esm({
-  "../core/src/performance-qualification.ts"() {
+  "packages/core/src/performance-qualification.ts"() {
     "use strict";
   }
 });
 
-// ../core/src/performance-metrics.ts
+// packages/core/src/performance-metrics.ts
 var init_performance_metrics2 = __esm({
-  "../core/src/performance-metrics.ts"() {
+  "packages/core/src/performance-metrics.ts"() {
     "use strict";
     init_performance_qualification2();
   }
 });
 
-// ../core/src/optimistic-projection.ts
+// packages/core/src/optimistic-projection.ts
 var init_optimistic_projection = __esm({
-  "../core/src/optimistic-projection.ts"() {
+  "packages/core/src/optimistic-projection.ts"() {
     "use strict";
   }
 });
 
-// ../core/src/optimistic-projection-store.ts
+// packages/core/src/optimistic-projection-store.ts
 var init_optimistic_projection_store = __esm({
-  "../core/src/optimistic-projection-store.ts"() {
+  "packages/core/src/optimistic-projection-store.ts"() {
     "use strict";
     init_optimistic_projection();
   }
 });
 
-// ../core/src/optimistic-projection-conformance.ts
+// packages/core/src/optimistic-projection-conformance.ts
 var init_optimistic_projection_conformance = __esm({
-  "../core/src/optimistic-projection-conformance.ts"() {
+  "packages/core/src/optimistic-projection-conformance.ts"() {
     "use strict";
     init_optimistic_projection_store();
   }
 });
 
-// ../core/src/app-window-identity.ts
+// packages/core/src/app-window-identity.ts
 function fnv1a(value) {
   let hash = 2166136261;
   for (let index = 0; index < value.length; index += 1) {
@@ -52924,13 +52924,13 @@ function stableAppWindowInstanceId(source, ordinal = 0) {
   return AppWindowIdSchemaZ.parse(`window-${slug || "surface"}-${ordinal}-${fnv1a(sourceKey)}`);
 }
 var init_app_window_identity = __esm({
-  "../core/src/app-window-identity.ts"() {
+  "packages/core/src/app-window-identity.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// ../core/src/saved-machines.ts
+// packages/core/src/saved-machines.ts
 function changeSavedMachines(value, change) {
   const registry = SavedMachineRegistrySchema.parse(value);
   if (change.type === "add") {
@@ -52950,17 +52950,17 @@ function changeSavedMachines(value, change) {
   });
 }
 var init_saved_machines2 = __esm({
-  "../core/src/saved-machines.ts"() {
+  "packages/core/src/saved-machines.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// ../contracts/src/fleet-client-state.ts
+// packages/contracts/src/fleet-client-state.ts
 import { z as z117 } from "zod";
 var key, label2, FleetCacheRouteIdSchema, FleetCachedSessionSchema, FleetCachedRouteSchema, FleetClientStateSchema, FleetClientStateChangeSchema, FleetClientStateRequestSchema;
 var init_fleet_client_state = __esm({
-  "../contracts/src/fleet-client-state.ts"() {
+  "packages/contracts/src/fleet-client-state.ts"() {
     "use strict";
     init_tmux_server_scope();
     init_saved_machines();
@@ -53003,7 +53003,7 @@ var init_fleet_client_state = __esm({
   }
 });
 
-// ../core/src/fleet-client-state.ts
+// packages/core/src/fleet-client-state.ts
 function emptyFleetClientState() {
   return { version: 1, favorites: [], collapsed: [], recent: [], catalog: [] };
 }
@@ -53038,24 +53038,24 @@ function changeFleetClientState(state, change) {
   }
 }
 var init_fleet_client_state2 = __esm({
-  "../core/src/fleet-client-state.ts"() {
+  "packages/core/src/fleet-client-state.ts"() {
     "use strict";
     init_fleet_client_state();
   }
 });
 
-// ../core/src/resize-transaction.ts
+// packages/core/src/resize-transaction.ts
 var init_resize_transaction = __esm({
-  "../core/src/resize-transaction.ts"() {
+  "packages/core/src/resize-transaction.ts"() {
     "use strict";
     init_optimistic_projection();
   }
 });
 
-// ../core/src/kitty-placeholders.ts
+// packages/core/src/kitty-placeholders.ts
 var DIACRITICS, DIACRITIC_VALUE;
 var init_kitty_placeholders = __esm({
-  "../core/src/kitty-placeholders.ts"() {
+  "packages/core/src/kitty-placeholders.ts"() {
     "use strict";
     DIACRITICS = [
       "0305 030D 030E 0310 0312 033D 033E 033F 0346 034A 034B 034C 0350 0351 0352 0357 035B 0363 0364",
@@ -53079,7 +53079,7 @@ var init_kitty_placeholders = __esm({
   }
 });
 
-// ../core/src/terminal-projection.ts
+// packages/core/src/terminal-projection.ts
 import { z as z118 } from "zod";
 function terminalHistoryCommitment(snapshot2) {
   return Object.freeze(
@@ -53290,7 +53290,7 @@ async function encodeTerminalProjectionCooperatively(input, options) {
 }
 var _projectionGrid, projectionMetadataShape, ProjectionMetadataSchema;
 var init_terminal_projection2 = __esm({
-  "../core/src/terminal-projection.ts"() {
+  "packages/core/src/terminal-projection.ts"() {
     "use strict";
     init_terminal_replica_owned_row();
     init_src2();
@@ -53303,9 +53303,9 @@ var init_terminal_projection2 = __esm({
   }
 });
 
-// ../core/src/index.ts
+// packages/core/src/index.ts
 var init_src3 = __esm({
-  "../core/src/index.ts"() {
+  "packages/core/src/index.ts"() {
     "use strict";
     init_application_shell_session();
     init_interaction_flow();
@@ -53332,10 +53332,10 @@ var init_src3 = __esm({
   }
 });
 
-// src/terminal/session-runtime/output-backlog.ts
+// packages/daemon/src/terminal/session-runtime/output-backlog.ts
 var BACKLOG_MAX_AGE_MS, BACKLOG_AGE_MIN_BYTES, BACKLOG_PANE_BYTES, BACKLOG_DAEMON_BYTES, BACKLOG_SKIP_INTERVAL_MS, BACKLOG_SKIP_HISTORY_ROWS, BACKLOG_QUIET_MS, BACKLOG_KEPT_UP_MS, BACKLOG_HISTORY_SPACING_MS, BACKLOG_RETRY_MS, BACKLOG_PANE_HARD_BYTES, BACKLOG_DAEMON_HARD_BYTES, PAUSE_INTERVAL_MS, ARRIVAL_BUCKET_MS, OutputBacklogBudget, daemonOutputBacklog, OutputBacklog;
 var init_output_backlog = __esm({
-  "src/terminal/session-runtime/output-backlog.ts"() {
+  "packages/daemon/src/terminal/session-runtime/output-backlog.ts"() {
     "use strict";
     BACKLOG_MAX_AGE_MS = 500;
     BACKLOG_AGE_MIN_BYTES = 1024 * 1024;
@@ -53467,7 +53467,7 @@ var init_output_backlog = __esm({
   }
 });
 
-// src/terminal/mirror/native-grid-projection.ts
+// packages/daemon/src/terminal/mirror/native-grid-projection.ts
 function color2(value) {
   if (value < 0 || value === 8 || value === 9) return defaultColor;
   if (value & 33554432) return Object.freeze({ kind: "rgb", value: value & (1 << 24) - 1 });
@@ -53530,7 +53530,7 @@ function projectNativeGridRow(source, columns, startColumn = 0, wrapped = false)
 }
 var rowSources, paintCache, defaultColor, empty, acsKeys, acsValues, acs;
 var init_native_grid_projection = __esm({
-  "src/terminal/mirror/native-grid-projection.ts"() {
+  "packages/daemon/src/terminal/mirror/native-grid-projection.ts"() {
     "use strict";
     init_src3();
     rowSources = /* @__PURE__ */ new WeakMap();
@@ -53543,13 +53543,13 @@ var init_native_grid_projection = __esm({
   }
 });
 
-// src/terminal/remote-bridge/clipboard-hub.ts
+// packages/daemon/src/terminal/remote-bridge/clipboard-hub.ts
 function paneKey(event) {
   return `${event.session}\0${event.paneId}`;
 }
 var REMOTE_CLIPBOARD_WINDOW_MS, PRUNE_AT, RemoteClipboardHub, daemonRemoteClipboardHub;
 var init_clipboard_hub = __esm({
-  "src/terminal/remote-bridge/clipboard-hub.ts"() {
+  "packages/daemon/src/terminal/remote-bridge/clipboard-hub.ts"() {
     "use strict";
     REMOTE_CLIPBOARD_WINDOW_MS = 250;
     PRUNE_AT = 256;
@@ -53623,7 +53623,7 @@ var init_clipboard_hub = __esm({
   }
 });
 
-// src/terminal/remote-bridge/osc52.ts
+// packages/daemon/src/terminal/remote-bridge/osc52.ts
 function parseOsc52(data) {
   const separator = data.indexOf(";");
   if (separator < 0) return { kind: "ignored" };
@@ -53651,7 +53651,7 @@ function parseOsc52(data) {
 }
 var OSC_CLIPBOARD, SELECTION, BASE64, UTF8;
 var init_osc52 = __esm({
-  "src/terminal/remote-bridge/osc52.ts"() {
+  "packages/daemon/src/terminal/remote-bridge/osc52.ts"() {
     "use strict";
     init_src2();
     OSC_CLIPBOARD = 52;
@@ -53661,7 +53661,7 @@ var init_osc52 = __esm({
   }
 });
 
-// src/terminal/session-runtime/native-seed-backing.ts
+// packages/daemon/src/terminal/session-runtime/native-seed-backing.ts
 function rememberNativeSeedBacking(canonical, native2) {
   if (native2.version !== 2 || native2.cols !== canonical.cols || native2.rows !== canonical.rows || native2.history !== canonical.history.length || Math.min(native2.cursor[0], native2.cols - 1) !== canonical.cursor.x || native2.cursor[1] !== canonical.cursor.y)
     return false;
@@ -53691,7 +53691,7 @@ function takeNativeSeedBacking(canonical) {
 }
 var MAX_RETAINED_NATIVE_BACKING_BYTES, handoff;
 var init_native_seed_backing = __esm({
-  "src/terminal/session-runtime/native-seed-backing.ts"() {
+  "packages/daemon/src/terminal/session-runtime/native-seed-backing.ts"() {
     "use strict";
     init_src3();
     init_native_grid_capture();
@@ -53701,16 +53701,16 @@ var init_native_seed_backing = __esm({
   }
 });
 
-// src/terminal/session-runtime/terminal-interpreter-backend.ts
+// packages/daemon/src/terminal/session-runtime/terminal-interpreter-backend.ts
 var DAEMON_HISTORY_ROW_CAP;
 var init_terminal_interpreter_backend = __esm({
-  "src/terminal/session-runtime/terminal-interpreter-backend.ts"() {
+  "packages/daemon/src/terminal/session-runtime/terminal-interpreter-backend.ts"() {
     "use strict";
     DAEMON_HISTORY_ROW_CAP = 1e4;
   }
 });
 
-// ../../node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.7.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
+// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.7.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
 function stringFromCodePoint(codePoint) {
   if (codePoint > 65535) {
     codePoint -= 65536;
@@ -54158,7 +54158,7 @@ function isValidColorIndex(value) {
 }
 var __defProp2, __getOwnPropDesc2, __decorateClass, __decorateParam, StringToUtf32, Utf8ToUtf32, DEFAULT_COLOR, DEFAULT_ATTR, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, CHAR_DATA_CODE_INDEX, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE, AttributeData, ExtendedAttrs, CellData, BufferLineApiView, BufferApiView, ErrorHandler, errorHandler, canceledName, CancellationError, ErrorNoTelemetry, _MonotonousArray, CompareResult, numberComparator, _CallbackIterable, _a, _b, SetWithKey, SetMap, Iterable, TRACK_DISPOSABLES, disposableTracker, _DisposableTracker, _DisposableStore, DisposableStore, Disposable, MutableDisposable, _Node, hasPerformanceNow, StopWatch, _enableListenerGCedWarning, _enableDisposeWithListenerWarning, _enableSnapshotPotentialLeakWarning, Event, _EventProfiling, EventProfiling, _globalLeakWarningThreshold, _LeakageMonitor, LeakageMonitor, Stacktrace, ListenerLeakError, ListenerRefusalError, id, UniqueContainer, compactionThreshold, forEachListener, _listenerFinalizers, Emitter, EventDeliveryQueuePrivate, BufferNamespaceApi, ParserApi, UnicodeApi, CELL_SIZE, DEFAULT_ATTR_DATA, $startIndex, CLEANUP_THRESHOLD, BufferLine, DI_TARGET, DI_DEPENDENCIES, serviceRegistry, IBufferService, ICoreMouseService, ICoreService, ICharsetService, IInstantiationService, ILogService, IOptionsService, IOscLinkService, IUnicodeService, IDecorationService, ServiceCollection, InstantiationService, optionsKeyToLogLevel, LOG_PREFIX, LogService, traceLogger, CircularList, isNode, userAgent, platform, isFirefox, isLegacyEdge, isSafari, isMac, isWindows, isLinux, isChromeOS, TaskQueue, PriorityTaskQueue, IdleTaskQueueInternal, IdleTaskQueue, _Marker, Marker, CHARSETS, DEFAULT_CHARSET, MAX_BUFFER_SIZE, Buffer2, BufferSet, MINIMUM_COLS, MINIMUM_ROWS, BufferService, DEFAULT_OPTIONS, FONT_WEIGHT_OPTIONS, OptionsService, DEFAULT_MODES, DEFAULT_DEC_PRIVATE_MODES, CoreService, DEFAULT_PROTOCOLS, S, DEFAULT_ENCODINGS, CoreMouseService, BMP_COMBINING, HIGH_COMBINING, table, UnicodeV6, UnicodeService, CharsetService, C0, C1, C1_ESCAPED, PAYLOAD_LIMIT, MAX_VALUE, MAX_SUBPARAMS, Params, EMPTY_HANDLERS, OscParser, OscHandler, EMPTY_HANDLERS2, DcsParser, EMPTY_PARAMS, DcsHandler, TransitionTable, NON_ASCII_PRINTABLE, VT500_TRANSITION_TABLE, EscapeSequenceParser, RGB_REX, HASH_REX, GLEVEL, MAX_PARSEBUFFER_LENGTH, STACK_LIMIT, SLOW_ASYNC_LIMIT, $temp, InputHandler, DirtyRowTracker, DISCARD_WATERMARK, WRITE_TIMEOUT_MS, WRITE_BUFFER_LENGTH_THRESHOLD, WriteBuffer, SWEEP_MIN_LINKS, OscLinkService, hasWriteSyncWarnHappened, CoreTerminal, Terminal, AddonManager, CONSTRUCTOR_ONLY_OPTIONS, Terminal2;
 var init_xterm_headless = __esm({
-  "../../node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.7.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
+  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.7.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
     __defProp2 = Object.defineProperty;
     __getOwnPropDesc2 = Object.getOwnPropertyDescriptor;
     __decorateClass = (decorators, target2, key2, kind) => {
@@ -64640,7 +64640,7 @@ ${stackTraceFormattedLines.join("\n")}
   }
 });
 
-// src/terminal/session-runtime/xterm-unexpected-error.ts
+// packages/daemon/src/terminal/session-runtime/xterm-unexpected-error.ts
 function withXtermErrors(onError, call2) {
   const outer = running;
   running = onError;
@@ -64652,7 +64652,7 @@ function withXtermErrors(onError, call2) {
 }
 var running;
 var init_xterm_unexpected_error = __esm({
-  "src/terminal/session-runtime/xterm-unexpected-error.ts"() {
+  "packages/daemon/src/terminal/session-runtime/xterm-unexpected-error.ts"() {
     "use strict";
     init_xterm_headless();
     init_log();
@@ -64667,9 +64667,9 @@ var init_xterm_unexpected_error = __esm({
   }
 });
 
-// ../../node_modules/.pnpm/@xterm+addon-unicode11@0.9.0/node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js
+// node_modules/.pnpm/@xterm+addon-unicode11@0.9.0/node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js
 var require_addon_unicode11 = __commonJS({
-  "../../node_modules/.pnpm/@xterm+addon-unicode11@0.9.0/node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js"(exports, module) {
+  "node_modules/.pnpm/@xterm+addon-unicode11@0.9.0/node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js"(exports, module) {
     !(function(e, t) {
       "object" == typeof exports && "object" == typeof module ? module.exports = t() : "function" == typeof define && define.amd ? define([], t) : "object" == typeof exports ? exports.Unicode11Addon = t() : e.Unicode11Addon = t();
     })(globalThis, (() => (() => {
@@ -66520,17 +66520,17 @@ ${r3.join("\n")}
   }
 });
 
-// src/terminal/session-runtime/prepared-history.ts
+// packages/daemon/src/terminal/session-runtime/prepared-history.ts
 function wholeHistory(previous, length) {
   return { trim: previous.history.length, retained: 0, nextLength: length };
 }
 var init_prepared_history = __esm({
-  "src/terminal/session-runtime/prepared-history.ts"() {
+  "packages/daemon/src/terminal/session-runtime/prepared-history.ts"() {
     "use strict";
   }
 });
 
-// src/terminal/session-runtime/xterm-row-projection.ts
+// packages/daemon/src/terminal/session-runtime/xterm-row-projection.ts
 function packedLine(buffer, line) {
   const inner = line._line;
   if (!(inner?._data instanceof Uint32Array) || !inner._combined) return null;
@@ -66639,7 +66639,7 @@ function cellAttributes(cell) {
 }
 var XTERM_HAS_EXTENDED, XTERM_IS_COMBINED, decodingCell, PACKED_READER, SIGNATURE_UNITS;
 var init_xterm_row_projection = __esm({
-  "src/terminal/session-runtime/xterm-row-projection.ts"() {
+  "packages/daemon/src/terminal/session-runtime/xterm-row-projection.ts"() {
     "use strict";
     init_src3();
     XTERM_HAS_EXTENDED = 268435456;
@@ -66670,7 +66670,7 @@ var init_xterm_row_projection = __esm({
   }
 });
 
-// src/terminal/session-runtime/xterm-parser-state.ts
+// packages/daemon/src/terminal/session-runtime/xterm-parser-state.ts
 function parserCore(terminal) {
   return terminal._core;
 }
@@ -66709,12 +66709,12 @@ function inheritParserState(from, to, state) {
   modes.synchronizedOutput = state.synchronizedOutput;
 }
 var init_xterm_parser_state = __esm({
-  "src/terminal/session-runtime/xterm-parser-state.ts"() {
+  "packages/daemon/src/terminal/session-runtime/xterm-parser-state.ts"() {
     "use strict";
   }
 });
 
-// src/terminal/session-runtime/xterm-terminal-interpreter-backend.ts
+// packages/daemon/src/terminal/session-runtime/xterm-terminal-interpreter-backend.ts
 function isCanonicalBlankSnapshot(snapshot2) {
   if (snapshot2.history.length > 0 || snapshot2.grid.length !== snapshot2.rows) return false;
   return snapshot2.grid.every(
@@ -66736,7 +66736,7 @@ function nativeImportAttributes(cell) {
 }
 var import_addon_unicode11, PREPARE_HISTORY_MIN_ROWS, XtermTerminalInterpreterBackend;
 var init_xterm_terminal_interpreter_backend = __esm({
-  "src/terminal/session-runtime/xterm-terminal-interpreter-backend.ts"() {
+  "packages/daemon/src/terminal/session-runtime/xterm-terminal-interpreter-backend.ts"() {
     "use strict";
     init_native_grid_capture();
     init_native_grid_projection();
@@ -67364,7 +67364,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
   }
 });
 
-// src/terminal/session-runtime/causal-cell-ledger.ts
+// packages/daemon/src/terminal/session-runtime/causal-cell-ledger.ts
 function expectedSnapshot(baseline, probe) {
   const { row, column } = probe.geometry;
   return {
@@ -67509,7 +67509,7 @@ function structuralDiff(baseline, candidate, probe, revision, stateHash) {
 }
 var CAUSAL_CELL_OSC, CAUSAL_CELL_OSC_PREFIX, MAX_CAUSAL_CELL_COMMITS, MAX_CAUSAL_CELL_REVISION_ADVANCE, MAX_CAUSAL_CELL_MARKER_BYTES, CausalCellLedger;
 var init_causal_cell_ledger = __esm({
-  "src/terminal/session-runtime/causal-cell-ledger.ts"() {
+  "packages/daemon/src/terminal/session-runtime/causal-cell-ledger.ts"() {
     "use strict";
     init_src3();
     CAUSAL_CELL_OSC = 6973;
@@ -67628,7 +67628,7 @@ var init_causal_cell_ledger = __esm({
   }
 });
 
-// src/terminal/graphics/kitty-graphics.ts
+// packages/daemon/src/terminal/graphics/kitty-graphics.ts
 import { createHash as createHash22 } from "node:crypto";
 import { deflateSync, inflateSync } from "node:zlib";
 function parseKittyCommand(body) {
@@ -67663,7 +67663,7 @@ function virtualGrid(placements) {
 }
 var KITTY_PLACEMENT_OSC, ESC, MAX_COMMAND_BYTES2, PASSTHROUGH_PREFIX, KittyApcScanner, KittyImageBudget, DEFAULT_KITTY_IMAGE_BUDGET, KittyImageStore, MAX_IMAGES_PER_PANE, MAX_RAW_IMAGE_BYTES, MAX_IMAGE_SIDE, clampCells;
 var init_kitty_graphics = __esm({
-  "src/terminal/graphics/kitty-graphics.ts"() {
+  "packages/daemon/src/terminal/graphics/kitty-graphics.ts"() {
     "use strict";
     init_src2();
     KITTY_PLACEMENT_OSC = 6974;
@@ -68221,7 +68221,7 @@ var init_kitty_graphics = __esm({
   }
 });
 
-// src/terminal/session-runtime/skipped-output.ts
+// packages/daemon/src/terminal/session-runtime/skipped-output.ts
 function readSequence(data, start3) {
   const intro = data[start3 + 1];
   if (intro === void 0) return { kind: "esc", end: -1 };
@@ -68271,7 +68271,7 @@ function nextControl(data, from, shifts) {
 }
 var ESC2, BEL, CAN, SUB, SO, SI, BACKSLASH, MAX_UNFINISHED_BYTES, MAX_RENDITIONS, IGNORED_START, STRING_END, EMPTY2, SkippedOutput;
 var init_skipped_output = __esm({
-  "src/terminal/session-runtime/skipped-output.ts"() {
+  "packages/daemon/src/terminal/session-runtime/skipped-output.ts"() {
     "use strict";
     ESC2 = 27;
     BEL = 7;
@@ -68460,7 +68460,7 @@ var init_skipped_output = __esm({
   }
 });
 
-// src/terminal/session-runtime/terminal-replica-interpreter.ts
+// packages/daemon/src/terminal/session-runtime/terminal-replica-interpreter.ts
 function parseTurnEnd(data, start3) {
   const end = Math.min(data.length, start3 + MAX_PARSE_TURN_BYTES);
   let lines2 = 0;
@@ -68489,7 +68489,7 @@ function projectPlacements(rows, viewportRows, cols) {
 }
 var MAX_INGEST_BATCH_BYTES, MAX_PARSE_TURN_BYTES, MAX_PARSE_TURN_LINES, COMMIT_TURN_MS, COMMIT_TURN_ROWS, COALESCED_COMMIT_INTERVAL_MS, COALESCED_COMMIT_REST_FACTOR, COALESCED_COMMIT_MAX_REST_MS, TerminalReplicaInterpreter;
 var init_terminal_replica_interpreter = __esm({
-  "src/terminal/session-runtime/terminal-replica-interpreter.ts"() {
+  "packages/daemon/src/terminal/session-runtime/terminal-replica-interpreter.ts"() {
     "use strict";
     init_stock_capture_fidelity();
     init_clipboard_hub();
@@ -69486,7 +69486,7 @@ var init_terminal_replica_interpreter = __esm({
   }
 });
 
-// src/terminal/session-runtime/terminal-replica-owner.ts
+// packages/daemon/src/terminal/session-runtime/terminal-replica-owner.ts
 function boundedPositive(value) {
   return Number.isSafeInteger(value) && value > 0 && value <= 65535;
 }
@@ -69509,7 +69509,7 @@ function diagnosticInteger(value) {
 }
 var PARK_AFTER_MS, NATIVE_CUT_TRIES, BACKFILL_FIRST_RETRY_MS, BACKFILL_MAX_RETRY_MS, BACKFILL_MAX_FAILURES, BACKFILL_ALTERNATE_WAIT_MS, SessionRuntimeTerminalReplicaOwner;
 var init_terminal_replica_owner = __esm({
-  "src/terminal/session-runtime/terminal-replica-owner.ts"() {
+  "packages/daemon/src/terminal/session-runtime/terminal-replica-owner.ts"() {
     "use strict";
     init_pane_hold();
     init_log();
@@ -70405,7 +70405,7 @@ var init_terminal_replica_owner = __esm({
   }
 });
 
-// src/terminal/session-runtime/terminal-projection-delivery.ts
+// packages/daemon/src/terminal/session-runtime/terminal-projection-delivery.ts
 function prepareProjection(snapshot2, revision, incarnation, baseline) {
   const projected = projectAlternateSnapshot(snapshot2);
   const retained = {
@@ -70437,13 +70437,13 @@ function prepareProjection(snapshot2, revision, incarnation, baseline) {
   };
 }
 var init_terminal_projection_delivery = __esm({
-  "src/terminal/session-runtime/terminal-projection-delivery.ts"() {
+  "packages/daemon/src/terminal/session-runtime/terminal-projection-delivery.ts"() {
     "use strict";
     init_src3();
   }
 });
 
-// src/terminal/session-runtime/terminal-delivery-observation-identity.ts
+// packages/daemon/src/terminal/session-runtime/terminal-delivery-observation-identity.ts
 function registerTerminalDeliveryObservationOrdinal(envelope, ordinal) {
   if (!Number.isSafeInteger(ordinal) || ordinal < 1)
     throw new TypeError("terminal delivery observation ordinal was invalid");
@@ -70454,13 +70454,13 @@ function terminalDeliveryObservationOrdinal(envelope) {
 }
 var deliveryOrdinals;
 var init_terminal_delivery_observation_identity = __esm({
-  "src/terminal/session-runtime/terminal-delivery-observation-identity.ts"() {
+  "packages/daemon/src/terminal/session-runtime/terminal-delivery-observation-identity.ts"() {
     "use strict";
     deliveryOrdinals = /* @__PURE__ */ new WeakMap();
   }
 });
 
-// src/terminal/session-runtime/delivery-turn.ts
+// packages/daemon/src/terminal/session-runtime/delivery-turn.ts
 function createDeliveryTurn(scheduler, budgetMs = DELIVERY_TURN_BUDGET_MS) {
   const echoes = /* @__PURE__ */ new WeakSet();
   let turnStartedAt = null;
@@ -70489,13 +70489,13 @@ function createDeliveryTurn(scheduler, budgetMs = DELIVERY_TURN_BUDGET_MS) {
 }
 var DELIVERY_TURN_BUDGET_MS;
 var init_delivery_turn = __esm({
-  "src/terminal/session-runtime/delivery-turn.ts"() {
+  "packages/daemon/src/terminal/session-runtime/delivery-turn.ts"() {
     "use strict";
     DELIVERY_TURN_BUDGET_MS = 2;
   }
 });
 
-// src/terminal/session-runtime/terminal-delivery-hub.ts
+// packages/daemon/src/terminal/session-runtime/terminal-delivery-hub.ts
 function selectExactSemanticRepresentation(encodePatch, encodeSeed, observe = true) {
   let patch;
   try {
@@ -70910,7 +70910,7 @@ function logDeliveryFault(client, reason3, cause) {
 }
 var MAX_CANONICAL_REVISIONS, MAX_RAW_JOURNAL_BYTES, MAX_REPRESENTATION_CACHE_ENTRIES, MAX_REPRESENTATION_CACHE_BYTES, MAX_CLIENTS, HISTORY_FRAME_MAX_BYTES, MAX_PANES, MAX_OPEN_PANES, MAX_PENDING_CANONICAL_CELLS, MAX_CONNECTIONS, BACKGROUND_CADENCE_MS, TERMINAL_DELIVERY_CONNECTION_UNACKED_BYTES, TERMINAL_DELIVERY_CONNECTION_HOLD_MS, TERMINAL_DELIVERY_CONNECTION_CONGESTED_MS, TERMINAL_DELIVERY_RESUME_HOLD_MS, TERMINAL_DELIVERY_MAX_RESUME_BASES, TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL, TERMINAL_DELIVERY_MAX_RESUME_BYTES, TERMINAL_DELIVERY_PROOF_CELLS, TERMINAL_DELIVERY_MAX_PATCH_CELLS, DeferredProjectionEncoding, DeferredSeedEncoding, ExactSemanticRepresentationSelectionError, TerminalDeliveryRepresentationSelectionError, TerminalDeliveryPreaccountLimitError, SessionRuntimeTerminalDeliveryHub;
 var init_terminal_delivery_hub = __esm({
-  "src/terminal/session-runtime/terminal-delivery-hub.ts"() {
+  "packages/daemon/src/terminal/session-runtime/terminal-delivery-hub.ts"() {
     "use strict";
     init_terminal_projection_delivery();
     init_src2();
@@ -73350,10 +73350,10 @@ var init_terminal_delivery_hub = __esm({
   }
 });
 
-// src/terminal/session-runtime/runtime-trace-correlator.ts
+// packages/daemon/src/terminal/session-runtime/runtime-trace-correlator.ts
 var RuntimeTraceCorrelator;
 var init_runtime_trace_correlator = __esm({
-  "src/terminal/session-runtime/runtime-trace-correlator.ts"() {
+  "packages/daemon/src/terminal/session-runtime/runtime-trace-correlator.ts"() {
     "use strict";
     RuntimeTraceCorrelator = class {
       #scheduler;
@@ -73397,7 +73397,7 @@ var init_runtime_trace_correlator = __esm({
   }
 });
 
-// src/terminal/session-runtime/authority-arbiter.ts
+// packages/daemon/src/terminal/session-runtime/authority-arbiter.ts
 function clientSurface(surface) {
   if (surface.startsWith("web")) return "web";
   if (surface.startsWith("opentui")) return "opentui";
@@ -73408,7 +73408,7 @@ function clientSurface(surface) {
 }
 var AUTHORITY_KINDS, SessionRuntimeAuthorityArbiter;
 var init_authority_arbiter = __esm({
-  "src/terminal/session-runtime/authority-arbiter.ts"() {
+  "packages/daemon/src/terminal/session-runtime/authority-arbiter.ts"() {
     "use strict";
     init_src2();
     AUTHORITY_KINDS = ["input", "focus", "geometry"];
@@ -73625,7 +73625,7 @@ var init_authority_arbiter = __esm({
   }
 });
 
-// src/terminal/session-runtime/registry.ts
+// packages/daemon/src/terminal/session-runtime/registry.ts
 import { randomUUID as randomUUID30 } from "node:crypto";
 import { z as z119 } from "zod";
 async function abortable(promise, signal) {
@@ -73648,7 +73648,7 @@ function authoredOriginForSurface(surface) {
 }
 var emptyListenerDisposal, SessionRuntimeControllerLeaseError, SessionRuntimeInputLifetimeEndedError, SessionRuntimeRegistry, SessionRuntime, SessionRuntimeConsumerImpl;
 var init_registry2 = __esm({
-  "src/terminal/session-runtime/registry.ts"() {
+  "packages/daemon/src/terminal/session-runtime/registry.ts"() {
     "use strict";
     init_stock_capture_fidelity();
     init_src2();
@@ -75441,7 +75441,7 @@ var init_registry2 = __esm({
   }
 });
 
-// src/terminal/session-runtime/transport-binding.ts
+// packages/daemon/src/terminal/session-runtime/transport-binding.ts
 import { z as z120 } from "zod";
 function sameAuthorityLease(left, right) {
   return left.generation === right.generation && left.session === right.session && left.clientId === right.clientId && left.authority === right.authority && left.token === right.token && left.revision === right.revision;
@@ -75485,7 +75485,7 @@ function authenticatedSurface(transport, hostClientId) {
 }
 var TransportSchemaZ, LeaseIdSchemaZ, HostClientIdSchemaZ, clientsByRegistry, SessionRuntimeTransportBinding, SessionRuntimeTransportBinder;
 var init_transport_binding = __esm({
-  "src/terminal/session-runtime/transport-binding.ts"() {
+  "packages/daemon/src/terminal/session-runtime/transport-binding.ts"() {
     "use strict";
     init_src2();
     init_registry2();
@@ -76039,7 +76039,7 @@ var init_transport_binding = __esm({
   }
 });
 
-// src/terminal/attachments/admission-util.ts
+// packages/daemon/src/terminal/attachments/admission-util.ts
 import { createHash as createHash23, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 function canonicalOriginOrNull(value) {
   if (typeof value !== "string" || value.length < 4 || value.length > 2048 || value === "null" || value === "*" || /[\0\r\n\t ]/u.test(value)) {
@@ -76095,13 +76095,13 @@ function digestsEqual(left, right) {
 }
 var WS_OPEN;
 var init_admission_util = __esm({
-  "src/terminal/attachments/admission-util.ts"() {
+  "packages/daemon/src/terminal/attachments/admission-util.ts"() {
     "use strict";
     WS_OPEN = 1;
   }
 });
 
-// ../contracts/src/terminal-attachment-stream.ts
+// packages/contracts/src/terminal-attachment-stream.ts
 import { z as z121 } from "zod";
 function decodeTerminalAttachmentInputFrame(frame) {
   if (!(frame instanceof Uint8Array) || frame.byteLength <= TERMINAL_ATTACHMENT_INPUT_FRAME_HEADER_BYTES || frame.byteLength > TERMINAL_ATTACHMENT_MAX_INPUT_WIRE_BYTES || frame[0] !== TERMINAL_ATTACHMENT_INPUT_FRAME_KIND) {
@@ -76119,7 +76119,7 @@ function decodeTerminalAttachmentInputFrame(frame) {
 }
 var TERMINAL_ATTACHMENT_INPUT_FRAME_KIND, TERMINAL_ATTACHMENT_INPUT_FRAME_HEADER_BYTES, TERMINAL_ATTACHMENT_MAX_INPUT_FRAME_BYTES, TERMINAL_ATTACHMENT_MAX_INPUT_WIRE_BYTES, TerminalAttachmentInputLimitsSchemaZ;
 var init_terminal_attachment_stream = __esm({
-  "../contracts/src/terminal-attachment-stream.ts"() {
+  "packages/contracts/src/terminal-attachment-stream.ts"() {
     "use strict";
     TERMINAL_ATTACHMENT_INPUT_FRAME_KIND = /* @__PURE__ */ (() => 1)();
     TERMINAL_ATTACHMENT_INPUT_FRAME_HEADER_BYTES = /* @__PURE__ */ (() => 5)();
@@ -76135,7 +76135,7 @@ var init_terminal_attachment_stream = __esm({
   }
 });
 
-// src/terminal/attachments/grouped-tmux.ts
+// packages/daemon/src/terminal/attachments/grouped-tmux.ts
 import { z as z122 } from "zod";
 function tmux4(argv) {
   return { executable: "tmux", argv };
@@ -76259,7 +76259,7 @@ function planGroupedTmuxAttachment(input) {
 }
 var GROUPED_TMUX_VIEW_SESSION_PREFIX, GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT, GROUPED_TMUX_MAX_GENERATION, GROUPED_TMUX_PLACEHOLDER_WINDOW, GROUPED_TMUX_PLACEHOLDER_COMMAND, RuntimeSessionIdSchemaZ2, RuntimeWindowIdSchemaZ2, RuntimePaneIdSchemaZ2, GroupedTmuxAttachmentPlanInputSchemaZ;
 var init_grouped_tmux = __esm({
-  "src/terminal/attachments/grouped-tmux.ts"() {
+  "packages/daemon/src/terminal/attachments/grouped-tmux.ts"() {
     "use strict";
     init_src2();
     GROUPED_TMUX_VIEW_SESSION_PREFIX = "_tmux-ide-view-v1-";
@@ -76293,7 +76293,7 @@ var init_grouped_tmux = __esm({
   }
 });
 
-// src/terminal/attachments/lease-manager.ts
+// packages/daemon/src/terminal/attachments/lease-manager.ts
 import { createHash as createHash24, randomBytes as randomBytes6, randomUUID as randomUUID31, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { z as z123 } from "zod";
 function positiveDuration(value, fallback, label4) {
@@ -76327,7 +76327,7 @@ function exactViewSessionTarget(plan) {
 }
 var BindingIdSchemaZ, RequestIdSchemaZ2, RuntimeWindowId, AttachmentViewOperationSchemaZ, RedemptionTicketPattern, MarkerPattern, AttachmentLeaseError, AttachmentLeaseManager;
 var init_lease_manager = __esm({
-  "src/terminal/attachments/lease-manager.ts"() {
+  "packages/daemon/src/terminal/attachments/lease-manager.ts"() {
     "use strict";
     init_src2();
     init_grouped_tmux();
@@ -76969,7 +76969,7 @@ var init_lease_manager = __esm({
   }
 });
 
-// src/terminal/attachments/direct-websocket.ts
+// packages/daemon/src/terminal/attachments/direct-websocket.ts
 import { z as z124 } from "zod";
 function defaultSchedule(callback, delayMs) {
   const timer = setTimeout(callback, delayMs);
@@ -77047,7 +77047,7 @@ function boundedInputCapability(client, viewerMode) {
 }
 var TERMINAL_ATTACHMENT_WEBSOCKET_PROTOCOL, TERMINAL_ATTACHMENT_MAX_REDEMPTION_BYTES, TERMINAL_ATTACHMENT_MAX_CONTROL_BYTES, TERMINAL_ATTACHMENT_MAX_REDEMPTION_MS, TERMINAL_ATTACHMENT_MAX_REDEMPTION_PROCESSING_MS, TERMINAL_ATTACHMENT_MAX_LIVE_CONTROL_FRAMES, WS_OPEN2, TicketPattern, BindingIdSchemaZ2, RedemptionFrameSchemaZ, ResizeFrameSchemaZ, GridSchemaZ, TerminalAttachmentAdmissionError, TerminalAttachmentAdmissionCoordinator, PreAuthAdmission, TerminalAttachmentLiveConnection;
 var init_direct_websocket = __esm({
-  "src/terminal/attachments/direct-websocket.ts"() {
+  "packages/daemon/src/terminal/attachments/direct-websocket.ts"() {
     "use strict";
     init_admission_util();
     init_terminal_attachment_stream();
@@ -78022,10 +78022,10 @@ var init_direct_websocket = __esm({
   }
 });
 
-// src/terminal/PtyAdapter.ts
+// packages/daemon/src/terminal/PtyAdapter.ts
 var PtyInputRejectedError, PtySpawnError;
 var init_PtyAdapter = __esm({
-  "src/terminal/PtyAdapter.ts"() {
+  "packages/daemon/src/terminal/PtyAdapter.ts"() {
     "use strict";
     PtyInputRejectedError = class extends Error {
       code = "pty_input_rejected";
@@ -78051,7 +78051,7 @@ var init_PtyAdapter = __esm({
   }
 });
 
-// src/terminal/MonotonicPtyInput.ts
+// packages/daemon/src/terminal/MonotonicPtyInput.ts
 function validatePtyInputLimits(limits) {
   validateLimit("maxFrameBytes", limits.maxFrameBytes, MAX_PTY_INPUT_FRAME_BYTES);
   validateLimit("maxAcceptedBytes", limits.maxAcceptedBytes, MAX_PTY_INPUT_ACCEPTED_BYTES);
@@ -78068,7 +78068,7 @@ function validateLimit(name, value, maximum) {
 }
 var DEFAULT_PTY_INPUT_LIMITS, MAX_PTY_INPUT_FRAME_BYTES, MAX_PTY_INPUT_ACCEPTED_BYTES, MAX_PTY_INPUT_ACCEPTED_FRAMES, MonotonicPtyInput;
 var init_MonotonicPtyInput = __esm({
-  "src/terminal/MonotonicPtyInput.ts"() {
+  "packages/daemon/src/terminal/MonotonicPtyInput.ts"() {
     "use strict";
     init_PtyAdapter();
     DEFAULT_PTY_INPUT_LIMITS = Object.freeze({
@@ -78161,7 +78161,7 @@ var init_MonotonicPtyInput = __esm({
   }
 });
 
-// src/terminal/NodePtyAdapter.ts
+// packages/daemon/src/terminal/NodePtyAdapter.ts
 import { chmodSync as chmodSync6, existsSync as existsSync29, statSync as statSync16 } from "node:fs";
 import { dirname as dirname36, join as join41 } from "node:path";
 import { createRequire as createRequire2 } from "node:module";
@@ -78216,7 +78216,7 @@ function assertValidCwd(cwd, statFn) {
 }
 var ADAPTER_ID, helperEnsured, NodePtyProcess, NodePtyAdapter, defaultNodePtyAdapter;
 var init_NodePtyAdapter = __esm({
-  "src/terminal/NodePtyAdapter.ts"() {
+  "packages/daemon/src/terminal/NodePtyAdapter.ts"() {
     "use strict";
     init_PtyAdapter();
     init_MonotonicPtyInput();
@@ -78388,7 +78388,7 @@ var init_NodePtyAdapter = __esm({
   }
 });
 
-// src/terminal/attachments/tmux-view-executor.ts
+// packages/daemon/src/terminal/attachments/tmux-view-executor.ts
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 import { z as z125 } from "zod";
 function tmux5(argv) {
@@ -78536,7 +78536,7 @@ function canonicalPlanFor(operation) {
 }
 var MAX_TMUX_OUTPUT_BYTES, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, SOURCE_PROOF_MISMATCH_SENTINEL, VIEW_PROOF_MISMATCH_SENTINEL, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern2, ViewNamePattern, TmuxAttachmentClientTransportError, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, productionRunner, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
 var init_tmux_view_executor = __esm({
-  "src/terminal/attachments/tmux-view-executor.ts"() {
+  "packages/daemon/src/terminal/attachments/tmux-view-executor.ts"() {
     "use strict";
     init_src();
     init_src2();
@@ -79111,7 +79111,7 @@ var init_tmux_view_executor = __esm({
   }
 });
 
-// src/terminal/attachments/pty-tmux-attachment-launcher.ts
+// packages/daemon/src/terminal/attachments/pty-tmux-attachment-launcher.ts
 import { accessSync as accessSync8, constants as constants17, realpathSync as realpathSync20, statSync as statSync17 } from "node:fs";
 import { delimiter as delimiter3, isAbsolute as isAbsolute23, join as join42 } from "node:path";
 import { randomUUID as randomUUID32 } from "node:crypto";
@@ -79220,7 +79220,7 @@ function canonicalRequest(input) {
 }
 var MAX_PROOF_OUTPUT_BYTES, MAX_PROOF_CLIENTS, DEFAULT_READINESS_TIMEOUT_MS, PROOF_MISMATCH_SENTINEL, SafeTerminalValue, SafeColorTerminalValue, SafeLocaleValue, PtyTmuxAttachmentLauncher;
 var init_pty_tmux_attachment_launcher = __esm({
-  "src/terminal/attachments/pty-tmux-attachment-launcher.ts"() {
+  "packages/daemon/src/terminal/attachments/pty-tmux-attachment-launcher.ts"() {
     "use strict";
     init_bundled_tmux();
     init_NodePtyAdapter();
@@ -79668,7 +79668,7 @@ var init_pty_tmux_attachment_launcher = __esm({
   }
 });
 
-// src/terminal/attachments/native-runtime.ts
+// packages/daemon/src/terminal/attachments/native-runtime.ts
 import { accessSync as accessSync9, constants as constants18, realpathSync as realpathSync21, statSync as statSync18 } from "node:fs";
 import { execFile as execFile10 } from "node:child_process";
 import { isAbsolute as isAbsolute24 } from "node:path";
@@ -80316,7 +80316,7 @@ function createNativeTerminalAttachmentRuntime(options) {
 }
 var MAX_TMUX_OUTPUT_BYTES2, MAX_INVENTORY_OUTPUT_BYTES, TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS, STARTUP_ORPHAN_ENUMERATION_ATTEMPTS, MAX_DISCOVERED_WORKSPACES, MAX_DISCOVERED_PANES, MAX_GEOMETRY_CLIENTS, SAFE_SESSION_NAME, SAFE_TERMINAL_VALUE2, SAFE_COLOR_TERMINAL_VALUE, SAFE_LOCALE_VALUE2, INTEGER, VIEW_MISMATCH, SESSION_WIRE_SENTINEL, PANE_WIRE_SENTINEL, WIRE_SEPARATOR, RUNTIME_SESSION_ID, RUNTIME_WINDOW_ID, RUNTIME_PANE_ID2, ERROR_MESSAGES5, NativeTerminalAttachmentRuntimeError, nativeTerminalAttachmentRuntimeConstructions, SESSION_FORMAT2, PANE_FORMAT, INVENTORY_FENCE_ATTEMPTS, INVENTORY_STALE_RETRIES, settleDelay, SharedReadOutputLimit, TOPOLOGY_PROOF_KEYS, NativeTerminalAttachmentGeometryResolver, WorkspaceTerminalInventoryRuntime, NativeTerminalAttachmentRuntime;
 var init_native_runtime = __esm({
-  "src/terminal/attachments/native-runtime.ts"() {
+  "packages/daemon/src/terminal/attachments/native-runtime.ts"() {
     "use strict";
     init_native_pane_identity();
     init_tmux_server_generation_runner();
@@ -81484,7 +81484,7 @@ var init_native_runtime = __esm({
   }
 });
 
-// src/terminal/attachments/agent-status-probe.ts
+// packages/daemon/src/terminal/attachments/agent-status-probe.ts
 function emptyToNull2(value) {
   return value.length === 0 ? null : value;
 }
@@ -81759,7 +81759,7 @@ function createTmuxAgentStatusProbe(deps2) {
 }
 var AGENT_FIELD_SEPARATOR, AGENT_LINE_SENTINEL, AGENT_OPTIONS_FORMAT, SCRAPE_LINES, SCRAPE_CACHE_TTL_SECONDS, SCRAPE_CAPTURE_BUDGET, SCRAPE_CACHE_MAX_ENTRIES, RUNTIME_PANE_ID3;
 var init_agent_status_probe = __esm({
-  "src/terminal/attachments/agent-status-probe.ts"() {
+  "packages/daemon/src/terminal/attachments/agent-status-probe.ts"() {
     "use strict";
     init_manual_pane_team();
     init_chat_option();
@@ -81789,7 +81789,7 @@ var init_agent_status_probe = __esm({
   }
 });
 
-// src/terminal/pane-stream/lease-manager.ts
+// packages/daemon/src/terminal/pane-stream/lease-manager.ts
 import { createHash as createHash25, randomBytes as randomBytes7, randomUUID as randomUUID33, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
 import { z as z127 } from "zod";
 function positiveDuration2(value, fallback, label4) {
@@ -81814,7 +81814,7 @@ function validateBinding2(binding) {
 }
 var BindingIdSchemaZ3, RequestIdSchemaZ3, SessionNameSchemaZ, TicketPattern2, PaneStreamLeaseError, PaneStreamLeaseManager;
 var init_lease_manager2 = __esm({
-  "src/terminal/pane-stream/lease-manager.ts"() {
+  "packages/daemon/src/terminal/pane-stream/lease-manager.ts"() {
     "use strict";
     init_src2();
     BindingIdSchemaZ3 = z127.string().min(1).max(4096).refine((value) => !value.includes("\0"));
@@ -82013,11 +82013,11 @@ var init_lease_manager2 = __esm({
   }
 });
 
-// src/terminal/graphics/native-surface-viewer.ts
+// packages/daemon/src/terminal/graphics/native-surface-viewer.ts
 import { randomUUID as randomUUID34 } from "node:crypto";
 var MAX_RETAINED, NativeSurfaceViewer;
 var init_native_surface_viewer = __esm({
-  "src/terminal/graphics/native-surface-viewer.ts"() {
+  "packages/daemon/src/terminal/graphics/native-surface-viewer.ts"() {
     "use strict";
     MAX_RETAINED = 8;
     NativeSurfaceViewer = class {
@@ -82153,7 +82153,7 @@ var init_native_surface_viewer = __esm({
   }
 });
 
-// src/terminal/graphics/compress-chunk.ts
+// packages/daemon/src/terminal/graphics/compress-chunk.ts
 import { deflate } from "node:zlib";
 function likelyCompressible(bytes2) {
   const counts = new Uint16Array(256);
@@ -82184,14 +82184,14 @@ async function compressGraphicsChunk(header, bytes2) {
 }
 var active;
 var init_compress_chunk = __esm({
-  "src/terminal/graphics/compress-chunk.ts"() {
+  "packages/daemon/src/terminal/graphics/compress-chunk.ts"() {
     "use strict";
     init_src2();
     active = 0;
   }
 });
 
-// src/terminal/pane-stream/layout-snapshot-frame.ts
+// packages/daemon/src/terminal/pane-stream/layout-snapshot-frame.ts
 function maxLayoutWindows(semanticWindowId) {
   return semanticWindowId === null ? PANE_STREAM_MAX_PANES : PANE_STREAM_MAX_WINDOWS;
 }
@@ -82217,14 +82217,14 @@ function layoutSnapshotFrame(facts) {
 }
 var LAYOUT_SNAPSHOT_MAX_BYTES;
 var init_layout_snapshot_frame = __esm({
-  "src/terminal/pane-stream/layout-snapshot-frame.ts"() {
+  "packages/daemon/src/terminal/pane-stream/layout-snapshot-frame.ts"() {
     "use strict";
     init_src2();
     LAYOUT_SNAPSHOT_MAX_BYTES = 1024 * 1024;
   }
 });
 
-// src/terminal/pane-stream/wire-ledger.ts
+// packages/daemon/src/terminal/pane-stream/wire-ledger.ts
 function validBudget(budget2, owner) {
   if (!Number.isSafeInteger(budget2.maxOutstanding) || budget2.maxOutstanding <= 0 || !Number.isSafeInteger(budget2.resumeAt) || budget2.resumeAt < 0 || budget2.resumeAt > budget2.maxOutstanding) {
     throw new TypeError(`pane-stream flow budget for ${owner} is invalid`);
@@ -82232,7 +82232,7 @@ function validBudget(budget2, owner) {
 }
 var PANE_STREAM_FLOW_OWNERS, DEFAULT_PANE_STREAM_FLOW_BUDGETS, PaneStreamWireLedger;
 var init_wire_ledger = __esm({
-  "src/terminal/pane-stream/wire-ledger.ts"() {
+  "packages/daemon/src/terminal/pane-stream/wire-ledger.ts"() {
     "use strict";
     PANE_STREAM_FLOW_OWNERS = [
       "renderer-backlog",
@@ -82328,7 +82328,7 @@ var init_wire_ledger = __esm({
   }
 });
 
-// src/terminal/pane-stream/pane-stream-websocket.ts
+// packages/daemon/src/terminal/pane-stream/pane-stream-websocket.ts
 import { inflateSync as inflateSync2 } from "node:zlib";
 import { z as z128 } from "zod";
 function paneStreamCloseForRetirement(retirement) {
@@ -82496,7 +82496,7 @@ function manyPaneAtOpen(descriptor, panes, currentWindow) {
 }
 var PANE_STREAM_MAX_REDEMPTION_BYTES, PANE_STREAM_MAX_CONTROL_BYTES, PANE_STREAM_DAEMON_SHUTDOWN_CLOSE, PANE_STREAM_OWNER_RETIRED_CLOSE, PANE_STREAM_DAEMON_RESTARTING_CLOSE, PANE_STREAM_MAX_REDEMPTION_MS, WS_OPEN3, CANONICAL_KEY_INPUT_FRAME_PREFIX, CANONICAL_TEXT_INPUT_FRAME_PREFIX, SEMANTIC_BACKEND_REFUSALS, TYPE_FIRST_INPUT_FRAME_PREFIX, TicketPattern3, BindingIdSchemaZ4, PaneStreamAdmissionError, PaneStreamAdmissionCoordinator, PreAuthAdmission2, PANE_STREAM_TOPOLOGY_SETTLE_MS, PANE_STREAM_OPEN_RETRY_DELAYS_MS, PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS, PANE_STREAM_PANE_REOPEN_DELAYS_MS, PANE_STREAM_PANE_BACKLOG_DEADLINE_MS, PANE_REOPEN_STREAK_RESET_MS, PANE_STREAM_OWNERSHIP_WAIT_MS, PANE_STREAM_OWNERSHIP_HELD_FRAMES, GRAPHICS_MAX_QUEUED_DIGESTS, GRAPHICS_SEND_WINDOW_BYTES, PaneStreamLiveConnection;
 var init_pane_stream_websocket = __esm({
-  "src/terminal/pane-stream/pane-stream-websocket.ts"() {
+  "packages/daemon/src/terminal/pane-stream/pane-stream-websocket.ts"() {
     "use strict";
     init_src2();
     init_src2();
@@ -85775,13 +85775,13 @@ var init_pane_stream_websocket = __esm({
   }
 });
 
-// src/terminal/pane-stream/runtime.ts
+// packages/daemon/src/terminal/pane-stream/runtime.ts
 function createPaneStreamRuntime(options) {
   return new PaneStreamRuntime(options);
 }
 var PaneStreamRuntime;
 var init_runtime = __esm({
-  "src/terminal/pane-stream/runtime.ts"() {
+  "packages/daemon/src/terminal/pane-stream/runtime.ts"() {
     "use strict";
     init_native_surface_provider();
     init_transport_binding();
@@ -85838,7 +85838,7 @@ var init_runtime = __esm({
   }
 });
 
-// src/lib/tmux-server-owner-teardown.ts
+// packages/daemon/src/lib/tmux-server-owner-teardown.ts
 function createNativeOwnerTeardown(parts) {
   let teardown = null;
   return (retirement) => {
@@ -85864,13 +85864,13 @@ function createNativeOwnerTeardown(parts) {
   };
 }
 var init_tmux_server_owner_teardown = __esm({
-  "src/lib/tmux-server-owner-teardown.ts"() {
+  "packages/daemon/src/lib/tmux-server-owner-teardown.ts"() {
     "use strict";
     init_pane_stream_websocket();
   }
 });
 
-// src/terminal/session-runtime/multiplexer-backend.ts
+// packages/daemon/src/terminal/session-runtime/multiplexer-backend.ts
 function createSessionRuntimeMultiplexerBackend(options) {
   const owners = /* @__PURE__ */ new Map();
   const transportBinder = new SessionRuntimeTransportBinder(options.registry);
@@ -86014,7 +86014,7 @@ function createSessionRuntimeMultiplexerBackend(options) {
   };
 }
 var init_multiplexer_backend = __esm({
-  "src/terminal/session-runtime/multiplexer-backend.ts"() {
+  "packages/daemon/src/terminal/session-runtime/multiplexer-backend.ts"() {
     "use strict";
     init_workspace_multiplexer_verbs();
     init_registry2();
@@ -86023,7 +86023,7 @@ var init_multiplexer_backend = __esm({
   }
 });
 
-// src/command-center/agent-status-watch.ts
+// packages/daemon/src/command-center/agent-status-watch.ts
 function agentStateWord(raw) {
   const separator = raw.indexOf(":");
   return separator < 0 ? raw : raw.slice(0, separator);
@@ -86073,12 +86073,12 @@ function diffTurnCompletions(previous, next) {
   return completions;
 }
 var init_agent_status_watch = __esm({
-  "src/command-center/agent-status-watch.ts"() {
+  "packages/daemon/src/command-center/agent-status-watch.ts"() {
     "use strict";
   }
 });
 
-// src/command-center/daemon-fleet-facts-observer.ts
+// packages/daemon/src/command-center/daemon-fleet-facts-observer.ts
 function parseSessionCompositionFacts(raw) {
   const sessions = /* @__PURE__ */ new Set();
   const adopted = /* @__PURE__ */ new Set();
@@ -86197,7 +86197,7 @@ function createSharedFleetFactsReaders(run, isAbsentServer = () => false) {
 }
 var DaemonFleetFactsObserver, FLEET_FACTS_POLL_MS, FLEET_FACTS_UNCHANGED_TICKS_BEFORE_BACKOFF, FLEET_FACTS_IDLE_POLL_MS, FLEET_FACTS_UNCHANGED_TICKS_BEFORE_DEEP_IDLE, FLEET_FACTS_DEEP_IDLE_POLL_MS, SESSION_COMPOSITION_TMUX_ARGS, FLEET_FACTS_TMUX_ARGS;
 var init_daemon_fleet_facts_observer = __esm({
-  "src/command-center/daemon-fleet-facts-observer.ts"() {
+  "packages/daemon/src/command-center/daemon-fleet-facts-observer.ts"() {
     "use strict";
     init_workspace_pane_creation2();
     init_agent_status_watch();
@@ -86678,7 +86678,7 @@ var init_daemon_fleet_facts_observer = __esm({
   }
 });
 
-// src/lib/orphaned-control-clients.ts
+// packages/daemon/src/lib/orphaned-control-clients.ts
 import { execFile as execFile11 } from "node:child_process";
 function parseProcessTable(text2) {
   const rows = [];
@@ -86798,7 +86798,7 @@ function createOrphanedControlClientWatch(options) {
 }
 var ORPHAN_KILL_GRACE_MS, withoutPrivate, EMPTY_SERVER_PASS_INTERVAL_MS, EMPTY_SERVER_LOG_INTERVAL_MS;
 var init_orphaned_control_clients = __esm({
-  "src/lib/orphaned-control-clients.ts"() {
+  "packages/daemon/src/lib/orphaned-control-clients.ts"() {
     "use strict";
     init_log();
     ORPHAN_KILL_GRACE_MS = 500;
@@ -86808,10 +86808,10 @@ var init_orphaned_control_clients = __esm({
   }
 });
 
-// src/lib/interaction-receipt-journal.ts
+// packages/daemon/src/lib/interaction-receipt-journal.ts
 var InteractionReceiptJournal;
 var init_interaction_receipt_journal = __esm({
-  "src/lib/interaction-receipt-journal.ts"() {
+  "packages/daemon/src/lib/interaction-receipt-journal.ts"() {
     "use strict";
     init_src2();
     InteractionReceiptJournal = class {
@@ -86935,10 +86935,10 @@ var init_interaction_receipt_journal = __esm({
   }
 });
 
-// src/lib/interaction-observation-status.ts
+// packages/daemon/src/lib/interaction-observation-status.ts
 var InteractionObservationStatusStore;
 var init_interaction_observation_status = __esm({
-  "src/lib/interaction-observation-status.ts"() {
+  "packages/daemon/src/lib/interaction-observation-status.ts"() {
     "use strict";
     init_src2();
     InteractionObservationStatusStore = class {
@@ -87039,11 +87039,11 @@ var init_interaction_observation_status = __esm({
   }
 });
 
-// src/lib/interaction-evidence-authority.ts
+// packages/daemon/src/lib/interaction-evidence-authority.ts
 import { randomUUID as randomUUID35 } from "node:crypto";
 var HISTORY_CAPACITY, HISTORY_MS, runtimeKey, bindingKey, InteractionEvidenceAuthority;
 var init_interaction_evidence_authority = __esm({
-  "src/lib/interaction-evidence-authority.ts"() {
+  "packages/daemon/src/lib/interaction-evidence-authority.ts"() {
     "use strict";
     init_src2();
     HISTORY_CAPACITY = 4096;
@@ -87201,7 +87201,7 @@ var init_interaction_evidence_authority = __esm({
   }
 });
 
-// src/lib/tmux-interaction-observation-handler.ts
+// packages/daemon/src/lib/tmux-interaction-observation-handler.ts
 import { randomUUID as randomUUID36 } from "node:crypto";
 function externalTmuxInteractionDraft(observation2, destination) {
   const { workspaceName, semanticPaneId: semanticPaneId3, operationKind } = observation2;
@@ -87249,13 +87249,13 @@ function createTmuxInteractionObservationHandler(policy) {
   };
 }
 var init_tmux_interaction_observation_handler = __esm({
-  "src/lib/tmux-interaction-observation-handler.ts"() {
+  "packages/daemon/src/lib/tmux-interaction-observation-handler.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/lib/tmux-server-owner.ts
+// packages/daemon/src/lib/tmux-server-owner.ts
 import { execFileSync as execFileSync19 } from "node:child_process";
 import { createHash as createHash26, randomUUID as randomUUID37 } from "node:crypto";
 import { mkdirSync as mkdirSync25 } from "node:fs";
@@ -87874,7 +87874,7 @@ async function createNativeTmuxServerOwner(options) {
   };
 }
 var init_tmux_server_owner = __esm({
-  "src/lib/tmux-server-owner.ts"() {
+  "packages/daemon/src/lib/tmux-server-owner.ts"() {
     "use strict";
     init_tmux_pane_reader();
     init_tmux_native_browser();
@@ -87921,7 +87921,7 @@ var init_tmux_server_owner = __esm({
   }
 });
 
-// src/lib/tmux-server-owners.ts
+// packages/daemon/src/lib/tmux-server-owners.ts
 import { randomUUID as randomUUID38 } from "node:crypto";
 function isTmuxServerObservation(result2) {
   return result2 !== null && "fingerprint" in result2;
@@ -87950,7 +87950,7 @@ function unrefDelay(milliseconds) {
 }
 var MAX_TMUX_SERVER_OWNERS, TmuxServerSelectorSchemaZ, TmuxServerRegistrationSchemaZ, OBSERVE_MIN_INTERVAL_MS, OBSERVE_MAX_WAIT_MS, CREATE_RETRY_BASE_MS, CREATE_RETRY_MAX_MS, RETIREMENT_OF, TmuxServerScopeError, TmuxServerOwners;
 var init_tmux_server_owners = __esm({
-  "src/lib/tmux-server-owners.ts"() {
+  "packages/daemon/src/lib/tmux-server-owners.ts"() {
     "use strict";
     init_src2();
     MAX_TMUX_SERVER_OWNERS = 16;
@@ -88371,7 +88371,7 @@ var init_tmux_server_owners = __esm({
   }
 });
 
-// src/lib/tmux-server-registration.ts
+// packages/daemon/src/lib/tmux-server-registration.ts
 import { execFile as execFile12 } from "node:child_process";
 import { promisify as promisify2 } from "node:util";
 import { createHash as createHash27, randomUUID as randomUUID39 } from "node:crypto";
@@ -88526,7 +88526,7 @@ function createDiagnosedTmuxServerProbe(executable) {
 }
 var exec, FileSchema2, TMUX_SERVER_PROBE_TIMEOUT_MS, SERVER_START_TOLERANCE_SECONDS, SOCKET_CONNECT_TIMEOUT_MS;
 var init_tmux_server_registration = __esm({
-  "src/lib/tmux-server-registration.ts"() {
+  "packages/daemon/src/lib/tmux-server-registration.ts"() {
     "use strict";
     init_tmux_client_execution();
     init_unix_socket_authority();
@@ -88545,7 +88545,7 @@ var init_tmux_server_registration = __esm({
   }
 });
 
-// src/server/websocket-heartbeat.ts
+// packages/daemon/src/server/websocket-heartbeat.ts
 function createWebSocketHeartbeat(policy = {
   intervalMs: WEBSOCKET_HEARTBEAT_INTERVAL_MS,
   missedLimit: WEBSOCKET_HEARTBEAT_MISSED_LIMIT
@@ -88630,7 +88630,7 @@ function daemonWebSocketHeartbeat() {
 }
 var shared;
 var init_websocket_heartbeat2 = __esm({
-  "src/server/websocket-heartbeat.ts"() {
+  "packages/daemon/src/server/websocket-heartbeat.ts"() {
     "use strict";
     init_src2();
     init_log();
@@ -88638,7 +88638,7 @@ var init_websocket_heartbeat2 = __esm({
   }
 });
 
-// src/terminal/pane-stream/pane-stream-compression.ts
+// packages/daemon/src/terminal/pane-stream/pane-stream-compression.ts
 import { constants as constants19, deflateRawSync } from "node:zlib";
 function paneStreamCompressionRequested(values2) {
   if (values2.length !== 1) return false;
@@ -88652,7 +88652,7 @@ function isGraphicsBlob(bytes2) {
 }
 var PANE_STREAM_COMPRESSION_HEADER, PANE_STREAM_COMPRESSION_DEFLATE_V1, PANE_STREAM_COMPRESSED_TEXT, PANE_STREAM_COMPRESSED_BINARY, PANE_STREAM_STORED_BINARY, PANE_STREAM_COMPRESSION_WINDOW_BYTES, SYNC_TAIL, PaneStreamDeflater, CompressingPaneStreamSocket;
 var init_pane_stream_compression = __esm({
-  "src/terminal/pane-stream/pane-stream-compression.ts"() {
+  "packages/daemon/src/terminal/pane-stream/pane-stream-compression.ts"() {
     "use strict";
     PANE_STREAM_COMPRESSION_HEADER = "x-tmux-ide-compression";
     PANE_STREAM_COMPRESSION_DEFLATE_V1 = "deflate-v1";
@@ -88731,7 +88731,7 @@ var init_pane_stream_compression = __esm({
   }
 });
 
-// src/server/pane-stream-upgrade.ts
+// packages/daemon/src/server/pane-stream-upgrade.ts
 import { WebSocketServer } from "ws";
 function protocols(value) {
   if (typeof value !== "string") return [];
@@ -88875,7 +88875,7 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
 }
 var PANE_STREAM_REDEEM_HEADER;
 var init_pane_stream_upgrade = __esm({
-  "src/server/pane-stream-upgrade.ts"() {
+  "packages/daemon/src/server/pane-stream-upgrade.ts"() {
     "use strict";
     init_src2();
     init_websocket_heartbeat2();
@@ -88885,7 +88885,7 @@ var init_pane_stream_upgrade = __esm({
   }
 });
 
-// src/lib/embedded-tmux-server-owners.ts
+// packages/daemon/src/lib/embedded-tmux-server-owners.ts
 import { randomUUID as randomUUID40 } from "node:crypto";
 import { join as join44 } from "node:path";
 function logTmuxServerOwnersEvent(event) {
@@ -89137,7 +89137,7 @@ async function createEmbeddedTmuxServerOwners(options) {
 }
 var DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS, OWNER_SWEEP_INTERVAL_MS;
 var init_embedded_tmux_server_owners = __esm({
-  "src/lib/embedded-tmux-server-owners.ts"() {
+  "packages/daemon/src/lib/embedded-tmux-server-owners.ts"() {
     "use strict";
     init_src2();
     init_tmux_server_owners();
@@ -89151,7 +89151,7 @@ var init_embedded_tmux_server_owners = __esm({
   }
 });
 
-// src/command-center/owner-authority.ts
+// packages/daemon/src/command-center/owner-authority.ts
 import { timingSafeEqual as timingSafeEqual5 } from "node:crypto";
 function ownerBearerMatches(header, ownerToken) {
   if (!header || !ownerToken) return false;
@@ -89185,12 +89185,12 @@ function requireOwnerAuthority(ownerToken, policy) {
   return async (c, next) => gate(c) ?? next();
 }
 var init_owner_authority = __esm({
-  "src/command-center/owner-authority.ts"() {
+  "packages/daemon/src/command-center/owner-authority.ts"() {
     "use strict";
   }
 });
 
-// src/command-center/resources/fleet-preview-route.ts
+// packages/daemon/src/command-center/resources/fleet-preview-route.ts
 import { z as z131 } from "zod";
 import { bodyLimit } from "hono/body-limit";
 import { stripVTControlCharacters } from "node:util";
@@ -89369,7 +89369,7 @@ function mountFleetPreviewRoute(app, options) {
 }
 var cleanText, requestSchema;
 var init_fleet_preview_route = __esm({
-  "src/command-center/resources/fleet-preview-route.ts"() {
+  "packages/daemon/src/command-center/resources/fleet-preview-route.ts"() {
     "use strict";
     init_native_pane_identity();
     init_live_session_identity();
@@ -89385,7 +89385,7 @@ var init_fleet_preview_route = __esm({
   }
 });
 
-// src/command-center/resources/terminal-native-backing-route.ts
+// packages/daemon/src/command-center/resources/terminal-native-backing-route.ts
 import { z as z132 } from "zod";
 function mountTerminalNativeBackingRoute(app, options) {
   const authorize = ownerAuthorityGate(options.ownerToken, {
@@ -89448,7 +89448,7 @@ function mountTerminalNativeBackingRoute(app, options) {
 }
 var requestSchema2;
 var init_terminal_native_backing_route = __esm({
-  "src/command-center/resources/terminal-native-backing-route.ts"() {
+  "packages/daemon/src/command-center/resources/terminal-native-backing-route.ts"() {
     "use strict";
     init_owner_authority();
     init_native_grid_capture();
@@ -89461,7 +89461,7 @@ var init_terminal_native_backing_route = __esm({
   }
 });
 
-// src/lib/embedded-daemon-lifecycle.ts
+// packages/daemon/src/lib/embedded-daemon-lifecycle.ts
 async function startOwnedEmbeddedDaemon(options, start3) {
   let closed = false;
   let available = false;
@@ -89561,12 +89561,12 @@ async function startOwnedEmbeddedDaemon(options, start3) {
   };
 }
 var init_embedded_daemon_lifecycle = __esm({
-  "src/lib/embedded-daemon-lifecycle.ts"() {
+  "packages/daemon/src/lib/embedded-daemon-lifecycle.ts"() {
     "use strict";
   }
 });
 
-// src/lib/runtime-trace-writer.ts
+// packages/daemon/src/lib/runtime-trace-writer.ts
 function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
   const counts = {
     offeredRecords: 0,
@@ -89693,13 +89693,13 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
 }
 var MAX_RECORD_BYTES2;
 var init_runtime_trace_writer = __esm({
-  "src/lib/runtime-trace-writer.ts"() {
+  "packages/daemon/src/lib/runtime-trace-writer.ts"() {
     "use strict";
     MAX_RECORD_BYTES2 = 64 * 1024;
   }
 });
 
-// src/command-center/browser-origin-policy.ts
+// packages/daemon/src/command-center/browser-origin-policy.ts
 import { timingSafeEqual as timingSafeEqual6 } from "node:crypto";
 function isLoopbackBindHostname(bindHostname) {
   return bindHostname === "127.0.0.1" || bindHostname === "::1" || bindHostname === "localhost";
@@ -89768,7 +89768,7 @@ function secretMatches(supplied, expected) {
 }
 var LOOPBACK_HOSTS, WILDCARD_BINDS, SAME_SITE_FETCH;
 var init_browser_origin_policy = __esm({
-  "src/command-center/browser-origin-policy.ts"() {
+  "packages/daemon/src/command-center/browser-origin-policy.ts"() {
     "use strict";
     LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "[::1]"];
     WILDCARD_BINDS = /* @__PURE__ */ new Set(["0.0.0.0", "::", "[::]", ""]);
@@ -89776,7 +89776,7 @@ var init_browser_origin_policy = __esm({
   }
 });
 
-// src/lib/tmux-authority-replacement.ts
+// packages/daemon/src/lib/tmux-authority-replacement.ts
 import { execFile as execFile13 } from "node:child_process";
 import { lstatSync as lstatSync16 } from "node:fs";
 import { dirname as dirname38 } from "node:path";
@@ -89862,7 +89862,7 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
 }
 var execFileAsync, SERVER_FORMAT;
 var init_tmux_authority_replacement = __esm({
-  "src/lib/tmux-authority-replacement.ts"() {
+  "packages/daemon/src/lib/tmux-authority-replacement.ts"() {
     "use strict";
     init_unix_socket_authority();
     init_tmux_named_socket_fence();
@@ -89871,7 +89871,7 @@ var init_tmux_authority_replacement = __esm({
   }
 });
 
-// src/lib/session-monitor.ts
+// packages/daemon/src/lib/session-monitor.ts
 import { execFileSync as execFileSync20 } from "node:child_process";
 function parseListeningPids(raw) {
   const pids = /* @__PURE__ */ new Set();
@@ -89958,13 +89958,13 @@ function computeAgentStates(panes) {
 }
 var SPINNERS;
 var init_session_monitor = __esm({
-  "src/lib/session-monitor.ts"() {
+  "packages/daemon/src/lib/session-monitor.ts"() {
     "use strict";
     SPINNERS = /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠂⠒⠢⠆⠐⠠⠄◐◓◑◒|/\\-] /;
   }
 });
 
-// src/lib/daemon-session-monitor.ts
+// packages/daemon/src/lib/daemon-session-monitor.ts
 import { execFile as execFile14 } from "node:child_process";
 function parseDaemonMonitorPanes(raw) {
   if (!raw) return [];
@@ -90026,7 +90026,7 @@ async function mapBounded(values2, concurrency, operation) {
 }
 var DaemonSessionMonitor;
 var init_daemon_session_monitor = __esm({
-  "src/lib/daemon-session-monitor.ts"() {
+  "packages/daemon/src/lib/daemon-session-monitor.ts"() {
     "use strict";
     init_session_monitor();
     DaemonSessionMonitor = class {
@@ -90149,7 +90149,7 @@ var init_daemon_session_monitor = __esm({
   }
 });
 
-// src/server/pty-bridge.ts
+// packages/daemon/src/server/pty-bridge.ts
 import { EventEmitter as EventEmitter3 } from "node:events";
 import * as fs from "node:fs";
 function assertValidCwd2(cwd, statCwd = fs.statSync) {
@@ -90193,7 +90193,7 @@ function readPositiveIntEnv(name, fallback) {
 }
 var DEFAULT_RING_BUFFER_BYTES, TerminalCwdError, PtyBridge;
 var init_pty_bridge = __esm({
-  "src/server/pty-bridge.ts"() {
+  "packages/daemon/src/server/pty-bridge.ts"() {
     "use strict";
     init_NodePtyAdapter();
     DEFAULT_RING_BUFFER_BYTES = 256 * 1024;
@@ -90514,7 +90514,7 @@ var init_pty_bridge = __esm({
   }
 });
 
-// src/server/ws-route.ts
+// packages/daemon/src/server/ws-route.ts
 function isPositiveInteger(value) {
   return Number.isInteger(value) && Number(value) > 0;
 }
@@ -90766,7 +90766,7 @@ function handlePtyWebSocket(ws, id2, options = {}) {
 }
 var WS_OPEN4, DEFAULT_BACKPRESSURE_BYTES, DRAIN_POLL_MS, DEFAULT_BRIDGE_IDLE_MS, CWD_ERROR_WIRE_REASON, PtyBridgeRegistry, defaultPtyBridgeRegistry;
 var init_ws_route = __esm({
-  "src/server/ws-route.ts"() {
+  "packages/daemon/src/server/ws-route.ts"() {
     "use strict";
     init_pty_bridge();
     WS_OPEN4 = 1;
@@ -90860,7 +90860,7 @@ var init_ws_route = __esm({
   }
 });
 
-// src/command-center/bounded-control-writer.ts
+// packages/daemon/src/command-center/bounded-control-writer.ts
 function createBoundedControlWriter(socket, retire2, limits = { entries: 256, bytes: 1024 * 1024, timeoutMs: 5e3 }) {
   const pending = /* @__PURE__ */ new Map();
   let bytes2 = 0;
@@ -90907,12 +90907,12 @@ function createBoundedControlWriter(socket, retire2, limits = { entries: 256, by
   };
 }
 var init_bounded_control_writer = __esm({
-  "src/command-center/bounded-control-writer.ts"() {
+  "packages/daemon/src/command-center/bounded-control-writer.ts"() {
     "use strict";
   }
 });
 
-// src/lib/session-creation-server.ts
+// packages/daemon/src/lib/session-creation-server.ts
 function serverProcessAlive(pid) {
   try {
     process.kill(Number(pid), 0);
@@ -90959,7 +90959,7 @@ function createSessionCreationServer(authority2, options = {}) {
 }
 var ENDING_WAIT_MS, ENDING_POLL_MS;
 var init_session_creation_server = __esm({
-  "src/lib/session-creation-server.ts"() {
+  "packages/daemon/src/lib/session-creation-server.ts"() {
     "use strict";
     init_workspace_pane_creation2();
     ENDING_WAIT_MS = 1e3;
@@ -90967,7 +90967,7 @@ var init_session_creation_server = __esm({
   }
 });
 
-// src/command-center/tmux-server-presence.ts
+// packages/daemon/src/command-center/tmux-server-presence.ts
 function createTmuxServerPresence(options = {}) {
   const alive = options.alive ?? serverProcessAlive;
   let pid = options.pid ?? null;
@@ -90985,14 +90985,14 @@ function createTmuxServerPresence(options = {}) {
   };
 }
 var init_tmux_server_presence = __esm({
-  "src/command-center/tmux-server-presence.ts"() {
+  "packages/daemon/src/command-center/tmux-server-presence.ts"() {
     "use strict";
     init_session_creation_server();
     init_discovery();
   }
 });
 
-// src/lib/directory-watcher.ts
+// packages/daemon/src/lib/directory-watcher.ts
 import { watch as fsWatch } from "node:fs";
 import { join as join45, sep as sep12 } from "node:path";
 async function loadParcel() {
@@ -91081,12 +91081,12 @@ async function watchDirectory(dir, onChange, options) {
 }
 var parcel;
 var init_directory_watcher = __esm({
-  "src/lib/directory-watcher.ts"() {
+  "packages/daemon/src/lib/directory-watcher.ts"() {
     "use strict";
   }
 });
 
-// src/command-center/workspace-resource-observer.ts
+// packages/daemon/src/command-center/workspace-resource-observer.ts
 import { execFileSync as execFileSync21 } from "node:child_process";
 import { isAbsolute as isAbsolute25, resolve as resolve25 } from "node:path";
 function slot() {
@@ -91127,7 +91127,7 @@ function isObservableWorkspaceResource(resource3) {
 }
 var startProjectResourceWatch, startGitResourceWatch, startMissionResourceWatch, WorkspaceResourceObserver;
 var init_workspace_resource_observer = __esm({
-  "src/command-center/workspace-resource-observer.ts"() {
+  "packages/daemon/src/command-center/workspace-resource-observer.ts"() {
     "use strict";
     init_project_runtime_repository();
     init_directory_watcher();
@@ -91475,7 +91475,7 @@ var init_workspace_resource_observer = __esm({
   }
 });
 
-// src/command-center/tmux-server-history-anchor.ts
+// packages/daemon/src/command-center/tmux-server-history-anchor.ts
 function mountTmuxServerHistoryAnchorRoute(app, options) {
   app.post(`${options.scopedPath}/history-anchor`, async (c) => {
     const scope2 = TmuxServerScopeSchemaZ.safeParse({
@@ -91523,14 +91523,14 @@ function mountTmuxServerHistoryAnchorRoute(app, options) {
   });
 }
 var init_tmux_server_history_anchor = __esm({
-  "src/command-center/tmux-server-history-anchor.ts"() {
+  "packages/daemon/src/command-center/tmux-server-history-anchor.ts"() {
     "use strict";
     init_src2();
     init_tmux_server_owners();
   }
 });
 
-// src/command-center/tmux-server-diagnostics.ts
+// packages/daemon/src/command-center/tmux-server-diagnostics.ts
 function mountTmuxServerDiagnosticsRoute(app, options) {
   app.get(`${options.scopedPath}/diagnostics`, async (c) => {
     const scope2 = TmuxServerScopeSchemaZ.safeParse({
@@ -91559,14 +91559,14 @@ function mountTmuxServerDiagnosticsRoute(app, options) {
   });
 }
 var init_tmux_server_diagnostics2 = __esm({
-  "src/command-center/tmux-server-diagnostics.ts"() {
+  "packages/daemon/src/command-center/tmux-server-diagnostics.ts"() {
     "use strict";
     init_src2();
     init_tmux_server_owners();
   }
 });
 
-// src/command-center/tmux-server-interaction-events.ts
+// packages/daemon/src/command-center/tmux-server-interaction-events.ts
 import { streamSSE } from "hono/streaming";
 function streamTmuxInteractions(c, server, journal, after, assertCurrent, observation2) {
   try {
@@ -91672,13 +91672,13 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
   });
 }
 var init_tmux_server_interaction_events2 = __esm({
-  "src/command-center/tmux-server-interaction-events.ts"() {
+  "packages/daemon/src/command-center/tmux-server-interaction-events.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/command-center/tmux-server-native-backing.ts
+// packages/daemon/src/command-center/tmux-server-native-backing.ts
 import { Hono } from "hono";
 function mountTmuxServerNativeBackingRoute(app, options) {
   const routers = /* @__PURE__ */ new WeakMap();
@@ -91714,7 +91714,7 @@ function mountTmuxServerNativeBackingRoute(app, options) {
   });
 }
 var init_tmux_server_native_backing = __esm({
-  "src/command-center/tmux-server-native-backing.ts"() {
+  "packages/daemon/src/command-center/tmux-server-native-backing.ts"() {
     "use strict";
     init_src2();
     init_tmux_server_owners();
@@ -91722,7 +91722,7 @@ var init_tmux_server_native_backing = __esm({
   }
 });
 
-// src/command-center/tmux-server-editor-context.ts
+// packages/daemon/src/command-center/tmux-server-editor-context.ts
 function mountTmuxServerEditorContextRoute(app, options) {
   app.post(`${options.scopedPath}/pane-editor-context`, async (c) => {
     const scope2 = TmuxServerScopeSchemaZ.safeParse({
@@ -91768,14 +91768,14 @@ function mountTmuxServerEditorContextRoute(app, options) {
   });
 }
 var init_tmux_server_editor_context = __esm({
-  "src/command-center/tmux-server-editor-context.ts"() {
+  "packages/daemon/src/command-center/tmux-server-editor-context.ts"() {
     "use strict";
     init_src2();
     init_tmux_server_owners();
   }
 });
 
-// src/command-center/tmux-server-reader.ts
+// packages/daemon/src/command-center/tmux-server-reader.ts
 function mountTmuxServerReaderRoutes(app, options) {
   const handle = (schema, kind) => async (c) => {
     const scope2 = TmuxServerScopeSchemaZ.safeParse({
@@ -91812,14 +91812,14 @@ function mountTmuxServerReaderRoutes(app, options) {
   app.post(`${options.scopedPath}/reader/asset`, handle(PaneReaderAssetRequestSchemaZ, "asset"));
 }
 var init_tmux_server_reader = __esm({
-  "src/command-center/tmux-server-reader.ts"() {
+  "packages/daemon/src/command-center/tmux-server-reader.ts"() {
     "use strict";
     init_src2();
     init_tmux_server_owners();
   }
 });
 
-// src/lib/session-favicon.ts
+// packages/daemon/src/lib/session-favicon.ts
 import { constants as constants20 } from "node:fs";
 import { lstat as lstat4, open as open4 } from "node:fs/promises";
 import { extname as extname3, isAbsolute as isAbsolute26, join as join46 } from "node:path";
@@ -91898,7 +91898,7 @@ function createSessionFaviconResolver(options = {}) {
 }
 var SESSION_FAVICON_CANDIDATES, MIME_BY_EXTENSION, defaultSessionFaviconIo;
 var init_session_favicon = __esm({
-  "src/lib/session-favicon.ts"() {
+  "packages/daemon/src/lib/session-favicon.ts"() {
     "use strict";
     init_src2();
     SESSION_FAVICON_CANDIDATES = [
@@ -91958,7 +91958,7 @@ var init_session_favicon = __esm({
   }
 });
 
-// src/command-center/pane-stream-issue.ts
+// packages/daemon/src/command-center/pane-stream-issue.ts
 function issueError(code2, reason3, retryable = false) {
   return PaneStreamIssueResultSchemaZ.parse({
     status: "error",
@@ -92125,7 +92125,7 @@ function mountPaneStreamIssueRoute(app, options) {
 }
 var MAX_ISSUE_REQUEST_BYTES;
 var init_pane_stream_issue = __esm({
-  "src/command-center/pane-stream-issue.ts"() {
+  "packages/daemon/src/command-center/pane-stream-issue.ts"() {
     "use strict";
     init_src2();
     init_owner_authority();
@@ -92135,7 +92135,7 @@ var init_pane_stream_issue = __esm({
   }
 });
 
-// src/command-center/tmux-server-attach.ts
+// packages/daemon/src/command-center/tmux-server-attach.ts
 import { z as z133 } from "zod";
 function chooseAttachSelection(inventory, preferredPane, maxPanes) {
   const panes = inventory.semanticPaneIds;
@@ -92178,7 +92178,7 @@ function withAttachVisiblePanes(stream, visible) {
 }
 var TmuxServerAttachRequestSchemaZ, MANY_PANE_MAX_VISIBLE;
 var init_tmux_server_attach = __esm({
-  "src/command-center/tmux-server-attach.ts"() {
+  "packages/daemon/src/command-center/tmux-server-attach.ts"() {
     "use strict";
     TmuxServerAttachRequestSchemaZ = z133.object({
       version: z133.literal(1),
@@ -92193,7 +92193,7 @@ var init_tmux_server_attach = __esm({
   }
 });
 
-// src/command-center/resources/terminal-runtime-inventory.ts
+// packages/daemon/src/command-center/resources/terminal-runtime-inventory.ts
 function floatingPaneIds(session) {
   return new Set(
     session.panes.flatMap(
@@ -92270,7 +92270,7 @@ function terminalRuntimeInventoryEnvelope(daemon, session, resourceRevision) {
 }
 var TooManyPanesError, REFUSAL_HEADER, refusalHeaders, PanesUnavailableError;
 var init_terminal_runtime_inventory2 = __esm({
-  "src/command-center/resources/terminal-runtime-inventory.ts"() {
+  "packages/daemon/src/command-center/resources/terminal-runtime-inventory.ts"() {
     "use strict";
     init_src2();
     init_application_shell2();
@@ -92298,7 +92298,7 @@ var init_terminal_runtime_inventory2 = __esm({
   }
 });
 
-// src/command-center/tmux-servers.ts
+// packages/daemon/src/command-center/tmux-servers.ts
 import { Hono as Hono2 } from "hono";
 import { streamSSE as streamSSE2 } from "hono/streaming";
 import { z as z134 } from "zod";
@@ -92956,7 +92956,7 @@ function mountTmuxServerRoutes(app, options) {
 }
 var SESSIONS_RESOURCE_FAVICON_BUDGET_BYTES, registrationSchema, workspaceSchema;
 var init_tmux_servers = __esm({
-  "src/command-center/tmux-servers.ts"() {
+  "packages/daemon/src/command-center/tmux-servers.ts"() {
     "use strict";
     init_native_surface_context();
     init_tmux_server_history_anchor();
@@ -92985,7 +92985,7 @@ var init_tmux_servers = __esm({
   }
 });
 
-// src/command-center/fleet-push.ts
+// packages/daemon/src/command-center/fleet-push.ts
 import { createHash as createHash28 } from "node:crypto";
 function negotiatePush(requested, socket) {
   if (requested === null || socket.mode !== "semantic" || !socket.ownerAuthorized) return [];
@@ -93079,7 +93079,7 @@ async function readAgentsChangedFrame(source, server, sessionName, readStart) {
 }
 var FLEET_CATALOG_PUSH_COALESCE_MS, PUSH_FRAME_MAX_BYTES, MAX_SERVER_FLEET_OBSERVERS, ServerFleetObserverPool;
 var init_fleet_push = __esm({
-  "src/command-center/fleet-push.ts"() {
+  "packages/daemon/src/command-center/fleet-push.ts"() {
     "use strict";
     init_src2();
     init_daemon_fleet_facts_observer();
@@ -93178,7 +93178,7 @@ var init_fleet_push = __esm({
   }
 });
 
-// src/lib/saved-machines.ts
+// packages/daemon/src/lib/saved-machines.ts
 import { randomUUID as randomUUID41 } from "node:crypto";
 import {
   closeSync as closeSync11,
@@ -93279,7 +93279,7 @@ function mergeSavedMachines(incoming, path2 = savedMachinesPath()) {
 }
 var MAX_REGISTRY_BYTES;
 var init_saved_machines3 = __esm({
-  "src/lib/saved-machines.ts"() {
+  "packages/daemon/src/lib/saved-machines.ts"() {
     "use strict";
     init_runtime_namespace();
     init_src2();
@@ -93289,7 +93289,7 @@ var init_saved_machines3 = __esm({
   }
 });
 
-// src/command-center/resources/saved-machine-watch.ts
+// packages/daemon/src/command-center/resources/saved-machine-watch.ts
 import { createHash as createHash29 } from "node:crypto";
 import { z as z135 } from "zod";
 function savedMachineSnapshot(value) {
@@ -93390,7 +93390,7 @@ function mountSavedMachineWatch(app, options) {
 }
 var SAVED_MACHINE_WATCH_WAIT_MS, MAX_WATCHERS, Query;
 var init_saved_machine_watch = __esm({
-  "src/command-center/resources/saved-machine-watch.ts"() {
+  "packages/daemon/src/command-center/resources/saved-machine-watch.ts"() {
     "use strict";
     init_src2();
     init_saved_machines3();
@@ -93404,7 +93404,7 @@ var init_saved_machine_watch = __esm({
   }
 });
 
-// src/command-center/ws-events.ts
+// packages/daemon/src/command-center/ws-events.ts
 function useResourceEventGeneration(instanceId) {
   if (resourceEventGeneration === instanceId) return;
   void workspaceResourceObserver?.dispose();
@@ -94242,7 +94242,7 @@ async function shutdownWsEventObservation() {
 }
 var WS_OPEN5, KEEPALIVE_INTERVAL_MS, allClients, RESOURCE_EVENT_JOURNAL_LIMIT, resourceEventGeneration, resourceEventSequence, resourceEventJournal, resourceRevisions, agentCausedSequences, fleetPushSource, catalogPushTimer, catalogPushRunning, catalogPushAgain, catalogPushCoalesceMs, agentPushes, serverFleetObservers, savedMachinesOverride, projectRegistryListener, workspaceRegistryListenerReleases, fleetFactsObserver, fleetFactsDiagnostics, fleetFactsReaderOverride, sessionCompositionReaderOverride, agentStateReaderOverride, sessionsObserverRefs, projectRegistryObserverRefs, agentStatusObserverRefs, fleetObserverRefs, workspaceResourceObserver, resourceObservationOverride;
 var init_ws_events = __esm({
-  "src/command-center/ws-events.ts"() {
+  "packages/daemon/src/command-center/ws-events.ts"() {
     "use strict";
     init_bounded_control_writer();
     init_discovery();
@@ -94308,7 +94308,7 @@ var init_ws_events = __esm({
   }
 });
 
-// src/command-center/actions/errors.ts
+// packages/daemon/src/command-center/actions/errors.ts
 function actionErrorFromCwdError(err) {
   return new ActionError({
     code: CWD_REASON_TO_CODE[err.reason],
@@ -94325,7 +94325,7 @@ function wrapInternalError(err) {
 }
 var ActionError, CWD_REASON_TO_CODE;
 var init_errors3 = __esm({
-  "src/command-center/actions/errors.ts"() {
+  "packages/daemon/src/command-center/actions/errors.ts"() {
     "use strict";
     init_pty_bridge();
     ActionError = class extends Error {
@@ -94352,7 +94352,7 @@ var init_errors3 = __esm({
   }
 });
 
-// src/command-center/actions/handlers/daemon-shutdown.ts
+// packages/daemon/src/command-center/actions/handlers/daemon-shutdown.ts
 function setDaemonRestartBackend(backend2, instanceId = null) {
   restartBackend = backend2 ? { run: backend2, instanceId } : null;
 }
@@ -94412,7 +94412,7 @@ function daemonShutdownHandler(input, deps2 = {}) {
 }
 var shutdownBackend, daemonInstanceId, shutdownInProgress, restartBackend;
 var init_daemon_shutdown = __esm({
-  "src/command-center/actions/handlers/daemon-shutdown.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/daemon-shutdown.ts"() {
     "use strict";
     init_errors3();
     shutdownBackend = null;
@@ -94422,7 +94422,7 @@ var init_daemon_shutdown = __esm({
   }
 });
 
-// src/lib/loopback-address.ts
+// packages/daemon/src/lib/loopback-address.ts
 import { lookup } from "node:dns/promises";
 import { isIPv4, isIPv6 } from "node:net";
 function isLoopbackAddress(address) {
@@ -94438,13 +94438,13 @@ async function resolveLoopbackBind(host, resolve48 = resolveAll) {
 }
 var resolveAll;
 var init_loopback_address = __esm({
-  "src/lib/loopback-address.ts"() {
+  "packages/daemon/src/lib/loopback-address.ts"() {
     "use strict";
     resolveAll = async (hostname4) => (await lookup(hostname4, { all: true })).map(({ address }) => address);
   }
 });
 
-// src/lib/catalog-fleet-read.ts
+// packages/daemon/src/lib/catalog-fleet-read.ts
 async function readCatalogFleet(registry, runners, resolveInteractionEndpoint, nativeServerEpoch) {
   return runners.fence.active ? readAdoptedFleet(registry, runners.fencedSync, resolveInteractionEndpoint, nativeServerEpoch) : readAdoptedFleetAsync(
     registry,
@@ -94454,13 +94454,13 @@ async function readCatalogFleet(registry, runners, resolveInteractionEndpoint, n
   );
 }
 var init_catalog_fleet_read = __esm({
-  "src/lib/catalog-fleet-read.ts"() {
+  "packages/daemon/src/lib/catalog-fleet-read.ts"() {
     "use strict";
     init_discovery();
   }
 });
 
-// src/lib/workspace-open.ts
+// packages/daemon/src/lib/workspace-open.ts
 import { createHash as createHash30 } from "node:crypto";
 import { realpathSync as realpathSync23, statSync as statSync21 } from "node:fs";
 import { basename as basename18, isAbsolute as isAbsolute27 } from "node:path";
@@ -94623,7 +94623,7 @@ function resource2(identity4) {
 }
 var MAX_OPERATIONS2, MAX_REPLAYABLE_FAILURES3, MAX_TMUX_OUTPUT_BYTES3, SESSION_MARKER_OPTION, SESSION_WORKSPACE_OPTION2, SESSION_OPERATION_OPTION2, SEMANTIC_PANE_OPTION4, SEMANTIC_WINDOW_OPTION3, SESSION_FORMAT3, PANE_FORMAT2, ERROR_MESSAGES6, WorkspaceOpenError, DEFAULT_IO4, WorkspaceOpenAuthority;
 var init_workspace_open2 = __esm({
-  "src/lib/workspace-open.ts"() {
+  "packages/daemon/src/lib/workspace-open.ts"() {
     "use strict";
     init_src2();
     init_src();
@@ -95204,11 +95204,11 @@ var init_workspace_open2 = __esm({
   }
 });
 
-// src/lib/workspace-open-handoff.ts
+// packages/daemon/src/lib/workspace-open-handoff.ts
 import { randomUUID as randomUUID42 } from "node:crypto";
 var WorkspaceOpenHandoffError, WorkspaceOpenHandoffCoordinator;
 var init_workspace_open_handoff2 = __esm({
-  "src/lib/workspace-open-handoff.ts"() {
+  "packages/daemon/src/lib/workspace-open-handoff.ts"() {
     "use strict";
     WorkspaceOpenHandoffError = class extends Error {
       code;
@@ -95431,7 +95431,7 @@ var init_workspace_open_handoff2 = __esm({
   }
 });
 
-// src/lib/app-window-state.ts
+// packages/daemon/src/lib/app-window-state.ts
 function emptyAppWindowDocument(updatedAt) {
   const timestamp = AppWindowTimestampSchemaZ.parse(updatedAt);
   return AppWindowDocumentV1SchemaZ.parse({
@@ -95853,7 +95853,7 @@ function fnv1a2(value) {
 }
 var NATIVE_DOCK_ORDER, LEGACY_DOCK_TABS, LEGACY_PANELS;
 var init_app_window_state2 = __esm({
-  "src/lib/app-window-state.ts"() {
+  "packages/daemon/src/lib/app-window-state.ts"() {
     "use strict";
     init_src2();
     init_src3();
@@ -95864,7 +95864,7 @@ var init_app_window_state2 = __esm({
   }
 });
 
-// src/lib/app-window-kernel.ts
+// packages/daemon/src/lib/app-window-kernel.ts
 function applyAppWindowCommand(document, command4, timestamp) {
   const current = requireDocument(document);
   const at = requireTimestamp(current.updatedAt, timestamp);
@@ -96414,7 +96414,7 @@ function translateStateError(error, path2) {
 }
 var APP_WINDOW_FLOAT_MIN_WIDTH, APP_WINDOW_FLOAT_MIN_HEIGHT, APP_WINDOW_COORDINATE_LIMIT, AppWindowKernelError;
 var init_app_window_kernel = __esm({
-  "src/lib/app-window-kernel.ts"() {
+  "packages/daemon/src/lib/app-window-kernel.ts"() {
     "use strict";
     init_src2();
     init_app_window_state2();
@@ -96434,7 +96434,7 @@ var init_app_window_kernel = __esm({
   }
 });
 
-// src/lib/app-window-repository.ts
+// packages/daemon/src/lib/app-window-repository.ts
 function loadAppWindowDocument(repository, options) {
   return loadAppWindowDocumentInternal(repository, options);
 }
@@ -96802,7 +96802,7 @@ function diagnostic3(code2, path2, message2) {
 }
 var APP_WINDOW_DOCUMENT_PATH, LEGACY_WORKSPACE_UI_PATH, AppWindowRepositoryError, AppWindowService;
 var init_app_window_repository = __esm({
-  "src/lib/app-window-repository.ts"() {
+  "packages/daemon/src/lib/app-window-repository.ts"() {
     "use strict";
     init_src2();
     init_project_runtime_repository();
@@ -96891,7 +96891,7 @@ var init_app_window_repository = __esm({
   }
 });
 
-// src/lib/app-window-mutation.ts
+// packages/daemon/src/lib/app-window-mutation.ts
 function boundedOperationLimit(value) {
   if (value === void 0) return MAX_OPERATIONS3;
   if (!Number.isInteger(value) || value < 1 || value > MAX_OPERATIONS3) {
@@ -96919,7 +96919,7 @@ function translateMutationError(error) {
 }
 var MAX_OPERATIONS3, ERROR_MESSAGES7, AppWindowMutationError, AppWindowMutationAuthority;
 var init_app_window_mutation2 = __esm({
-  "src/lib/app-window-mutation.ts"() {
+  "packages/daemon/src/lib/app-window-mutation.ts"() {
     "use strict";
     init_src2();
     init_app_window_kernel();
@@ -97027,7 +97027,7 @@ var init_app_window_mutation2 = __esm({
   }
 });
 
-// src/server/terminal-attachment-upgrade.ts
+// packages/daemon/src/server/terminal-attachment-upgrade.ts
 import { WebSocketServer as WebSocketServer2 } from "ws";
 function protocols2(value) {
   if (typeof value !== "string") return [];
@@ -97135,7 +97135,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
   };
 }
 var init_terminal_attachment_upgrade = __esm({
-  "src/server/terminal-attachment-upgrade.ts"() {
+  "packages/daemon/src/server/terminal-attachment-upgrade.ts"() {
     "use strict";
     init_terminal_attachment_stream();
     init_src2();
@@ -97143,12 +97143,12 @@ var init_terminal_attachment_upgrade = __esm({
   }
 });
 
-// src/terminal/graphics/native-surface-provider-channel.ts
+// packages/daemon/src/terminal/graphics/native-surface-provider-channel.ts
 import { randomUUID as randomUUID43 } from "node:crypto";
 import { z as z136 } from "zod";
 var Register, Offer, WatchDemand, NativeSurfaceProviderChannel;
 var init_native_surface_provider_channel = __esm({
-  "src/terminal/graphics/native-surface-provider-channel.ts"() {
+  "packages/daemon/src/terminal/graphics/native-surface-provider-channel.ts"() {
     "use strict";
     init_src2();
     Register = z136.object({
@@ -97291,7 +97291,7 @@ var init_native_surface_provider_channel = __esm({
   }
 });
 
-// src/server/native-surface-provider-upgrade.ts
+// packages/daemon/src/server/native-surface-provider-upgrade.ts
 import { WebSocket, WebSocketServer as WebSocketServer3 } from "ws";
 function attachNativeSurfaceProvider(server, registry, ownerToken, isCurrent) {
   const wss = new WebSocketServer3({
@@ -97365,7 +97365,7 @@ Content-Length: 0\r
 }
 var NATIVE_SURFACE_PROVIDER_PATH, PROTOCOL;
 var init_native_surface_provider_upgrade = __esm({
-  "src/server/native-surface-provider-upgrade.ts"() {
+  "packages/daemon/src/server/native-surface-provider-upgrade.ts"() {
     "use strict";
     init_src2();
     init_owner_authority();
@@ -97375,7 +97375,7 @@ var init_native_surface_provider_upgrade = __esm({
   }
 });
 
-// src/server/remote-bridge-upgrade.ts
+// packages/daemon/src/server/remote-bridge-upgrade.ts
 import { WebSocket as WebSocket2, WebSocketServer as WebSocketServer4 } from "ws";
 function headerCount(request3, name) {
   let count = 0;
@@ -97486,7 +97486,7 @@ function attachRemoteBridge(server, options) {
 }
 var MAX_BUFFERED_BYTES, HELLO_TIMEOUT_MS, POLICY, GOING_AWAY;
 var init_remote_bridge_upgrade = __esm({
-  "src/server/remote-bridge-upgrade.ts"() {
+  "packages/daemon/src/server/remote-bridge-upgrade.ts"() {
     "use strict";
     init_src2();
     init_owner_authority();
@@ -97498,7 +97498,7 @@ var init_remote_bridge_upgrade = __esm({
   }
 });
 
-// src/server/port-forward-upgrade.ts
+// packages/daemon/src/server/port-forward-upgrade.ts
 import { connect as connect4 } from "node:net";
 import { WebSocket as WebSocket3, WebSocketServer as WebSocketServer5 } from "ws";
 function headerCount2(request3, name) {
@@ -97699,7 +97699,7 @@ function attachPortForward(server, options) {
 }
 var LOOPBACK, HIGH_WATER_BYTES, GOING_AWAY2, CLOSE_GRACE_MS, PHRASES;
 var init_port_forward_upgrade = __esm({
-  "src/server/port-forward-upgrade.ts"() {
+  "packages/daemon/src/server/port-forward-upgrade.ts"() {
     "use strict";
     init_src2();
     init_owner_authority();
@@ -97718,7 +97718,7 @@ var init_port_forward_upgrade = __esm({
   }
 });
 
-// src/chat/chat-model.ts
+// packages/daemon/src/chat/chat-model.ts
 function titleFromMessage(text2) {
   const line = text2.split("\n").map((part) => part.trim()).find((part) => part.length > 0);
   if (line === void 0) return DEFAULT_TITLE.text;
@@ -97745,13 +97745,13 @@ function applyLoggedEvent(items, event) {
 }
 var DEFAULT_TITLE;
 var init_chat_model = __esm({
-  "src/chat/chat-model.ts"() {
+  "packages/daemon/src/chat/chat-model.ts"() {
     "use strict";
     DEFAULT_TITLE = { text: "New chat", source: "default" };
   }
 });
 
-// src/chat/chat-event-log.ts
+// packages/daemon/src/chat/chat-event-log.ts
 import {
   chmodSync as chmodSync7,
   closeSync as closeSync12,
@@ -97815,7 +97815,7 @@ function readChatMeta(options) {
 }
 var EVENTS_FILE, SNAPSHOT_FILE, META_FILE, SNAPSHOT_BYTE_CAP, ChatEventLog, chatMetaSchema;
 var init_chat_event_log = __esm({
-  "src/chat/chat-event-log.ts"() {
+  "packages/daemon/src/chat/chat-event-log.ts"() {
     "use strict";
     init_chat_model();
     EVENTS_FILE = "events.jsonl";
@@ -97870,7 +97870,7 @@ var init_chat_event_log = __esm({
   }
 });
 
-// src/server/chat-lane-snapshot.ts
+// packages/daemon/src/server/chat-lane-snapshot.ts
 function head3(text2, max) {
   if (text2.length <= max) return text2;
   const code2 = text2.charCodeAt(max - 1);
@@ -97951,13 +97951,13 @@ function wireSnapshotText(snapshot2, options) {
   return serializeSnapshot({ ...snapshot2, items }, options.byteCap);
 }
 var init_chat_lane_snapshot = __esm({
-  "src/server/chat-lane-snapshot.ts"() {
+  "packages/daemon/src/server/chat-lane-snapshot.ts"() {
     "use strict";
     init_chat_event_log();
   }
 });
 
-// src/server/chat-lane-upgrade.ts
+// packages/daemon/src/server/chat-lane-upgrade.ts
 import { randomBytes as randomBytes8 } from "node:crypto";
 import { WebSocket as WebSocket4, WebSocketServer as WebSocketServer6 } from "ws";
 function headerCount3(request3, name) {
@@ -98239,7 +98239,7 @@ function attachChatLane(server, options) {
 }
 var MAX_BUFFERED_BYTES2, HELLO_TIMEOUT_MS2, POLICY2, GOING_AWAY3, TRY_AGAIN_LATER;
 var init_chat_lane_upgrade = __esm({
-  "src/server/chat-lane-upgrade.ts"() {
+  "packages/daemon/src/server/chat-lane-upgrade.ts"() {
     "use strict";
     init_src2();
     init_chat_event_log();
@@ -98254,7 +98254,7 @@ var init_chat_lane_upgrade = __esm({
   }
 });
 
-// src/chat/agent-env.ts
+// packages/daemon/src/chat/agent-env.ts
 function isStripped(name) {
   return STRIPPED_NAMES.has(name) || DAEMON_PRIVATE_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
@@ -98268,7 +98268,7 @@ function agentEnvironment(host) {
 }
 var DAEMON_PRIVATE_PREFIXES, CLAUDE_HOST_SESSION_NAMES, OTHER_HOST_NAMES, STRIPPED_NAMES;
 var init_agent_env = __esm({
-  "src/chat/agent-env.ts"() {
+  "packages/daemon/src/chat/agent-env.ts"() {
     "use strict";
     DAEMON_PRIVATE_PREFIXES = ["TMUX", "JWT_"];
     CLAUDE_HOST_SESSION_NAMES = [
@@ -98290,11 +98290,11 @@ var init_agent_env = __esm({
   }
 });
 
-// src/chat/acp-schema.ts
+// packages/daemon/src/chat/acp-schema.ts
 import { z as z138 } from "zod";
 var ACP_PROTOCOL_VERSION, initializeResultSchema, newSessionResultSchema, loadSessionResultSchema, stopReasonSchema, promptResultSchema, textContentSchema, otherContentSchema, contentBlockSchema, toolKindSchema, toolStatusSchema, toolCallContentSchema, toolCallFields, planEntrySchema, sessionUpdateSchema, sessionUpdateParamsSchema, permissionOptionKindSchema, permissionOptionSchema, requestPermissionParamsSchema;
 var init_acp_schema = __esm({
-  "src/chat/acp-schema.ts"() {
+  "packages/daemon/src/chat/acp-schema.ts"() {
     "use strict";
     ACP_PROTOCOL_VERSION = 1;
     initializeResultSchema = z138.looseObject({
@@ -98406,7 +98406,7 @@ var init_acp_schema = __esm({
   }
 });
 
-// src/chat/agent-process.ts
+// packages/daemon/src/chat/agent-process.ts
 import { spawn as spawn9 } from "node:child_process";
 function waitWithTimeout(promise, ms) {
   return new Promise((resolve48) => {
@@ -98419,7 +98419,7 @@ function waitWithTimeout(promise, ms) {
 }
 var STDERR_LINES, STDERR_LINE_CHARS, AgentProcess;
 var init_agent_process = __esm({
-  "src/chat/agent-process.ts"() {
+  "packages/daemon/src/chat/agent-process.ts"() {
     "use strict";
     STDERR_LINES = 50;
     STDERR_LINE_CHARS = 2e3;
@@ -98512,7 +98512,7 @@ var init_agent_process = __esm({
   }
 });
 
-// src/chat/chat-transcript.ts
+// packages/daemon/src/chat/chat-transcript.ts
 function contentText(content) {
   const texts = [];
   for (const entry of content) {
@@ -98542,7 +98542,7 @@ function mergeDiffs(previous, next) {
 }
 var ChatTranscript;
 var init_chat_transcript = __esm({
-  "src/chat/chat-transcript.ts"() {
+  "packages/daemon/src/chat/chat-transcript.ts"() {
     "use strict";
     init_chat_model();
     ChatTranscript = class {
@@ -98741,11 +98741,11 @@ var init_chat_transcript = __esm({
   }
 });
 
-// src/chat/json-rpc.ts
+// packages/daemon/src/chat/json-rpc.ts
 import { z as z139 } from "zod";
 var idSchema, incomingSchema, DEFAULT_MAX_LINE_CHARS, JsonRpcError, JsonRpcClosedError, JsonRpcConnection;
 var init_json_rpc = __esm({
-  "src/chat/json-rpc.ts"() {
+  "packages/daemon/src/chat/json-rpc.ts"() {
     "use strict";
     idSchema = z139.union([z139.number(), z139.string()]);
     incomingSchema = z139.union([
@@ -98919,7 +98919,7 @@ var init_json_rpc = __esm({
   }
 });
 
-// src/chat/chat-session.ts
+// packages/daemon/src/chat/chat-session.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
 function startFailureText(help, exit) {
   const head4 = `Chat couldn't start ${help.agent}`;
@@ -98952,7 +98952,7 @@ function describeInput(input) {
 }
 var DAEMON_RESTART_NOTICE, NEW_SESSION_NOTICE, DEFAULT_TIMINGS, DEFAULT_EVENT_RING, AUTH_REQUIRED_CODE, ChatSession;
 var init_chat_session = __esm({
-  "src/chat/chat-session.ts"() {
+  "packages/daemon/src/chat/chat-session.ts"() {
     "use strict";
     init_acp_schema();
     init_agent_process();
@@ -99583,7 +99583,7 @@ ${signedOut}` : `Agent error: ${message2}`
   }
 });
 
-// src/chat/claude-login.ts
+// packages/daemon/src/chat/claude-login.ts
 import { spawn as spawn10 } from "node:child_process";
 import { join as join49 } from "node:path";
 import { z as z140 } from "zod";
@@ -99678,7 +99678,7 @@ function probeOnce(command4, options) {
 }
 var authStatusSchema, API_KEY_METHODS, PROVIDER_LABELS, squash, NOT_RUNNABLE;
 var init_claude_login = __esm({
-  "src/chat/claude-login.ts"() {
+  "packages/daemon/src/chat/claude-login.ts"() {
     "use strict";
     authStatusSchema = z140.looseObject({
       loggedIn: z140.boolean().optional(),
@@ -99698,7 +99698,7 @@ var init_claude_login = __esm({
   }
 });
 
-// src/chat/claude-agent-command.ts
+// packages/daemon/src/chat/claude-agent-command.ts
 import { execFile as execFile15, spawn as spawn11 } from "node:child_process";
 import {
   existsSync as existsSync31,
@@ -100080,7 +100080,7 @@ function probeClaudeAgent(launch2, options) {
 }
 var CLAUDE_AGENT_PACKAGE, CLAUDE_AGENT_VERSION, CLAUDE_AGENT_BIN, MINIMUM_CLAUDE_VERSION, CLAUDE_AGENT_FIX, CLAUDE_INSTALL, PATH_COMMAND, manifestSchema, VERSION_DIR, installing, ABANDONED_MS, INSTALLING_NOTICE, CLAUDE_AGENT_START_HELP, initializeAnswerSchema, sessionAnswerSchema;
 var init_claude_agent_command = __esm({
-  "src/chat/claude-agent-command.ts"() {
+  "packages/daemon/src/chat/claude-agent-command.ts"() {
     "use strict";
     init_acp_schema();
     init_claude_login();
@@ -100120,14 +100120,14 @@ var init_claude_agent_command = __esm({
   }
 });
 
-// src/chat/chat-service.ts
+// packages/daemon/src/chat/chat-service.ts
 import { join as join51 } from "node:path";
 function defaultChatRoot() {
   return join51(resolveRuntimeNamespace().stateHome, "chats");
 }
 var CLAUDE_CODE_HARNESS, CHAT_ID, ChatService;
 var init_chat_service = __esm({
-  "src/chat/chat-service.ts"() {
+  "packages/daemon/src/chat/chat-service.ts"() {
     "use strict";
     init_runtime_namespace();
     init_agent_env();
@@ -100235,7 +100235,7 @@ var init_chat_service = __esm({
   }
 });
 
-// src/lib/active-projects.ts
+// packages/daemon/src/lib/active-projects.ts
 function setActivationBackend(next) {
   backend = next;
   active2.clear();
@@ -100250,14 +100250,14 @@ async function activateProject(name, options = {}) {
 }
 var backend, active2;
 var init_active_projects = __esm({
-  "src/lib/active-projects.ts"() {
+  "packages/daemon/src/lib/active-projects.ts"() {
     "use strict";
     backend = null;
     active2 = /* @__PURE__ */ new Set();
   }
 });
 
-// src/lib/environment-identity.ts
+// packages/daemon/src/lib/environment-identity.ts
 import { randomUUID as randomUUID44 } from "node:crypto";
 import { linkSync as linkSync3, mkdirSync as mkdirSync30, readFileSync as readFileSync34, rmSync as rmSync6, writeFileSync as writeFileSync25 } from "node:fs";
 import { dirname as dirname41, join as join52 } from "node:path";
@@ -100307,7 +100307,7 @@ function readOrMintEnvironmentId() {
 }
 var UUID_PATTERN;
 var init_environment_identity = __esm({
-  "src/lib/environment-identity.ts"() {
+  "packages/daemon/src/lib/environment-identity.ts"() {
     "use strict";
     init_runtime_namespace();
     init_state_home();
@@ -100315,7 +100315,7 @@ var init_environment_identity = __esm({
   }
 });
 
-// src/lib/daemon-provenance.ts
+// packages/daemon/src/lib/daemon-provenance.ts
 var daemon_provenance_exports = {};
 __export(daemon_provenance_exports, {
   buildDaemonProvenanceReport: () => buildDaemonProvenanceReport,
@@ -100798,7 +100798,7 @@ function collectDaemonProvenanceReport(options = {}) {
 }
 var resolveFdPath, LOG_FILE_NAME, MAX_DISCOVERED_FILES, READ_WINDOW_BYTES, PID_MARKERS, INSTANCE_MARKER, VERSION_MARKER;
 var init_daemon_provenance = __esm({
-  "src/lib/daemon-provenance.ts"() {
+  "packages/daemon/src/lib/daemon-provenance.ts"() {
     "use strict";
     init_canonical_daemon();
     init_log_sanitize();
@@ -100838,7 +100838,7 @@ var init_daemon_provenance = __esm({
   }
 });
 
-// src/command-center/actions/handlers/workspace-chat-create.ts
+// packages/daemon/src/command-center/actions/handlers/workspace-chat-create.ts
 async function workspaceChatCreateHandler(input, context = {}) {
   const backend2 = context.chatPaneBackend;
   if (!backend2) {
@@ -100862,7 +100862,7 @@ async function workspaceChatCreateHandler(input, context = {}) {
 }
 var ChatPaneCreateError;
 var init_workspace_chat_create = __esm({
-  "src/command-center/actions/handlers/workspace-chat-create.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/workspace-chat-create.ts"() {
     "use strict";
     init_errors3();
     ChatPaneCreateError = class extends Error {
@@ -100876,7 +100876,7 @@ var init_workspace_chat_create = __esm({
   }
 });
 
-// src/chat/chat-agent-state.ts
+// packages/daemon/src/chat/chat-agent-state.ts
 function optionText(text2) {
   const line = text2.replace(/[\x00-\x1f\x7f]/gu, " ").replace(/\s+/gu, " ").trim();
   return line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}\u2026` : line;
@@ -100925,7 +100925,7 @@ function numbered(pane, number, commands3) {
 }
 var AGENT_EXITED, RESTAMP_INTERVAL_MS, RETRY_MS2, TEXT_MAX, STAMP_NUMBER_OPTION, REFUSED, STAMP_NUMBER_PATTERN, ChatAgentStamper;
 var init_chat_agent_state = __esm({
-  "src/chat/chat-agent-state.ts"() {
+  "packages/daemon/src/chat/chat-agent-state.ts"() {
     "use strict";
     init_chat_model();
     init_shell();
@@ -101116,7 +101116,7 @@ var init_chat_agent_state = __esm({
   }
 });
 
-// src/chat/chat-panes.ts
+// packages/daemon/src/chat/chat-panes.ts
 import { isAbsolute as isAbsolute29 } from "node:path";
 function stampedChat(value) {
   let pid;
@@ -101266,7 +101266,7 @@ function parsePanes(listing) {
 }
 var CHAT_PANE_OPTION, PANE_HOLDER, PANE_ID, PID, ENV_KEY, LIST_FORMAT, LIST_ARGS, RESPAWN_LIMIT, ChatPaneWatcher;
 var init_chat_panes = __esm({
-  "src/chat/chat-panes.ts"() {
+  "packages/daemon/src/chat/chat-panes.ts"() {
     "use strict";
     init_errors2();
     init_chat_option();
@@ -101420,7 +101420,7 @@ var init_chat_panes = __esm({
   }
 });
 
-// src/chat/chat-viewer-socket.ts
+// packages/daemon/src/chat/chat-viewer-socket.ts
 var chat_viewer_socket_exports = {};
 __export(chat_viewer_socket_exports, {
   CHAT_VIEWER_PROTOCOL_VERSION: () => CHAT_VIEWER_PROTOCOL_VERSION,
@@ -101653,7 +101653,7 @@ async function startChatViewerSocket(options) {
 }
 var CHAT_VIEWER_PROTOCOL_VERSION, MAX_VIEWER_FRAME_CHARS, helloFrameSchema, commandFrameSchema;
 var init_chat_viewer_socket = __esm({
-  "src/chat/chat-viewer-socket.ts"() {
+  "packages/daemon/src/chat/chat-viewer-socket.ts"() {
     "use strict";
     init_frames();
     init_errors2();
@@ -101684,7 +101684,7 @@ var init_chat_viewer_socket = __esm({
   }
 });
 
-// src/chat/chat-runtime.ts
+// packages/daemon/src/chat/chat-runtime.ts
 import { execFile as execFile16, execFileSync as execFileSync23 } from "node:child_process";
 import { homedir as homedir6 } from "node:os";
 import { basename as basename19, isAbsolute as isAbsolute30 } from "node:path";
@@ -101845,7 +101845,7 @@ async function startChatRuntime(options) {
 }
 var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, RELEASE_LIMIT_MS, PaneStamps, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync2, SHELL_START_MS, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
-  "src/chat/chat-runtime.ts"() {
+  "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
     init_workspace_chat_create();
     init_chat_agent_state();
@@ -102392,7 +102392,7 @@ var init_chat_runtime = __esm({
   }
 });
 
-// src/lib/daemon-stop-progress.ts
+// packages/daemon/src/lib/daemon-stop-progress.ts
 function createStopProgress(now = () => performance.now()) {
   const open5 = /* @__PURE__ */ new Map();
   let stepsSettled = 0;
@@ -102449,12 +102449,12 @@ function createStopProgress(now = () => performance.now()) {
   };
 }
 var init_daemon_stop_progress = __esm({
-  "src/lib/daemon-stop-progress.ts"() {
+  "packages/daemon/src/lib/daemon-stop-progress.ts"() {
     "use strict";
   }
 });
 
-// src/plugins/plugin-log.ts
+// packages/daemon/src/plugins/plugin-log.ts
 import { appendFileSync as appendFileSync2, existsSync as existsSync33, mkdirSync as mkdirSync32, readFileSync as readFileSync36, renameSync as renameSync22, statSync as statSync25 } from "node:fs";
 import { dirname as dirname43, join as join55 } from "node:path";
 function pluginLogPath(stateHome2) {
@@ -102499,13 +102499,13 @@ function formatPluginLogEntry(entry) {
 }
 var PLUGIN_LOG_MAX_BYTES;
 var init_plugin_log = __esm({
-  "src/plugins/plugin-log.ts"() {
+  "packages/daemon/src/plugins/plugin-log.ts"() {
     "use strict";
     PLUGIN_LOG_MAX_BYTES = 1024 * 1024;
   }
 });
 
-// src/plugins/exec-sandbox.ts
+// packages/daemon/src/plugins/exec-sandbox.ts
 import { accessSync as accessSync10, constants as constants21, existsSync as existsSync34, readdirSync as readdirSync10, realpathSync as realpathSync26, statSync as statSync26 } from "node:fs";
 import { basename as basename20, delimiter as delimiter5, dirname as dirname44, isAbsolute as isAbsolute31, join as join56 } from "node:path";
 function isDirectory(path2) {
@@ -102664,13 +102664,13 @@ function sandboxedArgv(command4, paths, options = {}) {
 }
 var LINUX_EXEC_OPT_IN;
 var init_exec_sandbox = __esm({
-  "src/plugins/exec-sandbox.ts"() {
+  "packages/daemon/src/plugins/exec-sandbox.ts"() {
     "use strict";
     LINUX_EXEC_OPT_IN = "TMUX_IDE_PLUGIN_EXEC_LINUX";
   }
 });
 
-// src/plugins/plugin-exec.ts
+// packages/daemon/src/plugins/plugin-exec.ts
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync as existsSync35, statSync as statSync27 } from "node:fs";
 import { isAbsolute as isAbsolute32 } from "node:path";
@@ -102812,7 +102812,7 @@ async function runPluginExec(raw, deps2) {
 }
 var EXEC_DEFAULT_TIMEOUT_MS, EXEC_MAX_TIMEOUT_MS, EXEC_OUTPUT_CAP_BYTES, PROGRAM_NAME, ENV_NAME, ALLOWED_ENV, ExecRequestSchemaZ, ExecError, Capture, PluginPrograms;
 var init_plugin_exec = __esm({
-  "src/plugins/plugin-exec.ts"() {
+  "packages/daemon/src/plugins/plugin-exec.ts"() {
     "use strict";
     init_log_sanitize();
     init_exec_sandbox();
@@ -102897,14 +102897,14 @@ var init_plugin_exec = __esm({
   }
 });
 
-// src/plugins/plugin-store.ts
+// packages/daemon/src/plugins/plugin-store.ts
 import { join as join57 } from "node:path";
 function pluginStorePath(stateHome2, plugin) {
   return join57(stateHome2, "plugin-store", `${plugin}.json`);
 }
 var STORE_MAX_BYTES, STORE_MAX_KEYS, PluginStoreError, PluginStore;
 var init_plugin_store = __esm({
-  "src/plugins/plugin-store.ts"() {
+  "packages/daemon/src/plugins/plugin-store.ts"() {
     "use strict";
     init_lua_state();
     init_safe_files();
@@ -102965,7 +102965,7 @@ var init_plugin_store = __esm({
   }
 });
 
-// src/plugins/worktree-calls.ts
+// packages/daemon/src/plugins/worktree-calls.ts
 import { spawn as spawn12 } from "node:child_process";
 import { homedir as homedir7 } from "node:os";
 import { z as z144 } from "zod";
@@ -103053,7 +103053,7 @@ function cliRunner(command4, timeoutMs = 6e4) {
 }
 var WORKTREE_OPERATIONS, REF, SESSION, RequestSchemaZ, WorktreeCallError, OUTPUT_CAP;
 var init_worktree_calls = __esm({
-  "src/plugins/worktree-calls.ts"() {
+  "packages/daemon/src/plugins/worktree-calls.ts"() {
     "use strict";
     WORKTREE_OPERATIONS = ["list", "create", "open", "remove"];
     REF = z144.string().min(1).max(200).regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/u, "must be letters, digits and . _ / - only").refine(
@@ -103072,7 +103072,7 @@ var init_worktree_calls = __esm({
   }
 });
 
-// src/plugins/host-calls.ts
+// packages/daemon/src/plugins/host-calls.ts
 import { randomUUID as randomUUID45 } from "node:crypto";
 import { join as join58 } from "node:path";
 import { z as z145 } from "zod";
@@ -103278,7 +103278,7 @@ function ownerCapabilities(plugin) {
 }
 var PLUGIN_WORKSPACE_ACTIONS, NOTIFY_MAX_CHARS, HostCallError, EndpointArgZ, PaneReadArgsZ, PaneSendArgsZ, ActionArgsZ, NotifyArgsZ, StoreKeyZ, ActionEnvelopeZ;
 var init_host_calls = __esm({
-  "src/plugins/host-calls.ts"() {
+  "packages/daemon/src/plugins/host-calls.ts"() {
     "use strict";
     init_src2();
     init_plugin_exec();
@@ -103319,7 +103319,7 @@ var init_host_calls = __esm({
   }
 });
 
-// src/plugins/action-catalog.ts
+// packages/daemon/src/plugins/action-catalog.ts
 import { z as z146 } from "zod";
 function pluginCommandId(plugin, action) {
   return `plugin.${plugin}.${action}`;
@@ -103330,7 +103330,7 @@ function parsePluginCommandId(id2) {
 }
 var PublishedActionSchemaZ, PublishedActionsSchemaZ, PluginActionCatalog;
 var init_action_catalog = __esm({
-  "src/plugins/action-catalog.ts"() {
+  "packages/daemon/src/plugins/action-catalog.ts"() {
     "use strict";
     init_src2();
     init_actions_prelude();
@@ -103432,7 +103432,7 @@ var init_action_catalog = __esm({
   }
 });
 
-// src/plugins/manifest.ts
+// packages/daemon/src/plugins/manifest.ts
 import { z as z147 } from "zod";
 function apiSatisfies(range, hostVersion = PLUGIN_API_VERSION) {
   const wanted = /^\^?(\d+)\.(\d+)$/u.exec(range);
@@ -103449,7 +103449,7 @@ function manifestDefaults(manifest) {
 }
 var SettingSchemaZ, PluginManifestSchemaZ;
 var init_manifest2 = __esm({
-  "src/plugins/manifest.ts"() {
+  "packages/daemon/src/plugins/manifest.ts"() {
     "use strict";
     init_src2();
     init_protocol();
@@ -103485,7 +103485,7 @@ var init_manifest2 = __esm({
   }
 });
 
-// src/plugins/discovery.ts
+// packages/daemon/src/plugins/discovery.ts
 import { existsSync as existsSync36, readFileSync as readFileSync37, readdirSync as readdirSync11, realpathSync as realpathSync27, statSync as statSync28 } from "node:fs";
 import { isAbsolute as isAbsolute33, join as join59, relative as relative10 } from "node:path";
 function pluginPaths(stateHome2) {
@@ -103616,7 +103616,7 @@ function discoverPlugins(stateHome2) {
 }
 var MAX_MANIFEST_BYTES;
 var init_discovery2 = __esm({
-  "src/plugins/discovery.ts"() {
+  "packages/daemon/src/plugins/discovery.ts"() {
     "use strict";
     init_consent();
     init_manifest2();
@@ -103625,7 +103625,7 @@ var init_discovery2 = __esm({
   }
 });
 
-// src/plugins/supervisor.ts
+// packages/daemon/src/plugins/supervisor.ts
 import { spawn as spawn13 } from "node:child_process";
 import { randomUUID as randomUUID46 } from "node:crypto";
 import { createInterface as createInterface2 } from "node:readline";
@@ -103650,7 +103650,7 @@ function safeJson(text2) {
 }
 var HOST_ENV_ALLOWLIST, ParamOptionsReplySchemaZ, defaultRestartDelay, PluginSupervisor;
 var init_supervisor = __esm({
-  "src/plugins/supervisor.ts"() {
+  "packages/daemon/src/plugins/supervisor.ts"() {
     "use strict";
     init_src2();
     init_log_sanitize();
@@ -104325,7 +104325,7 @@ var init_supervisor = __esm({
   }
 });
 
-// src/plugins/daemon-plugins.ts
+// packages/daemon/src/plugins/daemon-plugins.ts
 import { basename as basename21, dirname as dirname45, extname as extname4, join as join60 } from "node:path";
 import { fileURLToPath as fileURLToPath10 } from "node:url";
 async function notifyTmuxClients(tmux8, plugin, text2, level) {
@@ -104405,7 +104405,7 @@ function createDaemonPluginSupervisor(options) {
   });
 }
 var init_daemon_plugins = __esm({
-  "src/plugins/daemon-plugins.ts"() {
+  "packages/daemon/src/plugins/daemon-plugins.ts"() {
     "use strict";
     init_app_settings();
     init_canonical_daemon();
@@ -104422,11 +104422,11 @@ var init_daemon_plugins = __esm({
   }
 });
 
-// src/lib/automation-operation-registry.ts
+// packages/daemon/src/lib/automation-operation-registry.ts
 import { createHash as createHash31, randomUUID as randomUUID47 } from "node:crypto";
 var AutomationOperationUnavailableError, AutomationOperationRegistry;
 var init_automation_operation_registry = __esm({
-  "src/lib/automation-operation-registry.ts"() {
+  "packages/daemon/src/lib/automation-operation-registry.ts"() {
     "use strict";
     AutomationOperationUnavailableError = class extends Error {
       constructor() {
@@ -104514,7 +104514,7 @@ var init_automation_operation_registry = __esm({
   }
 });
 
-// src/command-center/automation.ts
+// packages/daemon/src/command-center/automation.ts
 import { stripVTControlCharacters as stripVTControlCharacters2 } from "node:util";
 import { z as z149 } from "zod";
 async function boundedJson2(request3) {
@@ -104752,7 +104752,7 @@ function mountAutomationRoutes(app, options) {
 }
 var AutomationRequestError, label3, same7;
 var init_automation = __esm({
-  "src/command-center/automation.ts"() {
+  "packages/daemon/src/command-center/automation.ts"() {
     "use strict";
     init_src2();
     init_automation_operation_registry();
@@ -104773,7 +104773,7 @@ var init_automation = __esm({
   }
 });
 
-// src/command-center/log-stream.ts
+// packages/daemon/src/command-center/log-stream.ts
 async function streamBoundedLogs(stream, options) {
   const maxEntries = options.entries ?? 256;
   const maxBytes = options.bytes ?? 1024 * 1024;
@@ -104891,12 +104891,12 @@ async function streamBoundedLogs(stream, options) {
   }
 }
 var init_log_stream = __esm({
-  "src/command-center/log-stream.ts"() {
+  "packages/daemon/src/command-center/log-stream.ts"() {
     "use strict";
   }
 });
 
-// src/command-center/resources/workspace-admission-route.ts
+// packages/daemon/src/command-center/resources/workspace-admission-route.ts
 function snapshot(backend2) {
   try {
     const result2 = WorkspaceAdmissionSnapshotSchemaZ.safeParse(backend2?.admissionSnapshot?.());
@@ -104924,14 +104924,14 @@ function mountWorkspaceAdmissionRoute(app, options) {
   });
 }
 var init_workspace_admission_route = __esm({
-  "src/command-center/resources/workspace-admission-route.ts"() {
+  "packages/daemon/src/command-center/resources/workspace-admission-route.ts"() {
     "use strict";
     init_src2();
     init_owner_authority();
   }
 });
 
-// src/command-center/resources/saved-machine-route.ts
+// packages/daemon/src/command-center/resources/saved-machine-route.ts
 import { bodyLimit as bodyLimit2 } from "hono/body-limit";
 import { z as z150 } from "zod";
 function mountSavedMachineRoute(app, options) {
@@ -105009,7 +105009,7 @@ function mountSavedMachineRoute(app, options) {
 }
 var Request2, MutationRequest;
 var init_saved_machine_route = __esm({
-  "src/command-center/resources/saved-machine-route.ts"() {
+  "packages/daemon/src/command-center/resources/saved-machine-route.ts"() {
     "use strict";
     init_saved_machine_watch();
     init_src2();
@@ -105027,7 +105027,7 @@ var init_saved_machine_route = __esm({
   }
 });
 
-// src/command-center/upload-route.ts
+// packages/daemon/src/command-center/upload-route.ts
 import { createHash as createHash32, randomBytes as randomBytes11 } from "node:crypto";
 import { constants as constants22, promises as fs2 } from "node:fs";
 import { dirname as dirname46, join as join61 } from "node:path";
@@ -105170,7 +105170,7 @@ function mountUploadRoute(app, options) {
 }
 var OCTET_STREAM, IMAGE_EXTENSIONS, SNIFF_BYTES, PNG_SIGNATURE, UploadDirRefused;
 var init_upload_route = __esm({
-  "src/command-center/upload-route.ts"() {
+  "packages/daemon/src/command-center/upload-route.ts"() {
     "use strict";
     init_src2();
     init_state_home();
@@ -105184,7 +105184,7 @@ var init_upload_route = __esm({
   }
 });
 
-// src/lib/fleet-client-state.ts
+// packages/daemon/src/lib/fleet-client-state.ts
 import {
   closeSync as closeSync14,
   fstatSync as fstatSync11,
@@ -105240,7 +105240,7 @@ function updateFleetClientState(change, path2 = fleetClientStatePath()) {
 }
 var MAX_BYTES3;
 var init_fleet_client_state3 = __esm({
-  "src/lib/fleet-client-state.ts"() {
+  "packages/daemon/src/lib/fleet-client-state.ts"() {
     "use strict";
     init_runtime_namespace();
     init_fleet_client_state();
@@ -105250,7 +105250,7 @@ var init_fleet_client_state3 = __esm({
   }
 });
 
-// src/command-center/resources/fleet-client-state-route.ts
+// packages/daemon/src/command-center/resources/fleet-client-state-route.ts
 function mountFleetClientStateRoute(app, options) {
   const authorize = ownerAuthorityGate(options.ownerToken, {
     whenOwnerless: "unavailable",
@@ -105306,7 +105306,7 @@ function mountFleetClientStateRoute(app, options) {
   });
 }
 var init_fleet_client_state_route = __esm({
-  "src/command-center/resources/fleet-client-state-route.ts"() {
+  "packages/daemon/src/command-center/resources/fleet-client-state-route.ts"() {
     "use strict";
     init_fleet_client_state();
     init_fleet_client_state3();
@@ -105314,7 +105314,7 @@ var init_fleet_client_state_route = __esm({
   }
 });
 
-// src/lib/yaml-io.ts
+// packages/daemon/src/lib/yaml-io.ts
 function readConfig(dir) {
   return readConfigCompatSync(dir);
 }
@@ -105322,13 +105322,13 @@ function writeConfig(dir, config2) {
   return writeLaunchProjectionConfig(dir, config2);
 }
 var init_yaml_io = __esm({
-  "src/lib/yaml-io.ts"() {
+  "packages/daemon/src/lib/yaml-io.ts"() {
     "use strict";
     init_resolved_config();
   }
 });
 
-// src/lib/templates-dir.ts
+// packages/daemon/src/lib/templates-dir.ts
 import { existsSync as existsSync37 } from "node:fs";
 import { dirname as dirname48, isAbsolute as isAbsolute34, join as join63 } from "node:path";
 import { fileURLToPath as fileURLToPath11 } from "node:url";
@@ -105344,18 +105344,18 @@ function templatesDir(here = dirname48(fileURLToPath11(import.meta.url)), env = 
   return candidates.find((candidate) => existsSync37(candidate)) ?? candidates[0];
 }
 var init_templates_dir = __esm({
-  "src/lib/templates-dir.ts"() {
+  "packages/daemon/src/lib/templates-dir.ts"() {
     "use strict";
   }
 });
 
-// src/command-center/actions/semantic-multiplexer-actions.ts
+// packages/daemon/src/command-center/actions/semantic-multiplexer-actions.ts
 function isSemanticMultiplexerActionName(actionName) {
   return semanticMultiplexerActionNames.has(actionName);
 }
 var SEMANTIC_MULTIPLEXER_ACTION_NAMES, semanticMultiplexerActionNames;
 var init_semantic_multiplexer_actions = __esm({
-  "src/command-center/actions/semantic-multiplexer-actions.ts"() {
+  "packages/daemon/src/command-center/actions/semantic-multiplexer-actions.ts"() {
     "use strict";
     SEMANTIC_MULTIPLEXER_ACTION_NAMES = [
       "workspace.window.split",
@@ -105375,11 +105375,11 @@ var init_semantic_multiplexer_actions = __esm({
   }
 });
 
-// src/command-center/schemas.ts
+// packages/daemon/src/command-center/schemas.ts
 import { z as z151 } from "zod";
 var updateTaskSchema, createTaskSchema, savePlanSchema, savePlanContentSchema, sendCommandSchema, createMilestoneSchema, updateMilestoneSchema, updateAssertionSchema, triggerResearchSchema, launchSchema, stopSchema, skillNameRegex, createSkillSchema, updateSkillSchema;
 var init_schemas = __esm({
-  "src/command-center/schemas.ts"() {
+  "packages/daemon/src/command-center/schemas.ts"() {
     "use strict";
     updateTaskSchema = z151.object({
       status: z151.enum(["todo", "in-progress", "review", "done"]).optional(),
@@ -105448,7 +105448,7 @@ var init_schemas = __esm({
   }
 });
 
-// src/lib/terminals-store.ts
+// packages/daemon/src/lib/terminals-store.ts
 import { createHash as createHash33 } from "node:crypto";
 import { realpathSync as realpathSync28 } from "node:fs";
 import { existsSync as existsSync38, mkdirSync as mkdirSync34, readFileSync as readFileSync39, renameSync as renameSync24, writeFileSync as writeFileSync28 } from "node:fs";
@@ -105534,7 +105534,7 @@ function deleteTerminal(dir, id2) {
 }
 var TERMINALS_FILE, SAFE_ID;
 var init_terminals_store = __esm({
-  "src/lib/terminals-store.ts"() {
+  "packages/daemon/src/lib/terminals-store.ts"() {
     "use strict";
     init_runtime_namespace();
     init_runtime_namespace();
@@ -105543,7 +105543,7 @@ var init_terminals_store = __esm({
   }
 });
 
-// src/lib/auth/auth-service.ts
+// packages/daemon/src/lib/auth/auth-service.ts
 var auth_service_exports = {};
 __export(auth_service_exports, {
   AuthService: () => AuthService
@@ -105590,7 +105590,7 @@ function verifyJwt(token2, secret) {
 }
 var TOKEN_EXPIRY_SEC, CHALLENGE_TIMEOUT_MS, AuthService;
 var init_auth_service = __esm({
-  "src/lib/auth/auth-service.ts"() {
+  "packages/daemon/src/lib/auth/auth-service.ts"() {
     "use strict";
     init_runtime_namespace();
     init_log();
@@ -105713,7 +105713,7 @@ var init_auth_service = __esm({
   }
 });
 
-// src/lib/auth/middleware.ts
+// packages/daemon/src/lib/auth/middleware.ts
 function authMiddleware(authService, config2) {
   return async (c, next) => {
     if (config2.method === "none") {
@@ -105737,12 +105737,12 @@ function authMiddleware(authService, config2) {
   };
 }
 var init_middleware = __esm({
-  "src/lib/auth/middleware.ts"() {
+  "packages/daemon/src/lib/auth/middleware.ts"() {
     "use strict";
   }
 });
 
-// src/command-center/actions/handlers/app-window-mutate.ts
+// packages/daemon/src/command-center/actions/handlers/app-window-mutate.ts
 async function appWindowMutateHandler(input, context = {}, deps2 = {}) {
   const authority2 = deps2.authority ?? context.appWindowMutationBackend;
   if (!authority2) {
@@ -105775,14 +105775,14 @@ async function appWindowMutateHandler(input, context = {}, deps2 = {}) {
   }
 }
 var init_app_window_mutate = __esm({
-  "src/command-center/actions/handlers/app-window-mutate.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/app-window-mutate.ts"() {
     "use strict";
     init_app_window_mutation2();
     init_errors3();
   }
 });
 
-// src/lib/sizes.ts
+// packages/daemon/src/lib/sizes.ts
 function computeSizes(items) {
   let claimed = 0;
   let unclaimed = 0;
@@ -105807,12 +105807,12 @@ function toSplitPercents(sizes) {
   return percents;
 }
 var init_sizes = __esm({
-  "src/lib/sizes.ts"() {
+  "packages/daemon/src/lib/sizes.ts"() {
     "use strict";
   }
 });
 
-// src/lib/launch-plan.ts
+// packages/daemon/src/lib/launch-plan.ts
 import { resolve as resolve28 } from "node:path";
 import { createHash as createHash34 } from "node:crypto";
 function semanticWindowIdForSession(session) {
@@ -105960,7 +105960,7 @@ function paneIdentityLabel(pane) {
   return slug || "pane";
 }
 var init_launch_plan = __esm({
-  "src/lib/launch-plan.ts"() {
+  "packages/daemon/src/lib/launch-plan.ts"() {
     "use strict";
     init_src2();
     init_agent_kind();
@@ -105968,7 +105968,7 @@ var init_launch_plan = __esm({
   }
 });
 
-// src/lib/session-options.ts
+// packages/daemon/src/lib/session-options.ts
 function buildSessionOptions(session, { theme = {} } = {}) {
   return [
     ...themeOptions(session, theme),
@@ -106042,13 +106042,13 @@ function keyBindings() {
   return [["bind-key", "-n", "MouseDown1StatusDefault", "select-pane", "-t", "="]];
 }
 var init_session_options = __esm({
-  "src/lib/session-options.ts"() {
+  "packages/daemon/src/lib/session-options.ts"() {
     "use strict";
     init_pane_chrome();
   }
 });
 
-// src/validate.ts
+// packages/daemon/src/validate.ts
 var validate_exports = {};
 __export(validate_exports, {
   validate: () => validate,
@@ -106216,7 +106216,7 @@ async function validate(targetDir, { json: json3 } = {}) {
 }
 var MS_FIELDS;
 var init_validate = __esm({
-  "src/validate.ts"() {
+  "packages/daemon/src/validate.ts"() {
     "use strict";
     init_output();
     init_ide_config2();
@@ -106225,7 +106225,7 @@ var init_validate = __esm({
   }
 });
 
-// src/widgets/resolve.ts
+// packages/daemon/src/widgets/resolve.ts
 var resolve_exports = {};
 __export(resolve_exports, {
   WIDGET_TYPES: () => WIDGET_TYPES,
@@ -106289,7 +106289,7 @@ function resolveWidgetSpawn(type, opts) {
 }
 var __dirname3, WIDGET_ENTRY_POINTS, REPO_ROOT, WIDGET_TYPES;
 var init_resolve = __esm({
-  "src/widgets/resolve.ts"() {
+  "packages/daemon/src/widgets/resolve.ts"() {
     "use strict";
     init_shell();
     init_compiled();
@@ -106307,7 +106307,7 @@ var init_resolve = __esm({
   }
 });
 
-// src/launch.ts
+// packages/daemon/src/launch.ts
 var launch_exports = {};
 __export(launch_exports, {
   buildPaneMap: () => buildPaneMap,
@@ -106545,7 +106545,7 @@ async function launch(targetDir, {
   }
 }
 var init_launch = __esm({
-  "src/launch.ts"() {
+  "packages/daemon/src/launch.ts"() {
     "use strict";
     init_config_context();
     init_sizes();
@@ -106561,7 +106561,7 @@ var init_launch = __esm({
   }
 });
 
-// src/command-center/actions/handlers/_resolve-project.ts
+// packages/daemon/src/command-center/actions/handlers/_resolve-project.ts
 function resolveProject2(name, deps2 = {}) {
   const lookup2 = deps2.getProject ?? getProject;
   const project = lookup2(name);
@@ -106587,7 +106587,7 @@ function resolveProject2(name, deps2 = {}) {
   });
 }
 var init_resolve_project = __esm({
-  "src/command-center/actions/handlers/_resolve-project.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/_resolve-project.ts"() {
     "use strict";
     init_project_registry();
     init_src();
@@ -106595,7 +106595,7 @@ var init_resolve_project = __esm({
   }
 });
 
-// src/command-center/actions/handlers/project-open-terminal.ts
+// packages/daemon/src/command-center/actions/handlers/project-open-terminal.ts
 function defaultTerminalTabId(sessionName) {
   return `${TERMINAL_TAB_ID_PREFIX}:${sessionName}:${TERMINAL_TAB_ID_SUFFIX}`;
 }
@@ -106636,7 +106636,7 @@ async function projectOpenTerminalHandler(input, deps2 = {}) {
 }
 var TERMINAL_TAB_ID_PREFIX, TERMINAL_TAB_ID_SUFFIX;
 var init_project_open_terminal = __esm({
-  "src/command-center/actions/handlers/project-open-terminal.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/project-open-terminal.ts"() {
     "use strict";
     init_src();
     init_launch();
@@ -106649,7 +106649,7 @@ var init_project_open_terminal = __esm({
   }
 });
 
-// src/command-center/actions/handlers/project-activate.ts
+// packages/daemon/src/command-center/actions/handlers/project-activate.ts
 async function projectActivateHandler(input, deps2 = {}) {
   const project = resolveProject2(input.name, deps2);
   const activateProject2 = deps2.activateProject ?? activateProject;
@@ -106666,7 +106666,7 @@ async function projectActivateHandler(input, deps2 = {}) {
   return { active: true, projectName: project.name };
 }
 var init_project_activate = __esm({
-  "src/command-center/actions/handlers/project-activate.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/project-activate.ts"() {
     "use strict";
     init_active_projects();
     init_errors3();
@@ -106674,7 +106674,7 @@ var init_project_activate = __esm({
   }
 });
 
-// src/command-center/actions/handlers/project-launch.ts
+// packages/daemon/src/command-center/actions/handlers/project-launch.ts
 async function ensureWorkspaceRegistered(name, sessionName, dir) {
   const reg = getDefaultWorkspaceRegistry();
   if (reg.has(name)) return;
@@ -106715,7 +106715,7 @@ async function projectLaunchHandler(input, deps2 = {}) {
   return { sessionName: project.sessionName, started: true };
 }
 var init_project_launch = __esm({
-  "src/command-center/actions/handlers/project-launch.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/project-launch.ts"() {
     "use strict";
     init_src();
     init_launch();
@@ -106727,7 +106727,7 @@ var init_project_launch = __esm({
   }
 });
 
-// src/command-center/actions/handlers/project-stop.ts
+// packages/daemon/src/command-center/actions/handlers/project-stop.ts
 function defaultKillOrphanDaemons(_session) {
 }
 async function projectStopHandler(input, deps2 = {}) {
@@ -106754,7 +106754,7 @@ async function projectStopHandler(input, deps2 = {}) {
   }
 }
 var init_project_stop = __esm({
-  "src/command-center/actions/handlers/project-stop.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/project-stop.ts"() {
     "use strict";
     init_src();
     init_errors3();
@@ -106762,7 +106762,7 @@ var init_project_stop = __esm({
   }
 });
 
-// src/restart.ts
+// packages/daemon/src/restart.ts
 var restart_exports = {};
 __export(restart_exports, {
   restart: () => restart
@@ -106779,7 +106779,7 @@ async function restart(targetDir, { json: json3, attach: attach2 } = {}) {
   await launch(dir, { json: json3, attach: attach2 });
 }
 var init_restart = __esm({
-  "src/restart.ts"() {
+  "packages/daemon/src/restart.ts"() {
     "use strict";
     init_config_context();
     init_launch();
@@ -106787,7 +106787,7 @@ var init_restart = __esm({
   }
 });
 
-// src/command-center/actions/handlers/project-restart.ts
+// packages/daemon/src/command-center/actions/handlers/project-restart.ts
 async function projectRestartHandler(input, deps2 = {}) {
   const project = resolveProject2(input.name, deps2);
   const restart2 = deps2.restart ?? restart;
@@ -106804,7 +106804,7 @@ async function projectRestartHandler(input, deps2 = {}) {
   return { sessionName: project.sessionName, restarted: true };
 }
 var init_project_restart = __esm({
-  "src/command-center/actions/handlers/project-restart.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/project-restart.ts"() {
     "use strict";
     init_restart();
     init_errors3();
@@ -106812,7 +106812,7 @@ var init_project_restart = __esm({
   }
 });
 
-// src/command-center/actions/handlers/terminal-respawn.ts
+// packages/daemon/src/command-center/actions/handlers/terminal-respawn.ts
 function terminalRespawnHandler(input, deps2 = {}) {
   const registry = deps2.registry ?? defaultPtyBridgeRegistry;
   const bridge = registry.peek(input.terminalId);
@@ -106880,7 +106880,7 @@ function resolveRespawnCwd(input, bridge, statCwd) {
 }
 var DEFAULT_RESPAWN_COLS, DEFAULT_RESPAWN_ROWS;
 var init_terminal_respawn = __esm({
-  "src/command-center/actions/handlers/terminal-respawn.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/terminal-respawn.ts"() {
     "use strict";
     init_ws_route();
     init_pty_bridge();
@@ -106890,7 +106890,7 @@ var init_terminal_respawn = __esm({
   }
 });
 
-// src/command-center/actions/handlers/terminal-stop.ts
+// packages/daemon/src/command-center/actions/handlers/terminal-stop.ts
 function terminalStopHandler(input, deps2 = {}) {
   const registry = deps2.registry ?? defaultPtyBridgeRegistry;
   const ok2 = registry.delete(input.terminalId);
@@ -106904,14 +106904,14 @@ function terminalStopHandler(input, deps2 = {}) {
   return { stopped: true };
 }
 var init_terminal_stop = __esm({
-  "src/command-center/actions/handlers/terminal-stop.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/terminal-stop.ts"() {
     "use strict";
     init_ws_route();
     init_errors3();
   }
 });
 
-// src/lib/dot-path.ts
+// packages/daemon/src/lib/dot-path.ts
 function setByPath(obj, path2, value) {
   const keys = path2.split(".");
   const last = keys.pop();
@@ -106925,12 +106925,12 @@ function setByPath(obj, path2, value) {
   target2[last] = value;
 }
 var init_dot_path = __esm({
-  "src/lib/dot-path.ts"() {
+  "packages/daemon/src/lib/dot-path.ts"() {
     "use strict";
   }
 });
 
-// src/config.ts
+// packages/daemon/src/config.ts
 var config_exports = {};
 __export(config_exports, {
   config: () => config,
@@ -107393,7 +107393,7 @@ function parseIndex(value) {
   return Number.parseInt(value, 10);
 }
 var init_config = __esm({
-  "src/config.ts"() {
+  "packages/daemon/src/config.ts"() {
     "use strict";
     init_yaml_io();
     init_dot_path();
@@ -107404,7 +107404,7 @@ var init_config = __esm({
   }
 });
 
-// src/command-center/actions/handlers/_project-context.ts
+// packages/daemon/src/command-center/actions/handlers/_project-context.ts
 async function resolveProjectContext(input, deps2 = {}) {
   if (input.projectName) {
     const project = resolveProject2(input.projectName, deps2);
@@ -107415,14 +107415,14 @@ async function resolveProjectContext(input, deps2 = {}) {
   return { dir, sessionName };
 }
 var init_project_context = __esm({
-  "src/command-center/actions/handlers/_project-context.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/_project-context.ts"() {
     "use strict";
     init_resolve_project();
     init_config_context();
   }
 });
 
-// src/command-center/actions/handlers/config-actions.ts
+// packages/daemon/src/command-center/actions/handlers/config-actions.ts
 function workspaceWriteActionErrorCode(code2) {
   if (code2 === "CONFIG_EXISTS") return "config_exists";
   if (code2 === "WORKSPACE_WRITE_FAILED") return "workspace_write_failed";
@@ -107518,7 +107518,7 @@ async function configDisableTeamHandler(input, deps2 = {}) {
   return { config: config2 };
 }
 var init_config_actions = __esm({
-  "src/command-center/actions/handlers/config-actions.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/config-actions.ts"() {
     "use strict";
     init_config();
     init_ws_events();
@@ -107529,7 +107529,7 @@ var init_config_actions = __esm({
   }
 });
 
-// src/command-center/actions/handlers/app-set-remote-access.ts
+// packages/daemon/src/command-center/actions/handlers/app-set-remote-access.ts
 async function appSetRemoteAccessHandler(input) {
   if (input.enabled) {
     throw new ActionError({
@@ -107541,14 +107541,14 @@ async function appSetRemoteAccessHandler(input) {
   return { enabled: false, url: null, token: null, qrPayload: null };
 }
 var init_app_set_remote_access = __esm({
-  "src/command-center/actions/handlers/app-set-remote-access.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/app-set-remote-access.ts"() {
     "use strict";
     init_remote_access_removal();
     init_errors3();
   }
 });
 
-// src/command-center/actions/handlers/workspace-pane-create.ts
+// packages/daemon/src/command-center/actions/handlers/workspace-pane-create.ts
 async function workspacePaneCreateHandler(input, context = {}, deps2 = {}) {
   const authority2 = deps2.authority ?? context.workspacePaneCreationBackend;
   if (!authority2) {
@@ -107580,14 +107580,14 @@ async function workspacePaneCreateHandler(input, context = {}, deps2 = {}) {
   }
 }
 var init_workspace_pane_create = __esm({
-  "src/command-center/actions/handlers/workspace-pane-create.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/workspace-pane-create.ts"() {
     "use strict";
     init_workspace_pane_creation2();
     init_errors3();
   }
 });
 
-// src/command-center/actions/handlers/workspace-open.ts
+// packages/daemon/src/command-center/actions/handlers/workspace-open.ts
 function handoffContext(context) {
   if (!context.operationId || !context.daemonInstanceId || !context.hostClientId) {
     throw new ActionError({
@@ -107671,7 +107671,7 @@ async function workspaceOpenHandler(input, context = {}, deps2 = {}) {
   }
 }
 var init_workspace_open3 = __esm({
-  "src/command-center/actions/handlers/workspace-open.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/workspace-open.ts"() {
     "use strict";
     init_workspace_open2();
     init_workspace_open_handoff2();
@@ -107679,7 +107679,7 @@ var init_workspace_open3 = __esm({
   }
 });
 
-// src/command-center/actions/handlers/workspace-promote.ts
+// packages/daemon/src/command-center/actions/handlers/workspace-promote.ts
 async function workspacePromoteHandler(input, context = {}, deps2 = {}) {
   const authority2 = deps2.authority ?? context.workspacePromotionBackend;
   if (!authority2) {
@@ -107711,14 +107711,14 @@ async function workspacePromoteHandler(input, context = {}, deps2 = {}) {
   }
 }
 var init_workspace_promote = __esm({
-  "src/command-center/actions/handlers/workspace-promote.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/workspace-promote.ts"() {
     "use strict";
     init_workspace_promotion2();
     init_errors3();
   }
 });
 
-// src/command-center/actions/handlers/fleet-lifecycle.ts
+// packages/daemon/src/command-center/actions/handlers/fleet-lifecycle.ts
 function authorityContext(context) {
   if (!context.operationId || !context.daemonInstanceId || !context.hostClientId || !context.ownerAuthorized) {
     throw new ActionError({
@@ -107780,14 +107780,14 @@ async function fleetAgentProvisionHandler(input, context) {
   );
 }
 var init_fleet_lifecycle2 = __esm({
-  "src/command-center/actions/handlers/fleet-lifecycle.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/fleet-lifecycle.ts"() {
     "use strict";
     init_fleet_lifecycle_authority();
     init_errors3();
   }
 });
 
-// src/command-center/actions/handlers/workspace-multiplexer.ts
+// packages/daemon/src/command-center/actions/handlers/workspace-multiplexer.ts
 async function runVerb(verb, input, context, deps2) {
   const authority2 = deps2.authority ?? context.workspaceMultiplexerBackend;
   if (!authority2) {
@@ -107829,7 +107829,7 @@ function verbHandler(verb) {
 }
 var workspaceWindowLinkSelectHandler, workspaceWindowLinkUnlinkHandler, workspaceWindowSplitHandler, workspaceWindowKillHandler, workspacePaneKillHandler, workspaceSessionKillHandler, workspaceRenameHandler, workspacePaneZoomToggleHandler, workspacePaneSelectHandler, workspacePaneSendHandler, workspacePaneSwapHandler, workspacePaneResizeHandler;
 var init_workspace_multiplexer2 = __esm({
-  "src/command-center/actions/handlers/workspace-multiplexer.ts"() {
+  "packages/daemon/src/command-center/actions/handlers/workspace-multiplexer.ts"() {
     "use strict";
     init_workspace_multiplexer_verbs();
     init_errors3();
@@ -107848,13 +107848,13 @@ var init_workspace_multiplexer2 = __esm({
   }
 });
 
-// src/command-center/actions/registry.ts
+// packages/daemon/src/command-center/actions/registry.ts
 function getLooseActionEntry(name) {
   return actionRegistry[name];
 }
 var actionRegistry;
 var init_registry3 = __esm({
-  "src/command-center/actions/registry.ts"() {
+  "packages/daemon/src/command-center/actions/registry.ts"() {
     "use strict";
     init_contract();
     init_app_window_mutate();
@@ -108097,7 +108097,7 @@ var init_registry3 = __esm({
   }
 });
 
-// src/lib/command-registry.ts
+// packages/daemon/src/lib/command-registry.ts
 function issues(error) {
   return JSON.parse(JSON.stringify({ issues: error.issues }));
 }
@@ -108116,7 +108116,7 @@ function immutableDescriptor(rawDescriptor) {
 }
 var CommandRegistry;
 var init_command_registry = __esm({
-  "src/lib/command-registry.ts"() {
+  "packages/daemon/src/lib/command-registry.ts"() {
     "use strict";
     init_src2();
     CommandRegistry = class {
@@ -108205,7 +108205,7 @@ var init_command_registry = __esm({
   }
 });
 
-// src/command-center/actions/command-definitions.ts
+// packages/daemon/src/command-center/actions/command-definitions.ts
 function actionDescriptor(name) {
   const metadata = ACTION_COMMAND_METADATA[name];
   return Object.freeze({
@@ -108225,7 +108225,7 @@ function actionDescriptor(name) {
 }
 var ACTION_COMMAND_METADATA, DAEMON_ACTION_COMMAND_DEFINITIONS, daemonActionCommandRegistry;
 var init_command_definitions = __esm({
-  "src/command-center/actions/command-definitions.ts"() {
+  "packages/daemon/src/command-center/actions/command-definitions.ts"() {
     "use strict";
     init_src2();
     init_command_registry();
@@ -108294,7 +108294,7 @@ var init_command_definitions = __esm({
   }
 });
 
-// src/command-center/actions/dispatcher.ts
+// packages/daemon/src/command-center/actions/dispatcher.ts
 function markActionOwnerAuthorized(context) {
   ownerAuthorizedContexts.add(context);
 }
@@ -108574,7 +108574,7 @@ function createActionDispatcher(deps2 = {}) {
 }
 var ownerAuthorizedContexts;
 var init_dispatcher = __esm({
-  "src/command-center/actions/dispatcher.ts"() {
+  "packages/daemon/src/command-center/actions/dispatcher.ts"() {
     "use strict";
     init_contract();
     init_errors3();
@@ -108588,7 +108588,7 @@ var init_dispatcher = __esm({
   }
 });
 
-// src/lib/project-init-runner.ts
+// packages/daemon/src/lib/project-init-runner.ts
 import { spawn as spawn14 } from "node:child_process";
 function lineStreamer(onChunk) {
   let pending = "";
@@ -108663,7 +108663,7 @@ async function runInit(options) {
 }
 var DEFAULT_TIMEOUT_MS2, ProjectInitTimeoutError, ProjectInitFailedError;
 var init_project_init_runner = __esm({
-  "src/lib/project-init-runner.ts"() {
+  "packages/daemon/src/lib/project-init-runner.ts"() {
     "use strict";
     DEFAULT_TIMEOUT_MS2 = 3e4;
     ProjectInitTimeoutError = class extends Error {
@@ -108687,11 +108687,11 @@ var init_project_init_runner = __esm({
   }
 });
 
-// src/schemas/inspect.ts
+// packages/daemon/src/schemas/inspect.ts
 import { z as z152 } from "zod";
 var ProjectInspectDetectedSchemaZ, ProjectInspectSchemaZ, InspectFilesystemRequestSchemaZ, OnboardProjectRequestSchemaZ;
 var init_inspect = __esm({
-  "src/schemas/inspect.ts"() {
+  "packages/daemon/src/schemas/inspect.ts"() {
     "use strict";
     ProjectInspectDetectedSchemaZ = z152.object({
       /** Detected package manager from lockfile, or `null`. */
@@ -108750,7 +108750,7 @@ var init_inspect = __esm({
   }
 });
 
-// src/lib/filesystem-browser.ts
+// packages/daemon/src/lib/filesystem-browser.ts
 import { realpathSync as realpathSync29, readdirSync as readdirSync12, statSync as statSync29 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
 import { isAbsolute as isAbsolute35, join as join66, resolve as resolve34, sep as sep13 } from "node:path";
@@ -108768,7 +108768,7 @@ function assertInsideSandbox(canonical, home) {
 }
 var ALLOWED_PLATFORM_ROOTS, SandboxViolationError;
 var init_filesystem_browser = __esm({
-  "src/lib/filesystem-browser.ts"() {
+  "packages/daemon/src/lib/filesystem-browser.ts"() {
     "use strict";
     ALLOWED_PLATFORM_ROOTS = ["/Users", "/home", "/Volumes"];
     SandboxViolationError = class extends Error {
@@ -108781,7 +108781,7 @@ var init_filesystem_browser = __esm({
   }
 });
 
-// src/detect.ts
+// packages/daemon/src/detect.ts
 var detect_exports = {};
 __export(detect_exports, {
   detect: () => detect,
@@ -108988,14 +108988,14 @@ function pushFramework(detected2, framework, reason3) {
   detected2.reasons.push(reason3);
 }
 var init_detect = __esm({
-  "src/detect.ts"() {
+  "packages/daemon/src/detect.ts"() {
     "use strict";
     init_yaml_io();
     init_config_context();
   }
 });
 
-// src/lib/project-inspect.ts
+// packages/daemon/src/lib/project-inspect.ts
 import { existsSync as existsSync42 } from "node:fs";
 import { isAbsolute as isAbsolute36, resolve as resolve36 } from "node:path";
 function narrowPackageManager(raw) {
@@ -109035,7 +109035,7 @@ async function inspectProject(dir, io = {}) {
 }
 var InspectDirNotFoundError, KNOWN_PACKAGE_MANAGERS;
 var init_project_inspect = __esm({
-  "src/lib/project-inspect.ts"() {
+  "packages/daemon/src/lib/project-inspect.ts"() {
     "use strict";
     init_detect();
     init_project_probe();
@@ -109050,7 +109050,7 @@ var init_project_inspect = __esm({
   }
 });
 
-// src/lib/project-onboard.ts
+// packages/daemon/src/lib/project-onboard.ts
 import yaml5 from "js-yaml";
 function composeIdeYmlConfig(input) {
   if (!Number.isInteger(input.agents) || input.agents < 1 || input.agents > 3) {
@@ -109114,7 +109114,7 @@ async function assertNoExistingIdeYml(dir, resolver = resolveProject) {
 }
 var OnboardConflictError, OnboardInvalidInputError;
 var init_project_onboard = __esm({
-  "src/lib/project-onboard.ts"() {
+  "packages/daemon/src/lib/project-onboard.ts"() {
     "use strict";
     init_project_resolver();
     OnboardConflictError = class extends Error {
@@ -109135,7 +109135,7 @@ var init_project_onboard = __esm({
   }
 });
 
-// src/command-center/resources/workspace-resource-ids.ts
+// packages/daemon/src/command-center/resources/workspace-resource-ids.ts
 import { createHash as createHash36 } from "node:crypto";
 function opaqueDigest(...parts) {
   const hash = createHash36("sha256");
@@ -109159,7 +109159,7 @@ function changesRevision(seed) {
 }
 var OPAQUE_DIGEST_LENGTH, WorkspaceFileIdTable;
 var init_workspace_resource_ids = __esm({
-  "src/command-center/resources/workspace-resource-ids.ts"() {
+  "packages/daemon/src/command-center/resources/workspace-resource-ids.ts"() {
     "use strict";
     OPAQUE_DIGEST_LENGTH = 32;
     WorkspaceFileIdTable = class {
@@ -109192,7 +109192,7 @@ var init_workspace_resource_ids = __esm({
   }
 });
 
-// src/command-center/resources/workspace-files-authority.ts
+// packages/daemon/src/command-center/resources/workspace-files-authority.ts
 import { lstatSync as lstatSync19, readdirSync as readdirSync13, readFileSync as readFileSync42, realpathSync as realpathSync30 } from "node:fs";
 import { basename as basename23, dirname as dirname51, resolve as resolvePath, sep as sep14 } from "node:path";
 import ignore from "ignore";
@@ -109283,7 +109283,7 @@ function isWithin2(root, candidate) {
 }
 var ALWAYS_IGNORED_NAMES, LANGUAGE_BY_EXTENSION, MEDIA_TYPE_BY_EXTENSION, FilesAuthority;
 var init_workspace_files_authority = __esm({
-  "src/command-center/resources/workspace-files-authority.ts"() {
+  "packages/daemon/src/command-center/resources/workspace-files-authority.ts"() {
     "use strict";
     init_src2();
     init_workspace_resource_ids();
@@ -109671,7 +109671,7 @@ var init_workspace_files_authority = __esm({
   }
 });
 
-// src/command-center/resources/workspace-changes-git.ts
+// packages/daemon/src/command-center/resources/workspace-changes-git.ts
 function splitNul(buffer) {
   const tokens = [];
   let start3 = 0;
@@ -109858,14 +109858,14 @@ function parseUnifiedDiff(patch) {
 }
 var HUNK_HEADER;
 var init_workspace_changes_git = __esm({
-  "src/command-center/resources/workspace-changes-git.ts"() {
+  "packages/daemon/src/command-center/resources/workspace-changes-git.ts"() {
     "use strict";
     init_src2();
     HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u;
   }
 });
 
-// src/command-center/resources/workspace-changes-authority.ts
+// packages/daemon/src/command-center/resources/workspace-changes-authority.ts
 import { spawnSync } from "node:child_process";
 import { readFileSync as readFileSync43, realpathSync as realpathSync31, statSync as statSync30 } from "node:fs";
 import { basename as basename24, isAbsolute as isAbsolute37, relative as relative11, resolve as resolvePath2 } from "node:path";
@@ -109981,7 +109981,7 @@ function boundHunks(hunks) {
 }
 var DIFF_MAX_BYTES, DIFF_TOTAL_LINE_BUDGET, GIT_TIMEOUT_MS2, GIT_MAX_BUFFER, ChangesAuthority;
 var init_workspace_changes_authority = __esm({
-  "src/command-center/resources/workspace-changes-authority.ts"() {
+  "packages/daemon/src/command-center/resources/workspace-changes-authority.ts"() {
     "use strict";
     init_src2();
     init_workspace_files_authority();
@@ -110306,7 +110306,7 @@ var init_workspace_changes_authority = __esm({
   }
 });
 
-// src/lib/application-shell-app-windows.ts
+// packages/daemon/src/lib/application-shell-app-windows.ts
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 function firstRunFloatingRect(index) {
   const offset2 = index % FIRST_RUN_CASCADE_COLUMNS;
@@ -110546,7 +110546,7 @@ function reconcileApplicationShellAppWindowRepository(runtime, terminalSourceIds
 }
 var MAX_SPLIT_CHILDREN, FIRST_RUN_WINDOW_WIDTH, FIRST_RUN_WINDOW_HEIGHT, FIRST_RUN_CASCADE_COLUMNS, FIRST_RUN_CASCADE_STEP_X, FIRST_RUN_CASCADE_STEP_Y;
 var init_application_shell_app_windows = __esm({
-  "src/lib/application-shell-app-windows.ts"() {
+  "packages/daemon/src/lib/application-shell-app-windows.ts"() {
     "use strict";
     init_src2();
     init_app_window_repository();
@@ -110561,7 +110561,7 @@ var init_application_shell_app_windows = __esm({
   }
 });
 
-// src/command-center/plugin-routes.ts
+// packages/daemon/src/command-center/plugin-routes.ts
 import { bodyLimit as bodyLimit3 } from "hono/body-limit";
 import { z as z153 } from "zod";
 function ownerOnlyNonBrowserGuard(ownerToken) {
@@ -110628,7 +110628,7 @@ function mountPluginRoutes(app, options) {
 }
 var ReloadRequestZ, RunRequestZ;
 var init_plugin_routes = __esm({
-  "src/command-center/plugin-routes.ts"() {
+  "packages/daemon/src/command-center/plugin-routes.ts"() {
     "use strict";
     init_browser_origin_policy();
     init_owner_authority();
@@ -110641,7 +110641,7 @@ var init_plugin_routes = __esm({
   }
 });
 
-// src/command-center/command-catalog-routes.ts
+// packages/daemon/src/command-center/command-catalog-routes.ts
 import { bodyLimit as bodyLimit4 } from "hono/body-limit";
 function buildCommandCatalog(builtins, plugins) {
   const pluginCatalog = plugins?.actionCatalog() ?? { revision: 0, entries: [] };
@@ -110706,14 +110706,14 @@ function mountCommandCatalogRoutes(app, options) {
   });
 }
 var init_command_catalog_routes = __esm({
-  "src/command-center/command-catalog-routes.ts"() {
+  "packages/daemon/src/command-center/command-catalog-routes.ts"() {
     "use strict";
     init_src2();
     init_plugin_routes();
   }
 });
 
-// src/lib/mission-projections.ts
+// packages/daemon/src/lib/mission-projections.ts
 function projectMissionBoard(state, history, options = {}) {
   const parsed = validateStateAndHistory(state, history);
   const asOf = parseAsOf(options.asOf);
@@ -111204,7 +111204,7 @@ function projectionValidationError(label4, cause) {
 }
 var MissionProjectionError, BOARD_COLUMNS, TERMINAL_MISSION_STATUSES;
 var init_mission_projections2 = __esm({
-  "src/lib/mission-projections.ts"() {
+  "packages/daemon/src/lib/mission-projections.ts"() {
     "use strict";
     init_src2();
     init_errors2();
@@ -111222,7 +111222,7 @@ var init_mission_projections2 = __esm({
   }
 });
 
-// src/command-center/resources/desktop-missions.ts
+// packages/daemon/src/command-center/resources/desktop-missions.ts
 function bounded3(value, maximum) {
   return value.length <= maximum ? value : `${value.slice(0, Math.max(1, maximum - 1))}\u2026`;
 }
@@ -111345,7 +111345,7 @@ function projectDesktopMissionWorkspace(snapshot2) {
 }
 var COLUMN_ORDER, DESKTOP_MISSION_MAX_SOURCE_MISSIONS, DESKTOP_MISSION_MAX_SOURCE_EVENTS;
 var init_desktop_missions2 = __esm({
-  "src/command-center/resources/desktop-missions.ts"() {
+  "packages/daemon/src/command-center/resources/desktop-missions.ts"() {
     "use strict";
     init_src2();
     init_mission_projections2();
@@ -111355,7 +111355,7 @@ var init_desktop_missions2 = __esm({
   }
 });
 
-// src/command-center/terminal-attachment-issue.ts
+// packages/daemon/src/command-center/terminal-attachment-issue.ts
 function issueError2(code2, reason3, retryable = false) {
   return TerminalAttachmentIssueResultSchemaZ.parse({
     status: "error",
@@ -111532,7 +111532,7 @@ function mountTerminalAttachmentIssueRoute(app, options) {
 }
 var MAX_ISSUE_REQUEST_BYTES2;
 var init_terminal_attachment_issue = __esm({
-  "src/command-center/terminal-attachment-issue.ts"() {
+  "packages/daemon/src/command-center/terminal-attachment-issue.ts"() {
     "use strict";
     init_src2();
     init_lease_manager();
@@ -111543,7 +111543,7 @@ var init_terminal_attachment_issue = __esm({
   }
 });
 
-// src/command-center/resources/workspace-resource-routes.ts
+// packages/daemon/src/command-center/resources/workspace-resource-routes.ts
 function mountWorkspaceResourceRoutes(app, options) {
   const filesAuthorities = /* @__PURE__ */ new Map();
   const authorize = ownerAuthorityGate(options.ownerToken, {
@@ -111637,7 +111637,7 @@ function mountWorkspaceResourceRoutes(app, options) {
   });
 }
 var init_workspace_resource_routes = __esm({
-  "src/command-center/resources/workspace-resource-routes.ts"() {
+  "packages/daemon/src/command-center/resources/workspace-resource-routes.ts"() {
     "use strict";
     init_src2();
     init_owner_authority();
@@ -111646,7 +111646,7 @@ var init_workspace_resource_routes = __esm({
   }
 });
 
-// src/command-center/resources/fleet-resource-route.ts
+// packages/daemon/src/command-center/resources/fleet-resource-route.ts
 function mountFleetResourceRoute(app, options) {
   const authorize = ownerAuthorityGate(options.ownerToken, {
     whenOwnerless: "unavailable",
@@ -111682,7 +111682,7 @@ function mountFleetResourceRoute(app, options) {
   });
 }
 var init_fleet_resource_route = __esm({
-  "src/command-center/resources/fleet-resource-route.ts"() {
+  "packages/daemon/src/command-center/resources/fleet-resource-route.ts"() {
     "use strict";
     init_discovery();
     init_owner_authority();
@@ -111690,7 +111690,7 @@ var init_fleet_resource_route = __esm({
   }
 });
 
-// src/command-center/resources/agent-graph-overlay.ts
+// packages/daemon/src/command-center/resources/agent-graph-overlay.ts
 import { createHash as createHash37 } from "node:crypto";
 function pairKey(a, b) {
   return a < b ? `${a}\0${b}` : `${b}\0${a}`;
@@ -111834,7 +111834,7 @@ function projectApplicationShellAgentGraphOverlay(input) {
 }
 var INFERRED_SUBORDINATE_ROLES;
 var init_agent_graph_overlay2 = __esm({
-  "src/command-center/resources/agent-graph-overlay.ts"() {
+  "packages/daemon/src/command-center/resources/agent-graph-overlay.ts"() {
     "use strict";
     init_src2();
     init_application_shell2();
@@ -111847,7 +111847,7 @@ var init_agent_graph_overlay2 = __esm({
   }
 });
 
-// src/command-center/resources/workspace-missions-route.ts
+// packages/daemon/src/command-center/resources/workspace-missions-route.ts
 function mountWorkspaceMissionsRoute(app, options) {
   const authorize = ownerAuthorityGate(options.ownerToken, {
     whenOwnerless: "unavailable",
@@ -111913,7 +111913,7 @@ function mountWorkspaceMissionsRoute(app, options) {
 }
 var missionUnavailable;
 var init_workspace_missions_route = __esm({
-  "src/command-center/resources/workspace-missions-route.ts"() {
+  "packages/daemon/src/command-center/resources/workspace-missions-route.ts"() {
     "use strict";
     init_src2();
     init_owner_authority();
@@ -111926,7 +111926,7 @@ var init_workspace_missions_route = __esm({
   }
 });
 
-// src/command-center/owner-keep-alive.ts
+// packages/daemon/src/command-center/owner-keep-alive.ts
 function ownerKeepAlive(ownerToken, timeoutMs = OWNER_KEEP_ALIVE_MS) {
   return async (c, next) => {
     const bindings = c.env;
@@ -111942,14 +111942,14 @@ function ownerKeepAlive(ownerToken, timeoutMs = OWNER_KEEP_ALIVE_MS) {
 }
 var OWNER_KEEP_ALIVE_MS;
 var init_owner_keep_alive = __esm({
-  "src/command-center/owner-keep-alive.ts"() {
+  "packages/daemon/src/command-center/owner-keep-alive.ts"() {
     "use strict";
     init_owner_authority();
     OWNER_KEEP_ALIVE_MS = 65e3;
   }
 });
 
-// src/command-center/diagnostics.ts
+// packages/daemon/src/command-center/diagnostics.ts
 import { performance as performance2 } from "node:perf_hooks";
 function sampleDaemonDiagnostics(daemon) {
   const sampledAtMs = Date.now();
@@ -112016,21 +112016,21 @@ function mountDiagnosticsRoute(app, options) {
   );
 }
 var init_diagnostics = __esm({
-  "src/command-center/diagnostics.ts"() {
+  "packages/daemon/src/command-center/diagnostics.ts"() {
     "use strict";
     init_owner_authority();
   }
 });
 
-// src/canonical.ts
+// packages/daemon/src/canonical.ts
 var init_canonical = __esm({
-  "src/canonical.ts"() {
+  "packages/daemon/src/canonical.ts"() {
     "use strict";
     init_canonical_daemon();
   }
 });
 
-// src/command-center/resources/startup-readiness.ts
+// packages/daemon/src/command-center/resources/startup-readiness.ts
 function summarizeStartupReadinessCatalog(inventory, workspaceCount) {
   const globalIssue = inventory.catalog.invalidRuntimeProof ? "invalid-runtime-proof" : inventory.catalog.missingSemanticStamp ? "missing-semantic-stamp" : inventory.catalog.duplicateSemanticStamp ? "duplicate-semantic-stamp" : inventory.catalog.duplicateRuntimePaneBinding ? "duplicate-runtime-pane-binding" : null;
   let attachablePaneCount = 0;
@@ -112171,14 +112171,14 @@ function projectStartupReadinessLadder(facts, observedAt) {
   );
 }
 var init_startup_readiness2 = __esm({
-  "src/command-center/resources/startup-readiness.ts"() {
+  "packages/daemon/src/command-center/resources/startup-readiness.ts"() {
     "use strict";
     init_src2();
     init_application_shell2();
   }
 });
 
-// src/command-center/resources/startup-readiness-route.ts
+// packages/daemon/src/command-center/resources/startup-readiness-route.ts
 function identityFacts(options) {
   const inspect2 = options.inspectCanonical ?? inspectCanonicalDaemonInfo;
   let state;
@@ -112275,7 +112275,7 @@ function mountStartupReadinessRoute(app, options) {
   });
 }
 var init_startup_readiness_route = __esm({
-  "src/command-center/resources/startup-readiness-route.ts"() {
+  "packages/daemon/src/command-center/resources/startup-readiness-route.ts"() {
     "use strict";
     init_src2();
     init_canonical();
@@ -112284,17 +112284,17 @@ var init_startup_readiness_route = __esm({
   }
 });
 
-// src/lib/widget-asset-policy.ts
+// packages/daemon/src/lib/widget-asset-policy.ts
 var WIDGET_ASSET_MAX_BYTES, WIDGET_ASSET_RETENTION_MS;
 var init_widget_asset_policy = __esm({
-  "src/lib/widget-asset-policy.ts"() {
+  "packages/daemon/src/lib/widget-asset-policy.ts"() {
     "use strict";
     WIDGET_ASSET_MAX_BYTES = 16 * 1024 * 1024;
     WIDGET_ASSET_RETENTION_MS = 24 * 60 * 60 * 1e3;
   }
 });
 
-// src/lib/widget-asset-store.ts
+// packages/daemon/src/lib/widget-asset-store.ts
 var widget_asset_store_exports = {};
 __export(widget_asset_store_exports, {
   WIDGET_ASSET_MAX_BYTES: () => WIDGET_ASSET_MAX_BYTES,
@@ -112439,7 +112439,7 @@ function readWidgetAsset(assetIdInput) {
 }
 var MAX_ASSET_FILES, ASSET_DIRECTORY, WidgetAssetStoreError;
 var init_widget_asset_store = __esm({
-  "src/lib/widget-asset-store.ts"() {
+  "packages/daemon/src/lib/widget-asset-store.ts"() {
     "use strict";
     init_runtime_namespace();
     init_src2();
@@ -112459,7 +112459,7 @@ var init_widget_asset_store = __esm({
   }
 });
 
-// src/command-center/server.ts
+// packages/daemon/src/command-center/server.ts
 var server_exports2 = {};
 __export(server_exports2, {
   createApp: () => createApp,
@@ -113840,7 +113840,7 @@ function listAvailableTemplates() {
 }
 var defaultApplicationShellAppWindowBackend, defaultApplicationShellMissionBackend, projectStreamConnections, GATED_ACTIONS, requireOwnerCapability, sseMetrics, compatibilityMetrics;
 var init_server2 = __esm({
-  "src/command-center/server.ts"() {
+  "packages/daemon/src/command-center/server.ts"() {
     "use strict";
     init_src2();
     init_automation();
@@ -113965,19 +113965,19 @@ var init_server2 = __esm({
   }
 });
 
-// src/lib/auth/types.ts
+// packages/daemon/src/lib/auth/types.ts
 var types_exports = {};
 __export(types_exports, {
   AuthConfigSchema: () => AuthConfigSchema
 });
 var init_types = __esm({
-  "src/lib/auth/types.ts"() {
+  "packages/daemon/src/lib/auth/types.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// src/lib/daemon-embed.ts
+// packages/daemon/src/lib/daemon-embed.ts
 import { dirname as dirname52, join as join68 } from "node:path";
 import { execFileSync as execFileSync24 } from "node:child_process";
 import { randomBytes as randomBytes13, randomUUID as randomUUID52 } from "node:crypto";
@@ -116150,7 +116150,7 @@ async function startEmbeddedDaemonGeneration(opts) {
 }
 var requireFromHere2, DEFAULT_HOSTNAME, DEFAULT_GRACEFUL_MS, EMBEDDED_SESSION_NAME, TAKEOVER_TIMEOUT_MS, TAKEOVER_POLL_MS, TAKEOVER_DEADLINE_TEST_OVERRIDE;
 var init_daemon_embed = __esm({
-  "src/lib/daemon-embed.ts"() {
+  "packages/daemon/src/lib/daemon-embed.ts"() {
     "use strict";
     init_bundled_tmux_check();
     init_tmux_pane_reader();
@@ -116262,18 +116262,18 @@ var init_daemon_embed = __esm({
   }
 });
 
-// src/lib/auth-token.ts
+// packages/daemon/src/lib/auth-token.ts
 import { randomBytes as randomBytes14 } from "node:crypto";
 function generateAuthToken() {
   return randomBytes14(32).toString("base64url");
 }
 var init_auth_token = __esm({
-  "src/lib/auth-token.ts"() {
+  "packages/daemon/src/lib/auth-token.ts"() {
     "use strict";
   }
 });
 
-// src/lib/headless-daemon.ts
+// packages/daemon/src/lib/headless-daemon.ts
 var headless_daemon_exports = {};
 __export(headless_daemon_exports, {
   OWN_SERVER_PROOF_RESTARTS: () => OWN_SERVER_PROOF_RESTARTS,
@@ -116812,7 +116812,7 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
 }
 var SIGNAL_STOP_DEADLINE_MS, SIGNAL_STOP_MAX_MS, SIGNAL_STOP_TIMEOUT_EXIT_CODE, defaultDependencies2, OWN_SERVER_PROOF_RESTARTS, RESTART_TRIES, DAEMON_ATTACHABILITY_TIMEOUT_MS, DAEMON_ATTACHABILITY_POLL_MS;
 var init_headless_daemon = __esm({
-  "src/lib/headless-daemon.ts"() {
+  "packages/daemon/src/lib/headless-daemon.ts"() {
     "use strict";
     init_canonical_daemon_bootstrap();
     init_runtime_namespace();
@@ -116845,7 +116845,7 @@ var init_headless_daemon = __esm({
   }
 });
 
-// src/lib/development-owner.ts
+// packages/daemon/src/lib/development-owner.ts
 var development_owner_exports = {};
 __export(development_owner_exports, {
   claimManagedDevelopmentLaunch: () => claimManagedDevelopmentLaunch,
@@ -116931,7 +116931,7 @@ async function runManagedDevelopmentOwner() {
   }
 }
 var init_development_owner = __esm({
-  "src/lib/development-owner.ts"() {
+  "packages/daemon/src/lib/development-owner.ts"() {
     "use strict";
     init_development_suspension();
     init_development_log();
@@ -116942,7 +116942,7 @@ var init_development_owner = __esm({
   }
 });
 
-// src/init.ts
+// packages/daemon/src/init.ts
 var init_exports = {};
 __export(init_exports, {
   init: () => init
@@ -117125,7 +117125,7 @@ async function init({
   }
 }
 var init_init = __esm({
-  "src/init.ts"() {
+  "packages/daemon/src/init.ts"() {
     "use strict";
     init_detect();
     init_output();
@@ -117137,7 +117137,7 @@ var init_init = __esm({
   }
 });
 
-// src/stop.ts
+// packages/daemon/src/stop.ts
 var stop_exports = {};
 __export(stop_exports, {
   stop: () => stop
@@ -117159,7 +117159,7 @@ async function stop(targetDir, { json: json3 } = {}) {
   outputError(`No active session "${session}" found`, "NOT_RUNNING");
 }
 var init_stop = __esm({
-  "src/stop.ts"() {
+  "packages/daemon/src/stop.ts"() {
     "use strict";
     init_output();
     init_src();
@@ -117167,7 +117167,7 @@ var init_stop = __esm({
   }
 });
 
-// src/open-browser.ts
+// packages/daemon/src/open-browser.ts
 var open_browser_exports = {};
 __export(open_browser_exports, {
   NO_NATIVE_CONTROLS_NOTICE: () => NO_NATIVE_CONTROLS_NOTICE,
@@ -117405,7 +117405,7 @@ function createPinnedBrowserPane(executable, url, options) {
 }
 var NO_NATIVE_CONTROLS_NOTICE, STANDALONE_WAIT_MS;
 var init_open_browser = __esm({
-  "src/open-browser.ts"() {
+  "packages/daemon/src/open-browser.ts"() {
     "use strict";
     init_errors2();
     init_runtime_namespace();
@@ -117415,7 +117415,7 @@ var init_open_browser = __esm({
   }
 });
 
-// src/open-reader.ts
+// packages/daemon/src/open-reader.ts
 var open_reader_exports = {};
 __export(open_reader_exports, {
   classifyOpenTarget: () => classifyOpenTarget,
@@ -117503,7 +117503,7 @@ async function openReader(target2, options = {}) {
 }
 var SCHEME_URL, MARKDOWN_ARGUMENT;
 var init_open_reader = __esm({
-  "src/open-reader.ts"() {
+  "packages/daemon/src/open-reader.ts"() {
     "use strict";
     init_cli_command();
     init_errors2();
@@ -117516,7 +117516,7 @@ var init_open_reader = __esm({
   }
 });
 
-// src/attach.ts
+// packages/daemon/src/attach.ts
 var attach_exports = {};
 __export(attach_exports, {
   attach: () => attach
@@ -117533,7 +117533,7 @@ async function attach(targetDir, { json: _json } = {}) {
   attachSession(session);
 }
 var init_attach = __esm({
-  "src/attach.ts"() {
+  "packages/daemon/src/attach.ts"() {
     "use strict";
     init_output();
     init_src();
@@ -117541,7 +117541,7 @@ var init_attach = __esm({
   }
 });
 
-// src/lib/daemon-service-manager.ts
+// packages/daemon/src/lib/daemon-service-manager.ts
 import { execFile as execFile18 } from "node:child_process";
 function createDaemonServiceManager(plan, run = runCommand2) {
   const launchd = plan.manager === "launchd";
@@ -117636,7 +117636,7 @@ function createDaemonServiceManager(plan, run = runCommand2) {
 }
 var runCommand2, DaemonServiceManagerError;
 var init_daemon_service_manager = __esm({
-  "src/lib/daemon-service-manager.ts"() {
+  "packages/daemon/src/lib/daemon-service-manager.ts"() {
     "use strict";
     runCommand2 = (file, args) => new Promise((resolve48) => {
       execFile18(
@@ -117669,7 +117669,7 @@ var init_daemon_service_manager = __esm({
   }
 });
 
-// src/lib/daemon-service-plan.ts
+// packages/daemon/src/lib/daemon-service-plan.ts
 import { createHash as createHash39 } from "node:crypto";
 import { isAbsolute as isAbsolute40, join as join72 } from "node:path";
 function safeValue(value, name) {
@@ -117783,13 +117783,13 @@ WantedBy=default.target
   });
 }
 var init_daemon_service_plan = __esm({
-  "src/lib/daemon-service-plan.ts"() {
+  "packages/daemon/src/lib/daemon-service-plan.ts"() {
     "use strict";
     init_runtime_namespace();
   }
 });
 
-// src/lib/daemon-service.ts
+// packages/daemon/src/lib/daemon-service.ts
 var daemon_service_exports = {};
 __export(daemon_service_exports, {
   manageDaemonService: () => manageDaemonService
@@ -118014,7 +118014,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
 }
 var RecordSchema;
 var init_daemon_service = __esm({
-  "src/lib/daemon-service.ts"() {
+  "packages/daemon/src/lib/daemon-service.ts"() {
     "use strict";
     init_canonical_daemon();
     init_daemon_service_manager();
@@ -118031,7 +118031,7 @@ var init_daemon_service = __esm({
   }
 });
 
-// src/lib/restart-canonical-daemon.ts
+// packages/daemon/src/lib/restart-canonical-daemon.ts
 var restart_canonical_daemon_exports = {};
 __export(restart_canonical_daemon_exports, {
   restartCanonicalDaemon: () => restartCanonicalDaemon
@@ -118149,7 +118149,7 @@ async function restartCanonicalDaemon(options = {}, deps2 = defaults2) {
 }
 var defaults2, failure2;
 var init_restart_canonical_daemon = __esm({
-  "src/lib/restart-canonical-daemon.ts"() {
+  "packages/daemon/src/lib/restart-canonical-daemon.ts"() {
     "use strict";
     init_src2();
     init_canonical_daemon();
@@ -118174,7 +118174,7 @@ var init_restart_canonical_daemon = __esm({
   }
 });
 
-// src/tmux-upgrade/layout.ts
+// packages/daemon/src/tmux-upgrade/layout.ts
 import { z as z156 } from "zod";
 function layoutChecksum(body) {
   let sum = 0;
@@ -118208,7 +118208,7 @@ function layoutGeometry(layout) {
 }
 var size, offset, box, CellSchemaZ, JsonLayoutSchemaZ;
 var init_layout = __esm({
-  "src/tmux-upgrade/layout.ts"() {
+  "packages/daemon/src/tmux-upgrade/layout.ts"() {
     "use strict";
     size = z156.number().int().positive();
     offset = z156.number().int().nonnegative();
@@ -118223,7 +118223,7 @@ var init_layout = __esm({
   }
 });
 
-// src/tmux-upgrade/lock.ts
+// packages/daemon/src/tmux-upgrade/lock.ts
 import { execFileSync as execFileSync25 } from "node:child_process";
 import { createHash as createHash40 } from "node:crypto";
 import { mkdirSync as mkdirSync38, readdirSync as readdirSync17, realpathSync as realpathSync37, rmSync as rmSync9, writeFileSync as writeFileSync33 } from "node:fs";
@@ -118278,14 +118278,14 @@ function takeUpgradeLock(home, socket) {
 }
 var ticketName, processTicket;
 var init_lock = __esm({
-  "src/tmux-upgrade/lock.ts"() {
+  "packages/daemon/src/tmux-upgrade/lock.ts"() {
     "use strict";
     ticketName = (pid, start3) => `${pid}-${start3.replace(/\W+/gu, "_")}`;
     processTicket = (pid) => ticketName(pid, processStart(pid));
   }
 });
 
-// src/restore-marks.ts
+// packages/daemon/src/restore-marks.ts
 import { createHash as createHash41 } from "node:crypto";
 import { basename as basename28 } from "node:path";
 function createMarked(create, name, token2) {
@@ -118410,7 +118410,7 @@ function incompleteAdvice(incomplete, { client, socketPath }) {
 }
 var SESSION_MARK, STARTED_BY, snapshotToken, own, ownTicket, NEVER_ATTACHED, lines, pause, wasAttached, quoted, retryCommand, target, otherProblem;
 var init_restore_marks = __esm({
-  "src/restore-marks.ts"() {
+  "packages/daemon/src/restore-marks.ts"() {
     "use strict";
     init_src();
     init_chrome_front_door();
@@ -118444,7 +118444,7 @@ var init_restore_marks = __esm({
   }
 });
 
-// src/restore-server.ts
+// packages/daemon/src/restore-server.ts
 import { randomUUID as randomUUID54 } from "node:crypto";
 async function onServer(executable, socket, work) {
   const release = configureTmuxClientResolver((environment) => ({
@@ -118533,7 +118533,7 @@ async function restoreWithoutConfig(snapshot2, restore3) {
 }
 var HOLD_SESSION, HOLD, pause2, hasSessions, FAULTS_ARGV, KILLING_HOOK;
 var init_restore_server = __esm({
-  "src/restore-server.ts"() {
+  "packages/daemon/src/restore-server.ts"() {
     "use strict";
     init_src();
     init_bundled_tmux();
@@ -118548,7 +118548,7 @@ var init_restore_server = __esm({
   }
 });
 
-// src/restore-shape.ts
+// packages/daemon/src/restore-shape.ts
 function parseListing(listing) {
   const sessions = /* @__PURE__ */ new Map();
   const notRestored = /* @__PURE__ */ new Set();
@@ -118588,7 +118588,7 @@ function sameShape(snapshot2, listing) {
 }
 var COVERAGE_PANE_FORMAT;
 var init_restore_shape = __esm({
-  "src/restore-shape.ts"() {
+  "packages/daemon/src/restore-shape.ts"() {
     "use strict";
     init_chrome_front_door();
     init_sessions2();
@@ -118596,7 +118596,7 @@ var init_restore_shape = __esm({
   }
 });
 
-// src/restore.ts
+// packages/daemon/src/restore.ts
 var restore_exports = {};
 __export(restore_exports, {
   AGENT_RESUME_COMMANDS: () => AGENT_RESUME_COMMANDS,
@@ -119063,7 +119063,7 @@ function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, 
 }
 var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS;
 var init_restore = __esm({
-  "src/restore.ts"() {
+  "packages/daemon/src/restore.ts"() {
     "use strict";
     init_src();
     init_app_config();
@@ -119091,7 +119091,7 @@ var init_restore = __esm({
   }
 });
 
-// src/lib/tmux-server-features.ts
+// packages/daemon/src/lib/tmux-server-features.ts
 function nativeCommands(probe) {
   const ask = (command4) => {
     try {
@@ -119123,14 +119123,14 @@ function nativeCommands(probe) {
 }
 var UNKNOWN;
 var init_tmux_server_features = __esm({
-  "src/lib/tmux-server-features.ts"() {
+  "packages/daemon/src/lib/tmux-server-features.ts"() {
     "use strict";
     init_native_split_resize();
     UNKNOWN = (command4) => new RegExp(`^unknown command: ${command4}$`, "mu");
   }
 });
 
-// src/tmux-upgrade/plan.ts
+// packages/daemon/src/tmux-upgrade/plan.ts
 function coverage(snapshot2, listing) {
   const live = parseListing(listing);
   const problems = [];
@@ -119352,7 +119352,7 @@ function confirmation(input) {
 }
 var REHEARSAL_PANE_FORMAT, IDLE_STALE_SECONDS, plural, FEATURE_NAMES;
 var init_plan = __esm({
-  "src/tmux-upgrade/plan.ts"() {
+  "packages/daemon/src/tmux-upgrade/plan.ts"() {
     "use strict";
     init_restore();
     init_restore_shape();
@@ -119371,7 +119371,7 @@ var init_plan = __esm({
   }
 });
 
-// src/tmux-upgrade/io.ts
+// packages/daemon/src/tmux-upgrade/io.ts
 var io_exports = {};
 __export(io_exports, {
   answerIsYes: () => answerIsYes,
@@ -119899,7 +119899,7 @@ The restart continues in the background. Log: ${handle.log}`);
 }
 var NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ, SIGNALS;
 var init_io = __esm({
-  "src/tmux-upgrade/io.ts"() {
+  "packages/daemon/src/tmux-upgrade/io.ts"() {
     "use strict";
     init_restore();
     init_restore_server();
@@ -119947,7 +119947,7 @@ var init_io = __esm({
   }
 });
 
-// src/ls.ts
+// packages/daemon/src/ls.ts
 var ls_exports = {};
 __export(ls_exports, {
   ls: () => ls
@@ -119988,12 +119988,12 @@ async function ls({ json: json3 } = {}) {
   }
 }
 var init_ls = __esm({
-  "src/ls.ts"() {
+  "packages/daemon/src/ls.ts"() {
     "use strict";
   }
 });
 
-// src/lib/skill-sync.ts
+// packages/daemon/src/lib/skill-sync.ts
 var skill_sync_exports = {};
 __export(skill_sync_exports, {
   VERSION_MARKER_RE: () => VERSION_MARKER_RE,
@@ -120069,7 +120069,7 @@ function syncSkill({
 }
 var VERSION_MARKER_RE;
 var init_skill_sync = __esm({
-  "src/lib/skill-sync.ts"() {
+  "packages/daemon/src/lib/skill-sync.ts"() {
     "use strict";
     init_runtime_namespace();
     init_runtime_namespace();
@@ -120078,7 +120078,7 @@ var init_skill_sync = __esm({
   }
 });
 
-// src/doctor.ts
+// packages/daemon/src/doctor.ts
 var doctor_exports = {};
 __export(doctor_exports, {
   agentIntegrationRows: () => agentIntegrationRows,
@@ -120666,7 +120666,7 @@ function report(checks, json3) {
 }
 var DAY_MS;
 var init_doctor = __esm({
-  "src/doctor.ts"() {
+  "packages/daemon/src/doctor.ts"() {
     "use strict";
     init_tmux_version();
     init_tmux_client_execution();
@@ -120692,7 +120692,7 @@ var init_doctor = __esm({
   }
 });
 
-// src/lib/remote-tmux-command.ts
+// packages/daemon/src/lib/remote-tmux-command.ts
 function remoteTmuxIdeCommand(operation) {
   return remoteTmuxIdeArgsCommand(
     operation === "discover" ? ["remote-daemon-info", "--json"] : ["update", "--daemon", "--json"]
@@ -120704,14 +120704,14 @@ function remoteTmuxIdeArgsCommand(args) {
 }
 var REMOTE_PATH;
 var init_remote_tmux_command = __esm({
-  "src/lib/remote-tmux-command.ts"() {
+  "packages/daemon/src/lib/remote-tmux-command.ts"() {
     "use strict";
     init_shell();
     REMOTE_PATH = 'export PATH="${PATH:-/usr/bin:/bin}:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.npm-global/bin"; ';
   }
 });
 
-// src/lib/ssh-daemon-relay.ts
+// packages/daemon/src/lib/ssh-daemon-relay.ts
 import {
   Agent,
   createServer as createServer4,
@@ -121056,7 +121056,7 @@ ${lines2.join("")}\r
 }
 var refused2, IdentityMismatch, VerifiedConnectionAgent, bounded4;
 var init_ssh_daemon_relay = __esm({
-  "src/lib/ssh-daemon-relay.ts"() {
+  "packages/daemon/src/lib/ssh-daemon-relay.ts"() {
     "use strict";
     init_src2();
     refused2 = () => new Error("SSH daemon relay unavailable");
@@ -121092,7 +121092,7 @@ var init_ssh_daemon_relay = __esm({
   }
 });
 
-// src/lib/ssh-daemon-transport.ts
+// packages/daemon/src/lib/ssh-daemon-transport.ts
 var ssh_daemon_transport_exports = {};
 __export(ssh_daemon_transport_exports, {
   RemoteDaemonHandshakeFailureSchema: () => RemoteDaemonHandshakeFailureSchema,
@@ -121379,7 +121379,7 @@ async function openSshDaemonTransport(options, dependencies = defaults3) {
 }
 var RemoteDaemonHandshakeSchema, RemoteDaemonHandshakeFailureSchema, SshConnectionError, stoppedChildren, defaults3;
 var init_ssh_daemon_transport = __esm({
-  "src/lib/ssh-daemon-transport.ts"() {
+  "packages/daemon/src/lib/ssh-daemon-transport.ts"() {
     "use strict";
     init_remote_tmux_command();
     init_ssh_daemon_relay();
@@ -121414,7 +121414,7 @@ var init_ssh_daemon_transport = __esm({
   }
 });
 
-// src/lib/remote-daemon-info.ts
+// packages/daemon/src/lib/remote-daemon-info.ts
 var remote_daemon_info_exports = {};
 __export(remote_daemon_info_exports, {
   readRemoteDaemonHandshake: () => readRemoteDaemonHandshake,
@@ -121461,7 +121461,7 @@ async function readRemoteDaemonHandshakeResult(dependencies = {}) {
 }
 var RemoteDaemonInfoError;
 var init_remote_daemon_info = __esm({
-  "src/lib/remote-daemon-info.ts"() {
+  "packages/daemon/src/lib/remote-daemon-info.ts"() {
     "use strict";
     init_src2();
     init_canonical_daemon();
@@ -121476,7 +121476,7 @@ var init_remote_daemon_info = __esm({
   }
 });
 
-// src/tmux-upgrade/run.ts
+// packages/daemon/src/tmux-upgrade/run.ts
 function pinnedSnapshot(io, client, socket) {
   const snapshot2 = io.collect(client, socket);
   let path2;
@@ -121764,7 +121764,7 @@ async function stopAndRestore(io, work, snapshot2) {
 }
 var nothingChanged, rehearsalFailure;
 var init_run = __esm({
-  "src/tmux-upgrade/run.ts"() {
+  "packages/daemon/src/tmux-upgrade/run.ts"() {
     "use strict";
     init_errors2();
     init_restore_marks();
@@ -121775,7 +121775,7 @@ var init_run = __esm({
   }
 });
 
-// src/tmux-upgrade/cli.ts
+// packages/daemon/src/tmux-upgrade/cli.ts
 var cli_exports = {};
 __export(cli_exports, {
   forwardedUpgradeArgs: () => forwardedUpgradeArgs,
@@ -121865,7 +121865,7 @@ async function runUpgradeCli(options) {
 }
 var EXIT;
 var init_cli = __esm({
-  "src/tmux-upgrade/cli.ts"() {
+  "packages/daemon/src/tmux-upgrade/cli.ts"() {
     "use strict";
     init_src2();
     init_errors2();
@@ -121885,7 +121885,7 @@ var init_cli = __esm({
   }
 });
 
-// ../daemon-client/src/pane-creation-refusal.ts
+// packages/daemon-client/src/pane-creation-refusal.ts
 async function readPaneCreationRefusal(response3, signal) {
   if (response3.status !== 409 || !response3.body) return void 0;
   const reader = response3.body.getReader();
@@ -121920,12 +121920,12 @@ async function readPaneCreationRefusal(response3, signal) {
   }
 }
 var init_pane_creation_refusal = __esm({
-  "../daemon-client/src/pane-creation-refusal.ts"() {
+  "packages/daemon-client/src/pane-creation-refusal.ts"() {
     "use strict";
   }
 });
 
-// ../daemon-client/src/tmux-server-client.ts
+// packages/daemon-client/src/tmux-server-client.ts
 async function request2(options, path2, body, headers2, method, signal, responseLimit, paneCreationRefusal = false) {
   const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs ?? 5e3)]) : AbortSignal.timeout(options.timeoutMs ?? 5e3);
   const response3 = await (options.fetch ?? fetch)(new URL(path2, options.baseUrl), {
@@ -122223,7 +122223,7 @@ function createTmuxServerClient(optionsInput, scopeInput) {
 }
 var TmuxServerClientError;
 var init_tmux_server_client = __esm({
-  "../daemon-client/src/tmux-server-client.ts"() {
+  "packages/daemon-client/src/tmux-server-client.ts"() {
     "use strict";
     init_pane_creation_refusal();
     init_src2();
@@ -122242,7 +122242,7 @@ var init_tmux_server_client = __esm({
   }
 });
 
-// src/lib/tmux-servers-cli.ts
+// packages/daemon/src/lib/tmux-servers-cli.ts
 var tmux_servers_cli_exports = {};
 __export(tmux_servers_cli_exports, {
   connectTmuxServersCli: () => connectTmuxServersCli,
@@ -122368,7 +122368,7 @@ async function runTmuxServersCli(options, connect7) {
   }
 }
 var init_tmux_servers_cli = __esm({
-  "src/lib/tmux-servers-cli.ts"() {
+  "packages/daemon/src/lib/tmux-servers-cli.ts"() {
     "use strict";
     init_src2();
     init_tmux_server_client();
@@ -122379,7 +122379,7 @@ var init_tmux_servers_cli = __esm({
   }
 });
 
-// src/lib/local-fleet-request.ts
+// packages/daemon/src/lib/local-fleet-request.ts
 async function saveMachineProfiles(machines2) {
   const registry = SavedMachineRegistrySchema.parse({ version: 1, machines: machines2 });
   return writeLocalMachineRegistry("POST", { registry });
@@ -122420,14 +122420,14 @@ async function writeLocalMachineRegistry(method, payload) {
   }
 }
 var init_local_fleet_request = __esm({
-  "src/lib/local-fleet-request.ts"() {
+  "packages/daemon/src/lib/local-fleet-request.ts"() {
     "use strict";
     init_saved_machines();
     init_canonical_daemon();
   }
 });
 
-// src/lib/remote-daemon-lifecycle.ts
+// packages/daemon/src/lib/remote-daemon-lifecycle.ts
 var remote_daemon_lifecycle_exports = {};
 __export(remote_daemon_lifecycle_exports, {
   startInstalledRemoteDaemon: () => startInstalledRemoteDaemon
@@ -122491,14 +122491,14 @@ async function startInstalledRemoteDaemon(alias, options = {}) {
   });
 }
 var init_remote_daemon_lifecycle = __esm({
-  "src/lib/remote-daemon-lifecycle.ts"() {
+  "packages/daemon/src/lib/remote-daemon-lifecycle.ts"() {
     "use strict";
     init_saved_machines();
     init_remote_tmux_command();
   }
 });
 
-// src/machines.ts
+// packages/daemon/src/machines.ts
 var machines_exports = {};
 __export(machines_exports, {
   machines: () => machines
@@ -122609,7 +122609,7 @@ async function machines(command4, argument, options) {
   return { written: true, registry: await saveMachineProfiles(incoming.machines) };
 }
 var init_machines = __esm({
-  "src/machines.ts"() {
+  "packages/daemon/src/machines.ts"() {
     "use strict";
     init_saved_machines();
     init_saved_machines3();
@@ -122620,7 +122620,7 @@ var init_machines = __esm({
   }
 });
 
-// src/status.ts
+// packages/daemon/src/status.ts
 var status_exports = {};
 __export(status_exports, {
   status: () => status
@@ -122676,7 +122676,7 @@ Panes:`);
   }
 }
 var init_status = __esm({
-  "src/status.ts"() {
+  "packages/daemon/src/status.ts"() {
     "use strict";
     init_src();
     init_canonical_daemon();
@@ -122684,7 +122684,7 @@ var init_status = __esm({
   }
 });
 
-// src/inspect.ts
+// packages/daemon/src/inspect.ts
 var inspect_exports = {};
 __export(inspect_exports, {
   buildInspection: () => buildInspection,
@@ -122829,7 +122829,7 @@ async function inspect(targetDir, { json: json3 } = {}) {
   }
 }
 var init_inspect2 = __esm({
-  "src/inspect.ts"() {
+  "packages/daemon/src/inspect.ts"() {
     "use strict";
     init_validate();
     init_output();
@@ -122839,7 +122839,7 @@ var init_inspect2 = __esm({
   }
 });
 
-// src/migrate.ts
+// packages/daemon/src/migrate.ts
 var migrate_exports = {};
 __export(migrate_exports, {
   migrate: () => migrate
@@ -122946,7 +122946,7 @@ async function migrate(targetDir, {
   }
 }
 var init_migrate = __esm({
-  "src/migrate.ts"() {
+  "packages/daemon/src/migrate.ts"() {
     "use strict";
     init_output();
     init_legacy_config_migration();
@@ -122957,7 +122957,7 @@ var init_migrate = __esm({
   }
 });
 
-// ../daemon-client/src/tmux-server-interaction-events.ts
+// packages/daemon-client/src/tmux-server-interaction-events.ts
 function subscribeTmuxServerInteractions(options) {
   const server = TmuxServerScopeSchemaZ.parse(options.server);
   const resume = options.resume ? TmuxInteractionCursorSchemaZ.parse(options.resume) : { server, cursor: 0 };
@@ -123083,13 +123083,13 @@ function subscribeTmuxServerInteractions(options) {
   };
 }
 var init_tmux_server_interaction_events3 = __esm({
-  "../daemon-client/src/tmux-server-interaction-events.ts"() {
+  "packages/daemon-client/src/tmux-server-interaction-events.ts"() {
     "use strict";
     init_src2();
   }
 });
 
-// ../daemon-client/src/automation-client.ts
+// packages/daemon-client/src/automation-client.ts
 async function boundedResponse(response3, limit, signal) {
   if (!response3.body) throw new Error("Missing automation response");
   const reader = response3.body.getReader();
@@ -123228,7 +123228,7 @@ function createAutomationClient(options) {
 }
 var AutomationInvocationError;
 var init_automation_client = __esm({
-  "../daemon-client/src/automation-client.ts"() {
+  "packages/daemon-client/src/automation-client.ts"() {
     "use strict";
     init_src2();
     init_tmux_server_interaction_events3();
@@ -123247,7 +123247,7 @@ var init_automation_client = __esm({
   }
 });
 
-// src/automation.ts
+// packages/daemon/src/automation.ts
 var automation_exports = {};
 __export(automation_exports, {
   AutomationInvocationIntentSchemaZ: () => AutomationInvocationIntentSchemaZ,
@@ -123407,7 +123407,7 @@ async function runAutomationCli(args, dependencies = {}) {
 }
 var AutomationCliError, AutomationInvocationIntentSchemaZ;
 var init_automation2 = __esm({
-  "src/automation.ts"() {
+  "packages/daemon/src/automation.ts"() {
     "use strict";
     init_src2();
     init_automation_client();
@@ -123435,10 +123435,10 @@ var init_automation2 = __esm({
   }
 });
 
-// src/plugins/examples/worktree-tasks.ts
+// packages/daemon/src/plugins/examples/worktree-tasks.ts
 var WORKTREE_TASKS_MANIFEST, WORKTREE_TASKS_INIT_LUA, PLUGIN_EXAMPLES;
 var init_worktree_tasks = __esm({
-  "src/plugins/examples/worktree-tasks.ts"() {
+  "packages/daemon/src/plugins/examples/worktree-tasks.ts"() {
     "use strict";
     WORKTREE_TASKS_MANIFEST = {
       name: "worktree-tasks",
@@ -123544,7 +123544,7 @@ ide.action.register{
   }
 });
 
-// src/plugins/api-table.ts
+// packages/daemon/src/plugins/api-table.ts
 function findApiEntry(name) {
   return API_ENTRIES.find((entry) => entry.name === name);
 }
@@ -123554,7 +123554,7 @@ function suggestApiEntries(name) {
 }
 var v1, LOG_DETAILS, API_ENTRIES;
 var init_api_table = __esm({
-  "src/plugins/api-table.ts"() {
+  "packages/daemon/src/plugins/api-table.ts"() {
     "use strict";
     init_protocol();
     v1 = { since: "1.0", stability: "stable" };
@@ -123816,7 +123816,7 @@ var init_api_table = __esm({
   }
 });
 
-// src/plugins/cli.ts
+// packages/daemon/src/plugins/cli.ts
 var cli_exports2 = {};
 __export(cli_exports2, {
   LUA_USAGE: () => LUA_USAGE,
@@ -124312,7 +124312,7 @@ async function defaultPluginCliIo() {
 }
 var PluginCliError, LUA_USAGE, PLUGIN_USAGE, NOT_FULL_CONTROL_PROGRAMS;
 var init_cli2 = __esm({
-  "src/plugins/cli.ts"() {
+  "packages/daemon/src/plugins/cli.ts"() {
     "use strict";
     init_src2();
     init_consent();
@@ -124367,7 +124367,7 @@ var init_cli2 = __esm({
   }
 });
 
-// src/plugins/action-cli.ts
+// packages/daemon/src/plugins/action-cli.ts
 var action_cli_exports = {};
 __export(action_cli_exports, {
   ACTION_USAGE: () => ACTION_USAGE,
@@ -124563,7 +124563,7 @@ ${ACTION_USAGE}`, 2);
 }
 var ACTION_USAGE;
 var init_action_cli = __esm({
-  "src/plugins/action-cli.ts"() {
+  "packages/daemon/src/plugins/action-cli.ts"() {
     "use strict";
     init_cli2();
     ACTION_USAGE = `Usage:
@@ -124577,7 +124577,7 @@ Options for run:
   }
 });
 
-// src/mcp.ts
+// packages/daemon/src/mcp.ts
 var mcp_exports = {};
 __export(mcp_exports, {
   createTmuxIdeMcpServer: () => createTmuxIdeMcpServer,
@@ -124710,7 +124710,7 @@ async function runMcp() {
 }
 var result;
 var init_mcp = __esm({
-  "src/mcp.ts"() {
+  "packages/daemon/src/mcp.ts"() {
     "use strict";
     init_src2();
     init_automation_client();
@@ -124721,7 +124721,7 @@ var init_mcp = __esm({
   }
 });
 
-// src/pane-team.ts
+// packages/daemon/src/pane-team.ts
 var pane_team_exports = {};
 __export(pane_team_exports, {
   assignPaneTeam: () => assignPaneTeam
@@ -124749,14 +124749,14 @@ function assignPaneTeam(options, run = (args) => execFileSync31("tmux", args, { 
   return { paneId: options.paneId, team: options.name, source: stamp === null ? null : "manual" };
 }
 var init_pane_team2 = __esm({
-  "src/pane-team.ts"() {
+  "packages/daemon/src/pane-team.ts"() {
     "use strict";
     init_runtime_namespace();
     init_manual_pane_team();
   }
 });
 
-// src/tui/team/wait-receipts.ts
+// packages/daemon/src/tui/team/wait-receipts.ts
 var wait_receipts_exports = {};
 __export(wait_receipts_exports, {
   RECEIPT_CONNECT_TIMEOUT_MS: () => RECEIPT_CONNECT_TIMEOUT_MS,
@@ -124928,7 +124928,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
 }
 var RECEIPT_CONNECT_TIMEOUT_MS;
 var init_wait_receipts = __esm({
-  "src/tui/team/wait-receipts.ts"() {
+  "packages/daemon/src/tui/team/wait-receipts.ts"() {
     "use strict";
     init_src2();
     init_canonical_daemon();
@@ -124940,7 +124940,7 @@ var init_wait_receipts = __esm({
   }
 });
 
-// src/tui/integrations/claude-agent-teams.ts
+// packages/daemon/src/tui/integrations/claude-agent-teams.ts
 var claude_agent_teams_exports = {};
 __export(claude_agent_teams_exports, {
   AGENT_TEAMS_ENV: () => AGENT_TEAMS_ENV,
@@ -125175,7 +125175,7 @@ function claudeAgentTeamsStatus(paths = agentTeamsPaths(), onPath2 = () => claud
 }
 var AGENT_TEAMS_ENV, DEFAULT_TEAMMATE_MODE, BACKUP_INFIX, InvalidClaudeSettingsError;
 var init_claude_agent_teams = __esm({
-  "src/tui/integrations/claude-agent-teams.ts"() {
+  "packages/daemon/src/tui/integrations/claude-agent-teams.ts"() {
     "use strict";
     init_runtime_namespace();
     AGENT_TEAMS_ENV = "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS";
@@ -125186,7 +125186,7 @@ var init_claude_agent_teams = __esm({
   }
 });
 
-// src/lib/worktree.ts
+// packages/daemon/src/lib/worktree.ts
 var worktree_exports = {};
 __export(worktree_exports, {
   WorktreeError: () => WorktreeError,
@@ -125341,7 +125341,7 @@ function listWorktrees(repoDir) {
 }
 var WorktreeError, gitRunner;
 var init_worktree = __esm({
-  "src/lib/worktree.ts"() {
+  "packages/daemon/src/lib/worktree.ts"() {
     "use strict";
     init_errors2();
     WorktreeError = class extends IdeError {
@@ -125358,7 +125358,7 @@ var init_worktree = __esm({
   }
 });
 
-// src/lib/update-daemon-outcome.ts
+// packages/daemon/src/lib/update-daemon-outcome.ts
 var update_daemon_outcome_exports = {};
 __export(update_daemon_outcome_exports, {
   daemonUpdateOutcome: () => daemonUpdateOutcome
@@ -125373,13 +125373,13 @@ function daemonUpdateOutcome(running2, cliVersion) {
   };
 }
 var init_update_daemon_outcome = __esm({
-  "src/lib/update-daemon-outcome.ts"() {
+  "packages/daemon/src/lib/update-daemon-outcome.ts"() {
     "use strict";
     init_semver();
   }
 });
 
-// src/lib/managed-installer-update.ts
+// packages/daemon/src/lib/managed-installer-update.ts
 import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync53, realpathSync as realpathSync41, rmSync as rmSync12 } from "node:fs";
 import { dirname as dirname63, join as join82 } from "node:path";
 import { tmpdir as tmpdir3 } from "node:os";
@@ -125443,13 +125443,13 @@ function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSy
 }
 var MANAGED_INSTALLER_URL;
 var init_managed_installer_update = __esm({
-  "src/lib/managed-installer-update.ts"() {
+  "packages/daemon/src/lib/managed-installer-update.ts"() {
     "use strict";
     MANAGED_INSTALLER_URL = "https://tmux-ide.com/install.sh";
   }
 });
 
-// src/lib/install-origin.ts
+// packages/daemon/src/lib/install-origin.ts
 import { existsSync as existsSync50, readFileSync as readFileSync54, realpathSync as realpathSync42 } from "node:fs";
 import { dirname as dirname64, join as join83 } from "node:path";
 import { fileURLToPath as fileURLToPath15 } from "node:url";
@@ -125501,12 +125501,12 @@ function installOrigin(cliDir = dirname64(fileURLToPath15(import.meta.url))) {
   return { origin: gitRoot2 ? "dev" : detected2, path: path2, gitRoot: gitRoot2 };
 }
 var init_install_origin = __esm({
-  "src/lib/install-origin.ts"() {
+  "packages/daemon/src/lib/install-origin.ts"() {
     "use strict";
   }
 });
 
-// src/lib/update.ts
+// packages/daemon/src/lib/update.ts
 var update_exports = {};
 __export(update_exports, {
   UPDATE_COMMANDS: () => UPDATE_COMMANDS,
@@ -125659,7 +125659,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
 }
 var UPDATE_COMMANDS;
 var init_update = __esm({
-  "src/lib/update.ts"() {
+  "packages/daemon/src/lib/update.ts"() {
     "use strict";
     init_managed_installer_update();
     init_runtime_namespace();
@@ -125675,7 +125675,7 @@ var init_update = __esm({
   }
 });
 
-// src/lib/pane-widget.ts
+// packages/daemon/src/lib/pane-widget.ts
 var pane_widget_exports = {};
 __export(pane_widget_exports, {
   PANE_WIDGET_IDS: () => PANE_WIDGET_IDS,
@@ -125771,7 +125771,7 @@ function paneWidgetIdForFile(fileName) {
 }
 var PaneWidgetRefusal, IMAGE_MEDIA_BY_EXTENSION, PANE_WIDGET_IMAGE_MAX_BYTES, PANE_WIDGET_IDS, PANE_WIDGET_RESTORE_SEQUENCE;
 var init_pane_widget = __esm({
-  "src/lib/pane-widget.ts"() {
+  "packages/daemon/src/lib/pane-widget.ts"() {
     "use strict";
     init_src2();
     PaneWidgetRefusal = class extends Error {
@@ -125798,7 +125798,7 @@ var init_pane_widget = __esm({
   }
 });
 
-// src/chat/chat-viewer.ts
+// packages/daemon/src/chat/chat-viewer.ts
 var chat_viewer_exports = {};
 __export(chat_viewer_exports, {
   THROTTLE_MS: () => THROTTLE_MS,
@@ -126020,7 +126020,7 @@ async function runChatViewer(options) {
 }
 var THROTTLE_MS, DEFAULT_RECONNECT_MS, isRecord3, daemonFrameSchema, PROMPT_REFUSALS, ANSWER_REFUSALS, ThrottledOutput, TranscriptPrinter;
 var init_chat_viewer = __esm({
-  "src/chat/chat-viewer.ts"() {
+  "packages/daemon/src/chat/chat-viewer.ts"() {
     "use strict";
     init_frames();
     init_chat_model();
@@ -126178,7 +126178,7 @@ var init_chat_viewer = __esm({
   }
 });
 
-// src/lib/local-access-token.ts
+// packages/daemon/src/lib/local-access-token.ts
 import { randomBytes as randomBytes16 } from "node:crypto";
 import { closeSync as closeSync18, constants as constants27, fchmodSync as fchmodSync2, mkdirSync as mkdirSync44, openSync as openSync18, writeSync as writeSync6 } from "node:fs";
 import { dirname as dirname66, join as join85 } from "node:path";
@@ -126204,14 +126204,14 @@ function writeAccessTokenFile(path2, token2) {
   }
 }
 var init_local_access_token = __esm({
-  "src/lib/local-access-token.ts"() {
+  "packages/daemon/src/lib/local-access-token.ts"() {
     "use strict";
     init_runtime_namespace();
     init_state_home();
   }
 });
 
-// src/command-center/index.ts
+// packages/daemon/src/command-center/index.ts
 var command_center_exports = {};
 __export(command_center_exports, {
   COMMAND_CENTER_TOKEN_ENV: () => COMMAND_CENTER_TOKEN_ENV,
@@ -126292,7 +126292,7 @@ async function startCommandCenter(options = {}) {
 }
 var COMMAND_CENTER_TOKEN_ENV, COMMAND_CENTER_TOKEN_FILE, MIN_GIVEN_TOKEN_LENGTH, CommandCenterTokenError, DEFAULT_CLI_PORT, CommandCenterHostError;
 var init_command_center = __esm({
-  "src/command-center/index.ts"() {
+  "packages/daemon/src/command-center/index.ts"() {
     "use strict";
     init_server2();
     init_loopback_address();
@@ -126326,7 +126326,7 @@ var init_command_center = __esm({
   }
 });
 
-// src/server/deprecated-server-args.ts
+// packages/daemon/src/server/deprecated-server-args.ts
 var deprecated_server_args_exports = {};
 __export(deprecated_server_args_exports, {
   ALLOW_DEPRECATED_FLAG: () => ALLOW_DEPRECATED_FLAG,
@@ -126348,13 +126348,13 @@ function deprecatedServerArgv(values2) {
 }
 var ALLOW_DEPRECATED_FLAG;
 var init_deprecated_server_args = __esm({
-  "src/server/deprecated-server-args.ts"() {
+  "packages/daemon/src/server/deprecated-server-args.ts"() {
     "use strict";
     ALLOW_DEPRECATED_FLAG = "--allow-deprecated";
   }
 });
 
-// src/server/index.ts
+// packages/daemon/src/server/index.ts
 var server_exports3 = {};
 __export(server_exports3, {
   ALLOW_DEPRECATED_FLAG: () => ALLOW_DEPRECATED_FLAG,
@@ -126451,7 +126451,7 @@ async function start2(port, options) {
 }
 var DEFAULT_PORT, SERVER_BIND_HOST, SERVER_TOKEN_FILE, DeprecatedServerRefusedError;
 var init_server3 = __esm({
-  "src/server/index.ts"() {
+  "packages/daemon/src/server/index.ts"() {
     "use strict";
     init_browser_origin_policy();
     init_local_access_token();
@@ -126472,7 +126472,7 @@ var init_server3 = __esm({
   }
 });
 
-// src/lib/require-supported-node.ts
+// packages/daemon/src/lib/require-supported-node.ts
 init_node_requirement();
 var message = unsupportedNodeMessage(process.versions);
 if (message !== null) {
@@ -126480,7 +126480,7 @@ if (message !== null) {
   process.exit(1);
 }
 
-// ../../bin/cli.ts
+// bin/cli.ts
 init_src();
 init_tmux_client_execution();
 import { parseArgs as parseArgs4 } from "node:util";
@@ -126489,7 +126489,7 @@ import { execFileSync as execFileSync35 } from "node:child_process";
 import { appendFileSync as appendFileSync3, existsSync as existsSync51, mkdirSync as mkdirSync45, writeFileSync as writeFileSync38 } from "node:fs";
 import { fileURLToPath as fileURLToPath16 } from "node:url";
 
-// src/tui/team/entry.ts
+// packages/daemon/src/tui/team/entry.ts
 function resolveEntry(opts) {
   if (opts.teamFlag) return "cockpit";
   if (opts.bareInvocation) return opts.frontDoor ? "app" : "cockpit";
@@ -126498,7 +126498,7 @@ function resolveEntry(opts) {
   return opts.frontDoor ? "app" : "cockpit";
 }
 
-// ../../bin/cli.ts
+// bin/cli.ts
 init_compiled();
 init_errors2();
 init_output();
