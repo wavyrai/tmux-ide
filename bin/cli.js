@@ -91893,6 +91893,22 @@ var init_tmux_server_interaction_events2 = __esm({
   }
 });
 
+// packages/daemon/src/command-center/request-at-url.ts
+function requestAtUrl(request3, url) {
+  const { method, headers: headers2, signal, body } = request3;
+  return new Request(url, {
+    method,
+    headers: new Headers(headers2),
+    signal,
+    ...body ? { body, duplex: "half" } : {}
+  });
+}
+var init_request_at_url = __esm({
+  "packages/daemon/src/command-center/request-at-url.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/command-center/tmux-server-native-backing.ts
 import { Hono } from "hono";
 function mountTmuxServerNativeBackingRoute(app, options) {
@@ -91918,7 +91934,7 @@ function mountTmuxServerNativeBackingRoute(app, options) {
         }
         const url = new URL(c.req.url);
         url.pathname = `/api/project/${encodeURIComponent(c.req.param("workspaceName"))}/terminal-native-backing/${encodeURIComponent(c.req.param("pane"))}`;
-        return await router.request(new Request(url, c.req.raw));
+        return await router.request(requestAtUrl(c.req.raw, url));
       });
     } catch (error) {
       return c.json(
@@ -91933,6 +91949,7 @@ var init_tmux_server_native_backing = __esm({
     "use strict";
     init_src2();
     init_tmux_server_owners();
+    init_request_at_url();
     init_terminal_native_backing_route();
   }
 });
@@ -93164,7 +93181,7 @@ function mountTmuxServerRoutes(app, options) {
         const url = new URL(c.req.url);
         url.pathname = PANE_STREAM_ISSUE_PATH;
         url.search = "";
-        return await issueApp.request(new Request(url, c.req.raw));
+        return await issueApp.request(requestAtUrl(c.req.raw, url));
       });
     })
   );
@@ -93192,6 +93209,7 @@ var init_tmux_servers = __esm({
     init_log();
     init_fleet_facts_trigger();
     init_pane_stream_issue();
+    init_request_at_url();
     init_tmux_server_attach();
     init_terminal_runtime_inventory2();
     SESSIONS_RESOURCE_FAVICON_BUDGET_BYTES = 512 * 1024;
