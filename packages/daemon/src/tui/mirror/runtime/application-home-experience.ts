@@ -66,23 +66,25 @@ export function createApplicationHomeExperience(
     openSessions: () => machines.showSwitcher(false),
     pluginCommands: createApplicationPluginCommands(),
   });
+  /** A list, menu or dialog is open. */
+  const overlayOpen = () =>
+    options.paletteModalOpen() ||
+    !!navigation.paneRename.draft() ||
+    !!navigation.newAgent.draft() ||
+    paletteOpen() ||
+    appearance.pickerOpen() ||
+    machines.switching() ||
+    machines.adding();
   const tour = createLazyApplicationGuidedTour(
     {
       ...options,
       sessionName: () => options.sessionOwner()?.sessionName() ?? null,
       paletteOpen,
       paletteCommands: navigation.paletteCommands,
-      blocked: () =>
-        options.paletteModalOpen() ||
-        !!navigation.paneRename.draft() ||
-        !!navigation.newAgent.draft() ||
-        paletteOpen() ||
-        appearance.pickerOpen() ||
-        machines.switching() ||
-        machines.adding(),
+      blocked: overlayOpen,
     },
     options.guidedTourPreparation,
     options.setNote,
   );
-  return { ...navigation, tour };
+  return { ...navigation, tour, overlayOpen };
 }

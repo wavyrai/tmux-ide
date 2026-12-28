@@ -40,6 +40,9 @@ export function createApplicationMachineNavigation(options: {
   cancelOpen(): void;
   /** A new value once anyone opens a session or cancels one that is opening. */
   openRevision?(): number;
+  /** Whether a list, menu or dialog is open. */
+  overlayOpen?(): boolean;
+  surface?(): "home" | "terminals";
   openSession(name: string, source: "keyboard" | "mouse"): Promise<unknown>;
   sessionName(): string | null;
   activePaneId?(): string | null;
@@ -92,6 +95,7 @@ export function createApplicationMachineNavigation(options: {
   const [error, setError] = createSignal<string | null>(null);
   let attemptStartup: (() => void) | null = null;
   let endStartup: (() => void) | null = null;
+  let searching = false;
   const stop = catalog.subscribe((value) => {
     setSnapshot(value);
     attemptStartup?.();
@@ -463,6 +467,15 @@ export function createApplicationMachineNavigation(options: {
     focused,
     switching,
     attentionOnly,
+    /**
+     * The person pressed a key, pasted, clicked or scrolled. That ends the
+     * search for the session named at startup, whatever the input was for: a
+     * session that appears later must not take the screen or the next keys. It
+     * does not stop a session that is in the first list from opening.
+     */
+    notePersonInput: () => {
+      if (searching) endStartup?.();
+    },
     showSwitcher,
     async goHistory(direction: -1 | 1) {
       const next = historyIndex + direction;
@@ -731,23 +744,33 @@ export function createApplicationMachineNavigation(options: {
       const id = manager.snapshot().selectedMachineId;
       const token = navigation;
       const revision = options.openRevision?.();
+      const surface = options.surface?.();
 
       let machineReady = false;
       let searchUntil: number | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const searching = `Looking for session ${target}…`;
+      const lookingNote = `Looking for session ${target}…`;
       const end = () => {
         clearTimeout(timer);
         attemptStartup = endStartup = null;
-        if (searchUntil !== null) options.setNote((note) => (note === searching ? null : note));
+        if (searching) options.setNote((note) => (note === lookingNote ? null : note));
+        searching = false;
       };
       const attempt = () => {
         if (!machineReady) return;
-        // The person chose something else meanwhile.
-        if (token !== navigation || revision !== options.openRevision?.()) return end();
+        // The person chose something else meanwhile, or is choosing it now.
+        if (
+          token !== navigation ||
+          revision !== options.openRevision?.() ||
+          surface !== options.surface?.() ||
+          options.overlayOpen?.()
+        )
+          return end();
+        const expired = searchUntil !== null && Date.now() >= searchUntil;
         const group = snapshot().groups.find((group) => group.id === id);
-        if (group?.state !== "ready") return;
-        const matches = group.sessions.filter(
+        const ready = group?.state === "ready";
+        if (!ready && !expired) return;
+        const matches = (ready ? group.sessions : []).filter(
           (row) =>
             !row.disabled &&
             (!serverId || row.server?.serverId === serverId) &&
@@ -755,13 +778,14 @@ export function createApplicationMachineNavigation(options: {
         );
         // Only a named session is waited for: without a name, the first one to
         // appear on the server need not be the one that was meant.
-        if (matches.length === 0 && target) {
+        if (matches.length === 0 && target && !expired) {
           if (searchUntil === null) {
             searchUntil = Date.now() + STARTUP_SESSION_SEARCH_MS;
             timer = setTimeout(attempt, STARTUP_SESSION_SEARCH_MS);
-            options.setNote(searching);
+            searching = true;
+            options.setNote(lookingNote);
           }
-          if (Date.now() < searchUntil) return;
+          return;
         }
         end();
         if (matches.length !== 1) {

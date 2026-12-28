@@ -89,6 +89,7 @@ import { createApplicationTerminalPaletteOwner } from "./application-terminal-pa
 import {
   createApplicationRootReadiness,
   createApplicationRootRenderer as createRootRenderer,
+  observePersonInput,
 } from "./application-root-renderer.ts";
 import { createKeyboardRouteOwner, KeyboardRouteProvider } from "../ui/keyboard-router.tsx";
 export type { StartApplicationRootOptions } from "./application-root-configuration.ts";
@@ -347,6 +348,8 @@ export async function startApplicationRoot(options: StartApplicationRootOptions 
           },
           openAgent: (row, source) => machineAgentNavigator?.open(row.machineId, row, source),
           openRevision: startGeneration.revision,
+          overlayOpen: () => overlayOpen(),
+          surface: activeSurface,
           openSession: (name, source) => startGeneration(name, false, source),
           activePaneId: () =>
             generationMachineId() ===
@@ -360,6 +363,7 @@ export async function startApplicationRoot(options: StartApplicationRootOptions 
           setSurface,
           setNote: appearance.setNote,
         });
+        onCleanup(observePersonInput(renderer, machines.notePersonInput));
         const paneInteractions = createMachinePaneActivity(machines, generationMachineId, shell);
         machineAgentNavigator = machineAgentNavigation.createApplicationMachineAgentNavigator({
           ...machineAgentNavigation.machineAgentRosterChecks(machines.agents),
@@ -394,7 +398,7 @@ export async function startApplicationRoot(options: StartApplicationRootOptions 
           componentKeyboardRoutes.dispose();
           sessionFocusOwner?.dispose();
         });
-        const { homeAgents, paneRename, newAgent, paletteCommands, openAgent, tour } =
+        const { homeAgents, paneRename, newAgent, paletteCommands, openAgent, tour, overlayOpen } =
           createApplicationHomeExperience({
             guidedTourPreparation,
             machines,

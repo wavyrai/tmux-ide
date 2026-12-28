@@ -283,10 +283,20 @@ describe("machine navigation ownership", () => {
     afterEach(() => void vi.useRealTimers());
 
     /** The app with a list from before tmux restarted, and what its note line says. */
-    async function started(target: string | null = "work", serverId?: string) {
+    async function started(
+      target: string | null = "work",
+      serverId?: string,
+      first: string[] | null = ["other"],
+    ) {
       let revision = 0;
       let note: string | null = null;
-      const callbacks = Object.assign(options(), { openRevision: () => revision });
+      let overlay = false;
+      let surface: "home" | "terminals" = "terminals";
+      const callbacks = Object.assign(options(), {
+        openRevision: () => revision,
+        overlayOpen: () => overlay,
+        surface: () => surface,
+      });
       callbacks.setNote.mockImplementation(
         (next: string | null | ((now: string | null) => string | null)) => {
           note = typeof next === "function" ? next(note) : next;
@@ -296,7 +306,7 @@ describe("machine navigation ownership", () => {
         dispose = cleanup;
         return createApplicationMachineNavigation(callbacks);
       });
-      publishSessions(["other"]);
+      if (first) publishSessions(first);
       owner.start(target, serverId);
       await vi.advanceTimersByTimeAsync(0);
       return {
@@ -305,6 +315,8 @@ describe("machine navigation ownership", () => {
         note: () => note,
         setNote: (value: string) => (note = value),
         someoneOpensOrCancels: () => revision++,
+        setOverlay: (open: boolean) => (overlay = open),
+        setSurface: (value: "home" | "terminals") => (surface = value),
       };
     }
 
@@ -350,6 +362,80 @@ describe("machine navigation ownership", () => {
       expect(app.callbacks.openSession).not.toHaveBeenCalled();
       expect(app.note()).toBe("Creating tmux-ide-local…");
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("stops looking at any input of the person, for good", async () => {
+      const app = await started();
+      app.owner.notePersonInput();
+      expect(app.note()).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      publishSessions(["other", "work"]);
+      await vi.advanceTimersByTimeAsync(STARTUP_SESSION_SEARCH_MS);
+      expect(app.callbacks.openSession).not.toHaveBeenCalled();
+      expect(app.note()).toBeNull();
+    });
+
+    it("still opens a session that the first list has, when the person types ahead", async () => {
+      const app = await started("work", undefined, null);
+      app.owner.notePersonInput();
+      publishSessions(["other", "work"]);
+      expect(app.callbacks.openSession).toHaveBeenCalledExactlyOnceWith("work", "keyboard");
+    });
+
+    it.each(["search", "first list"] as const)(
+      "never opens it under a list, menu or dialog (%s)",
+      async (stage) => {
+        const app = await started("work", undefined, stage === "search" ? ["other"] : null);
+        app.setOverlay(true);
+        publishSessions(["other", "work"]);
+        expect(app.note()).toBeNull();
+        app.setOverlay(false);
+        publishSessions(["other", "work"]);
+        expect(app.callbacks.openSession).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      },
+    );
+
+    it.each(["search", "first list"] as const)(
+      "never takes the person away from Home (%s)",
+      async (stage) => {
+        const app = await started("work", undefined, stage === "search" ? ["other"] : null);
+        app.setSurface("home");
+        publishSessions(["other", "work"]);
+        expect(app.callbacks.openSession).not.toHaveBeenCalled();
+        expect(app.note()).toBeNull();
+      },
+    );
+
+    it("says that it is unavailable in time when the daemon is gone by then", async () => {
+      const app = await started();
+      const local = state.handles.get("local")!;
+      state.handles.set("local", { ...local, endpoint: () => ({ state: "connecting" }) });
+      publishSessions([]);
+      await vi.advanceTimersByTimeAsync(STARTUP_SESSION_SEARCH_MS);
+      expect(app.note()).toBe(UNAVAILABLE);
+      state.handles.set("local", local);
+      publishSessions(["work"]);
+      expect(app.callbacks.openSession).not.toHaveBeenCalled();
+    });
+
+    it("looks only on the machine it was started for, and not at a disabled session", async () => {
+      const app = await started();
+      const row = { id: "x:work", name: "work", paneCount: 1, liveSessionId: "x" };
+      const group = { label: "", state: "ready", sessions: [] as unknown[] };
+      state.listener?.({
+        selectedMachineId: "local",
+        groups: [
+          { ...group, id: "A", sessions: [{ ...row, disabled: false }] },
+          { ...group, id: "local", sessions: [{ ...row, disabled: true }] },
+        ],
+      });
+      expect(app.callbacks.openSession).not.toHaveBeenCalled();
+      expect(app.note()).toBe(LOOKING);
+    });
+
+    it("looks for one more reading of the list, not much longer", () => {
+      expect(STARTUP_SESSION_SEARCH_MS).toBe(8_000);
     });
 
     it("stops looking when the app closes", async () => {
