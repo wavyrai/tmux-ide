@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 const source = fileURLToPath(new URL("../../../../", import.meta.url));
+// Each test starts the whole CLI from source up to five times: 2.5 s on a quiet machine.
+vi.setConfig({ testTimeout: 30_000 });
 let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "supervisor-cli-"));
