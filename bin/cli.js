@@ -27726,6 +27726,7 @@ __export(cli_action_bridge_exports, {
   CliActionInvocationError: () => CliActionInvocationError,
   __setCliActionBridgeDepsForTests: () => __setCliActionBridgeDepsForTests,
   cliBridgeFetch: () => cliBridgeFetch,
+  reportConfigChanged: () => reportConfigChanged,
   resolveCanonicalDaemonEndpoint: () => resolveCanonicalDaemonEndpoint,
   tryDispatchAction: () => tryDispatchAction
 });
@@ -27858,6 +27859,21 @@ async function resolveCanonicalDaemonEndpoint(options = {}) {
     autostart: options.autostart ?? true,
     cwd: options.cwd ?? bridgeDeps.cwd()
   });
+}
+async function reportConfigChanged(sessionName) {
+  try {
+    const daemon = await resolveCanonicalDaemonEndpoint({ autostart: false });
+    if (!daemon) return;
+    await deps.fetch(
+      `${daemon.baseUrl}/api/project/${encodeURIComponent(sessionName)}/config-changed`,
+      {
+        method: "POST",
+        headers: daemon.ownerToken ? { Authorization: `Bearer ${daemon.ownerToken}` } : {},
+        signal: timeoutSignal2(2e3)
+      }
+    );
+  } catch {
+  }
 }
 function cliBridgeFetch() {
   return deps.fetch;
@@ -106930,7 +106946,6 @@ function configDisableTeam(dir) {
 }
 async function config(targetDir, { json: json3, action, args } = {}) {
   const dir = resolve33(targetDir ?? ".");
-  if (await tryDispatchConfigAction(dir, { json: json3, action, args: args ?? [] })) return;
   const configContext = await resolveProjectConfigContext(dir);
   if (!configContext.configExists) {
     outputError(
@@ -106940,23 +106955,28 @@ async function config(targetDir, { json: json3, action, args } = {}) {
   }
   const configDir = configContext.configWriteRoot;
   switch (action) {
-    case "dump":
-      return dumpConfig(configDir, { json: json3 });
     case "set":
-      return setConfig(configDir, args ?? [], { json: json3 });
+      setConfig(configDir, args ?? [], { json: json3 });
+      break;
     case "add-pane":
-      return addPane(configDir, args ?? [], { json: json3 });
+      addPane(configDir, args ?? [], { json: json3 });
+      break;
     case "remove-pane":
-      return removePane(configDir, args ?? [], { json: json3 });
+      removePane(configDir, args ?? [], { json: json3 });
+      break;
     case "add-row":
-      return addRow(configDir, args ?? [], { json: json3 });
+      addRow(configDir, args ?? [], { json: json3 });
+      break;
     case "enable-team":
-      return enableTeam(configDir, args ?? [], { json: json3 });
+      enableTeam(configDir, args ?? [], { json: json3 });
+      break;
     case "disable-team":
-      return disableTeam(configDir, { json: json3 });
+      disableTeam(configDir, { json: json3 });
+      break;
     default:
       return dumpConfig(configDir, { json: json3 });
   }
+  await reportConfigChanged(configContext.sessionName);
 }
 function dumpConfig(dir, { json: json3 }) {
   const cfg = readConfigSafe(dir);
@@ -106967,96 +106987,11 @@ function dumpConfig(dir, { json: json3 }) {
     console.log(JSON.stringify(cfg, null, 2));
   }
 }
-function printConfigActionError(err) {
-  if (err instanceof CliActionInvocationError) {
-    outputError(err.message, err.code.toUpperCase());
-  }
-  throw err;
-}
 function coerceConfigValue(raw) {
   if (raw === "true") return true;
   if (raw === "false") return false;
   if (/^\d+$/.test(raw)) return parseInt(raw);
   return raw;
-}
-async function tryDispatchConfigAction(dir, { json: json3, action, args }) {
-  try {
-    if (action === "set") {
-      const [dotpath, ...rest] = args;
-      if (!dotpath || rest.length === 0) return false;
-      const value = coerceConfigValue(rest.join(" "));
-      const result2 = await tryDispatchAction("config.set", { path: dotpath, value }, { cwd: dir });
-      if (!result2) return false;
-      if (json3) console.log(JSON.stringify({ ok: true, path: dotpath, value }, null, 2));
-      else console.log(`Set ${dotpath} = ${JSON.stringify(value)}`);
-      return true;
-    }
-    if (action === "add-pane") {
-      const { row, title, command: command4, size } = parseNamedArgs(args);
-      if (row === void 0) return false;
-      const rowIndex = parseIndex(row);
-      if (rowIndex == null) return false;
-      const result2 = await tryDispatchAction(
-        "config.addPane",
-        { rowIndex, title, command: command4, size },
-        { cwd: dir }
-      );
-      if (!result2) return false;
-      const pane = { title, command: command4, size };
-      if (json3) console.log(JSON.stringify({ ok: true, row: rowIndex, pane }, null, 2));
-      else console.log(`Added pane "${title ?? "untitled"}" to row ${rowIndex}`);
-      return true;
-    }
-    if (action === "remove-pane") {
-      const { row, pane } = parseNamedArgs(args);
-      if (row === void 0 || pane === void 0) return false;
-      const rowIndex = parseIndex(row);
-      const paneIndex = parseIndex(pane);
-      if (rowIndex == null || paneIndex == null) return false;
-      const before = readConfigSafe(dir);
-      const removed = before?.rows[rowIndex]?.panes[paneIndex] ?? null;
-      const result2 = await tryDispatchAction(
-        "config.removePane",
-        { rowIndex, paneIndex },
-        { cwd: dir }
-      );
-      if (!result2) return false;
-      if (json3) {
-        console.log(JSON.stringify({ ok: true, row: rowIndex, pane: paneIndex, removed }, null, 2));
-      } else {
-        console.log(`Removed pane ${paneIndex} from row ${rowIndex}`);
-      }
-      return true;
-    }
-    if (action === "add-row") {
-      const { size } = parseNamedArgs(args);
-      const result2 = await tryDispatchAction("config.addRow", { size }, { cwd: dir });
-      if (!result2) return false;
-      const row = result2.config.rows.length - 1;
-      if (json3) console.log(JSON.stringify({ ok: true, row, size: size ?? null }, null, 2));
-      else console.log(`Added row ${row}${size ? ` (${size})` : ""}`);
-      return true;
-    }
-    if (action === "enable-team") {
-      const { name } = parseNamedArgs(args);
-      const result2 = await tryDispatchAction("config.enableTeam", { name }, { cwd: dir });
-      if (!result2) return false;
-      const teamName = result2.config.team?.name ?? name ?? result2.config.name ?? "my-team";
-      if (json3) console.log(JSON.stringify({ ok: true, team: result2.config.team }, null, 2));
-      else console.log(`Enabled agent team "${teamName}"`);
-      return true;
-    }
-    if (action === "disable-team") {
-      const result2 = await tryDispatchAction("config.disableTeam", {}, { cwd: dir });
-      if (!result2) return false;
-      if (json3) console.log(JSON.stringify({ ok: true, disabled: true }, null, 2));
-      else console.log("Disabled agent team");
-      return true;
-    }
-  } catch (err) {
-    printConfigActionError(err);
-  }
-  return false;
 }
 function setConfig(dir, args, { json: json3 }) {
   const [dotpath, ...rest] = args;
@@ -113367,6 +113302,10 @@ function createApp(options = {}) {
       const message2 = err instanceof Error ? err.message : String(err);
       return c.json({ error: "Failed to write workspace config", detail: message2 }, 500);
     }
+  });
+  app.post("/api/project/:name/config-changed", (c) => {
+    broadcastConfigChanged(c.req.param("name"));
+    return c.json({ ok: true });
   });
   const execFileAsync3 = promisify5(execFile17);
   app.post("/api/project/:name/restart", async (c) => {
