@@ -26,7 +26,7 @@ import { chooseUpgradeTmux } from "../../test-support/live-tmux.ts";
 import { serverAnswers } from "../lib/tmux-client-execution.ts";
 import { nativeCommands } from "../lib/tmux-server-features.ts";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
-import { createUpgradeIo } from "./io.ts";
+import { createUpgradeIo, endScratchServer } from "./io.ts";
 import { layoutGeometry } from "./layout.ts";
 import { finishUpgrade } from "./run.ts";
 
@@ -142,7 +142,8 @@ afterEach(() => {
       } catch {
         // Already gone.
       }
-  rmSync(dir, { recursive: true, force: true });
+  // A shell that is just ending can still write its history there.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 it.skipIf(!ready)(
@@ -662,6 +663,39 @@ for (const [signal, code] of [
     },
     LIVE_TIMEOUT_MS,
   );
+
+it.skipIf(!ready)(
+  "ends a trial's server that is not on its socket, and nothing else that names it",
+  async () => {
+    const at = join(shortFolder(), "s");
+    const start = (path: string) => {
+      const args = ["-f", "/dev/null", "new-session", "-d", "-s", "x", "sleep", "600"];
+      execFileSync(bundled, ["-S", path, ...args], { env, timeout: COMMAND_MS });
+      const format = ["display-message", "-p", "-t", "x", "#{pid}"];
+      return Number(execFileSync(bundled, ["-S", path, ...format], { env, encoding: "utf8" }));
+    };
+    const runs = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    const pid = start(at);
+    const neighbour = start(`${at}2`);
+    const reader = spawn("/bin/sh", ["-c", "sleep 600; :", at], { stdio: "ignore" });
+    onTestFinished(() => {
+      for (const left of [pid, neighbour, reader.pid!])
+        if (runs(left)) process.kill(left, "SIGKILL");
+    });
+    // As when a hangup ended the client that was starting it.
+    rmSync(at);
+    await endScratchServer(bundled, at);
+    await vi.waitFor(() => expect(runs(pid)).toBe(false), WAIT);
+    expect([runs(neighbour), runs(reader.pid!)]).toEqual([true, true]);
+  },
+  LIVE_TIMEOUT_MS,
+);
 
 it.skipIf(!ready)(
   "lets one upgrade of a server run at a time, also after one was killed",

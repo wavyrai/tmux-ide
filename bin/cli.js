@@ -119378,6 +119378,7 @@ __export(io_exports, {
   answerIsYes: () => answerIsYes,
   confirmAt: () => confirmAt,
   createUpgradeIo: () => createUpgradeIo,
+  endScratchServer: () => endScratchServer,
   executableFromLsof: () => executableFromLsof,
   killGuardArgs: () => killGuardArgs,
   killOutcome: () => killOutcome,
@@ -119590,6 +119591,42 @@ function processAlive4(pid) {
     return error.code === "EPERM";
   }
 }
+function processesOn(client, socket) {
+  const listing = execFileSync26("/bin/ps", ["-axww", "-o", "pid=,command="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 5e3
+  });
+  return listing.split("\n").flatMap((line) => {
+    const at = line.indexOf(socket);
+    const next = line[at + socket.length];
+    if (at < 0 || !(next === void 0 || /[\s)]/u.test(next))) return [];
+    const pid = Number.parseInt(line, 10);
+    return pid > 0 && sameFile2(processExecutable(pid), client) ? [pid] : [];
+  });
+}
+async function endScratchServer(client, socket) {
+  try {
+    tmux7(client, socket, ["kill-server"]);
+    return;
+  } catch {
+  }
+  try {
+    for (let tries = 0; tries < 20; tries += 1) {
+      const pids = processesOn(client, socket);
+      if (!pids.length) return;
+      for (const pid of pids) {
+        try {
+          process.kill(pid, tries < 10 ? "SIGTERM" : "SIGKILL");
+        } catch {
+        }
+      }
+      await new Promise((resolve48) => setTimeout(resolve48, 100));
+    }
+  } catch {
+  }
+}
 async function withScratchServer(client, prefix, work) {
   let exitCode = 0;
   const handlers = Object.keys(SIGNALS).filter((signal) => process.listenerCount(signal) === 0).map((signal) => [signal, () => void (exitCode ||= SIGNALS[signal])]);
@@ -119604,10 +119641,7 @@ async function withScratchServer(client, prefix, work) {
   try {
     return await work({ folder, socket, checkpoint });
   } finally {
-    try {
-      tmux7(client, socket, ["kill-server"]);
-    } catch {
-    }
+    await endScratchServer(client, socket);
     rmSync10(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     await turn();
     for (const [signal, handler] of handlers) process.off(signal, handler);

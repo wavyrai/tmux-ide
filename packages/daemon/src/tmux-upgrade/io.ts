@@ -334,6 +334,54 @@ function processAlive(pid: number): boolean {
   }
 }
 
+/** The processes of this tmux that name exactly this socket. */
+function processesOn(client: string, socket: string): number[] {
+  const listing = execFileSync("/bin/ps", ["-axww", "-o", "pid=,command="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 5000,
+  });
+  return listing.split("\n").flatMap((line) => {
+    // A server shows the command that started it, or "tmux: server (SOCKET)".
+    const at = line.indexOf(socket);
+    const next = line[at + socket.length];
+    if (at < 0 || !(next === undefined || /[\s)]/u.test(next))) return [];
+    const pid = Number.parseInt(line, 10);
+    return pid > 0 && sameFile(processExecutable(pid), client) ? [pid] : [];
+  });
+}
+
+/**
+ * Ends the server of a socket that only this process knows. A hangup reaches the
+ * whole process group, so it can end the client that starts the server while the
+ * server itself is not on its socket yet. Then it is found by its process (#1138).
+ */
+export async function endScratchServer(client: string, socket: string): Promise<void> {
+  try {
+    tmux(client, socket, ["kill-server"]);
+    return;
+  } catch {
+    // Never started, already gone, or not on its socket.
+  }
+  try {
+    for (let tries = 0; tries < 20; tries += 1) {
+      const pids = processesOn(client, socket);
+      if (!pids.length) return;
+      for (const pid of pids) {
+        try {
+          process.kill(pid, tries < 10 ? "SIGTERM" : "SIGKILL");
+        } catch {
+          // It just ended.
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  } catch {
+    // No process list: its panes end after ten minutes, and it with them.
+  }
+}
+
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
 
 /**
@@ -367,11 +415,7 @@ async function withScratchServer<T>(
   try {
     return await work({ folder, socket, checkpoint });
   } finally {
-    try {
-      tmux(client, socket, ["kill-server"]);
-    } catch {
-      // Never started, or already gone.
-    }
+    await endScratchServer(client, socket);
     rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     await turn();
     for (const [signal, handler] of handlers) process.off(signal, handler);
