@@ -45596,6 +45596,61 @@ var init_registered_window_guard = __esm({
   }
 });
 
+// packages/daemon/src/terminal/mirror/silence-guard.ts
+var SILENCE_MS, SILENCE_MAX_COMMANDS, SilenceGuard;
+var init_silence_guard = __esm({
+  "packages/daemon/src/terminal/mirror/silence-guard.ts"() {
+    "use strict";
+    init_log();
+    SILENCE_MS = 1e3;
+    SILENCE_MAX_COMMANDS = 5;
+    SilenceGuard = class {
+      constructor(options) {
+        this.options = options;
+      }
+      options;
+      timer = null;
+      bytes = 0;
+      asked = 0;
+      stopped = false;
+      commandWritten() {
+        if (!this.timer) this.start();
+      }
+      stop() {
+        this.stopped = true;
+        if (this.timer) clearTimeout(this.timer);
+        this.timer = null;
+      }
+      start() {
+        if (this.stopped) return;
+        const bytes2 = this.options.receivedBytes();
+        if (bytes2 !== this.bytes) this.asked = 0;
+        this.bytes = bytes2;
+        this.schedule();
+      }
+      schedule() {
+        if (this.stopped || this.asked >= SILENCE_MAX_COMMANDS) return;
+        this.timer = setTimeout(() => this.check(), SILENCE_MS * 2 ** this.asked);
+        this.timer.unref?.();
+      }
+      check() {
+        this.timer = null;
+        const unanswered = this.options.unanswered();
+        if (unanswered === 0) return;
+        if (this.options.receivedBytes() !== this.bytes) return this.start();
+        this.asked += 1;
+        this.schedule();
+        if (this.asked === 1)
+          logger.info("terminal-mirror", "tmux fell silent; sending a command to wake it", {
+            session: this.options.session,
+            unanswered
+          });
+        this.options.ask();
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/mirror/control-channel.ts
 import { spawn as spawn7 } from "node:child_process";
 import { randomBytes as randomBytes4 } from "node:crypto";
@@ -45662,6 +45717,7 @@ var init_control_channel = __esm({
     init_native_operation_reply();
     init_control2();
     init_drain_watch();
+    init_silence_guard();
     NATIVE_VIEWER_PRIMITIVES = /* @__PURE__ */ new Set([
       "send-keys",
       "capture-pane",
@@ -46437,6 +46493,7 @@ var init_control_channel = __esm({
       proc = null;
       core;
       opts;
+      silence;
       exited = false;
       viewerIdentity = null;
       viewerRetired = false;
@@ -46469,6 +46526,16 @@ var init_control_channel = __esm({
           },
           opts.nowMicros
         );
+        this.silence = new SilenceGuard({
+          session: opts.session,
+          receivedBytes: () => this.core.receivedBytes,
+          unanswered: () => this.core.pendingCount,
+          ask: () => this.send("display-message -p ''")
+        });
+      }
+      write(stdin, text2) {
+        stdin.write(text2);
+        this.silence.commandWritten();
       }
       start() {
         if (this.proc || this.exited)
@@ -46656,7 +46723,7 @@ var init_control_channel = __esm({
           return false;
         this.viewerPending++;
         try {
-          proc.stdin.write(command4 + "\n");
+          this.write(proc.stdin, command4 + "\n");
         } catch {
           this.core.fail("Native viewer write failed");
           this.retireNativeViewer();
@@ -46668,7 +46735,7 @@ var init_control_channel = __esm({
         if (!proc?.stdin?.writable) return Promise.reject(new Error("control channel not running"));
         return new Promise((resolve47, reject4) => {
           this.core.push({ kind: "promise", resolve: resolve47, reject: reject4, lines: [] });
-          proc.stdin.write(`${cmd}
+          this.write(proc.stdin, `${cmd}
 `);
         });
       }
@@ -46679,7 +46746,7 @@ var init_control_channel = __esm({
           return;
         }
         this.core.push({ kind: "inline", onReply, lines: [] });
-        proc.stdin.write(`${cmd}
+        this.write(proc.stdin, `${cmd}
 `);
       }
       commandBoundedInline(cmd, limits, onReply) {
@@ -46688,7 +46755,7 @@ var init_control_channel = __esm({
           onReply({ ok: false, lines: [] });
           return;
         }
-        proc.stdin.write(`${cmd}
+        this.write(proc.stdin, `${cmd}
 `);
       }
       commandListInline(cmd, replyCount, resultIndex, onReply) {
@@ -46702,7 +46769,7 @@ var init_control_channel = __esm({
           return;
         }
         this.core.pushCommandList(replyCount, resultIndex, onReply);
-        proc.stdin.write(`${cmd}
+        this.write(proc.stdin, `${cmd}
 `);
       }
       commandListBoundedInline(cmd, count, index, limits, onReply, firstIndex = index) {
@@ -46711,7 +46778,7 @@ var init_control_channel = __esm({
           onReply({ ok: false, lines: [] });
           return;
         }
-        proc.stdin.write(`${cmd}
+        this.write(proc.stdin, `${cmd}
 `);
       }
       commandListTextInline(cmd, count, index, limits, onReply, firstIndex = index) {
@@ -46747,7 +46814,7 @@ var init_control_channel = __esm({
             }
           }
         });
-        proc.stdin.write(`${cmd}
+        this.write(proc.stdin, `${cmd}
 display-message -p -l ${text2.marker}
 `);
       }
@@ -46854,7 +46921,7 @@ display-message -p -l ${text2.marker}
         const proc = this.proc;
         if (!proc?.stdin?.writable) return;
         this.core.push({ kind: "discard", ...onReply ? { onReply } : {} });
-        proc.stdin.write(`${cmd}
+        this.write(proc.stdin, `${cmd}
 `);
       }
       receivedBytes() {
@@ -46872,6 +46939,7 @@ display-message -p -l ${text2.marker}
        * signals are a fallback, never the first move (wedged-server hazard).
        */
       async dispose() {
+        this.silence.stop();
         this.retireNativeViewer();
         const collectorOwner = this.atomicCollectorOwner;
         if (collectorOwner?.timer) clearTimeout(collectorOwner.timer);
@@ -46902,6 +46970,7 @@ display-message -p -l ${text2.marker}
       noteExit(reason) {
         if (this.exited) return;
         this.exited = true;
+        this.silence.stop();
         this.retireNativeViewer();
         this.guardedStart?.reject(new Error(reason ?? "Control channel exited before guarded attach"));
         this.opts.handlers.onExit(reason);
