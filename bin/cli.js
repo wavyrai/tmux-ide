@@ -26,9 +26,9 @@ var __commonJS = (cb, mod) => function __require2() {
     throw mod = 0, e;
   }
 };
-var __export = (target, all2) => {
+var __export = (target2, all2) => {
   for (var name in all2)
-    __defProp(target, name, { get: all2[name], enumerable: true });
+    __defProp(target2, name, { get: all2[name], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -38,12 +38,12 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+var __toESM = (mod, isNodeMode, target2) => (target2 = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
   // If the importer is in node compatibility mode or this is not an ESM
   // file that has been converted to a CommonJS file using a Babel-
   // compatible transform (i.e. "__esModule" has not been set), then set
   // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target2, "default", { value: mod, enumerable: true }) : target2,
   mod
 ));
 
@@ -163,7 +163,7 @@ function runTmuxBinaryAsync(executable, args, options = {}) {
   if (DEBUG || globalThis.__tmuxIdeVerbose) {
     console.error(`  [tmux] ${args.join(" ")}`);
   }
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     execFile(
       executable,
       args,
@@ -175,7 +175,7 @@ function runTmuxBinaryAsync(executable, args, options = {}) {
       },
       (error, stdout) => {
         if (error) reject4(classifyTmuxError(error));
-        else resolve47(stdout);
+        else resolve48(stdout);
       }
     );
   });
@@ -291,7 +291,7 @@ function killSession(session) {
     throw error;
   }
 }
-function createDetachedSession(session, cwd, { cols, lines } = {}) {
+function createDetachedSession(session, cwd, { cols, lines: lines2 } = {}) {
   const paneId = runTmux(
     [
       "new-session",
@@ -306,7 +306,7 @@ function createDetachedSession(session, cwd, { cols, lines } = {}) {
       "-x",
       String(cols ?? 200),
       "-y",
-      String(lines ?? 50),
+      String(lines2 ?? 50),
       `exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' "\${SHELL:-/bin/sh}" -l`
     ],
     { encoding: "utf-8" }
@@ -405,8 +405,8 @@ function capturePane(targetPane, options = {}) {
   }
   return runTmux(args, { encoding: "utf-8" }).replace(/\n+$/, "");
 }
-function captureRecent(targetPane, lines = 50) {
-  return capturePane(targetPane, { lines });
+function captureRecent(targetPane, lines2 = 50) {
+  return capturePane(targetPane, { lines: lines2 });
 }
 function getPaneCurrentCommand(targetPane) {
   return runTmux(["display-message", "-p", "-t", targetPane, "#{pane_current_command}"], {
@@ -495,12 +495,12 @@ var init_monitor = __esm({
 });
 
 // packages/tmux-bridge/src/targeting.ts
-function resolveTarget(panes, target, session) {
-  switch (target.kind) {
+function resolveTarget(panes, target2, session) {
+  switch (target2.kind) {
     case "byId": {
-      if (target.id.startsWith("%")) {
+      if (target2.id.startsWith("%")) {
         return {
-          target: target.id,
+          target: target2.id,
           pane: panes[0] ?? {
             index: -1,
             title: void 0,
@@ -510,30 +510,30 @@ function resolveTarget(panes, target, session) {
           }
         };
       }
-      const numeric = Number.parseInt(target.id, 10);
+      const numeric = Number.parseInt(target2.id, 10);
       if (!Number.isFinite(numeric)) {
-        throw new Error(`Invalid pane id: ${target.id}`);
+        throw new Error(`Invalid pane id: ${target2.id}`);
       }
       const found = panes.find((p) => p.index === numeric);
       if (!found) {
-        throw new Error(`Pane not found by id: ${target.id}`);
+        throw new Error(`Pane not found by id: ${target2.id}`);
       }
       return { target: paneTarget(session, found.index), pane: found };
     }
     case "byIndex": {
-      const found = panes.find((p) => p.index === target.index);
+      const found = panes.find((p) => p.index === target2.index);
       if (!found) {
-        throw new Error(`Pane not found by index: ${target.index}`);
+        throw new Error(`Pane not found by index: ${target2.index}`);
       }
       return { target: paneTarget(session, found.index), pane: found };
     }
     case "byTitle": {
-      const matches = panes.filter((p) => p.title === target.title);
+      const matches = panes.filter((p) => p.title === target2.title);
       if (matches.length === 0) {
-        throw new Error(`Pane not found by title: ${target.title}`);
+        throw new Error(`Pane not found by title: ${target2.title}`);
       }
       if (matches.length > 1) {
-        throw new Error(`Ambiguous pane title "${target.title}" matches ${matches.length} panes`);
+        throw new Error(`Ambiguous pane title "${target2.title}" matches ${matches.length} panes`);
       }
       return {
         target: paneTarget(session, matches[0].index),
@@ -542,7 +542,7 @@ function resolveTarget(panes, target, session) {
     }
     case "byRole":
       throw new Error(
-        `byRole targets must be resolved at the daemon layer before reaching the bridge (got role="${target.role}")`
+        `byRole targets must be resolved at the daemon layer before reaching the bridge (got role="${target2.role}")`
       );
   }
 }
@@ -810,8 +810,8 @@ function pathIdentity(path2) {
 function isInsideOrEqual(path2, parent, identity4 = pathIdentity) {
   const child = identity4(path2);
   const root = identity4(parent);
-  const offset = relative(root, child);
-  return offset === "" || !offset.startsWith(`..${sep}`) && offset !== "..";
+  const offset2 = relative(root, child);
+  return offset2 === "" || !offset2.startsWith(`..${sep}`) && offset2 !== "..";
 }
 function runtimeMode(env) {
   const raw = nonEmpty(env, RUNTIME_MODE_ENV) ?? "production";
@@ -1344,11 +1344,11 @@ function developmentTreeHash(root, omitManifest = false) {
     const info = lstatSync6(path2);
     const name = relative2(root, path2);
     if (info.isSymbolicLink()) {
-      const target = readlinkSync(path2);
+      const target2 = readlinkSync(path2);
       const actual = realpathSync5(path2);
       if (actual !== root && !actual.startsWith(`${root}${sep2}`))
         throw new Error("Development artifact symlink escapes generation");
-      digest3.update(JSON.stringify([name, "link", target]));
+      digest3.update(JSON.stringify([name, "link", target2]));
       return;
     }
     if (info.isDirectory()) {
@@ -1935,7 +1935,7 @@ async function acquirePrivateOperationLock(lock, waitMs) {
       if (Date.now() >= deadline)
         throw new Error("timed out waiting for another private operation");
       await new Promise(
-        (resolve47) => setTimeout(resolve47, Math.min(50, Math.max(0, deadline - Date.now())))
+        (resolve48) => setTimeout(resolve48, Math.min(50, Math.max(0, deadline - Date.now())))
       );
     }
   } catch (error) {
@@ -2616,10 +2616,10 @@ function normalizeStates(m) {
   const confidence = m.confidence === "tuned" ? "tuned" : "conservative";
   return { id: m.id, commands: m.commands, states: states2, confidence };
 }
-function warnOnce(path2, reason2) {
+function warnOnce(path2, reason3) {
   if (warned.has(path2)) return;
   warned.add(path2);
-  process.stderr.write(`tmux-ide: skipping agent-detection override ${path2}: ${reason2}
+  process.stderr.write(`tmux-ide: skipping agent-detection override ${path2}: ${reason3}
 `);
 }
 function readPackManifests(dir = overrideDir()) {
@@ -5531,7 +5531,7 @@ var init_issue_error = __esm({
       TerminalIssueErrorCodeSchemaZ
     ))();
     RendererSafeIssueReasonSchemaZ = /* @__PURE__ */ (() => z31.string().min(1).max(240).refine(
-      (reason2) => !/(?:authorization|bearer\s+|owner.?token|redemptionticket|ps[12]_|ta1_)/iu.test(reason2),
+      (reason3) => !/(?:authorization|bearer\s+|owner.?token|redemptionticket|ps[12]_|ta1_)/iu.test(reason3),
       "issue error reason must be credential-redacted"
     ))();
     TerminalIssueErrorSchemaZ = /* @__PURE__ */ (() => z31.object({
@@ -6211,8 +6211,8 @@ var init_interaction_receipts = __esm({
                 message: "Successor must match the observed window, axis and boundary"
               });
           }
-          const target = receipt.proof.target;
-          if (receipt.target.kind !== "window-link" || JSON.stringify(target.window) !== JSON.stringify(receipt.target.target) || target.layoutId !== receipt.summary.layoutId || target.splitId !== receipt.summary.splitId || target.boundary !== receipt.summary.boundary)
+          const target2 = receipt.proof.target;
+          if (receipt.target.kind !== "window-link" || JSON.stringify(target2.window) !== JSON.stringify(receipt.target.target) || target2.layoutId !== receipt.summary.layoutId || target2.splitId !== receipt.summary.splitId || target2.boundary !== receipt.summary.boundary)
             context.addIssue({
               code: "custom",
               path: ["proof", "target"],
@@ -9815,8 +9815,8 @@ function deepFreeze(value) {
   for (const child of Object.values(value)) deepFreeze(child);
   return Object.freeze(value);
 }
-function cloneFocusTarget(target) {
-  return { ...target };
+function cloneFocusTarget(target2) {
+  return { ...target2 };
 }
 function cloneOverlay(overlay) {
   return { ...overlay, focusReturnTarget: cloneFocusTarget(overlay.focusReturnTarget) };
@@ -11521,8 +11521,8 @@ function widgetMarkerDigest(id2, payload) {
 function bytesToBinaryString(bytes2) {
   const CHUNK = 8192;
   let out = "";
-  for (let offset = 0; offset < bytes2.length; offset += CHUNK) {
-    out += String.fromCharCode(...bytes2.subarray(offset, offset + CHUNK));
+  for (let offset2 = 0; offset2 < bytes2.length; offset2 += CHUNK) {
+    out += String.fromCharCode(...bytes2.subarray(offset2, offset2 + CHUNK));
   }
   return out;
 }
@@ -11577,15 +11577,15 @@ function decodeWidgetMarkerLine(line) {
   }
 }
 function detectWidgetMarkerFromReplicaRows(rows) {
-  const lines = [];
+  const lines2 = [];
   for (const row of rows) {
     let text2 = "";
     for (const cell of row.cells) text2 += cell?.grapheme ?? "";
-    if (row.wrapped && lines.length > 0) lines[lines.length - 1] += text2;
-    else lines.push(text2);
+    if (row.wrapped && lines2.length > 0) lines2[lines2.length - 1] += text2;
+    else lines2.push(text2);
   }
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const decoded = decodeWidgetMarkerLine(lines[index]);
+  for (let index = lines2.length - 1; index >= 0; index -= 1) {
+    const decoded = decodeWidgetMarkerLine(lines2[index]);
     if (decoded) return { id: decoded.id, args: decoded.args, lineIndex: index };
   }
   return null;
@@ -12224,12 +12224,12 @@ var init_visual_theme_presets = __esm({
         const readable = (hex, surface) => {
           const candidate = color3(hex);
           const backdrop = color3(surface);
-          const target = readableForeground(backdrop, color3("#000000"), color3("#ffffff"));
+          const target2 = readableForeground(backdrop, color3("#000000"), color3("#ffffff"));
           for (let step = 0; step <= 20; step++) {
-            const adjusted = mixSrgbColors(candidate, target, step / 20);
+            const adjusted = mixSrgbColors(candidate, target2, step / 20);
             if (contrastRatio(adjusted, backdrop) >= 4.5) return adjusted;
           }
-          return target;
+          return target2;
         };
         const appearance = background.red + background.green + background.blue > 450 ? "light" : "dark";
         return {
@@ -13615,14 +13615,14 @@ function parseChecksumManifest(bytes2, expected) {
     throw new Error(`checksum manifest exceeds ${MAX_CHECKSUM_MANIFEST_BYTES} bytes`);
   }
   const text2 = new TextDecoder("utf-8", { fatal: true }).decode(bytes2);
-  const lines = text2.trimEnd().split(/\r?\n/u);
-  if (lines.length !== 5) throw new Error("checksum manifest must contain exactly five lines");
+  const lines2 = text2.trimEnd().split(/\r?\n/u);
+  if (lines2.length !== 5) throw new Error("checksum manifest must contain exactly five lines");
   const asset = releaseAssetName(expected.tag);
   const binary = asset.slice(0, -3);
-  const compressedSha256 = parseChecksumLine(lines[0], asset, "compressed artifact");
-  const binarySha256 = parseChecksumLine(lines[1], binary, "executable");
+  const compressedSha256 = parseChecksumLine(lines2[0], asset, "compressed artifact");
+  const binarySha256 = parseChecksumLine(lines2[1], binary, "executable");
   const fields = /* @__PURE__ */ new Map();
-  for (const line of lines.slice(2)) {
+  for (const line of lines2.slice(2)) {
     const match = /^(version|platform|commit) ([^\s]+)$/u.exec(line);
     if (!match || fields.has(match[1])) throw new Error("checksum manifest metadata is invalid");
     fields.set(match[1], match[2]);
@@ -13749,7 +13749,7 @@ async function readWithRetries(fetchImpl, url, maxBytes, policy, log) {
       }
       const message2 = error instanceof Error ? error.message : String(error);
       log(`download attempt ${attempt}/${policy.maxAttempts} failed (${message2}); retrying`);
-      await new Promise((resolve47) => setTimeout(resolve47, delayMs));
+      await new Promise((resolve48) => setTimeout(resolve48, delayMs));
     }
   }
 }
@@ -14071,10 +14071,10 @@ var init_errors2 = __esm({
     };
     DaemonStartupError = class extends IdeError {
       reason;
-      constructor(message2, reason2, { cause } = {}) {
-        super(message2, { code: `DAEMON_${reason2.toUpperCase()}`, exitCode: 1, cause });
+      constructor(message2, reason3, { cause } = {}) {
+        super(message2, { code: `DAEMON_${reason3.toUpperCase()}`, exitCode: 1, cause });
         this.name = "DaemonStartupError";
-        this.reason = reason2;
+        this.reason = reason3;
       }
     };
     DaemonShutdownError = class extends IdeError {
@@ -15431,9 +15431,9 @@ function resolveSource(kind, name, roots) {
 }
 async function settleBefore(promise, deadline) {
   let timer;
-  const late = new Promise((resolve47) => {
+  const late = new Promise((resolve48) => {
     timer = setTimeout(
-      () => resolve47({ status: "late", value: void 0 }),
+      () => resolve48({ status: "late", value: void 0 }),
       Math.max(0, deadline - performance.now())
     );
   });
@@ -15691,7 +15691,7 @@ var init_lua_state = __esm({
               } else if (result2.resultCount > 0) {
                 throw new Error(FOREIGN_YIELD_MESSAGE);
               } else {
-                await new Promise((resolve47) => setImmediate(resolve47));
+                await new Promise((resolve48) => setImmediate(resolve48));
                 if (performance.now() > wallDeadline) throw new Error(WALL_CLOCK_MESSAGE);
               }
               continue;
@@ -15806,11 +15806,11 @@ import { createInterface } from "node:readline";
 function writeEventLine(fd, event) {
   const buffer = Buffer.from(`${JSON.stringify(event)}
 `, "utf8");
-  let offset = 0;
+  let offset2 = 0;
   let spins = 0;
-  while (offset < buffer.length) {
+  while (offset2 < buffer.length) {
     try {
-      offset += writeSync2(fd, buffer, offset, buffer.length - offset);
+      offset2 += writeSync2(fd, buffer, offset2, buffer.length - offset2);
     } catch (error) {
       const code2 = error.code;
       if (code2 === "EAGAIN" && spins < 2e3) {
@@ -15832,13 +15832,13 @@ async function runPluginHost() {
     () => emit({ type: "heartbeat", seq: ++seq }),
     HEARTBEAT_INTERVAL_MS
   );
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const lines2 = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const finish = () => {
     clearInterval(heartbeat);
     host.shutdown();
     process.exit(0);
   };
-  lines.on("line", (line) => {
+  lines2.on("line", (line) => {
     if (line.length === 0 || line.length > MAX_PROTOCOL_LINE_BYTES) return;
     let raw;
     try {
@@ -15854,7 +15854,7 @@ async function runPluginHost() {
     }
     void host.handle(parsed.data);
   });
-  lines.on("close", finish);
+  lines2.on("close", finish);
 }
 var HEARTBEAT_INTERVAL_MS, EVENT_FD, LOAD_QUEUE, sleeper, PluginHost;
 var init_main = __esm({
@@ -15939,8 +15939,8 @@ var init_main = __esm({
       /** Ask the daemon to run a host function for `plugin`; resolves with its JSON result. */
       #call(plugin, method, args, origin) {
         const id2 = randomUUID3();
-        return new Promise((resolve47, reject4) => {
-          this.#calls.set(id2, { resolve: resolve47, reject: reject4 });
+        return new Promise((resolve48, reject4) => {
+          this.#calls.set(id2, { resolve: resolve48, reject: reject4 });
           this.#emit({
             type: "call",
             id: id2,
@@ -15972,8 +15972,8 @@ var init_main = __esm({
             if (!spec.contentHash || hashPluginDirectory(spec.includeRoots[0]) !== spec.contentHash)
               throw new Error("E_DENIED: the plugin changed since it was consented to; consent again");
           }
-          const size = statSync5(spec.entry).size;
-          if (size > MAX_SOURCE_BYTES) throw new Error(`E_INVALID: ${spec.entry} is larger than 1 MiB`);
+          const size2 = statSync5(spec.entry).size;
+          if (size2 > MAX_SOURCE_BYTES) throw new Error(`E_INVALID: ${spec.entry} is larger than 1 MiB`);
           const source = readFileSync11(spec.entry, "utf8");
           const state = await this.#createState(spec);
           this.#states.set(spec.name, state);
@@ -17054,12 +17054,12 @@ function describeSubtree(entries, rootPid, limit = 8) {
   }
   return seen;
 }
-function readProcessTable() {
+function readProcessTable(limits = { timeout: 2e3 }) {
   try {
     const raw = execFileSync6("ps", ["-axo", "pid=,ppid=,command="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2e3
+      ...limits
     });
     return parsePsOutput(raw);
   } catch {
@@ -17067,7 +17067,7 @@ function readProcessTable() {
   }
 }
 function readProcessTableAsync(signal) {
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     execFile3(
       "ps",
       ["-axo", "pid=,ppid=,command="],
@@ -17076,7 +17076,7 @@ function readProcessTableAsync(signal) {
         timeout: 2e3,
         signal
       },
-      (error, stdout) => resolve47(error ? [] : parsePsOutput(stdout))
+      (error, stdout) => resolve48(error ? [] : parsePsOutput(stdout))
     );
   });
 }
@@ -17229,8 +17229,8 @@ function prepareCanonicalDaemonRoot(root, expected) {
     if (descriptor !== void 0) closeSync5(descriptor);
   }
 }
-function invalidState(reason2, detail, ownerPid = null, observed = null) {
-  return { status: "invalid", reason: reason2, detail, ownerPid, observation: observed };
+function invalidState(reason3, detail, ownerPid = null, observed = null) {
+  return { status: "invalid", reason: reason3, detail, ownerPid, observation: observed };
 }
 function ownerPidFromRaw(raw) {
   if (!raw || typeof raw !== "object" || !("pid" in raw)) return null;
@@ -17675,8 +17675,8 @@ function prepareCanonicalDaemonInfoForBootstrap() {
   const path2 = getCanonicalDaemonInfoPath();
   const root = dirname16(path2);
   let descriptor;
-  const blocked = (reason2, detail) => ({
-    ...invalidState(reason2, `${path2}: permission recovery refused: ${detail}`),
+  const blocked = (reason3, detail) => ({
+    ...invalidState(reason3, `${path2}: permission recovery refused: ${detail}`),
     recoveryDetail: detail
   });
   try {
@@ -17713,8 +17713,8 @@ function prepareCanonicalDaemonInfoForBootstrap() {
     const unchanged = () => {
       const current = lstatSync10(path2);
       const currentParent = lstatSync10(root);
-      const pinned = fstatSync5(descriptor);
-      return current.isFile() && pinned.isFile() && currentParent.isDirectory() && sameObservation(observation(file), observation(current)) && sameObservation(observation(file), observation(pinned)) && sameFileIdentity(parent, currentParent) && current.uid === process.getuid() && pinned.uid === process.getuid() && currentParent.uid === process.getuid() && current.nlink === 1 && pinned.nlink === 1 && (current.mode & 18) === 0 && (pinned.mode & 18) === 0 && (currentParent.mode & 63) === 0;
+      const pinned2 = fstatSync5(descriptor);
+      return current.isFile() && pinned2.isFile() && currentParent.isDirectory() && sameObservation(observation(file), observation(current)) && sameObservation(observation(file), observation(pinned2)) && sameFileIdentity(parent, currentParent) && current.uid === process.getuid() && pinned2.uid === process.getuid() && currentParent.uid === process.getuid() && current.nlink === 1 && pinned2.nlink === 1 && (current.mode & 18) === 0 && (pinned2.mode & 18) === 0 && (currentParent.mode & 63) === 0;
     };
     if (!sameFileIdentity(file, opened) || !unchanged())
       return blocked(
@@ -18022,27 +18022,27 @@ function stripAnsi(input) {
   return input.replace(ANSI, "");
 }
 function parseSnapshot(raw, opts = {}) {
-  const lines = opts.lines ?? DEFAULT_LINES;
+  const lines2 = opts.lines ?? DEFAULT_LINES;
   const text2 = stripAnsi(raw ?? "");
   const nonEmpty2 = text2.split("\n").map((line) => line.replace(/\s+$/, "")).filter((line) => line.length > 0);
-  const bottomNonEmpty = lines > 0 ? nonEmpty2.slice(-lines) : [];
+  const bottomNonEmpty = lines2 > 0 ? nonEmpty2.slice(-lines2) : [];
   return { bottomNonEmpty, text: text2, raw: raw ?? "" };
 }
-function readPaneSnapshot(target, opts = {}) {
-  const lines = opts.lines ?? DEFAULT_LINES;
-  const daemon = /^%(?:0|[1-9][0-9]*)$/u.test(target) ? readCanonicalDaemonInfo() : null;
-  const marker = daemon?.authToken !== null && daemon?.authToken !== void 0 ? createAuthenticatedInternalReadOperation(target, {
+function readPaneSnapshot(target2, opts = {}) {
+  const lines2 = opts.lines ?? DEFAULT_LINES;
+  const daemon = /^%(?:0|[1-9][0-9]*)$/u.test(target2) ? readCanonicalDaemonInfo() : null;
+  const marker = daemon?.authToken !== null && daemon?.authToken !== void 0 ? createAuthenticatedInternalReadOperation(target2, {
     daemonInstanceId: daemon.instanceId,
     ownerToken: daemon.authToken
   }) : null;
   try {
-    const captureArgs = ["capture-pane", "-t", target, "-p", "-J", "-S", `-${lines}`];
+    const captureArgs = ["capture-pane", "-t", target2, "-p", "-J", "-S", `-${lines2}`];
     const raw = runTmux(
       marker ? [
         "set-option",
         "-p",
         "-t",
-        target,
+        target2,
         INTERNAL_READ_OPERATION_OPTION,
         marker,
         ";",
@@ -18050,11 +18050,11 @@ function readPaneSnapshot(target, opts = {}) {
       ] : captureArgs,
       { encoding: "utf-8" }
     );
-    return parseSnapshot(raw, { lines });
+    return parseSnapshot(raw, { lines: lines2 });
   } catch {
     if (marker) {
       try {
-        runTmux(["set-option", "-pu", "-t", target, INTERNAL_READ_OPERATION_OPTION]);
+        runTmux(["set-option", "-pu", "-t", target2, INTERNAL_READ_OPERATION_OPTION]);
       } catch {
       }
     }
@@ -18135,7 +18135,7 @@ function listTeamSessions(tracker, opts = {}) {
   ]);
   if (!raw) return [];
   const panesBySession = collectPanes();
-  const processTable = readProcessTable();
+  const processTable3 = readProcessTable();
   return raw.split("\n").filter(Boolean).filter((line) => isListableSession(line.split("	")[0] ?? "")).map((line) => {
     const [name = "", attached = "", windows = "0", id2] = line.split("	");
     const panes = excludeSidebarPanes(panesBySession.get(name) ?? []);
@@ -18146,7 +18146,7 @@ function listTeamSessions(tracker, opts = {}) {
       const manifest = resolveAgentCommand(
         pane.cmd,
         pane.pid,
-        processTable,
+        processTable3,
         { hint: pane.hint }
       ).manifest;
       const resolution = resolveAgentStatus({
@@ -18346,7 +18346,7 @@ function groupSessions(projectsIn, sessionsIn, sessionCwd) {
     }
   }
   const registered = projects.slice().sort((a, b) => a.name.localeCompare(b.name)).map((p) => {
-    const own = buckets.get(p.name) ?? [];
+    const own2 = buckets.get(p.name) ?? [];
     return {
       name: p.name,
       dir: p.dir,
@@ -18356,9 +18356,9 @@ function groupSessions(projectsIn, sessionsIn, sessionCwd) {
       configPath: p.configPath ?? null,
       gitBranch: p.gitBranch ?? null,
       registered: true,
-      running: own.length > 0,
-      status: rollupStatus(own.map((s) => s.status)),
-      sessions: own
+      running: own2.length > 0,
+      status: rollupStatus(own2.map((s) => s.status)),
+      sessions: own2
     };
   });
   const adhoc = sessions.filter((s) => !matched.has(s)).map((s) => ({
@@ -18525,9 +18525,9 @@ function appendEvents(events, now = () => (/* @__PURE__ */ new Date()).toISOStri
       renameSync9(path2, `${path2}.1`);
     }
     const ts = now();
-    const lines = events.map((e) => `${JSON.stringify({ ts, ...e })}
+    const lines2 = events.map((e) => `${JSON.stringify({ ts, ...e })}
 `).join("");
-    appendFileSync(path2, lines);
+    appendFileSync(path2, lines2);
   } catch {
   }
 }
@@ -18573,8 +18573,8 @@ function sessionTarget(run, name) {
     throw new IdeError(`No tmux session is named "${name}".`, { code: "SESSION_NOT_FOUND" });
   return `${line.slice(0, line.indexOf(" "))}:`;
 }
-function adoptMarkArgv(target) {
-  return ["set-option", "-t", target, ADOPTED_OPTION, "1"];
+function adoptMarkArgv(target2) {
+  return ["set-option", "-t", target2, ADOPTED_OPTION, "1"];
 }
 function updaterProbeArgv() {
   return ["has-session", "-t", `=${UPDATER_SESSION}`];
@@ -18663,10 +18663,10 @@ function updaterPanes(run) {
 }
 function awaitUpdaterRecord(run, spawn18 = updaterSpawnArgv(), limitMs = 3e3) {
   const deadline = Date.now() + limitMs;
-  const pause = new Int32Array(new SharedArrayBuffer(4));
+  const pause3 = new Int32Array(new SharedArrayBuffer(4));
   while (updaterPanes(run).some((pane) => !pane.recorded && !pane.start.includes(spawn18.at(-1)))) {
     if (Date.now() >= deadline) return;
-    Atomics.wait(pause, 0, 0, 50);
+    Atomics.wait(pause3, 0, 0, 50);
   }
 }
 function replaceOtherUpdater(run, version, spawn18 = updaterSpawnArgv()) {
@@ -18704,10 +18704,10 @@ var init_chrome_updater_owner = __esm({
     NO_UPDATER_SESSION = `#{==:#{S:#{==:#{session_name},${UPDATER_SESSION}}},#{S:0}}`;
     command2 = (argv) => argv.map(shellEscape).join(" ");
     commands = (...list) => list.join(" ; ");
-    when = (condition, body, target) => [
+    when = (condition, body, target2) => [
       "if-shell",
       "-F",
-      ...target ? ["-t", target] : [],
+      ...target2 ? ["-t", target2] : [],
       condition,
       body
     ];
@@ -18715,24 +18715,24 @@ var init_chrome_updater_owner = __esm({
     unset = (option) => command2(["set-option", "-suq", option]);
     FORGET = commands(unset(UPDATER_PID_OPTION), unset(UPDATER_VERSION_OPTION));
     startUpdaterArgv = (spawn18 = updaterSpawnArgv()) => when(NO_UPDATER_SESSION, command2(spawn18));
-    mark = (target, option) => command2(["set-option", "-t", target, option, "1"]);
-    watchForAppArgv = (target) => when(
+    mark = (target2, option) => command2(["set-option", "-t", target2, option, "1"]);
+    watchForAppArgv = (target2) => when(
       "1",
       commands(
-        mark(target, ADOPTED_OPTION),
-        command2(when(SHOWS_CHROME_FORMAT, mark(target, APP_SESSION_OPTION), target))
+        mark(target2, ADOPTED_OPTION),
+        command2(when(SHOWS_CHROME_FORMAT, mark(target2, APP_SESSION_OPTION), target2))
       ),
-      target
+      target2
     );
-    watchForAdoptArgv = (target) => when(
+    watchForAdoptArgv = (target2) => when(
       `#{&&:#{${ADOPTED_OPTION}},#{!=:${SHOWS_CHROME_FORMAT},1}}`,
-      mark(target, APP_SESSION_OPTION),
-      target
+      mark(target2, APP_SESSION_OPTION),
+      target2
     );
-    unwatchForUnadoptArgv = (target) => when(
+    unwatchForUnadoptArgv = (target2) => when(
       `#{!=:${KEEP_WATCHED_FORMAT},1}`,
-      command2(["set-option", "-u", "-t", target, ADOPTED_OPTION]),
-      target
+      command2(["set-option", "-u", "-t", target2, ADOPTED_OPTION]),
+      target2
     );
     resumeUpdaterArgv = (spawn18 = updaterSpawnArgv()) => when(`#{&&:#{${UPDATER_IDLE_OPTION}},${NO_UPDATER_SESSION}}`, command2(spawn18));
     stopUnneededUpdaterArgv = () => when(
@@ -18811,8 +18811,8 @@ function parseCodexRolloutName(name) {
 function codexIdFromStateDir(root, paneCwd, startMs, io, nowMs = Date.now()) {
   const cutoff = startMs - START_SLACK_MS;
   const candidates = [];
-  for (let offset = 0; offset <= MAX_SCAN_DAYS; offset++) {
-    const day = new Date(nowMs - offset * 864e5);
+  for (let offset2 = 0; offset2 <= MAX_SCAN_DAYS; offset2++) {
+    const day = new Date(nowMs - offset2 * 864e5);
     if (day.getTime() < cutoff - 864e5) break;
     const dir = join21(
       root,
@@ -18907,8 +18907,8 @@ function readOpenFiles(pid) {
     const paths = [];
     for (const name of names) {
       try {
-        const target = readlinkSync3(join21(fdDir, name));
-        if (target.startsWith("/")) paths.push(target);
+        const target2 = readlinkSync3(join21(fdDir, name));
+        if (target2.startsWith("/")) paths.push(target2);
       } catch {
       }
     }
@@ -19176,17 +19176,17 @@ function buildCheatsheet(opts) {
   const width = Math.max(20, opts.width);
   const keys = opts.keys ?? DEFAULT_KEYS;
   const theme = opts.theme ?? DEFAULT_THEME;
-  const lines = [];
+  const lines2 = [];
   const pad = (s) => `  ${s}`;
-  lines.push(`${head(" tmux-ide")}  ${dim("cheat sheet \u2014 press any key to close")}`);
-  lines.push("");
-  lines.push(head("dock"));
-  lines.push(
+  lines2.push(`${head(" tmux-ide")}  ${dim("cheat sheet \u2014 press any key to close")}`);
+  lines2.push("");
+  lines2.push(head("dock"));
+  lines2.push(
     pad(
       `${bold(renderKey(keys.home))} home cockpit   ${bold(renderKey(keys.popup))} switcher popup   ${bold(renderKey(keys.cheatsheet))} this sheet   ${bold(renderKey(keys.menu))} actions menu   ${bold(renderKey(keys.sidebar))} sidebar`
     )
   );
-  lines.push(
+  lines2.push(
     pad(
       dim(
         `bar: click a project tab = switch there \xB7 [ \u2302 home ${renderKey(keys.home)} ] = home \xB7 [ \u29C9 switch ${renderKey(keys.popup)} ] = switcher \xB7 right-click anywhere = menu`
@@ -19195,36 +19195,36 @@ function buildCheatsheet(opts) {
   );
   const active3 = theme.glyphs.active;
   const legend = `${legendMark(theme.status.blocked, active3)} blocked  ${legendMark(theme.status.working, active3)} working  ${legendMark(theme.status.done, active3)} done  ${legendMark(theme.status.idle, active3)} idle  ${dim("\xB7")} unknown  ${dim(theme.glyphs.inactive)} stopped`;
-  lines.push(pad(legend));
-  lines.push("");
-  lines.push(head("prefix keys (always work)"));
-  lines.push(
+  lines2.push(pad(legend));
+  lines2.push("");
+  lines2.push(head("prefix keys (always work)"));
+  lines2.push(
     pad(
       `${bold("prefix h")} home  ${bold("prefix j")} switcher  ${bold("prefix k")} keys  ${bold("prefix u")} menu  ${bold("prefix b")} sidebar  ${bold("prefix e")} files  ${bold("prefix g")} changes  ${bold("prefix v")} config`
     )
   );
-  lines.push(
+  lines2.push(
     pad(dim(`prefix = your tmux prefix (usually C-b) \u2014 use these when Alt keys don't reach tmux`))
   );
-  lines.push("");
-  lines.push(head("panels"));
+  lines2.push("");
+  lines2.push(head("panels"));
   const panelHints = PANEL_POPUPS.map(
     (p) => `${bold(renderKey(panelKey(p, keys.panels)))} ${p.label}`
   ).join("   ");
-  lines.push(pad(`${panelHints}   ${dim("esc/q closes any panel")}`));
-  lines.push("");
-  lines.push(head("in panels & sidebar"));
+  lines2.push(pad(`${panelHints}   ${dim("esc/q closes any panel")}`));
+  lines2.push("");
+  lines2.push(head("in panels & sidebar"));
   const gKeyW = Math.max(...GRAMMAR_HELP.map((r) => r.keys.length));
   for (const row of GRAMMAR_HELP) {
-    lines.push(pad(`${bold(row.keys.padEnd(gKeyW))}  ${dim(row.label)}`));
+    lines2.push(pad(`${bold(row.keys.padEnd(gKeyW))}  ${dim(row.label)}`));
   }
-  lines.push("");
-  lines.push(head(`picker  ${dim(`(inside the ${renderKey(keys.popup)} popup)`)}`));
-  lines.push(
+  lines2.push("");
+  lines2.push(head(`picker  ${dim(`(inside the ${renderKey(keys.popup)} popup)`)}`));
+  lines2.push(
     pad(`${bold("\u21B5")} switch   ${bold("l")} launch   ${bold("/")} find   ${bold("esc")} close`)
   );
-  lines.push("");
-  lines.push(head("team app"));
+  lines2.push("");
+  lines2.push(head("team app"));
   const cells = ACTION_ORDER.map((action) => {
     const binding = DEFAULT_KEYMAP[action];
     return { keys: binding.keys.join("/"), desc: binding.description };
@@ -19243,30 +19243,30 @@ function buildCheatsheet(opts) {
       const left = cells[i];
       const right = cells[i + half];
       const rendered = left ? renderCell(left) : "";
-      lines.push(pad(right ? `${rendered}  ${renderCell(right)}` : rendered));
+      lines2.push(pad(right ? `${rendered}  ${renderCell(right)}` : rendered));
     }
   } else {
-    for (const c of cells) lines.push(pad(renderCell(c)));
+    for (const c of cells) lines2.push(pad(renderCell(c)));
   }
-  lines.push("");
-  lines.push(head("tmux essentials"));
-  lines.push(
+  lines2.push("");
+  lines2.push(head("tmux essentials"));
+  lines2.push(
     pad(
       `${bold("prefix d")} detach   ${bold("prefix z")} zoom pane   ${bold("prefix [")} copy mode`
     )
   );
-  lines.push(
+  lines2.push(
     pad(
       `${bold("prefix c")} new window   ${bold("prefix n/p")} next/prev   ${bold('prefix % / "')} splits`
     )
   );
-  lines.push("");
-  lines.push(head("cli"));
-  lines.push(pad(cyan("tmux-ide team --json")));
-  lines.push(pad(cyan("tmux-ide wait agent-status <s> --status done")));
-  lines.push(pad(cyan("tmux-ide adopt/unadopt <session>")));
-  lines.push(pad(cyan("tmux-ide worktree create <branch>") + dim("   (\u2387 in the menu)")));
-  return lines.map((line) => clip(line, width)).join("\n");
+  lines2.push("");
+  lines2.push(head("cli"));
+  lines2.push(pad(cyan("tmux-ide team --json")));
+  lines2.push(pad(cyan("tmux-ide wait agent-status <s> --status done")));
+  lines2.push(pad(cyan("tmux-ide adopt/unadopt <session>")));
+  lines2.push(pad(cyan("tmux-ide worktree create <branch>") + dim("   (\u2387 in the menu)")));
+  return lines2.map((line) => clip(line, width)).join("\n");
 }
 function cheatsheetPopupCommand(cheatsheetCmd = "tmux-ide cheatsheet") {
   return `display-popup -E -w 90% -h 80% "${cheatsheetCmd}"`;
@@ -19458,9 +19458,9 @@ function recordsToSave(run, scope2, overrides, marker) {
   const records = [];
   const drawn = readOwn(run, scope2, marker.option) === marker.value;
   for (const { option, value, saved } of overrides) {
-    const own = readOwn(run, scope2, option);
-    if (own === value && (drawn || readOwn(run, scope2, saved) !== null)) continue;
-    records.push([saved, own === null ? "inherited" : `own:${own}`]);
+    const own2 = readOwn(run, scope2, option);
+    if (own2 === value && (drawn || readOwn(run, scope2, saved) !== null)) continue;
+    records.push([saved, own2 === null ? "inherited" : `own:${own2}`]);
   }
   return records;
 }
@@ -19476,9 +19476,9 @@ function restore(run, scope2, overrides, marker) {
   }
 }
 function keepFirstRow(run, scope2) {
-  const own = readOwn(run, scope2, FIRST_ROW);
-  if (own !== null) {
-    if (readOwn(run, scope2, FIRST_ROW_COPY) !== copyRecord(own)) return;
+  const own2 = readOwn(run, scope2, FIRST_ROW);
+  if (own2 !== null) {
+    if (readOwn(run, scope2, FIRST_ROW_COPY) !== copyRecord(own2)) return;
   } else {
     if (readOwn(run, scope2, statusRow.saved)?.startsWith("own:")) return;
     if (ownEntries(run, scope2, "status-format").some((index) => index !== "1")) return;
@@ -19506,8 +19506,8 @@ function restoreSessionOptions(run, session) {
   restore(run, scope2, SESSION_OVERRIDES, statusRow);
   dropFirstRow(run, scope2);
 }
-function overrideWindowOptions(run, target) {
-  const scope2 = windowScope(target);
+function overrideWindowOptions(run, target2) {
+  const scope2 = windowScope(target2);
   const recorded2 = readOwn(run, scope2, WINDOW_OVERRIDES[0].saved) !== null;
   const records = recordsToSave(run, scope2, WINDOW_OVERRIDES, borderFormat);
   const writes = [
@@ -19518,7 +19518,7 @@ function overrideWindowOptions(run, target) {
     when(
       `#{&&:${DRAWN_FORMAT},#{==:#{?${WINDOW_OVERRIDES[0].saved},1,0},${recorded2 ? 1 : 0}}}`,
       commands(...writes),
-      target
+      target2
     )
   );
 }
@@ -19721,7 +19721,7 @@ function markWelcomed() {
   }
 }
 function buildWelcomeText(keys = DEFAULT_KEYS) {
-  const lines = [
+  const lines2 = [
     head2(" You're in tmux-ide"),
     dim2(" your terminal, now a fleet you can see and steer."),
     "",
@@ -19733,7 +19733,7 @@ function buildWelcomeText(keys = DEFAULT_KEYS) {
     "",
     dim2(" This card shows once \u2014 press any key to close.")
   ];
-  return lines.join("\n");
+  return lines2.join("\n");
 }
 function maybeShowWelcomePopup() {
   if (!shouldShowWelcome()) return;
@@ -20218,17 +20218,17 @@ function statusClickBindCommand(switcherCmd = "tmux-ide switcher", cheatsheetCmd
 function statusClickUnbindCommand() {
   return ["unbind-key", "-n", STATUS_CLICK_KEY];
 }
-function adoptOptionCommands(target) {
+function adoptOptionCommands(target2) {
   return [
-    ...SESSION_OVERRIDES.map(({ option, value }) => ["set-option", "-t", target, option, value]),
+    ...SESSION_OVERRIDES.map(({ option, value }) => ["set-option", "-t", target2, option, value]),
     // Marker the updater enumerates by (readable in list-sessions -F formats).
-    ["set-option", "-t", target, ADOPTED_OPTION, "1"]
+    ["set-option", "-t", target2, ADOPTED_OPTION, "1"]
   ];
 }
-function unadoptOptionCommands(target) {
+function unadoptOptionCommands(target2) {
   return [
-    ["set-option", "-u", "-t", target, STATUS_OPTION],
-    ["set-option", "-u", "-t", target, APP_SESSION_OPTION]
+    ["set-option", "-u", "-t", target2, STATUS_OPTION],
+    ["set-option", "-u", "-t", target2, APP_SESSION_OPTION]
   ];
 }
 function altKeyBinds(keys, switcherCmd = "tmux-ide switcher") {
@@ -20255,13 +20255,13 @@ function prefixKeyBinds(keys, switcherCmd = "tmux-ide switcher") {
   return out;
 }
 function adoptSession(session, switcherCmd = "tmux-ide switcher") {
-  const target = sessionTarget(runTmux, session);
+  const target2 = sessionTarget(runTmux, session);
   startUpdaterIfNeeded();
-  runTmux(watchForAdoptArgv(target));
-  saveSessionOptions(runTmux, target);
-  for (const argv of adoptOptionCommands(target)) runTmux(argv);
-  const current = runTmux(["display-message", "-p", "-t", target, "#{window_id}"]).toString().trim();
-  if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, target + current);
+  runTmux(watchForAdoptArgv(target2));
+  saveSessionOptions(runTmux, target2);
+  for (const argv of adoptOptionCommands(target2)) runTmux(argv);
+  const current = runTmux(["display-message", "-p", "-t", target2, "#{window_id}"]).toString().trim();
+  if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, target2 + current);
   enforcePaneChromeWindows([session], true);
   for (const legacy of LEGACY_BINDS) {
     try {
@@ -20288,12 +20288,12 @@ function adoptSession(session, switcherCmd = "tmux-ide switcher") {
   maybeOfferIntegrationPopup();
 }
 function unadoptSession(session) {
-  const target = sessionTarget(runTmux, session);
-  runTmux(unwatchForUnadoptArgv(target));
-  restoreSessionOptions(runTmux, target);
-  for (const argv of unadoptOptionCommands(target)) runTmux(argv);
+  const target2 = sessionTarget(runTmux, session);
+  runTmux(unwatchForUnadoptArgv(target2));
+  restoreSessionOptions(runTmux, target2);
+  for (const argv of unadoptOptionCommands(target2)) runTmux(argv);
   clearPaneChromeWindows([session]);
-  clearPaneChips(target);
+  clearPaneChips(target2);
   if (listDrawnSessions().length > 0) return;
   const keys = getAppConfig().keys;
   for (const undo of [
@@ -20472,9 +20472,9 @@ function decideNotifications(events, clients, lastNotified, nowMs, states2 = NOT
   }
   return { toasts, system, nextLastNotified };
 }
-function parseClients(lines) {
+function parseClients(lines2) {
   const out = [];
-  for (const line of lines) {
+  for (const line of lines2) {
     const [client = "", session = "", win = "", tty = "", termname = ""] = line.split("	");
     if (!client || !session) continue;
     const n = Number.parseInt(win, 10);
@@ -20626,9 +20626,9 @@ function shellSingleQuote(value) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 function notifierExecuteCommand(session) {
-  const target = shellSingleQuote(session);
+  const target2 = shellSingleQuote(session);
   const host = shellSingleQuote(`=${APP_HOST_SESSION}`);
-  return `if tmux has-session -t ${host} 2>/dev/null; then tmux set-option -t ${shellSingleQuote(APP_HOST_SESSION)} ${APP_JUMP_OPTION} ${target}; tmux switch-client -t ${host}; else tmux switch-client -t ${target}; fi`;
+  return `if tmux has-session -t ${host} 2>/dev/null; then tmux set-option -t ${shellSingleQuote(APP_HOST_SESSION)} ${APP_JUMP_OPTION} ${target2}; tmux switch-client -t ${host}; else tmux switch-client -t ${target2}; fi`;
 }
 function resolveNativeMacosNotifierPath(io = {}) {
   const exists = io.exists ?? existsSync16;
@@ -20996,11 +20996,13 @@ function buildSnapshot(rawPanes, rawSessions, table2, savedAt = (/* @__PURE__ */
   const adopted = /* @__PURE__ */ new Set();
   const chrome = /* @__PURE__ */ new Set();
   const app = /* @__PURE__ */ new Set();
+  const groups = /* @__PURE__ */ new Map();
   for (const line of rawSessions) {
-    const [name = "", flag = "", showsChrome = "", keep = ""] = line.split("	");
+    const [name = "", flag = "", showsChrome = "", keep = "", group = ""] = line.split("	");
     if (name && flag === "1") adopted.add(name);
     if (name && showsChrome === "1") chrome.add(name);
     if (name && keep === "1") app.add(name);
+    if (name && group) groups.set(name, group);
   }
   const sessions = /* @__PURE__ */ new Map();
   for (const line of rawPanes) {
@@ -21065,6 +21067,7 @@ function buildSnapshot(rawPanes, rawSessions, table2, savedAt = (/* @__PURE__ */
       adopted: adopted.has(name),
       chrome: chrome.has(name),
       app: app.has(name),
+      ...groups.has(name) ? { group: groups.get(name) } : {},
       windows: windowList
     });
   }
@@ -21079,6 +21082,7 @@ function snapshotFingerprint(snapshot2) {
       adopted: s.adopted,
       chrome: s.chrome,
       app: s.app,
+      group: s.group,
       windows: s.windows.map((w) => ({
         index: w.index,
         name: w.name,
@@ -21210,6 +21214,7 @@ var init_snapshot2 = __esm({
       adopted: z100.boolean(),
       chrome: z100.boolean().optional(),
       app: z100.boolean().optional(),
+      group: z100.string().optional(),
       windows: z100.array(WindowSnapshotSchemaZ)
     });
     FleetSnapshotSchemaZ = z100.object({
@@ -21236,7 +21241,8 @@ var init_snapshot2 = __esm({
       "#{session_name}",
       "#{@tmux_ide_adopted}",
       SHOWS_CHROME_FORMAT,
-      KEEP_WATCHED_FORMAT
+      KEEP_WATCHED_FORMAT,
+      "#{session_group}"
     ].join("	");
     defaultIo = {
       listPanes: () => runTmux(["list-panes", "-a", "-F", SNAPSHOT_PANE_FORMAT]).toString(),
@@ -21286,9 +21292,9 @@ __export(updater_exports, {
   updaterProbeArgv: () => updaterProbeArgv,
   updaterSpawnArgv: () => updaterSpawnArgv
 });
-function adoptedSessionsFrom(lines) {
+function adoptedSessionsFrom(lines2) {
   const out = [];
-  for (const line of lines) {
+  for (const line of lines2) {
     const [name = "", flag = ""] = line.split("	");
     if (name && flag === "1") out.push(name);
   }
@@ -21315,10 +21321,10 @@ function listDrawnSessions() {
     return [];
   }
 }
-function paneChromeWindowTargetsFrom(lines, adoptedSessions, redraw = false) {
+function paneChromeWindowTargetsFrom(lines2, adoptedSessions, redraw = false) {
   const adopted = new Set(adoptedSessions);
   const targets = [];
-  for (const line of lines) {
+  for (const line of lines2) {
     const [session = "", window2 = "", showsChrome = "", status2 = "", recorded2 = "", ...format] = line.split("	");
     if (adopted.has(session) && showsChrome === "1" && SESSION_WINDOW.test(window2) && status2 !== "top" && (redraw || !windowWasDrawn(recorded2, format.join("	")))) {
       targets.push(window2);
@@ -21326,10 +21332,10 @@ function paneChromeWindowTargetsFrom(lines, adoptedSessions, redraw = false) {
   }
   return targets;
 }
-function paneChromeWindowIdsFrom(lines, sessions) {
+function paneChromeWindowIdsFrom(lines2, sessions) {
   const selected = new Set(sessions);
   const targets = [];
-  for (const line of lines) {
+  for (const line of lines2) {
     const [session = "", window2 = ""] = line.split("	");
     if (selected.has(session) && SESSION_WINDOW.test(window2)) targets.push(window2);
   }
@@ -21349,9 +21355,9 @@ function listPaneChromeWindows() {
 function enforcePaneChromeWindows(adoptedSessions, redraw = false) {
   if (adoptedSessions.length === 0) return;
   const targets = paneChromeWindowTargetsFrom(listPaneChromeWindows(), adoptedSessions, redraw);
-  for (const target of targets) {
+  for (const target2 of targets) {
     try {
-      overrideWindowOptions(runTmux, target);
+      overrideWindowOptions(runTmux, target2);
     } catch {
     }
   }
@@ -21359,15 +21365,15 @@ function enforcePaneChromeWindows(adoptedSessions, redraw = false) {
 function clearPaneChromeWindows(sessions) {
   if (sessions.length === 0) return;
   const targets = paneChromeWindowIdsFrom(listPaneChromeWindows(), sessions);
-  for (const target of targets) {
+  for (const target2 of targets) {
     try {
-      restoreWindowOptions(runTmux, target);
+      restoreWindowOptions(runTmux, target2);
     } catch {
     }
   }
 }
-function clearPaneChips(target) {
-  const panes = runTmux(["list-panes", "-s", "-t", target, "-F", "#{pane_id}"]).toString();
+function clearPaneChips(target2) {
+  const panes = runTmux(["list-panes", "-s", "-t", target2, "-F", "#{pane_id}"]).toString();
   for (const paneId of panes.split("\n")) {
     if (!/^%\d+$/u.test(paneId)) continue;
     try {
@@ -21376,12 +21382,12 @@ function clearPaneChips(target) {
     }
   }
 }
-function writeWhereDrawn(target, setOption) {
-  runTmux(["if-shell", "-F", "-t", target, DRAWN_FORMAT, setOption.map(shellEscape).join(" ")]);
+function writeWhereDrawn(target2, setOption) {
+  runTmux(["if-shell", "-F", "-t", target2, DRAWN_FORMAT, setOption.map(shellEscape).join(" ")]);
 }
 function writeSessionStatus(session, value) {
-  const target = sessionTarget(runTmux, session);
-  writeWhereDrawn(target, ["set-option", "-t", target, STATUS_OPTION, value]);
+  const target2 = sessionTarget(runTmux, session);
+  writeWhereDrawn(target2, ["set-option", "-t", target2, STATUS_OPTION, value]);
 }
 function writePaneChip(paneId, value) {
   writeWhereDrawn(paneId, ["set-option", "-p", "-t", paneId, PANE_CHROME_CHIP_OPTION, value]);
@@ -21821,9 +21827,9 @@ function tmux2(args) {
     return "";
   }
 }
-function readPaneInfo(target) {
+function readPaneInfo(target2) {
   const fmt = "#{pane_id}	#{pane_pid}	#{pane_current_command}	#{@agent_state}	#{@agent_hint}	#{pane_title}";
-  const raw = tmux2(["display-message", "-p", "-t", target, "-F", fmt]);
+  const raw = tmux2(["display-message", "-p", "-t", target2, "-F", fmt]);
   if (!raw) return null;
   const [id2 = "", pid = "", cmd = "", authorityRaw = "", hintRaw = "", ...titleParts] = raw.split("	");
   if (!id2) return null;
@@ -21836,11 +21842,11 @@ function readPaneInfo(target) {
     title: titleParts.join("	")
   };
 }
-function buildReport(target) {
-  const info = readPaneInfo(target);
+function buildReport(target2) {
+  const info = readPaneInfo(target2);
   if (!info) {
     throw new IdeError(
-      `No pane found for "${target}". Pass a pane id (%N) or a live session name.`,
+      `No pane found for "${target2}". Pass a pane id (%N) or a live session name.`,
       { code: "USAGE", exitCode: 1 }
     );
   }
@@ -21964,8 +21970,8 @@ function renderReport(r, opts = {}) {
   }
   return out.join("\n");
 }
-function agentExplain(target, opts = {}) {
-  const report3 = buildReport(target);
+function agentExplain(target2, opts = {}) {
+  const report3 = buildReport(target2);
   if (opts.json) {
     console.log(JSON.stringify(report3, null, 2));
   } else {
@@ -22081,8 +22087,8 @@ function getPaneBusyStatus(session, paneId) {
 }
 function paneNoInputMessage(paneId) {
   const panes = tmux3("list-panes", "-t", paneId, "-F", `#{pane_id} ${PANE_NO_INPUT_FORMAT}`);
-  const own = panes.split("\n").find((line) => line.startsWith(`${paneId} `));
-  return noInputMessage(own?.slice(paneId.length + 1));
+  const own2 = panes.split("\n").find((line) => line.startsWith(`${paneId} `));
+  return noInputMessage(own2?.slice(paneId.length + 1));
 }
 function sendText(session, paneId, text2) {
   tmux3("send-keys", "-t", paneId, "-l", "--", text2);
@@ -22137,8 +22143,8 @@ function isPlainObject2(value) {
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
-function defineValue(target, key2, value) {
-  Object.defineProperty(target, key2, {
+function defineValue(target2, key2, value) {
+  Object.defineProperty(target2, key2, {
     value,
     enumerable: true,
     configurable: true,
@@ -22939,7 +22945,7 @@ var init_contract = __esm({
 import { execFile as execFile4 } from "node:child_process";
 function boundedTmuxRead(executable, args, options) {
   if (options.signal?.aborted) return Promise.reject(new Error("Tmux read cancelled"));
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     let output = "";
     let errorOutput = "";
     let failure4 = null;
@@ -22975,7 +22981,7 @@ function boundedTmuxRead(executable, args, options) {
             stderr: errorOutput.slice(0, FAILURE_STDERR_CHARS)
           })
         );
-      else resolve47(output);
+      else resolve48(output);
     };
     const stop3 = () => {
       failure4 ??= new Error("Tmux read cancelled or deadline exceeded");
@@ -23786,8 +23792,8 @@ function listTmuxSessionsForWorkspaceRegistry(run) {
   }
 }
 function defaultListSessions() {
-  const { execFileSync: execFileSync35 } = __require("node:child_process");
-  return listTmuxSessionsForWorkspaceRegistry(execFileSync35);
+  const { execFileSync: execFileSync37 } = __require("node:child_process");
+  return listTmuxSessionsForWorkspaceRegistry(execFileSync37);
 }
 var RegistryFileSchemaZ2, WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS, WorkspaceAlreadyExistsError, WorkspaceNotFoundError, WorkspaceRegistry, _default, _defaultNamespaceKey;
 var init_workspace_registry = __esm({
@@ -24001,8 +24007,8 @@ function boundedName(value) {
 function commandBasename(value) {
   const command4 = boundedName(value);
   if (!command4) return null;
-  const basename32 = command4.split("/").at(-1)?.trim() ?? "";
-  return basename32.length > 0 ? basename32 : null;
+  const basename34 = command4.split("/").at(-1)?.trim() ?? "";
+  return basename34.length > 0 ? basename34 : null;
 }
 function stableHash(value) {
   let hash = 2166136261;
@@ -24279,9 +24285,9 @@ function assertLockDirectory(path2) {
 }
 function parseEventLog(stream, raw) {
   if (raw.length === 0) return [];
-  const lines = raw.endsWith("\n") ? raw.slice(0, -1).split("\n") : raw.split("\n");
-  if (lines.length === 1 && lines[0] === "") return [];
-  return lines.map((line, index) => {
+  const lines2 = raw.endsWith("\n") ? raw.slice(0, -1).split("\n") : raw.split("\n");
+  if (lines2.length === 1 && lines2[0] === "") return [];
+  return lines2.map((line, index) => {
     const lineNumber = index + 1;
     if (line.trim().length === 0) {
       throw new CorruptEventLogError(stream, lineNumber, "blank lines are not allowed");
@@ -24310,7 +24316,7 @@ function parseEventLog(stream, raw) {
     }
     assertJsonPayload(
       value.payload,
-      (payloadPath, reason2) => new CorruptEventLogError(stream, lineNumber, `${payloadPath}: ${reason2}`)
+      (payloadPath, reason3) => new CorruptEventLogError(stream, lineNumber, `${payloadPath}: ${reason3}`)
     );
     return {
       version: EVENT_ENVELOPE_VERSION,
@@ -24331,7 +24337,7 @@ function serializeJsonPayload(value) {
   assertJsonPayload(value);
   return cloneJson(value);
 }
-function assertJsonPayload(value, errorFactory = (path2, reason2) => new InvalidJsonValueError(path2, reason2)) {
+function assertJsonPayload(value, errorFactory = (path2, reason3) => new InvalidJsonValueError(path2, reason3)) {
   const stack = /* @__PURE__ */ new Set();
   function visit(candidate, path2) {
     if (candidate === null) return;
@@ -24434,15 +24440,15 @@ var init_project_runtime_repository = __esm({
     PROJECT_RUNTIME_PROCESS_INSTANCE_ID = randomUUID6();
     InvalidRuntimePathError = class extends ProjectRuntimeRepositoryError {
       path;
-      constructor(path2, reason2) {
-        super("INVALID_PATH", `Invalid runtime path "${path2}": ${reason2}`);
+      constructor(path2, reason3) {
+        super("INVALID_PATH", `Invalid runtime path "${path2}": ${reason3}`);
         this.path = path2;
       }
     };
     InvalidEventStreamError = class extends InvalidRuntimePathError {
       stream;
-      constructor(stream, reason2) {
-        super(stream, reason2);
+      constructor(stream, reason3) {
+        super(stream, reason3);
         this.name = "InvalidEventStreamError";
         this.stream = stream;
       }
@@ -24457,10 +24463,10 @@ var init_project_runtime_repository = __esm({
     CorruptRuntimeDocumentError = class extends ProjectRuntimeRepositoryError {
       path;
       reason;
-      constructor(path2, reason2) {
-        super("DOCUMENT_CORRUPT", `Runtime document "${path2}" is corrupt: ${reason2}`);
+      constructor(path2, reason3) {
+        super("DOCUMENT_CORRUPT", `Runtime document "${path2}" is corrupt: ${reason3}`);
         this.path = path2;
-        this.reason = reason2;
+        this.reason = reason3;
       }
     };
     UnsupportedRuntimeDocumentVersionError = class extends ProjectRuntimeRepositoryError {
@@ -24478,10 +24484,10 @@ var init_project_runtime_repository = __esm({
     InvalidJsonValueError = class extends ProjectRuntimeRepositoryError {
       valuePath;
       reason;
-      constructor(valuePath, reason2) {
-        super("INVALID_JSON_VALUE", `Invalid JSON value at ${valuePath}: ${reason2}`);
+      constructor(valuePath, reason3) {
+        super("INVALID_JSON_VALUE", `Invalid JSON value at ${valuePath}: ${reason3}`);
         this.valuePath = valuePath;
-        this.reason = reason2;
+        this.reason = reason3;
       }
     };
     ProjectRuntimeWriterLockTimeoutError = class extends ProjectRuntimeRepositoryError {
@@ -24515,11 +24521,11 @@ var init_project_runtime_repository = __esm({
       stream;
       lineNumber;
       reason;
-      constructor(stream, lineNumber, reason2) {
-        super("EVENT_LOG_CORRUPT", `Event log "${stream}" is corrupt at line ${lineNumber}: ${reason2}`);
+      constructor(stream, lineNumber, reason3) {
+        super("EVENT_LOG_CORRUPT", `Event log "${stream}" is corrupt at line ${lineNumber}: ${reason3}`);
         this.stream = stream;
         this.lineNumber = lineNumber;
-        this.reason = reason2;
+        this.reason = reason3;
       }
     };
     ProjectRuntimeIoError = class extends ProjectRuntimeRepositoryError {
@@ -24590,8 +24596,8 @@ var init_project_runtime_repository = __esm({
         };
       }
       readDocument(path2) {
-        const target = this.resolveRuntimePath(path2);
-        const bytes2 = this.readOptionalBytes(target, path2);
+        const target2 = this.resolveRuntimePath(path2);
+        const bytes2 = this.readOptionalBytes(target2, path2);
         const raw = bytes2 === null ? null : decodeUtf8Strict(bytes2, path2);
         if (raw === null) return { found: false, path: path2, revision: null };
         const envelope = parseDocumentEnvelope(path2, raw);
@@ -24683,8 +24689,8 @@ var init_project_runtime_repository = __esm({
         if (options.expectedRevision !== null && (!Number.isSafeInteger(options.expectedRevision) || options.expectedRevision < 1)) {
           throw new RevisionConflictError(path2, options.expectedRevision, null);
         }
-        const target = this.resolveRuntimePath(path2);
-        const existingBytes = this.readOptionalBytes(target, path2);
+        const target2 = this.resolveRuntimePath(path2);
+        const existingBytes = this.readOptionalBytes(target2, path2);
         const existing = existingBytes === null ? null : decodeUtf8Strict(existingBytes, path2);
         const current = existing === null ? null : parseDocumentEnvelope(path2, existing);
         const actualRevision = current?.revision ?? null;
@@ -24697,7 +24703,7 @@ var init_project_runtime_repository = __esm({
           revision: actualRevision === null ? 1 : actualRevision + 1,
           payload: serializedPayload
         };
-        this.atomicWrite(target, `${JSON.stringify(envelope, null, 2)}
+        this.atomicWrite(target2, `${JSON.stringify(envelope, null, 2)}
 `, path2);
         return {
           path: path2,
@@ -24711,8 +24717,8 @@ var init_project_runtime_repository = __esm({
        * be safely written through normal revision CAS. No bytes are exposed.
        */
       documentRecoveryToken(path2) {
-        const target = this.resolveRuntimePath(path2);
-        const raw = this.readOptionalBytes(target, path2);
+        const target2 = this.resolveRuntimePath(path2);
+        const raw = this.readOptionalBytes(target2, path2);
         return raw === null ? null : sha2563(raw);
       }
       /**
@@ -24727,8 +24733,8 @@ var init_project_runtime_repository = __esm({
         );
       }
       recoverDocumentUnlocked(path2, payload, options) {
-        const reason2 = options.reason.trim();
-        if (reason2.length === 0 || reason2.length > 512 || reason2.includes("\0")) {
+        const reason3 = options.reason.trim();
+        if (reason3.length === 0 || reason3.length > 512 || reason3.includes("\0")) {
           throw new InvalidJsonValueError(
             "$.reason",
             "recovery reason must contain 1-512 non-NUL characters"
@@ -24737,8 +24743,8 @@ var init_project_runtime_repository = __esm({
         if (!/^[a-f0-9]{64}$/u.test(options.expectedRawSha256)) {
           throw new InvalidJsonValueError("$.expectedRawSha256", "recovery token must be SHA-256");
         }
-        const target = this.resolveRuntimePath(path2);
-        const raw = this.readOptionalBytes(target, path2);
+        const target2 = this.resolveRuntimePath(path2);
+        const raw = this.readOptionalBytes(target2, path2);
         if (raw === null) throw new MissingRuntimeDocumentError(path2);
         const actualToken = sha2563(raw);
         if (actualToken !== options.expectedRawSha256) {
@@ -24773,7 +24779,7 @@ var init_project_runtime_repository = __esm({
           previousRawSha256: actualToken,
           replacementRawSha256: sha2563(replacement),
           replacementRevision: envelope.revision,
-          reason: reason2,
+          reason: reason3,
           recoveredAt: recoveredAt.toISOString(),
           details: options.details ?? null
         };
@@ -24795,11 +24801,11 @@ var init_project_runtime_repository = __esm({
           metadataPath,
           true
         );
-        const recheckedRaw = this.readOptionalBytes(target, path2);
+        const recheckedRaw = this.readOptionalBytes(target2, path2);
         if (recheckedRaw === null || sha2563(recheckedRaw) !== actualToken) {
           throw new RevisionConflictError(path2, null, null);
         }
-        this.atomicWriteBytes(target, replacement, path2, true);
+        this.atomicWriteBytes(target2, replacement, path2, true);
         const completedMetadata = serializeJsonPayload({
           ...preparedMetadata,
           status: "completed",
@@ -24820,12 +24826,12 @@ var init_project_runtime_repository = __esm({
           previousRawSha256: actualToken,
           backupPath,
           metadataPath,
-          reason: reason2
+          reason: reason3
         };
       }
       readEvents(stream) {
-        const target = this.resolveEventPath(stream);
-        const bytes2 = this.readOptionalBytes(target, `events/${stream}.jsonl`);
+        const target2 = this.resolveEventPath(stream);
+        const bytes2 = this.readOptionalBytes(target2, `events/${stream}.jsonl`);
         const raw = bytes2 === null ? null : decodeUtf8Strict(bytes2, `events/${stream}.jsonl`);
         if (raw === null) return [];
         return parseEventLog(stream, raw);
@@ -24837,8 +24843,8 @@ var init_project_runtime_repository = __esm({
         if (options.expectedPreviousSequence !== void 0 && (!Number.isSafeInteger(options.expectedPreviousSequence) || options.expectedPreviousSequence < 0)) {
           throw new EventSequenceConflictError(stream, options.expectedPreviousSequence, 0);
         }
-        const target = this.resolveEventPath(stream);
-        const bytes2 = this.readOptionalBytes(target, `events/${stream}.jsonl`);
+        const target2 = this.resolveEventPath(stream);
+        const bytes2 = this.readOptionalBytes(target2, `events/${stream}.jsonl`);
         const raw = bytes2 === null ? null : decodeUtf8Strict(bytes2, `events/${stream}.jsonl`);
         const events = raw === null ? [] : parseEventLog(stream, raw);
         const actualPreviousSequence = events.at(-1)?.sequence ?? 0;
@@ -24860,7 +24866,7 @@ var init_project_runtime_repository = __esm({
           payload: serializeJsonPayload(payload)
         };
         this.atomicWrite(
-          target,
+          target2,
           `${[...events, event].map((entry) => JSON.stringify(entry)).join("\n")}
 `,
           `events/${stream}.jsonl`
@@ -24883,12 +24889,12 @@ var init_project_runtime_repository = __esm({
         if (!allowEventNamespace && parts[0] === "events") {
           throw new InvalidRuntimePathError(path2, "the events namespace is reserved for event streams");
         }
-        const target = runtimeOwnedPath(resolve17(this.runtimeRoot, ...parts));
-        if (!isWithinDirectory(target, this.runtimeRoot)) {
+        const target2 = runtimeOwnedPath(resolve17(this.runtimeRoot, ...parts));
+        if (!isWithinDirectory(target2, this.runtimeRoot)) {
           throw new InvalidRuntimePathError(path2, "path escapes the runtime root");
         }
         this.assertNoSymbolicLink(path2, parts);
-        return target;
+        return target2;
       }
       resolveEventPath(stream) {
         validateSafeStreamId(stream);
@@ -24916,8 +24922,8 @@ var init_project_runtime_repository = __esm({
           throw new ProjectRuntimeIoError(displayPath, "read exact bytes from", error);
         }
       }
-      atomicWrite(target, data, displayPath) {
-        const destinationDir = resolve17(target, "..");
+      atomicWrite(target2, data, displayPath) {
+        const destinationDir = resolve17(target2, "..");
         this.io.mkdir(destinationDir);
         const tempPath = join31(
           destinationDir,
@@ -24926,7 +24932,7 @@ var init_project_runtime_repository = __esm({
         try {
           this.io.writeFile(tempPath, data);
           this.io.fsyncFile(tempPath);
-          this.io.rename(tempPath, target);
+          this.io.rename(tempPath, target2);
           this.io.fsyncDirectory(destinationDir);
         } catch (error) {
           try {
@@ -24938,8 +24944,8 @@ var init_project_runtime_repository = __esm({
           throw new ProjectRuntimeIoError(displayPath, "atomically write", error);
         }
       }
-      atomicWriteBytes(target, data, displayPath, durable) {
-        const destinationDir = resolve17(target, "..");
+      atomicWriteBytes(target2, data, displayPath, durable) {
+        const destinationDir = resolve17(target2, "..");
         this.io.mkdir(destinationDir);
         const tempPath = join31(
           destinationDir,
@@ -24948,9 +24954,9 @@ var init_project_runtime_repository = __esm({
         try {
           this.io.writeBytes(tempPath, data);
           if (durable) this.io.fsyncFile(tempPath);
-          this.io.rename(tempPath, target);
+          this.io.rename(tempPath, target2);
           if (durable) {
-            this.io.fsyncFile(target);
+            this.io.fsyncFile(target2);
             this.io.fsyncDirectory(destinationDir);
           }
         } catch (error) {
@@ -25052,11 +25058,11 @@ var init_project_runtime_repository = __esm({
         for (let attempt = 0; attempt < 16; attempt += 1) {
           const operationId = safeTempId(this.io.randomId());
           const relativePath = `recovery/${sha2563(path2)}-${rawToken}-${operationId}`;
-          const target = this.resolveRuntimePath(relativePath);
+          const target2 = this.resolveRuntimePath(relativePath);
           try {
-            mkdirSync20(target, { mode: 448 });
+            mkdirSync20(target2, { mode: 448 });
             this.io.fsyncDirectory(recoveryRoot);
-            return { operationId, relativePath, target };
+            return { operationId, relativePath, target: target2 };
           } catch (error) {
             if (isNodeError(error) && error.code === "EEXIST") continue;
             throw new ProjectRuntimeIoError(relativePath, "reserve recovery operation", error);
@@ -25657,9 +25663,9 @@ var init_mission_repository = __esm({
       startMission(missionId, actor, options = {}) {
         return this.transitionMission(missionId, "mission.started", "started", actor, options);
       }
-      blockMission(missionId, reason2, actor, options = {}) {
+      blockMission(missionId, reason3, actor, options = {}) {
         return this.transitionMission(missionId, "mission.blocked", "blocked", actor, options, {
-          reason: reason2
+          reason: reason3
         });
       }
       reviewMission(missionId, actor, options = {}) {
@@ -25764,9 +25770,9 @@ var init_mission_repository = __esm({
       startTask(missionId, taskId, actor, options = {}) {
         return this.transitionTask(missionId, taskId, "task.started", "started", actor, options);
       }
-      blockTask(missionId, taskId, reason2, actor, options = {}) {
+      blockTask(missionId, taskId, reason3, actor, options = {}) {
         return this.transitionTask(missionId, taskId, "task.blocked", "blocked", actor, options, {
-          reason: reason2
+          reason: reason3
         });
       }
       submitTask(missionId, taskId, actor, options = {}) {
@@ -27162,11 +27168,11 @@ var init_bootstrap_coordinator = __esm({
         this.cause = options.cause;
       }
     };
-    defaultSleep = (milliseconds) => new Promise((resolve47) => {
+    defaultSleep = (milliseconds) => new Promise((resolve48) => {
       const releaseTimer = acquireRuntimeResource("runtime-timer");
       setTimeout(() => {
         releaseTimer();
-        resolve47();
+        resolve48();
       }, milliseconds);
     });
     defaultPollMs = (poll) => Math.min(25 * 2 ** poll, 200);
@@ -27279,22 +27285,22 @@ var init_bootstrap_coordinator = __esm({
           }
         } catch (error) {
           const incompatible = error instanceof DaemonBootstrapError && error.code === "incompatible";
-          const reason2 = error instanceof DaemonBootstrapError ? error.reason : null;
+          const reason3 = error instanceof DaemonBootstrapError ? error.reason : null;
           this.#publish(
             incompatible ? "incompatible" : "failed",
             attempt,
             null,
             null,
             null,
-            reason2,
+            reason3,
             timings
           );
           throw error;
         }
       }
-      #throwIncompatible(reason2) {
+      #throwIncompatible(reason3) {
         throw new DaemonBootstrapError("incompatible", "The canonical daemon is incompatible.", {
-          reason: reason2
+          reason: reason3
         });
       }
       #ready(attempt, candidate, inventory, source, timings) {
@@ -27311,14 +27317,14 @@ var init_bootstrap_coordinator = __esm({
           firstClientReadyAt: null
         };
       }
-      #publish(phase, attempt, candidate, inventory, source, reason2, timings) {
+      #publish(phase, attempt, candidate, inventory, source, reason3, timings) {
         this.#snapshot = Object.freeze({
           phase,
           attempt,
           candidate,
           inventory,
           source,
-          reason: reason2,
+          reason: reason3,
           timings: Object.freeze(timings)
         });
         try {
@@ -27756,9 +27762,9 @@ var init_tmux_word = __esm({
 });
 
 // packages/daemon/src/lib/tmux-setting-batches.ts
-function settingCommand({ scope: scope2, target, option, value }) {
+function settingCommand({ scope: scope2, target: target2, option, value }) {
   const flag = scope2 === "session" ? "" : scope2 === "window" ? " -w" : " -p";
-  return `set-option${flag} -t ${tmuxWord(target)} ${tmuxWord(option)} ${tmuxWord(value)}`;
+  return `set-option${flag} -t ${tmuxWord(target2)} ${tmuxWord(option)} ${tmuxWord(value)}`;
 }
 function wireBytes(command4) {
   return Buffer.byteLength(quotedTmuxWord(quotedTmuxWord(command4)), "utf8");
@@ -27801,10 +27807,10 @@ async function reconcilePaneSourceCredentialsAtStartup(authority2, sessions, tim
   const reconciliation = Promise.allSettled(
     uniqueSessions.map((session) => authority2.reconcileSessionAsync(session, controller.signal))
   );
-  const deadline = new Promise((resolve47) => {
+  const deadline = new Promise((resolve48) => {
     timeout = setTimeout(() => {
       controller.abort();
-      resolve47("timed-out");
+      resolve48("timed-out");
     }, timeoutMs);
   });
   const result2 = await Promise.race([reconciliation.then(() => "complete"), deadline]);
@@ -28212,15 +28218,15 @@ function writeDispatchFile(dir, paneId, message2) {
   writeFileSync18(filePath, message2);
   return { filePath, triggerCmd: `Read and execute: .tasks/dispatch/${filename}` };
 }
-function resolvePane(panes, target) {
-  if (target.startsWith("%")) {
-    return panes.find((p) => p.id === target) ?? null;
+function resolvePane(panes, target2) {
+  if (target2.startsWith("%")) {
+    return panes.find((p) => p.id === target2) ?? null;
   }
-  const byName = panes.find((p) => p.name === target);
+  const byName = panes.find((p) => p.name === target2);
   if (byName) return byName;
-  const byTitle = panes.find((p) => p.title === target);
+  const byTitle = panes.find((p) => p.title === target2);
   if (byTitle) return byTitle;
-  const lower = target.toLowerCase();
+  const lower = target2.toLowerCase();
   if (["lead", "teammate", "planner"].includes(lower)) {
     const byRole = panes.find((p) => p.role === lower);
     if (byRole) return byRole;
@@ -28236,7 +28242,7 @@ function prepareMessage(message2, busyStatus) {
   return message2;
 }
 function deliverMessage(opts) {
-  const { session, target, noEnter, dir } = opts;
+  const { session, target: target2, noEnter, dir } = opts;
   const state = getSessionState(session);
   if (!state.running) {
     throw new IdeError(`Session "${session}" is not running`, {
@@ -28244,13 +28250,13 @@ function deliverMessage(opts) {
     });
   }
   const panes = listSessionPanes(session);
-  const pane = resolvePane(panes, target);
+  const pane = resolvePane(panes, target2);
   if (!pane) {
     const available = panes.map((p) => {
       const label4 = p.name ?? p.title;
       return `  ${p.id}  ${label4}${p.role ? ` (${p.role})` : ""}`;
     }).join("\n");
-    throw new IdeError(`Pane "${target}" not found.
+    throw new IdeError(`Pane "${target2}" not found.
 
 Available panes:
 ${available}`, {
@@ -28396,8 +28402,8 @@ async function deliverMessageThroughDaemon(opts) {
 async function send(targetDir, opts) {
   const dir = resolve20(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
-  const { json: json3, to: target, message: rawMessage, noEnter } = opts;
-  if (!target) {
+  const { json: json3, to: target2, message: rawMessage, noEnter } = opts;
+  if (!target2) {
     throw new IdeError("Missing target. Usage: tmux-ide send <target> <message>", {
       code: "USAGE"
     });
@@ -28407,7 +28413,7 @@ async function send(targetDir, opts) {
       code: "USAGE"
     });
   }
-  const result2 = await deliverMessageThroughDaemon({ session, target, message: rawMessage, noEnter, dir }) ?? deliverMessage({ session, target, message: rawMessage, noEnter, dir });
+  const result2 = await deliverMessageThroughDaemon({ session, target: target2, message: rawMessage, noEnter, dir }) ?? deliverMessage({ session, target: target2, message: rawMessage, noEnter, dir });
   const { message: message2, busyStatus } = result2;
   const pane = result2.target;
   if (json3) {
@@ -28448,11 +28454,11 @@ __export(wait_exports, {
   waitForOutputMatch: () => waitForOutputMatch
 });
 function matchOutput(text2, pattern) {
-  const lines = text2.split("\n");
-  for (const line of lines) {
+  const lines2 = text2.split("\n");
+  for (const line of lines2) {
     if (new RegExp(pattern).test(line)) return line;
   }
-  if (new RegExp(pattern).test(text2)) return lines[lines.length - 1] ?? "";
+  if (new RegExp(pattern).test(text2)) return lines2[lines2.length - 1] ?? "";
   return null;
 }
 async function waitForAgentStatus(session, want, opts = {}) {
@@ -28472,7 +28478,7 @@ async function waitForAgentStatus(session, want, opts = {}) {
     await sleep3(pollMs);
   }
 }
-async function waitForOutputMatch(target, pattern, opts = {}) {
+async function waitForOutputMatch(target2, pattern, opts = {}) {
   new RegExp(pattern);
   const timeoutMs = opts.timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS;
   const pollMs = opts.pollMs ?? WAIT_OUTPUT_POLL_MS;
@@ -28483,19 +28489,19 @@ async function waitForOutputMatch(target, pattern, opts = {}) {
   for (; ; ) {
     let text2 = "";
     try {
-      text2 = capture(target);
+      text2 = capture(target2);
     } catch {
     }
     const matched = matchOutput(text2, pattern);
-    if (matched !== null) return { ok: true, target, pattern, matched };
+    if (matched !== null) return { ok: true, target: target2, pattern, matched };
     if (now() - started >= timeoutMs) {
-      return { ok: false, target, pattern, matched: null, timedOutAfterMs: timeoutMs };
+      return { ok: false, target: target2, pattern, matched: null, timedOutAfterMs: timeoutMs };
     }
     await sleep3(pollMs);
   }
 }
-function defaultCapture(target) {
-  return capturePane(target, { lines: 200 });
+function defaultCapture(target2) {
+  return capturePane(target2, { lines: 200 });
 }
 var WAIT_DEFAULT_TIMEOUT_MS, WAIT_STATUS_POLL_MS, WAIT_OUTPUT_POLL_MS, sleepMs2;
 var init_wait = __esm({
@@ -28545,14 +28551,14 @@ function launchCommandFor(kind, manifests) {
   const m = manifests.find((x) => x.id === kind);
   return m?.commands[0] ?? kind;
 }
-function spawnAgentArgs(placement, target, dir, command4) {
+function spawnAgentArgs(placement, target2, dir, command4) {
   const cd = dir ? ["-c", dir] : [];
   const launch2 = truecolorShellCommand(command4);
   if (placement === "window") {
     return [
       "new-window",
       "-t",
-      `${target.session}:`,
+      `${target2.session}:`,
       ...PRINT_PANE_ID,
       ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
       ...cd,
@@ -28564,7 +28570,7 @@ function spawnAgentArgs(placement, target, dir, command4) {
     "split-window",
     flag,
     "-t",
-    target.paneId ?? `${target.session}:`,
+    target2.paneId ?? `${target2.session}:`,
     ...PRINT_PANE_ID,
     ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
     ...cd,
@@ -28729,12 +28735,12 @@ var init_respawn_pane_held = __esm({
 // packages/daemon/src/control/lifecycle.ts
 import { execFile as execFile6 } from "node:child_process";
 function tmuxRun(args) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     execFile6(
       "tmux",
       runtimeTmuxArgs(args),
       { env: sanitizeTmuxClientEnvironment() },
-      (err, stdout) => err ? reject4(err) : resolve47(stdout.trimEnd())
+      (err, stdout) => err ? reject4(err) : resolve48(stdout.trimEnd())
     );
   });
 }
@@ -28937,11 +28943,11 @@ async function claimSocketPath(path2) {
       { code: "USAGE", exitCode: 1 }
     );
   }
-  const alive = await new Promise((resolve47) => {
+  const alive = await new Promise((resolve48) => {
     const probe = connect(path2);
     const done = (result2) => {
       probe.destroy();
-      resolve47(result2);
+      resolve48(result2);
     };
     probe.once("connect", () => done(true));
     probe.once("error", () => done(false));
@@ -29003,14 +29009,14 @@ async function startControlServer(opts = {}) {
       }
     };
     conn.on("data", (chunk) => {
-      let lines;
+      let lines2;
       try {
-        lines = split(chunk);
+        lines2 = split(chunk);
       } catch {
         conn.destroy();
         return;
       }
-      for (const line of lines) {
+      for (const line of lines2) {
         void dispatchLine(line, handlers, ctx).then((response3) => {
           if (!conn.destroyed) conn.write(encodeFrame(response3));
         });
@@ -29023,7 +29029,7 @@ async function startControlServer(opts = {}) {
     conn.on("error", () => {
     });
   });
-  await new Promise((resolve47, reject4) => {
+  await new Promise((resolve48, reject4) => {
     server.once("error", (err) => {
       if ((err.code === "EINVAL" || err.code === "ENAMETOOLONG") && socketPath.length > 100) {
         reject4(
@@ -29039,14 +29045,14 @@ Pass a shorter path: tmux-ide serve --socket /tmp/tmux-ide-control.sock`,
     });
     server.listen(socketPath, () => {
       server.removeAllListeners("error");
-      resolve47();
+      resolve48();
     });
   });
   chmodSync5(socketPath, 384);
   log(`listening on ${socketPath}`);
   return {
     socketPath,
-    close: () => new Promise((resolve47) => {
+    close: () => new Promise((resolve48) => {
       if (timer) clearInterval(timer);
       timer = null;
       for (const conn of connections) conn.destroy();
@@ -29055,7 +29061,7 @@ Pass a shorter path: tmux-ide serve --socket /tmp/tmux-ide-control.sock`,
           unlinkSync5(socketPath);
         } catch {
         }
-        resolve47();
+        resolve48();
       });
     })
   };
@@ -29086,12 +29092,12 @@ __export(client_exports, {
 import { connect as connect2 } from "node:net";
 function connectControl(opts = {}) {
   const path2 = opts.socketPath ?? defaultControlSocketPath();
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const socket = connect2(path2);
     socket.once("error", reject4);
     socket.once("connect", () => {
       socket.removeListener("error", reject4);
-      resolve47(wrap(socket));
+      resolve48(wrap(socket));
     });
   });
 }
@@ -29143,12 +29149,12 @@ function wrap(socket) {
   });
   const request3 = (verb, params) => {
     const id2 = nextId++;
-    return new Promise((resolve47, reject4) => {
+    return new Promise((resolve48, reject4) => {
       if (socket.destroyed) {
         reject4(new ControlRequestError("disconnected", "control socket closed"));
         return;
       }
-      pending.set(id2, { resolve: resolve47, reject: reject4 });
+      pending.set(id2, { resolve: resolve48, reject: reject4 });
       socket.write(encodeFrame({ v: CONTROL_PROTOCOL_VERSION, id: id2, verb, params }));
     });
   };
@@ -29258,10 +29264,10 @@ function truncateString(text2, maxBytes) {
   let kept = "";
   let used = 0;
   for (const char of text2) {
-    const size = byteLength(char);
-    if (used + size > maxBytes) break;
+    const size2 = byteLength(char);
+    if (used + size2 > maxBytes) break;
     kept += char;
-    used += size;
+    used += size2;
   }
   return `${kept}\u2026[truncated ${byteLength(text2) - used} bytes]`;
 }
@@ -29446,10 +29452,10 @@ function writeStructuredLog(level, component, message2, data) {
     ...identity2.version ? { version: identity2.version } : {},
     ...payload.data ? { data: payload.data } : {}
   };
-  const size = payload.bytes + Buffer.byteLength(entry.msg, "utf8") + 96;
-  entryBytes.set(entry, size);
+  const size2 = payload.bytes + Buffer.byteLength(entry.msg, "utf8") + 96;
+  entryBytes.set(entry, size2);
   logBuffer.push(entry);
-  ringBytes += size;
+  ringBytes += size2;
   while (logBuffer.length > 0 && (logBuffer.length > LOG_BUFFER_SIZE || ringBytes > ringBudgetBytes)) {
     const evicted = logBuffer.shift();
     ringBytes -= entryBytes.get(evicted) ?? 0;
@@ -29545,7 +29551,7 @@ function queueNotice() {
 }
 function warnIfSettingsUnreadable() {
   const path2 = appSettingsPath();
-  let reason2 = "not valid JSON";
+  let reason3 = "not valid JSON";
   try {
     const content = readFileSync27(path2, "utf-8");
     try {
@@ -29556,12 +29562,12 @@ function warnIfSettingsUnreadable() {
   } catch (error) {
     const code2 = error.code;
     if (code2 === "ENOENT") return;
-    reason2 = code2 ?? "unreadable";
+    reason3 = code2 ?? "unreadable";
   }
   logger.warn(
     "remote-access",
     "the settings file can't be read, so an old remote-access token in it stays on disk; it no longer works, repair or delete the file",
-    { path: path2, reason: reason2 }
+    { path: path2, reason: reason3 }
   );
 }
 function processMayExist(pid) {
@@ -29797,9 +29803,9 @@ var init_development_state = __esm({
     "use strict";
     execute = promisify(execFile7);
     DevelopmentOperationError = class extends Error {
-      constructor(reason2, message2, receipt, diagnostic4) {
+      constructor(reason3, message2, receipt, diagnostic4) {
         super(message2);
-        this.reason = reason2;
+        this.reason = reason3;
         this.receipt = receipt;
         this.diagnostic = diagnostic4;
       }
@@ -29899,7 +29905,7 @@ function createBoundedDevelopmentLog(path2, options = {}) {
     closeSync9(fd);
     throw new Error("Unsafe development log");
   }
-  let size = stat3.size;
+  let size2 = stat3.size;
   let bytes2 = 0;
   let droppedBytes = 0;
   let failed = false;
@@ -29907,24 +29913,24 @@ function createBoundedDevelopmentLog(path2, options = {}) {
   let flight = null;
   const queue = [];
   const append = options.write ?? ((fd2, data) => new Promise(
-    (resolve47, reject4) => write2(fd2, data, (error, written) => error ? reject4(error) : resolve47(written))
+    (resolve48, reject4) => write2(fd2, data, (error, written) => error ? reject4(error) : resolve48(written))
   ));
   const drain = async () => {
     try {
       while (queue.length) {
         const data = queue[0];
-        if (size + data.length > limit) {
+        if (size2 + data.length > limit) {
           await new Promise(
-            (resolve47, reject4) => ftruncate(fd, 0, (error) => error ? reject4(error) : resolve47())
+            (resolve48, reject4) => ftruncate(fd, 0, (error) => error ? reject4(error) : resolve48())
           );
-          size = 0;
+          size2 = 0;
         }
-        let offset = 0;
-        while (offset < data.length) {
-          const count = await append(fd, data.subarray(offset));
+        let offset2 = 0;
+        while (offset2 < data.length) {
+          const count = await append(fd, data.subarray(offset2));
           if (count <= 0) throw new Error("Log write made no progress");
-          offset += count;
-          size += count;
+          offset2 += count;
+          size2 += count;
         }
         queue.shift();
         bytes2 -= data.length;
@@ -29972,12 +29978,12 @@ function createBoundedDevelopmentLog(path2, options = {}) {
       accepting = false;
       let timer;
       const closing = (flight ?? Promise.resolve()).then(
-        () => new Promise((resolve47) => close(fd, () => resolve47()))
+        () => new Promise((resolve48) => close(fd, () => resolve48()))
       );
       await Promise.race([
         closing,
-        new Promise((resolve47) => {
-          timer = setTimeout(resolve47, 1e3);
+        new Promise((resolve48) => {
+          timer = setTimeout(resolve48, 1e3);
         })
       ]);
       if (timer) clearTimeout(timer);
@@ -30148,13 +30154,13 @@ function decodeTmuxArgument(value) {
   }
   return decoded;
 }
-function parseSessionPaneDescriptorReply(lines) {
+function parseSessionPaneDescriptorReply(lines2) {
   const descriptors = [];
   let malformedUtf8Records = 0;
-  if (lines.length > 4096 || lines.reduce((bytes2, line) => bytes2 + Buffer.byteLength(line, "latin1") + 1, 0) > 128 * 1024) {
+  if (lines2.length > 4096 || lines2.reduce((bytes2, line) => bytes2 + Buffer.byteLength(line, "latin1") + 1, 0) > 128 * 1024) {
     return { descriptors, malformedUtf8Records };
   }
-  for (const line of lines) {
+  for (const line of lines2) {
     const utf8Line = decodeControlReplyUtf8(line);
     if (utf8Line === null) {
       malformedUtf8Records += 1;
@@ -30352,9 +30358,9 @@ var init_session_descriptor_discovery = __esm({
         this.cancelScheduled = null;
       }
       attempt(epoch, listed, attempt) {
-        void this.options.query().then((lines) => {
+        void this.options.query().then((lines2) => {
           if (!this.isCurrent(epoch)) return;
-          const parsed = parseSessionPaneDescriptorReply(lines);
+          const parsed = parseSessionPaneDescriptorReply(lines2);
           const descriptorByRuntimePane = new Map(
             parsed.descriptors.filter((descriptor) => listed.has(descriptor.runtimePaneId)).map((descriptor) => [descriptor.runtimePaneId, descriptor])
           );
@@ -30489,12 +30495,12 @@ function openRegular(real, seams) {
   }
   return { fd, stat: stat3 };
 }
-function readChunk(fd, offset, size) {
-  const length = Math.max(0, Math.min(PANE_READER_PAGE_BYTES, size - offset));
+function readChunk(fd, offset2, size2) {
+  const length = Math.max(0, Math.min(PANE_READER_PAGE_BYTES, size2 - offset2));
   const buffer = Buffer.alloc(length);
   let done = 0;
   while (done < length) {
-    const read = readSync4(fd, buffer, done, length - done, offset + done);
+    const read = readSync4(fd, buffer, done, length - done, offset2 + done);
     if (read === 0) break;
     done += read;
   }
@@ -30502,17 +30508,17 @@ function readChunk(fd, offset, size) {
 }
 function page(opened, limit, have, request3, seams) {
   const revision = revisionOf(opened.stat);
-  const size = Number(opened.stat.size);
-  if (size > limit) return { state: "too_large", revision, size };
+  const size2 = Number(opened.stat.size);
+  if (size2 > limit) return { state: "too_large", revision, size: size2 };
   if (request3) {
-    if (request3.revision !== revision || request3.offset > size) return { state: "changed" };
+    if (request3.revision !== revision || request3.offset > size2) return { state: "changed" };
   } else if (have === revision) return { state: "unchanged", revision };
-  const offset = request3?.offset ?? 0;
-  const bytes2 = seams.read ? seams.read(opened.fd, offset, size, readChunk) : readChunk(opened.fd, offset, size);
+  const offset2 = request3?.offset ?? 0;
+  const bytes2 = seams.read ? seams.read(opened.fd, offset2, size2, readChunk) : readChunk(opened.fd, offset2, size2);
   const after = fstatSync8(opened.fd, { bigint: true });
-  if (revisionOf(after) !== revision || bytes2.length !== Math.min(PANE_READER_PAGE_BYTES, size - offset))
+  if (revisionOf(after) !== revision || bytes2.length !== Math.min(PANE_READER_PAGE_BYTES, size2 - offset2))
     return { state: "changed" };
-  return { state: "ok", revision, size, offset, chunk: bytes2.toString("base64") };
+  return { state: "ok", revision, size: size2, offset: offset2, chunk: bytes2.toString("base64") };
 }
 function readReaderPage(path2, have, request3, seams = NO_SEAMS) {
   for (let attempt = 0; ; attempt++) {
@@ -30598,13 +30604,13 @@ var init_pane_reader_files = __esm({
 import { basename as basename12, dirname as dirname35 } from "node:path";
 function createPaneReaderResolver(options) {
   let readers = 0;
-  const withReader = async (target, cancellation, work) => {
+  const withReader = async (target2, cancellation, work) => {
     const signal = AbortSignal.any([cancellation, AbortSignal.timeout(2500)]);
-    const workspace = options.registry.get(target.workspaceName);
+    const workspace = options.registry.get(target2.workspaceName);
     const assertCurrent = () => {
       options.assertOpen();
       signal.throwIfAborted();
-      if (target.generation !== options.generation || !workspace || options.registry.get(target.workspaceName) !== workspace)
+      if (target2.generation !== options.generation || !workspace || options.registry.get(target2.workspaceName) !== workspace)
         throw new PaneReaderUnavailable();
     };
     assertCurrent();
@@ -30613,7 +30619,7 @@ function createPaneReaderResolver(options) {
     try {
       const sessions = await options.catalog();
       assertCurrent();
-      const matching = sessions.filter((s) => s.liveSessionId === target.liveSessionId);
+      const matching = sessions.filter((s) => s.liveSessionId === target2.liveSessionId);
       if (matching.length !== 1 || matching[0].sessionName !== workspace.sessionName)
         throw new PaneReaderUnavailable();
       const snapshot2 = await options.inventory.discoverTerminalInventory(signal);
@@ -30621,7 +30627,7 @@ function createPaneReaderResolver(options) {
       if (snapshot2.catalog.invalidRuntimeProof || snapshot2.catalog.duplicateSemanticStamp || snapshot2.catalog.duplicateRuntimePaneBinding)
         throw new PaneReaderUnavailable();
       const matches = snapshot2.panes.filter(
-        (p) => p.workspaceName === target.workspaceName && p.semanticPaneId === target.semanticPaneId && p.sessionName === workspace.sessionName
+        (p) => p.workspaceName === target2.workspaceName && p.semanticPaneId === target2.semanticPaneId && p.sessionName === workspace.sessionName
       );
       if (matches.length !== 1) throw new PaneReaderUnavailable();
       const pane = { ...matches[0] };
@@ -30641,7 +30647,7 @@ function createPaneReaderResolver(options) {
         assertCurrent();
         if (raw.length > 16384) throw new PaneReaderUnavailable();
         const [semantic, birth, panePid, option] = raw.trimEnd().split("	").map(decodeTmuxArgument);
-        if (semantic !== target.semanticPaneId || birth !== paneBirth)
+        if (semantic !== target2.semanticPaneId || birth !== paneBirth)
           throw new PaneReaderUnavailable();
         const reader2 = readerOption(option ?? "", panePid ?? "", options.alive);
         if (!reader2) throw new PaneReaderUnavailable();
@@ -30707,16 +30713,16 @@ import { isAbsolute as isAbsolute16 } from "node:path";
 import { connect as connect3 } from "node:net";
 import { z as z103 } from "zod";
 async function nativeBrowserRpc(endpoint, command4, signal) {
-  const target = NativeBrowserEndpointSchema.parse(endpoint);
+  const target2 = NativeBrowserEndpointSchema.parse(endpoint);
   const payload = command4 ? NativeBrowserCommandSchemaZ.parse(command4) : null;
-  if (payload && (payload.instance !== target.instance || payload.pane !== target.pane))
+  if (payload && (payload.instance !== target2.instance || payload.pane !== target2.pane))
     throw new NativeBrowserUnavailable();
   signal.throwIfAborted();
-  const info = await lstat(target.socket);
+  const info = await lstat(target2.socket);
   if (!info.isSocket() || info.uid !== process.getuid?.() || (info.mode & 18) !== 0)
     throw new NativeBrowserUnavailable();
   try {
-    process.kill(target.pid, 0);
+    process.kill(target2.pid, 0);
   } catch {
     throw new NativeBrowserUnavailable();
   }
@@ -30727,10 +30733,10 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
     cmd: payload ? "native/1/command" : "native/1/state",
     ...payload ? { payload } : {}
   }) + "\n";
-  return new Promise((resolve47, reject4) => {
-    const socket = connect3(target.socket);
+  return new Promise((resolve48, reject4) => {
+    const socket = connect3(target2.socket);
     let finished = false;
-    let size = 0;
+    let size2 = 0;
     const chunks = [];
     const finish = (error, state = null) => {
       if (finished) return;
@@ -30739,7 +30745,7 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
       signal.removeEventListener("abort", abort);
       socket.destroy();
       if (error) reject4(error);
-      else resolve47(state);
+      else resolve48(state);
     };
     const abort = () => finish(new NativeBrowserUnavailable());
     const timer = setTimeout(abort, 1500);
@@ -30754,8 +30760,8 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
       if (!finished) abort();
     });
     socket.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > 128 * 1024) {
+      size2 += chunk.length;
+      if (size2 > 128 * 1024) {
         abort();
         return;
       }
@@ -30769,7 +30775,7 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
           JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2.subarray(0, newline)))
         );
         if (reply.id !== id2 || !reply.ok) throw new NativeBrowserUnavailable();
-        if (reply.data && (reply.data.instance !== target.instance || reply.data.pane !== target.pane))
+        if (reply.data && (reply.data.instance !== target2.instance || reply.data.pane !== target2.pane))
           throw new NativeBrowserUnavailable();
         finish(void 0, reply.data);
       } catch {
@@ -30807,13 +30813,13 @@ import { z as z104 } from "zod";
 function createNativeBrowserResolver(options) {
   let readers = 0;
   return async (input, cancellation) => {
-    const { target, command: command4 } = NativeBrowserRequestSchema.parse(input);
+    const { target: target2, command: command4 } = NativeBrowserRequestSchema.parse(input);
     const signal = AbortSignal.any([cancellation, AbortSignal.timeout(2500)]);
-    const workspace = options.registry.get(target.workspaceName);
+    const workspace = options.registry.get(target2.workspaceName);
     const assertCurrent = () => {
       options.assertOpen();
       signal.throwIfAborted();
-      if (target.generation !== options.generation || !workspace || options.registry.get(target.workspaceName) !== workspace)
+      if (target2.generation !== options.generation || !workspace || options.registry.get(target2.workspaceName) !== workspace)
         throw new NativeBrowserUnavailable();
     };
     assertCurrent();
@@ -30822,7 +30828,7 @@ function createNativeBrowserResolver(options) {
     try {
       const sessions = await options.catalog();
       assertCurrent();
-      const matching = sessions.filter((s) => s.liveSessionId === target.liveSessionId);
+      const matching = sessions.filter((s) => s.liveSessionId === target2.liveSessionId);
       if (matching.length !== 1 || matching[0].sessionName !== workspace.sessionName)
         throw new NativeBrowserUnavailable();
       const snapshot2 = await options.inventory.discoverTerminalInventory(signal);
@@ -30830,7 +30836,7 @@ function createNativeBrowserResolver(options) {
       if (snapshot2.catalog.invalidRuntimeProof || snapshot2.catalog.duplicateSemanticStamp || snapshot2.catalog.duplicateRuntimePaneBinding)
         throw new NativeBrowserUnavailable();
       const matches = snapshot2.panes.filter(
-        (p) => p.workspaceName === target.workspaceName && p.semanticPaneId === target.semanticPaneId && p.sessionName === workspace.sessionName
+        (p) => p.workspaceName === target2.workspaceName && p.semanticPaneId === target2.semanticPaneId && p.sessionName === workspace.sessionName
       );
       if (matches.length !== 1) throw new NativeBrowserUnavailable();
       const pane = { ...matches[0] };
@@ -30850,7 +30856,7 @@ function createNativeBrowserResolver(options) {
         assertCurrent();
         if (raw.length > 8192) throw new NativeBrowserUnavailable();
         const [semantic, birth, endpoint2] = raw.trimEnd().split("	").map(decodeTmuxArgument);
-        if (semantic !== target.semanticPaneId || birth !== paneBirth)
+        if (semantic !== target2.semanticPaneId || birth !== paneBirth)
           throw new NativeBrowserUnavailable();
         const parsed = NativeBrowserEndpointSchema.parse(JSON.parse(endpoint2 ?? "null"));
         if (parsed.pane !== pane.runtimePaneId) throw new NativeBrowserUnavailable();
@@ -30888,7 +30894,7 @@ import { z as z105 } from "zod";
 function createNativeSurfaceContextResolver(options) {
   const generation = z105.uuid().parse(options.generation);
   return async (input, cancellation) => {
-    const target = NativeSurfaceLocationSchema.parse(input);
+    const target2 = NativeSurfaceLocationSchema.parse(input);
     const signal = AbortSignal.any([
       AbortSignal.timeout(5e3),
       ...cancellation ? [cancellation] : []
@@ -30907,20 +30913,20 @@ function createNativeSurfaceContextResolver(options) {
           "display-message",
           "-p",
           "-t",
-          target.runtimePaneId,
+          target2.runtimePaneId,
           "#{socket_path}	#{pid}	#{session_id}	#{pane_id}"
         ],
         signal
       );
       assertCurrent();
-      if (proof.trimEnd() !== [target.socketPath, target.serverPid, target.sessionId, target.runtimePaneId].join("	"))
+      if (proof.trimEnd() !== [target2.socketPath, target2.serverPid, target2.sessionId, target2.runtimePaneId].join("	"))
         unavailable();
       const snapshot2 = await options.inventory.discoverTerminalInventory(signal);
       assertCurrent();
       if (snapshot2.catalog.invalidRuntimeProof || snapshot2.catalog.duplicateSemanticStamp || snapshot2.catalog.duplicateRuntimePaneBinding)
         unavailable();
       const matches = snapshot2.panes.filter(
-        (pane2) => pane2.runtimePaneId === target.runtimePaneId && pane2.sessionId === target.sessionId
+        (pane2) => pane2.runtimePaneId === target2.runtimePaneId && pane2.sessionId === target2.sessionId
       );
       if (matches.length !== 1) return unavailable();
       const pane = { ...matches[0] };
@@ -31263,7 +31269,7 @@ var init_native_surface_provider = __esm({
         }
         return true;
       }
-      fallback(reason2) {
+      fallback(reason3) {
         if (this.#closed || this.#stopped) return;
         this.#stopped = true;
         try {
@@ -31275,7 +31281,7 @@ var init_native_surface_provider = __esm({
           version: 1,
           generation: this.receiver.generation,
           connectionNonce: this.receiver.connectionNonce,
-          reason: reason2
+          reason: reason3
         }))
           this.close();
       }
@@ -31959,13 +31965,13 @@ function discoverSessions() {
   return readSessions() ?? [];
 }
 function readSessions() {
-  const sessionNames = readTmuxSessions();
-  if (sessionNames === null) return null;
+  const sessionNames2 = readTmuxSessions();
+  if (sessionNames2 === null) return null;
   const results = [];
   const registry = getDefaultWorkspaceRegistry();
   const enforceRegistry = registry._isLoaded();
   const registeredSessionNames = enforceRegistry ? new Set(registry.list().map(({ sessionName }) => sessionName)) : null;
-  for (const name of sessionNames) {
+  for (const name of sessionNames2) {
     if (registeredSessionNames && !registeredSessionNames.has(name)) continue;
     const dir = getSessionCwd2(name);
     if (!dir) continue;
@@ -32089,7 +32095,7 @@ function createPaneTmux(options) {
   const { server } = options;
   const numbers = /* @__PURE__ */ new Map();
   const serverChecks = server ? [`#{==:#{pid},${server.pid}}`, `#{==:#{start_time},${server.startTime}}`] : [];
-  const send2 = async (target, paneId, command4, session, number, require2, signal, runOptions, { types = false, buffer } = {}) => {
+  const send2 = async (target2, paneId, command4, session, number, require2, signal, runOptions, { types = false, buffer } = {}) => {
     const state = types ? TYPING_STATE : PANE_STATE;
     const checks = [
       ...serverChecks,
@@ -32127,9 +32133,9 @@ function createPaneTmux(options) {
       output = await options.run(
         [
           ...buffer ? ["load-buffer", "-b", buffer.name, "-", ";"] : [],
-          ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"])],
+          ...["if-shell", "-F", "-t", target2, all(checks.length > 0 ? checks : ["1"])],
           types ? `${start3} ; ${command4}` : command4,
-          `display-message -p -t ${tmuxWord(target)} '${refusal2} ${seen}'` + (buffer ? ` ; delete-buffer -b ${tmuxWord(buffer.name)}` : "")
+          `display-message -p -t ${tmuxWord(target2)} '${refusal2} ${seen}'` + (buffer ? ` ; delete-buffer -b ${tmuxWord(buffer.name)}` : "")
         ],
         signal,
         buffer ? { ...runOptions, input: buffer.text } : runOptions
@@ -32162,7 +32168,7 @@ function createPaneTmux(options) {
     const session = options.session?.() ?? null;
     const number = command4.ordered ? nextNumber(command4.paneId) : null;
     const sessionName = session?.name ?? command4.sessionName;
-    const target = sessionName ? `=${sessionName}:.${command4.paneId}` : command4.paneId;
+    const target2 = sessionName ? `=${sessionName}:.${command4.paneId}` : command4.paneId;
     const commands3 = number === null ? command4.commands : [
       ["set-option", "-p", "-t", command4.paneId, PANE_ORDER_OPTION, String(number)],
       ...command4.commands
@@ -32173,7 +32179,7 @@ function createPaneTmux(options) {
       throw new PaneCommandRefused("not-authorized", { cause });
     }
     return send2(
-      target,
+      target2,
       command4.removesPane ? null : command4.paneId,
       tmuxCommandText(commands3),
       session,
@@ -32187,11 +32193,11 @@ function createPaneTmux(options) {
   return {
     listPanes(sessionName, format, signal) {
       const session = options.session?.() ?? null;
-      const target = `=${sessionName}`;
+      const target2 = `=${sessionName}`;
       return send2(
-        session ? `=${session.name}:` : `${target}:`,
+        session ? `=${session.name}:` : `${target2}:`,
         null,
-        tmuxCommandText([["list-panes", "-s", "-t", target, "-F", format]]),
+        tmuxCommandText([["list-panes", "-s", "-t", target2, "-F", format]]),
         session,
         null,
         [],
@@ -32241,9 +32247,9 @@ var init_pane_tmux = __esm({
     PANE_ORDER_OPTION = "@tmux_ide_order";
     MAX_NUMBERED_PANES = 4096;
     PaneCommandRefused = class extends Error {
-      constructor(reason2, options) {
-        super(`tmux did not run the pane command: ${reason2}`, options);
-        this.reason = reason2;
+      constructor(reason3, options) {
+        super(`tmux did not run the pane command: ${reason3}`, options);
+        this.reason = reason3;
         this.name = "PaneCommandRefused";
       }
       reason;
@@ -32258,20 +32264,20 @@ var init_pane_tmux = __esm({
 
 // packages/daemon/src/lib/pane-split-command.ts
 import { randomUUID as randomUUID13 } from "node:crypto";
-function stampPaneCommands(tag, target, { semanticId: [option, value], others }) {
-  const setOption = (name, to) => ["set-option", "-p", "-t", target, name, to];
+function stampPaneCommands(tag, target2, { semanticId: [option, value], others }) {
+  const setOption = (name, to) => ["set-option", "-p", "-t", target2, name, to];
   return [
     ...others.map(([name, to]) => setOption(name, to)),
     [
       "if-shell",
       "-F",
       "-t",
-      target,
+      target2,
       `#{==:#{${option}},}`,
       tmuxCommandText([setOption(option, value)])
     ],
     [
-      ...["display-message", "-p", "-t", target],
+      ...["display-message", "-p", "-t", target2],
       `${tag} ${["pane_id", option, ...others.map(([name]) => name)].map((name) => `#{${name}}`).join("	")}`
     ]
   ];
@@ -32376,7 +32382,7 @@ function defaultWaiter(authority2, bufferName) {
 }
 function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCKING_CLIENT_KILL_GRACE_MS) {
   if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     let settled = false;
     let failure4 = null;
     let escalation = null;
@@ -32393,7 +32399,7 @@ function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCK
       settled = true;
       if (escalation) clearTimeout(escalation);
       signal.removeEventListener("abort", cancel);
-      if (!failure4 || signal.aborted) resolve47();
+      if (!failure4 || signal.aborted) resolve48();
       else reject4(failure4);
     };
     const cancel = () => {
@@ -32415,12 +32421,12 @@ function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCK
 }
 function abortableDelay(milliseconds, signal) {
   if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     const timer = setTimeout(done, milliseconds);
     function done() {
       signal.removeEventListener("abort", done);
       clearTimeout(timer);
-      resolve47();
+      resolve48();
     }
     signal.addEventListener("abort", done, { once: true });
   });
@@ -32886,13 +32892,13 @@ var init_tmux_external_interaction_observer = __esm({
         const authoredOperationId = record3.operationMarker?.startsWith(ownPrefix) ? record3.operationMarker.slice(ownPrefix.length) : null;
         const operationId = z106.uuid().safeParse(authoredOperationId);
         if (this.#resolveCapturedTarget) {
-          const target = record3.capturedTarget ? this.#resolveCapturedTarget(record3.capturedTarget) : null;
-          if (!target) {
+          const target2 = record3.capturedTarget ? this.#resolveCapturedTarget(record3.capturedTarget) : null;
+          if (!target2) {
             this.#onUnresolvedObservation?.(record3);
             return false;
           }
           return this.#onObserved({
-            ...target,
+            ...target2,
             operationKind: record3.operationKind,
             operationId: operationId.success ? operationId.data : null,
             capturedTarget: record3.capturedTarget
@@ -33005,9 +33011,9 @@ var init_tmux_external_interaction_observer = __esm({
         } catch {
         }
       }
-      #reportGap(reason2) {
+      #reportGap(reason3) {
         if (this.#abort.signal.aborted) return;
-        const gap = { reason: reason2, recovery: "future-observations-only" };
+        const gap = { reason: reason3, recovery: "future-observations-only" };
         logger.warn(
           "tmux-interaction-observer",
           "Interaction observation gap; missing history cannot be replayed",
@@ -33128,9 +33134,9 @@ var init_window_link_authority = __esm({
     "use strict";
     init_src2();
     WindowLinkResolutionError = class extends Error {
-      constructor(reason2) {
-        super(reason2);
-        this.reason = reason2;
+      constructor(reason3) {
+        super(reason3);
+        this.reason = reason3;
         this.name = "WindowLinkResolutionError";
       }
       reason;
@@ -33226,15 +33232,15 @@ var init_window_link_authority = __esm({
         this.invalidate();
         this.disposed = true;
       }
-      resolve(target) {
-        WindowLinkTargetSchemaZ.parse(target);
-        if (target.liveSessionId !== this.liveSessionId)
+      resolve(target2) {
+        WindowLinkTargetSchemaZ.parse(target2);
+        if (target2.liveSessionId !== this.liveSessionId)
           throw new WindowLinkResolutionError("window_link_session_mismatch");
-        if (!this.topology || this.disposed || target.linkRevision !== this.revision)
+        if (!this.topology || this.disposed || target2.linkRevision !== this.revision)
           throw new WindowLinkResolutionError("window_link_stale");
-        const record3 = [...this.records.values()].find((row) => row.linkId === target.linkId);
+        const record3 = [...this.records.values()].find((row) => row.linkId === target2.linkId);
         if (!record3) throw new WindowLinkResolutionError("window_link_stale");
-        if (record3.semanticWindowId !== target.expectedSemanticWindowId)
+        if (record3.semanticWindowId !== target2.expectedSemanticWindowId)
           throw new WindowLinkResolutionError("window_link_backing_mismatch");
         return {
           runtimeSessionId: this.runtimeSessionId,
@@ -33359,21 +33365,21 @@ function resolvePaneRow(rows, semanticPaneId3) {
 function samePane(before, after) {
   return after.paneId === before.paneId && (before.nativePaneBirthId == null || after.nativePaneBirthId === before.nativePaneBirthId);
 }
-function resolveWindowId(rows, target) {
-  if (target.by === "pane") {
-    return resolvePaneRow(rows, target.semanticPaneId).windowId;
+function resolveWindowId(rows, target2) {
+  if (target2.by === "pane") {
+    return resolvePaneRow(rows, target2.semanticPaneId).windowId;
   }
   const matches = new Set(
-    rows.filter((row) => row.semanticWindowId === target.semanticWindowId).map((row) => row.windowId)
+    rows.filter((row) => row.semanticWindowId === target2.semanticWindowId).map((row) => row.windowId)
   );
   if (matches.size === 0) {
     throw new WorkspaceMultiplexerError("window_not_found", {
-      semanticWindowId: target.semanticWindowId
+      semanticWindowId: target2.semanticWindowId
     });
   }
   if (matches.size > 1) {
     throw new WorkspaceMultiplexerError("ambiguous_target", {
-      semanticWindowId: target.semanticWindowId
+      semanticWindowId: target2.semanticWindowId
     });
   }
   return [...matches][0];
@@ -33462,8 +33468,8 @@ var init_workspace_multiplexer_verbs = __esm({
     RUNTIME_PANE2 = /^%(?:0|[1-9][0-9]*)$/u;
     RUNTIME_WINDOW = /^@(?:0|[1-9][0-9]*)$/u;
     hasOtherWindow = (windowId) => `#{!=:#{W:#{?#{==:#{window_id},${windowId}},,x}},}`;
-    readBack = (tag, target, format) => [
-      ...["display-message", "-p", "-t", target, `${tag} ${format}`]
+    readBack = (tag, target2, format) => [
+      ...["display-message", "-p", "-t", target2, `${tag} ${format}`]
     ];
     taggedLines = (output, tag) => output.split("\n").filter((line) => line.startsWith(`${tag} `)).map((line) => line.slice(tag.length + 1));
     manualTitleCommands = (paneId, name) => [
@@ -34110,22 +34116,22 @@ var init_workspace_multiplexer_verbs = __esm({
           remainingWindowCount: windowIdsOf(after).length
         };
       }
-      async #killFleetSession(request3, target, control) {
+      async #killFleetSession(request3, target2, control) {
         const { operationId } = request3;
-        if (target.daemonInstanceId !== this.#daemonInstanceId)
+        if (target2.daemonInstanceId !== this.#daemonInstanceId)
           throw new WorkspaceMultiplexerError("daemon_instance_mismatch", { operationId });
         const row = await this.#sessionFacts(
-          target.sessionName,
+          target2.sessionName,
           "#{pid}	#{session_id}	#{session_created}	#{session_name}",
           control
         );
         const session = row === null ? void 0 : discoverLiveSessionSummaries(() => row)[0];
-        if (row === null || session?.liveSessionId !== target.liveSessionId || session.sessionName !== target.sessionName)
+        if (row === null || session?.liveSessionId !== target2.liveSessionId || session.sessionName !== target2.sessionName)
           throw new WorkspaceMultiplexerError("workspace_not_found", {
             reason: "session_incarnation_changed"
           });
         return this.#killSession(
-          target.sessionName,
+          target2.sessionName,
           row.split("	")[1],
           {
             operationId,
@@ -34149,8 +34155,8 @@ var init_workspace_multiplexer_verbs = __esm({
       }
       /** What a session says about itself, or null when it isn't there. */
       #sessionFacts(sessionName, format, control, sessionId) {
-        const target = `${sessionId ?? `=${sessionName}`}:`;
-        const read = ["display-message", "-p", "-t", target, format];
+        const target2 = `${sessionId ?? `=${sessionName}`}:`;
+        const read = ["display-message", "-p", "-t", target2, format];
         return this.#readSession(sessionName, read, control, sessionId);
       }
       async #readSession(sessionName, command4, { signal }, sessionId) {
@@ -34341,8 +34347,8 @@ var init_workspace_multiplexer_verbs = __esm({
       async #zoom(intent, sessionName, envelope, control) {
         const rows = await this.#listPanes(sessionName, control.signal);
         const pane = resolvePaneRow(rows, intent.semanticPaneId);
-        const target = intent.desired === "toggle" ? !pane.windowZoomed : intent.desired === "zoomed";
-        if (target === pane.windowZoomed) {
+        const target2 = intent.desired === "toggle" ? !pane.windowZoomed : intent.desired === "zoomed";
+        if (target2 === pane.windowZoomed) {
           return {
             ...envelope,
             verb: "workspace.pane.zoom.toggle",
@@ -34361,7 +34367,7 @@ var init_workspace_multiplexer_verbs = __esm({
           ]
         });
         const zoomed = taggedLines(output, envelope.operationId)[0] === "1";
-        if (zoomed !== target) {
+        if (zoomed !== target2) {
           throw new WorkspaceMultiplexerError("mutation_unverified", {
             operationId: envelope.operationId,
             reason: "zoom_state_mismatch"
@@ -34609,8 +34615,8 @@ var init_workspace_multiplexer_verbs = __esm({
       async #swap(intent, sessionName, envelope, control) {
         const rows = await this.#listPanes(sessionName, control.signal);
         const source = resolvePaneRow(rows, intent.sourceSemanticPaneId);
-        const target = resolvePaneRow(rows, intent.targetSemanticPaneId);
-        if (source.paneId === target.paneId) {
+        const target2 = resolvePaneRow(rows, intent.targetSemanticPaneId);
+        if (source.paneId === target2.paneId) {
           return {
             ...envelope,
             verb: "workspace.pane.swap",
@@ -34619,7 +34625,7 @@ var init_workspace_multiplexer_verbs = __esm({
             targetSemanticPaneId: intent.targetSemanticPaneId
           };
         }
-        if (source.windowId !== target.windowId) {
+        if (source.windowId !== target2.windowId) {
           throw new WorkspaceMultiplexerError("different_window_refused", {
             sourceSemanticPaneId: intent.sourceSemanticPaneId,
             targetSemanticPaneId: intent.targetSemanticPaneId
@@ -34627,20 +34633,20 @@ var init_workspace_multiplexer_verbs = __esm({
         }
         const place = "#{pane_id} #{window_id} #{pane_index}";
         const at = (pane, index) => `${pane.paneId} ${pane.windowId} ${index}`;
-        const targetNow = `#{P:#{?#{==:#{pane_id},${target.paneId}},#{pane_index} #{${SEMANTIC_PANE_OPTION2}},}}`;
+        const targetNow = `#{P:#{?#{==:#{pane_id},${target2.paneId}},#{pane_index} #{${SEMANTIC_PANE_OPTION2}},}}`;
         const output = await this.#onPane(source, control, {
           require: [
             `#{==:#{window_id} #{pane_index},${source.windowId} ${source.paneIndex}}`,
-            `#{==:${targetNow},${target.paneIndex} ${intent.targetSemanticPaneId}}`
+            `#{==:${targetNow},${target2.paneIndex} ${intent.targetSemanticPaneId}}`
           ],
           commands: [
-            ["swap-pane", "-s", source.paneId, "-t", target.paneId],
+            ["swap-pane", "-s", source.paneId, "-t", target2.paneId],
             readBack(envelope.operationId, source.paneId, place),
-            readBack(envelope.operationId, target.paneId, place)
+            readBack(envelope.operationId, target2.paneId, place)
           ]
         });
         const [sourceAfter, targetAfter] = taggedLines(output, envelope.operationId);
-        if (sourceAfter !== at(source, target.paneIndex) || targetAfter !== at(target, source.paneIndex)) {
+        if (sourceAfter !== at(source, target2.paneIndex) || targetAfter !== at(target2, source.paneIndex)) {
           throw new WorkspaceMultiplexerError("mutation_unverified", {
             operationId: envelope.operationId,
             reason: "pane_positions_not_swapped"
@@ -34793,15 +34799,15 @@ import { z as z107 } from "zod";
 function supportsNativeSessionGuard(session) {
   return typeof session.name === "string" && session.name.length > 0 && !session.name.includes("\0") && Buffer.byteLength(session.name, "utf8") <= 4096 && /^\$(0|[1-9][0-9]*)$/u.test(session.id) && BigInt(session.id.slice(1)) <= 4294967295n && NativeJournalUint64SchemaZ.safeParse(session.created).success;
 }
-function nativeOperationWrapperArgs(operationId, commands3, serverEpoch, target, session) {
+function nativeOperationWrapperArgs(operationId, commands3, serverEpoch, target2, session) {
   z107.uuid().parse(operationId);
   if (serverEpoch !== void 0) z107.uuid().parse(serverEpoch);
   if (session && (!serverEpoch || !supportsNativeSessionGuard(session)))
     throw new Error("Invalid guarded native session identity");
-  if (target) {
-    if (!serverEpoch || !/^%(0|[1-9][0-9]*)$/u.test(target.paneId) || BigInt(target.paneId.slice(1)) > 4294967295n)
+  if (target2) {
+    if (!serverEpoch || !/^%(0|[1-9][0-9]*)$/u.test(target2.paneId) || BigInt(target2.paneId.slice(1)) > 4294967295n)
       throw new Error("Invalid guarded native pane identity");
-    NativeJournalUint64SchemaZ.refine((value) => value !== "0").parse(target.paneBirthId);
+    NativeJournalUint64SchemaZ.refine((value) => value !== "0").parse(target2.paneBirthId);
   }
   if (!commands3.length || commands3.length > MAX_COMMANDS)
     throw new Error("Invalid native operation command count");
@@ -34824,7 +34830,7 @@ function nativeOperationWrapperArgs(operationId, commands3, serverEpoch, target,
     "tmux-ide-run",
     "-I",
     ...serverEpoch ? ["-E", serverEpoch] : [],
-    ...target ? ["-t", target.paneId, "-B", target.paneBirthId] : [],
+    ...target2 ? ["-t", target2.paneId, "-B", target2.paneBirthId] : [],
     ...session ? ["-s", session.name, "-S", session.id, "-C", session.created] : [],
     "-O",
     operationId,
@@ -34967,7 +34973,7 @@ function minimum(node, axis, sizes, root) {
     return onEdge ? 2 : 1;
   }
   const mins = node.children.map((child) => minimum(child, axis, sizes, root));
-  return node.axis === axis ? mins.reduce((sum, size) => sum + size, node.children.length - 1) : Math.max(...mins);
+  return node.axis === axis ? mins.reduce((sum, size2) => sum + size2, node.children.length - 1) : Math.max(...mins);
 }
 function reachingLeaf(node, axis) {
   if (node.kind === "leaf") return node.id;
@@ -35127,18 +35133,18 @@ var init_layout_content_rows = __esm({
 });
 
 // packages/daemon/src/terminal/mirror/native-grid-capture.ts
-function isStockRawGridCapture(lines) {
-  return /^G [1-9][0-9]*x[1-9][0-9]* \([0-9]+\/[0-9]+\)$/.test(lines[0] ?? "") && /^\tL 0 \((?:-|0)\) flags=/.test(lines[1] ?? "");
+function isStockRawGridCapture(lines2) {
+  return /^G [1-9][0-9]*x[1-9][0-9]* \([0-9]+\/[0-9]+\)$/.test(lines2[0] ?? "") && /^\tL 0 \((?:-|0)\) flags=/.test(lines2[1] ?? "");
 }
-function readNativeBootstrapProbe(ok2, lines) {
+function readNativeBootstrapProbe(ok2, lines2) {
   if (!ok2)
-    return lines.some(
+    return lines2.some(
       (line) => /^(?:parse error: )?(?:command capture-pane: )?unknown flag -V$/.test(line.trim())
     ) ? "unsupported" : "unknown";
-  if (isStockRawGridCapture(lines)) return "unsupported";
+  if (isStockRawGridCapture(lines2)) return "unsupported";
   let header;
   try {
-    header = JSON.parse(lines[0] ?? "");
+    header = JSON.parse(lines2[0] ?? "");
   } catch {
     return "unknown";
   }
@@ -35196,13 +35202,13 @@ function encodeNativeGridCapture(source) {
 }
 function decodeNativeGridCapture(text2, options = {}) {
   if (text2.length > MAX_BYTES || Buffer.byteLength(text2, "utf8") > MAX_BYTES) return null;
-  let offset = 0;
+  let offset2 = 0;
   const next = () => {
-    if (offset >= text2.length) return null;
-    const newline = text2.indexOf("\n", offset);
+    if (offset2 >= text2.length) return null;
+    const newline = text2.indexOf("\n", offset2);
     const end = newline < 0 ? text2.length : newline;
-    const record3 = JSON.parse(text2.slice(offset, end));
-    offset = end + 1;
+    const record3 = JSON.parse(text2.slice(offset2, end));
+    offset2 = end + 1;
     return record3;
   };
   try {
@@ -35216,9 +35222,9 @@ function decodeNativeGridCapture(text2, options = {}) {
       return null;
     const grid = [];
     let count = 0;
-    const savedOffset = offset;
+    const savedOffset = offset2;
     const first = options.tail ? next() : null;
-    offset = savedOffset;
+    offset2 = savedOffset;
     const omitted = options.tail && object2(first) && uint(first.row, header.history) ? first.row : 0;
     if (header.history - omitted + header.rows > MAX_ROWS) return null;
     for (let index = omitted; index < header.history + header.rows; index++) {
@@ -35253,7 +35259,7 @@ function decodeNativeGridCapture(text2, options = {}) {
         })
       );
     }
-    if (offset < text2.length) return null;
+    if (offset2 < text2.length) return null;
     return Object.freeze({
       version: header.version,
       ...Array.isArray(attrs) ? {
@@ -35286,12 +35292,12 @@ function decodeNativeHistoryPiece(text2) {
   }
   if (!object2(header) || !object2(first) || !uint(first.row) || !uint(header.history)) return null;
   const firstRow = first.row;
-  const lines = text2.endsWith("\n") ? text2.slice(0, -1).split("\n") : text2.split("\n");
-  const count = lines.length - 1;
+  const lines2 = text2.endsWith("\n") ? text2.slice(0, -1).split("\n") : text2.split("\n");
+  const count = lines2.length - 1;
   if (firstRow + count > header.history) return null;
   const renumbered = [];
   for (let index = 0; index < count; index++) {
-    const line = lines[index + 1];
+    const line = lines2[index + 1];
     const prefix = `{"row":${firstRow + index},`;
     if (!line.startsWith(prefix)) return null;
     renumbered.push(`{"row":${index},` + line.slice(prefix.length));
@@ -35337,8 +35343,8 @@ import { z as z108 } from "zod";
 function validLimit(limit) {
   return Number.isSafeInteger(limit) && limit > 0 && limit <= NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES;
 }
-function nativeAtomicSnapshotPlan(target, maxBytes = NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES, historyRows) {
-  const validated = TargetSchema.parse(target);
+function nativeAtomicSnapshotPlan(target2, maxBytes = NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES, historyRows) {
+  const validated = TargetSchema.parse(target2);
   const continuationBytes = `%continue ${validated.paneId}
 `.length;
   if (!validLimit(maxBytes) || maxBytes <= continuationBytes)
@@ -35420,8 +35426,8 @@ function decodeNativeAtomicSnapshot(reply, expected, maxBytes = NATIVE_ATOMIC_SN
     return unknown2;
   }
 }
-function nativeAtomicDualSnapshotPlan(target, maxBytes = NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES, historyRows) {
-  const plan = nativeAtomicSnapshotPlan(target, maxBytes, historyRows);
+function nativeAtomicDualSnapshotPlan(target2, maxBytes = NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES, historyRows) {
+  const plan = nativeAtomicSnapshotPlan(target2, maxBytes, historyRows);
   return {
     ...plan,
     commands: [
@@ -35436,7 +35442,7 @@ function nativeAtomicDualSnapshotPlan(target, maxBytes = NATIVE_ATOMIC_SNAPSHOT_
         "-S",
         historyStart(historyRows),
         "-t",
-        target.paneId
+        target2.paneId
       ]
     ],
     limits: { maxBytes, maxLines: NATIVE_ATOMIC_DUAL_MAX_RECORDS + 1 }
@@ -35490,8 +35496,8 @@ function decodeNativeAtomicDualSnapshot(reply, expected, maxBytes = NATIVE_ATOMI
     );
     if (native2.status !== "ok") return unknown2;
     const ansiCapture = Buffer.allocUnsafe(bytes2);
-    let offset = 0;
-    for (const chunk of chunks) offset += ansiCapture.write(chunk, offset, "hex");
+    let offset2 = 0;
+    for (const chunk of chunks) offset2 += ansiCapture.write(chunk, offset2, "hex");
     return { ...native2, ansiCapture };
   } catch {
     return unknown2;
@@ -35590,8 +35596,8 @@ function parseControlLine(line, insideReply) {
     };
   }
   if (line.startsWith("%exit")) {
-    const reason2 = line.length > "%exit ".length ? line.slice("%exit ".length) : null;
-    return { kind: "exit", reason: reason2 };
+    const reason3 = line.length > "%exit ".length ? line.slice("%exit ".length) : null;
+    return { kind: "exit", reason: reason3 };
   }
   if (line.startsWith("%")) {
     const space = line.indexOf(" ");
@@ -35680,11 +35686,11 @@ var init_input_coalescer = __esm({
       bytes(pane, data, traceId) {
         if (!pane || data.length === 0) return;
         this.flush();
-        for (let offset = 0; offset < data.length; offset += this.maxChunkBytes) {
+        for (let offset2 = 0; offset2 < data.length; offset2 += this.maxChunkBytes) {
           this.emit({
             kind: "bytes",
             pane,
-            data: data.slice(offset, offset + this.maxChunkBytes),
+            data: data.slice(offset2, offset2 + this.maxChunkBytes),
             ...traceId ? { traceIds: [traceId] } : {}
           });
         }
@@ -35743,7 +35749,7 @@ var init_native_grid_reader = __esm({
           return Promise.resolve({ status: "unsupported" });
         if (!/^%\d+$/.test(runtimePaneId) || this.pending.size >= 64)
           return Promise.resolve({ status: "unavailable" });
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           let settled = false;
           let timer;
           const finish = (result2) => {
@@ -35751,7 +35757,7 @@ var init_native_grid_reader = __esm({
             settled = true;
             clearTimeout(timer);
             if (result2.status !== "timeout") this.pending.delete(retire2);
-            resolve47(result2);
+            resolve48(result2);
           };
           const retire2 = () => finish({ status: "retired" });
           this.pending.add(retire2);
@@ -35962,13 +35968,13 @@ function finalizeWorkspaceTmuxReconciliation(plan, outcomes) {
       panes.push(pane);
       continue;
     }
-    const reason2 = outcome?.error?.trim();
+    const reason3 = outcome?.error?.trim();
     diagnostics.push(
       diagnostic(
         "SEMANTIC_STAMP_BACK_FAILED",
         pane.runtimePaneId,
         pane.semanticPaneId,
-        `Could not stamp semantic identity ${pane.semanticPaneId} onto ${pane.runtimePaneId}${reason2 ? `: ${reason2}` : "."}`,
+        `Could not stamp semantic identity ${pane.semanticPaneId} onto ${pane.runtimePaneId}${reason3 ? `: ${reason3}` : "."}`,
         true
       )
     );
@@ -36020,7 +36026,7 @@ function buildNativeWindowLinkGuard(address, action) {
   if (!/^\$(?:0|[1-9]\d{0,15})$/u.test(sessionId) || !/^@(?:0|[1-9]\d{0,15})$/u.test(expectedWindowId) || !Number.isSafeInteger(Number(sessionId.slice(1))) || !Number.isSafeInteger(Number(expectedWindowId.slice(1))) || !Number.isSafeInteger(windowIndex) || windowIndex < 0 || address.expectedServerPid !== void 0 && !/^[1-9][0-9]{0,15}$/u.test(address.expectedServerPid) || address.expectedSessionCreated !== void 0 && !/^(?:0|[1-9][0-9]{0,15})$/u.test(address.expectedSessionCreated) || action !== "select" && action !== "unlink") {
     throw new Error("Invalid native window link guard address or action");
   }
-  const target = `${sessionId}:${windowIndex}`;
+  const target2 = `${sessionId}:${windowIndex}`;
   let condition = `#{&&:#{==:#{session_id},${sessionId}},#{&&:#{==:#{window_index},${windowIndex}},#{==:#{window_id},${expectedWindowId}}}}`;
   if (address.expectedServerPid !== void 0)
     condition = `#{&&:#{==:#{pid},${address.expectedServerPid}},${condition}}`;
@@ -36031,9 +36037,9 @@ function buildNativeWindowLinkGuard(address, action) {
     "if-shell",
     "-F",
     "-t",
-    target,
+    target2,
     condition,
-    `${verb} -t '${target}' ; display-message -p '${WINDOW_LINK_GUARD_APPLIED}'`,
+    `${verb} -t '${target2}' ; display-message -p '${WINDOW_LINK_GUARD_APPLIED}'`,
     `display-message -p '${WINDOW_LINK_GUARD_STALE}'`
   ];
 }
@@ -36042,11 +36048,11 @@ function buildNativeWindowLinkPaneSelectGuard(address, paneId) {
   if (!/^%(?:0|[1-9]\d{0,15})$/u.test(paneId) || !Number.isSafeInteger(Number(paneId.slice(1)))) {
     throw new Error("Invalid native pane guard address");
   }
-  const target = `${address.sessionId}:${address.windowIndex}`;
+  const target2 = `${address.sessionId}:${address.windowIndex}`;
   const paneCondition = `#{&&:#{==:#{pane_id},${paneId}},#{==:#{window_id},${address.expectedWindowId}}}`;
   const stale = `display-message -p '${WINDOW_LINK_GUARD_STALE}'`;
   const interrupted = "display-message -p 'link-guard.interrupted'";
-  const linkCheck = (yes, no) => `if-shell -F -t '${target}' '${windowGuard[4]}' { ${yes} } { ${no} }`;
+  const linkCheck = (yes, no) => `if-shell -F -t '${target2}' '${windowGuard[4]}' { ${yes} } { ${no} }`;
   const paneCheck = (yes, no) => `if-shell -F -t '${paneId}' '${paneCondition}' { ${yes} } { ${no} }`;
   const selectPane2 = `select-pane -t '${paneId}' ; display-message -p '${WINDOW_LINK_GUARD_APPLIED}'`;
   const afterHook = paneCheck(linkCheck(selectPane2, interrupted), interrupted);
@@ -36056,7 +36062,7 @@ function buildNativeWindowLinkPaneSelectGuard(address, paneId) {
     "-t",
     paneId,
     paneCondition,
-    linkCheck(`select-window -t '${target}' ; ${afterHook}`, stale),
+    linkCheck(`select-window -t '${target2}' ; ${afterHook}`, stale),
     stale
   ];
 }
@@ -36096,8 +36102,8 @@ var init_unviewed_panes = __esm({
       #batch = null;
       #pause;
       #schedule;
-      constructor(pause, schedule = unrefTimer) {
-        this.#pause = pause;
+      constructor(pause3, schedule = unrefTimer) {
+        this.#pause = pause3;
         this.#schedule = schedule;
       }
       /** The pane has no viewer from now on; an earlier wait starts again. */
@@ -36348,8 +36354,8 @@ function parseCursorProbe(line) {
   }
   return { x, y, cols, rows };
 }
-function seedBytesFromCapture(lines) {
-  return Buffer.from(lines.join("\r\n"), "latin1");
+function seedBytesFromCapture(lines2) {
+  return Buffer.from(lines2.join("\r\n"), "latin1");
 }
 function captureLinesFromAnsiBytes(ansiCapture) {
   let text2 = Buffer.from(ansiCapture).toString("latin1");
@@ -36418,9 +36424,9 @@ var init_pane_feed = __esm({
         return overflowed;
       }
       /** The capture reply landed (synchronously, in channel read order). */
-      captureReply(epoch, lines) {
+      captureReply(epoch, lines2) {
         if (epoch !== this.epoch || this.state !== "awaiting-capture") return;
-        this.seedLines = lines;
+        this.seedLines = lines2;
         this.state = "awaiting-cursor";
       }
       captureNativeReply(epoch, snapshot2) {
@@ -36673,10 +36679,10 @@ var init_stock_pane_snapshot = __esm({
         return "held";
       }
       /** Revoke future routing even after commit; delivered events cannot be retracted. */
-      invalidate(reason2 = "cancelled") {
+      invalidate(reason3 = "cancelled") {
         if (this.phase === "invalidated") return;
         this.phase = "invalidated";
-        this.failure = reason2;
+        this.failure = reason3;
         this.chunks = [];
         this.bytes = 0;
       }
@@ -36730,8 +36736,8 @@ var init_stock_pane_snapshot = __esm({
 // packages/daemon/src/terminal/mirror/session-channel.ts
 import { randomBytes as randomBytes5 } from "node:crypto";
 import { hostname } from "node:os";
-function nativeBootstrapUnsupported(lines, native2) {
-  return isStockRawGridCapture(lines) || native2 !== null && (native2.version !== 2 || native2.currentAttributes === void 0);
+function nativeBootstrapUnsupported(lines2, native2) {
+  return isStockRawGridCapture(lines2) || native2 !== null && (native2.version !== 2 || native2.currentAttributes === void 0);
 }
 function tmuxSingleQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -36922,8 +36928,8 @@ var init_session_channel = __esm({
       /** Settles once the FIRST identity join lands (or is proven impossible), so
        *  `start()` returns a channel whose semantic ids are subscribable. */
       resolveFirstJoin = null;
-      firstJoin = new Promise((resolve47) => {
-        this.resolveFirstJoin = resolve47;
+      firstJoin = new Promise((resolve48) => {
+        this.resolveFirstJoin = resolve48;
       });
       input = new InputCoalescer(
         (action) => {
@@ -37182,12 +37188,12 @@ var init_session_channel = __esm({
         return this.attachedIdentity;
       }
       async captureAttachedSessionIdentity() {
-        const lines = await this.io.request(
+        const lines2 = await this.io.request(
           `display-message -p "#{qa:session_name}	#{session_id}	#{pid}	#{session_created}"`
         );
-        if (lines.length !== 1)
+        if (lines2.length !== 1)
           throw new Error(`mirror session ${this.opts.session} identity is absent`);
-        const decodedLine = decodeControlReplyUtf8(lines[0]);
+        const decodedLine = decodeControlReplyUtf8(lines2[0]);
         if (decodedLine === null)
           throw new Error(`mirror session ${this.opts.session} identity is malformed`);
         const [encodedName = "", runtimeSessionId = "", serverPid = "", sessionCreated = ""] = decodedLine.split("	");
@@ -37224,18 +37230,18 @@ var init_session_channel = __esm({
           const listing = args.length === 6 && args[0] === "list-panes" && args[1] === "-s" && args[2] === "-t" && args[3] === `=${identity4.sessionName}` && args[4] === "-F";
           const resize = args.length === 11 && args[0] === "resize-pane" && args[1] === "-t" && /^%[0-9]+$/u.test(args[2]) && (args[3] === "-x" || args[3] === "-y") && /^[1-9][0-9]*$/u.test(args[4]) && args[5] === ";" && args[6] === "display-message" && args[7] === "-p" && args[8] === "-t" && args[9] === args[2] && args[10] === (args[3] === "-x" ? "#{pane_width}" : "#{pane_height}");
           if (!listing && !resize) throw new Error("Invalid resize control command");
-          const pinned = listing ? [...args.slice(0, 3), identity4.runtimeSessionId, ...args.slice(4)] : args;
-          const command4 = pinned.map((arg, index) => resize && index === 5 ? ";" : tmuxSingleQuote(arg)).join(" ");
-          const lines = listing ? await this.io.request(command4) : await new Promise((resolve47, reject4) => {
+          const pinned2 = listing ? [...args.slice(0, 3), identity4.runtimeSessionId, ...args.slice(4)] : args;
+          const command4 = pinned2.map((arg, index) => resize && index === 5 ? ";" : tmuxSingleQuote(arg)).join(" ");
+          const lines2 = listing ? await this.io.request(command4) : await new Promise((resolve48, reject4) => {
             this.io.commandListInline(
               command4,
               2,
               1,
-              (reply) => reply.ok ? resolve47(reply.lines) : reject4(new Error("Resize control command failed"))
+              (reply) => reply.ok ? resolve48(reply.lines) : reject4(new Error("Resize control command failed"))
             );
           });
           assertCurrent();
-          return lines.map((line) => {
+          return lines2.map((line) => {
             const decoded = decodeControlReplyUtf8(line);
             if (decoded === null) throw new Error("Invalid resize control reply");
             return decoded;
@@ -37243,16 +37249,16 @@ var init_session_channel = __esm({
         };
       }
       /** Exact native ancestry, never reconstructed from published pane rectangles. */
-      describeSplitLayout(target, stock = false) {
+      describeSplitLayout(target2, stock = false) {
         const authority2 = this.windowLinkAuthority;
         const identity4 = this.attachedIdentity;
         const generation = this.attachedServerGeneration;
         if (this.disposed || this.degraded || !authority2 || !identity4 || !generation)
           throw new Error("Split layout unavailable");
-        const resolved2 = authority2.resolve(target);
+        const resolved2 = authority2.resolve(target2);
         const window2 = this.windowsByRuntime.get(resolved2.runtimeWindowId);
         const layout = this.layoutByWindow.get(resolved2.runtimeWindowId);
-        if (resolved2.runtimeSessionId !== identity4.runtimeSessionId || !window2?.semanticId || window2.semanticId !== target.expectedSemanticWindowId || !layout || layout.zoomed || !parseLayoutTree(layout.rawLayout))
+        if (resolved2.runtimeSessionId !== identity4.runtimeSessionId || !window2?.semanticId || window2.semanticId !== target2.expectedSemanticWindowId || !layout || layout.zoomed || !parseLayoutTree(layout.rawLayout))
           throw new Error("Split layout unavailable");
         if (this.pendingLayoutOutput.has(resolved2.runtimeWindowId))
           throw new SplitLayoutPublicationPending();
@@ -37292,8 +37298,8 @@ var init_session_channel = __esm({
       }
       /** One guarded resize on this control connection, for a stock tmux server. */
       stockSplitCommand(command4) {
-        return new Promise((resolve47, reject4) => {
-          const onReply = (reply) => reply.ok ? resolve47(reply.lines) : reject4(new Error("Stock split command failed"));
+        return new Promise((resolve48, reject4) => {
+          const onReply = (reply) => reply.ok ? resolve48(reply.lines) : reject4(new Error("Stock split command failed"));
           const limits = { maxBytes: 16 * 1024, maxLines: 4 };
           if (this.io.commandListBoundedInline)
             this.io.commandListBoundedInline(command4, 3, 2, limits, onReply);
@@ -37307,9 +37313,9 @@ var init_session_channel = __esm({
         if (request3.paneId && !pane)
           throw new WindowLinkResolutionError("window_link_backing_mismatch");
         const semanticWindow = pane?.windowRuntimeId ? this.windowsByRuntime.get(pane.windowRuntimeId)?.semanticId : null;
-        const target = request3.target ?? (semanticWindow ? authority2.uniqueTargetForBacking(semanticWindow) : null);
-        if (!target) throw new WindowLinkResolutionError("window_link_stale");
-        const resolved2 = authority2.resolve(target);
+        const target2 = request3.target ?? (semanticWindow ? authority2.uniqueTargetForBacking(semanticWindow) : null);
+        if (!target2) throw new WindowLinkResolutionError("window_link_stale");
+        const resolved2 = authority2.resolve(target2);
         if (pane && (pane.windowRuntimeId !== resolved2.runtimeWindowId || request3.action !== "select"))
           throw new WindowLinkResolutionError("window_link_backing_mismatch");
         const address = {
@@ -37334,8 +37340,8 @@ var init_session_channel = __esm({
             () => true,
             () => false
           ),
-          new Promise((resolve47) => {
-            timer = setTimeout(() => resolve47(false), 2e3);
+          new Promise((resolve48) => {
+            timer = setTimeout(() => resolve48(false), 2e3);
           })
         ]).finally(() => {
           if (timer !== void 0) clearTimeout(timer);
@@ -37416,26 +37422,26 @@ var init_session_channel = __esm({
           ),
           requestNativeHistory: (request3) => this.requestNativeHistory(sub, request3),
           requestStreamCut: (historyRows) => this.requestStreamCut(sub, historyRows),
-          readHistorySize: () => new Promise((resolve47) => {
+          readHistorySize: () => new Promise((resolve48) => {
             const current = () => !this.disposed && !sub.closed && !sub.frozen && this.panesByRuntime.get(pane.runtimeId) === pane;
             if (!current()) {
-              resolve47(null);
+              resolve48(null);
               return;
             }
             this.io.commandInline(
               `display-message -p -t ${pane.runtimeId} "#{history_size}"`,
               (reply) => {
                 const value = reply.lines[0]?.trim() ?? "";
-                const size = Number(value);
-                resolve47(
-                  current() && !this.outputHeld(pane) && reply.ok && /^[0-9]+$/u.test(value) && Number.isSafeInteger(size) ? size : null
+                const size2 = Number(value);
+                resolve48(
+                  current() && !this.outputHeld(pane) && reply.ok && /^[0-9]+$/u.test(value) && Number.isSafeInteger(size2) ? size2 : null
                 );
               }
             );
           }),
           freeze: () => this.freeze(sub),
           thaw: () => this.thaw(sub),
-          reseed: (reason2) => this.reseedPlain(sub, reason2),
+          reseed: (reason3) => this.reseedPlain(sub, reason3),
           sendText: (text2) => {
             if (!sub.closed) this.input.literal(sub.pane.runtimeId, text2);
           },
@@ -37551,10 +37557,10 @@ var init_session_channel = __esm({
         }
         this.input.flush();
         this.clearWindowViewports();
-        const target = this.attachedIdentity?.runtimeSessionId ?? `=${this.opts.session}`;
-        this.restoreWindowSizing(target);
+        const target2 = this.attachedIdentity?.runtimeSessionId ?? `=${this.opts.session}`;
+        this.restoreWindowSizing(target2);
         this.io.send(`refresh-client -C ${cols}x${rows}${this.cellPixelSuffix()}`);
-        this.reclaimWindowSize(target);
+        this.reclaimWindowSize(target2);
         this.clientViewport = { cols, rows };
       }
       /**
@@ -37569,11 +37575,11 @@ var init_session_channel = __esm({
        * notification, so two clients never fight; whichever the user used last
        * wins, as between two terminals. Other window-size policies are the user's.
        */
-      reclaimWindowSize(target) {
+      reclaimWindowSize(target2) {
         if (!this.geometryParticipating) return;
-        const quoted = tmuxSingleQuote(target);
+        const quoted2 = tmuxSingleQuote(target2);
         this.io.commandListInline(
-          `if-shell -F -t ${quoted} '#{&&:#{==:#{window-size},latest},#{||:#{!=:#{window_width},#{client_width}},#{!=:#{window_height},#{client_height}}}}' ` + tmuxSingleQuote(`switch-client -t ${quoted}`) + " " + tmuxSingleQuote(`display-message -p -t ${quoted} ''`),
+          `if-shell -F -t ${quoted2} '#{&&:#{==:#{window-size},latest},#{||:#{!=:#{window_width},#{client_width}},#{!=:#{window_height},#{client_height}}}}' ` + tmuxSingleQuote(`switch-client -t ${quoted2}`) + " " + tmuxSingleQuote(`display-message -p -t ${quoted2} ''`),
           2,
           1,
           () => {
@@ -37606,21 +37612,21 @@ var init_session_channel = __esm({
         if (!this.geometryParticipating) return;
         this.input.flush();
         if (this.fittedWindows.size > 0) {
-          for (const [runtimeId, size] of this.fittedWindows)
+          for (const [runtimeId, size2] of this.fittedWindows)
             if (this.windowsByRuntime.has(runtimeId))
               this.io.send(
-                `refresh-client -C ${runtimeId}:${size.cols}x${size.rows}${this.cellPixelSuffix()}`
+                `refresh-client -C ${runtimeId}:${size2.cols}x${size2.rows}${this.cellPixelSuffix()}`
               );
         } else if (this.clientViewport)
           this.io.send(
             `refresh-client -C ${this.clientViewport.cols}x${this.clientViewport.rows}${this.cellPixelSuffix()}`
           );
       }
-      restoreWindowSizing(target) {
+      restoreWindowSizing(target2) {
         if (!this.geometryParticipating) return;
-        const quoted = tmuxSingleQuote(target);
+        const quoted2 = tmuxSingleQuote(target2);
         this.io.commandListInline(
-          `if-shell -F -t ${quoted} '#{&&:#{window_active},#{==:#{window-size},manual}}' ` + tmuxSingleQuote(`set-option -w -t ${quoted} window-size latest`) + " " + tmuxSingleQuote(`display-message -p -t ${quoted} ''`),
+          `if-shell -F -t ${quoted2} '#{&&:#{window_active},#{==:#{window-size},manual}}' ` + tmuxSingleQuote(`set-option -w -t ${quoted2} window-size latest`) + " " + tmuxSingleQuote(`display-message -p -t ${quoted2} ''`),
           2,
           1,
           () => {
@@ -37830,8 +37836,8 @@ var init_session_channel = __esm({
        * history's length. Without a known size, assume a 512-column pane.
        */
       nativeSeedHistoryRowsFor(pane) {
-        const size = this.layoutSizeFor(pane.runtimeId);
-        const rows = size ? nativeSeedHistoryRows(size.cols, size.rows) : nativeSeedHistoryRows(NATIVE_SEED_FALLBACK_COLS, 1);
+        const size2 = this.layoutSizeFor(pane.runtimeId);
+        const rows = size2 ? nativeSeedHistoryRows(size2.cols, size2.rows) : nativeSeedHistoryRows(NATIVE_SEED_FALLBACK_COLS, 1);
         return Math.min(rows, this.captureHistoryRowsFor(pane) ?? rows);
       }
       /** History rows a text capture of this pane asks for; undefined for all of them. */
@@ -37854,8 +37860,8 @@ var init_session_channel = __esm({
         if (this.disposed || sub.closed || sub.frozen || !sub.nativeBootstrap || this.nativeBootstrapUnavailable || sub.feed.currentState() !== "live" || ![endRow, rows, historySize].every((value) => Number.isSafeInteger(value)) || endRow < 1 || rows < 1 || historySize < endRow)
           return false;
         const runtimeId = pane.runtimeId;
-        const size = this.layoutSizeFor(runtimeId);
-        const cols = size?.cols ?? NATIVE_SEED_FALLBACK_COLS;
+        const size2 = this.layoutSizeFor(runtimeId);
+        const cols = size2?.cols ?? NATIVE_SEED_FALLBACK_COLS;
         const wanted = Math.min(
           rows,
           endRow,
@@ -37954,15 +37960,15 @@ var init_session_channel = __esm({
             if (reply.ok) this.clearInternalReadMarkerOption(runtimeId, marker);
             else this.retireInternalReadMarker(runtimeId, marker);
             if (sub.closed || this.disposed) return;
-            const [probe, ...lines] = reply.lines;
+            const [probe, ...lines2] = reply.lines;
             let cut = null;
             if (reply.ok && exact && current() && probe !== void 0) {
-              const grid = native2 ? decodeNativeGridCapture(lines.join("\n"), { tail: true }) : null;
-              if (!native2) cut = readStreamCut({ lines }, probe, rows);
+              const grid = native2 ? decodeNativeGridCapture(lines2.join("\n"), { tail: true }) : null;
+              if (!native2) cut = readStreamCut({ lines: lines2 }, probe, rows);
               else if (grid && isNativeBootstrapCapture(grid))
                 cut = readStreamCut({ native: grid }, probe, rows);
-              const size = this.layoutCaptureSizeFor(sub);
-              if (cut && size && (size.cols !== cut.reset.cols || size.rows !== cut.reset.rows))
+              const size2 = this.layoutCaptureSizeFor(sub);
+              if (cut && size2 && (size2.cols !== cut.reset.cols || size2.rows !== cut.reset.rows))
                 cut = null;
             }
             sub.onEvent({ type: "cut", cut, ...reply.ok ? {} : { failed: true } });
@@ -38064,7 +38070,7 @@ var init_session_channel = __esm({
           this.io.retireAtomicPaneSnapshotCollector?.(recovery2.atomicCollectorNonce, "retired");
         recovery2.atomicCollectorNonce = null;
       }
-      beginRecovery(pane, reason2, reseedReason) {
+      beginRecovery(pane, reason3, reseedReason) {
         if (this.disposed) return;
         const current = this.recoveries.get(pane.runtimeId);
         if (current && !current.retired) {
@@ -38084,7 +38090,7 @@ var init_session_channel = __esm({
           ordinal: ++this.recoveryOrdinal,
           runtimeId: pane.runtimeId,
           paneIncarnation: pane.incarnation,
-          reason: reason2,
+          reason: reason3,
           reseedReason,
           startedAtMs: this.recoveryNowMs(),
           retired: false,
@@ -38157,15 +38163,15 @@ var init_session_channel = __esm({
             this.beginRecoveryConvergence(recovery2);
           } else this.noteRecoveryProgress(recovery2);
           for (const sub of pane.subs) if (!sub.closed && !sub.frozen) sub.feed.abortCurrent();
-          const target = this.nativeRecoveryTarget(pane);
-          if (recovery2.nativeOwner && (target?.serverEpoch !== recovery2.nativeOwner.serverEpoch || target?.paneBirthId !== recovery2.nativeOwner.paneBirthId)) {
+          const target2 = this.nativeRecoveryTarget(pane);
+          if (recovery2.nativeOwner && (target2?.serverEpoch !== recovery2.nativeOwner.serverEpoch || target2?.paneBirthId !== recovery2.nativeOwner.paneBirthId)) {
             this.failRecovery(recovery2, "command-error");
             return;
           }
-          if (target) {
-            recovery2.nativeOwner ??= target;
+          if (target2) {
+            recovery2.nativeOwner ??= target2;
             recovery2.stock = void 0;
-            this.recoverNativeAtomic(pane, recovery2, target);
+            this.recoverNativeAtomic(pane, recovery2, target2);
           } else this.startStockSnapshot(pane, recovery2, lease);
           return;
         }
@@ -38375,9 +38381,9 @@ var init_session_channel = __esm({
                   recovery2.cancelCommandDeadline?.();
                   recovery2.cancelCommandDeadline = null;
                 },
-                onDrained: (reason2) => {
+                onDrained: (reason3) => {
                   if (lease.wireNonce === nonce) lease.wireNonce = null;
-                  if (reason2 === "channel-exit") {
+                  if (reason3 === "channel-exit") {
                     lease.retry = false;
                     return;
                   }
@@ -38435,11 +38441,11 @@ var init_session_channel = __esm({
         }
         return live.length > 0 && birth && epoch ? { serverEpoch: epoch, paneId: pane.runtimeId, paneBirthId: birth, representation } : null;
       }
-      recoverNativeAtomic(pane, recovery2, target) {
+      recoverNativeAtomic(pane, recovery2, target2) {
         const lease = recovery2.lease;
         if (!lease || !this.snapshotLeaseCurrent(lease) || this.recoveryPane(recovery2) !== pane) return;
         const currentTarget = this.nativeRecoveryTarget(pane);
-        if (currentTarget?.serverEpoch !== target.serverEpoch || currentTarget.paneBirthId !== target.paneBirthId || currentTarget.representation !== target.representation) {
+        if (currentTarget?.serverEpoch !== target2.serverEpoch || currentTarget.paneBirthId !== target2.paneBirthId || currentTarget.representation !== target2.representation) {
           this.failRecovery(recovery2, "command-error");
           return;
         }
@@ -38454,7 +38460,7 @@ var init_session_channel = __esm({
         const exact = () => {
           const current = this.nativeRecoveryTarget(pane);
           const live = [...pane.subs].filter((sub) => !sub.closed && !sub.frozen);
-          return this.recoveryPane(recovery2) === pane && this.snapshotLeaseCurrent(lease) && recovery2.reseedOrdinal === ordinal && current?.serverEpoch === target.serverEpoch && current.paneBirthId === target.paneBirthId && current.representation === target.representation && live.length === participants.length && participants.every(({ sub }) => live.includes(sub));
+          return this.recoveryPane(recovery2) === pane && this.snapshotLeaseCurrent(lease) && recovery2.reseedOrdinal === ordinal && current?.serverEpoch === target2.serverEpoch && current.paneBirthId === target2.paneBirthId && current.representation === target2.representation && live.length === participants.length && participants.every(({ sub }) => live.includes(sub));
         };
         let settled = false;
         const failed = () => {
@@ -38484,19 +38490,19 @@ var init_session_channel = __esm({
           recovery2.cancelCommandDeadline = this.scheduleRecovery(failed, RECOVERY_COMMAND_DEADLINE_MS);
           const accepted = this.opts.ownedViewer.tryDispatch(
             this.io,
-            target.representation === "dual" ? nativeAtomicDualSnapshotPlan(
+            target2.representation === "dual" ? nativeAtomicDualSnapshotPlan(
               {
-                serverEpoch: target.serverEpoch,
-                paneId: target.paneId,
-                paneBirthId: target.paneBirthId
+                serverEpoch: target2.serverEpoch,
+                paneId: target2.paneId,
+                paneBirthId: target2.paneBirthId
               },
               void 0,
               this.nativeSeedHistoryRowsFor(pane)
             ) : nativeAtomicSnapshotPlan(
               {
-                serverEpoch: target.serverEpoch,
-                paneId: target.paneId,
-                paneBirthId: target.paneBirthId
+                serverEpoch: target2.serverEpoch,
+                paneId: target2.paneId,
+                paneBirthId: target2.paneBirthId
               },
               void 0,
               this.nativeSeedHistoryRowsFor(pane)
@@ -38507,22 +38513,22 @@ var init_session_channel = __esm({
                 return;
               }
               const expected = {
-                serverEpoch: target.serverEpoch,
-                paneId: target.paneId,
-                paneBirthId: target.paneBirthId
+                serverEpoch: target2.serverEpoch,
+                paneId: target2.paneId,
+                paneBirthId: target2.paneBirthId
               };
-              const result2 = target.representation === "dual" ? decodeNativeAtomicDualSnapshot(reply, expected) : decodeNativeAtomicSnapshot(reply, expected);
+              const result2 = target2.representation === "dual" ? decodeNativeAtomicDualSnapshot(reply, expected) : decodeNativeAtomicSnapshot(reply, expected);
               if (result2.status !== "ok") {
                 failed();
                 return;
               }
               const probe = parseCursorProbe(result2.cursorLine);
-              const size = this.layoutCaptureSizeFor(participants[0].sub);
+              const size2 = this.layoutCaptureSizeFor(participants[0].sub);
               if (!probe || probe.y >= probe.rows || result2.capture.cols !== probe.cols || result2.capture.rows !== probe.rows) {
                 failed();
                 return;
               }
-              if (pane.windowRuntimeId !== null && this.pendingLayoutOutput.has(pane.windowRuntimeId) || size && (size.cols !== probe.cols || size.rows !== probe.rows)) {
+              if (pane.windowRuntimeId !== null && this.pendingLayoutOutput.has(pane.windowRuntimeId) || size2 && (size2.cols !== probe.cols || size2.rows !== probe.rows)) {
                 this.awaitSnapshotLayout(recovery2);
                 failed();
                 return;
@@ -38745,13 +38751,13 @@ var init_session_channel = __esm({
               observerCommandCount: safeObserver ? 2 : 0,
               dualCapture,
               encodedCapture: nativeCapture,
-              onDrained: (reason2, replyBytes) => {
+              onDrained: (reason3, replyBytes) => {
                 if (lease.wireNonce === nonce) lease.wireNonce = null;
-                if (reason2 === "channel-exit") {
+                if (reason3 === "channel-exit") {
                   lease.retry = false;
                   return;
                 }
-                if (reason2 === "fence" && replyBytes > RECOVERY_CAPTURE_MAX_BYTES && pane.captureHistoryRows === askedRows)
+                if (reason3 === "fence" && replyBytes > RECOVERY_CAPTURE_MAX_BYTES && pane.captureHistoryRows === askedRows)
                   this.captureLessOf(pane, recovery2);
                 this.releaseSnapshotLease(lease);
               },
@@ -38937,13 +38943,13 @@ var init_session_channel = __esm({
        * tmux told the pane's history size. Trimming drops a tenth; less than half
        * is a clear, perhaps with output right after it: what is left may fit.
        */
-      noteHistorySize(pane, size) {
-        if (size < (pane.historySize ?? 0) / 2) {
+      noteHistorySize(pane, size2) {
+        if (size2 < (pane.historySize ?? 0) / 2) {
           pane.captureHistoryRows = null;
           pane.captureReducing = false;
           pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
         }
-        pane.historySize = size;
+        pane.historySize = size2;
       }
       /** A capture was too large: ask for less, or say so when there is no less. */
       captureLessOf(pane, recovery2) {
@@ -39119,10 +39125,10 @@ var init_session_channel = __esm({
           );
           if (history) {
             const pane = this.panesByRuntime.get(history[1]);
-            const size = Number(history[2]);
-            if (pane && Number.isSafeInteger(size)) {
-              const cleared = size === 0 && (pane.historySize ?? 0) > 0;
-              this.noteHistorySize(pane, size);
+            const size2 = Number(history[2]);
+            if (pane && Number.isSafeInteger(size2)) {
+              const cleared = size2 === 0 && (pane.historySize ?? 0) > 0;
+              this.noteHistorySize(pane, size2);
               if (cleared) {
                 pane.failedRecoveries = 0;
                 pane.recoveryHoldUntilMs = 0;
@@ -39310,10 +39316,10 @@ var init_session_channel = __esm({
         this.nativeClientProbeDirty = false;
         void this.io.request(
           `list-clients -t "${this.opts.session}" -F "#{client_control_mode}	#{client_activity}"`
-        ).then((lines) => {
+        ).then((lines2) => {
           if (this.disposed || this.nativeClientProbeClosed || this.nativeClientProbeDirty) return;
-          const valid = lines.every((line) => /^[01]\t\d+$/u.test(line.trim()));
-          const present = lines.some((line) => /^0\t\d+$/u.test(line.trim()));
+          const valid = lines2.every((line) => /^[01]\t\d+$/u.test(line.trim()));
+          const present = lines2.some((line) => /^0\t\d+$/u.test(line.trim()));
           this.opts.onNativeClientPresence?.(present ? true : valid ? false : null);
           if (present) this.opts.onNativeClientActivity?.();
         }).catch(() => {
@@ -39466,11 +39472,11 @@ var init_session_channel = __esm({
       async syncNow() {
         if (this.disposed) return;
         const syncOrdinal = ++this.syncOrdinal;
-        const lines = await this.io.request(
+        const lines2 = await this.io.request(
           `list-panes -s -t "${this.opts.session}" -F "#{pane_id}	#{pane_active}	#{window_id}	#{?window_active,1,0}"`
         );
         const truth = [];
-        for (const line of lines) {
+        for (const line of lines2) {
           const [runtime = "", active3 = "", windowId = "", windowActive = ""] = line.split("	");
           if (!/^%[0-9]+$/u.test(runtime)) continue;
           truth.push({
@@ -39729,8 +39735,8 @@ var init_session_channel = __esm({
           panes: Object.freeze(panes)
         });
       }
-      async syncWindows(target = this.opts.session, requiredLayoutEmits = /* @__PURE__ */ new Set(), previousCurrentWindow = this.currentWindow, syncOrdinal) {
-        const stage = await this.stageWindows(target).catch((error) => {
+      async syncWindows(target2 = this.opts.session, requiredLayoutEmits = /* @__PURE__ */ new Set(), previousCurrentWindow = this.currentWindow, syncOrdinal) {
+        const stage = await this.stageWindows(target2).catch((error) => {
           this.windowLinkAuthority?.invalidate();
           this.latestWindowStage = null;
           throw error;
@@ -39821,16 +39827,16 @@ var init_session_channel = __esm({
         }
         return true;
       }
-      async stageWindows(target = this.opts.session) {
+      async stageWindows(target2 = this.opts.session) {
         const observedAuthorityOrdinal = this.windowAuthorityOrdinal;
-        const lines = await this.io.request(
-          `list-windows -t "${target}" -F "#{window_id}	#{qa:@tmux_ide_window_id}	#{qa:window_name}	#{window_active}	#{window_visible_layout}	#{?window_zoomed_flag,1,0}	#{pane-border-status}	#{window_layout}	#{mode-keys}	#{window_index}"`
+        const lines2 = await this.io.request(
+          `list-windows -t "${target2}" -F "#{window_id}	#{qa:@tmux_ide_window_id}	#{qa:window_name}	#{window_active}	#{window_visible_layout}	#{?window_zoomed_flag,1,0}	#{pane-border-status}	#{window_layout}	#{mode-keys}	#{window_index}"`
         );
-        if (lines.length > WINDOW_LINK_MAX_LINKS)
+        if (lines2.length > WINDOW_LINK_MAX_LINKS)
           throw new Error("Window link observation exceeds bound");
         const rows = [];
         const seenIndexes = /* @__PURE__ */ new Set();
-        for (const raw of lines) {
+        for (const raw of lines2) {
           const line = Buffer.from(raw, "latin1").toString("utf8");
           const parts = line.split("	");
           if (parts.length !== 10) {
@@ -40328,15 +40334,15 @@ var init_window_split_authority = __esm({
       }
       /** Capture ancestry before dispatch; mint a successor only from matching canonical publication. */
       prepareSuccessor(rawTarget) {
-        const target = WindowSplitResizeTargetSchemaZ.parse(rawTarget);
-        this.resolve(target);
-        const original = this.#records.get(target.window.linkId);
-        const path2 = original.paths.get(target.splitId);
+        const target2 = WindowSplitResizeTargetSchemaZ.parse(rawTarget);
+        this.resolve(target2);
+        const original = this.#records.get(target2.window.linkId);
+        const path2 = original.paths.get(target2.splitId);
         return (postLayout) => {
           try {
-            const current = this.#capture(target.window);
+            const current = this.#capture(target2.window);
             const expectedIdentity = JSON.stringify({
-              window: target.window,
+              window: target2.window,
               serverEpoch: original.serverEpoch,
               ...original.snapshot,
               rawLayout: postLayout,
@@ -40345,8 +40351,8 @@ var init_window_split_authority = __esm({
               )
             });
             if (current.identity === expectedIdentity) {
-              const resource3 = this.read(target.window);
-              const canonical = this.#records.get(target.window.linkId);
+              const resource3 = this.read(target2.window);
+              const canonical = this.#records.get(target2.window.linkId);
               if (canonical.identity !== expectedIdentity) return null;
               const splitId = [...canonical.paths].find(
                 ([, candidate]) => candidate.length === path2.length && candidate.every((part, index) => part === path2[index])
@@ -40360,14 +40366,14 @@ var init_window_split_authority = __esm({
         };
       }
       resolve(rawTarget) {
-        const target = WindowSplitResizeTargetSchemaZ.parse(rawTarget);
-        const record3 = this.#records.get(target.window.linkId);
+        const target2 = WindowSplitResizeTargetSchemaZ.parse(rawTarget);
+        const record3 = this.#records.get(target2.window.linkId);
         try {
-          if (!record3 || record3.resource.layoutId !== target.layoutId || JSON.stringify(record3.resource.window) !== JSON.stringify(target.window))
+          if (!record3 || record3.resource.layoutId !== target2.layoutId || JSON.stringify(record3.resource.window) !== JSON.stringify(target2.window))
             throw new WindowSplitLayoutUnavailable();
-          const path2 = record3.paths.get(target.splitId);
-          const split = record3.resource.splits.find((entry) => entry.splitId === target.splitId);
-          if (!path2 || !split || this.#capture(target.window).identity !== record3.identity)
+          const path2 = record3.paths.get(target2.splitId);
+          const split = record3.resource.splits.find((entry) => entry.splitId === target2.splitId);
+          if (!path2 || !split || this.#capture(target2.window).identity !== record3.identity)
             throw new WindowSplitLayoutUnavailable();
           const anchor = record3.snapshot.panes[0];
           const request3 = {
@@ -40376,7 +40382,7 @@ var init_window_split_authority = __esm({
             expectedLayout: record3.snapshot.rawLayout,
             path: [...path2],
             axis: split.axis,
-            boundary: target.boundary
+            boundary: target2.boundary
           };
           return {
             request: request3,
@@ -40389,12 +40395,12 @@ var init_window_split_authority = __esm({
             anchor: { paneId: anchor.runtimePaneId, paneBirthId: anchor.nativePaneBirthId }
           };
         } catch {
-          if (record3 && record3.resource.layoutId === target.layoutId) {
+          if (record3 && record3.resource.layoutId === target2.layoutId) {
             try {
               if (this.#capture(record3.resource.window).identity !== record3.identity)
-                this.#records.delete(target.window.linkId);
+                this.#records.delete(target2.window.linkId);
             } catch {
-              this.#records.delete(target.window.linkId);
+              this.#records.delete(target2.window.linkId);
             }
           }
           throw new WindowSplitLayoutUnavailable();
@@ -40676,11 +40682,11 @@ async function readManifest(path2) {
     if (!privateFile(stat3) || stat3.size > 256 * 1024)
       throw new Error("Invalid local image manifest file");
     const bytes2 = Buffer.alloc(stat3.size);
-    let offset = 0;
-    while (offset < bytes2.length) {
-      const read = await file.read(bytes2, offset, bytes2.length - offset, offset);
+    let offset2 = 0;
+    while (offset2 < bytes2.length) {
+      const read = await file.read(bytes2, offset2, bytes2.length - offset2, offset2);
       if (!read.bytesRead) throw new Error("Truncated local image manifest");
-      offset += read.bytesRead;
+      offset2 += read.bytesRead;
     }
     const current = await lstat3(path2);
     if (!same3(stat3, current) || current.size !== stat3.size || current.mtimeMs !== stat3.mtimeMs)
@@ -41137,7 +41143,7 @@ var init_pane_source_discovery = __esm({
             if (counts.get(session) !== 1) this.#fingerprints.delete(session);
         });
         this.#tail = work.catch(() => void 0);
-        return new Promise((resolve47, reject4) => {
+        return new Promise((resolve48, reject4) => {
           const abort = () => reject4(bounded5.reason);
           if (bounded5.aborted) {
             reject4(bounded5.reason);
@@ -41147,7 +41153,7 @@ var init_pane_source_discovery = __esm({
           void work.then(
             () => {
               bounded5.removeEventListener("abort", abort);
-              resolve47();
+              resolve48();
             },
             (error) => {
               bounded5.removeEventListener("abort", abort);
@@ -41830,15 +41836,15 @@ var init_native_interaction_projector = __esm({
           }
         };
       }
-      #flushCommand(id2, reason2) {
+      #flushCommand(id2, reason3) {
         const records = this.#pending.get(id2) ?? [];
         this.#pending.delete(id2);
         this.#pendingCount -= records.length;
-        return records.map((record3) => this.#project(record3, null, reason2));
+        return records.map((record3) => this.#project(record3, null, reason3));
       }
-      flush(reason2) {
+      flush(reason3) {
         const result2 = [];
-        for (const id2 of this.#pending.keys()) result2.push(...this.#flushCommand(id2, reason2));
+        for (const id2 of this.#pending.keys()) result2.push(...this.#flushCommand(id2, reason3));
         return result2;
       }
       reset(journalEpoch) {
@@ -42270,8 +42276,8 @@ var init_owned_native_interaction_bindings = __esm({
           throw new TypeError("Invalid execution identity");
         if (raw.authoredReceiptAdmissionSequence !== void 0 && (!Number.isSafeInteger(raw.authoredReceiptAdmissionSequence) || raw.authoredReceiptAdmissionSequence < 1))
           throw new TypeError("Invalid authored admission sequence");
-        const target = InteractionPaneEndpointSchemaZ.parse(raw.target);
-        if (target.kind !== "native-pane" || !this.#scope(target) || target.serverEpoch !== this.#serverEpoch)
+        const target2 = InteractionPaneEndpointSchemaZ.parse(raw.target);
+        if (target2.kind !== "native-pane" || !this.#scope(target2) || target2.serverEpoch !== this.#serverEpoch)
           throw new TypeError("Foreign native operation target");
         if (raw.role !== "viewer" && raw.role !== "authored")
           throw new TypeError("Invalid owned operation role");
@@ -42301,7 +42307,7 @@ var init_owned_native_interaction_bindings = __esm({
         const token2 = Object.freeze({ operationId: id2 });
         const request3 = freeze({
           ...structuredClone({ ...raw, connection: void 0 }),
-          target,
+          target: target2,
           connection: raw.connection
         });
         this.#permits.set(id2, {
@@ -42475,8 +42481,8 @@ var init_owned_native_interaction_bindings = __esm({
       #scope(endpoint) {
         return endpoint.environmentId === this.#environmentId && endpoint.serverScope.serverId === this.#serverScope.serverId && endpoint.serverScope.generation === this.#serverScope.generation;
       }
-      #unknown(item, reason2) {
-        return freeze({ disposition: "unknown", evidence: item.evidence, proof: null, reason: reason2 });
+      #unknown(item, reason3) {
+        return freeze({ disposition: "unknown", evidence: item.evidence, proof: null, reason: reason3 });
       }
       #candidate(item, permit) {
         const record3 = NativeJournalRecordSchemaZ.safeParse(item.native.record);
@@ -42666,17 +42672,17 @@ var init_native_journal_control_connection = __esm({
         const address = selector.kind === "path" ? selector.path : selector.name;
         if (/[\0\r\n]/u.test(address) || (selector.kind === "path" ? !isAbsolute18(address) : !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u.test(address)))
           throw new Error("Invalid native journal socket authority");
-        const lines = await this.#receive(0, 2, signal, () => {
+        const lines2 = await this.#receive(0, 2, signal, () => {
           const child = spawn6(
             this.#authority.executablePath,
             ["-N", "-C", selector.kind === "path" ? "-S" : "-L", address, "tmux-ide-events", "-P"],
             { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, TMUX: "" } }
           );
           this.#process = child;
-          this.#exited = new Promise((resolve47) => {
+          this.#exited = new Promise((resolve48) => {
             child.once("close", () => {
               this.#fail("Native journal peer closed");
-              resolve47();
+              resolve48();
             });
           });
           child.once("error", () => this.#fail("Native journal peer failed to start"));
@@ -42691,9 +42697,9 @@ var init_native_journal_control_connection = __esm({
         });
         try {
           if (this.#failure) throw this.#failure;
-          if (lines.length !== 2) throw new Error("Invalid native journal greeting");
-          const capability = NativeJournalCapabilitySchemaZ.parse(JSON.parse(lines[0]));
-          const identity4 = NativeJournalIdentitySchemaZ.parse(JSON.parse(lines[1]));
+          if (lines2.length !== 2) throw new Error("Invalid native journal greeting");
+          const capability = NativeJournalCapabilitySchemaZ.parse(JSON.parse(lines2[0]));
+          const identity4 = NativeJournalIdentitySchemaZ.parse(JSON.parse(lines2[1]));
           if (capability.readerTransport !== "sessionless-control-v1" || !capability.enabled || capability.serverEpoch !== this.#serverEpoch || identity4.serverEpoch !== this.#serverEpoch)
             throw new Error("Native journal peer incarnation mismatch");
           this.#connectionId = identity4.connectionId;
@@ -42706,7 +42712,7 @@ var init_native_journal_control_connection = __esm({
         const request3 = NativeJournalCursorSchemaZ.parse(cursor2);
         if (request3.serverEpoch !== this.#serverEpoch) throw new Error("Foreign native journal read");
         await this.start(signal);
-        const lines = await this.#receive(1, 1, signal, () => {
+        const lines2 = await this.#receive(1, 1, signal, () => {
           this.#process.stdin.write(`read ${request3.journalEpoch} ${request3.sequence} 64 1
 `);
         });
@@ -42714,11 +42720,11 @@ var init_native_journal_control_connection = __esm({
           await this.dispose();
           throw this.#failure;
         }
-        if (lines.length !== 1) {
+        if (lines2.length !== 1) {
           await this.dispose();
           throw new Error("Invalid native journal response cardinality");
         }
-        return lines[0];
+        return lines2[0];
       }
       async #receive(flags, maxLines, signal, write3) {
         signal.throwIfAborted();
@@ -42727,8 +42733,8 @@ var init_native_journal_control_connection = __esm({
         const abort = () => this.#fail("Native journal request cancelled");
         signal.addEventListener("abort", abort, { once: true });
         try {
-          return await new Promise((resolve47, reject4) => {
-            this.#pending = { flags, phase: "begin", maxLines, resolve: resolve47, reject: reject4 };
+          return await new Promise((resolve48, reject4) => {
+            this.#pending = { flags, phase: "begin", maxLines, resolve: resolve48, reject: reject4 };
             this.#armPhaseDeadline();
             try {
               write3();
@@ -42829,8 +42835,8 @@ var init_native_journal_control_connection = __esm({
             try {
               return await Promise.race([
                 this.#exited.then(() => true),
-                new Promise((resolve47) => {
-                  timer = setTimeout(() => resolve47(false), ms);
+                new Promise((resolve48) => {
+                  timer = setTimeout(() => resolve48(false), ms);
                 })
               ]);
             } finally {
@@ -42860,7 +42866,7 @@ function freezeMetadata2(value) {
   Object.freeze(value);
 }
 function delay(milliseconds, signal) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     if (signal.aborted) {
       reject4(signal.reason);
       return;
@@ -42871,7 +42877,7 @@ function delay(milliseconds, signal) {
     };
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", abort);
-      resolve47();
+      resolve48();
     }, milliseconds);
     signal.addEventListener("abort", abort, { once: true });
   });
@@ -43369,9 +43375,9 @@ var init_owner_interaction_observation = __esm({
         if (!this.#disposed && this.#selection === "stock")
           this.#options.status.setStockAvailable(available);
       }
-      stockGap(reason2, count = null) {
+      stockGap(reason3, count = null) {
         if (!this.#disposed && this.#selection !== "native")
-          this.#options.status.noteGap(reason2, count);
+          this.#options.status.noteGap(reason3, count);
       }
       allowStockPublication() {
         if (this.#disposed) return false;
@@ -43403,8 +43409,8 @@ var init_owner_interaction_observation = __esm({
         try {
           const completed = await Promise.race([
             this.start().then(() => true),
-            new Promise((resolve47) => {
-              timer = setTimeout(() => resolve47(false), 6e3);
+            new Promise((resolve48) => {
+              timer = setTimeout(() => resolve48(false), 6e3);
             })
           ]);
           if (!completed) {
@@ -44231,8 +44237,8 @@ function launchCommandForHarness(harness) {
 }
 function paneStartHostsShell(startCommand) {
   const token2 = startCommand.trim().split(/\s+/u)[0] ?? "";
-  const basename32 = token2.replace(/^-/, "").replace(/\\/gu, "/").split("/").pop()?.toLowerCase() ?? "";
-  return basename32 === "" || SHELLS.has(basename32.replace(/\.exe$/u, ""));
+  const basename34 = token2.replace(/^-/, "").replace(/\\/gu, "/").split("/").pop()?.toLowerCase() ?? "";
+  return basename34 === "" || SHELLS.has(basename34.replace(/\.exe$/u, ""));
 }
 function interruptArgs2(paneId) {
   return ["send-keys", "-t", paneId, "C-c"];
@@ -44314,7 +44320,7 @@ var init_fleet_lifecycle_authority = __esm({
     init_respawn_pane_held();
     init_tmux_terminal_color();
     MAX_REPLAY_OPERATIONS = 128;
-    sleep2 = (milliseconds) => new Promise((resolve47) => setTimeout(resolve47, milliseconds));
+    sleep2 = (milliseconds) => new Promise((resolve48) => setTimeout(resolve48, milliseconds));
     FleetLifecycleAuthorityError = class extends Error {
       constructor(code2, message2) {
         super(message2);
@@ -44562,9 +44568,9 @@ var init_fleet_lifecycle_authority = __esm({
           this.#runTmux(["set-environment", "-t", sessionName, "TMUX_IDE", "1"]);
           this.#runTmux(adoptMarkArgv(sessionName));
         } else {
-          const target = input.target;
+          const target2 = input.target;
           const session = before.find(
-            (item) => fleetSessionIdForName(item.name) === target.fleetSessionId
+            (item) => fleetSessionIdForName(item.name) === target2.fleetSessionId
           );
           if (!session)
             throw new FleetLifecycleAuthorityError(
@@ -44574,13 +44580,13 @@ var init_fleet_lifecycle_authority = __esm({
           sessionName = session.name;
           prepareTmuxTruecolorEnvironment(this.#runTmux, sessionName);
           workspaceName = this.#registry.list().find((workspace) => workspace.sessionName === sessionName)?.name ?? sessionName;
-          const targetPane = target.targetSemanticPaneId ? session.panes.find((pane) => pane.semanticPaneId === target.targetSemanticPaneId) : void 0;
-          if (target.placement !== "window" && !targetPane)
+          const targetPane = target2.targetSemanticPaneId ? session.panes.find((pane) => pane.semanticPaneId === target2.targetSemanticPaneId) : void 0;
+          if (target2.placement !== "window" && !targetPane)
             throw new FleetLifecycleAuthorityError("pane_not_found", "Target pane is no longer live.");
-          cwd = target.inheritTargetCwd ? targetPane.currentPath : await this.#canonicalDir(target.cwd ?? session.cwd);
-          const command4 = target.placement === "window" ? ["new-window", "-t", `${sessionName}:`, "-P", "-F", "#{pane_id}"] : [
+          cwd = target2.inheritTargetCwd ? targetPane.currentPath : await this.#canonicalDir(target2.cwd ?? session.cwd);
+          const command4 = target2.placement === "window" ? ["new-window", "-t", `${sessionName}:`, "-P", "-F", "#{pane_id}"] : [
             "split-window",
-            target.placement === "split-h" ? "-h" : "-v",
+            target2.placement === "split-h" ? "-h" : "-v",
             "-t",
             targetPane.runtimePaneId,
             "-P",
@@ -44658,8 +44664,8 @@ var init_fleet_lifecycle_authority = __esm({
       async #exclusive(run) {
         const predecessor = this.#tail;
         let release;
-        this.#tail = new Promise((resolve47) => {
-          release = resolve47;
+        this.#tail = new Promise((resolve48) => {
+          release = resolve48;
         });
         await predecessor;
         try {
@@ -44980,8 +44986,8 @@ function analyzeTrustedSemanticPaneCatalog(candidates) {
     duplicateRuntimePaneBinding: [...runtimeCounts.values()].some((count) => count !== 1)
   });
 }
-function semanticPaneTargetKey(target) {
-  const parsed = TerminalAttachmentSemanticTargetSchemaZ.parse(target);
+function semanticPaneTargetKey(target2) {
+  const parsed = TerminalAttachmentSemanticTargetSchemaZ.parse(target2);
   return `${parsed.workspaceName}\0${parsed.semanticPaneId}`;
 }
 function proofFingerprint(proof) {
@@ -45016,11 +45022,11 @@ var init_semantic_pane_catalog = __esm({
     SemanticPaneCatalogError = class extends Error {
       code;
       target;
-      constructor(code2, target, message2) {
+      constructor(code2, target2, message2) {
         super(message2);
         this.name = "SemanticPaneCatalogError";
         this.code = code2;
-        this.target = target;
+        this.target = target2;
       }
     };
     SemanticPaneCatalog = class {
@@ -45029,8 +45035,8 @@ var init_semantic_pane_catalog = __esm({
       constructor(options) {
         this.#discover = options.discover;
       }
-      async resolve(target) {
-        return (await this.resolveMany([target]))[0];
+      async resolve(target2) {
+        return (await this.resolveMany([target2]))[0];
       }
       /** Resolves a pane set from one trusted discovery snapshot. */
       async resolveMany(targets) {
@@ -45117,14 +45123,14 @@ var init_semantic_pane_catalog = __esm({
        * The application-shell attachability projection still gates end-to-end app
        * behavior until m41 attach-4 widens it.
        */
-      #proveWindow(row, rows, target) {
+      #proveWindow(row, rows, target2) {
         const windowRows = rows.filter((candidate) => candidate.windowId === row.windowId);
         const stampedRows = windowRows.filter((candidate) => (candidate.windowStamp ?? null) !== null);
         const distinctStamps = new Set(stampedRows.map((candidate) => candidate.windowStamp));
         if (distinctStamps.size > 1) {
           throw new SemanticPaneCatalogError(
             "window-stamp-inconsistent",
-            target,
+            target2,
             "The panes of a trusted tmux window disagree on their durable window stamp."
           );
         }
@@ -45132,14 +45138,14 @@ var init_semantic_pane_catalog = __esm({
           if (distinctStamps.size === 0) {
             throw new SemanticPaneCatalogError(
               "missing-window-stamp",
-              target,
+              target2,
               "A multi-pane tmux window is attachable only once it carries a durable window stamp."
             );
           }
           if (stampedRows.length !== windowRows.length) {
             throw new SemanticPaneCatalogError(
               "window-stamp-inconsistent",
-              target,
+              target2,
               "Every pane of a multi-pane tmux window must carry the same durable window stamp."
             );
           }
@@ -45152,7 +45158,7 @@ var init_semantic_pane_catalog = __esm({
           if (windowIds.size > 1) {
             throw new SemanticPaneCatalogError(
               "duplicate-window-stamp",
-              target,
+              target2,
               "A durable window stamp must identify exactly one trusted tmux window."
             );
           }
@@ -46209,7 +46215,7 @@ import { z as z113 } from "zod";
 function createPaneEditorContextResolver(options) {
   const generation = z113.uuid().parse(options.generation);
   return async (input, cancellation) => {
-    const target = PaneEditorContextTargetSchemaZ.parse(input);
+    const target2 = PaneEditorContextTargetSchemaZ.parse(input);
     const signal = cancellation ? AbortSignal.any([cancellation, AbortSignal.timeout(5e3)]) : AbortSignal.timeout(5e3);
     const unavailable = () => {
       throw new Error("Selected pane editor context is unavailable");
@@ -46217,16 +46223,16 @@ function createPaneEditorContextResolver(options) {
     const assertOwner = () => {
       options.assertOpen();
       signal.throwIfAborted();
-      if (target.generation !== generation) unavailable();
+      if (target2.generation !== generation) unavailable();
     };
     assertOwner();
-    const workspace = options.registry.get(target.workspaceName);
+    const workspace = options.registry.get(target2.workspaceName);
     if (!workspace) return unavailable();
     const { sessionName, projectDir } = workspace;
     if (!isAbsolute21(projectDir)) return unavailable();
     const assertScope = () => {
       assertOwner();
-      const current = options.registry.get(target.workspaceName);
+      const current = options.registry.get(target2.workspaceName);
       if (current !== workspace || current.sessionName !== sessionName || current.projectDir !== projectDir)
         unavailable();
     };
@@ -46234,7 +46240,7 @@ function createPaneEditorContextResolver(options) {
       assertScope();
       const sessions = await options.catalog();
       assertScope();
-      const matches = sessions.filter((session) => session.liveSessionId === target.liveSessionId);
+      const matches = sessions.filter((session) => session.liveSessionId === target2.liveSessionId);
       if (matches.length !== 1 || matches[0].sessionName !== sessionName) unavailable();
     };
     const readPane = async () => {
@@ -46245,7 +46251,7 @@ function createPaneEditorContextResolver(options) {
       if (analysis.invalidRuntimeProof || analysis.duplicateSemanticStamp || analysis.duplicateRuntimePaneBinding)
         unavailable();
       const matches = snapshot2.panes.filter(
-        (pane2) => pane2.workspaceName === target.workspaceName && pane2.semanticPaneId === target.semanticPaneId
+        (pane2) => pane2.workspaceName === target2.workspaceName && pane2.semanticPaneId === target2.semanticPaneId
       );
       if (matches.length !== 1) return unavailable();
       const pane = matches[0];
@@ -46274,7 +46280,7 @@ function createPaneEditorContextResolver(options) {
     const cwd = relative13.success && materializePaneCwd(relative13.data, projectDir) === absolute2.path ? relative13.data : absolute2;
     const directory2 = materializePaneCwd(cwd, projectDir);
     if (!directory2 || directory2 !== absolute2.path) return unavailable();
-    return Object.freeze({ ...target, cwd: Object.freeze(cwd), directory: directory2 });
+    return Object.freeze({ ...target2, cwd: Object.freeze(cwd), directory: directory2 });
   };
 }
 var init_tmux_pane_editor_context = __esm({
@@ -46529,15 +46535,15 @@ function mirrorControlAttachArgs(options, pauseAfterSeconds = DEFAULT_PAUSE_AFTE
 }
 function waitForExit(proc, timeoutMs) {
   if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true);
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     const timer = setTimeout(() => {
       proc.off("exit", onExit);
-      resolve47(false);
+      resolve48(false);
     }, timeoutMs);
     timer.unref?.();
     const onExit = () => {
       clearTimeout(timer);
-      resolve47(true);
+      resolve48(true);
     };
     proc.once("exit", onExit);
   });
@@ -46703,7 +46709,7 @@ var init_control_channel = __esm({
         };
         return true;
       }
-      retireAtomicPaneSnapshotCollector(nonce, reason2 = "retired") {
+      retireAtomicPaneSnapshotCollector(nonce, reason3 = "retired") {
         const collector = this.atomicCollector;
         if (!collector || collector.spec.nonce !== nonce || collector.settled) return false;
         collector.retired = true;
@@ -46720,7 +46726,7 @@ var init_control_channel = __esm({
           lastCompletedOrdinal: collector.lastCompletedOrdinal,
           captureLineCount: collector.captureLines.length + collector.ansiCaptureLines.length,
           captureByteCount: collector.captureBytes,
-          failureReason: collector.failureReason ?? reason2,
+          failureReason: collector.failureReason ?? reason3,
           ...collector.spec.kind === "pause" ? { pauseObserved: collector.pauseObserved } : {}
         });
         collector.captureLines.length = 0;
@@ -46740,9 +46746,9 @@ var init_control_channel = __esm({
         return this.inReply && (event.kind === "end" || event.kind === "error") && line.slice(line.indexOf(" ") + 1) !== this.currentReplyGuard ? { kind: "reply-line", line } : event;
       }
       /** Stop a capture at its cap: the rest is dropped as it arrives. */
-      overflowAtomicCollector(collector, reason2) {
-        collector.failureReason ??= reason2;
-        this.retireAtomicPaneSnapshotCollector(collector.spec.nonce, reason2);
+      overflowAtomicCollector(collector, reason3) {
+        collector.failureReason ??= reason3;
+        this.retireAtomicPaneSnapshotCollector(collector.spec.nonce, reason3);
       }
       /** Bytes received so far, of every kind. */
       get receivedBytes() {
@@ -46760,18 +46766,18 @@ var init_control_channel = __esm({
         this.notifyAtomicDrained(collector, "fence");
         return true;
       }
-      notifyAtomicDrained(collector, reason2) {
+      notifyAtomicDrained(collector, reason3) {
         try {
-          collector.spec.onDrained?.(reason2, collector.totalBytes);
+          collector.spec.onDrained?.(reason3, collector.totalBytes);
         } catch {
           this.failRetiredDrain("snapshot drain callback failed");
         }
       }
-      failRetiredDrain(reason2) {
+      failRetiredDrain(reason3) {
         try {
-          this.fail(reason2);
+          this.fail(reason3);
         } finally {
-          this.handlers.onExit(reason2);
+          this.handlers.onExit(reason3);
         }
       }
       consumeRetiredSnapshotLine(line, row) {
@@ -46868,7 +46874,7 @@ var init_control_channel = __esm({
         }
       }
       /** The stream died: settle every pending sink so no caller hangs. */
-      fail(reason2) {
+      fail(reason3) {
         if (this.failed) return;
         this.failed = true;
         if (this.atomicCollector) {
@@ -46885,9 +46891,9 @@ var init_control_channel = __esm({
         }
         for (const sink of this.pending.splice(0)) {
           try {
-            if (sink.kind === "promise") sink.reject(new Error(reason2));
+            if (sink.kind === "promise") sink.reject(new Error(reason3));
             else if (sink.kind === "inline" || sink.kind === "bounded")
-              sink.onReply({ ok: false, lines: [reason2] });
+              sink.onReply({ ok: false, lines: [reason3] });
             else if (sink.kind === "native-wrapper" && !sink.state.settled) {
               sink.state.settled = true;
               notifyNativeWrapper(sink.state, {
@@ -46898,7 +46904,7 @@ var init_control_channel = __esm({
               });
             } else if (sink.kind === "command-list" && !sink.state.settled) {
               sink.state.settled = true;
-              sink.state.onReply({ ok: false, lines: [reason2] });
+              sink.state.onReply({ ok: false, lines: [reason3] });
             }
           } catch {
           }
@@ -47351,9 +47357,9 @@ var init_control_channel = __esm({
               }
               if (!opts.nativeServerIdentity || this.verifiedAttach) opts.handlers.onNotify(name, rest);
             },
-            onExit: (reason2) => {
+            onExit: (reason3) => {
               try {
-                this.noteExit(reason2);
+                this.noteExit(reason3);
               } finally {
                 void this.dispose();
               }
@@ -47395,13 +47401,13 @@ var init_control_channel = __esm({
           this.core.fail("control channel exited");
           this.noteExit(null);
         });
-        return new Promise((resolve47, reject4) => {
+        return new Promise((resolve48, reject4) => {
           let timer;
           const settle = (error) => {
             if (timer) clearTimeout(timer);
             this.guardedStart = null;
             if (error) reject4(error);
-            else resolve47();
+            else resolve48();
           };
           if (this.opts.nativeServerIdentity) {
             this.guardedStart = { resolve: () => settle(), reject: (error) => settle(error) };
@@ -47489,7 +47495,7 @@ var init_control_channel = __esm({
         this.viewerHandshakeStarted = true;
         this.viewerConfig = config2;
         this.unsubscribeNativeViewerReady();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           let settled = false;
           const finish = (identity4) => {
             if (settled) return;
@@ -47502,7 +47508,7 @@ var init_control_channel = __esm({
             } catch {
               this.retireNativeViewer();
             }
-            resolve47();
+            resolve48();
           };
           const timer = setTimeout(() => finish(null), 1e3);
           timer.unref?.();
@@ -47558,8 +47564,8 @@ var init_control_channel = __esm({
       request(cmd) {
         const proc = this.proc;
         if (!proc?.stdin?.writable) return Promise.reject(new Error("control channel not running"));
-        return new Promise((resolve47, reject4) => {
-          this.core.push({ kind: "promise", resolve: resolve47, reject: reject4, lines: [] });
+        return new Promise((resolve48, reject4) => {
+          this.core.push({ kind: "promise", resolve: resolve48, reject: reject4, lines: [] });
           proc.stdin.write(`${cmd}
 `);
         });
@@ -47676,9 +47682,9 @@ display-message -p -l ${text2.marker}
             }
             spec.onSettled(result2);
           },
-          onDrained: (reason2, replyBytes) => {
+          onDrained: (reason3, replyBytes) => {
             clear();
-            spec.onDrained?.(reason2, replyBytes);
+            spec.onDrained?.(reason3, replyBytes);
           }
         };
         if (!this.core.armAtomicPaneSnapshotCollector(wrapped)) return false;
@@ -47690,10 +47696,10 @@ display-message -p -l ${text2.marker}
         owner.timer.unref?.();
         return true;
       }
-      retireAtomicPaneSnapshotCollector(nonce, reason2 = "retired") {
-        this.beginCollectorDrain(nonce, reason2);
+      retireAtomicPaneSnapshotCollector(nonce, reason3 = "retired") {
+        this.beginCollectorDrain(nonce, reason3);
       }
-      beginCollectorDrain(nonce, reason2, settle) {
+      beginCollectorDrain(nonce, reason3, settle) {
         const owner = this.atomicCollectorOwner;
         if (!owner || owner.nonce !== nonce || owner.retiring || owner.completed) return;
         owner.retiring = true;
@@ -47721,7 +47727,7 @@ display-message -p -l ${text2.marker}
           onStuck: () => abort("retired snapshot drain timed out")
         });
         try {
-          this.core.retireAtomicPaneSnapshotCollector(nonce, reason2);
+          this.core.retireAtomicPaneSnapshotCollector(nonce, reason3);
           settle?.();
         } catch {
           abort("retired snapshot settlement callback failed");
@@ -47791,12 +47797,12 @@ display-message -p -l ${text2.marker}
         }
         await waitForExit(proc, 250);
       }
-      noteExit(reason2) {
+      noteExit(reason3) {
         if (this.exited) return;
         this.exited = true;
         this.retireNativeViewer();
-        this.guardedStart?.reject(new Error(reason2 ?? "Control channel exited before guarded attach"));
-        this.opts.handlers.onExit(reason2);
+        this.guardedStart?.reject(new Error(reason3 ?? "Control channel exited before guarded attach"));
+        this.opts.handlers.onExit(reason3);
       }
     };
   }
@@ -48050,7 +48056,7 @@ var init_mirror_service = __esm({
           semanticPaneId: request3.semanticPaneId,
           freeze: () => handle.freeze(),
           thaw: () => handle.thaw(),
-          reseed: (reason2) => handle.reseed(reason2),
+          reseed: (reason3) => handle.reseed(reason3),
           readHistorySize: () => handle.readHistorySize(),
           requestNativeHistory: (historyRequest) => handle.requestNativeHistory(historyRequest),
           requestStreamCut: (historyRows) => handle.requestStreamCut(historyRows),
@@ -48120,7 +48126,7 @@ var init_mirror_service = __esm({
         };
       }
       /** Read existing canonical ownership only; never attach or retain a new channel. */
-      async readWindowSplitLayout(session, target) {
+      async readWindowSplitLayout(session, target2) {
         const entry = this.channels.get(session);
         if (this.disposed || !entry || entry.retired) throw new WindowSplitLayoutUnavailable();
         await entry.started;
@@ -48136,7 +48142,7 @@ var init_mirror_service = __esm({
             const stock = await this.#stockSplitServer();
             if (!stock || this.disposed || entry.retired || this.channels.get(session) !== entry)
               throw new WindowSplitLayoutUnavailable();
-            return this.#readStockSplitLayout(entry, target);
+            return this.#readStockSplitLayout(entry, target2);
           }
           if (this.disposed || entry.retired || this.channels.get(session) !== entry)
             throw new WindowSplitLayoutUnavailable();
@@ -48154,7 +48160,7 @@ var init_mirror_service = __esm({
           describe: (window2) => entry.channel.describeSplitLayout(window2),
           serverEpoch: () => this.opts.splitLayoutEpoch?.() ?? null
         });
-        return entry.splitAuthority.read(target);
+        return entry.splitAuthority.read(target2);
       }
       async #stockSplitServer() {
         try {
@@ -48163,7 +48169,7 @@ var init_mirror_service = __esm({
           return false;
         }
       }
-      #readStockSplitLayout(entry, target) {
+      #readStockSplitLayout(entry, target2) {
         if (entry.splitAuthority && !entry.stockSplitEpoch) throw new WindowSplitLayoutUnavailable();
         const epoch = entry.stockSplitEpoch ??= randomUUID28();
         entry.splitAuthority ??= new WindowSplitAuthority({
@@ -48171,11 +48177,11 @@ var init_mirror_service = __esm({
           serverEpoch: () => epoch,
           stock: true
         });
-        return entry.splitAuthority.read(target);
+        return entry.splitAuthority.read(target2);
       }
       /** Resolve only issued handles, then revalidate immediately at native dispatch. */
-      async resizeWindowSplit(session, target, operationId, authorizeBeforeEffect, runNative) {
-        const captured = WindowSplitResizeTargetSchemaZ.parse(target);
+      async resizeWindowSplit(session, target2, operationId, authorizeBeforeEffect, runNative) {
+        const captured = WindowSplitResizeTargetSchemaZ.parse(target2);
         const entry = this.channels.get(session);
         const current = () => {
           if (this.disposed || !entry || entry.retired || this.channels.get(session) !== entry)
@@ -48470,14 +48476,14 @@ var init_mirror_service = __esm({
                   throw new Error("Window link mutation requires a pinned socket authority");
                 if (this.opts.resolveSocketPath) this.opts.resolveSocketPath();
                 const socket = revalidateUnixSocketIdentity(mutationSocketIdentity);
-                return new Promise((resolve47) => {
+                return new Promise((resolve48) => {
                   execFile9(
                     executable,
                     ["-N", "-u", "-S", socket, ...args],
                     { timeout: 5e3, maxBuffer: 65536, encoding: "utf8", env: environment },
                     (error, stdout) => {
                       const status2 = !error ? 0 : typeof error.code === "number" && !error.killed ? error.code : null;
-                      resolve47({ status: status2, stdout });
+                      resolve48({ status: status2, stdout });
                     }
                   );
                 });
@@ -49158,8 +49164,8 @@ var init_semantic_mutation_executor = __esm({
         if (needsTmuxObservation) {
           let settleObservation;
           let rejectObservation;
-          observed = new Promise((resolve47, reject4) => {
-            settleObservation = resolve47;
+          observed = new Promise((resolve48, reject4) => {
+            settleObservation = resolve48;
             rejectObservation = reject4;
           });
           observed.catch(() => void 0);
@@ -50739,25 +50745,25 @@ var init_terminal_fnv64_wasm = __esm({
         this.#length = 0;
       }
       ascii(value) {
-        let offset = 0;
-        while (offset < value.length) {
-          const count = Math.min(SCRATCH_BYTES - this.#length, value.length - offset);
+        let offset2 = 0;
+        while (offset2 < value.length) {
+          const count = Math.min(SCRATCH_BYTES - this.#length, value.length - offset2);
           const start3 = this.#length;
           for (let index = 0; index < count; index++)
-            this.#buffer[start3 + index] = value.charCodeAt(offset + index);
+            this.#buffer[start3 + index] = value.charCodeAt(offset2 + index);
           this.#length += count;
-          offset += count;
+          offset2 += count;
           if (this.#length === SCRATCH_BYTES) this.#flush();
         }
         return value.length;
       }
       bytes(value) {
-        let offset = 0;
-        while (offset < value.length) {
-          const count = Math.min(SCRATCH_BYTES - this.#length, value.length - offset);
-          this.#buffer.set(value.subarray(offset, offset + count), this.#length);
+        let offset2 = 0;
+        while (offset2 < value.length) {
+          const count = Math.min(SCRATCH_BYTES - this.#length, value.length - offset2);
+          this.#buffer.set(value.subarray(offset2, offset2 + count), this.#length);
           this.#length += count;
-          offset += count;
+          offset2 += count;
           if (this.#length === SCRATCH_BYTES) this.#flush();
         }
       }
@@ -51005,12 +51011,12 @@ function hashRowBytes(row, native2) {
       length += bytes2.byteLength;
       return;
     }
-    let offset = 0;
-    while (offset < bytes2.byteLength) {
-      const count = Math.min(capacity - length, bytes2.byteLength - offset);
-      scratch.set(bytes2.subarray(offset, offset + count), length);
+    let offset2 = 0;
+    while (offset2 < bytes2.byteLength) {
+      const count = Math.min(capacity - length, bytes2.byteLength - offset2);
+      scratch.set(bytes2.subarray(offset2, offset2 + count), length);
       length += count;
-      offset += count;
+      offset2 += count;
       if (length === capacity) {
         state = BigInt.asUintN(64, native2.update(state, length));
         length = 0;
@@ -51309,11 +51315,11 @@ var init_terminal_replica_packed_reader = __esm({
           this.#words = new Uint32Array(Math.max(length, Math.min(16384, this.#expected)));
           this.#used = 0;
         }
-        const offset = this.#used;
-        for (let index = 0; index < length; index += 1) this.#words[offset + index] = source[index];
+        const offset2 = this.#used;
+        for (let index = 0; index < length; index += 1) this.#words[offset2 + index] = source[index];
         this.#used += length;
         this.#expected -= length;
-        return { words: this.#words, offset };
+        return { words: this.#words, offset: offset2 };
       }
     };
     Segment = class {
@@ -51433,15 +51439,15 @@ var init_terminal_replica_packed_reader = __esm({
       matches(row, line, cols) {
         const init2 = packedRowInit(row);
         if (!init2 || init2.cols !== cols || init2.wrapped !== line.wrapped) return false;
-        const { words, offset, stored, combined } = init2;
+        const { words, offset: offset2, stored, combined } = init2;
         const source = line.words;
         const end = cols * 3;
         if (source.length < end) return false;
         const last = (stored - 1) * 3;
         for (let index = 0; index < last; index += 1)
-          if (source[index] !== words[offset + index]) return false;
+          if (source[index] !== words[offset2 + index]) return false;
         for (let index = last; index < end; index += 3)
-          if (source[index] !== words[offset + last] || source[index + 1] !== words[offset + last + 1] || source[index + 2] !== words[offset + last + 2])
+          if (source[index] !== words[offset2 + last] || source[index + 1] !== words[offset2 + last + 1] || source[index + 2] !== words[offset2 + last + 2])
             return false;
         if (combined) {
           for (const [column, text2] of combined) if (line.combined[column] !== text2) return false;
@@ -51486,11 +51492,11 @@ var init_terminal_replica_packed_reader = __esm({
       #hashBytes(bytes2) {
         [this.#low, this.#high] = fnv64Bytes(this.#low, this.#high, bytes2);
       }
-      #build({ words, offset, stored, cols, combined }) {
+      #build({ words, offset: offset2, stored, cols, combined }) {
         const cells = [];
         let cell = null;
         for (let column = 0; column < stored; column += 1) {
-          const at = offset + column * 3;
+          const at = offset2 + column * 3;
           cell = this.#format.decode(words[at], words[at + 1], words[at + 2], combined?.get(column));
           if (!cell) throw new TypeError("A packed terminal row lost its cell decoding");
           cells.push(cell);
@@ -51843,14 +51849,14 @@ async function applyTerminalReplicaUpdateCooperatively(current, update, options)
     const placementsSources = source.placements.slice();
     const history = [], grid = [];
     let work = 0;
-    for (const [sources, target] of [
+    for (const [sources, target2] of [
       [historySources, history],
       [gridSources, grid]
     ]) {
       for (const row of sources) {
         if (terminalReplicaRowWidth(row) !== cols) return complete(conflict());
         if (isPackedTerminalReplicaRow(row)) {
-          target.push(row);
+          target2.push(row);
           if (++work >= 256) {
             work = 0;
             await yieldControl();
@@ -51873,7 +51879,7 @@ async function applyTerminalReplicaUpdateCooperatively(current, update, options)
           }
         }
         if (priorWidth === 2) return complete(conflict());
-        target.push(owned ? row : builder.finish(row, wrapped));
+        target2.push(owned ? row : builder.finish(row, wrapped));
       }
     }
     const placements = [];
@@ -52094,8 +52100,8 @@ async function hashTerminalReplicaSnapshotCooperatively(snapshot2, yieldControl)
     yieldControl
   );
 }
-function hashTerminalReplicaTombstone(reason2) {
-  return hashStable(["tombstone", reason2]);
+function hashTerminalReplicaTombstone(reason3) {
+  return hashStable(["tombstone", reason3]);
 }
 function hashTerminalWidgetContent(id2, args) {
   return hashTerminalReplicaTombstone(`${id2}:${JSON.stringify(args)}`);
@@ -52398,10 +52404,10 @@ function recordHistoryWindow(previous, next, trim) {
   parent.stream.tip = next;
   HISTORY_WINDOWS.set(next, { stream: parent.stream, offset: parent.offset + trim });
 }
-function terminalReplicaHistoryShift(baseline, target) {
-  if (baseline === target) return 0;
+function terminalReplicaHistoryShift(baseline, target2) {
+  if (baseline === target2) return 0;
   const from = HISTORY_WINDOWS.get(baseline);
-  const to = HISTORY_WINDOWS.get(target);
+  const to = HISTORY_WINDOWS.get(target2);
   if (!from || !to || from.stream !== to.stream || to.offset < from.offset) return null;
   return to.offset - from.offset;
 }
@@ -52478,12 +52484,12 @@ var init_terminal_delivery_binary = __esm({
       data = new Uint8Array(4096);
       length = 0;
       nodes = 0;
-      reserve(size) {
-        if (size > MAX_BYTES2 - this.length)
+      reserve(size2) {
+        if (size2 > MAX_BYTES2 - this.length)
           throw new BinaryTerminalLimitError("Binary terminal representation exceeds bound");
-        if (this.length + size > this.data.length) {
+        if (this.length + size2 > this.data.length) {
           const next = new Uint8Array(
-            Math.min(MAX_BYTES2, Math.max(this.length + size, this.data.length * 2))
+            Math.min(MAX_BYTES2, Math.max(this.length + size2, this.data.length * 2))
           );
           next.set(this.data);
           this.data = next;
@@ -52856,17 +52862,17 @@ async function encodeBinarySemanticTerminalUpdateCooperatively(input, options) {
           compactEncodingLimit();
         cellCount += cells.length;
         if (cellCount > COMPACT_MAX_EXPANDED_CELLS) compactEncodingLimit();
-        const runs = [];
+        const runs2 = [];
         let prior;
-        for (let offset = 0; offset < cells.length; offset += 256) {
-          const slice = cells.slice(offset, offset + 256);
+        for (let offset2 = 0; offset2 < cells.length; offset2 += 256) {
+          const slice = cells.slice(offset2, offset2 + 256);
           const validated = validatedRow || owned && isValidatedTrustedBlankSlice(slice) ? slice : owned ? validateOwnedCellSlice(slice) : CompactCellSliceSchema.parse(slice);
           for (const cell of validated) {
             const encoded = compactCell(cell);
             if (prior && compactRunCellEqual(prior, encoded)) prior[0]++;
             else {
               if (++runCount > COMPACT_MAX_RUNS) compactEncodingLimit();
-              runs.push(encoded);
+              runs2.push(encoded);
               prior = encoded;
             }
             const pending = checkpoint(cell.grapheme.length);
@@ -52875,8 +52881,8 @@ async function encodeBinarySemanticTerminalUpdateCooperatively(input, options) {
         }
         writer.array(2);
         writer.value(rowHeader.wrapped ? 1 : 0);
-        writer.array(runs.length);
-        for (const run of runs) {
+        writer.array(runs2.length);
+        for (const run of runs2) {
           writer.value(run);
           const pending = checkpoint(run[1].length);
           if (pending) await pending;
@@ -52893,7 +52899,7 @@ async function encodeBinarySemanticTerminalUpdateCooperatively(input, options) {
       writer.value(placement);
       const pending = checkpoint(
         placement.reduce(
-          (size, value2) => size + (typeof value2 === "string" ? value2.length : 8),
+          (size2, value2) => size2 + (typeof value2 === "string" ? value2.length : 8),
           0
         )
       );
@@ -52994,8 +53000,8 @@ async function encodeCompactSemanticTerminalUpdateCooperatively(input, options) 
         write3(JSON.stringify(prior));
         wroteRun = true;
       };
-      for (let offset2 = 0; offset2 < cells.length; offset2 += 256) {
-        const slice = cells.slice(offset2, offset2 + 256);
+      for (let offset3 = 0; offset3 < cells.length; offset3 += 256) {
+        const slice = cells.slice(offset3, offset3 + 256);
         const validated = validatedRow || owned && isValidatedTrustedBlankSlice(slice) ? slice : owned ? validateOwnedCellSlice(slice) : CompactCellSliceSchema.parse(slice);
         for (const cell of validated) {
           const encoded = compactCell(cell);
@@ -53039,10 +53045,10 @@ async function encodeCompactSemanticTerminalUpdateCooperatively(input, options) 
   write3("]," + JSON.stringify(compactBootstrap(metadata.bootstrap)) + '],"v":1}');
   flush();
   const bytes2 = new Uint8Array(total);
-  let offset = 0, copied = 0;
+  let offset2 = 0, copied = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
     copied += chunk.byteLength;
     if (copied >= 256 * 1024) {
       copied = 0;
@@ -53132,17 +53138,17 @@ function compactRow(row, cols, budget2) {
     compactEncodingLimit();
   budget2.cells += row.cells.length;
   if (budget2.cells > COMPACT_MAX_EXPANDED_CELLS) compactEncodingLimit();
-  const runs = [];
+  const runs2 = [];
   for (const cell of row.cells) {
-    const prior = runs.at(-1);
+    const prior = runs2.at(-1);
     const encoded = compactCell(cell);
     if (prior && compactRunCellEqual(prior, encoded)) prior[0] += 1;
     else {
       if (++budget2.runs > COMPACT_MAX_RUNS) compactEncodingLimit();
-      runs.push(encoded);
+      runs2.push(encoded);
     }
   }
-  return [row.wrapped ? 1 : 0, runs];
+  return [row.wrapped ? 1 : 0, runs2];
 }
 function compactCell(cell) {
   return [
@@ -53213,76 +53219,76 @@ function hashTerminalDeliveryRepresentation(bytes2) {
   hasher.write(bytes2);
   return hasher.digest();
 }
-function encodeAnsiTerminalRepresentation(baseline, target) {
+function encodeAnsiTerminalRepresentation(baseline, target2) {
   let output = "";
-  const alternateScreenChanged = baseline === null || baseline.modes.alternateScreen !== target.modes.alternateScreen;
+  const alternateScreenChanged = baseline === null || baseline.modes.alternateScreen !== target2.modes.alternateScreen;
   if (alternateScreenChanged)
-    output += target.modes.alternateScreen ? "\x1B[?1049h" : "\x1B[?1049l";
-  if (!baseline || baseline.cols !== target.cols || baseline.rows !== target.rows || alternateScreenChanged || !historyEqual(baseline.history, target.history)) {
+    output += target2.modes.alternateScreen ? "\x1B[?1049h" : "\x1B[?1049l";
+  if (!baseline || baseline.cols !== target2.cols || baseline.rows !== target2.rows || alternateScreenChanged || !historyEqual(baseline.history, target2.history)) {
     output += "\x1B[0m\x1B[2J\x1B[3J\x1B[H";
-    if (target.history.length > 0) output += renderAnsiSeedRows(target);
+    if (target2.history.length > 0) output += renderAnsiSeedRows(target2);
     else {
-      output += prepareAnsiTopWrappedRow(target);
+      output += prepareAnsiTopWrappedRow(target2);
       output += renderAnsiRowChains(
-        target,
-        target.grid.map((_, index) => index),
+        target2,
+        target2.grid.map((_, index) => index),
         false
       );
     }
   } else {
     const changedRows = /* @__PURE__ */ new Map();
-    for (let row = 0; row < target.rows; row += 1) {
-      if (terminalReplicaRowsEqual(baseline.grid[row], target.grid[row])) continue;
-      changedRows.set(row, target.grid[row]);
+    for (let row = 0; row < target2.rows; row += 1) {
+      if (terminalReplicaRowsEqual(baseline.grid[row], target2.grid[row])) continue;
+      changedRows.set(row, target2.grid[row]);
     }
     if ([...changedRows].some(([index, row]) => row.wrapped || baseline.grid[index]?.wrapped === true))
-      return encodeAnsiTerminalRepresentation(null, target);
-    output += renderAnsiPatchRows(target, changedRows);
-    if (changedRows.size === 0 && baseline.modes.wraparound !== target.modes.wraparound)
-      output += ansiWraparoundPresentation(target);
+      return encodeAnsiTerminalRepresentation(null, target2);
+    output += renderAnsiPatchRows(target2, changedRows);
+    if (changedRows.size === 0 && baseline.modes.wraparound !== target2.modes.wraparound)
+      output += ansiWraparoundPresentation(target2);
   }
-  output += ansiInputModesPresentation(target, baseline);
-  output += ansiCursorPresentation(target);
+  output += ansiInputModesPresentation(target2, baseline);
+  output += ansiCursorPresentation(target2);
   const bytes2 = new TextEncoder().encode(output);
   assertRepresentationSize(bytes2);
   return bytes2;
 }
-function renderAnsiSeedRows(target) {
-  const rows = [...target.history, ...target.grid];
+function renderAnsiSeedRows(target2) {
+  const rows = [...target2.history, ...target2.grid];
   let output = "\x1B[?7h";
   rows.forEach((row, index) => {
     if (index > 0 && !row.wrapped) output += "\r\n";
     output += renderAnsiRow(row);
   });
-  output += ansiWraparoundPresentation(target);
+  output += ansiWraparoundPresentation(target2);
   return output;
 }
-function renderAnsiPatchRows(target, patchedRows) {
+function renderAnsiPatchRows(target2, patchedRows) {
   const affectedRows = new Set(patchedRows.keys());
   for (const index of patchedRows.keys()) {
     let dependency = index;
-    while (dependency > 0 && (patchedRows.get(dependency) ?? target.grid[dependency])?.wrapped) {
+    while (dependency > 0 && (patchedRows.get(dependency) ?? target2.grid[dependency])?.wrapped) {
       dependency -= 1;
       affectedRows.add(dependency);
     }
   }
   return renderAnsiRowChains(
-    target,
+    target2,
     [...affectedRows].sort((left, right) => left - right),
     true,
     patchedRows
   );
 }
-function ansiCursorPresentation(target) {
-  const cursorShape = target.cursor.style === "underline" ? target.cursor.blink ? 3 : 4 : target.cursor.style === "bar" ? target.cursor.blink ? 5 : 6 : target.cursor.blink ? 1 : 2;
-  return `\x1B[${target.cursor.y + 1};${target.cursor.x + 1}H\x1B[${cursorShape} q` + (target.cursor.hidden ? "\x1B[?25l" : "\x1B[?25h");
+function ansiCursorPresentation(target2) {
+  const cursorShape = target2.cursor.style === "underline" ? target2.cursor.blink ? 3 : 4 : target2.cursor.style === "bar" ? target2.cursor.blink ? 5 : 6 : target2.cursor.blink ? 1 : 2;
+  return `\x1B[${target2.cursor.y + 1};${target2.cursor.x + 1}H\x1B[${cursorShape} q` + (target2.cursor.hidden ? "\x1B[?25l" : "\x1B[?25h");
 }
-function ansiWraparoundPresentation(target) {
-  return target.modes.wraparound ? "\x1B[?7h" : "\x1B[?7l";
+function ansiWraparoundPresentation(target2) {
+  return target2.modes.wraparound ? "\x1B[?7h" : "\x1B[?7l";
 }
-function ansiInputModesPresentation(target, baseline) {
+function ansiInputModesPresentation(target2, baseline) {
   const prior = baseline?.modes;
-  const modes = target.modes;
+  const modes = target2.modes;
   let output = "";
   const decMode = (code2, enabled) => `\x1B[?${code2}${enabled ? "h" : "l"}`;
   const ansiMode = (code2, enabled) => `\x1B[${code2}${enabled ? "h" : "l"}`;
@@ -53330,9 +53336,9 @@ function renderAnsiRow(row) {
   }
   return `${output}\x1B[0m`;
 }
-function renderAnsiRowChains(target, indices, clearRows, patchedRows = /* @__PURE__ */ new Map()) {
+function renderAnsiRowChains(target2, indices, clearRows, patchedRows = /* @__PURE__ */ new Map()) {
   if (indices.length === 0) return "";
-  const rowAt = (index) => patchedRows.get(index) ?? target.grid[index];
+  const rowAt = (index) => patchedRows.get(index) ?? target2.grid[index];
   let output = "\x1B[?7h";
   if (clearRows) {
     for (const index of indices) output += `\x1B[${index + 1};1H\x1B[2K`;
@@ -53345,16 +53351,16 @@ function renderAnsiRowChains(target, indices, clearRows, patchedRows = /* @__PUR
     output += renderAnsiRow(row);
     previous = index;
   }
-  output += ansiWraparoundPresentation(target);
+  output += ansiWraparoundPresentation(target2);
   return output;
 }
-function prepareAnsiTopWrappedRow(target) {
-  const first = target.grid[0];
+function prepareAnsiTopWrappedRow(target2) {
+  const first = target2.grid[0];
   if (!first?.wrapped) return "";
-  let output = `\x1B[?7h\x1B[${target.rows};1H\x1B[2K`;
+  let output = `\x1B[?7h\x1B[${target2.rows};1H\x1B[2K`;
   output += renderAnsiRow(first);
   output += renderAnsiRow(first);
-  if (target.rows > 1) output += `\x1B[${target.rows - 1}S`;
+  if (target2.rows > 1) output += `\x1B[${target2.rows - 1}S`;
   return `${output}\x1B[3J`;
 }
 function ansiCellStyle(cell) {
@@ -53424,7 +53430,7 @@ async function writeTerminalProjectionRowCooperatively(writer, row, cols, option
   const rowHeader = CompactRowHeaderSchema.parse(header);
   if (!Array.isArray(cells) || cells.length > COMPACT_MAX_DIMENSION || cols !== null && cells.length !== cols)
     compactEncodingLimit();
-  const runs = [];
+  const runs2 = [];
   let prior, work = 0, characters = 0;
   const checkpoint = (length) => {
     options.signal?.throwIfAborted();
@@ -53435,27 +53441,27 @@ async function writeTerminalProjectionRowCooperatively(writer, row, cols, option
     characters = 0;
     return options.yieldControl().then(() => options.signal?.throwIfAborted());
   };
-  for (let offset = 0; offset < cells.length; offset += 256) {
-    const slice = cells.slice(offset, offset + 256);
+  for (let offset2 = 0; offset2 < cells.length; offset2 += 256) {
+    const slice = cells.slice(offset2, offset2 + 256);
     const validated = validatedRow || owned && isValidatedTrustedBlankSlice(slice) ? slice : owned ? validateOwnedCellSlice(slice) : CompactCellSliceSchema.parse(slice);
     for (const cell of validated) {
       const encoded = compactCell(cell);
       if (prior && compactRunCellEqual(prior, encoded)) prior[0]++;
       else {
-        runs.push(encoded);
+        runs2.push(encoded);
         prior = encoded;
       }
-      const pause = checkpoint(cell.grapheme.length);
-      if (pause) await pause;
+      const pause3 = checkpoint(cell.grapheme.length);
+      if (pause3) await pause3;
     }
   }
   writer.array(2);
   writer.value(rowHeader.wrapped ? 1 : 0);
-  writer.array(runs.length);
-  for (const run of runs) {
+  writer.array(runs2.length);
+  for (const run of runs2) {
     writer.value(run);
-    const pause = checkpoint(run[1].length);
-    if (pause) await pause;
+    const pause3 = checkpoint(run[1].length);
+    if (pause3) await pause3;
   }
   if (owned) validatedOwnedEncodingRows.add(row);
 }
@@ -54305,7 +54311,7 @@ function projectNativeGridRow(source, columns, startColumn = 0, wrapped = false)
     if (native2.flags & (4 | 64 | 128) || native2.width < 1 || native2.width > 2 || x + native2.width > columns) {
       const span2 = native2.flags & 128 ? Math.max(1, Math.min(native2.width, columns - x)) : 1;
       const blank = freezePaint({ ...styled, grapheme: "", width: 1 });
-      for (let offset = 0; offset < span2; offset++) cells[x + offset] = blank;
+      for (let offset2 = 0; offset2 < span2; offset2++) cells[x + offset2] = blank;
       x += span2 - 1;
       continue;
     }
@@ -54560,11 +54566,11 @@ function groupBy(data, groupFn) {
   const result2 = /* @__PURE__ */ Object.create(null);
   for (const element of data) {
     const key2 = groupFn(element);
-    let target = result2[key2];
-    if (!target) {
-      target = result2[key2] = [];
+    let target2 = result2[key2];
+    if (!target2) {
+      target2 = result2[key2] = [];
     }
-    target.push(element);
+    target2.push(element);
   }
   return result2;
 }
@@ -54654,36 +54660,36 @@ function createDecorator(id2) {
   if (serviceRegistry.has(id2)) {
     return serviceRegistry.get(id2);
   }
-  const decorator = function(target, key2, index) {
+  const decorator = function(target2, key2, index) {
     if (arguments.length !== 3) {
       throw new Error("@IServiceName-decorator can only be used to decorate a parameter");
     }
-    storeServiceDependency(decorator, target, index);
+    storeServiceDependency(decorator, target2, index);
   };
   decorator._id = id2;
   serviceRegistry.set(id2, decorator);
   return decorator;
 }
-function storeServiceDependency(id2, target, index) {
-  if (target[DI_TARGET] === target) {
-    target[DI_DEPENDENCIES].push({ id: id2, index });
+function storeServiceDependency(id2, target2, index) {
+  if (target2[DI_TARGET] === target2) {
+    target2[DI_DEPENDENCIES].push({ id: id2, index });
   } else {
-    target[DI_DEPENDENCIES] = [{ id: id2, index }];
-    target[DI_TARGET] = target;
+    target2[DI_DEPENDENCIES] = [{ id: id2, index }];
+    target2[DI_TARGET] = target2;
   }
 }
-function reflowLargerGetLinesToRemove(lines, oldCols, newCols, bufferAbsoluteY, nullCell, reflowCursorLine) {
+function reflowLargerGetLinesToRemove(lines2, oldCols, newCols, bufferAbsoluteY, nullCell, reflowCursorLine) {
   const toRemove = [];
-  for (let y = 0; y < lines.length - 1; y++) {
+  for (let y = 0; y < lines2.length - 1; y++) {
     let i = y;
-    let nextLine = lines.get(++i);
+    let nextLine = lines2.get(++i);
     if (!nextLine.isWrapped) {
       continue;
     }
-    const wrappedLines = [lines.get(y)];
-    while (i < lines.length && nextLine.isWrapped) {
+    const wrappedLines = [lines2.get(y)];
+    while (i < lines2.length && nextLine.isWrapped) {
       wrappedLines.push(nextLine);
-      nextLine = lines.get(++i);
+      nextLine = lines2.get(++i);
     }
     if (!reflowCursorLine) {
       if (bufferAbsoluteY >= y && bufferAbsoluteY < i) {
@@ -54735,15 +54741,15 @@ function reflowLargerGetLinesToRemove(lines, oldCols, newCols, bufferAbsoluteY, 
   }
   return toRemove;
 }
-function reflowLargerCreateNewLayout(lines, toRemove) {
+function reflowLargerCreateNewLayout(lines2, toRemove) {
   const layout = [];
   let nextToRemoveIndex = 0;
   let nextToRemoveStart = toRemove[nextToRemoveIndex];
   let countRemovedSoFar = 0;
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < lines2.length; i++) {
     if (nextToRemoveStart === i) {
       const countToRemove = toRemove[++nextToRemoveIndex];
-      lines.onDeleteEmitter.fire({
+      lines2.onDeleteEmitter.fire({
         index: i - countRemovedSoFar,
         amount: countToRemove
       });
@@ -54759,15 +54765,15 @@ function reflowLargerCreateNewLayout(lines, toRemove) {
     countRemoved: countRemovedSoFar
   };
 }
-function reflowLargerApplyNewLayout(lines, newLayout) {
+function reflowLargerApplyNewLayout(lines2, newLayout) {
   const newLayoutLines = [];
   for (let i = 0; i < newLayout.length; i++) {
-    newLayoutLines.push(lines.get(newLayout[i]));
+    newLayoutLines.push(lines2.get(newLayout[i]));
   }
   for (let i = 0; i < newLayoutLines.length; i++) {
-    lines.set(i, newLayoutLines[i]);
+    lines2.set(i, newLayoutLines[i]);
   }
-  lines.length = newLayout.length;
+  lines2.length = newLayout.length;
 }
 function reflowSmallerGetNewLineLengths(wrappedLines, oldCols, newCols) {
   const newLineLengths = [];
@@ -54796,12 +54802,12 @@ function reflowSmallerGetNewLineLengths(wrappedLines, oldCols, newCols) {
   }
   return newLineLengths;
 }
-function getWrappedLineTrimmedLength(lines, i, cols) {
-  if (i === lines.length - 1) {
-    return lines[i].getTrimmedLength();
+function getWrappedLineTrimmedLength(lines2, i, cols) {
+  if (i === lines2.length - 1) {
+    return lines2[i].getTrimmedLength();
   }
-  const endsInNull = !lines[i].hasContent(cols - 1) && lines[i].getWidth(cols - 1) === 1;
-  const followingLineStartsWithWide = lines[i + 1].getWidth(0) === 2;
+  const endsInNull = !lines2[i].hasContent(cols - 1) && lines2[i].getWidth(cols - 1) === 1;
+  const followingLineStartsWithWide = lines2[i + 1].getWidth(0) === 2;
   if (endsInNull && followingLineStartsWithWide) {
     return cols - 1;
   }
@@ -54955,15 +54961,15 @@ var init_xterm_headless = __esm({
   "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.7.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
     __defProp2 = Object.defineProperty;
     __getOwnPropDesc2 = Object.getOwnPropertyDescriptor;
-    __decorateClass = (decorators, target, key2, kind) => {
-      var result2 = kind > 1 ? void 0 : kind ? __getOwnPropDesc2(target, key2) : target;
+    __decorateClass = (decorators, target2, key2, kind) => {
+      var result2 = kind > 1 ? void 0 : kind ? __getOwnPropDesc2(target2, key2) : target2;
       for (var i = decorators.length - 1, decorator; i >= 0; i--)
         if (decorator = decorators[i])
-          result2 = (kind ? decorator(target, key2, result2) : decorator(result2)) || result2;
-      if (kind && result2) __defProp2(target, key2, result2);
+          result2 = (kind ? decorator(target2, key2, result2) : decorator(result2)) || result2;
+      if (kind && result2) __defProp2(target2, key2, result2);
       return result2;
     };
-    __decorateParam = (index, decorator) => (target, key2) => decorator(target, key2, index);
+    __decorateParam = (index, decorator) => (target2, key2) => decorator(target2, key2, index);
     StringToUtf32 = class {
       constructor() {
         this._interim = 0;
@@ -54982,20 +54988,20 @@ var init_xterm_headless = __esm({
        * the provided input data does not exceed the size of `target`.
        * Returns the number of written codepoints in `target`.
        */
-      decode(input, target) {
+      decode(input, target2) {
         const length = input.length;
         if (!length) {
           return 0;
         }
-        let size = 0;
+        let size2 = 0;
         let startPos = 0;
         if (this._interim) {
           const second = input.charCodeAt(startPos++);
           if (56320 <= second && second <= 57343) {
-            target[size++] = (this._interim - 55296) * 1024 + second - 56320 + 65536;
+            target2[size2++] = (this._interim - 55296) * 1024 + second - 56320 + 65536;
           } else {
-            target[size++] = this._interim;
-            target[size++] = second;
+            target2[size2++] = this._interim;
+            target2[size2++] = second;
           }
           this._interim = 0;
         }
@@ -55004,23 +55010,23 @@ var init_xterm_headless = __esm({
           if (55296 <= code2 && code2 <= 56319) {
             if (++i >= length) {
               this._interim = code2;
-              return size;
+              return size2;
             }
             const second = input.charCodeAt(i);
             if (56320 <= second && second <= 57343) {
-              target[size++] = (code2 - 55296) * 1024 + second - 56320 + 65536;
+              target2[size2++] = (code2 - 55296) * 1024 + second - 56320 + 65536;
             } else {
-              target[size++] = code2;
-              target[size++] = second;
+              target2[size2++] = code2;
+              target2[size2++] = second;
             }
             continue;
           }
           if (code2 === 65279) {
             continue;
           }
-          target[size++] = code2;
+          target2[size2++] = code2;
         }
-        return size;
+        return size2;
       }
     };
     Utf8ToUtf32 = class {
@@ -55041,12 +55047,12 @@ var init_xterm_headless = __esm({
        * the provided data chunk does not exceed the size of `target`.
        * Returns the number of written codepoints in `target`.
        */
-      decode(input, target) {
+      decode(input, target2) {
         const length = input.length;
         if (!length) {
           return 0;
         }
-        let size = 0;
+        let size2 = 0;
         let byte1;
         let byte2;
         let byte3;
@@ -55085,17 +55091,17 @@ var init_xterm_headless = __esm({
               if (cp < 128) {
                 startPos--;
               } else {
-                target[size++] = cp;
+                target2[size2++] = cp;
               }
             } else if (type === 3) {
               if (cp < 2048 || cp >= 55296 && cp <= 57343 || cp === 65279) {
               } else {
-                target[size++] = cp;
+                target2[size2++] = cp;
               }
             } else {
               if (cp < 65536 || cp > 1114111) {
               } else {
-                target[size++] = cp;
+                target2[size2++] = cp;
               }
             }
           }
@@ -55105,19 +55111,19 @@ var init_xterm_headless = __esm({
         let i = startPos;
         while (i < length) {
           while (i < fourStop && !((byte1 = input[i]) & 128) && !((byte2 = input[i + 1]) & 128) && !((byte3 = input[i + 2]) & 128) && !((byte4 = input[i + 3]) & 128)) {
-            target[size++] = byte1;
-            target[size++] = byte2;
-            target[size++] = byte3;
-            target[size++] = byte4;
+            target2[size2++] = byte1;
+            target2[size2++] = byte2;
+            target2[size2++] = byte3;
+            target2[size2++] = byte4;
             i += 4;
           }
           byte1 = input[i++];
           if (byte1 < 128) {
-            target[size++] = byte1;
+            target2[size2++] = byte1;
           } else if ((byte1 & 224) === 192) {
             if (i >= length) {
               this.interim[0] = byte1;
-              return size;
+              return size2;
             }
             byte2 = input[i++];
             if ((byte2 & 192) !== 128) {
@@ -55129,11 +55135,11 @@ var init_xterm_headless = __esm({
               i--;
               continue;
             }
-            target[size++] = codepoint;
+            target2[size2++] = codepoint;
           } else if ((byte1 & 240) === 224) {
             if (i >= length) {
               this.interim[0] = byte1;
-              return size;
+              return size2;
             }
             byte2 = input[i++];
             if ((byte2 & 192) !== 128) {
@@ -55143,7 +55149,7 @@ var init_xterm_headless = __esm({
             if (i >= length) {
               this.interim[0] = byte1;
               this.interim[1] = byte2;
-              return size;
+              return size2;
             }
             byte3 = input[i++];
             if ((byte3 & 192) !== 128) {
@@ -55154,11 +55160,11 @@ var init_xterm_headless = __esm({
             if (codepoint < 2048 || codepoint >= 55296 && codepoint <= 57343 || codepoint === 65279) {
               continue;
             }
-            target[size++] = codepoint;
+            target2[size2++] = codepoint;
           } else if ((byte1 & 248) === 240) {
             if (i >= length) {
               this.interim[0] = byte1;
-              return size;
+              return size2;
             }
             byte2 = input[i++];
             if ((byte2 & 192) !== 128) {
@@ -55168,7 +55174,7 @@ var init_xterm_headless = __esm({
             if (i >= length) {
               this.interim[0] = byte1;
               this.interim[1] = byte2;
-              return size;
+              return size2;
             }
             byte3 = input[i++];
             if ((byte3 & 192) !== 128) {
@@ -55179,7 +55185,7 @@ var init_xterm_headless = __esm({
               this.interim[0] = byte1;
               this.interim[1] = byte2;
               this.interim[2] = byte3;
-              return size;
+              return size2;
             }
             byte4 = input[i++];
             if ((byte4 & 192) !== 128) {
@@ -55190,11 +55196,11 @@ var init_xterm_headless = __esm({
             if (codepoint < 65536 || codepoint > 1114111) {
               continue;
             }
-            target[size++] = codepoint;
+            target2[size2++] = codepoint;
           } else {
           }
         }
-        return size;
+        return size2;
       }
     };
     DEFAULT_COLOR = 0;
@@ -56034,9 +56040,9 @@ var init_xterm_headless = __esm({
               array.shift();
             }
           }
-          const lines = leaking.source.split("\n").map((p) => p.trim().replace("at ", "")).filter((l) => l !== "");
-          removePrefix(lines, ["Error", /^trackDisposable \(.*\)$/, /^DisposableTracker.trackDisposable \(.*\)$/]);
-          return lines.reverse();
+          const lines2 = leaking.source.split("\n").map((p) => p.trim().replace("at ", "")).filter((l) => l !== "");
+          removePrefix(lines2, ["Error", /^trackDisposable \(.*\)$/, /^DisposableTracker.trackDisposable \(.*\)$/]);
+          return lines2.reverse();
         }
         const stackTraceStarts = new SetMap();
         for (const leaking of uncoveredLeakingObjs) {
@@ -56611,7 +56617,7 @@ ${stackTraceFormattedLines.join("\n")}
       }
       Event2.fromDOMEventEmitter = fromDOMEventEmitter;
       function toPromise(event) {
-        return new Promise((resolve47) => once(event)(resolve47));
+        return new Promise((resolve48) => once(event)(resolve48));
       }
       Event2.toPromise = toPromise;
       function fromPromise(promise) {
@@ -57971,21 +57977,21 @@ ${stackTraceFormattedLines.join("\n")}
         this._length -= count;
         this.onTrimEmitter.fire(count);
       }
-      shiftElements(start3, count, offset) {
+      shiftElements(start3, count, offset2) {
         if (count <= 0) {
           return;
         }
         if (start3 < 0 || start3 >= this._length) {
           throw new Error("start argument out of range");
         }
-        if (start3 + offset < 0) {
+        if (start3 + offset2 < 0) {
           throw new Error("Cannot shift elements in list beyond index 0");
         }
-        if (offset > 0) {
+        if (offset2 > 0) {
           for (let i = count - 1; i >= 0; i--) {
-            this.set(start3 + i + offset, this.get(start3 + i));
+            this.set(start3 + i + offset2, this.get(start3 + i));
           }
-          const expandListBy = start3 + count + offset - this._length;
+          const expandListBy = start3 + count + offset2 - this._length;
           if (expandListBy > 0) {
             this._length += expandListBy;
             while (this._length > this._maxLength) {
@@ -57996,7 +58002,7 @@ ${stackTraceFormattedLines.join("\n")}
           }
         } else {
           for (let i = 0; i < count; i++) {
-            this.set(start3 + i + offset, this.get(start3 + i));
+            this.set(start3 + i + offset2, this.get(start3 + i));
           }
         }
       }
@@ -61996,13 +62002,13 @@ ${stackTraceFormattedLines.join("\n")}
             continue;
           }
           if (shouldJoin && this._activeBuffer.x) {
-            const offset = bufferRow.getWidth(this._activeBuffer.x - 1) ? 1 : 2;
-            if (bufferRow.getWidth(this._activeBuffer.x - offset) !== oldWidth) {
+            const offset2 = bufferRow.getWidth(this._activeBuffer.x - 1) ? 1 : 2;
+            if (bufferRow.getWidth(this._activeBuffer.x - offset2) !== oldWidth) {
               this._combineAtCursor(bufferRow, code2);
               continue;
             }
             bufferRow.addCodepointToCell(
-              this._activeBuffer.x - offset,
+              this._activeBuffer.x - offset2,
               code2,
               chWidth
             );
@@ -64307,16 +64313,16 @@ ${stackTraceFormattedLines.join("\n")}
        * Since these commands are stacking from multiple parameters,
        * we handle them in a loop with an entry offset to `_specialColors`.
        */
-      _setOrReportSpecialColor(data, offset) {
+      _setOrReportSpecialColor(data, offset2) {
         const slots = data.split(";");
-        for (let i = 0; i < slots.length; ++i, ++offset) {
-          if (offset >= this._specialColors.length) break;
+        for (let i = 0; i < slots.length; ++i, ++offset2) {
+          if (offset2 >= this._specialColors.length) break;
           if (slots[i] === "?") {
-            this._onColor.fire([{ type: 0, index: this._specialColors[offset] }]);
+            this._onColor.fire([{ type: 0, index: this._specialColors[offset2] }]);
           } else {
             const color3 = parseColor(slots[i]);
             if (color3) {
-              this._onColor.fire([{ type: 1, index: this._specialColors[offset], color: color3 }]);
+              this._onColor.fire([{ type: 1, index: this._specialColors[offset2], color: color3 }]);
             }
           }
         }
@@ -67737,7 +67743,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
         const now = this.#prioritizeNextWrite && this.#writesWaiting === 0;
         this.#prioritizeNextWrite = false;
         this.#writesWaiting += 1;
-        return new Promise((resolve47, reject4) => {
+        return new Promise((resolve48, reject4) => {
           const parse3 = () => {
             this.#writesWaiting -= 1;
             let parsed = false;
@@ -67747,7 +67753,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
                 this.#terminal.write(data, () => parsed = true);
               });
               if (!parsed) throw new Error("The terminal parser did not finish a write");
-              resolve47();
+              resolve48();
             } catch (error) {
               reject4(error);
             }
@@ -67837,11 +67843,11 @@ var init_xterm_terminal_interpreter_backend = __esm({
           return false;
         const count = omitted - piece.firstRow;
         if (buffer.lines.length + count > buffer.lines.maxLength) return false;
-        const lines = piece.rows.slice(0, count).map(
+        const lines2 = piece.rows.slice(0, count).map(
           (row, index) => this.#nativeLine(row, index > 0 && (piece.rows[index - 1].flags & 1) !== 0)
         );
-        for (let offset = 0; offset < lines.length; offset += 4096)
-          buffer.lines.splice(offset, 0, ...lines.slice(offset, offset + 4096));
+        for (let offset2 = 0; offset2 < lines2.length; offset2 += 4096)
+          buffer.lines.splice(offset2, 0, ...lines2.slice(offset2, offset2 + 4096));
         const boundary2 = buffer.lines.get(count);
         if (boundary2) boundary2.isWrapped = (piece.rows[count - 1].flags & 1) !== 0;
         buffer.ybase += count;
@@ -67894,8 +67900,8 @@ var init_xterm_terminal_interpreter_backend = __esm({
         if (from.#failure) throw from.#failure.error;
         inheritParserState(parserCore(from.#terminal), parserCore(this.#terminal), state);
       }
-      setHistorySize(size) {
-        this.#setOmittedHistory(Math.max(0, size - (this.#normalBuffer()?.ybase ?? size)));
+      setHistorySize(size2) {
+        this.#setOmittedHistory(Math.max(0, size2 - (this.#normalBuffer()?.ybase ?? size2)));
       }
       setAuthoritativeWraparound(enabled) {
         parserCore(this.#terminal).coreService.decPrivateModes.wraparound = enabled;
@@ -67907,14 +67913,14 @@ var init_xterm_terminal_interpreter_backend = __esm({
         if (this.#terminal.buffer.active.type === "normal") {
           const core = this.#terminal._core;
           const buffers = core.buffers;
-          const lines = Array.from({ length: this.rows }, (_, row) => {
+          const lines2 = Array.from({ length: this.rows }, (_, row) => {
             const line = buffers.normal.lines.get(buffers.normal.ybase + row);
             if (!line || typeof line.clone !== "function")
               throw new Error("Unsupported xterm captured-buffer shape");
             return line.clone();
           });
           buffers.activateAltBuffer();
-          for (let row = 0; row < lines.length; row++) buffers.alt.lines.set(row, lines[row]);
+          for (let row = 0; row < lines2.length; row++) buffers.alt.lines.set(row, lines2[row]);
         }
         this.#capturedAlternate = true;
       }
@@ -68389,8 +68395,8 @@ var init_causal_cell_ledger = __esm({
         this.#candidate = { revision, stateHash };
         this.#finalize();
       }
-      fail(reason2) {
-        this.#fail(reason2);
+      fail(reason3) {
+        this.#fail(reason3);
       }
       #finalize() {
         if (this.#state !== "closed" || this.#controlAccepted !== true || this.#candidate === null)
@@ -68407,14 +68413,14 @@ var init_causal_cell_ledger = __esm({
           }
         });
       }
-      #fail(reason2, diagnostic4) {
+      #fail(reason3, diagnostic4) {
         if (this.#state === "settled") return;
         this.#state = "settled";
         this.#expiry.cancel();
         this.#onResult({
           status: "failed",
           traceId: this.#probe.traceId,
-          reason: reason2,
+          reason: reason3,
           ...diagnostic4 ? { diagnostic: diagnostic4 } : {}
         });
       }
@@ -68866,9 +68872,9 @@ var init_kitty_graphics = __esm({
         let width;
         let height;
         if (f === 100) {
-          const size = pngDimensions(data);
-          if (!size) return null;
-          ({ width, height } = size);
+          const size2 = pngDimensions(data);
+          if (!size2) return null;
+          ({ width, height } = size2);
           format = "png";
         } else if (f === 32 || f === 24) {
           width = int(control, "s");
@@ -69257,9 +69263,9 @@ var init_skipped_output = __esm({
 // packages/daemon/src/terminal/session-runtime/terminal-replica-interpreter.ts
 function parseTurnEnd(data, start3) {
   const end = Math.min(data.length, start3 + MAX_PARSE_TURN_BYTES);
-  let lines = 0;
+  let lines2 = 0;
   for (let index = start3; index < end; index += 1)
-    if (data[index] === 10 && ++lines === MAX_PARSE_TURN_LINES) return index + 1;
+    if (data[index] === 10 && ++lines2 === MAX_PARSE_TURN_LINES) return index + 1;
   return end;
 }
 function projectPlacements(rows, viewportRows, cols) {
@@ -69418,8 +69424,8 @@ var init_terminal_replica_interpreter = __esm({
         this.#attachKitty(this.#backend);
         this.#attachClipboard(this.#backend);
         this.#snapshot = blankTerminalReplicaSnapshot(options.cols, options.rows);
-        this.#seedReady = new Promise((resolve47, reject4) => {
-          this.#resolveSeedReady = resolve47;
+        this.#seedReady = new Promise((resolve48, reject4) => {
+          this.#resolveSeedReady = resolve48;
           this.#rejectSeedReady = reject4;
         });
         void this.#seedReady.catch(() => void 0);
@@ -69444,8 +69450,8 @@ var init_terminal_replica_interpreter = __esm({
             flushQueued: false,
             trace
           };
-          const promise = new Promise((resolve47, reject4) => {
-            group.entries.push({ data, offset: 0, resolve: resolve47, reject: reject4 });
+          const promise = new Promise((resolve48, reject4) => {
+            group.entries.push({ data, offset: 0, resolve: resolve48, reject: reject4 });
             group.bytes += data.length;
           });
           this.#unfinishedGroups.add(group);
@@ -69557,9 +69563,9 @@ var init_terminal_replica_interpreter = __esm({
       noteCausalCellControlReply(traceId, ok2) {
         if (this.#causalCell?.traceId === traceId) this.#causalCell.observeControlReply(ok2);
       }
-      failCausalCell(reason2, traceId) {
+      failCausalCell(reason3, traceId) {
         if (traceId === void 0 || this.#causalCell?.traceId === traceId) {
-          this.#causalCell?.fail(reason2);
+          this.#causalCell?.fail(reason3);
         }
       }
       whenSeeded() {
@@ -69771,13 +69777,13 @@ var init_terminal_replica_interpreter = __esm({
           }
           return;
         }
-        for (let offset = 0; offset < forward.length; ) {
-          const end = parseTurnEnd(forward, offset);
-          if (offset > 0) await this.#nextParseTurn(this.#backend);
-          const turn = forward.subarray(offset, end);
+        for (let offset2 = 0; offset2 < forward.length; ) {
+          const end = parseTurnEnd(forward, offset2);
+          if (offset2 > 0) await this.#nextParseTurn(this.#backend);
+          const turn = forward.subarray(offset2, end);
           await this.#writeToBackend(this.#backend, turn);
           this.#skippedOutput.observe(turn, this.#backend.parserAtGround?.() ?? false);
-          offset = end;
+          offset2 = end;
           const dirty = this.#backend.dirtyRange();
           const pending = this.#pendingWriteDirty;
           this.#pendingWriteDirty = pending === null ? dirty : pending === void 0 || dirty === void 0 ? void 0 : {
@@ -69830,7 +69836,7 @@ var init_terminal_replica_interpreter = __esm({
       async #nextParseTurn(backend2) {
         const yieldTask = this.#scheduler.yieldTask;
         if (!yieldTask) return;
-        await new Promise((resolve47) => yieldTask(resolve47));
+        await new Promise((resolve48) => yieldTask(resolve48));
         backend2.prioritizeNextWrite();
       }
       /** Output tmux's next state already holds: only its effects still happen. */
@@ -69844,15 +69850,15 @@ var init_terminal_replica_interpreter = __esm({
         const scanned = this.#kittyScanner.scan(data);
         for (const command4 of scanned.commands) this.#kittyPending.set(command4.marker, command4);
         const effects = this.#skippedOutput.skip(scanned.forward);
-        for (let offset = 0; offset < effects.length; ) {
-          const end = parseTurnEnd(effects, offset);
-          if (offset > 0) await this.#nextParseTurn(this.#backend);
-          await this.#writeToBackend(this.#backend, effects.subarray(offset, end));
-          offset = end;
+        for (let offset2 = 0; offset2 < effects.length; ) {
+          const end = parseTurnEnd(effects, offset2);
+          if (offset2 > 0) await this.#nextParseTurn(this.#backend);
+          await this.#writeToBackend(this.#backend, effects.subarray(offset2, end));
+          offset2 = end;
         }
         this.#pendingWriteDirty = void 0;
         const yieldTask = this.#scheduler.yieldTask;
-        if (yieldTask) await new Promise((resolve47) => yieldTask(resolve47));
+        if (yieldTask) await new Promise((resolve48) => yieldTask(resolve48));
       }
       /**
        * Reads a large commit's history rows ahead of it, over several turns. The
@@ -69874,9 +69880,9 @@ var init_terminal_replica_interpreter = __esm({
         if (!backend2.prepareHistory(this.#snapshot, 0)) return null;
         return (async () => {
           do
-            await new Promise((resolve47) => yieldTask(resolve47));
+            await new Promise((resolve48) => yieldTask(resolve48));
           while (turn());
-          await new Promise((resolve47) => yieldTask(resolve47));
+          await new Promise((resolve48) => yieldTask(resolve48));
         })();
       }
       #scheduleSyncRecovery() {
@@ -70229,15 +70235,15 @@ var init_terminal_replica_interpreter = __esm({
               const length = Math.min(group.bytes, MAX_INGEST_BATCH_BYTES);
               const data = new Uint8Array(length);
               const completed = [];
-              let offset = 0;
+              let offset2 = 0;
               for (const entry of group.entries) {
-                const take = Math.min(entry.data.length - entry.offset, length - offset);
-                data.set(entry.data.subarray(entry.offset, entry.offset + take), offset);
-                offset += take;
+                const take = Math.min(entry.data.length - entry.offset, length - offset2);
+                data.set(entry.data.subarray(entry.offset, entry.offset + take), offset2);
+                offset2 += take;
                 entry.offset += take;
                 if (entry.offset === entry.data.length) completed.push(entry);
                 else break;
-                if (offset === length && length > 0) break;
+                if (offset2 === length && length > 0) break;
               }
               group.entries.splice(0, completed.length);
               group.bytes -= length;
@@ -70385,12 +70391,12 @@ var init_terminal_replica_owner = __esm({
           },
           onRawCommit: (record3) => {
             this.#scheduler.microtask(() => {
-              const size = record3.chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
-              const bytes2 = new Uint8Array(size);
-              let offset = 0;
+              const size2 = record3.chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+              const bytes2 = new Uint8Array(size2);
+              let offset2 = 0;
               for (const chunk of record3.chunks) {
-                bytes2.set(chunk, offset);
-                offset += chunk.byteLength;
+                bytes2.set(chunk, offset2);
+                offset2 += chunk.byteLength;
               }
               for (const listener of this.#rawListeners) {
                 try {
@@ -70491,8 +70497,8 @@ var init_terminal_replica_owner = __esm({
       noteCausalCellControlReply(traceId, ok2) {
         this.#interpreter.noteCausalCellControlReply(traceId, ok2);
       }
-      failCausalCell(reason2, traceId) {
-        this.#interpreter.failCausalCell(reason2, traceId);
+      failCausalCell(reason3, traceId) {
+        this.#interpreter.failCausalCell(reason3, traceId);
       }
       captureHistoryAnchor(proof, historyIndex) {
         if (this.#disposed || this.#stale || this.#reseed || this.#waitingForGeometryCapture)
@@ -70673,9 +70679,9 @@ var init_terminal_replica_owner = __esm({
           }
         };
       }
-      async dispose(reason2 = "runtime-disposed") {
+      async dispose(reason3 = "runtime-disposed") {
         if (this.#disposed) return;
-        this.#noteLifecycle(`dispose-${reason2}`);
+        this.#noteLifecycle(`dispose-${reason3}`);
         this.#disposed = true;
         this.#historyAnchors.invalidate();
         this.#historyTimer?.cancel();
@@ -70684,7 +70690,7 @@ var init_terminal_replica_owner = __esm({
         this.#parkTimer = null;
         this.#cancelBackfill();
         this.#subscriptionEpoch += 1;
-        await this.#interpreter.enqueue({ type: "close", reason: reason2 });
+        await this.#interpreter.enqueue({ type: "close", reason: reason3 });
         await this.#start.catch(() => void 0);
         await this.#upstream?.close();
         this.#upstream = null;
@@ -70707,15 +70713,15 @@ var init_terminal_replica_owner = __esm({
           const upstream = this.#upstream;
           if (this.#disposed || !upstream?.readHistorySize) return;
           const epoch = this.#subscriptionEpoch;
-          const size = await upstream.readHistorySize();
+          const size2 = await upstream.readHistorySize();
           await this.#interpreter.whenIdle();
           if (this.#disposed || epoch !== this.#subscriptionEpoch || // Output received during the probe makes its count incomparable with
           // the newer parser state. The dirty flag schedules another check.
-          this.#historyDirty || this.#stale || this.#reseed || this.#waitingForGeometryCapture || size === null)
+          this.#historyDirty || this.#stale || this.#reseed || this.#waitingForGeometryCapture || size2 === null)
             return;
           const seed = this.#interpreter.currentSeed();
           if (!seed) return;
-          const gap = size - seed.snapshot.history.length;
+          const gap = size2 - seed.snapshot.history.length;
           const reconstructed = this.#interpreter.reconstructedSeed();
           if (reconstructed !== null) {
             if (this.#reconstructedHistoryGap?.seed !== reconstructed) {
@@ -71113,10 +71119,10 @@ var init_terminal_replica_owner = __esm({
       #leaseIsCurrent(lease, subscriptionEpoch) {
         return !this.#disposed && subscriptionEpoch === this.#subscriptionEpoch && this.#layoutLease !== null && this.#layoutLease.epoch === lease.epoch && layoutLeaseEqual(this.#layoutLease, lease);
       }
-      #retryReseedOrFault(message2, reseed, stage, reason2) {
+      #retryReseedOrFault(message2, reseed, stage, reason3) {
         if (this.#disposed || this.#waitingForGeometryCapture) return;
         const diagnostic4 = this.#observability.enabled ? {
-          reason: reason2,
+          reason: reason3,
           stage,
           captureCols: diagnosticInteger(reseed.nativeCols),
           captureRows: diagnosticInteger(reseed.nativeRows),
@@ -71170,13 +71176,13 @@ var init_terminal_replica_owner = __esm({
           this.#onFault?.(error);
         });
       }
-      #noteLifecycle(reason2, diagnostic4) {
+      #noteLifecycle(reason3, diagnostic4) {
         if (!this.#observability.enabled) return;
         try {
           const at = this.#observability.nowMicros();
           this.#observability.recordSpan(
             "reduce",
-            `terminal-replica-${reason2}`,
+            `terminal-replica-${reason3}`,
             at,
             at,
             null,
@@ -71471,9 +71477,9 @@ function legacyDiffLimits() {
 function patchRowCount(patch) {
   return patch.rows.length + (patch.historyDelta?.append.length ?? 0) + (patch.history?.length ?? 0);
 }
-function semanticPayload(baselineRevision, baseline, target, baselineIncarnation, limits = legacyDiffLimits(), provedTrim) {
-  const update = target.update;
-  if (!target.state.snapshot) {
+function semanticPayload(baselineRevision, baseline, target2, baselineIncarnation, limits = legacyDiffLimits(), provedTrim) {
+  const update = target2.update;
+  if (!target2.state.snapshot) {
     if (update.type !== "terminal.tombstone") throw new TypeError("Missing tombstone update");
     return {
       frame: "tombstone",
@@ -71489,23 +71495,23 @@ function semanticPayload(baselineRevision, baseline, target, baselineIncarnation
       revision: update.revision,
       patch: update.patch
     };
-  const snapshot2 = target.state.snapshot;
+  const snapshot2 = target2.state.snapshot;
   const trim = baseline ? provedTrim ?? historyTrim(baseline.history, snapshot2.history, limits.trimByValue) : 0;
   if (baseline && baselineIncarnation === update.incarnation && baseline.cols === snapshot2.cols && baseline.rows === snapshot2.rows && baseline.history.length - trim <= snapshot2.history.length) {
     const equal = (left, right) => rowsEqualWithin(left, right, limits.proof);
     for (let index = trim; provedTrim === void 0 && index < baseline.history.length; index++)
       if (equal(baseline.history[index], snapshot2.history[index - trim]) !== true)
-        return semanticSeed(target);
+        return semanticSeed(target2);
     const rows = [];
     for (let index = 0; index < snapshot2.grid.length; index++) {
       const same8 = equal(baseline.grid[index], snapshot2.grid[index]);
-      if (same8 === null) return semanticSeed(target);
+      if (same8 === null) return semanticSeed(target2);
       if (!same8) rows.push({ index, row: snapshot2.grid[index] });
     }
     const retained = baseline.history.length - trim;
     const appendedRows = snapshot2.history.length - retained;
     if ((rows.length + appendedRows) * snapshot2.cols >= limits.patchCells)
-      return semanticSeed(target);
+      return semanticSeed(target2);
     const append = snapshot2.history.slice(retained);
     return {
       frame: "patch",
@@ -71521,17 +71527,17 @@ function semanticPayload(baselineRevision, baseline, target, baselineIncarnation
       }
     };
   }
-  return semanticSeed(target);
+  return semanticSeed(target2);
 }
 function rowsEqualWithin(left, right, proof) {
   if (left === right) return true;
   proof.cells -= right.cells.length;
   return proof.cells >= 0 ? terminalReplicaRowsEqual(left, right) : null;
 }
-function scrollPatch(baseline, target, patch) {
+function scrollPatch(baseline, target2, patch) {
   const append = patch.historyDelta?.append ?? [];
   const rows = baseline.rows;
-  if (patch.scroll || patch.dimensions || patch.history || append.length === 0 || patch.rows.length < 2 || baseline.cols !== target.cols || rows !== target.rows || baseline.grid.length !== rows || target.grid.length !== rows)
+  if (patch.scroll || patch.dimensions || patch.history || append.length === 0 || patch.rows.length < 2 || baseline.cols !== target2.cols || rows !== target2.rows || baseline.grid.length !== rows || target2.grid.length !== rows)
     return patch;
   let comparisonCells = 0;
   const equal = (left, right) => {
@@ -71550,12 +71556,12 @@ function scrollPatch(baseline, target, patch) {
   const residual = [];
   for (let index = 0; index < rows; index++) {
     if (index >= rows - up) {
-      residual.push({ index, row: target.grid[index] });
+      residual.push({ index, row: target2.grid[index] });
       continue;
     }
-    const same8 = equal(baseline.grid[index + up], target.grid[index]);
+    const same8 = equal(baseline.grid[index + up], target2.grid[index]);
     if (same8 === null) return patch;
-    if (!same8) residual.push({ index, row: target.grid[index] });
+    if (!same8) residual.push({ index, row: target2.grid[index] });
   }
   if (residual.length >= patch.rows.length) return patch;
   const rest = append.slice(up);
@@ -71569,36 +71575,36 @@ function scrollPatch(baseline, target, patch) {
     scroll: { up, intoHistory: true }
   };
 }
-function historyTrim(baseline, target, byValue = false) {
-  const first = target[0];
+function historyTrim(baseline, target2, byValue = false) {
+  const first = target2[0];
   if (first === void 0 || baseline[0] === first) return 0;
-  const byIdentity = historyTrimByIdentity(baseline, target, first);
+  const byIdentity = historyTrimByIdentity(baseline, target2, first);
   if (byIdentity > 0 || !byValue) return byIdentity;
-  return historyTrimByValue(baseline, target, first);
+  return historyTrimByValue(baseline, target2, first);
 }
-function historyTrimByValue(baseline, target, first) {
+function historyTrimByValue(baseline, target2, first) {
   if (terminalReplicaRowsEqual(baseline[0], first)) return 0;
   let candidates = 0;
   for (let trim = 1; trim < baseline.length; trim++) {
     if (!terminalReplicaRowsEqual(baseline[trim], first)) continue;
     if (++candidates > 4) return 0;
     const retained = baseline.length - trim;
-    if (retained > target.length) continue;
-    if (terminalReplicaRowsEqual(baseline[baseline.length - 1], target[retained - 1]))
+    if (retained > target2.length) continue;
+    if (terminalReplicaRowsEqual(baseline[baseline.length - 1], target2[retained - 1]))
       return trim;
   }
   return 0;
 }
-function historyTrimByIdentity(baseline, target, first) {
+function historyTrimByIdentity(baseline, target2, first) {
   let candidates = 0;
   for (let trim = 1; trim < baseline.length; trim++) {
     if (baseline[trim] !== first) continue;
     if (++candidates > 4) return 0;
     const retained = baseline.length - trim;
-    if (retained > target.length) continue;
+    if (retained > target2.length) continue;
     let same8 = true;
     for (let index = 0; index < retained; index++)
-      if (baseline[trim + index] !== target[index]) {
+      if (baseline[trim + index] !== target2[index]) {
         same8 = false;
         break;
       }
@@ -71650,9 +71656,9 @@ function encodeLegacySemanticCandidate(payload) {
     throw new TypeError("Legacy semantic byte preaccount did not match encoding");
   return bytes2;
 }
-function semanticSeed(target) {
-  if (!target.state.snapshot) throw new TypeError("Cannot seed a tombstone");
-  return { frame: "seed", revision: target.update.revision, snapshot: target.state.snapshot };
+function semanticSeed(target2) {
+  if (!target2.state.snapshot) throw new TypeError("Cannot seed a tombstone");
+  return { frame: "seed", revision: target2.update.revision, snapshot: target2.state.snapshot };
 }
 function emptyTombstone() {
   return {
@@ -71687,16 +71693,16 @@ function rejectedConnection(negotiation) {
 function joinBytes(chunks) {
   const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
   const joined = new Uint8Array(total);
-  let offset = 0;
+  let offset2 = 0;
   for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.byteLength;
+    joined.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return joined;
 }
-function logDeliveryFault(client, reason2, cause) {
+function logDeliveryFault(client, reason3, cause) {
   logger.info("terminal-delivery", "fault sent to client", {
-    reason: reason2,
+    reason: reason3,
     ...cause ? { cause } : {},
     pane: client.paneId,
     workspace: client.deliveryWorkspaceName
@@ -71866,8 +71872,8 @@ var init_terminal_delivery_hub = __esm({
           } while (this.#panes.get(semanticPaneId3) !== pane && !this.#closed);
           if (this.#closed) throw new Error("Terminal delivery hub is closed");
           let resolveClosed;
-          const closed = new Promise((resolve47) => {
-            resolveClosed = resolve47;
+          const closed = new Promise((resolve48) => {
+            resolveClosed = resolve48;
           });
           const client = {
             deliveryWorkspaceName: address,
@@ -72600,13 +72606,13 @@ var init_terminal_delivery_hub = __esm({
       }
       #yieldCanonical(pane) {
         if (this.#scheduler.nowMs() - pane.canonicalYieldStartedAt < 2) return Promise.resolve();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           let timer;
           const finish = () => {
             timer?.cancel();
             pane.canonicalYieldStartedAt = this.#scheduler.nowMs();
             pane.canonicalAbort.signal.removeEventListener("abort", finish);
-            resolve47();
+            resolve48();
           };
           pane.canonicalAbort.signal.addEventListener("abort", finish, { once: true });
           if (pane.canonicalAbort.signal.aborted) finish();
@@ -72800,12 +72806,12 @@ var init_terminal_delivery_hub = __esm({
         };
       }
       /** A patch on `base`'s projected state, or null when only a seed (or an encoding job) would do. */
-      #pipelinedRepresentation(base2, pane, target) {
-        if (target.update.type !== "terminal.patch" || target.update.revision <= base2.baselineRevision || pane.revisions.get(base2.baselineRevision)?.update.incarnation !== target.update.incarnation)
+      #pipelinedRepresentation(base2, pane, target2) {
+        if (target2.update.type !== "terminal.patch" || target2.update.revision <= base2.baselineRevision || pane.revisions.get(base2.baselineRevision)?.update.incarnation !== target2.update.incarnation)
           return null;
         const reseeds = this.#reseeds;
         try {
-          const representation = this.#representation(base2, pane, target);
+          const representation = this.#representation(base2, pane, target2);
           if (representation.frame === "patch" && representation.canonicalEquivalent && !representation.projection)
             return representation;
         } catch (error) {
@@ -72852,9 +72858,9 @@ var init_terminal_delivery_hub = __esm({
           this.#deliverHistory(client, pane);
           return;
         }
-        const target = completed?.target ?? pane?.latest;
+        const target2 = completed?.target ?? pane?.latest;
         const pipelining = !completed && client.inFlight !== null;
-        if (!pane || !target || client.closed || client.captureUnavailable || client.inFlight && (completed || !this.#canPipeline(client)) || client.encoding || client.visibility === "hidden" || client.visibility === "frozen" || !completed && target.update.revision !== client.latestRevision)
+        if (!pane || !target2 || client.closed || client.captureUnavailable || client.inFlight && (completed || !this.#canPipeline(client)) || client.encoding || client.visibility === "hidden" || client.visibility === "frozen" || !completed && target2.update.revision !== client.latestRevision)
           return;
         if (!completed && (this.#staleHold(client) || this.#warmPaused(client))) return;
         if (!completed && this.#holdForBudget(client)) return;
@@ -72866,7 +72872,7 @@ var init_terminal_delivery_hub = __esm({
         let deliveryOrdinal = null;
         try {
           const base2 = pipelining ? this.#pipelineBase(client) : client;
-          const representation = pipelining ? this.#pipelinedRepresentation(base2, pane, target) : this.#representation(client, pane, target, completed?.outcome);
+          const representation = pipelining ? this.#pipelinedRepresentation(base2, pane, target2) : this.#representation(client, pane, target2, completed?.outcome);
           if (!representation) {
             deferred = true;
             return;
@@ -72878,18 +72884,18 @@ var init_terminal_delivery_hub = __esm({
             type: representation.projection ? "terminal.projection" : "terminal.delivery",
             ...representation.projection ? { projectionStateHash: representation.projection.hash } : {},
             workspaceName: client.deliveryWorkspaceName,
-            semanticPaneId: target.update.semanticPaneId,
-            generation: target.update.generation,
-            incarnation: target.update.incarnation,
+            semanticPaneId: target2.update.semanticPaneId,
+            generation: target2.update.generation,
+            incarnation: target2.update.incarnation,
             deliveryNonce: client.negotiated.deliveryNonce,
             transactionId,
-            ...target.trace ? { performanceTraceId: target.trace.traceId } : {},
+            ...target2.trace ? { performanceTraceId: target2.trace.traceId } : {},
             protocolVersion: 1,
             encoding: representation.encoding ?? client.negotiated.encoding,
             frame: representation.frame,
             baseRevision: representation.projection ? representation.projectionBaseRevision : representation.frame === "seed" ? null : Math.max(0, base2.baselineRevision),
-            canonicalRevision: target.update.revision,
-            canonicalStateHash: target.update.stateHash,
+            canonicalRevision: target2.update.revision,
+            canonicalStateHash: target2.update.stateHash,
             representationHash: representation.representationHash ?? hashTerminalDeliveryRepresentation(representation.bytes),
             representationBytes: representation.bytes.byteLength,
             chunkCount,
@@ -72915,7 +72921,7 @@ var init_terminal_delivery_hub = __esm({
           else client.inFlight = flight;
           this.#enqueue(client, envelope);
           this.#recordDeliveryStatus(client, pane);
-          if (target.trace?.traceId === pane.pendingDeliveryTrace?.traceId)
+          if (target2.trace?.traceId === pane.pendingDeliveryTrace?.traceId)
             pane.pendingDeliveryTrace = null;
         } catch (error) {
           if (error instanceof DeferredSeedEncoding || error instanceof DeferredProjectionEncoding) {
@@ -72923,7 +72929,7 @@ var init_terminal_delivery_hub = __esm({
             this.#startEncoding(
               client,
               pane,
-              target,
+              target2,
               error.payload,
               traceStarted,
               error instanceof DeferredProjectionEncoding,
@@ -72947,7 +72953,7 @@ var init_terminal_delivery_hub = __esm({
                 "terminal-delivery-encode-enqueue",
                 traceStarted,
                 this.#observability.nowMicros(),
-                target.trace,
+                target2.trace,
                 void 0,
                 Object.freeze({
                   representationCacheBytes: metrics.representationCacheBytes,
@@ -72986,14 +72992,14 @@ var init_terminal_delivery_hub = __esm({
             }
         }
       }
-      #startEncoding(client, pane, target, payload, traceStarted, projection = false, variant = "complete") {
+      #startEncoding(client, pane, target2, payload, traceStarted, projection = false, variant = "complete") {
         const key2 = cacheKey([
-          target.update.workspaceName,
+          target2.update.workspaceName,
           client.paneId,
-          target.update.generation,
-          target.update.incarnation,
-          target.update.revision,
-          target.update.stateHash,
+          target2.update.generation,
+          target2.update.incarnation,
+          target2.update.revision,
+          target2.update.stateHash,
           client.negotiated.encoding,
           client.negotiated.richPlacements ? "rich" : "plain",
           projection ? `projection:${client.projectionBaseline?.revision ?? -1}:${client.projectionBaseline?.hash ?? "none"}` : variant
@@ -73022,7 +73028,7 @@ var init_terminal_delivery_hub = __esm({
         const owned = job;
         client.encoding = {
           job: owned,
-          target,
+          target: target2,
           baselineRevision: client.baselineRevision,
           baselineHash: client.baselineHash,
           reseedRequired: client.reseedRequired,
@@ -73046,13 +73052,13 @@ var init_terminal_delivery_hub = __esm({
       }
       #yieldEncoding(job) {
         if (this.#scheduler.nowMs() - job.yieldStartedAt < 2) return Promise.resolve();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           let timer;
           const finish = () => {
             timer?.cancel();
             job.yieldStartedAt = this.#scheduler.nowMs();
             job.abort.signal.removeEventListener("abort", finish);
-            resolve47();
+            resolve48();
           };
           job.abort.signal.addEventListener("abort", finish, { once: true });
           if (job.abort.signal.aborted) finish();
@@ -73089,13 +73095,13 @@ var init_terminal_delivery_hub = __esm({
         }
         this.#pruneCanonicalRevisions(client.paneId);
       }
-      #representation(client, pane, target, seedOutcome) {
-        const snapshotForProjection = target.state.snapshot;
+      #representation(client, pane, target2, seedOutcome) {
+        const snapshotForProjection = target2.state.snapshot;
         if (client.negotiated.alternateScreenProjection && !client.materializeRequested && (client.baselineRevision < 0 || client.projectionBaseline !== null) && snapshotForProjection?.modes.alternateScreen && snapshotForProjection.history.length > 0) {
           const { payload, retained } = prepareProjection(
             snapshotForProjection,
-            target.update.revision,
-            target.update.incarnation,
+            target2.update.revision,
+            target2.update.incarnation,
             client.reseedRequired ? null : client.projectionBaseline
           );
           if (!seedOutcome) throw new DeferredProjectionEncoding(payload);
@@ -73110,27 +73116,27 @@ var init_terminal_delivery_hub = __esm({
             projectionBaseRevision: payload.frame === "seed" ? null : payload.baseRevision
           };
         }
-        if (client.negotiated.partialHistory === "tail-v1" && target.state.snapshot)
-          return this.#partialRepresentation(client, pane, target, seedOutcome);
+        if (client.negotiated.partialHistory === "tail-v1" && target2.state.snapshot)
+          return this.#partialRepresentation(client, pane, target2, seedOutcome);
         const key2 = cacheKey([
-          target.update.workspaceName,
-          target.update.semanticPaneId,
-          target.update.generation,
-          target.update.incarnation,
+          target2.update.workspaceName,
+          target2.update.semanticPaneId,
+          target2.update.generation,
+          target2.update.incarnation,
           client.negotiated.encoding,
           client.negotiated.fallbackEncoding ?? "no-fallback",
           client.negotiated.richPlacements ? "rich" : "plain",
           client.baselineRevision,
           client.baselineHash ?? "none",
           client.reseedRequired ? "reseed" : "incremental",
-          target.update.revision,
-          target.update.stateHash,
+          target2.update.revision,
+          target2.update.stateHash,
           ...client.manyPane ? ["many-pane"] : []
         ]);
         const cached2 = this.#cache.get(key2);
         if (cached2) return cached2;
         const baseline = client.reseedRequired ? null : pane.revisions.get(client.baselineRevision)?.state.snapshot ?? null;
-        const snapshot2 = target.state.snapshot;
+        const snapshot2 = target2.state.snapshot;
         let result2 = null;
         if (client.negotiated.encoding === "semantic-v1" || client.negotiated.encoding === "semantic-compact-v1" || client.negotiated.encoding === "semantic-binary-v1") {
           const encodeSemantic = (payload) => {
@@ -73144,7 +73150,7 @@ var init_terminal_delivery_hub = __esm({
             return client.negotiated.encoding === "semantic-binary-v1" ? encodeBinarySemanticTerminalUpdate(payload) : encodeCompactSemanticTerminalUpdate(payload);
           };
           if (client.reseedRequired) {
-            const payload = semanticSeed(target);
+            const payload = semanticSeed(target2);
             let bytes2;
             let actualEncoding = client.negotiated.encoding;
             let fallbackObservation = null;
@@ -73207,7 +73213,7 @@ var init_terminal_delivery_hub = __esm({
             const plainPayload = semanticPayload(
               client.baselineRevision,
               baseline,
-              target,
+              target2,
               pane.revisions.get(client.baselineRevision)?.update.incarnation,
               client.manyPane && snapshot2 ? {
                 // #978: a patch up to the seed it replaces, within the patch bound.
@@ -73220,7 +73226,7 @@ var init_terminal_delivery_hub = __esm({
               } : legacyDiffLimits()
             );
             const patchPayload = client.manyPane && client.negotiated.encoding === "semantic-binary-v1" && plainPayload.frame === "patch" && baseline && snapshot2 ? { ...plainPayload, patch: scrollPatch(baseline, snapshot2, plainPayload.patch) } : plainPayload;
-            const seedPayload = patchPayload.frame === "tombstone" ? null : semanticSeed(target);
+            const seedPayload = patchPayload.frame === "tombstone" ? null : semanticSeed(target2);
             const legacyAttempts = null;
             if (patchPayload.frame !== "patch") {
               let bytes2;
@@ -73381,23 +73387,23 @@ var init_terminal_delivery_hub = __esm({
             };
             if (!patch) this.#reseeds += 1;
           }
-        } else result2 = this.#rawRepresentation(client, pane, target);
+        } else result2 = this.#rawRepresentation(client, pane, target2);
         if (!result2) throw new TypeError("Terminal delivery representation selection was incomplete");
         const hashed = {
           ...result2,
           representationHash: hashTerminalDeliveryRepresentation(result2.bytes),
           cachePaneId: client.paneId,
           cacheBaseRevision: client.baselineRevision,
-          cacheTargetRevision: target.update.revision
+          cacheTargetRevision: target2.update.revision
         };
         this.#cacheSet(key2, hashed);
         return hashed;
       }
-      #rawRepresentation(client, pane, target) {
+      #rawRepresentation(client, pane, target2) {
         if (client.baselineRevision >= pane.rawFloorRevision - 1) {
           const parts = [];
           let contiguous = true;
-          for (let revision = client.baselineRevision + 1; revision <= target.update.revision; revision += 1) {
+          for (let revision = client.baselineRevision + 1; revision <= target2.update.revision; revision += 1) {
             const raw = pane.raw.get(revision);
             if (!raw) {
               contiguous = false;
@@ -73414,8 +73420,8 @@ var init_terminal_delivery_hub = __esm({
             };
         }
         this.#reseeds += 1;
-        return target.state.snapshot ? {
-          bytes: encodeAnsiTerminalRepresentation(null, target.state.snapshot),
+        return target2.state.snapshot ? {
+          bytes: encodeAnsiTerminalRepresentation(null, target2.state.snapshot),
           frame: "seed",
           canonicalEquivalent: false,
           history: "not-applicable"
@@ -73516,8 +73522,8 @@ var init_terminal_delivery_hub = __esm({
        * screen) or, after a reseed without 126, as many rows as the client held.
        * The full canonical hash still verifies: the commitment covers the rest.
        */
-      #partialRepresentation(client, pane, target, seedOutcome) {
-        const full = target.state.snapshot;
+      #partialRepresentation(client, pane, target2, seedOutcome) {
+        const full = target2.state.snapshot;
         const baselineRecord = client.reseedRequired || client.baselineRevision < 0 ? void 0 : pane.revisions.get(client.baselineRevision);
         const baselineFull = baselineRecord?.state.snapshot ?? null;
         const tail2 = full.modes.alternateScreen ? 0 : TERMINAL_DELIVERY_HISTORY_TAIL_ROWS;
@@ -73536,7 +73542,7 @@ var init_terminal_delivery_hub = __esm({
           proof: { cells: TERMINAL_DELIVERY_PROOF_CELLS },
           trimByValue: true
         } : legacyDiffLimits();
-        if (baselineFull && baselineRecord.update.incarnation === target.update.incarnation) {
+        if (baselineFull && baselineRecord.update.incarnation === target2.update.incarnation) {
           baseline = client.historyUnloadedRows === 0 ? baselineFull : {
             ...baselineFull,
             history: sliceTerminalReplicaRows(baselineFull.history, client.historyUnloadedRows)
@@ -73568,13 +73574,13 @@ var init_terminal_delivery_hub = __esm({
         } else {
           unloadedRows = seedDepth();
         }
-        const viewAt = (rows) => rows === 0 && client.historyUnloadedRows === 0 ? target : {
-          ...target,
+        const viewAt = (rows) => rows === 0 && client.historyUnloadedRows === 0 ? target2 : {
+          ...target2,
           state: {
-            ...target.state,
+            ...target2.state,
             snapshot: rows === 0 ? full : { ...full, history: sliceTerminalReplicaRows(full.history, rows) }
           },
-          update: { ...target.update, type: "terminal.seed" }
+          update: { ...target2.update, type: "terminal.seed" }
         };
         let view = viewAt(unloadedRows);
         let plain = baseline ? semanticPayload(
@@ -73851,8 +73857,8 @@ var init_terminal_delivery_hub = __esm({
       #faultPane(client, message2) {
         this.#fault(client, client.manyPane ? "state-too-large" : "protocol-violation", message2);
       }
-      #fault(client, reason2, message2, selectionObservation = null) {
-        logDeliveryFault(client, reason2);
+      #fault(client, reason3, message2, selectionObservation = null) {
+        logDeliveryFault(client, reason3);
         if (this.#observability.enabled)
           try {
             const atMicros = this.#observability.nowMicros();
@@ -73874,7 +73880,7 @@ var init_terminal_delivery_hub = __esm({
                 inFlightBytes: metrics.inFlightBytes,
                 workspaceName: client.deliveryWorkspaceName,
                 semanticPaneId: client.paneId,
-                faultReason: reason2,
+                faultReason: reason3,
                 ...selectionObservation ? terminalSelectionObservation(selectionObservation) : {},
                 ...flight ? {
                   canonicalGeneration: flight.envelope.generation,
@@ -73890,17 +73896,17 @@ var init_terminal_delivery_hub = __esm({
           }
         this.#cancelEncoding(client);
         client.outgoing.length = 0;
-        if (reason2 === "source-closed") client.sourceClosedFlight = client.inFlight?.envelope ?? null;
+        if (reason3 === "source-closed") client.sourceClosedFlight = client.inFlight?.envelope ?? null;
         client.inFlight = null;
         this.#dropPipelined(client);
         this.#releaseBudget(client.clientId);
         const fault = {
           type: "terminal.delivery.fault",
-          reason: reason2,
+          reason: reason3,
           message: message2.slice(0, 1024),
           deliveryNonce: client.negotiated.deliveryNonce
         };
-        if (reason2 === "source-closed" && client.sending) {
+        if (reason3 === "source-closed" && client.sending) {
           void Promise.resolve(client.accept(fault)).then(
             () => this.#closeClient(client),
             () => this.#closeClient(client)
@@ -73956,12 +73962,12 @@ var init_terminal_delivery_hub = __esm({
           }
         });
       }
-      async #closeClient(client, reason2 = "closed") {
+      async #closeClient(client, reason3 = "closed") {
         if (client.closed) return;
         this.#holdResumeBase(client);
         client.closed = true;
         this.#cancelEncoding(client);
-        client.resolveClosed(reason2);
+        client.resolveClosed(reason3);
         if (client.lifecycleOpenRecorded)
           this.#recordDeliveryLifecycle(client, this.#panes.get(client.paneId), "close");
         client.backgroundTimer?.cancel();
@@ -74425,10 +74431,10 @@ import { z as z119 } from "zod";
 async function abortable(promise, signal) {
   if (!signal) return promise;
   signal.throwIfAborted();
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const onAbort = () => reject4(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
-    void promise.then(resolve47, reject4).then(
+    void promise.then(resolve48, reject4).then(
       () => signal.removeEventListener("abort", onAbort),
       () => signal.removeEventListener("abort", onAbort)
     );
@@ -74762,9 +74768,9 @@ var init_registry2 = __esm({
         if (this.#disposed) throw new Error("Session runtime disposed");
         return this.#mirror.paneResizeTransport(session);
       }
-      readWindowSplitLayout(session, target) {
+      readWindowSplitLayout(session, target2) {
         if (this.#disposed) return Promise.reject(new Error("Session runtime disposed"));
-        return this.#mirror.readWindowSplitLayout(session, target);
+        return this.#mirror.readWindowSplitLayout(session, target2);
       }
       resizeWindowSplit(...args) {
         if (this.#disposed) return Promise.reject(new Error("Session runtime disposed"));
@@ -75586,8 +75592,8 @@ var init_registry2 = __esm({
           });
         }
       }
-      failCausalCellProbe(semanticPaneId3, traceId, reason2) {
-        this.#terminalReplicas.get(semanticPaneId3)?.failCausalCell(reason2, traceId);
+      failCausalCellProbe(semanticPaneId3, traceId, reason3) {
+        this.#terminalReplicas.get(semanticPaneId3)?.failCausalCell(reason3, traceId);
       }
       noteInputControlReply(traceId, ok2) {
         for (const owner of this.#terminalReplicas.values())
@@ -76103,8 +76109,8 @@ var init_registry2 = __esm({
           expectedLifetime
         );
       }
-      failCausalCellProbe(semanticPaneId3, traceId, reason2) {
-        this.#runtime.failCausalCellProbe(semanticPaneId3, traceId, reason2);
+      failCausalCellProbe(semanticPaneId3, traceId, reason3) {
+        this.#runtime.failCausalCellProbe(semanticPaneId3, traceId, reason3);
       }
       fitViewport(lease, cols, rows, semanticWindowId) {
         this.#assertOpen();
@@ -76651,30 +76657,30 @@ var init_transport_binding = __esm({
         this.assertController(semanticPaneId3);
         return this.#binder.registry.bindExecutionSource(this.#baseHandle, semanticPaneId3);
       }
-      handoffController(target) {
+      handoffController(target2) {
         this.#assertOpen();
-        target.#assertOpen();
-        if (!target.#interactive)
+        target2.#assertOpen();
+        if (!target2.#interactive)
           throw new Error("Cannot hand controller authority to a passive transport");
-        if (target.#shared === this.#shared) return;
+        if (target2.#shared === this.#shared) return;
         if (!this.#shared.lease) throw new Error("Transport is not the controller");
         const handedOff = this.#shared.consumer.handoffController(
           this.#shared.lease,
-          target.#shared.consumer.clientId
+          target2.#shared.consumer.clientId
         );
         this.#shared.lease = null;
-        target.#shared.lease = handedOff;
+        target2.#shared.lease = handedOff;
         this.#baseHandle = null;
         this.#baseHandleLease = null;
         this.#intentHandles.clear();
-        target.#intentHandles.clear();
-        target.#baseHandle = target.#binder.registry.createExecutionHandle(
-          target.#shared.consumer,
+        target2.#intentHandles.clear();
+        target2.#baseHandle = target2.#binder.registry.createExecutionHandle(
+          target2.#shared.consumer,
           handedOff,
-          [...target.#allowedSourcePaneIds],
-          (semanticPaneId3) => assertLiveScope(target.#shared, handedOff, semanticPaneId3)
+          [...target2.#allowedSourcePaneIds],
+          (semanticPaneId3) => assertLiveScope(target2.#shared, handedOff, semanticPaneId3)
         );
-        target.#baseHandleLease = handedOff;
+        target2.#baseHandleLease = handedOff;
       }
       async close() {
         if (this.#closed) return;
@@ -76821,21 +76827,21 @@ var init_transport_binding = __esm({
         );
         return sourceSemanticPaneId === void 0 ? base2 : this.registry.bindExecutionSource(base2, sourceSemanticPaneId);
       }
-      activateController(target) {
-        if (target.lease && holdsCurrentLease(target)) return;
-        target.lease = null;
-        const controllerClientId = target.consumer.controllerSnapshot().controllerClientId;
-        const current = controllerClientId === null || controllerClientId === target.consumer.clientId ? void 0 : [...this.#clients.values()].find(
-          (candidate) => candidate !== target && candidate.consumer.session === target.consumer.session && candidate.consumer.clientId === controllerClientId
+      activateController(target2) {
+        if (target2.lease && holdsCurrentLease(target2)) return;
+        target2.lease = null;
+        const controllerClientId = target2.consumer.controllerSnapshot().controllerClientId;
+        const current = controllerClientId === null || controllerClientId === target2.consumer.clientId ? void 0 : [...this.#clients.values()].find(
+          (candidate) => candidate !== target2 && candidate.consumer.session === target2.consumer.session && candidate.consumer.clientId === controllerClientId
         );
         if (!current) {
-          target.lease = target.consumer.acquireController();
+          target2.lease = target2.consumer.acquireController();
           return;
         }
         const previous = current.lease && holdsCurrentLease(current) ? current.lease : current.consumer.acquireController();
-        const handedOff = current.consumer.handoffController(previous, target.consumer.clientId);
+        const handedOff = current.consumer.handoffController(previous, target2.consumer.clientId);
         current.lease = null;
-        target.lease = handedOff;
+        target2.lease = handedOff;
       }
       async release(shared2, grants, interactive) {
         if (shared2.refs <= 0) return;
@@ -76904,9 +76910,9 @@ function strictJsonParse(bytes2) {
   }
   return JSON.parse(text2);
 }
-function safeCloseSocket(socket, code2, reason2) {
+function safeCloseSocket(socket, code2, reason3) {
   try {
-    if (socket.readyState === WS_OPEN) socket.close(code2, reason2.slice(0, 123));
+    if (socket.readyState === WS_OPEN) socket.close(code2, reason3.slice(0, 123));
   } catch {
   }
 }
@@ -77006,9 +77012,9 @@ function reconcileCommands(args) {
   ];
 }
 function attachCommand(viewSessionName, viewerMode, geometryOwnership) {
-  const target = `=${viewSessionName}`;
-  if (viewerMode === "read-only") return tmux4(["attach-session", "-E", "-r", "-t", target]);
-  return geometryOwnership === "owner" ? tmux4(["attach-session", "-E", "-t", target]) : tmux4(["attach-session", "-E", "-f", "ignore-size", "-t", target]);
+  const target2 = `=${viewSessionName}`;
+  if (viewerMode === "read-only") return tmux4(["attach-session", "-E", "-r", "-t", target2]);
+  return geometryOwnership === "owner" ? tmux4(["attach-session", "-E", "-t", target2]) : tmux4(["attach-session", "-E", "-f", "ignore-size", "-t", target2]);
 }
 function planGroupedTmuxAttachment(input) {
   const parsed = GroupedTmuxAttachmentPlanInputSchemaZ.parse(input);
@@ -77795,7 +77801,7 @@ var init_lease_manager = __esm({
           viewGeneration: state.viewGeneration
         };
       }
-      #audit(type, state, at, reason2) {
+      #audit(type, state, at, reason3) {
         this.#emitAudit({
           type,
           leaseId: state.leaseId,
@@ -77803,7 +77809,7 @@ var init_lease_manager = __esm({
           target: { ...state.request.target },
           viewerMode: state.request.viewerMode,
           at,
-          ...reason2 === void 0 ? {} : { reason: reason2 }
+          ...reason3 === void 0 ? {} : { reason: reason3 }
         });
       }
       #emitAudit(event) {
@@ -77853,8 +77859,8 @@ function validateWebSocketUrl(value) {
 function strictJson(bytes2) {
   return strictJsonParse(bytes2);
 }
-function safeClose(socket, code2, reason2) {
-  safeCloseSocket(socket, code2, reason2);
+function safeClose(socket, code2, reason3) {
+  safeCloseSocket(socket, code2, reason3);
 }
 function sendControl(socket, frame) {
   if (socket.readyState !== WS_OPEN2) return;
@@ -78467,14 +78473,14 @@ var init_direct_websocket = __esm({
         this.#detach();
         this.#onRelease(this);
       }
-      close(code2 = 1008, reason2 = "redemption-rejected") {
+      close(code2 = 1008, reason3 = "redemption-rejected") {
         if (!this.#open) return;
         this.#open = false;
         this.#cancelDeadline();
         const socket = this.#socket;
         this.#detach();
         this.#onRelease(this);
-        if (socket) safeClose(socket, code2, reason2);
+        if (socket) safeClose(socket, code2, reason3);
       }
       #onMessage = (data, isBinary) => {
         if (!this.#open || this.#frameReceived) {
@@ -78627,7 +78633,7 @@ var init_direct_websocket = __esm({
           this.close(1011, "attachment-unavailable");
         }
       }
-      close(code2 = 1e3, reason2 = "attachment-closed") {
+      close(code2 = 1e3, reason3 = "attachment-closed") {
         if (this.#closed) return;
         this.#closed = true;
         this.#cancelRenewal?.();
@@ -78653,7 +78659,7 @@ var init_direct_websocket = __esm({
           this.#sessionRuntimeBinding?.close() ?? Promise.resolve()
         ]);
         this.#onRetire(this);
-        safeClose(this.#socket, code2, reason2);
+        safeClose(this.#socket, code2, reason3);
       }
       async waitForRelease() {
         await this.#releasePromise;
@@ -78945,8 +78951,8 @@ var init_MonotonicPtyInput = __esm({
           return { status: "ignored", reason: "empty", snapshot: this.snapshot() };
         }
         if (this.#state === "exhausted") {
-          const reason2 = this.#terminalReason ?? (this.#acceptedFrames >= this.#limits.maxAcceptedFrames ? "lifetime_frames_exhausted" : "lifetime_bytes_exhausted");
-          this.#reject(reason2, "exhausted");
+          const reason3 = this.#terminalReason ?? (this.#acceptedFrames >= this.#limits.maxAcceptedFrames ? "lifetime_frames_exhausted" : "lifetime_bytes_exhausted");
+          this.#reject(reason3, "exhausted");
         }
         if (this.#state !== "open") {
           this.#reject("process_closed", this.#state);
@@ -78999,10 +79005,10 @@ var init_MonotonicPtyInput = __esm({
           this.#terminalReason = "process_closed";
         }
       }
-      #reject(reason2, state) {
+      #reject(reason3, state) {
         this.#state = state;
-        this.#terminalReason = reason2;
-        throw new PtyInputRejectedError({ reason: reason2, snapshot: this.snapshot() });
+        this.#terminalReason = reason3;
+        throw new PtyInputRejectedError({ reason: reason3, snapshot: this.snapshot() });
       }
     };
   }
@@ -79315,11 +79321,11 @@ function boundedOutput(stdout) {
 function strictLines(stdout, maximum) {
   const normalized = boundedOutput(stdout);
   if (normalized === "") return [];
-  const lines = normalized.split("\n");
-  if (lines.length > maximum || lines.some((line) => line.includes("\r"))) {
+  const lines2 = normalized.split("\n");
+  if (lines2.length > maximum || lines2.some((line) => line.includes("\r"))) {
     throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
   }
-  return lines;
+  return lines2;
 }
 function uuidFromCompactHex(value) {
   return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
@@ -79597,11 +79603,11 @@ var init_tmux_view_executor = __esm({
         if (result2.status === "failed") {
           throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
         }
-        const lines = strictLines(result2.stdout, MAX_ENUMERATED_WINDOWS_PER_VIEW);
-        if (lines.some((line) => !RuntimeWindowIdSchemaZ3.safeParse(line).success) || new Set(lines).size !== lines.length) {
+        const lines2 = strictLines(result2.stdout, MAX_ENUMERATED_WINDOWS_PER_VIEW);
+        if (lines2.some((line) => !RuntimeWindowIdSchemaZ3.safeParse(line).success) || new Set(lines2).size !== lines2.length) {
           throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
         }
-        return lines;
+        return lines2;
       }
       /**
        * Proves the WHOLE linked view window (m41 attach-2). The former single-pane
@@ -80160,8 +80166,8 @@ var init_pty_tmux_attachment_launcher = __esm({
         const lifecycleEpoch = this.#lifecycleEpoch;
         const attemptId = randomUUID33();
         let resolveOutcome;
-        const outcome = new Promise((resolve47) => {
-          resolveOutcome = resolve47;
+        const outcome = new Promise((resolve48) => {
+          resolveOutcome = resolve48;
         });
         const earlyFrames = [];
         let earlyBytes = 0;
@@ -80447,12 +80453,12 @@ var init_pty_tmux_attachment_launcher = __esm({
         const normalized = result2.stdout.replace(/(?:\r?\n)+$/u, "");
         if (normalized === PROOF_MISMATCH_SENTINEL) return "view-proof-mismatch";
         if (normalized === "") return "pending";
-        const lines = normalized.split("\n");
-        if (lines.length > MAX_PROOF_CLIENTS || lines.some((line) => line.includes("\r"))) {
+        const lines2 = normalized.split("\n");
+        if (lines2.length > MAX_PROOF_CLIENTS || lines2.some((line) => line.includes("\r"))) {
           return "failed";
         }
         let matches = 0;
-        for (const line of lines) {
+        for (const line of lines2) {
           const fields = line.split("	");
           if (fields.length !== 2 || !/^(?:0|[1-9][0-9]*)$/u.test(fields[0])) return "failed";
           if (Number(fields[0]) === state.process.pid) {
@@ -80585,7 +80591,7 @@ function defaultCommandExecutor(executable, argv, options) {
   });
 }
 function defaultReadCommandExecutor(executable, argv, options) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     execFile10(
       executable,
       [...argv],
@@ -80598,7 +80604,7 @@ function defaultReadCommandExecutor(executable, argv, options) {
         signal: options.signal,
         windowsHide: true
       },
-      (error, stdout) => error ? reject4(error) : resolve47(stdout)
+      (error, stdout) => error ? reject4(error) : resolve48(stdout)
     );
   });
 }
@@ -80706,11 +80712,11 @@ function strictLines2(stdout, maximum, maximumBytes = MAX_TMUX_OUTPUT_BYTES2) {
   }
   const normalized = stdout.replace(/(?:\r?\n)+$/u, "");
   if (normalized === "") return [];
-  const lines = normalized.split("\n");
-  if (lines.length > maximum || lines.some((line) => line.includes("\r"))) {
+  const lines2 = normalized.split("\n");
+  if (lines2.length > maximum || lines2.some((line) => line.includes("\r"))) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
   }
-  return lines;
+  return lines2;
 }
 function positiveInteger3(value) {
   if (!INTEGER.test(value)) throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
@@ -80825,9 +80831,9 @@ function hasWindowStampCollision(rows) {
   return false;
 }
 function sharesPanes(panes, all2) {
-  const own = new Set(panes);
+  const own2 = new Set(panes);
   const ids = new Set(panes.map((pane) => pane.runtimePaneId));
-  return all2.some((pane) => !own.has(pane) && ids.has(pane.runtimePaneId));
+  return all2.some((pane) => !own2.has(pane) && ids.has(pane.runtimePaneId));
 }
 function hasCompleteWindowIdentity(rows) {
   const stamps = /* @__PURE__ */ new Map();
@@ -81030,11 +81036,11 @@ function sharedSessionRead(runner, signal) {
       if (id2 === void 0 || !RUNTIME_SESSION_ID.test(id2))
         throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
       if (!wanted.has(id2)) continue;
-      const own = rows.get(id2);
-      if (own) own.push(line);
+      const own2 = rows.get(id2);
+      if (own2) own2.push(line);
       else rows.set(id2, [line]);
     }
-    return new Map([...rows].map(([id2, lines]) => [id2, lines.join("\n")]));
+    return new Map([...rows].map(([id2, lines2]) => [id2, lines2.join("\n")]));
   };
 }
 function sameTopology(first, second) {
@@ -81080,8 +81086,8 @@ async function settledPanesBySession(sessions, runner, signal) {
   }
   const panes = /* @__PURE__ */ new Map();
   for (const session of sessions) {
-    const own = await settledSessionPanes([session], eachSessionRead(runner, signal));
-    for (const [name, facts] of own) panes.set(name, facts);
+    const own2 = await settledSessionPanes([session], eachSessionRead(runner, signal));
+    for (const [name, facts] of own2) panes.set(name, facts);
   }
   return panes;
 }
@@ -81256,7 +81262,7 @@ var init_native_runtime = __esm({
     ].join(WIRE_SEPARATOR);
     INVENTORY_FENCE_ATTEMPTS = 4;
     INVENTORY_STALE_RETRIES = 4;
-    settleDelay = (attempt) => new Promise((resolve47) => setTimeout(resolve47, 25 * 2 ** (attempt - 1)));
+    settleDelay = (attempt) => new Promise((resolve48) => setTimeout(resolve48, 25 * 2 ** (attempt - 1)));
     SharedReadOutputLimit = class extends Error {
     };
     TOPOLOGY_PROOF_KEYS = [
@@ -81329,16 +81335,16 @@ var init_native_runtime = __esm({
         if (result2.status !== "ok") {
           throw new NativeTerminalAttachmentRuntimeError("geometry-mismatch");
         }
-        const lines = strictLines2(result2.stdout, MAX_GEOMETRY_CLIENTS + 1);
-        if (lines.length < 2 || lines[0] === VIEW_MISMATCH) {
+        const lines2 = strictLines2(result2.stdout, MAX_GEOMETRY_CLIENTS + 1);
+        if (lines2.length < 2 || lines2[0] === VIEW_MISMATCH) {
           throw new NativeTerminalAttachmentRuntimeError("geometry-mismatch");
         }
-        const sourceFields = lines[0].split("	");
+        const sourceFields = lines2[0].split("	");
         if (sourceFields.length !== 7 || sourceFields[0] !== "source" || sourceFields[1] !== source.sessionId || sourceFields[2] !== source.windowId || sourceFields[3] !== source.runtimePaneId || sourceFields[4] !== String(source.windowPaneCount)) {
           throw new NativeTerminalAttachmentRuntimeError("geometry-mismatch");
         }
         const sourceGrid = viewport(sourceFields[5], sourceFields[6]);
-        const clients = lines.slice(1).map((line) => line.split("	"));
+        const clients = lines2.slice(1).map((line) => line.split("	"));
         if (clients.length !== 1 || clients[0].length !== 5 || clients[0][0] !== "client" || !INTEGER.test(clients[0][1]) || Number(clients[0][1]) !== client.pid || clients[0][2] !== viewName) {
           throw new NativeTerminalAttachmentRuntimeError("geometry-mismatch");
         }
@@ -82377,7 +82383,7 @@ function parseAgentOptions(stdout) {
 }
 function createTmuxAgentStatusProbe(deps2) {
   const readProcessTable2 = deps2.readProcessTable ?? readProcessTableAsync;
-  const capture = deps2.capture ?? (async (runtimePaneId, lines, signal) => {
+  const capture = deps2.capture ?? (async (runtimePaneId, lines2, signal) => {
     const result2 = await deps2.run(
       [
         "set-option",
@@ -82393,7 +82399,7 @@ function createTmuxAgentStatusProbe(deps2) {
         "-t",
         runtimePaneId,
         "-S",
-        `-${lines}`
+        `-${lines2}`
       ],
       signal
     );
@@ -82604,13 +82610,13 @@ function createTmuxAgentStatusProbe(deps2) {
       );
       if (!signal) return result2;
       if (signal.aborted) return Promise.reject(signal.reason);
-      return new Promise((resolve47, reject4) => {
+      return new Promise((resolve48, reject4) => {
         const aborted = () => reject4(signal.reason);
         signal.addEventListener("abort", aborted, { once: true });
         void result2.then(
           (value) => {
             signal.removeEventListener("abort", aborted);
-            resolve47(value);
+            resolve48(value);
           },
           (error) => {
             signal.removeEventListener("abort", aborted);
@@ -82977,13 +82983,13 @@ var init_native_surface_viewer = __esm({
         this.#prune();
         return true;
       }
-      #fallback(receiver, reason2) {
+      #fallback(receiver, reason3) {
         this.#send({
           type: "terminal-surface-fallback",
           version: 1,
           generation: receiver.generation,
           connectionNonce: receiver.connectionNonce,
-          reason: reason2
+          reason: reason3
         });
       }
       #prune() {
@@ -83034,8 +83040,8 @@ async function compressGraphicsChunk(header, bytes2) {
   if (!likelyCompressible(bytes2)) return null;
   active++;
   try {
-    const encoded = await new Promise((resolve47) => {
-      deflate(bytes2, { level: 1 }, (error, result2) => resolve47(error ? null : result2));
+    const encoded = await new Promise((resolve48) => {
+      deflate(bytes2, { level: 1 }, (error, result2) => resolve48(error ? null : result2));
     });
     if (!encoded || encoded.length + 128 > bytes2.length * 0.875) return null;
     return encodeTerminalGraphicsCompressed(
@@ -83200,9 +83206,9 @@ function paneStreamCloseForRetirement(retirement) {
     return PANE_STREAM_DAEMON_SHUTDOWN_CLOSE;
   return retirement === "generation-restart" ? PANE_STREAM_DAEMON_RESTARTING_CLOSE : PANE_STREAM_OWNER_RETIRED_CLOSE;
 }
-function semanticIntentRefusalCode(reason2) {
-  if (reason2 === "mutation_unverified") return "intent-timed-out";
-  return SEMANTIC_INTENT_REFUSAL_CODES.has(reason2) ? reason2 : "stream-unavailable";
+function semanticIntentRefusalCode(reason3) {
+  if (reason3 === "mutation_unverified") return "intent-timed-out";
+  return SEMANTIC_INTENT_REFUSAL_CODES.has(reason3) ? reason3 : "stream-unavailable";
 }
 function intentCode(outcome) {
   if (outcome === "busy") return "intent-rejected";
@@ -83214,8 +83220,8 @@ function semanticBackendRefusal(error) {
   for (let depth = 0; depth < 3; depth += 1) {
     if (!candidate || typeof candidate !== "object") return null;
     const context = "context" in candidate ? candidate.context : null;
-    const reason2 = context && typeof context === "object" && "reason" in context ? context.reason : null;
-    if (typeof reason2 === "string" && SEMANTIC_BACKEND_REFUSALS.has(reason2)) return reason2;
+    const reason3 = context && typeof context === "object" && "reason" in context ? context.reason : null;
+    if (typeof reason3 === "string" && SEMANTIC_BACKEND_REFUSALS.has(reason3)) return reason3;
     if ("code" in candidate && candidate.code === "mutation_unverified")
       return "mutation_unverified";
     candidate = "cause" in candidate ? candidate.cause : null;
@@ -83259,10 +83265,10 @@ function heldOnly(settled) {
       if (!result2.value.delivery.negotiation.accepted) return null;
       continue;
     }
-    const reason2 = result2.reason;
-    if (!(reason2 instanceof MirrorPaneHeldError)) return null;
-    retryInMs = Math.max(retryInMs, reason2.hold.retryInMs);
-    tooLarge ||= reason2.hold.why === "too-large";
+    const reason3 = result2.reason;
+    if (!(reason3 instanceof MirrorPaneHeldError)) return null;
+    retryInMs = Math.max(retryInMs, reason3.hold.retryInMs);
+    tooLarge ||= reason3.hold.why === "too-large";
   }
   return { retryInMs, why: tooLarge ? "too-large" : "failed" };
 }
@@ -83328,10 +83334,10 @@ function concatBytes(chunks) {
   let total = 0;
   for (const chunk of chunks) total += chunk.byteLength;
   const merged = new Uint8Array(total);
-  let offset = 0;
+  let offset2 = 0;
   for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
+    merged.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return merged;
 }
@@ -83339,8 +83345,8 @@ function chunkBytes(data, maxChunk) {
   if (data.byteLength === 0) return [];
   if (data.byteLength <= maxChunk) return [data];
   const chunks = [];
-  for (let offset = 0; offset < data.byteLength; offset += maxChunk) {
-    chunks.push(data.subarray(offset, Math.min(offset + maxChunk, data.byteLength)));
+  for (let offset2 = 0; offset2 < data.byteLength; offset2 += maxChunk) {
+    chunks.push(data.subarray(offset2, Math.min(offset2 + maxChunk, data.byteLength)));
   }
   return chunks;
 }
@@ -83965,19 +83971,19 @@ var init_pane_stream_websocket = __esm({
         this.#detach();
         this.#onRelease(this);
       }
-      close(code2 = 1008, reason2 = "redemption-rejected") {
+      close(code2 = 1008, reason3 = "redemption-rejected") {
         if (!this.#open) return;
         this.#open = false;
         this.#cancelDeadline();
         const socket = this.#socket;
         logger.info("pane-stream", "admission closed", {
           code: code2,
-          reason: reason2,
+          reason: reason3,
           hostClientId: this.hostClientId
         });
         this.#detach();
         this.#onRelease(this);
-        if (socket) safeCloseSocket(socket, code2, reason2);
+        if (socket) safeCloseSocket(socket, code2, reason3);
       }
       #onMessage = (data, isBinary) => {
         if (!this.#open || this.#frameReceived) {
@@ -84305,12 +84311,12 @@ var init_pane_stream_websocket = __esm({
         this.#closeCause = { cause: "pane-held", ...pane === void 0 ? {} : { pane } };
         this.close(PANE_STREAM_PANE_HELD_CLOSE_CODE, paneHeldCloseReason(hold));
       }
-      close(code2 = 1e3, reason2 = "stream-closed") {
+      close(code2 = 1e3, reason3 = "stream-closed") {
         if (this.#closed) return;
-        this.#recordDiagnosticLifecycle("pane-stream-terminal", code2, reason2);
+        this.#recordDiagnosticLifecycle("pane-stream-terminal", code2, reason3);
         logger.info("pane-stream", "stream closed", {
           code: code2,
-          reason: reason2,
+          reason: reason3,
           ...this.#closeCause ?? {},
           session: this.#descriptor.sessionName,
           clientId: this.#clientId,
@@ -84339,7 +84345,7 @@ var init_pane_stream_websocket = __esm({
         this.#ledger.forceReturnClient(this.#clientId);
         this.#sendQueue.length = 0;
         for (const waiters of this.#semanticDrainWaiters.values())
-          for (const resolve47 of waiters) resolve47();
+          for (const resolve48 of waiters) resolve48();
         this.#semanticDrainWaiters.clear();
         this.#socket.off("message", this.#onMessage);
         this.#socket.off("close", this.#onSocketClose);
@@ -84377,7 +84383,7 @@ var init_pane_stream_websocket = __esm({
           this.#sessionRuntimeBinding?.close() ?? Promise.resolve()
         ]);
         this.#onRetire(this);
-        safeCloseSocket(this.#socket, code2, reason2);
+        safeCloseSocket(this.#socket, code2, reason3);
       }
       async waitForRelease() {
         await this.#releasePromise;
@@ -84467,7 +84473,7 @@ var init_pane_stream_websocket = __esm({
               attempt: attempt + 1,
               error: (error instanceof Error ? error.message : String(error)).slice(0, 300)
             });
-            await new Promise((resolve47) => setTimeout(resolve47, delayMs));
+            await new Promise((resolve48) => setTimeout(resolve48, delayMs));
             if (this.#closed) throw error;
           }
         }
@@ -84656,13 +84662,13 @@ var init_pane_stream_websocket = __esm({
             attempt: index + 1,
             error: errorText(error)
           });
-          await new Promise((resolve47) => {
+          await new Promise((resolve48) => {
             const wait = {
               timer: setTimeout(() => {
                 this.#deferralWaits.delete(wait);
-                resolve47();
+                resolve48();
               }, delayMs),
-              wake: resolve47
+              wake: resolve48
             };
             wait.timer.unref?.();
             this.#deferralWaits.add(wait);
@@ -84731,13 +84737,13 @@ var init_pane_stream_websocket = __esm({
       /** A wait that a close ends at once. */
       #pause(delayMs) {
         if (delayMs <= 0) return Promise.resolve();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           const wait = {
             timer: setTimeout(() => {
               this.#deferralWaits.delete(wait);
-              resolve47();
+              resolve48();
             }, delayMs),
-            wake: resolve47
+            wake: resolve48
           };
           wait.timer.unref?.();
           this.#deferralWaits.add(wait);
@@ -84799,7 +84805,7 @@ var init_pane_stream_websocket = __esm({
        * failed, tell the client, and open it again from a fresh seed. At once the
        * first time; again soon after, with the reopen backoff.
        */
-      #dropPane(channel, reason2) {
+      #dropPane(channel, reason3) {
         const delivery = channel.delivery;
         if (this.#closed || channel.closed || !delivery) return;
         if (channel.deliveryOpenedAt !== void 0 && this.#now() - channel.deliveryOpenedAt >= PANE_REOPEN_STREAK_RESET_MS)
@@ -84819,9 +84825,9 @@ var init_pane_stream_websocket = __esm({
         for (const queued of this.#sendQueue) if (queued.pane === pane) queued.pane = null;
         const waiters = this.#semanticDrainWaiters.get(pane);
         this.#semanticDrainWaiters.delete(pane);
-        for (const resolve47 of waiters ?? []) resolve47();
+        for (const resolve48 of waiters ?? []) resolve48();
         void delivery.close().catch(() => void 0);
-        this.#sendPaneFault(channel, { reason: reason2, retryInMs });
+        this.#sendPaneFault(channel, { reason: reason3, retryInMs });
         const binding = this.#sessionRuntimeBinding;
         const offer = this.#descriptor.terminalDelivery;
         if (binding && offer) this.#inBackground(this.#reopenPane(binding, offer, channel, retryInMs));
@@ -84896,8 +84902,8 @@ var init_pane_stream_websocket = __esm({
           if (!delivery.negotiation.accepted) continue;
           channel.delivery = delivery;
           channel.deliveryOpenedAt = this.#now();
-          void delivery.closed?.then((reason2) => {
-            if (reason2 === "sink-failed" && !this.#closed && !channel.closed && channel.delivery === delivery) {
+          void delivery.closed?.then((reason3) => {
+            if (reason3 === "sink-failed" && !this.#closed && !channel.closed && channel.delivery === delivery) {
               if (this.#manyPane) this.#dropPane(channel, "sink-failed");
               else this.close(1013, "output-backpressure");
             }
@@ -85236,14 +85242,14 @@ var init_pane_stream_websocket = __esm({
                 }
               }
             }
-            for (let offset = 0; offset < total; offset += TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES) {
+            for (let offset2 = 0; offset2 < total; offset2 += TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES) {
               while ((this.#socket.bufferedAmount ?? 0) > GRAPHICS_SEND_WINDOW_BYTES) {
                 if (this.#closed || channel.closed) return;
-                await new Promise((resolve47) => setTimeout(resolve47, 5));
+                await new Promise((resolve48) => setTimeout(resolve48, 5));
               }
               if (this.#closed || channel.closed) return;
-              if (offset > 0 && graphics.image(digest3) !== image) break;
-              const end = Math.min(total, offset + TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES);
+              if (offset2 > 0 && graphics.image(digest3) !== image) break;
+              const end = Math.min(total, offset2 + TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES);
               if (channel.graphicsBinary) {
                 const header = {
                   pane: channel.semanticPaneId,
@@ -85253,10 +85259,10 @@ var init_pane_stream_websocket = __esm({
                     width: image.width,
                     height: image.height,
                     total,
-                    offset
+                    offset: offset2
                   }
                 };
-                const compressed = channel.graphicsCompressed ? await compressGraphicsChunk(header, data.subarray(offset, end)) : null;
+                const compressed = channel.graphicsCompressed ? await compressGraphicsChunk(header, data.subarray(offset2, end)) : null;
                 if (this.#closed || channel.closed) return;
                 if (graphics.image(digest3) !== image) break;
                 if (compressed) {
@@ -85275,10 +85281,10 @@ var init_pane_stream_websocket = __esm({
                           width: image.width,
                           height: image.height,
                           total,
-                          offset
+                          offset: offset2
                         }
                       },
-                      data.subarray(offset, end)
+                      data.subarray(offset2, end)
                     )
                   ),
                   true
@@ -85294,9 +85300,9 @@ var init_pane_stream_websocket = __esm({
                   width: image.width,
                   height: image.height,
                   total,
-                  offset
+                  offset: offset2
                 },
-                data: Buffer.from(data.subarray(offset, end)).toString("base64")
+                data: Buffer.from(data.subarray(offset2, end)).toString("base64")
               });
             }
           }
@@ -85306,12 +85312,12 @@ var init_pane_stream_websocket = __esm({
       }
       #awaitSemanticCredit(pane) {
         if (!this.#ledger.isStalled(this.#clientId, pane)) return Promise.resolve();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           let deadline = null;
           const waiters = this.#semanticDrainWaiters.get(pane) ?? [];
           waiters.push(() => {
             if (deadline) clearTimeout(deadline);
-            resolve47();
+            resolve48();
           });
           this.#semanticDrainWaiters.set(pane, waiters);
           this.#ensureDrainTick();
@@ -85540,11 +85546,11 @@ var init_pane_stream_websocket = __esm({
       }
       #nextTopologySnapshot() {
         if (this.#topologyPending) return Promise.resolve(this.#topologyPending);
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           const finish = () => {
             clearTimeout(timer);
             this.#topologyWaiter = null;
-            resolve47(this.#topologyPending);
+            resolve48(this.#topologyPending);
           };
           const timer = setTimeout(finish, PANE_STREAM_TOPOLOGY_SETTLE_MS);
           timer.unref?.();
@@ -85880,7 +85886,7 @@ var init_pane_stream_websocket = __esm({
           const waiters = this.#semanticDrainWaiters.get(pane);
           if (waiters && this.#ledger.shouldResume(this.#clientId, pane)) {
             this.#semanticDrainWaiters.delete(pane);
-            for (const resolve47 of waiters) resolve47();
+            for (const resolve48 of waiters) resolve48();
           }
         }
       }
@@ -86624,8 +86630,8 @@ var init_pane_stream_websocket = __esm({
               return;
             }
             const timers = [];
-            const wait = (ms) => new Promise((resolve47) => {
-              const timer = setTimeout(resolve47, ms);
+            const wait = (ms) => new Promise((resolve48) => {
+              const timer = setTimeout(resolve48, ms);
               timer.unref?.();
               timers.push(timer);
             });
@@ -86634,8 +86640,8 @@ var init_pane_stream_websocket = __esm({
               // Without a read to wait on, poll instead of spinning.
               read ? read.catch(() => wait(25)) : wait(25),
               wait(left),
-              new Promise((resolve47) => {
-                this.#ownershipWake = resolve47;
+              new Promise((resolve48) => {
+                this.#ownershipWake = resolve48;
               })
             ]);
             this.#ownershipWake = null;
@@ -87182,8 +87188,8 @@ var init_daemon_fleet_facts_observer = __esm({
           }
         }
         let resolveReady;
-        const ready = new Promise((resolve47) => {
-          resolveReady = resolve47;
+        const ready = new Promise((resolve48) => {
+          resolveReady = resolve48;
         });
         const waiter = { demands: unique, resolve: resolveReady };
         this.#unchangedTicks = 0;
@@ -87356,8 +87362,8 @@ var init_daemon_fleet_facts_observer = __esm({
         }
         let done;
         let timedOut = false;
-        const cancelled = new Promise((resolve47) => {
-          done = () => resolve47(null);
+        const cancelled = new Promise((resolve48) => {
+          done = () => resolve48(null);
         });
         const controller = new AbortController();
         const abort = () => {
@@ -87647,7 +87653,7 @@ async function evictOrphanedControlClients(io, ownPid, selector) {
 }
 function orphanedControlClientIo() {
   return {
-    listProcesses: () => new Promise((resolve47, reject4) => {
+    listProcesses: () => new Promise((resolve48, reject4) => {
       execFile11(
         "/bin/ps",
         ["-xww", "-o", "pid=,ppid=,command="],
@@ -87657,7 +87663,7 @@ function orphanedControlClientIo() {
           maxBuffer: 16 * 1024 * 1024,
           env: { LC_ALL: "C", PATH: "/usr/bin:/bin" }
         },
-        (error, stdout) => error ? reject4(error) : resolve47(parseProcessTable(stdout))
+        (error, stdout) => error ? reject4(error) : resolve48(parseProcessTable(stdout))
       );
     }),
     kill: (pid, signal) => {
@@ -87671,7 +87677,7 @@ function orphanedControlClientIo() {
         return error.code === "EPERM";
       }
     },
-    delay: (ms) => new Promise((resolve47) => setTimeout(resolve47, ms))
+    delay: (ms) => new Promise((resolve48) => setTimeout(resolve48, ms))
   };
 }
 function createOrphanedControlClientWatch(options) {
@@ -87899,14 +87905,14 @@ var init_interaction_observation_status = __esm({
           cursor: null
         });
       }
-      noteGap(reason2, knownDroppedCount = null) {
+      noteGap(reason3, knownDroppedCount = null) {
         if (knownDroppedCount !== null && (!Number.isSafeInteger(knownDroppedCount) || knownDroppedCount < 0))
           throw new TypeError("Invalid observation drop count");
         const previous = this.#status.droppedCount;
         const sum = previous === null || knownDroppedCount === null ? null : (BigInt(previous) + BigInt(knownDroppedCount)).toString();
         this.#update({
           ...this.#status,
-          lastGap: { reason: reason2, at: (/* @__PURE__ */ new Date()).toISOString(), range: null },
+          lastGap: { reason: reason3, at: (/* @__PURE__ */ new Date()).toISOString(), range: null },
           droppedCount: sum !== null && BigInt(sum) > 18446744073709551615n ? null : sum
         });
       }
@@ -88220,8 +88226,8 @@ function createNativeTmuxServerCatalog(workspaceRegistry, run, assertOpen = () =
     const rows = /* @__PURE__ */ new Map();
     const empty2 = raw.trim() === "tmux-ide-empty-catalog-v1";
     if (empty2) tell("no-sessions");
-    const lines = empty2 ? [] : raw.trim().split("\n");
-    for (const line of lines) {
+    const lines2 = empty2 ? [] : raw.trim().split("\n");
+    for (const line of lines2) {
       const [pid, id2, created, name, pane, window2, activity, ...pathParts] = line.split("	");
       const dir = pathParts.join("	");
       if (!pid || !/^\d+$/.test(pid) || !id2 || !/^\$\d+$/.test(id2) || !created || !/^\d+$/.test(created) || !name || !pane || !/^%\d+$/.test(pane) || !window2 || !/^@\d+$/.test(window2) || !dir)
@@ -88546,8 +88552,8 @@ async function createNativeTmuxServerOwner(options) {
     registry: workspaceRegistry,
     tmuxAuthority: authority2,
     io: { runTmux: generationRunAsync },
-    resolveCapturedTarget: (target) => {
-      const endpoint = interactionEvidence.captureObservedEndpoint(target);
+    resolveCapturedTarget: (target2) => {
+      const endpoint = interactionEvidence.captureObservedEndpoint(target2);
       return endpoint.kind === "pane" ? endpoint : null;
     },
     onUnresolvedObservation: () => {
@@ -88725,24 +88731,24 @@ async function createNativeTmuxServerOwner(options) {
     catalog,
     readWindowSplitLayout: async (workspaceName, input) => {
       assertOpen();
-      const target = WindowLinkTargetSchemaZ.parse(input);
+      const target2 = WindowLinkTargetSchemaZ.parse(input);
       const sessions = await catalog();
       assertOpen();
       const sessionName = workspaceRegistry.get(workspaceName)?.sessionName;
       if (!sessionName || !sessions.some(
-        (row) => row.sessionName === sessionName && row.liveSessionId === target.liveSessionId
+        (row) => row.sessionName === sessionName && row.liveSessionId === target2.liveSessionId
       ))
         throw new WindowSplitLayoutUnavailable();
-      const resource3 = await sessionRuntimeRegistry.readWindowSplitLayout(sessionName, target);
+      const resource3 = await sessionRuntimeRegistry.readWindowSplitLayout(sessionName, target2);
       assertOpen();
       return resource3;
     },
     openSession,
     openAgent: async (liveSessionId, observed) => {
-      const target = observedAgentSchema.parse(observed);
+      const target2 = observedAgentSchema.parse(observed);
       await catalog();
       try {
-        return await sessionOpener.openAgent(liveSessionId, target);
+        return await sessionOpener.openAgent(liveSessionId, target2);
       } finally {
         terminalInventoryRuntime.invalidate();
       }
@@ -88877,8 +88883,8 @@ function describeError2(error) {
   return (error instanceof Error ? error.message : String(error)).slice(0, 300);
 }
 function unrefDelay(milliseconds) {
-  return new Promise((resolve47) => {
-    setTimeout(resolve47, milliseconds).unref?.();
+  return new Promise((resolve48) => {
+    setTimeout(resolve48, milliseconds).unref?.();
   });
 }
 var MAX_TMUX_SERVER_OWNERS, TmuxServerSelectorSchemaZ, TmuxServerRegistrationSchemaZ, OBSERVE_MIN_INTERVAL_MS, OBSERVE_MAX_WAIT_MS, CREATE_RETRY_BASE_MS, CREATE_RETRY_MAX_MS, RETIREMENT_OF, TmuxServerScopeError, TmuxServerOwners;
@@ -89488,13 +89494,13 @@ async function tmuxServerProcessReplaced(identity4, processes = tmuxServerProces
   }
 }
 function unixSocketRefusesConnections(path2, timeoutMs = SOCKET_CONNECT_TIMEOUT_MS) {
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     const socket = createConnection({ path: path2 });
     const settle = (refused3) => {
       socket.removeAllListeners();
       socket.on("error", () => void 0);
       socket.destroy();
-      resolve47(refused3);
+      resolve48(refused3);
     };
     socket.setTimeout(timeoutMs, () => settle(false));
     socket.once("connect", () => settle(false));
@@ -89527,20 +89533,20 @@ function createDiagnosedTmuxServerProbe(executable) {
       { env, encoding: "utf8", timeout: TMUX_SERVER_PROBE_TIMEOUT_MS, maxBuffer: 8192 }
     )).stdout.trimEnd();
     try {
-      let pinned = null;
+      let pinned2 = null;
       if (selector.kind === "path") {
         try {
-          pinned = captureUnixSocketIdentity(selector.path);
+          pinned2 = captureUnixSocketIdentity(selector.path);
         } catch {
         }
       }
-      const first = await read(pinned ? ["-S", pinned.path] : args);
+      const first = await read(pinned2 ? ["-S", pinned2.path] : args);
       const match = /^(.*)\|([1-9][0-9]*)\|([1-9][0-9]*)$/u.exec(first);
       if (!match) return failed("unparsable", `${first.length} bytes of probe output`);
       const reportedSocket = captureUnixSocketIdentity(match[1]);
-      const socket = pinned ?? reportedSocket;
-      if (pinned) {
-        if (reportedSocket.path !== pinned.path || reportedSocket.dev !== pinned.dev || reportedSocket.ino !== pinned.ino)
+      const socket = pinned2 ?? reportedSocket;
+      if (pinned2) {
+        if (reportedSocket.path !== pinned2.path || reportedSocket.dev !== pinned2.dev || reportedSocket.ino !== pinned2.ino)
           return failed("socket-mismatch", "the server answered from another socket");
       } else if (await read(["-S", socket.path]) !== first)
         return failed("socket-mismatch", "the explicit-path proof differed");
@@ -89608,7 +89614,7 @@ function directoryId(path2) {
 }
 function createTmuxSocketWatch(options) {
   const watchers = /* @__PURE__ */ new Map();
-  const own = `tmux-${String(process.getuid?.() ?? 0)}`;
+  const own2 = `tmux-${String(process.getuid?.() ?? 0)}`;
   let timer = null;
   let closed = false;
   const lookLater = (step) => {
@@ -89631,7 +89637,7 @@ function createTmuxSocketWatch(options) {
     update() {
       if (closed) return;
       const wanted = new Set(
-        options.paths().map((path2) => dirname38(path2)).filter((directory2) => basename17(directory2) === own)
+        options.paths().map((path2) => dirname38(path2)).filter((directory2) => basename17(directory2) === own2)
       );
       for (const directory2 of watchers.keys()) if (!wanted.has(directory2)) drop(directory2);
       for (const directory2 of wanted) {
@@ -89643,7 +89649,7 @@ function createTmuxSocketWatch(options) {
             const name = file?.toString();
             const ours = options.paths().some((path2) => dirname38(path2) === directory2 && basename17(path2) === name);
             if (name !== void 0 && !ours) {
-              if (name === own && directoryId(directory2) !== id2) drop(directory2);
+              if (name === own2 && directoryId(directory2) !== id2) drop(directory2);
               return;
             }
             if (timer) clearTimeout(timer);
@@ -89842,8 +89848,8 @@ var init_pane_stream_compression = __esm({
         this.#rawPending += raw;
         this.#wireSent += encoded.byteLength;
       }
-      close(code2, reason2) {
-        this.#inner.close(code2, reason2);
+      close(code2, reason3) {
+        this.#inner.close(code2, reason3);
       }
       on(event, listener) {
         this.#inner.on.call(this.#inner, event, listener);
@@ -89995,7 +90001,7 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
     close: async () => {
       server.off("upgrade", upgrade);
       await coordinator.shutdown();
-      await new Promise((resolve47) => wss.close(() => resolve47()));
+      await new Promise((resolve48) => wss.close(() => resolve48()));
     }
   };
 }
@@ -90271,9 +90277,9 @@ async function createEmbeddedTmuxServerOwners(options) {
     },
     /** Someone took the daemon's own server, which it once had, off the server list. */
     get defaultRemoved() {
-      const own = tmuxSelectorSocketPath(options.defaultAuthority.socketSelector);
+      const own2 = tmuxSelectorSocketPath(options.defaultAuthority.socketSelector);
       return defaultRetired && !owners.registrations().some(
-        ({ serverId, selector }) => serverId === defaultRegistration.serverId || tmuxSelectorSocketPath(selector) === own
+        ({ serverId, selector }) => serverId === defaultRegistration.serverId || tmuxSelectorSocketPath(selector) === own2
       );
     },
     newServerRestarts
@@ -90783,7 +90789,7 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
       if (closing) return closing;
       closed = true;
       if (incomplete) failed = true;
-      closing = new Promise((resolve47, reject4) => {
+      closing = new Promise((resolve48, reject4) => {
         let settled = false;
         const finish = (error) => {
           if (settled) return;
@@ -90796,7 +90802,7 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
             failed = true;
             stream.destroy();
             reject4(error);
-          } else resolve47();
+          } else resolve48();
         };
         const prematureClose = () => finish(new Error("Runtime trace closed before final summary completion"));
         const end = () => {
@@ -91130,14 +91136,14 @@ function parseDaemonMonitorPanes(raw) {
   });
 }
 function execMonitorCommandAsync(executable, args, signal) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     execFile15(
       executable,
       [...args],
       { encoding: "utf8", maxBuffer: 1024 * 1024, signal },
       (error, stdout) => {
         if (error) reject4(error);
-        else resolve47(stdout.trim());
+        else resolve48(stdout.trim());
       }
     );
   });
@@ -91355,8 +91361,8 @@ var init_pty_bridge = __esm({
         this.cwd = args.cwd;
         this.reason = args.reason;
       }
-      static formatMessage(cwd, reason2) {
-        switch (reason2) {
+      static formatMessage(cwd, reason3) {
+        switch (reason3) {
           case "notFound":
             return `cwd does not exist: ${cwd}`;
           case "notDirectory":
@@ -92029,16 +92035,16 @@ function createBoundedControlWriter(socket, retire2, limits = { entries: 256, by
     snapshot: () => ({ entries: pending.size, bytes: bytes2, disposed }),
     send(data) {
       if (disposed) return;
-      const size = Buffer.byteLength(data);
-      if (pending.size >= limits.entries || bytes2 + (socket.bufferedAmount ?? 0) + size > limits.bytes) {
+      const size2 = Buffer.byteLength(data);
+      if (pending.size >= limits.entries || bytes2 + (socket.bufferedAmount ?? 0) + size2 > limits.bytes) {
         fail5();
         return;
       }
       const id2 = /* @__PURE__ */ Symbol();
       const timer = setTimeout(fail5, limits.timeoutMs);
       timer.unref?.();
-      pending.set(id2, { bytes: size, timer });
-      bytes2 += size;
+      pending.set(id2, { bytes: size2, timer });
+      bytes2 += size2;
       try {
         socket.send(data, (error) => {
           const item = pending.get(id2);
@@ -92072,24 +92078,24 @@ function serverProcessAlive(pid) {
 function createSessionCreationServer(authority2, options = {}) {
   const alive = options.alive ?? serverProcessAlive;
   const isOther = options.isOther ?? tmuxServerProcesses.isOther;
-  const delay5 = options.delay ?? ((milliseconds) => new Promise((resolve47) => setTimeout(resolve47, milliseconds)));
+  const delay5 = options.delay ?? ((milliseconds) => new Promise((resolve48) => setTimeout(resolve48, milliseconds)));
   const fresh = options.fresh ?? (() => createPinnedWorkspaceTmuxRunner({ ...authority2 }));
-  let own = null;
+  let own2 = null;
   const creationServer = {
     /** The daemon's own server, each time it has another one. */
     use(server) {
-      own = server;
+      own2 = server;
     },
     /**
      * Whether the process of the daemon's own server is gone. Slow, frozen or
      * without its socket file, a server still has its process and its panes.
      */
     ownGone() {
-      return own !== null && !alive(own.identity.pid);
+      return own2 !== null && !alive(own2.identity.pid);
     },
     /** For one creation; every command of it reaches the same server. */
     async runner() {
-      const server = own;
+      const server = own2;
       if (!server) return fresh();
       if (alive(server.identity.pid)) {
         try {
@@ -92097,7 +92103,7 @@ function createSessionCreationServer(authority2, options = {}) {
           return server.run;
         } catch (error) {
           for (let waited = 0; alive(server.identity.pid); waited += ENDING_POLL_MS) {
-            if (own !== server) return creationServer.runner();
+            if (own2 !== server) return creationServer.runner();
             if (waited === 0 && await isOther(server.identity) === true) break;
             if (waited >= ENDING_WAIT_MS) throw error;
             await delay5(ENDING_POLL_MS);
@@ -92818,9 +92824,9 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
           cursor2 = next;
           continue;
         }
-        await new Promise((resolve47) => {
-          wake = resolve47;
-          if (dirty || stopped) resolve47();
+        await new Promise((resolve48) => {
+          wake = resolve48;
+          if (dirty || stopped) resolve48();
         });
         wake = null;
       }
@@ -92914,15 +92920,15 @@ function mountTmuxServerEditorContextRoute(app, options) {
     } catch {
       return c.json({ error: { code: "invalid-request" } }, 400);
     }
-    const target = PaneEditorContextTargetSchemaZ.safeParse(body);
-    if (!target.success) return c.json({ error: { code: "invalid-request" } }, 400);
-    if (target.data.generation !== scope2.data.generation)
+    const target2 = PaneEditorContextTargetSchemaZ.safeParse(body);
+    if (!target2.success) return c.json({ error: { code: "invalid-request" } }, 400);
+    if (target2.data.generation !== scope2.data.generation)
       return c.json({ error: { code: "stale-generation" } }, 409);
     try {
       c.req.raw.signal.throwIfAborted();
       const context = await options.owners.withOwner(
         scope2.data,
-        (owner) => owner.resolvePaneEditorContext(target.data, c.req.raw.signal)
+        (owner) => owner.resolvePaneEditorContext(target2.data, c.req.raw.signal)
       );
       c.req.raw.signal.throwIfAborted();
       const response3 = PaneEditorContextResponseSchemaZ.safeParse({
@@ -92930,7 +92936,7 @@ function mountTmuxServerEditorContextRoute(app, options) {
         server: scope2.data,
         context
       });
-      if (!response3.success || Object.entries(target.data).some(
+      if (!response3.success || Object.entries(target2.data).some(
         ([key2, value]) => context[key2] !== value
       ))
         throw new Error("Invalid editor context observation");
@@ -93137,10 +93143,10 @@ var init_session_favicon = __esm({
 });
 
 // packages/daemon/src/command-center/pane-stream-issue.ts
-function issueError(code2, reason2, retryable = false) {
+function issueError(code2, reason3, retryable = false) {
   return PaneStreamIssueResultSchemaZ.parse({
     status: "error",
-    error: { code: code2, reason: reason2, retryable }
+    error: { code: code2, reason: reason3, retryable }
   });
 }
 function response(result2) {
@@ -93173,10 +93179,10 @@ async function readBoundedJson(request3) {
     reader.releaseLock();
   }
   const bytes2 = new Uint8Array(total);
-  let offset = 0;
+  let offset2 = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
@@ -93464,10 +93470,10 @@ var init_terminal_runtime_inventory2 = __esm({
     REFUSAL_HEADER = "x-tmux-ide-refusal";
     refusalHeaders = (refusal2) => refusal2 ? { [REFUSAL_HEADER]: refusal2 } : {};
     PanesUnavailableError = class extends Error {
-      constructor(count, reason2) {
-        super(`none of the session's ${count} panes can be attached: ${reason2}`);
+      constructor(count, reason3) {
+        super(`none of the session's ${count} panes can be attached: ${reason3}`);
         this.count = count;
-        this.reason = reason2;
+        this.reason = reason3;
         this.name = "PanesUnavailableError";
       }
       count;
@@ -93484,13 +93490,13 @@ async function boundedJson(request3, limit = 64 * 1024) {
   if (!request3.body) throw new TypeError("Missing body");
   const reader = request3.body.getReader();
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   try {
     for (; ; ) {
       const next = await reader.read();
       if (next.done) break;
-      size += next.value.byteLength;
-      if (size > limit) {
+      size2 += next.value.byteLength;
+      if (size2 > limit) {
         void reader.cancel().catch(() => void 0);
         throw new TypeError("Body too large");
       }
@@ -93499,11 +93505,11 @@ async function boundedJson(request3, limit = 64 * 1024) {
   } finally {
     reader.releaseLock();
   }
-  const bytes2 = new Uint8Array(size);
-  let offset = 0;
+  const bytes2 = new Uint8Array(size2);
+  let offset2 = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
@@ -93668,11 +93674,11 @@ function mountTmuxServerRoutes(app, options) {
     route(async (c) => {
       const server = scope2(c);
       const workspaceName = workspaceSchema.parse(c.req.param("workspaceName"));
-      const target = WindowLinkTargetSchemaZ.parse(await boundedJson(c.req.raw));
+      const target2 = WindowLinkTargetSchemaZ.parse(await boundedJson(c.req.raw));
       c.req.raw.signal.throwIfAborted();
       const resource3 = await options.owners.withOwner(
         server,
-        (owner) => owner.readWindowSplitLayout(workspaceName, target)
+        (owner) => owner.readWindowSplitLayout(workspaceName, target2)
       );
       c.req.raw.signal.throwIfAborted();
       return c.json({
@@ -93741,11 +93747,11 @@ function mountTmuxServerRoutes(app, options) {
       const liveSessionId = WorkspaceCatalogLiveSessionIdSchemaZ.parse(
         c.req.param("liveSessionId")
       );
-      const target = TmuxAgentOpenRequestSchemaZ.parse(await boundedJson(c.req.raw, 8192));
+      const target2 = TmuxAgentOpenRequestSchemaZ.parse(await boundedJson(c.req.raw, 8192));
       c.req.raw.signal.throwIfAborted();
       const result2 = await options.owners.withOwner(
         server,
-        (owner) => owner.openAgent(liveSessionId, target)
+        (owner) => owner.openAgent(liveSessionId, target2)
       );
       c.req.raw.signal.throwIfAborted();
       if (result2.liveSessionId !== liveSessionId)
@@ -93878,11 +93884,11 @@ function mountTmuxServerRoutes(app, options) {
     `${scoped}/native-surface-context`,
     route(async (c) => {
       const server = scope2(c);
-      const target = NativeSurfaceLocationSchema.parse(await boundedJson(c.req.raw, 8192));
+      const target2 = NativeSurfaceLocationSchema.parse(await boundedJson(c.req.raw, 8192));
       c.req.raw.signal.throwIfAborted();
       const context = await options.owners.withOwner(
         server,
-        (owner) => owner.resolveNativeSurfaceContext(target, c.req.raw.signal)
+        (owner) => owner.resolveNativeSurfaceContext(target2, c.req.raw.signal)
       );
       c.req.raw.signal.throwIfAborted();
       return c.json({ version: 1, server, context });
@@ -94025,11 +94031,11 @@ function mountTmuxServerRoutes(app, options) {
           let sent = revision;
           let nextIdentityCheck = Date.now() + 5e3;
           while (!stopped) {
-            await new Promise((resolve47) => {
-              const timer = setTimeout(resolve47, 1e3);
+            await new Promise((resolve48) => {
+              const timer = setTimeout(resolve48, 1e3);
               wake = () => {
                 clearTimeout(timer);
-                resolve47();
+                resolve48();
               };
               if (stopped || revision !== sent) wake();
             });
@@ -94221,9 +94227,9 @@ function pushedAgents(projection) {
   });
 }
 async function readAgentsChangedFrame(source, server, sessionName, readStart) {
-  let target;
+  let target2;
   try {
-    target = await source.owners.withOwner(server, async (owner) => {
+    target2 = await source.owners.withOwner(server, async (owner) => {
       const row = (await owner.catalog()).find((session) => session.sessionName === sessionName);
       const aliases = owner.workspaceRegistry.list().filter((workspace) => workspace.sessionName === sessionName);
       return row && aliases.length === 1 ? { liveSessionId: row.liveSessionId, workspaceName: aliases[0].name } : null;
@@ -94231,8 +94237,8 @@ async function readAgentsChangedFrame(source, server, sessionName, readStart) {
   } catch {
     return { status: "unreadable" };
   }
-  if (!target) return { status: "gone" };
-  const frame = { type: "agents.changed", readStart, server, ...target };
+  if (!target2) return { status: "gone" };
+  const frame = { type: "agents.changed", readStart, server, ...target2 };
   const unavailable = DaemonEventAgentsChangedFrameSchemaZ.safeParse({
     ...frame,
     observation: null
@@ -94245,7 +94251,7 @@ async function readAgentsChangedFrame(source, server, sessionName, readStart) {
   try {
     const projection = await source.owners.withOwner(
       server,
-      (owner) => readTmuxServerApplicationShell(owner, target.workspaceName, target.liveSessionId, {
+      (owner) => readTmuxServerApplicationShell(owner, target2.workspaceName, target2.liveSessionId, {
         chats: true
       })
     );
@@ -94297,10 +94303,10 @@ var init_fleet_push = __esm({
         const source = this.#source();
         const wanted = /* @__PURE__ */ new Map();
         if (source && this.#demand > 0) {
-          const own = source.defaultScope();
+          const own2 = source.defaultScope();
           for (const server of source.owners.list()) {
             if (server.state !== "online") continue;
-            if (own && own.serverId === server.serverId && own.generation === server.generation)
+            if (own2 && own2.serverId === server.serverId && own2.generation === server.generation)
               continue;
             if (wanted.size >= MAX_SERVER_FLEET_OBSERVERS) break;
             wanted.set(server.serverId, { serverId: server.serverId, generation: server.generation });
@@ -94510,7 +94516,7 @@ function mountSavedMachineWatch(app, options) {
       if (query.data.after !== initial.revision)
         return c.json({ daemon: options.daemon, ...initial });
       const signal = c.req.raw.signal;
-      const result2 = await new Promise((resolve47) => {
+      const result2 = await new Promise((resolve48) => {
         let settled = false;
         let stop3 = () => {
         };
@@ -94522,7 +94528,7 @@ function mountSavedMachineWatch(app, options) {
           try {
             stop3();
           } finally {
-            resolve47(result3);
+            resolve48(result3);
           }
         };
         const aborted = () => finish({ status: 408 });
@@ -95617,10 +95623,10 @@ function isLoopbackAddress(address) {
   if (!isIPv6(address) || address.includes("%")) return false;
   return new URL(`http://[${address}]`).hostname === "[::1]";
 }
-async function resolveLoopbackBind(host, resolve47 = resolveAll) {
+async function resolveLoopbackBind(host, resolve48 = resolveAll) {
   if (isLoopbackAddress(host)) return host;
   if (host.trim() === "") return null;
-  const addresses = await resolve47(host).catch(() => []);
+  const addresses = await resolve48(host).catch(() => []);
   return addresses.every(isLoopbackAddress) ? addresses[0] ?? null : null;
 }
 var resolveAll;
@@ -97917,9 +97923,9 @@ function migrationFailure(repository, options, error, context) {
 }
 function validateMigrationFailureOptOut(value) {
   if (value === void 0) return null;
-  const reason2 = value.reason.trim();
-  if (reason2.length === 0 || reason2.length > 512 || reason2.includes("\0")) return null;
-  return reason2;
+  const reason3 = value.reason.trim();
+  if (reason3.length === 0 || reason3.length > 512 || reason3.includes("\0")) return null;
+  return reason3;
 }
 function protectedReadFailure(repository, loadedAt, error) {
   return {
@@ -98325,7 +98331,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
     close: async () => {
       server.off("upgrade", upgrade);
       await coordinator(false)?.shutdown();
-      await new Promise((resolve47) => wss.close(() => resolve47()));
+      await new Promise((resolve48) => wss.close(() => resolve48()));
     }
   };
 }
@@ -98721,7 +98727,7 @@ function requestedPort(url) {
   return parseForwardPort(query.slice("?port=".length));
 }
 function dialLoopback(host, port, timeoutMs) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const socket = connect4({ host, port, family: host === "::1" ? 6 : 4, allowHalfOpen: true });
     const timer = setTimeout(() => {
       socket.destroy();
@@ -98731,7 +98737,7 @@ function dialLoopback(host, port, timeoutMs) {
     socket.once("connect", () => {
       clearTimeout(timer);
       socket.removeAllListeners("error");
-      resolve47(socket);
+      resolve48(socket);
     });
     socket.once("error", (error) => {
       clearTimeout(timer);
@@ -98773,7 +98779,7 @@ function attachPortForward(server, options) {
     tokens -= 1;
     return true;
   };
-  const pump = (ws, target, entry) => {
+  const pump = (ws, target2, entry) => {
     entry.ws = ws;
     heartbeat.watch(ws, "port-forward");
     let pending = 0;
@@ -98781,35 +98787,35 @@ function attachPortForward(server, options) {
     const finish = () => {
       if (finished) return;
       finished = true;
-      target.destroy();
+      target2.destroy();
       if (ws.readyState === WebSocket3.OPEN || ws.readyState === WebSocket3.CONNECTING) ws.close();
       setTimeout(() => ws.terminate(), CLOSE_GRACE_MS).unref?.();
     };
     ws.on("message", (data) => {
       const chunk = bytes(data);
       if (chunk.length === 0) {
-        target.end();
+        target2.end();
         return;
       }
-      if (!target.write(chunk)) {
+      if (!target2.write(chunk)) {
         ws.pause();
-        target.once("drain", () => ws.resume());
+        target2.once("drain", () => ws.resume());
       }
     });
-    target.on("data", (chunk) => {
+    target2.on("data", (chunk) => {
       if (ws.readyState !== WebSocket3.OPEN) return;
       pending += chunk.length;
-      if (pending > HIGH_WATER_BYTES) target.pause();
+      if (pending > HIGH_WATER_BYTES) target2.pause();
       ws.send(chunk, { binary: true }, () => {
         pending -= chunk.length;
-        if (pending <= HIGH_WATER_BYTES / 2 && target.isPaused()) target.resume();
+        if (pending <= HIGH_WATER_BYTES / 2 && target2.isPaused()) target2.resume();
       });
     });
-    target.on("end", () => {
+    target2.on("end", () => {
       if (ws.readyState === WebSocket3.OPEN) ws.send(Buffer.alloc(0), { binary: true });
     });
-    target.on("close", finish);
-    target.on("error", finish);
+    target2.on("close", finish);
+    target2.on("error", finish);
     ws.on("close", finish);
     ws.on("error", finish);
   };
@@ -98840,39 +98846,39 @@ function attachPortForward(server, options) {
     };
     socket.once("close", leave);
     void (async () => {
-      let target = null;
+      let target2 = null;
       for (const host of LOOPBACK) {
         try {
-          target = await dial(host, port, dialTimeoutMs);
+          target2 = await dial(host, port, dialTimeoutMs);
           break;
         } catch {
-          target = null;
+          target2 = null;
         }
       }
       socket.off("close", leave);
-      if (!target) {
+      if (!target2) {
         live.delete(entry);
         return reject2(socket, 502);
       }
-      entry.target = target;
+      entry.target = target2;
       const release = () => {
         live.delete(entry);
       };
-      target.once("close", release);
+      target2.once("close", release);
       socket.once("close", () => {
-        if (!entry.ws) target.destroy();
+        if (!entry.ws) target2.destroy();
       });
       if (gone || closed || !options.enabled()) {
-        target.destroy();
+        target2.destroy();
         return reject2(socket, 410);
       }
       try {
         wss.handleUpgrade(request3, socket, head4, (ws) => {
           ws.once("close", release);
-          pump(ws, target, entry);
+          pump(ws, target2, entry);
         });
       } catch {
-        target.destroy();
+        target2.destroy();
         socket.destroy();
       }
     })();
@@ -98963,10 +98969,10 @@ import {
 import { join as join48 } from "node:path";
 import { z as z137 } from "zod";
 function endsInsideLine(fd) {
-  const { size } = fstatSync10(fd);
-  if (size === 0) return false;
+  const { size: size2 } = fstatSync10(fd);
+  if (size2 === 0) return false;
   const last = Buffer.alloc(1);
-  readSync5(fd, last, 0, 1, size - 1);
+  readSync5(fd, last, 0, 1, size2 - 1);
   return last.toString() !== "\n";
 }
 function eventOf(line) {
@@ -98979,9 +98985,9 @@ function eventOf(line) {
   }
   return null;
 }
-function lastRun(lines) {
+function lastRun(lines2) {
   const events = [];
-  for (const line of lines) {
+  for (const line of lines2) {
     const event = eventOf(line);
     if (event === null) continue;
     while (events.length > 0 && events.at(-1).seq >= event.seq) events.pop();
@@ -99009,8 +99015,8 @@ function loadChatFromDisk(options) {
   let seq = snapshot2?.seq ?? 0;
   let status2 = snapshot2?.status ?? null;
   const eventsPath2 = join48(dir, EVENTS_FILE);
-  const lines = existsSync30(eventsPath2) ? readFileSync32(eventsPath2, "utf8").split("\n") : [];
-  for (const event of lastRun(lines)) {
+  const lines2 = existsSync30(eventsPath2) ? readFileSync32(eventsPath2, "utf8").split("\n") : [];
+  for (const event of lastRun(lines2)) {
     if (event.seq <= seq) continue;
     if (event.seq !== seq + 1) break;
     seq = event.seq;
@@ -99311,9 +99317,9 @@ function attachChatLane(server, options) {
       pending.clear();
       open5.delete(ws);
     };
-    const shut = (code2, reason2) => {
+    const shut = (code2, reason3) => {
       end();
-      ws.close(code2, reason2);
+      ws.close(code2, reason3);
     };
     const sendText2 = (text2, catchUp = false) => {
       if (ended || ws.readyState !== WebSocket4.OPEN) return;
@@ -99658,11 +99664,11 @@ var init_acp_schema = __esm({
 // packages/daemon/src/chat/agent-process.ts
 import { spawn as spawn9 } from "node:child_process";
 function waitWithTimeout(promise, ms) {
-  return new Promise((resolve47) => {
-    const timer = setTimeout(() => resolve47("timeout"), ms);
+  return new Promise((resolve48) => {
+    const timer = setTimeout(() => resolve48("timeout"), ms);
     void promise.then((value) => {
       clearTimeout(timer);
-      resolve47(value);
+      resolve48(value);
     });
   });
 }
@@ -99673,7 +99679,7 @@ var init_agent_process = __esm({
     STDERR_LINES = 50;
     STDERR_LINE_CHARS = 2e3;
     AgentProcess = class {
-      constructor(launch2, cwd, sendSignal = (target, signal) => process.kill(target, signal)) {
+      constructor(launch2, cwd, sendSignal = (target2, signal) => process.kill(target2, signal)) {
         this.sendSignal = sendSignal;
         this.child = spawn9(launch2.command, [...launch2.args], {
           cwd,
@@ -99685,17 +99691,17 @@ var init_agent_process = __esm({
         this.child.stderr.on("data", (chunk) => this.collectStderr(chunk));
         this.child.stdin.on("error", () => {
         });
-        this.exited = new Promise((resolve47) => {
+        this.exited = new Promise((resolve48) => {
           this.child.once("error", (error) => {
             if (this.child.pid === void 0) {
               this.exit = { kind: "spawn_failed", message: error.message };
-              resolve47(this.exit);
+              resolve48(this.exit);
             }
           });
           this.child.once("exit", (code2, signal) => {
             this.exit = { kind: "exited", code: code2, signal };
             this.releaseGroup();
-            resolve47(this.exit);
+            resolve48(this.exit);
           });
         });
       }
@@ -100055,8 +100061,8 @@ var init_json_rpc = __esm({
       request(method, params) {
         if (this.closed) return Promise.reject(new JsonRpcClosedError());
         const id2 = this.nextId++;
-        return new Promise((resolve47, reject4) => {
-          this.pending.set(id2, { resolve: resolve47, reject: reject4 });
+        return new Promise((resolve48, reject4) => {
+          this.pending.set(id2, { resolve: resolve48, reject: reject4 });
           this.write({ jsonrpc: "2.0", id: id2, method, params });
         });
       }
@@ -100606,14 +100612,14 @@ var init_chat_session = __esm({
         const started = await this.launch(from).catch(async (error) => {
           this.agent?.signalGroup("SIGKILL");
           await this.exitHandled;
-          const reason2 = error instanceof Error ? error.message : String(error);
+          const reason3 = error instanceof Error ? error.message : String(error);
           this.transcript.add(this.turnCounter, {
             type: "error",
-            text: `Agent start failed: ${reason2}`
+            text: `Agent start failed: ${reason3}`
           });
           this.transcript.setStatus({ phase: "stopped" });
           this.log.writeSnapshot(this.snapshot());
-          return { ok: false, reason: reason2 };
+          return { ok: false, reason: reason3 };
         });
         if (started.ok) {
           this.resumeFrom = null;
@@ -100796,8 +100802,8 @@ ${signedOut}` : `Agent error: ${message2}`
           const tail2 = this.agent?.stderrTail() ?? [];
           const head4 = this.protocolFailure !== null ? this.protocolFailure : exit.kind === "spawn_failed" ? `The agent could not start: ${exit.message}` : `The agent exited with ${exit.code !== null ? `code ${exit.code}` : `signal ${exit.signal}`}.`;
           const help = this.protocolFailure === null && !this.answered ? this.options.startHelp : void 0;
-          const lines = [head4, ...tail2, ...help ? [startFailureText(help, exit)] : []];
-          this.transcript.add(this.turnCounter, { type: "error", text: lines.join("\n") });
+          const lines2 = [head4, ...tail2, ...help ? [startFailureText(help, exit)] : []];
+          this.transcript.add(this.turnCounter, { type: "error", text: lines2.join("\n") });
           this.transcript.setStatus({ phase: "failed" });
         }
         this.log.writeSnapshot(this.snapshot());
@@ -100848,8 +100854,8 @@ ${signedOut}` : `Agent error: ${message2}`
 import { spawn as spawn10 } from "node:child_process";
 import { join as join49 } from "node:path";
 import { z as z140 } from "zod";
-function unknown(reason2) {
-  return { kind: "unknown", reason: reason2, label: "Claude login unknown" };
+function unknown(reason3) {
+  return { kind: "unknown", reason: reason3, label: "Claude login unknown" };
 }
 function planLabel(plan) {
   const words = plan.split(/[\s_-]+/).filter((word) => word.length > 0).filter((word, index, all2) => {
@@ -100903,14 +100909,14 @@ async function probeClaudeLogin(options) {
 }
 function probeOnce(command4, options) {
   const timeoutMs = options.timeoutMs ?? 1e4;
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     let stdout = "";
     let settled = false;
     const finish = (report3) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve47(report3);
+      resolve48(report3);
     };
     const child = spawn10(command4, ["auth", "status", "--json"], {
       env: options.env,
@@ -101061,8 +101067,8 @@ function onPath(name, env) {
   return null;
 }
 function claudeCandidates(env) {
-  const own = env.CLAUDE_CODE_EXECUTABLE?.trim();
-  if (own) return [own];
+  const own2 = env.CLAUDE_CODE_EXECUTABLE?.trim();
+  if (own2) return [own2];
   return claudeCommands(env).flatMap((command4) => {
     if (isAbsolute28(command4)) return existsSync31(command4) ? [command4] : [];
     const found = onPath(command4, env);
@@ -101134,9 +101140,9 @@ function removeAbandoned(dir) {
 }
 async function runInstall(options) {
   removeAbandoned(options.dir);
-  const target = join50(options.dir, CLAUDE_AGENT_VERSION);
+  const target2 = join50(options.dir, CLAUDE_AGENT_VERSION);
   const suffix = `${process.pid}-${Date.now().toString(36)}`;
-  const partial = `${target}.partial-${suffix}`;
+  const partial = `${target2}.partial-${suffix}`;
   const fail5 = (why) => {
     rmSync5(partial, { recursive: true, force: true });
     return {
@@ -101189,14 +101195,14 @@ async function runInstall(options) {
   if (installedScript(partial) === null) {
     return fail5("npm finished, but the adapter isn't there");
   }
-  if (installedScript(target) !== null) {
+  if (installedScript(target2) !== null) {
     rmSync5(partial, { recursive: true, force: true });
     return { ok: true };
   }
-  const old = `${target}.old-${suffix}`;
+  const old = `${target2}.old-${suffix}`;
   try {
-    if (existsSync31(target)) renameSync20(target, old);
-    renameSync20(partial, target);
+    if (existsSync31(target2)) renameSync20(target2, old);
+    renameSync20(partial, target2);
   } catch (error) {
     return fail5(error instanceof Error ? error.message : String(error));
   } finally {
@@ -101219,7 +101225,7 @@ async function prepareClaudeAgent(options) {
   });
   let resolved2 = resolveFrom();
   const runsShared = options.runtimeIsNode ?? process.versions.bun === void 0;
-  const install = options.install === void 0 ? (target) => installClaudeAgent({ dir: target, env: options.env }) : options.install;
+  const install = options.install === void 0 ? (target2) => installClaudeAgent({ dir: target2, env: options.env }) : options.install;
   const current = resolved2.source === "shared" && resolved2.version === CLAUDE_AGENT_VERSION;
   if (runsShared && !current && install !== null) {
     options.note?.(INSTALLING_NOTICE);
@@ -101766,10 +101772,10 @@ function stripCredentials(info) {
 }
 function classifyFile(file, daemon, pidLiveness2) {
   const liveness = file.pid !== void 0 ? pidLiveness2(file.pid) : void 0;
-  const withLiveness = (status2, reason2) => ({
+  const withLiveness = (status2, reason3) => ({
     ...file,
     status: status2,
-    reason: reason2,
+    reason: reason3,
     ...liveness ? { pidLiveness: liveness } : {}
   });
   if (daemon && daemon.liveness !== "dead") {
@@ -101869,56 +101875,56 @@ function buildDaemonProvenanceReport(input) {
   return { generatedAt, status: status2, namespace: input.namespace, record: record3, daemon, logFiles, warnings };
 }
 function formatDaemonProvenanceReport(report3) {
-  const lines = [];
+  const lines2 = [];
   const d = report3.daemon;
   switch (report3.status) {
     case "running":
-      lines.push(`Canonical daemon: running (pid ${d.pid}, v${d.productVersion})`);
+      lines2.push(`Canonical daemon: running (pid ${d.pid}, v${d.productVersion})`);
       break;
     case "stale-record":
-      lines.push(
+      lines2.push(
         `Canonical daemon: not running (stale record names pid ${d.pid}, v${d.productVersion})`
       );
       break;
     case "not-running":
-      lines.push(
+      lines2.push(
         report3.record.status === "reserved" ? `Canonical daemon: not running (namespace reserved for supervisor ${report3.record.supervisionId})` : "Canonical daemon: not running (no record)"
       );
       break;
     case "record-invalid":
-      lines.push(
+      lines2.push(
         `Canonical daemon: record invalid (${report3.record.status === "invalid" ? report3.record.reason : "unknown"})`
       );
       break;
   }
-  lines.push(`  record: ${report3.namespace.recordPath}`);
+  lines2.push(`  record: ${report3.namespace.recordPath}`);
   if (d) {
-    lines.push(`  instance: ${d.instanceId}`);
-    lines.push(
+    lines2.push(`  instance: ${d.instanceId}`);
+    lines2.push(
       `  started: ${d.startedAt}  protocol ${d.protocolVersion}  ${d.bindHostname}:${d.port}`
     );
-    lines.push(
+    lines2.push(
       `  supervisor: ${d.supervisor ?? "unknown"}${d.supervisionId ? ` (${d.supervisionId})` : ""}${d.launcher ? `, launcher ${d.launcher}` : ""}${d.parentPid !== null ? `, parent pid ${d.parentPid}` : ""}`
     );
-    lines.push(`  logs: stdout \u2192 ${d.logDestination}`);
+    lines2.push(`  logs: stdout \u2192 ${d.logDestination}`);
     if (d.logs.stderr && JSON.stringify(d.logs.stderr) !== JSON.stringify(d.logs.stdout)) {
-      lines.push(`        stderr \u2192 ${describeLogDestination(d.logs.stderr, d.supervisor)}`);
+      lines2.push(`        stderr \u2192 ${describeLogDestination(d.logs.stderr, d.supervisor)}`);
     }
   }
   if (report3.logFiles.length) {
-    lines.push("Log files:");
+    lines2.push("Log files:");
     for (const file of report3.logFiles) {
       const who = file.pid !== void 0 ? ` pid ${file.pid}${file.pidLiveness ? ` (${file.pidLiveness})` : ""}` : "";
-      lines.push(
+      lines2.push(
         `  [${file.status}] ${file.path} \u2014 ${file.bytes} bytes, last write ${file.lastWriteAt}${who}`
       );
-      lines.push(`      ${file.reason}`);
+      lines2.push(`      ${file.reason}`);
     }
   } else {
-    lines.push("Log files: none discovered");
+    lines2.push("Log files: none discovered");
   }
-  for (const warning of report3.warnings) lines.push(`warning: ${warning}`);
-  return lines;
+  for (const warning of report3.warnings) lines2.push(`warning: ${warning}`);
+  return lines2;
 }
 function lastMatch(pattern, text2) {
   let found;
@@ -101944,14 +101950,14 @@ function extractLogIdentity(text2) {
   if (version) out.productVersion = version;
   return out;
 }
-function readWindow(path2, size) {
+function readWindow(path2, size2) {
   const fd = openSync13(path2, "r");
   try {
-    const head4 = Buffer.alloc(Math.min(size, READ_WINDOW_BYTES));
+    const head4 = Buffer.alloc(Math.min(size2, READ_WINDOW_BYTES));
     const headRead = readSync6(fd, head4, 0, head4.length, 0);
-    if (size <= READ_WINDOW_BYTES) return head4.subarray(0, headRead).toString("utf8");
+    if (size2 <= READ_WINDOW_BYTES) return head4.subarray(0, headRead).toString("utf8");
     const tail2 = Buffer.alloc(READ_WINDOW_BYTES);
-    const tailRead = readSync6(fd, tail2, 0, tail2.length, size - READ_WINDOW_BYTES);
+    const tailRead = readSync6(fd, tail2, 0, tail2.length, size2 - READ_WINDOW_BYTES);
     return `${head4.subarray(0, headRead).toString("utf8")}
 ${tail2.subarray(0, tailRead).toString("utf8")}`;
   } finally {
@@ -102079,10 +102085,10 @@ var init_daemon_provenance = __esm({
             stdio: ["ignore", "pipe", "ignore"],
             timeout: 2e3
           });
-          const lines = out.split("\n");
-          const index = lines.indexOf(`f${fd}`);
+          const lines2 = out.split("\n");
+          const index = lines2.indexOf(`f${fd}`);
           if (index === -1) return void 0;
-          const name = lines.slice(index + 1).find((line) => line.startsWith("n"));
+          const name = lines2.slice(index + 1).find((line) => line.startsWith("n"));
           return name ? name.slice(1) : void 0;
         } catch {
           return void 0;
@@ -102446,26 +102452,26 @@ function stampArgs(pane, pid, chatId, harness) {
   ];
 }
 function createChatPane(options) {
-  const { run, chatId, harness, target } = options;
-  const size = options.size ?? 50;
-  if (!Number.isInteger(size) || size < 1 || size > 99)
+  const { run, chatId, harness, target: target2 } = options;
+  const size2 = options.size ?? 50;
+  if (!Number.isInteger(size2) || size2 < 1 || size2 > 99)
     throw new IdeError("A chat pane's size is a percentage from 1 to 99.", {
       code: "CHAT_PANE_INVALID"
     });
   const launch2 = launchArgs(options.cwd, options.env, options.command);
-  if ("inPlace" in target) return takeOverPane(options, target, launch2);
+  if ("inPlace" in target2) return takeOverPane(options, target2, launch2);
   const format = "#{session_id}	#{window_id}	#{pane_id}";
-  const args = "newWindow" in target ? ["new-window", "-t", `${target.session}:`, "-n", "Chat"] : [
+  const args = "newWindow" in target2 ? ["new-window", "-t", `${target2.session}:`, "-n", "Chat"] : [
     "split-window",
     options.split === "down" ? "-v" : "-h",
     "-t",
-    `${target.session}:${target.window}.${target.sourcePane}`,
+    `${target2.session}:${target2.window}.${target2.sourcePane}`,
     "-l",
-    `${size}%`
+    `${size2}%`
   ];
   args.push("-P", "-F", format, "-c", options.cwd, ...PANE_HOLDER);
   const [session, window2, pane] = run(args).trim().split("	");
-  if (!PANE_ID.test(pane ?? "") || session !== target.session || !/^@\d+$/u.test(window2 ?? ""))
+  if (!PANE_ID.test(pane ?? "") || session !== target2.session || !/^@\d+$/u.test(window2 ?? ""))
     throw new IdeError("tmux did not return the created chat pane.", {
       code: "CHAT_PANE_CREATE_FAILED"
     });
@@ -102480,23 +102486,23 @@ function createChatPane(options) {
   run(stampArgs(pane, Number(pid), chatId, harness));
   return { pane, session, window: window2, pid: Number(pid) };
 }
-function takeOverPane(options, target, launch2) {
+function takeOverPane(options, target2, launch2) {
   const { run, chatId, harness } = options;
-  run(["set-option", "-p", "-t", target.pane, "remain-on-exit", "on"]);
+  run(["set-option", "-p", "-t", target2.pane, "remain-on-exit", "on"]);
   let pid;
   try {
-    pid = run(respawnArgs3(target.pane, launch2, true)).trim();
+    pid = run(respawnArgs3(target2.pane, launch2, true)).trim();
   } catch {
     pid = "";
   }
   if (!PID.test(pid)) {
-    giveBack(run, target.pane, chatId, options.cwd);
+    giveBack(run, target2.pane, chatId, options.cwd);
     throw new IdeError("tmux did not start the chat placeholder.", {
       code: "CHAT_PANE_CREATE_FAILED"
     });
   }
-  run(stampArgs(target.pane, Number(pid), chatId, harness));
-  return { pane: target.pane, session: target.session, window: target.window, pid: Number(pid) };
+  run(stampArgs(target2.pane, Number(pid), chatId, harness));
+  return { pane: target2.pane, session: target2.session, window: target2.window, pid: Number(pid) };
 }
 function giveBack(run, pane, chatId, cwd) {
   try {
@@ -102736,11 +102742,11 @@ async function claimSocketPath2(path2) {
       code: "USAGE"
     });
   }
-  const alive = await new Promise((resolve47) => {
+  const alive = await new Promise((resolve48) => {
     const probe = connect5(path2);
     const done = (result2) => {
       probe.destroy();
-      resolve47(result2);
+      resolve48(result2);
     };
     probe.once("connect", () => done(true));
     probe.once("error", () => done(false));
@@ -102828,38 +102834,38 @@ async function startChatViewerSocket(options) {
       for (const event of early) send2({ type: "event", event });
       return true;
     };
-    const command4 = (target, raw) => {
+    const command4 = (target2, raw) => {
       const parsed = commandFrameSchema.safeParse(raw);
       if (!parsed.success) return false;
       const frame = parsed.data;
       if (frame.type === "prompt") {
-        const steered = isTurnRunning(target);
-        void target.prompt({ viewer, text: frame.text, clientMsgId: frame.clientMsgId }).then((result2) => {
+        const steered = isTurnRunning(target2);
+        void target2.prompt({ viewer, text: frame.text, clientMsgId: frame.clientMsgId }).then((result2) => {
           send2({ type: "prompt.result", clientMsgId: frame.clientMsgId, result: result2, steered });
         });
       } else if (frame.type === "answer") {
-        const result2 = target.answer({
+        const result2 = target2.answer({
           viewer,
           key: frame.key,
           optionId: frame.optionId
         });
         send2({ type: "answer.result", key: frame.key, result: result2 });
       } else if (frame.type === "resume") {
-        void target.resume().then((result2) => send2({ type: "resume.result", result: result2 }));
+        void target2.resume().then((result2) => send2({ type: "resume.result", result: result2 }));
       } else {
-        send2({ type: "cancel.result", result: target.cancel() });
+        send2({ type: "cancel.result", result: target2.cancel() });
       }
       return true;
     };
     conn.on("data", (chunk) => {
-      let lines;
+      let lines2;
       try {
-        lines = split(chunk);
+        lines2 = split(chunk);
       } catch {
         conn.destroy();
         return;
       }
-      for (const line of lines) {
+      for (const line of lines2) {
         if (conn.destroyed || !conn.writable) return;
         if (line.length > MAX_VIEWER_FRAME_CHARS) {
           conn.destroy();
@@ -102884,17 +102890,17 @@ async function startChatViewerSocket(options) {
     conn.on("error", () => {
     });
   });
-  await new Promise((resolve47, reject4) => {
+  await new Promise((resolve48, reject4) => {
     server.once("error", reject4);
     server.listen(path2, () => {
       server.removeListener("error", reject4);
-      resolve47();
+      resolve48();
     });
   });
   chmodSync8(path2, 384);
   return {
     path: path2,
-    close: () => new Promise((resolve47) => {
+    close: () => new Promise((resolve48) => {
       for (const conn of connections) conn.destroy();
       server.close(() => {
         try {
@@ -102905,7 +102911,7 @@ async function startChatViewerSocket(options) {
           unlinkSync9(path2);
         } catch {
         }
-        resolve47();
+        resolve48();
       });
     })
   };
@@ -102994,7 +103000,7 @@ function takeUpPanes(options, panes, bindings) {
 }
 function tmuxAsync(server, args, signal) {
   if (server.runAsync) return server.runAsync(args, signal);
-  return new Promise((resolve47) => resolve47(server.run(args)));
+  return new Promise((resolve48) => resolve48(server.run(args)));
 }
 async function psAsync(args) {
   try {
@@ -103201,7 +103207,7 @@ var init_chat_runtime = __esm({
         let limit;
         await Promise.race([
           Promise.all(stampers.map((stamper) => stamper.release())),
-          new Promise((resolve47) => limit = setTimeout(resolve47, RELEASE_LIMIT_MS))
+          new Promise((resolve48) => limit = setTimeout(resolve48, RELEASE_LIMIT_MS))
         ]);
         clearTimeout(limit);
         for (const stamper of stampers) stamper.stop();
@@ -103412,22 +103418,22 @@ var init_chat_runtime = __esm({
         return result2;
       }
       async createForIntent(intent, operationId) {
-        const { target } = intent;
+        const { target: target2 } = intent;
         const server = this.server.current;
         if (server === null) throw new ChatPaneCreateError("bad_request", NO_SERVER);
         let workspace = null;
         let targetPane;
-        if ("pane" in target) {
-          targetPane = target.pane;
+        if ("pane" in target2) {
+          targetPane = target2.pane;
         } else {
-          workspace = (server.workspaces ?? getDefaultWorkspaceRegistry()).get(target.workspaceName);
+          workspace = (server.workspaces ?? getDefaultWorkspaceRegistry()).get(target2.workspaceName);
           if (workspace === null) {
             throw new ChatPaneCreateError(
               "bad_request",
-              `There is no workspace ${target.workspaceName}.`
+              `There is no workspace ${target2.workspaceName}.`
             );
           }
-          targetPane = this.semanticPane(server, workspace.sessionName, target.semanticPaneId);
+          targetPane = this.semanticPane(server, workspace.sessionName, target2.semanticPaneId);
         }
         const factsFormat = [
           "display-message",
@@ -103529,7 +103535,7 @@ var init_chat_runtime = __esm({
         if (age === null || age >= SHELL_START_MS) return busy;
         const deadline = Date.now() + SHELL_START_MS - age;
         while (busy !== null && Date.now() < deadline) {
-          await new Promise((resolve47) => setTimeout(resolve47, 100));
+          await new Promise((resolve48) => setTimeout(resolve48, 100));
           let facts;
           try {
             facts = (await tmuxAsync(server, format)).replace(/\n$/u, "").split("	");
@@ -103803,27 +103809,27 @@ function existingWithPrefix(prefix) {
 function sbplString(value) {
   return `"${value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"')}"`;
 }
-function writablePath(paths, resolve47 = realPath) {
-  return join56(resolve47(dirname45(paths.writable)), basename21(paths.writable));
+function writablePath(paths, resolve48 = realPath) {
+  return join56(resolve48(dirname45(paths.writable)), basename21(paths.writable));
 }
-function darwinProfile(paths, resolve47 = realPath) {
+function darwinProfile(paths, resolve48 = realPath) {
   return [
     "(version 1)",
     "(allow default)",
-    `(deny file-write* (subpath ${sbplString(resolve47(paths.stateHome))}))`,
-    `(allow file-write* (subpath ${sbplString(writablePath(paths, resolve47))}))`,
+    `(deny file-write* (subpath ${sbplString(resolve48(paths.stateHome))}))`,
+    `(allow file-write* (subpath ${sbplString(writablePath(paths, resolve48))}))`,
     ...(paths.unreadable ?? []).map(
-      (path2) => `(deny file-read* file-write* (regex ${sbplPrefixRegex(resolve47(path2))}))`
+      (path2) => `(deny file-read* file-write* (regex ${sbplPrefixRegex(resolve48(path2))}))`
     ),
     ...(paths.tmuxSockets ?? []).flatMap((dir) => {
-      const inside2 = sbplPrefixRegex(`${resolve47(dir)}/`);
+      const inside2 = sbplPrefixRegex(`${resolve48(dir)}/`);
       return [
         `(deny network-outbound (remote unix-socket (path-regex ${inside2})))`,
         `(deny file-read* file-write* (regex ${inside2}))`
       ];
     }),
     ...(paths.privateSockets ?? []).map(
-      (path2) => `(deny network-outbound (remote unix-socket (path-regex ${sbplPrefixRegex(resolve47(path2))})))`
+      (path2) => `(deny network-outbound (remote unix-socket (path-regex ${sbplPrefixRegex(resolve48(path2))})))`
     ),
     // A path rule is only as good as the path: the state home, the private
     // files, the socket directories, the control socket and every directory
@@ -103836,7 +103842,7 @@ function darwinProfile(paths, resolve47 = realPath) {
         ...paths.unreadable ?? [],
         ...paths.tmuxSockets ?? [],
         ...paths.privateSockets ?? []
-      ].map(resolve47)
+      ].map(resolve48)
     ).map((path2) => `(deny file-write* (literal ${sbplString(path2)}))`),
     ...(paths.daemonPorts ?? []).filter((port) => Number.isInteger(port) && port > 0 && port < 65536).map((port) => `(deny network-outbound (remote ip "*:${port}"))`)
   ].join("");
@@ -103859,11 +103865,11 @@ function sandboxedArgv(command4, paths, options = {}) {
   const platform2 = options.platform ?? process.platform;
   const find = options.find ?? ((name) => findOnPath(name));
   const exists = options.exists ?? existsSync34;
-  const resolve47 = options.resolve ?? realPath;
+  const resolve48 = options.resolve ?? realPath;
   if (platform2 === "darwin") {
     const tool = "/usr/bin/sandbox-exec";
     if (!exists(tool)) return { ok: false, reason: "sandbox-exec is missing" };
-    return { ok: true, argv: [tool, "-p", darwinProfile(paths, resolve47), ...command4] };
+    return { ok: true, argv: [tool, "-p", darwinProfile(paths, resolve48), ...command4] };
   }
   if (platform2 === "linux") {
     const optIn = options.linuxOptIn ?? process.env[LINUX_EXEC_OPT_IN] === "1";
@@ -103878,9 +103884,9 @@ function sandboxedArgv(command4, paths, options = {}) {
         ok: false,
         reason: "running programs from plugins needs bubblewrap (bwrap) on Linux"
       };
-    const home = resolve47(paths.stateHome);
-    const writable = writablePath(paths, resolve47);
-    const hidden = (paths.unreadable ?? []).map(resolve47).flatMap(
+    const home = resolve48(paths.stateHome);
+    const writable = writablePath(paths, resolve48);
+    const hidden = (paths.unreadable ?? []).map(resolve48).flatMap(
       (prefix) => (exists(prefix) ? [prefix] : []).concat(
         existingWithPrefix(prefix).filter((path2) => path2 !== prefix)
       )
@@ -103904,7 +103910,7 @@ function sandboxedArgv(command4, paths, options = {}) {
           (path2) => isDirectory(path2) ? ["--tmpfs", path2] : ["--ro-bind", "/dev/null", path2]
         ),
         // tmux socket directories become empty: no tmux server to reach.
-        ...(paths.tmuxSockets ?? []).map(resolve47).filter((dir) => exists(dir) && isDirectory(dir)).flatMap((dir) => ["--tmpfs", dir]),
+        ...(paths.tmuxSockets ?? []).map(resolve48).filter((dir) => exists(dir) && isDirectory(dir)).flatMap((dir) => ["--tmpfs", dir]),
         // Its own PIDs and /proc: the daemon's /proc/<pid> (environ, root,
         // fds) is out of sight. Its own IPC and session (no TIOCSTI into
         // the daemon's terminal), and it dies with the daemon.
@@ -104032,7 +104038,7 @@ async function runPluginExec(raw, deps2) {
     throw new ExecError("E_UNAVAILABLE: the plugin was stopped before its program started");
   const spawn18 = deps2.spawn ?? nodeSpawn;
   const [file, ...args] = prepared.argv;
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     let child;
     try {
       child = spawn18(file, args, {
@@ -104070,7 +104076,7 @@ async function runPluginExec(raw, deps2) {
       clearTimeout(timer);
       forget();
       const secrets2 = deps2.secrets();
-      resolve47({
+      resolve48({
         code: code2,
         signal,
         stdout: redactText(stdout.text(), secrets2),
@@ -104299,7 +104305,7 @@ async function worktreeCall(operation, raw, deps2) {
   }
 }
 function cliRunner(command4, timeoutMs = 6e4) {
-  return (args, env) => new Promise((resolve47, reject4) => {
+  return (args, env) => new Promise((resolve48, reject4) => {
     const [file, ...prefix] = command4;
     const child = spawn12(file, [...prefix, ...args], {
       cwd: homedir7(),
@@ -104321,7 +104327,7 @@ function cliRunner(command4, timeoutMs = 6e4) {
     });
     child.on("close", (code2) => {
       clearTimeout(timer);
-      resolve47({ code: code2, stdout, stderr });
+      resolve48({ code: code2, stdout, stderr });
     });
   });
 }
@@ -104477,15 +104483,15 @@ function createHostCallHandler(deps2) {
       }));
     },
     async _pane_read(caller, args) {
-      const [target] = PaneReadArgsZ.parse(args);
-      const result2 = await automation(caller, { kind: "read", target, source: null });
+      const [target2] = PaneReadArgsZ.parse(args);
+      const result2 = await automation(caller, { kind: "read", target: target2, source: null });
       return result2.read?.availability === "available" ? result2.read.text : null;
     },
     async _pane_send(caller, args) {
       if (!caller.capabilities.panes)
         fail4("E_DENIED: typing into a pane needs the manifest capability 'panes.send'");
-      const [target, text2, enter] = PaneSendArgsZ.parse(args);
-      await automation(caller, { kind: "send", target, source: null, text: text2, enter });
+      const [target2, text2, enter] = PaneSendArgsZ.parse(args);
+      await automation(caller, { kind: "send", target: target2, source: null, text: text2, enter });
       return true;
     },
     async _action(caller, args) {
@@ -105066,7 +105072,7 @@ var init_supervisor = __esm({
         const budget2 = this.#options.limits.callbackBudgetMs + this.#options.helloTimeoutMs;
         await Promise.race([
           Promise.all(waits),
-          new Promise((resolve47) => setTimeout(resolve47, budget2).unref())
+          new Promise((resolve48) => setTimeout(resolve48, budget2).unref())
         ]);
         return this.status();
       }
@@ -105120,11 +105126,11 @@ var init_supervisor = __esm({
         if (!this.#host) this.#spawn();
         const id2 = randomUUID47();
         const budgetMs = options.budgetMs ?? 5e3;
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           const timer = setTimeout(
             () => {
               this.#runs.delete(id2);
-              resolve47({ ok: false, error: "E_TIMEOUT: the host did not answer", logs: [] });
+              resolve48({ ok: false, error: "E_TIMEOUT: the host did not answer", logs: [] });
             },
             Math.max(this.#options.limits.wallClockMs, budgetMs * 2) + this.#options.heartbeatTimeoutMs + this.#options.helloTimeoutMs
           );
@@ -105132,7 +105138,7 @@ var init_supervisor = __esm({
           this.#runs.set(id2, (result2) => {
             clearTimeout(timer);
             this.#runs.delete(id2);
-            resolve47(result2);
+            resolve48(result2);
           });
           this.#send({
             type: "run",
@@ -105223,11 +105229,11 @@ var init_supervisor = __esm({
         if (!this.#host)
           return Promise.resolve({ ok: false, error: "E_UNAVAILABLE: the plugin host is not running" });
         const requestId = randomUUID47();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           const timer = setTimeout(
             () => {
               this.#requests.delete(requestId);
-              resolve47({ ok: false, error: "E_TIMEOUT: the plugin did not answer" });
+              resolve48({ ok: false, error: "E_TIMEOUT: the plugin did not answer" });
             },
             this.#options.limits.wallClockMs + this.#options.heartbeatTimeoutMs + 1e3
           );
@@ -105235,7 +105241,7 @@ var init_supervisor = __esm({
           this.#requests.set(requestId, (reply) => {
             clearTimeout(timer);
             this.#requests.delete(requestId);
-            resolve47(reply);
+            resolve48(reply);
           });
           this.#send(build(requestId));
         });
@@ -105249,15 +105255,15 @@ var init_supervisor = __esm({
         this.#host = null;
         this.#failRuns("E_UNAVAILABLE: plugins stopped");
         if (!host) return;
-        await new Promise((resolve47) => {
+        await new Promise((resolve48) => {
           const timer = setTimeout(() => {
             host.child.kill("SIGKILL");
-            resolve47();
+            resolve48();
           }, 2e3);
           timer.unref();
           host.child.once("exit", () => {
             clearTimeout(timer);
-            resolve47();
+            resolve48();
           });
           try {
             host.child.stdin.end(`${JSON.stringify({ type: "shutdown" })}
@@ -105282,16 +105288,16 @@ var init_supervisor = __esm({
         return new Set([...this.#options.secrets()].filter((secret) => secret.length >= 8));
       }
       #waitLoaded(name) {
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           const list = this.#loadWaiters.get(name) ?? [];
-          list.push(resolve47);
+          list.push(resolve48);
           this.#loadWaiters.set(name, list);
         });
       }
       #settleLoad(name) {
         const list = this.#loadWaiters.get(name);
         this.#loadWaiters.delete(name);
-        for (const resolve47 of list ?? []) resolve47();
+        for (const resolve48 of list ?? []) resolve48();
       }
       #send(command4) {
         const host = this.#host;
@@ -105324,8 +105330,8 @@ var init_supervisor = __esm({
         };
         this.#host = host;
         const events = child.stdio[3];
-        const lines = createInterface2({ input: events, crlfDelay: Infinity });
-        lines.on("line", (line) => this.#onEventLine(host, line));
+        const lines2 = createInterface2({ input: events, crlfDelay: Infinity });
+        lines2.on("line", (line) => this.#onEventLine(host, line));
         for (const stream of [child.stdout, child.stderr]) {
           if (!stream) continue;
           const out = createInterface2({ input: stream, crlfDelay: Infinity });
@@ -105432,8 +105438,8 @@ var init_supervisor = __esm({
             );
             return;
           case "run-result": {
-            const resolve47 = this.#runs.get(event.id);
-            if (!resolve47) return;
+            const resolve48 = this.#runs.get(event.id);
+            if (!resolve48) return;
             let values2;
             if (event.values !== void 0) {
               try {
@@ -105445,7 +105451,7 @@ var init_supervisor = __esm({
             }
             if (!event.ok) this.#stopPrograms(RUN_STATE_NAME);
             const secrets2 = this.#secretSet();
-            resolve47({
+            resolve48({
               ok: event.ok,
               ...values2 ? { values: values2.map((value) => redactLogValue(value, secrets2)) } : {},
               ...event.error ? { error: redactText(event.error, secrets2) } : {},
@@ -105522,9 +105528,9 @@ var init_supervisor = __esm({
           );
         }
       }
-      #disable(entry, reason2) {
+      #disable(entry, reason3) {
         entry.state = "disabled";
-        entry.error = `disabled: ${reason2}; run \`tmux-ide plugin reload ${entry.name}\` to try again`;
+        entry.error = `disabled: ${reason3}; run \`tmux-ide plugin reload ${entry.name}\` to try again`;
         this.#log(entry.name, "error", entry.error);
         this.#send({ type: "unload", name: entry.name });
         this.#actions.drop(entry.name);
@@ -105580,9 +105586,9 @@ var init_supervisor = __esm({
         this.#watchdog = null;
       }
       #failRuns(error) {
-        for (const resolve47 of [...this.#runs.values()]) resolve47({ ok: false, error, logs: [] });
+        for (const resolve48 of [...this.#runs.values()]) resolve48({ ok: false, error, logs: [] });
         this.#runs.clear();
-        for (const resolve47 of [...this.#requests.values()]) resolve47({ ok: false, error });
+        for (const resolve48 of [...this.#requests.values()]) resolve48({ ok: false, error });
         this.#requests.clear();
         this.#actions.clear();
         this.#stopPrograms();
@@ -105860,13 +105866,13 @@ async function boundedJson2(request3) {
   if (!request3.body) throw new AutomationRequestError("invalid-request");
   const reader = request3.body.getReader();
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   try {
     for (; ; ) {
       const next = await reader.read();
       if (next.done) break;
-      size += next.value.byteLength;
-      if (size > 128 * 1024) {
+      size2 += next.value.byteLength;
+      if (size2 > 128 * 1024) {
         void reader.cancel().catch(() => void 0);
         throw new AutomationRequestError("invalid-request");
       }
@@ -105875,11 +105881,11 @@ async function boundedJson2(request3) {
   } finally {
     reader.releaseLock();
   }
-  const bytes2 = new Uint8Array(size);
-  let offset = 0;
+  const bytes2 = new Uint8Array(size2);
+  let offset2 = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
@@ -105912,10 +105918,10 @@ function mountAutomationRoutes(app, options) {
     }
   };
   const validate2 = async (intent, credential) => {
-    const target = ownerFor(intent.target, "invalid-target");
-    await target.catalog();
-    await target.terminalInventoryRuntime.discoverTerminalInventory();
-    if (!target.interactionEvidence?.isCurrent(intent.target))
+    const target2 = ownerFor(intent.target, "invalid-target");
+    await target2.catalog();
+    await target2.terminalInventoryRuntime.discoverTerminalInventory();
+    if (!target2.interactionEvidence?.isCurrent(intent.target))
       throw new AutomationRequestError("invalid-target");
     const sourceOwner = intent.source ? ownerFor(intent.source, "invalid-source") : null;
     if (sourceOwner) {
@@ -105930,7 +105936,7 @@ function mountAutomationRoutes(app, options) {
     if (intent.source && (!source || !same7(source.endpoint, intent.source)))
       throw new AutomationRequestError("invalid-source");
     const authorizeBeforeEffect = () => {
-      if (ownerFor(intent.target, "invalid-target") !== target || !target.interactionEvidence?.isCurrent(intent.target))
+      if (ownerFor(intent.target, "invalid-target") !== target2 || !target2.interactionEvidence?.isCurrent(intent.target))
         throw new AutomationRequestError("invalid-target");
       if (intent.source) {
         if (ownerFor(intent.source, "invalid-source") !== sourceOwner)
@@ -105945,7 +105951,7 @@ function mountAutomationRoutes(app, options) {
       }
     };
     authorizeBeforeEffect();
-    return { target, source, authorizeBeforeEffect, fingerprint: JSON.stringify([intent, source]) };
+    return { target: target2, source, authorizeBeforeEffect, fingerprint: JSON.stringify([intent, source]) };
   };
   app.get(
     `${base2}/panes`,
@@ -106161,10 +106167,10 @@ async function streamBoundedLogs(stream, options) {
   if (stream.aborted) cleanup();
   if (closed) return;
   const push = (frame) => {
-    const size = Buffer.byteLength(frame.data) + Buffer.byteLength(frame.event) + 32;
-    if (queue.length >= maxEntries || bytes2 + size > maxBytes) return false;
-    queue.push({ frame, bytes: size });
-    bytes2 += size;
+    const size2 = Buffer.byteLength(frame.data) + Buffer.byteLength(frame.event) + 32;
+    if (queue.length >= maxEntries || bytes2 + size2 > maxBytes) return false;
+    queue.push({ frame, bytes: size2 });
+    bytes2 += size2;
     wake?.();
     wake = null;
     return true;
@@ -106190,13 +106196,13 @@ async function streamBoundedLogs(stream, options) {
       for (let index = history.length - 1; index >= 0; index--) {
         if (!options.match(history[index])) continue;
         const frame = { event: "entry", data: JSON.stringify(history[index]) };
-        const size = Buffer.byteLength(frame.data) + 37;
-        if (retained.length >= maxEntries - 2 || retainedBytes + size > maxBytes - 256) {
+        const size2 = Buffer.byteLength(frame.data) + 37;
+        if (retained.length >= maxEntries - 2 || retainedBytes + size2 > maxBytes - 256) {
           gap = true;
           break;
         }
         retained.unshift(frame);
-        retainedBytes += size;
+        retainedBytes += size2;
       }
     }
     if (gap && !push({ event: "gap", data: "backfill-truncated" })) {
@@ -106219,13 +106225,13 @@ async function streamBoundedLogs(stream, options) {
     while (!closed) {
       const item = queue[0];
       if (!item) {
-        await new Promise((resolve47) => {
-          wake = resolve47;
+        await new Promise((resolve48) => {
+          wake = resolve48;
         });
         continue;
       }
-      const cancelled = new Promise((resolve47) => {
-        cancelWrite = resolve47;
+      const cancelled = new Promise((resolve48) => {
+        cancelWrite = resolve48;
       });
       timer = setTimeout(abort, options.writeTimeoutMs ?? 5e3);
       timer.unref?.();
@@ -106426,10 +106432,10 @@ async function prepareUploadDir(dir) {
   if ((stats.mode & 511) !== 448) await fs2.chmod(dir, 448);
 }
 async function writeAll(handle, chunk) {
-  let offset = 0;
-  while (offset < chunk.byteLength) {
-    const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset);
-    offset += bytesWritten;
+  let offset2 = 0;
+  while (offset2 < chunk.byteLength) {
+    const { bytesWritten } = await handle.write(chunk, offset2, chunk.byteLength - offset2);
+    offset2 += bytesWritten;
   }
 }
 function mountUploadRoute(app, options) {
@@ -107018,13 +107024,13 @@ var init_auth_service = __esm({
           }
           if (signature.length !== 64) return false;
           const sshBuf = Buffer.from(keyData, "base64");
-          let offset = 0;
-          const algLen = sshBuf.readUInt32BE(offset);
-          offset += 4 + algLen;
-          const keyLen = sshBuf.readUInt32BE(offset);
-          offset += 4;
+          let offset2 = 0;
+          const algLen = sshBuf.readUInt32BE(offset2);
+          offset2 += 4 + algLen;
+          const keyLen = sshBuf.readUInt32BE(offset2);
+          offset2 += 4;
           if (keyLen !== 32) return false;
-          const rawPub = sshBuf.subarray(offset, offset + 32);
+          const rawPub = sshBuf.subarray(offset2, offset2 + 32);
           const pubKey = crypto2.createPublicKey({
             key: Buffer.concat([
               Buffer.from([48, 42]),
@@ -107814,8 +107820,8 @@ async function launch(targetDir, {
     return;
   }
   const cols = process.stdout.columns ?? 200;
-  const lines = process.stdout.rows ?? 50;
-  const rootPaneId = createDetachedSession(session, dir, { cols, lines });
+  const lines2 = process.stdout.rows ?? 50;
+  const rootPaneId = createDetachedSession(session, dir, { cols, lines: lines2 });
   if (team) {
     setSessionEnvironment(session, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "1");
   }
@@ -108268,13 +108274,13 @@ function setByPath(obj, path2, value) {
   const keys = path2.split(".");
   const last = keys.pop();
   let i = 0;
-  const target = keys.reduce((o, k) => {
+  const target2 = keys.reduce((o, k) => {
     const nextKey = keys[i + 1] ?? last;
     if (o[k] === void 0) o[k] = /^\d+$/.test(nextKey) ? [] : {};
     i++;
     return o[k];
   }, obj);
-  target[last] = value;
+  target2[last] = value;
 }
 var init_dot_path = __esm({
   "packages/daemon/src/lib/dot-path.ts"() {
@@ -108380,13 +108386,13 @@ function configRemovePane(dir, rowIndex, paneIndex) {
   });
   return { config: updated.config, removed: updated.result };
 }
-function configAddRow(dir, size) {
+function configAddRow(dir, size2) {
   return mutateConfig(dir, (cfg) => {
     if (cfg.rows !== void 0 && !Array.isArray(cfg.rows)) {
       throw new Error("Invalid project config: 'rows' must be an array");
     }
     const row = { panes: [{ title: "Shell" }] };
-    if (size) row.size = size;
+    if (size2) row.size = size2;
     cfg.rows = cfg.rows ?? [];
     cfg.rows.push(row);
   }).config;
@@ -108491,17 +108497,17 @@ async function tryDispatchConfigAction(dir, { json: json3, action, args }) {
       return true;
     }
     if (action === "add-pane") {
-      const { row, title, command: command4, size } = parseNamedArgs(args);
+      const { row, title, command: command4, size: size2 } = parseNamedArgs(args);
       if (row === void 0) return false;
       const rowIndex = parseIndex(row);
       if (rowIndex == null) return false;
       const result2 = await tryDispatchAction(
         "config.addPane",
-        { rowIndex, title, command: command4, size },
+        { rowIndex, title, command: command4, size: size2 },
         { cwd: dir }
       );
       if (!result2) return false;
-      const pane = { title, command: command4, size };
+      const pane = { title, command: command4, size: size2 };
       if (json3) console.log(JSON.stringify({ ok: true, row: rowIndex, pane }, null, 2));
       else console.log(`Added pane "${title ?? "untitled"}" to row ${rowIndex}`);
       return true;
@@ -108528,12 +108534,12 @@ async function tryDispatchConfigAction(dir, { json: json3, action, args }) {
       return true;
     }
     if (action === "add-row") {
-      const { size } = parseNamedArgs(args);
-      const result2 = await tryDispatchAction("config.addRow", { size }, { cwd: dir });
+      const { size: size2 } = parseNamedArgs(args);
+      const result2 = await tryDispatchAction("config.addRow", { size: size2 }, { cwd: dir });
       if (!result2) return false;
       const row = result2.config.rows.length - 1;
-      if (json3) console.log(JSON.stringify({ ok: true, row, size: size ?? null }, null, 2));
-      else console.log(`Added row ${row}${size ? ` (${size})` : ""}`);
+      if (json3) console.log(JSON.stringify({ ok: true, row, size: size2 ?? null }, null, 2));
+      else console.log(`Added row ${row}${size2 ? ` (${size2})` : ""}`);
       return true;
     }
     if (action === "enable-team") {
@@ -108574,7 +108580,7 @@ function setConfig(dir, args, { json: json3 }) {
   }
 }
 function addPane(dir, args, { json: json3 }) {
-  const { row, title, command: command4, size } = parseNamedArgs(args);
+  const { row, title, command: command4, size: size2 } = parseNamedArgs(args);
   if (row === void 0) {
     outputError(
       "Usage: tmux-ide config add-pane --row <N> --title <T> [--command <C>] [--size <S>]",
@@ -108590,7 +108596,7 @@ function addPane(dir, args, { json: json3 }) {
   const pane = {};
   if (title) pane.title = title;
   if (command4) pane.command = command4;
-  if (size) pane.size = size;
+  if (size2) pane.size = size2;
   withConfig(dir, (cfg) => {
     if (!Array.isArray(cfg.rows)) {
       outputError("Invalid project config: 'rows' must be an array", "INVALID_CONFIG");
@@ -108641,22 +108647,22 @@ function removePane(dir, args, { json: json3 }) {
   }
 }
 function addRow(dir, args, { json: json3 }) {
-  const { size } = parseNamedArgs(args);
+  const { size: size2 } = parseNamedArgs(args);
   let rowIdx;
   withConfig(dir, (cfg) => {
     if (cfg.rows !== void 0 && !Array.isArray(cfg.rows)) {
       outputError("Invalid project config: 'rows' must be an array", "INVALID_CONFIG");
     }
     const row = { panes: [{ title: "Shell" }] };
-    if (size) row.size = size;
+    if (size2) row.size = size2;
     cfg.rows = cfg.rows ?? [];
     cfg.rows.push(row);
     rowIdx = cfg.rows.length - 1;
   });
   if (json3) {
-    console.log(JSON.stringify({ ok: true, row: rowIdx, size: size ?? null }, null, 2));
+    console.log(JSON.stringify({ ok: true, row: rowIdx, size: size2 ?? null }, null, 2));
   } else {
-    console.log(`Added row ${rowIdx}${size ? ` (${size})` : ""}`);
+    console.log(`Added row ${rowIdx}${size2 ? ` (${size2})` : ""}`);
   }
 }
 function enableTeam(dir, args, { json: json3 }) {
@@ -110310,8 +110316,8 @@ async function detect(targetDir, { json: json3, write: write3 } = {}) {
       const desc = detected2.frameworks.length > 0 ? detected2.frameworks.join(" + ") : detected2.language ?? "generic project";
       console.log(`Detected ${desc}. Created .tmux-ide/workspace.yml.`);
       console.log("\nWhy this layout:");
-      for (const reason2 of detected2.reasons) {
-        console.log(`  - ${reason2}`);
+      for (const reason3 of detected2.reasons) {
+        console.log(`  - ${reason3}`);
       }
     }
     return;
@@ -110326,18 +110332,18 @@ async function detect(targetDir, { json: json3, write: write3 } = {}) {
   if (detected2.frameworks.length) console.log(`  Frameworks: ${detected2.frameworks.join(", ")}`);
   if (detected2.devCommand) console.log(`  Dev command: ${detected2.devCommand}`);
   console.log("\nReasoning:");
-  for (const reason2 of detected2.reasons) {
-    console.log(`  - ${reason2}`);
+  for (const reason3 of detected2.reasons) {
+    console.log(`  - ${reason3}`);
   }
   console.log(
     "\nRun with --write to create .tmux-ide/workspace.yml, or --json to see the suggested config."
   );
 }
-function pushFramework(detected2, framework, reason2) {
+function pushFramework(detected2, framework, reason3) {
   if (!detected2.frameworks.includes(framework)) {
     detected2.frameworks.push(framework);
   }
-  detected2.reasons.push(reason2);
+  detected2.reasons.push(reason3);
 }
 var init_detect = __esm({
   "packages/daemon/src/detect.ts"() {
@@ -110984,22 +110990,22 @@ var init_workspace_files_authority = __esm({
         const parentRel = segments.join("/");
         return parentRel === "" ? rootId : this.ids.intern(parentRel);
       }
-      catalogUnavailable(reason2, message2, retryable = false) {
+      catalogUnavailable(reason3, message2, retryable = false) {
         return WorkspaceFilesCatalogResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
-          reason: reason2,
+          reason: reason3,
           message: message2,
           retryable
         });
       }
-      previewUnavailable(fileId, reason2, message2, retryable = false) {
+      previewUnavailable(fileId, reason3, message2, retryable = false) {
         return WorkspaceFilePreviewResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
           catalogRevision: filesRevision(`unavailable:${fileId}`),
           fileId,
-          reason: reason2,
+          reason: reason3,
           message: message2,
           retryable
         });
@@ -111154,12 +111160,12 @@ function parseNumstatZ(buffer) {
   return map;
 }
 function parseUnifiedDiff(patch) {
-  const lines = patch.split("\n");
+  const lines2 = patch.split("\n");
   const hunks = [];
   let lineTruncated = false;
   let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
+  while (i < lines2.length) {
+    const line = lines2[i];
     if (line.startsWith("Binary files ") || line === "GIT binary patch") {
       return { binary: true, hunks: [], lineTruncated: false };
     }
@@ -111175,8 +111181,8 @@ function parseUnifiedDiff(patch) {
     let oldNo = oldStart;
     let newNo = newStart;
     i += 1;
-    while (i < lines.length) {
-      const raw = lines[i];
+    while (i < lines2.length) {
+      const raw = lines2[i];
       if (raw.startsWith("@@") || raw.startsWith("diff --git")) break;
       if (raw.startsWith("\\")) {
         i += 1;
@@ -111246,8 +111252,8 @@ function runGit(args, cwd) {
     errorCode: null
   };
 }
-function mapCatalogReasonToDiff(reason2) {
-  switch (reason2) {
+function mapCatalogReasonToDiff(reason3) {
+  switch (reason3) {
     case "workspace-unavailable":
       return "workspace-unavailable";
     case "not-a-git-repository":
@@ -111298,32 +111304,32 @@ function boundHunks(hunks) {
       truncated = true;
       break;
     }
-    let lines = hunk.lines;
-    if (lines.length > WORKSPACE_CHANGE_DIFF_MAX_LINES) {
-      lines = lines.slice(0, WORKSPACE_CHANGE_DIFF_MAX_LINES);
+    let lines2 = hunk.lines;
+    if (lines2.length > WORKSPACE_CHANGE_DIFF_MAX_LINES) {
+      lines2 = lines2.slice(0, WORKSPACE_CHANGE_DIFF_MAX_LINES);
       truncated = true;
     }
-    if (rendered + lines.length > DIFF_TOTAL_LINE_BUDGET) {
+    if (rendered + lines2.length > DIFF_TOTAL_LINE_BUDGET) {
       const room = DIFF_TOTAL_LINE_BUDGET - rendered;
       if (room <= 0) {
         truncated = true;
         break;
       }
-      lines = lines.slice(0, room);
+      lines2 = lines2.slice(0, room);
       truncated = true;
     }
-    if (lines.length === 0) continue;
-    const oldLines = lines.filter((l) => l.kind !== "insert").length;
-    const newLines = lines.filter((l) => l.kind !== "delete").length;
+    if (lines2.length === 0) continue;
+    const oldLines = lines2.filter((l) => l.kind !== "insert").length;
+    const newLines = lines2.filter((l) => l.kind !== "delete").length;
     kept.push({
       header: hunk.header.slice(0, 255) || "@@",
       oldStart: oldLines > 0 ? hunk.oldStart : 0,
       oldLines,
       newStart: newLines > 0 ? hunk.newStart : 0,
       newLines,
-      lines: lines.map((l) => ({ ...l }))
+      lines: lines2.map((l) => ({ ...l }))
     });
-    rendered += lines.length;
+    rendered += lines2.length;
   }
   return {
     hunks: kept,
@@ -111618,8 +111624,8 @@ var init_workspace_changes_authority = __esm({
             const buffer = readFileSync43(resolvePath2(repoRoot, raw.path));
             if (looksBinary(buffer)) return { additions: null, deletions: null, binary: true };
             const text2 = buffer.toString("utf8");
-            const lines = text2.length === 0 ? 0 : text2.replace(/\n$/u, "").split("\n").length;
-            return { additions: lines, deletions: 0, binary: false };
+            const lines2 = text2.length === 0 ? 0 : text2.replace(/\n$/u, "").split("\n").length;
+            return { additions: lines2, deletions: 0, binary: false };
           } catch {
             return { additions: 0, deletions: 0, binary: false };
           }
@@ -111627,22 +111633,22 @@ var init_workspace_changes_authority = __esm({
         const source = raw.group === "staged" ? staged : unstaged;
         return source.get(raw.path) ?? { additions: 0, deletions: 0, binary: false };
       }
-      catalogUnavailable(reason2, message2, retryable = false) {
+      catalogUnavailable(reason3, message2, retryable = false) {
         return WorkspaceChangesCatalogResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
-          reason: reason2,
+          reason: reason3,
           message: message2,
           retryable
         });
       }
-      diffUnavailable(changeId, reason2, message2, retryable = false) {
+      diffUnavailable(changeId, reason3, message2, retryable = false) {
         return WorkspaceChangeDiffResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
           changesRevision: changesRevision(`unavailable:${changeId}`),
           changeId,
-          reason: reason2,
+          reason: reason3,
           message: message2,
           retryable
         });
@@ -111661,10 +111667,10 @@ var init_workspace_changes_authority = __esm({
 // packages/daemon/src/lib/application-shell-app-windows.ts
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 function firstRunFloatingRect(index) {
-  const offset = index % FIRST_RUN_CASCADE_COLUMNS;
+  const offset2 = index % FIRST_RUN_CASCADE_COLUMNS;
   return {
-    x: 48 + offset * FIRST_RUN_CASCADE_STEP_X,
-    y: 40 + offset * FIRST_RUN_CASCADE_STEP_Y,
+    x: 48 + offset2 * FIRST_RUN_CASCADE_STEP_X,
+    y: 40 + offset2 * FIRST_RUN_CASCADE_STEP_Y,
     width: FIRST_RUN_WINDOW_WIDTH,
     height: FIRST_RUN_WINDOW_HEIGHT
   };
@@ -112583,7 +112589,7 @@ function proofSummary2(proof) {
     hasProof: proof.hasProof,
     proofCount: proof.proofIds.length,
     notesCount: proof.notesCount,
-    noProofReasons: proof.noProofReasons.slice(0, 4).map((reason2) => bounded3(reason2, 160)),
+    noProofReasons: proof.noProofReasons.slice(0, 4).map((reason3) => bounded3(reason3, 160)),
     tests: { ...proof.tests },
     commitCount: proof.commits.length,
     filesChanged: proof.diff.filesChanged,
@@ -112708,10 +112714,10 @@ var init_desktop_missions2 = __esm({
 });
 
 // packages/daemon/src/command-center/terminal-attachment-issue.ts
-function issueError2(code2, reason2, retryable = false) {
+function issueError2(code2, reason3, retryable = false) {
   return TerminalAttachmentIssueResultSchemaZ.parse({
     status: "error",
-    error: { code: code2, reason: reason2, retryable }
+    error: { code: code2, reason: reason3, retryable }
   });
 }
 function response2(result2) {
@@ -112744,10 +112750,10 @@ async function readBoundedJson2(request3) {
     reader.releaseLock();
   }
   const bytes2 = new Uint8Array(total);
-  let offset = 0;
+  let offset2 = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
@@ -113271,9 +113277,9 @@ var init_workspace_missions_route = __esm({
     init_owner_authority();
     init_application_shell2();
     init_agent_graph_overlay2();
-    missionUnavailable = (reason2) => ({
+    missionUnavailable = (reason3) => ({
       status: "degraded",
-      reason: reason2
+      reason: reason3
     });
   }
 });
@@ -114213,7 +114219,7 @@ function createApp(options = {}) {
     if (!session || !dir) {
       return c.json({ error: "session and dir query params are required" }, 400);
     }
-    const target = c.req.query("target") ?? null;
+    const target2 = c.req.query("target") ?? null;
     const themeRaw = c.req.query("theme");
     let theme = null;
     if (themeRaw) {
@@ -114227,7 +114233,7 @@ function createApp(options = {}) {
       const spec = resolveWidgetSpawn2(name, {
         session,
         dir,
-        target,
+        target: target2,
         theme
       });
       return c.json(spec);
@@ -114779,9 +114785,9 @@ function createApp(options = {}) {
     const name = c.req.param("name");
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
-    const { target, message: message2, noEnter } = c.req.valid("json");
+    const { target: target2, message: message2, noEnter } = c.req.valid("json");
     const panes = listSessionPanes(name);
-    const pane = resolvePane(panes, target);
+    const pane = resolvePane(panes, target2);
     if (!pane) {
       const available = panes.map((p) => ({
         id: p.id,
@@ -114789,7 +114795,7 @@ function createApp(options = {}) {
         name: p.name,
         role: p.role
       }));
-      return c.json({ error: "Pane not found", target, available }, 404);
+      return c.json({ error: "Pane not found", target: target2, available }, 404);
     }
     const noInput = paneNoInputMessage(pane.id);
     if (noInput) return c.json({ error: noInput }, 409);
@@ -115421,13 +115427,13 @@ async function retireTerminalAttachmentTransport(runtime, boundary2) {
 }
 async function pickFreePort(hostname4) {
   const probe = createServer3();
-  return await new Promise((resolve47, reject4) => {
+  return await new Promise((resolve48, reject4) => {
     probe.once("error", reject4);
     probe.listen(0, hostname4, () => {
       const address = probe.address();
       const port = typeof address === "object" && address ? address.port : null;
       probe.close(() => {
-        if (port) resolve47(port);
+        if (port) resolve48(port);
         else reject4(new DaemonStartupError("Could not allocate daemon port", "bind_failed"));
       });
     });
@@ -115556,21 +115562,21 @@ function attachWebSockets(server, opts) {
           ws.terminate();
         }
       }
-      const closeWss = (wss) => Promise.race([new Promise((resolve47) => wss.close(() => resolve47())), delay2(100)]);
+      const closeWss = (wss) => Promise.race([new Promise((resolve48) => wss.close(() => resolve48())), delay2(100)]);
       await Promise.all([closeWss(eventsWss), closeWss(ptyWss)]);
     }
   };
 }
 function waitForServerClose(server) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     server.close((err) => {
       if (err) reject4(err);
-      else resolve47();
+      else resolve48();
     });
   });
 }
 function delay2(ms) {
-  return new Promise((resolve47) => setTimeout(resolve47, ms));
+  return new Promise((resolve48) => setTimeout(resolve48, ms));
 }
 function generateLocalBypassToken() {
   return randomBytes14(32).toString("base64url");
@@ -115603,13 +115609,13 @@ function assertTakeoverDeadline(deadline, message2) {
 async function waitForTakeoverPoll(deadline) {
   assertTakeoverDeadline(deadline, "Canonical daemon did not quiesce before the takeover deadline");
   const waitMs = Math.min(TAKEOVER_POLL_MS, deadline.remainingMs());
-  await new Promise((resolve47) => {
+  await new Promise((resolve48) => {
     const timer = setTimeout(finish, waitMs);
     const onAbort = () => finish();
     function finish() {
       clearTimeout(timer);
       deadline.signal.removeEventListener("abort", onAbort);
-      resolve47();
+      resolve48();
     }
     deadline.signal.addEventListener("abort", onAbort, { once: true });
   });
@@ -115771,17 +115777,17 @@ function acquireCanonicalDaemonClaim(intent = { kind: "ordinary" }) {
   return attempt.claim;
 }
 function closeWsGoingAway(ws) {
-  const reason2 = Buffer.from("going away");
-  const payload = Buffer.allocUnsafe(2 + reason2.length);
+  const reason3 = Buffer.from("going away");
+  const payload = Buffer.allocUnsafe(2 + reason3.length);
   payload.writeUInt16BE(1001, 0);
-  reason2.copy(payload, 2);
+  reason3.copy(payload, 2);
   const frame = Buffer.concat([Buffer.from([136, payload.length]), payload]);
   const socket = ws._socket;
   if (socket && !socket.destroyed && socket.writable) {
     socket.end(frame);
     return;
   }
-  ws.close(1001, reason2);
+  ws.close(1001, reason3);
 }
 async function startHttpServer({
   sessionName,
@@ -115949,7 +115955,7 @@ async function startHttpServer({
   };
   serverOwners.attach(server);
   try {
-    await new Promise((resolve47, reject4) => {
+    await new Promise((resolve48, reject4) => {
       const onError = (err) => {
         server.off("listening", onListening);
         if (err.code === "EADDRINUSE") {
@@ -115975,7 +115981,7 @@ async function startHttpServer({
             `[daemon] Command Center on http://${bindHostname}:${requestedPort2} (session: ${sessionName})`
           );
         }
-        resolve47();
+        resolve48();
       };
       server.once("error", onError);
       server.once("listening", onListening);
@@ -116292,8 +116298,8 @@ async function startEmbeddedDaemonGeneration(opts) {
           );
       },
       internalReadOwnerToken: localBypassToken,
-      resolveCapturedTarget: (target) => {
-        const endpoint = interactionEvidence?.captureObservedEndpoint(target);
+      resolveCapturedTarget: (target2) => {
+        const endpoint = interactionEvidence?.captureObservedEndpoint(target2);
         return endpoint?.kind === "pane" ? endpoint : null;
       },
       onUnresolvedObservation: () => {
@@ -116574,7 +116580,7 @@ async function startEmbeddedDaemonGeneration(opts) {
               );
             }
             const semanticPaneId3 = layout.panes.find((pane) => pane.semanticPaneId === preferredPaneId)?.semanticPaneId ?? layout.panes.find((pane) => pane.active)?.semanticPaneId ?? layout.panes[0].semanticPaneId;
-            const seed = await new Promise((resolve47, reject4) => {
+            const seed = await new Promise((resolve48, reject4) => {
               const timeout = setTimeout(
                 () => reject4(new Error("Timed out awaiting first coherent terminal seed.")),
                 5e3
@@ -116582,7 +116588,7 @@ async function startEmbeddedDaemonGeneration(opts) {
               void consumer.subscribeReplica(semanticPaneId3, (update) => {
                 if (update.type !== "terminal.seed") return;
                 clearTimeout(timeout);
-                resolve47({ revision: update.revision, stateHash: update.stateHash });
+                resolve48({ revision: update.revision, stateHash: update.stateHash });
               }).catch((error) => {
                 clearTimeout(timeout);
                 reject4(error);
@@ -116923,7 +116929,7 @@ async function startEmbeddedDaemonGeneration(opts) {
             defaultServerOrphanWatch.onTrouble
           ),
           readWindowSplitLayout: async (workspaceName, input) => {
-            const target = WindowLinkTargetSchemaZ.parse(input);
+            const target2 = WindowLinkTargetSchemaZ.parse(input);
             const sessions = await createNativeTmuxServerCatalog(
               workspaceRegistry,
               fleetFactsTmuxRunner,
@@ -116932,14 +116938,14 @@ async function startEmbeddedDaemonGeneration(opts) {
             )();
             const sessionName2 = workspaceRegistry.get(workspaceName)?.sessionName;
             if (!sessionName2 || !sessions.some(
-              (row) => row.sessionName === sessionName2 && row.liveSessionId === target.liveSessionId
+              (row) => row.sessionName === sessionName2 && row.liveSessionId === target2.liveSessionId
             ))
               throw new WindowSplitLayoutUnavailable();
             if (!sessionRuntimeRegistry) throw new WindowSplitLayoutUnavailable();
-            return sessionRuntimeRegistry.readWindowSplitLayout(sessionName2, target);
+            return sessionRuntimeRegistry.readWindowSplitLayout(sessionName2, target2);
           },
           openAgent: async (liveSessionId, observed) => {
-            const target = observedAgentSchema.parse(observed);
+            const target2 = observedAgentSchema.parse(observed);
             await createNativeTmuxServerCatalog(
               workspaceRegistry,
               fleetFactsTmuxRunner,
@@ -116947,7 +116953,7 @@ async function startEmbeddedDaemonGeneration(opts) {
               defaultServerOrphanWatch.onTrouble
             )();
             try {
-              return await defaultSessionOpener.openAgent(liveSessionId, target);
+              return await defaultSessionOpener.openAgent(liveSessionId, target2);
             } finally {
               terminalInventoryRuntime.invalidate();
             }
@@ -117803,7 +117809,7 @@ async function findLiveCanonicalDaemon(deps2, options, predecessor) {
   return existing.info;
 }
 function delay3(ms) {
-  return new Promise((resolve47) => setTimeout(resolve47, ms));
+  return new Promise((resolve48) => setTimeout(resolve48, ms));
 }
 function ownServerProofRetry(error, state) {
   if (!(error instanceof DaemonBootstrapError) || error.reason !== "tmux-server-unproven" || state.restarts >= OWN_SERVER_PROOF_RESTARTS)
@@ -118045,8 +118051,8 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
       });
     }
     let resolveStopped;
-    const stopped = new Promise((resolve47) => {
-      resolveStopped = resolve47;
+    const stopped = new Promise((resolve48) => {
+      resolveStopped = resolve48;
     });
     let stopFailure;
     let ownedPublication;
@@ -118670,8 +118676,8 @@ function resolveOpenPaneTarget(run, options, environment, kind = "BROWSER") {
   const inheritedPane = /^%\d+$/u.test(environment.TMUX_PANE ?? "") ? environment.TMUX_PANE : void 0;
   const inheritedServer = /^(.*),(\d+),(\d+)$/u.exec(environment.TMUX ?? "");
   const implicit = !options.pane && !options.session;
-  const target = options.pane ?? (options.session ? `=${options.session}:` : inheritedPane && inheritedServer ? `$${inheritedServer[3]}:.${inheritedPane}` : void 0);
-  if (!target)
+  const target2 = options.pane ?? (options.session ? `=${options.session}:` : inheritedPane && inheritedServer ? `$${inheritedServer[3]}:.${inheritedPane}` : void 0);
+  if (!target2)
     throw new IdeError(
       "Run tmux-ide open inside a tmux pane, or select a session with --session NAME.",
       { code: `${kind}_TARGET_REQUIRED`, exitCode: 2 }
@@ -118680,7 +118686,7 @@ function resolveOpenPaneTarget(run, options, environment, kind = "BROWSER") {
     "display-message",
     "-p",
     "-t",
-    target,
+    target2,
     "#{session_id}	#{window_id}	#{pane_id}	#{pid}"
   ]).trim().split("	");
   const [session, window2, sourcePane, serverPid] = identity4;
@@ -118709,12 +118715,12 @@ function resolveOpenPaneTarget(run, options, environment, kind = "BROWSER") {
   }
   return { session, window: window2, sourcePane };
 }
-function openPaneArgs(target, options, environment, cwd, namespace, command4, format, windowName) {
-  const args = options.window ? ["new-window", "-t", `${target.session}:`, "-n", windowName] : [
+function openPaneArgs(target2, options, environment, cwd, namespace, command4, format, windowName) {
+  const args = options.window ? ["new-window", "-t", `${target2.session}:`, "-n", windowName] : [
     "split-window",
     options.split === "down" ? "-v" : "-h",
     "-t",
-    `${target.session}:${target.window}.${target.sourcePane}`,
+    `${target2.session}:${target2.window}.${target2.sourcePane}`,
     "-l",
     `${options.size ?? "50"}%`
   ];
@@ -118736,9 +118742,9 @@ function openPaneArgs(target, options, environment, cwd, namespace, command4, fo
 }
 function createBrowserPane(run, executable, url, options, environment, cwd, namespace) {
   validateBrowserOpen(url, options);
-  const target = resolveOpenPaneTarget(run, options, environment);
+  const target2 = resolveOpenPaneTarget(run, options, environment);
   const args = openPaneArgs(
-    target,
+    target2,
     options,
     environment,
     cwd,
@@ -118748,7 +118754,7 @@ function createBrowserPane(run, executable, url, options, environment, cwd, name
     "Browser"
   );
   const [createdSession, createdWindow, pane] = run(args).trim().split("	");
-  if (!/^%\d+$/u.test(pane ?? "") || createdSession !== target.session || !/^@\d+$/u.test(createdWindow ?? ""))
+  if (!/^%\d+$/u.test(pane ?? "") || createdSession !== target2.session || !/^@\d+$/u.test(createdWindow ?? ""))
     throw new IdeError("tmux did not return the created browser pane ID.", {
       code: "BROWSER_CREATE_FAILED"
     });
@@ -118845,9 +118851,9 @@ function classifyOpenTarget(arg, cwd, fs3 = {
 }
 function createReaderPane(run, cli, path2, options, environment, cwd, namespace) {
   validateBrowserOpen(void 0, options);
-  const target = resolveOpenPaneTarget(run, options, environment, "READER");
+  const target2 = resolveOpenPaneTarget(run, options, environment, "READER");
   const args = openPaneArgs(
-    target,
+    target2,
     options,
     environment,
     cwd,
@@ -118857,7 +118863,7 @@ function createReaderPane(run, cli, path2, options, environment, cwd, namespace)
     "Reader"
   );
   const [session, window2, pane, pid] = run(args).trim().split("	");
-  if (!/^%\d+$/u.test(pane ?? "") || session !== target.session || !/^@\d+$/u.test(window2 ?? "") || !/^[1-9]\d{0,9}$/u.test(pid ?? ""))
+  if (!/^%\d+$/u.test(pane ?? "") || session !== target2.session || !/^@\d+$/u.test(window2 ?? "") || !/^[1-9]\d{0,9}$/u.test(pid ?? ""))
     throw new IdeError("tmux did not return the created reader pane.", {
       code: "READER_CREATE_FAILED"
     });
@@ -118871,7 +118877,7 @@ function createReaderPane(run, cli, path2, options, environment, cwd, namespace)
   ]);
   return { pane, session, window: window2, status: "created", kind: "reader" };
 }
-async function openReader(target, options = {}) {
+async function openReader(target2, options = {}) {
   validateBrowserOpen(void 0, options);
   try {
     const namespace = { ...runtimeNamespaceEnvironment(resolveRuntimeNamespace()) };
@@ -118881,7 +118887,7 @@ async function openReader(target, options = {}) {
     return createReaderPane(
       run,
       resolveCliCommand(),
-      target.path,
+      target2.path,
       options,
       process.env,
       process.cwd(),
@@ -119032,7 +119038,7 @@ var runCommand2, DaemonServiceManagerError;
 var init_daemon_service_manager = __esm({
   "packages/daemon/src/lib/daemon-service-manager.ts"() {
     "use strict";
-    runCommand2 = (file, args) => new Promise((resolve47) => {
+    runCommand2 = (file, args) => new Promise((resolve48) => {
       execFile19(
         file,
         [...args],
@@ -119042,7 +119048,7 @@ var init_daemon_service_manager = __esm({
           maxBuffer: 256 * 1024,
           env: { ...process.env, LC_ALL: "C", LANG: "C" }
         },
-        (error, stdout, stderr) => resolve47({
+        (error, stdout, stderr) => resolve48({
           code: error ? typeof error.code === "number" ? error.code : null : 0,
           stdout,
           stderr
@@ -119146,13 +119152,13 @@ function planDaemonService(options) {
     });
   }
   const configHome = absolute(options.configHome ?? join72(home, ".config"), "Config directory");
-  const target = `${supervisionId}.service`;
+  const target2 = `${supervisionId}.service`;
   const workingDirectory = `${home.replace(/%/gu, "%%")}/.`;
   return Object.freeze({
     ...shared2,
     manager: "systemd",
-    target,
-    unitPath: join72(configHome, "systemd", "user", target),
+    target: target2,
+    unitPath: join72(configHome, "systemd", "user", target2),
     contents: `[Unit]
 Description=tmux-ide canonical user daemon
 StartLimitIntervalSec=60
@@ -119299,7 +119305,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
             instanceId: state.info.instanceId
           };
       }
-      await new Promise((resolve47) => setTimeout(resolve47, 100));
+      await new Promise((resolve48) => setTimeout(resolve48, 100));
     } while (Date.now() < deadline);
     refused(
       "Service did not publish a verified daemon before the deadline; inspect service logs, then retry restart or remove"
@@ -119362,7 +119368,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
       let stopped = await inspectManager();
       const stopDeadline = Date.now() + deps2.waitMs;
       while ((stopped.active || stopped.pid !== null) && Date.now() < stopDeadline) {
-        await new Promise((resolve47) => setTimeout(resolve47, 100));
+        await new Promise((resolve48) => setTimeout(resolve48, 100));
         stopped = await inspectManager();
       }
       if (stopped.active || stopped.pid !== null)
@@ -119441,11 +119447,11 @@ async function restartCanonicalDaemon(options = {}, deps2 = defaults2) {
   );
   const timer = setTimeout(() => controller.abort(timeout), timeoutMs);
   const signal = controller.signal;
-  const wait = (operation) => new Promise((resolve47, reject4) => {
+  const wait = (operation) => new Promise((resolve48, reject4) => {
     const abort = () => reject4(signal.reason);
     if (signal.aborted) return abort();
     signal.addEventListener("abort", abort, { once: true });
-    operation.then(resolve47, reject4).finally(() => signal.removeEventListener("abort", abort));
+    operation.then(resolve48, reject4).finally(() => signal.removeEventListener("abort", abort));
   });
   const verified = async (info) => {
     const read = async (path2) => {
@@ -119551,20 +119557,481 @@ var init_restart_canonical_daemon = __esm({
     defaults2 = {
       inspect: inspectCanonicalDaemonInfo,
       fetch,
-      sleep: (ms, signal) => new Promise((resolve47, reject4) => {
+      sleep: (ms, signal) => new Promise((resolve48, reject4) => {
         const abort = () => {
           clearTimeout(timer);
           reject4(signal.reason);
         };
         const timer = setTimeout(() => {
           signal.removeEventListener("abort", abort);
-          resolve47();
+          resolve48();
         }, ms);
         if (signal.aborted) abort();
         else signal.addEventListener("abort", abort, { once: true });
       })
     };
     failure2 = (code2, message2) => new IdeError(message2, { code: code2 });
+  }
+});
+
+// packages/daemon/src/tmux-upgrade/layout.ts
+import { z as z156 } from "zod";
+function layoutChecksum(body) {
+  let sum = 0;
+  for (const char of body) sum = (sum >> 1) + ((sum & 1) << 15) + char.charCodeAt(0) & 65535;
+  return sum.toString(16).padStart(4, "0");
+}
+function textLayout(layout) {
+  let root;
+  try {
+    root = JsonLayoutSchemaZ.parse(JSON.parse(layout)).L;
+  } catch {
+    return null;
+  }
+  let last = -1;
+  let faithful = true;
+  const write3 = (cell) => {
+    const place = `${cell.w}x${cell.h},${cell.x},${cell.y}`;
+    if (cell.t === "p") {
+      if (cell.z !== void 0 || cell.i <= last) faithful = false;
+      last = cell.i;
+      return `${place},${cell.i}`;
+    }
+    const cells = cell.c.map(write3).join(",");
+    return cell.t === "h" ? `${place}{${cells}}` : `${place}[${cells}]`;
+  };
+  const body = write3(root);
+  return faithful ? `${layoutChecksum(body)},${body}` : null;
+}
+function layoutGeometry(layout) {
+  return (textLayout(layout) ?? layout).replace(/^[0-9a-f]{4},/u, "").replace(/(\d+x\d+,\d+,\d+),\d+/gu, "$1");
+}
+var size, offset, box, CellSchemaZ, JsonLayoutSchemaZ;
+var init_layout = __esm({
+  "packages/daemon/src/tmux-upgrade/layout.ts"() {
+    "use strict";
+    size = z156.number().int().positive();
+    offset = z156.number().int().nonnegative();
+    box = { w: size, h: size, x: offset, y: offset };
+    CellSchemaZ = z156.lazy(
+      () => z156.union([
+        z156.object({ t: z156.literal("p"), ...box, i: offset, z: z156.number().optional() }),
+        z156.object({ t: z156.enum(["h", "v"]), ...box, c: z156.array(CellSchemaZ).min(1) })
+      ])
+    );
+    JsonLayoutSchemaZ = z156.object({ V: z156.literal(2), L: CellSchemaZ });
+  }
+});
+
+// packages/daemon/src/tmux-upgrade/lock.ts
+import { execFileSync as execFileSync25 } from "node:child_process";
+import { createHash as createHash40 } from "node:crypto";
+import { mkdirSync as mkdirSync38, readdirSync as readdirSync17, realpathSync as realpathSync37, rmSync as rmSync9, writeFileSync as writeFileSync33 } from "node:fs";
+import { basename as basename28, dirname as dirname55, join as join74 } from "node:path";
+function processStart(pid) {
+  try {
+    return execFileSync25("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3e3,
+      env: { LC_ALL: "C" }
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+function ticketRuns(ticket) {
+  const pid = Number.parseInt(ticket, 10);
+  if (!(pid > 0)) return false;
+  const start3 = processStart(pid);
+  return start3 !== "" && ticketName(pid, start3) === ticket;
+}
+function lockFolder(home, socket) {
+  let parent = dirname55(socket);
+  try {
+    parent = realpathSync37(parent);
+  } catch {
+  }
+  const id2 = createHash40("sha256").update(join74(parent, basename28(socket))).digest("hex");
+  return join74(home, "upgrade-locks", id2.slice(0, 16));
+}
+function takeUpgradeLock(home, socket) {
+  const folder = lockFolder(home, socket);
+  mkdirSync38(folder, { recursive: true, mode: 448 });
+  const share = (pid) => {
+    const name = processTicket(pid);
+    writeFileSync33(join74(folder, name), "", { mode: 384 });
+    return name;
+  };
+  const drop = (name) => rmSync9(join74(folder, name), { force: true });
+  const mine = share(process.pid);
+  const release = () => drop(mine);
+  for (const name of readdirSync17(folder)) {
+    if (name === mine) continue;
+    if (ticketRuns(name)) {
+      release();
+      return { heldBy: Number.parseInt(name, 10) };
+    }
+    drop(name);
+  }
+  return { share: (pid) => void share(pid), release };
+}
+var ticketName, processTicket;
+var init_lock = __esm({
+  "packages/daemon/src/tmux-upgrade/lock.ts"() {
+    "use strict";
+    ticketName = (pid, start3) => `${pid}-${start3.replace(/\W+/gu, "_")}`;
+    processTicket = (pid) => ticketName(pid, processStart(pid));
+  }
+});
+
+// packages/daemon/src/restore-marks.ts
+import { execFileSync as execFileSync26 } from "node:child_process";
+import { createHash as createHash41 } from "node:crypto";
+import { basename as basename29 } from "node:path";
+function createMarked(create, name, token2) {
+  if (/[:.]|^[$@%=]/u.test(name)) return create;
+  return [...create, ";", "set-option", "-t", `=${name}:`, SESSION_MARK, `${token2}:${ownTicket()}`];
+}
+function markSession(name, token2, state) {
+  try {
+    runTmux(["set-option", "-t", sessionTarget(runTmux, name), SESSION_MARK, `${token2}:${state}`]);
+  } catch {
+  }
+}
+function savedSessions(snapshot2) {
+  const token2 = snapshotToken(snapshot2);
+  const saved = new Set(snapshot2.sessions.map(({ name }) => name));
+  const taken = Date.parse(snapshot2.savedAt);
+  const listing = lines([
+    "list-sessions",
+    "-F",
+    `#{session_id}	#{start_time}	#{session_created}	#{${SESSION_MARK}}	#{session_name}`
+  ]);
+  return new Map(
+    listing.flatMap((line) => {
+      const [id2 = "", started = "", created = "", mark2 = "", name = ""] = line.split("	");
+      if (!saved.has(name)) return [];
+      const state = mark2 === `${token2}:done` ? "restored" : mark2.startsWith(`${token2}:`) ? "unfinished" : (
+        // On the server the snapshot was taken of. tmux gives whole seconds: when the
+        // server started in that very one, it counts as another, which is reported.
+        (Number(started) + 1) * 1e3 <= taken && Number(created) * 1e3 <= taken ? "original" : "other"
+      );
+      return [[name, { id: id2, name, mark: mark2, state }]];
+    })
+  );
+}
+function startedHere(nonce) {
+  if (lines(["show-environment", "-g", STARTED_BY])[0] !== `${STARTED_BY}=${nonce}`) return false;
+  lines(["set-environment", "-gu", STARTED_BY]);
+  return true;
+}
+function waitsAtPrompt(table2, pid, defaultShell = "") {
+  const rows = table2.map((line) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/u.exec(line));
+  if (rows.some((row) => row?.[2] === pid)) return false;
+  const [, , , state = "", command4 = ""] = rows.find((row) => row?.[1] === pid) ?? [];
+  const [program = "", ...options] = command4.trim().split(/\s+/u);
+  const name = basename29(program).replace(/^-/u, "");
+  return /^[SI]/u.test(state) && (SHELL2.test(name) || name !== "" && name === defaultShell) && options.every((word) => /^--[a-z][a-z-]*$/u.test(word) || /^-[abd-z]+$/u.test(word));
+}
+function runsNothing(id2) {
+  const panes = lines([
+    ...["list-panes", "-s", "-t", `${id2}:`],
+    ...["-F", "#{pane_pid}	#{pane_start_command}"]
+  ]);
+  const table2 = processTable();
+  const shell = basename29(lines(["show-options", "-gv", "default-shell"])[0] ?? "");
+  return panes.length > 0 && panes.every((pane) => {
+    const [pid = "", ...start3] = pane.split("	");
+    return start3.join("") === "" && waitsAtPrompt(table2, pid, shell);
+  });
+}
+function processTable() {
+  try {
+    return execFileSync26("/bin/ps", ["-axww", "-o", "pid=,ppid=,stat=,command="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 5e3
+    }).split("\n");
+  } catch {
+    return [];
+  }
+}
+async function comesToNothing(id2) {
+  let idle = 0;
+  for (let looks = 0; looks < 30 + IDLE_LOOKS; looks += 1) {
+    idle = runsNothing(id2) ? idle + 1 : 0;
+    if (idle === IDLE_LOOKS) return true;
+    await pause(100);
+  }
+  return false;
+}
+function endUntouched({ id: id2, mark: mark2 }) {
+  const same8 = `#{&&:#{==:#{${SESSION_MARK}},${mark2}},${NEVER_ATTACHED}}`;
+  lines(["if-shell", "-F", "-t", `${id2}:`, same8, `kill-session -t '${id2}'`]);
+}
+function endConfigSessions(snapshot2) {
+  const fromClient = lines(["show-options", "-gv", "update-environment"]).filter(
+    (name) => /^\w+$/u.test(name)
+  );
+  if (!fromClient.length) return;
+  for (const session of savedSessions(snapshot2).values()) {
+    if (session.state !== "other") continue;
+    const variables = lines(["show-environment", "-t", `${session.id}:`]).map(
+      (line) => line.replace(/^-/u, "").replace(/=.*$/su, "")
+    );
+    if (!variables.some((name) => fromClient.includes(name))) endUntouched(session);
+  }
+}
+async function endUnfinished(snapshot2) {
+  const live = savedSessions(snapshot2);
+  const token2 = snapshotToken(snapshot2);
+  const units = /* @__PURE__ */ new Map();
+  for (const { name, group } of snapshot2.sessions) {
+    const session = live.get(name);
+    if (!session) continue;
+    const key2 = group === void 0 ? `session ${name}` : `group ${group}`;
+    units.set(key2, [...units.get(key2) ?? [], session]);
+  }
+  const unfinished = [...units.values()].filter(
+    (unit) => unit.some(({ state }) => state === "unfinished")
+  );
+  for (const { mark: mark2, name } of unfinished.flat()) {
+    const ticket = mark2.slice(token2.length + 1);
+    if (ticket !== ownTicket() && ticketRuns(ticket))
+      throw new IdeError(
+        `Process ${Number.parseInt(ticket, 10)} is still rebuilding ${name}. Run this again when it has finished.`,
+        { code: "RESTORE_RUNNING", exitCode: 1 }
+      );
+  }
+  for (const unit of unfinished) {
+    if (unit.some(({ state, id: id2 }) => state === "other" || state === "original" || wasAttached(id2)))
+      continue;
+    let idle = true;
+    for (const { id: id2 } of unit) idle &&= await comesToNothing(id2);
+    if (idle) for (const session of unit) endUntouched(session);
+  }
+}
+function otherSession(name, snapshot2) {
+  const listing = lines(["list-sessions", "-F", "#{session_id}	#{start_time}	#{session_name}"]);
+  const live = listing.map((line) => line.split("	"));
+  const [id2 = "", startTime = ""] = live.find((session) => session[2] === name) ?? [];
+  if (!id2) return null;
+  const used = /* @__PURE__ */ new Set([
+    ...live.map((session) => session[2]),
+    ...snapshot2.sessions.map((s) => s.name)
+  ]);
+  let n = 2;
+  while (used.has(`${name}-${n}`)) n += 1;
+  return { name, id: id2, startTime, freeName: `${name}-${n}` };
+}
+function othersAdvice(others, { client, socketPath, retry }) {
+  const renames = others.map(({ name, id: id2, startTime, freeName }) => {
+    const same8 = [`#{==:#{session_id},${id2}}`, `#{==:#{start_time},${startTime}}`].join(",");
+    const named = `#{==:#{session_name},${name.replace(/[#,}]/gu, "#$&")}}`;
+    const find = `#{S:#{?#{&&:#{&&:${same8}},${named}},1,}}`;
+    const rename2 = `rename-session -t ${literal(id2)} -- ${literal(freeName)}`;
+    const nothing = "display-message -p 'Nothing to rename.'";
+    return `${quoted(client)} -S ${quoted(socketPath)} if-shell -F ${[find, rename2, nothing].map(literal).join(" ")}`;
+  });
+  const kept = others.map(({ name, freeName }) => `${name} as ${freeName}`).join(", ");
+  const saved = others.map(({ name }) => name).join(", ");
+  return `To bring the saved ${saved} back and keep ${kept}, run: ${[...renames, retry].join("; ")}`;
+}
+function incompleteAdvice(incomplete, { client, socketPath }) {
+  const ends = incomplete.map(
+    (name) => `${quoted(client)} -S ${quoted(socketPath)} kill-session -t ${target(name)}`
+  );
+  return `What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first (${ends.join(" && ")}).`;
+}
+var SESSION_MARK, STARTED_BY, snapshotToken, own, ownTicket, NEVER_ATTACHED, lines, SHELL2, pause, IDLE_LOOKS, wasAttached, quoted, retryCommand, target, literal, otherProblem;
+var init_restore_marks = __esm({
+  "packages/daemon/src/restore-marks.ts"() {
+    "use strict";
+    init_src();
+    init_chrome_front_door();
+    init_errors2();
+    init_lock();
+    SESSION_MARK = "@tmux_ide_restore";
+    STARTED_BY = "TMUX_IDE_RESTORE_START";
+    snapshotToken = (snapshot2) => createHash41("sha256").update(JSON.stringify(snapshot2)).digest("hex").slice(0, 16);
+    own = "";
+    ownTicket = () => own ||= processTicket(process.pid);
+    NEVER_ATTACHED = "#{&&:#{==:#{session_attached},0},#{?session_last_attached,0,1}}";
+    lines = (args) => {
+      try {
+        return runTmux(args).toString().split("\n").filter(Boolean);
+      } catch {
+        return [];
+      }
+    };
+    SHELL2 = /^(zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu)$/u;
+    pause = (ms) => new Promise((resolve48) => setTimeout(resolve48, ms));
+    IDLE_LOOKS = 10;
+    wasAttached = (id2) => lines(["display-message", "-p", "-t", `${id2}:`, NEVER_ATTACHED])[0] !== "1";
+    quoted = (text2) => /^[\w@%+:,./-]+$/u.test(text2) ? text2 : `'${text2.replaceAll("'", "'\\''")}'`;
+    retryCommand = (snapshotPath2, socketPath, resumeAgents) => [
+      "tmux-ide restore",
+      ...snapshotPath2 ? [`--from ${quoted(snapshotPath2)}`] : [],
+      `--socket-path ${quoted(socketPath)}`,
+      ...resumeAgents ? ["--resume-agents"] : []
+    ].join(" ");
+    target = (name) => `'=${name.replaceAll("'", "'\\''")}'`;
+    literal = (text2) => `'${text2.replaceAll("'", "'\\''")}'`;
+    otherProblem = (name) => `session ${name} on this server is not the saved one: something else started it, so the saved one is not back`;
+  }
+});
+
+// packages/daemon/src/restore-server.ts
+import { randomUUID as randomUUID55 } from "node:crypto";
+async function onServer(executable, socket, work) {
+  const release = configureTmuxClientResolver((environment) => ({
+    executable,
+    environment: withBundledTmuxResources(executable, environment),
+    globalArgs: ["-S", socket]
+  }));
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+function sessionNames() {
+  try {
+    return runTmux(["list-sessions", "-F", "#{session_name}"]).toString().split("\n");
+  } catch {
+    return [];
+  }
+}
+function configFaults(output) {
+  return output.split("\n").flatMap((line) => {
+    const unattached = /^destroy-unattached (on|keep-group)$/u.exec(line);
+    if (unattached) return [`destroy-unattached is ${unattached[1]}`];
+    const [, name, command4] = KILLING_HOOK.exec(line) ?? [];
+    return command4 ? [`the hook ${name} runs ${command4}`] : [];
+  });
+}
+function faultsOfNewServer() {
+  try {
+    const output = runTmux(["start-server", ";", ...FAULTS_ARGV]).toString();
+    const command4 = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
+    const faults = configFaults(output);
+    return faults.length || !command4 ? faults : [`its default-command is ${command4}`];
+  } catch {
+    return [];
+  }
+}
+async function endEmptyServer() {
+  for (let tries = 0; tries < 20; tries += 1) {
+    const names = sessionNames().filter(Boolean);
+    if (names.some((name) => !name.startsWith("_tmux-ide"))) return;
+    try {
+      runTmux(["kill-server"]);
+    } catch {
+      return;
+    }
+    await pause2(100);
+  }
+}
+function endHoldSession() {
+  try {
+    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`]);
+  } catch {
+  }
+}
+function startServer(snapshot2, userConfig) {
+  const nonce = randomUUID55();
+  try {
+    runTmux([...userConfig ? [] : ["-f", "/dev/null"], ...HOLD], {
+      env: { ...process.env, [STARTED_BY]: nonce }
+    });
+  } catch (error) {
+    if (!sessionNames().includes(HOLD_SESSION)) throw error;
+  }
+  if (startedHere(nonce)) endConfigSessions(snapshot2);
+}
+async function restoreOnServer(snapshot2, restore3, { userConfig }) {
+  if (!userConfig) await endEmptyServer();
+  try {
+    startServer(snapshot2, userConfig);
+    return await restore3();
+  } finally {
+    endHoldSession();
+    await pause2(1e3);
+  }
+}
+function configNote(faults) {
+  const why = faults.length ? `: ${faults.join("; ")}` : "";
+  return `Your tmux config is not loaded, because with it the new server kept none of your sessions${why}. Correct it before you load it again with \`tmux source-file\`.`;
+}
+async function restoreWithoutConfig(snapshot2, restore3) {
+  const faults = faultsOfNewServer();
+  const outcome = await restoreOnServer(snapshot2, restore3, { userConfig: false });
+  return { outcome, note: hasSessions() ? configNote(faults) : null };
+}
+var HOLD_SESSION, HOLD, pause2, hasSessions, FAULTS_ARGV, KILLING_HOOK;
+var init_restore_server = __esm({
+  "packages/daemon/src/restore-server.ts"() {
+    "use strict";
+    init_src();
+    init_bundled_tmux();
+    init_sessions2();
+    init_restore_marks();
+    HOLD_SESSION = "_tmux-ide-upgrade";
+    HOLD = ["new-session", "-d", "-s", HOLD_SESSION, "sleep", "600"];
+    pause2 = (ms) => new Promise((resolve48) => setTimeout(resolve48, ms));
+    hasSessions = () => sessionNames().some((name) => name && isListableSession(name));
+    FAULTS_ARGV = ["show-options", "-g", ";", "show-hooks", "-g"];
+    KILLING_HOOK = /^(session-created|window-linked|after-new-session|after-new-window|after-split-window)(?:\[\d+\])? .*\b(kill-server|kill-session)\b/u;
+  }
+});
+
+// packages/daemon/src/restore-shape.ts
+function parseListing(listing) {
+  const sessions = /* @__PURE__ */ new Map();
+  const notRestored = /* @__PURE__ */ new Set();
+  for (const line of listing) {
+    if (!line) continue;
+    const [session = "", window2 = "", pane = ""] = line.split("	");
+    if (!session) continue;
+    if (!isListableSession(session)) {
+      if (session !== UPDATER_SESSION) notRestored.add(session);
+      continue;
+    }
+    let windows = sessions.get(session);
+    if (!windows) sessions.set(session, windows = /* @__PURE__ */ new Map());
+    const panes = windows.get(Number(window2)) ?? [];
+    panes.push(Number(pane));
+    windows.set(Number(window2), panes);
+  }
+  return { sessions, notRestored: [...notRestored].sort() };
+}
+function sameShape(snapshot2, listing) {
+  const live = parseListing(listing).sessions;
+  const problems = [];
+  for (const session of snapshot2.sessions) {
+    const windows = live.get(session.name);
+    if (!windows) {
+      problems.push(`session ${session.name} did not come back`);
+      continue;
+    }
+    const got = [...windows.entries()].sort(([a], [b]) => a - b).map(([, panes]) => panes.length);
+    const want = session.windows.map((window2) => window2.panes.length);
+    if (got.join("+") !== want.join("+"))
+      problems.push(
+        `session ${session.name} came back with ${got.join("+")} panes, the snapshot has ${want.join("+")}`
+      );
+  }
+  return problems;
+}
+var COVERAGE_PANE_FORMAT;
+var init_restore_shape = __esm({
+  "packages/daemon/src/restore-shape.ts"() {
+    "use strict";
+    init_chrome_front_door();
+    init_sessions2();
+    COVERAGE_PANE_FORMAT = "#{session_name}	#{window_index}	#{pane_index}";
   }
 });
 
@@ -119582,6 +120049,8 @@ __export(restore_exports, {
   restoreFleet: () => restoreFleet,
   restorePrefs: () => restorePrefs
 });
+import { mkdirSync as mkdirSync39 } from "node:fs";
+import { dirname as dirname56 } from "node:path";
 function buildRestorePlan(snapshot2, liveSessionNames, ideProjects = /* @__PURE__ */ new Map()) {
   const live = new Set(liveSessionNames);
   const actions = [];
@@ -119630,59 +120099,85 @@ function readRestorePrefs() {
 function tmuxCapture(args) {
   return runTmux(args, { encoding: "utf-8" }).toString().trim();
 }
+function reason2(error) {
+  const { cause, message: message2 } = error;
+  return String(cause?.stderr || message2 || error).trim().split("\n")[0];
+}
 function rebuildSession(session, opts) {
-  const { runCommands, resumeAgents } = opts;
-  const resumedTitles = [];
+  const rebuilt = { resumed: [], problems: [] };
   const windows = session.windows;
   if (windows.length === 0) {
-    runTmux(["new-session", "-d", "-s", session.name, "-c", session.cwd]);
-    return resumedTitles;
+    const create = ["new-session", "-d", "-s", session.name, "-c", session.cwd];
+    runTmux(createMarked(create, session.name, opts.token));
+    return rebuilt;
   }
+  const starts = [];
+  let activeId = null;
   windows.forEach((window2, w) => {
     const windowCwd = window2.panes[0]?.cwd || session.cwd;
-    const windowId = w === 0 ? tmuxCapture([
-      "new-session",
-      "-d",
-      "-P",
-      "-F",
-      "#{window_id}",
-      "-s",
-      session.name,
-      "-c",
-      windowCwd
-    ]) : tmuxCapture([
-      "new-window",
-      "-d",
-      "-P",
-      "-F",
-      "#{window_id}",
-      "-t",
-      `${session.name}:`,
-      "-c",
-      windowCwd
-    ]);
-    const paneIds = [tmuxCapture(["display-message", "-p", "-t", windowId, "#{pane_id}"])];
-    for (let p = 1; p < window2.panes.length; p++) {
-      const paneCwd = window2.panes[p].cwd || windowCwd;
-      paneIds.push(
-        tmuxCapture([
-          "split-window",
-          "-d",
-          "-P",
-          "-F",
-          "#{pane_id}",
-          "-t",
-          paneIds[p - 1],
-          "-c",
-          paneCwd
-        ])
+    const open5 = ["-d", "-P", "-F", "#{window_id}"];
+    let windowId;
+    try {
+      windowId = tmuxCapture(
+        w === 0 ? createMarked(
+          ["new-session", ...open5, "-s", session.name, "-c", windowCwd],
+          session.name,
+          opts.token
+        ) : ["new-window", ...open5, "-t", `${session.name}:`, "-c", windowCwd]
       );
+    } catch (error) {
+      if (w === 0) throw error;
+      rebuilt.problems.push(`window ${session.name}:${window2.index} is missing (${reason2(error)})`);
+      return;
     }
-    if (window2.layout) runTmux(["select-layout", "-t", windowId, window2.layout]);
-    if (window2.name) runTmux(["rename-window", "-t", windowId, window2.name]);
-    window2.panes.forEach((pane, p) => {
-      const paneId = paneIds[p];
-      if (!paneId) return;
+    if (window2.active) activeId = windowId;
+    starts.push(...rebuildWindow(session, window2, windowId, windowCwd, opts, rebuilt));
+  });
+  if (activeId) {
+    try {
+      runTmux(["select-window", "-t", activeId]);
+    } catch (error) {
+      rebuilt.problems.push(`session ${session.name} shows another window (${reason2(error)})`);
+    }
+  }
+  for (const start3 of starts) start3();
+  return rebuilt;
+}
+function joinGroup(session, leader, token2) {
+  const rebuilt = { resumed: [], problems: [] };
+  const create = ["new-session", "-d", "-s", session.name, "-t", `=${leader}`];
+  runTmux(createMarked(create, session.name, token2));
+  try {
+    const ids = tmuxCapture(["list-windows", "-t", `=${session.name}`, "-F", "#{window_id}"]);
+    const active3 = ids.split("\n")[session.windows.findIndex((window2) => window2.active)];
+    if (active3) runTmux(["select-window", "-t", `=${session.name}:${active3}`]);
+  } catch (error) {
+    rebuilt.problems.push(`session ${session.name} shows another window (${reason2(error)})`);
+  }
+  return rebuilt;
+}
+function rebuildWindow(session, window2, windowId, windowCwd, { runCommands, resumeAgents, opened }, { resumed, problems }) {
+  const label4 = `window ${session.name}:${window2.index}`;
+  const attempt = (what, step) => {
+    try {
+      step();
+    } catch (error) {
+      problems.push(`${label4} ${what} (${reason2(error)})`);
+    }
+  };
+  const paneIds = [];
+  attempt("misses panes", () => {
+    paneIds.push(tmuxCapture(["display-message", "-p", "-t", windowId, "#{pane_id}"]));
+    for (let p = 1; p < window2.panes.length; p++)
+      paneIds.push(splitAfter(paneIds[p - 1], windowId, window2.panes[p].cwd || windowCwd));
+  });
+  if (window2.layout) attempt("lost its layout", () => selectLayout(windowId, window2.layout));
+  if (window2.name)
+    attempt("lost its name", () => runTmux(["rename-window", "-t", windowId, "--", window2.name]));
+  return window2.panes.flatMap((pane, p) => {
+    const paneId = paneIds[p];
+    if (!paneId) return [];
+    attempt(`lost a title or an agent in pane ${pane.index}`, () => {
       if (pane.title) runTmux(["select-pane", "-t", paneId, "-T", pane.title]);
       if (pane.agentSessionId) {
         runTmux(["set-option", "-p", "-t", paneId, "@agent_session_id", pane.agentSessionId]);
@@ -119690,22 +120185,39 @@ function rebuildSession(session, opts) {
       if (pane.agent) {
         runTmux(["set-option", "-p", "-t", paneId, "@agent_hint", pane.agent]);
       }
-      const resumeCmd = paneResumeCommand(pane, { resumeAgents });
-      if (resumeCmd) {
-        runTmux(["send-keys", "-t", paneId, "-l", "--", resumeCmd]);
-        runTmux(["send-keys", "-t", paneId, "Enter"]);
-        resumedTitles.push(pane.title || paneId);
-      } else if (runCommands && pane.command) {
-        runTmux(["send-keys", "-t", paneId, "-l", "--", pane.command]);
-        runTmux(["send-keys", "-t", paneId, "Enter"]);
-      }
+    });
+    const resumeCmd = paneResumeCommand(pane, { resumeAgents });
+    if (resumeCmd && opened.has(resumeCmd)) return [];
+    if (resumeCmd) opened.add(resumeCmd);
+    const command4 = resumeCmd ?? (runCommands ? pane.command : null);
+    if (!command4) return [];
+    return () => attempt(`did not start ${command4} in pane ${pane.index}`, () => {
+      runTmux(["send-keys", "-t", paneId, "-l", "--", command4]);
+      runTmux(["send-keys", "-t", paneId, "Enter"]);
+      if (resumeCmd) resumed.push(pane.title || paneId);
     });
   });
-  const activeIndex = windows.findIndex((w) => w.active);
-  if (activeIndex >= 0) {
-    runTmux(["select-window", "-t", `${session.name}:${windows[activeIndex].index}`]);
+}
+function splitAfter(paneId, windowId, cwd) {
+  const args = ["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", paneId, "-c", cwd];
+  try {
+    return tmuxCapture(args);
+  } catch {
+    runTmux(["select-layout", "-t", windowId, "tiled"]);
+    return tmuxCapture(args);
   }
-  return resumedTitles;
+}
+function selectLayout(windowId, layout) {
+  try {
+    runTmux(["select-layout", "-t", windowId, layout]);
+  } catch (error) {
+    const text2 = textLayout(layout);
+    if (!text2) {
+      if (!layout.startsWith("{")) throw error;
+      throw new Error("a newer tmux wrote it, and this one can't show the same", { cause: error });
+    }
+    runTmux(["select-layout", "-t", windowId, text2]);
+  }
 }
 function ideBackedProjects() {
   const map = /* @__PURE__ */ new Map();
@@ -119727,15 +120239,72 @@ function liveSessions() {
   }
 }
 async function restore2(options = {}) {
-  const { json: json3 = false, dryRun = false } = options;
-  const outcome = await restoreFleet(options);
+  const { json: json3 = false, dryRun = false, socket } = options;
+  const { outcome, note } = socket ? await pinned(socket, async () => {
+    const kept = await restoreKeeping(options);
+    if (!dryRun) {
+      if (hasSessions()) endHoldSession();
+      compareWithSnapshot(kept.outcome);
+    }
+    return kept;
+  }) : await restoreKeeping(options);
   reportPlan(outcome.plan, outcome.snapshot, { ...outcome, json: json3, dryRun });
-  if (outcome.failed.length) {
-    throw new IdeError(`could not rebuild ${outcome.failed.join(", ")}`, {
-      code: "RESTORE_FAILED",
-      exitCode: 1
-    });
+  if (note) console.error(note);
+  if (!outcome.failed.length) return;
+  const advice2 = socket ? await pinned(socket, async () => repairAdvice(outcome, options)) : [];
+  throw new IdeError(
+    [`could not fully rebuild ${outcome.failed.join(", ")}`, ...advice2].join("\n"),
+    { code: "RESTORE_FAILED", exitCode: 1 }
+  );
+}
+function compareWithSnapshot(outcome) {
+  const { snapshot: snapshot2, failed, others } = outcome;
+  const live = savedSessions(snapshot2);
+  const sessions = snapshot2.sessions.filter(
+    ({ name }) => !others.some((other) => other.name === name) && live.get(name)?.state !== "original"
+  );
+  let listing = [];
+  try {
+    listing = tmuxCapture(["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]).split("\n");
+  } catch {
   }
+  for (const session of sessions) {
+    const [problem] = sameShape({ ...snapshot2, sessions: [session] }, listing);
+    if (!problem) continue;
+    outcome.problems.push(problem);
+    if (!failed.includes(session.name)) failed.push(session.name);
+    outcome.restored = outcome.restored.filter((name) => name !== session.name);
+  }
+}
+function repairAdvice({ failed, others, snapshot: snapshot2 }, { from, socket = "", resumeAgents = false }) {
+  const target2 = {
+    client: resolveTmuxExecutable(),
+    socketPath: socket,
+    retry: retryCommand(from, socket, resumeAgents)
+  };
+  const live = savedSessions(snapshot2);
+  const incomplete = failed.filter(
+    (name) => !others.some((other) => other.name === name) && live.has(name)
+  );
+  return [
+    ...incomplete.length ? [incompleteAdvice(incomplete, target2)] : [],
+    ...others.length ? [othersAdvice(others, target2)] : []
+  ];
+}
+function pinned(socket, work) {
+  mkdirSync39(dirname56(socket), { recursive: true, mode: 448 });
+  return onServer(resolveTmuxExecutable(), socket, work);
+}
+async function restoreKeeping(options) {
+  const startsServer = !options.dryRun && !hasSessions();
+  const fleet = () => restoreFleet(options);
+  const snapshot2 = readSnapshot(options.from);
+  if (!startsServer || !snapshot2?.sessions.length) return { outcome: await fleet(), note: null };
+  const socket = options.socket ?? (process.env.TMUX?.split(",")[0] || ordinaryTargetSocket(process.env));
+  return pinned(socket, async () => {
+    const outcome = await restoreOnServer(snapshot2, fleet, { userConfig: true });
+    return hasSessions() ? { outcome, note: null } : restoreWithoutConfig(snapshot2, fleet);
+  });
 }
 async function restoreFleet({
   json: json3 = false,
@@ -119743,8 +120312,12 @@ async function restoreFleet({
   runCommands = false,
   resumeAgents = false,
   from,
-  snapshotOnly = false,
-  resumeFromConfig = true
+  socket,
+  // A project's own launch can't be sent to a chosen server.
+  snapshotOnly = Boolean(socket),
+  resumeFromConfig = true,
+  checkpoint,
+  finish = Boolean(socket)
 } = {}) {
   const snapshot2 = readSnapshot(from);
   if (!snapshot2) {
@@ -119754,6 +120327,7 @@ async function restoreFleet({
     );
   }
   const resume = resumeAgents || resumeFromConfig && readRestorePrefs().resumeAgents;
+  if (finish && !dryRun) await endUnfinished(snapshot2);
   const plan = buildRestorePlan(
     snapshot2,
     liveSessions(),
@@ -119766,23 +120340,61 @@ async function restoreFleet({
     launched: [],
     resumed: [],
     failed: [],
+    others: [],
+    problems: [],
     resumeAgents: resume
   };
   if (dryRun) return outcome;
   const recordResumed = (session, panes) => {
     if (panes.length) outcome.resumed.push({ session, panes });
   };
+  const leaders = /* @__PURE__ */ new Map();
+  const lead = ({ name, group }) => {
+    if (group && !leaders.has(group)) leaders.set(group, name);
+  };
+  const token2 = snapshotToken(snapshot2);
+  const isOther = (name) => {
+    outcome.failed.push(name);
+    const other = otherSession(name, snapshot2);
+    if (other) outcome.others.push(other);
+    outcome.problems.push(otherProblem(name));
+  };
+  const live = finish ? savedSessions(snapshot2) : null;
+  for (const action of plan.actions) {
+    if (action.kind !== "skip") continue;
+    const state = live?.get(action.session)?.state;
+    if (state === "other") {
+      isOther(action.session);
+      continue;
+    }
+    if (state === "unfinished") {
+      outcome.failed.push(action.session);
+      outcome.problems.push(`session ${action.session} is only partly rebuilt`);
+    }
+    lead(snapshot2.sessions.find((s) => s.name === action.session));
+  }
+  const opened = /* @__PURE__ */ new Set();
   const rebuild = (session) => {
+    let rebuilt;
+    const leader = session.group && leaders.get(session.group);
     try {
-      recordResumed(session.name, rebuildSession(session, { runCommands, resumeAgents: resume }));
-    } catch {
+      rebuilt = leader ? joinGroup(session, leader, token2) : rebuildSession(session, { runCommands, resumeAgents: resume, opened, token: token2 });
+      lead(session);
+    } catch (error) {
+      if (finish && savedSessions(snapshot2).get(session.name)?.state === "other")
+        return isOther(session.name);
       outcome.failed.push(session.name);
+      outcome.problems.push(`session ${session.name} is missing (${reason2(error)})`);
       return;
     }
+    recordResumed(session.name, rebuilt.resumed);
     if (session.adopted) safeAdopt(session);
-    outcome.restored.push(session.name);
+    markSession(session.name, token2, rebuilt.problems.length ? "partial" : "done");
+    outcome.problems.push(...rebuilt.problems);
+    (rebuilt.problems.length ? outcome.failed : outcome.restored).push(session.name);
   };
   for (const action of plan.actions) {
+    await checkpoint?.();
     if (action.kind === "skip") continue;
     if (action.kind === "launch") {
       const ok2 = await launchProject(action.dir, json3);
@@ -119830,8 +120442,8 @@ function safeWatchForApp(name) {
   } catch {
   }
 }
-function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, resumed, resumeAgents, failed }) {
-  const skipped = plan.actions.filter((a) => a.kind === "skip").map((a) => a.session);
+function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, resumed, resumeAgents, failed, problems }) {
+  const skipped = plan.actions.filter((a) => a.kind === "skip" && !failed.includes(a.session)).map((a) => a.session);
   const willLaunch = plan.actions.filter((a) => a.kind === "launch").map((a) => a.session);
   const willRebuild = plan.actions.filter((a) => a.kind === "rebuild").map((a) => a.session.name);
   const resumedPanes = resumed.reduce((n, r) => n + r.panes.length, 0);
@@ -119848,7 +120460,8 @@ function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, 
           resumeAgents,
           resumedPanes,
           resumed,
-          failed
+          failed,
+          problems
         },
         null,
         2
@@ -119885,9 +120498,10 @@ function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, 
     parts.push(`rebuilt ${restored.map((s) => `${s}${resumeSuffix(s)}`).join(", ")}`);
   if (launched.length) parts.push(`launched ${launched.join(", ")}`);
   if (skipped.length) parts.push(`skipped ${skipped.join(", ")} (already running)`);
-  if (failed.length) parts.push(`failed to rebuild ${failed.join(", ")}`);
+  if (failed.length) parts.push(`could not fully rebuild ${failed.join(", ")}`);
   console.log(`Snapshot saved ${snapshot2.savedAt}.`);
   console.log(parts.length ? `Restored: ${parts.join("; ")}` : "Nothing to restore.");
+  for (const problem of problems) console.log(`  ${problem}`);
 }
 var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS;
 var init_restore = __esm({
@@ -119901,6 +120515,11 @@ var init_restore = __esm({
     init_chrome_updater_owner();
     init_statusline();
     init_updater();
+    init_layout();
+    init_restore_marks();
+    init_restore_server();
+    init_restore_shape();
+    init_tmux_client_execution();
     init_snapshot2();
     SAFE_SESSION_ID2 = /^[A-Za-z0-9_-]+$/;
     AGENT_RESUME_COMMANDS = {
@@ -119911,6 +120530,952 @@ var init_restore = __esm({
       copilot: (id2) => `copilot --resume=${id2}`
     };
     DEFAULT_RESTORE_PREFS = { resumeAgents: false };
+  }
+});
+
+// packages/daemon/src/lib/tmux-server-features.ts
+function nativeCommands(probe) {
+  const ask = (command4) => {
+    try {
+      return { output: probe([command4, "-V"]) };
+    } catch (error) {
+      const failure4 = error;
+      return { failure: String(failure4.stderr ?? failure4.message ?? "") };
+    }
+  };
+  const split = ask("tmux-ide-resize-split");
+  const events = ask("tmux-ide-events");
+  const failures = [split.failure, events.failure].filter((text2) => text2 !== void 0);
+  if (failures.some((text2) => /no server running|error connecting/u.test(text2)))
+    return "no-server";
+  const refused3 = (answer, command4) => answer.failure !== void 0 && UNKNOWN(command4).test(answer.failure);
+  if (refused3(split, "tmux-ide-resize-split")) {
+    if (refused3(events, "tmux-ide-events")) return "stock";
+    if (events.output !== void 0) return "older";
+    return "unknown";
+  }
+  if (split.output !== void 0 && events.output !== void 0) {
+    try {
+      return nativeSplitCapability(split.output) ? "full" : "partial";
+    } catch {
+      return "partial";
+    }
+  }
+  return failures.length === 2 ? "unknown" : "partial";
+}
+var UNKNOWN;
+var init_tmux_server_features = __esm({
+  "packages/daemon/src/lib/tmux-server-features.ts"() {
+    "use strict";
+    init_native_split_resize();
+    UNKNOWN = (command4) => new RegExp(`^unknown command: ${command4}$`, "mu");
+  }
+});
+
+// packages/daemon/src/tmux-upgrade/plan.ts
+function coverage(snapshot2, listing) {
+  const live = parseListing(listing);
+  const problems = [];
+  if (live.sessions.size === 0 && live.notRestored.length === 0)
+    problems.push("the server lists no sessions");
+  const saved = new Map(snapshot2.sessions.map((session) => [session.name, session]));
+  for (const [name, windows] of live.sessions) {
+    const session = saved.get(name);
+    if (!session) {
+      problems.push(`session ${name} is not in the snapshot`);
+      continue;
+    }
+    const savedWindows = new Map(session.windows.map((window2) => [window2.index, window2]));
+    for (const [index, panes] of windows) {
+      const window2 = savedWindows.get(index);
+      if (!window2) {
+        problems.push(`window ${name}:${index} is not in the snapshot`);
+        continue;
+      }
+      if (window2.panes.length !== panes.length)
+        problems.push(
+          `window ${name}:${index} has ${panes.length} panes, the snapshot has ${window2.panes.length}`
+        );
+    }
+    for (const window2 of session.windows)
+      if (!windows.has(window2.index))
+        problems.push(`window ${name}:${window2.index} closed after the snapshot`);
+  }
+  for (const session of snapshot2.sessions) {
+    if (!live.sessions.has(session.name)) {
+      problems.push(`session ${session.name} ended after the snapshot`);
+      continue;
+    }
+    for (const window2 of session.windows) {
+      if (!window2.layout)
+        problems.push(`window ${session.name}:${window2.index} has no layout in the snapshot`);
+      for (const pane of window2.panes)
+        if (!pane.cwd)
+          problems.push(
+            `pane ${session.name}:${window2.index}.${pane.index} has no folder in the snapshot`
+          );
+    }
+  }
+  return { ok: problems.length === 0, problems, notRestored: live.notRestored };
+}
+function rehearsalProblems(snapshot2, listing) {
+  const shape = sameShape(snapshot2, listing);
+  if (shape.length) return shape;
+  const layouts = /* @__PURE__ */ new Map();
+  for (const line of listing) {
+    const [session = "", window2 = "", , layout = ""] = line.split("	");
+    const windows = layouts.get(session) ?? /* @__PURE__ */ new Map();
+    layouts.set(session, windows.set(Number(window2), layout));
+  }
+  return snapshot2.sessions.flatMap((session) => {
+    const got = [...layouts.get(session.name) ?? []].sort(([a], [b]) => a - b);
+    return session.windows.flatMap(
+      (window2, at) => layoutGeometry(got[at]?.[1] ?? "") === layoutGeometry(window2.layout) ? [] : [`window ${session.name}:${window2.index} gets another layout`]
+    );
+  });
+}
+function agentTurnState(raw, nowSec) {
+  const state = parseAuthority(raw ?? void 0, nowSec);
+  if (!state) return "unknown";
+  if (state === "idle" || state === "done") {
+    const epoch = Number(raw.slice(raw.lastIndexOf(":") + 1));
+    if (nowSec - epoch > IDLE_STALE_SECONDS) return "unknown";
+  }
+  return state;
+}
+function buildUpgradePlan(input) {
+  const agents = [];
+  const programs = [];
+  const groups = /* @__PURE__ */ new Set();
+  let paneCount = 0;
+  const sessions = input.snapshot.sessions.map((session) => {
+    let panes = 0;
+    const shown = session.group !== void 0 && groups.has(session.group);
+    if (session.group !== void 0) groups.add(session.group);
+    for (const window2 of session.windows)
+      for (const pane of window2.panes) {
+        panes++;
+        if (shown) continue;
+        const target2 = `${session.name}:${window2.index}.${pane.index}`;
+        if (pane.agent) {
+          agents.push({
+            target: target2,
+            agent: pane.agent,
+            cwd: pane.cwd,
+            state: agentTurnState(pane.agentState, input.nowSec),
+            resumes: paneResumeCommand(pane, { resumeAgents: input.resumeAgents }) !== null
+          });
+          continue;
+        }
+        const command4 = pane.command ?? input.shellWork?.get(target2);
+        if (command4 && target2 !== input.selfPane) programs.push({ target: target2, command: command4 });
+      }
+    if (!shown) paneCount += panes;
+    return { name: session.name, windows: session.windows.length, panes };
+  });
+  return {
+    server: input.server,
+    bundled: input.bundled,
+    snapshotPath: input.snapshotPath,
+    savedAt: input.snapshot.savedAt,
+    sessions,
+    paneCount,
+    agents,
+    midTurn: agents.filter(
+      (agent) => agent.target !== input.selfPane && !["idle", "done"].includes(agent.state)
+    ).length,
+    programs,
+    ending: (input.ending ?? []).map((pane) => ({
+      ...pane,
+      command: pane.command ?? input.shellWork?.get(pane.target) ?? null
+    })).filter((pane) => pane.agent || pane.command),
+    notRestored: input.notRestored,
+    resumeAgents: input.resumeAgents
+  };
+}
+function newSince(agreed, now, selfPane) {
+  const other = (before, after, text2) => {
+    const known = new Set(before.map(text2));
+    const left = new Set(after.map(text2));
+    return [
+      ...[...left].filter((line) => !known.has(line)),
+      ...[...known].filter((line) => !left.has(line)).map((line) => `no longer ${line}`)
+    ];
+  };
+  const busy = (plan) => new Set(
+    plan.agents.filter(({ target: target2, state }) => target2 !== selfPane && !["idle", "done"].includes(state)).map(({ target: target2 }) => target2)
+  );
+  const wasBusy = busy(agreed);
+  return [
+    ...other(
+      agreed.sessions,
+      now.sessions,
+      ({ name, windows, panes }) => [`session ${name} with ${plural(windows, "window")}`, plural(panes, "pane")].join(", ")
+    ),
+    ...other(
+      agreed.agents,
+      now.agents,
+      ({ target: target2, agent, resumes }) => `${agent} in ${target2}${resumes ? "" : ", without a saved conversation"}`
+    ),
+    ...other(agreed.programs, now.programs, ({ target: target2, command: command4 }) => `${command4} in ${target2}`),
+    ...other(
+      agreed.ending,
+      now.ending,
+      ({ target: target2, agent, command: command4 }) => `${agent ?? command4} in ${target2}`
+    ),
+    ...other(agreed.notRestored, now.notRestored, (name) => `session ${name}, not restored`),
+    ...[...busy(now)].filter((target2) => !wasBusy.has(target2)).map((target2) => `the agent in ${target2} may be mid-turn now`)
+  ];
+}
+function isOlderTmux(a, b) {
+  const parse3 = (version) => /^(\d+)\.(\d+)([a-z]?)/u.exec(version);
+  const [left, right] = [parse3(a), parse3(b)];
+  if (!left || !right) return false;
+  const byNumber = Number(left[1]) - Number(right[1]) || Number(left[2]) - Number(right[2]);
+  return byNumber ? byNumber < 0 : left[3] < right[3];
+}
+function renderPlan(plan) {
+  const { server } = plan;
+  const lines2 = [
+    `This ends ${plural(plan.sessions.length, "session")} and ${plural(plan.agents.length, "agent")} on ${server.host} (${server.socketPath}).`,
+    `The server runs ${FEATURE_NAMES[server.features]} ${server.version}${server.executable ? ` (${server.executable})` : ""}.`,
+    `tmux-ide's own tmux (${plan.bundled.version}) has every feature. Moving restarts the server.`,
+    ...isOlderTmux(plan.bundled.version, server.version) ? [
+      `${plan.bundled.version} is an older version than ${server.version}: settings in your tmux config that only ${server.version} knows stop working.`
+    ] : [],
+    "",
+    "These sessions close and come back:",
+    ...plan.sessions.map(
+      (session) => `  ${session.name}  ${plural(session.windows, "window")}, ${plural(session.panes, "pane")}`
+    ),
+    "",
+    "Comes back: windows, split layouts, each pane's folder, pane titles.",
+    "Does not come back: running programs, scrollback, shell variables,",
+    "aliases you set by hand, background jobs. Save open files first."
+  ];
+  if (plan.programs.length) {
+    lines2.push("", "These programs stop (tmux-ide can't tell whether one is an agent):");
+    for (const program of plan.programs) lines2.push(`  ${program.target}  ${program.command}`);
+  }
+  if (plan.agents.length) {
+    lines2.push("", `Agents (${plan.agents.length}):`);
+    for (const agent of plan.agents) {
+      const outcome = agent.resumes ? "resumes its conversation" : plan.resumeAgents ? "ends; no saved conversation id" : "ends (--no-resume-agents)";
+      lines2.push(`  ${agent.target}  ${agent.agent}  ${agent.state}  ${agent.cwd}  ${outcome}`);
+    }
+    if (plan.midTurn)
+      lines2.push(
+        plan.midTurn === 1 ? "1 agent is mid-turn. Its current turn will be lost." : `${plan.midTurn} agents may be mid-turn. Their current turns will be lost.`
+      );
+  }
+  if (plan.notRestored.length)
+    lines2.push("", `Also ends, not restored: ${plan.notRestored.join(", ")}`);
+  for (const pane of plan.ending)
+    lines2.push(
+      `  ${pane.target}  ${pane.agent ?? pane.command}  ${pane.cwd}  ends and does not come back`
+    );
+  lines2.push("", `Snapshot saved: ${plan.snapshotPath}`);
+  return lines2.join("\n");
+}
+function atRisk(plan) {
+  return { midTurn: plan.midTurn, programs: plan.programs.length, ending: plan.ending.length };
+}
+function confirmation(input) {
+  if (input.dryRun || input.json && !input.yes) return { kind: "preview" };
+  if (!input.yes) return { kind: "ask" };
+  const { midTurn, programs, ending } = input.risk;
+  if ((midTurn > 0 || programs > 0 || ending > 0) && !input.endRunningAgents) {
+    const parts = [
+      ...midTurn ? [`${plural(midTurn, "agent")} may be mid-turn`] : [],
+      ...programs ? [`${plural(programs, "program")} may be ${programs === 1 ? "an agent" : "agents"}`] : [],
+      ...ending ? [`${plural(ending, "pane")} in sessions that are not restored run something`] : []
+    ];
+    return {
+      kind: "refuse",
+      reason: `${parts.join("; ")}. Pass --yes --end-running-agents to end them, or wait until they are idle. Nothing was stopped.`
+    };
+  }
+  return { kind: "proceed" };
+}
+var REHEARSAL_PANE_FORMAT, IDLE_STALE_SECONDS, plural, FEATURE_NAMES;
+var init_plan = __esm({
+  "packages/daemon/src/tmux-upgrade/plan.ts"() {
+    "use strict";
+    init_restore();
+    init_restore_shape();
+    init_classify();
+    init_layout();
+    REHEARSAL_PANE_FORMAT = `${COVERAGE_PANE_FORMAT}	#{window_layout}`;
+    IDLE_STALE_SECONDS = 60 * 60;
+    plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+    FEATURE_NAMES = {
+      full: "tmux-ide's tmux",
+      stock: "stock tmux",
+      older: "an older tmux-ide tmux",
+      partial: "a tmux with only some tmux-ide commands",
+      unknown: "tmux"
+    };
+  }
+});
+
+// packages/daemon/src/tmux-upgrade/shell-work.ts
+function runs(commandLine) {
+  const [program = "", ...words] = commandLine.trim().split(/\s+/u);
+  const name = baseName(program);
+  if (!SHELL3.test(name)) return null;
+  for (let at = 0; at < words.length; at += 1) {
+    const word = words[at];
+    if (/^(?:--rcfile|--init-file|--init-command|[-+][a-z]*[oO])$/u.test(word)) at += 1;
+    else if (word === "-C" && name.endsWith("fish")) at += 1;
+    else if (/^-[a-zA-Z]*c/u.test(word)) return `${name} -c`;
+    else if (!/^[-+]/u.test(word)) return `${name} ${baseName(word)}`;
+  }
+  return null;
+}
+function shellWork(pid, table2) {
+  if (!table2.some((entry) => entry.pid === pid)) return UNREAD;
+  const family = /* @__PURE__ */ new Set([pid]);
+  for (const id2 of family) {
+    const work = runs(table2.find((entry) => entry.pid === id2)?.command ?? "");
+    if (work) return work;
+    for (const entry of table2) if (entry.ppid === id2) family.add(entry.pid);
+  }
+  return null;
+}
+function shellWorkByPane(panes, table2) {
+  const found = /* @__PURE__ */ new Map();
+  for (const line of panes) {
+    const [target2 = "", dead2, pid] = line.split("	");
+    const work = dead2 === "1" ? null : shellWork(Number(pid), table2);
+    if (work) found.set(target2, work);
+  }
+  return found;
+}
+var SHELL3, baseName, UNREAD, SHELL_WORK_FORMAT;
+var init_shell_work = __esm({
+  "packages/daemon/src/tmux-upgrade/shell-work.ts"() {
+    "use strict";
+    SHELL3 = /^-?(?:zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu)$/u;
+    baseName = (path2) => path2.slice(path2.lastIndexOf("/") + 1);
+    UNREAD = "a shell (what it runs can't be read)";
+    SHELL_WORK_FORMAT = "#{session_name}:#{window_index}.#{pane_index}	#{pane_dead}	#{pane_pid}";
+  }
+});
+
+// packages/daemon/src/tmux-upgrade/io.ts
+var io_exports = {};
+__export(io_exports, {
+  answerIsYes: () => answerIsYes,
+  confirmAt: () => confirmAt,
+  createUpgradeIo: () => createUpgradeIo,
+  endScratchServer: () => endScratchServer,
+  executableFromLsof: () => executableFromLsof,
+  killGuardArgs: () => killGuardArgs,
+  killOutcome: () => killOutcome,
+  newUpgradeDirectory: () => newUpgradeDirectory,
+  ownPaneFrom: () => ownPaneFrom,
+  parseWorkerState: () => parseWorkerState,
+  procExePath: () => procExePath,
+  processExecutable: () => processExecutable,
+  readWorkerResult: () => readWorkerResult,
+  targetSocket: () => targetSocket,
+  writeWorkerResult: () => writeWorkerResult
+});
+import { execFileSync as execFileSync27, spawn as spawn15 } from "node:child_process";
+import {
+  closeSync as closeSync16,
+  fsyncSync as fsyncSync2,
+  mkdirSync as mkdirSync40,
+  mkdtempSync,
+  openSync as openSync16,
+  readFileSync as readFileSync47,
+  readlinkSync as readlinkSync6,
+  realpathSync as realpathSync38,
+  renameSync as renameSync27,
+  rmSync as rmSync10,
+  writeFileSync as writeFileSync34,
+  writeSync as writeSync5
+} from "node:fs";
+import { hostname as hostname3, tmpdir } from "node:os";
+import { dirname as dirname57, join as join75, resolve as resolve41 } from "node:path";
+import { createInterface as createInterface3 } from "node:readline/promises";
+import { z as z157 } from "zod";
+function targetSocket(target2, environment = process.env) {
+  if (target2.socketPath && target2.socketName)
+    throw new IdeError("Pass --socket-path or --socket-name, not both.", {
+      code: "USAGE",
+      exitCode: 2
+    });
+  const directory2 = join75(environment.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid?.() ?? 0}`);
+  if (target2.socketPath) return resolve41(target2.socketPath);
+  if (target2.socketName) return join75(directory2, target2.socketName);
+  const envPath = environment.TMUX_IDE_TMUX_SOCKET_PATH?.trim();
+  if (envPath) return envPath;
+  const envName = environment.TMUX_IDE_TMUX_SOCKET_NAME?.trim();
+  if (envName) return join75(directory2, envName);
+  const inside2 = environment.TMUX?.split(",")[0];
+  if (inside2) return inside2;
+  return join75(directory2, "default");
+}
+function sameFile2(a, b) {
+  try {
+    return realpathSync38(a) === realpathSync38(b);
+  } catch {
+    return a === b;
+  }
+}
+function tmux7(client, socket, args) {
+  return execFileSync27(client, ["-S", socket, ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 1e4,
+    env: withBundledTmuxResources(client, process.env)
+  });
+}
+function stderrOf(error) {
+  const failure4 = error;
+  return String(failure4.stderr ?? failure4.message ?? "");
+}
+function executableFromLsof(output) {
+  const line = output.split("\n").find((entry) => entry.startsWith("n/"));
+  return line ? line.slice(1) : "";
+}
+function procExePath(link3) {
+  return link3.replace(/ \(deleted\)$/u, "");
+}
+function processExecutable(pid) {
+  try {
+    if (process.platform === "linux") return procExePath(readlinkSync6(`/proc/${pid}/exe`));
+    const lsof = executableFromLsof(
+      execFileSync27("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5e3
+      })
+    );
+    if (lsof) return lsof;
+  } catch {
+  }
+  try {
+    const comm = execFileSync27("/bin/ps", ["-o", "comm=", "-p", String(pid)], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3e3
+    }).trim();
+    return comm.startsWith("/") ? comm : "";
+  } catch {
+    return "";
+  }
+}
+function killGuardArgs(server) {
+  const guard = `#{&&:#{==:#{pid},${server.pid}},#{==:#{start_time},${server.startTime}}}`;
+  return ["if-shell", "-F", guard, "kill-server", "display-message -p identity-mismatch"];
+}
+function killOutcome(result2) {
+  if ("stdout" in result2) return result2.stdout.includes("identity-mismatch") ? "mismatch" : "ended";
+  if (NO_SERVER2.test(result2.stderr) || /server exited|lost server/u.test(result2.stderr))
+    return "ended";
+  return { error: result2.stderr.trim() || "tmux refused" };
+}
+function ancestry() {
+  const pids = [];
+  let pid = process.pid;
+  for (let step = 0; step < 64 && pid > 1; step++) {
+    pids.push(pid);
+    try {
+      pid = Number(
+        execFileSync27("/bin/ps", ["-o", "ppid=", "-p", String(pid)], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: 3e3
+        }).trim()
+      );
+    } catch {
+      break;
+    }
+    if (!Number.isInteger(pid)) break;
+  }
+  return pids;
+}
+function ownPaneFrom(ancestors, lines2) {
+  const panes = new Map(
+    lines2.map((line) => {
+      const [pid = "", target2 = ""] = line.split("	");
+      return [Number(pid), target2];
+    })
+  );
+  const mine = ancestors.find((pid) => panes.has(pid));
+  return mine === void 0 ? null : panes.get(mine) ?? null;
+}
+async function confirmAt(question, terminal) {
+  if (!terminal.isTTY) {
+    terminal.print("No terminal to ask in. Pass --yes to go ahead. Nothing was stopped.");
+    return false;
+  }
+  try {
+    return answerIsYes(await terminal.ask(question));
+  } catch {
+    return false;
+  }
+}
+function answerIsYes(answer) {
+  return answer !== null && /^y(es)?$/iu.test(answer.trim());
+}
+function writeDurably(path2, text2) {
+  mkdirSync40(dirname57(path2), { recursive: true, mode: 448 });
+  const temporary = `${path2}.${process.pid}.tmp`;
+  const fd = openSync16(temporary, "w", 384);
+  try {
+    writeSync5(fd, text2);
+    fsyncSync2(fd);
+  } finally {
+    closeSync16(fd);
+  }
+  renameSync27(temporary, path2);
+  try {
+    const dir = openSync16(dirname57(path2), "r");
+    try {
+      fsyncSync2(dir);
+    } finally {
+      closeSync16(dir);
+    }
+  } catch {
+  }
+}
+function newUpgradeDirectory(now = /* @__PURE__ */ new Date()) {
+  const upgrades = join75(resolveRuntimeNamespace().stateHome, "upgrades");
+  mkdirSync40(upgrades, { recursive: true, mode: 448 });
+  for (let at = now.getTime(); ; at += 1) {
+    const directory2 = join75(upgrades, new Date(at).toISOString().replace(/[:.]/gu, "-"));
+    try {
+      mkdirSync40(directory2, { mode: 448 });
+      return directory2;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+  }
+}
+function parseWorkerState(text2) {
+  return WorkerStateSchemaZ.parse(JSON.parse(text2));
+}
+function readWorkerResult(path2) {
+  try {
+    return WorkerResultSchemaZ.parse(JSON.parse(readFileSync47(path2, "utf8")));
+  } catch {
+    return null;
+  }
+}
+function writeWorkerResult(path2, result2) {
+  const { status: status2, message: message2, restored, failed } = result2;
+  const temporary = `${path2}.${process.pid}.tmp`;
+  writeFileSync34(temporary, JSON.stringify({ status: status2, message: message2, restored, failed }) + "\n", {
+    mode: 384
+  });
+  renameSync27(temporary, path2);
+}
+function processAlive4(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+function processesOn(client, socket) {
+  const listing = execFileSync27("/bin/ps", ["-axww", "-o", "pid=,command="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 5e3
+  });
+  return listing.split("\n").flatMap((line) => {
+    const at = line.indexOf(socket);
+    const next = line[at + socket.length];
+    if (at < 0 || !(next === void 0 || /[\s)]/u.test(next))) return [];
+    const pid = Number.parseInt(line, 10);
+    return pid > 0 && sameFile2(processExecutable(pid), client) ? [pid] : [];
+  });
+}
+async function endScratchServer(client, socket) {
+  try {
+    tmux7(client, socket, ["kill-server"]);
+    return;
+  } catch {
+  }
+  try {
+    for (let tries = 0; tries < 20; tries += 1) {
+      const pids = processesOn(client, socket);
+      if (!pids.length) return;
+      for (const pid of pids) {
+        try {
+          process.kill(pid, tries < 10 ? "SIGTERM" : "SIGKILL");
+        } catch {
+        }
+      }
+      await new Promise((resolve48) => setTimeout(resolve48, 100));
+    }
+  } catch {
+  }
+}
+async function withScratchServer(client, prefix, work) {
+  let exitCode = 0;
+  const handlers = Object.keys(SIGNALS).filter((signal) => process.listenerCount(signal) === 0).map((signal) => [signal, () => void (exitCode ||= SIGNALS[signal])]);
+  for (const [signal, handler] of handlers) process.on(signal, handler);
+  const turn = () => new Promise((resolve48) => setTimeout(resolve48, 0));
+  const checkpoint = async () => {
+    await turn();
+    if (exitCode) throw new Error("interrupted");
+  };
+  const folder = mkdtempSync(join75(tmpdir(), prefix));
+  const socket = join75(folder, "s");
+  try {
+    return await work({ folder, socket, checkpoint });
+  } finally {
+    await endScratchServer(client, socket);
+    rmSync10(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await turn();
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+    if (exitCode) process.exit(exitCode);
+  }
+}
+function createUpgradeIo(options) {
+  const socket = targetSocket(options.target);
+  let directory2 = null;
+  const runDirectory = () => directory2 ??= newUpgradeDirectory();
+  const print = (text2) => options.json ? console.error(text2) : console.log(text2);
+  return {
+    host: () => hostname3(),
+    bundled() {
+      let executable;
+      try {
+        executable = resolveBundledTmux();
+      } catch (error) {
+        throw new IdeError(
+          `tmux-ide's own tmux is damaged (${error.message}). Reinstall tmux-ide. Nothing was stopped.`,
+          { code: "BUNDLED_TMUX_INVALID", exitCode: 1 }
+        );
+      }
+      if (!executable) return null;
+      const version = execFileSync27(executable, ["-V"], {
+        encoding: "utf8",
+        timeout: 3e3,
+        env: withBundledTmuxResources(executable, process.env)
+      }).trim().replace(/^tmux\s+/u, "");
+      return { executable, version };
+    },
+    configuredBinary: () => process.env.TMUX_IDE_TMUX_BIN || void 0,
+    identify(client) {
+      let line;
+      try {
+        line = tmux7(client, socket, [
+          "list-sessions",
+          "-F",
+          "#{socket_path}	#{pid}	#{start_time}	#{version}"
+        ]).split("\n")[0] ?? "";
+      } catch (error) {
+        if (NO_SERVER2.test(stderrOf(error))) return null;
+        throw new IdeError(`Could not read the server at ${socket}: ${stderrOf(error).trim()}`, {
+          code: "SERVER_UNREADABLE",
+          exitCode: 1
+        });
+      }
+      const [socketPath = "", pid = "", startTime = "", version = ""] = line.split("	");
+      if (!/^\d+$/u.test(pid) || !/^\d+$/u.test(startTime)) return null;
+      return {
+        socketPath: socketPath || socket,
+        pid: Number(pid),
+        startTime: Number(startTime),
+        version,
+        executable: processExecutable(Number(pid))
+      };
+    },
+    features(client, at) {
+      const probe = (args) => tmux7(client, at, args);
+      const answer = nativeCommands(probe);
+      return answer === "no-server" ? "unknown" : answer;
+    },
+    scratchFeatures: (client) => withScratchServer(client, "tmi-upgrade-", async ({ socket: at }) => {
+      try {
+        tmux7(client, at, ["-f", "/dev/null", "new-session", "-d", "-s", "probe", "sleep", "600"]);
+        const answer = nativeCommands((args) => tmux7(client, at, args));
+        return answer === "no-server" ? "unknown" : answer;
+      } catch {
+        return "unknown";
+      }
+    }),
+    configFaults(client, at) {
+      try {
+        return configFaults(tmux7(client, at, FAULTS_ARGV));
+      } catch {
+        return [];
+      }
+    },
+    lock(at) {
+      let lock;
+      try {
+        lock = takeUpgradeLock(resolveRuntimeNamespace().stateHome, at);
+      } catch (error) {
+        throw new IdeError(
+          `The upgrade's lock could not be written: ${error.message}. Nothing was stopped.`,
+          { code: "UPGRADE_LOCK", exitCode: 1 }
+        );
+      }
+      if ("heldBy" in lock)
+        throw new IdeError(
+          `Another upgrade of this server is running (process ${lock.heldBy}). Nothing was stopped by this one.`,
+          { code: "UPGRADE_RUNNING", exitCode: 1 }
+        );
+      return lock;
+    },
+    endingPanes(client, at) {
+      const table2 = processTable2();
+      return tmux7(client, at, ["list-panes", "-a", "-F", SNAPSHOT_PANE_FORMAT]).split("\n").filter(Boolean).flatMap((line) => {
+        const [
+          session = "",
+          window2 = "",
+          ,
+          ,
+          ,
+          pane = "",
+          cwd = "",
+          cmd = "",
+          pid = "0",
+          ,
+          ,
+          hint = ""
+        ] = line.split("	");
+        if (isListableSession(session) || session.startsWith("_tmux-ide")) return [];
+        const { agent, command: command4 } = resolvePaneCommand(cmd, Number(pid) || 0, hint, table2);
+        return [{ target: `${session}:${window2}.${pane}`, cwd, agent, command: command4 }];
+      });
+    },
+    shellWork(client, at) {
+      const table2 = processTable2();
+      const panes = tmux7(client, at, ["list-panes", "-a", "-F", SHELL_WORK_FORMAT]);
+      return shellWorkByPane(panes.split("\n").filter(Boolean), table2);
+    },
+    listPanes: (client, at) => tmux7(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]).split("\n").filter(Boolean),
+    collect: (client, at) => (
+      // Strict: any tmux error throws, so a partial listing never becomes the snapshot.
+      collectFleetSnapshot({
+        listPanes: () => tmux7(client, at, ["list-panes", "-a", "-F", SNAPSHOT_PANE_FORMAT]),
+        listSessions: () => tmux7(client, at, ["list-sessions", "-F", SNAPSHOT_SESSION_FORMAT]),
+        processTable: processTable2
+      })
+    ),
+    saveSnapshot(snapshot2) {
+      const path2 = join75(runDirectory(), "snapshot.json");
+      writeDurably(path2, JSON.stringify(snapshot2, null, 2) + "\n");
+      return path2;
+    },
+    loadSnapshot: (path2) => readSnapshot(path2),
+    ownPane(client, at) {
+      let lines2;
+      try {
+        lines2 = tmux7(client, at, [
+          "list-panes",
+          "-a",
+          "-F",
+          "#{pane_pid}	#{session_name}:#{window_index}.#{pane_index}"
+        ]).split("\n").filter(Boolean);
+      } catch {
+        return null;
+      }
+      return ownPaneFrom(ancestry(), lines2);
+    },
+    insideTarget(client, at) {
+      const inside2 = process.env.TMUX?.split(",")[0];
+      if (inside2 && sameFile2(inside2, at)) return true;
+      return this.ownPane(client, at) !== null;
+    },
+    confirm: (question) => confirmAt(question, {
+      isTTY: Boolean(process.stdin.isTTY),
+      print,
+      ask: async (text2) => {
+        const prompt = createInterface3({ input: process.stdin, output: process.stdout });
+        try {
+          return await prompt.question(text2);
+        } finally {
+          prompt.close();
+        }
+      }
+    }),
+    startWorker(work) {
+      const folder = runDirectory();
+      const statePath = join75(folder, "worker.json");
+      writeDurably(statePath, JSON.stringify(work, null, 2) + "\n");
+      const log = join75(folder, "log");
+      const resultPath = join75(folder, "result.json");
+      const fd = openSync16(log, "a", 384);
+      let pid;
+      try {
+        const child = spawn15(
+          process.execPath,
+          [options.cliEntry, "servers", "upgrade", "--continue", statePath],
+          // A session of its own and no terminal: a closing pane, a hangup or
+          // Ctrl-C in the foreground does not reach it.
+          { detached: true, stdio: ["ignore", fd, fd], env: process.env }
+        );
+        child.unref();
+        if (!child.pid) throw new Error("the background worker did not start");
+        pid = child.pid;
+      } finally {
+        closeSync16(fd);
+      }
+      return { log, resultPath, pid };
+    },
+    async waitForWorker(handle) {
+      const note = () => print(`
+The restart continues in the background. Log: ${handle.log}`);
+      const onSignal = () => {
+        note();
+        process.exit(130);
+      };
+      process.once("SIGINT", onSignal);
+      process.once("SIGTERM", onSignal);
+      try {
+        const deadline = Date.now() + 10 * 6e4;
+        for (; ; ) {
+          const result2 = readWorkerResult(handle.resultPath);
+          if (result2) return result2;
+          if (!processAlive4(handle.pid) || Date.now() > deadline) {
+            return readWorkerResult(handle.resultPath);
+          }
+          await new Promise((resolve48) => setTimeout(resolve48, 200));
+        }
+      } finally {
+        process.off("SIGINT", onSignal);
+        process.off("SIGTERM", onSignal);
+      }
+    },
+    kill(client, server) {
+      let outcome;
+      try {
+        outcome = killOutcome({ stdout: tmux7(client, server.socketPath, killGuardArgs(server)) });
+      } catch (error) {
+        outcome = killOutcome({ stderr: stderrOf(error) });
+      }
+      if (outcome === "mismatch") throw new Error("another server now answers on that socket");
+      if (typeof outcome === "object") throw new Error(outcome.error);
+    },
+    serverGone(client, at) {
+      const deadline = Date.now() + 5e3;
+      for (; ; ) {
+        try {
+          tmux7(client, at, ["list-sessions", "-F", "#{pid}"]);
+        } catch (error) {
+          if (NO_SERVER2.test(stderrOf(error))) return true;
+        }
+        if (Date.now() > deadline) return false;
+        execFileSync27("/bin/sleep", ["0.1"]);
+      }
+    },
+    async rehearse({ client, snapshotPath: snapshotPath2 }) {
+      const snapshot2 = readSnapshot(snapshotPath2);
+      if (!snapshot2) return ["the snapshot can't be read"];
+      return withScratchServer(
+        client,
+        "tmi-rehearse-",
+        async ({ folder, socket: at, checkpoint }) => {
+          try {
+            const copy = join75(folder, "snapshot.json");
+            const sessions = snapshot2.sessions.map((session) => ({ ...session, adopted: false }));
+            writeFileSync34(copy, JSON.stringify({ ...snapshot2, sessions }), { mode: 384 });
+            tmux7(client, at, [
+              ...["-f", "/dev/null", "new-session", "-d", "-s", HOLD_SESSION, "sleep", "600", ";"],
+              ...["set-option", "-g", "default-shell", "/bin/sh", ";"],
+              ...["set-option", "-g", "default-command", "exec sleep 600"]
+            ]);
+            const outcome = await onServer(
+              client,
+              at,
+              () => restoreFleet({
+                from: copy,
+                snapshotOnly: true,
+                resumeAgents: false,
+                resumeFromConfig: false,
+                checkpoint
+              })
+            );
+            const listing = tmux7(client, at, ["list-panes", "-a", "-F", REHEARSAL_PANE_FORMAT]);
+            return outcome.problems.length ? outcome.problems : rehearsalProblems(snapshot2, listing.split("\n").filter(Boolean));
+          } catch (error) {
+            return [stderrOf(error).trim().split("\n")[0] || "the trial server failed"];
+          }
+        }
+      );
+    },
+    async restore({ client, socket: at, snapshotPath: snapshotPath2, resumeAgents, userConfig }) {
+      const snapshot2 = readSnapshot(snapshotPath2);
+      if (!snapshot2) throw new Error(`the snapshot at ${snapshotPath2} can't be read`);
+      const restore3 = () => restoreFleet({
+        finish: true,
+        from: snapshotPath2,
+        snapshotOnly: true,
+        resumeAgents,
+        resumeFromConfig: false
+      });
+      const { outcome, note } = await onServer(
+        client,
+        at,
+        async () => userConfig ? { outcome: await restoreOnServer(snapshot2, restore3, { userConfig }), note: null } : await restoreWithoutConfig(snapshot2, restore3)
+      );
+      const { restored, failed, others, problems } = outcome;
+      return { restored, failed, others, problems, note };
+    },
+    print,
+    nowSec: () => Math.floor(Date.now() / 1e3)
+  };
+}
+var processTable2, NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ, SIGNALS;
+var init_io = __esm({
+  "packages/daemon/src/tmux-upgrade/io.ts"() {
+    "use strict";
+    init_restore();
+    init_restore_server();
+    init_snapshot2();
+    init_process_tree();
+    init_sessions2();
+    init_bundled_tmux();
+    init_errors2();
+    init_runtime_namespace();
+    init_tmux_server_features();
+    init_restore_shape();
+    init_plan();
+    init_lock();
+    init_shell_work();
+    processTable2 = () => readProcessTable({ timeout: 5e3, maxBuffer: 64 * 1024 * 1024 });
+    NO_SERVER2 = /no server running|error connecting|failed to connect|connection refused/u;
+    ServerIdentitySchemaZ = z157.object({
+      host: z157.string(),
+      socketPath: z157.string().min(1),
+      pid: z157.number().int().positive(),
+      startTime: z157.number().int().nonnegative(),
+      version: z157.string(),
+      executable: z157.string(),
+      features: z157.enum(["full", "stock", "older", "partial", "unknown"])
+    }).strict();
+    WorkerStateSchemaZ = z157.object({
+      server: ServerIdentitySchemaZ,
+      client: z157.string().min(1),
+      snapshotPath: z157.string().min(1),
+      resumeAgents: z157.boolean()
+    }).strict();
+    WorkerResultSchemaZ = z157.object({
+      status: z157.enum([
+        "already-full",
+        "preview",
+        "declined",
+        "refused",
+        "handed-off",
+        "upgraded",
+        "failed"
+      ]),
+      message: z157.string(),
+      restored: z157.array(z157.string()).optional(),
+      failed: z157.array(z157.string()).optional()
+    });
+    SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
   }
 });
 
@@ -119960,45 +121525,6 @@ var init_ls = __esm({
   }
 });
 
-// packages/daemon/src/lib/tmux-server-features.ts
-function nativeCommands(probe) {
-  const ask = (command4) => {
-    try {
-      return { output: probe([command4, "-V"]) };
-    } catch (error) {
-      const failure4 = error;
-      return { failure: String(failure4.stderr ?? failure4.message ?? "") };
-    }
-  };
-  const split = ask("tmux-ide-resize-split");
-  const events = ask("tmux-ide-events");
-  const failures = [split.failure, events.failure].filter((text2) => text2 !== void 0);
-  if (failures.some((text2) => /no server running|error connecting/u.test(text2)))
-    return "no-server";
-  const refused3 = (answer, command4) => answer.failure !== void 0 && UNKNOWN(command4).test(answer.failure);
-  if (refused3(split, "tmux-ide-resize-split")) {
-    if (refused3(events, "tmux-ide-events")) return "stock";
-    if (events.output !== void 0) return "older";
-    return "unknown";
-  }
-  if (split.output !== void 0 && events.output !== void 0) {
-    try {
-      return nativeSplitCapability(split.output) ? "full" : "partial";
-    } catch {
-      return "partial";
-    }
-  }
-  return failures.length === 2 ? "unknown" : "partial";
-}
-var UNKNOWN;
-var init_tmux_server_features = __esm({
-  "packages/daemon/src/lib/tmux-server-features.ts"() {
-    "use strict";
-    init_native_split_resize();
-    UNKNOWN = (command4) => new RegExp(`^unknown command: ${command4}$`, "mu");
-  }
-});
-
 // packages/daemon/src/lib/skill-sync.ts
 var skill_sync_exports = {};
 __export(skill_sync_exports, {
@@ -120013,24 +121539,24 @@ __export(skill_sync_exports, {
   syncSkill: () => syncSkill,
   versionMarker: () => versionMarker
 });
-import { existsSync as existsSync46, mkdirSync as mkdirSync38, readFileSync as readFileSync47, writeFileSync as writeFileSync33 } from "node:fs";
-import { dirname as dirname55, join as join74 } from "node:path";
+import { existsSync as existsSync46, mkdirSync as mkdirSync41, readFileSync as readFileSync48, writeFileSync as writeFileSync35 } from "node:fs";
+import { dirname as dirname58, join as join76 } from "node:path";
 import { fileURLToPath as fileURLToPath13 } from "node:url";
 function claudeDir() {
   return resolveRuntimeNamespace().claudeDir;
 }
 function skillTargetDir() {
-  return runtimeOwnedPath(join74(claudeDir(), "skills", "tmux-ide"));
+  return runtimeOwnedPath(join76(claudeDir(), "skills", "tmux-ide"));
 }
 function skillTargetFile() {
-  return join74(skillTargetDir(), "SKILL.md");
+  return join76(skillTargetDir(), "SKILL.md");
 }
 function defaultSkillSource() {
-  const here = dirname55(fileURLToPath13(import.meta.url));
+  const here = dirname58(fileURLToPath13(import.meta.url));
   const candidates = [
-    join74(here, "../skill/SKILL.md"),
+    join76(here, "../skill/SKILL.md"),
     // bundled bin/cli.js → repo root
-    join74(here, "../../../../skill/SKILL.md")
+    join76(here, "../../../../skill/SKILL.md")
     // dev src/lib → repo root
   ];
   return candidates.find((c) => existsSync46(c)) ?? candidates[0];
@@ -120047,10 +121573,10 @@ function rewriteVersionMarker(content, version) {
   return content.replace(VERSION_MARKER_RE, versionMarker(version));
 }
 function installedSkillVersion(dir = skillTargetDir()) {
-  const file = join74(dir, "SKILL.md");
+  const file = join76(dir, "SKILL.md");
   if (!existsSync46(file)) return null;
   try {
-    return parseSkillVersion(readFileSync47(file, "utf-8"));
+    return parseSkillVersion(readFileSync48(file, "utf-8"));
   } catch {
     return null;
   }
@@ -120061,17 +121587,17 @@ function syncSkill({
 } = {}) {
   if (resolveRuntimeNamespace().development)
     throw new Error("Automatic skill sync is disabled in development instances");
-  const rendered = rewriteVersionMarker(readFileSync47(source, "utf-8"), version);
+  const rendered = rewriteVersionMarker(readFileSync48(source, "utf-8"), version);
   const dir = skillTargetDir();
-  const target = join74(dir, "SKILL.md");
-  const existing = existsSync46(target) ? readFileSync47(target, "utf-8") : null;
+  const target2 = join76(dir, "SKILL.md");
+  const existing = existsSync46(target2) ? readFileSync48(target2, "utf-8") : null;
   if (existing === rendered) {
-    return { action: "unchanged", path: target, to: version };
+    return { action: "unchanged", path: target2, to: version };
   }
-  mkdirSync38(dir, { recursive: true });
-  writeFileSync33(target, rendered, "utf-8");
-  if (existing === null) return { action: "installed", path: target, to: version };
-  return { action: "updated", path: target, from: parseSkillVersion(existing), to: version };
+  mkdirSync41(dir, { recursive: true });
+  writeFileSync35(target2, rendered, "utf-8");
+  if (existing === null) return { action: "installed", path: target2, to: version };
+  return { action: "updated", path: target2, from: parseSkillVersion(existing), to: version };
 }
 var VERSION_MARKER_RE;
 var init_skill_sync = __esm({
@@ -120104,10 +121630,10 @@ __export(doctor_exports, {
   tmuxServerSocketRow: () => tmuxServerSocketRow,
   workspaceConfigRow: () => workspaceConfigRow
 });
-import { execSync as execSync3, execFileSync as execFileSync25 } from "node:child_process";
-import { accessSync as accessSync13, constants as constants25, existsSync as existsSync47, mkdtempSync, realpathSync as realpathSync37, rmSync as rmSync9 } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter as delimiter7, resolve as resolve41, dirname as dirname56, join as join75 } from "node:path";
+import { execSync as execSync3, execFileSync as execFileSync28 } from "node:child_process";
+import { accessSync as accessSync13, constants as constants25, existsSync as existsSync47, mkdtempSync as mkdtempSync2, realpathSync as realpathSync39, rmSync as rmSync11 } from "node:fs";
+import { tmpdir as tmpdir2 } from "node:os";
+import { delimiter as delimiter7, resolve as resolve42, dirname as dirname59, join as join77 } from "node:path";
 import { fileURLToPath as fileURLToPath14 } from "node:url";
 function agentIntegrationRows(agents) {
   return presentAgents(agents).map((agent) => {
@@ -120184,8 +121710,8 @@ function claudeLoginRow(report3) {
 async function chatAgentRows(options) {
   const { env } = options;
   const dir = options.dir ?? claudeAgentDir(env);
-  const install = options.install ?? ((target) => installClaudeAgent({ dir: target, env }));
-  const probe = options.probe ?? ((launch2) => probeClaudeAgent(launch2, { cwd: tmpdir() }));
+  const install = options.install ?? ((target2) => installClaudeAgent({ dir: target2, env }));
+  const probe = options.probe ?? ((launch2) => probeClaudeAgent(launch2, { cwd: tmpdir2() }));
   const before = resolveClaudeAgentCommand({ dir });
   const current = before.source === "shared" && before.version === CLAUDE_AGENT_VERSION;
   const installed = options.fix && !current ? await install(dir) : null;
@@ -120348,10 +121874,10 @@ function snapshotRow(snapshot2, liveSessions2, nowMs, serverStartMs = null) {
 function firstOnPath(name) {
   for (const directory2 of (process.env.PATH ?? "").split(delimiter7)) {
     if (!directory2) continue;
-    const candidate = join75(directory2, name);
+    const candidate = join77(directory2, name);
     try {
       accessSync13(candidate, constants25.X_OK);
-      return realpathSync37(candidate);
+      return realpathSync39(candidate);
     } catch {
     }
   }
@@ -120360,7 +121886,7 @@ function firstOnPath(name) {
 function safeBundledTmux() {
   try {
     const bundled = resolveBundledTmux();
-    return bundled ? realpathSync37(bundled) : null;
+    return bundled ? realpathSync39(bundled) : null;
   } catch {
     return null;
   }
@@ -120384,7 +121910,7 @@ function liveServerStartMs() {
   try {
     const server = doctorTmuxServer();
     const seconds = Number(
-      execFileSync25(resolveTmuxExecutable(), [...server, "display-message", "-p", "#{start_time}"], {
+      execFileSync28(resolveTmuxExecutable(), [...server, "display-message", "-p", "#{start_time}"], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
         timeout: 3e3
@@ -120398,7 +121924,7 @@ function liveServerStartMs() {
 function liveListableSessions() {
   try {
     const server = doctorTmuxServer();
-    return execFileSync25(
+    return execFileSync28(
       resolveTmuxExecutable(),
       [...server, "list-sessions", "-F", "#{session_name}"],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3e3 }
@@ -120409,7 +121935,7 @@ function liveListableSessions() {
   }
 }
 function runTmuxFeatureProbes(executable) {
-  const run = (prefix) => (args) => execFileSync25(executable, [...prefix, ...args], {
+  const run = (prefix) => (args) => execFileSync28(executable, [...prefix, ...args], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 3e3
@@ -120422,14 +121948,14 @@ function runTmuxFeatureProbes(executable) {
     let scratch = null;
     return (args) => {
       scratch ??= (() => {
-        const dir = mkdtempSync(join75(tmpdir(), "tmi-doctor-"));
-        const prefix = ["-S", join75(dir, "s"), "-f", "/dev/null"];
+        const dir = mkdtempSync2(join77(tmpdir2(), "tmi-doctor-"));
+        const prefix = ["-S", join77(dir, "s"), "-f", "/dev/null"];
         cleanups.push(() => {
           try {
             run(prefix)(["kill-server"]);
           } catch {
           }
-          rmSync9(dir, { recursive: true, force: true });
+          rmSync11(dir, { recursive: true, force: true });
         });
         run(prefix)(["new-session", "-d", "-s", "probe"]);
         return { dir, prefix };
@@ -120444,12 +121970,12 @@ function runTmuxFeatureProbes(executable) {
   }
 }
 function tmuxServerSocketRow(environment, uid) {
-  const defaultDirectory = join75("/tmp", `tmux-${String(uid)}`);
+  const defaultDirectory = join77("/tmp", `tmux-${String(uid)}`);
   const explicitPath = environment[TMUX_SOCKET_PATH_ENV];
   const explicitName = environment.TMUX_IDE_TMUX_SOCKET_NAME;
-  const daemonSocket = explicitPath ? explicitPath : join75(defaultDirectory, explicitName ? explicitName : "default");
+  const daemonSocket = explicitPath ? explicitPath : join77(defaultDirectory, explicitName ? explicitName : "default");
   const insideTmux = /^(.*),[0-9]+,[0-9]+$/u.exec(environment.TMUX ?? "")?.[1];
-  const shellSocket = insideTmux ?? join75(environment.TMUX_TMPDIR || "/tmp", `tmux-${String(uid)}`, "default");
+  const shellSocket = insideTmux ?? join77(environment.TMUX_TMPDIR || "/tmp", `tmux-${String(uid)}`, "default");
   const same8 = (left, right) => left.replace(/^\/private\/tmp\//u, "/tmp/") === right.replace(/^\/private\/tmp\//u, "/tmp/");
   if (explicitPath || explicitName || same8(shellSocket, daemonSocket))
     return {
@@ -120510,7 +122036,7 @@ async function doctor({
   checks.push(
     check("tmux version \u2265 3.7", () => {
       const executable = resolveTmuxExecutable();
-      const version = execFileSync25(executable, ["-V"], { encoding: "utf8", timeout: 3e3 }).trim();
+      const version = execFileSync28(executable, ["-V"], { encoding: "utf8", timeout: 3e3 }).trim();
       requireSupportedTmuxVersion(version);
       return `${version} (${executable})`;
     })
@@ -120537,15 +122063,15 @@ async function doctor({
       { optional: true }
     )
   );
-  checks.push(await workspaceConfigRow(resolve41(".")));
+  checks.push(await workspaceConfigRow(resolve42(".")));
   checks.push(
     check(
       "TUI surfaces (cockpit / widgets)",
       () => {
-        const here = dirname56(fileURLToPath14(import.meta.url));
+        const here = dirname59(fileURLToPath14(import.meta.url));
         const checkoutEntry = [
-          resolve41(here, "../packages/daemon/src/tui/team/index.tsx"),
-          resolve41(here, "tui/team/index.tsx")
+          resolve42(here, "../packages/daemon/src/tui/team/index.tsx"),
+          resolve42(here, "tui/team/index.tsx")
         ].find(existsSync47);
         const binary = findCompiledTui();
         if (checkoutEntry && hasDevelopmentTuiSource(checkoutEntry) && isBunAvailable()) {
@@ -120589,9 +122115,9 @@ async function doctor({
     (() => {
       const settingsPath = claudeSettingsPath();
       const fileExists2 = existsSync47(settingsPath);
-      let probe = fileExists2 ? settingsPath : dirname56(settingsPath);
+      let probe = fileExists2 ? settingsPath : dirname59(settingsPath);
       while (!existsSync47(probe)) {
-        const parent = dirname56(probe);
+        const parent = dirname59(probe);
         if (parent === probe) break;
         probe = parent;
       }
@@ -120759,8 +122285,8 @@ async function createSshDaemonRelay(options) {
   const requests = /* @__PURE__ */ new Set();
   let disposed = false, starting = false, listenerClosed = false, pending = 0, admitted = 0;
   let finish;
-  const closed = new Promise((resolve47) => {
-    finish = resolve47;
+  const closed = new Promise((resolve48) => {
+    finish = resolve48;
   });
   const maybeClosed = () => {
     if (disposed && listenerClosed && sockets.size === 0 && pending === 0 && requests.size === 0)
@@ -120815,7 +122341,7 @@ async function createSshDaemonRelay(options) {
   const authenticate = async (lease) => {
     const timer = setTimeout(() => lease.controller.abort(), probeTimeout);
     try {
-      const actual = await new Promise((resolve47, reject4) => {
+      const actual = await new Promise((resolve48, reject4) => {
         const req = ownRequest(
           lease,
           request(
@@ -120844,7 +122370,7 @@ async function createSshDaemonRelay(options) {
                 try {
                   if (response3.statusCode !== 200 || !response3.complete || response3.headers.connection === "close")
                     throw refused2();
-                  resolve47(
+                  resolve48(
                     DaemonIdentitySchema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")))
                   );
                 } catch {
@@ -120858,7 +122384,7 @@ async function createSshDaemonRelay(options) {
         req.end();
       });
       if (!sameIdentity(actual, expected)) throw new IdentityMismatch();
-      await new Promise((resolve47) => setImmediate(resolve47));
+      await new Promise((resolve48) => setImmediate(resolve48));
       if (lease.retired || lease.controller.signal.aborted || !lease.agent.socket || lease.agent.socket.destroyed || lease.agent.socket.readableLength !== 0)
         throw refused2();
     } finally {
@@ -121007,12 +122533,12 @@ async function createSshDaemonRelay(options) {
             return;
           }
           const accepted = headers(upstream.headers, true);
-          const lines = Object.entries(accepted).flatMap(
+          const lines2 = Object.entries(accepted).flatMap(
             ([name, value]) => (Array.isArray(value) ? value : [value]).filter((v) => v !== void 0).map((v) => `${name}: ${v}\r
 `)
           );
           client.write(`HTTP/1.1 101 Switching Protocols\r
-${lines.join("")}\r
+${lines2.join("")}\r
 `);
           if (upstreamHead.length) client.write(upstreamHead);
           if (head4.length) socket.write(head4);
@@ -121032,13 +122558,13 @@ ${lines.join("")}\r
     throw refused2();
   }
   try {
-    await new Promise((resolve47, reject4) => {
+    await new Promise((resolve48, reject4) => {
       const cancelled = () => done(refused2());
       const done = (error) => {
         options.signal?.removeEventListener("abort", cancelled);
         server.removeListener("error", done);
         if (error) reject4(error);
-        else resolve47();
+        else resolve48();
       };
       server.once("error", done);
       options.signal?.addEventListener("abort", cancelled, { once: true });
@@ -121107,9 +122633,9 @@ __export(ssh_daemon_transport_exports, {
   openSshDaemonTransport: () => openSshDaemonTransport,
   probeSshDaemonIdentity: () => probeSshDaemonIdentity
 });
-import { spawn as spawn15 } from "node:child_process";
+import { spawn as spawn16 } from "node:child_process";
 import { createServer as createServer5 } from "node:net";
-import { z as z156 } from "zod";
+import { z as z158 } from "zod";
 function failure3(message2, code2 = "unavailable") {
   return new SshConnectionError(message2, code2);
 }
@@ -121140,7 +122666,7 @@ function stop2(child) {
 }
 async function allocatePort() {
   const server = createServer5();
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     server.once("error", reject4);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
@@ -121149,7 +122675,7 @@ async function allocatePort() {
         reject4(failure3("could not allocate local port"));
         return;
       }
-      server.close((error) => error ? reject4(error) : resolve47(address.port));
+      server.close((error) => error ? reject4(error) : resolve48(address.port));
     });
   });
 }
@@ -121160,13 +122686,13 @@ async function boundedJson3(response3) {
   }
   const reader = response3.body.getReader();
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   try {
     for (; ; ) {
       const next = await reader.read();
       if (next.done) break;
-      size += next.value.byteLength;
-      if (size > 32 * 1024) throw failure3("identity response exceeded limit");
+      size2 += next.value.byteLength;
+      if (size2 > 32 * 1024) throw failure3("identity response exceeded limit");
       chunks.push(next.value);
     }
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
@@ -121194,16 +122720,16 @@ async function probeSshDaemonIdentity(baseUrl, daemon, signal, request3 = fetch)
   return parsed.success && parsed.data.status === "ok" && matches(parsed.data.daemon);
 }
 function cancellable(work, signal) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const abort = () => reject4(failure3("cancelled or timed out"));
     signal.addEventListener("abort", abort, { once: true });
-    work.then(resolve47, reject4).finally(() => signal.removeEventListener("abort", abort));
+    work.then(resolve48, reject4).finally(() => signal.removeEventListener("abort", abort));
     if (signal.aborted) abort();
   });
 }
 function discover(child, signal) {
   const sshFailure = observeSshFailure(child);
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const chunks = [];
     let bytes2 = 0;
     let settled = false;
@@ -121215,7 +122741,7 @@ function discover(child, signal) {
       if (error) {
         stop2(child);
         reject4(error);
-      } else resolve47(daemon);
+      } else resolve48(daemon);
     };
     const abort = () => finish(failure3("cancelled or timed out"));
     child.stdout?.on("data", (chunk) => {
@@ -121263,11 +122789,11 @@ function discover(child, signal) {
   });
 }
 function delay4(signal) {
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     const done = () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", done);
-      resolve47();
+      resolve48();
     };
     const timer = setTimeout(done, 50);
     signal.addEventListener("abort", done, { once: true });
@@ -121342,14 +122868,14 @@ async function openSshDaemonTransport(options, dependencies = defaults3) {
     child.stdout?.resume();
     const sshFailure = observeSshFailure(child);
     child.once("exit", dispose2);
-    const tunnelClosed = new Promise((resolve47) => {
+    const tunnelClosed = new Promise((resolve48) => {
       child.once("close", () => {
         dispose2();
-        resolve47();
+        resolve48();
       });
       child.once("error", () => {
         dispose2();
-        resolve47();
+        resolve48();
       });
     });
     relay = await (dependencies.relay ?? createSshDaemonRelay)({
@@ -121390,16 +122916,16 @@ var init_ssh_daemon_transport = __esm({
     init_remote_tmux_command();
     init_ssh_daemon_relay();
     init_src2();
-    RemoteDaemonHandshakeSchema = z156.object({
-      version: z156.literal(1),
+    RemoteDaemonHandshakeSchema = z158.object({
+      version: z158.literal(1),
       daemon: CanonicalDaemonInfoSchema.strict().extend({
-        bindHostname: z156.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
-        authToken: z156.string().min(1).max(4096)
+        bindHostname: z158.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
+        authToken: z158.string().min(1).max(4096)
       })
     }).strict();
-    RemoteDaemonHandshakeFailureSchema = z156.strictObject({
-      version: z156.literal(1),
-      error: z156.strictObject({ code: z156.enum(["daemon-missing", "incompatible", "unavailable"]) })
+    RemoteDaemonHandshakeFailureSchema = z158.strictObject({
+      version: z158.literal(1),
+      error: z158.strictObject({ code: z158.enum(["daemon-missing", "incompatible", "unavailable"]) })
     });
     SshConnectionError = class extends Error {
       constructor(message2, code2 = "unavailable") {
@@ -121413,7 +122939,7 @@ var init_ssh_daemon_transport = __esm({
     };
     stoppedChildren = /* @__PURE__ */ new WeakSet();
     defaults3 = {
-      spawn: (args) => spawn15("ssh", args, { stdio: ["ignore", "pipe", "pipe"] }),
+      spawn: (args) => spawn16("ssh", args, { stdio: ["ignore", "pipe", "pipe"] }),
       allocatePort,
       probe: probeSshDaemonIdentity
     };
@@ -121482,703 +123008,6 @@ var init_remote_daemon_info = __esm({
   }
 });
 
-// packages/daemon/src/tmux-upgrade/plan.ts
-function parseListing(listing) {
-  const sessions = /* @__PURE__ */ new Map();
-  const notRestored = /* @__PURE__ */ new Set();
-  for (const line of listing) {
-    if (!line) continue;
-    const [session = "", window2 = "", pane = ""] = line.split("	");
-    if (!session) continue;
-    if (!isListableSession(session)) {
-      if (session !== UPDATER_SESSION) notRestored.add(session);
-      continue;
-    }
-    let windows = sessions.get(session);
-    if (!windows) sessions.set(session, windows = /* @__PURE__ */ new Map());
-    const panes = windows.get(Number(window2)) ?? [];
-    panes.push(Number(pane));
-    windows.set(Number(window2), panes);
-  }
-  return { sessions, notRestored: [...notRestored].sort() };
-}
-function coverage(snapshot2, listing) {
-  const live = parseListing(listing);
-  const problems = [];
-  if (live.sessions.size === 0 && live.notRestored.length === 0)
-    problems.push("the server lists no sessions");
-  const saved = new Map(snapshot2.sessions.map((session) => [session.name, session]));
-  for (const [name, windows] of live.sessions) {
-    const session = saved.get(name);
-    if (!session) {
-      problems.push(`session ${name} is not in the snapshot`);
-      continue;
-    }
-    const savedWindows = new Map(session.windows.map((window2) => [window2.index, window2]));
-    for (const [index, panes] of windows) {
-      const window2 = savedWindows.get(index);
-      if (!window2) {
-        problems.push(`window ${name}:${index} is not in the snapshot`);
-        continue;
-      }
-      if (window2.panes.length !== panes.length)
-        problems.push(
-          `window ${name}:${index} has ${panes.length} panes, the snapshot has ${window2.panes.length}`
-        );
-    }
-    for (const window2 of session.windows)
-      if (!windows.has(window2.index))
-        problems.push(`window ${name}:${window2.index} closed after the snapshot`);
-  }
-  for (const session of snapshot2.sessions) {
-    if (!live.sessions.has(session.name)) {
-      problems.push(`session ${session.name} ended after the snapshot`);
-      continue;
-    }
-    for (const window2 of session.windows) {
-      if (!window2.layout)
-        problems.push(`window ${session.name}:${window2.index} has no layout in the snapshot`);
-      for (const pane of window2.panes)
-        if (!pane.cwd)
-          problems.push(
-            `pane ${session.name}:${window2.index}.${pane.index} has no folder in the snapshot`
-          );
-    }
-  }
-  return { ok: problems.length === 0, problems, notRestored: live.notRestored };
-}
-function sameShape(snapshot2, listing) {
-  const live = parseListing(listing).sessions;
-  const problems = [];
-  for (const session of snapshot2.sessions) {
-    const windows = live.get(session.name);
-    if (!windows) {
-      problems.push(`session ${session.name} did not come back`);
-      continue;
-    }
-    const got = [...windows.entries()].sort(([a], [b]) => a - b).map(([, panes]) => panes.length);
-    const want = session.windows.map((window2) => window2.panes.length);
-    if (got.join("+") !== want.join("+"))
-      problems.push(
-        `session ${session.name} came back with ${got.join("+")} panes, the snapshot has ${want.join("+")}`
-      );
-  }
-  return problems;
-}
-function agentTurnState(raw, nowSec) {
-  const state = parseAuthority(raw ?? void 0, nowSec);
-  if (!state) return "unknown";
-  if (state === "idle" || state === "done") {
-    const epoch = Number(raw.slice(raw.lastIndexOf(":") + 1));
-    if (nowSec - epoch > IDLE_STALE_SECONDS) return "unknown";
-  }
-  return state;
-}
-function buildUpgradePlan(input) {
-  const agents = [];
-  const programs = [];
-  let paneCount = 0;
-  const sessions = input.snapshot.sessions.map((session) => {
-    let panes = 0;
-    for (const window2 of session.windows)
-      for (const pane of window2.panes) {
-        panes++;
-        const target = `${session.name}:${window2.index}.${pane.index}`;
-        if (pane.agent) {
-          agents.push({
-            target,
-            agent: pane.agent,
-            cwd: pane.cwd,
-            state: agentTurnState(pane.agentState, input.nowSec),
-            resumes: paneResumeCommand(pane, { resumeAgents: input.resumeAgents }) !== null
-          });
-        } else if (pane.command && target !== input.selfPane)
-          programs.push({ target, command: pane.command });
-      }
-    paneCount += panes;
-    return { name: session.name, windows: session.windows.length, panes };
-  });
-  return {
-    server: input.server,
-    bundled: input.bundled,
-    snapshotPath: input.snapshotPath,
-    savedAt: input.snapshot.savedAt,
-    sessions,
-    paneCount,
-    agents,
-    midTurn: agents.filter(
-      (agent) => agent.target !== input.selfPane && !["idle", "done"].includes(agent.state)
-    ).length,
-    programs,
-    ending: (input.ending ?? []).filter((pane) => pane.agent || pane.command),
-    notRestored: input.notRestored,
-    resumeAgents: input.resumeAgents
-  };
-}
-function renderPlan(plan) {
-  const { server } = plan;
-  const lines = [
-    `This ends ${plural(plan.sessions.length, "session")} and ${plural(plan.agents.length, "agent")} on ${server.host} (${server.socketPath}).`,
-    `The server runs ${FEATURE_NAMES[server.features]} ${server.version}${server.executable ? ` (${server.executable})` : ""}.`,
-    `tmux-ide's own tmux (${plan.bundled.version}) has every feature. Moving restarts the server.`,
-    "",
-    "These sessions close and come back:",
-    ...plan.sessions.map(
-      (session) => `  ${session.name}  ${plural(session.windows, "window")}, ${plural(session.panes, "pane")}`
-    ),
-    "",
-    "Comes back: windows, split layouts, each pane's folder, pane titles.",
-    "Does not come back: running programs, scrollback, shell variables,",
-    "aliases you set by hand, background jobs. Save open files first."
-  ];
-  if (plan.programs.length) {
-    lines.push("", "These programs stop (tmux-ide can't tell whether one is an agent):");
-    for (const program of plan.programs) lines.push(`  ${program.target}  ${program.command}`);
-  }
-  if (plan.agents.length) {
-    lines.push("", `Agents (${plan.agents.length}):`);
-    for (const agent of plan.agents) {
-      const outcome = agent.resumes ? "resumes its conversation" : plan.resumeAgents ? "ends; no saved conversation id" : "ends (--no-resume-agents)";
-      lines.push(`  ${agent.target}  ${agent.agent}  ${agent.state}  ${agent.cwd}  ${outcome}`);
-    }
-    if (plan.midTurn)
-      lines.push(
-        plan.midTurn === 1 ? "1 agent is mid-turn. Its current turn will be lost." : `${plan.midTurn} agents may be mid-turn. Their current turns will be lost.`
-      );
-  }
-  if (plan.notRestored.length)
-    lines.push("", `Also ends, not restored: ${plan.notRestored.join(", ")}`);
-  for (const pane of plan.ending)
-    lines.push(
-      `  ${pane.target}  ${pane.agent ?? pane.command}  ${pane.cwd}  ends and does not come back`
-    );
-  lines.push("", `Snapshot saved: ${plan.snapshotPath}`);
-  return lines.join("\n");
-}
-function atRisk(plan) {
-  return { midTurn: plan.midTurn, programs: plan.programs.length, ending: plan.ending.length };
-}
-function confirmation(input) {
-  if (input.dryRun || input.json && !input.yes) return { kind: "preview" };
-  if (!input.yes) return { kind: "ask" };
-  const { midTurn, programs, ending } = input.risk;
-  if ((midTurn > 0 || programs > 0 || ending > 0) && !input.endRunningAgents) {
-    const parts = [
-      ...midTurn ? [`${plural(midTurn, "agent")} may be mid-turn`] : [],
-      ...programs ? [`${plural(programs, "program")} may be ${programs === 1 ? "an agent" : "agents"}`] : [],
-      ...ending ? [`${plural(ending, "pane")} in sessions that are not restored run something`] : []
-    ];
-    return {
-      kind: "refuse",
-      reason: `${parts.join("; ")}. Pass --yes --end-running-agents to end them, or wait until they are idle. Nothing was stopped.`
-    };
-  }
-  return { kind: "proceed" };
-}
-var COVERAGE_PANE_FORMAT, IDLE_STALE_SECONDS, plural, FEATURE_NAMES;
-var init_plan = __esm({
-  "packages/daemon/src/tmux-upgrade/plan.ts"() {
-    "use strict";
-    init_restore();
-    init_classify();
-    init_sessions2();
-    init_chrome_front_door();
-    COVERAGE_PANE_FORMAT = "#{session_name}	#{window_index}	#{pane_index}";
-    IDLE_STALE_SECONDS = 60 * 60;
-    plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-    FEATURE_NAMES = {
-      full: "tmux-ide's tmux",
-      stock: "stock tmux",
-      older: "an older tmux-ide tmux",
-      partial: "a tmux with only some tmux-ide commands",
-      unknown: "tmux"
-    };
-  }
-});
-
-// packages/daemon/src/tmux-upgrade/io.ts
-import { execFileSync as execFileSync26, spawn as spawn16 } from "node:child_process";
-import {
-  closeSync as closeSync16,
-  fsyncSync as fsyncSync2,
-  mkdirSync as mkdirSync39,
-  mkdtempSync as mkdtempSync2,
-  openSync as openSync16,
-  readFileSync as readFileSync48,
-  readlinkSync as readlinkSync6,
-  realpathSync as realpathSync38,
-  renameSync as renameSync27,
-  rmSync as rmSync10,
-  writeFileSync as writeFileSync34,
-  writeSync as writeSync5
-} from "node:fs";
-import { hostname as hostname3, tmpdir as tmpdir2 } from "node:os";
-import { dirname as dirname57, join as join76 } from "node:path";
-import { createInterface as createInterface3 } from "node:readline/promises";
-import { z as z157 } from "zod";
-function targetSocket(target, environment = process.env) {
-  if (target.socketPath && target.socketName)
-    throw new IdeError("Pass --socket-path or --socket-name, not both.", {
-      code: "USAGE",
-      exitCode: 2
-    });
-  const directory2 = join76(environment.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid?.() ?? 0}`);
-  if (target.socketPath) return target.socketPath;
-  if (target.socketName) return join76(directory2, target.socketName);
-  const envPath = environment.TMUX_IDE_TMUX_SOCKET_PATH?.trim();
-  if (envPath) return envPath;
-  const envName = environment.TMUX_IDE_TMUX_SOCKET_NAME?.trim();
-  if (envName) return join76(directory2, envName);
-  const inside2 = environment.TMUX?.split(",")[0];
-  if (inside2) return inside2;
-  return join76(directory2, "default");
-}
-function sameFile2(a, b) {
-  try {
-    return realpathSync38(a) === realpathSync38(b);
-  } catch {
-    return a === b;
-  }
-}
-function tmux7(client, socket, args) {
-  return execFileSync26(client, ["-S", socket, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 1e4,
-    env: withBundledTmuxResources(client, process.env)
-  });
-}
-function stderrOf(error) {
-  const failure4 = error;
-  return String(failure4.stderr ?? failure4.message ?? "");
-}
-function executableFromLsof(output) {
-  const line = output.split("\n").find((entry) => entry.startsWith("n/"));
-  return line ? line.slice(1) : "";
-}
-function procExePath(link3) {
-  return link3.replace(/ \(deleted\)$/u, "");
-}
-function processExecutable(pid) {
-  try {
-    if (process.platform === "linux") return procExePath(readlinkSync6(`/proc/${pid}/exe`));
-    const lsof = executableFromLsof(
-      execFileSync26("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 5e3
-      })
-    );
-    if (lsof) return lsof;
-  } catch {
-  }
-  try {
-    const comm = execFileSync26("/bin/ps", ["-o", "comm=", "-p", String(pid)], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 3e3
-    }).trim();
-    return comm.startsWith("/") ? comm : "";
-  } catch {
-    return "";
-  }
-}
-function killGuardArgs(server) {
-  const guard = `#{&&:#{==:#{pid},${server.pid}},#{==:#{start_time},${server.startTime}}}`;
-  return ["if-shell", "-F", guard, "kill-server", "display-message -p identity-mismatch"];
-}
-function killOutcome(result2) {
-  if ("stdout" in result2) return result2.stdout.includes("identity-mismatch") ? "mismatch" : "ended";
-  if (NO_SERVER2.test(result2.stderr) || /server exited|lost server/u.test(result2.stderr))
-    return "ended";
-  return { error: result2.stderr.trim() || "tmux refused" };
-}
-function ancestry() {
-  const pids = [];
-  let pid = process.pid;
-  for (let step = 0; step < 64 && pid > 1; step++) {
-    pids.push(pid);
-    try {
-      pid = Number(
-        execFileSync26("/bin/ps", ["-o", "ppid=", "-p", String(pid)], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          timeout: 3e3
-        }).trim()
-      );
-    } catch {
-      break;
-    }
-    if (!Number.isInteger(pid)) break;
-  }
-  return pids;
-}
-function ownPaneFrom(ancestors, lines) {
-  const panes = new Map(
-    lines.map((line) => {
-      const [pid = "", target = ""] = line.split("	");
-      return [Number(pid), target];
-    })
-  );
-  const mine = ancestors.find((pid) => panes.has(pid));
-  return mine === void 0 ? null : panes.get(mine) ?? null;
-}
-async function confirmAt(question, terminal) {
-  if (!terminal.isTTY) {
-    terminal.print("No terminal to ask in. Pass --yes to go ahead. Nothing was stopped.");
-    return false;
-  }
-  try {
-    return answerIsYes(await terminal.ask(question));
-  } catch {
-    return false;
-  }
-}
-function answerIsYes(answer) {
-  return answer !== null && /^y(es)?$/iu.test(answer.trim());
-}
-function writeDurably(path2, text2) {
-  mkdirSync39(dirname57(path2), { recursive: true, mode: 448 });
-  const fd = openSync16(path2, "wx", 384);
-  try {
-    writeSync5(fd, text2);
-    fsyncSync2(fd);
-  } finally {
-    closeSync16(fd);
-  }
-  try {
-    const dir = openSync16(dirname57(path2), "r");
-    try {
-      fsyncSync2(dir);
-    } finally {
-      closeSync16(dir);
-    }
-  } catch {
-  }
-}
-function newUpgradeDirectory(now = /* @__PURE__ */ new Date()) {
-  const stamp = now.toISOString().replace(/[:.]/gu, "-");
-  return join76(resolveRuntimeNamespace().stateHome, "upgrades", stamp);
-}
-function parseWorkerState(text2) {
-  return WorkerStateSchemaZ.parse(JSON.parse(text2));
-}
-function readWorkerResult(path2) {
-  try {
-    return WorkerResultSchemaZ.parse(JSON.parse(readFileSync48(path2, "utf8")));
-  } catch {
-    return null;
-  }
-}
-function writeWorkerResult(path2, result2) {
-  const { status: status2, message: message2, restored, failed } = result2;
-  const temporary = `${path2}.${process.pid}.tmp`;
-  writeFileSync34(temporary, JSON.stringify({ status: status2, message: message2, restored, failed }) + "\n", {
-    mode: 384
-  });
-  renameSync27(temporary, path2);
-}
-function processAlive4(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-}
-function createUpgradeIo(options) {
-  const socket = targetSocket(options.target);
-  let directory2 = null;
-  const runDirectory = () => directory2 ??= newUpgradeDirectory();
-  const print = (text2) => options.json ? console.error(text2) : console.log(text2);
-  return {
-    host: () => hostname3(),
-    bundled() {
-      let executable;
-      try {
-        executable = resolveBundledTmux();
-      } catch (error) {
-        throw new IdeError(
-          `tmux-ide's own tmux is damaged (${error.message}). Reinstall tmux-ide. Nothing was stopped.`,
-          { code: "BUNDLED_TMUX_INVALID", exitCode: 1 }
-        );
-      }
-      if (!executable) return null;
-      const version = execFileSync26(executable, ["-V"], {
-        encoding: "utf8",
-        timeout: 3e3,
-        env: withBundledTmuxResources(executable, process.env)
-      }).trim().replace(/^tmux\s+/u, "");
-      return { executable, version };
-    },
-    configuredBinary: () => process.env.TMUX_IDE_TMUX_BIN || void 0,
-    identify(client) {
-      let line;
-      try {
-        line = tmux7(client, socket, [
-          "list-sessions",
-          "-F",
-          "#{socket_path}	#{pid}	#{start_time}	#{version}"
-        ]).split("\n")[0] ?? "";
-      } catch (error) {
-        if (NO_SERVER2.test(stderrOf(error))) return null;
-        throw new IdeError(`Could not read the server at ${socket}: ${stderrOf(error).trim()}`, {
-          code: "SERVER_UNREADABLE",
-          exitCode: 1
-        });
-      }
-      const [socketPath = "", pid = "", startTime = "", version = ""] = line.split("	");
-      if (!/^\d+$/u.test(pid) || !/^\d+$/u.test(startTime)) return null;
-      return {
-        socketPath: socketPath || socket,
-        pid: Number(pid),
-        startTime: Number(startTime),
-        version,
-        executable: processExecutable(Number(pid))
-      };
-    },
-    features(client, at) {
-      const probe = (args) => tmux7(client, at, args);
-      const answer = nativeCommands(probe);
-      return answer === "no-server" ? "unknown" : answer;
-    },
-    scratchFeatures(client) {
-      const scratch = mkdtempSync2(join76(tmpdir2(), "tmi-upgrade-"));
-      const at = join76(scratch, "s");
-      const run = (args) => execFileSync26(client, ["-S", at, "-f", "/dev/null", ...args], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 5e3,
-        env: withBundledTmuxResources(client, process.env)
-      });
-      try {
-        run(["new-session", "-d", "-s", "probe"]);
-        const answer = nativeCommands(run);
-        return answer === "no-server" ? "unknown" : answer;
-      } catch {
-        return "unknown";
-      } finally {
-        try {
-          run(["kill-server"]);
-        } catch {
-        }
-        rmSync10(scratch, { recursive: true, force: true });
-      }
-    },
-    endingPanes(client, at) {
-      const table2 = readProcessTable();
-      return tmux7(client, at, ["list-panes", "-a", "-F", SNAPSHOT_PANE_FORMAT]).split("\n").filter(Boolean).flatMap((line) => {
-        const [
-          session = "",
-          window2 = "",
-          ,
-          ,
-          ,
-          pane = "",
-          cwd = "",
-          cmd = "",
-          pid = "0",
-          ,
-          ,
-          hint = ""
-        ] = line.split("	");
-        if (isListableSession(session) || session.startsWith("_tmux-ide")) return [];
-        const { agent, command: command4 } = resolvePaneCommand(cmd, Number(pid) || 0, hint, table2);
-        return [{ target: `${session}:${window2}.${pane}`, cwd, agent, command: command4 }];
-      });
-    },
-    listPanes: (client, at) => tmux7(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]).split("\n").filter(Boolean),
-    collect: (client, at) => (
-      // Strict: any tmux error throws, so a partial listing never becomes the snapshot.
-      collectFleetSnapshot({
-        listPanes: () => tmux7(client, at, ["list-panes", "-a", "-F", SNAPSHOT_PANE_FORMAT]),
-        listSessions: () => tmux7(client, at, ["list-sessions", "-F", SNAPSHOT_SESSION_FORMAT]),
-        processTable: () => readProcessTable()
-      })
-    ),
-    saveSnapshot(snapshot2) {
-      const path2 = join76(runDirectory(), "snapshot.json");
-      writeDurably(path2, JSON.stringify(snapshot2, null, 2) + "\n");
-      return path2;
-    },
-    loadSnapshot: (path2) => readSnapshot(path2),
-    ownPane(client, at) {
-      let lines;
-      try {
-        lines = tmux7(client, at, [
-          "list-panes",
-          "-a",
-          "-F",
-          "#{pane_pid}	#{session_name}:#{window_index}.#{pane_index}"
-        ]).split("\n").filter(Boolean);
-      } catch {
-        return null;
-      }
-      return ownPaneFrom(ancestry(), lines);
-    },
-    insideTarget(client, at) {
-      const inside2 = process.env.TMUX?.split(",")[0];
-      if (inside2 && sameFile2(inside2, at)) return true;
-      return this.ownPane(client, at) !== null;
-    },
-    confirm: (question) => confirmAt(question, {
-      isTTY: Boolean(process.stdin.isTTY),
-      print,
-      ask: async (text2) => {
-        const prompt = createInterface3({ input: process.stdin, output: process.stdout });
-        try {
-          return await prompt.question(text2);
-        } finally {
-          prompt.close();
-        }
-      }
-    }),
-    startWorker(work) {
-      const folder = runDirectory();
-      const statePath = join76(folder, "worker.json");
-      writeDurably(statePath, JSON.stringify(work, null, 2) + "\n");
-      const log = join76(folder, "log");
-      const resultPath = join76(folder, "result.json");
-      const fd = openSync16(log, "a", 384);
-      let pid;
-      try {
-        const child = spawn16(
-          process.execPath,
-          [options.cliEntry, "servers", "upgrade", "--continue", statePath],
-          // A session of its own and no terminal: a closing pane, a hangup or
-          // Ctrl-C in the foreground does not reach it.
-          { detached: true, stdio: ["ignore", fd, fd], env: process.env }
-        );
-        child.unref();
-        if (!child.pid) throw new Error("the background worker did not start");
-        pid = child.pid;
-      } finally {
-        closeSync16(fd);
-      }
-      return { log, resultPath, pid };
-    },
-    async waitForWorker(handle) {
-      const note = () => print(`
-The restart continues in the background. Log: ${handle.log}`);
-      const onSignal = () => {
-        note();
-        process.exit(130);
-      };
-      process.once("SIGINT", onSignal);
-      process.once("SIGTERM", onSignal);
-      try {
-        const deadline = Date.now() + 10 * 6e4;
-        for (; ; ) {
-          const result2 = readWorkerResult(handle.resultPath);
-          if (result2) return result2;
-          if (!processAlive4(handle.pid) || Date.now() > deadline) {
-            return readWorkerResult(handle.resultPath);
-          }
-          await new Promise((resolve47) => setTimeout(resolve47, 200));
-        }
-      } finally {
-        process.off("SIGINT", onSignal);
-        process.off("SIGTERM", onSignal);
-      }
-    },
-    kill(client, server) {
-      let outcome;
-      try {
-        outcome = killOutcome({ stdout: tmux7(client, server.socketPath, killGuardArgs(server)) });
-      } catch (error) {
-        outcome = killOutcome({ stderr: stderrOf(error) });
-      }
-      if (outcome === "mismatch") throw new Error("another server now answers on that socket");
-      if (typeof outcome === "object") throw new Error(outcome.error);
-    },
-    serverGone(client, at) {
-      const deadline = Date.now() + 5e3;
-      for (; ; ) {
-        try {
-          tmux7(client, at, ["list-sessions", "-F", "#{pid}"]);
-        } catch (error) {
-          if (NO_SERVER2.test(stderrOf(error))) return true;
-        }
-        if (Date.now() > deadline) return false;
-        execFileSync26("/bin/sleep", ["0.1"]);
-      }
-    },
-    async restore({ client, socket: at, snapshotPath: snapshotPath2, resumeAgents }) {
-      const environment = withBundledTmuxResources(client, process.env);
-      const release = configureTmuxClientResolver(() => ({
-        executable: client,
-        environment,
-        globalArgs: ["-S", at]
-      }));
-      try {
-        tmux7(client, at, ["new-session", "-d", "-s", UPGRADE_HOLD_SESSION]);
-        const outcome = await restoreFleet({
-          from: snapshotPath2,
-          snapshotOnly: true,
-          resumeAgents,
-          resumeFromConfig: false
-        });
-        return { restored: outcome.restored, failed: outcome.failed };
-      } finally {
-        release();
-        try {
-          tmux7(client, at, ["kill-session", "-t", `=${UPGRADE_HOLD_SESSION}`]);
-        } catch {
-        }
-      }
-    },
-    print,
-    nowSec: () => Math.floor(Date.now() / 1e3)
-  };
-}
-var UPGRADE_HOLD_SESSION, NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ;
-var init_io = __esm({
-  "packages/daemon/src/tmux-upgrade/io.ts"() {
-    "use strict";
-    init_src();
-    init_restore();
-    init_snapshot2();
-    init_process_tree();
-    init_sessions2();
-    init_bundled_tmux();
-    init_errors2();
-    init_runtime_namespace();
-    init_tmux_server_features();
-    init_plan();
-    UPGRADE_HOLD_SESSION = "_tmux-ide-upgrade";
-    NO_SERVER2 = /no server running|error connecting|failed to connect|connection refused/u;
-    ServerIdentitySchemaZ = z157.object({
-      host: z157.string(),
-      socketPath: z157.string().min(1),
-      pid: z157.number().int().positive(),
-      startTime: z157.number().int().nonnegative(),
-      version: z157.string(),
-      executable: z157.string(),
-      features: z157.enum(["full", "stock", "older", "partial", "unknown"])
-    }).strict();
-    WorkerStateSchemaZ = z157.object({
-      server: ServerIdentitySchemaZ,
-      client: z157.string().min(1),
-      snapshotPath: z157.string().min(1),
-      resumeAgents: z157.boolean()
-    }).strict();
-    WorkerResultSchemaZ = z157.object({
-      status: z157.enum([
-        "already-full",
-        "preview",
-        "declined",
-        "refused",
-        "handed-off",
-        "upgraded",
-        "failed"
-      ]),
-      message: z157.string(),
-      restored: z157.array(z157.string()).optional(),
-      failed: z157.array(z157.string()).optional()
-    });
-  }
-});
-
 // packages/daemon/src/tmux-upgrade/run.ts
 function pinnedSnapshot(io, client, socket) {
   const snapshot2 = io.collect(client, socket);
@@ -122229,25 +123058,57 @@ async function upgradeServer(io, options) {
       status: "already-full",
       message: `${server.host} (${server.socketPath}) already runs tmux-ide's own tmux.`
     };
-  const scratch = io.scratchFeatures(client);
+  const faults = io.configFaults(client, facts.socketPath);
+  if (faults.length)
+    throw nothingChanged(
+      `Your tmux settings would end every session on the new server: ${faults.join("; ")}. Take that out of your tmux config and out of the running server (\`tmux set -gu OPTION\`, \`tmux set-hook -gu HOOK\`), then try again.`,
+      "CONFIG_ENDS_SESSIONS"
+    );
+  const scratch = await io.scratchFeatures(client);
   if (scratch !== "full")
     throw nothingChanged(
       `A scratch server from the bundled tmux reports "${scratch}", not full features.`,
       "BUNDLE_NOT_FULL"
     );
-  for (let attempt = 0; ; attempt++) {
-    const pinned = pinnedSnapshot(io, client, server.socketPath);
-    const plan = buildUpgradePlan({
+  const lock = options.dryRun || options.json && !options.yes ? null : io.lock(facts.socketPath);
+  try {
+    return await askAndStart(io, options, { server, bundled, lock });
+  } finally {
+    lock?.release();
+  }
+}
+async function askAndStart(io, options, {
+  server,
+  bundled,
+  lock
+}) {
+  const client = bundled.executable;
+  const { resumeAgents } = options;
+  const selfPane = io.ownPane(client, server.socketPath);
+  const look = () => {
+    const { snapshot: snapshot2, path: path2, notRestored } = pinnedSnapshot(io, client, server.socketPath);
+    return buildUpgradePlan({
       server,
       bundled,
-      snapshot: pinned.snapshot,
-      snapshotPath: pinned.path,
-      notRestored: pinned.notRestored,
+      snapshot: snapshot2,
+      snapshotPath: path2,
+      notRestored,
       ending: io.endingPanes(client, server.socketPath),
-      selfPane: io.ownPane(client, server.socketPath),
-      resumeAgents: options.resumeAgents,
+      shellWork: io.shellWork(client, server.socketPath),
+      selfPane,
+      resumeAgents,
       nowSec: io.nowSec()
     });
+  };
+  let plan = look();
+  for (let attempt = 0; ; attempt++) {
+    const { snapshotPath: snapshotPath2 } = plan;
+    const missing = await io.rehearse({ client, snapshotPath: snapshotPath2 });
+    if (missing.length)
+      throw nothingChanged(
+        `${rehearsalFailure(bundled.version, missing)} This server (tmux ${server.version}) keeps running as it is.`,
+        "REBUILD_REHEARSAL"
+      );
     const decision = confirmation({ ...options, risk: atRisk(plan) });
     if (decision.kind === "preview") return { status: "preview", message: renderPlan(plan), plan };
     if (decision.kind === "refuse") {
@@ -122259,27 +123120,24 @@ async function upgradeServer(io, options) {
       if (!await io.confirm("Restart the server and restore? [y/N] "))
         return { status: "declined", message: "Nothing was stopped.", plan };
     }
-    if (!coverage(pinned.snapshot, io.listPanes(client, server.socketPath)).ok) {
+    const now = look();
+    const changes = options.yes && options.endRunningAgents ? [] : newSince(plan, now, selfPane);
+    plan = now;
+    if (changes.length) {
       if (attempt >= 2)
         throw nothingChanged(
           "The server keeps changing; try again in a moment.",
           "SERVER_CHANGING"
         );
-      io.print("The server changed since the snapshot. Taking a new one.");
+      io.print(`The server changed since the snapshot: ${changes.join("; ")}. Taking a new one.`);
       continue;
     }
-    const work = {
-      server,
-      client,
-      snapshotPath: pinned.path,
-      resumeAgents: options.resumeAgents
-    };
-    io.print(
-      `Snapshot saved: ${pinned.path}
-If the sessions do not come back, run: ${retryCommand(pinned.path, options.resumeAgents)}`
-    );
+    const retry = retryCommand(snapshotPath2, server.socketPath, resumeAgents);
+    io.print(`Snapshot saved: ${snapshotPath2}
+If the sessions do not come back, run: ${retry}`);
     const inside2 = io.insideTarget(client, server.socketPath);
-    const worker = io.startWorker(work);
+    const worker = io.startWorker({ server, client, snapshotPath: snapshotPath2, resumeAgents });
+    lock?.share(worker.pid);
     io.print(`The restart runs in the background. Log: ${worker.log}`);
     if (inside2)
       return {
@@ -122291,7 +123149,7 @@ If the sessions do not come back, run: ${retryCommand(pinned.path, options.resum
     if (!result2)
       return {
         status: "failed",
-        message: `The background restart did not report back. Read ${worker.log}. If the sessions are missing, run: ${retryCommand(pinned.path, options.resumeAgents)}`,
+        message: `The background restart did not report back. Read ${worker.log}. If the sessions are missing, run: ${retry}`,
         plan
       };
     return { ...result2, plan };
@@ -122304,6 +123162,9 @@ async function finishUpgrade(io, work) {
       status: "failed",
       message: "The server changed since the prompt. Nothing was stopped."
     };
+  const missing = await io.rehearse({ client: work.client, snapshotPath: work.snapshotPath });
+  if (missing.length)
+    return { status: "failed", message: `${rehearsalFailure("", missing)} Nothing was stopped.` };
   const snapshot2 = io.loadSnapshot(work.snapshotPath);
   if (!snapshot2 || !coverage(snapshot2, io.listPanes(work.client, work.server.socketPath)).ok)
     return {
@@ -122314,7 +123175,9 @@ async function finishUpgrade(io, work) {
 }
 async function stopAndRestore(io, work, snapshot2) {
   const { server, client, snapshotPath: snapshotPath2, resumeAgents } = work;
-  const retry = `Snapshot: ${snapshotPath2}. Retry with: ${retryCommand(snapshotPath2, resumeAgents)}`;
+  const line = retryCommand(snapshotPath2, server.socketPath, resumeAgents);
+  const retry = `Snapshot: ${snapshotPath2}. Retry with: ${line}`;
+  io.beforeKill?.();
   try {
     io.kill(client, server);
   } catch (error) {
@@ -122332,56 +123195,115 @@ async function stopAndRestore(io, work, snapshot2) {
       };
     io.print(`Another server (pid ${now.pid}) now answers on the socket; restoring into it.`);
   }
-  const input = { socket: server.socketPath, snapshotPath: snapshotPath2, resumeAgents };
-  let outcome;
-  try {
-    outcome = await io.restore({ ...input, client });
-  } catch (error) {
-    if (!server.executable)
-      return {
-        status: "failed",
-        message: `tmux-ide's tmux could not start a server (${error.message}). ${retry}`
-      };
+  const compare = () => {
+    let listing = [];
     try {
-      outcome = await io.restore({ ...input, client: server.executable });
-    } catch (fallback) {
-      return {
-        status: "failed",
-        message: `Neither tmux could start a server (${fallback.message}). ${retry}`
-      };
+      listing = io.listPanes(client, server.socketPath);
+    } catch {
     }
+    return sameShape(snapshot2, listing);
+  };
+  const names = snapshot2.sessions.map(({ name }) => name);
+  const absent = () => names.filter((name) => shape.includes(`session ${name} did not come back`));
+  let startError = null;
+  let outcome = { restored: [], failed: [], problems: [] };
+  let others = [];
+  let shape = [];
+  const rebuild = async (executable, userConfig) => {
+    try {
+      const again = await io.restore({
+        socket: server.socketPath,
+        snapshotPath: snapshotPath2,
+        resumeAgents,
+        client: executable,
+        userConfig
+      });
+      const failed = outcome.failed.filter((name) => !again.restored.includes(name));
+      outcome = {
+        restored: [.../* @__PURE__ */ new Set([...outcome.restored, ...again.restored])],
+        failed: [.../* @__PURE__ */ new Set([...failed, ...again.failed])],
+        problems: [.../* @__PURE__ */ new Set([...outcome.problems, ...again.problems])],
+        note: again.note
+      };
+      others = again.others ?? [];
+      return true;
+    } catch (error) {
+      startError = error.message;
+      return false;
+    } finally {
+      shape = compare();
+    }
+  };
+  const nothing = () => names.length > 0 && absent().length === names.length;
+  const started = await rebuild(client, true);
+  if (started && absent().length) await rebuild(client, true);
+  if (!started || nothing()) await rebuild(client, false);
+  let oldTmux = "";
+  if (nothing() && server.executable) {
+    oldTmux = server.executable;
+    await rebuild(oldTmux, true);
+    if (nothing()) await rebuild(oldTmux, false);
+  }
+  if (nothing()) {
+    const why = [.../* @__PURE__ */ new Set([...startError ? [startError] : [], ...outcome.problems])];
     return {
       status: "failed",
-      message: `tmux-ide's tmux could not start a server (${error.message}); your sessions were restored on ${server.executable} instead. ${retry}`,
-      ...outcome
+      message: `No session came back${why.length ? ` (${why.join("; ")})` : ""}. ${retry}`,
+      restored: [],
+      failed: names
     };
   }
-  const features = io.features(client, server.socketPath);
-  const shape = sameShape(snapshot2, io.listPanes(client, server.socketPath));
+  const missing = absent();
+  const isOther = (name) => others.some((other) => other.name === name);
+  const incomplete = outcome.failed.filter((name) => !missing.includes(name));
+  const restored = outcome.restored.filter((name) => !missing.includes(name) && !isOther(name));
+  const features = oldTmux ? null : io.features(client, server.socketPath);
   const problems = [
-    ...outcome.failed.map((name) => `session ${name} failed to rebuild`),
-    ...shape.filter((line) => !outcome.failed.some((name) => line.includes(` ${name} `))),
-    ...features === "full" ? [] : [`the new server reports "${features}", not full features`]
+    ...outcome.problems.filter(
+      (line2) => incomplete.some(
+        (name) => line2.startsWith(`session ${name} `) || line2.startsWith(`window ${name}:`)
+      )
+    ),
+    ...shape.filter((line2) => !incomplete.some((name) => line2.startsWith(`session ${name} `))),
+    ...features === null || features === "full" ? [] : [`the new server reports "${features}", not full features`]
   ];
-  if (problems.length)
-    return { status: "failed", message: `${problems.join("; ")}. ${retry}`, ...outcome };
-  io.print(
-    `Restored ${outcome.restored.length} sessions. tmux features: bundled tmux: full features.`
-  );
+  const notes = [
+    ...oldTmux ? [
+      `tmux-ide's tmux could not keep a session${startError ? ` (${startError})` : ""}; your sessions were restored on ${oldTmux} instead.`
+    ] : [],
+    ...outcome.note ? [outcome.note] : []
+  ];
+  if (problems.length || notes.length) {
+    const target2 = { client: oldTmux || client, socketPath: server.socketPath, retry: line };
+    const partial = incomplete.filter((name) => !isOther(name));
+    const first = partial.length ? [incompleteAdvice(partial, target2)] : [];
+    const again = others.length ? `Snapshot: ${snapshotPath2}. ${othersAdvice(others, target2)}` : retry;
+    const back = problems.length ? [`${problems.join("; ")}.`] : ["Every session is back."];
+    return {
+      status: "failed",
+      message: [...back, ...notes, ...first, ...problems.length ? [again] : []].join(" "),
+      restored,
+      failed: outcome.failed
+    };
+  }
+  io.print(`Restored ${restored.length} sessions. tmux features: bundled tmux: full features.`);
   return {
     status: "upgraded",
     message: `${server.host} (${server.socketPath}) now runs tmux-ide's own tmux.`,
-    ...outcome
+    restored,
+    failed: outcome.failed
   };
 }
-var retryCommand, nothingChanged;
+var nothingChanged, rehearsalFailure;
 var init_run = __esm({
   "packages/daemon/src/tmux-upgrade/run.ts"() {
     "use strict";
     init_errors2();
+    init_restore_marks();
+    init_restore_shape();
     init_plan();
-    retryCommand = (snapshotPath2, resumeAgents) => `tmux-ide restore --from ${snapshotPath2}${resumeAgents ? " --resume-agents" : ""}`;
     nothingChanged = (message2, code2) => new IdeError(`${message2} Nothing was stopped.`, { code: code2, exitCode: 1 });
+    rehearsalFailure = (version, missing) => `A trial run on tmux-ide's own tmux${version ? ` (${version})` : ""} could not rebuild everything: ${missing.join("; ")}.`;
   }
 });
 
@@ -122393,7 +123315,7 @@ __export(cli_exports, {
 });
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { readFileSync as readFileSync49 } from "node:fs";
-import { dirname as dirname58, join as join77 } from "node:path";
+import { dirname as dirname60, join as join78 } from "node:path";
 function forwardedUpgradeArgs(options) {
   const args = [];
   if (options.yes) args.push("--yes");
@@ -122446,6 +123368,8 @@ async function runUpgradeCli(options) {
       cliEntry: options.cliEntry,
       json: false
     });
+    io2.beforeKill = () => void process.on("SIGTERM", () => {
+    });
     for (const signal of ["SIGHUP", "SIGINT", "SIGPIPE"]) process.on(signal, () => {
     });
     let result3;
@@ -122454,11 +123378,11 @@ async function runUpgradeCli(options) {
     } catch (error) {
       result3 = {
         status: "failed",
-        message: `${error.message} If the sessions are missing, run: ${retryCommand(work.snapshotPath, work.resumeAgents)}`
+        message: `${error.message} If the sessions are missing, run: ${retryCommand(work.snapshotPath, work.server.socketPath, work.resumeAgents)}`
       };
     }
     console.log(`${(/* @__PURE__ */ new Date()).toISOString()} ${result3.status}: ${result3.message}`);
-    writeWorkerResult(join77(dirname58(options.continueFrom), "result.json"), result3);
+    writeWorkerResult(join78(dirname60(options.continueFrom), "result.json"), result3);
     process.exitCode = EXIT[result3.status];
     return;
   }
@@ -122479,6 +123403,7 @@ var init_cli = __esm({
     init_errors2();
     init_remote_tmux_command();
     init_io();
+    init_restore_marks();
     init_run();
     EXIT = {
       "already-full": 0,
@@ -122509,10 +123434,10 @@ async function readPaneCreationRefusal(response3, signal) {
     }
     signal.throwIfAborted();
     const bytes2 = new Uint8Array(length);
-    let offset = 0;
+    let offset2 = 0;
     for (const chunk of chunks) {
-      bytes2.set(chunk, offset);
-      offset += chunk.byteLength;
+      bytes2.set(chunk, offset2);
+      offset2 += chunk.byteLength;
     }
     const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
     if (!value || typeof value !== "object" || Object.keys(value).length !== 1 || !("error" in value))
@@ -122573,10 +123498,10 @@ async function request2(options, path2, body, headers2, method, signal, response
         chunks.push(item.value);
       }
       const bytes2 = new Uint8Array(length);
-      let offset = 0;
+      let offset2 = 0;
       for (const chunk of chunks) {
-        bytes2.set(chunk, offset);
-        offset += chunk.byteLength;
+        bytes2.set(chunk, offset2);
+        offset2 += chunk.byteLength;
       }
       result2 = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
     } finally {
@@ -122653,14 +123578,14 @@ function createTmuxServerClient(optionsInput, scopeInput) {
     async paneEditorContext(input, signal) {
       const parsed = PaneEditorContextTargetSchemaZ.safeParse(input);
       if (!parsed.success) throw new TypeError("Invalid editor context target");
-      const target = parsed.data;
-      if (target.generation !== scope2.generation) throw new TmuxServerClientError("scope-mismatch");
+      const target2 = parsed.data;
+      if (target2.generation !== scope2.generation) throw new TmuxServerClientError("scope-mismatch");
       signal?.throwIfAborted();
-      const raw = await scopedRequest("pane-editor-context", target, void 0, signal);
+      const raw = await scopedRequest("pane-editor-context", target2, void 0, signal);
       const response3 = PaneEditorContextResponseSchemaZ.safeParse(raw);
       if (!response3.success) throw new TypeError("Invalid editor context response");
       assertScope(response3.data.server);
-      if (Object.entries(target).some(
+      if (Object.entries(target2).some(
         ([key2, value]) => response3.data.context[key2] !== value
       ))
         throw new TmuxServerClientError("scope-mismatch");
@@ -122669,11 +123594,11 @@ function createTmuxServerClient(optionsInput, scopeInput) {
     /** A single admission attempt may promote a session; never automatically retry. */
     async openAgent(liveSessionId, input, signal) {
       const session = WorkspaceCatalogLiveSessionIdSchemaZ.parse(liveSessionId);
-      const target = TmuxAgentOpenRequestSchemaZ.parse(input);
+      const target2 = TmuxAgentOpenRequestSchemaZ.parse(input);
       signal?.throwIfAborted();
       const raw = await scopedRequest(
         `sessions/${encodeURIComponent(session)}/open-agent`,
-        target,
+        target2,
         void 0,
         signal
       );
@@ -122700,11 +123625,11 @@ function createTmuxServerClient(optionsInput, scopeInput) {
     async windowSplitLayout(workspaceName, input, signal) {
       if (typeof workspaceName !== "string" || !workspaceName.length || workspaceName.length > 160 || /[\0\r\n]/u.test(workspaceName))
         throw new TypeError("Invalid split-layout workspace name");
-      const target = WindowLinkTargetSchemaZ.parse(input);
+      const target2 = WindowLinkTargetSchemaZ.parse(input);
       signal?.throwIfAborted();
       const raw = await scopedRequest(
         `split-layout/${encodeURIComponent(workspaceName)}`,
-        target,
+        target2,
         void 0,
         signal,
         // Six 5s capability probes + 6s lazy readiness + 5s owner catalog
@@ -122716,7 +123641,7 @@ function createTmuxServerClient(optionsInput, scopeInput) {
       assertScope(TmuxServerScopeSchemaZ.parse(raw.server));
       const resource3 = WindowSplitLayoutResourceSchemaZ.parse(raw.resource);
       const actual = resource3.window;
-      if (actual.liveSessionId !== target.liveSessionId || actual.linkId !== target.linkId || actual.expectedSemanticWindowId !== target.expectedSemanticWindowId || actual.linkRevision !== target.linkRevision)
+      if (actual.liveSessionId !== target2.liveSessionId || actual.linkId !== target2.linkId || actual.expectedSemanticWindowId !== target2.expectedSemanticWindowId || actual.linkRevision !== target2.linkRevision)
         throw new TmuxServerClientError("scope-mismatch");
       return { version: 1, server: scope2, resource: resource3 };
     },
@@ -122856,7 +123781,7 @@ __export(tmux_servers_cli_exports, {
   parseTmuxServersOperation: () => parseTmuxServersOperation,
   runTmuxServersCli: () => runTmuxServersCli
 });
-import { randomUUID as randomUUID55 } from "node:crypto";
+import { randomUUID as randomUUID56 } from "node:crypto";
 function parseTmuxServersOperation(options) {
   const command4 = options.command ?? "list";
   if (options.ssh !== void 0) SavedMachineSchema.shape.sshTarget.parse(options.ssh);
@@ -122897,7 +123822,7 @@ function parseTmuxServersOperation(options) {
   );
 }
 async function connectTmuxServersCli(options) {
-  const hostClientId = randomUUID55();
+  const hostClientId = randomUUID56();
   if (options.ssh !== void 0) {
     const transport = await openSshDaemonTransport({ alias: options.ssh });
     try {
@@ -122966,7 +123891,7 @@ async function runTmuxServersCli(options, connect7) {
       generation: server.generation
     });
     try {
-      return operation.command === "create" ? await client.createSession(randomUUID55(), operation.input) : await client.sessions();
+      return operation.command === "create" ? await client.createSession(randomUUID56(), operation.input) : await client.sessions();
     } finally {
       client.dispose();
     }
@@ -123047,7 +123972,7 @@ async function startInstalledRemoteDaemon(alias, options = {}) {
     AbortSignal.timeout(3e4)
   ]);
   if (signal.aborted) throw new Error("Remote daemon start cancelled");
-  await new Promise((resolve47, reject4) => {
+  await new Promise((resolve48, reject4) => {
     const child = (options.spawn ?? spawn17)(
       "ssh",
       [
@@ -123070,7 +123995,7 @@ async function startInstalledRemoteDaemon(alias, options = {}) {
       if (settled) return;
       settled = true;
       signal.removeEventListener("abort", abort);
-      if (ok2) resolve47();
+      if (ok2) resolve48();
       else
         reject4(
           new Error(
@@ -123111,7 +124036,7 @@ __export(machines_exports, {
   machines: () => machines
 });
 import { readFileSync as readFileSync50, statSync as statSync34 } from "node:fs";
-import { randomUUID as randomUUID56 } from "node:crypto";
+import { randomUUID as randomUUID57 } from "node:crypto";
 async function machines(command4, argument, options) {
   const current = loadSavedMachines();
   if ((command4 === "enable" || command4 === "disable" || command4 === "remove" || command4 === "edit") && argument) {
@@ -123195,7 +124120,7 @@ async function machines(command4, argument, options) {
       version: 1,
       machines: [
         existing ?? SavedMachineSchema.parse({
-          id: randomUUID56(),
+          id: randomUUID57(),
           label: options.label ?? argument,
           sshTarget: argument,
           enabled: true
@@ -123232,9 +124157,9 @@ var status_exports = {};
 __export(status_exports, {
   status: () => status
 });
-import { resolve as resolve42 } from "node:path";
+import { resolve as resolve43 } from "node:path";
 async function status(targetDir, { json: json3 } = {}) {
-  const dir = resolve42(targetDir ?? ".");
+  const dir = resolve43(targetDir ?? ".");
   const context = await resolveProjectConfigContext(dir);
   const session = context.sessionName;
   const state = getSessionState(session);
@@ -123297,7 +124222,7 @@ __export(inspect_exports, {
   buildInspection: () => buildInspection,
   inspect: () => inspect
 });
-import { resolve as resolve43 } from "node:path";
+import { resolve as resolve44 } from "node:path";
 function buildInspection(dir, {
   config: config2,
   configPath,
@@ -123355,7 +124280,7 @@ function buildInspection(dir, {
   };
 }
 async function inspect(targetDir, { json: json3 } = {}) {
-  const dir = resolve43(targetDir ?? ".");
+  const dir = resolve44(targetDir ?? ".");
   let config2;
   let configPath;
   let configKind;
@@ -123451,11 +124376,11 @@ var migrate_exports = {};
 __export(migrate_exports, {
   migrate: () => migrate
 });
-import { execFileSync as execFileSync27 } from "node:child_process";
-import { dirname as dirname59, resolve as resolve44 } from "node:path";
+import { execFileSync as execFileSync29 } from "node:child_process";
+import { dirname as dirname61, resolve as resolve45 } from "node:path";
 function gitIgnoresWorkspace(dir) {
   try {
-    execFileSync27("git", ["-C", dir, "check-ignore", "-q", ".tmux-ide/workspace.yml"], {
+    execFileSync29("git", ["-C", dir, "check-ignore", "-q", ".tmux-ide/workspace.yml"], {
       stdio: "ignore"
     });
     return true;
@@ -123498,7 +124423,7 @@ async function migrate(targetDir, {
   write: write3,
   onAfterRead
 } = {}) {
-  const dir = resolve44(targetDir ?? ".");
+  const dir = resolve45(targetDir ?? ".");
   if (!dryRun && !write3) dryRun = true;
   if (dryRun && write3) outputError("Use either --dry-run or --write, not both", "USAGE");
   try {
@@ -123510,7 +124435,7 @@ async function migrate(targetDir, {
       outputError("No resolved legacy ide.yml found to migrate", "CONFIG_NOT_FOUND");
     }
     const legacyPath = resolution.config.path;
-    const writeRoot = dirname59(legacyPath);
+    const writeRoot = dirname61(legacyPath);
     const workspacePath = workspaceConfigPath(writeRoot);
     const { raw, config: config2 } = readLegacyForMigration(legacyPath);
     await onAfterRead?.();
@@ -123581,8 +124506,8 @@ function subscribeTmuxServerInteractions(options) {
   const lifetime = new AbortController();
   let resolveReady;
   let rejectReady;
-  const ready = new Promise((resolve47, reject4) => {
-    resolveReady = resolve47;
+  const ready = new Promise((resolve48, reject4) => {
+    resolveReady = resolve48;
     rejectReady = reject4;
   });
   void ready.catch(() => void 0);
@@ -123711,15 +124636,15 @@ async function boundedResponse(response3, limit, signal) {
   };
   signal.addEventListener("abort", cancel, { once: true });
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   try {
     signal.throwIfAborted();
     for (; ; ) {
       const next = await reader.read();
       signal.throwIfAborted();
       if (next.done) break;
-      size += next.value.byteLength;
-      if (size > limit) throw new Error("Automation response exceeds bound");
+      size2 += next.value.byteLength;
+      if (size2 > limit) throw new Error("Automation response exceeds bound");
       chunks.push(next.value);
     }
   } finally {
@@ -123727,11 +124652,11 @@ async function boundedResponse(response3, limit, signal) {
     await reader.cancel().catch(() => void 0);
     reader.releaseLock();
   }
-  const bytes2 = new Uint8Array(size);
-  let offset = 0;
+  const bytes2 = new Uint8Array(size2);
+  let offset2 = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
@@ -123871,8 +124796,8 @@ __export(automation_exports, {
   resolveAutomationIntent: () => resolveAutomationIntent,
   runAutomationCli: () => runAutomationCli
 });
-import { z as z158 } from "zod";
-import { execFileSync as execFileSync28 } from "node:child_process";
+import { z as z159 } from "zod";
+import { execFileSync as execFileSync30 } from "node:child_process";
 import { parseArgs } from "node:util";
 function invokingPaneCredential(env = process.env) {
   const tmux8 = env.TMUX;
@@ -123881,7 +124806,7 @@ function invokingPaneCredential(env = process.env) {
   const match = /^(\/[^\0\r\n]+),\d+,\d+$/u.exec(tmux8);
   if (!match) return void 0;
   try {
-    const value = execFileSync28(
+    const value = execFileSync30(
       "tmux",
       ["-S", match[1], "show-option", "-p", "-v", "-t", pane, PANE_SOURCE_CREDENTIAL_OPTION],
       {
@@ -123920,11 +124845,11 @@ async function localAutomationClient(dependencies = {}, origin = "cli") {
 }
 async function readAutomationRequest(input) {
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   for await (const chunk of input) {
     const bytes2 = Buffer.from(chunk);
-    size += bytes2.length;
-    if (size > 64 * 1024)
+    size2 += bytes2.length;
+    if (size2 > 64 * 1024)
       throw new IdeError("Automation request exceeds 64 KiB", { code: "INVALID_REQUEST" });
     chunks.push(bytes2);
   }
@@ -124038,7 +124963,7 @@ var init_automation2 = __esm({
         return { ...super.toJSON(), handle: this.handle };
       }
     };
-    AutomationInvocationIntentSchemaZ = z158.discriminatedUnion("kind", [
+    AutomationInvocationIntentSchemaZ = z159.discriminatedUnion("kind", [
       AutomationOperationIntentSchemaZ.options[0].extend({
         source: AutomationOperationIntentSchemaZ.options[0].shape.source.optional()
       }),
@@ -124450,19 +125375,19 @@ __export(cli_exports2, {
   runPluginCommandLine: () => runPluginCommandLine,
   terminalSafeIo: () => terminalSafeIo
 });
-import { execFileSync as execFileSync29 } from "node:child_process";
+import { execFileSync as execFileSync31 } from "node:child_process";
 import {
   closeSync as closeSync17,
   existsSync as existsSync48,
-  realpathSync as realpathSync39,
-  mkdirSync as mkdirSync40,
+  realpathSync as realpathSync40,
+  mkdirSync as mkdirSync42,
   openSync as openSync17,
   readFileSync as readFileSync51,
   readSync as readSync7,
   statSync as statSync35,
-  writeFileSync as writeFileSync35
+  writeFileSync as writeFileSync36
 } from "node:fs";
-import { basename as basename28, join as join78 } from "node:path";
+import { basename as basename30, join as join79 } from "node:path";
 import { parseArgs as parseArgs2 } from "node:util";
 function terminalSafeIo(io) {
   return {
@@ -124522,37 +125447,37 @@ function formatRunResult(result2) {
 }
 function formatApiList(entries = API_ENTRIES) {
   const width = Math.max(...entries.map((entry) => entry.signature.length));
-  const lines = [`tmux-ide Lua API ${PLUGIN_API_VERSION}`, ""];
+  const lines2 = [`tmux-ide Lua API ${PLUGIN_API_VERSION}`, ""];
   for (const entry of entries) {
     const tag = entry.stability === "stable" ? "" : ` [${entry.stability}]`;
-    lines.push(`  ${entry.signature.padEnd(width)}  ${entry.summary}${tag}`);
+    lines2.push(`  ${entry.signature.padEnd(width)}  ${entry.summary}${tag}`);
   }
-  lines.push("", "More: tmux-ide lua describe <name>");
-  return lines.join("\n");
+  lines2.push("", "More: tmux-ide lua describe <name>");
+  return lines2.join("\n");
 }
 function formatApiEntry(entry) {
-  const lines = [entry.signature, "", entry.summary];
-  if (entry.details) lines.push("", entry.details);
-  if (entry.errors?.length) lines.push("", `Errors: ${entry.errors.join(", ")}`);
-  if (entry.example) lines.push("", "Example:", `  ${entry.example}`);
-  lines.push("", `Since API ${entry.since}, ${entry.stability}.`);
-  return lines.join("\n");
+  const lines2 = [entry.signature, "", entry.summary];
+  if (entry.details) lines2.push("", entry.details);
+  if (entry.errors?.length) lines2.push("", `Errors: ${entry.errors.join(", ")}`);
+  if (entry.example) lines2.push("", "Example:", `  ${entry.example}`);
+  lines2.push("", `Since API ${entry.since}, ${entry.stability}.`);
+  return lines2.join("\n");
 }
 function formatPluginStatus(status2) {
-  const lines = [
+  const lines2 = [
     status2.host.running ? `Plugin host: running (pid ${status2.host.pid}, ${status2.host.restarts} restarts)` : "Plugin host: not running"
   ];
   if (status2.plugins.length === 0) {
-    lines.push("No plugins. Add ~/.tmux-ide/init.lua or a directory in ~/.tmux-ide/plugins/.");
-    return lines.join("\n");
+    lines2.push("No plugins. Add ~/.tmux-ide/init.lua or a directory in ~/.tmux-ide/plugins/.");
+    return lines2.join("\n");
   }
   const width = Math.max(...status2.plugins.map((plugin) => plugin.name.length));
   for (const plugin of status2.plugins) {
     const memory = plugin.memoryBytes !== void 0 ? ` ${(plugin.memoryBytes / (1024 * 1024)).toFixed(1)} MiB` : "";
-    lines.push(`  ${plugin.name.padEnd(width)}  ${plugin.state}${memory}`);
-    if (plugin.error) lines.push(`  ${" ".repeat(width)}  ${plugin.error.split("\n")[0]}`);
+    lines2.push(`  ${plugin.name.padEnd(width)}  ${plugin.state}${memory}`);
+    if (plugin.error) lines2.push(`  ${" ".repeat(width)}  ${plugin.error.split("\n")[0]}`);
   }
-  return lines.join("\n");
+  return lines2.join("\n");
 }
 async function luaCli(argv, io) {
   const [sub, ...rest] = argv;
@@ -124606,7 +125531,7 @@ ${LUA_USAGE}`, 2);
           throw new PluginCliError(`Name a file, - for stdin, or use -e.
 ${LUA_USAGE}`, 2);
         code2 = file === "-" ? io.readStdin() : io.readFile(file);
-        chunkName = file === "-" ? "=stdin" : `@${basename28(file)}`;
+        chunkName = file === "-" ? "=stdin" : `@${basename30(file)}`;
       }
       let budgetMs;
       if (values2.timeout !== void 0) {
@@ -124637,26 +125562,26 @@ ${LUA_USAGE}`, 2);
   }
 }
 async function followLog(path2, plugin, io) {
-  let offset = existsSync48(path2) ? statSync35(path2).size : 0;
+  let offset2 = existsSync48(path2) ? statSync35(path2).size : 0;
   let pending = "";
   for (; ; ) {
     await io.sleep(500);
     if (!existsSync48(path2)) continue;
-    const size = statSync35(path2).size;
-    if (size < offset) offset = 0;
-    if (size === offset) continue;
+    const size2 = statSync35(path2).size;
+    if (size2 < offset2) offset2 = 0;
+    if (size2 === offset2) continue;
     const fd = openSync17(path2, "r");
     try {
-      const buffer = Buffer.alloc(size - offset);
-      readSync7(fd, buffer, 0, buffer.length, offset);
-      offset = size;
+      const buffer = Buffer.alloc(size2 - offset2);
+      readSync7(fd, buffer, 0, buffer.length, offset2);
+      offset2 = size2;
       pending += buffer.toString("utf8");
     } finally {
       closeSync17(fd);
     }
-    const lines = pending.split("\n");
-    pending = lines.pop() ?? "";
-    for (const line of lines) {
+    const lines2 = pending.split("\n");
+    pending = lines2.pop() ?? "";
+    for (const line of lines2) {
       try {
         const entry = JSON.parse(line);
         if (!plugin || entry.plugin === plugin) io.out(formatPluginLogEntry(entry));
@@ -124670,7 +125595,7 @@ function givesFullControl(program, path2 = process.env.PATH ?? "") {
   const found = findOnPath(program, path2);
   if (!found) return false;
   try {
-    return !NOT_FULL_CONTROL_PROGRAMS.has(basename28(realpathSync39(found)));
+    return !NOT_FULL_CONTROL_PROGRAMS.has(basename30(realpathSync40(found)));
   } catch {
     return true;
   }
@@ -124807,16 +125732,16 @@ ${PLUGIN_USAGE}`, 2);
           `No example plugin named '${name}'. See \`tmux-ide plugin example\`.`,
           2
         );
-      const dir = join78(pluginPaths(io.stateHome()).plugins, name);
+      const dir = join79(pluginPaths(io.stateHome()).plugins, name);
       if (existsSync48(dir))
         throw new PluginCliError(
           `${dir} already exists. Remove it first to install the example again.`
         );
-      mkdirSync40(dir, { recursive: true, mode: 493 });
-      writeFileSync35(join78(dir, "manifest.json"), `${JSON.stringify(example.manifest, null, 2)}
+      mkdirSync42(dir, { recursive: true, mode: 493 });
+      writeFileSync36(join79(dir, "manifest.json"), `${JSON.stringify(example.manifest, null, 2)}
 `);
       for (const [file, text2] of Object.entries(example.files))
-        writeFileSync35(join78(dir, file), text2);
+        writeFileSync36(join79(dir, file), text2);
       io.out(
         [
           `Copied the ${name} example to ${dir}.`,
@@ -124885,12 +125810,12 @@ async function defaultPluginCliIo() {
     daemon: () => resolveCanonicalDaemonEndpoint2(),
     fetch: (...args) => cliBridgeFetch2()(...args),
     stateHome: stateHome2,
-    sleep: (ms) => new Promise((resolve47) => setTimeout(resolve47, ms)),
+    sleep: (ms) => new Promise((resolve48) => setTimeout(resolve48, ms)),
     interactive: () => Boolean(process.stdin.isTTY && process.stdout.isTTY),
     tmuxPane: () => process.env.TMUX_PANE || void 0,
     tmuxSession: (pane) => {
       try {
-        const name = execFileSync29(
+        const name = execFileSync31(
           "tmux",
           ["display-message", "-p", "-t", pane, "#{session_name}"],
           {
@@ -124999,23 +125924,23 @@ function describeParam(param) {
 function formatCatalog(catalog) {
   const plugins = catalog.entries.filter((entry) => entry.plugin);
   const builtins = catalog.entries.filter((entry) => !entry.plugin);
-  const lines = [];
+  const lines2 = [];
   const section = (title, entries) => {
     if (entries.length === 0) return;
-    if (lines.length > 0) lines.push("");
-    lines.push(title);
+    if (lines2.length > 0) lines2.push("");
+    lines2.push(title);
     const width = Math.max(...entries.map((entry) => entry.descriptor.id.length));
     for (const entry of entries) {
       const flag = entry.descriptor.dangerous ? "  [asks to confirm]" : "";
-      lines.push(`  ${entry.descriptor.id.padEnd(width)}  ${entry.descriptor.label}${flag}`);
+      lines2.push(`  ${entry.descriptor.id.padEnd(width)}  ${entry.descriptor.label}${flag}`);
       for (const param of entry.params)
-        lines.push(`  ${" ".repeat(width)}    ${describeParam(param)}`);
+        lines2.push(`  ${" ".repeat(width)}    ${describeParam(param)}`);
     }
   };
   section("Plugin commands", plugins);
   section("Built-in commands (take --input JSON)", builtins);
-  if (lines.length === 0) lines.push("No commands.");
-  return lines.join("\n");
+  if (lines2.length === 0) lines2.push("No commands.");
+  return lines2.join("\n");
 }
 function parseActionArgs(entry, raw) {
   const out = {};
@@ -125200,7 +126125,7 @@ __export(mcp_exports, {
 });
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { z as z159 } from "zod";
+import { z as z160 } from "zod";
 function recovery(code2) {
   if (code2 === "busy")
     return "Nothing was done. Wait a moment, then execute this exact handle again.";
@@ -125230,7 +126155,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_panes",
     {
       description: "Discover current panes across this daemon's tmux servers. Use returned endpoint objects unchanged; names and native pane numbers are not unique identities.",
-      inputSchema: z159.object({}).strict(),
+      inputSchema: z160.object({}).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async (_args, context) => call(() => client.discover({ signal: context.mcpReq.signal }))
@@ -125239,7 +126164,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_prepare",
     {
       description: "Prepare a read or send and receive a generation-fenced operation handle. This does not send input. Save the handle before executing. Omit source to resolve this MCP process\u2019s verified pane automatically, or use source:null for an unbound caller. Save the returned intent unchanged with the handle.",
-      inputSchema: z159.object({ intent: AutomationInvocationIntentSchemaZ }).strict(),
+      inputSchema: z160.object({ intent: AutomationInvocationIntentSchemaZ }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
     },
     async ({ intent }, context) => call(async () => {
@@ -125256,7 +126181,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_execute",
     {
       description: "Execute a prepared read or send using its exact handle and unchanged intent. Sends may run terminal commands. On uncertainty, check status or retry this same handle; never prepare another operation. Read text is returned once; replay returns metadata only. A completed send is command completion, not proof the recipient consumed it.",
-      inputSchema: z159.object({
+      inputSchema: z160.object({
         handle: AutomationOperationHandleSchemaZ,
         intent: AutomationOperationIntentSchemaZ
       }).strict(),
@@ -125268,7 +126193,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_operation_status",
     {
       description: "Look up a prepared operation without repeating its effect. Status contains no sent or captured text. Outcome-unknown includes expired retention and must not be interpreted as not executed.",
-      inputSchema: z159.object({ handle: AutomationOperationHandleSchemaZ }).strict(),
+      inputSchema: z160.object({ handle: AutomationOperationHandleSchemaZ }).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async ({ handle }, context) => call(() => client.status(handle, { signal: context.mcpReq.signal }))
@@ -125277,16 +126202,16 @@ function createTmuxIdeMcpServer(client) {
     "tmux_interactions",
     {
       description: "Read at most one batch of scoped interaction metadata, optionally waiting for new events. Carry the returned cursor into the next call. Gaps explicitly mean missing history; these events contain no terminal contents.",
-      inputSchema: z159.object({
+      inputSchema: z160.object({
         resume: TmuxInteractionCursorSchemaZ,
-        waitMs: z159.number().int().min(1).max(3e4).default(1e3)
+        waitMs: z160.number().int().min(1).max(3e4).default(1e3)
       }).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async ({ resume, waitMs }, context) => call(async () => {
       let resolveBatch;
-      const first = new Promise((resolve47) => {
-        resolveBatch = resolve47;
+      const first = new Promise((resolve48) => {
+        resolveBatch = resolve48;
       });
       const subscription = client.subscribe({
         server: resume.server,
@@ -125348,9 +126273,9 @@ var pane_team_exports = {};
 __export(pane_team_exports, {
   assignPaneTeam: () => assignPaneTeam
 });
-import { execFileSync as execFileSync30 } from "node:child_process";
+import { execFileSync as execFileSync32 } from "node:child_process";
 import { isAbsolute as isAbsolute41 } from "node:path";
-function assignPaneTeam(options, run = (args) => execFileSync30("tmux", args, { encoding: "utf8", timeout: 5e3 })) {
+function assignPaneTeam(options, run = (args) => execFileSync32("tmux", args, { encoding: "utf8", timeout: 5e3 })) {
   if (!/^%\d+$/u.test(options.paneId)) throw new Error("Use an exact pane ID such as %3");
   if (options.socketPath && options.socketName) throw new Error("Choose one tmux socket selector");
   if (options.socketPath && !isAbsolute41(options.socketPath))
@@ -125422,8 +126347,8 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
   try {
     const alive = await Promise.race([
       probeAlive(info),
-      new Promise((resolve47) => {
-        probeTimer = setTimeout(() => resolve47(null), remaining());
+      new Promise((resolve48) => {
+        probeTimer = setTimeout(() => resolve48(null), remaining());
         probeTimer.unref?.();
       })
     ]);
@@ -125449,7 +126374,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
   } catch {
     return null;
   }
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     let settled = false;
     let subscribed = false;
     let ready = false;
@@ -125467,7 +126392,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
         socket.close();
       } catch {
       }
-      resolve47(result2);
+      resolve48(result2);
     };
     const refreshStatus = () => {
       if (settled) return;
@@ -125581,18 +126506,18 @@ __export(claude_agent_teams_exports, {
 import {
   chmodSync as chmodSync10,
   existsSync as existsSync49,
-  mkdirSync as mkdirSync41,
+  mkdirSync as mkdirSync43,
   readFileSync as readFileSync52,
-  readdirSync as readdirSync17,
+  readdirSync as readdirSync18,
   renameSync as renameSync28,
   statSync as statSync36,
   copyFileSync as copyFileSync3,
   unlinkSync as unlinkSync12,
-  writeFileSync as writeFileSync36,
+  writeFileSync as writeFileSync37,
   accessSync as accessSync14,
   constants as constants26
 } from "node:fs";
-import { basename as basename29, delimiter as delimiter8, dirname as dirname60, join as join79 } from "node:path";
+import { basename as basename31, delimiter as delimiter8, dirname as dirname62, join as join80 } from "node:path";
 function isOptOut(value) {
   if (value === false || value === 0) return true;
   return typeof value === "string" && /^\s*(0|false|off|no)\s*$/iu.test(value);
@@ -125640,8 +126565,8 @@ function agentTeamsPaths() {
 function claudeOnPath2(path2 = process.env.PATH ?? "") {
   return path2.split(delimiter8).filter(Boolean).some((dir) => {
     try {
-      accessSync14(join79(dir, "claude"), constants26.X_OK);
-      return statSync36(join79(dir, "claude")).isFile();
+      accessSync14(join80(dir, "claude"), constants26.X_OK);
+      return statSync36(join80(dir, "claude")).isFile();
     } catch {
       return false;
     }
@@ -125662,17 +126587,17 @@ function readSettings2(path2) {
   }
 }
 function existingBackup(settingsPath) {
-  const dir = dirname60(settingsPath);
-  const prefix = `${basename29(settingsPath)}${BACKUP_INFIX}`;
+  const dir = dirname62(settingsPath);
+  const prefix = `${basename31(settingsPath)}${BACKUP_INFIX}`;
   try {
-    const found = readdirSync17(dir).find((name) => name.startsWith(prefix));
-    return found ? join79(dir, found) : null;
+    const found = readdirSync18(dir).find((name) => name.startsWith(prefix));
+    return found ? join80(dir, found) : null;
   } catch {
     return null;
   }
 }
 function writeSettings(path2, settings, exists) {
-  mkdirSync41(dirname60(path2), { recursive: true });
+  mkdirSync43(dirname62(path2), { recursive: true });
   let backup = null;
   if (exists) {
     backup = existingBackup(path2);
@@ -125682,9 +126607,9 @@ function writeSettings(path2, settings, exists) {
       copyFileSync3(path2, backup);
     }
   }
-  const temporary = join79(dirname60(path2), `.${basename29(path2)}.tmux-ide-${process.pid}.tmp`);
+  const temporary = join80(dirname62(path2), `.${basename31(path2)}.tmux-ide-${process.pid}.tmp`);
   try {
-    writeFileSync36(temporary, `${JSON.stringify(settings, null, 2)}
+    writeFileSync37(temporary, `${JSON.stringify(settings, null, 2)}
 `, { mode: 384 });
     if (exists) chmodSync10(temporary, statSync36(path2).mode & 511);
     renameSync28(temporary, path2);
@@ -125823,8 +126748,8 @@ __export(worktree_exports, {
   worktreePath: () => worktreePath,
   worktreeSessionName: () => worktreeSessionName
 });
-import { execFileSync as execFileSync31 } from "node:child_process";
-import { basename as basename30, dirname as dirname61, isAbsolute as isAbsolute42, join as join80, resolve as resolve45 } from "node:path";
+import { execFileSync as execFileSync33 } from "node:child_process";
+import { basename as basename32, dirname as dirname63, isAbsolute as isAbsolute42, join as join81, resolve as resolve46 } from "node:path";
 function sanitizeForTmux(part) {
   return part.replace(/[.:/\s]+/g, "-");
 }
@@ -125832,12 +126757,12 @@ function worktreeSessionName(project, branch) {
   return `${sanitizeForTmux(project)}@${sanitizeForTmux(branch)}`;
 }
 function defaultWorktreeBaseDir(repoDir) {
-  const abs = resolve45(repoDir);
-  return join80(dirname61(abs), `${basename30(abs)}-worktrees`);
+  const abs = resolve46(repoDir);
+  return join81(dirname63(abs), `${basename32(abs)}-worktrees`);
 }
 function worktreePath(repoDir, branch, configuredDir) {
-  const base2 = configuredDir && configuredDir.length > 0 ? isAbsolute42(configuredDir) ? configuredDir : resolve45(repoDir, configuredDir) : defaultWorktreeBaseDir(repoDir);
-  return join80(base2, branch);
+  const base2 = configuredDir && configuredDir.length > 0 ? isAbsolute42(configuredDir) ? configuredDir : resolve46(repoDir, configuredDir) : defaultWorktreeBaseDir(repoDir);
+  return join81(base2, branch);
 }
 function parseWorktreeList(porcelain) {
   const entries = [];
@@ -125972,7 +126897,7 @@ var init_worktree = __esm({
         this.name = "WorktreeError";
       }
     };
-    gitRunner = (repoDir, args) => execFileSync31("git", args, {
+    gitRunner = (repoDir, args) => execFileSync33("git", args, {
       cwd: repoDir,
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"]
@@ -126002,35 +126927,35 @@ var init_update_daemon_outcome = __esm({
 });
 
 // packages/daemon/src/lib/managed-installer-update.ts
-import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync53, realpathSync as realpathSync40, rmSync as rmSync11 } from "node:fs";
-import { dirname as dirname62, join as join81 } from "node:path";
+import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync53, realpathSync as realpathSync41, rmSync as rmSync12 } from "node:fs";
+import { dirname as dirname64, join as join82 } from "node:path";
 import { tmpdir as tmpdir3 } from "node:os";
-import { execFileSync as execFileSync32 } from "node:child_process";
+import { execFileSync as execFileSync34 } from "node:child_process";
 function managedInstallerPrefix(cliPath) {
   const match = /^(.*)\/share\/tmux-ide\/releases\/(install-[A-Za-z0-9]{6})\/npm\/lib\/node_modules\/tmux-ide\/bin$/.exec(
     cliPath
   );
   if (!match) return null;
   const prefix = match[1] || "/";
-  const root = join81(prefix, "share/tmux-ide");
-  const release = join81(root, "releases", match[2]);
+  const root = join82(prefix, "share/tmux-ide");
+  const release = join82(root, "releases", match[2]);
   try {
-    if (realpathSync40(join81(root, "current")) !== release) return null;
-    if (realpathSync40(release) !== release) return null;
-    if (readFileSync53(join81(root, "installer-v1"), "utf8") !== "1\n") return null;
-    if (readFileSync53(join81(release, ".installer-release-v1"), "utf8") !== "1\n") return null;
-    if (!readFileSync53(join81(prefix, "bin/tmux-ide"), "utf8").split("\n").includes("# tmux-ide universal installer v1"))
+    if (realpathSync41(join82(root, "current")) !== release) return null;
+    if (realpathSync41(release) !== release) return null;
+    if (readFileSync53(join82(root, "installer-v1"), "utf8") !== "1\n") return null;
+    if (readFileSync53(join82(release, ".installer-release-v1"), "utf8") !== "1\n") return null;
+    if (!readFileSync53(join82(prefix, "bin/tmux-ide"), "utf8").split("\n").includes("# tmux-ide universal installer v1"))
       return null;
-    if (JSON.parse(readFileSync53(join81(dirname62(cliPath), "package.json"), "utf8")).name !== "tmux-ide")
+    if (JSON.parse(readFileSync53(join82(dirname64(cliPath), "package.json"), "utf8")).name !== "tmux-ide")
       return null;
     return prefix;
   } catch {
     return null;
   }
 }
-function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSync32) {
-  const temporary = mkdtempSync3(join81(tmpdir3(), "tmux-ide-update-"));
-  const script = join81(temporary, "install.sh");
+function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSync34) {
+  const temporary = mkdtempSync3(join82(tmpdir3(), "tmux-ide-update-"));
+  const script = join82(temporary, "install.sh");
   try {
     execute2(
       "curl",
@@ -126060,7 +126985,7 @@ function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSy
       stdio: json3 ? ["ignore", 2, 2] : "inherit"
     });
   } finally {
-    rmSync11(temporary, { recursive: true, force: true });
+    rmSync12(temporary, { recursive: true, force: true });
   }
 }
 var MANAGED_INSTALLER_URL;
@@ -126072,8 +126997,8 @@ var init_managed_installer_update = __esm({
 });
 
 // packages/daemon/src/lib/install-origin.ts
-import { existsSync as existsSync50, readFileSync as readFileSync54, realpathSync as realpathSync41 } from "node:fs";
-import { dirname as dirname63, join as join82 } from "node:path";
+import { existsSync as existsSync50, readFileSync as readFileSync54, realpathSync as realpathSync42 } from "node:fs";
+import { dirname as dirname65, join as join83 } from "node:path";
 import { fileURLToPath as fileURLToPath15 } from "node:url";
 function detectPackageManager(path2) {
   if (/\/share\/tmux-ide\/releases\/install-[^/]+\/npm\/lib\/node_modules\/tmux-ide\/bin$/.test(path2))
@@ -126090,30 +127015,30 @@ function findGitCheckoutRoot(startDir) {
   let dir = startDir;
   for (; ; ) {
     if (dir.endsWith("/node_modules")) return null;
-    if (existsSync50(join82(dir, ".git"))) {
+    if (existsSync50(join83(dir, ".git"))) {
       try {
-        if (JSON.parse(readFileSync54(join82(dir, "package.json"), "utf8")).name === "tmux-ide")
+        if (JSON.parse(readFileSync54(join83(dir, "package.json"), "utf8")).name === "tmux-ide")
           return dir;
       } catch {
       }
       return null;
     }
-    const parent = dirname63(dir);
+    const parent = dirname65(dir);
     if (parent === dir) return null;
     dir = parent;
   }
 }
-function installOrigin(cliDir = dirname63(fileURLToPath15(import.meta.url))) {
+function installOrigin(cliDir = dirname65(fileURLToPath15(import.meta.url))) {
   let path2;
   try {
-    path2 = realpathSync41(cliDir);
+    path2 = realpathSync42(cliDir);
   } catch {
     return { origin: "unknown", path: cliDir, gitRoot: null };
   }
   let detected2 = detectPackageManager(path2);
   if (detected2 === "npm" || detected2 === "pnpm" || detected2 === "bun") {
     try {
-      if (JSON.parse(readFileSync54(join82(path2, "../package.json"), "utf8")).name !== "tmux-ide")
+      if (JSON.parse(readFileSync54(join83(path2, "../package.json"), "utf8")).name !== "tmux-ide")
         detected2 = "unknown";
     } catch {
       detected2 = "unknown";
@@ -126138,9 +127063,9 @@ __export(update_exports, {
   renderPlan: () => renderPlan2,
   runUpdate: () => runUpdate
 });
-import { realpathSync as realpathSync42 } from "node:fs";
-import { dirname as dirname64, join as join83 } from "node:path";
-import { execFileSync as execFileSync33 } from "node:child_process";
+import { realpathSync as realpathSync43 } from "node:fs";
+import { dirname as dirname66, join as join84 } from "node:path";
+import { execFileSync as execFileSync35 } from "node:child_process";
 function planUpdate(input) {
   const current = input.currentVersion ?? getCurrentVersion();
   const method = input.gitRoot ? "dev" : detectPackageManager(input.cliPath);
@@ -126231,7 +127156,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
   } : planUpdate({ cliPath: source.path, gitRoot: source.gitRoot, currentVersion: current });
   if (plan.executable) {
     try {
-      const query = dependencies.query ?? ((executable, args) => execFileSync33(executable, args, {
+      const query = dependencies.query ?? ((executable, args) => execFileSync35(executable, args, {
         encoding: "utf8",
         timeout: 3e3,
         maxBuffer: 65536,
@@ -126242,8 +127167,8 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
         plan.executable === "bun" ? ["pm", "bin", "-g"] : ["root", "-g"]
       ).trim();
       if (!root.startsWith("/")) throw new Error("invalid manager path");
-      const target = plan.executable === "bun" ? dirname64(realpathSync42(join83(root, "tmux-ide"))) : realpathSync42(join83(root, "tmux-ide", "bin"));
-      if (target !== source.path) throw new Error("different installation");
+      const target2 = plan.executable === "bun" ? dirname66(realpathSync43(join84(root, "tmux-ide"))) : realpathSync43(join84(root, "tmux-ide", "bin"));
+      if (target2 !== source.path) throw new Error("different installation");
     } catch {
       plan = {
         ...plan,
@@ -126260,7 +127185,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
   let executed = false;
   if (!dryRun && plan.executable && plan.args) {
     try {
-      (dependencies.execute ?? execFileSync33)(plan.executable, plan.args, {
+      (dependencies.execute ?? execFileSync35)(plan.executable, plan.args, {
         stdio: json3 ? ["ignore", 2, 2] : "inherit"
       });
     } catch (error) {
@@ -126313,7 +127238,7 @@ __export(pane_widget_exports, {
   paneWidgetId: () => paneWidgetId,
   paneWidgetIdForFile: () => paneWidgetIdForFile
 });
-import { basename as basename31, extname as extname5 } from "node:path";
+import { basename as basename33, extname as extname5 } from "node:path";
 function imageMediaTypeFor(fileName) {
   return IMAGE_MEDIA_BY_EXTENSION.get(extname5(fileName).toLowerCase()) ?? null;
 }
@@ -126331,7 +127256,7 @@ function buildMarkdownAnnouncement(text2, title) {
   }
 }
 function buildImageAnnouncement(bytes2, filePath) {
-  const name = basename31(filePath);
+  const name = basename33(filePath);
   const media = imageMediaTypeFor(name);
   if (media === null) {
     throw new PaneWidgetRefusal(
@@ -126385,7 +127310,7 @@ function paneWidgetIdForFile(fileName) {
   if ([".md", ".markdown"].includes(extension)) return "markdown";
   if (IMAGE_MEDIA_BY_EXTENSION.has(extension)) return "image";
   if (extension === ".json") return "card";
-  const name = basename31(fileName) || fileName || "input";
+  const name = basename33(fileName) || fileName || "input";
   throw new PaneWidgetRefusal(
     "unsupported-source",
     `tmux-ide cannot infer how to show "${name}". Supported: Markdown (.md, .markdown), raster images (${[...IMAGE_MEDIA_BY_EXTENSION.keys()].join(", ")}), and declarative cards (.json).`
@@ -126397,9 +127322,9 @@ var init_pane_widget = __esm({
     "use strict";
     init_src2();
     PaneWidgetRefusal = class extends Error {
-      constructor(reason2, message2) {
+      constructor(reason3, message2) {
         super(message2);
-        this.reason = reason2;
+        this.reason = reason3;
         this.name = "PaneWidgetRefusal";
       }
       reason;
@@ -126430,7 +127355,7 @@ __export(chat_viewer_exports, {
 import { randomBytes as randomBytes16 } from "node:crypto";
 import { connect as connect6 } from "node:net";
 import { createInterface as createInterface4 } from "node:readline";
-import { z as z160 } from "zod";
+import { z as z161 } from "zod";
 function statusLine(status2) {
   return `== ${status2.title.text} [${status2.phase}] ==`;
 }
@@ -126460,14 +127385,14 @@ function renderItem(item) {
     case "plan":
       return ["[plan]", ...item.entries.map((entry) => `  - ${entry.content}`)].join("\n");
     case "permission": {
-      const lines = [`[permission] ${item.title}`];
-      if (item.detail.length > 0) lines.push(item.detail);
-      lines.push(
+      const lines2 = [`[permission] ${item.title}`];
+      if (item.detail.length > 0) lines2.push(item.detail);
+      lines2.push(
         `  ${item.options.map((option, index) => `${index + 1}) ${option.name}`).join("  ")}`
       );
       const state = permissionState(item);
-      if (state !== null) lines.push(state);
-      return lines.join("\n");
+      if (state !== null) lines2.push(state);
+      return lines2.join("\n");
     }
   }
 }
@@ -126480,8 +127405,8 @@ async function runChatViewer(options) {
   let stopped = false;
   let wakeStop = () => {
   };
-  const stopPromise = new Promise((resolve47) => {
-    wakeStop = resolve47;
+  const stopPromise = new Promise((resolve48) => {
+    wakeStop = resolve48;
   });
   const stop3 = () => {
     if (stopped) return;
@@ -126558,12 +127483,12 @@ async function runChatViewer(options) {
         return;
     }
   };
-  const connectOnce = () => new Promise((resolve47) => {
+  const connectOnce = () => new Promise((resolve48) => {
     let key2;
     try {
       key2 = readChatKey(options.socketPath);
     } catch {
-      resolve47(null);
+      resolve48(null);
       return;
     }
     const conn = connect6(options.socketPath);
@@ -126582,14 +127507,14 @@ async function runChatViewer(options) {
       conn.write(encodeFrame(hello));
     });
     conn.on("data", (chunk) => {
-      let lines;
+      let lines2;
       try {
-        lines = split(chunk);
+        lines2 = split(chunk);
       } catch {
         conn.destroy();
         return;
       }
-      for (const line of lines) {
+      for (const line of lines2) {
         let raw;
         try {
           raw = JSON.parse(line);
@@ -126608,7 +127533,7 @@ async function runChatViewer(options) {
       welcomed = false;
       if (socket === conn) socket = null;
       out.flush();
-      resolve47(refused3);
+      resolve48(refused3);
     });
   });
   let exitCode = 0;
@@ -126630,8 +127555,8 @@ async function runChatViewer(options) {
     let timer;
     await Promise.race([
       stopPromise,
-      new Promise((resolve47) => {
-        timer = setTimeout(resolve47, reconnectDelayMs);
+      new Promise((resolve48) => {
+        timer = setTimeout(resolve48, reconnectDelayMs);
       })
     ]);
     clearTimeout(timer);
@@ -126650,26 +127575,26 @@ var init_chat_viewer = __esm({
     THROTTLE_MS = 250;
     DEFAULT_RECONNECT_MS = 1e3;
     isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-    daemonFrameSchema = z160.discriminatedUnion("type", [
-      z160.object({ type: z160.literal("welcome"), initial: z160.custom(isRecord3) }),
-      z160.object({
-        type: z160.literal("refused"),
-        code: z160.custom((value) => typeof value === "string")
+    daemonFrameSchema = z161.discriminatedUnion("type", [
+      z161.object({ type: z161.literal("welcome"), initial: z161.custom(isRecord3) }),
+      z161.object({
+        type: z161.literal("refused"),
+        code: z161.custom((value) => typeof value === "string")
       }),
-      z160.object({ type: z160.literal("event"), event: z160.custom(isRecord3) }),
-      z160.object({
-        type: z160.literal("prompt.result"),
-        clientMsgId: z160.string(),
-        result: z160.custom(isRecord3),
-        steered: z160.boolean()
+      z161.object({ type: z161.literal("event"), event: z161.custom(isRecord3) }),
+      z161.object({
+        type: z161.literal("prompt.result"),
+        clientMsgId: z161.string(),
+        result: z161.custom(isRecord3),
+        steered: z161.boolean()
       }),
-      z160.object({
-        type: z160.literal("answer.result"),
-        key: z160.string(),
-        result: z160.custom(isRecord3)
+      z161.object({
+        type: z161.literal("answer.result"),
+        key: z161.string(),
+        result: z161.custom(isRecord3)
       }),
-      z160.object({ type: z160.literal("cancel.result"), result: z160.custom(isRecord3) }),
-      z160.object({ type: z160.literal("resume.result"), result: z160.custom(isRecord3) })
+      z161.object({ type: z161.literal("cancel.result"), result: z161.custom(isRecord3) }),
+      z161.object({ type: z161.literal("resume.result"), result: z161.custom(isRecord3) })
     ]);
     PROMPT_REFUSALS = {
       empty: "the message is empty",
@@ -126802,16 +127727,16 @@ var init_chat_viewer = __esm({
 
 // packages/daemon/src/lib/local-access-token.ts
 import { randomBytes as randomBytes17 } from "node:crypto";
-import { closeSync as closeSync18, constants as constants27, fchmodSync as fchmodSync2, mkdirSync as mkdirSync42, openSync as openSync18, writeSync as writeSync6 } from "node:fs";
-import { dirname as dirname65, join as join84 } from "node:path";
+import { closeSync as closeSync18, constants as constants27, fchmodSync as fchmodSync2, mkdirSync as mkdirSync44, openSync as openSync18, writeSync as writeSync6 } from "node:fs";
+import { dirname as dirname67, join as join85 } from "node:path";
 function generateAccessToken() {
   return randomBytes17(32).toString("base64url");
 }
 function accessTokenPath(name) {
-  return runtimeOwnedPath(join84(stateHome(), name));
+  return runtimeOwnedPath(join85(stateHome(), name));
 }
 function writeAccessTokenFile(path2, token2) {
-  mkdirSync42(dirname65(path2), { recursive: true, mode: 448 });
+  mkdirSync44(dirname67(path2), { recursive: true, mode: 448 });
   const fd = openSync18(
     path2,
     constants27.O_WRONLY | constants27.O_CREAT | constants27.O_TRUNC | constants27.O_NOFOLLOW,
@@ -126868,16 +127793,16 @@ function resolveCommandCenterAccess(options, env = process.env) {
 }
 function commandCenterStartupLines(access, port) {
   const host = access.hostname.includes(":") ? `[${access.hostname}]` : access.hostname;
-  const lines = [`Command Center API on http://${host}:${port}`];
+  const lines2 = [`Command Center API on http://${host}:${port}`];
   if (access.tokenFile) {
-    lines.push(`Access token written to ${access.tokenFile} (readable only by you).`);
-    lines.push('Send it as "Authorization: Bearer <token>" on every /api request.');
+    lines2.push(`Access token written to ${access.tokenFile} (readable only by you).`);
+    lines2.push('Send it as "Authorization: Bearer <token>" on every /api request.');
   } else {
-    lines.push(
+    lines2.push(
       `Send the token from ${COMMAND_CENTER_TOKEN_ENV} as "Authorization: Bearer <token>" on every /api request.`
     );
   }
-  return lines;
+  return lines2;
 }
 function createCommandCenterApp(access, options = {}) {
   const appOpts = {
@@ -126901,14 +127826,14 @@ async function startCommandCenter(options = {}) {
   const app = createCommandCenterApp(access, options);
   const listener = getRequestListener(app.fetch);
   const server = createServer6(listener);
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     server.once("error", reject4);
     server.listen(port, access.hostname, () => {
       server.off("error", reject4);
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : port;
       for (const line of commandCenterStartupLines(access, boundPort)) log(line);
-      resolve47(server);
+      resolve48(server);
     });
   });
 }
@@ -127050,11 +127975,11 @@ async function start2(port, options) {
       handlePtyWebSocket(ws, id2);
     });
   });
-  await new Promise((resolve47, reject4) => {
+  await new Promise((resolve48, reject4) => {
     server.once("error", reject4);
     server.listen(resolvedPort, SERVER_BIND_HOST, () => {
       server.off("error", reject4);
-      resolve47();
+      resolve48();
     });
   });
   console.warn(
@@ -127064,10 +127989,10 @@ async function start2(port, options) {
   return {
     port: resolvedPort,
     server,
-    close: () => new Promise((resolve47, reject4) => {
+    close: () => new Promise((resolve48, reject4) => {
       shutdownPtyBridges();
       ptyWss.close();
-      server.close((err) => err ? reject4(err) : resolve47());
+      server.close((err) => err ? reject4(err) : resolve48());
     })
   };
 }
@@ -127106,9 +128031,9 @@ if (message !== null) {
 init_src();
 init_tmux_client_execution();
 import { parseArgs as parseArgs4 } from "node:util";
-import { resolve as resolve46, dirname as dirname66, join as join85 } from "node:path";
-import { execFileSync as execFileSync34 } from "node:child_process";
-import { appendFileSync as appendFileSync3, existsSync as existsSync51, mkdirSync as mkdirSync43, writeFileSync as writeFileSync37 } from "node:fs";
+import { resolve as resolve47, dirname as dirname68, join as join86 } from "node:path";
+import { execFileSync as execFileSync36 } from "node:child_process";
+import { appendFileSync as appendFileSync3, existsSync as existsSync51, mkdirSync as mkdirSync45, writeFileSync as writeFileSync38 } from "node:fs";
 import { fileURLToPath as fileURLToPath16 } from "node:url";
 
 // packages/daemon/src/tui/team/entry.ts
@@ -127133,9 +128058,9 @@ if (process.argv[2] === "__plugin-host") {
   await new Promise(() => {
   });
 }
-var __dirname4 = dirname66(fileURLToPath16(import.meta.url));
+var __dirname4 = dirname68(fileURLToPath16(import.meta.url));
 var selfPath = fileURLToPath16(import.meta.url);
-var nodeCliPath = selfPath.endsWith(".js") ? selfPath : resolve46(__dirname4, "cli.js");
+var nodeCliPath = selfPath.endsWith(".js") ? selfPath : resolve47(__dirname4, "cli.js");
 var { positionals, values } = parseArgs4({
   allowPositionals: true,
   strict: false,
@@ -127356,7 +128281,7 @@ ${bold3("Usage:")}
   ${cyan2("tmux-ide daemon restart")}     ${dim3("Reset the daemon runtime; preserve its process and tmux sessions")}
   ${cyan2("tmux-ide daemon info")} [--json] ${dim3("Daemon identity, supervisor and actual log destination (credential-free)")}
   ${cyan2("tmux-ide restart")}            ${dim3("Stop and relaunch the IDE session")}
-  ${cyan2("tmux-ide restore")} [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]
+  ${cyan2("tmux-ide restore")} [--from FILE] [--socket-path PATH|--socket-name NAME] [--dry-run] [--run-commands] [--resume-agents] [--json]
                               ${dim3("Rebuild the fleet from the last snapshot after a tmux crash")}
                               ${dim3("(--resume-agents resumes Claude Code, Codex, opencode and Cursor sessions by their captured ids, Copilot by a self-reported id)")}
   ${cyan2("tmux-ide open")} [url|file.md]  ${dim3("Open a URL in terminal-browser, or a Markdown file in a reader pane")}
@@ -127486,10 +128411,10 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   let automaticDiagnosticLog;
   if (surface === "app" && !process.env.TMUX_IDE_TUI_PERF_LOG && !process.env.TMUX_IDE_TUI_LOG) {
     try {
-      const logDirectory = join85(stateHome(), "logs");
-      mkdirSync43(logDirectory, { recursive: true, mode: 448 });
-      automaticDiagnosticLog = join85(logDirectory, "tui-latest.jsonl");
-      writeFileSync37(
+      const logDirectory = join86(stateHome(), "logs");
+      mkdirSync45(logDirectory, { recursive: true, mode: 448 });
+      automaticDiagnosticLog = join86(logDirectory, "tui-latest.jsonl");
+      writeFileSync38(
         automaticDiagnosticLog,
         `${JSON.stringify({
           phase: "launcher-start",
@@ -127533,15 +128458,15 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   };
   try {
     if (launch2.mode === "bun") {
-      execFileSync34(launch2.bin, launch2.argv, {
+      execFileSync36(launch2.bin, launch2.argv, {
         stdio: "inherit",
-        cwd: resolve46(__dirname4, ".."),
+        cwd: resolve47(__dirname4, ".."),
         env
       });
       markChildExited();
       return;
     }
-    execFileSync34(launch2.bin, launch2.argv, {
+    execFileSync36(launch2.bin, launch2.argv, {
       stdio: "inherit",
       cwd: ensureCompiledTuiRuntimeDir(),
       env
@@ -127587,12 +128512,12 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   }
   let exists = true;
   try {
-    execFileSync34("tmux", hostExistsArgv(), { stdio: "ignore" });
+    execFileSync36("tmux", hostExistsArgv(), { stdio: "ignore" });
   } catch {
     exists = false;
   }
   if (!exists) {
-    const cwd = launch2.mode === "bun" ? resolve46(__dirname4, "..") : ensureCompiledTuiRuntimeDir();
+    const cwd = launch2.mode === "bun" ? resolve47(__dirname4, "..") : ensureCompiledTuiRuntimeDir();
     const commandLine = hostedCommandLine(
       launch2.bin,
       launch2.argv,
@@ -127605,10 +128530,10 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
         tuiBin: process.env.TMUX_IDE_TUI_BIN
       })
     );
-    execFileSync34("tmux", hostCreateArgv({ cwd, commandLine }), { stdio: "ignore" });
+    execFileSync36("tmux", hostCreateArgv({ cwd, commandLine }), { stdio: "ignore" });
   }
-  for (const args of hostSetupArgvs()) execFileSync34("tmux", args, { stdio: "ignore" });
-  const rootBindings = execFileSync34("tmux", hostRootBindingsArgv(), {
+  for (const args of hostSetupArgvs()) execFileSync36("tmux", args, { stdio: "ignore" });
+  const rootBindings = execFileSync36("tmux", hostRootBindingsArgv(), {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     timeout: 1500,
@@ -127622,9 +128547,9 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
     );
   }
   if (putAwayBinding !== "owned") {
-    execFileSync34("tmux", hostPutAwayBindingArgv(), { stdio: "ignore" });
+    execFileSync36("tmux", hostPutAwayBindingArgv(), { stdio: "ignore" });
   }
-  execFileSync34("tmux", hostAttachArgv(Boolean(process.env.TMUX)), { stdio: "inherit" });
+  execFileSync36("tmux", hostAttachArgv(Boolean(process.env.TMUX)), { stdio: "inherit" });
 }
 async function printFleetJson() {
   const { createStatusTracker: createStatusTracker2 } = await Promise.resolve().then(() => (init_classify(), classify_exports));
@@ -127654,8 +128579,8 @@ async function waitOverSocket(params) {
     client.close();
   }
 }
-var teamScriptPath = resolve46(__dirname4, "../packages/daemon/src/tui/team/index.tsx");
-var appScriptPath = resolve46(__dirname4, "../packages/daemon/src/tui/mirror/app.tsx");
+var teamScriptPath = resolve47(__dirname4, "../packages/daemon/src/tui/team/index.tsx");
+var appScriptPath = resolve47(__dirname4, "../packages/daemon/src/tui/mirror/app.tsx");
 async function launchTeamCockpit() {
   await execBunWidget("team", teamScriptPath, [], "team");
 }
@@ -127747,8 +128672,8 @@ try {
       code: "USAGE",
       exitCode: 2
     });
-  if ((values["socket-name"] !== void 0 || values["socket-path"] !== void 0) && command3 !== "servers" && !(command3 === "team" && ["assign", "unassign"].includes(positionals[1] ?? "")))
-    throw new IdeError("Socket selector flags require servers add or team assign/unassign", {
+  if ((values["socket-name"] !== void 0 || values["socket-path"] !== void 0) && command3 !== "servers" && command3 !== "restore" && !(command3 === "team" && ["assign", "unassign"].includes(positionals[1] ?? "")))
+    throw new IdeError("Socket selector flags require servers, restore or team assign/unassign", {
       code: "USAGE",
       exitCode: 2
     });
@@ -127826,7 +128751,7 @@ try {
         } catch {
         }
       }
-      const targetDir = resolve46(startTargetDir || ".");
+      const targetDir = resolve47(startTargetDir || ".");
       if (startTargetDir && !existsSync51(targetDir)) {
         throw new IdeError(
           `No workspace config found in ${targetDir}. Run "tmux-ide init" or "tmux-ide detect --write" to create one.`,
@@ -127975,7 +128900,11 @@ try {
         dryRun: values["dry-run"] === true,
         runCommands: values["run-commands"] === true,
         resumeAgents: values["resume-agents"] === true,
-        from: values.from
+        from: values.from,
+        socket: values["socket-path"] || values["socket-name"] ? (await Promise.resolve().then(() => (init_io(), io_exports))).targetSocket({
+          socketPath: values["socket-path"],
+          socketName: values["socket-name"]
+        }) : void 0
       });
       break;
     case "ls":
@@ -128103,11 +129032,11 @@ try {
         action = "disable-team";
         configArgs = [];
       } else if (sub === "edit") {
-        const scriptPath = resolve46(__dirname4, "../packages/daemon/src/widgets/setup/index.tsx");
+        const scriptPath = resolve47(__dirname4, "../packages/daemon/src/widgets/setup/index.tsx");
         await execBunWidget(
           "setup",
           scriptPath,
-          ["--dir=" + resolve46(startTargetDir || "."), "--edit"],
+          ["--dir=" + resolve47(startTargetDir || "."), "--edit"],
           "config edit"
         );
         break;
@@ -128116,8 +129045,8 @@ try {
       break;
     }
     case "setup": {
-      const scriptPath = resolve46(__dirname4, "../packages/daemon/src/widgets/setup/index.tsx");
-      const setupArgs = ["--dir=" + resolve46(startTargetDir || ".")];
+      const scriptPath = resolve47(__dirname4, "../packages/daemon/src/widgets/setup/index.tsx");
+      const setupArgs = ["--dir=" + resolve47(startTargetDir || ".")];
       if (positionals[1] === "--edit" || values.edit) setupArgs.push("--edit");
       if (positionals[1] === "--wizard" || values.wizard) setupArgs.push("--wizard");
       await execBunWidget("setup", scriptPath, setupArgs, "setup");
@@ -128146,22 +129075,22 @@ try {
       await (await Promise.resolve().then(() => (init_mcp(), mcp_exports))).runMcp();
       break;
     case "send": {
-      const target = values.to ?? positionals[1];
+      const target2 = values.to ?? positionals[1];
       const messageStart = values.to ? 1 : 2;
       let message2 = positionals.slice(messageStart).join(" ");
       if (!message2 && !process.stdin.isTTY) {
         const { readFileSync: readFileSync55 } = await import("node:fs");
         message2 = readFileSync55(0, "utf-8").trim();
       }
-      await (await Promise.resolve().then(() => (init_send(), send_exports))).send(null, { json: json2, to: target, message: message2, noEnter: values["no-enter"] });
+      await (await Promise.resolve().then(() => (init_send(), send_exports))).send(null, { json: json2, to: target2, message: message2, noEnter: values["no-enter"] });
       break;
     }
     case "settings": {
-      const scriptPath = resolve46(__dirname4, "../packages/daemon/src/widgets/config/index.tsx");
+      const scriptPath = resolve47(__dirname4, "../packages/daemon/src/widgets/config/index.tsx");
       await execBunWidget(
         "config",
         scriptPath,
-        ["--dir=" + resolve46(startTargetDir || ".")],
+        ["--dir=" + resolve47(startTargetDir || ".")],
         "settings"
       );
       break;
@@ -128216,9 +129145,9 @@ try {
     case "wait": {
       const sub = positionals[1];
       if (sub === "output") {
-        const target = positionals[2];
+        const target2 = positionals[2];
         const pattern = values.match;
-        if (!target || typeof pattern !== "string" || pattern.length === 0) {
+        if (!target2 || typeof pattern !== "string" || pattern.length === 0) {
           console.error(
             "Usage: tmux-ide wait output <pane|session> --match <regex> [--timeout <ms>] [--socket[=path]]"
           );
@@ -128233,14 +129162,14 @@ try {
         const outTimeout = Number(values.timeout ?? "60000");
         const viaSocket2 = await waitOverSocket({
           kind: "output",
-          target,
+          target: target2,
           match: pattern,
           timeoutMs: outTimeout
         });
         if (viaSocket2) {
           if (viaSocket2.timedOut) {
             console.error(
-              `Timed out after ${outTimeout}ms waiting for ${target} output to match /${pattern}/`
+              `Timed out after ${outTimeout}ms waiting for ${target2} output to match /${pattern}/`
             );
             process.exit(1);
           }
@@ -128250,10 +129179,10 @@ try {
           process.exit(0);
         }
         const { waitForOutputMatch: waitForOutputMatch2 } = await Promise.resolve().then(() => (init_wait(), wait_exports));
-        const result3 = await waitForOutputMatch2(target, pattern, { timeoutMs: outTimeout });
+        const result3 = await waitForOutputMatch2(target2, pattern, { timeoutMs: outTimeout });
         if (!result3.ok) {
           console.error(
-            `Timed out after ${outTimeout}ms waiting for ${target} output to match /${pattern}/`
+            `Timed out after ${outTimeout}ms waiting for ${target2} output to match /${pattern}/`
           );
           process.exit(1);
         }
@@ -128378,25 +129307,25 @@ try {
       const allLines = readFileSync55(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
       for (const line of allLines.slice(-50)) printLine(line);
       if (!values.follow) break;
-      let offset = statSync37(path2).size;
+      let offset2 = statSync37(path2).size;
       let leftover = "";
       const timer = setInterval(() => {
-        let size;
+        let size2;
         try {
-          size = statSync37(path2).size;
+          size2 = statSync37(path2).size;
         } catch {
           return;
         }
-        if (size < offset) {
-          offset = 0;
+        if (size2 < offset2) {
+          offset2 = 0;
           leftover = "";
         }
-        if (size <= offset) return;
+        if (size2 <= offset2) return;
         const fd = openSync19(path2, "r");
         try {
-          const buf = Buffer.alloc(size - offset);
-          readSync8(fd, buf, 0, buf.length, offset);
-          offset = size;
+          const buf = Buffer.alloc(size2 - offset2);
+          readSync8(fd, buf, 0, buf.length, offset2);
+          offset2 = size2;
           const parts = (leftover + buf.toString("utf8")).split("\n");
           leftover = parts.pop() ?? "";
           for (const line of parts) if (line.trim().length > 0) printLine(line);
@@ -128428,7 +129357,7 @@ try {
     case "adopt": {
       const { adoptSession: adoptSession2, adoptableSessionNames: adoptableSessionNames2 } = await Promise.resolve().then(() => (init_statusline(), statusline_exports));
       if (values.all) {
-        const raw = execFileSync34("tmux", ["list-sessions", "-F", "#{session_name}"], {
+        const raw = execFileSync36("tmux", ["list-sessions", "-F", "#{session_name}"], {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"]
         }).trim();
@@ -128443,37 +129372,37 @@ try {
         }
         break;
       }
-      const target = positionals[1];
-      if (!target) {
+      const target2 = positionals[1];
+      if (!target2) {
         console.error("Usage: tmux-ide adopt <session> | tmux-ide adopt --all");
         process.exit(1);
       }
-      adoptSession2(target);
-      console.log(`adopted ${target} \u2014 chrome row active (unadopt to remove)`);
+      adoptSession2(target2);
+      console.log(`adopted ${target2} \u2014 chrome row active (unadopt to remove)`);
       break;
     }
     case "unadopt": {
       const { unadoptSession: unadoptSession2 } = await Promise.resolve().then(() => (init_statusline(), statusline_exports));
-      const target = positionals[1];
-      if (!target) {
+      const target2 = positionals[1];
+      if (!target2) {
         console.error("Usage: tmux-ide unadopt <session>");
         process.exit(1);
       }
-      unadoptSession2(target);
-      console.log(`unadopted ${target}`);
+      unadoptSession2(target2);
+      console.log(`unadopted ${target2}`);
       break;
     }
     case "agent": {
       const sub = positionals[1];
-      const target = positionals[2];
-      if (sub !== "explain" || !target) {
+      const target2 = positionals[2];
+      if (sub !== "explain" || !target2) {
         console.error(
           "Usage: tmux-ide agent explain <pane> [--json]\n  <pane>  a pane id (%N) or a session name (uses its active pane)\n  Prints how the fleet detector classifies the pane: authority,\n  hint, resolved manifest, per-state rule results, and the snapshot."
         );
         process.exit(1);
       }
       const { agentExplain: agentExplain2 } = await Promise.resolve().then(() => (init_agent_explain(), agent_explain_exports));
-      agentExplain2(target, { json: json2 });
+      agentExplain2(target2, { json: json2 });
       break;
     }
     case "integration": {
@@ -128564,13 +129493,13 @@ try {
             console.log(forcedKey);
             act(forcedKey);
           } else {
-            const key2 = await new Promise((resolve47) => {
+            const key2 = await new Promise((resolve48) => {
               try {
                 process.stdin.setRawMode?.(true);
                 process.stdin.resume();
-                process.stdin.once("data", (data) => resolve47(data.toString()));
+                process.stdin.once("data", (data) => resolve48(data.toString()));
               } catch {
-                resolve47("");
+                resolve48("");
               }
             });
             try {
@@ -128731,7 +129660,7 @@ install failed: ${e.message}`);
         const rawClient = typeof values.client === "string" ? values.client : "";
         let client = rawClient && !rawClient.includes("#{") ? rawClient : "";
         if (!client) {
-          const raw = execFileSync34(
+          const raw = execFileSync36(
             "tmux",
             ["list-clients", "-F", "#{client_activity} #{client_name}"],
             tmuxCap
@@ -128763,7 +129692,7 @@ install failed: ${e.message}`);
           ...position,
           ...buildMenu2(sessions, getAppConfig2().theme, getUpdateStatus2())
         ];
-        execFileSync34("tmux", args, { stdio: "ignore", timeout: 2e3 });
+        execFileSync36("tmux", args, { stdio: "ignore", timeout: 2e3 });
       } catch {
       }
       break;
@@ -128778,10 +129707,10 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
           { code: "USAGE", exitCode: 1 }
         );
       }
-      const scriptPath = resolve46(__dirname4, "../packages/daemon/src/widgets", widget, "index.tsx");
+      const scriptPath = resolve47(__dirname4, "../packages/daemon/src/widgets", widget, "index.tsx");
       let popupSession = "";
       try {
-        popupSession = execFileSync34("tmux", ["display-message", "-p", "#{session_name}"], {
+        popupSession = execFileSync36("tmux", ["display-message", "-p", "#{session_name}"], {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"],
           timeout: 2e3
@@ -128805,7 +129734,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         let session = typeof values.session === "string" ? values.session.trim() : "";
         if (!session || session.includes("#{")) {
           try {
-            session = execFileSync34("tmux", ["display-message", "-p", "#{session_name}"], {
+            session = execFileSync36("tmux", ["display-message", "-p", "#{session_name}"], {
               encoding: "utf8",
               stdio: ["ignore", "pipe", "ignore"],
               timeout: 2e3
@@ -129139,7 +130068,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
       } = await Promise.resolve().then(() => (init_pane_widget(), pane_widget_exports));
       const { publishWidgetAsset: publishWidgetAsset2, WidgetAssetStoreError: WidgetAssetStoreError2 } = await Promise.resolve().then(() => (init_widget_asset_store(), widget_asset_store_exports));
       const { readFileSync: readFileSync55, watchFile, unwatchFile } = await import("node:fs");
-      const { basename: basename32 } = await import("node:path");
+      const { basename: basename34 } = await import("node:path");
       const readStdin = async () => {
         const chunks = [];
         for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
@@ -129160,9 +130089,9 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
             const publish = () => {
               const asset = publishWidgetAsset2(readFileSync55(file), {
                 media: "text/markdown",
-                name: basename32(file)
+                name: basename34(file)
               });
-              return buildMarkdownAssetAnnouncement2(asset.assetId, basename32(file));
+              return buildMarkdownAssetAnnouncement2(asset.assetId, basename34(file));
             };
             announcement = publish();
             watchedFile = file;
@@ -129177,14 +130106,14 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
             if (!media) {
               throw new PaneWidgetRefusal2(
                 "unsupported-media",
-                `"${basename32(file)}" is not a supported raster image.`
+                `"${basename34(file)}" is not a supported raster image.`
               );
             }
             const asset = publishWidgetAsset2(readFileSync55(file), {
               media,
-              name: basename32(file)
+              name: basename34(file)
             });
-            return buildImageAssetAnnouncement2(asset.assetId, { name: basename32(file) });
+            return buildImageAssetAnnouncement2(asset.assetId, { name: basename34(file) });
           };
           announcement = publish();
           watchedFile = file;
@@ -129300,8 +130229,8 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
     case "server": {
       const { deprecatedServerArgv: deprecatedServerArgv2, deprecatedServerOptions: deprecatedServerOptions2 } = await Promise.resolve().then(() => (init_deprecated_server_args(), deprecated_server_args_exports));
       if ("bun" in process.versions) {
-        const scriptPath = resolve46(__dirname4, "../packages/daemon/src/server/standalone.ts");
-        execFileSync34(
+        const scriptPath = resolve47(__dirname4, "../packages/daemon/src/server/standalone.ts");
+        execFileSync36(
           "node",
           ["--experimental-strip-types", scriptPath, ...deprecatedServerArgv2(values)],
           { stdio: "inherit" }

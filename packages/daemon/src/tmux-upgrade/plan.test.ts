@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { sameShape } from "../restore-shape.ts";
 import type { FleetSnapshot, PaneSnapshot } from "../tui/chrome/snapshot.ts";
 import {
   buildUpgradePlan,
   confirmation,
   coverage,
   renderPlan,
-  sameShape,
   agentTurnState,
   atRisk,
   IDLE_STALE_SECONDS,
+  isOlderTmux,
   type EndingPane,
   type ServerIdentity,
 } from "./plan.ts";
@@ -247,7 +248,11 @@ describe("agentTurnState", () => {
 });
 
 describe("what --yes alone may not end", () => {
-  const plan = (mutate: (snapshot: FleetSnapshot) => void, ending: EndingPane[] = []) => {
+  const plan = (
+    mutate: (snapshot: FleetSnapshot) => void,
+    ending: EndingPane[] = [],
+    shellWork?: Map<string, string>,
+  ) => {
     const snapshot = fleet();
     mutate(snapshot);
     return buildUpgradePlan({
@@ -257,6 +262,7 @@ describe("what --yes alone may not end", () => {
       snapshotPath: "/s.json",
       notRestored: ["zz-scratch"],
       ending,
+      shellWork,
       resumeAgents: true,
       nowSec: NOW,
     });
@@ -283,6 +289,19 @@ describe("what --yes alone may not end", () => {
       kind: "refuse",
       reason: expect.stringMatching(/^1 program may be an agent\./),
     });
+  });
+  it("counts what a shell runs, where the pane's own command is just the shell", () => {
+    const idle = { target: "zz-scratch:0.0", cwd: "/w", agent: null, command: null };
+    const work = new Map([
+      ["notes:0.0", "sh deploy.sh"],
+      ["zz-scratch:0.0", "sh -c"],
+    ]);
+    const without = plan(() => {}, [idle]);
+    const p = plan(() => {}, [idle], work);
+    expect(atRisk(without)).toMatchObject({ programs: 1, ending: 0 });
+    expect(atRisk(p)).toMatchObject({ programs: 2, ending: 1 });
+    expect(p.programs).toContainEqual({ target: "notes:0.0", command: "sh deploy.sh" });
+    expect(p.ending).toEqual([{ ...idle, command: "sh -c" }]);
   });
   it("counts agents and programs in sessions that are not restored", () => {
     const p = plan(() => {}, [
@@ -372,5 +391,15 @@ describe("confirmation", () => {
         risk: risk(0),
       }).kind,
     ).toBe("proceed");
+  });
+});
+
+describe("isOlderTmux", () => {
+  it("orders releases, and answers no for a version it can't read", () => {
+    expect(isOlderTmux("3.7c", "3.8")).toBe(true);
+    expect(isOlderTmux("3.8", "3.8a")).toBe(true);
+    expect(isOlderTmux("3.7c", "3.10")).toBe(true);
+    for (const older of ["3.7c", "3.7", "3.5a", "next-3.9", ""])
+      expect(isOlderTmux("3.7c", older)).toBe(false);
   });
 });

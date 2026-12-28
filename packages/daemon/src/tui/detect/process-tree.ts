@@ -117,12 +117,14 @@ export function describeSubtree(entries: ProcEntry[], rootPid: number, limit = 8
  * Read the live process table. Thin io wrapper — on any failure returns `[]`
  * so callers degrade to the fast path rather than throwing.
  */
-export function readProcessTable(): ProcEntry[] {
+export function readProcessTable(
+  limits: { timeout: number; maxBuffer?: number } = { timeout: 2000 },
+): ProcEntry[] {
   try {
     const raw = execFileSync("ps", ["-axo", "pid=,ppid=,command="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2000,
+      ...limits,
     });
     return parsePsOutput(raw);
   } catch {
