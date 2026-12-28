@@ -35259,7 +35259,7 @@ function guessedCellWidth(codepoint) {
   if (codepoint < TABLE_SIZE) return guessTable()[codepoint] & WIDTH;
   return highZero.some(([start3, end]) => codepoint >= start3 && codepoint <= end) ? 0 : 1;
 }
-var TABLE_SIZE, FIRST, WIDTH, KNOWN, BATCH, SELECTOR, SELECTOR_OPTION, guesses, highZero, GUESSED_CELL_WIDTHS, TmuxCellWidths;
+var TABLE_SIZE, FIRST, WIDTH, KNOWN, BATCH, MAX_WAITING, MAX_BEYOND_TABLE, SELECTOR, SELECTOR_OPTION, guesses, highZero, GUESSED_CELL_WIDTHS, TmuxCellWidths;
 var init_tmux_cell_widths = __esm({
   "packages/daemon/src/terminal/cells/tmux-cell-widths.ts"() {
     "use strict";
@@ -35269,6 +35269,8 @@ var init_tmux_cell_widths = __esm({
     WIDTH = 3;
     KNOWN = 4;
     BATCH = 128;
+    MAX_WAITING = 4096;
+    MAX_BEYOND_TABLE = 8192;
     SELECTOR = 65039;
     SELECTOR_OPTION = "#{variation-selector-always-wide}";
     guesses = null;
@@ -35318,8 +35320,10 @@ var init_tmux_cell_widths = __esm({
               if ((value2 & KNOWN) === 0) widths.#note(codepoint, reader);
               return value2 & WIDTH;
             }
-            const value = widths.#high.get(codepoint) ?? guessedCellWidth(codepoint);
-            if ((value & KNOWN) === 0) widths.#note(codepoint, reader);
+            const held = widths.#high.get(codepoint);
+            const value = held ?? guessedCellWidth(codepoint);
+            const full = held === void 0 && widths.#high.size >= MAX_BEYOND_TABLE;
+            if ((value & KNOWN) === 0 && !full) widths.#note(codepoint, reader);
             return value & WIDTH;
           },
           get selectorAlwaysWide() {
@@ -35332,9 +35336,14 @@ var init_tmux_cell_widths = __esm({
         };
         return reader;
       }
+      /** How many characters are held besides the table, for tests and diagnostics. */
+      held() {
+        return { waiting: this.#unasked.size, beyondTable: this.#high.size };
+      }
       #note(codepoint, reader) {
         let readers = this.#unasked.get(codepoint);
         if (!readers) {
+          if (this.#unasked.size >= MAX_WAITING) return;
           this.#unasked.set(codepoint, readers = /* @__PURE__ */ new Set());
           this.#flush();
         }
@@ -35385,7 +35394,8 @@ var init_tmux_cell_widths = __esm({
       }
       #store(code2, value) {
         if (code2 < TABLE_SIZE) this.#table[code2] = value;
-        else this.#high.set(code2, value);
+        else if (this.#high.size < MAX_BEYOND_TABLE || this.#high.has(code2))
+          this.#high.set(code2, value);
       }
     };
   }

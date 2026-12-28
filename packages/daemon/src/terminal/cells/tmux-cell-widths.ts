@@ -25,6 +25,10 @@ const WIDTH = 3;
 /** tmux has been asked, or needs no asking. */
 const KNOWN = 4;
 const BATCH = 128;
+/** The most characters that wait for an answer. The others are asked when printed again. */
+const MAX_WAITING = 4096;
+/** The most answers held for characters past the table; the others keep the guess. */
+const MAX_BEYOND_TABLE = 8192;
 const SELECTOR = 0xfe0f;
 /** Read with the identity of a new connection, so a pane starts with it. */
 export const SELECTOR_OPTION = "#{variation-selector-always-wide}";
@@ -118,8 +122,10 @@ export class TmuxCellWidths {
           if ((value & KNOWN) === 0) widths.#note(codepoint, reader);
           return value & WIDTH;
         }
-        const value = widths.#high.get(codepoint) ?? guessedCellWidth(codepoint);
-        if ((value & KNOWN) === 0) widths.#note(codepoint, reader);
+        const held = widths.#high.get(codepoint);
+        const value = held ?? guessedCellWidth(codepoint);
+        const full = held === undefined && widths.#high.size >= MAX_BEYOND_TABLE;
+        if ((value & KNOWN) === 0 && !full) widths.#note(codepoint, reader);
         return value & WIDTH;
       },
       get selectorAlwaysWide() {
@@ -133,9 +139,15 @@ export class TmuxCellWidths {
     return reader;
   }
 
+  /** How many characters are held besides the table, for tests and diagnostics. */
+  held(): { waiting: number; beyondTable: number } {
+    return { waiting: this.#unasked.size, beyondTable: this.#high.size };
+  }
+
   #note(codepoint: number, reader: Reader): void {
     let readers = this.#unasked.get(codepoint);
     if (!readers) {
+      if (this.#unasked.size >= MAX_WAITING) return;
       this.#unasked.set(codepoint, (readers = new Set()));
       this.#flush();
     }
@@ -199,6 +211,7 @@ export class TmuxCellWidths {
 
   #store(code: number, value: number): void {
     if (code < TABLE_SIZE) this.#table[code] = value;
-    else this.#high.set(code, value);
+    else if (this.#high.size < MAX_BEYOND_TABLE || this.#high.has(code))
+      this.#high.set(code, value);
   }
 }

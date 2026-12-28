@@ -106,4 +106,26 @@ describe("tmux cell widths", () => {
     await settled();
     expect(pane.width(GOOSE)).toBe(1);
   });
+
+  it("holds a bounded number of characters, whatever a program prints", async () => {
+    const widths = new TmuxCellWidths();
+    const pane = widths.reader(vi.fn());
+    const printAll = () => {
+      for (let code = 0xa0; code < 0x110000; code++) pane.width(code);
+    };
+    printAll();
+    expect(widths.held().waiting).toBe(4096);
+    widths.connected("1", "1", server().send);
+    for (let round = 0; round < 4; round++) {
+      await vi.waitFor(() => expect(widths.held().waiting).toBe(0));
+      printAll();
+    }
+    // The planes past the table: private use, where icon fonts live.
+    for (let start = 0xf0000; start < 0xf4000; start += 0x800) {
+      await vi.waitFor(() => expect(widths.held().waiting).toBe(0));
+      for (let code = start; code < start + 0x800; code++) pane.width(code);
+    }
+    await vi.waitFor(() => expect(widths.held().waiting).toBe(0));
+    expect(widths.held().beyondTable).toBe(8192);
+  });
 });
