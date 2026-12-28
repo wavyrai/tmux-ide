@@ -66714,21 +66714,21 @@ function cellColorKind(cell, channel) {
   return "default";
 }
 function cellAttributes(cell) {
-  return (cell.isBold() ? 1 : 0) | (cell.isDim() ? 2 : 0) | (cell.isItalic() ? 4 : 0) | (cell.isUnderline() ? 8 : 0) | (cell.isBlink() ? 16 : 0) | (cell.isInverse() ? 32 : 0) | (cell.isInvisible() ? 64 : 0) | (cell.isStrikethrough() ? 128 : 0);
+  return (cell.isBold() ? 1 : 0) | (cell.isDim() ? 2 : 0) | (cell.isItalic() ? 4 : 0) | ((cell.fg ?? 0) & XTERM_UNDERLINE ? 8 : 0) | (cell.isBlink() ? 16 : 0) | (cell.isInverse() ? 32 : 0) | (cell.isInvisible() ? 64 : 0) | (cell.isStrikethrough() ? 128 : 0);
 }
-var XTERM_HAS_EXTENDED, XTERM_IS_COMBINED, decodingCell, PACKED_READER, SIGNATURE_UNITS;
+var XTERM_UNDERLINE, XTERM_IS_COMBINED, decodingCell, PACKED_READER, SIGNATURE_UNITS;
 var init_xterm_row_projection = __esm({
   "packages/daemon/src/terminal/session-runtime/xterm-row-projection.ts"() {
     "use strict";
     init_src3();
-    XTERM_HAS_EXTENDED = 268435456;
+    XTERM_UNDERLINE = 268435456;
     XTERM_IS_COMBINED = 2097152;
     decodingCell = null;
     PACKED_READER = new TerminalReplicaPackedReader({
       combinedMask: XTERM_IS_COMBINED,
       decode: (content, foreground, background, combined) => {
         const cell = decodingCell;
-        if (!cell || (background & XTERM_HAS_EXTENDED) !== 0) return null;
+        if (!cell) return null;
         cell.content = content;
         cell.fg = foreground;
         cell.bg = background;
@@ -76230,6 +76230,29 @@ function markerValue(attachmentId, generation) {
 function viewWindowTarget(viewSessionName, windowId) {
   return `${viewSessionName}:${windowId}`;
 }
+function endEmptyViewArgv(viewSessionName, sourceWindowId) {
+  return [
+    "if-shell",
+    "-F",
+    "-t",
+    `${viewSessionName}:`,
+    `#{&&:${onPlaceholder(sourceWindowId)},#{==:#{session_windows},1}}`,
+    `kill-session -t =${viewSessionName}`
+  ];
+}
+function removePlaceholderArgv(viewSessionName, sourceWindowId) {
+  const current = `${viewSessionName}:`;
+  const linked = `#{&&:#{==:#{session_windows},2},#{==:#{W:#{?#{==:#{window_id},${sourceWindowId}},linked,}},linked}}`;
+  return [
+    "if-shell",
+    "-F",
+    "-t",
+    current,
+    `#{&&:${onPlaceholder(sourceWindowId)},${linked}}`,
+    `unlink-window -k -t ${current}`,
+    `display-message -p ${VIEW_PROOF_MISMATCH_SENTINEL}`
+  ];
+}
 function reconcileCommands(args) {
   const windowTarget = viewWindowTarget(args.viewSessionName, args.sourceWindowId);
   return [
@@ -76296,9 +76319,7 @@ function planGroupedTmuxAttachment(input) {
     "-t",
     `${viewSessionName}:`,
     ";",
-    "unlink-window",
-    "-t",
-    `${viewSessionName}:`
+    ...removePlaceholderArgv(viewSessionName, parsed.source.windowId)
   ];
   return {
     identity: {
@@ -76319,7 +76340,8 @@ function planGroupedTmuxAttachment(input) {
     viewport: parsed.viewport,
     create: {
       absenceProbe: existenceProbe,
-      command: tmux4(createArgv)
+      command: tmux4(createArgv),
+      endEmptyView: tmux4(endEmptyViewArgv(viewSessionName, parsed.source.windowId))
     },
     attach: attach2,
     detach: tmux4(["detach-client", "-s", exactViewTarget]),
@@ -76336,7 +76358,7 @@ function planGroupedTmuxAttachment(input) {
     }
   };
 }
-var GROUPED_TMUX_VIEW_SESSION_PREFIX, GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT, GROUPED_TMUX_MAX_GENERATION, GROUPED_TMUX_PLACEHOLDER_WINDOW, GROUPED_TMUX_PLACEHOLDER_COMMAND, RuntimeSessionIdSchemaZ2, RuntimeWindowIdSchemaZ2, RuntimePaneIdSchemaZ2, GroupedTmuxAttachmentPlanInputSchemaZ;
+var GROUPED_TMUX_VIEW_SESSION_PREFIX, GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT, GROUPED_TMUX_MAX_GENERATION, GROUPED_TMUX_PLACEHOLDER_WINDOW, VIEW_PROOF_MISMATCH_SENTINEL, GROUPED_TMUX_PLACEHOLDER_COMMAND, RuntimeSessionIdSchemaZ2, RuntimeWindowIdSchemaZ2, RuntimePaneIdSchemaZ2, GroupedTmuxAttachmentPlanInputSchemaZ, onPlaceholder;
 var init_grouped_tmux = __esm({
   "packages/daemon/src/terminal/attachments/grouped-tmux.ts"() {
     "use strict";
@@ -76345,6 +76367,7 @@ var init_grouped_tmux = __esm({
     GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT = "TMUX_IDE_ATTACHMENT_VIEW";
     GROUPED_TMUX_MAX_GENERATION = 65535;
     GROUPED_TMUX_PLACEHOLDER_WINDOW = "__tmux_ide_attachment_placeholder";
+    VIEW_PROOF_MISMATCH_SENTINEL = "__tmux_ide_view_proof_mismatch_v1__";
     GROUPED_TMUX_PLACEHOLDER_COMMAND = "exec sleep 2147483647";
     RuntimeSessionIdSchemaZ2 = z122.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u, "source session id must be a tmux runtime id");
     RuntimeWindowIdSchemaZ2 = z122.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u, "source window id must be a tmux runtime id");
@@ -76369,6 +76392,7 @@ var init_grouped_tmux = __esm({
         windowPaneCount: z122.number().int().positive()
       }).strict()
     }).strict().superRefine(refuseReadOnlyGeometryOwner);
+    onPlaceholder = (sourceWindowId) => `#{&&:#{==:#{window_name},${GROUPED_TMUX_PLACEHOLDER_WINDOW}},#{!=:#{window_id},${sourceWindowId}}}`;
   }
 });
 
@@ -78613,7 +78637,7 @@ function canonicalPlanFor(operation) {
     throw new TmuxAttachmentViewExecutorError("invalid-request");
   }
 }
-var MAX_TMUX_OUTPUT_BYTES, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, SOURCE_PROOF_MISMATCH_SENTINEL, VIEW_PROOF_MISMATCH_SENTINEL, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern2, ViewNamePattern, TmuxAttachmentClientTransportError, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, productionRunner, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
+var MAX_TMUX_OUTPUT_BYTES, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern2, ViewNamePattern, TmuxAttachmentClientTransportError, SOURCE_PROOF_MISMATCH_SENTINEL, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, productionRunner, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
 var init_tmux_view_executor = __esm({
   "packages/daemon/src/terminal/attachments/tmux-view-executor.ts"() {
     "use strict";
@@ -78625,8 +78649,6 @@ var init_tmux_view_executor = __esm({
     MAX_ENUMERATED_WINDOWS_PER_VIEW = 16;
     MAX_WINDOW_PANES = 256;
     MAX_MARKER_OUTPUT_ROWS = 1;
-    SOURCE_PROOF_MISMATCH_SENTINEL = "__tmux_ide_source_proof_mismatch_v1__";
-    VIEW_PROOF_MISMATCH_SENTINEL = "__tmux_ide_view_proof_mismatch_v1__";
     RuntimeSessionIdSchemaZ3 = z125.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u);
     RuntimeWindowIdSchemaZ3 = z125.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u);
     RuntimePaneIdSchemaZ3 = z125.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u);
@@ -78640,6 +78662,7 @@ var init_tmux_view_executor = __esm({
         this.code = code2;
       }
     };
+    SOURCE_PROOF_MISMATCH_SENTINEL = "__tmux_ide_source_proof_mismatch_v1__";
     ERROR_MESSAGES4 = {
       "invalid-request": "The guarded tmux attachment request is invalid.",
       "invalid-tmux-output": "Trusted tmux attachment discovery returned invalid output.",
@@ -79084,6 +79107,10 @@ var init_tmux_view_executor = __esm({
             expectedMarkerValue: plan.identity.markerValue,
             expectedWindowId: plan.identity.durableSource.windowId
           });
+        } catch {
+        }
+        try {
+          this.#command(plan.create.endEmptyView);
         } catch {
         }
       }

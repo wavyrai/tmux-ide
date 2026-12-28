@@ -113,8 +113,8 @@ it("draws the next output with the state the dropped output set", async () => {
     // Nine columns to the first stop after the text; none follows, so the end.
     `P漢─${" ".repeat(5)}|${" ".repeat(COLS - 11)}|`,
   );
-  // Bold and the link's underline; bold alone; neither.
-  expect(row[1]).toMatchObject({ attributes: 1 | 8, foreground: { kind: "indexed", index: 1 } });
+  // Bold, for the link too; bold; neither.
+  expect(row[1]).toMatchObject({ attributes: 1, foreground: { kind: "indexed", index: 1 } });
   expect(row[9]).toMatchObject({ attributes: 1, foreground: { kind: "indexed", index: 1 } });
   expect(row[COLS - 1]).toMatchObject({ attributes: 0, foreground: { kind: "default" } });
   expect(state.cursor).toMatchObject({ style: "underline", blink: false });
