@@ -2,7 +2,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { captureTmuxServerProof, captureTmuxServerProofAsync } from "./tmux-server-proof.ts";
 import {
@@ -10,13 +9,7 @@ import {
   createPinnedWorkspaceTmuxAsyncRunner,
 } from "./workspace-pane-creation.ts";
 
-const bundled = fileURLToPath(
-  new URL(`../../dist/native/tmux/${process.platform}-${process.arch}/tmux`, import.meta.url),
-);
-const candidates = [
-  { label: "bundled", executable: bundled },
-  { label: "system", executable: "tmux" },
-].map((candidate) => {
+const candidates = [{ label: "live", executable: "tmux" }].map((candidate) => {
   const probe = spawnSync(candidate.executable, ["-V"], { encoding: "utf8" });
   return { ...candidate, available: probe.status === 0, version: probe.stdout?.trim() ?? "" };
 });

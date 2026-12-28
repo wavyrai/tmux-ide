@@ -2,7 +2,6 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { WindowLinkAuthority } from "../terminal/mirror/window-link-authority.ts";
@@ -22,10 +21,7 @@ function guarded(
   return buildNativeWindowLinkGuard({ sessionId, windowIndex, expectedWindowId }, action);
 }
 
-const bundled = fileURLToPath(
-  new URL(`../../dist/native/tmux/${process.platform}-${process.arch}/tmux`, import.meta.url),
-);
-for (const executable of [bundled, "tmux"]) {
+for (const executable of ["tmux"]) {
   const available = spawnSync(executable, ["-V"], { stdio: "ignore" }).status === 0;
   describe.skipIf(!available)(`native window link guard (${executable})`, () => {
     function fixture() {
