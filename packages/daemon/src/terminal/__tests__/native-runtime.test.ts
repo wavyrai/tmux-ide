@@ -2650,6 +2650,41 @@ describe("native terminal attachment runtime lifecycle", () => {
     await runtime.dispose();
   });
 
+  it.each(["inventory", "attachment"])(
+    "drops a session's old name as soon as it is renamed: %s runtime (#1170)",
+    async (kind) => {
+      const { registry, root } = createRegistry("workspace.alpha", "runtime:session");
+      const retireSession = vi.fn(async () => undefined);
+      const execute: NativeTerminalAttachmentCommandExecutor = () => "";
+      const shared = {
+        registry,
+        sessionRuntimeRegistry: {
+          prewarmSession: vi.fn(async () => undefined),
+          retireSession,
+        } as unknown as SessionRuntimeRegistry,
+        tmuxAuthority: authority(root),
+        commandExecutor: execute,
+        readCommandExecutor: asyncRead(execute),
+      };
+      const runtime =
+        kind === "inventory"
+          ? new WorkspaceTerminalInventoryRuntime(shared)
+          : createNativeTerminalAttachmentRuntime({
+              ...shared,
+              daemonInstanceId: INSTANCE_ID,
+              webSocketUrl: WS_URL,
+            });
+      await runtime.whenReady();
+      registry.renameSession("workspace.alpha", "runtime:session");
+      expect(retireSession).not.toHaveBeenCalled();
+      registry.renameSession("workspace.alpha", "replacement:session");
+      expect(retireSession).toHaveBeenCalledExactlyOnceWith("runtime:session");
+      await runtime.dispose();
+      registry.renameSession("workspace.alpha", "third:session");
+      expect(retireSession).toHaveBeenCalledOnce();
+    },
+  );
+
   it("defers prewarm until promotion has authored pane and window identity", async () => {
     const { registry, root } = createRegistry("workspace.alpha", "runtime:session");
     const prewarmSession = vi.fn(async () => undefined);

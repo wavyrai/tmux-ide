@@ -23620,6 +23620,7 @@ var init_workspace_registry = __esm({
           this.workspaces = previous;
           throw error;
         }
+        this.emitter.emit("workspace.renamed", renamed);
         return renamed;
       }
       remove(name) {
@@ -23631,7 +23632,7 @@ var init_workspace_registry = __esm({
         this.writeDisk();
         this.emitter.emit("workspace.removed", name);
       }
-      /** Subscribe to workspace.added | workspace.removed events. */
+      /** Subscribe to workspace.added | workspace.renamed | workspace.removed events. */
       on(event, handler) {
         this.emitter.on(event, handler);
         return () => this.emitter.off(event, handler);
@@ -80339,6 +80340,7 @@ var init_native_runtime = __esm({
       #trustedSessionInventoryCurrent;
       #observeWorkspaceSession;
       #stopWorkspaceAddedObserver;
+      #stopWorkspaceRenamedObserver;
       #stopWorkspaceRemovedObserver;
       #orphanBarrier;
       #inventoryEpoch = 0;
@@ -80456,6 +80458,11 @@ var init_native_runtime = __esm({
           this.#observeWorkspaceSession = null;
         }
         this.#stopWorkspaceAddedObserver = options.registry.on("workspace.added", (workspace) => {
+          this.#registeredWindows?.invalidate();
+          this.invalidate();
+          this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+        });
+        this.#stopWorkspaceRenamedObserver = options.registry.on("workspace.renamed", (workspace) => {
           this.#registeredWindows?.invalidate();
           this.invalidate();
           this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
@@ -80903,6 +80910,7 @@ var init_native_runtime = __esm({
         this.#registeredWindows?.dispose();
         this.invalidate();
         this.#stopWorkspaceAddedObserver?.();
+        this.#stopWorkspaceRenamedObserver?.();
         this.#stopWorkspaceRemovedObserver?.();
       }
     };
@@ -80920,6 +80928,7 @@ var init_native_runtime = __esm({
       #prewarmSessionRuntime;
       #observeWorkspaceSession;
       #stopWorkspaceAddedObserver;
+      #stopWorkspaceRenamedObserver;
       #stopWorkspaceRemovedObserver;
       #inventoryEpoch = 0;
       #inventoryRead = null;
@@ -81074,6 +81083,10 @@ var init_native_runtime = __esm({
             this.#invalidateReads();
             this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
           });
+          this.#stopWorkspaceRenamedObserver = options.registry.on("workspace.renamed", (workspace) => {
+            this.#invalidateReads();
+            this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+          });
           this.#stopWorkspaceRemovedObserver = options.registry.on("workspace.removed", (name) => {
             this.#invalidateReads();
             if (!options.sessionRuntimeRegistry) return;
@@ -81085,6 +81098,7 @@ var init_native_runtime = __esm({
           });
         } else {
           this.#stopWorkspaceAddedObserver = null;
+          this.#stopWorkspaceRenamedObserver = null;
           this.#stopWorkspaceRemovedObserver = null;
         }
       }
@@ -81292,6 +81306,7 @@ var init_native_runtime = __esm({
       async #finishDispose(readBarriers) {
         try {
           this.#stopWorkspaceAddedObserver?.();
+          this.#stopWorkspaceRenamedObserver?.();
           this.#stopWorkspaceRemovedObserver?.();
           const admissionBarrier = this.admission.shutdown();
           this.#launcher.disposeAll();

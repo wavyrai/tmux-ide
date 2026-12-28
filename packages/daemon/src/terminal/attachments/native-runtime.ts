@@ -1491,6 +1491,7 @@ export class WorkspaceTerminalInventoryRuntime {
     | null;
   readonly #observeWorkspaceSession: ((workspaceName: string, sessionName: string) => void) | null;
   readonly #stopWorkspaceAddedObserver: (() => void) | null;
+  readonly #stopWorkspaceRenamedObserver: (() => void) | null;
   readonly #stopWorkspaceRemovedObserver: (() => void) | null;
   readonly #orphanBarrier: Promise<void>;
   #inventoryEpoch = 0;
@@ -1655,6 +1656,12 @@ export class WorkspaceTerminalInventoryRuntime {
       this.#observeWorkspaceSession = null;
     }
     this.#stopWorkspaceAddedObserver = options.registry.on("workspace.added", (workspace) => {
+      this.#registeredWindows?.invalidate();
+      this.invalidate();
+      this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+    });
+    // The old name would keep the session's windows, and refuse the new one (#1170).
+    this.#stopWorkspaceRenamedObserver = options.registry.on("workspace.renamed", (workspace) => {
       this.#registeredWindows?.invalidate();
       this.invalidate();
       this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
@@ -2218,6 +2225,7 @@ export class WorkspaceTerminalInventoryRuntime {
     this.#registeredWindows?.dispose();
     this.invalidate();
     this.#stopWorkspaceAddedObserver?.();
+    this.#stopWorkspaceRenamedObserver?.();
     this.#stopWorkspaceRemovedObserver?.();
   }
 }
@@ -2271,6 +2279,7 @@ export class NativeTerminalAttachmentRuntime {
   readonly #prewarmSessionRuntime: ((sessionName: string) => void) | null;
   readonly #observeWorkspaceSession: ((workspaceName: string, sessionName: string) => void) | null;
   readonly #stopWorkspaceAddedObserver: (() => void) | null;
+  readonly #stopWorkspaceRenamedObserver: (() => void) | null;
   readonly #stopWorkspaceRemovedObserver: (() => void) | null;
   #inventoryEpoch = 0;
   #inventoryRead: {
@@ -2464,6 +2473,10 @@ export class NativeTerminalAttachmentRuntime {
         this.#invalidateReads();
         this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
       });
+      this.#stopWorkspaceRenamedObserver = options.registry.on("workspace.renamed", (workspace) => {
+        this.#invalidateReads();
+        this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+      });
       this.#stopWorkspaceRemovedObserver = options.registry.on("workspace.removed", (name) => {
         this.#invalidateReads();
         if (!options.sessionRuntimeRegistry) return;
@@ -2478,6 +2491,7 @@ export class NativeTerminalAttachmentRuntime {
       });
     } else {
       this.#stopWorkspaceAddedObserver = null;
+      this.#stopWorkspaceRenamedObserver = null;
       this.#stopWorkspaceRemovedObserver = null;
     }
   }
@@ -2737,6 +2751,7 @@ export class NativeTerminalAttachmentRuntime {
   async #finishDispose(readBarriers: readonly Promise<unknown>[]): Promise<void> {
     try {
       this.#stopWorkspaceAddedObserver?.();
+      this.#stopWorkspaceRenamedObserver?.();
       this.#stopWorkspaceRemovedObserver?.();
       const admissionBarrier = this.admission.shutdown();
       // Cancel an attach readiness wait immediately; the coordinator barrier
