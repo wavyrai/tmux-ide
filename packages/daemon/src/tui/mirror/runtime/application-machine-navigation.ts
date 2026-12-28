@@ -27,10 +27,19 @@ function attachedMachineNavigationTarget(active: OpenTuiGenerationHostSnapshot |
   };
 }
 
+/**
+ * How long the session named at startup is looked for. The list is read again
+ * every 5 s, so this always covers one more reading (at most 3 s) after a list
+ * from before tmux restarted (#1152).
+ */
+export const STARTUP_SESSION_SEARCH_MS = 8_000;
+
 export function createApplicationMachineNavigation(options: {
   resetWorkspace(machineId: string, expectedLiveSessionId?: string, server?: TmuxServerScope): void;
   openAgent?(agent: ApplicationMachineAgent, source: "keyboard" | "mouse"): Promise<unknown> | void;
   cancelOpen(): void;
+  /** A new value once anyone opens a session or cancels one that is opening. */
+  openRevision?(): number;
   openSession(name: string, source: "keyboard" | "mouse"): Promise<unknown>;
   sessionName(): string | null;
   activePaneId?(): string | null;
@@ -82,6 +91,7 @@ export function createApplicationMachineNavigation(options: {
   const [alias, setAlias] = createSignal("");
   const [error, setError] = createSignal<string | null>(null);
   let attemptStartup: (() => void) | null = null;
+  let endStartup: (() => void) | null = null;
   const stop = catalog.subscribe((value) => {
     setSnapshot(value);
     attemptStartup?.();
@@ -405,6 +415,7 @@ export function createApplicationMachineNavigation(options: {
   };
   onCleanup(() => {
     navigation++;
+    endStartup?.();
     stopPreferences();
     preferences.dispose();
     tabs.dispose();
@@ -719,14 +730,21 @@ export function createApplicationMachineNavigation(options: {
       if (!target && !serverId) return;
       const id = manager.snapshot().selectedMachineId;
       const token = navigation;
+      const revision = options.openRevision?.();
 
       let machineReady = false;
+      let searchUntil: number | null = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const searching = `Looking for session ${target}…`;
+      const end = () => {
+        clearTimeout(timer);
+        attemptStartup = endStartup = null;
+        if (searchUntil !== null) options.setNote((note) => (note === searching ? null : note));
+      };
       const attempt = () => {
         if (!machineReady) return;
-        if (token !== navigation) {
-          attemptStartup = null;
-          return;
-        }
+        // The person chose something else meanwhile.
+        if (token !== navigation || revision !== options.openRevision?.()) return end();
         const group = snapshot().groups.find((group) => group.id === id);
         if (group?.state !== "ready") return;
         const matches = group.sessions.filter(
@@ -735,20 +753,30 @@ export function createApplicationMachineNavigation(options: {
             (!serverId || row.server?.serverId === serverId) &&
             (!target || row.name === target),
         );
+        // Only a named session is waited for: without a name, the first one to
+        // appear on the server need not be the one that was meant.
+        if (matches.length === 0 && target) {
+          if (searchUntil === null) {
+            searchUntil = Date.now() + STARTUP_SESSION_SEARCH_MS;
+            timer = setTimeout(attempt, STARTUP_SESSION_SEARCH_MS);
+            options.setNote(searching);
+          }
+          if (Date.now() < searchUntil) return;
+        }
+        end();
         if (matches.length !== 1) {
           options.setNote(
             matches.length
               ? "Select a session under the requested tmux server."
               : "Requested server or session is unavailable. Select it again.",
           );
-          attemptStartup = null;
           return;
         }
         const row = matches[0]!;
-        attemptStartup = null;
         void open(id, row.name, "keyboard", true, row.liveSessionId, row.server, row.id);
       };
       attemptStartup = attempt;
+      endStartup = end;
       void manager.getMachine(id)?.ready.then((ready) => {
         machineReady = ready;
         attemptStartup?.();

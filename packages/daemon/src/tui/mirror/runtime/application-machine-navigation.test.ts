@@ -84,7 +84,10 @@ vi.mock("./application-fleet-preferences.ts", () => ({
     };
   },
 }));
-import { createApplicationMachineNavigation } from "./application-machine-navigation.ts";
+import {
+  createApplicationMachineNavigation,
+  STARTUP_SESSION_SEARCH_MS,
+} from "./application-machine-navigation.ts";
 let dispose: () => void;
 const options = () => ({
   attachedGeneration: vi.fn(
@@ -272,6 +275,95 @@ describe("machine navigation ownership", () => {
       expect(callbacks.resetWorkspace).not.toHaveBeenCalled();
       dispose();
     }
+  });
+  describe("a session named at startup that the first list lacks (#1152)", () => {
+    const LOOKING = "Looking for session work…";
+    const UNAVAILABLE = "Requested server or session is unavailable. Select it again.";
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    /** The app with a list from before tmux restarted, and what its note line says. */
+    async function started(target: string | null = "work", serverId?: string) {
+      let revision = 0;
+      let note: string | null = null;
+      const callbacks = Object.assign(options(), { openRevision: () => revision });
+      callbacks.setNote.mockImplementation(
+        (next: string | null | ((now: string | null) => string | null)) => {
+          note = typeof next === "function" ? next(note) : next;
+        },
+      );
+      const owner = createRoot((cleanup) => {
+        dispose = cleanup;
+        return createApplicationMachineNavigation(callbacks);
+      });
+      publishSessions(["other"]);
+      owner.start(target, serverId);
+      await vi.advanceTimersByTimeAsync(0);
+      return {
+        owner,
+        callbacks,
+        note: () => note,
+        setNote: (value: string) => (note = value),
+        someoneOpensOrCancels: () => revision++,
+      };
+    }
+
+    it("opens it, once, when a later list has it", async () => {
+      const app = await started();
+      expect(app.note()).toBe(LOOKING);
+      await vi.advanceTimersByTimeAsync(STARTUP_SESSION_SEARCH_MS - 1);
+      publishSessions(["other"]);
+      expect(app.note()).toBe(LOOKING);
+      expect(app.callbacks.openSession).not.toHaveBeenCalled();
+      publishSessions(["other", "work"]);
+      expect(app.callbacks.openSession).toHaveBeenCalledExactlyOnceWith("work", "keyboard");
+      expect(app.note()).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      publishSessions(["other", "work"]);
+      expect(app.callbacks.openSession).toHaveBeenCalledOnce();
+    });
+
+    it("says that it is unavailable when no list has it in time, and then stops looking", async () => {
+      const app = await started();
+      await vi.advanceTimersByTimeAsync(STARTUP_SESSION_SEARCH_MS - 1);
+      expect(app.note()).toBe(LOOKING);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(app.note()).toBe(UNAVAILABLE);
+      publishSessions(["work"]);
+      expect(app.callbacks.openSession).not.toHaveBeenCalled();
+    });
+
+    it("stops looking when the person selects another session", async () => {
+      const app = await started();
+      app.owner.sidebar.onOpen("local", "other", "keyboard");
+      publishSessions(["other", "work"]);
+      await vi.advanceTimersByTimeAsync(STARTUP_SESSION_SEARCH_MS);
+      expect(app.callbacks.openSession).toHaveBeenCalledExactlyOnceWith("other", "keyboard");
+      expect(app.note()).toBeNull();
+    });
+
+    it("stops looking when a session is opened or cancelled elsewhere, such as by Home", async () => {
+      const app = await started();
+      app.someoneOpensOrCancels();
+      app.setNote("Creating tmux-ide-local…");
+      publishSessions(["other", "work"]);
+      expect(app.callbacks.openSession).not.toHaveBeenCalled();
+      expect(app.note()).toBe("Creating tmux-ide-local…");
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("stops looking when the app closes", async () => {
+      const app = await started();
+      dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(app.note()).toBeNull();
+    });
+
+    it("doesn't wait for a server without a session name: any session could appear", async () => {
+      const app = await started(null, "tmux-server.requested");
+      expect(app.note()).toBe(UNAVAILABLE);
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
   it("rejects disconnected session activation without retaining the previous machine input owner", () => {
     machine("B", Promise.resolve(false), "disconnected");

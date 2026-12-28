@@ -278,7 +278,8 @@ describe("production OpenTUI v2 data path", () => {
     // Three composition lines prepare the lazy tour before renderer creation;
     // loading and persistence remain in the dedicated guided-tour owners.
     // Named-agent dialog ownership adds one composition prop; its state and IO stay outside the root.
-    expect(applicationRootSource.trim().split(/\r?\n/u).length).toBeLessThanOrEqual(694);
+    // One prop lets the search for the session named at startup end when another one is opened (#1152).
+    expect(applicationRootSource.trim().split(/\r?\n/u).length).toBeLessThanOrEqual(695);
     // Component leaves are reviewable presentation modules, not authority/data-path
     // owners. Their import boundary is enforced by production-design-system-contract;
     // retain the original budget for the runtime and authority graph itself.

@@ -346,6 +346,7 @@ export async function startApplicationRoot(options: StartApplicationRootOptions 
             startGeneration.cancel();
           },
           openAgent: (row, source) => machineAgentNavigator?.open(row.machineId, row, source),
+          openRevision: startGeneration.revision,
           openSession: (name, source) => startGeneration(name, false, source),
           activePaneId: () =>
             generationMachineId() ===
