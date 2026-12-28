@@ -77,6 +77,22 @@ describe("explicit tmux server SDK client", () => {
     ).rejects.toThrow();
   });
 
+  it("reads the lists of a later daemon without what it added (#1190)", async () => {
+    const list = { version: 1, servers: [{ ...scope, state: "online", label: "default" }] };
+    const answer = (value: { [key: string]: unknown }, rows: string) => ({
+      ...value,
+      later: 1,
+      [rows]: (value[rows] as object[]).map((row) => ({ ...row, later: 1 })),
+    });
+    const servers = mock(async () => Response.json(answer(list, "servers")));
+    expect(await listTmuxServers({ ...base, fetch: servers as typeof fetch })).toEqual(
+      list as never,
+    );
+    const rows = mock(async () => Response.json(answer(sessions(), "sessions")));
+    const client = createTmuxServerClient({ ...base, fetch: rows as typeof fetch }, scope);
+    expect(await client.sessions()).toEqual(sessions() as never);
+  });
+
   it("binds copied inputs and cache keys to an immutable exact scope", async () => {
     const input = { ...scope };
     const fetcher = mock(async (url: string | URL | Request) => {

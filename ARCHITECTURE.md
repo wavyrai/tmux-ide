@@ -162,6 +162,26 @@ WS   /v2/terminal/pane-streams/redeem
 `/ws/events` carries daemon events. Terminal output and input use pane streams,
 described below.
 
+**Between versions.** An app and the daemon on another machine are often not
+the same version, so each side keeps to one rule:
+
+- **The sender is exact.** A daemon sends exactly the agreed fields, and a new
+  field or value only to a client that said it knows it, because the versions
+  already installed refuse the whole message over it.
+- **The reader is lenient.** It ignores a field it does not know, and gives a
+  value it does not know a sensible meaning, never more access than it says. A
+  row it cannot read is left out of the list and logged.
+- **Exact on both sides** stay what a client sends, tickets, identity, sizes
+  and limits, terminal contents, input rights, image data and answers to
+  commands. Each of those places says why in the code.
+- **The saved-machines file** keeps the fields a writer does not know. A field
+  that decides which machine a route reaches raises the file's `version`: an
+  older version then refuses the list and leaves the file as it is.
+
+The example messages of a later daemon are in
+`packages/contracts/fixtures/from-the-future`. The Rust and the TypeScript tests
+read the same ones, and a new set of values in the contracts needs one.
+
 A future web client should consume this boundary. It must not introduce a second
 tmux authority or duplicate the OpenTUI runtime inside the website.
 

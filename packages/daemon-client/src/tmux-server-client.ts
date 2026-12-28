@@ -40,6 +40,7 @@ import {
   type TmuxServerScope,
   type WorkspaceMultiplexerIntent,
   type PaneStreamLeaseRequest,
+  parseIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 
 export interface TmuxServerClientOptions {
@@ -125,7 +126,10 @@ async function request(
   return result;
 }
 export async function listTmuxServers(options: TmuxServerClientOptions) {
-  return TmuxServersResourceSchemaZ.parse(await request(options, TMUX_SERVERS_API_PATH));
+  return parseIgnoringLaterFields(
+    TmuxServersResourceSchemaZ,
+    await request(options, TMUX_SERVERS_API_PATH),
+  );
 }
 
 export async function registerTmuxServer(
@@ -210,7 +214,10 @@ export function createTmuxServerClient(
       return tmuxServerScopedResourceKey(scope, kind, resourceId);
     },
     async sessions() {
-      const response = TmuxServerSessionsResourceSchemaZ.parse(await scopedRequest("sessions"));
+      const response = parseIgnoringLaterFields(
+        TmuxServerSessionsResourceSchemaZ,
+        await scopedRequest("sessions"),
+      );
       assertScope(response.server);
       return response;
     },

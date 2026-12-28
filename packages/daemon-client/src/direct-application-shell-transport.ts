@@ -15,6 +15,7 @@ import {
   type DesktopApplicationShellTarget,
   type DesktopDaemonHostDescriptor,
   type TerminalRuntimeInventoryProjectionV1,
+  readIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 import {
   advanceResourceReplica,
@@ -833,7 +834,7 @@ export function createDirectLoopbackDaemonTransport(
           handlers.onMalformedFrame("Daemon event frame was not valid JSON.");
           return;
         }
-        const parsed = DaemonEventServerFrameSchemaZ.safeParse(raw);
+        const parsed = readIgnoringLaterFields(DaemonEventServerFrameSchemaZ, raw);
         if (!parsed.success) {
           handlers.onMalformedFrame("Daemon event frame failed shared protocol validation.");
           return;

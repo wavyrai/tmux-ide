@@ -20,7 +20,11 @@
  */
 
 import { WebSocket as WsWebSocket } from "ws";
-import { DaemonEventServerFrameSchemaZ, type CanonicalDaemonInfo } from "@tmux-ide/contracts";
+import {
+  DaemonEventServerFrameSchemaZ,
+  type CanonicalDaemonInfo,
+  readIgnoringLaterFields,
+} from "@tmux-ide/contracts";
 import {
   canonicalDaemonUrl,
   isCanonicalDaemonAlive,
@@ -200,7 +204,7 @@ export async function waitForAgentStatusViaReceipts(
       } catch {
         return; // not a protocol frame — ignore
       }
-      const parsed = DaemonEventServerFrameSchemaZ.safeParse(raw);
+      const parsed = readIgnoringLaterFields(DaemonEventServerFrameSchemaZ, raw);
       if (!parsed.success) {
         if (!ready) settle(null); // incompatible handshake/protocol
         return;

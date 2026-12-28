@@ -5,6 +5,7 @@ import {
   type DaemonEventServerFrame,
   type DaemonInstanceIdentity,
   type TerminalRuntimeInventoryProjectionV1,
+  readIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 
 import type {
@@ -518,7 +519,7 @@ export function createWorkspaceEventSupervisor(
       failProtocol(new Error("daemon event frame was not valid JSON"));
       return;
     }
-    const parsed = DaemonEventServerFrameSchemaZ.safeParse(input);
+    const parsed = readIgnoringLaterFields(DaemonEventServerFrameSchemaZ, input);
     if (!parsed.success) {
       failProtocol(new Error("daemon event frame failed validation"));
       return;

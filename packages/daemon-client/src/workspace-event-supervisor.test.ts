@@ -1426,3 +1426,34 @@ describe("WorkspaceEventSupervisor", () => {
     supervisor.dispose();
   });
 });
+
+describe("WorkspaceEventSupervisor with a later daemon (#1190)", () => {
+  const changed = {
+    type: "resource.changed",
+    sequence: 1,
+    workspaceName: "alpha",
+    resource: "terminal-runtime-inventory",
+    revision: 1,
+    causeOperationId: null,
+  };
+  it("follows an event with a field it does not know, and keeps the connection", async () => {
+    const { socket, supervisor, published } = await adopted(fakeRefreshClock(), async () =>
+      resource(1),
+    );
+    socket.frame({ ...changed, later: { added: true } });
+    await tick();
+    expect(published).toEqual([1]);
+    expect(socket.close).not.toHaveBeenCalled();
+    supervisor.dispose();
+  });
+  it("still ends on an event that is wrong in another way", async () => {
+    const { socket, supervisor, published } = await adopted(fakeRefreshClock(), async () =>
+      resource(1),
+    );
+    socket.frame({ ...changed, sequence: "1", later: 1 });
+    await tick();
+    expect(published).toEqual([]);
+    expect(socket.close).toHaveBeenCalled();
+    supervisor.dispose();
+  });
+});
