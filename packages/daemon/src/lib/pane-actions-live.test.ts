@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../test-support/session-key.ts";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -120,6 +121,7 @@ describe.skipIf(!executable).sequential("actions on panes, live tmux", () => {
     });
     const executor = new SessionSemanticMutationExecutor({
       captureInteractionContext: testInteractionContext,
+      ...testSessionKeys,
       resolveSession: () => registry.get("work")?.sessionName ?? null,
       execute: (operationId, intent, timing, _execution, authorize, signal) =>
         multiplexer.mutate(

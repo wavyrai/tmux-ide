@@ -11,6 +11,7 @@ use super::{
     model::{self, Answer, Asked, Install, Item, Primary, SendKind, ViewModel},
     not_installed, permission,
     rows::Row,
+    saving,
     style::{self, Button},
 };
 use crate::typography::{self, Typeset as _};
@@ -566,6 +567,14 @@ impl ChatPane {
         )
     }
 
+    /// The line that says the chat's history isn't being saved, where the
+    /// one about reconnecting is.
+    fn unsaved(&self, theme: &style::Look) -> Option<AnyElement> {
+        self.vm.unsaved_now()?;
+        let reason = self.vm.unsaved_reason();
+        Some(saving::line(reason, theme).into_any_element())
+    }
+
     fn composer(&self, theme: &style::Look, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         let handlers = composer::Handlers {
@@ -678,6 +687,7 @@ impl Render for ChatPane {
         let composer =
             matches!(self.vm.install, Install::Found).then(|| self.composer(&theme, window, cx));
         let banner = self.banner(&theme, cx);
+        let unsaved = self.unsaved(&theme);
         div()
             .key_context(keys::CONTEXT)
             .relative()
@@ -728,6 +738,7 @@ impl Render for ChatPane {
             })
             .child(meta)
             .children(banner)
+            .children(unsaved)
             .child(body)
             .children(composer)
             .child(self.in_view.frame(menu_open))

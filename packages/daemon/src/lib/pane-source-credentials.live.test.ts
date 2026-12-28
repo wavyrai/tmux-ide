@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../test-support/session-key.ts";
 import { testInteractionContext } from "../../test-support/interaction-evidence.ts";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -112,6 +113,7 @@ describe.skipIf(!hasTmux).sequential("pane source credentials, live tmux", () =>
       generation: randomUUID(),
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: (workspaceName) => (workspaceName === "alpha" ? session : null),
         execute: (operationId, intent) => {
           if (intent.verb !== "workspace.pane.send") throw new Error("unexpected read");
