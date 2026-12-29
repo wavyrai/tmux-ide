@@ -1533,6 +1533,14 @@ async function startEmbeddedDaemonGeneration(
           throw new WorkspaceOpenError("workspace_unavailable", { reason: "tmux_server_removed" });
         return sessionCreationServer.runner();
       },
+      // For a registered session a promotion only adds the ids that are missing.
+      stampPanes: async (sessionName) => {
+        await workspacePromotion.promote({
+          expectedDaemonInstanceId: instanceId,
+          operationId: randomUUID(),
+          intent: { sessionId: fleetSessionIdForName(sessionName) },
+        });
+      },
     });
     const workspacePromotion = new WorkspacePromotionAuthority({
       daemonInstanceId: instanceId,

@@ -97770,7 +97770,8 @@ function parseCreatedRuntime2(output, sessionName) {
     sessionName,
     sessionId: match[1],
     paneId: match[2],
-    windowId: match[3]
+    windowId: match[3],
+    unstamped: false
   };
 }
 function positiveInteger4(value) {
@@ -97900,6 +97901,7 @@ var init_workspace_open2 = __esm({
       #maxPendingOperations;
       #tail = Promise.resolve();
       #pendingOperations = 0;
+      #stampPanes;
       #disposed = false;
       #disposePromise = null;
       constructor(options) {
@@ -97908,6 +97910,7 @@ var init_workspace_open2 = __esm({
         this.#io = { ...DEFAULT_IO4, ...options.io };
         const runTmux2 = options.io?.runTmux ?? createPinnedWorkspaceTmuxRunner(options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority());
         this.#runTmux = runTmux2;
+        this.#stampPanes = options.stampPanes ?? null;
         this.#server = options.server ?? (() => runTmux2);
         this.#maxOperations = boundedAuthorityLimit3(options.maxOperations, MAX_OPERATIONS2);
         this.#maxPendingOperations = boundedAuthorityLimit3(
@@ -98028,6 +98031,7 @@ var init_workspace_open2 = __esm({
               });
             }
           }
+          await this.#stampLaterPanes(request3.operationId, runtime);
           const result2 = WorkspaceOpenMutationResultSchemaZ.parse({
             operationId: request3.operationId,
             daemonInstanceId: this.#daemonInstanceId,
@@ -98148,7 +98152,8 @@ var init_workspace_open2 = __esm({
             sessionWindowCount: pane.sessionWindowCount
           }))
         );
-        if (catalog.invalidRuntimeProof || catalog.missingSemanticStamp || catalog.duplicateSemanticStamp || catalog.duplicateRuntimePaneBinding) {
+        const unstamped = catalog.missingSemanticStamp || panes.some((pane) => pane.semanticWindowId === "");
+        if (catalog.invalidRuntimeProof || catalog.missingSemanticStamp && !this.#stampPanes || catalog.duplicateSemanticStamp || catalog.duplicateRuntimePaneBinding) {
           throw new WorkspaceOpenError("workspace_resource_changed", {
             workspaceName: identity4.workspaceName,
             reason: "semantic_pane_catalog_rejected_inventory"
@@ -98174,15 +98179,16 @@ var init_workspace_open2 = __esm({
         const initialWindows = [...windows.values()].filter(
           (rows) => rows[0].semanticWindowId === identity4.initialWindowId
         );
-        const initialRows = initialWindows[0];
-        if (initialWindows.length !== 1 || !initialRows || initialRows.length !== 1 || initialRows[0].windowPaneCount !== 1) {
+        if (initialWindows.length !== 1) {
           throw new WorkspaceOpenError("workspace_resource_changed", {
             workspaceName: identity4.workspaceName,
             reason: "initial_window_topology_changed"
           });
         }
-        const initial = initialRows[0];
-        if (initial.semanticPaneId !== identity4.initialPaneId || initial.type !== "shell" || initial.role !== "shell") {
+        const initial = initialWindows[0].find(
+          (pane) => pane.semanticPaneId === identity4.initialPaneId
+        );
+        if (!initial || initial.type !== "shell" || initial.role !== "shell") {
           throw new WorkspaceOpenError("workspace_resource_changed", {
             workspaceName: identity4.workspaceName,
             reason: "initial_pane_metadata_changed"
@@ -98192,7 +98198,8 @@ var init_workspace_open2 = __esm({
           sessionName: session.sessionName,
           sessionId: session.sessionId,
           paneId: initial.paneId,
-          windowId: initial.windowId
+          windowId: initial.windowId,
+          unstamped
         };
       }
       #createOrReopenSession(request3, identity4, canonicalRoot) {
@@ -98318,7 +98325,20 @@ var init_workspace_open2 = __esm({
           return false;
         }
       }
-      #replay(existing, request3, fingerprint3) {
+      async #stampLaterPanes(operationId, runtime) {
+        if (!runtime.unstamped || !this.#stampPanes) return;
+        try {
+          await this.#stampPanes(runtime.sessionName);
+        } catch (cause) {
+          throw new WorkspaceOpenError(
+            "workspace_resource_changed",
+            { operationId, reason: "later_panes_not_stamped" },
+            cause
+          );
+        }
+        this.#assertActive(operationId);
+      }
+      async #replay(existing, request3, fingerprint3) {
         if (existing.fingerprint !== fingerprint3) {
           throw new WorkspaceOpenError("operation_conflict", { operationId: request3.operationId });
         }
@@ -98362,6 +98382,7 @@ var init_workspace_open2 = __esm({
             operationId: request3.operationId
           });
         }
+        await this.#stampLaterPanes(request3.operationId, runtime);
         return WorkspaceOpenMutationResultSchemaZ.parse({
           ...existing.result,
           outcome: "replayed"
@@ -117558,6 +117579,14 @@ async function startEmbeddedDaemonGeneration(opts) {
         if (ownServerRemoved())
           throw new WorkspaceOpenError("workspace_unavailable", { reason: "tmux_server_removed" });
         return sessionCreationServer.runner();
+      },
+      // For a registered session a promotion only adds the ids that are missing.
+      stampPanes: async (sessionName2) => {
+        await workspacePromotion.promote({
+          expectedDaemonInstanceId: instanceId,
+          operationId: randomUUID53(),
+          intent: { sessionId: fleetSessionIdForName(sessionName2) }
+        });
       }
     });
     const workspacePromotion = new WorkspacePromotionAuthority({
