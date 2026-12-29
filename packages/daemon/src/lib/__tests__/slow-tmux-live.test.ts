@@ -114,7 +114,8 @@ describe
           503,
           { code: "tmux-unavailable" },
         ]);
-        await pause(3_000);
+        // Long enough for a whole check of the session that is refused, too.
+        await pause(8_000);
       } finally {
         process.kill(serverPid, "SIGCONT");
         for (const client of waiting) client.destroy();
