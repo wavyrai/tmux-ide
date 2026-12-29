@@ -97,8 +97,8 @@ it asks.
 - Scripts and agents that open a project with `tmux-ide action run workspace.open` can do so when
   the daemon started before tmux, after you renamed the first window or pane, and after you split
   it.
-- Stopping a project works while it is still starting. Before, tmux-ide found nothing to stop, and
-  the session started afterwards.
+- Stopping a project works while it is still starting. Before, tmux-ide could find nothing to
+  stop, and the session started afterwards.
 - `tmux-ide app <session>` finds the session when tmux has only just started. It looks for a
   few seconds, until you press a key or click.
 - A session that was just made again under a known name no longer refuses to open.
@@ -129,6 +129,8 @@ it asks.
 
 From this version on, the app and tmux-ide ignore most of what a later version adds. Before, one
 unknown detail could stop a whole list, a chat message or a connection.
+
+The Mac app can set up later 2.x versions of tmux-ide as well.
 
 ### Names, text and the terminal interface
 
