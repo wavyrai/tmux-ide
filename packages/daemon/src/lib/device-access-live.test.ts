@@ -4,9 +4,10 @@
  * decision fails here, and tries each on a Read-only device.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { Agent, get, type Server } from "node:http";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import type { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -345,11 +346,7 @@ describe.skipIf(!executable).sequential("a paired device on the real daemon", ()
     "native-surface-provider": { path: NATIVE_SURFACE_PROVIDER_PATH, protocol: null },
   };
 
-  // The daemon has the native surface route on macOS only; elsewhere nothing answers its path.
-  const served = Object.entries(SOCKETS).filter(
-    ([name]) => name !== "native-surface-provider" || process.platform === "darwin",
-  );
-  it.each(served)("opens %s for a device by the table", async (name, target) => {
+  it.each(Object.entries(SOCKETS))("opens %s for a device by the table", async (name, target) => {
     const decision = SOCKET_ACCESS[name as SocketRoute];
     const open = async (caller: Caller, headers = {}) => {
       const result = await upgrade(
@@ -368,6 +365,55 @@ describe.skipIf(!executable).sequential("a paired device on the real daemon", ()
     // A device can't come in under another client's name.
     expect(await open(device("full"), { "X-Tmux-Ide-Host-Client-Id": "desktop:one" })).toBe(403);
   });
+
+  it("answers a socket path that no route serves", async () => {
+    for (const path of ["/ws/none", "/ws/pty/none/none"])
+      for (const [caller, status] of [
+        [owner(), 404],
+        [device("full"), 403],
+        [{ credential: `device-${randomUUID()}`, clientId: "x" }, 404],
+      ] as const)
+        expect([path, (await upgrade(socketUrl(path), null, caller.credential)).status]).toEqual([
+          path,
+          status,
+        ]);
+  });
+
+  it("keeps no connection of a stranger that never closes its own side", async () => {
+    const { port } = new URL(handle.apiBaseUrl);
+    const paths = [
+      ...Object.values(SOCKETS).map(({ path }) => path),
+      `/v2/tmux-servers/${randomUUID()}/generations/${randomUUID()}/pane-streams/redeem`,
+      "/ws/none",
+    ];
+    const atServer: Socket[] = [];
+    const seen = (socket: Socket) => atServer.push(socket);
+    http.server.on("connection", seen);
+    const clients = paths.map((path) => {
+      const client = connect({ port: Number(port), host: "127.0.0.1", allowHalfOpen: true });
+      client.on("error", () => undefined);
+      client.resume();
+      client.write(
+        `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\n` +
+          "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+          `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}\r\n\r\n`,
+      );
+      return client;
+    });
+    try {
+      await vi.waitFor(() => expect(atServer.length).toBeGreaterThanOrEqual(paths.length));
+      const mine = clients.map(
+        (client) => atServer.find((s) => s.remotePort === client.localPort)!,
+      );
+      await vi
+        .waitFor(() => expect(mine.every((socket) => socket.destroyed)).toBe(true), 4_000)
+        .catch(() => undefined);
+      expect(paths.filter((_, index) => !mine[index]!.destroyed)).toEqual([]);
+    } finally {
+      http.server.off("connection", seen);
+      for (const client of clients) client.destroy();
+    }
+  }, 20_000);
 
   it("gives a Read-only device a stream to watch, never one to type in", async () => {
     const reader = device("read-only");

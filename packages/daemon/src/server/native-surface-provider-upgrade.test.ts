@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { WebSocket } from "ws";
 import { describe, expect, it, vi } from "vitest";
 import { NativeSurfaceProviderRegistry } from "../terminal/graphics/native-surface-provider.ts";
@@ -25,7 +25,7 @@ describe("native provider authenticated boundary", () => {
           ["Authorization", "Bearer owner", "Authorization", "Bearer owner"],
         ],
       ] as const) {
-        const socket = { end: vi.fn() };
+        const socket = Object.assign(new EventEmitter(), { end: vi.fn(), resume: vi.fn() });
         server.emit(
           "upgrade",
           { url: NATIVE_SURFACE_PROVIDER_PATH, headers, rawHeaders },

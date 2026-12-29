@@ -212,7 +212,7 @@ function runTmuxBinaryAsync(executable, args, options = {}) {
   if (DEBUG || globalThis.__tmuxIdeVerbose) {
     console.error(`  [tmux] ${args.join(" ")}`);
   }
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     execFile(
       executable,
       tmuxArguments(args),
@@ -223,7 +223,7 @@ function runTmuxBinaryAsync(executable, args, options = {}) {
         env: sanitizeTmuxClientEnvironment(options.env ?? process.env)
       },
       (error, stdout) => {
-        if (error) reject4(classifyTmuxError(error));
+        if (error) reject(classifyTmuxError(error));
         else resolve48(stdout);
       }
     );
@@ -15650,7 +15650,7 @@ async function settleBefore(promise, deadline) {
   }
 }
 function toPlainJson(value) {
-  const refuse2 = (why2) => ({
+  const refuse = (why2) => ({
     ok: false,
     error: `E_INVALID: a host function returned ${why2}, not plain JSON data`
   });
@@ -15680,7 +15680,7 @@ function toPlainJson(value) {
     return null;
   };
   const why = check2(value, 0);
-  if (why) return refuse2(why);
+  if (why) return refuse(why);
   if (value === void 0 || value === null) return { ok: true, value: void 0 };
   return {
     ok: true,
@@ -16136,8 +16136,8 @@ var init_main = __esm({
       /** Ask the daemon to run a host function for `plugin`; resolves with its JSON result. */
       #call(plugin, method, args, origin) {
         const id2 = randomUUID3();
-        return new Promise((resolve48, reject4) => {
-          this.#calls.set(id2, { resolve: resolve48, reject: reject4 });
+        return new Promise((resolve48, reject) => {
+          this.#calls.set(id2, { resolve: resolve48, reject });
           this.#emit({
             type: "call",
             id: id2,
@@ -23171,7 +23171,7 @@ var init_contract = __esm({
 import { execFile as execFile4 } from "node:child_process";
 function boundedTmuxRead(executable, args, options) {
   if (options.signal?.aborted) return Promise.reject(new Error("Tmux read cancelled"));
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     let output = "";
     let errorOutput = "";
     let failure4 = null;
@@ -23201,7 +23201,7 @@ function boundedTmuxRead(executable, args, options) {
       if (abandon) clearTimeout(abandon);
       options.signal?.removeEventListener("abort", stop3);
       if (failure4)
-        reject4(
+        reject(
           Object.assign(failure4, {
             stdout: output.slice(0, FAILURE_STDOUT_CHARS),
             stderr: errorOutput.slice(0, FAILURE_STDERR_CHARS)
@@ -27593,7 +27593,7 @@ function spawnOwner(entryPath, cwd) {
         "Development owner startup requires the managed instance lifecycle; automatic detached bootstrap is disabled"
       )
     );
-  return new Promise((resolveSpawn, reject4) => {
+  return new Promise((resolveSpawn, reject) => {
     let child;
     try {
       child = spawn5(process.execPath, [entryPath, "--headless", "--json"], {
@@ -27603,12 +27603,12 @@ function spawnOwner(entryPath, cwd) {
         stdio: "ignore"
       });
     } catch (error) {
-      reject4(error);
+      reject(error);
       return;
     }
-    child.once("error", reject4);
+    child.once("error", reject);
     child.once("spawn", () => {
-      child.removeListener("error", reject4);
+      child.removeListener("error", reject);
       child.unref();
       resolveSpawn();
     });
@@ -28968,12 +28968,12 @@ var init_respawn_pane_held = __esm({
 // packages/daemon/src/control/lifecycle.ts
 import { execFile as execFile6 } from "node:child_process";
 function tmuxRun(args) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     execFile6(
       "tmux",
       runtimeTmuxArgs(args),
       { env: sanitizeTmuxClientEnvironment(runtimeTmuxEnvironment()) },
-      (err, stdout) => err ? reject4(err) : resolve48(stdout.trimEnd())
+      (err, stdout) => err ? reject(err) : resolve48(stdout.trimEnd())
     );
   });
 }
@@ -29265,10 +29265,10 @@ async function startControlServer(opts = {}) {
     conn.on("error", () => {
     });
   });
-  await new Promise((resolve48, reject4) => {
+  await new Promise((resolve48, reject) => {
     server.once("error", (err) => {
       if ((err.code === "EINVAL" || err.code === "ENAMETOOLONG") && socketPath.length > 100) {
-        reject4(
+        reject(
           new IdeError(
             `socket path is too long for a Unix socket (${socketPath.length} chars; the OS caps it around 104): ${socketPath}
 Pass a shorter path: tmux-ide serve --socket /tmp/tmux-ide-control.sock`,
@@ -29277,7 +29277,7 @@ Pass a shorter path: tmux-ide serve --socket /tmp/tmux-ide-control.sock`,
         );
         return;
       }
-      reject4(err);
+      reject(err);
     });
     server.listen(socketPath, () => {
       server.removeAllListeners("error");
@@ -29328,11 +29328,11 @@ __export(client_exports, {
 import { connect as connect2 } from "node:net";
 function connectControl(opts = {}) {
   const path2 = opts.socketPath ?? defaultControlSocketPath();
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     const socket = connect2(path2);
-    socket.once("error", reject4);
+    socket.once("error", reject);
     socket.once("connect", () => {
-      socket.removeListener("error", reject4);
+      socket.removeListener("error", reject);
       resolve48(wrap(socket));
     });
   });
@@ -29374,8 +29374,8 @@ function wrap(socket) {
     }
   });
   const teardown = () => {
-    for (const { reject: reject4 } of pending.values()) {
-      reject4(new ControlRequestError("disconnected", "control socket closed"));
+    for (const { reject } of pending.values()) {
+      reject(new ControlRequestError("disconnected", "control socket closed"));
     }
     pending.clear();
     markDone();
@@ -29385,12 +29385,12 @@ function wrap(socket) {
   });
   const request3 = (verb, params) => {
     const id2 = nextId++;
-    return new Promise((resolve48, reject4) => {
+    return new Promise((resolve48, reject) => {
       if (socket.destroyed) {
-        reject4(new ControlRequestError("disconnected", "control socket closed"));
+        reject(new ControlRequestError("disconnected", "control socket closed"));
         return;
       }
-      pending.set(id2, { resolve: resolve48, reject: reject4 });
+      pending.set(id2, { resolve: resolve48, reject });
       socket.write(encodeFrame({ v: CONTROL_PROTOCOL_VERSION, id: id2, verb, params }));
     });
   };
@@ -30149,7 +30149,7 @@ function createBoundedDevelopmentLog(path2, options = {}) {
   let flight = null;
   const queue = [];
   const append = options.write ?? ((fd2, data) => new Promise(
-    (resolve48, reject4) => write2(fd2, data, (error, written) => error ? reject4(error) : resolve48(written))
+    (resolve48, reject) => write2(fd2, data, (error, written) => error ? reject(error) : resolve48(written))
   ));
   const drain = async () => {
     try {
@@ -30157,7 +30157,7 @@ function createBoundedDevelopmentLog(path2, options = {}) {
         const data = queue[0];
         if (size2 + data.length > limit) {
           await new Promise(
-            (resolve48, reject4) => ftruncate(fd, 0, (error) => error ? reject4(error) : resolve48())
+            (resolve48, reject) => ftruncate(fd, 0, (error) => error ? reject(error) : resolve48())
           );
           size2 = 0;
         }
@@ -30969,7 +30969,7 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
     cmd: payload ? "native/1/command" : "native/1/state",
     ...payload ? { payload } : {}
   }) + "\n";
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     const socket = connect3(target2.socket);
     let finished = false;
     let size2 = 0;
@@ -30980,7 +30980,7 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       socket.destroy();
-      if (error) reject4(error);
+      if (error) reject(error);
       else resolve48(state);
     };
     const abort = () => finish(new NativeBrowserUnavailable());
@@ -32649,7 +32649,7 @@ function defaultWaiter(authority2, bufferName) {
 }
 function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCKING_CLIENT_KILL_GRACE_MS) {
   if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     let settled = false;
     let failure4 = null;
     let escalation = null;
@@ -32671,7 +32671,7 @@ function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCK
       if (escalation) clearTimeout(escalation);
       signal.removeEventListener("abort", cancel);
       if (!failure4 || signal.aborted) resolve48();
-      else reject4(failure4);
+      else reject(failure4);
     };
     const cancel = () => {
       if (escalation) return;
@@ -34024,16 +34024,16 @@ var init_workspace_multiplexer_verbs = __esm({
        */
       adoptSessionPaneInventory(sessionName, rows) {
         if (this.#disposed || !boundedCacheIdentity(sessionName)) return false;
-        const refuse2 = () => {
+        const refuse = () => {
           this.#paneIdentityCache.delete(sessionName);
           return false;
         };
-        if (rows.length === 0 || rows.length > 512) return refuse2();
+        if (rows.length === 0 || rows.length > 512) return refuse();
         const identities = /* @__PURE__ */ new Map();
         const runtimePaneIds = /* @__PURE__ */ new Set();
         for (const row of rows) {
           if (row.sessionName !== sessionName || typeof row.semanticPaneId !== "string" || !boundedCacheIdentity(row.semanticPaneId) || !/^%(0|[1-9][0-9]*)$/u.test(row.runtimePaneId) || !/^@(0|[1-9][0-9]*)$/u.test(row.windowId) || identities.has(row.semanticPaneId) || runtimePaneIds.has(row.runtimePaneId))
-            return refuse2();
+            return refuse();
           identities.set(
             row.semanticPaneId,
             Object.freeze({ paneId: row.runtimePaneId, windowId: row.windowId })
@@ -37739,12 +37739,12 @@ var init_session_channel = __esm({
           if (!listing && !resize) throw new Error("Invalid resize control command");
           const pinned2 = listing ? [...args.slice(0, 3), identity4.runtimeSessionId, ...args.slice(4)] : args;
           const command4 = pinned2.map((arg, index) => resize && index === 5 ? ";" : tmuxSingleQuote(arg)).join(" ");
-          const lines2 = listing ? await this.io.request(command4) : await new Promise((resolve48, reject4) => {
+          const lines2 = listing ? await this.io.request(command4) : await new Promise((resolve48, reject) => {
             this.io.commandListInline(
               command4,
               2,
               1,
-              (reply) => reply.ok ? resolve48(reply.lines) : reject4(new Error("Resize control command failed"))
+              (reply) => reply.ok ? resolve48(reply.lines) : reject(new Error("Resize control command failed"))
             );
           });
           assertCurrent();
@@ -37805,8 +37805,8 @@ var init_session_channel = __esm({
       }
       /** One guarded resize on this control connection, for a stock tmux server. */
       stockSplitCommand(command4) {
-        return new Promise((resolve48, reject4) => {
-          const onReply = (reply) => reply.ok ? resolve48(reply.lines) : reject4(new Error("Stock split command failed"));
+        return new Promise((resolve48, reject) => {
+          const onReply = (reply) => reply.ok ? resolve48(reply.lines) : reject(new Error("Stock split command failed"));
           const limits = { maxBytes: 16 * 1024, maxLines: 4 };
           if (this.io.commandListBoundedInline)
             this.io.commandListBoundedInline(command4, 3, 2, limits, onReply);
@@ -38425,22 +38425,22 @@ var init_session_channel = __esm({
           this.sendStreamCut(sub, rows, true, current);
           return true;
         }
-        const refuse2 = (unavailable) => {
+        const refuse = (unavailable) => {
           if (!sub.closed && !this.disposed)
             sub.onEvent({ type: "cut", cut: null, ...unavailable ? { unavailable: true } : {} });
         };
         if (this.recoveryNowMs() < this.textReads.blockedUntilMs) {
-          queueMicrotask(() => refuse2(true));
+          queueMicrotask(() => refuse(true));
           return true;
         }
         this.io.commandInline(
           `display-message -p -t ${runtimeId} "${CAPTURE_HOOK_FORMAT}"`,
           (reply) => {
-            if (!reply.ok || !current()) return refuse2(false);
+            if (!reply.ok || !current()) return refuse(false);
             if (!hookMayWait(reply.lines.join("\n")))
               return this.sendStreamCut(sub, rows, false, current);
             this.textReads.blockedUntilMs = this.recoveryNowMs() + HOOK_WAITS_MS;
-            refuse2(true);
+            refuse(true);
           }
         );
         return true;
@@ -41652,10 +41652,10 @@ var init_pane_source_discovery = __esm({
             if (counts.get(session) !== 1) this.#fingerprints.delete(session);
         });
         this.#tail = work.catch(() => void 0);
-        return new Promise((resolve48, reject4) => {
-          const abort = () => reject4(bounded5.reason);
+        return new Promise((resolve48, reject) => {
+          const abort = () => reject(bounded5.reason);
           if (bounded5.aborted) {
-            reject4(bounded5.reason);
+            reject(bounded5.reason);
             return;
           }
           bounded5.addEventListener("abort", abort, { once: true });
@@ -41666,7 +41666,7 @@ var init_pane_source_discovery = __esm({
             },
             (error) => {
               bounded5.removeEventListener("abort", abort);
-              reject4(error);
+              reject(error);
             }
           );
         });
@@ -43246,8 +43246,8 @@ var init_native_journal_control_connection = __esm({
         const abort = () => this.#fail("Native journal request cancelled");
         signal.addEventListener("abort", abort, { once: true });
         try {
-          return await new Promise((resolve48, reject4) => {
-            this.#pending = { flags, phase: "begin", maxLines, resolve: resolve48, reject: reject4 };
+          return await new Promise((resolve48, reject) => {
+            this.#pending = { flags, phase: "begin", maxLines, resolve: resolve48, reject };
             this.#armPhaseDeadline();
             try {
               write3();
@@ -43379,14 +43379,14 @@ function freezeMetadata2(value) {
   Object.freeze(value);
 }
 function delay(milliseconds, signal) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     if (signal.aborted) {
-      reject4(signal.reason);
+      reject(signal.reason);
       return;
     }
     const abort = () => {
       clearTimeout(timer);
-      reject4(signal.reason);
+      reject(signal.reason);
     };
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", abort);
@@ -47679,7 +47679,7 @@ function endOf(path2) {
 function runProgram(start3, program, fail5) {
   if (!accepting) start3.stopped ??= "the daemon stopped";
   if (start3.stopped) return Promise.reject(fail5(start3.stopped, ""));
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     const written = openOutput(start3.sessionName);
     const output = written?.fd ?? "ignore";
     const child = spawn7(program.file, program.args, {
@@ -47715,7 +47715,7 @@ function runProgram(start3, program, fail5) {
       start3.endProgram = null;
       if (child.pid) groups.delete(child.pid);
       resolveExited();
-      if (error) reject4(error);
+      if (error) reject(error);
       else resolve48();
     };
     start3.endProgram = stop3;
@@ -48966,12 +48966,12 @@ var init_control_channel = __esm({
           this.core.fail("control channel exited");
           this.noteExit(null);
         });
-        return new Promise((resolve48, reject4) => {
+        return new Promise((resolve48, reject) => {
           let timer;
           const settle = (error) => {
             if (timer) clearTimeout(timer);
             this.guardedStart = null;
-            if (error) reject4(error);
+            if (error) reject(error);
             else resolve48();
           };
           if (this.opts.nativeServerIdentity) {
@@ -48992,7 +48992,7 @@ var init_control_channel = __esm({
           });
           proc.on("error", (err) => {
             this.core.fail(String(err));
-            reject4(err);
+            reject(err);
           });
         }).then(() => {
           if (this.opts.kittyGraphics) for (const command4 of KITTY_GRAPHICS_SETUP) this.send(command4);
@@ -49129,8 +49129,8 @@ var init_control_channel = __esm({
       request(cmd) {
         const proc = this.proc;
         if (!proc?.stdin?.writable) return Promise.reject(new Error("control channel not running"));
-        return new Promise((resolve48, reject4) => {
-          this.core.push({ kind: "promise", resolve: resolve48, reject: reject4, lines: [] });
+        return new Promise((resolve48, reject) => {
+          this.core.push({ kind: "promise", resolve: resolve48, reject, lines: [] });
           this.write(proc.stdin, `${cmd}
 `);
         });
@@ -50563,7 +50563,7 @@ var init_semantic_mutation_executor = __esm({
               "Too many actions are waiting for tmux; nothing was done"
             )
           );
-        return new Promise((resolve48, reject4) => {
+        return new Promise((resolve48, reject) => {
           this.#admissions.push({
             sessionName,
             workspaceName,
@@ -50571,10 +50571,10 @@ var init_semantic_mutation_executor = __esm({
               try {
                 resolve48(admit(known ?? key2));
               } catch (error) {
-                reject4(error);
+                reject(error);
               }
             },
-            refuse: reject4
+            refuse: reject
           });
           void this.#answerAdmissions();
         });
@@ -50610,12 +50610,12 @@ var init_semantic_mutation_executor = __esm({
         try {
           return await Promise.race([
             this.#options.findSessionKeys(signal),
-            new Promise((_, reject4) => {
-              stop3 = () => reject4(new Error("The daemon stopped"));
+            new Promise((_, reject) => {
+              stop3 = () => reject(new Error("The daemon stopped"));
               this.#stopNow.signal.addEventListener("abort", stop3, { once: true });
               timer = this.#scheduler.timer(() => {
                 timeout.abort();
-                reject4(new Error("tmux did not answer in time"));
+                reject(new Error("tmux did not answer in time"));
               }, SESSION_RUNTIME_SESSION_KEY_TIMEOUT_MS);
             })
           ]);
@@ -50876,9 +50876,9 @@ var init_semantic_mutation_executor = __esm({
         if (needsTmuxObservation) {
           let settleObservation;
           let rejectObservation;
-          observed = new Promise((resolve48, reject4) => {
+          observed = new Promise((resolve48, reject) => {
             settleObservation = resolve48;
-            rejectObservation = reject4;
+            rejectObservation = reject;
           });
           observed.catch(() => void 0);
           let sessionPending = this.#pending.get(session);
@@ -51020,9 +51020,9 @@ var init_semantic_mutation_executor = __esm({
           try {
             await Promise.race([
               observed,
-              new Promise((_, reject4) => {
+              new Promise((_, reject) => {
                 timeout = this.#scheduler.timer(
-                  () => reject4(
+                  () => reject(
                     isSend ? new SessionRuntimeIntentError("unknown", UNKNOWN_SEND) : new SessionRuntimeIntentError(
                       "timed-out",
                       "tmux did not expose the interaction through its observation hook in time"
@@ -68031,7 +68031,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
         const now = this.#prioritizeNextWrite && this.#writesWaiting === 0;
         this.#prioritizeNextWrite = false;
         this.#writesWaiting += 1;
-        return new Promise((resolve48, reject4) => {
+        return new Promise((resolve48, reject) => {
           const parse3 = () => {
             this.#writesWaiting -= 1;
             let parsed = false;
@@ -68043,7 +68043,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
               if (!parsed) throw new Error("The terminal parser did not finish a write");
               resolve48();
             } catch (error) {
-              reject4(error);
+              reject(error);
             }
           };
           if (now) parse3();
@@ -69721,9 +69721,9 @@ var init_terminal_replica_interpreter = __esm({
         this.#attachKitty(this.#backend);
         this.#attachClipboard(this.#backend);
         this.#snapshot = blankTerminalReplicaSnapshot(options.cols, options.rows);
-        this.#seedReady = new Promise((resolve48, reject4) => {
+        this.#seedReady = new Promise((resolve48, reject) => {
           this.#resolveSeedReady = resolve48;
-          this.#rejectSeedReady = reject4;
+          this.#rejectSeedReady = reject;
         });
         void this.#seedReady.catch(() => void 0);
         if (options.onUpdate) this.#listeners.add(options.onUpdate);
@@ -69747,8 +69747,8 @@ var init_terminal_replica_interpreter = __esm({
             flushQueued: false,
             trace
           };
-          const promise = new Promise((resolve48, reject4) => {
-            group.entries.push({ data, offset: 0, resolve: resolve48, reject: reject4 });
+          const promise = new Promise((resolve48, reject) => {
+            group.entries.push({ data, offset: 0, resolve: resolve48, reject });
             group.bytes += data.length;
           });
           this.#unfinishedGroups.add(group);
@@ -74398,9 +74398,9 @@ var init_terminal_delivery_hub = __esm({
         try {
           return await Promise.race([
             promise,
-            new Promise((_, reject4) => {
+            new Promise((_, reject) => {
               timer = this.#scheduler.timer(
-                () => reject4(new Error("Terminal delivery sink timed out")),
+                () => reject(new Error("Terminal delivery sink timed out")),
                 milliseconds
               );
             })
@@ -74749,10 +74749,10 @@ import { z as z120 } from "zod";
 async function abortable(promise, signal) {
   if (!signal) return promise;
   signal.throwIfAborted();
-  return new Promise((resolve48, reject4) => {
-    const onAbort = () => reject4(signal.reason);
+  return new Promise((resolve48, reject) => {
+    const onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
-    void promise.then(resolve48, reject4).then(
+    void promise.then(resolve48, reject).then(
       () => signal.removeEventListener("abort", onAbort),
       () => signal.removeEventListener("abort", onAbort)
     );
@@ -80980,7 +80980,7 @@ function defaultCommandExecutor(executable, argv, options) {
   });
 }
 function defaultReadCommandExecutor(executable, argv, options) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     execFile12(
       executable,
       [...argv],
@@ -80993,7 +80993,7 @@ function defaultReadCommandExecutor(executable, argv, options) {
         signal: options.signal,
         windowsHide: true
       },
-      (error, stdout) => error ? reject4(error) : resolve48(stdout)
+      (error, stdout) => error ? reject(error) : resolve48(stdout)
     );
   });
 }
@@ -81245,8 +81245,8 @@ function projectQualifiedInventory(trusted2, workspaceName, sessionName) {
 async function awaitInventoryUnlessAborted(promise, signal) {
   if (signal.aborted) throw new NativeTerminalAttachmentRuntimeError("runtime-disposed");
   let rejectAbort;
-  const aborted = new Promise((_resolve, reject4) => {
-    rejectAbort = reject4;
+  const aborted = new Promise((_resolve, reject) => {
+    rejectAbort = reject;
   });
   const onAbort = () => rejectAbort(new NativeTerminalAttachmentRuntimeError("runtime-disposed"));
   signal.addEventListener("abort", onAbort, { once: true });
@@ -83007,8 +83007,8 @@ function createTmuxAgentStatusProbe(deps2) {
       );
       if (!signal) return result2;
       if (signal.aborted) return Promise.reject(signal.reason);
-      return new Promise((resolve48, reject4) => {
-        const aborted = () => reject4(signal.reason);
+      return new Promise((resolve48, reject) => {
+        const aborted = () => reject(signal.reason);
         signal.addEventListener("abort", aborted, { once: true });
         void result2.then(
           (value) => {
@@ -83017,7 +83017,7 @@ function createTmuxAgentStatusProbe(deps2) {
           },
           (error) => {
             signal.removeEventListener("abort", aborted);
-            reject4(error);
+            reject(error);
           }
         );
       });
@@ -88095,7 +88095,7 @@ async function evictOrphanedControlClients(io, ownPid, selector) {
 }
 function orphanedControlClientIo() {
   return {
-    listProcesses: () => new Promise((resolve48, reject4) => {
+    listProcesses: () => new Promise((resolve48, reject) => {
       execFile13(
         "/bin/ps",
         ["-xww", "-o", "pid=,ppid=,command="],
@@ -88105,7 +88105,7 @@ function orphanedControlClientIo() {
           maxBuffer: 16 * 1024 * 1024,
           env: { LC_ALL: "C", PATH: "/usr/bin:/bin" }
         },
-        (error, stdout) => error ? reject4(error) : resolve48(parseProcessTable(stdout))
+        (error, stdout) => error ? reject(error) : resolve48(parseProcessTable(stdout))
       );
     }),
     kill: (pid, signal) => {
@@ -89615,50 +89615,96 @@ var init_device_access = __esm({
   }
 });
 
+// packages/daemon/src/server/refuse-upgrade.ts
+import { STATUS_CODES } from "node:http";
+function refuseUpgrade(socket, status2) {
+  socket.on("error", () => socket.destroy());
+  const timer = setTimeout(() => socket.destroy(), CLOSE_GRACE_MS);
+  timer.unref();
+  socket.once("close", () => clearTimeout(timer));
+  socket.resume();
+  socket.end(
+    `HTTP/1.1 ${status2} ${STATUS_CODES[status2] ?? "Refused"}\r
+Connection: close\r
+Content-Length: 0\r
+\r
+`
+  );
+}
+function refuseWebSocket(ws, code2, reason3) {
+  const timer = setTimeout(() => ws.terminate(), CLOSE_GRACE_MS);
+  timer.unref();
+  ws.once("close", () => clearTimeout(timer));
+  ws.close(code2, reason3);
+}
+var CLOSE_GRACE_MS;
+var init_refuse_upgrade = __esm({
+  "packages/daemon/src/server/refuse-upgrade.ts"() {
+    "use strict";
+    CLOSE_GRACE_MS = 1e3;
+  }
+});
+
 // packages/daemon/src/server/upgrade-routes.ts
 function admitDeviceUpgrades(server, devices) {
   devicesByServer.set(server, devices);
 }
-function refuse(socket) {
-  socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+function listen(server, claims, listener) {
+  const all2 = claimsByServer.get(server) ?? /* @__PURE__ */ new Set();
+  claimsByServer.set(server, all2);
+  const entry = (pathname) => claims(pathname);
+  all2.add(entry);
+  declared.add(listener);
+  server.on("upgrade", listener);
+  return () => {
+    all2.delete(entry);
+    server.off("upgrade", listener);
+  };
 }
 function onUpgrade(server, route, claims, handle) {
   const listener = (request3, socket, head4) => {
-    if (!claims((request3.url ?? "").split("?", 1)[0])) return;
+    if (!claims(pathnameOf(request3))) return;
     const device = devicesByServer.get(server)?.identify({ authorization: request3.headers.authorization, socket }) ?? null;
     if (device) {
       device.holdSocket(socket);
       const clientIds = rawHeaderValues(request3, "x-tmux-ide-host-client-id");
       if (rawHeaderValues(request3, "authorization").length > 1 || !decisionAllows(SOCKET_ACCESS[route], device.rights) || !clientIds.every((id2) => deviceMayUseClientId(device, id2)))
-        return refuse(socket);
+        return refuseUpgrade(socket, 403);
     }
     handle(request3, socket, head4, device);
   };
-  declared.add(listener);
-  server.on("upgrade", listener);
-  return () => {
-    server.off("upgrade", listener);
-  };
+  return listen(server, claims, listener);
 }
-function onUnservedUpgrade(server, unserved, answer) {
+function onUnservedUpgrade(server, unserved, status2) {
   const listener = (request3, socket) => {
-    if (unserved((request3.url ?? "").split("?", 1)[0])) socket.end(answer);
+    if (unserved(pathnameOf(request3))) refuseUpgrade(socket, status2);
+  };
+  return listen(server, unserved, listener);
+}
+function answerUnclaimedUpgrades(server) {
+  const listener = (request3, socket) => {
+    const pathname = pathnameOf(request3);
+    for (const claims of claimsByServer.get(server) ?? []) if (claims(pathname)) return;
+    const { authorization } = request3.headers;
+    if (devicesByServer.get(server)?.identify({ authorization, socket }))
+      return refuseUpgrade(socket, 403);
+    refuseUpgrade(socket, 404);
   };
   declared.add(listener);
   server.on("upgrade", listener);
-  return () => {
-    server.off("upgrade", listener);
-  };
 }
-var devicesByServer, declared;
+var devicesByServer, declared, claimsByServer, pathnameOf;
 var init_upgrade_routes = __esm({
   "packages/daemon/src/server/upgrade-routes.ts"() {
     "use strict";
     init_access_decisions();
     init_browser_origin_policy();
     init_device_access();
+    init_refuse_upgrade();
     devicesByServer = /* @__PURE__ */ new WeakMap();
     declared = /* @__PURE__ */ new WeakSet();
+    claimsByServer = /* @__PURE__ */ new WeakMap();
+    pathnameOf = (request3) => (request3.url ?? "").split("?", 1)[0];
   }
 });
 
@@ -89957,18 +90003,6 @@ function upgradeRedeemFrame(request3) {
   const frame = Buffer.from(value, "base64url");
   return frame.byteLength === 0 || frame.byteLength > PANE_STREAM_MAX_REDEMPTION_BYTES ? "invalid" : frame;
 }
-function rejectUpgrade(socket, status2) {
-  const phrase = status2 === 403 ? "Forbidden" : status2 === 404 ? "Not Found" : status2 === 410 ? "Gone" : status2 === 426 ? "Upgrade Required" : "Service Unavailable";
-  try {
-    socket.end(`HTTP/1.1 ${status2} ${phrase}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-  } catch {
-    socket.destroy();
-  }
-}
 function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_STREAM_REDEEM_PATH, isCurrent = () => true, heartbeat = daemonWebSocketHeartbeat()) {
   const wss = new WebSocketServer({
     noServer: true,
@@ -89992,40 +90026,40 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
     const rawPath = request3.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
     if (redemptionPath === PANE_STREAM_REDEEM_PATH && pathname.startsWith("/v1/terminal/pane-streams/")) {
-      rejectUpgrade(socket, 426);
+      refuseUpgrade(socket, 426);
       return;
     }
     if (pathname !== redemptionPath) {
-      rejectUpgrade(socket, 404);
+      refuseUpgrade(socket, 404);
       return;
     }
     const originHeaders = rawHeaderValues2(request3, "origin");
     if (originHeaders.length !== 1) {
-      rejectUpgrade(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const protocolHeaders = rawHeaderValues2(request3, "sec-websocket-protocol");
     if (protocolHeaders.length !== 1) {
-      rejectUpgrade(socket, 426);
+      refuseUpgrade(socket, 426);
       return;
     }
     const hostClientHeaders = rawHeaderValues2(request3, "x-tmux-ide-host-client-id");
     if (hostClientHeaders.length > 1) {
-      rejectUpgrade(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const requestIdHeaders = rawHeaderValues2(request3, "x-tmux-ide-request-id");
     if (requestIdHeaders.length > 1) {
-      rejectUpgrade(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const redeemFrame = upgradeRedeemFrame(request3);
     if (redeemFrame === "invalid") {
-      rejectUpgrade(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     if (!isCurrent()) {
-      rejectUpgrade(socket, 410);
+      refuseUpgrade(socket, 410);
       return;
     }
     const decision = coordinator.reserveUpgrade({
@@ -90037,7 +90071,7 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
       ...requestIdHeaders[0] ? { requestId: requestIdHeaders[0] } : {}
     });
     if (!decision.accepted) {
-      rejectUpgrade(socket, decision.httpStatus);
+      refuseUpgrade(socket, decision.httpStatus);
       return;
     }
     const cancelUnbound = () => decision.admission.cancelBeforeBind();
@@ -90078,6 +90112,7 @@ var PANE_STREAM_REDEEM_HEADER;
 var init_pane_stream_upgrade = __esm({
   "packages/daemon/src/server/pane-stream-upgrade.ts"() {
     "use strict";
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_src2();
     init_websocket_heartbeat2();
@@ -90316,7 +90351,7 @@ async function createEmbeddedTmuxServerOwners(options) {
       stopRefusing = onUnservedUpgrade(
         server,
         (pathname) => pathname.startsWith("/v2/tmux-servers/") && !pending.has(pathname),
-        "HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        410
       );
       server.setMaxListeners(
         Math.max(
@@ -90885,7 +90920,7 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
       if (closing) return closing;
       closed = true;
       if (incomplete) failed = true;
-      closing = new Promise((resolve48, reject4) => {
+      closing = new Promise((resolve48, reject) => {
         let settled = false;
         const finish = (error) => {
           if (settled) return;
@@ -90897,7 +90932,7 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
           if (error) {
             failed = true;
             stream.destroy();
-            reject4(error);
+            reject(error);
           } else resolve48();
         };
         const prematureClose = () => finish(new Error("Runtime trace closed before final summary completion"));
@@ -91155,13 +91190,13 @@ function parseDaemonMonitorPanes(raw) {
   });
 }
 function execMonitorCommandAsync(executable, args, signal) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     execFile15(
       executable,
       [...args],
       { encoding: "utf8", maxBuffer: 1024 * 1024, signal },
       (error, stdout) => {
-        if (error) reject4(error);
+        if (error) reject(error);
         else resolve48(stdout.trim());
       }
     );
@@ -92818,10 +92853,10 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
         writing = true;
         await Promise.race([
           stream.writeSSE({ data }),
-          new Promise((_, reject4) => {
+          new Promise((_, reject) => {
             timer = setTimeout(() => {
               stream.abort();
-              reject4(new Error("Slow receipt stream"));
+              reject(new Error("Slow receipt stream"));
             }, 3e4);
           })
         ]);
@@ -98385,18 +98420,6 @@ function rawHeaderValues3(request3, expectedName) {
   }
   return values2;
 }
-function rejectUpgrade2(socket, status2) {
-  const phrase = status2 === 403 ? "Forbidden" : status2 === 404 ? "Not Found" : status2 === 426 ? "Upgrade Required" : "Service Unavailable";
-  try {
-    socket.end(`HTTP/1.1 ${status2} ${phrase}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-  } catch {
-    socket.destroy();
-  }
-}
 function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
   const coordinator = (create) => typeof coordinatorOrProvider === "function" ? coordinatorOrProvider(create) : coordinatorOrProvider;
   const wss = new WebSocketServer2({
@@ -98418,27 +98441,27 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
     const rawPath = request3.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
     if (pathname !== TERMINAL_ATTACHMENT_REDEEM_PATH) {
-      rejectUpgrade2(socket, 404);
+      refuseUpgrade(socket, 404);
       return;
     }
     const originHeaders = rawHeaderValues3(request3, "origin");
     if (originHeaders.length !== 1) {
-      rejectUpgrade2(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const protocolHeaders = rawHeaderValues3(request3, "sec-websocket-protocol");
     if (protocolHeaders.length !== 1) {
-      rejectUpgrade2(socket, 426);
+      refuseUpgrade(socket, 426);
       return;
     }
     const hostClientHeaders = rawHeaderValues3(request3, "x-tmux-ide-host-client-id");
     if (hostClientHeaders.length > 1) {
-      rejectUpgrade2(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const authority2 = coordinator(true);
     if (!authority2) {
-      rejectUpgrade2(socket, 503);
+      refuseUpgrade(socket, 503);
       return;
     }
     const decision = authority2.reserveUpgrade({
@@ -98449,7 +98472,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
       ...hostClientHeaders[0] ? { hostClientId: hostClientHeaders[0] } : {}
     });
     if (!decision.accepted) {
-      rejectUpgrade2(socket, decision.httpStatus);
+      refuseUpgrade(socket, decision.httpStatus);
       return;
     }
     const cancelUnbound = () => decision.admission.cancelBeforeBind();
@@ -98485,6 +98508,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
 var init_terminal_attachment_upgrade = __esm({
   "packages/daemon/src/server/terminal-attachment-upgrade.ts"() {
     "use strict";
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_terminal_attachment_stream();
     init_src2();
@@ -98657,14 +98681,7 @@ function attachNativeSurfaceProvider(server, registry, ownerToken, isCurrent) {
     const headers2 = (name) => request3.rawHeaders.filter((_, i) => i % 2 === 0).filter((key2) => key2.toLowerCase() === name).length;
     const authorized = headers2("authorization") === 1 && ownerBearerMatches(request3.headers.authorization, ownerToken);
     const status2 = !authorized ? 403 : closed || !isCurrent() ? 410 : active3 || registry.available ? 409 : request3.url !== NATIVE_SURFACE_PROVIDER_PATH || headers2("sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== PROTOCOL ? 400 : 0;
-    if (status2) {
-      socket.end(`HTTP/1.1 ${status2} Rejected\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-      return;
-    }
+    if (status2) return refuseUpgrade(socket, status2);
     wss.handleUpgrade(request3, socket, head4, (ws) => {
       active3 = ws;
       const owner = new NativeSurfaceProviderChannel(
@@ -98722,6 +98739,7 @@ var init_native_surface_provider_upgrade = __esm({
     "use strict";
     init_src2();
     init_owner_authority();
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_native_surface_provider_channel();
     NATIVE_SURFACE_PROVIDER_PATH = "/v1/terminal/native-surface-provider";
@@ -98736,18 +98754,6 @@ function headerCount(request3, name) {
   for (let index = 0; index < request3.rawHeaders.length; index += 2)
     if (request3.rawHeaders[index]?.toLowerCase() === name) count += 1;
   return count;
-}
-function reject(socket, status2) {
-  const phrase = status2 === 400 ? "Bad Request" : status2 === 403 ? "Forbidden" : "Gone";
-  try {
-    socket.end(`HTTP/1.1 ${status2} ${phrase}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-  } catch {
-    socket.destroy();
-  }
 }
 function frameText(data) {
   if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
@@ -98816,10 +98822,10 @@ function attachRemoteBridge(server, options) {
   const upgrade = (request3, socket, head4, device) => {
     const url = request3.url ?? "";
     const authorized = device !== null || headerCount(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
-    if (!authorized) return reject(socket, 403);
-    if (closed) return reject(socket, 410);
+    if (!authorized) return refuseUpgrade(socket, 403);
+    if (closed) return refuseUpgrade(socket, 410);
     if (url !== REMOTE_BRIDGE_PATH || headerCount(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== REMOTE_BRIDGE_SUBPROTOCOL)
-      return reject(socket, 400);
+      return refuseUpgrade(socket, 400);
     try {
       wss.handleUpgrade(request3, socket, head4, serve);
     } catch {
@@ -98848,6 +98854,7 @@ var init_remote_bridge_upgrade = __esm({
     "use strict";
     init_src2();
     init_owner_authority();
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_websocket_heartbeat2();
     MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
@@ -98866,30 +98873,17 @@ function headerCount2(request3, name) {
     if (request3.rawHeaders[index]?.toLowerCase() === name) count += 1;
   return count;
 }
-function reject2(socket, status2) {
-  try {
-    socket.end(
-      `HTTP/1.1 ${status2} ${PHRASES[status2]}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`
-    );
-  } catch {
-    socket.destroy();
-  }
-}
 function requestedPort(url) {
   const query = url.slice(PORT_FORWARD_PATH.length);
   if (!query.startsWith("?port=")) return null;
   return parseForwardPort(query.slice("?port=".length));
 }
 function dialLoopback(host, port, timeoutMs) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     const socket = connect4({ host, port, family: host === "::1" ? 6 : 4, allowHalfOpen: true });
     const timer = setTimeout(() => {
       socket.destroy();
-      reject4(Object.assign(new Error("dial timed out"), { code: "ETIMEDOUT" }));
+      reject(Object.assign(new Error("dial timed out"), { code: "ETIMEDOUT" }));
     }, timeoutMs);
     timer.unref?.();
     socket.once("connect", () => {
@@ -98900,7 +98894,7 @@ function dialLoopback(host, port, timeoutMs) {
     socket.once("error", (error) => {
       clearTimeout(timer);
       socket.destroy();
-      reject4(error);
+      reject(error);
     });
   });
 }
@@ -98947,7 +98941,7 @@ function attachPortForward(server, options) {
       finished = true;
       target2.destroy();
       if (ws.readyState === WebSocket3.OPEN || ws.readyState === WebSocket3.CONNECTING) ws.close();
-      setTimeout(() => ws.terminate(), CLOSE_GRACE_MS).unref?.();
+      setTimeout(() => ws.terminate(), CLOSE_GRACE_MS2).unref?.();
     };
     ws.on("message", (data) => {
       const chunk = bytes(data);
@@ -98980,15 +98974,15 @@ function attachPortForward(server, options) {
   const upgrade = (request3, socket, head4, device) => {
     const url = request3.url ?? "";
     const authorized = device !== null || headerCount2(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
-    if (!authorized) return reject2(socket, 403);
-    if (closed || !options.enabled()) return reject2(socket, 410);
+    if (!authorized) return refuseUpgrade(socket, 403);
+    if (closed || !options.enabled()) return refuseUpgrade(socket, 410);
     const port = requestedPort(url);
     if (port === null || headerCount2(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== PORT_FORWARD_SUBPROTOCOL)
-      return reject2(socket, 400);
-    if (new Set(options.reservedPorts()).has(port)) return reject2(socket, 403);
+      return refuseUpgrade(socket, 400);
+    if (new Set(options.reservedPorts()).has(port)) return refuseUpgrade(socket, 403);
     if (!admit()) {
       refused3 += 1;
-      return reject2(socket, 429);
+      return refuseUpgrade(socket, 429);
     }
     const entry = {
       ws: null,
@@ -99014,7 +99008,7 @@ function attachPortForward(server, options) {
       socket.off("close", leave);
       if (!target2) {
         live.delete(entry);
-        return reject2(socket, 502);
+        return refuseUpgrade(socket, 502);
       }
       entry.target = target2;
       const release = () => {
@@ -99026,7 +99020,7 @@ function attachPortForward(server, options) {
       });
       if (gone || closed || !options.enabled()) {
         target2.destroy();
-        return reject2(socket, 410);
+        return refuseUpgrade(socket, 410);
       }
       try {
         wss.handleUpgrade(request3, socket, head4, (ws) => {
@@ -99059,25 +99053,19 @@ function attachPortForward(server, options) {
     stats: () => ({ connections: live.size, refused: refused3 })
   };
 }
-var LOOPBACK, HIGH_WATER_BYTES, GOING_AWAY2, CLOSE_GRACE_MS, PHRASES;
+var LOOPBACK, HIGH_WATER_BYTES, GOING_AWAY2, CLOSE_GRACE_MS2;
 var init_port_forward_upgrade = __esm({
   "packages/daemon/src/server/port-forward-upgrade.ts"() {
     "use strict";
     init_src2();
     init_owner_authority();
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_websocket_heartbeat2();
     LOOPBACK = ["127.0.0.1", "::1"];
     HIGH_WATER_BYTES = 1024 * 1024;
     GOING_AWAY2 = 1001;
-    CLOSE_GRACE_MS = 1e3;
-    PHRASES = {
-      400: "Bad Request",
-      403: "Forbidden",
-      410: "Gone",
-      429: "Too Many Requests",
-      502: "Bad Gateway"
-    };
+    CLOSE_GRACE_MS2 = 1e3;
   }
 });
 
@@ -99494,18 +99482,6 @@ function headerCount3(request3, name) {
     if (request3.rawHeaders[index]?.toLowerCase() === name) count += 1;
   return count;
 }
-function reject3(socket, status2) {
-  const phrase = status2 === 400 ? "Bad Request" : status2 === 403 ? "Forbidden" : "Gone";
-  try {
-    socket.end(`HTTP/1.1 ${status2} ${phrase}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-  } catch {
-    socket.destroy();
-  }
-}
 function parseFrame(data, binary) {
   if (binary) return null;
   const text2 = Array.isArray(data) ? Buffer.concat(data).toString("utf8") : Buffer.from(data).toString("utf8");
@@ -99735,10 +99711,10 @@ function attachChatLane(server, options) {
   const upgrade = (request3, socket, head4, device) => {
     const url = request3.url ?? "";
     const authorized = device !== null || headerCount3(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
-    if (!authorized) return reject3(socket, 403);
-    if (closed) return reject3(socket, 410);
+    if (!authorized) return refuseUpgrade(socket, 403);
+    if (closed) return refuseUpgrade(socket, 410);
     if (url !== CHAT_LANE_PATH || headerCount3(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== CHAT_LANE_SUBPROTOCOL)
-      return reject3(socket, 400);
+      return refuseUpgrade(socket, 400);
     try {
       wss.handleUpgrade(request3, socket, head4, (ws) => serve(ws, device));
     } catch {
@@ -99783,6 +99759,7 @@ var init_chat_lane_upgrade = __esm({
     init_chat_lane_snapshot();
     init_access_decisions();
     init_owner_authority();
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_websocket_heartbeat2();
     MAX_BUFFERED_BYTES2 = 16 * 1024 * 1024;
@@ -100345,8 +100322,8 @@ var init_json_rpc = __esm({
       request(method, params) {
         if (this.closed) return Promise.reject(new JsonRpcClosedError());
         const id2 = this.nextId++;
-        return new Promise((resolve48, reject4) => {
-          this.pending.set(id2, { resolve: resolve48, reject: reject4 });
+        return new Promise((resolve48, reject) => {
+          this.pending.set(id2, { resolve: resolve48, reject });
           this.write({ jsonrpc: "2.0", id: id2, method, params });
         });
       }
@@ -101072,14 +101049,14 @@ var init_chat_session = __esm({
       /** A prompt during a turn steers it (owner, #895): deny a waiting permission, cancel, wait for the end. */
       async steer(turn, viewer) {
         for (const [key2, pending] of [...this.permissions]) {
-          const reject4 = pending.options.find((option) => option.kind === "reject_once") ?? pending.options.find((option) => option.kind === "reject_always");
-          if (reject4 === void 0) {
+          const reject = pending.options.find((option) => option.kind === "reject_once") ?? pending.options.find((option) => option.kind === "reject_always");
+          if (reject === void 0) {
             this.settlePermission(key2, { outcome: "cancelled" }, { status: "cancelled" });
           } else {
             this.settlePermission(
               key2,
-              { outcome: "selected", optionId: reject4.optionId },
-              { status: "answered", optionId: reject4.optionId, by: viewer }
+              { outcome: "selected", optionId: reject.optionId },
+              { status: "answered", optionId: reject.optionId, by: viewer }
             );
           }
         }
@@ -103091,7 +103068,7 @@ async function startChatViewerSocket(options) {
     const send2 = (frame) => {
       if (!conn.destroyed && conn.writable) conn.write(encodeFrame(frame));
     };
-    const refuse2 = (code2) => {
+    const refuse = (code2) => {
       send2({ type: "refused", code: code2 });
       conn.end();
       conn.destroySoon();
@@ -103099,16 +103076,16 @@ async function startChatViewerSocket(options) {
     const hello = (raw) => {
       const parsed = helloFrameSchema.safeParse(raw);
       if (!parsed.success) {
-        refuse2("bad_hello");
+        refuse("bad_hello");
         return false;
       }
       if (!sameKey(parsed.data.key, key2)) {
-        refuse2("bad_key");
+        refuse("bad_key");
         return false;
       }
       const found = options.chats.get(parsed.data.chatId);
       if (found === null) {
-        refuse2("unknown_chat");
+        refuse("unknown_chat");
         return false;
       }
       session = found;
@@ -103186,10 +103163,10 @@ async function startChatViewerSocket(options) {
     conn.on("error", () => {
     });
   });
-  await new Promise((resolve48, reject4) => {
-    server.once("error", reject4);
+  await new Promise((resolve48, reject) => {
+    server.once("error", reject);
     server.listen(path2, () => {
-      server.removeListener("error", reject4);
+      server.removeListener("error", reject);
       resolve48();
     });
   });
@@ -104334,7 +104311,7 @@ async function runPluginExec(raw, deps2) {
     throw new ExecError("E_UNAVAILABLE: the plugin was stopped before its program started");
   const spawn19 = deps2.spawn ?? nodeSpawn;
   const [file, ...args] = prepared.argv;
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     let child;
     try {
       child = spawn19(file, args, {
@@ -104345,7 +104322,7 @@ async function runPluginExec(raw, deps2) {
         detached: true
       });
     } catch (error) {
-      reject4(
+      reject(
         new ExecError(`E_UNAVAILABLE: could not start the program: ${error.message}`)
       );
       return;
@@ -104366,7 +104343,7 @@ async function runPluginExec(raw, deps2) {
     child.on("error", (error) => {
       clearTimeout(timer);
       forget();
-      reject4(new ExecError(`E_UNAVAILABLE: could not start the program: ${error.message}`));
+      reject(new ExecError(`E_UNAVAILABLE: could not start the program: ${error.message}`));
     });
     child.on("close", (code2, signal) => {
       clearTimeout(timer);
@@ -104601,7 +104578,7 @@ async function worktreeCall(operation, raw, deps2) {
   }
 }
 function cliRunner(command4, timeoutMs = 6e4) {
-  return (args, env) => new Promise((resolve48, reject4) => {
+  return (args, env) => new Promise((resolve48, reject) => {
     const [file, ...prefix] = command4;
     const child = spawn13(file, [...prefix, ...args], {
       cwd: homedir7(),
@@ -104619,7 +104596,7 @@ function cliRunner(command4, timeoutMs = 6e4) {
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     child.on("error", (error) => {
       clearTimeout(timer);
-      reject4(new WorktreeCallError(`E_UNAVAILABLE: could not run tmux-ide: ${error.message}`));
+      reject(new WorktreeCallError(`E_UNAVAILABLE: could not run tmux-ide: ${error.message}`));
     });
     child.on("close", (code2) => {
       clearTimeout(timer);
@@ -109435,7 +109412,7 @@ async function runInit(options) {
     stderrBuffer += text2;
     stderrStreamer.push(text2);
   });
-  return new Promise((resolveResult, reject4) => {
+  return new Promise((resolveResult, reject) => {
     let timer = null;
     let settled = false;
     const settle = (fn) => {
@@ -109451,17 +109428,17 @@ async function runInit(options) {
         child.kill("SIGKILL");
       } catch {
       }
-      settle(() => reject4(new ProjectInitTimeoutError(timeoutMs)));
+      settle(() => reject(new ProjectInitTimeoutError(timeoutMs)));
     }, timeoutMs);
     timer.unref?.();
     child.on("error", (err) => {
-      settle(() => reject4(err));
+      settle(() => reject(err));
     });
     child.on("close", (code2) => {
       if (code2 === 0) {
         settle(() => resolveResult({ ok: true }));
       } else {
-        settle(() => reject4(new ProjectInitFailedError(code2, stderrBuffer.trim())));
+        settle(() => reject(new ProjectInitFailedError(code2, stderrBuffer.trim())));
       }
     });
   });
@@ -114986,14 +114963,14 @@ async function retireTerminalAttachmentTransport(runtime, boundary2) {
 }
 async function pickFreePort(hostname4) {
   const probe = createServer3();
-  return await new Promise((resolve48, reject4) => {
-    probe.once("error", reject4);
+  return await new Promise((resolve48, reject) => {
+    probe.once("error", reject);
     probe.listen(0, hostname4, () => {
       const address = probe.address();
       const port = typeof address === "object" && address ? address.port : null;
       probe.close(() => {
         if (port) resolve48(port);
-        else reject4(new DaemonStartupError("Could not allocate daemon port", "bind_failed"));
+        else reject(new DaemonStartupError("Could not allocate daemon port", "bind_failed"));
       });
     });
   });
@@ -115032,16 +115009,9 @@ function decideLegacyUpgrade(req, opts) {
   if (rawHeaderValues(req, "authorization").length > 1) return "forbidden";
   return secretMatches(requestToken(req), opts.localBypassToken) ? "authorized" : "credential-required";
 }
-function rejectUpgradeForbidden(socket) {
-  try {
-    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-  } catch {
-    socket.destroy();
-  }
-}
 function rejectUpgradeWithPolicy(wss, req, socket, head4) {
   wss.handleUpgrade(req, socket, head4, (ws) => {
-    ws.close(1008, "Daemon credential required");
+    refuseWebSocket(ws, 1008, "Daemon credential required");
   });
 }
 function attachWebSockets(server, opts) {
@@ -115075,7 +115045,7 @@ function attachWebSockets(server, opts) {
   const admitted = (wss, req, socket, head4, device) => {
     const decision = decideLegacyUpgrade(req, opts);
     if (decision === "forbidden") {
-      rejectUpgradeForbidden(socket);
+      refuseUpgrade(socket, 403);
       return false;
     }
     if (decision === "credential-required" && !device) {
@@ -115107,7 +115077,7 @@ function attachWebSockets(server, opts) {
   const stopPty = onUpgrade(
     server,
     "pty",
-    (pathname) => pathname.startsWith("/ws/pty/"),
+    (pathname) => /^\/ws\/pty\/[^/]+$/u.test(pathname),
     (req, socket, head4, device) => {
       if (!admitted(ptyWss, req, socket, head4, device)) return;
       const ptyMatch = (req.url ?? "/").split("?")[0].match(/^\/ws\/pty\/([^/]+)$/);
@@ -115141,9 +115111,9 @@ function attachWebSockets(server, opts) {
   };
 }
 function waitForServerClose(server) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     server.close((err) => {
-      if (err) reject4(err);
+      if (err) reject(err);
       else resolve48();
     });
   });
@@ -115473,6 +115443,7 @@ async function startHttpServer({
   });
   const server = createServer3(getRequestListener3(app.fetch));
   if (devices) admitDeviceUpgrades(server, devices);
+  answerUnclaimedUpgrades(server);
   const sockets = /* @__PURE__ */ new Set();
   server.on("connection", (socket) => {
     sockets.add(socket);
@@ -115532,17 +115503,17 @@ async function startHttpServer({
   };
   serverOwners.attach(server);
   try {
-    await new Promise((resolve48, reject4) => {
+    await new Promise((resolve48, reject) => {
       const onError = (err) => {
         server.off("listening", onListening);
         if (err.code === "EADDRINUSE") {
-          reject4(
+          reject(
             new DaemonStartupError(`Port ${requestedPort2} is already in use`, "port_in_use", {
               cause: err
             })
           );
         } else {
-          reject4(
+          reject(
             new DaemonStartupError(
               `Failed to bind daemon on port ${requestedPort2}`,
               "bind_failed",
@@ -116170,9 +116141,9 @@ async function startEmbeddedDaemonGeneration(opts) {
               );
             }
             const semanticPaneId3 = layout.panes.find((pane) => pane.semanticPaneId === preferredPaneId)?.semanticPaneId ?? layout.panes.find((pane) => pane.active)?.semanticPaneId ?? layout.panes[0].semanticPaneId;
-            const seed = await new Promise((resolve48, reject4) => {
+            const seed = await new Promise((resolve48, reject) => {
               const timeout = setTimeout(
-                () => reject4(new Error("Timed out awaiting first coherent terminal seed.")),
+                () => reject(new Error("Timed out awaiting first coherent terminal seed.")),
                 5e3
               );
               void consumer.subscribeReplica(semanticPaneId3, (update) => {
@@ -116181,7 +116152,7 @@ async function startEmbeddedDaemonGeneration(opts) {
                 resolve48({ revision: update.revision, stateHash: update.stateHash });
               }).catch((error) => {
                 clearTimeout(timeout);
-                reject4(error);
+                reject(error);
               });
             });
             return {
@@ -117192,6 +117163,7 @@ var init_daemon_embed = __esm({
     init_embedded_daemon_lifecycle();
     init_runtime_trace_writer();
     init_owner_authority();
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_browser_origin_policy();
     init_tmux_authority_replacement();
@@ -117488,8 +117460,8 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
   const deadlineMs = deps2.signalStopDeadlineMs ?? SIGNAL_STOP_DEADLINE_MS;
   let deadlineTimer = null;
   let rejectDeadline;
-  const deadlineExceeded = new Promise((_resolve, reject4) => {
-    rejectDeadline = reject4;
+  const deadlineExceeded = new Promise((_resolve, reject) => {
+    rejectDeadline = reject;
   });
   deadlineExceeded.catch(() => void 0);
   const maxMs = Math.max(deadlineMs, deps2.signalStopMaxMs ?? SIGNAL_STOP_MAX_MS);
@@ -119753,11 +119725,11 @@ async function restartCanonicalDaemon(options = {}, deps2 = defaults2) {
   );
   const timer = setTimeout(() => controller.abort(timeout), timeoutMs);
   const signal = controller.signal;
-  const wait = (operation) => new Promise((resolve48, reject4) => {
-    const abort = () => reject4(signal.reason);
+  const wait = (operation) => new Promise((resolve48, reject) => {
+    const abort = () => reject(signal.reason);
     if (signal.aborted) return abort();
     signal.addEventListener("abort", abort, { once: true });
-    operation.then(resolve48, reject4).finally(() => signal.removeEventListener("abort", abort));
+    operation.then(resolve48, reject).finally(() => signal.removeEventListener("abort", abort));
   });
   const verified = async (info) => {
     const read = async (path2) => {
@@ -119863,10 +119835,10 @@ var init_restart_canonical_daemon = __esm({
     defaults2 = {
       inspect: inspectCanonicalDaemonInfo,
       fetch,
-      sleep: (ms, signal) => new Promise((resolve48, reject4) => {
+      sleep: (ms, signal) => new Promise((resolve48, reject) => {
         const abort = () => {
           clearTimeout(timer);
-          reject4(signal.reason);
+          reject(signal.reason);
         };
         const timer = setTimeout(() => {
           signal.removeEventListener("abort", abort);
@@ -122684,7 +122656,7 @@ async function createSshDaemonRelay(options) {
   const authenticate = async (lease) => {
     const timer = setTimeout(() => lease.controller.abort(), probeTimeout);
     try {
-      const actual = await new Promise((resolve48, reject4) => {
+      const actual = await new Promise((resolve48, reject) => {
         const req = ownRequest(
           lease,
           request(
@@ -122700,7 +122672,7 @@ async function createSshDaemonRelay(options) {
             (response3) => {
               const chunks = [];
               let bytes2 = 0;
-              response3.on("error", reject4);
+              response3.on("error", reject);
               response3.on("data", (chunk) => {
                 bytes2 += chunk.length;
                 if (bytes2 > 32 * 1024) {
@@ -122717,13 +122689,13 @@ async function createSshDaemonRelay(options) {
                     DaemonIdentitySchema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")))
                   );
                 } catch {
-                  reject4(refused2());
+                  reject(refused2());
                 }
               });
             }
           )
         );
-        req.once("error", reject4);
+        req.once("error", reject);
         req.end();
       });
       if (!sameIdentity(actual, expected)) throw new IdentityMismatch();
@@ -122901,12 +122873,12 @@ ${lines2.join("")}\r
     throw refused2();
   }
   try {
-    await new Promise((resolve48, reject4) => {
+    await new Promise((resolve48, reject) => {
       const cancelled = () => done(refused2());
       const done = (error) => {
         options.signal?.removeEventListener("abort", cancelled);
         server.removeListener("error", done);
-        if (error) reject4(error);
+        if (error) reject(error);
         else resolve48();
       };
       server.once("error", done);
@@ -123010,16 +122982,16 @@ function stop2(child) {
 }
 async function allocatePort() {
   const server = createServer5();
-  return new Promise((resolve48, reject4) => {
-    server.once("error", reject4);
+  return new Promise((resolve48, reject) => {
+    server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       if (!address || typeof address === "string") {
         server.close();
-        reject4(failure3("could not allocate local port"));
+        reject(failure3("could not allocate local port"));
         return;
       }
-      server.close((error) => error ? reject4(error) : resolve48(address.port));
+      server.close((error) => error ? reject(error) : resolve48(address.port));
     });
   });
 }
@@ -123064,16 +123036,16 @@ async function probeSshDaemonIdentity(baseUrl, daemon, signal, request3 = fetch)
   return parsed.success && parsed.data.status === "ok" && matches(parsed.data.daemon);
 }
 function cancellable(work, signal) {
-  return new Promise((resolve48, reject4) => {
-    const abort = () => reject4(failure3("cancelled or timed out"));
+  return new Promise((resolve48, reject) => {
+    const abort = () => reject(failure3("cancelled or timed out"));
     signal.addEventListener("abort", abort, { once: true });
-    work.then(resolve48, reject4).finally(() => signal.removeEventListener("abort", abort));
+    work.then(resolve48, reject).finally(() => signal.removeEventListener("abort", abort));
     if (signal.aborted) abort();
   });
 }
 function discover(child, signal) {
   const sshFailure = observeSshFailure(child);
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     const chunks = [];
     let bytes2 = 0;
     let settled = false;
@@ -123084,7 +123056,7 @@ function discover(child, signal) {
       chunks.length = 0;
       if (error) {
         stop2(child);
-        reject4(error);
+        reject(error);
       } else resolve48(daemon);
     };
     const abort = () => finish(failure3("cancelled or timed out"));
@@ -124338,7 +124310,7 @@ async function startInstalledRemoteDaemon(alias, options = {}) {
     AbortSignal.timeout(3e4)
   ]);
   if (signal.aborted) throw new Error("Remote daemon start cancelled");
-  await new Promise((resolve48, reject4) => {
+  await new Promise((resolve48, reject) => {
     const child = (options.spawn ?? spawn18)(
       "ssh",
       [
@@ -124363,7 +124335,7 @@ async function startInstalledRemoteDaemon(alias, options = {}) {
       signal.removeEventListener("abort", abort);
       if (ok2) resolve48();
       else
-        reject4(
+        reject(
           new Error(
             "Remote daemon start failed. Check SSH access and the installed tmux-ide version."
           )
@@ -124872,9 +124844,9 @@ function subscribeTmuxServerInteractions(options) {
   const lifetime = new AbortController();
   let resolveReady;
   let rejectReady;
-  const ready = new Promise((resolve48, reject4) => {
+  const ready = new Promise((resolve48, reject) => {
     resolveReady = resolve48;
-    rejectReady = reject4;
+    rejectReady = reject;
   });
   void ready.catch(() => void 0);
   const timer = setTimeout(
@@ -124942,8 +124914,8 @@ function subscribeTmuxServerInteractions(options) {
                   lifetime.signal.throwIfAborted();
                   return options.onBatch(frame, lifetime.signal);
                 }),
-                new Promise((_, reject4) => {
-                  onAbort = () => reject4(lifetime.signal.reason);
+                new Promise((_, reject) => {
+                  onAbort = () => reject(lifetime.signal.reason);
                   if (lifetime.signal.aborted) onAbort();
                   else lifetime.signal.addEventListener("abort", onAbort, { once: true });
                 })
@@ -128226,10 +128198,10 @@ async function startCommandCenter(options = {}) {
   const app = createCommandCenterApp(access, options);
   const listener = getRequestListener(app.fetch);
   const server = createServer6(listener);
-  return new Promise((resolve48, reject4) => {
-    server.once("error", reject4);
+  return new Promise((resolve48, reject) => {
+    server.once("error", reject);
     server.listen(port, access.hostname, () => {
-      server.off("error", reject4);
+      server.off("error", reject);
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : port;
       for (const line of commandCenterStartupLines(access, boundPort)) log(line);
@@ -128363,11 +128335,11 @@ async function start2(port, options) {
       return;
     }
     if (classifyIncomingBrowserRequest(req, SERVER_BIND_HOST) !== "not-browser") {
-      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      refuseUpgrade(socket, 403);
       return;
     }
     if (!secretMatches(bearerToken3(req), options.token)) {
-      socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      refuseUpgrade(socket, 401);
       return;
     }
     const id2 = decodeURIComponent(match[1] ?? "");
@@ -128375,10 +128347,10 @@ async function start2(port, options) {
       handlePtyWebSocket(ws, id2);
     });
   });
-  await new Promise((resolve48, reject4) => {
-    server.once("error", reject4);
+  await new Promise((resolve48, reject) => {
+    server.once("error", reject);
     server.listen(resolvedPort, SERVER_BIND_HOST, () => {
-      server.off("error", reject4);
+      server.off("error", reject);
       resolve48();
     });
   });
@@ -128389,10 +128361,10 @@ async function start2(port, options) {
   return {
     port: resolvedPort,
     server,
-    close: () => new Promise((resolve48, reject4) => {
+    close: () => new Promise((resolve48, reject) => {
       shutdownPtyBridges();
       ptyWss.close();
-      server.close((err) => err ? reject4(err) : resolve48());
+      server.close((err) => err ? reject(err) : resolve48());
     })
   };
 }
@@ -128402,6 +128374,7 @@ var init_server3 = __esm({
     "use strict";
     init_browser_origin_policy();
     init_local_access_token();
+    init_refuse_upgrade();
     init_ws_route();
     init_deprecated_server_args();
     init_deprecated_server_args();

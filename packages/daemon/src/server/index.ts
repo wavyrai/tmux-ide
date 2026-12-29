@@ -1,3 +1,4 @@
+import type { Socket } from "node:net";
 import { createServer, type Server } from "node:http";
 import { parse } from "node:url";
 import { Hono } from "hono";
@@ -13,6 +14,7 @@ import {
   generateAccessToken,
   writeAccessTokenFile,
 } from "../lib/local-access-token.ts";
+import { refuseUpgrade } from "./refuse-upgrade.ts";
 import { handlePtyWebSocket, shutdownPtyBridges } from "./ws-route.ts";
 
 const DEFAULT_PORT = 6070;
@@ -112,12 +114,12 @@ export async function start(
     // This deprecated server spawns a shell per socket: no web page may open
     // one, and every caller needs this start's token.
     if (classifyIncomingBrowserRequest(req, SERVER_BIND_HOST) !== "not-browser") {
-      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      refuseUpgrade(socket as Socket, 403);
       return;
     }
 
     if (!secretMatches(bearerToken(req), options.token)) {
-      socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      refuseUpgrade(socket as Socket, 401);
       return;
     }
 

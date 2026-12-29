@@ -338,7 +338,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
       stopRefusing = onUnservedUpgrade(
         server,
         (pathname) => pathname.startsWith("/v2/tmux-servers/") && !pending.has(pathname),
-        "HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        410,
       );
       server.setMaxListeners(
         Math.max(

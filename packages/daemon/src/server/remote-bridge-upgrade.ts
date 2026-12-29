@@ -13,6 +13,7 @@ import {
 } from "@tmux-ide/contracts";
 import type { DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { refuseUpgrade } from "./refuse-upgrade.ts";
 import { onUpgrade } from "./upgrade-routes.ts";
 import type { RemoteClipboardHub } from "../terminal/remote-bridge/clipboard-hub.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
@@ -40,15 +41,6 @@ function headerCount(request: IncomingMessage, name: string): number {
   for (let index = 0; index < request.rawHeaders.length; index += 2)
     if (request.rawHeaders[index]?.toLowerCase() === name) count += 1;
   return count;
-}
-
-function reject(socket: Socket, status: 400 | 403 | 410): void {
-  const phrase = status === 400 ? "Bad Request" : status === 403 ? "Forbidden" : "Gone";
-  try {
-    socket.end(`HTTP/1.1 ${status} ${phrase}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-  } catch {
-    socket.destroy();
-  }
 }
 
 function frameText(data: RawData): string {
@@ -141,14 +133,14 @@ export function attachRemoteBridge(
       device !== null ||
       (headerCount(request, "authorization") === 1 &&
         ownerBearerMatches(request.headers.authorization, options.ownerToken));
-    if (!authorized) return reject(socket, 403);
-    if (closed) return reject(socket, 410);
+    if (!authorized) return refuseUpgrade(socket, 403);
+    if (closed) return refuseUpgrade(socket, 410);
     if (
       url !== REMOTE_BRIDGE_PATH ||
       headerCount(request, "sec-websocket-protocol") !== 1 ||
       request.headers["sec-websocket-protocol"] !== REMOTE_BRIDGE_SUBPROTOCOL
     )
-      return reject(socket, 400);
+      return refuseUpgrade(socket, 400);
     try {
       wss.handleUpgrade(request, socket, head, serve);
     } catch {

@@ -26,6 +26,7 @@ import type { ChatSession } from "../chat/chat-session.ts";
 import { CHAT_COMMAND_ACCESS, decisionAllows } from "../command-center/access-decisions.ts";
 import type { DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { refuseUpgrade } from "./refuse-upgrade.ts";
 import { onUpgrade } from "./upgrade-routes.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
 
@@ -92,15 +93,6 @@ function headerCount(request: IncomingMessage, name: string): number {
   for (let index = 0; index < request.rawHeaders.length; index += 2)
     if (request.rawHeaders[index]?.toLowerCase() === name) count += 1;
   return count;
-}
-
-function reject(socket: Socket, status: 400 | 403 | 410): void {
-  const phrase = status === 400 ? "Bad Request" : status === 403 ? "Forbidden" : "Gone";
-  try {
-    socket.end(`HTTP/1.1 ${status} ${phrase}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-  } catch {
-    socket.destroy();
-  }
 }
 
 function parseFrame(data: RawData, binary: boolean): ChatLaneClientFrame | null {
@@ -404,14 +396,14 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
       device !== null ||
       (headerCount(request, "authorization") === 1 &&
         ownerBearerMatches(request.headers.authorization, options.ownerToken));
-    if (!authorized) return reject(socket, 403);
-    if (closed) return reject(socket, 410);
+    if (!authorized) return refuseUpgrade(socket, 403);
+    if (closed) return refuseUpgrade(socket, 410);
     if (
       url !== CHAT_LANE_PATH ||
       headerCount(request, "sec-websocket-protocol") !== 1 ||
       request.headers["sec-websocket-protocol"] !== CHAT_LANE_SUBPROTOCOL
     )
-      return reject(socket, 400);
+      return refuseUpgrade(socket, 400);
     try {
       wss.handleUpgrade(request, socket, head, (ws) => serve(ws, device));
     } catch {
