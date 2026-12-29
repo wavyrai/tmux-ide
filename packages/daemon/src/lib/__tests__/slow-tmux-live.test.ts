@@ -151,7 +151,9 @@ describe
       handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
       expect((await catalog()).status).toBe(200);
       tmux("kill-server");
-      await vi.waitFor(() => tmux("new-session", "-d", "-s", "two", "exec sleep 300"));
+      await vi.waitFor(() => tmux("new-session", "-d", "-s", "two", "exec sleep 300"), {
+        timeout: 10_000,
+      });
       for (const until = Date.now() + 4_000; Date.now() < until; await pause(100)) {
         const answer = await catalog();
         const body = (await answer.json()) as { liveSessions?: unknown[] };
