@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+Removed:
+
+- The old command `tmux-ide server`, deprecated since 2.9.0, is gone. Use `tmux-ide --headless` instead. The parts only it and old scripts used went with it: the `/ws/pty` WebSocket, the actions `terminal.stop` and `terminal.respawn`, and `/api/project/:name/terminals`. No app or command of tmux-ide has used them since 2.6.0. A project's old `.tmux-ide/terminals.json` stays where it is, and nothing reads it any more.
+
+Daemon:
+
+- A refused WebSocket connection now ends within about a second, also when the client never closes its side (#1231). Until now such a client could keep it open without a login.
+
 ## 2.9.38
 
 Security:

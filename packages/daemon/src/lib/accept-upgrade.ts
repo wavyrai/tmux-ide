@@ -20,12 +20,3 @@ export function acceptUpgrade(
     serve(ws);
   });
 }
-
-/** The terminal a path names, or null when it is no valid URL text. */
-export function terminalIdFromUrl(encoded: string): string | null {
-  try {
-    return decodeURIComponent(encoded);
-  } catch {
-    return null;
-  }
-}

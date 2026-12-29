@@ -98,7 +98,7 @@ const { positionals, values } = parseArgs({
     port: { type: "string" },
     // command-center: the bind host (loopback only)
     host: { type: "string" },
-    // server: the deprecated PTY server starts only with this flag
+    // server: gone, but a script that still passes this flag gets the reason
     "allow-deprecated": { type: "boolean" },
     // setup command flags
     edit: { type: "boolean" },
@@ -385,7 +385,6 @@ ${bold("Pane Messaging:")}
 ${bold("Server:")}
   ${cyan("tmux-ide serve")} [socket-path]         ${dim("Foreground owner-only local NDJSON control socket")}
   ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; this machine only; token required")}
-  ${cyan("tmux-ide server")} --allow-deprecated [--port N]  ${dim("Deprecated loopback PTY server; token required")}
 
 ${bold("Discover (in the TUI):")}
   ${dim("Bare")} ${cyan("tmux-ide")} ${dim("with no project config opens the HOME cockpit — the fleet home screen.")}
@@ -2797,32 +2796,11 @@ try {
       break;
     }
 
-    case "server": {
-      // The deprecated server decides for itself whether it may start: it
-      // refuses without --allow-deprecated (see startDeprecatedServer).
-      const { deprecatedServerArgv, deprecatedServerOptions } =
-        await import("../packages/daemon/src/server/deprecated-server-args.ts");
-      if ("bun" in process.versions) {
-        const scriptPath = resolve(__dirname, "../packages/daemon/src/server/standalone.ts");
-        execFileSync(
-          "node",
-          ["--experimental-strip-types", scriptPath, ...deprecatedServerArgv(values)],
-          { stdio: "inherit" },
-        );
-      } else {
-        const { DeprecatedServerRefusedError, startDeprecatedServer } =
-          await import("../packages/daemon/src/server/index.ts");
-        try {
-          await startDeprecatedServer(deprecatedServerOptions(values));
-        } catch (error) {
-          if (error instanceof DeprecatedServerRefusedError) {
-            throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });
-          }
-          throw error;
-        }
-      }
-      break;
-    }
+    case "server":
+      throw new IdeError("`tmux-ide server` was removed. Use `tmux-ide --headless` instead.", {
+        code: "USAGE",
+        exitCode: 1,
+      });
 
     case "help":
       printHelp();

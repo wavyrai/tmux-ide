@@ -1,17 +1,11 @@
 chat/chat-viewer-socket.ts -> control/frames.ts
 chat/chat-viewer.ts -> control/frames.ts
-command-center/actions/errors.ts -> server/pty-bridge.ts
 command-center/actions/handlers/config-actions.ts -> config.ts
-command-center/actions/handlers/project-open-terminal.ts -> server/pty-bridge.ts
-command-center/actions/handlers/terminal-respawn.ts -> server/pty-bridge.ts
-command-center/actions/handlers/terminal-respawn.ts -> server/ws-route.ts
-command-center/actions/handlers/terminal-stop.ts -> server/ws-route.ts
 command-center/discovery.ts -> widgets/lib/pane-comms.ts
 command-center/resources/application-shell.ts -> tui/detect/agent-resolution.ts
 command-center/resources/application-shell.ts -> tui/detect/classify.ts
 command-center/resources/startup-readiness-route.ts -> canonical.ts
 command-center/server.ts -> send.ts
-command-center/server.ts -> server/ws-route.ts
 command-center/server.ts -> widgets/lib/pane-comms.ts
 command-center/server.ts -> widgets/resolve.ts
 lib/agent-discovery.ts -> tui/integrations/claude.ts
@@ -48,7 +42,6 @@ lib/daemon-embed.ts -> server/remote-bridge-upgrade.ts
 lib/daemon-embed.ts -> server/terminal-attachment-upgrade.ts
 lib/daemon-embed.ts -> server/upgrade-routes.ts
 lib/daemon-embed.ts -> server/websocket-heartbeat.ts
-lib/daemon-embed.ts -> server/ws-route.ts
 lib/daemon-embed.ts -> terminal/attachments/agent-status-probe.ts
 lib/daemon-embed.ts -> terminal/attachments/claude-team-names.ts
 lib/daemon-embed.ts -> terminal/attachments/native-runtime.ts

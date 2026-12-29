@@ -104,9 +104,9 @@ function commandStart(args) {
   return index;
 }
 function tmuxArguments(args) {
-  const start3 = commandStart(args);
+  const start2 = commandStart(args);
   return args.map(
-    (arg, index) => index < start3 || separatesCommands(args, index) ? arg : tmuxTextArgument(arg)
+    (arg, index) => index < start2 || separatesCommands(args, index) ? arg : tmuxTextArgument(arg)
   );
 }
 var separatesCommands, tmuxTextArgument, OPTION_WITH_VALUE;
@@ -212,7 +212,7 @@ function runTmuxBinaryAsync(executable, args, options = {}) {
   if (DEBUG || globalThis.__tmuxIdeVerbose) {
     console.error(`  [tmux] ${args.join(" ")}`);
   }
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     execFile(
       executable,
       tmuxArguments(args),
@@ -223,7 +223,7 @@ function runTmuxBinaryAsync(executable, args, options = {}) {
         env: sanitizeTmuxClientEnvironment(options.env ?? process.env)
       },
       (error, stdout) => {
-        if (error) reject4(classifyTmuxError(error));
+        if (error) reject(classifyTmuxError(error));
         else resolve48(stdout);
       }
     );
@@ -703,11 +703,11 @@ import { execFileSync as execFileSync2 } from "node:child_process";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-function validateDevelopmentDirectory(path2, privateRoot) {
+function validateDevelopmentDirectory(path, privateRoot) {
   const uid = process.getuid?.();
   if (uid === void 0 || !["darwin", "linux"].includes(process.platform))
     throw new Error("Development instances require macOS or Linux");
-  let cursor2 = resolve(path2);
+  let cursor2 = resolve(path);
   while (true) {
     let info;
     try {
@@ -827,21 +827,21 @@ import { basename, dirname as dirname2, isAbsolute as isAbsolute2, join as join2
 function unixSocketPathLimit(platform2 = process.platform) {
   return platform2 === "linux" ? 107 : 103;
 }
-function validSocketPath(path2) {
-  return isAbsolute2(path2) && resolve2(path2) === path2 && Buffer.byteLength(path2) <= MAX_SOCKET_PATH_BYTES && !/[\0\r\n]/u.test(path2);
+function validSocketPath(path) {
+  return isAbsolute2(path) && resolve2(path) === path && Buffer.byteLength(path) <= MAX_SOCKET_PATH_BYTES && !/[\0\r\n]/u.test(path);
 }
-function captureUnixSocketIdentity(path2) {
-  if (!validSocketPath(path2)) throw new TypeError("Unix socket path is invalid");
-  const sourceParent = lstatSync2(dirname2(path2));
-  const source = lstatSync2(path2, { bigint: true });
+function captureUnixSocketIdentity(path) {
+  if (!validSocketPath(path)) throw new TypeError("Unix socket path is invalid");
+  const sourceParent = lstatSync2(dirname2(path));
+  const source = lstatSync2(path, { bigint: true });
   if (!sourceParent.isDirectory() || sourceParent.isSymbolicLink() || !source.isSocket())
     throw new TypeError("Unix socket authority is invalid");
-  const canonicalPath = join2(realpathSync2(dirname2(path2)), basename(path2));
+  const canonicalPath = join2(realpathSync2(dirname2(path)), basename(path));
   const canonical = lstatSync2(canonicalPath, { bigint: true });
   if (!canonical.isSocket() || canonical.dev !== source.dev || canonical.ino !== source.ino)
     throw new TypeError("Unix socket authority changed while resolving");
   return Object.freeze({
-    path: reachableSpelling(path2, canonicalPath, canonical),
+    path: reachableSpelling(path, canonicalPath, canonical),
     dev: Number(canonical.dev),
     ino: Number(canonical.ino),
     mtimeNs: canonical.mtimeNs,
@@ -901,20 +901,20 @@ function nonEmpty(env, key2) {
   return value ? value : void 0;
 }
 function absolutePath(value, cwd, key2) {
-  const path2 = isAbsolute3(value) ? value : resolve3(cwd(), value);
-  if (!isAbsolute3(path2)) throw new TypeError(`${key2} must resolve to an absolute path`);
-  return path2;
+  const path = isAbsolute3(value) ? value : resolve3(cwd(), value);
+  if (!isAbsolute3(path)) throw new TypeError(`${key2} must resolve to an absolute path`);
+  return path;
 }
-function pathEntryStat(path2) {
+function pathEntryStat(path) {
   try {
-    return lstatSync3(path2);
+    return lstatSync3(path);
   } catch (error) {
     if (error.code === "ENOENT") return void 0;
     throw error;
   }
 }
-function pathIdentity(path2) {
-  let cursor2 = resolve3(path2);
+function pathIdentity(path) {
+  let cursor2 = resolve3(path);
   const suffix = [];
   let stat3 = pathEntryStat(cursor2);
   while (!stat3) {
@@ -929,8 +929,8 @@ function pathIdentity(path2) {
   }
   return resolve3(stat3 ? realpathSync3(cursor2) : cursor2, ...suffix);
 }
-function isInsideOrEqual(path2, parent, identity4 = pathIdentity) {
-  const child = identity4(path2);
+function isInsideOrEqual(path, parent, identity4 = pathIdentity) {
+  const child = identity4(path);
   const root = identity4(parent);
   const offset2 = relative(root, child);
   return offset2 === "" || !offset2.startsWith(`..${sep}`) && offset2 !== "..";
@@ -944,14 +944,14 @@ function runtimeMode(env) {
 }
 function resolveRuntimeNamespace(options = {}) {
   let identities;
-  const identity4 = (path2) => {
-    const cached2 = identities?.get(path2);
+  const identity4 = (path) => {
+    const cached2 = identities?.get(path);
     if (cached2 !== void 0) return cached2;
-    const resolved2 = pathIdentity(path2);
-    (identities ??= /* @__PURE__ */ new Map()).set(path2, resolved2);
+    const resolved2 = pathIdentity(path);
+    (identities ??= /* @__PURE__ */ new Map()).set(path, resolved2);
     return resolved2;
   };
-  const within = (path2, parent) => isInsideOrEqual(path2, parent, identity4);
+  const within = (path, parent) => isInsideOrEqual(path, parent, identity4);
   const env = options.env ?? process.env;
   const userHome = options.userHome ?? homedir2();
   const cwd = (key2) => () => {
@@ -1162,11 +1162,11 @@ function runtimeTmuxArgs(args) {
   if (namespace.tmuxSocket.kind !== "path") throw new Error("Missing development tmux socket");
   return ["-S", namespace.tmuxSocket.path, ...tmuxArguments(args)];
 }
-function runtimeOwnedPath(path2) {
+function runtimeOwnedPath(path) {
   const namespace = resolveRuntimeNamespace();
-  if (namespace.development && !isInsideOrEqual(path2, namespace.development.root) && !isInsideOrEqual(path2, namespace.runtimeDir))
+  if (namespace.development && !isInsideOrEqual(path, namespace.development.root) && !isInsideOrEqual(path, namespace.runtimeDir))
     throw new TypeError("development path escapes instance authority");
-  return path2;
+  return path;
 }
 function resolveTmuxServerIntent(options = {}) {
   const env = options.env ?? process.env;
@@ -1219,36 +1219,36 @@ import {
   writeSync
 } from "node:fs";
 import { dirname as dirname4 } from "node:path";
-function readRegularFile(path2, maxBytes) {
+function readRegularFile(path, maxBytes) {
   let fd;
   try {
-    fd = openSync(path2, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     const code2 = error.code;
     if (code2 === "ENOENT") return null;
     if (code2 === "ELOOP" || code2 === "EMLINK")
-      throw new UnsafeFileError(`${path2} is a symlink; refusing to read it`);
+      throw new UnsafeFileError(`${path} is a symlink; refusing to read it`);
     throw error;
   }
   try {
     const stat3 = fstatSync(fd);
-    if (!stat3.isFile()) throw new UnsafeFileError(`${path2} is not a regular file`);
-    if (stat3.size > maxBytes) throw new UnsafeFileError(`${path2} is larger than ${maxBytes} bytes`);
+    if (!stat3.isFile()) throw new UnsafeFileError(`${path} is not a regular file`);
+    if (stat3.size > maxBytes) throw new UnsafeFileError(`${path} is larger than ${maxBytes} bytes`);
     const buffer = Buffer.alloc(maxBytes + 1);
     let length = 0;
     for (; ; ) {
       const read = readSync(fd, buffer, length, buffer.length - length, null);
       if (read === 0) break;
       length += read;
-      if (length > maxBytes) throw new UnsafeFileError(`${path2} is larger than ${maxBytes} bytes`);
+      if (length > maxBytes) throw new UnsafeFileError(`${path} is larger than ${maxBytes} bytes`);
     }
     return buffer.subarray(0, length).toString("utf8");
   } finally {
     closeSync(fd);
   }
 }
-function writeFileAtomic(path2, text2, temporaryName = () => `${path2}.${randomBytes(12).toString("hex")}.tmp`) {
-  mkdirSync(dirname4(path2), { recursive: true, mode: 448 });
+function writeFileAtomic(path, text2, temporaryName = () => `${path}.${randomBytes(12).toString("hex")}.tmp`) {
+  mkdirSync(dirname4(path), { recursive: true, mode: 448 });
   const temporary = temporaryName();
   const fd = openSync(
     temporary,
@@ -1264,22 +1264,22 @@ function writeFileAtomic(path2, text2, temporaryName = () => `${path2}.${randomB
     } finally {
       closeSync(fd);
     }
-    renameSync(temporary, path2);
+    renameSync(temporary, path);
     renamed = true;
   } finally {
     if (!renamed) rmSync(temporary, { force: true });
   }
 }
-function ensureRealDirectory(path2) {
-  mkdirSync(dirname4(path2), { recursive: true, mode: 448 });
+function ensureRealDirectory(path) {
+  mkdirSync(dirname4(path), { recursive: true, mode: 448 });
   try {
-    mkdirSync(path2, { mode: 448 });
+    mkdirSync(path, { mode: 448 });
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
-  const stat3 = lstatSync4(path2);
+  const stat3 = lstatSync4(path);
   if (stat3.isSymbolicLink() || !stat3.isDirectory())
-    throw new UnsafeFileError(`${path2} is not a real directory`);
+    throw new UnsafeFileError(`${path} is not a real directory`);
 }
 var UnsafeFileError;
 var init_safe_files = __esm({
@@ -1380,15 +1380,15 @@ function fingerprint(root) {
     let newestChangeMs = 0;
     const visit = (directory2, prefix) => {
       for (const name of readdirSync(directory2).sort()) {
-        const path2 = join4(directory2, name);
-        const st = lstatSync5(path2, { bigint: true });
+        const path = join4(directory2, name);
+        const st = lstatSync5(path, { bigint: true });
         if (st.isDirectory()) {
-          visit(path2, `${prefix}${name}/`);
+          visit(path, `${prefix}${name}/`);
           continue;
         }
         newestChangeMs = Math.max(newestChangeMs, Number(st.ctimeNs / 1000000n));
         if (!`${prefix}${name}`.startsWith(TERMINFO))
-          code2.update(`${prefix}${name}\0${sha256(path2)}\0`);
+          code2.update(`${prefix}${name}\0${sha256(path)}\0`);
         files.update(
           `${prefix}${name}\0${st.ino}:${st.mode}:${st.size}:${st.mtimeNs}:${st.ctimeNs}\0`
         );
@@ -1405,8 +1405,8 @@ function fingerprint(root) {
     return null;
   }
 }
-function sha256(path2) {
-  return createHash2("sha256").update(readFileSync(path2)).digest("hex");
+function sha256(path) {
+  return createHash2("sha256").update(readFileSync(path)).digest("hex");
 }
 var passed, RECORD_FORMAT, RECORD_NAME, MAX_RECORD_BYTES, SETTLED_MS, TERMINFO, record, recorded;
 var init_bundled_tmux_check = __esm({
@@ -1447,12 +1447,12 @@ function developmentNativeObservationOption(value, command4 = "rebuild", contain
     );
   return value;
 }
-function developmentFileHash(path2) {
-  const fd = openSync3(path2, constants3.O_RDONLY | constants3.O_NOFOLLOW | constants3.O_NONBLOCK);
+function developmentFileHash(path) {
+  const fd = openSync3(path, constants3.O_RDONLY | constants3.O_NOFOLLOW | constants3.O_NONBLOCK);
   try {
     const info = fstatSync3(fd);
     if (!info.isFile() || info.size > 512 * 1024 * 1024)
-      throw new Error(`Invalid build file: ${path2}`);
+      throw new Error(`Invalid build file: ${path}`);
     const hash = createHash3("sha256");
     const buffer = HASH_BUFFER;
     let total = 0;
@@ -1475,13 +1475,13 @@ function developmentTreeHash(root, omitManifest = false) {
   const digest3 = createHash3("sha256");
   let files = 0;
   let bytes2 = 0;
-  const visit = (path2) => {
+  const visit = (path) => {
     if (++files > 1e5) throw new Error("Development artifact file budget exceeded");
-    const info = lstatSync6(path2);
-    const name = relative2(root, path2);
+    const info = lstatSync6(path);
+    const name = relative2(root, path);
     if (info.isSymbolicLink()) {
-      const target2 = readlinkSync(path2);
-      const actual = realpathSync5(path2);
+      const target2 = readlinkSync(path);
+      const actual = realpathSync5(path);
       if (actual !== root && !actual.startsWith(`${root}${sep2}`))
         throw new Error("Development artifact symlink escapes generation");
       digest3.update(JSON.stringify([name, "link", target2]));
@@ -1489,15 +1489,15 @@ function developmentTreeHash(root, omitManifest = false) {
     }
     if (info.isDirectory()) {
       digest3.update(JSON.stringify([name, "directory"]));
-      for (const child of readdirSync2(path2).sort()) {
-        if (omitManifest && path2 === root && child === "manifest.json") continue;
-        visit(join5(path2, child));
+      for (const child of readdirSync2(path).sort()) {
+        if (omitManifest && path === root && child === "manifest.json") continue;
+        visit(join5(path, child));
       }
       return;
     }
     if (!info.isFile() || (bytes2 += info.size) > 1024 * 1024 * 1024)
       throw new Error("Development artifact byte budget exceeded");
-    digest3.update(JSON.stringify([name, info.mode & 511, info.size, developmentFileHash(path2)]));
+    digest3.update(JSON.stringify([name, info.mode & 511, info.size, developmentFileHash(path)]));
   };
   visit(root);
   return digest3.digest("hex");
@@ -1620,11 +1620,11 @@ function validateBundledTmux(directory2, platform2 = process.platform, arch = pr
   for (const [name, expected] of Object.entries(manifest.files)) {
     if (isAbsolute4(name) || name.split(/[\\/]/u).includes(".."))
       throw new Error("Invalid bundled tmux file path");
-    const path2 = realpathSync6(join6(root, name));
-    const local = relative3(root, path2);
+    const path = realpathSync6(join6(root, name));
+    const local = relative3(root, path);
     if (local.startsWith(`..${sep3}`) || local === ".." || isAbsolute4(local))
       throw new Error("Bundled tmux file escapes its distribution");
-    const actual = createHash4("sha256").update(readFileSync3(path2)).digest("hex");
+    const actual = createHash4("sha256").update(readFileSync3(path)).digest("hex");
     if (actual !== expected) throw new Error(`Bundled tmux checksum mismatch: ${name}`);
   }
   if (manifest.terminfo !== void 0) {
@@ -1732,8 +1732,8 @@ function bundledTmuxResourceEnvironment(executable) {
   const canonical = realpathSync6(executable);
   const root = dirname7(canonical), manifestPath = join6(root, "manifest.json");
   if (canonical !== join6(root, "tmux") || !existsSync2(manifestPath)) return {};
-  const identity4 = [canonical, manifestPath].map((path2) => {
-    const st = statSync(path2);
+  const identity4 = [canonical, manifestPath].map((path) => {
+    const st = statSync(path);
     return `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
   }).join("|");
   const cached2 = resourceEnvironments.get(canonical);
@@ -1919,17 +1919,17 @@ import { join as join8 } from "node:path";
 function code(error) {
   return error instanceof Error && "code" in error ? error.code : void 0;
 }
-function trusted(path2, directory2) {
-  const value = lstatSync8(path2);
+function trusted(path, directory2) {
+  const value = lstatSync8(path);
   if ((directory2 ? !value.isDirectory() : !value.isFile()) || value.uid !== process.getuid?.() || (value.mode & 511) !== (directory2 ? 448 : 384) || !directory2 && value.nlink > 1)
     throw new Error("unsafe private operation lock");
   if (!directory2 && value.nlink === 0)
     throw Object.assign(new Error("private operation lock is gone"), { code: "ENOENT" });
   return value;
 }
-function readOwner(path2) {
-  const before = trusted(path2, false);
-  const fd = openSync4(path2, constants6.O_RDONLY | constants6.O_NOFOLLOW);
+function readOwner(path) {
+  const before = trusted(path, false);
+  const fd = openSync4(path, constants6.O_RDONLY | constants6.O_NOFOLLOW);
   try {
     const actual = fstatSync4(fd);
     if (actual.ino !== before.ino || actual.dev !== before.dev || actual.size > 32) {
@@ -1975,17 +1975,17 @@ function retire(directory2, name, expected) {
     if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(String(code(error)))) throw error;
   }
 }
-function cleanStaging(path2, name, expected, failed) {
+function cleanStaging(path, name, expected, failed) {
   try {
-    const current = trusted(path2, true);
+    const current = trusted(path, true);
     if (current.ino !== expected.ino || current.dev !== expected.dev)
       throw new Error("private operation staging lock changed");
     try {
-      unlinkSync(join8(path2, name));
+      unlinkSync(join8(path, name));
     } catch (error) {
       if (code(error) !== "ENOENT") throw error;
     }
-    rmdirSync(path2);
+    rmdirSync(path);
   } catch (error) {
     if (!failed) throw error;
   }
@@ -2732,16 +2732,16 @@ function readOverrideManifests(dir = overrideDir()) {
   }
   const overrides = [];
   for (const file of files.sort()) {
-    const path2 = join9(dir, file);
+    const path = join9(dir, file);
     try {
-      const parsed = JSON.parse(readFileSync4(path2, "utf8"));
+      const parsed = JSON.parse(readFileSync4(path, "utf8"));
       if (validateManifestShape(parsed)) {
         overrides.push(normalizeStates(parsed));
       } else {
-        warnOnce(path2, "not a valid AgentManifest (need id, commands[], states)");
+        warnOnce(path, "not a valid AgentManifest (need id, commands[], states)");
       }
     } catch (err) {
-      warnOnce(path2, err instanceof Error ? err.message : String(err));
+      warnOnce(path, err instanceof Error ? err.message : String(err));
     }
   }
   return overrides;
@@ -2754,17 +2754,17 @@ function normalizeStates(m) {
   const confidence = m.confidence === "tuned" ? "tuned" : "conservative";
   return { id: m.id, commands: m.commands, states: states2, confidence };
 }
-function warnOnce(path2, reason3) {
-  if (warned.has(path2)) return;
-  warned.add(path2);
-  process.stderr.write(`tmux-ide: skipping agent-detection override ${path2}: ${reason3}
+function warnOnce(path, reason3) {
+  if (warned.has(path)) return;
+  warned.add(path);
+  process.stderr.write(`tmux-ide: skipping agent-detection override ${path}: ${reason3}
 `);
 }
 function readPackManifests(dir = overrideDir()) {
-  const path2 = packFile(dir);
+  const path = packFile(dir);
   let raw;
   try {
-    raw = readFileSync4(path2, "utf8");
+    raw = readFileSync4(path, "utf8");
   } catch {
     return [];
   }
@@ -2772,17 +2772,17 @@ function readPackManifests(dir = overrideDir()) {
     const parsed = JSON.parse(raw);
     const manifests = parsed?.manifests;
     if (!Array.isArray(manifests)) {
-      warnOnce(path2, "not a manifest pack (missing manifests[])");
+      warnOnce(path, "not a manifest pack (missing manifests[])");
       return [];
     }
     const valid = [];
     for (const entry of manifests) {
       if (validateManifestShape(entry)) valid.push(normalizeStates(entry));
-      else warnOnce(path2, "pack entry is not a valid AgentManifest \u2014 entry skipped");
+      else warnOnce(path, "pack entry is not a valid AgentManifest \u2014 entry skipped");
     }
     return valid;
   } catch (err) {
-    warnOnce(path2, err instanceof Error ? err.message : String(err));
+    warnOnce(path, err instanceof Error ? err.message : String(err));
     return [];
   }
 }
@@ -2868,10 +2868,10 @@ var init_semantic_identity = __esm({
 
 // packages/contracts/src/workspace-state.ts
 import { z as z4 } from "zod";
-function projectRelativePathStaysContained(path2) {
-  if (/^(?:[/\\]|[A-Za-z]:)/u.test(path2)) return false;
+function projectRelativePathStaysContained(path) {
+  if (/^(?:[/\\]|[A-Za-z]:)/u.test(path)) return false;
   let depth = 0;
-  for (const segment of path2.split(/[/\\]+/u)) {
+  for (const segment of path.split(/[/\\]+/u)) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
       if (depth === 0) return false;
@@ -3044,13 +3044,13 @@ var init_ide_config = __esm({
 
 // packages/contracts/src/domain.ts
 import { z as z6 } from "zod";
-function checkUnique(values2, path2, label4, ctx) {
+function checkUnique(values2, path, label4, ctx) {
   const seen = /* @__PURE__ */ new Set();
   for (const value of values2) {
     if (seen.has(value)) {
       ctx.addIssue({
         code: "custom",
-        path: path2,
+        path,
         message: `duplicate ${label4} are not allowed`
       });
       return;
@@ -4605,7 +4605,7 @@ var init_app_window_mutation = __esm({
 
 // packages/contracts/src/workspace-config.ts
 import { z as z21 } from "zod";
-function validateWorkspaceLayoutTree(root, path2, context) {
+function validateWorkspaceLayoutTree(root, path, context) {
   const seen = /* @__PURE__ */ new Map();
   let count = 0;
   const walk = (node, nodePath, depth) => {
@@ -4613,7 +4613,7 @@ function validateWorkspaceLayoutTree(root, path2, context) {
     if (count > 64) {
       context.addIssue({
         code: "custom",
-        path: path2,
+        path,
         message: "Composite view layout must not exceed 64 nodes"
       });
       return;
@@ -4659,7 +4659,7 @@ function validateWorkspaceLayoutTree(root, path2, context) {
       );
     }
   };
-  walk(root, path2, 1);
+  walk(root, path, 1);
 }
 var NonEmptyStringSchema, ProfileNameSchema, WorkspaceCommandSchemaZ, WorkspaceTerminalPaneSchemaZ, WorkspaceTerminalRowSchemaZ, WorkspaceTerminalConfigSchemaZ, WorkspacePanelKindSchemaZ, WorkspaceLayoutIdSchemaZ, WorkspaceAppLayoutNodeSchemaZ, WorkspaceFullPanelViewSchemaZ, WorkspaceCompositeViewSchemaZ, WorkspaceAppViewSchemaZ, WorkspaceAppConfigSchemaZ, WorkspaceHarnessProfileSchemaZ, WorkspaceAgentRoleSchemaZ, WorkspaceAgentProfileSchemaZ, WorkspaceMissionDefaultsSchemaZ, WorkspaceConfigV1ObjectSchemaZ, WorkspaceConfigV1SchemaZ;
 var init_workspace_config = __esm({
@@ -4794,11 +4794,11 @@ var init_workspace_config = __esm({
           }
         }
         const agentNames = new Set(Object.keys(config2.agents ?? {}));
-        const checkAgentReference = (name, path2) => {
+        const checkAgentReference = (name, path) => {
           if (name !== void 0 && !agentNames.has(name)) {
             context.addIssue({
               code: "custom",
-              path: path2,
+              path,
               message: `Unknown agent profile "${name}"`
             });
           }
@@ -5206,7 +5206,7 @@ var init_interaction_evidence = __esm({
       timeBasis: z28.enum(["daemon", "server", "unknown"]),
       receivedAt: time
     }).strict().superRefine((value, context) => {
-      const issue = (path2, message2) => context.addIssue({ code: "custom", path: path2, message: message2 });
+      const issue = (path, message2) => context.addIssue({ code: "custom", path, message: message2 });
       const { observation: observation2, actor, effect, endpoints: endpoints2 } = value;
       for (const endpoint of [endpoints2.destination, endpoints2.source]) {
         if (endpoint?.kind === "native-pane" && (observation2.kind !== "native-journal" || endpoint.serverEpoch !== observation2.serverEpoch))
@@ -5286,7 +5286,7 @@ var init_interaction_evidence = __esm({
       lastGap: InteractionObservationGapSchemaZ.nullable(),
       droppedCount: NativeInteractionSequenceSchemaZ.nullable()
     }).strict().superRefine((value, context) => {
-      const issue = (path2, message2) => context.addIssue({ code: "custom", path: path2, message: message2 });
+      const issue = (path, message2) => context.addIssue({ code: "custom", path, message: message2 });
       if (new Set(value.commands).size !== value.commands.length || new Set(value.effects).size !== value.effects.length)
         issue(["commands"], "capability lists must be unique");
       if (value.method !== "native-journal" && (value.cursor !== null || value.effects.length > 0))
@@ -6915,7 +6915,7 @@ import { z as z41 } from "zod";
 function isActionName(name) {
   return name in ActionContractsZ;
 }
-var ProjectOpenTerminalInputZ, ProjectOpenTerminalResultZ, ProjectLaunchInputZ, ProjectLaunchResultZ, ProjectStopInputZ, ProjectStopResultZ, ProjectRestartInputZ, ProjectRestartResultZ, ProjectActivateInputZ, ProjectActivateResultZ, TerminalRespawnInputZ, TerminalRespawnResultZ, TerminalStopInputZ, TerminalStopResultZ, ConfigSetInputZ, ConfigResultZ, ConfigAddPaneInputZ, ConfigAddPaneResultZ, ConfigRemovePaneInputZ, ConfigRemovePaneResultZ, ConfigAddRowInputZ, ConfigAddRowResultZ, ConfigEnableTeamInputZ, ConfigEnableTeamResultZ, ConfigDisableTeamInputZ, ConfigDisableTeamResultZ, AppSetRemoteAccessInputZ, AppSetRemoteAccessResultZ, DaemonShutdownInputZ, DaemonShutdownResultZ, DaemonRestartInputZ, DaemonRestartResultZ, WorkspacePaneCreateInputZ, WorkspacePaneCreateResultZ, WorkspaceOpenInputZ, WorkspaceOpenResultZ, WorkspaceOpenPrepareInputZ, WorkspaceOpenPrepareResultZ, WorkspaceOpenCommitInputZ, WorkspaceOpenCommitResultZ, WorkspaceOpenCancelInputZ, WorkspaceOpenCancelResultZ, WorkspacePromoteInputZ, WorkspacePromoteResultZ, AppWindowMutationInputZ, AppWindowMutationResultZ, WorkspaceWindowSplitInputZ, WorkspaceWindowSplitResultZ, WorkspaceWindowKillInputZ, WorkspaceWindowKillResultZ, WorkspacePaneKillInputZ, WorkspacePaneKillResultZ, WorkspaceSessionKillInputZ, WorkspaceSessionKillResultZ, WorkspaceRenameInputZ, WorkspaceRenameResultZ, WorkspacePaneZoomToggleInputZ, WorkspacePaneZoomToggleResultZ, WorkspacePaneSelectInputZ, WorkspacePaneSelectResultZ, WorkspacePaneSendInputZ, WorkspacePaneSendResultZ, WorkspacePaneSwapInputZ, WorkspacePaneSwapResultZ, WorkspacePaneResizeInputZ, WorkspacePaneResizeResultZ, ActionContractsZ, ACTION_NAMES;
+var ProjectOpenTerminalInputZ, ProjectOpenTerminalResultZ, ProjectLaunchInputZ, ProjectLaunchResultZ, ProjectStopInputZ, ProjectStopResultZ, ProjectRestartInputZ, ProjectRestartResultZ, ProjectActivateInputZ, ProjectActivateResultZ, ConfigSetInputZ, ConfigResultZ, ConfigAddPaneInputZ, ConfigAddPaneResultZ, ConfigRemovePaneInputZ, ConfigRemovePaneResultZ, ConfigAddRowInputZ, ConfigAddRowResultZ, ConfigEnableTeamInputZ, ConfigEnableTeamResultZ, ConfigDisableTeamInputZ, ConfigDisableTeamResultZ, AppSetRemoteAccessInputZ, AppSetRemoteAccessResultZ, DaemonShutdownInputZ, DaemonShutdownResultZ, DaemonRestartInputZ, DaemonRestartResultZ, WorkspacePaneCreateInputZ, WorkspacePaneCreateResultZ, WorkspaceOpenInputZ, WorkspaceOpenResultZ, WorkspaceOpenPrepareInputZ, WorkspaceOpenPrepareResultZ, WorkspaceOpenCommitInputZ, WorkspaceOpenCommitResultZ, WorkspaceOpenCancelInputZ, WorkspaceOpenCancelResultZ, WorkspacePromoteInputZ, WorkspacePromoteResultZ, AppWindowMutationInputZ, AppWindowMutationResultZ, WorkspaceWindowSplitInputZ, WorkspaceWindowSplitResultZ, WorkspaceWindowKillInputZ, WorkspaceWindowKillResultZ, WorkspacePaneKillInputZ, WorkspacePaneKillResultZ, WorkspaceSessionKillInputZ, WorkspaceSessionKillResultZ, WorkspaceRenameInputZ, WorkspaceRenameResultZ, WorkspacePaneZoomToggleInputZ, WorkspacePaneZoomToggleResultZ, WorkspacePaneSelectInputZ, WorkspacePaneSelectResultZ, WorkspacePaneSendInputZ, WorkspacePaneSendResultZ, WorkspacePaneSwapInputZ, WorkspacePaneSwapResultZ, WorkspacePaneResizeInputZ, WorkspacePaneResizeResultZ, ActionContractsZ, ACTION_NAMES;
 var init_actions_contract = __esm({
   "packages/contracts/src/actions-contract.ts"() {
     "use strict";
@@ -6976,26 +6976,6 @@ var init_actions_contract = __esm({
     ProjectActivateResultZ = /* @__PURE__ */ (() => z41.object({
       active: z41.boolean(),
       projectName: z41.string()
-    }))();
-    TerminalRespawnInputZ = /* @__PURE__ */ (() => z41.object({
-      sessionName: z41.string().min(1),
-      terminalId: z41.string().min(1),
-      /**
-       * Optional cwd override. Omit to respawn at the bridge's current cwd
-       * (re-using the `lastCwd` recorded by the PTY bridge).
-       */
-      cwd: z41.string().min(1).optional()
-    }))();
-    TerminalRespawnResultZ = /* @__PURE__ */ (() => z41.object({
-      respawned: z41.literal(true),
-      cwd: z41.string().min(1)
-    }))();
-    TerminalStopInputZ = /* @__PURE__ */ (() => z41.object({
-      sessionName: z41.string().min(1),
-      terminalId: z41.string().min(1)
-    }))();
-    TerminalStopResultZ = /* @__PURE__ */ (() => z41.object({
-      stopped: z41.literal(true)
     }))();
     ConfigSetInputZ = /* @__PURE__ */ (() => z41.object({
       projectName: z41.string().min(1).optional(),
@@ -7102,14 +7082,6 @@ var init_actions_contract = __esm({
       "project.activate": {
         input: ProjectActivateInputZ,
         result: ProjectActivateResultZ
-      },
-      "terminal.respawn": {
-        input: TerminalRespawnInputZ,
-        result: TerminalRespawnResultZ
-      },
-      "terminal.stop": {
-        input: TerminalStopInputZ,
-        result: TerminalStopResultZ
       },
       "config.set": {
         input: ConfigSetInputZ,
@@ -7248,44 +7220,8 @@ var init_actions_errors = __esm({
   }
 });
 
-// packages/contracts/src/terminals.ts
-import { z as z42 } from "zod";
-async function createScriptTerminalId(args) {
-  const scope2 = args.scopeId ?? args.taskId;
-  if (!scope2) {
-    throw new Error("createScriptTerminalId: scopeId (or taskId) is required");
-  }
-  const key2 = `${args.projectId}::${scope2}::${args.kind}::${args.script}`;
-  const data = new TextEncoder().encode(key2);
-  const digest3 = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(digest3)).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
-}
-var terminalKindSchema, terminalCreateRequestSchema, terminalRenameRequestSchema;
-var init_terminals = __esm({
-  "packages/contracts/src/terminals.ts"() {
-    "use strict";
-    terminalKindSchema = /* @__PURE__ */ (() => z42.enum(["shell", "setup", "run", "teardown"]))();
-    terminalCreateRequestSchema = /* @__PURE__ */ (() => z42.object({
-      scopeId: z42.string().trim().min(1).max(256),
-      name: z42.string().trim().min(1).max(120),
-      kind: terminalKindSchema.optional(),
-      /** Provide for script tabs to opt into deterministic id collapse. */
-      script: z42.string().max(2048).optional(),
-      /** Explicit id wins. Used by the dashboard to reserve a known id
-       *  (e.g. the default shell tab derived from session.dir). */
-      id: z42.string().trim().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/u, "id may only contain alphanumerics, '-', '_'").optional()
-    }).refine((v) => v.kind !== void 0 || v.script === void 0, {
-      message: "script requires kind",
-      path: ["script"]
-    }))();
-    terminalRenameRequestSchema = /* @__PURE__ */ (() => z42.object({
-      name: z42.string().trim().min(1).max(120)
-    }))();
-  }
-});
-
 // packages/contracts/src/chat.ts
-import { z as z43 } from "zod";
+import { z as z42 } from "zod";
 var CHAT_CONTRACT_VERSION, CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL, CHAT_LANE_FEATURES, CHAT_LANE_MAX_CLIENT_FRAME_BYTES, CHAT_PROMPT_MAX_CHARS, CHAT_LANE_MAX_SUBSCRIPTIONS, CHAT_LANE_MAX_REPLAY_EVENTS, CHAT_LANE_MAX_REPLAY_BYTES, CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS, ID_TEXT, boundedId, seqSchema, ChatIdSchemaZ, PermissionKeySchemaZ, ClientMsgIdSchemaZ, ChatHarnessSchemaZ, ChatSavingProblemSchemaZ, ChatCommandSchemaZ, RequestIdSchemaZ, ChatLaneClientFrameSchemaZ, ChatPaneBadgeSchemaZ;
 var init_chat = __esm({
   "packages/contracts/src/chat.ts"() {
@@ -7301,58 +7237,58 @@ var init_chat = __esm({
     CHAT_LANE_MAX_REPLAY_BYTES = /* @__PURE__ */ (() => 2 * 1024 * 1024)();
     CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS = /* @__PURE__ */ (() => 32 * 1024)();
     ID_TEXT = /* @__PURE__ */ (() => /^[A-Za-z0-9_-]+$/u)();
-    boundedId = (max) => z43.string().min(1).max(max).regex(ID_TEXT);
-    seqSchema = /* @__PURE__ */ (() => z43.number().int().min(0).max(Number.MAX_SAFE_INTEGER))();
-    ChatIdSchemaZ = /* @__PURE__ */ (() => z43.string().regex(/^chat_[A-Za-z0-9_-]{1,64}$/u).brand())();
-    PermissionKeySchemaZ = /* @__PURE__ */ (() => z43.string().regex(/^p[1-9][0-9]{0,15}$/u).brand())();
+    boundedId = (max) => z42.string().min(1).max(max).regex(ID_TEXT);
+    seqSchema = /* @__PURE__ */ (() => z42.number().int().min(0).max(Number.MAX_SAFE_INTEGER))();
+    ChatIdSchemaZ = /* @__PURE__ */ (() => z42.string().regex(/^chat_[A-Za-z0-9_-]{1,64}$/u).brand())();
+    PermissionKeySchemaZ = /* @__PURE__ */ (() => z42.string().regex(/^p[1-9][0-9]{0,15}$/u).brand())();
     ClientMsgIdSchemaZ = /* @__PURE__ */ (() => boundedId(128))();
-    ChatHarnessSchemaZ = /* @__PURE__ */ (() => z43.enum(["claude-code", "custom"]))();
-    ChatSavingProblemSchemaZ = /* @__PURE__ */ (() => z43.enum([
+    ChatHarnessSchemaZ = /* @__PURE__ */ (() => z42.enum(["claude-code", "custom"]))();
+    ChatSavingProblemSchemaZ = /* @__PURE__ */ (() => z42.enum([
       "disk_full",
       "not_allowed",
       "folder_gone",
       "other"
     ]))();
-    ChatCommandSchemaZ = /* @__PURE__ */ (() => z43.discriminatedUnion("type", [
-      z43.object({
-        type: z43.literal("prompt"),
+    ChatCommandSchemaZ = /* @__PURE__ */ (() => z42.discriminatedUnion("type", [
+      z42.object({
+        type: z42.literal("prompt"),
         clientMsgId: ClientMsgIdSchemaZ,
-        text: z43.string().min(1).max(CHAT_PROMPT_MAX_CHARS)
+        text: z42.string().min(1).max(CHAT_PROMPT_MAX_CHARS)
       }).strict(),
-      z43.object({ type: z43.literal("cancel") }).strict(),
-      z43.object({
-        type: z43.literal("answer"),
+      z42.object({ type: z42.literal("cancel") }).strict(),
+      z42.object({
+        type: z42.literal("answer"),
         key: PermissionKeySchemaZ,
-        optionId: z43.string().min(1).max(256)
+        optionId: z42.string().min(1).max(256)
       }).strict(),
-      z43.object({ type: z43.literal("setMode"), modeId: z43.string().min(1).max(256) }).strict(),
-      z43.object({ type: z43.literal("forceStop") }).strict(),
-      z43.object({ type: z43.literal("close") }).strict(),
-      z43.object({ type: z43.literal("resume") }).strict()
+      z42.object({ type: z42.literal("setMode"), modeId: z42.string().min(1).max(256) }).strict(),
+      z42.object({ type: z42.literal("forceStop") }).strict(),
+      z42.object({ type: z42.literal("close") }).strict(),
+      z42.object({ type: z42.literal("resume") }).strict()
     ]))();
     RequestIdSchemaZ = /* @__PURE__ */ (() => boundedId(64))();
-    ChatLaneClientFrameSchemaZ = /* @__PURE__ */ (() => z43.discriminatedUnion("type", [
-      z43.object({ type: z43.literal("hello"), version: z43.literal(CHAT_CONTRACT_VERSION) }).strict(),
-      z43.object({
-        type: z43.literal("subscribe"),
+    ChatLaneClientFrameSchemaZ = /* @__PURE__ */ (() => z42.discriminatedUnion("type", [
+      z42.object({ type: z42.literal("hello"), version: z42.literal(CHAT_CONTRACT_VERSION) }).strict(),
+      z42.object({
+        type: z42.literal("subscribe"),
         chatId: ChatIdSchemaZ,
         /** The last seq this viewer has applied, or null for a first open. */
         afterSeq: seqSchema.nullable()
       }).strict(),
-      z43.object({ type: z43.literal("unsubscribe"), chatId: ChatIdSchemaZ }).strict(),
-      z43.object({
-        type: z43.literal("command"),
+      z42.object({ type: z42.literal("unsubscribe"), chatId: ChatIdSchemaZ }).strict(),
+      z42.object({
+        type: z42.literal("command"),
         requestId: RequestIdSchemaZ,
         chatId: ChatIdSchemaZ,
         command: ChatCommandSchemaZ
       }).strict()
     ]))();
-    ChatPaneBadgeSchemaZ = /* @__PURE__ */ (() => z43.object({ chatId: ChatIdSchemaZ, harness: ChatHarnessSchemaZ }).strict())();
+    ChatPaneBadgeSchemaZ = /* @__PURE__ */ (() => z42.object({ chatId: ChatIdSchemaZ, harness: ChatHarnessSchemaZ }).strict())();
   }
 });
 
 // packages/contracts/src/pane-editor-context.ts
-import { z as z44 } from "zod";
+import { z as z43 } from "zod";
 var PaneEditorContextTargetSchemaZ, DirectorySchema, PaneEditorContextObservationSchemaZ, PaneEditorContextResponseSchemaZ;
 var init_pane_editor_context = __esm({
   "packages/contracts/src/pane-editor-context.ts"() {
@@ -7361,13 +7297,13 @@ var init_pane_editor_context = __esm({
     init_owner_scope_identity();
     init_workspace_catalog_resource();
     init_workspace_state();
-    PaneEditorContextTargetSchemaZ = /* @__PURE__ */ (() => z44.object({
+    PaneEditorContextTargetSchemaZ = /* @__PURE__ */ (() => z43.object({
       generation: TmuxServerGenerationSchemaZ,
       workspaceName: WorkspaceIdSchemaZ,
       liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ,
       semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ
     }).strict())();
-    DirectorySchema = /* @__PURE__ */ (() => z44.string().min(1).max(4096).refine(
+    DirectorySchema = /* @__PURE__ */ (() => z43.string().min(1).max(4096).refine(
       (value) => !value.includes("\0") && /^(?:\/|[A-Za-z]:[/\\]|\\\\[^\\]+\\[^\\]+)/u.test(value),
       "Expected an absolute filesystem directory"
     ))();
@@ -7378,8 +7314,8 @@ var init_pane_editor_context = __esm({
       (value) => value.cwd.kind !== "absolute" || value.cwd.path === value.directory,
       "Absolute cwd must match the observed directory"
     ))();
-    PaneEditorContextResponseSchemaZ = /* @__PURE__ */ (() => z44.object({
-      version: z44.literal(1),
+    PaneEditorContextResponseSchemaZ = /* @__PURE__ */ (() => z43.object({
+      version: z43.literal(1),
       server: TmuxServerScopeSchemaZ,
       context: PaneEditorContextObservationSchemaZ
     }).strict().refine(
@@ -7390,7 +7326,7 @@ var init_pane_editor_context = __esm({
 });
 
 // packages/contracts/src/pane-reader.ts
-import { z as z45 } from "zod";
+import { z as z44 } from "zod";
 function hasControlCharacter(value) {
   for (const character of value) {
     const code2 = character.codePointAt(0);
@@ -7406,153 +7342,153 @@ var init_pane_reader = __esm({
     PANE_READER_PAGE_BYTES = /* @__PURE__ */ (() => 512 * 1024)();
     PANE_READER_MAX_BYTES = /* @__PURE__ */ (() => 4 * 1024 * 1024)();
     PANE_READER_ASSET_MAX_BYTES = /* @__PURE__ */ (() => 10 * 1024 * 1024)();
-    PaneReaderRevisionSchemaZ = /* @__PURE__ */ (() => z45.string().regex(/^[0-9a-f]{32}$/u))();
-    PaneReaderPageSchemaZ = /* @__PURE__ */ (() => z45.object({
+    PaneReaderRevisionSchemaZ = /* @__PURE__ */ (() => z44.string().regex(/^[0-9a-f]{32}$/u))();
+    PaneReaderPageSchemaZ = /* @__PURE__ */ (() => z44.object({
       revision: PaneReaderRevisionSchemaZ,
-      offset: z45.number().int().nonnegative().max(PANE_READER_ASSET_MAX_BYTES)
+      offset: z44.number().int().nonnegative().max(PANE_READER_ASSET_MAX_BYTES)
     }).strict())();
-    PaneReaderRequestSchemaZ = /* @__PURE__ */ (() => z45.object({
+    PaneReaderRequestSchemaZ = /* @__PURE__ */ (() => z44.object({
       target: PaneEditorContextTargetSchemaZ,
       have: PaneReaderRevisionSchemaZ.nullable(),
       page: PaneReaderPageSchemaZ.nullable()
     }).strict())();
-    PaneReaderAssetRequestSchemaZ = /* @__PURE__ */ (() => z45.object({
+    PaneReaderAssetRequestSchemaZ = /* @__PURE__ */ (() => z44.object({
       target: PaneEditorContextTargetSchemaZ,
-      src: z45.string().min(1).max(2048),
+      src: z44.string().min(1).max(2048),
       page: PaneReaderPageSchemaZ.nullable()
     }).strict())();
-    NameSchema = /* @__PURE__ */ (() => z45.string().min(1).max(255).refine((value) => !hasControlCharacter(value) && !value.includes("/"), "Expected a file name"))();
-    FolderSchema = /* @__PURE__ */ (() => z45.string().max(255).refine((value) => !hasControlCharacter(value) && !value.includes("/"), "Expected a folder name"))();
-    Base64Schema = /* @__PURE__ */ (() => z45.string().regex(/^[A-Za-z0-9+/]*={0,2}$/u))();
-    SizeSchema = /* @__PURE__ */ (() => z45.number().int().nonnegative())();
-    Named = /* @__PURE__ */ (() => ({ version: z45.literal(1), name: NameSchema, folder: FolderSchema }))();
-    PaneReaderResponseSchemaZ = /* @__PURE__ */ (() => z45.discriminatedUnion("state", [
-      z45.object({ ...Named, state: z45.literal("unchanged"), revision: PaneReaderRevisionSchemaZ }).strict(),
-      z45.object({
+    NameSchema = /* @__PURE__ */ (() => z44.string().min(1).max(255).refine((value) => !hasControlCharacter(value) && !value.includes("/"), "Expected a file name"))();
+    FolderSchema = /* @__PURE__ */ (() => z44.string().max(255).refine((value) => !hasControlCharacter(value) && !value.includes("/"), "Expected a folder name"))();
+    Base64Schema = /* @__PURE__ */ (() => z44.string().regex(/^[A-Za-z0-9+/]*={0,2}$/u))();
+    SizeSchema = /* @__PURE__ */ (() => z44.number().int().nonnegative())();
+    Named = /* @__PURE__ */ (() => ({ version: z44.literal(1), name: NameSchema, folder: FolderSchema }))();
+    PaneReaderResponseSchemaZ = /* @__PURE__ */ (() => z44.discriminatedUnion("state", [
+      z44.object({ ...Named, state: z44.literal("unchanged"), revision: PaneReaderRevisionSchemaZ }).strict(),
+      z44.object({
         ...Named,
-        state: z45.literal("ok"),
+        state: z44.literal("ok"),
         revision: PaneReaderRevisionSchemaZ,
         size: SizeSchema.max(PANE_READER_MAX_BYTES),
         offset: SizeSchema,
         chunk: Base64Schema
       }).strict(),
-      z45.object({ ...Named, state: z45.literal("changed") }).strict(),
-      z45.object({
+      z44.object({ ...Named, state: z44.literal("changed") }).strict(),
+      z44.object({
         ...Named,
-        state: z45.literal("too_large"),
+        state: z44.literal("too_large"),
         revision: PaneReaderRevisionSchemaZ,
         size: SizeSchema
       }).strict(),
-      z45.object({ ...Named, state: z45.literal("missing") }).strict()
+      z44.object({ ...Named, state: z44.literal("missing") }).strict()
     ]))();
-    PaneReaderAssetMimeSchemaZ = /* @__PURE__ */ (() => z45.enum([
+    PaneReaderAssetMimeSchemaZ = /* @__PURE__ */ (() => z44.enum([
       "image/png",
       "image/jpeg",
       "image/gif",
       "image/webp",
       "image/svg+xml"
     ]))();
-    PaneReaderAssetResponseSchemaZ = /* @__PURE__ */ (() => z45.discriminatedUnion("state", [
-      z45.object({
-        version: z45.literal(1),
-        state: z45.literal("ok"),
+    PaneReaderAssetResponseSchemaZ = /* @__PURE__ */ (() => z44.discriminatedUnion("state", [
+      z44.object({
+        version: z44.literal(1),
+        state: z44.literal("ok"),
         mime: PaneReaderAssetMimeSchemaZ,
         revision: PaneReaderRevisionSchemaZ,
         size: SizeSchema.max(PANE_READER_ASSET_MAX_BYTES),
         offset: SizeSchema,
         chunk: Base64Schema
       }).strict(),
-      z45.object({
-        version: z45.literal(1),
-        state: z45.enum(["changed", "refused", "missing", "too_large"])
+      z44.object({
+        version: z44.literal(1),
+        state: z44.enum(["changed", "refused", "missing", "too_large"])
       }).strict()
     ]))();
   }
 });
 
 // packages/contracts/src/terminal-replica.ts
-import { z as z46 } from "zod";
+import { z as z45 } from "zod";
 var TerminalReplicaColorSchemaZ, TerminalReplicaCellAttributesSchemaZ, TerminalReplicaCellSchemaZ, TerminalReplicaRowSchemaZ, TerminalReplicaCursorSchemaZ, TerminalReplicaModesSchemaZ, TerminalReplicaPlacementSchemaZ, TerminalReplicaSnapshotSchemaZ, TerminalReplicaPatchPayloadSchemaZ, TerminalReplicaTombstonePayloadSchemaZ;
 var init_terminal_replica = __esm({
   "packages/contracts/src/terminal-replica.ts"() {
     "use strict";
-    TerminalReplicaColorSchemaZ = /* @__PURE__ */ (() => z46.discriminatedUnion("kind", [
-      z46.object({ kind: z46.literal("default") }).strict(),
-      z46.object({ kind: z46.literal("indexed"), index: z46.number().int().min(0).max(255) }).strict(),
-      z46.object({ kind: z46.literal("rgb"), value: z46.number().int().min(0).max(16777215) }).strict()
+    TerminalReplicaColorSchemaZ = /* @__PURE__ */ (() => z45.discriminatedUnion("kind", [
+      z45.object({ kind: z45.literal("default") }).strict(),
+      z45.object({ kind: z45.literal("indexed"), index: z45.number().int().min(0).max(255) }).strict(),
+      z45.object({ kind: z45.literal("rgb"), value: z45.number().int().min(0).max(16777215) }).strict()
     ]))();
-    TerminalReplicaCellAttributesSchemaZ = /* @__PURE__ */ (() => z46.number().int().min(0).max(255))();
-    TerminalReplicaCellSchemaZ = /* @__PURE__ */ (() => z46.object({
-      grapheme: z46.string(),
-      width: z46.literal([0, 1, 2]),
+    TerminalReplicaCellAttributesSchemaZ = /* @__PURE__ */ (() => z45.number().int().min(0).max(255))();
+    TerminalReplicaCellSchemaZ = /* @__PURE__ */ (() => z45.object({
+      grapheme: z45.string(),
+      width: z45.literal([0, 1, 2]),
       foreground: TerminalReplicaColorSchemaZ,
       background: TerminalReplicaColorSchemaZ,
       attributes: TerminalReplicaCellAttributesSchemaZ
     }).strict())();
-    TerminalReplicaRowSchemaZ = /* @__PURE__ */ (() => z46.object({ cells: z46.array(TerminalReplicaCellSchemaZ), wrapped: z46.boolean() }).strict())();
-    TerminalReplicaCursorSchemaZ = /* @__PURE__ */ (() => z46.object({
-      x: z46.number().int().nonnegative(),
-      y: z46.number().int().nonnegative(),
-      hidden: z46.boolean(),
-      style: z46.enum(["block", "underline", "bar"]),
-      blink: z46.boolean()
+    TerminalReplicaRowSchemaZ = /* @__PURE__ */ (() => z45.object({ cells: z45.array(TerminalReplicaCellSchemaZ), wrapped: z45.boolean() }).strict())();
+    TerminalReplicaCursorSchemaZ = /* @__PURE__ */ (() => z45.object({
+      x: z45.number().int().nonnegative(),
+      y: z45.number().int().nonnegative(),
+      hidden: z45.boolean(),
+      style: z45.enum(["block", "underline", "bar"]),
+      blink: z45.boolean()
     }).strict())();
-    TerminalReplicaModesSchemaZ = /* @__PURE__ */ (() => z46.object({
-      alternateScreen: z46.boolean(),
-      applicationCursor: z46.boolean(),
-      applicationKeypad: z46.boolean(),
-      bracketedPaste: z46.boolean(),
-      insert: z46.boolean(),
-      origin: z46.boolean(),
-      wraparound: z46.boolean(),
-      mouseTracking: z46.boolean(),
-      mouseProtocol: z46.enum(["none", "x10", "vt200", "drag", "any"]).optional(),
-      mouseEncoding: z46.enum(["default", "utf8", "sgr", "sgr-pixels"]).optional(),
-      synchronizedOutput: z46.boolean()
+    TerminalReplicaModesSchemaZ = /* @__PURE__ */ (() => z45.object({
+      alternateScreen: z45.boolean(),
+      applicationCursor: z45.boolean(),
+      applicationKeypad: z45.boolean(),
+      bracketedPaste: z45.boolean(),
+      insert: z45.boolean(),
+      origin: z45.boolean(),
+      wraparound: z45.boolean(),
+      mouseTracking: z45.boolean(),
+      mouseProtocol: z45.enum(["none", "x10", "vt200", "drag", "any"]).optional(),
+      mouseEncoding: z45.enum(["default", "utf8", "sgr", "sgr-pixels"]).optional(),
+      synchronizedOutput: z45.boolean()
     }).strict())();
-    TerminalReplicaPlacementSchemaZ = /* @__PURE__ */ (() => z46.object({
-      id: z46.string().min(1),
-      kind: z46.string().min(1),
-      row: z46.number().int().nonnegative(),
-      column: z46.number().int().nonnegative(),
-      columns: z46.number().int().positive(),
-      rows: z46.number().int().positive(),
-      contentDigest: z46.string().min(1)
+    TerminalReplicaPlacementSchemaZ = /* @__PURE__ */ (() => z45.object({
+      id: z45.string().min(1),
+      kind: z45.string().min(1),
+      row: z45.number().int().nonnegative(),
+      column: z45.number().int().nonnegative(),
+      columns: z45.number().int().positive(),
+      rows: z45.number().int().positive(),
+      contentDigest: z45.string().min(1)
     }).strict())();
-    TerminalReplicaSnapshotSchemaZ = /* @__PURE__ */ (() => z46.object({
-      cols: z46.number().int().positive(),
-      rows: z46.number().int().positive(),
-      grid: z46.array(TerminalReplicaRowSchemaZ),
-      history: z46.array(TerminalReplicaRowSchemaZ),
+    TerminalReplicaSnapshotSchemaZ = /* @__PURE__ */ (() => z45.object({
+      cols: z45.number().int().positive(),
+      rows: z45.number().int().positive(),
+      grid: z45.array(TerminalReplicaRowSchemaZ),
+      history: z45.array(TerminalReplicaRowSchemaZ),
       cursor: TerminalReplicaCursorSchemaZ,
       modes: TerminalReplicaModesSchemaZ,
-      placements: z46.array(TerminalReplicaPlacementSchemaZ),
-      bootstrap: z46.object({
-        kind: z46.enum(["painted-capture", "authoritative-stream"]),
-        hiddenState: z46.enum(["unknown", "observed-from-start"])
+      placements: z45.array(TerminalReplicaPlacementSchemaZ),
+      bootstrap: z45.object({
+        kind: z45.enum(["painted-capture", "authoritative-stream"]),
+        hiddenState: z45.enum(["unknown", "observed-from-start"])
       }).strict()
     }).strict())();
-    TerminalReplicaPatchPayloadSchemaZ = /* @__PURE__ */ (() => z46.object({
-      dimensions: z46.object({ cols: z46.number().int().positive(), rows: z46.number().int().positive() }).strict().optional(),
-      rows: z46.array(
-        z46.object({ index: z46.number().int().nonnegative(), row: TerminalReplicaRowSchemaZ }).strict()
+    TerminalReplicaPatchPayloadSchemaZ = /* @__PURE__ */ (() => z45.object({
+      dimensions: z45.object({ cols: z45.number().int().positive(), rows: z45.number().int().positive() }).strict().optional(),
+      rows: z45.array(
+        z45.object({ index: z45.number().int().nonnegative(), row: TerminalReplicaRowSchemaZ }).strict()
       ),
-      history: z46.array(TerminalReplicaRowSchemaZ).optional(),
-      historyDelta: z46.object({
-        trim: z46.number().int().nonnegative(),
-        append: z46.array(TerminalReplicaRowSchemaZ)
+      history: z45.array(TerminalReplicaRowSchemaZ).optional(),
+      historyDelta: z45.object({
+        trim: z45.number().int().nonnegative(),
+        append: z45.array(TerminalReplicaRowSchemaZ)
       }).strict().optional(),
       cursor: TerminalReplicaCursorSchemaZ.optional(),
       modes: TerminalReplicaModesSchemaZ.optional(),
-      placements: z46.array(TerminalReplicaPlacementSchemaZ).optional(),
+      placements: z45.array(TerminalReplicaPlacementSchemaZ).optional(),
       bootstrap: TerminalReplicaSnapshotSchemaZ.shape.bootstrap.optional()
     }).strict())();
-    TerminalReplicaTombstonePayloadSchemaZ = /* @__PURE__ */ (() => z46.object({ reason: z46.enum(["pane-closed", "session-restarted", "runtime-disposed"]) }).strict())();
+    TerminalReplicaTombstonePayloadSchemaZ = /* @__PURE__ */ (() => z45.object({ reason: z45.enum(["pane-closed", "session-restarted", "runtime-disposed"]) }).strict())();
   }
 });
 
 // packages/contracts/src/session-runtime.ts
-import { z as z47 } from "zod";
+import { z as z46 } from "zod";
 var SessionRuntimeGenerationSchemaZ, SessionRuntimeClientIdSchemaZ, SessionRuntimeSessionNameSchemaZ, SessionRuntimeControllerLeaseSchemaZ, SessionRuntimeAuthorityKindSchemaZ, SessionRuntimeClientSurfaceSchemaZ, SessionRuntimePresenceStateSchemaZ, SessionRuntimeActivityKindSchemaZ, SESSION_RUNTIME_MAX_TERMINAL_INPUT_TEXT_CHARS, SessionRuntimeTerminalKeyNameSchemaZ, SessionRuntimeTerminalTextInputSchemaZ, SessionRuntimeTerminalKeyInputSchemaZ, SessionRuntimeTerminalBytesInputSchemaZ, SessionRuntimeTerminalInputSchemaZ, SessionRuntimeAuthorityLeaseSchemaZ, SessionRuntimeClientPresenceSchemaZ, SessionRuntimeAuthoritySnapshotSchemaZ, SessionRuntimePaneReadIntentSchemaZ, SESSION_RUNTIME_PANE_READ_MAX_BYTES, SESSION_RUNTIME_PANE_CAPTURE_MAX_BYTES, paneReadResultShape, SessionRuntimePaneReadResultSchemaZ, SessionRuntimeSemanticIntentSchemaZ;
 var init_session_runtime = __esm({
   "packages/contracts/src/session-runtime.ts"() {
@@ -7563,17 +7499,17 @@ var init_session_runtime = __esm({
     init_workspace_multiplexer();
     init_workspace_state();
     SessionRuntimeGenerationSchemaZ = /* @__PURE__ */ (() => DaemonInstanceIdentitySchemaZ.shape.instanceId)();
-    SessionRuntimeClientIdSchemaZ = /* @__PURE__ */ (() => z47.string().min(1).max(4096).refine((value) => !/[\0\r\n]/u.test(value)))();
-    SessionRuntimeSessionNameSchemaZ = /* @__PURE__ */ (() => z47.string().min(1).max(256).refine((value) => !/[\0\r\n]/u.test(value)))();
-    SessionRuntimeControllerLeaseSchemaZ = /* @__PURE__ */ (() => z47.object({
+    SessionRuntimeClientIdSchemaZ = /* @__PURE__ */ (() => z46.string().min(1).max(4096).refine((value) => !/[\0\r\n]/u.test(value)))();
+    SessionRuntimeSessionNameSchemaZ = /* @__PURE__ */ (() => z46.string().min(1).max(256).refine((value) => !/[\0\r\n]/u.test(value)))();
+    SessionRuntimeControllerLeaseSchemaZ = /* @__PURE__ */ (() => z46.object({
       generation: SessionRuntimeGenerationSchemaZ,
       session: SessionRuntimeSessionNameSchemaZ,
       clientId: SessionRuntimeClientIdSchemaZ,
-      token: z47.uuid(),
-      revision: z47.number().int().positive()
+      token: z46.uuid(),
+      revision: z46.number().int().positive()
     }).strict())();
-    SessionRuntimeAuthorityKindSchemaZ = /* @__PURE__ */ (() => z47.enum(["input", "focus", "geometry"]))();
-    SessionRuntimeClientSurfaceSchemaZ = /* @__PURE__ */ (() => z47.enum([
+    SessionRuntimeAuthorityKindSchemaZ = /* @__PURE__ */ (() => z46.enum(["input", "focus", "geometry"]))();
+    SessionRuntimeClientSurfaceSchemaZ = /* @__PURE__ */ (() => z46.enum([
       "web",
       "opentui",
       "cli",
@@ -7581,63 +7517,63 @@ var init_session_runtime = __esm({
       "native-tmux",
       "unknown"
     ]))();
-    SessionRuntimePresenceStateSchemaZ = /* @__PURE__ */ (() => z47.enum(["foreground", "background"]))();
-    SessionRuntimeActivityKindSchemaZ = /* @__PURE__ */ (() => z47.enum([
+    SessionRuntimePresenceStateSchemaZ = /* @__PURE__ */ (() => z46.enum(["foreground", "background"]))();
+    SessionRuntimeActivityKindSchemaZ = /* @__PURE__ */ (() => z46.enum([
       "heartbeat",
       "input",
       "focus",
       "geometry"
     ]))();
     SESSION_RUNTIME_MAX_TERMINAL_INPUT_TEXT_CHARS = /* @__PURE__ */ (() => 1024)();
-    SessionRuntimeTerminalKeyNameSchemaZ = /* @__PURE__ */ (() => z47.string().regex(
+    SessionRuntimeTerminalKeyNameSchemaZ = /* @__PURE__ */ (() => z46.string().regex(
       /^(?:C-|M-|S-){0,3}(?:F1[0-2]|F[1-9]|Enter|Escape|Space|Tab|BTab|BSpace|Home|End|NPage|PPage|PgUp|PgDn|DC|IC|Up|Down|Left|Right|[A-Za-z0-9])$/u
     ))();
-    SessionRuntimeTerminalTextInputSchemaZ = /* @__PURE__ */ (() => z47.object({
-      kind: z47.literal("text"),
-      data: z47.string().min(1).max(SESSION_RUNTIME_MAX_TERMINAL_INPUT_TEXT_CHARS).refine((value) => !value.includes("\0"), "terminal input text must not contain NUL")
+    SessionRuntimeTerminalTextInputSchemaZ = /* @__PURE__ */ (() => z46.object({
+      kind: z46.literal("text"),
+      data: z46.string().min(1).max(SESSION_RUNTIME_MAX_TERMINAL_INPUT_TEXT_CHARS).refine((value) => !value.includes("\0"), "terminal input text must not contain NUL")
     }).strict())();
-    SessionRuntimeTerminalKeyInputSchemaZ = /* @__PURE__ */ (() => z47.object({
-      kind: z47.literal("key"),
+    SessionRuntimeTerminalKeyInputSchemaZ = /* @__PURE__ */ (() => z46.object({
+      kind: z46.literal("key"),
       data: SessionRuntimeTerminalKeyNameSchemaZ
     }).strict())();
-    SessionRuntimeTerminalBytesInputSchemaZ = /* @__PURE__ */ (() => z47.object({
-      kind: z47.literal("bytes"),
-      data: z47.string().min(2).max(2048).regex(/^(?:[0-9a-fA-F]{2})+$/u)
+    SessionRuntimeTerminalBytesInputSchemaZ = /* @__PURE__ */ (() => z46.object({
+      kind: z46.literal("bytes"),
+      data: z46.string().min(2).max(2048).regex(/^(?:[0-9a-fA-F]{2})+$/u)
     }).strict())();
-    SessionRuntimeTerminalInputSchemaZ = /* @__PURE__ */ (() => z47.discriminatedUnion("kind", [
+    SessionRuntimeTerminalInputSchemaZ = /* @__PURE__ */ (() => z46.discriminatedUnion("kind", [
       SessionRuntimeTerminalTextInputSchemaZ,
       SessionRuntimeTerminalKeyInputSchemaZ,
       SessionRuntimeTerminalBytesInputSchemaZ
     ]))();
-    SessionRuntimeAuthorityLeaseSchemaZ = /* @__PURE__ */ (() => z47.object({
+    SessionRuntimeAuthorityLeaseSchemaZ = /* @__PURE__ */ (() => z46.object({
       generation: SessionRuntimeGenerationSchemaZ,
       session: SessionRuntimeSessionNameSchemaZ,
       clientId: SessionRuntimeClientIdSchemaZ,
       authority: SessionRuntimeAuthorityKindSchemaZ,
-      token: z47.uuid(),
-      revision: z47.number().int().positive()
+      token: z46.uuid(),
+      revision: z46.number().int().positive()
     }).strict())();
-    SessionRuntimeClientPresenceSchemaZ = /* @__PURE__ */ (() => z47.object({
+    SessionRuntimeClientPresenceSchemaZ = /* @__PURE__ */ (() => z46.object({
       clientId: SessionRuntimeClientIdSchemaZ,
       surface: SessionRuntimeClientSurfaceSchemaZ,
       state: SessionRuntimePresenceStateSchemaZ,
-      connectedRevision: z47.number().int().positive(),
-      activityRevision: z47.number().int().nonnegative()
+      connectedRevision: z46.number().int().positive(),
+      activityRevision: z46.number().int().nonnegative()
     }).strict())();
-    SessionRuntimeAuthoritySnapshotSchemaZ = /* @__PURE__ */ (() => z47.object({
+    SessionRuntimeAuthoritySnapshotSchemaZ = /* @__PURE__ */ (() => z46.object({
       generation: SessionRuntimeGenerationSchemaZ,
       session: SessionRuntimeSessionNameSchemaZ,
-      revision: z47.number().int().nonnegative(),
-      owners: z47.object({
+      revision: z46.number().int().nonnegative(),
+      owners: z46.object({
         input: SessionRuntimeClientIdSchemaZ.nullable(),
         focus: SessionRuntimeClientIdSchemaZ.nullable(),
         geometry: SessionRuntimeClientIdSchemaZ.nullable()
       }).strict(),
-      nativeGeometryYieldUntilMs: z47.number().nonnegative(),
-      clients: z47.array(SessionRuntimeClientPresenceSchemaZ)
+      nativeGeometryYieldUntilMs: z46.number().nonnegative(),
+      clients: z46.array(SessionRuntimeClientPresenceSchemaZ)
     }).strict())();
-    SessionRuntimePaneReadIntentSchemaZ = /* @__PURE__ */ (() => z47.object({
-      verb: z47.literal("workspace.pane.read"),
+    SessionRuntimePaneReadIntentSchemaZ = /* @__PURE__ */ (() => z46.object({
+      verb: z46.literal("workspace.pane.read"),
       workspaceName: WorkspaceIdSchemaZ,
       semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ,
       origin: AuthoredInteractionOriginSchemaZ
@@ -7645,34 +7581,34 @@ var init_session_runtime = __esm({
     SESSION_RUNTIME_PANE_READ_MAX_BYTES = /* @__PURE__ */ (() => 16 * 1024)();
     SESSION_RUNTIME_PANE_CAPTURE_MAX_BYTES = /* @__PURE__ */ (() => 64 * 1024)();
     paneReadResultShape = /* @__PURE__ */ (() => ({
-      verb: z47.literal("workspace.pane.read"),
-      operationId: z47.uuid(),
-      daemonInstanceId: z47.uuid(),
+      verb: z46.literal("workspace.pane.read"),
+      operationId: z46.uuid(),
+      daemonInstanceId: z46.uuid(),
       workspaceName: WorkspaceIdSchemaZ,
       semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ,
-      format: z47.literal("ansi"),
-      byteCount: z47.number().int().min(0).max(SESSION_RUNTIME_PANE_READ_MAX_BYTES),
-      capturedByteCount: z47.number().int().min(0).max(SESSION_RUNTIME_PANE_CAPTURE_MAX_BYTES),
-      truncated: z47.boolean()
+      format: z46.literal("ansi"),
+      byteCount: z46.number().int().min(0).max(SESSION_RUNTIME_PANE_READ_MAX_BYTES),
+      capturedByteCount: z46.number().int().min(0).max(SESSION_RUNTIME_PANE_CAPTURE_MAX_BYTES),
+      truncated: z46.boolean()
     }))();
-    SessionRuntimePaneReadResultSchemaZ = /* @__PURE__ */ (() => z47.discriminatedUnion("availability", [
-      z47.object({
+    SessionRuntimePaneReadResultSchemaZ = /* @__PURE__ */ (() => z46.discriminatedUnion("availability", [
+      z46.object({
         ...paneReadResultShape,
-        availability: z47.literal("available"),
-        text: z47.string().max(SESSION_RUNTIME_PANE_READ_MAX_BYTES)
+        availability: z46.literal("available"),
+        text: z46.string().max(SESSION_RUNTIME_PANE_READ_MAX_BYTES)
       }).strict(),
       // The serialized executor retains metadata only. Retry never captures again.
-      z47.object({
+      z46.object({
         ...paneReadResultShape,
-        availability: z47.literal("replay-unavailable"),
-        text: z47.null()
+        availability: z46.literal("replay-unavailable"),
+        text: z46.null()
       }).strict()
     ]).superRefine((result2, context) => {
       const bytes2 = result2.availability === "available" ? new TextEncoder().encode(result2.text).byteLength : result2.byteCount;
       if (bytes2 !== result2.byteCount || bytes2 > SESSION_RUNTIME_PANE_READ_MAX_BYTES || result2.capturedByteCount < bytes2 || result2.truncated !== result2.capturedByteCount > bytes2)
         context.addIssue({ code: "custom", message: "Invalid bounded pane snapshot metadata" });
     }))();
-    SessionRuntimeSemanticIntentSchemaZ = /* @__PURE__ */ (() => z47.union([
+    SessionRuntimeSemanticIntentSchemaZ = /* @__PURE__ */ (() => z46.union([
       WorkspaceMultiplexerIntentSchemaZ,
       SessionRuntimePaneReadIntentSchemaZ
     ]))();
@@ -7680,7 +7616,7 @@ var init_session_runtime = __esm({
 });
 
 // packages/contracts/src/terminal-surfaces.ts
-import { z as z48 } from "zod";
+import { z as z47 } from "zod";
 var TERMINAL_SURFACE_MAX_BYTES, TERMINAL_SURFACE_CAPABILITY_VERSION, TERMINAL_SURFACE_MAX_OUTSTANDING, TERMINAL_SURFACE_MAX_CONTROL_BYTES, NonNilUuid, Sequence, TerminalSurfaceAuditTokenSchemaZ, scope, TerminalSurfaceWatchSchemaZ, TerminalSurfaceAvailableSchemaZ, TerminalSurfaceReceiverSchemaZ, TerminalSurfacePeerSchemaZ, TerminalSurfacePlacementSchemaZ, TerminalSurfaceOfferSchemaZ, TerminalSurfaceRetiredSchemaZ, TerminalSurfaceFallbackSchemaZ;
 var init_terminal_surfaces = __esm({
   "packages/contracts/src/terminal-surfaces.ts"() {
@@ -7691,80 +7627,80 @@ var init_terminal_surfaces = __esm({
     TERMINAL_SURFACE_CAPABILITY_VERSION = /* @__PURE__ */ (() => 116)();
     TERMINAL_SURFACE_MAX_OUTSTANDING = /* @__PURE__ */ (() => 8)();
     TERMINAL_SURFACE_MAX_CONTROL_BYTES = /* @__PURE__ */ (() => 16 * 1024)();
-    NonNilUuid = /* @__PURE__ */ (() => z48.uuid().refine((value) => value !== "00000000-0000-0000-0000-000000000000"))();
-    Sequence = /* @__PURE__ */ (() => z48.number().int().min(1).max(Number.MAX_SAFE_INTEGER))();
-    TerminalSurfaceAuditTokenSchemaZ = /* @__PURE__ */ (() => z48.array(z48.number().int().min(0).max(4294967295)).length(8).refine((token2) => token2.some((word) => word !== 0)))();
+    NonNilUuid = /* @__PURE__ */ (() => z47.uuid().refine((value) => value !== "00000000-0000-0000-0000-000000000000"))();
+    Sequence = /* @__PURE__ */ (() => z47.number().int().min(1).max(Number.MAX_SAFE_INTEGER))();
+    TerminalSurfaceAuditTokenSchemaZ = /* @__PURE__ */ (() => z47.array(z47.number().int().min(0).max(4294967295)).length(8).refine((token2) => token2.some((word) => word !== 0)))();
     scope = /* @__PURE__ */ (() => ({
-      version: z48.literal(1),
+      version: z47.literal(1),
       generation: SessionRuntimeGenerationSchemaZ,
       connectionNonce: NonNilUuid
     }))();
-    TerminalSurfaceWatchSchemaZ = /* @__PURE__ */ (() => z48.object({
-      type: z48.literal("terminal-surface-watch"),
-      version: z48.literal(1),
+    TerminalSurfaceWatchSchemaZ = /* @__PURE__ */ (() => z47.object({
+      type: z47.literal("terminal-surface-watch"),
+      version: z47.literal(1),
       generation: SessionRuntimeGenerationSchemaZ
     }).strict())();
-    TerminalSurfaceAvailableSchemaZ = /* @__PURE__ */ (() => z48.object({
-      type: z48.literal("terminal-surface-available"),
-      version: z48.literal(1),
+    TerminalSurfaceAvailableSchemaZ = /* @__PURE__ */ (() => z47.object({
+      type: z47.literal("terminal-surface-available"),
+      version: z47.literal(1),
       generation: SessionRuntimeGenerationSchemaZ,
       connectionNonce: NonNilUuid.nullable()
     }).strict())();
-    TerminalSurfaceReceiverSchemaZ = /* @__PURE__ */ (() => z48.object({
-      type: z48.literal("terminal-surface-receiver"),
+    TerminalSurfaceReceiverSchemaZ = /* @__PURE__ */ (() => z47.object({
+      type: z47.literal("terminal-surface-receiver"),
       ...scope,
-      pid: z48.number().int().min(1).max(2147483647),
-      slot: z48.number().int().min(0).max(31),
+      pid: z47.number().int().min(1).max(2147483647),
+      slot: z47.number().int().min(0).max(31),
       auditToken: TerminalSurfaceAuditTokenSchemaZ,
       challenge: NonNilUuid
     }).strict())();
-    TerminalSurfacePeerSchemaZ = /* @__PURE__ */ (() => z48.object({
-      type: z48.literal("terminal-surface-peer"),
+    TerminalSurfacePeerSchemaZ = /* @__PURE__ */ (() => z47.object({
+      type: z47.literal("terminal-surface-peer"),
       ...scope,
       auditToken: TerminalSurfaceAuditTokenSchemaZ
     }).strict())();
-    TerminalSurfacePlacementSchemaZ = /* @__PURE__ */ (() => z48.object({
-      row: z48.number().int().min(0).max(16383),
-      column: z48.number().int().min(0).max(16383),
-      rows: z48.number().int().min(1).max(16384),
-      columns: z48.number().int().min(1).max(16384)
+    TerminalSurfacePlacementSchemaZ = /* @__PURE__ */ (() => z47.object({
+      row: z47.number().int().min(0).max(16383),
+      column: z47.number().int().min(0).max(16383),
+      rows: z47.number().int().min(1).max(16384),
+      columns: z47.number().int().min(1).max(16384)
     }).strict().refine((rect) => rect.row + rect.rows <= 16384 && rect.column + rect.columns <= 16384))();
-    TerminalSurfaceOfferSchemaZ = /* @__PURE__ */ (() => z48.object({
-      type: z48.literal("terminal-surface-offer"),
-      version: z48.literal(1),
+    TerminalSurfaceOfferSchemaZ = /* @__PURE__ */ (() => z47.object({
+      type: z47.literal("terminal-surface-offer"),
+      version: z47.literal(1),
       pane: TerminalAttachmentSemanticPaneIdSchemaZ,
       generation: SessionRuntimeGenerationSchemaZ,
-      incarnation: z48.string().min(1).max(256),
+      incarnation: z47.string().min(1).max(256),
       deliveryNonce: NonNilUuid,
-      canonicalRevision: z48.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-      canonicalStateHash: z48.string().regex(/^[0-9a-f]{16}$/u),
+      canonicalRevision: z47.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      canonicalStateHash: z47.string().regex(/^[0-9a-f]{16}$/u),
       sequence: Sequence,
       surfaceId: NonNilUuid,
       placement: TerminalSurfacePlacementSchemaZ,
       storageTicket: NonNilUuid,
-      format: z48.literal("bgra8-straight"),
-      width: z48.number().int().min(1).max(16384),
-      height: z48.number().int().min(1).max(16384),
-      stride: z48.number().int().min(4).max(TERMINAL_SURFACE_MAX_BYTES),
-      allocationBytes: z48.number().int().min(4).max(TERMINAL_SURFACE_MAX_BYTES)
+      format: z47.literal("bgra8-straight"),
+      width: z47.number().int().min(1).max(16384),
+      height: z47.number().int().min(1).max(16384),
+      stride: z47.number().int().min(4).max(TERMINAL_SURFACE_MAX_BYTES),
+      allocationBytes: z47.number().int().min(4).max(TERMINAL_SURFACE_MAX_BYTES)
     }).strict().refine(
       (offer) => offer.stride % 4 === 0 && offer.stride >= offer.width * 4 && offer.stride * offer.height <= offer.allocationBytes
     ))();
-    TerminalSurfaceRetiredSchemaZ = /* @__PURE__ */ (() => z48.object({
-      type: z48.literal("terminal-surface-retired"),
+    TerminalSurfaceRetiredSchemaZ = /* @__PURE__ */ (() => z47.object({
+      type: z47.literal("terminal-surface-retired"),
       ...scope,
       sequence: Sequence
     }).strict())();
-    TerminalSurfaceFallbackSchemaZ = /* @__PURE__ */ (() => z48.object({
-      type: z48.literal("terminal-surface-fallback"),
+    TerminalSurfaceFallbackSchemaZ = /* @__PURE__ */ (() => z47.object({
+      type: z47.literal("terminal-surface-fallback"),
       ...scope,
-      reason: z48.enum(["unsupported", "timeout", "identity", "budget", "storage"])
+      reason: z47.enum(["unsupported", "timeout", "identity", "budget", "storage"])
     }).strict())();
   }
 });
 
 // packages/contracts/src/causal-cell.ts
-import { z as z49 } from "zod";
+import { z as z48 } from "zod";
 var CAUSAL_CELL_CAPABILITY_V1, CausalCellCapabilitySchemaZ, CanonicalStateHashSchemaZ, CanonicalRevisionSchemaZ, GridExtentSchemaZ, GridCoordinateSchemaZ, CausalCellGeometryV1SchemaZ, CausalCellBindingShape, CausalCellProbeV1SchemaZ, CausalCellProofV1SchemaZ, CausalCellFailureReasonV1SchemaZ, CausalCellChangedCoordinateV1SchemaZ, CausalCellStructuralDiffV1SchemaZ, CausalCellFailureV1SchemaZ;
 var init_causal_cell = __esm({
   "packages/contracts/src/causal-cell.ts"() {
@@ -7773,12 +7709,12 @@ var init_causal_cell = __esm({
     init_semantic_identity();
     init_terminal_replica();
     CAUSAL_CELL_CAPABILITY_V1 = /* @__PURE__ */ (() => "causal-cell-v1")();
-    CausalCellCapabilitySchemaZ = /* @__PURE__ */ (() => z49.literal(CAUSAL_CELL_CAPABILITY_V1))();
-    CanonicalStateHashSchemaZ = /* @__PURE__ */ (() => z49.string().regex(/^[0-9a-f]{16}$/u))();
-    CanonicalRevisionSchemaZ = /* @__PURE__ */ (() => z49.number().int().nonnegative().safe())();
-    GridExtentSchemaZ = /* @__PURE__ */ (() => z49.number().int().positive().max(65536))();
-    GridCoordinateSchemaZ = /* @__PURE__ */ (() => z49.number().int().nonnegative().max(65535))();
-    CausalCellGeometryV1SchemaZ = /* @__PURE__ */ (() => z49.object({
+    CausalCellCapabilitySchemaZ = /* @__PURE__ */ (() => z48.literal(CAUSAL_CELL_CAPABILITY_V1))();
+    CanonicalStateHashSchemaZ = /* @__PURE__ */ (() => z48.string().regex(/^[0-9a-f]{16}$/u))();
+    CanonicalRevisionSchemaZ = /* @__PURE__ */ (() => z48.number().int().nonnegative().safe())();
+    GridExtentSchemaZ = /* @__PURE__ */ (() => z48.number().int().positive().max(65536))();
+    GridCoordinateSchemaZ = /* @__PURE__ */ (() => z48.number().int().nonnegative().max(65535))();
+    CausalCellGeometryV1SchemaZ = /* @__PURE__ */ (() => z48.object({
       cols: GridExtentSchemaZ,
       rows: GridExtentSchemaZ,
       row: GridCoordinateSchemaZ,
@@ -7794,26 +7730,26 @@ var init_causal_cell = __esm({
         });
     }))();
     CausalCellBindingShape = /* @__PURE__ */ (() => ({
-      version: z49.literal(1),
+      version: z48.literal(1),
       capability: CausalCellCapabilitySchemaZ,
       /** Probe identity is deliberately the performance trace identity. */
-      traceId: z49.uuid(),
+      traceId: z48.uuid(),
       clientId: SessionRuntimeClientIdSchemaZ,
       /** Pane-stream request id; binds the proof to one authenticated transport. */
-      transportNonce: z49.uuid(),
+      transportNonce: z48.uuid(),
       /** Negotiated terminal-delivery nonce; prevents replay across reopen. */
-      deliveryNonce: z49.uuid(),
-      inputSequence: z49.number().int().positive().max(2147483647),
+      deliveryNonce: z48.uuid(),
+      inputSequence: z48.number().int().positive().max(2147483647),
       semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ,
       generation: SessionRuntimeGenerationSchemaZ,
-      incarnation: z49.string().min(1).max(256),
+      incarnation: z48.string().min(1).max(256),
       baselineRevision: CanonicalRevisionSchemaZ,
       baselineStateHash: CanonicalStateHashSchemaZ,
       geometry: CausalCellGeometryV1SchemaZ,
       before: TerminalReplicaCellSchemaZ,
       after: TerminalReplicaCellSchemaZ
     }))();
-    CausalCellProbeV1SchemaZ = /* @__PURE__ */ (() => z49.object(CausalCellBindingShape).strict().superRefine((value, context) => {
+    CausalCellProbeV1SchemaZ = /* @__PURE__ */ (() => z48.object(CausalCellBindingShape).strict().superRefine((value, context) => {
       if (value.before.width !== 1 || value.after.width !== 1)
         context.addIssue({
           code: "custom",
@@ -7823,7 +7759,7 @@ var init_causal_cell = __esm({
       if (JSON.stringify(value.before) === JSON.stringify(value.after))
         context.addIssue({ code: "custom", path: ["after"], message: "probe must change one cell" });
     }))();
-    CausalCellProofV1SchemaZ = /* @__PURE__ */ (() => z49.object({
+    CausalCellProofV1SchemaZ = /* @__PURE__ */ (() => z48.object({
       ...CausalCellBindingShape,
       committedRevision: CanonicalRevisionSchemaZ,
       committedStateHash: CanonicalStateHashSchemaZ
@@ -7843,7 +7779,7 @@ var init_causal_cell = __esm({
       if (JSON.stringify(value.before) === JSON.stringify(value.after))
         context.addIssue({ code: "custom", path: ["after"], message: "proof must change one cell" });
     }))();
-    CausalCellFailureReasonV1SchemaZ = /* @__PURE__ */ (() => z49.enum([
+    CausalCellFailureReasonV1SchemaZ = /* @__PURE__ */ (() => z48.enum([
       "busy",
       "baseline-drift",
       "control-rejected",
@@ -7858,34 +7794,34 @@ var init_causal_cell = __esm({
       "authority-lost",
       "transport-closed"
     ]))();
-    CausalCellChangedCoordinateV1SchemaZ = /* @__PURE__ */ (() => z49.object({ row: GridCoordinateSchemaZ, column: GridCoordinateSchemaZ }).strict())();
-    CausalCellStructuralDiffV1SchemaZ = /* @__PURE__ */ (() => z49.object({
-      version: z49.literal(1),
+    CausalCellChangedCoordinateV1SchemaZ = /* @__PURE__ */ (() => z48.object({ row: GridCoordinateSchemaZ, column: GridCoordinateSchemaZ }).strict())();
+    CausalCellStructuralDiffV1SchemaZ = /* @__PURE__ */ (() => z48.object({
+      version: z48.literal(1),
       baselineRevision: CanonicalRevisionSchemaZ,
       baselineStateHash: CanonicalStateHashSchemaZ,
       candidateRevision: CanonicalRevisionSchemaZ,
       candidateStateHash: CanonicalStateHashSchemaZ,
-      dimensionsChanged: z49.boolean(),
-      changedCellCount: z49.number().int().nonnegative().safe(),
-      changedRowCount: z49.number().int().nonnegative().safe(),
-      changedCoordinates: z49.array(CausalCellChangedCoordinateV1SchemaZ).max(8),
-      coordinatesTruncated: z49.boolean(),
-      changedWrappedRowCount: z49.number().int().nonnegative().safe(),
-      changedWrappedRows: z49.array(GridCoordinateSchemaZ).max(8),
-      wrappedRowsTruncated: z49.boolean(),
-      targetMatched: z49.boolean(),
-      cursorChanged: z49.boolean(),
-      modesChanged: z49.boolean(),
-      historyChanged: z49.boolean(),
-      placementsChanged: z49.boolean(),
-      bootstrapChanged: z49.boolean(),
-      semanticSnapshotMatched: z49.boolean(),
-      serializationOrderOnly: z49.boolean()
+      dimensionsChanged: z48.boolean(),
+      changedCellCount: z48.number().int().nonnegative().safe(),
+      changedRowCount: z48.number().int().nonnegative().safe(),
+      changedCoordinates: z48.array(CausalCellChangedCoordinateV1SchemaZ).max(8),
+      coordinatesTruncated: z48.boolean(),
+      changedWrappedRowCount: z48.number().int().nonnegative().safe(),
+      changedWrappedRows: z48.array(GridCoordinateSchemaZ).max(8),
+      wrappedRowsTruncated: z48.boolean(),
+      targetMatched: z48.boolean(),
+      cursorChanged: z48.boolean(),
+      modesChanged: z48.boolean(),
+      historyChanged: z48.boolean(),
+      placementsChanged: z48.boolean(),
+      bootstrapChanged: z48.boolean(),
+      semanticSnapshotMatched: z48.boolean(),
+      serializationOrderOnly: z48.boolean()
     }).strict())();
-    CausalCellFailureV1SchemaZ = /* @__PURE__ */ (() => z49.object({
-      version: z49.literal(1),
+    CausalCellFailureV1SchemaZ = /* @__PURE__ */ (() => z48.object({
+      version: z48.literal(1),
       capability: CausalCellCapabilitySchemaZ,
-      traceId: z49.uuid(),
+      traceId: z48.uuid(),
       reason: CausalCellFailureReasonV1SchemaZ,
       diagnostic: CausalCellStructuralDiffV1SchemaZ.optional()
     }).strict())();
@@ -7893,7 +7829,7 @@ var init_causal_cell = __esm({
 });
 
 // packages/contracts/src/terminal-delivery.ts
-import { z as z50 } from "zod";
+import { z as z49 } from "zod";
 var STOCK_CAPTURE_TAB_UNAVAILABLE, TERMINAL_DELIVERY_BINARY_CAPABILITY_VERSION, TERMINAL_DELIVERY_BINARY_LOCAL_CAPABILITY_VERSION, TERMINAL_DELIVERY_PROTOCOL_VERSION, TERMINAL_DELIVERY_PARTIAL_HISTORY_CAPABILITY_VERSION, TERMINAL_DELIVERY_HISTORY_TAIL_ROWS, TERMINAL_DELIVERY_PIPELINING_CAPABILITY_VERSION, TERMINAL_DELIVERY_MAX_PIPELINED, TERMINAL_DELIVERY_HISTORY_CHUNK_MAX_ROWS, TERMINAL_DELIVERY_MAX_OFFERED_VERSIONS, TERMINAL_DELIVERY_CHUNK_BYTES, TERMINAL_DELIVERY_PATCH_TO_SEED_BYTES, TERMINAL_DELIVERY_MAX_REPRESENTATION_BYTES, TerminalDeliveryEncodingSchemaZ, TerminalDeliveryOfferSchemaZ, TerminalDeliveryNegotiatedSchemaZ, TerminalDeliveryNegotiationResultSchemaZ, TERMINAL_HISTORY_EMPTY_DIGEST, TerminalDeliveryHistoryCommitmentSchemaZ, DeliveryAddressSchemaZ, TerminalDeliveryEnvelopeSchemaZ, TerminalDeliveryFaultSchemaZ, TerminalDeliveryAckSchemaZ, TerminalDeliveryNackSchemaZ, TerminalDeliveryHistoryRequestSchemaZ, TerminalDeliveryVisibilitySchemaZ, TERMINAL_DELIVERY_MAX_WARM_PANES, TERMINAL_DELIVERY_WARM_CADENCE_MS, TerminalDeliveryScrollSchemaZ, TerminalDeliveryPatchPayloadSchemaZ, TerminalSemanticDeliveryPayloadSchemaZ, TerminalSemanticHistoryPayloadSchemaZ;
 var init_terminal_delivery = __esm({
   "packages/contracts/src/terminal-delivery.ts"() {
@@ -7916,35 +7852,35 @@ var init_terminal_delivery = __esm({
     TERMINAL_DELIVERY_CHUNK_BYTES = /* @__PURE__ */ (() => 256 * 1024)();
     TERMINAL_DELIVERY_PATCH_TO_SEED_BYTES = /* @__PURE__ */ (() => 512 * 1024)();
     TERMINAL_DELIVERY_MAX_REPRESENTATION_BYTES = /* @__PURE__ */ (() => 16 * 1024 * 1024)();
-    TerminalDeliveryEncodingSchemaZ = /* @__PURE__ */ (() => z50.enum([
+    TerminalDeliveryEncodingSchemaZ = /* @__PURE__ */ (() => z49.enum([
       "semantic-compact-v1",
       "semantic-binary-v1",
       "semantic-v1",
       "ansi-diff-v1",
       "ansi-raw-v1"
     ]))();
-    TerminalDeliveryOfferSchemaZ = /* @__PURE__ */ (() => z50.object({
+    TerminalDeliveryOfferSchemaZ = /* @__PURE__ */ (() => z49.object({
       // Released daemons before 2.9.26 refuse more than nine numbers, so a client
       // offers a tenth only to a daemon whose productVersion is 2.9.26 or later.
-      protocolVersions: z50.array(z50.number().int().positive()).min(1).max(TERMINAL_DELIVERY_MAX_OFFERED_VERSIONS),
-      encodings: z50.array(TerminalDeliveryEncodingSchemaZ).min(1).max(4),
-      richPlacements: z50.boolean()
+      protocolVersions: z49.array(z49.number().int().positive()).min(1).max(TERMINAL_DELIVERY_MAX_OFFERED_VERSIONS),
+      encodings: z49.array(TerminalDeliveryEncodingSchemaZ).min(1).max(4),
+      richPlacements: z49.boolean()
     }).strict().superRefine((value, context) => {
       if (new Set(value.protocolVersions).size !== value.protocolVersions.length)
         context.addIssue({ code: "custom", message: "protocolVersions must be unique" });
       if (new Set(value.encodings).size !== value.encodings.length)
         context.addIssue({ code: "custom", message: "encodings must be unique" });
     }))();
-    TerminalDeliveryNegotiatedSchemaZ = /* @__PURE__ */ (() => z50.object({
-      protocolVersion: z50.literal(TERMINAL_DELIVERY_PROTOCOL_VERSION),
+    TerminalDeliveryNegotiatedSchemaZ = /* @__PURE__ */ (() => z49.object({
+      protocolVersion: z49.literal(TERMINAL_DELIVERY_PROTOCOL_VERSION),
       encoding: TerminalDeliveryEncodingSchemaZ,
-      fallbackEncoding: z50.literal("semantic-v1").nullable().optional(),
-      alternateScreenProjection: z50.literal("deferred-history-v1").optional(),
+      fallbackEncoding: z49.literal("semantic-v1").nullable().optional(),
+      alternateScreenProjection: z49.literal("deferred-history-v1").optional(),
       /** Capability 122: history on demand. */
-      partialHistory: z50.literal("tail-v1").optional(),
-      richPlacements: z50.boolean(),
+      partialHistory: z49.literal("tail-v1").optional(),
+      richPlacements: z49.boolean(),
       generation: SessionRuntimeGenerationSchemaZ,
-      deliveryNonce: z50.uuid()
+      deliveryNonce: z49.uuid()
     }).strict().superRefine((value, context) => {
       if (value.alternateScreenProjection && value.encoding !== "semantic-binary-v1")
         context.addIssue({ code: "custom", message: "projection requires binary semantic delivery" });
@@ -7958,11 +7894,11 @@ var init_terminal_delivery = __esm({
       if (value.richPlacements && value.encoding !== "semantic-v1" && value.encoding !== "semantic-compact-v1" && value.encoding !== "semantic-binary-v1")
         context.addIssue({ code: "custom", message: "rich placements require semantic delivery" });
     }))();
-    TerminalDeliveryNegotiationResultSchemaZ = /* @__PURE__ */ (() => z50.discriminatedUnion("accepted", [
-      z50.object({ accepted: z50.literal(true), negotiated: TerminalDeliveryNegotiatedSchemaZ }).strict(),
-      z50.object({
-        accepted: z50.literal(false),
-        reason: z50.enum([
+    TerminalDeliveryNegotiationResultSchemaZ = /* @__PURE__ */ (() => z49.discriminatedUnion("accepted", [
+      z49.object({ accepted: z49.literal(true), negotiated: TerminalDeliveryNegotiatedSchemaZ }).strict(),
+      z49.object({
+        accepted: z49.literal(false),
+        reason: z49.enum([
           "protocol-version-mismatch",
           "encoding-mismatch",
           "unsupported-capability-combination"
@@ -7970,45 +7906,45 @@ var init_terminal_delivery = __esm({
       }).strict()
     ]))();
     TERMINAL_HISTORY_EMPTY_DIGEST = /* @__PURE__ */ (() => "0000000000000000")();
-    TerminalDeliveryHistoryCommitmentSchemaZ = /* @__PURE__ */ (() => z50.object({
-      rows: z50.number().int().nonnegative().max(1e6),
-      digest: z50.string().regex(/^[0-9a-f]{16}$/u)
+    TerminalDeliveryHistoryCommitmentSchemaZ = /* @__PURE__ */ (() => z49.object({
+      rows: z49.number().int().nonnegative().max(1e6),
+      digest: z49.string().regex(/^[0-9a-f]{16}$/u)
     }).strict().refine(
       (value) => value.rows > 0 || value.digest === TERMINAL_HISTORY_EMPTY_DIGEST,
       "an empty commitment has the empty digest"
     ))();
-    DeliveryAddressSchemaZ = /* @__PURE__ */ (() => z50.object({
+    DeliveryAddressSchemaZ = /* @__PURE__ */ (() => z49.object({
       workspaceName: WorkspaceIdSchemaZ,
       semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ,
       generation: SessionRuntimeGenerationSchemaZ,
-      incarnation: z50.string().min(1).max(256),
-      deliveryNonce: z50.uuid()
+      incarnation: z49.string().min(1).max(256),
+      deliveryNonce: z49.uuid()
     }))();
     TerminalDeliveryEnvelopeSchemaZ = /* @__PURE__ */ (() => DeliveryAddressSchemaZ.extend({
-      type: z50.literal("terminal.delivery"),
-      transactionId: z50.uuid(),
+      type: z49.literal("terminal.delivery"),
+      transactionId: z49.uuid(),
       /**
        * Optional diagnostics-only controlled next-output probe id. It never grants
        * authority, is absent while tracing is disabled, and must not be interpreted
        * as general causality: unrelated external tmux output may consume the probe.
        */
-      performanceTraceId: z50.uuid().optional(),
+      performanceTraceId: z49.uuid().optional(),
       /** Finalized diagnostic proof for this exact canonical revision/hash. */
       causalCellProof: CausalCellProofV1SchemaZ.optional(),
-      protocolVersion: z50.literal(TERMINAL_DELIVERY_PROTOCOL_VERSION),
+      protocolVersion: z49.literal(TERMINAL_DELIVERY_PROTOCOL_VERSION),
       encoding: TerminalDeliveryEncodingSchemaZ,
-      frame: z50.enum(["seed", "patch", "tombstone", "history"]),
-      baseRevision: z50.number().int().min(-1).nullable(),
-      canonicalRevision: z50.number().int().nonnegative(),
-      canonicalStateHash: z50.string().regex(/^[0-9a-f]{16}$/u),
-      representationHash: z50.string().regex(/^[0-9a-f]{16}$/u),
-      representationBytes: z50.number().int().nonnegative().max(TERMINAL_DELIVERY_MAX_REPRESENTATION_BYTES),
-      chunkCount: z50.number().int().positive().max(256),
-      canonicalEquivalent: z50.boolean(),
-      history: z50.enum(["complete", "partial", "truncated", "not-applicable"]),
+      frame: z49.enum(["seed", "patch", "tombstone", "history"]),
+      baseRevision: z49.number().int().min(-1).nullable(),
+      canonicalRevision: z49.number().int().nonnegative(),
+      canonicalStateHash: z49.string().regex(/^[0-9a-f]{16}$/u),
+      representationHash: z49.string().regex(/^[0-9a-f]{16}$/u),
+      representationBytes: z49.number().int().nonnegative().max(TERMINAL_DELIVERY_MAX_REPRESENTATION_BYTES),
+      chunkCount: z49.number().int().positive().max(256),
+      canonicalEquivalent: z49.boolean(),
+      history: z49.enum(["complete", "partial", "truncated", "not-applicable"]),
       /** Capability 122: the history rows the client does not hold, oldest first. */
       historyUnloaded: TerminalDeliveryHistoryCommitmentSchemaZ.optional(),
-      richPlacements: z50.boolean()
+      richPlacements: z49.boolean()
     }).strict().superRefine((value, context) => {
       const semantic = value.encoding === "semantic-v1" || value.encoding === "semantic-compact-v1" || value.encoding === "semantic-binary-v1";
       const expectedChunks = Math.max(
@@ -8057,23 +7993,23 @@ var init_terminal_delivery = __esm({
       if (!semantic && value.richPlacements)
         context.addIssue({ code: "custom", message: "ANSI cannot carry rich placements" });
     }))();
-    TerminalDeliveryFaultSchemaZ = /* @__PURE__ */ (() => z50.object({
-      type: z50.literal("terminal.delivery.fault"),
-      reason: z50.enum(["state-too-large", "source-closed", "protocol-violation"]),
-      message: z50.string().min(1).max(1024),
-      deliveryNonce: z50.uuid()
+    TerminalDeliveryFaultSchemaZ = /* @__PURE__ */ (() => z49.object({
+      type: z49.literal("terminal.delivery.fault"),
+      reason: z49.enum(["state-too-large", "source-closed", "protocol-violation"]),
+      message: z49.string().min(1).max(1024),
+      deliveryNonce: z49.uuid()
     }).strict())();
     TerminalDeliveryAckSchemaZ = /* @__PURE__ */ (() => DeliveryAddressSchemaZ.extend({
-      type: z50.literal("terminal.delivery.ack"),
-      transactionId: z50.uuid(),
-      canonicalRevision: z50.number().int().nonnegative(),
-      canonicalStateHash: z50.string().regex(/^[0-9a-f]{16}$/u),
-      representationHash: z50.string().regex(/^[0-9a-f]{16}$/u)
+      type: z49.literal("terminal.delivery.ack"),
+      transactionId: z49.uuid(),
+      canonicalRevision: z49.number().int().nonnegative(),
+      canonicalStateHash: z49.string().regex(/^[0-9a-f]{16}$/u),
+      representationHash: z49.string().regex(/^[0-9a-f]{16}$/u)
     }).strict())();
     TerminalDeliveryNackSchemaZ = /* @__PURE__ */ (() => DeliveryAddressSchemaZ.extend({
-      type: z50.literal("terminal.delivery.nack"),
-      transactionId: z50.uuid().nullable(),
-      reason: z50.enum([
+      type: z49.literal("terminal.delivery.nack"),
+      transactionId: z49.uuid().nullable(),
+      reason: z49.enum([
         "gap",
         "hash-mismatch",
         "decode-failed",
@@ -8081,15 +8017,15 @@ var init_terminal_delivery = __esm({
         "stale-generation",
         "protocol-violation"
       ]),
-      appliedRevision: z50.number().int().min(-1)
+      appliedRevision: z49.number().int().min(-1)
     }).strict())();
     TerminalDeliveryHistoryRequestSchemaZ = /* @__PURE__ */ (() => DeliveryAddressSchemaZ.extend({
-      type: z50.literal("terminal.delivery.history-request"),
-      canonicalRevision: z50.number().int().nonnegative(),
-      unloadedRows: z50.number().int().nonnegative().max(1e6),
-      maxRows: z50.number().int().min(1).max(TERMINAL_DELIVERY_HISTORY_CHUNK_MAX_ROWS)
+      type: z49.literal("terminal.delivery.history-request"),
+      canonicalRevision: z49.number().int().nonnegative(),
+      unloadedRows: z49.number().int().nonnegative().max(1e6),
+      maxRows: z49.number().int().min(1).max(TERMINAL_DELIVERY_HISTORY_CHUNK_MAX_ROWS)
     }).strict())();
-    TerminalDeliveryVisibilitySchemaZ = /* @__PURE__ */ (() => z50.enum([
+    TerminalDeliveryVisibilitySchemaZ = /* @__PURE__ */ (() => z49.enum([
       "visible",
       "background",
       "hidden",
@@ -8097,9 +8033,9 @@ var init_terminal_delivery = __esm({
     ]))();
     TERMINAL_DELIVERY_MAX_WARM_PANES = /* @__PURE__ */ (() => 4)();
     TERMINAL_DELIVERY_WARM_CADENCE_MS = /* @__PURE__ */ (() => 250)();
-    TerminalDeliveryScrollSchemaZ = /* @__PURE__ */ (() => z50.object({
-      up: z50.number().int().min(1).max(4095),
-      intoHistory: z50.boolean()
+    TerminalDeliveryScrollSchemaZ = /* @__PURE__ */ (() => z49.object({
+      up: z49.number().int().min(1).max(4095),
+      intoHistory: z49.boolean()
     }).strict())();
     TerminalDeliveryPatchPayloadSchemaZ = /* @__PURE__ */ (() => TerminalReplicaPatchPayloadSchemaZ.extend({
       scroll: TerminalDeliveryScrollSchemaZ.optional()
@@ -8107,35 +8043,35 @@ var init_terminal_delivery = __esm({
       (patch) => !patch.scroll || !patch.dimensions && !patch.history,
       "a scroll keeps the size and the history base"
     ))();
-    TerminalSemanticDeliveryPayloadSchemaZ = /* @__PURE__ */ (() => z50.discriminatedUnion("frame", [
-      z50.object({
-        frame: z50.literal("seed"),
-        revision: z50.number().int().nonnegative(),
+    TerminalSemanticDeliveryPayloadSchemaZ = /* @__PURE__ */ (() => z49.discriminatedUnion("frame", [
+      z49.object({
+        frame: z49.literal("seed"),
+        revision: z49.number().int().nonnegative(),
         snapshot: TerminalReplicaSnapshotSchemaZ
       }).strict(),
-      z50.object({
-        frame: z50.literal("patch"),
-        baseRevision: z50.number().int().nonnegative(),
-        revision: z50.number().int().nonnegative(),
+      z49.object({
+        frame: z49.literal("patch"),
+        baseRevision: z49.number().int().nonnegative(),
+        revision: z49.number().int().nonnegative(),
         patch: TerminalDeliveryPatchPayloadSchemaZ
       }).strict().refine((value) => value.revision > value.baseRevision, "patch revision must advance"),
-      z50.object({
-        frame: z50.literal("tombstone"),
-        baseRevision: z50.number().int().nonnegative(),
-        revision: z50.number().int().nonnegative(),
+      z49.object({
+        frame: z49.literal("tombstone"),
+        baseRevision: z49.number().int().nonnegative(),
+        revision: z49.number().int().nonnegative(),
         tombstone: TerminalReplicaTombstonePayloadSchemaZ
       }).strict().refine((value) => value.revision > value.baseRevision, "tombstone revision must advance")
     ]))();
-    TerminalSemanticHistoryPayloadSchemaZ = /* @__PURE__ */ (() => z50.object({
-      frame: z50.literal("history"),
-      revision: z50.number().int().nonnegative(),
-      rows: z50.array(TerminalReplicaRowSchemaZ).min(1).max(TERMINAL_DELIVERY_HISTORY_CHUNK_MAX_ROWS)
+    TerminalSemanticHistoryPayloadSchemaZ = /* @__PURE__ */ (() => z49.object({
+      frame: z49.literal("history"),
+      revision: z49.number().int().nonnegative(),
+      rows: z49.array(TerminalReplicaRowSchemaZ).min(1).max(TERMINAL_DELIVERY_HISTORY_CHUNK_MAX_ROWS)
     }).strict())();
   }
 });
 
 // packages/contracts/src/terminal-projection.ts
-import { z as z51 } from "zod";
+import { z as z50 } from "zod";
 var TERMINAL_PROJECTION_CAPABILITY_VERSION, TERMINAL_PROJECTION_LOCAL_CAPABILITY_VERSION, Hash, Revision, TerminalDeferredHistorySchemaZ, ProjectionModes, TerminalProjectionSnapshotSchemaZ, TerminalProjectionPatchSchemaZ, TerminalProjectionPayloadSchemaZ, Address, Proof, TerminalProjectionEnvelopeSchemaZ, TerminalProjectionReceiptSchemaZ, TerminalProjectionMaterializeSchemaZ;
 var init_terminal_projection = __esm({
   "packages/contracts/src/terminal-projection.ts"() {
@@ -8147,17 +8083,17 @@ var init_terminal_projection = __esm({
     init_terminal_delivery();
     TERMINAL_PROJECTION_CAPABILITY_VERSION = /* @__PURE__ */ (() => 111)();
     TERMINAL_PROJECTION_LOCAL_CAPABILITY_VERSION = /* @__PURE__ */ (() => 112)();
-    Hash = /* @__PURE__ */ (() => z51.string().regex(/^[0-9a-f]{16}$/u))();
-    Revision = /* @__PURE__ */ (() => z51.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER))();
-    TerminalDeferredHistorySchemaZ = /* @__PURE__ */ (() => z51.object({ rows: z51.number().int().min(0).max(1e4), digest: Hash }).strict())();
+    Hash = /* @__PURE__ */ (() => z50.string().regex(/^[0-9a-f]{16}$/u))();
+    Revision = /* @__PURE__ */ (() => z50.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER))();
+    TerminalDeferredHistorySchemaZ = /* @__PURE__ */ (() => z50.object({ rows: z50.number().int().min(0).max(1e4), digest: Hash }).strict())();
     ProjectionModes = /* @__PURE__ */ (() => TerminalReplicaSnapshotSchemaZ.shape.modes.extend({
-      alternateScreen: z51.literal(true)
+      alternateScreen: z50.literal(true)
     }))();
     TerminalProjectionSnapshotSchemaZ = /* @__PURE__ */ (() => TerminalReplicaSnapshotSchemaZ.omit({
       history: true
     }).extend({
-      cols: z51.number().int().min(1).max(4096),
-      rows: z51.number().int().min(1).max(4096),
+      cols: z50.number().int().min(1).max(4096),
+      rows: z50.number().int().min(1).max(4096),
       grid: TerminalReplicaSnapshotSchemaZ.shape.grid.max(4096),
       modes: ProjectionModes,
       placements: TerminalReplicaSnapshotSchemaZ.shape.placements.max(4096),
@@ -8173,25 +8109,25 @@ var init_terminal_projection = __esm({
       historyDelta: true
     }).extend({
       modes: ProjectionModes.optional(),
-      dimensions: z51.object({ cols: z51.number().int().min(1).max(4096), rows: z51.number().int().min(1).max(4096) }).strict().optional(),
+      dimensions: z50.object({ cols: z50.number().int().min(1).max(4096), rows: z50.number().int().min(1).max(4096) }).strict().optional(),
       placements: TerminalReplicaSnapshotSchemaZ.shape.placements.max(4096).optional(),
       deferredHistory: TerminalDeferredHistorySchemaZ,
       rows: TerminalReplicaPatchPayloadSchemaZ.shape.rows.max(4096)
     }).strict())();
-    TerminalProjectionPayloadSchemaZ = /* @__PURE__ */ (() => z51.discriminatedUnion("frame", [
-      z51.object({
-        frame: z51.literal("seed"),
+    TerminalProjectionPayloadSchemaZ = /* @__PURE__ */ (() => z50.discriminatedUnion("frame", [
+      z50.object({
+        frame: z50.literal("seed"),
         revision: Revision,
         projection: TerminalProjectionSnapshotSchemaZ
       }).strict(),
-      z51.object({
-        frame: z51.literal("patch"),
+      z50.object({
+        frame: z50.literal("patch"),
         baseRevision: Revision,
         revision: Revision,
         patch: TerminalProjectionPatchSchemaZ
       }).strict(),
-      z51.object({
-        frame: z51.literal("tombstone"),
+      z50.object({
+        frame: z50.literal("tombstone"),
         baseRevision: Revision,
         revision: Revision,
         tombstone: TerminalReplicaTombstonePayloadSchemaZ
@@ -8200,15 +8136,15 @@ var init_terminal_projection = __esm({
       if (value.frame !== "seed" && value.revision <= value.baseRevision)
         ctx.addIssue({ code: "custom", message: "Projection revision must advance" });
     }))();
-    Address = /* @__PURE__ */ (() => z51.object({
+    Address = /* @__PURE__ */ (() => z50.object({
       workspaceName: WorkspaceIdSchemaZ,
       semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ,
       generation: SessionRuntimeGenerationSchemaZ,
-      incarnation: z51.string().min(1).max(256),
-      deliveryNonce: z51.uuid()
+      incarnation: z50.string().min(1).max(256),
+      deliveryNonce: z50.uuid()
     }))();
     Proof = /* @__PURE__ */ (() => Address.extend({
-      transactionId: z51.uuid(),
+      transactionId: z50.uuid(),
       /** Source canonical root/revision; receipt does not assert history materialization. */
       canonicalRevision: Revision,
       canonicalStateHash: Hash,
@@ -8216,17 +8152,17 @@ var init_terminal_projection = __esm({
       representationHash: Hash
     }))();
     TerminalProjectionEnvelopeSchemaZ = /* @__PURE__ */ (() => Proof.extend({
-      type: z51.literal("terminal.projection"),
-      performanceTraceId: z51.uuid().optional(),
-      protocolVersion: z51.literal(1),
-      encoding: z51.literal("alternate-projection-binary-v1"),
-      frame: z51.enum(["seed", "patch", "tombstone"]),
+      type: z50.literal("terminal.projection"),
+      performanceTraceId: z50.uuid().optional(),
+      protocolVersion: z50.literal(1),
+      encoding: z50.literal("alternate-projection-binary-v1"),
+      frame: z50.enum(["seed", "patch", "tombstone"]),
       baseRevision: Revision.nullable(),
-      representationBytes: z51.number().int().min(1).max(TERMINAL_DELIVERY_MAX_REPRESENTATION_BYTES),
-      chunkCount: z51.number().int().min(1).max(256),
-      canonicalEquivalent: z51.literal(false),
-      history: z51.literal("deferred"),
-      richPlacements: z51.boolean()
+      representationBytes: z50.number().int().min(1).max(TERMINAL_DELIVERY_MAX_REPRESENTATION_BYTES),
+      chunkCount: z50.number().int().min(1).max(256),
+      canonicalEquivalent: z50.literal(false),
+      history: z50.literal("deferred"),
+      richPlacements: z50.boolean()
     }).strict().superRefine((value, ctx) => {
       if (value.chunkCount !== Math.ceil(value.representationBytes / TERMINAL_DELIVERY_CHUNK_BYTES))
         ctx.addIssue({ code: "custom", message: "Projection chunk count mismatch" });
@@ -8234,11 +8170,11 @@ var init_terminal_projection = __esm({
         ctx.addIssue({ code: "custom", message: "Projection base revision mismatch" });
     }))();
     TerminalProjectionReceiptSchemaZ = /* @__PURE__ */ (() => Proof.extend({
-      type: z51.literal("terminal.projection.receipt")
+      type: z50.literal("terminal.projection.receipt")
     }).strict())();
     TerminalProjectionMaterializeSchemaZ = /* @__PURE__ */ (() => Address.extend({
-      type: z51.literal("terminal.projection.materialize"),
-      requestId: z51.uuid(),
+      type: z50.literal("terminal.projection.materialize"),
+      requestId: z50.uuid(),
       canonicalRevision: Revision,
       projectionStateHash: Hash
     }).strict())();
@@ -8269,7 +8205,7 @@ __export(tmux_server_scope_exports, {
   tmuxServerPaneStreamPath: () => tmuxServerPaneStreamPath,
   tmuxServerScopedResourceKey: () => tmuxServerScopedResourceKey
 });
-import { z as z52 } from "zod";
+import { z as z51 } from "zod";
 function resolveTmuxServerScope(registrations, requested) {
   const candidates = requested ? registrations.filter((entry) => entry.serverId === requested.serverId) : registrations;
   if (candidates.length === 0) return { status: "not-found" };
@@ -8291,8 +8227,8 @@ function tmuxServerPaneStreamPath(scope2) {
   const parsed = TmuxServerScopeSchemaZ.parse(scope2);
   return `/v2/tmux-servers/${parsed.serverId}/${parsed.generation}/pane-streams/redeem`;
 }
-function isTmuxServerPaneStreamPath(path2) {
-  const match = /^\/v2\/tmux-servers\/([^/]+)\/([^/]+)\/pane-streams\/redeem$/u.exec(path2);
+function isTmuxServerPaneStreamPath(path) {
+  const match = /^\/v2\/tmux-servers\/([^/]+)\/([^/]+)\/pane-streams\/redeem$/u.exec(path);
   if (!match) return false;
   return TmuxServerScopeSchemaZ.safeParse({ serverId: match[1], generation: match[2] }).success;
 }
@@ -8310,25 +8246,25 @@ var init_tmux_server_scope = __esm({
     init_owner_scope_identity();
     descriptorShape = /* @__PURE__ */ (() => ({
       serverId: TmuxServerIdSchemaZ,
-      label: z52.string().trim().min(1).max(160).refine(
+      label: z51.string().trim().min(1).max(160).refine(
         (value) => [...value].every(
           (character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127
         ),
         "server label contains control characters"
       )
     }))();
-    TmuxServerDescriptorSchemaZ = /* @__PURE__ */ (() => z52.discriminatedUnion("state", [
-      z52.object({
+    TmuxServerDescriptorSchemaZ = /* @__PURE__ */ (() => z51.discriminatedUnion("state", [
+      z51.object({
         ...descriptorShape,
-        state: z52.literal("online"),
+        state: z51.literal("online"),
         generation: TmuxServerGenerationSchemaZ
       }).strict(),
-      z52.object({ ...descriptorShape, state: z52.literal("offline"), generation: z52.null() }).strict()
+      z51.object({ ...descriptorShape, state: z51.literal("offline"), generation: z51.null() }).strict()
     ]))();
     TMUX_SERVERS_API_PATH = /* @__PURE__ */ (() => "/api/v1/tmux-servers")();
-    TmuxServersResourceSchemaZ = /* @__PURE__ */ (() => z52.object({
-      version: z52.literal(1),
-      servers: z52.array(TmuxServerDescriptorSchemaZ)
+    TmuxServersResourceSchemaZ = /* @__PURE__ */ (() => z51.object({
+      version: z51.literal(1),
+      servers: z51.array(TmuxServerDescriptorSchemaZ)
     }).strict().superRefine((resource3, context) => {
       const seen = /* @__PURE__ */ new Set();
       for (const [index, server] of resource3.servers.entries()) {
@@ -8341,7 +8277,7 @@ var init_tmux_server_scope = __esm({
         seen.add(server.serverId);
       }
     }))();
-    TmuxServerSessionTargetSchemaZ = /* @__PURE__ */ (() => z52.object({
+    TmuxServerSessionTargetSchemaZ = /* @__PURE__ */ (() => z51.object({
       server: TmuxServerScopeSchemaZ,
       liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ
     }).strict())();
@@ -8351,20 +8287,20 @@ var init_tmux_server_scope = __esm({
     TmuxServerPaneTargetSchemaZ = /* @__PURE__ */ (() => TmuxServerSessionTargetSchemaZ.extend({
       semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ
     }))();
-    TmuxServerSessionsResourceSchemaZ = /* @__PURE__ */ (() => z52.object({
-      version: z52.literal(1),
+    TmuxServerSessionsResourceSchemaZ = /* @__PURE__ */ (() => z51.object({
+      version: z51.literal(1),
       server: TmuxServerScopeSchemaZ,
-      sessions: z52.array(
-        z52.object({
+      sessions: z51.array(
+        z51.object({
           liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ,
-          sessionName: z52.string().min(1).max(160),
-          workspaceName: z52.string().min(1).max(160).nullable(),
-          paneCount: z52.number().int().nonnegative()
+          sessionName: z51.string().min(1).max(160),
+          workspaceName: z51.string().min(1).max(160).nullable(),
+          paneCount: z51.number().int().nonnegative()
         }).strict()
       )
     }).strict())();
     TMUX_SERVER_SESSION_FAVICON_MAX_BYTES = /* @__PURE__ */ (() => 32768)();
-    TmuxServerSessionFaviconMimeSchemaZ = /* @__PURE__ */ (() => z52.enum([
+    TmuxServerSessionFaviconMimeSchemaZ = /* @__PURE__ */ (() => z51.enum([
       "image/png",
       "image/svg+xml",
       "image/x-icon",
@@ -8372,50 +8308,50 @@ var init_tmux_server_scope = __esm({
       "image/webp",
       "image/gif"
     ]))();
-    TmuxServerSessionFaviconSchemaZ = /* @__PURE__ */ (() => z52.object({
+    TmuxServerSessionFaviconSchemaZ = /* @__PURE__ */ (() => z51.object({
       mime: TmuxServerSessionFaviconMimeSchemaZ,
-      data: z52.string().regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u).refine(
+      data: z51.string().regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u).refine(
         (data) => base64DecodedLength(data) <= TMUX_SERVER_SESSION_FAVICON_MAX_BYTES,
         "favicon exceeds 32 KiB"
       )
     }).strict())();
-    TmuxServerSessionsResourceV2SchemaZ = /* @__PURE__ */ (() => z52.object({
-      version: z52.literal(2),
+    TmuxServerSessionsResourceV2SchemaZ = /* @__PURE__ */ (() => z51.object({
+      version: z51.literal(2),
       server: TmuxServerScopeSchemaZ,
-      sessions: z52.array(
-        z52.object({
+      sessions: z51.array(
+        z51.object({
           liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ,
-          sessionName: z52.string().min(1).max(160),
-          workspaceName: z52.string().min(1).max(160).nullable(),
-          paneCount: z52.number().int().nonnegative(),
-          windowCount: z52.number().int().min(1),
-          lastActivity: z52.number().int().nonnegative().nullable(),
+          sessionName: z51.string().min(1).max(160),
+          workspaceName: z51.string().min(1).max(160).nullable(),
+          paneCount: z51.number().int().nonnegative(),
+          windowCount: z51.number().int().min(1),
+          lastActivity: z51.number().int().nonnegative().nullable(),
           favicon: TmuxServerSessionFaviconSchemaZ.nullable()
         }).strict()
       )
     }).strict())();
-    TmuxServerSessionsResourceV3SchemaZ = /* @__PURE__ */ (() => z52.object({
-      version: z52.literal(3),
+    TmuxServerSessionsResourceV3SchemaZ = /* @__PURE__ */ (() => z51.object({
+      version: z51.literal(3),
       server: TmuxServerScopeSchemaZ,
-      sessions: z52.array(
-        TmuxServerSessionsResourceV2SchemaZ.shape.sessions.element.extend({ largestWindowPaneCount: z52.number().int().min(1) }).strict()
+      sessions: z51.array(
+        TmuxServerSessionsResourceV2SchemaZ.shape.sessions.element.extend({ largestWindowPaneCount: z51.number().int().min(1) }).strict()
       )
     }).strict())();
-    TmuxServerRegistrationRequestSchemaZ = /* @__PURE__ */ (() => z52.object({
+    TmuxServerRegistrationRequestSchemaZ = /* @__PURE__ */ (() => z51.object({
       label: descriptorShape.label.max(128),
-      selector: z52.discriminatedUnion("kind", [
-        z52.object({
-          kind: z52.literal("path"),
-          path: z52.string().min(1).max(4096).refine((path2) => path2.startsWith("/") && !/[\0\r\n]/u.test(path2))
+      selector: z51.discriminatedUnion("kind", [
+        z51.object({
+          kind: z51.literal("path"),
+          path: z51.string().min(1).max(4096).refine((path) => path.startsWith("/") && !/[\0\r\n]/u.test(path))
         }).strict(),
-        z52.object({ kind: z52.literal("name"), name: z52.string().regex(/^[A-Za-z0-9_.-]{1,128}$/u) }).strict()
+        z51.object({ kind: z51.literal("name"), name: z51.string().regex(/^[A-Za-z0-9_.-]{1,128}$/u) }).strict()
       ])
     }).strict())();
   }
 });
 
 // packages/contracts/src/terminal-graphics.ts
-import { z as z53 } from "zod";
+import { z as z52 } from "zod";
 function encodeTerminalGraphicsBinary(header, bytes2) {
   const parsed = TerminalGraphicsBinaryHeaderSchemaZ.parse(header);
   const json3 = new TextEncoder().encode(JSON.stringify(parsed));
@@ -8447,29 +8383,29 @@ var init_terminal_graphics = __esm({
     TERMINAL_GRAPHICS_MAX_IMAGES = /* @__PURE__ */ (() => 256)();
     TERMINAL_GRAPHICS_MAX_PLACEMENTS = /* @__PURE__ */ (() => 256)();
     TERMINAL_GRAPHICS_MAX_REQUEST_DIGESTS = /* @__PURE__ */ (() => 64)();
-    TerminalGraphicsDigestSchemaZ = /* @__PURE__ */ (() => z53.string().regex(/^[0-9a-f]{32}$/u))();
-    TerminalGraphicsFormatSchemaZ = /* @__PURE__ */ (() => z53.enum([
+    TerminalGraphicsDigestSchemaZ = /* @__PURE__ */ (() => z52.string().regex(/^[0-9a-f]{32}$/u))();
+    TerminalGraphicsFormatSchemaZ = /* @__PURE__ */ (() => z52.enum([
       "png",
       "rgba",
       "rgb",
       "rgba-zlib",
       "rgb-zlib"
     ]))();
-    Dimension = /* @__PURE__ */ (() => z53.number().int().min(1).max(1e4))();
-    Cells = /* @__PURE__ */ (() => z53.number().int().min(1).max(1e3))();
-    CellIndex = /* @__PURE__ */ (() => z53.number().int().min(0).max(1e3))();
-    TerminalGraphicsImageSchemaZ = /* @__PURE__ */ (() => z53.object({
+    Dimension = /* @__PURE__ */ (() => z52.number().int().min(1).max(1e4))();
+    Cells = /* @__PURE__ */ (() => z52.number().int().min(1).max(1e3))();
+    CellIndex = /* @__PURE__ */ (() => z52.number().int().min(0).max(1e3))();
+    TerminalGraphicsImageSchemaZ = /* @__PURE__ */ (() => z52.object({
       /** Program-chosen kitty image id (placeholder cells encode it in colour). */
-      imageId: z53.number().int().min(0).max(4294967295),
+      imageId: z52.number().int().min(0).max(4294967295),
       digest: TerminalGraphicsDigestSchemaZ,
       format: TerminalGraphicsFormatSchemaZ,
       width: Dimension,
       height: Dimension,
-      bytes: z53.number().int().min(1).max(TERMINAL_GRAPHICS_MAX_IMAGE_BYTES),
+      bytes: z52.number().int().min(1).max(TERMINAL_GRAPHICS_MAX_IMAGE_BYTES),
       /** The `U=1` virtual placement's cell grid, when placeholders may show it. */
-      placeholder: z53.object({ columns: Cells, rows: Cells }).strict().nullable()
+      placeholder: z52.object({ columns: Cells, rows: Cells }).strict().nullable()
     }).strict())();
-    TerminalGraphicsPlacementSchemaZ = /* @__PURE__ */ (() => z53.object({
+    TerminalGraphicsPlacementSchemaZ = /* @__PURE__ */ (() => z52.object({
       digest: TerminalGraphicsDigestSchemaZ,
       row: CellIndex,
       column: CellIndex,
@@ -8480,27 +8416,27 @@ var init_terminal_graphics = __esm({
       totalRows: Cells,
       totalColumns: Cells
     }).strict())();
-    TerminalGraphicsStateSchemaZ = /* @__PURE__ */ (() => z53.object({
-      revision: z53.number().int().nonnegative(),
-      images: z53.array(TerminalGraphicsImageSchemaZ).max(TERMINAL_GRAPHICS_MAX_IMAGES),
-      placements: z53.array(TerminalGraphicsPlacementSchemaZ).max(TERMINAL_GRAPHICS_MAX_PLACEMENTS),
+    TerminalGraphicsStateSchemaZ = /* @__PURE__ */ (() => z52.object({
+      revision: z52.number().int().nonnegative(),
+      images: z52.array(TerminalGraphicsImageSchemaZ).max(TERMINAL_GRAPHICS_MAX_IMAGES),
+      placements: z52.array(TerminalGraphicsPlacementSchemaZ).max(TERMINAL_GRAPHICS_MAX_PLACEMENTS),
       /** The daemon accepts `terminal-cell-pixels` (only sent to renderers offering 103). */
-      cellPixels: z53.literal(true).optional(),
-      preciseCellPixels: z53.literal(true).optional(),
-      binaryBlobs: z53.literal(true).optional(),
-      compressedBlobs: z53.literal(true).optional(),
-      localFiles: z53.literal(true).optional()
+      cellPixels: z52.literal(true).optional(),
+      preciseCellPixels: z52.literal(true).optional(),
+      binaryBlobs: z52.literal(true).optional(),
+      compressedBlobs: z52.literal(true).optional(),
+      localFiles: z52.literal(true).optional()
     }).strict())();
-    TerminalGraphicsBlobSchemaZ = /* @__PURE__ */ (() => z53.object({
+    TerminalGraphicsBlobSchemaZ = /* @__PURE__ */ (() => z52.object({
       digest: TerminalGraphicsDigestSchemaZ,
       format: TerminalGraphicsFormatSchemaZ,
       width: Dimension,
       height: Dimension,
-      total: z53.number().int().min(1).max(TERMINAL_GRAPHICS_MAX_IMAGE_BYTES),
-      offset: z53.number().int().nonnegative().max(TERMINAL_GRAPHICS_MAX_IMAGE_BYTES)
+      total: z52.number().int().min(1).max(TERMINAL_GRAPHICS_MAX_IMAGE_BYTES),
+      offset: z52.number().int().nonnegative().max(TERMINAL_GRAPHICS_MAX_IMAGE_BYTES)
     }).strict())();
     TERMINAL_GRAPHICS_BINARY_HEADER_BYTES = /* @__PURE__ */ (() => 4096)();
-    TerminalGraphicsBinaryHeaderSchemaZ = /* @__PURE__ */ (() => z53.object({
+    TerminalGraphicsBinaryHeaderSchemaZ = /* @__PURE__ */ (() => z52.object({
       pane: TerminalAttachmentSemanticPaneIdSchemaZ,
       blob: TerminalGraphicsBlobSchemaZ
     }).strict())();
@@ -8508,7 +8444,7 @@ var init_terminal_graphics = __esm({
 });
 
 // packages/contracts/src/pane-stream.ts
-import { z as z54 } from "zod";
+import { z as z53 } from "zod";
 function paneHeldCloseReason(hold) {
   return `pane-held:${Math.max(1, Math.ceil(hold.retryInMs))}:${hold.why}`;
 }
@@ -8533,9 +8469,9 @@ var init_pane_stream = __esm({
     init_workspace_multiplexer();
     init_window_links();
     PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1 = /* @__PURE__ */ (() => "clock-bounds-v1")();
-    PaneStreamDiagnosticCapabilitySchemaZ = /* @__PURE__ */ (() => z54.union([
+    PaneStreamDiagnosticCapabilitySchemaZ = /* @__PURE__ */ (() => z53.union([
       CausalCellCapabilitySchemaZ,
-      z54.literal(PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1)
+      z53.literal(PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1)
     ]))();
     PANE_STREAM_PROTOCOL_VERSION = /* @__PURE__ */ (() => 2)();
     PANE_STREAM_ISSUE_PATH = /* @__PURE__ */ (() => "/api/v2/terminal/pane-streams/issue")();
@@ -8553,19 +8489,19 @@ var init_pane_stream = __esm({
     PANE_STREAM_MAX_INPUT_SEQUENCE = /* @__PURE__ */ (() => 4294967295)();
     PaneStreamSemanticPaneIdSchemaZ = /* @__PURE__ */ (() => TerminalAttachmentSemanticPaneIdSchemaZ)();
     PaneStreamViewerModeSchemaZ = /* @__PURE__ */ (() => TerminalAttachmentViewerModeSchemaZ)();
-    PaneSetSchemaZ = /* @__PURE__ */ (() => z54.array(PaneStreamSemanticPaneIdSchemaZ).min(1).max(PANE_STREAM_MAX_PANES).refine((panes) => new Set(panes).size === panes.length, "pane set must not repeat a pane"))();
-    PaneStreamResumeCursorSchemaZ = /* @__PURE__ */ (() => z54.object({
+    PaneSetSchemaZ = /* @__PURE__ */ (() => z53.array(PaneStreamSemanticPaneIdSchemaZ).min(1).max(PANE_STREAM_MAX_PANES).refine((panes) => new Set(panes).size === panes.length, "pane set must not repeat a pane"))();
+    PaneStreamResumeCursorSchemaZ = /* @__PURE__ */ (() => z53.object({
       pane: PaneStreamSemanticPaneIdSchemaZ,
       deliveryNonce: TerminalDeliveryAckSchemaZ.shape.deliveryNonce,
       incarnation: TerminalDeliveryAckSchemaZ.shape.incarnation,
       revision: TerminalDeliveryAckSchemaZ.shape.canonicalRevision,
       hash: TerminalDeliveryAckSchemaZ.shape.canonicalStateHash
     }).strict())();
-    PaneStreamManyPaneSelectionSchemaZ = /* @__PURE__ */ (() => z54.object({
-      visible: z54.array(PaneStreamSemanticPaneIdSchemaZ).max(PANE_STREAM_MAX_PANES).optional(),
-      warm: z54.array(PaneStreamSemanticPaneIdSchemaZ).max(TERMINAL_DELIVERY_MAX_WARM_PANES),
+    PaneStreamManyPaneSelectionSchemaZ = /* @__PURE__ */ (() => z53.object({
+      visible: z53.array(PaneStreamSemanticPaneIdSchemaZ).max(PANE_STREAM_MAX_PANES).optional(),
+      warm: z53.array(PaneStreamSemanticPaneIdSchemaZ).max(TERMINAL_DELIVERY_MAX_WARM_PANES),
       /** #978: per-pane cursors from the client's previous stream to this daemon. */
-      resume: z54.array(PaneStreamResumeCursorSchemaZ).max(PANE_STREAM_MAX_PANES).optional()
+      resume: z53.array(PaneStreamResumeCursorSchemaZ).max(PANE_STREAM_MAX_PANES).optional()
     }).strict().superRefine((value, context) => {
       const visible = value.visible ?? [];
       if (new Set(visible).size !== visible.length || new Set(value.warm).size !== value.warm.length || value.warm.some((pane) => visible.includes(pane)))
@@ -8577,8 +8513,8 @@ var init_pane_stream = __esm({
       if (new Set(resumed).size !== resumed.length)
         context.addIssue({ code: "custom", message: "resume cursors must not repeat a pane" });
     }))();
-    PaneStreamLeaseRequestSchemaZ = /* @__PURE__ */ (() => z54.object({
-      protocolVersion: z54.literal(PANE_STREAM_PROTOCOL_VERSION),
+    PaneStreamLeaseRequestSchemaZ = /* @__PURE__ */ (() => z53.object({
+      protocolVersion: z53.literal(PANE_STREAM_PROTOCOL_VERSION),
       workspaceName: WorkspaceIdSchemaZ,
       panes: PaneSetSchemaZ,
       viewerMode: PaneStreamViewerModeSchemaZ,
@@ -8597,7 +8533,7 @@ var init_pane_stream = __esm({
        * stream's panes even inside a hold after failed recoveries. Released
        * daemons refuse the field: send it only to 2.9.28 or newer.
        */
-      retryAskedByPerson: z54.literal(true).optional(),
+      retryAskedByPerson: z53.literal(true).optional(),
       /** Capability 126 only (#975): the panes that start visible and warm. */
       manyPane: PaneStreamManyPaneSelectionSchemaZ.optional()
     }).strict().superRefine((value, context) => {
@@ -8606,46 +8542,46 @@ var init_pane_stream = __esm({
         context.addIssue({ code: "custom", message: "manyPane requires capability 126" });
     }))();
     PANE_STREAM_PANE_HELD_CLOSE_CODE = /* @__PURE__ */ (() => 1013)();
-    PaneStreamRedemptionTicketSchemaZ = /* @__PURE__ */ (() => z54.string().regex(/^ps2_[A-Za-z0-9_-]{43}$/u))();
-    PaneStreamLoopbackWebSocketUrlSchemaZ = /* @__PURE__ */ (() => z54.url().max(2048).refine((value) => {
+    PaneStreamRedemptionTicketSchemaZ = /* @__PURE__ */ (() => z53.string().regex(/^ps2_[A-Za-z0-9_-]{43}$/u))();
+    PaneStreamLoopbackWebSocketUrlSchemaZ = /* @__PURE__ */ (() => z53.url().max(2048).refine((value) => {
       const url = new URL(value);
       return url.protocol === "ws:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.port.length > 0 && url.username.length === 0 && url.password.length === 0 && (url.pathname === PANE_STREAM_REDEEM_PATH || isTmuxServerPaneStreamPath(url.pathname)) && url.search.length === 0 && url.hash.length === 0 && url.toString() === value;
     }, "pane-stream URL must be the canonical uncredentialed loopback redemption endpoint"))();
-    PaneStreamIssueDescriptorSchemaZ = /* @__PURE__ */ (() => z54.object({
-      protocolVersion: z54.literal(PANE_STREAM_PROTOCOL_VERSION),
+    PaneStreamIssueDescriptorSchemaZ = /* @__PURE__ */ (() => z53.object({
+      protocolVersion: z53.literal(PANE_STREAM_PROTOCOL_VERSION),
       webSocketUrl: PaneStreamLoopbackWebSocketUrlSchemaZ,
-      subprotocol: z54.literal(PANE_STREAM_WEBSOCKET_SUBPROTOCOL),
+      subprotocol: z53.literal(PANE_STREAM_WEBSOCKET_SUBPROTOCOL),
       redemptionTicket: PaneStreamRedemptionTicketSchemaZ,
       daemonInstanceId: DaemonInstanceIdentitySchemaZ.shape.instanceId,
-      requestId: z54.uuid(),
-      expiresAt: z54.number().int().positive(),
+      requestId: z53.uuid(),
+      expiresAt: z53.number().int().positive(),
       panes: PaneSetSchemaZ,
       effectiveViewerMode: PaneStreamViewerModeSchemaZ
     }).strict())();
     PaneStreamIssueErrorSchemaZ = /* @__PURE__ */ (() => TerminalIssueErrorCompatSchemaZ)();
-    PaneStreamIssueResultSchemaZ = /* @__PURE__ */ (() => z54.discriminatedUnion("status", [
-      z54.object({ status: z54.literal("issued"), descriptor: PaneStreamIssueDescriptorSchemaZ }).strict(),
-      z54.object({ status: z54.literal("error"), error: PaneStreamIssueErrorSchemaZ }).strict()
+    PaneStreamIssueResultSchemaZ = /* @__PURE__ */ (() => z53.discriminatedUnion("status", [
+      z53.object({ status: z53.literal("issued"), descriptor: PaneStreamIssueDescriptorSchemaZ }).strict(),
+      z53.object({ status: z53.literal("error"), error: PaneStreamIssueErrorSchemaZ }).strict()
     ]))();
-    PaneStreamIssueMutationRequestSchemaZ = /* @__PURE__ */ (() => z54.object({
-      requestId: z54.uuid(),
+    PaneStreamIssueMutationRequestSchemaZ = /* @__PURE__ */ (() => z53.object({
+      requestId: z53.uuid(),
       expectedDaemonInstanceId: DaemonInstanceIdentitySchemaZ.shape.instanceId,
       stream: PaneStreamLeaseRequestSchemaZ
     }).strict())();
-    BoundedIdentitySchemaZ = /* @__PURE__ */ (() => z54.string().min(1).max(4096).refine((value) => !value.includes("\0")))();
-    PaneStreamRedeemFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("redeem"),
-      protocolVersion: z54.literal(PANE_STREAM_PROTOCOL_VERSION),
+    BoundedIdentitySchemaZ = /* @__PURE__ */ (() => z53.string().min(1).max(4096).refine((value) => !value.includes("\0")))();
+    PaneStreamRedeemFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("redeem"),
+      protocolVersion: z53.literal(PANE_STREAM_PROTOCOL_VERSION),
       ticket: PaneStreamRedemptionTicketSchemaZ,
-      requestId: z54.uuid(),
+      requestId: z53.uuid(),
       daemonInstanceId: BoundedIdentitySchemaZ,
       /**
        * The client commits to sending `consumed` frames, activating the
        * renderer-backlog flow owner from the first delivered frame. Card 3's
        * renderer sets this; simple transcript clients omit it.
        */
-      deliveryAcks: z54.boolean().optional(),
-      diagnosticCapabilities: z54.array(PaneStreamDiagnosticCapabilitySchemaZ).max(2).optional()
+      deliveryAcks: z53.boolean().optional(),
+      diagnosticCapabilities: z53.array(PaneStreamDiagnosticCapabilitySchemaZ).max(2).optional()
     }).strict())();
     PANE_STREAM_INPUT_LIFETIME_CAPABILITY_VERSION = /* @__PURE__ */ (() => 105)();
     PANE_STREAM_INPUT_BYTES_CAPABILITY_VERSION = /* @__PURE__ */ (() => 106)();
@@ -8656,20 +8592,20 @@ var init_pane_stream = __esm({
     PANE_STREAM_MANY_PANE_CAPABILITY_VERSION = /* @__PURE__ */ (() => 126)();
     PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION = /* @__PURE__ */ (() => 119)();
     PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION = /* @__PURE__ */ (() => 120)();
-    PaneStreamInputLifetimeSchemaZ = /* @__PURE__ */ (() => z54.object({
-      generation: z54.string().min(1).max(256),
-      incarnation: z54.string().min(1).max(256)
+    PaneStreamInputLifetimeSchemaZ = /* @__PURE__ */ (() => z53.object({
+      generation: z53.string().min(1).max(256),
+      incarnation: z53.string().min(1).max(256)
     }).strict())();
     PaneStreamInputFrameMetadataShape = /* @__PURE__ */ (() => ({
-      type: z54.literal("input"),
+      type: z53.literal("input"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
-      seq: z54.number().int().positive().max(PANE_STREAM_MAX_INPUT_SEQUENCE),
+      seq: z53.number().int().positive().max(PANE_STREAM_MAX_INPUT_SEQUENCE),
       /** Opt-in controlled next-output probe; not a general causal assertion. */
-      performanceTraceId: z54.uuid().optional(),
+      performanceTraceId: z53.uuid().optional(),
       causalProbe: CausalCellProbeV1SchemaZ.optional(),
       expectedLifetime: PaneStreamInputLifetimeSchemaZ.optional()
     }))();
-    PaneStreamInputFrameSchemaZ = /* @__PURE__ */ (() => z54.discriminatedUnion("kind", [
+    PaneStreamInputFrameSchemaZ = /* @__PURE__ */ (() => z53.discriminatedUnion("kind", [
       SessionRuntimeTerminalTextInputSchemaZ.extend(PaneStreamInputFrameMetadataShape),
       SessionRuntimeTerminalKeyInputSchemaZ.extend(PaneStreamInputFrameMetadataShape),
       SessionRuntimeTerminalBytesInputSchemaZ.extend(PaneStreamInputFrameMetadataShape)
@@ -8682,27 +8618,27 @@ var init_pane_stream = __esm({
       if (value.pane !== value.causalProbe.semanticPaneId)
         context.addIssue({ code: "custom", message: "causal probe pane mismatch" });
     }))();
-    PaneStreamConsumedFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("consumed"),
+    PaneStreamConsumedFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("consumed"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
-      seq: z54.number().int().positive()
+      seq: z53.number().int().positive()
     }).strict())();
-    PaneStreamTerminalDeliveryAckFrameSchemaZ = /* @__PURE__ */ (() => z54.object({ type: z54.literal("terminal-delivery-ack"), ack: TerminalDeliveryAckSchemaZ }).strict())();
-    PaneStreamTerminalProjectionReceiptFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-projection-receipt"),
+    PaneStreamTerminalDeliveryAckFrameSchemaZ = /* @__PURE__ */ (() => z53.object({ type: z53.literal("terminal-delivery-ack"), ack: TerminalDeliveryAckSchemaZ }).strict())();
+    PaneStreamTerminalProjectionReceiptFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-projection-receipt"),
       receipt: TerminalProjectionReceiptSchemaZ
     }).strict())();
-    PaneStreamTerminalProjectionMaterializeFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-projection-materialize"),
+    PaneStreamTerminalProjectionMaterializeFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-projection-materialize"),
       request: TerminalProjectionMaterializeSchemaZ
     }).strict())();
-    PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-delivery-history-request"),
+    PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-delivery-history-request"),
       request: TerminalDeliveryHistoryRequestSchemaZ
     }).strict())();
-    PaneStreamTerminalDeliveryNackFrameSchemaZ = /* @__PURE__ */ (() => z54.object({ type: z54.literal("terminal-delivery-nack"), nack: TerminalDeliveryNackSchemaZ }).strict())();
-    PaneStreamTerminalDeliveryVisibilityFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-delivery-visibility"),
+    PaneStreamTerminalDeliveryNackFrameSchemaZ = /* @__PURE__ */ (() => z53.object({ type: z53.literal("terminal-delivery-nack"), nack: TerminalDeliveryNackSchemaZ }).strict())();
+    PaneStreamTerminalDeliveryVisibilityFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-delivery-visibility"),
       workspaceName: TerminalDeliveryAckSchemaZ.shape.workspaceName,
       pane: PaneStreamSemanticPaneIdSchemaZ,
       generation: TerminalDeliveryAckSchemaZ.shape.generation,
@@ -8710,75 +8646,75 @@ var init_pane_stream = __esm({
       deliveryNonce: TerminalDeliveryAckSchemaZ.shape.deliveryNonce,
       visibility: TerminalDeliveryVisibilitySchemaZ
     }).strict())();
-    PaneStreamSemanticIntentFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("semantic-intent"),
-      operationId: z54.uuid(),
+    PaneStreamSemanticIntentFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("semantic-intent"),
+      operationId: z53.uuid(),
       intent: SessionRuntimeSemanticIntentSchemaZ
     }).strict())();
-    PaneStreamViewportFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("viewport"),
+    PaneStreamViewportFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("viewport"),
       semanticWindowId: TerminalAttachmentSemanticWindowIdSchemaZ.optional(),
-      seq: z54.number().int().positive().max(PANE_STREAM_MAX_INPUT_SEQUENCE),
-      cols: z54.number().int().min(2).max(PANE_STREAM_MAX_GRID_CELLS),
-      rows: z54.number().int().min(2).max(PANE_STREAM_MAX_GRID_CELLS),
+      seq: z53.number().int().positive().max(PANE_STREAM_MAX_INPUT_SEQUENCE),
+      cols: z53.number().int().min(2).max(PANE_STREAM_MAX_GRID_CELLS),
+      rows: z53.number().int().min(2).max(PANE_STREAM_MAX_GRID_CELLS),
       authorityLease: SessionRuntimeAuthorityLeaseSchemaZ
     }).strict().refine((frame) => frame.authorityLease.authority === "geometry", {
       message: "Viewport authority must be a geometry lease.",
       path: ["authorityLease", "authority"]
     }))();
-    PaneStreamAuthorityRequestIdSchemaZ = /* @__PURE__ */ (() => z54.uuid())();
+    PaneStreamAuthorityRequestIdSchemaZ = /* @__PURE__ */ (() => z53.uuid())();
     PaneStreamAuthorityGenerationSchemaZ = /* @__PURE__ */ (() => DaemonInstanceIdentitySchemaZ.shape.instanceId)();
-    PaneStreamPresenceFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("presence"),
+    PaneStreamPresenceFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("presence"),
       generation: PaneStreamAuthorityGenerationSchemaZ,
       state: SessionRuntimePresenceStateSchemaZ
     }).strict())();
-    PaneStreamActivityFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("activity"),
+    PaneStreamActivityFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("activity"),
       generation: PaneStreamAuthorityGenerationSchemaZ,
       activity: SessionRuntimeActivityKindSchemaZ
     }).strict())();
-    PaneStreamAuthorityRequestFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("authority-request"),
+    PaneStreamAuthorityRequestFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("authority-request"),
       generation: PaneStreamAuthorityGenerationSchemaZ,
       requestId: PaneStreamAuthorityRequestIdSchemaZ,
       authority: SessionRuntimeAuthorityKindSchemaZ
     }).strict())();
-    PaneStreamAuthorityReleaseFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("authority-release"),
+    PaneStreamAuthorityReleaseFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("authority-release"),
       generation: PaneStreamAuthorityGenerationSchemaZ,
       requestId: PaneStreamAuthorityRequestIdSchemaZ,
       authority: SessionRuntimeAuthorityKindSchemaZ
     }).strict())();
-    SharedMonotonicMicrosSchemaZ = /* @__PURE__ */ (() => z54.number().int().nonnegative().safe())();
-    PaneStreamClockProbeFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("clock-probe"),
-      requestId: z54.uuid(),
-      probe: z54.number().int().min(1).max(5),
+    SharedMonotonicMicrosSchemaZ = /* @__PURE__ */ (() => z53.number().int().nonnegative().safe())();
+    PaneStreamClockProbeFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("clock-probe"),
+      requestId: z53.uuid(),
+      probe: z53.number().int().min(1).max(5),
       clientSendMicros: SharedMonotonicMicrosSchemaZ
     }).strict())();
-    PaneStreamTerminalGraphicsRequestFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-graphics-request"),
-      preferInline: z54.literal(true).optional(),
+    PaneStreamTerminalGraphicsRequestFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-graphics-request"),
+      preferInline: z53.literal(true).optional(),
       pane: PaneStreamSemanticPaneIdSchemaZ,
-      digests: z54.array(TerminalGraphicsDigestSchemaZ).min(1).max(TERMINAL_GRAPHICS_MAX_REQUEST_DIGESTS)
+      digests: z53.array(TerminalGraphicsDigestSchemaZ).min(1).max(TERMINAL_GRAPHICS_MAX_REQUEST_DIGESTS)
     }).strict())();
-    PaneStreamTerminalGraphicsLocalReleaseFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-graphics-local-release"),
+    PaneStreamTerminalGraphicsLocalReleaseFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-graphics-local-release"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
-      generation: z54.uuid(),
-      leaseId: z54.uuid()
+      generation: z53.uuid(),
+      leaseId: z53.uuid()
     }).strict())();
-    PaneStreamTerminalCellPixelsFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-cell-pixels"),
-      width: z54.number().int().min(1).max(1024),
-      height: z54.number().int().min(1).max(1024),
-      precise: z54.object({
-        width: z54.number().int().min(1e3).max(1024e3),
-        height: z54.number().int().min(1e3).max(1024e3)
+    PaneStreamTerminalCellPixelsFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-cell-pixels"),
+      width: z53.number().int().min(1).max(1024),
+      height: z53.number().int().min(1).max(1024),
+      precise: z53.object({
+        width: z53.number().int().min(1e3).max(1024e3),
+        height: z53.number().int().min(1e3).max(1024e3)
       }).strict().optional()
     }).strict())();
-    PaneStreamClientFrameSchemaZ = /* @__PURE__ */ (() => z54.union([
+    PaneStreamClientFrameSchemaZ = /* @__PURE__ */ (() => z53.union([
       PaneStreamInputFrameSchemaZ,
       PaneStreamConsumedFrameSchemaZ,
       PaneStreamTerminalDeliveryAckFrameSchemaZ,
@@ -8802,100 +8738,100 @@ var init_pane_stream = __esm({
       TerminalSurfaceRetiredSchemaZ,
       TerminalSurfaceFallbackSchemaZ
     ]))();
-    Base64SchemaZ = (maxChars) => z54.string().max(maxChars).regex(/^[A-Za-z0-9+/]*={0,2}$/u, "payload must be standard base64");
-    ServerSeqSchemaZ = /* @__PURE__ */ (() => z54.number().int().positive())();
-    GridCellSchemaZ = /* @__PURE__ */ (() => z54.number().int().min(1).max(PANE_STREAM_MAX_GRID_CELLS))();
-    CellCoordinateSchemaZ = /* @__PURE__ */ (() => z54.number().int().min(0).max(PANE_STREAM_MAX_GRID_CELLS))();
-    PaneStreamReadyFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("ready"),
-      inputLifetime: z54.literal(true).optional(),
-      inputBytes: z54.literal(true).optional(),
+    Base64SchemaZ = (maxChars) => z53.string().max(maxChars).regex(/^[A-Za-z0-9+/]*={0,2}$/u, "payload must be standard base64");
+    ServerSeqSchemaZ = /* @__PURE__ */ (() => z53.number().int().positive())();
+    GridCellSchemaZ = /* @__PURE__ */ (() => z53.number().int().min(1).max(PANE_STREAM_MAX_GRID_CELLS))();
+    CellCoordinateSchemaZ = /* @__PURE__ */ (() => z53.number().int().min(0).max(PANE_STREAM_MAX_GRID_CELLS))();
+    PaneStreamReadyFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("ready"),
+      inputLifetime: z53.literal(true).optional(),
+      inputBytes: z53.literal(true).optional(),
       /** Only to a client that offered capability 119: `topology` frames may follow. */
-      topologyInPlace: z54.literal(true).optional(),
-      protocolVersion: z54.literal(PANE_STREAM_PROTOCOL_VERSION),
+      topologyInPlace: z53.literal(true).optional(),
+      protocolVersion: z53.literal(PANE_STREAM_PROTOCOL_VERSION),
       daemonInstanceId: BoundedIdentitySchemaZ,
-      requestId: z54.uuid(),
+      requestId: z53.uuid(),
       /** Daemon-authenticated identity of this exact redeemed physical connection. */
       connectionClientId: BoundedIdentitySchemaZ.optional(),
       panes: PaneSetSchemaZ,
       effectiveViewerMode: PaneStreamViewerModeSchemaZ,
       authority: SessionRuntimeAuthoritySnapshotSchemaZ.optional(),
-      diagnosticCapabilities: z54.array(PaneStreamDiagnosticCapabilitySchemaZ).max(2).optional()
+      diagnosticCapabilities: z53.array(PaneStreamDiagnosticCapabilitySchemaZ).max(2).optional()
     }).strict())();
-    PaneStreamSeedBatchFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("seed-batch"),
+    PaneStreamSeedBatchFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("seed-batch"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       seq: ServerSeqSchemaZ,
-      reset: z54.object({ cols: GridCellSchemaZ, rows: GridCellSchemaZ }).strict().nullable(),
+      reset: z53.object({ cols: GridCellSchemaZ, rows: GridCellSchemaZ }).strict().nullable(),
       seed: Base64SchemaZ(PANE_STREAM_MAX_SEED_BASE64_CHARS),
-      held: z54.array(Base64SchemaZ(PANE_STREAM_MAX_OUTPUT_BASE64_CHARS)).max(PANE_STREAM_MAX_HELD_DELTAS),
-      cursor: z54.object({ x: CellCoordinateSchemaZ, y: CellCoordinateSchemaZ }).strict().nullable()
+      held: z53.array(Base64SchemaZ(PANE_STREAM_MAX_OUTPUT_BASE64_CHARS)).max(PANE_STREAM_MAX_HELD_DELTAS),
+      cursor: z53.object({ x: CellCoordinateSchemaZ, y: CellCoordinateSchemaZ }).strict().nullable()
     }).strict())();
-    PaneStreamOutputFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("output"),
+    PaneStreamOutputFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("output"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       seq: ServerSeqSchemaZ,
       data: Base64SchemaZ(PANE_STREAM_MAX_OUTPUT_BASE64_CHARS)
     }).strict())();
-    PaneStreamCursorFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("cursor"),
+    PaneStreamCursorFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("cursor"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       seq: ServerSeqSchemaZ,
       x: CellCoordinateSchemaZ,
       y: CellCoordinateSchemaZ
     }).strict())();
-    BoundedDisplayNameSchemaZ = /* @__PURE__ */ (() => z54.string().max(256).refine((value) => !/[\0\r\n]/u.test(value)))();
-    PaneDisplayNameSourceSchemaZ = /* @__PURE__ */ (() => z54.enum([
+    BoundedDisplayNameSchemaZ = /* @__PURE__ */ (() => z53.string().max(256).refine((value) => !/[\0\r\n]/u.test(value)))();
+    PaneDisplayNameSourceSchemaZ = /* @__PURE__ */ (() => z53.enum([
       "manual",
       "agent",
       "process",
       "title",
       "generated"
     ]))();
-    PaneStreamLayoutFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("layout"),
+    PaneStreamLayoutFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("layout"),
       /** Durable `@tmux_ide_window_id` stamp; null while the join is unverified. */
       semanticWindowId: WorkspaceIdSchemaZ.nullable(),
       windowName: BoundedDisplayNameSchemaZ.nullable(),
-      currentWindow: z54.boolean(),
+      currentWindow: z53.boolean(),
       cols: GridCellSchemaZ,
       rows: GridCellSchemaZ,
-      zoomed: z54.boolean(),
+      zoomed: z53.boolean(),
       /** Backward-compatible while older daemons are still in the reconnect window. */
-      paneBorderStatus: z54.enum(["top", "bottom", "off"]).default("off"),
+      paneBorderStatus: z53.enum(["top", "bottom", "off"]).default("off"),
       /** Effective native window copy key mode; older daemons may omit it. */
-      modeKeys: z54.enum(["emacs", "vi"]).optional(),
-      panes: z54.array(
-        z54.object({
+      modeKeys: z53.enum(["emacs", "vi"]).optional(),
+      panes: z53.array(
+        z53.object({
           /** Null while the pane's semantic identity join is unverified. */
           pane: PaneStreamSemanticPaneIdSchemaZ.nullable(),
           /** Optional for compatibility with an older daemon during reconnect. */
           displayName: BoundedDisplayNameSchemaZ.nullable().optional(),
           displayNameSource: PaneDisplayNameSourceSchemaZ.nullable().optional(),
-          browserIcon: z54.string().regex(/^(?:[0-9a-f]{2048})?$/u).nullable().optional(),
+          browserIcon: z53.string().regex(/^(?:[0-9a-f]{2048})?$/u).nullable().optional(),
           /**
            * Only with capability 123: a terminal browser with tmux-ide's
            * native controls, a plain one without them, or null.
            */
-          browserKind: z54.enum(["native", "plain"]).nullable().optional(),
+          browserKind: z53.enum(["native", "plain"]).nullable().optional(),
           /** Only with capability 125: a live chat pane's chat id and harness, or null. */
           chat: ChatPaneBadgeSchemaZ.nullable().optional(),
           /** Only with capability 118: the Markdown reader's file name, never its path. */
-          reader: z54.object({
-            name: z54.string().min(1).max(255).refine((value) => !hasControlCharacter(value) && !value.includes("/"))
+          reader: z53.object({
+            name: z53.string().min(1).max(255).refine((value) => !hasControlCharacter(value) && !value.includes("/"))
           }).strict().nullable().optional(),
           left: CellCoordinateSchemaZ,
           top: CellCoordinateSchemaZ,
           width: GridCellSchemaZ,
           height: GridCellSchemaZ,
-          active: z54.boolean()
+          active: z53.boolean()
         }).strict()
       ).max(PANE_STREAM_MAX_LAYOUT_PANES)
     }).strict())();
-    PaneStreamLayoutSnapshotV1FrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("layout-snapshot"),
-      topologyEpoch: z54.number().int().nonnegative(),
-      layouts: z54.array(PaneStreamLayoutFrameSchemaZ).min(1).max(PANE_STREAM_MAX_WINDOWS)
+    PaneStreamLayoutSnapshotV1FrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("layout-snapshot"),
+      topologyEpoch: z53.number().int().nonnegative(),
+      layouts: z53.array(PaneStreamLayoutFrameSchemaZ).min(1).max(PANE_STREAM_MAX_WINDOWS)
     }).strict().superRefine((snapshot2, context) => {
       const windows = /* @__PURE__ */ new Set();
       const panes = /* @__PURE__ */ new Set();
@@ -8903,13 +8839,13 @@ var init_pane_stream = __esm({
       for (const [layoutIndex, layout] of snapshot2.layouts.entries()) {
         if (layout.semanticWindowId === null) {
           context.addIssue({
-            code: z54.ZodIssueCode.custom,
+            code: z53.ZodIssueCode.custom,
             message: "Layout authority snapshots require semantic window identities",
             path: ["layouts", layoutIndex, "semanticWindowId"]
           });
         } else if (windows.has(layout.semanticWindowId)) {
           context.addIssue({
-            code: z54.ZodIssueCode.custom,
+            code: z53.ZodIssueCode.custom,
             message: "Layout authority snapshots require unique windows",
             path: ["layouts", layoutIndex, "semanticWindowId"]
           });
@@ -8920,13 +8856,13 @@ var init_pane_stream = __esm({
         for (const [paneIndex, pane] of layout.panes.entries()) {
           if (pane.pane === null) {
             context.addIssue({
-              code: z54.ZodIssueCode.custom,
+              code: z53.ZodIssueCode.custom,
               message: "Layout authority snapshots require semantic pane identities",
               path: ["layouts", layoutIndex, "panes", paneIndex, "pane"]
             });
           } else if (panes.has(pane.pane)) {
             context.addIssue({
-              code: z54.ZodIssueCode.custom,
+              code: z53.ZodIssueCode.custom,
               message: "Layout authority snapshots require unique panes",
               path: ["layouts", layoutIndex, "panes", paneIndex, "pane"]
             });
@@ -8937,7 +8873,7 @@ var init_pane_stream = __esm({
       }
       if (currentWindows !== 1) {
         context.addIssue({
-          code: z54.ZodIssueCode.custom,
+          code: z53.ZodIssueCode.custom,
           message: "Layout authority snapshots require exactly one current window",
           path: ["layouts"]
         });
@@ -8976,79 +8912,79 @@ var init_pane_stream = __esm({
       }
     }))();
     PaneStreamLayoutSnapshotFrameSchemaZ = /* @__PURE__ */ (() => PaneStreamLayoutSnapshotV2FrameSchemaZ)();
-    PaneStreamFlowFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("flow"),
+    PaneStreamFlowFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("flow"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       seq: ServerSeqSchemaZ,
-      state: z54.enum(["paused", "resumed"]),
-      reason: z54.enum(["backpressure", "requested"])
+      state: z53.enum(["paused", "resumed"]),
+      reason: z53.enum(["backpressure", "requested"])
     }).strict())();
-    PaneStreamTopologyFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("topology"),
-      topologyEpoch: z54.number().int().nonnegative(),
+    PaneStreamTopologyFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("topology"),
+      topologyEpoch: z53.number().int().nonnegative(),
       panes: PaneSetSchemaZ,
-      removed: z54.array(PaneStreamSemanticPaneIdSchemaZ).max(PANE_STREAM_MAX_PANES),
-      added: z54.array(PaneStreamSemanticPaneIdSchemaZ).max(PANE_STREAM_MAX_PANES)
+      removed: z53.array(PaneStreamSemanticPaneIdSchemaZ).max(PANE_STREAM_MAX_PANES),
+      added: z53.array(PaneStreamSemanticPaneIdSchemaZ).max(PANE_STREAM_MAX_PANES)
     }).strict().superRefine((frame, context) => {
       const panes = new Set(frame.panes);
       const removed = new Set(frame.removed);
       const added = new Set(frame.added);
       if (removed.size !== frame.removed.length || added.size !== frame.added.length || frame.added.some((pane) => !panes.has(pane) || removed.has(pane)) || frame.removed.some((pane) => panes.has(pane)))
         context.addIssue({
-          code: z54.ZodIssueCode.custom,
+          code: z53.ZodIssueCode.custom,
           message: "added panes must be in the set, removed panes must not, and neither may repeat"
         });
     }))();
-    PaneStreamClosedFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("closed"),
+    PaneStreamClosedFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("closed"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       seq: ServerSeqSchemaZ
     }).strict())();
-    PaneStreamInputAckFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("input-ack"),
+    PaneStreamInputAckFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("input-ack"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
-      seq: z54.number().int().positive().max(PANE_STREAM_MAX_INPUT_SEQUENCE)
+      seq: z53.number().int().positive().max(PANE_STREAM_MAX_INPUT_SEQUENCE)
     }).strict())();
-    PaneStreamClockProbeAckFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("clock-probe-ack"),
-      requestId: z54.uuid(),
+    PaneStreamClockProbeAckFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("clock-probe-ack"),
+      requestId: z53.uuid(),
       daemonInstanceId: DaemonInstanceIdentitySchemaZ.shape.instanceId,
-      probe: z54.number().int().min(1).max(5),
+      probe: z53.number().int().min(1).max(5),
       clientSendMicros: SharedMonotonicMicrosSchemaZ,
       daemonReceiveMicros: SharedMonotonicMicrosSchemaZ,
       daemonSendMicros: SharedMonotonicMicrosSchemaZ
     }).strict())();
-    PaneStreamCausalCellProofFrameSchemaZ = /* @__PURE__ */ (() => z54.object({ type: z54.literal("causal-cell-proof"), proof: CausalCellProofV1SchemaZ }).strict())();
-    PaneStreamCausalCellFailureFrameSchemaZ = /* @__PURE__ */ (() => z54.object({ type: z54.literal("causal-cell-failure"), failure: CausalCellFailureV1SchemaZ }).strict())();
-    PaneStreamTerminalDeliveryReadyFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-delivery-ready"),
+    PaneStreamCausalCellProofFrameSchemaZ = /* @__PURE__ */ (() => z53.object({ type: z53.literal("causal-cell-proof"), proof: CausalCellProofV1SchemaZ }).strict())();
+    PaneStreamCausalCellFailureFrameSchemaZ = /* @__PURE__ */ (() => z53.object({ type: z53.literal("causal-cell-failure"), failure: CausalCellFailureV1SchemaZ }).strict())();
+    PaneStreamTerminalDeliveryReadyFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-delivery-ready"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       negotiation: TerminalDeliveryNegotiationResultSchemaZ,
       /** #978: present only when the daemon accepted the pane's resume cursor. */
-      resumed: z54.object({
+      resumed: z53.object({
         revision: TerminalDeliveryAckSchemaZ.shape.canonicalRevision,
         hash: TerminalDeliveryAckSchemaZ.shape.canonicalStateHash
       }).strict().optional()
     }).strict())();
-    PaneStreamTerminalDeliveryEnvelopeFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-delivery-envelope"),
+    PaneStreamTerminalDeliveryEnvelopeFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-delivery-envelope"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       envelope: TerminalDeliveryEnvelopeSchemaZ
     }).strict())();
-    PaneStreamTerminalProjectionEnvelopeFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-projection-envelope"),
+    PaneStreamTerminalProjectionEnvelopeFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-projection-envelope"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       envelope: TerminalProjectionEnvelopeSchemaZ
     }).strict())();
-    PaneStreamTerminalDeliveryChunkFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-delivery-chunk"),
+    PaneStreamTerminalDeliveryChunkFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-delivery-chunk"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
-      transactionId: z54.uuid(),
-      index: z54.number().int().nonnegative().max(255),
+      transactionId: z53.uuid(),
+      index: z53.number().int().nonnegative().max(255),
       data: Base64SchemaZ(Math.ceil(TERMINAL_DELIVERY_CHUNK_BYTES / 3) * 4)
     }).strict())();
-    PaneStreamTerminalDeliveryFaultFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-delivery-fault"),
+    PaneStreamTerminalDeliveryFaultFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-delivery-fault"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       fault: TerminalDeliveryFaultSchemaZ
     }).strict())();
@@ -9059,46 +8995,46 @@ var init_pane_stream = __esm({
       "sink-failed"
     ])();
     PANE_STREAM_PANE_FAULT_MAX_RETRY_MS = /* @__PURE__ */ (() => 6e5)();
-    PaneStreamPaneFaultFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("pane-fault"),
+    PaneStreamPaneFaultFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("pane-fault"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
-      reason: z54.enum(PANE_STREAM_PANE_FAULT_REASONS),
-      why: z54.enum(["too-large", "failed"]).optional(),
-      retryInMs: z54.number().int().min(0).max(PANE_STREAM_PANE_FAULT_MAX_RETRY_MS)
+      reason: z53.enum(PANE_STREAM_PANE_FAULT_REASONS),
+      why: z53.enum(["too-large", "failed"]).optional(),
+      retryInMs: z53.number().int().min(0).max(PANE_STREAM_PANE_FAULT_MAX_RETRY_MS)
     }).strict().refine((frame) => frame.why !== void 0 === (frame.reason === "held"), {
       message: "a hold's why comes with reason held, and only with it"
     }))();
-    PaneStreamTerminalGraphicsFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-graphics"),
+    PaneStreamTerminalGraphicsFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-graphics"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       state: TerminalGraphicsStateSchemaZ
     }).strict())();
-    PaneStreamTerminalGraphicsBlobFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-graphics-blob"),
+    PaneStreamTerminalGraphicsBlobFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-graphics-blob"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
       blob: TerminalGraphicsBlobSchemaZ,
       data: Base64SchemaZ(Math.ceil(TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES / 3) * 4).min(4)
     }).strict())();
-    PaneStreamTerminalGraphicsLocalFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("terminal-graphics-local"),
+    PaneStreamTerminalGraphicsLocalFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("terminal-graphics-local"),
       pane: PaneStreamSemanticPaneIdSchemaZ,
-      generation: z54.uuid(),
-      leaseId: z54.uuid(),
-      path: z54.string().min(1).max(4096).refine((path2) => path2.startsWith("/") && !path2.includes("\0")),
-      expiresAt: z54.number().int().positive().safe(),
-      blob: TerminalGraphicsBlobSchemaZ.extend({ offset: z54.literal(0) })
+      generation: z53.uuid(),
+      leaseId: z53.uuid(),
+      path: z53.string().min(1).max(4096).refine((path) => path.startsWith("/") && !path.includes("\0")),
+      expiresAt: z53.number().int().positive().safe(),
+      blob: TerminalGraphicsBlobSchemaZ.extend({ offset: z53.literal(0) })
     }).strict())();
-    PaneStreamSemanticIntentAckFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("semantic-intent-ack"),
-      operationId: z54.uuid(),
-      outcome: z54.discriminatedUnion("status", [
-        z54.object({
-          status: z54.literal("applied"),
+    PaneStreamSemanticIntentAckFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("semantic-intent-ack"),
+      operationId: z53.uuid(),
+      outcome: z53.discriminatedUnion("status", [
+        z53.object({
+          status: z53.literal("applied"),
           result: WorkspaceMultiplexerMutationResultSchemaZ.nullable()
         }).strict(),
-        z54.object({
-          status: z54.literal("rejected"),
-          code: z54.enum([
+        z53.object({
+          status: z53.literal("rejected"),
+          code: z53.enum([
             "controller-conflict",
             "controller-target-unavailable",
             "stale-controller-lease",
@@ -9112,34 +9048,34 @@ var init_pane_stream = __esm({
             "pane_not_active",
             "stream-unavailable"
           ]),
-          message: z54.string().min(1).max(512)
+          message: z53.string().min(1).max(512)
         }).strict()
       ])
     }).strict())();
-    PaneStreamViewportAckFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("viewport-ack"),
-      seq: z54.number().int().positive().max(PANE_STREAM_MAX_INPUT_SEQUENCE),
-      cols: z54.number().int().min(2).max(PANE_STREAM_MAX_GRID_CELLS),
-      rows: z54.number().int().min(2).max(PANE_STREAM_MAX_GRID_CELLS),
-      outcome: z54.enum(["ok", "geometry-authority-conflict"]),
+    PaneStreamViewportAckFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("viewport-ack"),
+      seq: z53.number().int().positive().max(PANE_STREAM_MAX_INPUT_SEQUENCE),
+      cols: z53.number().int().min(2).max(PANE_STREAM_MAX_GRID_CELLS),
+      rows: z53.number().int().min(2).max(PANE_STREAM_MAX_GRID_CELLS),
+      outcome: z53.enum(["ok", "geometry-authority-conflict"]),
       authorityLease: SessionRuntimeAuthorityLeaseSchemaZ
     }).strict().refine((frame) => frame.authorityLease.authority === "geometry", {
       message: "Viewport authority must be a geometry lease.",
       path: ["authorityLease", "authority"]
     }))();
-    PaneStreamAuthoritySnapshotFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("authority-snapshot"),
+    PaneStreamAuthoritySnapshotFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("authority-snapshot"),
       snapshot: SessionRuntimeAuthoritySnapshotSchemaZ
     }).strict())();
-    PaneStreamAuthorityReceiptFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("authority-receipt"),
+    PaneStreamAuthorityReceiptFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("authority-receipt"),
       requestId: PaneStreamAuthorityRequestIdSchemaZ,
       authority: SessionRuntimeAuthorityKindSchemaZ,
-      status: z54.enum(["granted", "released", "rejected"]),
+      status: z53.enum(["granted", "released", "rejected"]),
       lease: SessionRuntimeAuthorityLeaseSchemaZ.nullable(),
       snapshot: SessionRuntimeAuthoritySnapshotSchemaZ
     }).strict())();
-    PaneStreamErrorFrameCodeSchemaZ = /* @__PURE__ */ (() => z54.enum([
+    PaneStreamErrorFrameCodeSchemaZ = /* @__PURE__ */ (() => z53.enum([
       "redemption-rejected",
       "ticket-expired",
       "live-capacity-exhausted",
@@ -9148,13 +9084,13 @@ var init_pane_stream = __esm({
       "input-rejected",
       "protocol-error"
     ]))();
-    PaneStreamErrorFrameSchemaZ = /* @__PURE__ */ (() => z54.object({
-      type: z54.literal("error"),
-      protocolVersion: z54.literal(PANE_STREAM_PROTOCOL_VERSION),
+    PaneStreamErrorFrameSchemaZ = /* @__PURE__ */ (() => z53.object({
+      type: z53.literal("error"),
+      protocolVersion: z53.literal(PANE_STREAM_PROTOCOL_VERSION),
       code: PaneStreamErrorFrameCodeSchemaZ,
-      retryable: z54.boolean()
+      retryable: z53.boolean()
     }).strict())();
-    PaneStreamServerFrameSchemaZ = /* @__PURE__ */ (() => z54.discriminatedUnion("type", [
+    PaneStreamServerFrameSchemaZ = /* @__PURE__ */ (() => z53.discriminatedUnion("type", [
       TerminalSurfaceAvailableSchemaZ,
       TerminalSurfacePeerSchemaZ,
       TerminalSurfaceOfferSchemaZ,
@@ -9191,7 +9127,7 @@ var init_pane_stream = __esm({
 });
 
 // packages/contracts/src/remote-bridge.ts
-import { z as z55 } from "zod";
+import { z as z54 } from "zod";
 var REMOTE_BRIDGE_PATH, REMOTE_BRIDGE_SUBPROTOCOL, REMOTE_BRIDGE_VERSION, REMOTE_BRIDGE_FEATURES, REMOTE_CLIPBOARD_MAX_BYTES, REMOTE_BRIDGE_MAX_CLIENT_FRAME_BYTES, RemoteBridgeHelloSchemaZ, RemoteBridgeClientFrameSchemaZ;
 var init_remote_bridge = __esm({
   "packages/contracts/src/remote-bridge.ts"() {
@@ -9202,13 +9138,13 @@ var init_remote_bridge = __esm({
     REMOTE_BRIDGE_FEATURES = /* @__PURE__ */ (() => ["clipboard-write"])();
     REMOTE_CLIPBOARD_MAX_BYTES = /* @__PURE__ */ (() => 1024 * 1024)();
     REMOTE_BRIDGE_MAX_CLIENT_FRAME_BYTES = /* @__PURE__ */ (() => 4096)();
-    RemoteBridgeHelloSchemaZ = /* @__PURE__ */ (() => z55.object({ type: z55.literal("hello"), version: z55.literal(REMOTE_BRIDGE_VERSION) }).strict())();
+    RemoteBridgeHelloSchemaZ = /* @__PURE__ */ (() => z54.object({ type: z54.literal("hello"), version: z54.literal(REMOTE_BRIDGE_VERSION) }).strict())();
     RemoteBridgeClientFrameSchemaZ = /* @__PURE__ */ (() => RemoteBridgeHelloSchemaZ)();
   }
 });
 
 // packages/contracts/src/port-forward.ts
-import { z as z56 } from "zod";
+import { z as z55 } from "zod";
 function parseForwardPort(raw) {
   if (raw == null || !/^[1-9][0-9]{0,4}$/.test(raw)) return null;
   const port = Number(raw);
@@ -9229,7 +9165,7 @@ var init_port_forward = __esm({
 });
 
 // packages/contracts/src/uploads.ts
-import { z as z57 } from "zod";
+import { z as z56 } from "zod";
 var UPLOADS_PATH, UPLOADS_VERSION, UPLOAD_MAX_BYTES, UPLOAD_EXTENSION_HEADER, UPLOAD_EXTENSION_PATTERN;
 var init_uploads = __esm({
   "packages/contracts/src/uploads.ts"() {
@@ -9243,78 +9179,78 @@ var init_uploads = __esm({
 });
 
 // packages/contracts/src/control.ts
-import { z as z58 } from "zod";
+import { z as z57 } from "zod";
 var CONTROL_PROTOCOL_VERSION, controlIdSchema, agentStatusSchema, controlRequestSchema, controlErrorSchema, controlResponseSchema, controlEventSchema, agentsParamsSchema, sendParamsSchema, CONTROL_WAIT_MAX_TIMEOUT_MS, waitTimeoutSchema, waitParamsSchema, spawnPlacementSchema, spawnParamsSchema, restartAgentParamsSchema, stopAgentParamsSchema, explainParamsSchema;
 var init_control = __esm({
   "packages/contracts/src/control.ts"() {
     "use strict";
     CONTROL_PROTOCOL_VERSION = /* @__PURE__ */ (() => 1)();
-    controlIdSchema = /* @__PURE__ */ (() => z58.union([z58.string(), z58.number()]))();
-    agentStatusSchema = /* @__PURE__ */ (() => z58.enum(["blocked", "working", "done", "idle", "unknown"]))();
-    controlRequestSchema = /* @__PURE__ */ (() => z58.object({
-      v: z58.literal(CONTROL_PROTOCOL_VERSION),
+    controlIdSchema = /* @__PURE__ */ (() => z57.union([z57.string(), z57.number()]))();
+    agentStatusSchema = /* @__PURE__ */ (() => z57.enum(["blocked", "working", "done", "idle", "unknown"]))();
+    controlRequestSchema = /* @__PURE__ */ (() => z57.object({
+      v: z57.literal(CONTROL_PROTOCOL_VERSION),
       id: controlIdSchema,
-      verb: z58.string().min(1),
-      params: z58.record(z58.string(), z58.unknown()).optional()
+      verb: z57.string().min(1),
+      params: z57.record(z57.string(), z57.unknown()).optional()
     }))();
-    controlErrorSchema = /* @__PURE__ */ (() => z58.object({
-      code: z58.string(),
-      message: z58.string()
+    controlErrorSchema = /* @__PURE__ */ (() => z57.object({
+      code: z57.string(),
+      message: z57.string()
     }))();
-    controlResponseSchema = /* @__PURE__ */ (() => z58.discriminatedUnion("ok", [
-      z58.object({
-        v: z58.literal(CONTROL_PROTOCOL_VERSION),
+    controlResponseSchema = /* @__PURE__ */ (() => z57.discriminatedUnion("ok", [
+      z57.object({
+        v: z57.literal(CONTROL_PROTOCOL_VERSION),
         id: controlIdSchema.nullable(),
-        ok: z58.literal(true),
-        data: z58.unknown()
+        ok: z57.literal(true),
+        data: z57.unknown()
       }),
-      z58.object({
-        v: z58.literal(CONTROL_PROTOCOL_VERSION),
+      z57.object({
+        v: z57.literal(CONTROL_PROTOCOL_VERSION),
         id: controlIdSchema.nullable(),
-        ok: z58.literal(false),
+        ok: z57.literal(false),
         error: controlErrorSchema
       })
     ]))();
-    controlEventSchema = /* @__PURE__ */ (() => z58.object({
-      v: z58.literal(CONTROL_PROTOCOL_VERSION),
-      event: z58.string().min(1),
-      data: z58.unknown()
+    controlEventSchema = /* @__PURE__ */ (() => z57.object({
+      v: z57.literal(CONTROL_PROTOCOL_VERSION),
+      event: z57.string().min(1),
+      data: z57.unknown()
     }))();
-    agentsParamsSchema = /* @__PURE__ */ (() => z58.object({
-      session: z58.string().optional()
+    agentsParamsSchema = /* @__PURE__ */ (() => z57.object({
+      session: z57.string().optional()
     }))();
-    sendParamsSchema = /* @__PURE__ */ (() => z58.object({
-      session: z58.string().min(1),
-      target: z58.string().min(1),
-      message: z58.string().min(1),
-      noEnter: z58.boolean().optional(),
-      dir: z58.string().optional()
+    sendParamsSchema = /* @__PURE__ */ (() => z57.object({
+      session: z57.string().min(1),
+      target: z57.string().min(1),
+      message: z57.string().min(1),
+      noEnter: z57.boolean().optional(),
+      dir: z57.string().optional()
     }))();
     CONTROL_WAIT_MAX_TIMEOUT_MS = /* @__PURE__ */ (() => 6e5)();
-    waitTimeoutSchema = /* @__PURE__ */ (() => z58.number().int().positive().max(CONTROL_WAIT_MAX_TIMEOUT_MS).optional())();
-    waitParamsSchema = /* @__PURE__ */ (() => z58.discriminatedUnion("kind", [
-      z58.object({
-        kind: z58.literal("agent-status"),
-        session: z58.string().min(1),
+    waitTimeoutSchema = /* @__PURE__ */ (() => z57.number().int().positive().max(CONTROL_WAIT_MAX_TIMEOUT_MS).optional())();
+    waitParamsSchema = /* @__PURE__ */ (() => z57.discriminatedUnion("kind", [
+      z57.object({
+        kind: z57.literal("agent-status"),
+        session: z57.string().min(1),
         status: agentStatusSchema,
         timeoutMs: waitTimeoutSchema
       }),
-      z58.object({
-        kind: z58.literal("output"),
-        target: z58.string().min(1),
-        match: z58.string().min(1),
+      z57.object({
+        kind: z57.literal("output"),
+        target: z57.string().min(1),
+        match: z57.string().min(1),
         timeoutMs: waitTimeoutSchema
       })
     ]))();
-    spawnPlacementSchema = /* @__PURE__ */ (() => z58.enum(["window", "split-h", "split-v"]))();
-    spawnParamsSchema = /* @__PURE__ */ (() => z58.object({
-      kind: z58.string().min(1).optional(),
-      command: z58.string().min(1).optional(),
-      session: z58.string().min(1).optional(),
-      sessionName: z58.string().min(1).optional(),
-      dir: z58.string().optional(),
+    spawnPlacementSchema = /* @__PURE__ */ (() => z57.enum(["window", "split-h", "split-v"]))();
+    spawnParamsSchema = /* @__PURE__ */ (() => z57.object({
+      kind: z57.string().min(1).optional(),
+      command: z57.string().min(1).optional(),
+      session: z57.string().min(1).optional(),
+      sessionName: z57.string().min(1).optional(),
+      dir: z57.string().optional(),
       placement: spawnPlacementSchema.optional(),
-      paneId: z58.string().optional()
+      paneId: z57.string().optional()
     }).refine((p) => Boolean(p.kind) !== Boolean(p.command), {
       message: "exactly one of `kind` or `command` is required"
     }).refine((p) => Boolean(p.session) || Boolean(p.sessionName), {
@@ -9322,24 +9258,24 @@ var init_control = __esm({
     }).refine((p) => !(p.placement && p.placement !== "window") || Boolean(p.paneId), {
       message: "split placements need `paneId`"
     }))();
-    restartAgentParamsSchema = /* @__PURE__ */ (() => z58.object({
-      paneId: z58.string().min(1),
-      kind: z58.string().min(1).optional(),
-      command: z58.string().min(1).optional()
+    restartAgentParamsSchema = /* @__PURE__ */ (() => z57.object({
+      paneId: z57.string().min(1),
+      kind: z57.string().min(1).optional(),
+      command: z57.string().min(1).optional()
     }).refine((p) => Boolean(p.kind) || Boolean(p.command), {
       message: "`kind` or `command` is required"
     }))();
-    stopAgentParamsSchema = /* @__PURE__ */ (() => z58.object({
-      paneId: z58.string().min(1)
+    stopAgentParamsSchema = /* @__PURE__ */ (() => z57.object({
+      paneId: z57.string().min(1)
     }))();
-    explainParamsSchema = /* @__PURE__ */ (() => z58.object({
-      target: z58.string().min(1)
+    explainParamsSchema = /* @__PURE__ */ (() => z57.object({
+      target: z57.string().min(1)
     }))();
   }
 });
 
 // packages/contracts/src/command-catalog.ts
-import { z as z59 } from "zod";
+import { z as z58 } from "zod";
 var COMMAND_CATALOG_VERSION, CommandParamTypeSchemaZ, CommandParamNameSchemaZ, CommandChoiceSchemaZ, CommandParamSchemaZ, CommandCatalogEntrySchemaZ, CommandInvocationContextSchemaZ, CommandArgValueSchemaZ, CommandInvokeRequestSchemaZ, CommandParamOptionsRequestSchemaZ;
 var init_command_catalog = __esm({
   "packages/contracts/src/command-catalog.ts"() {
@@ -9347,47 +9283,47 @@ var init_command_catalog = __esm({
     init_plain_text();
     init_commands();
     COMMAND_CATALOG_VERSION = /* @__PURE__ */ (() => 1)();
-    CommandParamTypeSchemaZ = /* @__PURE__ */ (() => z59.enum(["string", "text", "number", "boolean", "choice"]))();
-    CommandParamNameSchemaZ = /* @__PURE__ */ (() => z59.string().regex(/^[a-z_][a-z0-9_]{0,63}$/u))();
-    CommandChoiceSchemaZ = /* @__PURE__ */ (() => z59.object({
+    CommandParamTypeSchemaZ = /* @__PURE__ */ (() => z58.enum(["string", "text", "number", "boolean", "choice"]))();
+    CommandParamNameSchemaZ = /* @__PURE__ */ (() => z58.string().regex(/^[a-z_][a-z0-9_]{0,63}$/u))();
+    CommandChoiceSchemaZ = /* @__PURE__ */ (() => z58.object({
       value: plainTextSchema(0, 500),
       label: plainTextSchema(1, 200)
     }).strict())();
-    CommandParamSchemaZ = /* @__PURE__ */ (() => z59.object({
+    CommandParamSchemaZ = /* @__PURE__ */ (() => z58.object({
       name: CommandParamNameSchemaZ,
       type: CommandParamTypeSchemaZ,
       label: plainTextSchema(1, 120),
       description: plainTextSchema(0, 500).optional(),
       /** False only when the plugin marked it `optional = true`. */
-      required: z59.boolean(),
+      required: z58.boolean(),
       /** A fixed default; `dynamicDefault` means the plugin computes one per invocation. */
-      default: z59.union([plainTextSchema(0, 1e4), z59.number(), z59.boolean()]).optional(),
-      dynamicDefault: z59.boolean(),
+      default: z58.union([plainTextSchema(0, 1e4), z58.number(), z58.boolean()]).optional(),
+      dynamicDefault: z58.boolean(),
       /** Fixed choices for `choice`; `dynamicChoices` means ask the plugin. */
-      choices: z59.array(CommandChoiceSchemaZ).max(500).optional(),
-      dynamicChoices: z59.boolean()
+      choices: z58.array(CommandChoiceSchemaZ).max(500).optional(),
+      dynamicChoices: z58.boolean()
     }).strict())();
-    CommandCatalogEntrySchemaZ = /* @__PURE__ */ (() => z59.object({
+    CommandCatalogEntrySchemaZ = /* @__PURE__ */ (() => z58.object({
       descriptor: CommandDescriptorSchemaZ,
       /** The plugin that registered it; absent for built-in commands. */
-      plugin: z59.string().min(1).max(64).optional(),
-      params: z59.array(CommandParamSchemaZ).max(32)
+      plugin: z58.string().min(1).max(64).optional(),
+      params: z58.array(CommandParamSchemaZ).max(32)
     }).strict())();
-    CommandInvocationContextSchemaZ = /* @__PURE__ */ (() => z59.object({
+    CommandInvocationContextSchemaZ = /* @__PURE__ */ (() => z58.object({
       source: CommandSourceKindSchemaZ,
-      session: z59.string().min(1).max(200).optional(),
-      window: z59.string().min(1).max(200).optional(),
-      pane: z59.string().min(1).max(200).optional()
+      session: z58.string().min(1).max(200).optional(),
+      window: z58.string().min(1).max(200).optional(),
+      pane: z58.string().min(1).max(200).optional()
     }).strict())();
-    CommandArgValueSchemaZ = /* @__PURE__ */ (() => z59.union([z59.string().max(1e5), z59.number(), z59.boolean()]))();
-    CommandInvokeRequestSchemaZ = /* @__PURE__ */ (() => z59.object({
+    CommandArgValueSchemaZ = /* @__PURE__ */ (() => z58.union([z58.string().max(1e5), z58.number(), z58.boolean()]))();
+    CommandInvokeRequestSchemaZ = /* @__PURE__ */ (() => z58.object({
       id: CommandIdSchemaZ,
-      args: z59.record(CommandParamNameSchemaZ, CommandArgValueSchemaZ),
+      args: z58.record(CommandParamNameSchemaZ, CommandArgValueSchemaZ),
       context: CommandInvocationContextSchemaZ,
       /** Required for a dangerous command: the person confirmed it. */
-      confirmed: z59.boolean().optional()
+      confirmed: z58.boolean().optional()
     }).strict())();
-    CommandParamOptionsRequestSchemaZ = /* @__PURE__ */ (() => z59.object({
+    CommandParamOptionsRequestSchemaZ = /* @__PURE__ */ (() => z58.object({
       id: CommandIdSchemaZ,
       param: CommandParamNameSchemaZ,
       context: CommandInvocationContextSchemaZ
@@ -9396,7 +9332,7 @@ var init_command_catalog = __esm({
 });
 
 // packages/contracts/src/desktop-missions.ts
-import { z as z60 } from "zod";
+import { z as z59 } from "zod";
 var DESKTOP_MISSION_MAX_VISIBLE, DESKTOP_MISSION_MAX_HISTORY, DESKTOP_MISSION_MAX_ACTIVITY, TimestampSchemaZ3, BoundedReasonSchemaZ, DesktopMissionProofSummarySchemaZ, DesktopMissionLatestAttemptSchemaZ, DesktopMissionSummarySchemaZ, DesktopMissionHistorySummarySchemaZ, DesktopMissionActivityEventSchemaZ, DesktopMissionCountsSchemaZ, DesktopMissionWorkspacePayloadSchemaZ, DesktopMissionWorkspaceResourceSchemaZ;
 var init_desktop_missions = __esm({
   "packages/contracts/src/desktop-missions.ts"() {
@@ -9407,28 +9343,28 @@ var init_desktop_missions = __esm({
     DESKTOP_MISSION_MAX_VISIBLE = /* @__PURE__ */ (() => 64)();
     DESKTOP_MISSION_MAX_HISTORY = /* @__PURE__ */ (() => 64)();
     DESKTOP_MISSION_MAX_ACTIVITY = /* @__PURE__ */ (() => 128)();
-    TimestampSchemaZ3 = /* @__PURE__ */ (() => z60.string().datetime({ offset: false }))();
-    BoundedReasonSchemaZ = /* @__PURE__ */ (() => z60.string().min(1).max(240))();
-    DesktopMissionProofSummarySchemaZ = /* @__PURE__ */ (() => z60.object({
-      hasProof: z60.boolean(),
-      proofCount: z60.number().int().nonnegative(),
-      notesCount: z60.number().int().nonnegative(),
-      noProofReasons: z60.array(z60.string().min(1).max(160)).max(4),
-      tests: z60.object({
-        suites: z60.number().int().nonnegative(),
-        passed: z60.number().int().nonnegative(),
-        failed: z60.number().int().nonnegative(),
-        skipped: z60.number().int().nonnegative(),
-        total: z60.number().int().nonnegative()
+    TimestampSchemaZ3 = /* @__PURE__ */ (() => z59.string().datetime({ offset: false }))();
+    BoundedReasonSchemaZ = /* @__PURE__ */ (() => z59.string().min(1).max(240))();
+    DesktopMissionProofSummarySchemaZ = /* @__PURE__ */ (() => z59.object({
+      hasProof: z59.boolean(),
+      proofCount: z59.number().int().nonnegative(),
+      notesCount: z59.number().int().nonnegative(),
+      noProofReasons: z59.array(z59.string().min(1).max(160)).max(4),
+      tests: z59.object({
+        suites: z59.number().int().nonnegative(),
+        passed: z59.number().int().nonnegative(),
+        failed: z59.number().int().nonnegative(),
+        skipped: z59.number().int().nonnegative(),
+        total: z59.number().int().nonnegative()
       }).strict(),
-      commitCount: z60.number().int().nonnegative(),
-      filesChanged: z60.number().int().nonnegative(),
-      insertions: z60.number().int().nonnegative(),
-      deletions: z60.number().int().nonnegative(),
-      pullRequestCount: z60.number().int().nonnegative(),
-      artifactCount: z60.number().int().nonnegative()
+      commitCount: z59.number().int().nonnegative(),
+      filesChanged: z59.number().int().nonnegative(),
+      insertions: z59.number().int().nonnegative(),
+      deletions: z59.number().int().nonnegative(),
+      pullRequestCount: z59.number().int().nonnegative(),
+      artifactCount: z59.number().int().nonnegative()
     }).strict())();
-    DesktopMissionLatestAttemptSchemaZ = /* @__PURE__ */ (() => z60.object({
+    DesktopMissionLatestAttemptSchemaZ = /* @__PURE__ */ (() => z59.object({
       id: MissionAttemptIdSchemaZ,
       taskId: MissionTaskIdSchemaZ,
       status: MissionAttemptStatusSchemaZ,
@@ -9437,78 +9373,78 @@ var init_desktop_missions = __esm({
       harness: MissionReferenceIdSchemaZ,
       model: MissionReferenceIdSchemaZ.optional(),
       updatedAt: TimestampSchemaZ3,
-      durationMs: z60.number().int().nonnegative().nullable(),
-      proofCount: z60.number().int().nonnegative()
+      durationMs: z59.number().int().nonnegative().nullable(),
+      proofCount: z59.number().int().nonnegative()
     }).strict())();
-    DesktopMissionSummarySchemaZ = /* @__PURE__ */ (() => z60.object({
+    DesktopMissionSummarySchemaZ = /* @__PURE__ */ (() => z59.object({
       id: MissionIdSchemaZ,
-      title: z60.string().min(1).max(160),
-      summary: z60.string().min(1).max(512),
+      title: z59.string().min(1).max(160),
+      summary: z59.string().min(1).max(512),
       status: MissionStatusSchemaZ,
       column: MissionBoardColumnSchemaZ,
       updatedAt: TimestampSchemaZ3,
       startedAt: TimestampSchemaZ3.optional(),
       finishedAt: TimestampSchemaZ3.optional(),
-      durationMs: z60.number().int().nonnegative().nullable(),
+      durationMs: z59.number().int().nonnegative().nullable(),
       progress: MissionProgressSummarySchemaZ,
-      blockedCount: z60.number().int().nonnegative(),
+      blockedCount: z59.number().int().nonnegative(),
       latestAttempt: DesktopMissionLatestAttemptSchemaZ.nullable(),
       proof: DesktopMissionProofSummarySchemaZ
     }).strict())();
-    DesktopMissionHistorySummarySchemaZ = /* @__PURE__ */ (() => z60.object({
+    DesktopMissionHistorySummarySchemaZ = /* @__PURE__ */ (() => z59.object({
       mission: DesktopMissionSummarySchemaZ,
-      outcome: z60.enum(["completed", "failed", "cancelled"]),
+      outcome: z59.enum(["completed", "failed", "cancelled"]),
       startedAt: TimestampSchemaZ3.optional(),
       finishedAt: TimestampSchemaZ3,
-      durationMs: z60.number().int().nonnegative().nullable(),
-      attempts: z60.object({
-        total: z60.number().int().nonnegative(),
-        approved: z60.number().int().nonnegative(),
-        rejected: z60.number().int().nonnegative(),
-        failed: z60.number().int().nonnegative(),
-        interrupted: z60.number().int().nonnegative()
+      durationMs: z59.number().int().nonnegative().nullable(),
+      attempts: z59.object({
+        total: z59.number().int().nonnegative(),
+        approved: z59.number().int().nonnegative(),
+        rejected: z59.number().int().nonnegative(),
+        failed: z59.number().int().nonnegative(),
+        interrupted: z59.number().int().nonnegative()
       }).strict(),
-      lastEventLabel: z60.string().min(1).max(160).nullable()
+      lastEventLabel: z59.string().min(1).max(160).nullable()
     }).strict())();
-    DesktopMissionActivityEventSchemaZ = /* @__PURE__ */ (() => z60.object({
+    DesktopMissionActivityEventSchemaZ = /* @__PURE__ */ (() => z59.object({
       id: SemanticProductIdSchemaZ,
-      sequence: z60.number().int().positive(),
+      sequence: z59.number().int().positive(),
       timestamp: TimestampSchemaZ3,
       missionId: MissionIdSchemaZ,
       taskId: MissionTaskIdSchemaZ.optional(),
-      type: z60.string().min(1).max(80),
-      label: z60.string().min(1).max(160),
-      reason: z60.string().min(1).max(240).optional(),
-      actor: z60.object({
-        type: z60.enum(["user", "system", "agent", "service"]),
-        label: z60.string().min(1).max(200)
+      type: z59.string().min(1).max(80),
+      label: z59.string().min(1).max(160),
+      reason: z59.string().min(1).max(240).optional(),
+      actor: z59.object({
+        type: z59.enum(["user", "system", "agent", "service"]),
+        label: z59.string().min(1).max(200)
       }).strict()
     }).strict())();
-    DesktopMissionCountsSchemaZ = /* @__PURE__ */ (() => z60.object({
-      missions: z60.number().int().nonnegative(),
-      history: z60.number().int().nonnegative(),
-      activity: z60.number().int().nonnegative()
+    DesktopMissionCountsSchemaZ = /* @__PURE__ */ (() => z59.object({
+      missions: z59.number().int().nonnegative(),
+      history: z59.number().int().nonnegative(),
+      activity: z59.number().int().nonnegative()
     }).strict())();
-    DesktopMissionWorkspacePayloadSchemaZ = /* @__PURE__ */ (() => z60.object({
+    DesktopMissionWorkspacePayloadSchemaZ = /* @__PURE__ */ (() => z59.object({
       counts: DesktopMissionCountsSchemaZ,
-      missions: z60.array(DesktopMissionSummarySchemaZ).max(DESKTOP_MISSION_MAX_VISIBLE),
-      history: z60.array(DesktopMissionHistorySummarySchemaZ).max(DESKTOP_MISSION_MAX_HISTORY),
-      activity: z60.array(DesktopMissionActivityEventSchemaZ).max(DESKTOP_MISSION_MAX_ACTIVITY),
-      truncated: z60.boolean()
+      missions: z59.array(DesktopMissionSummarySchemaZ).max(DESKTOP_MISSION_MAX_VISIBLE),
+      history: z59.array(DesktopMissionHistorySummarySchemaZ).max(DESKTOP_MISSION_MAX_HISTORY),
+      activity: z59.array(DesktopMissionActivityEventSchemaZ).max(DESKTOP_MISSION_MAX_ACTIVITY),
+      truncated: z59.boolean()
     }))();
-    DesktopMissionWorkspaceResourceSchemaZ = /* @__PURE__ */ (() => z60.discriminatedUnion("status", [
-      DesktopMissionWorkspacePayloadSchemaZ.extend({ status: z60.literal("ready") }).strict(),
-      DesktopMissionWorkspacePayloadSchemaZ.extend({ status: z60.literal("empty") }).strict().refine(
+    DesktopMissionWorkspaceResourceSchemaZ = /* @__PURE__ */ (() => z59.discriminatedUnion("status", [
+      DesktopMissionWorkspacePayloadSchemaZ.extend({ status: z59.literal("ready") }).strict(),
+      DesktopMissionWorkspacePayloadSchemaZ.extend({ status: z59.literal("empty") }).strict().refine(
         (value) => value.counts.missions === 0 && value.counts.history === 0 && value.counts.activity === 0 && value.missions.length === 0 && value.history.length === 0 && value.activity.length === 0 && !value.truncated,
         "empty mission resources cannot contain durable mission data"
       ),
-      z60.object({ status: z60.literal("degraded"), reason: BoundedReasonSchemaZ }).strict()
+      z59.object({ status: z59.literal("degraded"), reason: BoundedReasonSchemaZ }).strict()
     ]))();
   }
 });
 
 // packages/contracts/src/visual-tokens.ts
-import { z as z61 } from "zod";
+import { z as z60 } from "zod";
 function mixSrgbColors(left, right, rightWeight) {
   const weight = Math.max(0, Math.min(1, rightWeight));
   const channel = (a, b) => Math.round(a * (1 - weight) + b * weight);
@@ -9540,32 +9476,32 @@ var init_visual_tokens = __esm({
   "packages/contracts/src/visual-tokens.ts"() {
     "use strict";
     VISUAL_THEME_VERSION = /* @__PURE__ */ (() => 1)();
-    RendererNeutralColorSchemaZ = /* @__PURE__ */ (() => z61.object({
-      space: z61.literal("srgb"),
-      red: z61.number().int().min(0).max(255),
-      green: z61.number().int().min(0).max(255),
-      blue: z61.number().int().min(0).max(255),
-      alpha: z61.number().int().min(0).max(255)
+    RendererNeutralColorSchemaZ = /* @__PURE__ */ (() => z60.object({
+      space: z60.literal("srgb"),
+      red: z60.number().int().min(0).max(255),
+      green: z60.number().int().min(0).max(255),
+      blue: z60.number().int().min(0).max(255),
+      alpha: z60.number().int().min(0).max(255)
     }).strict())();
-    RhythmValueSchemaZ = /* @__PURE__ */ (() => z61.object({ unit: z61.literal("rhythm"), value: z61.number().finite().min(0).max(16) }).strict())();
-    RatioValueSchemaZ = /* @__PURE__ */ (() => z61.object({ unit: z61.literal("ratio"), value: z61.number().finite().min(0).max(20) }).strict())();
-    DurationValueSchemaZ = /* @__PURE__ */ (() => z61.object({ unit: z61.literal("ms"), value: z61.number().finite().min(0).max(1e4) }).strict())();
-    ElevationValueSchemaZ = /* @__PURE__ */ (() => z61.object({
-      level: z61.number().int().min(0).max(4),
-      intent: z61.enum(["flat", "raised", "overlay"])
+    RhythmValueSchemaZ = /* @__PURE__ */ (() => z60.object({ unit: z60.literal("rhythm"), value: z60.number().finite().min(0).max(16) }).strict())();
+    RatioValueSchemaZ = /* @__PURE__ */ (() => z60.object({ unit: z60.literal("ratio"), value: z60.number().finite().min(0).max(20) }).strict())();
+    DurationValueSchemaZ = /* @__PURE__ */ (() => z60.object({ unit: z60.literal("ms"), value: z60.number().finite().min(0).max(1e4) }).strict())();
+    ElevationValueSchemaZ = /* @__PURE__ */ (() => z60.object({
+      level: z60.number().int().min(0).max(4),
+      intent: z60.enum(["flat", "raised", "overlay"])
     }).strict())();
-    TypographyValueSchemaZ = /* @__PURE__ */ (() => z61.object({
-      family: z61.enum(["monospace", "system"]),
-      weight: z61.enum(["regular", "medium", "semibold", "bold"]),
+    TypographyValueSchemaZ = /* @__PURE__ */ (() => z60.object({
+      family: z60.enum(["monospace", "system"]),
+      weight: z60.enum(["regular", "medium", "semibold", "bold"]),
       lineHeight: RatioValueSchemaZ,
-      truncation: z61.enum(["ellipsis", "clip", "wrap"])
+      truncation: z60.enum(["ellipsis", "clip", "wrap"])
     }).strict())();
-    MotionEasingSchemaZ = /* @__PURE__ */ (() => z61.object({
-      standard: z61.enum(["linear", "standard", "decelerate"]),
-      emphasized: z61.enum(["linear", "standard", "decelerate"])
+    MotionEasingSchemaZ = /* @__PURE__ */ (() => z60.object({
+      standard: z60.enum(["linear", "standard", "decelerate"]),
+      emphasized: z60.enum(["linear", "standard", "decelerate"])
     }).strict())();
-    WindowActivityValueSchemaZ = /* @__PURE__ */ (() => z61.object({ opacity: RatioValueSchemaZ, contrast: RatioValueSchemaZ }).strict())();
-    SurfacesSchemaZ = /* @__PURE__ */ (() => z61.object({
+    WindowActivityValueSchemaZ = /* @__PURE__ */ (() => z60.object({ opacity: RatioValueSchemaZ, contrast: RatioValueSchemaZ }).strict())();
+    SurfacesSchemaZ = /* @__PURE__ */ (() => z60.object({
       canvas: RendererNeutralColorSchemaZ,
       panel: RendererNeutralColorSchemaZ,
       panelRaised: RendererNeutralColorSchemaZ,
@@ -9574,7 +9510,7 @@ var init_visual_tokens = __esm({
       headerActive: RendererNeutralColorSchemaZ,
       command: RendererNeutralColorSchemaZ
     }).strict())();
-    TextSchemaZ = /* @__PURE__ */ (() => z61.object({
+    TextSchemaZ = /* @__PURE__ */ (() => z60.object({
       primary: RendererNeutralColorSchemaZ,
       secondary: RendererNeutralColorSchemaZ,
       muted: RendererNeutralColorSchemaZ,
@@ -9582,7 +9518,7 @@ var init_visual_tokens = __esm({
       inverse: RendererNeutralColorSchemaZ,
       link: RendererNeutralColorSchemaZ
     }).strict())();
-    BordersSchemaZ = /* @__PURE__ */ (() => z61.object({
+    BordersSchemaZ = /* @__PURE__ */ (() => z60.object({
       subtle: RendererNeutralColorSchemaZ,
       default: RendererNeutralColorSchemaZ,
       focused: RendererNeutralColorSchemaZ,
@@ -9590,21 +9526,21 @@ var init_visual_tokens = __esm({
       attention: RendererNeutralColorSchemaZ,
       danger: RendererNeutralColorSchemaZ
     }).strict())();
-    StatusToneSchemaZ = /* @__PURE__ */ (() => z61.object({
+    StatusToneSchemaZ = /* @__PURE__ */ (() => z60.object({
       neutral: RendererNeutralColorSchemaZ,
       info: RendererNeutralColorSchemaZ,
       warning: RendererNeutralColorSchemaZ,
       danger: RendererNeutralColorSchemaZ,
       success: RendererNeutralColorSchemaZ
     }).strict())();
-    SelectionSchemaZ = /* @__PURE__ */ (() => z61.object({
+    SelectionSchemaZ = /* @__PURE__ */ (() => z60.object({
       selection: RendererNeutralColorSchemaZ,
       selectionText: RendererNeutralColorSchemaZ,
       hover: RendererNeutralColorSchemaZ,
       pressed: RendererNeutralColorSchemaZ,
       disabled: RendererNeutralColorSchemaZ
     }).strict())();
-    DensitySchemaZ = /* @__PURE__ */ (() => z61.object({
+    DensitySchemaZ = /* @__PURE__ */ (() => z60.object({
       cellHeight: RhythmValueSchemaZ,
       headerHeight: RhythmValueSchemaZ,
       statusHeight: RhythmValueSchemaZ,
@@ -9612,39 +9548,39 @@ var init_visual_tokens = __esm({
       sectionGap: RhythmValueSchemaZ,
       controlPadding: RhythmValueSchemaZ
     }).strict())();
-    ShapeSchemaZ = /* @__PURE__ */ (() => z61.object({
+    ShapeSchemaZ = /* @__PURE__ */ (() => z60.object({
       dockedRadius: RhythmValueSchemaZ,
       floatingRadius: RhythmValueSchemaZ,
       controlRadius: RhythmValueSchemaZ,
       statusRadius: RhythmValueSchemaZ
     }).strict())();
-    ElevationSchemaZ = /* @__PURE__ */ (() => z61.object({
+    ElevationSchemaZ = /* @__PURE__ */ (() => z60.object({
       floating: ElevationValueSchemaZ,
       palette: ElevationValueSchemaZ,
       windowMode: ElevationValueSchemaZ
     }).strict())();
-    MotionSchemaZ = /* @__PURE__ */ (() => z61.object({
+    MotionSchemaZ = /* @__PURE__ */ (() => z60.object({
       instant: DurationValueSchemaZ,
       fast: DurationValueSchemaZ,
       standard: DurationValueSchemaZ,
       emphasized: DurationValueSchemaZ,
       easing: MotionEasingSchemaZ
     }).strict())();
-    TypographySchemaZ = /* @__PURE__ */ (() => z61.object({
+    TypographySchemaZ = /* @__PURE__ */ (() => z60.object({
       workspace: TypographyValueSchemaZ,
       label: TypographyValueSchemaZ,
       title: TypographyValueSchemaZ,
       metadata: TypographyValueSchemaZ,
       code: TypographyValueSchemaZ
     }).strict())();
-    FocusSchemaZ = /* @__PURE__ */ (() => z61.object({
+    FocusSchemaZ = /* @__PURE__ */ (() => z60.object({
       outline: RhythmValueSchemaZ,
       outlineOffset: RhythmValueSchemaZ,
       focusContrast: RatioValueSchemaZ,
       highContrastOutline: RendererNeutralColorSchemaZ
     }).strict())();
-    WindowActivitySchemaZ = /* @__PURE__ */ (() => z61.object({ active: WindowActivityValueSchemaZ, inactive: WindowActivityValueSchemaZ }).strict())();
-    VisualTokenOverridesV1SchemaZ = /* @__PURE__ */ (() => z61.object({
+    WindowActivitySchemaZ = /* @__PURE__ */ (() => z60.object({ active: WindowActivityValueSchemaZ, inactive: WindowActivityValueSchemaZ }).strict())();
+    VisualTokenOverridesV1SchemaZ = /* @__PURE__ */ (() => z60.object({
       surfaces: SurfacesSchemaZ.partial().optional(),
       text: TextSchemaZ.partial().optional(),
       borders: BordersSchemaZ.partial().optional(),
@@ -9658,22 +9594,22 @@ var init_visual_tokens = __esm({
       focus: FocusSchemaZ.partial().optional(),
       windowActivity: WindowActivitySchemaZ.partial().optional()
     }).strict())();
-    ThemeIdSchemaZ = /* @__PURE__ */ (() => z61.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/u))();
-    ThemeNameSchemaZ = /* @__PURE__ */ (() => z61.string().min(1).max(120))();
-    ThemeAppearanceSchemaZ = /* @__PURE__ */ (() => z61.enum(["dark", "light"]))();
-    VisualThemeDocumentV1SchemaZ = /* @__PURE__ */ (() => z61.object({
-      version: z61.literal(VISUAL_THEME_VERSION),
+    ThemeIdSchemaZ = /* @__PURE__ */ (() => z60.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/u))();
+    ThemeNameSchemaZ = /* @__PURE__ */ (() => z60.string().min(1).max(120))();
+    ThemeAppearanceSchemaZ = /* @__PURE__ */ (() => z60.enum(["dark", "light"]))();
+    VisualThemeDocumentV1SchemaZ = /* @__PURE__ */ (() => z60.object({
+      version: z60.literal(VISUAL_THEME_VERSION),
       id: ThemeIdSchemaZ,
       name: ThemeNameSchemaZ,
       appearance: ThemeAppearanceSchemaZ.optional(),
       overrides: VisualTokenOverridesV1SchemaZ
     }).strict())();
-    ThemeAccessibilityPreferencesSchemaZ = /* @__PURE__ */ (() => z61.object({ reducedMotion: z61.boolean(), increasedContrast: z61.boolean() }).strict())();
+    ThemeAccessibilityPreferencesSchemaZ = /* @__PURE__ */ (() => z60.object({ reducedMotion: z60.boolean(), increasedContrast: z60.boolean() }).strict())();
   }
 });
 
 // packages/contracts/src/cohesion-fixture.ts
-import { z as z62 } from "zod";
+import { z as z61 } from "zod";
 var COHESION_FIXTURE_VERSION, LabelSchemaZ, OptionalLabelSchemaZ, ReadinessSchemaZ, SessionSidebarItemSchemaZ, AgentSidebarItemSchemaZ, PaneActionSchemaZ, PaneFixtureSchemaZ, DockToolDataSchemaZ, DockToolFixtureSchemaZ, ConnectionRecoverySchemaZ, CohesionFixtureV1SchemaZ;
 var init_cohesion_fixture = __esm({
   "packages/contracts/src/cohesion-fixture.ts"() {
@@ -9686,32 +9622,32 @@ var init_cohesion_fixture = __esm({
     init_pane_appearance();
     init_visual_tokens();
     COHESION_FIXTURE_VERSION = /* @__PURE__ */ (() => 1)();
-    LabelSchemaZ = /* @__PURE__ */ (() => z62.string().min(1).max(160))();
-    OptionalLabelSchemaZ = /* @__PURE__ */ (() => z62.string().min(1).max(240).nullable())();
-    ReadinessSchemaZ = /* @__PURE__ */ (() => z62.object({
-      state: z62.enum(["ready", "warning", "blocked"]),
-      facts: z62.array(LabelSchemaZ).max(24),
-      warnings: z62.array(LabelSchemaZ).max(24)
+    LabelSchemaZ = /* @__PURE__ */ (() => z61.string().min(1).max(160))();
+    OptionalLabelSchemaZ = /* @__PURE__ */ (() => z61.string().min(1).max(240).nullable())();
+    ReadinessSchemaZ = /* @__PURE__ */ (() => z61.object({
+      state: z61.enum(["ready", "warning", "blocked"]),
+      facts: z61.array(LabelSchemaZ).max(24),
+      warnings: z61.array(LabelSchemaZ).max(24)
     }).strict())();
-    SessionSidebarItemSchemaZ = /* @__PURE__ */ (() => z62.object({
+    SessionSidebarItemSchemaZ = /* @__PURE__ */ (() => z61.object({
       id: SemanticProductIdSchemaZ,
       label: LabelSchemaZ,
-      state: z62.enum(["connected", "reconnecting", "disconnected"]),
-      active: z62.boolean()
+      state: z61.enum(["connected", "reconnecting", "disconnected"]),
+      active: z61.boolean()
     }).strict())();
-    AgentSidebarItemSchemaZ = /* @__PURE__ */ (() => z62.object({
+    AgentSidebarItemSchemaZ = /* @__PURE__ */ (() => z61.object({
       team: PaneTeamMembershipSchemaZ.optional(),
       id: SemanticProductIdSchemaZ,
       name: LabelSchemaZ,
-      harness: z62.enum(["codex", "claude-code", "custom"]),
+      harness: z61.enum(["codex", "claude-code", "custom"]),
       activity: AgentActivitySchemaZ,
       paneId: SemanticProductIdSchemaZ.nullable(),
-      attention: z62.boolean(),
+      attention: z61.boolean(),
       /** S6 (#896): a chat agent's status text, sent only to a client that asks with `chats=1`. */
-      chat: z62.object({ statusText: LabelSchemaZ.nullable() }).strict().optional()
+      chat: z61.object({ statusText: LabelSchemaZ.nullable() }).strict().optional()
     }).strict())();
-    PaneActionSchemaZ = /* @__PURE__ */ (() => z62.object({
-      id: z62.enum([
+    PaneActionSchemaZ = /* @__PURE__ */ (() => z61.object({
+      id: z61.enum([
         "focus-terminal",
         "split",
         "duplicate",
@@ -9722,13 +9658,13 @@ var init_cohesion_fixture = __esm({
       icon: SemanticIconIdSchemaZ,
       label: LabelSchemaZ,
       commandId: CommandIdSchemaZ,
-      available: z62.boolean(),
+      available: z61.boolean(),
       disabledReason: OptionalLabelSchemaZ
     }).strict().refine((action) => action.available === (action.disabledReason === null), {
       message: "available actions must not have a disabled reason and unavailable actions must",
       path: ["disabledReason"]
     }))();
-    PaneFixtureSchemaZ = /* @__PURE__ */ (() => z62.object({
+    PaneFixtureSchemaZ = /* @__PURE__ */ (() => z61.object({
       id: SemanticProductIdSchemaZ,
       role: PaneRoleIdSchemaZ,
       title: LabelSchemaZ,
@@ -9736,7 +9672,7 @@ var init_cohesion_fixture = __esm({
       terminalSourceId: SemanticProductIdSchemaZ.nullable(),
       agentId: SemanticProductIdSchemaZ.nullable(),
       state: PaneVisualStateV1SchemaZ,
-      actions: z62.array(PaneActionSchemaZ).min(1).max(6)
+      actions: z61.array(PaneActionSchemaZ).min(1).max(6)
     }).strict().superRefine((pane, ctx) => {
       const expectedOrder = [
         "focus-terminal",
@@ -9751,7 +9687,7 @@ var init_cohesion_fixture = __esm({
         const order = expectedOrder.indexOf(action.id);
         if (order <= last) {
           ctx.addIssue({
-            code: z62.ZodIssueCode.custom,
+            code: z61.ZodIssueCode.custom,
             message: "pane actions must follow canonical action order",
             path: ["actions", index, "id"]
           });
@@ -9759,74 +9695,74 @@ var init_cohesion_fixture = __esm({
         last = order;
       }
     }))();
-    DockToolDataSchemaZ = /* @__PURE__ */ (() => z62.discriminatedUnion("kind", [
-      z62.object({
-        kind: z62.literal("files"),
+    DockToolDataSchemaZ = /* @__PURE__ */ (() => z61.discriminatedUnion("kind", [
+      z61.object({
+        kind: z61.literal("files"),
         selectedResourceId: SemanticProductIdSchemaZ.nullable(),
-        fileCount: z62.number().int().nonnegative()
+        fileCount: z61.number().int().nonnegative()
       }).strict(),
-      z62.object({
-        kind: z62.literal("changes"),
+      z61.object({
+        kind: z61.literal("changes"),
         selectedResourceId: SemanticProductIdSchemaZ.nullable(),
-        changeCount: z62.number().int().nonnegative()
+        changeCount: z61.number().int().nonnegative()
       }).strict(),
-      z62.object({
-        kind: z62.literal("missions"),
+      z61.object({
+        kind: z61.literal("missions"),
         missionId: SemanticProductIdSchemaZ.nullable(),
         title: LabelSchemaZ,
         status: CanonicalDomainStatusSchemaZ,
-        goalCount: z62.number().int().nonnegative(),
-        taskCount: z62.number().int().nonnegative()
+        goalCount: z61.number().int().nonnegative(),
+        taskCount: z61.number().int().nonnegative()
       }).strict(),
-      z62.object({
-        kind: z62.literal("activity"),
-        eventCount: z62.number().int().nonnegative(),
+      z61.object({
+        kind: z61.literal("activity"),
+        eventCount: z61.number().int().nonnegative(),
         latestEventLabel: OptionalLabelSchemaZ
       }).strict()
     ]))();
-    DockToolFixtureSchemaZ = /* @__PURE__ */ (() => z62.object({
+    DockToolFixtureSchemaZ = /* @__PURE__ */ (() => z61.object({
       id: DockToolIdSchemaZ,
       label: LabelSchemaZ,
       shortcut: LabelSchemaZ,
-      unreadCount: z62.number().int().nonnegative(),
+      unreadCount: z61.number().int().nonnegative(),
       disabledReason: OptionalLabelSchemaZ,
       data: DockToolDataSchemaZ
     }).strict().refine((tool) => tool.id === tool.data.kind, {
       message: "dock tool data kind must match its canonical tool id",
       path: ["data", "kind"]
     }))();
-    ConnectionRecoverySchemaZ = /* @__PURE__ */ (() => z62.object({
-      state: z62.enum(["connected", "reconnecting", "disconnected", "recovering"]),
+    ConnectionRecoverySchemaZ = /* @__PURE__ */ (() => z61.object({
+      state: z61.enum(["connected", "reconnecting", "disconnected", "recovering"]),
       message: LabelSchemaZ,
       safeState: LabelSchemaZ,
       nextAction: LabelSchemaZ
     }).strict())();
-    CohesionFixtureV1SchemaZ = /* @__PURE__ */ (() => z62.object({
-      version: z62.literal(COHESION_FIXTURE_VERSION),
-      project: z62.object({
+    CohesionFixtureV1SchemaZ = /* @__PURE__ */ (() => z61.object({
+      version: z61.literal(COHESION_FIXTURE_VERSION),
+      project: z61.object({
         id: SemanticProductIdSchemaZ,
         name: LabelSchemaZ,
         rootLabel: LabelSchemaZ,
         readiness: ReadinessSchemaZ
       }).strict(),
-      workspace: z62.object({
+      workspace: z61.object({
         id: SemanticProductIdSchemaZ,
         name: LabelSchemaZ,
         activeMode: PrimaryWorkspaceModeIdSchemaZ,
         session: SessionSidebarItemSchemaZ,
-        sidebar: z62.object({
-          sessions: z62.array(SessionSidebarItemSchemaZ).min(1).max(32),
-          agents: z62.array(AgentSidebarItemSchemaZ).max(64)
+        sidebar: z61.object({
+          sessions: z61.array(SessionSidebarItemSchemaZ).min(1).max(32),
+          agents: z61.array(AgentSidebarItemSchemaZ).max(64)
         }).strict()
       }).strict(),
-      panes: z62.array(PaneFixtureSchemaZ).min(1).max(32),
-      dock: z62.object({
-        mode: z62.enum(["collapsed", "open", "maximized"]),
+      panes: z61.array(PaneFixtureSchemaZ).min(1).max(32),
+      dock: z61.object({
+        mode: z61.enum(["collapsed", "open", "maximized"]),
         activeTool: DockToolIdSchemaZ,
-        tools: z62.array(DockToolFixtureSchemaZ).length(4)
+        tools: z61.array(DockToolFixtureSchemaZ).length(4)
       }).strict(),
       focus: FocusOverlayStateV1SchemaZ,
-      theme: z62.object({
+      theme: z61.object({
         user: VisualThemeDocumentV1SchemaZ.nullable(),
         project: VisualThemeDocumentV1SchemaZ.nullable(),
         accessibility: ThemeAccessibilityPreferencesSchemaZ
@@ -9837,7 +9773,7 @@ var init_cohesion_fixture = __esm({
       const paneIdSet = new Set(paneIds);
       if (paneIdSet.size !== paneIds.length) {
         ctx.addIssue({
-          code: z62.ZodIssueCode.custom,
+          code: z61.ZodIssueCode.custom,
           message: "pane ids must be unique",
           path: ["panes"]
         });
@@ -9845,7 +9781,7 @@ var init_cohesion_fixture = __esm({
       const agentIds = fixture.workspace.sidebar.agents.map((agent) => agent.id);
       if (new Set(agentIds).size !== agentIds.length) {
         ctx.addIssue({
-          code: z62.ZodIssueCode.custom,
+          code: z61.ZodIssueCode.custom,
           message: "agent ids must be unique",
           path: ["workspace", "sidebar", "agents"]
         });
@@ -9853,7 +9789,7 @@ var init_cohesion_fixture = __esm({
       const sessionIds = fixture.workspace.sidebar.sessions.map((session) => session.id);
       if (new Set(sessionIds).size !== sessionIds.length) {
         ctx.addIssue({
-          code: z62.ZodIssueCode.custom,
+          code: z61.ZodIssueCode.custom,
           message: "session ids must be unique",
           path: ["workspace", "sidebar", "sessions"]
         });
@@ -9862,7 +9798,7 @@ var init_cohesion_fixture = __esm({
         (session) => session.id === fixture.workspace.session.id
       )) {
         ctx.addIssue({
-          code: z62.ZodIssueCode.custom,
+          code: z61.ZodIssueCode.custom,
           message: "active session must be present in the sidebar",
           path: ["workspace", "session", "id"]
         });
@@ -9870,7 +9806,7 @@ var init_cohesion_fixture = __esm({
       for (const [index, agent] of fixture.workspace.sidebar.agents.entries()) {
         if (agent.paneId !== null && !paneIdSet.has(agent.paneId)) {
           ctx.addIssue({
-            code: z62.ZodIssueCode.custom,
+            code: z61.ZodIssueCode.custom,
             message: "agent pane must exist in fixture panes",
             path: ["workspace", "sidebar", "agents", index, "paneId"]
           });
@@ -9884,7 +9820,7 @@ var init_cohesion_fixture = __esm({
       for (const paneId of focusReferences) {
         if (paneId !== null && !paneIdSet.has(paneId)) {
           ctx.addIssue({
-            code: z62.ZodIssueCode.custom,
+            code: z61.ZodIssueCode.custom,
             message: "focus state references an unknown pane",
             path: ["focus"]
           });
@@ -9896,28 +9832,28 @@ var init_cohesion_fixture = __esm({
         const shouldBeSelected = pane.id === fixture.focus.layoutSelectedPaneId;
         if (pane.state.applicationFocus.pane !== shouldBeFocused) {
           ctx.addIssue({
-            code: z62.ZodIssueCode.custom,
+            code: z61.ZodIssueCode.custom,
             message: "pane focus channel must match canonical focus state",
             path: ["panes", index, "state", "applicationFocus", "pane"]
           });
         }
         if (pane.state.applicationFocus.terminalInput !== shouldOwnTerminal) {
           ctx.addIssue({
-            code: z62.ZodIssueCode.custom,
+            code: z61.ZodIssueCode.custom,
             message: "terminal input channel must match canonical focus state",
             path: ["panes", index, "state", "applicationFocus", "terminalInput"]
           });
         }
         if (pane.state.layoutInteraction.selected !== shouldBeSelected) {
           ctx.addIssue({
-            code: z62.ZodIssueCode.custom,
+            code: z61.ZodIssueCode.custom,
             message: "layout selection channel must match canonical focus state",
             path: ["panes", index, "state", "layoutInteraction", "selected"]
           });
         }
         if (pane.state.applicationFocus.windowActive !== (fixture.focus.windowActivity === "active")) {
           ctx.addIssue({
-            code: z62.ZodIssueCode.custom,
+            code: z61.ZodIssueCode.custom,
             message: "pane window activity must match canonical focus state",
             path: ["panes", index, "state", "applicationFocus", "windowActive"]
           });
@@ -9929,7 +9865,7 @@ var init_cohesion_fixture = __esm({
       const actualDockOrder = fixture.dock.tools.map((tool) => tool.id);
       if (actualDockOrder.some((tool, index) => tool !== expectedDockOrder[index])) {
         ctx.addIssue({
-          code: z62.ZodIssueCode.custom,
+          code: z61.ZodIssueCode.custom,
           message: "dock tools must use canonical identity and order",
           path: ["dock", "tools"]
         });
@@ -9939,7 +9875,7 @@ var init_cohesion_fixture = __esm({
 });
 
 // packages/contracts/src/application-shell.ts
-import { z as z63 } from "zod";
+import { z as z62 } from "zod";
 function refineUniqueAgentPaneIds(agents, ctx, pathPrefix) {
   const paneIds = /* @__PURE__ */ new Set();
   for (const [index, agent] of agents.entries()) {
@@ -10064,7 +10000,7 @@ var init_application_shell = __esm({
     init_agent_graph_overlay();
     init_fleet_catalog();
     APPLICATION_SHELL_PROJECTION_VERSION = /* @__PURE__ */ (() => 1)();
-    TerminalResourceUnavailableReasonSchemaZ = /* @__PURE__ */ (() => z63.enum([
+    TerminalResourceUnavailableReasonSchemaZ = /* @__PURE__ */ (() => z62.enum([
       "invalid-runtime-proof",
       "missing-semantic-stamp",
       "invalid-semantic-stamp",
@@ -10083,25 +10019,25 @@ var init_application_shell = __esm({
       "window-stamp-inconsistent",
       "duplicate-window-stamp"
     ]))();
-    TerminalWindowResourceIdSchemaZ = /* @__PURE__ */ (() => z63.string().regex(
+    TerminalWindowResourceIdSchemaZ = /* @__PURE__ */ (() => z62.string().regex(
       /^terminal-window\.[0-9a-f]{20}$/u,
       "window grouping key must be a wire-safe window stamp digest"
     ))();
-    TerminalResourceAttachabilitySchemaZ = /* @__PURE__ */ (() => z63.discriminatedUnion("status", [
-      z63.object({
-        status: z63.literal("available"),
+    TerminalResourceAttachabilitySchemaZ = /* @__PURE__ */ (() => z62.discriminatedUnion("status", [
+      z62.object({
+        status: z62.literal("available"),
         semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ
       }).strict(),
-      z63.object({
-        status: z63.literal("unavailable"),
+      z62.object({
+        status: z62.literal("unavailable"),
         reason: TerminalResourceUnavailableReasonSchemaZ
       }).strict()
     ]))();
-    ApplicationShellTerminalResourceSchemaZ = /* @__PURE__ */ (() => z63.object({
+    ApplicationShellTerminalResourceSchemaZ = /* @__PURE__ */ (() => z62.object({
       id: SemanticProductIdSchemaZ,
-      title: z63.string().min(1).max(160),
-      kind: z63.enum(["agent", "terminal"]),
-      active: z63.boolean(),
+      title: z62.string().min(1).max(160),
+      kind: z62.enum(["agent", "terminal"]),
+      active: z62.boolean(),
       attachability: TerminalResourceAttachabilitySchemaZ,
       /** Current daemon-owned pane lifetime; null means attribution is unavailable. */
       interactionEndpoint: InteractionPaneEndpointSchemaZ.options[0].nullable(),
@@ -10120,9 +10056,9 @@ var init_application_shell = __esm({
         });
       }
     }))();
-    ApplicationShellTerminalInventorySchemaZ = /* @__PURE__ */ (() => z63.object({
+    ApplicationShellTerminalInventorySchemaZ = /* @__PURE__ */ (() => z62.object({
       activeResourceId: SemanticProductIdSchemaZ.nullable(),
-      resources: z63.array(ApplicationShellTerminalResourceSchemaZ).max(512)
+      resources: z62.array(ApplicationShellTerminalResourceSchemaZ).max(512)
     }).strict().superRefine((inventory, ctx) => {
       const ids = /* @__PURE__ */ new Set();
       const active3 = inventory.resources.filter((resource3) => resource3.active);
@@ -10172,14 +10108,14 @@ var init_application_shell = __esm({
       focus: FocusOverlayStateV1SchemaZ,
       connection: CohesionFixtureV1SchemaZ.shape.connection
     }))();
-    ApplicationShellProjectionInputV1WireSchemaZ = /* @__PURE__ */ (() => z63.object(ApplicationShellProjectionInputV1Fields).strict().superRefine((input, ctx) => {
+    ApplicationShellProjectionInputV1WireSchemaZ = /* @__PURE__ */ (() => z62.object(ApplicationShellProjectionInputV1Fields).strict().superRefine((input, ctx) => {
       refineUniqueAgentPaneIds(input.workspace.sidebar.agents, ctx, [
         "workspace",
         "sidebar",
         "agents"
       ]);
     }))();
-    ApplicationShellProjectionInputV1SchemaZ = /* @__PURE__ */ (() => z63.object({
+    ApplicationShellProjectionInputV1SchemaZ = /* @__PURE__ */ (() => z62.object({
       ...ApplicationShellProjectionInputV1Fields,
       terminalInventory: ApplicationShellTerminalInventorySchemaZ.optional()
     }).strict().superRefine((input, ctx) => {
@@ -10204,7 +10140,7 @@ var init_application_shell = __esm({
         }
       }
     }))();
-    ApplicationShellProjectionInputV2SchemaZ = /* @__PURE__ */ (() => z63.object({
+    ApplicationShellProjectionInputV2SchemaZ = /* @__PURE__ */ (() => z62.object({
       ...ApplicationShellProjectionInputV1Fields,
       terminalInventory: ApplicationShellTerminalInventorySchemaZ
     }).strict().superRefine((input, ctx) => {
@@ -10228,7 +10164,7 @@ var init_application_shell = __esm({
         }
       }
     }))();
-    ApplicationShellProjectionInputV3SchemaZ = /* @__PURE__ */ (() => z63.object({
+    ApplicationShellProjectionInputV3SchemaZ = /* @__PURE__ */ (() => z62.object({
       ...ApplicationShellProjectionInputV1Fields,
       terminalInventory: ApplicationShellTerminalInventorySchemaZ,
       appWindows: AppWindowDocumentV1SchemaZ,
@@ -10275,53 +10211,53 @@ var init_application_shell = __esm({
       }
     }))();
     WorkspaceFixtureSchemaZ = /* @__PURE__ */ (() => CohesionFixtureV1SchemaZ.shape.workspace)();
-    ApplicationShellSurfaceProjectionSchemaZ = /* @__PURE__ */ (() => z63.object({
+    ApplicationShellSurfaceProjectionSchemaZ = /* @__PURE__ */ (() => z62.object({
       id: ProductSurfaceIdSchemaZ,
       icon: SemanticIconIdSchemaZ,
-      label: z63.string().min(1).max(160),
-      kind: z63.enum(["primary-mode", "dock-tool"]),
-      area: z63.enum(["workspace-canvas", "bottom-dock"]),
-      order: z63.number().int().nonnegative(),
+      label: z62.string().min(1).max(160),
+      kind: z62.enum(["primary-mode", "dock-tool"]),
+      area: z62.enum(["workspace-canvas", "bottom-dock"]),
+      order: z62.number().int().nonnegative(),
       owningMode: PrimaryWorkspaceModeIdSchemaZ,
-      shortcut: z63.string().min(1).max(32),
+      shortcut: z62.string().min(1).max(32),
       activation: SurfaceCommandTemplateSchemaZ,
-      active: z63.boolean(),
-      attention: z63.boolean(),
-      disabledReason: z63.string().min(1).max(240).nullable()
+      active: z62.boolean(),
+      attention: z62.boolean(),
+      disabledReason: z62.string().min(1).max(240).nullable()
     }).strict())();
-    ApplicationShellProjectionV1SchemaZ = /* @__PURE__ */ (() => z63.object({
-      version: z63.literal(APPLICATION_SHELL_PROJECTION_VERSION),
+    ApplicationShellProjectionV1SchemaZ = /* @__PURE__ */ (() => z62.object({
+      version: z62.literal(APPLICATION_SHELL_PROJECTION_VERSION),
       project: CohesionFixtureV1SchemaZ.shape.project,
-      workspace: z63.object({
+      workspace: z62.object({
         id: SemanticProductIdSchemaZ,
-        name: z63.string().min(1).max(160)
+        name: z62.string().min(1).max(160)
       }).strict(),
-      sidebar: z63.object({
+      sidebar: z62.object({
         activeSessionId: SemanticProductIdSchemaZ,
         sessions: WorkspaceFixtureSchemaZ.shape.sidebar.shape.sessions,
         agents: WorkspaceFixtureSchemaZ.shape.sidebar.shape.agents
       }).strict(),
-      primaryNavigation: z63.object({
+      primaryNavigation: z62.object({
         activeMode: PrimaryWorkspaceModeIdSchemaZ,
-        items: z63.array(ApplicationShellSurfaceProjectionSchemaZ)
+        items: z62.array(ApplicationShellSurfaceProjectionSchemaZ)
       }).strict(),
-      workspaceCanvas: z63.object({ activeMode: PrimaryWorkspaceModeIdSchemaZ }).strict(),
-      bottomDock: z63.object({
+      workspaceCanvas: z62.object({ activeMode: PrimaryWorkspaceModeIdSchemaZ }).strict(),
+      bottomDock: z62.object({
         mode: ApplicationShellDockModeSchemaZ,
         activeTool: DockToolIdSchemaZ,
-        tools: z63.array(ApplicationShellSurfaceProjectionSchemaZ)
+        tools: z62.array(ApplicationShellSurfaceProjectionSchemaZ)
       }).strict(),
       statusStrip: CohesionFixtureV1SchemaZ.shape.connection,
       terminalInventory: ApplicationShellTerminalInventorySchemaZ.optional(),
-      focus: z63.object({
-        windowActivity: z63.enum(["active", "inactive"]),
+      focus: z62.object({
+        windowActivity: z62.enum(["active", "inactive"]),
         zone: FocusZoneSchemaZ,
         appFocusedPaneId: SemanticProductIdSchemaZ.nullable(),
         terminalInputPaneId: SemanticProductIdSchemaZ.nullable(),
         layoutSelectedPaneId: SemanticProductIdSchemaZ.nullable(),
-        overlays: z63.array(SemanticOverlaySchemaZ).max(16),
-        palette: z63.object({
-          open: z63.boolean(),
+        overlays: z62.array(SemanticOverlaySchemaZ).max(16),
+        palette: z62.object({
+          open: z62.boolean(),
           overlayId: SemanticProductIdSchemaZ.nullable(),
           focusReturnTarget: SemanticFocusTargetSchemaZ.nullable()
         }).strict()
@@ -10348,7 +10284,7 @@ var init_application_shell = __esm({
 });
 
 // packages/contracts/src/startup-readiness.ts
-import { z as z64 } from "zod";
+import { z as z63 } from "zod";
 function buildStartupReadinessLadder(verdicts, observedAt) {
   const rungs = [];
   let blocked = false;
@@ -10394,7 +10330,7 @@ var init_startup_readiness = __esm({
 });
 
 // packages/contracts/src/application-shell-resource.ts
-import { z as z65 } from "zod";
+import { z as z64 } from "zod";
 var APPLICATION_SHELL_RESOURCE_V1_VERSION, APPLICATION_SHELL_RESOURCE_V2_VERSION, APPLICATION_SHELL_RESOURCE_V3_VERSION;
 var init_application_shell_resource = __esm({
   "packages/contracts/src/application-shell-resource.ts"() {
@@ -10406,16 +10342,16 @@ var init_application_shell_resource = __esm({
 });
 
 // packages/contracts/src/workspace-resource-identity.ts
-import { z as z66 } from "zod";
+import { z as z65 } from "zod";
 function opaqueIdentity(prefix) {
-  return z66.string().max(prefix.length + 64).regex(new RegExp(`^${prefix.replace(".", "\\.")}[A-Za-z0-9_-]{16,64}$`, "u")).refine((value) => !RESERVED_RECORD_KEYS5.has(value), "reserved record key is not allowed");
+  return z65.string().max(prefix.length + 64).regex(new RegExp(`^${prefix.replace(".", "\\.")}[A-Za-z0-9_-]{16,64}$`, "u")).refine((value) => !RESERVED_RECORD_KEYS5.has(value), "reserved record key is not allowed");
 }
 var RESERVED_RECORD_KEYS5, WorkspaceResourceWorkspaceNameSchemaZ, WorkspaceFileResourceIdSchemaZ, WorkspaceChangeResourceIdSchemaZ, WorkspaceFilesRevisionSchemaZ, WorkspaceChangesRevisionSchemaZ, WorkspaceResourceNameSchemaZ, WorkspaceRelativeDisplayPathSchemaZ;
 var init_workspace_resource_identity = __esm({
   "packages/contracts/src/workspace-resource-identity.ts"() {
     "use strict";
     RESERVED_RECORD_KEYS5 = /* @__PURE__ */ (() => /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]))();
-    WorkspaceResourceWorkspaceNameSchemaZ = /* @__PURE__ */ (() => z66.string().trim().min(1).max(160).refine(
+    WorkspaceResourceWorkspaceNameSchemaZ = /* @__PURE__ */ (() => z65.string().trim().min(1).max(160).refine(
       (value) => [...value].every((character) => {
         const code2 = character.charCodeAt(0);
         return code2 >= 32 && code2 !== 127;
@@ -10426,14 +10362,14 @@ var init_workspace_resource_identity = __esm({
     WorkspaceChangeResourceIdSchemaZ = /* @__PURE__ */ (() => opaqueIdentity("change."))();
     WorkspaceFilesRevisionSchemaZ = /* @__PURE__ */ (() => opaqueIdentity("files-rev."))();
     WorkspaceChangesRevisionSchemaZ = /* @__PURE__ */ (() => opaqueIdentity("changes-rev."))();
-    WorkspaceResourceNameSchemaZ = /* @__PURE__ */ (() => z66.string().min(1).max(255).refine((value) => value !== "." && value !== "..", "dot path segments are not resources").refine((value) => !/[\\/\0\r\n]/u.test(value), "resource name must be one path segment").refine(
+    WorkspaceResourceNameSchemaZ = /* @__PURE__ */ (() => z65.string().min(1).max(255).refine((value) => value !== "." && value !== "..", "dot path segments are not resources").refine((value) => !/[\\/\0\r\n]/u.test(value), "resource name must be one path segment").refine(
       (value) => [...value].every((character) => {
         const code2 = character.charCodeAt(0);
         return code2 >= 32 && code2 !== 127;
       }),
       "resource name contains control characters"
     ))();
-    WorkspaceRelativeDisplayPathSchemaZ = /* @__PURE__ */ (() => z66.string().min(1).max(1024).refine((value) => !value.startsWith("/"), "workspace display path must be relative").refine((value) => !value.includes("\\"), "workspace display path uses forward slashes").refine(
+    WorkspaceRelativeDisplayPathSchemaZ = /* @__PURE__ */ (() => z65.string().min(1).max(1024).refine((value) => !value.startsWith("/"), "workspace display path must be relative").refine((value) => !value.includes("\\"), "workspace display path uses forward slashes").refine(
       (value) => [...value].every((character) => {
         const code2 = character.charCodeAt(0);
         return code2 >= 32 && code2 !== 127;
@@ -10447,7 +10383,7 @@ var init_workspace_resource_identity = __esm({
 });
 
 // packages/contracts/src/workspace-files-resource.ts
-import { z as z67 } from "zod";
+import { z as z66 } from "zod";
 var WORKSPACE_FILES_CATALOG_RESOURCE_VERSION, WORKSPACE_FILE_PREVIEW_RESOURCE_VERSION, WORKSPACE_FILES_CATALOG_MAX_ENTRIES, WORKSPACE_FILES_MAX_BREADCRUMBS, WORKSPACE_FILE_PREVIEW_MAX_CHARACTERS, WORKSPACE_FILE_PREVIEW_MAX_LINES, WorkspaceFileGitStatusSchemaZ, WorkspaceFileEntryKindSchemaZ, WorkspaceFileEntrySchemaZ, WorkspaceFileBreadcrumbSchemaZ, WorkspaceFilesCatalogReadySchemaZ, WorkspaceFilesCatalogUnavailableReasonSchemaZ, WorkspaceFilesCatalogUnavailableSchemaZ, WorkspaceFilesCatalogResourceV1SchemaZ, WorkspaceFilesCatalogEnvelopeV1SchemaZ, WorkspaceFilePreviewBase, WorkspaceFilePreviewReadySchemaZ, WorkspaceFilePreviewBinarySchemaZ, WorkspaceFilePreviewTooLargeSchemaZ, WorkspaceFilePreviewUnavailableReasonSchemaZ, WorkspaceFilePreviewUnavailableSchemaZ, WorkspaceFilePreviewResourceV1SchemaZ, WorkspaceFilePreviewEnvelopeV1SchemaZ;
 var init_workspace_files_resource = __esm({
   "packages/contracts/src/workspace-files-resource.ts"() {
@@ -10460,7 +10396,7 @@ var init_workspace_files_resource = __esm({
     WORKSPACE_FILES_MAX_BREADCRUMBS = /* @__PURE__ */ (() => 64)();
     WORKSPACE_FILE_PREVIEW_MAX_CHARACTERS = /* @__PURE__ */ (() => 512 * 1024)();
     WORKSPACE_FILE_PREVIEW_MAX_LINES = /* @__PURE__ */ (() => 1e4)();
-    WorkspaceFileGitStatusSchemaZ = /* @__PURE__ */ (() => z67.enum([
+    WorkspaceFileGitStatusSchemaZ = /* @__PURE__ */ (() => z66.enum([
       "modified",
       "added",
       "deleted",
@@ -10468,16 +10404,16 @@ var init_workspace_files_resource = __esm({
       "untracked",
       "conflicted"
     ]))();
-    WorkspaceFileEntryKindSchemaZ = /* @__PURE__ */ (() => z67.enum(["directory", "file", "symlink"]))();
-    WorkspaceFileEntrySchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+    WorkspaceFileEntryKindSchemaZ = /* @__PURE__ */ (() => z66.enum(["directory", "file", "symlink"]))();
+    WorkspaceFileEntrySchemaZ = /* @__PURE__ */ (() => z66.strictObject({
       id: WorkspaceFileResourceIdSchemaZ,
       parentId: WorkspaceFileResourceIdSchemaZ,
       name: WorkspaceResourceNameSchemaZ,
       relativePath: WorkspaceRelativeDisplayPathSchemaZ,
       kind: WorkspaceFileEntryKindSchemaZ,
-      hidden: z67.boolean(),
-      ignored: z67.boolean(),
-      hasChildren: z67.boolean(),
+      hidden: z66.boolean(),
+      ignored: z66.boolean(),
+      hasChildren: z66.boolean(),
       gitStatus: WorkspaceFileGitStatusSchemaZ.nullable()
     }).superRefine((entry, ctx) => {
       if (entry.relativePath.split("/").at(-1) !== entry.name) {
@@ -10495,25 +10431,25 @@ var init_workspace_files_resource = __esm({
         });
       }
     }))();
-    WorkspaceFileBreadcrumbSchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+    WorkspaceFileBreadcrumbSchemaZ = /* @__PURE__ */ (() => z66.strictObject({
       id: WorkspaceFileResourceIdSchemaZ,
       label: WorkspaceResourceNameSchemaZ
     }))();
-    WorkspaceFilesCatalogReadySchemaZ = /* @__PURE__ */ (() => z67.strictObject({
-      status: z67.literal("ready"),
+    WorkspaceFilesCatalogReadySchemaZ = /* @__PURE__ */ (() => z66.strictObject({
+      status: z66.literal("ready"),
       workspaceName: WorkspaceResourceWorkspaceNameSchemaZ,
       revision: WorkspaceFilesRevisionSchemaZ,
       rootId: WorkspaceFileResourceIdSchemaZ,
-      directory: z67.strictObject({
+      directory: z66.strictObject({
         id: WorkspaceFileResourceIdSchemaZ,
         name: WorkspaceResourceNameSchemaZ,
         relativePath: WorkspaceRelativeDisplayPathSchemaZ.nullable(),
         parentId: WorkspaceFileResourceIdSchemaZ.nullable()
       }),
-      breadcrumbs: z67.array(WorkspaceFileBreadcrumbSchemaZ).min(1).max(WORKSPACE_FILES_MAX_BREADCRUMBS),
-      entries: z67.array(WorkspaceFileEntrySchemaZ).max(WORKSPACE_FILES_CATALOG_MAX_ENTRIES),
-      totalEntries: z67.number().int().nonnegative(),
-      truncated: z67.boolean()
+      breadcrumbs: z66.array(WorkspaceFileBreadcrumbSchemaZ).min(1).max(WORKSPACE_FILES_MAX_BREADCRUMBS),
+      entries: z66.array(WorkspaceFileEntrySchemaZ).max(WORKSPACE_FILES_CATALOG_MAX_ENTRIES),
+      totalEntries: z66.number().int().nonnegative(),
+      truncated: z66.boolean()
     }).superRefine((resource3, ctx) => {
       const breadcrumbIds = resource3.breadcrumbs.map(({ id: id2 }) => id2);
       if (new Set(breadcrumbIds).size !== breadcrumbIds.length) {
@@ -10594,7 +10530,7 @@ var init_workspace_files_resource = __esm({
         });
       }
     }))();
-    WorkspaceFilesCatalogUnavailableReasonSchemaZ = /* @__PURE__ */ (() => z67.enum([
+    WorkspaceFilesCatalogUnavailableReasonSchemaZ = /* @__PURE__ */ (() => z66.enum([
       "workspace-unavailable",
       "resource-changed",
       "directory-not-found",
@@ -10603,19 +10539,19 @@ var init_workspace_files_resource = __esm({
       "too-many-entries",
       "io-error"
     ]))();
-    WorkspaceFilesCatalogUnavailableSchemaZ = /* @__PURE__ */ (() => z67.strictObject({
-      status: z67.literal("unavailable"),
+    WorkspaceFilesCatalogUnavailableSchemaZ = /* @__PURE__ */ (() => z66.strictObject({
+      status: z66.literal("unavailable"),
       workspaceName: WorkspaceResourceWorkspaceNameSchemaZ,
       reason: WorkspaceFilesCatalogUnavailableReasonSchemaZ,
-      message: z67.string().min(1).max(240),
-      retryable: z67.boolean()
+      message: z66.string().min(1).max(240),
+      retryable: z66.boolean()
     }))();
-    WorkspaceFilesCatalogResourceV1SchemaZ = /* @__PURE__ */ (() => z67.discriminatedUnion("status", [
+    WorkspaceFilesCatalogResourceV1SchemaZ = /* @__PURE__ */ (() => z66.discriminatedUnion("status", [
       WorkspaceFilesCatalogReadySchemaZ,
       WorkspaceFilesCatalogUnavailableSchemaZ
     ]))();
-    WorkspaceFilesCatalogEnvelopeV1SchemaZ = /* @__PURE__ */ (() => z67.strictObject({
-      version: z67.literal(WORKSPACE_FILES_CATALOG_RESOURCE_VERSION),
+    WorkspaceFilesCatalogEnvelopeV1SchemaZ = /* @__PURE__ */ (() => z66.strictObject({
+      version: z66.literal(WORKSPACE_FILES_CATALOG_RESOURCE_VERSION),
       daemon: DaemonInstanceIdentitySchemaZ,
       resource: WorkspaceFilesCatalogResourceV1SchemaZ
     }))();
@@ -10626,15 +10562,15 @@ var init_workspace_files_resource = __esm({
       name: WorkspaceResourceNameSchemaZ,
       relativePath: WorkspaceRelativeDisplayPathSchemaZ
     }))();
-    WorkspaceFilePreviewReadySchemaZ = /* @__PURE__ */ (() => z67.strictObject({
-      status: z67.literal("ready"),
+    WorkspaceFilePreviewReadySchemaZ = /* @__PURE__ */ (() => z66.strictObject({
+      status: z66.literal("ready"),
       ...WorkspaceFilePreviewBase,
-      encoding: z67.literal("utf-8"),
-      languageHint: z67.string().min(1).max(64).nullable(),
-      content: z67.string().max(WORKSPACE_FILE_PREVIEW_MAX_CHARACTERS),
-      totalBytes: z67.number().int().nonnegative(),
-      totalLines: z67.number().int().nonnegative(),
-      truncated: z67.boolean()
+      encoding: z66.literal("utf-8"),
+      languageHint: z66.string().min(1).max(64).nullable(),
+      content: z66.string().max(WORKSPACE_FILE_PREVIEW_MAX_CHARACTERS),
+      totalBytes: z66.number().int().nonnegative(),
+      totalLines: z66.number().int().nonnegative(),
+      truncated: z66.boolean()
     }).superRefine((preview, ctx) => {
       if (preview.content.includes("\0")) {
         ctx.addIssue({
@@ -10666,19 +10602,19 @@ var init_workspace_files_resource = __esm({
         });
       }
     }))();
-    WorkspaceFilePreviewBinarySchemaZ = /* @__PURE__ */ (() => z67.strictObject({
-      status: z67.literal("binary"),
+    WorkspaceFilePreviewBinarySchemaZ = /* @__PURE__ */ (() => z66.strictObject({
+      status: z66.literal("binary"),
       ...WorkspaceFilePreviewBase,
-      totalBytes: z67.number().int().nonnegative(),
-      mediaType: z67.string().min(1).max(160).nullable()
+      totalBytes: z66.number().int().nonnegative(),
+      mediaType: z66.string().min(1).max(160).nullable()
     }))();
-    WorkspaceFilePreviewTooLargeSchemaZ = /* @__PURE__ */ (() => z67.strictObject({
-      status: z67.literal("too-large"),
+    WorkspaceFilePreviewTooLargeSchemaZ = /* @__PURE__ */ (() => z66.strictObject({
+      status: z66.literal("too-large"),
       ...WorkspaceFilePreviewBase,
-      totalBytes: z67.number().int().nonnegative(),
-      limitBytes: z67.number().int().positive()
+      totalBytes: z66.number().int().nonnegative(),
+      limitBytes: z66.number().int().positive()
     }))();
-    WorkspaceFilePreviewUnavailableReasonSchemaZ = /* @__PURE__ */ (() => z67.enum([
+    WorkspaceFilePreviewUnavailableReasonSchemaZ = /* @__PURE__ */ (() => z66.enum([
       "workspace-unavailable",
       "resource-changed",
       "file-not-found",
@@ -10689,23 +10625,23 @@ var init_workspace_files_resource = __esm({
       "unsupported-encoding",
       "io-error"
     ]))();
-    WorkspaceFilePreviewUnavailableSchemaZ = /* @__PURE__ */ (() => z67.strictObject({
-      status: z67.literal("unavailable"),
+    WorkspaceFilePreviewUnavailableSchemaZ = /* @__PURE__ */ (() => z66.strictObject({
+      status: z66.literal("unavailable"),
       workspaceName: WorkspaceResourceWorkspaceNameSchemaZ,
       catalogRevision: WorkspaceFilesRevisionSchemaZ,
       fileId: WorkspaceFileResourceIdSchemaZ,
       reason: WorkspaceFilePreviewUnavailableReasonSchemaZ,
-      message: z67.string().min(1).max(240),
-      retryable: z67.boolean()
+      message: z66.string().min(1).max(240),
+      retryable: z66.boolean()
     }))();
-    WorkspaceFilePreviewResourceV1SchemaZ = /* @__PURE__ */ (() => z67.discriminatedUnion("status", [
+    WorkspaceFilePreviewResourceV1SchemaZ = /* @__PURE__ */ (() => z66.discriminatedUnion("status", [
       WorkspaceFilePreviewReadySchemaZ,
       WorkspaceFilePreviewBinarySchemaZ,
       WorkspaceFilePreviewTooLargeSchemaZ,
       WorkspaceFilePreviewUnavailableSchemaZ
     ]))();
-    WorkspaceFilePreviewEnvelopeV1SchemaZ = /* @__PURE__ */ (() => z67.strictObject({
-      version: z67.literal(WORKSPACE_FILE_PREVIEW_RESOURCE_VERSION),
+    WorkspaceFilePreviewEnvelopeV1SchemaZ = /* @__PURE__ */ (() => z66.strictObject({
+      version: z66.literal(WORKSPACE_FILE_PREVIEW_RESOURCE_VERSION),
       daemon: DaemonInstanceIdentitySchemaZ,
       resource: WorkspaceFilePreviewResourceV1SchemaZ
     }))();
@@ -10713,7 +10649,7 @@ var init_workspace_files_resource = __esm({
 });
 
 // packages/contracts/src/workspace-changes-resource.ts
-import { z as z68 } from "zod";
+import { z as z67 } from "zod";
 var WORKSPACE_CHANGES_CATALOG_RESOURCE_VERSION, WORKSPACE_CHANGE_DIFF_RESOURCE_VERSION, WORKSPACE_CHANGES_CATALOG_MAX_ENTRIES, WORKSPACE_CHANGE_MAX_LINE_DELTA, WORKSPACE_CHANGE_BRANCH_MAX_LENGTH, WORKSPACE_CHANGE_DIFF_MAX_HUNKS, WORKSPACE_CHANGE_DIFF_MAX_LINES, WORKSPACE_CHANGE_DIFF_MAX_LINE_LENGTH, WorkspaceChangeGroupSchemaZ, WorkspaceChangeStatusSchemaZ, DiffCountSchemaZ, WorkspaceChangeEntrySchemaZ, WorkspaceChangesCatalogReadySchemaZ, WorkspaceChangesCatalogUnavailableReasonSchemaZ, WorkspaceChangesCatalogUnavailableSchemaZ, WorkspaceChangesCatalogResourceV1SchemaZ, WorkspaceChangesCatalogEnvelopeV1SchemaZ, WorkspaceDiffLineKindSchemaZ, WorkspaceDiffLineSchemaZ, WorkspaceDiffHunkSchemaZ, WorkspaceChangeDiffBase, WorkspaceChangeDiffReadySchemaZ, WorkspaceChangeDiffBinarySchemaZ, WorkspaceChangeDiffTooLargeSchemaZ, WorkspaceChangeDiffUnavailableReasonSchemaZ, WorkspaceChangeDiffUnavailableSchemaZ, WorkspaceChangeDiffResourceV1SchemaZ, WorkspaceChangeDiffEnvelopeV1SchemaZ;
 var init_workspace_changes_resource = __esm({
   "packages/contracts/src/workspace-changes-resource.ts"() {
@@ -10728,8 +10664,8 @@ var init_workspace_changes_resource = __esm({
     WORKSPACE_CHANGE_DIFF_MAX_HUNKS = /* @__PURE__ */ (() => 512)();
     WORKSPACE_CHANGE_DIFF_MAX_LINES = /* @__PURE__ */ (() => 2e4)();
     WORKSPACE_CHANGE_DIFF_MAX_LINE_LENGTH = /* @__PURE__ */ (() => 4096)();
-    WorkspaceChangeGroupSchemaZ = /* @__PURE__ */ (() => z68.enum(["staged", "unstaged", "untracked"]))();
-    WorkspaceChangeStatusSchemaZ = /* @__PURE__ */ (() => z68.enum([
+    WorkspaceChangeGroupSchemaZ = /* @__PURE__ */ (() => z67.enum(["staged", "unstaged", "untracked"]))();
+    WorkspaceChangeStatusSchemaZ = /* @__PURE__ */ (() => z67.enum([
       "modified",
       "added",
       "deleted",
@@ -10739,8 +10675,8 @@ var init_workspace_changes_resource = __esm({
       "conflicted",
       "untracked"
     ]))();
-    DiffCountSchemaZ = /* @__PURE__ */ (() => z68.number().int().nonnegative().max(WORKSPACE_CHANGE_MAX_LINE_DELTA))();
-    WorkspaceChangeEntrySchemaZ = /* @__PURE__ */ (() => z68.strictObject({
+    DiffCountSchemaZ = /* @__PURE__ */ (() => z67.number().int().nonnegative().max(WORKSPACE_CHANGE_MAX_LINE_DELTA))();
+    WorkspaceChangeEntrySchemaZ = /* @__PURE__ */ (() => z67.strictObject({
       id: WorkspaceChangeResourceIdSchemaZ,
       group: WorkspaceChangeGroupSchemaZ,
       status: WorkspaceChangeStatusSchemaZ,
@@ -10748,7 +10684,7 @@ var init_workspace_changes_resource = __esm({
       relativePath: WorkspaceRelativeDisplayPathSchemaZ,
       /** Present only for renames and copies; the pre-change display path. */
       originPath: WorkspaceRelativeDisplayPathSchemaZ.nullable(),
-      binary: z68.boolean(),
+      binary: z67.boolean(),
       additions: DiffCountSchemaZ.nullable(),
       deletions: DiffCountSchemaZ.nullable()
     }).superRefine((entry, ctx) => {
@@ -10806,16 +10742,16 @@ var init_workspace_changes_resource = __esm({
         });
       }
     }))();
-    WorkspaceChangesCatalogReadySchemaZ = /* @__PURE__ */ (() => z68.strictObject({
-      status: z68.literal("ready"),
+    WorkspaceChangesCatalogReadySchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+      status: z67.literal("ready"),
       workspaceName: WorkspaceResourceWorkspaceNameSchemaZ,
       revision: WorkspaceChangesRevisionSchemaZ,
       /** The current branch, or null when the workspace is detached or unborn. */
-      branch: z68.string().min(1).max(WORKSPACE_CHANGE_BRANCH_MAX_LENGTH).nullable(),
-      detached: z68.boolean(),
-      entries: z68.array(WorkspaceChangeEntrySchemaZ).max(WORKSPACE_CHANGES_CATALOG_MAX_ENTRIES),
-      totalEntries: z68.number().int().nonnegative(),
-      truncated: z68.boolean()
+      branch: z67.string().min(1).max(WORKSPACE_CHANGE_BRANCH_MAX_LENGTH).nullable(),
+      detached: z67.boolean(),
+      entries: z67.array(WorkspaceChangeEntrySchemaZ).max(WORKSPACE_CHANGES_CATALOG_MAX_ENTRIES),
+      totalEntries: z67.number().int().nonnegative(),
+      truncated: z67.boolean()
     }).superRefine((resource3, ctx) => {
       if (resource3.detached && resource3.branch !== null) {
         ctx.addIssue({
@@ -10860,7 +10796,7 @@ var init_workspace_changes_resource = __esm({
         });
       }
     }))();
-    WorkspaceChangesCatalogUnavailableReasonSchemaZ = /* @__PURE__ */ (() => z68.enum([
+    WorkspaceChangesCatalogUnavailableReasonSchemaZ = /* @__PURE__ */ (() => z67.enum([
       "workspace-unavailable",
       "resource-changed",
       "not-a-git-repository",
@@ -10868,28 +10804,28 @@ var init_workspace_changes_resource = __esm({
       "too-many-changes",
       "io-error"
     ]))();
-    WorkspaceChangesCatalogUnavailableSchemaZ = /* @__PURE__ */ (() => z68.strictObject({
-      status: z68.literal("unavailable"),
+    WorkspaceChangesCatalogUnavailableSchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+      status: z67.literal("unavailable"),
       workspaceName: WorkspaceResourceWorkspaceNameSchemaZ,
       reason: WorkspaceChangesCatalogUnavailableReasonSchemaZ,
-      message: z68.string().min(1).max(240),
-      retryable: z68.boolean()
+      message: z67.string().min(1).max(240),
+      retryable: z67.boolean()
     }))();
-    WorkspaceChangesCatalogResourceV1SchemaZ = /* @__PURE__ */ (() => z68.discriminatedUnion("status", [
+    WorkspaceChangesCatalogResourceV1SchemaZ = /* @__PURE__ */ (() => z67.discriminatedUnion("status", [
       WorkspaceChangesCatalogReadySchemaZ,
       WorkspaceChangesCatalogUnavailableSchemaZ
     ]))();
-    WorkspaceChangesCatalogEnvelopeV1SchemaZ = /* @__PURE__ */ (() => z68.strictObject({
-      version: z68.literal(WORKSPACE_CHANGES_CATALOG_RESOURCE_VERSION),
+    WorkspaceChangesCatalogEnvelopeV1SchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+      version: z67.literal(WORKSPACE_CHANGES_CATALOG_RESOURCE_VERSION),
       daemon: DaemonInstanceIdentitySchemaZ,
       resource: WorkspaceChangesCatalogResourceV1SchemaZ
     }))();
-    WorkspaceDiffLineKindSchemaZ = /* @__PURE__ */ (() => z68.enum(["context", "insert", "delete"]))();
-    WorkspaceDiffLineSchemaZ = /* @__PURE__ */ (() => z68.strictObject({
+    WorkspaceDiffLineKindSchemaZ = /* @__PURE__ */ (() => z67.enum(["context", "insert", "delete"]))();
+    WorkspaceDiffLineSchemaZ = /* @__PURE__ */ (() => z67.strictObject({
       kind: WorkspaceDiffLineKindSchemaZ,
-      content: z68.string().max(WORKSPACE_CHANGE_DIFF_MAX_LINE_LENGTH),
-      oldLine: z68.number().int().positive().nullable(),
-      newLine: z68.number().int().positive().nullable()
+      content: z67.string().max(WORKSPACE_CHANGE_DIFF_MAX_LINE_LENGTH),
+      oldLine: z67.number().int().positive().nullable(),
+      newLine: z67.number().int().positive().nullable()
     }).superRefine((line, ctx) => {
       if (/[\0\r\n]/u.test(line.content)) {
         ctx.addIssue({
@@ -10915,13 +10851,13 @@ var init_workspace_changes_resource = __esm({
         });
       }
     }))();
-    WorkspaceDiffHunkSchemaZ = /* @__PURE__ */ (() => z68.strictObject({
-      header: z68.string().min(1).max(255),
-      oldStart: z68.number().int().nonnegative(),
-      oldLines: z68.number().int().nonnegative(),
-      newStart: z68.number().int().nonnegative(),
-      newLines: z68.number().int().nonnegative(),
-      lines: z68.array(WorkspaceDiffLineSchemaZ).min(1).max(WORKSPACE_CHANGE_DIFF_MAX_LINES)
+    WorkspaceDiffHunkSchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+      header: z67.string().min(1).max(255),
+      oldStart: z67.number().int().nonnegative(),
+      oldLines: z67.number().int().nonnegative(),
+      newStart: z67.number().int().nonnegative(),
+      newLines: z67.number().int().nonnegative(),
+      lines: z67.array(WorkspaceDiffLineSchemaZ).min(1).max(WORKSPACE_CHANGE_DIFF_MAX_LINES)
     }).superRefine((hunk, ctx) => {
       if (hunk.oldLines > 0 && hunk.oldStart < 1) {
         ctx.addIssue({
@@ -10988,13 +10924,13 @@ var init_workspace_changes_resource = __esm({
       relativePath: WorkspaceRelativeDisplayPathSchemaZ,
       originPath: WorkspaceRelativeDisplayPathSchemaZ.nullable()
     }))();
-    WorkspaceChangeDiffReadySchemaZ = /* @__PURE__ */ (() => z68.strictObject({
-      status: z68.literal("ready"),
+    WorkspaceChangeDiffReadySchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+      status: z67.literal("ready"),
       ...WorkspaceChangeDiffBase,
-      hunks: z68.array(WorkspaceDiffHunkSchemaZ).max(WORKSPACE_CHANGE_DIFF_MAX_HUNKS),
-      totalHunks: z68.number().int().nonnegative(),
-      totalLines: z68.number().int().nonnegative(),
-      truncated: z68.boolean()
+      hunks: z67.array(WorkspaceDiffHunkSchemaZ).max(WORKSPACE_CHANGE_DIFF_MAX_HUNKS),
+      totalHunks: z67.number().int().nonnegative(),
+      totalLines: z67.number().int().nonnegative(),
+      truncated: z67.boolean()
     }).superRefine((diff, ctx) => {
       if (diff.originPath !== null && diff.originPath === diff.relativePath) {
         ctx.addIssue({
@@ -11027,19 +10963,19 @@ var init_workspace_changes_resource = __esm({
         });
       }
     }))();
-    WorkspaceChangeDiffBinarySchemaZ = /* @__PURE__ */ (() => z68.strictObject({
-      status: z68.literal("binary"),
+    WorkspaceChangeDiffBinarySchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+      status: z67.literal("binary"),
       ...WorkspaceChangeDiffBase,
-      oldBytes: z68.number().int().nonnegative().nullable(),
-      newBytes: z68.number().int().nonnegative().nullable()
+      oldBytes: z67.number().int().nonnegative().nullable(),
+      newBytes: z67.number().int().nonnegative().nullable()
     }))();
-    WorkspaceChangeDiffTooLargeSchemaZ = /* @__PURE__ */ (() => z68.strictObject({
-      status: z68.literal("too-large"),
+    WorkspaceChangeDiffTooLargeSchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+      status: z67.literal("too-large"),
       ...WorkspaceChangeDiffBase,
-      totalBytes: z68.number().int().nonnegative(),
-      limitBytes: z68.number().int().positive()
+      totalBytes: z67.number().int().nonnegative(),
+      limitBytes: z67.number().int().positive()
     }))();
-    WorkspaceChangeDiffUnavailableReasonSchemaZ = /* @__PURE__ */ (() => z68.enum([
+    WorkspaceChangeDiffUnavailableReasonSchemaZ = /* @__PURE__ */ (() => z67.enum([
       "workspace-unavailable",
       "resource-changed",
       "change-not-found",
@@ -11047,23 +10983,23 @@ var init_workspace_changes_resource = __esm({
       "permission-denied",
       "io-error"
     ]))();
-    WorkspaceChangeDiffUnavailableSchemaZ = /* @__PURE__ */ (() => z68.strictObject({
-      status: z68.literal("unavailable"),
+    WorkspaceChangeDiffUnavailableSchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+      status: z67.literal("unavailable"),
       workspaceName: WorkspaceResourceWorkspaceNameSchemaZ,
       changesRevision: WorkspaceChangesRevisionSchemaZ,
       changeId: WorkspaceChangeResourceIdSchemaZ,
       reason: WorkspaceChangeDiffUnavailableReasonSchemaZ,
-      message: z68.string().min(1).max(240),
-      retryable: z68.boolean()
+      message: z67.string().min(1).max(240),
+      retryable: z67.boolean()
     }))();
-    WorkspaceChangeDiffResourceV1SchemaZ = /* @__PURE__ */ (() => z68.discriminatedUnion("status", [
+    WorkspaceChangeDiffResourceV1SchemaZ = /* @__PURE__ */ (() => z67.discriminatedUnion("status", [
       WorkspaceChangeDiffReadySchemaZ,
       WorkspaceChangeDiffBinarySchemaZ,
       WorkspaceChangeDiffTooLargeSchemaZ,
       WorkspaceChangeDiffUnavailableSchemaZ
     ]))();
-    WorkspaceChangeDiffEnvelopeV1SchemaZ = /* @__PURE__ */ (() => z68.strictObject({
-      version: z68.literal(WORKSPACE_CHANGE_DIFF_RESOURCE_VERSION),
+    WorkspaceChangeDiffEnvelopeV1SchemaZ = /* @__PURE__ */ (() => z67.strictObject({
+      version: z67.literal(WORKSPACE_CHANGE_DIFF_RESOURCE_VERSION),
       daemon: DaemonInstanceIdentitySchemaZ,
       resource: WorkspaceChangeDiffResourceV1SchemaZ
     }))();
@@ -11071,7 +11007,7 @@ var init_workspace_changes_resource = __esm({
 });
 
 // packages/contracts/src/workspace-missions-resource.ts
-import { z as z69 } from "zod";
+import { z as z68 } from "zod";
 var WORKSPACE_MISSIONS_RESOURCE_VERSION, WorkspaceMissionsResourceV1SchemaZ, WorkspaceMissionsEnvelopeV1SchemaZ;
 var init_workspace_missions_resource = __esm({
   "packages/contracts/src/workspace-missions-resource.ts"() {
@@ -11081,13 +11017,13 @@ var init_workspace_missions_resource = __esm({
     init_desktop_workspace_name();
     init_daemon_wire();
     WORKSPACE_MISSIONS_RESOURCE_VERSION = /* @__PURE__ */ (() => 1)();
-    WorkspaceMissionsResourceV1SchemaZ = /* @__PURE__ */ (() => z69.object({
+    WorkspaceMissionsResourceV1SchemaZ = /* @__PURE__ */ (() => z68.object({
       workspaceName: DesktopWorkspaceNameSchemaZ,
       missionWorkspace: DesktopMissionWorkspaceResourceSchemaZ,
       agentGraphOverlay: AgentGraphOverlaySchemaZ.optional()
     }).strict())();
-    WorkspaceMissionsEnvelopeV1SchemaZ = /* @__PURE__ */ (() => z69.object({
-      version: z69.literal(WORKSPACE_MISSIONS_RESOURCE_VERSION),
+    WorkspaceMissionsEnvelopeV1SchemaZ = /* @__PURE__ */ (() => z68.object({
+      version: z68.literal(WORKSPACE_MISSIONS_RESOURCE_VERSION),
       daemon: DaemonInstanceIdentitySchemaZ,
       resource: WorkspaceMissionsResourceV1SchemaZ
     }).strict())();
@@ -11095,7 +11031,7 @@ var init_workspace_missions_resource = __esm({
 });
 
 // packages/contracts/src/daemon-resources.ts
-import { z as z70 } from "zod";
+import { z as z69 } from "zod";
 var DaemonSessionOverviewSchemaZ, DaemonPaneInfoSchemaZ, DaemonProjectResponseSchemaZ, DaemonWorkspaceSchemaZ, DaemonRegisteredProjectSchemaZ;
 var init_daemon_resources = __esm({
   "packages/contracts/src/daemon-resources.ts"() {
@@ -11104,23 +11040,23 @@ var init_daemon_resources = __esm({
     init_workspace();
     DaemonSessionOverviewSchemaZ = /* @__PURE__ */ (() => SessionOverviewSchemaZ.strict())();
     DaemonPaneInfoSchemaZ = /* @__PURE__ */ (() => PaneInfoSchemaZ.strict())();
-    DaemonProjectResponseSchemaZ = /* @__PURE__ */ (() => z70.object({
-      session: z70.string(),
-      dir: z70.string(),
-      panes: z70.array(DaemonPaneInfoSchemaZ)
+    DaemonProjectResponseSchemaZ = /* @__PURE__ */ (() => z69.object({
+      session: z69.string(),
+      dir: z69.string(),
+      panes: z69.array(DaemonPaneInfoSchemaZ)
     }).strict())();
     DaemonWorkspaceSchemaZ = /* @__PURE__ */ (() => WorkspaceSchemaZ.strict())();
-    DaemonRegisteredProjectSchemaZ = /* @__PURE__ */ (() => z70.object({
-      name: z70.string(),
-      dir: z70.string(),
-      hasIdeYml: z70.boolean(),
-      hasWorkspaceConfig: z70.boolean().optional(),
-      configKind: z70.enum(["workspace", "legacy", "none"]).optional(),
-      configPath: z70.string().nullable().optional(),
-      ideConfigPath: z70.string().nullable().optional(),
-      gitOrigin: z70.string().nullable(),
-      gitBranch: z70.string().nullable(),
-      registeredAt: z70.string()
+    DaemonRegisteredProjectSchemaZ = /* @__PURE__ */ (() => z69.object({
+      name: z69.string(),
+      dir: z69.string(),
+      hasIdeYml: z69.boolean(),
+      hasWorkspaceConfig: z69.boolean().optional(),
+      configKind: z69.enum(["workspace", "legacy", "none"]).optional(),
+      configPath: z69.string().nullable().optional(),
+      ideConfigPath: z69.string().nullable().optional(),
+      gitOrigin: z69.string().nullable(),
+      gitBranch: z69.string().nullable(),
+      registeredAt: z69.string()
     }).strict())();
   }
 });
@@ -11137,7 +11073,7 @@ __export(saved_machines_exports, {
   SavedMachineRegistrySchema: () => SavedMachineRegistrySchema,
   SavedMachineSchema: () => SavedMachineSchema
 });
-import { z as z71 } from "zod";
+import { z as z70 } from "zod";
 function uniqueMachines(registry, context) {
   const ids = /* @__PURE__ */ new Set();
   const labels = /* @__PURE__ */ new Set(["local"]);
@@ -11160,35 +11096,35 @@ var init_saved_machines = __esm({
     "use strict";
     LOCAL_MACHINE_ID = /* @__PURE__ */ (() => "local")();
     MAX_SAVED_MACHINES = /* @__PURE__ */ (() => 64)();
-    SavedMachineIdSchema = /* @__PURE__ */ (() => z71.uuid().transform((id2) => id2.toLowerCase()))();
-    SshTargetSchema = /* @__PURE__ */ (() => z71.string().max(255).regex(
+    SavedMachineIdSchema = /* @__PURE__ */ (() => z70.uuid().transform((id2) => id2.toLowerCase()))();
+    SshTargetSchema = /* @__PURE__ */ (() => z70.string().max(255).regex(
       /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?(?:[A-Za-z0-9_][A-Za-z0-9_.-]*|\[[A-Fa-f0-9:]+\])$/u,
       "Expected an SSH alias or [user@]host"
     ))();
     savedMachineShape = /* @__PURE__ */ (() => ({
       id: SavedMachineIdSchema,
-      label: z71.string().trim().min(1).max(80).regex(/^[^\p{Cc}\p{Cf}]+$/u),
+      label: z70.string().trim().min(1).max(80).regex(/^[^\p{Cc}\p{Cf}]+$/u),
       sshTarget: SshTargetSchema,
       /** Optional imported identity hint; verified after SSH authentication, never a credential. */
-      expectedEnvironmentId: z71.uuid().transform((id2) => id2.toLowerCase()).optional(),
-      enabled: z71.boolean().default(true)
+      expectedEnvironmentId: z70.uuid().transform((id2) => id2.toLowerCase()).optional(),
+      enabled: z70.boolean().default(true)
     }))();
-    SavedMachineSchema = /* @__PURE__ */ (() => z71.strictObject(savedMachineShape))();
+    SavedMachineSchema = /* @__PURE__ */ (() => z70.strictObject(savedMachineShape))();
     registryShape = (machine) => ({
-      version: z71.literal(1),
-      machines: z71.array(machine).max(MAX_SAVED_MACHINES)
+      version: z70.literal(1),
+      machines: z70.array(machine).max(MAX_SAVED_MACHINES)
     });
-    SavedMachineRegistrySchema = /* @__PURE__ */ (() => z71.strictObject(registryShape(SavedMachineSchema)).superRefine(uniqueMachines))();
-    SavedMachineRegistryReadSchema = /* @__PURE__ */ (() => z71.object(registryShape(z71.object(savedMachineShape))).superRefine(uniqueMachines))();
-    SavedMachineRegistryKeepSchema = /* @__PURE__ */ (() => z71.looseObject(registryShape(z71.looseObject(savedMachineShape))).superRefine(uniqueMachines))();
-    SavedMachineMutationSchema = /* @__PURE__ */ (() => z71.discriminatedUnion("operation", [
-      z71.strictObject({
+    SavedMachineRegistrySchema = /* @__PURE__ */ (() => z70.strictObject(registryShape(SavedMachineSchema)).superRefine(uniqueMachines))();
+    SavedMachineRegistryReadSchema = /* @__PURE__ */ (() => z70.object(registryShape(z70.object(savedMachineShape))).superRefine(uniqueMachines))();
+    SavedMachineRegistryKeepSchema = /* @__PURE__ */ (() => z70.looseObject(registryShape(z70.looseObject(savedMachineShape))).superRefine(uniqueMachines))();
+    SavedMachineMutationSchema = /* @__PURE__ */ (() => z70.discriminatedUnion("operation", [
+      z70.strictObject({
         id: SavedMachineIdSchema,
-        operation: z71.enum(["enable", "disable", "remove"])
+        operation: z70.enum(["enable", "disable", "remove"])
       }),
-      z71.strictObject({
+      z70.strictObject({
         id: SavedMachineIdSchema,
-        operation: z71.literal("edit"),
+        operation: z70.literal("edit"),
         patch: SavedMachineSchema.pick({ label: true, sshTarget: true }).partial().refine(
           (patch) => patch.label !== void 0 || patch.sshTarget !== void 0,
           "Provide a label or SSH target"
@@ -11199,7 +11135,7 @@ var init_saved_machines = __esm({
 });
 
 // packages/contracts/src/daemon-events.ts
-import { z as z72 } from "zod";
+import { z as z71 } from "zod";
 var SessionNamesSchemaZ, DaemonEventResourceInterestSchemaZ, DaemonEventResourceInterestsSchemaZ, DaemonEventSubscribeFrameSchemaZ, DaemonEventUnsubscribeFrameSchemaZ, DaemonEventPingFrameSchemaZ, DaemonEventClientFrameSchemaZ, DaemonSessionSnapshotSchemaZ, DaemonEventHelloFrameSchemaZ, DaemonEventSnapshotFrameSchemaZ, DaemonEventSessionsChangedFrameSchemaZ, DaemonEventProjectsChangedFrameSchemaZ, DaemonEventInitOutputFrameSchemaZ, DaemonEventInitErrorFrameSchemaZ, DaemonEventPongFrameSchemaZ, DaemonEventActionCompleteFrameSchemaZ, DaemonEventConfigChangedFrameSchemaZ, DaemonEventTerminalsChangedFrameSchemaZ, DaemonEventResourceKindSchemaZ, DaemonEventResourceChangedFrameSchemaZ, DaemonEventResourceObservedFrameSchemaZ, DaemonEventResourceInterestsAckFrameSchemaZ, DaemonEventSnapshotRequiredFrameSchemaZ, DaemonEventAgentStatusChangedFrameSchemaZ, DaemonEventFleetChangedFrameSchemaZ, DaemonEventAgentTurnCompletedFrameSchemaZ, DaemonEventWorkspacePromotionCompletedFrameSchemaZ, DaemonEventWorkspaceAddedFrameSchemaZ, DaemonEventWorkspaceRemovedFrameSchemaZ, DAEMON_EVENTS_PUSH_HEADER, DaemonEventPushGrantSchemaZ, PushReadStartSchemaZ, FleetCatalogFaviconDigestSchemaZ, FleetCatalogSessionRowSchemaZ, FLEET_CATALOG_PUSH_MAX_SERVERS, FLEET_CATALOG_PUSH_MAX_SESSIONS, FLEET_CATALOG_PUSH_MAX_BYTES, FleetCatalogPushSchemaZ, DaemonEventFleetCatalogFrameSchemaZ, PushedAgentSchemaZ, AGENTS_PUSH_MAX_AGENTS, DaemonEventAgentsChangedFrameSchemaZ, DaemonEventMachinesRegistryFrameSchemaZ, DaemonEventProtocolErrorCodeSchemaZ, DaemonEventProtocolErrorFrameSchemaZ, DaemonEventServerFrameSchemaZ;
 var init_daemon_events = __esm({
   "packages/contracts/src/daemon-events.ts"() {
@@ -11214,14 +11150,14 @@ var init_daemon_events = __esm({
     init_saved_machines();
     init_tmux_server_scope();
     init_workspace_catalog_resource();
-    SessionNamesSchemaZ = /* @__PURE__ */ (() => z72.array(z72.string()))();
-    DaemonEventResourceInterestSchemaZ = /* @__PURE__ */ (() => z72.discriminatedUnion("resource", [
-      z72.object({
-        resource: z72.enum(["workspace-catalog", "fleet-catalog", "command-catalog"]),
-        workspaceName: z72.null()
+    SessionNamesSchemaZ = /* @__PURE__ */ (() => z71.array(z71.string()))();
+    DaemonEventResourceInterestSchemaZ = /* @__PURE__ */ (() => z71.discriminatedUnion("resource", [
+      z71.object({
+        resource: z71.enum(["workspace-catalog", "fleet-catalog", "command-catalog"]),
+        workspaceName: z71.null()
       }).strict(),
-      z72.object({
-        resource: z72.enum([
+      z71.object({
+        resource: z71.enum([
           "application-shell",
           "terminal-runtime-inventory",
           "workspace-files",
@@ -11231,9 +11167,9 @@ var init_daemon_events = __esm({
         workspaceName: DesktopWorkspaceNameSchemaZ
       }).strict()
     ]))();
-    DaemonEventResourceInterestsSchemaZ = /* @__PURE__ */ (() => z72.array(DaemonEventResourceInterestSchemaZ).max(128))();
-    DaemonEventSubscribeFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("subscribe"),
+    DaemonEventResourceInterestsSchemaZ = /* @__PURE__ */ (() => z71.array(DaemonEventResourceInterestSchemaZ).max(128))();
+    DaemonEventSubscribeFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("subscribe"),
       sessions: SessionNamesSchemaZ,
       /**
        * Explicit push/observation demand. Omitted by legacy clients, which keep
@@ -11242,73 +11178,73 @@ var init_daemon_events = __esm({
        */
       interests: DaemonEventResourceInterestsSchemaZ.optional(),
       /** Independently selects broad legacy frame delivery. Omission preserves legacy behaviour. */
-      legacyEvents: z72.boolean().optional(),
+      legacyEvents: z71.boolean().optional(),
       /** Client-owned ordering token for an observer-installation barrier. */
-      interestRevision: z72.number().int().positive().optional(),
+      interestRevision: z71.number().int().positive().optional(),
       /**
        * Last resource-event sequence the client applied for this daemon
        * generation. Omitted by legacy clients. The daemon either replays every
        * later retained event or answers `snapshot-required` when the bounded
        * journal no longer covers the requested cursor.
        */
-      afterSequence: z72.number().int().nonnegative().optional()
+      afterSequence: z71.number().int().nonnegative().optional()
     }).strict())();
-    DaemonEventUnsubscribeFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("unsubscribe"),
+    DaemonEventUnsubscribeFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("unsubscribe"),
       sessions: SessionNamesSchemaZ,
       interests: DaemonEventResourceInterestsSchemaZ.optional(),
-      legacyEvents: z72.boolean().optional(),
-      interestRevision: z72.number().int().positive().optional()
+      legacyEvents: z71.boolean().optional(),
+      interestRevision: z71.number().int().positive().optional()
     }).strict())();
-    DaemonEventPingFrameSchemaZ = /* @__PURE__ */ (() => z72.object({ type: z72.literal("ping") }).strict())();
-    DaemonEventClientFrameSchemaZ = /* @__PURE__ */ (() => z72.discriminatedUnion("type", [
+    DaemonEventPingFrameSchemaZ = /* @__PURE__ */ (() => z71.object({ type: z71.literal("ping") }).strict())();
+    DaemonEventClientFrameSchemaZ = /* @__PURE__ */ (() => z71.discriminatedUnion("type", [
       DaemonEventSubscribeFrameSchemaZ,
       DaemonEventUnsubscribeFrameSchemaZ,
       DaemonEventPingFrameSchemaZ
     ]))();
-    DaemonSessionSnapshotSchemaZ = /* @__PURE__ */ (() => z72.object({
+    DaemonSessionSnapshotSchemaZ = /* @__PURE__ */ (() => z71.object({
       project: DaemonProjectResponseSchemaZ
     }).strict())();
-    DaemonEventHelloFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("hello"),
+    DaemonEventHelloFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("hello"),
       daemon: DaemonInstanceIdentitySchemaZ,
-      sessions: z72.array(DaemonSessionOverviewSchemaZ),
+      sessions: z71.array(DaemonSessionOverviewSchemaZ),
       /** Current head of the generation-scoped resource-event journal. */
-      eventSequence: z72.number().int().nonnegative().optional()
+      eventSequence: z71.number().int().nonnegative().optional()
     }).strict())();
-    DaemonEventSnapshotFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("snapshot"),
-      sessionName: z72.string(),
+    DaemonEventSnapshotFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("snapshot"),
+      sessionName: z71.string(),
       data: DaemonSessionSnapshotSchemaZ
     }).strict())();
-    DaemonEventSessionsChangedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({ type: z72.literal("sessions.changed") }).strict())();
-    DaemonEventProjectsChangedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({ type: z72.literal("projects.changed") }).strict())();
-    DaemonEventInitOutputFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("init.output"),
-      jobId: z72.string(),
-      chunk: z72.string(),
-      done: z72.boolean().optional()
+    DaemonEventSessionsChangedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({ type: z71.literal("sessions.changed") }).strict())();
+    DaemonEventProjectsChangedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({ type: z71.literal("projects.changed") }).strict())();
+    DaemonEventInitOutputFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("init.output"),
+      jobId: z71.string(),
+      chunk: z71.string(),
+      done: z71.boolean().optional()
     }).strict())();
-    DaemonEventInitErrorFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("init.error"),
-      jobId: z72.string(),
-      message: z72.string()
+    DaemonEventInitErrorFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("init.error"),
+      jobId: z71.string(),
+      message: z71.string()
     }).strict())();
-    DaemonEventPongFrameSchemaZ = /* @__PURE__ */ (() => z72.object({ type: z72.literal("pong") }).strict())();
-    DaemonEventActionCompleteFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("action.complete"),
-      name: z72.string(),
-      result: z72.unknown()
+    DaemonEventPongFrameSchemaZ = /* @__PURE__ */ (() => z71.object({ type: z71.literal("pong") }).strict())();
+    DaemonEventActionCompleteFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("action.complete"),
+      name: z71.string(),
+      result: z71.unknown()
     }).strict())();
-    DaemonEventConfigChangedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("config.changed"),
-      sessionName: z72.string()
+    DaemonEventConfigChangedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("config.changed"),
+      sessionName: z71.string()
     }).strict())();
-    DaemonEventTerminalsChangedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("terminals.changed"),
-      sessionName: z72.string()
+    DaemonEventTerminalsChangedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("terminals.changed"),
+      sessionName: z71.string()
     }).strict())();
-    DaemonEventResourceKindSchemaZ = /* @__PURE__ */ (() => z72.enum([
+    DaemonEventResourceKindSchemaZ = /* @__PURE__ */ (() => z71.enum([
       "workspace-catalog",
       "fleet-catalog",
       "application-shell",
@@ -11318,78 +11254,78 @@ var init_daemon_events = __esm({
       "workspace-missions",
       "command-catalog"
     ]))();
-    DaemonEventResourceChangedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("resource.changed"),
-      sequence: z72.number().int().positive(),
+    DaemonEventResourceChangedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("resource.changed"),
+      sequence: z71.number().int().positive(),
       workspaceName: DesktopWorkspaceNameSchemaZ.nullable(),
       resource: DaemonEventResourceKindSchemaZ,
-      revision: z72.number().int().nonnegative(),
-      causeOperationId: z72.uuid().nullable()
+      revision: z71.number().int().nonnegative(),
+      causeOperationId: z71.uuid().nullable()
     }).strict())();
-    DaemonEventResourceObservedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("resource.observed"),
-      sequence: z72.number().int().positive()
+    DaemonEventResourceObservedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("resource.observed"),
+      sequence: z71.number().int().positive()
     }).strict())();
-    DaemonEventResourceInterestsAckFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("resource.interests-ack"),
-      interestRevision: z72.number().int().positive(),
-      sequence: z72.number().int().nonnegative(),
+    DaemonEventResourceInterestsAckFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("resource.interests-ack"),
+      interestRevision: z71.number().int().positive(),
+      sequence: z71.number().int().nonnegative(),
       unavailableInterests: DaemonEventResourceInterestsSchemaZ
     }).strict())();
-    DaemonEventSnapshotRequiredFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("snapshot-required"),
-      afterSequence: z72.number().int().nonnegative(),
-      oldestAvailableSequence: z72.number().int().positive().nullable(),
-      currentSequence: z72.number().int().nonnegative(),
-      reason: z72.enum(["cursor-ahead", "journal-gap"])
+    DaemonEventSnapshotRequiredFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("snapshot-required"),
+      afterSequence: z71.number().int().nonnegative(),
+      oldestAvailableSequence: z71.number().int().positive().nullable(),
+      currentSequence: z71.number().int().nonnegative(),
+      reason: z71.enum(["cursor-ahead", "journal-gap"])
     }).strict())();
-    DaemonEventAgentStatusChangedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("agent-status.changed"),
-      sessionName: z72.string()
+    DaemonEventAgentStatusChangedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("agent-status.changed"),
+      sessionName: z71.string()
     }).strict())();
-    DaemonEventFleetChangedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({ type: z72.literal("fleet.changed") }).strict())();
-    DaemonEventAgentTurnCompletedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("agent.turn-completed"),
-      sessionName: z72.string(),
-      agentId: z72.string().regex(/^agent\.[0-9a-f]{20}$/u).nullable(),
-      fromStatus: z72.literal("working"),
-      toStatus: z72.enum(["done", "idle"]),
-      at: z72.iso.datetime({ offset: true })
+    DaemonEventFleetChangedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({ type: z71.literal("fleet.changed") }).strict())();
+    DaemonEventAgentTurnCompletedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("agent.turn-completed"),
+      sessionName: z71.string(),
+      agentId: z71.string().regex(/^agent\.[0-9a-f]{20}$/u).nullable(),
+      fromStatus: z71.literal("working"),
+      toStatus: z71.enum(["done", "idle"]),
+      at: z71.iso.datetime({ offset: true })
     }).strict())();
-    DaemonEventWorkspacePromotionCompletedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("workspace.promotion-completed"),
+    DaemonEventWorkspacePromotionCompletedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("workspace.promotion-completed"),
       workspaceName: DesktopWorkspaceNameSchemaZ,
-      outcome: z72.enum(["promoted", "replayed"]),
-      at: z72.iso.datetime({ offset: true })
+      outcome: z71.enum(["promoted", "replayed"]),
+      at: z71.iso.datetime({ offset: true })
     }).strict())();
-    DaemonEventWorkspaceAddedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("workspace.added"),
+    DaemonEventWorkspaceAddedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("workspace.added"),
       workspace: DaemonWorkspaceSchemaZ
     }).strict())();
-    DaemonEventWorkspaceRemovedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("workspace.removed"),
-      name: z72.string()
+    DaemonEventWorkspaceRemovedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("workspace.removed"),
+      name: z71.string()
     }).strict())();
     DAEMON_EVENTS_PUSH_HEADER = /* @__PURE__ */ (() => "x-tmux-ide-push")();
-    DaemonEventPushGrantSchemaZ = /* @__PURE__ */ (() => z72.enum(["catalog", "agents", "machines"]))();
-    PushReadStartSchemaZ = /* @__PURE__ */ (() => z72.number().int().nonnegative())();
-    FleetCatalogFaviconDigestSchemaZ = /* @__PURE__ */ (() => z72.string().regex(/^[0-9a-f]{16}$/u))();
+    DaemonEventPushGrantSchemaZ = /* @__PURE__ */ (() => z71.enum(["catalog", "agents", "machines"]))();
+    PushReadStartSchemaZ = /* @__PURE__ */ (() => z71.number().int().nonnegative())();
+    FleetCatalogFaviconDigestSchemaZ = /* @__PURE__ */ (() => z71.string().regex(/^[0-9a-f]{16}$/u))();
     FleetCatalogSessionRowSchemaZ = /* @__PURE__ */ (() => TmuxServerSessionsResourceV3SchemaZ.shape.sessions.element.omit({ favicon: true }).extend({ faviconDigest: FleetCatalogFaviconDigestSchemaZ.nullable() }).strict())();
     FLEET_CATALOG_PUSH_MAX_SERVERS = /* @__PURE__ */ (() => 32)();
     FLEET_CATALOG_PUSH_MAX_SESSIONS = /* @__PURE__ */ (() => 4096)();
     FLEET_CATALOG_PUSH_MAX_BYTES = /* @__PURE__ */ (() => 64 * 1024)();
-    FleetCatalogPushSchemaZ = /* @__PURE__ */ (() => z72.object({
+    FleetCatalogPushSchemaZ = /* @__PURE__ */ (() => z71.object({
       /** Exactly the items of `GET /api/v1/tmux-servers`. */
-      servers: z72.array(TmuxServerDescriptorSchemaZ).max(FLEET_CATALOG_PUSH_MAX_SERVERS),
-      sessions: z72.array(
-        z72.object({
+      servers: z71.array(TmuxServerDescriptorSchemaZ).max(FLEET_CATALOG_PUSH_MAX_SERVERS),
+      sessions: z71.array(
+        z71.object({
           server: TmuxServerScopeSchemaZ,
-          sessions: z72.array(FleetCatalogSessionRowSchemaZ).max(FLEET_CATALOG_PUSH_MAX_SESSIONS)
+          sessions: z71.array(FleetCatalogSessionRowSchemaZ).max(FLEET_CATALOG_PUSH_MAX_SESSIONS)
         }).strict()
       ).max(FLEET_CATALOG_PUSH_MAX_SERVERS)
     }).strict())();
-    DaemonEventFleetCatalogFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("fleet.catalog"),
+    DaemonEventFleetCatalogFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("fleet.catalog"),
       readStart: PushReadStartSchemaZ,
       catalog: FleetCatalogPushSchemaZ.nullable()
     }).strict())();
@@ -11399,29 +11335,29 @@ var init_daemon_events = __esm({
       interactionEndpoint: InteractionPaneEndpointSchemaZ.options[0].nullable()
     }).strict())();
     AGENTS_PUSH_MAX_AGENTS = /* @__PURE__ */ (() => 64)();
-    DaemonEventAgentsChangedFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("agents.changed"),
+    DaemonEventAgentsChangedFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("agents.changed"),
       readStart: PushReadStartSchemaZ,
       server: TmuxServerScopeSchemaZ,
       liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ,
       workspaceName: DesktopWorkspaceNameSchemaZ,
-      observation: z72.object({
-        projectName: z72.string().min(1).max(160),
-        agents: z72.array(PushedAgentSchemaZ).max(AGENTS_PUSH_MAX_AGENTS)
+      observation: z71.object({
+        projectName: z71.string().min(1).max(160),
+        agents: z71.array(PushedAgentSchemaZ).max(AGENTS_PUSH_MAX_AGENTS)
       }).strict().nullable()
     }).strict())();
-    DaemonEventMachinesRegistryFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("machines.registry"),
-      revision: z72.string().regex(/^[a-f0-9]{64}$/u),
+    DaemonEventMachinesRegistryFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("machines.registry"),
+      revision: z71.string().regex(/^[a-f0-9]{64}$/u),
       registry: SavedMachineRegistrySchema
     }).strict())();
-    DaemonEventProtocolErrorCodeSchemaZ = /* @__PURE__ */ (() => z72.enum(["invalid-json", "invalid-frame"]))();
-    DaemonEventProtocolErrorFrameSchemaZ = /* @__PURE__ */ (() => z72.object({
-      type: z72.literal("protocol.error"),
+    DaemonEventProtocolErrorCodeSchemaZ = /* @__PURE__ */ (() => z71.enum(["invalid-json", "invalid-frame"]))();
+    DaemonEventProtocolErrorFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
+      type: z71.literal("protocol.error"),
       code: DaemonEventProtocolErrorCodeSchemaZ,
-      message: z72.string()
+      message: z71.string()
     }).strict())();
-    DaemonEventServerFrameSchemaZ = /* @__PURE__ */ (() => z72.discriminatedUnion("type", [
+    DaemonEventServerFrameSchemaZ = /* @__PURE__ */ (() => z71.discriminatedUnion("type", [
       DaemonEventHelloFrameSchemaZ,
       DaemonEventSnapshotFrameSchemaZ,
       DaemonEventSessionsChangedFrameSchemaZ,
@@ -11452,7 +11388,7 @@ var init_daemon_events = __esm({
 });
 
 // packages/contracts/src/desktop-host.ts
-import { z as z73 } from "zod";
+import { z as z72 } from "zod";
 var DesktopDaemonCapabilitiesResultSchemaZ;
 var init_desktop_host = __esm({
   "packages/contracts/src/desktop-host.ts"() {
@@ -11460,22 +11396,22 @@ var init_desktop_host = __esm({
     init_desktop_daemon_capability_error();
     init_daemon_wire();
     init_commands();
-    DesktopDaemonCapabilitiesResultSchemaZ = /* @__PURE__ */ (() => z73.discriminatedUnion("status", [
-      z73.object({
-        status: z73.literal("ok"),
+    DesktopDaemonCapabilitiesResultSchemaZ = /* @__PURE__ */ (() => z72.discriminatedUnion("status", [
+      z72.object({
+        status: z72.literal("ok"),
         daemon: DaemonInstanceIdentitySchemaZ,
-        capabilities: z73.object({
+        capabilities: z72.object({
           appWindowMutation: CommandAvailabilitySchemaZ,
           semanticWindowViewport: CommandAvailabilitySchemaZ.optional()
         }).strict()
       }).strict(),
-      z73.object({ status: z73.literal("error"), error: DesktopDaemonCapabilityErrorSchemaZ }).strict()
+      z72.object({ status: z72.literal("error"), error: DesktopDaemonCapabilityErrorSchemaZ }).strict()
     ]))();
   }
 });
 
 // packages/contracts/src/multiplexer-verbs.ts
-import { z as z74 } from "zod";
+import { z as z73 } from "zod";
 var init_multiplexer_verbs = __esm({
   "packages/contracts/src/multiplexer-verbs.ts"() {
     "use strict";
@@ -11483,12 +11419,12 @@ var init_multiplexer_verbs = __esm({
 });
 
 // packages/contracts/src/widget-asset.ts
-import { z as z75 } from "zod";
+import { z as z74 } from "zod";
 var WidgetAssetIdSchemaZ, WIDGET_ASSET_MEDIA_TYPES, WidgetAssetMediaTypeSchemaZ;
 var init_widget_asset = __esm({
   "packages/contracts/src/widget-asset.ts"() {
     "use strict";
-    WidgetAssetIdSchemaZ = /* @__PURE__ */ (() => z75.string().regex(/^[0-9a-f]{64}$/u))();
+    WidgetAssetIdSchemaZ = /* @__PURE__ */ (() => z74.string().regex(/^[0-9a-f]{64}$/u))();
     WIDGET_ASSET_MEDIA_TYPES = /* @__PURE__ */ (() => [
       "text/markdown",
       "image/png",
@@ -11497,12 +11433,12 @@ var init_widget_asset = __esm({
       "image/webp",
       "image/avif"
     ])();
-    WidgetAssetMediaTypeSchemaZ = /* @__PURE__ */ (() => z75.enum(WIDGET_ASSET_MEDIA_TYPES))();
+    WidgetAssetMediaTypeSchemaZ = /* @__PURE__ */ (() => z74.enum(WIDGET_ASSET_MEDIA_TYPES))();
   }
 });
 
 // packages/contracts/src/daemon-resource-request.ts
-import { z as z76 } from "zod";
+import { z as z75 } from "zod";
 var init_daemon_resource_request = __esm({
   "packages/contracts/src/daemon-resource-request.ts"() {
     "use strict";
@@ -11510,7 +11446,7 @@ var init_daemon_resource_request = __esm({
 });
 
 // packages/contracts/src/terminal-graphics-compressed.ts
-import { z as z77 } from "zod";
+import { z as z76 } from "zod";
 function encodeTerminalGraphicsCompressed(header, bytes2) {
   const parsed = TerminalGraphicsCompressedHeaderSchemaZ.parse(header);
   const json3 = new TextEncoder().encode(JSON.stringify(parsed));
@@ -11529,8 +11465,8 @@ var init_terminal_graphics_compressed = __esm({
     "use strict";
     init_terminal_graphics();
     TerminalGraphicsCompressedHeaderSchemaZ = /* @__PURE__ */ (() => TerminalGraphicsBinaryHeaderSchemaZ.extend({
-      compression: z77.literal("zlib"),
-      decodedBytes: z77.number().int().min(1).max(TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES)
+      compression: z76.literal("zlib"),
+      decodedBytes: z76.number().int().min(1).max(TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES)
     }).superRefine((header, context) => {
       if (header.blob.offset + header.decodedBytes > header.blob.total || header.blob.format !== "rgb" && header.blob.format !== "rgba")
         context.addIssue({ code: "custom", message: "Invalid compressed graphics range or format" });
@@ -11539,7 +11475,7 @@ var init_terminal_graphics_compressed = __esm({
 });
 
 // packages/contracts/src/terminal-runtime-inventory.ts
-import { z as z78 } from "zod";
+import { z as z77 } from "zod";
 var TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION, TERMINAL_RUNTIME_INVENTORY_MAX_PANES, TerminalRuntimeInventoryProjectionV1SchemaZ, TerminalRuntimeInventoryWindowSchemaZ, TerminalRuntimeInventoryProjectionV2SchemaZ;
 var init_terminal_runtime_inventory = __esm({
   "packages/contracts/src/terminal-runtime-inventory.ts"() {
@@ -11550,26 +11486,26 @@ var init_terminal_runtime_inventory = __esm({
     init_pane_appearance();
     TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION = /* @__PURE__ */ (() => 1)();
     TERMINAL_RUNTIME_INVENTORY_MAX_PANES = /* @__PURE__ */ (() => 256)();
-    TerminalRuntimeInventoryProjectionV1SchemaZ = /* @__PURE__ */ (() => z78.object({
+    TerminalRuntimeInventoryProjectionV1SchemaZ = /* @__PURE__ */ (() => z77.object({
       workspaceName: DesktopWorkspaceNameSchemaZ,
       workspaceId: SemanticProductIdSchemaZ,
       sessionId: FleetSessionIdSchemaZ,
       /** Daemon-scoped revision observed by the terminal-runtime event lane. */
-      resourceRevision: z78.number().int().nonnegative(),
-      semanticPaneIds: z78.array(TerminalAttachmentSemanticPaneIdSchemaZ).max(TERMINAL_RUNTIME_INVENTORY_MAX_PANES).refine((values2) => new Set(values2).size === values2.length, "pane ids must be unique").refine(
+      resourceRevision: z77.number().int().nonnegative(),
+      semanticPaneIds: z77.array(TerminalAttachmentSemanticPaneIdSchemaZ).max(TERMINAL_RUNTIME_INVENTORY_MAX_PANES).refine((values2) => new Set(values2).size === values2.length, "pane ids must be unique").refine(
         (values2) => values2.every((value, index) => index === 0 || values2[index - 1] < value),
         "pane ids must be sorted"
       )
     }).strict())();
-    TerminalRuntimeInventoryWindowSchemaZ = /* @__PURE__ */ (() => z78.object({
+    TerminalRuntimeInventoryWindowSchemaZ = /* @__PURE__ */ (() => z77.object({
       semanticWindowId: TerminalAttachmentSemanticWindowIdSchemaZ,
       /** tmux's current window of the session. */
-      active: z78.boolean(),
-      semanticPaneIds: z78.array(TerminalAttachmentSemanticPaneIdSchemaZ).min(1).max(256).refine((values2) => new Set(values2).size === values2.length, "pane ids must be unique")
+      active: z77.boolean(),
+      semanticPaneIds: z77.array(TerminalAttachmentSemanticPaneIdSchemaZ).min(1).max(256).refine((values2) => new Set(values2).size === values2.length, "pane ids must be unique")
     }).strict())();
     TerminalRuntimeInventoryProjectionV2SchemaZ = /* @__PURE__ */ (() => TerminalRuntimeInventoryProjectionV1SchemaZ.extend({
       /** In tmux window order. */
-      windows: z78.array(TerminalRuntimeInventoryWindowSchemaZ).max(256)
+      windows: z77.array(TerminalRuntimeInventoryWindowSchemaZ).max(256)
     }).strict().superRefine((value, ctx) => {
       const listed = new Set(value.semanticPaneIds);
       const seen = /* @__PURE__ */ new Set();
@@ -11615,22 +11551,22 @@ var init_workspace_changes_view = __esm({
 });
 
 // packages/contracts/src/interaction-journal.ts
-import { z as z79 } from "zod";
+import { z as z78 } from "zod";
 var InteractionEvidenceRecordSchemaZ, InteractionJournalEntrySchemaZ;
 var init_interaction_journal = __esm({
   "packages/contracts/src/interaction-journal.ts"() {
     "use strict";
     init_interaction_evidence();
     init_interaction_receipts();
-    InteractionEvidenceRecordSchemaZ = /* @__PURE__ */ (() => z79.object({
-      type: z79.literal("interaction.evidence"),
-      sequence: z79.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    InteractionEvidenceRecordSchemaZ = /* @__PURE__ */ (() => z78.object({
+      type: z78.literal("interaction.evidence"),
+      sequence: z78.number().int().positive().max(Number.MAX_SAFE_INTEGER),
       evidence: InteractionEvidenceSchemaZ
     }).strict().superRefine((record3, ctx) => {
       if (record3.evidence.observation.kind !== "native-journal")
         ctx.addIssue({ code: "custom", message: "Evidence-only records require native observation" });
     }))();
-    InteractionJournalEntrySchemaZ = /* @__PURE__ */ (() => z79.union([
+    InteractionJournalEntrySchemaZ = /* @__PURE__ */ (() => z78.union([
       InteractionReceiptSchemaZ,
       InteractionEvidenceRecordSchemaZ
     ]))();
@@ -11652,7 +11588,7 @@ var init_fleet_agent_graph = __esm({
 });
 
 // packages/contracts/src/desktop-update.ts
-import { z as z80 } from "zod";
+import { z as z79 } from "zod";
 var init_desktop_update = __esm({
   "packages/contracts/src/desktop-update.ts"() {
     "use strict";
@@ -11767,48 +11703,48 @@ var init_pane_widget_marker = __esm({
 });
 
 // packages/contracts/src/rich-card-widget.ts
-import { z as z81 } from "zod";
+import { z as z80 } from "zod";
 var RichCardToneSchemaZ, RichCardItemSchemaZ, RichCardWidgetArgsSchemaZ;
 var init_rich_card_widget = __esm({
   "packages/contracts/src/rich-card-widget.ts"() {
     "use strict";
-    RichCardToneSchemaZ = /* @__PURE__ */ (() => z81.enum(["neutral", "info", "success", "warning", "danger"]))();
-    RichCardItemSchemaZ = /* @__PURE__ */ (() => z81.discriminatedUnion("type", [
-      z81.object({ type: z81.literal("text"), text: z81.string().max(8e3) }).strict(),
-      z81.object({
-        type: z81.literal("badge"),
-        text: z81.string().min(1).max(120),
+    RichCardToneSchemaZ = /* @__PURE__ */ (() => z80.enum(["neutral", "info", "success", "warning", "danger"]))();
+    RichCardItemSchemaZ = /* @__PURE__ */ (() => z80.discriminatedUnion("type", [
+      z80.object({ type: z80.literal("text"), text: z80.string().max(8e3) }).strict(),
+      z80.object({
+        type: z80.literal("badge"),
+        text: z80.string().min(1).max(120),
         tone: RichCardToneSchemaZ.default("neutral")
       }).strict(),
-      z81.object({
-        type: z81.literal("progress"),
-        label: z81.string().max(160).optional(),
-        value: z81.number().min(0).max(100)
+      z80.object({
+        type: z80.literal("progress"),
+        label: z80.string().max(160).optional(),
+        value: z80.number().min(0).max(100)
       }).strict(),
-      z81.object({
-        type: z81.literal("code"),
-        code: z81.string().max(32e3),
-        language: z81.string().max(40).optional()
+      z80.object({
+        type: z80.literal("code"),
+        code: z80.string().max(32e3),
+        language: z80.string().max(40).optional()
       }).strict(),
-      z81.object({
-        type: z81.literal("button"),
-        label: z81.string().min(1).max(120),
+      z80.object({
+        type: z80.literal("button"),
+        label: z80.string().min(1).max(120),
         /** Bytes written to the owning pane after an explicit user click. */
-        input: z81.string().min(1).max(2e3),
-        submit: z81.boolean().default(true),
+        input: z80.string().min(1).max(2e3),
+        submit: z80.boolean().default(true),
         tone: RichCardToneSchemaZ.default("neutral")
       }).strict()
     ]))();
-    RichCardWidgetArgsSchemaZ = /* @__PURE__ */ (() => z81.object({
-      title: z81.string().min(1).max(200),
-      subtitle: z81.string().max(500).optional(),
-      items: z81.array(RichCardItemSchemaZ).max(128)
+    RichCardWidgetArgsSchemaZ = /* @__PURE__ */ (() => z80.object({
+      title: z80.string().min(1).max(200),
+      subtitle: z80.string().max(500).optional(),
+      items: z80.array(RichCardItemSchemaZ).max(128)
     }).strict())();
   }
 });
 
 // packages/contracts/src/pane-widget-descriptor.ts
-import { z as z82 } from "zod";
+import { z as z81 } from "zod";
 var init_pane_widget_descriptor = __esm({
   "packages/contracts/src/pane-widget-descriptor.ts"() {
     "use strict";
@@ -11816,7 +11752,7 @@ var init_pane_widget_descriptor = __esm({
 });
 
 // packages/contracts/src/performance-qualification.ts
-import { z as z83 } from "zod";
+import { z as z82 } from "zod";
 var init_performance_qualification = __esm({
   "packages/contracts/src/performance-qualification.ts"() {
     "use strict";
@@ -11824,7 +11760,7 @@ var init_performance_qualification = __esm({
 });
 
 // packages/contracts/src/performance-metrics.ts
-import { z as z84 } from "zod";
+import { z as z83 } from "zod";
 var init_performance_metrics = __esm({
   "packages/contracts/src/performance-metrics.ts"() {
     "use strict";
@@ -12437,8 +12373,8 @@ function readIgnoringLaterFields(schema, value) {
   const later = laterFields(read.error.issues, []);
   if (!later) return read;
   const known = structuredClone(value);
-  for (const { path: path2, key: key2 } of later) {
-    const holder = path2.reduce(
+  for (const { path, key: key2 } of later) {
+    const holder = path.reduce(
       (at, step) => at[step],
       known
     );
@@ -12454,14 +12390,14 @@ function parseIgnoringLaterFields(schema, value) {
 function laterFields(issues2, base2) {
   const found = [];
   for (const issue of issues2) {
-    const path2 = [...base2, ...issue.path];
-    if (path2.some((key2) => EXACT.has(key2))) return null;
+    const path = [...base2, ...issue.path];
+    if (path.some((key2) => EXACT.has(key2))) return null;
     if (issue.code === "unrecognized_keys") {
-      found.push(...issue.keys.map((key2) => ({ path: path2, key: key2 })));
+      found.push(...issue.keys.map((key2) => ({ path, key: key2 })));
       continue;
     }
     if (issue.code !== "invalid_union") return null;
-    const [choice] = issue.errors.map((errors) => laterFields(errors, path2)).filter((fields) => fields !== null).sort((a, b) => a.length - b.length);
+    const [choice] = issue.errors.map((errors) => laterFields(errors, path)).filter((fields) => fields !== null).sort((a, b) => a.length - b.length);
     if (!choice) return null;
     found.push(...choice);
   }
@@ -12476,7 +12412,7 @@ var init_later_fields = __esm({
 });
 
 // packages/contracts/src/semantic-icons.ts
-import { z as z85 } from "zod";
+import { z as z84 } from "zod";
 var init_semantic_icons = __esm({
   "packages/contracts/src/semantic-icons.ts"() {
     "use strict";
@@ -12484,25 +12420,25 @@ var init_semantic_icons = __esm({
 });
 
 // packages/contracts/src/workspace-admission.ts
-import { z as z86 } from "zod";
+import { z as z85 } from "zod";
 var WorkspaceAdmissionSnapshotSchemaZ;
 var init_workspace_admission = __esm({
   "packages/contracts/src/workspace-admission.ts"() {
     "use strict";
-    WorkspaceAdmissionSnapshotSchemaZ = /* @__PURE__ */ (() => z86.object({
-      pending: z86.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-      limit: z86.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-      disposed: z86.boolean(),
-      retained: z86.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-      retentionLimit: z86.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    WorkspaceAdmissionSnapshotSchemaZ = /* @__PURE__ */ (() => z85.object({
+      pending: z85.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      limit: z85.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      disposed: z85.boolean(),
+      retained: z85.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      retentionLimit: z85.number().int().positive().max(Number.MAX_SAFE_INTEGER),
       /** Open's legacy ledger can require retirement; promotion replay never blocks new admission. */
-      retentionMayBlock: z86.boolean()
+      retentionMayBlock: z85.boolean()
     }).strict())();
   }
 });
 
 // packages/contracts/src/tmux-server-interaction-events.ts
-import { z as z87 } from "zod";
+import { z as z86 } from "zod";
 var TMUX_INTERACTION_BATCH_LIMIT, cursor, TmuxInteractionCursorSchemaZ, base, TmuxServerInteractionEventSchemaZ;
 var init_tmux_server_interaction_events = __esm({
   "packages/contracts/src/tmux-server-interaction-events.ts"() {
@@ -12511,30 +12447,30 @@ var init_tmux_server_interaction_events = __esm({
     init_interaction_evidence();
     init_interaction_journal();
     TMUX_INTERACTION_BATCH_LIMIT = /* @__PURE__ */ (() => 64)();
-    cursor = /* @__PURE__ */ (() => z87.number().int().min(0).max(Number.MAX_SAFE_INTEGER))();
-    TmuxInteractionCursorSchemaZ = /* @__PURE__ */ (() => z87.object({ server: TmuxServerScopeSchemaZ, cursor }).strict())();
-    base = /* @__PURE__ */ (() => ({ version: z87.literal(1), server: TmuxServerScopeSchemaZ }))();
-    TmuxServerInteractionEventSchemaZ = /* @__PURE__ */ (() => z87.discriminatedUnion("type", [
-      z87.object({
+    cursor = /* @__PURE__ */ (() => z86.number().int().min(0).max(Number.MAX_SAFE_INTEGER))();
+    TmuxInteractionCursorSchemaZ = /* @__PURE__ */ (() => z86.object({ server: TmuxServerScopeSchemaZ, cursor }).strict())();
+    base = /* @__PURE__ */ (() => ({ version: z86.literal(1), server: TmuxServerScopeSchemaZ }))();
+    TmuxServerInteractionEventSchemaZ = /* @__PURE__ */ (() => z86.discriminatedUnion("type", [
+      z86.object({
         ...base,
-        type: z87.literal("ready"),
+        type: z86.literal("ready"),
         after: cursor,
         observationStatus: InteractionObservationStatusSchemaZ
       }).strict(),
-      z87.object({
+      z86.object({
         ...base,
-        type: z87.literal("status"),
+        type: z86.literal("status"),
         observationStatus: InteractionObservationStatusSchemaZ
       }).strict(),
-      z87.object({
+      z86.object({
         ...base,
-        type: z87.literal("batch"),
+        type: z86.literal("batch"),
         after: cursor,
         cursor,
-        gap: z87.object({ from: cursor, through: cursor }).strict().nullable(),
-        receipts: z87.array(InteractionJournalEntrySchemaZ).min(1).max(TMUX_INTERACTION_BATCH_LIMIT)
+        gap: z86.object({ from: cursor, through: cursor }).strict().nullable(),
+        receipts: z86.array(InteractionJournalEntrySchemaZ).min(1).max(TMUX_INTERACTION_BATCH_LIMIT)
       }).strict(),
-      z87.object({ ...base, type: z87.literal("retired") }).strict()
+      z86.object({ ...base, type: z86.literal("retired") }).strict()
     ]).superRefine((event, ctx) => {
       if (event.type === "ready" || event.type === "status") {
         if (event.observationStatus.serverScope.serverId !== event.server.serverId || event.observationStatus.serverScope.generation !== event.server.generation)
@@ -12561,7 +12497,7 @@ var init_tmux_server_interaction_events = __esm({
 });
 
 // packages/contracts/src/automation-operations.ts
-import { z as z88 } from "zod";
+import { z as z87 } from "zod";
 var AUTOMATION_API_PATH, AUTOMATION_ERRORS_HEADER, AUTOMATION_ERRORS_VERSION, AUTOMATION_INPUT_MAX_BYTES, AutomationOperationHandleSchemaZ, AutomationPaneEndpointSchemaZ, endpoints, AutomationOperationIntentSchemaZ, AutomationReserveRequestSchemaZ, AutomationExecuteRequestSchemaZ, AutomationOperationSummarySchemaZ, AutomationOperationStatusSchemaZ, displayLabel, AutomationPanesResponseSchemaZ, AutomationReserveResponseSchemaZ, readContent, AutomationExecuteResponseSchemaZ, statusEnvelope, AutomationStatusResponseSchemaZ, AutomationErrorResponseSchemaZ;
 var init_automation_operations = __esm({
   "packages/contracts/src/automation-operations.ts"() {
@@ -12571,7 +12507,7 @@ var init_automation_operations = __esm({
     AUTOMATION_ERRORS_HEADER = /* @__PURE__ */ (() => "X-Tmux-Ide-Automation-Errors")();
     AUTOMATION_ERRORS_VERSION = /* @__PURE__ */ (() => "2")();
     AUTOMATION_INPUT_MAX_BYTES = /* @__PURE__ */ (() => 16 * 1024)();
-    AutomationOperationHandleSchemaZ = /* @__PURE__ */ (() => z88.object({ generation: z88.uuid(), operationId: z88.uuid() }).strict())();
+    AutomationOperationHandleSchemaZ = /* @__PURE__ */ (() => z87.object({ generation: z87.uuid(), operationId: z87.uuid() }).strict())();
     AutomationPaneEndpointSchemaZ = /* @__PURE__ */ (() => InteractionPaneEndpointSchemaZ.options[0])();
     endpoints = /* @__PURE__ */ (() => ({
       target: AutomationPaneEndpointSchemaZ,
@@ -12579,35 +12515,35 @@ var init_automation_operations = __esm({
       // this exact source lifetime. Missing source remains explicitly unbound.
       source: AutomationPaneEndpointSchemaZ.nullable()
     }))();
-    AutomationOperationIntentSchemaZ = /* @__PURE__ */ (() => z88.discriminatedUnion("kind", [
-      z88.object({
-        kind: z88.literal("send"),
+    AutomationOperationIntentSchemaZ = /* @__PURE__ */ (() => z87.discriminatedUnion("kind", [
+      z87.object({
+        kind: z87.literal("send"),
         ...endpoints,
-        text: z88.string().min(1).max(AUTOMATION_INPUT_MAX_BYTES).refine((value) => !value.includes("\0"), "Input contains NUL").refine(
+        text: z87.string().min(1).max(AUTOMATION_INPUT_MAX_BYTES).refine((value) => !value.includes("\0"), "Input contains NUL").refine(
           (value) => new TextEncoder().encode(value).byteLength <= AUTOMATION_INPUT_MAX_BYTES,
           "Input exceeds UTF-8 byte limit"
         ),
-        enter: z88.boolean()
+        enter: z87.boolean()
       }).strict(),
-      z88.object({ kind: z88.literal("read"), ...endpoints }).strict()
+      z87.object({ kind: z87.literal("read"), ...endpoints }).strict()
     ]))();
-    AutomationReserveRequestSchemaZ = /* @__PURE__ */ (() => z88.object({
-      version: z88.literal(1),
+    AutomationReserveRequestSchemaZ = /* @__PURE__ */ (() => z87.object({
+      version: z87.literal(1),
       intent: AutomationOperationIntentSchemaZ,
       // Adapter metadata is a declaration, never evidence of the calling agent.
       // Existing v1 clients omitted it and retain their original SDK label.
-      origin: z88.enum(["cli", "sdk", "mcp"]).default("sdk")
+      origin: z87.enum(["cli", "sdk", "mcp"]).default("sdk")
     }).strict())();
     AutomationExecuteRequestSchemaZ = /* @__PURE__ */ (() => AutomationReserveRequestSchemaZ.extend({
       handle: AutomationOperationHandleSchemaZ
     }).strict())();
-    AutomationOperationSummarySchemaZ = /* @__PURE__ */ (() => z88.discriminatedUnion("kind", [
-      z88.object({ kind: z88.literal("send"), submitted: z88.boolean() }).strict(),
-      z88.object({
-        kind: z88.literal("read"),
-        capturedBytes: z88.number().int().nonnegative().max(65536),
-        returnedBytes: z88.number().int().nonnegative().max(16384),
-        truncated: z88.boolean()
+    AutomationOperationSummarySchemaZ = /* @__PURE__ */ (() => z87.discriminatedUnion("kind", [
+      z87.object({ kind: z87.literal("send"), submitted: z87.boolean() }).strict(),
+      z87.object({
+        kind: z87.literal("read"),
+        capturedBytes: z87.number().int().nonnegative().max(65536),
+        returnedBytes: z87.number().int().nonnegative().max(16384),
+        truncated: z87.boolean()
       }).strict()
     ]).superRefine((summary, context) => {
       if (summary.kind !== "read") return;
@@ -12615,43 +12551,43 @@ var init_automation_operations = __esm({
         context.addIssue({ code: "custom", message: "Inconsistent snapshot byte counts" });
       }
     }))();
-    AutomationOperationStatusSchemaZ = /* @__PURE__ */ (() => z88.discriminatedUnion("status", [
-      z88.object({ status: z88.literal("reserved") }).strict(),
-      z88.object({ status: z88.literal("running") }).strict(),
-      z88.object({ status: z88.literal("outcome-unknown") }).strict(),
-      z88.object({ status: z88.literal("completed"), result: AutomationOperationSummarySchemaZ }).strict()
+    AutomationOperationStatusSchemaZ = /* @__PURE__ */ (() => z87.discriminatedUnion("status", [
+      z87.object({ status: z87.literal("reserved") }).strict(),
+      z87.object({ status: z87.literal("running") }).strict(),
+      z87.object({ status: z87.literal("outcome-unknown") }).strict(),
+      z87.object({ status: z87.literal("completed"), result: AutomationOperationSummarySchemaZ }).strict()
     ]))();
-    displayLabel = /* @__PURE__ */ (() => z88.string().max(160).refine(
+    displayLabel = /* @__PURE__ */ (() => z87.string().max(160).refine(
       (value) => [...value].every((character) => {
         const code2 = character.codePointAt(0);
         return code2 >= 32 && (code2 < 127 || code2 > 159);
       })
     ))();
-    AutomationPanesResponseSchemaZ = /* @__PURE__ */ (() => z88.object({
-      version: z88.literal(1),
+    AutomationPanesResponseSchemaZ = /* @__PURE__ */ (() => z87.object({
+      version: z87.literal(1),
       // Resolved by the daemon from the invoking pane credential, never a title.
       source: AutomationPaneEndpointSchemaZ.nullable().optional(),
-      panes: z88.array(
-        z88.object({
+      panes: z87.array(
+        z87.object({
           endpoint: AutomationPaneEndpointSchemaZ,
           title: displayLabel.nullable(),
           sessionName: displayLabel
         }).strict()
       ).max(4096)
     }).strict())();
-    AutomationReserveResponseSchemaZ = /* @__PURE__ */ (() => z88.object({
-      version: z88.literal(1),
+    AutomationReserveResponseSchemaZ = /* @__PURE__ */ (() => z87.object({
+      version: z87.literal(1),
       handle: AutomationOperationHandleSchemaZ
     }).strict())();
-    readContent = /* @__PURE__ */ (() => z88.discriminatedUnion("availability", [
-      z88.object({
-        availability: z88.literal("available"),
-        text: z88.string().max(16384).refine((text2) => new TextEncoder().encode(text2).byteLength <= 16384)
+    readContent = /* @__PURE__ */ (() => z87.discriminatedUnion("availability", [
+      z87.object({
+        availability: z87.literal("available"),
+        text: z87.string().max(16384).refine((text2) => new TextEncoder().encode(text2).byteLength <= 16384)
       }).strict(),
-      z88.object({ availability: z88.literal("replay-unavailable"), text: z88.null() }).strict()
+      z87.object({ availability: z87.literal("replay-unavailable"), text: z87.null() }).strict()
     ]))();
-    AutomationExecuteResponseSchemaZ = /* @__PURE__ */ (() => z88.object({
-      version: z88.literal(1),
+    AutomationExecuteResponseSchemaZ = /* @__PURE__ */ (() => z87.object({
+      version: z87.literal(1),
       handle: AutomationOperationHandleSchemaZ,
       result: AutomationOperationSummarySchemaZ,
       read: readContent.optional()
@@ -12661,16 +12597,16 @@ var init_automation_operations = __esm({
       if (response3.result.kind === "read" && response3.read?.availability === "available" && new TextEncoder().encode(response3.read.text).byteLength !== response3.result.returnedBytes)
         ctx.addIssue({ code: "custom", message: "Snapshot byte count mismatch" });
     }))();
-    statusEnvelope = /* @__PURE__ */ (() => ({ version: z88.literal(1), handle: AutomationOperationHandleSchemaZ }))();
-    AutomationStatusResponseSchemaZ = /* @__PURE__ */ (() => z88.discriminatedUnion("status", [
+    statusEnvelope = /* @__PURE__ */ (() => ({ version: z87.literal(1), handle: AutomationOperationHandleSchemaZ }))();
+    AutomationStatusResponseSchemaZ = /* @__PURE__ */ (() => z87.discriminatedUnion("status", [
       AutomationOperationStatusSchemaZ.options[0].extend(statusEnvelope),
       AutomationOperationStatusSchemaZ.options[1].extend(statusEnvelope),
       AutomationOperationStatusSchemaZ.options[2].extend(statusEnvelope),
       AutomationOperationStatusSchemaZ.options[3].extend(statusEnvelope)
     ]))();
-    AutomationErrorResponseSchemaZ = /* @__PURE__ */ (() => z88.object({
-      error: z88.object({
-        code: z88.enum([
+    AutomationErrorResponseSchemaZ = /* @__PURE__ */ (() => z87.object({
+      error: z87.object({
+        code: z87.enum([
           "owner-required",
           "invalid-request",
           "invalid-source",
@@ -12689,12 +12625,12 @@ var init_automation_operations = __esm({
 });
 
 // packages/contracts/src/native-interaction-journal.ts
-import { z as z89 } from "zod";
+import { z as z88 } from "zod";
 var NativeJournalUint64SchemaZ, positive, NATIVE_JOURNAL_COVERAGE, NativeJournalCapabilitySchemaZ, NativeJournalRecordSchemaZ, NativeJournalBatchSchemaZ, NativeJournalResetSchemaZ, NativeJournalReadSchemaZ, NativeJournalCursorSchemaZ, NativeJournalIdentitySchemaZ;
 var init_native_interaction_journal = __esm({
   "packages/contracts/src/native-interaction-journal.ts"() {
     "use strict";
-    NativeJournalUint64SchemaZ = /* @__PURE__ */ (() => z89.string().regex(/^(0|[1-9][0-9]{0,19})$/u).refine(
+    NativeJournalUint64SchemaZ = /* @__PURE__ */ (() => z88.string().regex(/^(0|[1-9][0-9]{0,19})$/u).refine(
       (value) => /^(0|[1-9][0-9]{0,19})$/u.test(value) && BigInt(value) <= 18446744073709551615n,
       "uint64 overflow"
     ))();
@@ -12706,93 +12642,93 @@ var init_native_interaction_journal = __esm({
       "cooperative-operation-v1",
       "pane-identity-v1"
     ])();
-    NativeJournalCapabilitySchemaZ = /* @__PURE__ */ (() => z89.object({
-      schemaVersion: z89.literal(2),
-      type: z89.literal("capability"),
-      readerTransport: z89.literal("sessionless-control-v1").optional(),
-      ownedOperationTransport: z89.literal("direct-wrapper-v1").optional(),
-      ownedOperationEpochGuard: z89.literal("server-epoch-v1").optional(),
-      ownedOperationPaneGuard: z89.literal("direct-pane-v1").optional(),
-      ownedOperationSessionGuard: z89.literal("direct-session-v1").optional(),
-      atomicPaneSnapshot: z89.literal("capture-resume-v1").optional(),
-      atomicPaneSnapshotDual: z89.literal("capture-resume-dual-v2").optional(),
-      serverEpoch: z89.uuid(),
-      journalEpoch: z89.uuid(),
-      enabled: z89.boolean(),
-      coverage: z89.array(z89.enum(NATIVE_JOURNAL_COVERAGE)).length(5).refine((items) => new Set(items).size === 5),
-      capacity: z89.literal(4096),
-      maxBatch: z89.literal(256),
-      maxWaiters: z89.literal(4),
-      waitingReaders: z89.int().min(0).max(4),
-      degraded: z89.int().min(0).max(31)
+    NativeJournalCapabilitySchemaZ = /* @__PURE__ */ (() => z88.object({
+      schemaVersion: z88.literal(2),
+      type: z88.literal("capability"),
+      readerTransport: z88.literal("sessionless-control-v1").optional(),
+      ownedOperationTransport: z88.literal("direct-wrapper-v1").optional(),
+      ownedOperationEpochGuard: z88.literal("server-epoch-v1").optional(),
+      ownedOperationPaneGuard: z88.literal("direct-pane-v1").optional(),
+      ownedOperationSessionGuard: z88.literal("direct-session-v1").optional(),
+      atomicPaneSnapshot: z88.literal("capture-resume-v1").optional(),
+      atomicPaneSnapshotDual: z88.literal("capture-resume-dual-v2").optional(),
+      serverEpoch: z88.uuid(),
+      journalEpoch: z88.uuid(),
+      enabled: z88.boolean(),
+      coverage: z88.array(z88.enum(NATIVE_JOURNAL_COVERAGE)).length(5).refine((items) => new Set(items).size === 5),
+      capacity: z88.literal(4096),
+      maxBatch: z88.literal(256),
+      maxWaiters: z88.literal(4),
+      waitingReaders: z88.int().min(0).max(4),
+      degraded: z88.int().min(0).max(31)
     }).strict())();
-    NativeJournalRecordSchemaZ = /* @__PURE__ */ (() => z89.object({
+    NativeJournalRecordSchemaZ = /* @__PURE__ */ (() => z88.object({
       sequence: positive,
       commandId: NativeJournalUint64SchemaZ,
       issuerId: NativeJournalUint64SchemaZ,
       monotonicUs: NativeJournalUint64SchemaZ,
       count: NativeJournalUint64SchemaZ,
       targetBirthId: NativeJournalUint64SchemaZ,
-      targetId: z89.int().min(0).max(4294967295),
-      kind: z89.int().min(1).max(6),
-      outcome: z89.int().min(1).max(3),
-      flags: z89.int().min(0).max(63),
+      targetId: z88.int().min(0).max(4294967295),
+      kind: z88.int().min(1).max(6),
+      outcome: z88.int().min(1).max(3),
+      flags: z88.int().min(0).max(63),
       requestId: NativeJournalUint64SchemaZ,
       parentCommandId: NativeJournalUint64SchemaZ,
-      transport: z89.int().min(0).max(2),
-      derivation: z89.int().min(0).max(3),
-      correlation: z89.uuid().nullable()
+      transport: z88.int().min(0).max(2),
+      derivation: z88.int().min(0).max(3),
+      correlation: z88.uuid().nullable()
     }).strict().superRefine((record3, context) => {
       if (record3.kind <= 4 && record3.count !== "0" || record3.kind === 1 && (record3.flags & ~31) !== 0 || record3.kind === 2 && (record3.flags & ~33) !== 0 || (record3.kind === 3 || record3.kind === 4) && (record3.flags & ~1) !== 0 || record3.kind >= 5 && (record3.flags !== 1 || record3.outcome !== 1) || !(record3.flags & 1) && (record3.targetId !== 0 || record3.targetBirthId !== "0") || record3.kind === 5 && record3.count === "0")
         context.addIssue({ code: "custom", message: "inconsistent native record" });
     }))();
-    NativeJournalBatchSchemaZ = /* @__PURE__ */ (() => z89.object({
-      schemaVersion: z89.literal(2),
-      type: z89.literal("batch"),
-      serverEpoch: z89.uuid(),
-      journalEpoch: z89.uuid(),
+    NativeJournalBatchSchemaZ = /* @__PURE__ */ (() => z88.object({
+      schemaVersion: z88.literal(2),
+      type: z88.literal("batch"),
+      serverEpoch: z88.uuid(),
+      journalEpoch: z88.uuid(),
       oldest: positive,
       newest: NativeJournalUint64SchemaZ,
-      gap: z89.object({ from: positive, through: positive }).strict().nullable(),
-      records: z89.array(NativeJournalRecordSchemaZ).max(64),
+      gap: z88.object({ from: positive, through: positive }).strict().nullable(),
+      records: z88.array(NativeJournalRecordSchemaZ).max(64),
       next: NativeJournalUint64SchemaZ,
-      degraded: z89.int().min(0).max(31)
+      degraded: z88.int().min(0).max(31)
     }).strict())();
-    NativeJournalResetSchemaZ = /* @__PURE__ */ (() => z89.object({
-      schemaVersion: z89.literal(2),
-      type: z89.literal("reset"),
-      serverEpoch: z89.uuid(),
-      journalEpoch: z89.uuid()
+    NativeJournalResetSchemaZ = /* @__PURE__ */ (() => z88.object({
+      schemaVersion: z88.literal(2),
+      type: z88.literal("reset"),
+      serverEpoch: z88.uuid(),
+      journalEpoch: z88.uuid()
     }).strict())();
-    NativeJournalReadSchemaZ = /* @__PURE__ */ (() => z89.union([
+    NativeJournalReadSchemaZ = /* @__PURE__ */ (() => z88.union([
       NativeJournalBatchSchemaZ,
       NativeJournalResetSchemaZ
     ]))();
-    NativeJournalCursorSchemaZ = /* @__PURE__ */ (() => z89.object({ serverEpoch: z89.uuid(), journalEpoch: z89.uuid(), sequence: NativeJournalUint64SchemaZ }).strict())();
-    NativeJournalIdentitySchemaZ = /* @__PURE__ */ (() => z89.object({
-      schemaVersion: z89.literal(2),
-      type: z89.literal("identity"),
-      serverEpoch: z89.uuid(),
+    NativeJournalCursorSchemaZ = /* @__PURE__ */ (() => z88.object({ serverEpoch: z88.uuid(), journalEpoch: z88.uuid(), sequence: NativeJournalUint64SchemaZ }).strict())();
+    NativeJournalIdentitySchemaZ = /* @__PURE__ */ (() => z88.object({
+      schemaVersion: z88.literal(2),
+      type: z88.literal("identity"),
+      serverEpoch: z88.uuid(),
       connectionId: positive
     }).strict())();
   }
 });
 
 // packages/contracts/src/native-operation-identity.ts
-import { z as z90 } from "zod";
+import { z as z89 } from "zod";
 var positive2, NativeOperationIdentitySchemaZ;
 var init_native_operation_identity = __esm({
   "packages/contracts/src/native-operation-identity.ts"() {
     "use strict";
     init_native_interaction_journal();
     positive2 = /* @__PURE__ */ (() => NativeJournalUint64SchemaZ.refine((value) => value !== "0"))();
-    NativeOperationIdentitySchemaZ = /* @__PURE__ */ (() => z90.object({
-      schemaVersion: z90.literal(2),
-      type: z90.literal("operation-identity"),
-      serverEpoch: z90.uuid(),
+    NativeOperationIdentitySchemaZ = /* @__PURE__ */ (() => z89.object({
+      schemaVersion: z89.literal(2),
+      type: z89.literal("operation-identity"),
+      serverEpoch: z89.uuid(),
       connectionId: positive2,
       wrapperCommandId: positive2,
-      operationId: z90.uuid()
+      operationId: z89.uuid()
     }).strict())();
   }
 });
@@ -12805,33 +12741,33 @@ var init_visual_terminal_palette = __esm({
 });
 
 // packages/contracts/src/native-browser.ts
-import { z as z91 } from "zod";
+import { z as z90 } from "zod";
 var text, identity, NativeBrowserStateSchemaZ, NativeBrowserCommandSchemaZ;
 var init_native_browser = __esm({
   "packages/contracts/src/native-browser.ts"() {
     "use strict";
-    text = (limit) => z91.string().max(limit).refine((value) => !/[\x00-\x1f\x7f]/u.test(value));
+    text = (limit) => z90.string().max(limit).refine((value) => !/[\x00-\x1f\x7f]/u.test(value));
     identity = /* @__PURE__ */ (() => ({
-      version: z91.literal(1),
-      instance: z91.uuid(),
-      pane: z91.string().regex(/^%[0-9]+$/u).max(32),
-      tab: z91.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-      revision: z91.number().int().positive().max(Number.MAX_SAFE_INTEGER)
+      version: z90.literal(1),
+      instance: z90.uuid(),
+      pane: z90.string().regex(/^%[0-9]+$/u).max(32),
+      tab: z90.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      revision: z90.number().int().positive().max(Number.MAX_SAFE_INTEGER)
     }))();
-    NativeBrowserStateSchemaZ = /* @__PURE__ */ (() => z91.object({
+    NativeBrowserStateSchemaZ = /* @__PURE__ */ (() => z90.object({
       ...identity,
-      enabled: z91.boolean(),
+      enabled: z90.boolean(),
       url: text(16384),
       title: text(512),
-      loading: z91.boolean(),
-      canGoBack: z91.boolean(),
-      canGoForward: z91.boolean()
+      loading: z90.boolean(),
+      canGoBack: z90.boolean(),
+      canGoForward: z90.boolean()
     }).strict())();
-    NativeBrowserCommandSchemaZ = /* @__PURE__ */ (() => z91.discriminatedUnion("action", [
-      z91.object({ ...identity, action: z91.enum(["back", "forward", "reload", "stop"]) }).strict(),
-      z91.object({
+    NativeBrowserCommandSchemaZ = /* @__PURE__ */ (() => z90.discriminatedUnion("action", [
+      z90.object({ ...identity, action: z90.enum(["back", "forward", "reload", "stop"]) }).strict(),
+      z90.object({
         ...identity,
-        action: z91.literal("navigate"),
+        action: z90.literal("navigate"),
         text: text(16384).refine((value) => value.trim().length > 0)
       }).strict()
     ]))();
@@ -12839,7 +12775,7 @@ var init_native_browser = __esm({
 });
 
 // packages/contracts/src/tmux-agent-open.ts
-import { z as z92 } from "zod";
+import { z as z91 } from "zod";
 var TmuxAgentOpenRequestSchemaZ, TmuxAgentOpenResponseSchemaZ;
 var init_tmux_agent_open = __esm({
   "packages/contracts/src/tmux-agent-open.ts"() {
@@ -12850,12 +12786,12 @@ var init_tmux_agent_open = __esm({
     init_owner_scope_identity();
     init_workspace_catalog_resource();
     init_workspace_state();
-    TmuxAgentOpenRequestSchemaZ = /* @__PURE__ */ (() => z92.object({
+    TmuxAgentOpenRequestSchemaZ = /* @__PURE__ */ (() => z91.object({
       observedPaneId: SemanticProductIdSchemaZ,
       observedAgentId: FleetAgentIdSchemaZ
     }).strict())();
-    TmuxAgentOpenResponseSchemaZ = /* @__PURE__ */ (() => z92.object({
-      version: z92.literal(1),
+    TmuxAgentOpenResponseSchemaZ = /* @__PURE__ */ (() => z91.object({
+      version: z91.literal(1),
       server: TmuxServerScopeSchemaZ,
       workspaceName: WorkspaceIdSchemaZ,
       liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ,
@@ -12865,15 +12801,15 @@ var init_tmux_agent_open = __esm({
 });
 
 // packages/contracts/src/tmux-server-diagnostics.ts
-import { z as z93 } from "zod";
+import { z as z92 } from "zod";
 var TmuxServerVersionSchemaZ, TmuxServerDiagnosticsSchemaZ;
 var init_tmux_server_diagnostics = __esm({
   "packages/contracts/src/tmux-server-diagnostics.ts"() {
     "use strict";
     init_tmux_server_scope();
-    TmuxServerVersionSchemaZ = /* @__PURE__ */ (() => z93.string().max(32).regex(/^[0-9]+\.[0-9]+[a-z]?$/u))();
-    TmuxServerDiagnosticsSchemaZ = /* @__PURE__ */ (() => z93.object({
-      version: z93.literal(1),
+    TmuxServerVersionSchemaZ = /* @__PURE__ */ (() => z92.string().max(32).regex(/^[0-9]+\.[0-9]+[a-z]?$/u))();
+    TmuxServerDiagnosticsSchemaZ = /* @__PURE__ */ (() => z92.object({
+      version: z92.literal(1),
       server: TmuxServerScopeSchemaZ,
       tmuxVersion: TmuxServerVersionSchemaZ
     }).strict())();
@@ -12881,7 +12817,7 @@ var init_tmux_server_diagnostics = __esm({
 });
 
 // packages/contracts/src/terminal-history-anchor.ts
-import { z as z94 } from "zod";
+import { z as z93 } from "zod";
 var HistoryAnchorProofSchemaZ, HistoryAnchorIdentitySchemaZ, HistoryAnchorRequestSchemaZ, HistoryAnchorResultSchemaZ, HistoryAnchorResponseSchemaZ;
 var init_terminal_history_anchor = __esm({
   "packages/contracts/src/terminal-history-anchor.ts"() {
@@ -12890,45 +12826,45 @@ var init_terminal_history_anchor = __esm({
     init_semantic_identity();
     init_tmux_server_scope();
     init_workspace_catalog_resource();
-    HistoryAnchorProofSchemaZ = /* @__PURE__ */ (() => z94.object({
+    HistoryAnchorProofSchemaZ = /* @__PURE__ */ (() => z93.object({
       workspaceName: WorkspaceIdSchemaZ,
       semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ,
-      generation: z94.uuid(),
-      incarnation: z94.string().min(1).max(256),
-      revision: z94.number().int().nonnegative().safe(),
-      stateHash: z94.string().regex(/^[0-9a-f]{16}$/u)
+      generation: z93.uuid(),
+      incarnation: z93.string().min(1).max(256),
+      revision: z93.number().int().nonnegative().safe(),
+      stateHash: z93.string().regex(/^[0-9a-f]{16}$/u)
     }).strict())();
     HistoryAnchorIdentitySchemaZ = /* @__PURE__ */ (() => HistoryAnchorProofSchemaZ.omit({
       revision: true,
       stateHash: true
     }))();
-    HistoryAnchorRequestSchemaZ = /* @__PURE__ */ (() => z94.union([
-      z94.object({
-        version: z94.literal(1),
+    HistoryAnchorRequestSchemaZ = /* @__PURE__ */ (() => z93.union([
+      z93.object({
+        version: z93.literal(1),
         liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ,
         proof: HistoryAnchorProofSchemaZ,
-        operation: z94.object({ kind: z94.literal("capture"), historyIndex: z94.number().int().nonnegative().safe() }).strict()
+        operation: z93.object({ kind: z93.literal("capture"), historyIndex: z93.number().int().nonnegative().safe() }).strict()
       }).strict(),
-      z94.object({
-        version: z94.literal(1),
+      z93.object({
+        version: z93.literal(1),
         liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ,
         proof: HistoryAnchorIdentitySchemaZ,
-        operation: z94.object({ kind: z94.literal("resolve"), token: z94.uuid() }).strict()
+        operation: z93.object({ kind: z93.literal("resolve"), token: z93.uuid() }).strict()
       }).strict()
     ]))();
-    HistoryAnchorResultSchemaZ = /* @__PURE__ */ (() => z94.discriminatedUnion("status", [
-      z94.object({ status: z94.literal("captured"), token: z94.uuid() }).strict(),
-      z94.object({
-        status: z94.literal("resolved"),
+    HistoryAnchorResultSchemaZ = /* @__PURE__ */ (() => z93.discriminatedUnion("status", [
+      z93.object({ status: z93.literal("captured"), token: z93.uuid() }).strict(),
+      z93.object({
+        status: z93.literal("resolved"),
         proof: HistoryAnchorProofSchemaZ,
-        historyIndex: z94.number().int().nonnegative().safe()
+        historyIndex: z93.number().int().nonnegative().safe()
       }).strict(),
-      z94.object({ status: z94.literal("unavailable") }).strict(),
-      z94.object({ status: z94.literal("stale") }).strict(),
-      z94.object({ status: z94.literal("lost") }).strict()
+      z93.object({ status: z93.literal("unavailable") }).strict(),
+      z93.object({ status: z93.literal("stale") }).strict(),
+      z93.object({ status: z93.literal("lost") }).strict()
     ]))();
-    HistoryAnchorResponseSchemaZ = /* @__PURE__ */ (() => z94.object({
-      version: z94.literal(1),
+    HistoryAnchorResponseSchemaZ = /* @__PURE__ */ (() => z93.object({
+      version: z93.literal(1),
       server: TmuxServerScopeSchemaZ,
       result: HistoryAnchorResultSchemaZ
     }).strict())();
@@ -12936,7 +12872,7 @@ var init_terminal_history_anchor = __esm({
 });
 
 // packages/contracts/src/terminal-delivery-binary-chunk.ts
-import { z as z95 } from "zod";
+import { z as z94 } from "zod";
 function encodeTerminalDeliveryBinaryChunk(header, bytes2) {
   const parsed = TerminalDeliveryBinaryChunkHeaderSchemaZ.parse(header);
   const json3 = new TextEncoder().encode(JSON.stringify(parsed));
@@ -12955,10 +12891,10 @@ var init_terminal_delivery_binary_chunk = __esm({
     "use strict";
     init_semantic_identity();
     init_terminal_delivery();
-    TerminalDeliveryBinaryChunkHeaderSchemaZ = /* @__PURE__ */ (() => z95.object({
+    TerminalDeliveryBinaryChunkHeaderSchemaZ = /* @__PURE__ */ (() => z94.object({
       pane: TerminalAttachmentSemanticPaneIdSchemaZ,
-      transactionId: z95.uuid(),
-      index: z95.number().int().min(0).max(255)
+      transactionId: z94.uuid(),
+      index: z94.number().int().min(0).max(255)
     }).strict())();
   }
 });
@@ -12998,7 +12934,6 @@ var init_src2 = __esm({
     init_actions_contract();
     init_chat_actions();
     init_actions_errors();
-    init_terminals();
     init_issue_error();
     init_terminal_attachments();
     init_pane_stream();
@@ -13260,10 +13195,10 @@ function appConfigPath() {
   return resolveRuntimeNamespace().configPath;
 }
 function loadAppConfig() {
-  const path2 = appConfigPath();
-  if (!existsSync3(path2)) return parseAppConfig(void 0);
+  const path = appConfigPath();
+  if (!existsSync3(path)) return parseAppConfig(void 0);
   try {
-    return parseAppConfig(JSON.parse(readFileSync5(path2, "utf-8")));
+    return parseAppConfig(JSON.parse(readFileSync5(path, "utf-8")));
   } catch {
     return parseAppConfig(void 0);
   }
@@ -13281,10 +13216,10 @@ function _resetForTests() {
   cached = null;
 }
 function loadRawAppConfig() {
-  const path2 = appConfigPath();
-  if (!existsSync3(path2)) return {};
+  const path = appConfigPath();
+  if (!existsSync3(path)) return {};
   try {
-    const parsed = JSON.parse(readFileSync5(path2, "utf-8"));
+    const parsed = JSON.parse(readFileSync5(path, "utf-8"));
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
@@ -13309,13 +13244,13 @@ function mergeConfigPatch(raw, patch) {
   return out;
 }
 function updateAppConfig(patch) {
-  const path2 = appConfigPath();
+  const path = appConfigPath();
   const merged = mergeConfigPatch(loadRawAppConfig(), patch);
-  mkdirSync3(dirname8(path2), { recursive: true });
-  const tmp = `${path2}.${process.pid}.${Date.now()}.tmp`;
+  mkdirSync3(dirname8(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync2(tmp, `${JSON.stringify(merged, null, 2)}
 `, "utf-8");
-  renameSync3(tmp, path2);
+  renameSync3(tmp, path);
   cached = null;
   return parseAppConfig(merged);
 }
@@ -13492,9 +13427,9 @@ async function updateManifestPack(opts = {}) {
   const url = opts.url ?? process.env[MANIFEST_PACK_URL_ENV] ?? manifestPackUrl();
   log(`fetching manifest pack from ${url}`);
   const pack = await fetchManifestPack(url);
-  const path2 = installManifestPack(pack);
-  log(`installed pack ${pack.pack} (${pack.manifests.length} manifests) \u2192 ${path2}`);
-  return { path: path2, packVersion: pack.pack, count: pack.manifests.length };
+  const path = installManifestPack(pack);
+  log(`installed pack ${pack.pack} (${pack.manifests.length} manifests) \u2192 ${path}`);
+  return { path, packVersion: pack.pack, count: pack.manifests.length };
 }
 async function maybeRefreshManifestPack() {
   if (resolveRuntimeNamespace().development) return;
@@ -13578,10 +13513,10 @@ function updateCachePath(scope2 = {}) {
   return runtimeOwnedPath(join11(home, `update-check-${scopeKey(scope2)}.json`));
 }
 function readUpdateCache(scope2 = {}) {
-  const path2 = updateCachePath(scope2);
-  if (!existsSync4(path2)) return null;
+  const path = updateCachePath(scope2);
+  if (!existsSync4(path)) return null;
   try {
-    const parsed = JSON.parse(readFileSync7(path2, "utf-8"));
+    const parsed = JSON.parse(readFileSync7(path, "utf-8"));
     if (!parsed || typeof parsed !== "object") return null;
     const obj = parsed;
     const lastCheckedAt = typeof obj.lastCheckedAt === "number" && Number.isFinite(obj.lastCheckedAt) && obj.lastCheckedAt >= 0 ? obj.lastCheckedAt : null;
@@ -13593,10 +13528,10 @@ function readUpdateCache(scope2 = {}) {
   }
 }
 function writeUpdateCache(cache3, scope2 = {}) {
-  const path2 = updateCachePath(scope2);
+  const path = updateCachePath(scope2);
   try {
-    mkdirSync5(dirname10(path2), { recursive: true });
-    writeFileSync4(path2, JSON.stringify(cache3));
+    mkdirSync5(dirname10(path), { recursive: true });
+    writeFileSync4(path, JSON.stringify(cache3));
   } catch {
   }
 }
@@ -13785,17 +13720,17 @@ function findDownloadedTui(version = getCurrentVersion(), options = {}) {
   if (resolveRuntimeNamespace().development) return null;
   const tag = options.tag === void 0 ? tuiPlatformTag() : options.tag;
   if (!tag) return null;
-  const path2 = downloadedTuiPath(options.home ?? tuiStateHome(), tag, version);
-  const cached2 = inspectCachedBinary(path2, tag, normalizeVersion(version), options.limits);
-  if (cached2) return path2;
-  if (!existsSync5(downloadLockPath(path2))) purgeCachedBinary(path2);
+  const path = downloadedTuiPath(options.home ?? tuiStateHome(), tag, version);
+  const cached2 = inspectCachedBinary(path, tag, normalizeVersion(version), options.limits);
+  if (cached2) return path;
+  if (!existsSync5(downloadLockPath(path))) purgeCachedBinary(path);
   return null;
 }
-function checksumPath(path2) {
-  return `${path2}.sha256`;
+function checksumPath(path) {
+  return `${path}.sha256`;
 }
-function downloadLockPath(path2) {
-  return `${path2}.lock`;
+function downloadLockPath(path) {
+  return `${path}.lock`;
 }
 function sha2562(bytes2) {
   return createHash5("sha256").update(bytes2).digest("hex");
@@ -13844,27 +13779,27 @@ function parseChecksumManifest(bytes2, expected) {
     commit: commit2
   };
 }
-function inspectCachedBinary(path2, tag, version, limits = {
+function inspectCachedBinary(path, tag, version, limits = {
   minBinaryBytes: MIN_TUI_BINARY_BYTES,
   maxBinaryBytes: MAX_TUI_BINARY_BYTES
 }) {
   try {
-    const stat3 = statSync3(path2);
+    const stat3 = statSync3(path);
     if (!stat3.isFile() || stat3.size < limits.minBinaryBytes || stat3.size > limits.maxBinaryBytes || (stat3.mode & 73) === 0) {
       return null;
     }
-    accessSync3(path2, fsConstants.X_OK);
-    const manifestBytes = readFileSync8(checksumPath(path2));
+    accessSync3(path, fsConstants.X_OK);
+    const manifestBytes = readFileSync8(checksumPath(path));
     const manifest = parseChecksumManifest(manifestBytes, { version, tag });
-    const binary = readFileSync8(path2);
+    const binary = readFileSync8(path);
     if (sha2562(binary) !== manifest.binarySha256) return null;
     return { bytes: stat3.size, manifest };
   } catch {
     return null;
   }
 }
-function purgeCachedBinary(path2) {
-  for (const candidate of [path2, checksumPath(path2)]) {
+function purgeCachedBinary(path) {
+  for (const candidate of [path, checksumPath(path)]) {
     try {
       unlinkSync2(candidate);
     } catch {
@@ -14486,7 +14421,7 @@ var init_hosted = __esm({
 });
 
 // packages/daemon/src/plugins/protocol.ts
-import { z as z96 } from "zod";
+import { z as z95 } from "zod";
 var PLUGIN_API_VERSION, PLUGIN_HOST_PROTOCOL_VERSION, PLUGIN_NAME_PATTERN, PluginNameSchemaZ, INIT_PLUGIN_NAME, RUN_STATE_NAME, RESERVED_PLUGIN_NAMES, PluginLimitsSchemaZ, DEFAULT_PLUGIN_LIMITS, PluginSpecSchemaZ, HOST_CALL_METHODS, HostCommandSchemaZ, LogLevelSchemaZ, TripKindSchemaZ, HostEventSchemaZ, MAX_PROTOCOL_LINE_BYTES;
 var init_protocol = __esm({
   "packages/daemon/src/plugins/protocol.ts"() {
@@ -14494,7 +14429,7 @@ var init_protocol = __esm({
     PLUGIN_API_VERSION = "1.0";
     PLUGIN_HOST_PROTOCOL_VERSION = 1;
     PLUGIN_NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/u;
-    PluginNameSchemaZ = z96.string().regex(PLUGIN_NAME_PATTERN);
+    PluginNameSchemaZ = z95.string().regex(PLUGIN_NAME_PATTERN);
     INIT_PLUGIN_NAME = "init";
     RUN_STATE_NAME = "run";
     RESERVED_PLUGIN_NAMES = /* @__PURE__ */ new Set([
@@ -14507,18 +14442,18 @@ var init_protocol = __esm({
       "plugins",
       "tmux-ide"
     ]);
-    PluginLimitsSchemaZ = z96.object({
+    PluginLimitsSchemaZ = z95.object({
       /** Lua run time allowed per callback, excluding time spent awaiting the host. */
-      callbackBudgetMs: z96.number().int().min(10).max(6e5),
+      callbackBudgetMs: z95.number().int().min(10).max(6e5),
       /** Bytes a plugin's Lua state may allocate. */
-      memoryBytes: z96.number().int().min(1024 * 1024).max(1024 * 1024 * 1024),
+      memoryBytes: z95.number().int().min(1024 * 1024).max(1024 * 1024 * 1024),
       /**
        * Wall-clock limit for one load or callback, including time spent waiting
        * for the host. Stops a host call that never settles.
        */
-      wallClockMs: z96.number().int().min(100).max(36e5),
+      wallClockMs: z95.number().int().min(100).max(36e5),
       /** Log lines a plugin may emit per second before lines are dropped. */
-      logLinesPerSecond: z96.number().int().min(1).max(1e4)
+      logLinesPerSecond: z95.number().int().min(1).max(1e4)
     }).strict();
     DEFAULT_PLUGIN_LIMITS = Object.freeze({
       callbackBudgetMs: 250,
@@ -14526,26 +14461,26 @@ var init_protocol = __esm({
       wallClockMs: 3e4,
       logLinesPerSecond: 100
     });
-    PluginSpecSchemaZ = z96.object({
-      name: z96.union([PluginNameSchemaZ, z96.literal(INIT_PLUGIN_NAME)]),
-      kind: z96.enum(["init", "plugin"]),
+    PluginSpecSchemaZ = z95.object({
+      name: z95.union([PluginNameSchemaZ, z95.literal(INIT_PLUGIN_NAME)]),
+      kind: z95.enum(["init", "plugin"]),
       /** Consented content hash; the host re-hashes the directory and refuses a mismatch. */
-      contentHash: z96.string().regex(/^sha256:[0-9a-f]{64}$/u).optional(),
+      contentHash: z95.string().regex(/^sha256:[0-9a-f]{64}$/u).optional(),
       /** Absolute path of the entry file. */
-      entry: z96.string().min(1),
+      entry: z95.string().min(1),
       /** Absolute directories `ide.include` may read from, in search order. */
-      includeRoots: z96.array(z96.string().min(1)).max(8),
+      includeRoots: z95.array(z95.string().min(1)).max(8),
       /** Absolute directories `require` may read from, in search order. */
-      moduleRoots: z96.array(z96.string().min(1)).max(8),
-      settings: z96.record(z96.string(), z96.json()),
+      moduleRoots: z95.array(z95.string().min(1)).max(8),
+      settings: z95.record(z95.string(), z95.json()),
       /** What the owner consented to; init.lua gets everything. */
-      capabilities: z96.object({
-        exec: z96.union([z96.array(z96.string()).max(32), z96.literal("any")]),
-        shell: z96.boolean(),
+      capabilities: z95.object({
+        exec: z95.union([z95.array(z95.string()).max(32), z95.literal("any")]),
+        shell: z95.boolean(),
         /** `panes.send`: type into panes and run programs as if typed there. */
-        panes: z96.boolean(),
+        panes: z95.boolean(),
         /** Create, open and remove git worktrees and their sessions. */
-        worktree: z96.boolean()
+        worktree: z95.boolean()
       }).strict()
     }).strict();
     HOST_CALL_METHODS = Object.freeze([
@@ -14560,115 +14495,115 @@ var init_protocol = __esm({
       "_store_keys",
       "_worktree"
     ]);
-    HostCommandSchemaZ = z96.discriminatedUnion("type", [
-      z96.object({
-        type: z96.literal("configure"),
-        protocolVersion: z96.literal(PLUGIN_HOST_PROTOCOL_VERSION),
-        productVersion: z96.string(),
+    HostCommandSchemaZ = z95.discriminatedUnion("type", [
+      z95.object({
+        type: z95.literal("configure"),
+        protocolVersion: z95.literal(PLUGIN_HOST_PROTOCOL_VERSION),
+        productVersion: z95.string(),
         limits: PluginLimitsSchemaZ
       }).strict(),
-      z96.object({ type: z96.literal("load"), plugin: PluginSpecSchemaZ }).strict(),
-      z96.object({ type: z96.literal("unload"), name: z96.string() }).strict(),
-      z96.object({
-        type: z96.literal("run"),
-        id: z96.string().min(1).max(64),
-        code: z96.string().max(1024 * 1024),
-        chunkName: z96.string().min(1).max(200),
-        budgetMs: z96.number().int().min(10).max(6e5)
+      z95.object({ type: z95.literal("load"), plugin: PluginSpecSchemaZ }).strict(),
+      z95.object({ type: z95.literal("unload"), name: z95.string() }).strict(),
+      z95.object({
+        type: z95.literal("run"),
+        id: z95.string().min(1).max(64),
+        code: z95.string().max(1024 * 1024),
+        chunkName: z95.string().min(1).max(200),
+        budgetMs: z95.number().int().min(10).max(6e5)
       }).strict(),
-      z96.object({
-        type: z96.literal("invoke"),
-        id: z96.string().min(1).max(64),
-        plugin: z96.string().min(1).max(64),
-        action: z96.string().min(1).max(100),
-        args: z96.record(z96.string(), z96.json()),
-        context: z96.record(z96.string(), z96.json())
+      z95.object({
+        type: z95.literal("invoke"),
+        id: z95.string().min(1).max(64),
+        plugin: z95.string().min(1).max(64),
+        action: z95.string().min(1).max(100),
+        args: z95.record(z95.string(), z95.json()),
+        context: z95.record(z95.string(), z95.json())
       }).strict(),
-      z96.object({
-        type: z96.literal("param-options"),
-        id: z96.string().min(1).max(64),
-        plugin: z96.string().min(1).max(64),
-        action: z96.string().min(1).max(100),
-        param: z96.string().min(1).max(64),
-        context: z96.record(z96.string(), z96.json())
+      z95.object({
+        type: z95.literal("param-options"),
+        id: z95.string().min(1).max(64),
+        plugin: z95.string().min(1).max(64),
+        action: z95.string().min(1).max(100),
+        param: z95.string().min(1).max(64),
+        context: z95.record(z95.string(), z95.json())
       }).strict(),
-      z96.object({
-        type: z96.literal("call-result"),
-        id: z96.string().min(1).max(64),
-        ok: z96.boolean(),
+      z95.object({
+        type: z95.literal("call-result"),
+        id: z95.string().min(1).max(64),
+        ok: z95.boolean(),
         /** JSON text of the result. */
-        value: z96.string().max(8 * 1024 * 1024).optional(),
-        error: z96.string().max(16 * 1024).optional()
+        value: z95.string().max(8 * 1024 * 1024).optional(),
+        error: z95.string().max(16 * 1024).optional()
       }).strict(),
-      z96.object({ type: z96.literal("shutdown") }).strict()
+      z95.object({ type: z95.literal("shutdown") }).strict()
     ]);
-    LogLevelSchemaZ = z96.enum(["debug", "info", "warn", "error"]);
-    TripKindSchemaZ = z96.enum(["timeout", "memory", "abort"]);
-    HostEventSchemaZ = z96.discriminatedUnion("type", [
-      z96.object({
-        type: z96.literal("hello"),
-        protocolVersion: z96.literal(PLUGIN_HOST_PROTOCOL_VERSION),
-        pid: z96.number().int()
+    LogLevelSchemaZ = z95.enum(["debug", "info", "warn", "error"]);
+    TripKindSchemaZ = z95.enum(["timeout", "memory", "abort"]);
+    HostEventSchemaZ = z95.discriminatedUnion("type", [
+      z95.object({
+        type: z95.literal("hello"),
+        protocolVersion: z95.literal(PLUGIN_HOST_PROTOCOL_VERSION),
+        pid: z95.number().int()
       }).strict(),
-      z96.object({ type: z96.literal("heartbeat"), seq: z96.number().int() }).strict(),
+      z95.object({ type: z95.literal("heartbeat"), seq: z95.number().int() }).strict(),
       /** A Lua slice for `plugin` is about to run synchronously. */
-      z96.object({ type: z96.literal("busy"), plugin: z96.string() }).strict(),
-      z96.object({ type: z96.literal("idle"), plugin: z96.string() }).strict(),
-      z96.object({
-        type: z96.literal("log"),
-        plugin: z96.string(),
+      z95.object({ type: z95.literal("busy"), plugin: z95.string() }).strict(),
+      z95.object({ type: z95.literal("idle"), plugin: z95.string() }).strict(),
+      z95.object({
+        type: z95.literal("log"),
+        plugin: z95.string(),
         level: LogLevelSchemaZ,
-        message: z96.string(),
-        fields: z96.record(z96.string(), z96.json()).optional()
+        message: z95.string(),
+        fields: z95.record(z95.string(), z95.json()).optional()
       }).strict(),
-      z96.object({
-        type: z96.literal("loaded"),
-        plugin: z96.string(),
-        ok: z96.boolean(),
-        error: z96.string().optional(),
-        memoryBytes: z96.number().int().nonnegative().optional()
+      z95.object({
+        type: z95.literal("loaded"),
+        plugin: z95.string(),
+        ok: z95.boolean(),
+        error: z95.string().optional(),
+        memoryBytes: z95.number().int().nonnegative().optional()
       }).strict(),
-      z96.object({ type: z96.literal("trip"), plugin: z96.string(), kind: TripKindSchemaZ }).strict(),
-      z96.object({
-        type: z96.literal("call"),
-        id: z96.string().min(1).max(64),
-        plugin: z96.string().min(1).max(64),
-        method: z96.string().min(1).max(64),
+      z95.object({ type: z95.literal("trip"), plugin: z95.string(), kind: TripKindSchemaZ }).strict(),
+      z95.object({
+        type: z95.literal("call"),
+        id: z95.string().min(1).max(64),
+        plugin: z95.string().min(1).max(64),
+        method: z95.string().min(1).max(64),
         /** JSON text of the argument list. */
-        args: z96.string().max(4 * 1024 * 1024),
+        args: z95.string().max(4 * 1024 * 1024),
         /** The invoke or param-options request whose callback made the call. */
-        origin: z96.string().min(1).max(64).optional()
+        origin: z95.string().min(1).max(64).optional()
       }).strict(),
-      z96.object({
-        type: z96.literal("actions"),
-        plugin: z96.string(),
+      z95.object({
+        type: z95.literal("actions"),
+        plugin: z95.string(),
         /** JSON text of the plugin's plain action descriptors. */
-        actions: z96.string().max(4 * 1024 * 1024)
+        actions: z95.string().max(4 * 1024 * 1024)
       }).strict(),
-      z96.object({
-        type: z96.literal("invoke-result"),
-        id: z96.string(),
-        ok: z96.boolean(),
+      z95.object({
+        type: z95.literal("invoke-result"),
+        id: z95.string(),
+        ok: z95.boolean(),
         /** JSON text: an array whose first element is the action's result. */
-        value: z96.string().optional(),
-        error: z96.string().optional()
+        value: z95.string().optional(),
+        error: z95.string().optional()
       }).strict(),
-      z96.object({
-        type: z96.literal("param-options-result"),
-        id: z96.string(),
-        ok: z96.boolean(),
+      z95.object({
+        type: z95.literal("param-options-result"),
+        id: z95.string(),
+        ok: z95.boolean(),
         /** JSON text `{ choices?, default? }`. */
-        options: z96.string().optional(),
-        error: z96.string().optional()
+        options: z95.string().optional(),
+        error: z95.string().optional()
       }).strict(),
-      z96.object({
-        type: z96.literal("run-result"),
-        id: z96.string(),
-        ok: z96.boolean(),
+      z95.object({
+        type: z95.literal("run-result"),
+        id: z95.string(),
+        ok: z95.boolean(),
         /** JSON text of the returned values, as an array. */
-        values: z96.string().optional(),
-        error: z96.string().optional(),
-        logs: z96.array(z96.object({ level: LogLevelSchemaZ, message: z96.string() }).strict())
+        values: z95.string().optional(),
+        error: z95.string().optional(),
+        logs: z95.array(z95.object({ level: LogLevelSchemaZ, message: z95.string() }).strict())
       }).strict()
     ]);
     MAX_PROTOCOL_LINE_BYTES = 4 * 1024 * 1024;
@@ -14687,7 +14622,7 @@ import {
   writeFileSync as writeFileSync6
 } from "node:fs";
 import { dirname as dirname13, join as join14 } from "node:path";
-import { z as z97 } from "zod";
+import { z as z96 } from "zod";
 function consentPath(stateHome2) {
   return join14(stateHome2, CONSENT_DIR, CONSENT_FILE);
 }
@@ -14737,12 +14672,12 @@ function consentState(consent, name, hash) {
   return recorded2.hash === hash ? "consented" : "changed";
 }
 function writeConsent(stateHome2, consent) {
-  const path2 = consentPath(stateHome2);
-  mkdirSync8(dirname13(path2), { recursive: true, mode: 448 });
-  const temporary = `${path2}.${process.pid}.tmp`;
+  const path = consentPath(stateHome2);
+  mkdirSync8(dirname13(path), { recursive: true, mode: 448 });
+  const temporary = `${path}.${process.pid}.tmp`;
   writeFileSync6(temporary, `${JSON.stringify(consent, null, 2)}
 `, { mode: 384 });
-  renameSync6(temporary, path2);
+  renameSync6(temporary, path);
 }
 function grantConsent(stateHome2, name, hash, at = /* @__PURE__ */ new Date()) {
   const consent = readConsent(stateHome2);
@@ -14764,11 +14699,11 @@ var init_consent = __esm({
     CONSENT_FILE = "plugins.json";
     MAX_PLUGIN_FILES = 2e3;
     MAX_PLUGIN_BYTES = 32 * 1024 * 1024;
-    ConsentFileSchemaZ = z97.object({
-      version: z97.literal(1),
-      plugins: z97.record(
-        z97.string(),
-        z97.object({ hash: z97.string().regex(/^sha256:[0-9a-f]{64}$/u), at: z97.string() }).strict()
+    ConsentFileSchemaZ = z96.object({
+      version: z96.literal(1),
+      plugins: z96.record(
+        z96.string(),
+        z96.object({ hash: z96.string().regex(/^sha256:[0-9a-f]{64}$/u), at: z96.string() }).strict()
       )
     }).strict();
   }
@@ -15604,10 +15539,10 @@ function resolveSource(kind, name, roots) {
       continue;
     }
     for (const candidate of candidates) {
-      const path2 = join15(root, candidate);
+      const path = join15(root, candidate);
       let real;
       try {
-        real = realpathSync8(path2);
+        real = realpathSync8(path);
       } catch {
         continue;
       }
@@ -15617,7 +15552,7 @@ function resolveSource(kind, name, roots) {
       if (!stat3.isFile()) continue;
       if (stat3.size > MAX_SOURCE_BYTES)
         return { ok: false, error: `E_INVALID: '${name}' is larger than 1 MiB` };
-      const display = relative4(root, path2).split(sep5).join("/");
+      const display = relative4(root, path).split(sep5).join("/");
       return { ok: true, source: readFileSync10(real, "utf8"), display };
     }
   }
@@ -15650,7 +15585,7 @@ async function settleBefore(promise, deadline) {
   }
 }
 function toPlainJson(value) {
-  const refuse2 = (why2) => ({
+  const refuse = (why2) => ({
     ok: false,
     error: `E_INVALID: a host function returned ${why2}, not plain JSON data`
   });
@@ -15680,7 +15615,7 @@ function toPlainJson(value) {
     return null;
   };
   const why = check2(value, 0);
-  if (why) return refuse2(why);
+  if (why) return refuse(why);
   if (value === void 0 || value === null) return { ok: true, value: void 0 };
   return {
     ok: true,
@@ -16136,8 +16071,8 @@ var init_main = __esm({
       /** Ask the daemon to run a host function for `plugin`; resolves with its JSON result. */
       #call(plugin, method, args, origin) {
         const id2 = randomUUID3();
-        return new Promise((resolve48, reject4) => {
-          this.#calls.set(id2, { resolve: resolve48, reject: reject4 });
+        return new Promise((resolve48, reject) => {
+          this.#calls.set(id2, { resolve: resolve48, reject });
           this.#emit({
             type: "call",
             id: id2,
@@ -16683,21 +16618,21 @@ var init_classify = __esm({
 });
 
 // packages/daemon/src/schemas/registry.ts
-import { z as z98 } from "zod";
+import { z as z97 } from "zod";
 var RegisteredProjectSchemaZ, RegisterProjectRequestSchemaZ, InitProjectRequestSchemaZ;
 var init_registry = __esm({
   "packages/daemon/src/schemas/registry.ts"() {
     "use strict";
     init_src2();
     RegisteredProjectSchemaZ = DaemonRegisteredProjectSchemaZ;
-    RegisterProjectRequestSchemaZ = z98.object({
-      dir: z98.string().min(1),
-      name: z98.string().min(1).optional(),
-      persistence: z98.enum(["durable", "volatile"]).optional()
+    RegisterProjectRequestSchemaZ = z97.object({
+      dir: z97.string().min(1),
+      name: z97.string().min(1).optional(),
+      persistence: z97.enum(["durable", "volatile"]).optional()
     });
-    InitProjectRequestSchemaZ = z98.object({
-      dir: z98.string().min(1),
-      template: z98.string().min(1).optional()
+    InitProjectRequestSchemaZ = z97.object({
+      dir: z97.string().min(1),
+      template: z97.string().min(1).optional()
     });
   }
 });
@@ -16707,30 +16642,30 @@ import { execFile as execFile2 } from "node:child_process";
 import { createHash as createHash7 } from "node:crypto";
 import { existsSync as existsSync7, realpathSync as realpathSync9 } from "node:fs";
 import { basename as basename3, dirname as dirname14, isAbsolute as isAbsolute7, join as join16, relative as relative5, resolve as resolve8, sep as sep6 } from "node:path";
-function safeExists(path2, io) {
+function safeExists(path, io) {
   try {
-    return io.exists(path2);
+    return io.exists(path);
   } catch {
     return false;
   }
 }
-function canonicalize(path2, io) {
-  const absolute2 = resolve8(path2);
+function canonicalize(path, io) {
+  const absolute2 = resolve8(path);
   try {
     return io.realpath(absolute2);
   } catch {
     return absolute2;
   }
 }
-function canonicalizeGitPath(path2, io) {
+function canonicalizeGitPath(path, io) {
   try {
-    return io.realpath(resolve8(path2));
+    return io.realpath(resolve8(path));
   } catch {
     return null;
   }
 }
-function isWithin(path2, root) {
-  const fromRoot = relative5(root, path2);
+function isWithin(path, root) {
+  const fromRoot = relative5(root, path);
   return fromRoot === "" || fromRoot !== ".." && !fromRoot.startsWith(`..${sep6}`) && !isAbsolute7(fromRoot);
 }
 async function resolveGitPath(args, cwd, allowRelative, io) {
@@ -16741,10 +16676,10 @@ async function resolveGitPath(args, cwd, allowRelative, io) {
     return null;
   }
   if (!output) return null;
-  const path2 = output.trim();
-  if (path2.length === 0 || path2.includes("\0") || /[\r\n]/.test(path2)) return null;
-  if (!isAbsolute7(path2) && !allowRelative) return null;
-  return canonicalizeGitPath(isAbsolute7(path2) ? path2 : resolve8(cwd, path2), io);
+  const path = output.trim();
+  if (path.length === 0 || path.includes("\0") || /[\r\n]/.test(path)) return null;
+  if (!isAbsolute7(path) && !allowRelative) return null;
+  return canonicalizeGitPath(isAbsolute7(path) ? path : resolve8(cwd, path), io);
 }
 function discoverConfigs(inputDir, gitProjectRoot, io) {
   let current = inputDir;
@@ -16772,10 +16707,10 @@ function discoverConfigs(inputDir, gitProjectRoot, io) {
 }
 function explicitConfigSource(explicitPath, inputDir, io) {
   const absolute2 = isAbsolute7(explicitPath) ? explicitPath : resolve8(inputDir, explicitPath);
-  const path2 = canonicalize(absolute2, io);
+  const path = canonicalize(absolute2, io);
   return {
-    kind: basename3(path2) === "ide.yml" ? "legacy" : "workspace",
-    path: path2,
+    kind: basename3(path) === "ide.yml" ? "legacy" : "workspace",
+    path,
     explicit: true
   };
 }
@@ -16922,7 +16857,7 @@ async function probeProject(dir, io = realIo) {
     // Existing injected ProbeIo values predate canonicalization. Treat their
     // paths as canonical unless they explicitly provide a realpath operation,
     // so the probe remains a fully injected seam rather than touching real fs.
-    io: { ...io, realpath: io.realpath ?? ((path2) => path2) }
+    io: { ...io, realpath: io.realpath ?? ((path) => path) }
   });
   const rawName = basename4(absoluteDir);
   const sanitized = sanitizeName(rawName);
@@ -16967,7 +16902,7 @@ var init_project_probe = __esm({
 import { EventEmitter } from "node:events";
 import { existsSync as existsSync8, mkdirSync as mkdirSync9, readFileSync as readFileSync12, renameSync as renameSync7, writeFileSync as writeFileSync7 } from "node:fs";
 import { dirname as dirname15, isAbsolute as isAbsolute9, join as join17, resolve as resolve10 } from "node:path";
-import { z as z99 } from "zod";
+import { z as z98 } from "zod";
 function applyAction(state, action) {
   switch (action.type) {
     case "register":
@@ -17006,22 +16941,22 @@ function registryPath() {
   return runtimeOwnedPath(join17(registryDir(), "projects.json"));
 }
 function readDisk() {
-  const path2 = registryPath();
-  if (!existsSync8(path2)) return [];
-  const raw = readFileSync12(path2, "utf-8");
+  const path = registryPath();
+  if (!existsSync8(path)) return [];
+  const raw = readFileSync12(path, "utf-8");
   if (raw.trim().length === 0) return [];
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    console.warn("[project-registry] %s contains invalid JSON; ignoring", path2);
+    console.warn("[project-registry] %s contains invalid JSON; ignoring", path);
     return [];
   }
   const result2 = RegistryFileSchemaZ.safeParse(parsed);
   if (!result2.success) {
     console.warn(
       "[project-registry] %s failed schema validation; ignoring (%s)",
-      path2,
+      path,
       result2.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")
     );
     return [];
@@ -17029,13 +16964,13 @@ function readDisk() {
   return result2.data.projects;
 }
 function writeDisk(projects) {
-  const path2 = registryPath();
-  const dir = dirname15(path2);
+  const path = registryPath();
+  const dir = dirname15(path);
   mkdirSync9(dir, { recursive: true });
   const file = { version: 1, projects };
-  const tmpPath = `${path2}.tmp`;
+  const tmpPath = `${path}.tmp`;
   writeFileSync7(tmpPath, JSON.stringify(file, null, 2) + "\n");
-  renameSync7(tmpPath, path2);
+  renameSync7(tmpPath, path);
 }
 function ensureCache() {
   const activePath = registryPath();
@@ -17127,9 +17062,9 @@ var init_project_registry = __esm({
     init_registry();
     init_project_probe();
     init_runtime_namespace();
-    RegistryFileSchemaZ = z99.object({
-      version: z99.literal(1),
-      projects: z99.array(RegisteredProjectSchemaZ)
+    RegistryFileSchemaZ = z98.object({
+      version: z98.literal(1),
+      projects: z98.array(RegisteredProjectSchemaZ)
     });
     ProjectRegistryError = class extends Error {
       code;
@@ -17367,8 +17302,8 @@ import { randomUUID as randomUUID4 } from "node:crypto";
 import { dirname as dirname16, join as join18 } from "node:path";
 function getCanonicalDaemonInfoPath() {
   const namespace = resolveRuntimeNamespace();
-  const path2 = join18(namespace.daemonInfoDir, DAEMON_INFO_FILE);
-  return namespace.development ? runtimeOwnedPath(path2) : path2;
+  const path = join18(namespace.daemonInfoDir, DAEMON_INFO_FILE);
+  return namespace.development ? runtimeOwnedPath(path) : path;
 }
 function getCanonicalDaemonClaimPath() {
   return join18(dirname16(getCanonicalDaemonInfoPath()), DAEMON_CLAIM_DIR);
@@ -17434,12 +17369,12 @@ function ownerPidFromRaw(raw) {
   const pid = raw.pid;
   return typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null;
 }
-function inspectCanonicalDaemonInfoPath(path2) {
+function inspectCanonicalDaemonInfoPath(path) {
   let descriptor;
   try {
-    const pathStat = lstatSync10(path2);
+    const pathStat = lstatSync10(path);
     const pathObservation = observation(pathStat);
-    const parentStat = lstatSync10(dirname16(path2));
+    const parentStat = lstatSync10(dirname16(path));
     if (parentStat.isSymbolicLink()) {
       return invalidState(
         "parent-symlink",
@@ -17507,10 +17442,10 @@ function inspectCanonicalDaemonInfoPath(path2) {
         pathObservation
       );
     }
-    descriptor = openSync5(path2, constants7.O_RDONLY | (constants7.O_NOFOLLOW ?? 0));
+    descriptor = openSync5(path, constants7.O_RDONLY | (constants7.O_NOFOLLOW ?? 0));
     const openedStat = fstatSync5(descriptor);
     const openedObservation = observation(openedStat);
-    const reopenedParentStat = lstatSync10(dirname16(path2));
+    const reopenedParentStat = lstatSync10(dirname16(path));
     if (!openedStat.isFile() || !sameObservation(pathObservation, openedObservation) || !sameFileIdentity(parentStat, reopenedParentStat) || !reopenedParentStat.isDirectory() || typeof process.getuid === "function" && openedStat.uid !== process.getuid() || (openedStat.mode & 63) !== 0 || typeof process.getuid === "function" && reopenedParentStat.uid !== process.getuid() || (reopenedParentStat.mode & 63) !== 0) {
       return invalidState(
         "changed-while-opening",
@@ -17568,10 +17503,10 @@ function inspectCanonicalDaemonInfoPath(path2) {
     if (descriptor !== void 0) closeSync5(descriptor);
   }
 }
-function inspectCanonicalDaemonClaimPath(path2) {
+function inspectCanonicalDaemonClaimPath(path) {
   let descriptor;
   try {
-    const claimStat = lstatSync10(path2);
+    const claimStat = lstatSync10(path);
     if (claimStat.isSymbolicLink() || !claimStat.isDirectory()) {
       return { status: "invalid", detail: "daemon claim must be a real directory" };
     }
@@ -17581,7 +17516,7 @@ function inspectCanonicalDaemonClaimPath(path2) {
     if ((claimStat.mode & 63) !== 0) {
       return { status: "invalid", detail: "daemon claim directory is not owner-only" };
     }
-    const ownerPath = join18(path2, DAEMON_CLAIM_OWNER_FILE);
+    const ownerPath = join18(path, DAEMON_CLAIM_OWNER_FILE);
     const ownerStat = lstatSync10(ownerPath);
     if (ownerStat.isSymbolicLink() || !ownerStat.isFile()) {
       return { status: "invalid", detail: "daemon claim owner must be a real file" };
@@ -17627,10 +17562,10 @@ function restoreCapturedFile(capturedPath, canonicalPath) {
   }
 }
 function retireCanonicalClaimIfMatches(expected) {
-  const path2 = getCanonicalDaemonClaimPath();
-  const captured = `${path2}.${expected.claimId}.${randomUUID4()}.retired`;
+  const path = getCanonicalDaemonClaimPath();
+  const captured = `${path}.${expected.claimId}.${randomUUID4()}.retired`;
   try {
-    renameSync8(path2, captured);
+    renameSync8(path, captured);
   } catch {
     return false;
   }
@@ -17640,7 +17575,7 @@ function retireCanonicalClaimIfMatches(expected) {
     return true;
   }
   try {
-    renameSync8(captured, path2);
+    renameSync8(captured, path);
   } catch {
   }
   return false;
@@ -17660,8 +17595,8 @@ function admitsClaim(state, intent) {
   return binding === intent.supervisionId && (state.status === "reserved" || state.status === "valid" && (pidLiveness(state.info.pid) === "dead" || intent.kind === "supervised" && matchesCanonicalDaemonPredecessor(state, intent.predecessor, intent.supervisionId)));
 }
 function tryAcquireCanonicalDaemonClaim(intent = { kind: "ordinary" }) {
-  const path2 = getCanonicalDaemonClaimPath();
-  const root = dirname16(path2);
+  const path = getCanonicalDaemonClaimPath();
+  const root = dirname16(path);
   try {
     prepareCanonicalDaemonRoot(root);
   } catch (error) {
@@ -17681,7 +17616,7 @@ function tryAcquireCanonicalDaemonClaim(intent = { kind: "ordinary" }) {
       pid: process.pid,
       acquiredAt: (/* @__PURE__ */ new Date()).toISOString()
     };
-    const candidate = `${path2}.${claim.claimId}.candidate`;
+    const candidate = `${path}.${claim.claimId}.candidate`;
     mkdirSync10(candidate, { mode: 448 });
     writeFileSync8(join18(candidate, DAEMON_CLAIM_OWNER_FILE), `${JSON.stringify(claim, null, 2)}
 `, {
@@ -17689,7 +17624,7 @@ function tryAcquireCanonicalDaemonClaim(intent = { kind: "ordinary" }) {
       mode: 384
     });
     try {
-      renameSync8(candidate, path2);
+      renameSync8(candidate, path);
       activeClaims.set(claim.claimId, Object.freeze(structuredClone(intent)));
       if (!admitsClaim(inspectCanonicalDaemonInfo(), intent)) {
         releaseCanonicalDaemonClaim(claim);
@@ -17701,7 +17636,7 @@ function tryAcquireCanonicalDaemonClaim(intent = { kind: "ordinary" }) {
       return { status: "acquired", claim };
     } catch (error) {
       rmSync2(candidate, { recursive: true, force: true });
-      const existing = inspectCanonicalDaemonClaimPath(path2);
+      const existing = inspectCanonicalDaemonClaimPath(path);
       if (existing.status === "missing") {
         if (attempt < 2) continue;
         return { status: "invalid", detail: "daemon claim changed during acquisition" };
@@ -17741,9 +17676,9 @@ function writeCanonicalDaemonInfo(info, claim) {
     throw new Error("Canonical publication does not match supervision intent");
   if (before.status === "valid" && info.supervisionId && pidLiveness(before.info.pid) !== "dead" && !(intent.kind === "supervised" && matchesCanonicalDaemonPredecessor(before, intent.predecessor, intent.supervisionId)))
     throw new Error("Supervised predecessor is not proven dead");
-  const path2 = getCanonicalDaemonInfoPath();
-  prepareCanonicalDaemonRoot(dirname16(path2));
-  const tmpPath = `${path2}.${claim.claimId}.${randomUUID4()}.tmp`;
+  const path = getCanonicalDaemonInfoPath();
+  prepareCanonicalDaemonRoot(dirname16(path));
+  const tmpPath = `${path}.${claim.claimId}.${randomUUID4()}.tmp`;
   const persisted = {
     ...info.supervisionId ? { supervisionId: info.supervisionId } : {},
     pid: info.pid,
@@ -17768,8 +17703,8 @@ function writeCanonicalDaemonInfo(info, claim) {
       const current = inspectCanonicalDaemonInfo();
       if (before.status === "missing" || current.status === "missing" || !before.observation || !current.observation || !sameObservation(before.observation, current.observation) || supervisionBinding(current) !== intent.supervisionId)
         throw new Error("Supervision reservation changed before publication");
-      renameSync8(tmpPath, path2);
-    } else linkSync(tmpPath, path2);
+      renameSync8(tmpPath, path);
+    } else linkSync(tmpPath, path);
   } finally {
     rmSync2(tmpPath, { force: true });
   }
@@ -17820,16 +17755,16 @@ function reserveCanonicalDaemonSupervision(supervisionId) {
       reservationId: randomUUID4(),
       reservedAt: (/* @__PURE__ */ new Date()).toISOString()
     });
-    const path2 = getCanonicalDaemonInfoPath();
-    const temp = `${path2}.${claim.claimId}.${randomUUID4()}.tmp`;
+    const path = getCanonicalDaemonInfoPath();
+    const temp = `${path}.${claim.claimId}.${randomUUID4()}.tmp`;
     writeFileSync8(temp, JSON.stringify(reservation) + "\n", { flag: "wx", mode: 384 });
     try {
       assertCanonicalDaemonClaimHeld(claim);
       const current = inspectCanonicalDaemonInfo();
       if (!admitsClaim(current, { kind: "reserve", supervisionId }) || current.status !== before.status || before.status !== "missing" && (current.status === "missing" || !before.observation || !current.observation || !sameObservation(before.observation, current.observation)))
         throw new Error("Reservation record changed");
-      if (before.status === "missing") linkSync(temp, path2);
-      else renameSync8(temp, path2);
+      if (before.status === "missing") linkSync(temp, path);
+      else renameSync8(temp, path);
     } finally {
       rmSync2(temp, { force: true });
     }
@@ -17869,16 +17804,16 @@ function prepareCanonicalDaemonInfoForBootstrap() {
   const initial = inspectCanonicalDaemonInfo();
   if (initial.status !== "invalid" || initial.reason !== "parent-unsafe-permissions" && initial.reason !== "unsafe-permissions")
     return initial;
-  const path2 = getCanonicalDaemonInfoPath();
-  const root = dirname16(path2);
+  const path = getCanonicalDaemonInfoPath();
+  const root = dirname16(path);
   let descriptor;
   const blocked = (reason3, detail) => ({
-    ...invalidState(reason3, `${path2}: permission recovery refused: ${detail}`),
+    ...invalidState(reason3, `${path}: permission recovery refused: ${detail}`),
     recoveryDetail: detail
   });
   try {
     const parent = lstatSync10(root);
-    const file = lstatSync10(path2);
+    const file = lstatSync10(path);
     if (parent.isSymbolicLink()) return blocked("parent-symlink", "parent is a symbolic link");
     if (!parent.isDirectory()) return blocked("parent-not-directory", "parent is not a directory");
     if (typeof process.getuid !== "function" || parent.uid !== process.getuid())
@@ -17905,10 +17840,10 @@ function prepareCanonicalDaemonInfoForBootstrap() {
     if (!initial.observation || !sameObservation(initial.observation, observation(file)))
       return blocked("changed-while-opening", "record changed before recovery; retry bootstrap");
     prepareCanonicalDaemonRoot(root, parent);
-    descriptor = openSync5(path2, constants7.O_RDONLY | (constants7.O_NOFOLLOW ?? 0));
+    descriptor = openSync5(path, constants7.O_RDONLY | (constants7.O_NOFOLLOW ?? 0));
     const opened = fstatSync5(descriptor);
     const unchanged = () => {
-      const current = lstatSync10(path2);
+      const current = lstatSync10(path);
       const currentParent = lstatSync10(root);
       const pinned2 = fstatSync5(descriptor);
       return current.isFile() && pinned2.isFile() && currentParent.isDirectory() && sameObservation(observation(file), observation(current)) && sameObservation(observation(file), observation(pinned2)) && sameFileIdentity(parent, currentParent) && current.uid === process.getuid() && pinned2.uid === process.getuid() && currentParent.uid === process.getuid() && current.nlink === 1 && pinned2.nlink === 1 && (current.mode & 18) === 0 && (pinned2.mode & 18) === 0 && (currentParent.mode & 63) === 0;
@@ -17940,10 +17875,10 @@ function readCanonicalDaemonInfo() {
 }
 function captureCanonicalDaemonInfo(claim) {
   assertCanonicalDaemonClaimHeld(claim);
-  const path2 = getCanonicalDaemonInfoPath();
-  const captured = `${path2}.${claim.claimId}.${randomUUID4()}.retired`;
+  const path = getCanonicalDaemonInfoPath();
+  const captured = `${path}.${claim.claimId}.${randomUUID4()}.retired`;
   try {
-    renameSync8(path2, captured);
+    renameSync8(path, captured);
     return captured;
   } catch (error) {
     if (error.code === "ENOENT") return null;
@@ -17952,7 +17887,7 @@ function captureCanonicalDaemonInfo(claim) {
 }
 function clearCanonicalDaemonInfoIfUnchanged(state, claim) {
   if (state.status === "missing" || !state.observation || supervisionBinding(state)) return false;
-  const path2 = getCanonicalDaemonInfoPath();
+  const path = getCanonicalDaemonInfoPath();
   const captured = captureCanonicalDaemonInfo(claim);
   if (!captured) return false;
   try {
@@ -17961,16 +17896,16 @@ function clearCanonicalDaemonInfoIfUnchanged(state, claim) {
       rmSync2(captured, { recursive: true, force: true });
       return true;
     }
-    restoreCapturedFile(captured, path2);
+    restoreCapturedFile(captured, path);
     return false;
   } catch (error) {
-    restoreCapturedFile(captured, path2);
+    restoreCapturedFile(captured, path);
     throw error;
   }
 }
 function clearCanonicalDaemonInfoIfOwned(instanceId, claim) {
   if (supervisionBinding(inspectCanonicalDaemonInfo())) return false;
-  const path2 = getCanonicalDaemonInfoPath();
+  const path = getCanonicalDaemonInfoPath();
   const captured = captureCanonicalDaemonInfo(claim);
   if (!captured) return false;
   const state = inspectCanonicalDaemonInfoPath(captured);
@@ -17978,7 +17913,7 @@ function clearCanonicalDaemonInfoIfOwned(instanceId, claim) {
     rmSync2(captured, { recursive: true, force: true });
     return true;
   }
-  restoreCapturedFile(captured, path2);
+  restoreCapturedFile(captured, path);
   return false;
 }
 function pidLiveness(pid) {
@@ -18024,8 +17959,8 @@ function urlHostname(bindHostname) {
   const escaped = hostname4.replace(/%/gu, "%25");
   return escaped.includes(":") ? `[${escaped}]` : escaped;
 }
-function canonicalDaemonUrl(protocol, bindHostname, port, path2 = "") {
-  const suffix = path2.length === 0 ? "" : path2.startsWith("/") ? path2 : `/${path2}`;
+function canonicalDaemonUrl(protocol, bindHostname, port, path = "") {
+  const suffix = path.length === 0 ? "" : path.startsWith("/") ? path : `/${path}`;
   return `${protocol}://${urlHostname(bindHostname)}:${port}${suffix}`;
 }
 function timeoutSignal(ms) {
@@ -18512,9 +18447,9 @@ function normalizeDir(dir) {
 }
 function isInside2(cwd, dir) {
   const base2 = normalizeDir(dir);
-  const path2 = normalizeDir(cwd);
-  if (path2 === base2) return true;
-  return path2.startsWith(base2 === "/" ? "/" : `${base2}/`);
+  const path = normalizeDir(cwd);
+  if (path === base2) return true;
+  return path.startsWith(base2 === "/" ? "/" : `${base2}/`);
 }
 function groupSessions(projectsIn, sessionsIn, sessionCwd) {
   const projects = projectsIn.filter((p) => !p.name.startsWith("_"));
@@ -18716,16 +18651,16 @@ function eventsPath() {
 }
 function appendEvents(events, now = () => (/* @__PURE__ */ new Date()).toISOString()) {
   if (events.length === 0) return;
-  const path2 = eventsPath();
+  const path = eventsPath();
   try {
     mkdirSync11(stateHome(), { recursive: true });
-    if (existsSync9(path2) && shouldRotate(statSync6(path2).size)) {
-      renameSync9(path2, `${path2}.1`);
+    if (existsSync9(path) && shouldRotate(statSync6(path).size)) {
+      renameSync9(path, `${path}.1`);
     }
     const ts = now();
     const lines2 = events.map((e) => `${JSON.stringify({ ts, ...e })}
 `).join("");
-    appendFileSync(path2, lines2);
+    appendFileSync(path, lines2);
   } catch {
   }
 }
@@ -18853,10 +18788,10 @@ function updaterPanes(run) {
     "-F",
     `#{==:#{session_name},${UPDATER_SESSION}} #{pane_id} #{pane_pid} [#{${UPDATER_PID_OPTION}}] #{pane_start_command}`
   ]).toString().split("\n").flatMap((line) => {
-    const [, paneId, panePid, pid, start3] = /^1 (%\d+) (\d+) \[(\d*)\] ?(.*)$/u.exec(line) ?? [];
+    const [, paneId, panePid, pid, start2] = /^1 (%\d+) (\d+) \[(\d*)\] ?(.*)$/u.exec(line) ?? [];
     if (!paneId || !panePid) return [];
     const recorded2 = pid && runsUnder(pid, panePid) ? pid : null;
-    return [{ paneId, panePid, recorded: recorded2, start: start3 ?? "" }];
+    return [{ paneId, panePid, recorded: recorded2, start: start2 ?? "" }];
   });
 }
 function awaitUpdaterRecord(run, spawn19 = updaterSpawnArgv(), limitMs = 3e3) {
@@ -18958,15 +18893,15 @@ import { readdirSync as readdirSync6, readFileSync as readFileSync14, readlinkSy
 import { homedir as homedir5 } from "node:os";
 import { join as join21 } from "node:path";
 function codexIdFromOpenFiles(paths) {
-  for (const path2 of paths) {
-    const match = CODEX_ROLLOUT_RE.exec(path2);
+  for (const path of paths) {
+    const match = CODEX_ROLLOUT_RE.exec(path);
     if (match?.[1]) return match[1];
   }
   return null;
 }
 function cursorIdFromOpenFiles(paths) {
-  for (const path2 of paths) {
-    const match = CURSOR_STORE_RE.exec(path2);
+  for (const path of paths) {
+    const match = CURSOR_STORE_RE.exec(path);
     if (match?.[1] && SAFE_SESSION_ID.test(match[1])) return match[1];
   }
   return null;
@@ -19186,23 +19121,23 @@ var init_session_id = __esm({
     PROBED_KINDS = Object.keys(CAPTURE_PROBES);
     CAPTURE_EVERY_TICKS = 5;
     liveStateDirIo = {
-      listDir: (path2) => {
+      listDir: (path) => {
         try {
-          return readdirSync6(path2);
+          return readdirSync6(path);
         } catch {
           return [];
         }
       },
-      mtimeMs: (path2) => {
+      mtimeMs: (path) => {
         try {
-          return statSync7(path2).mtimeMs;
+          return statSync7(path).mtimeMs;
         } catch {
           return null;
         }
       },
-      readFirstLine: (path2) => {
+      readFirstLine: (path) => {
         try {
-          const fd = readFileSync14(path2, { encoding: "utf8", flag: "r" });
+          const fd = readFileSync14(path, { encoding: "utf8", flag: "r" });
           const newline = fd.indexOf("\n");
           return newline === -1 ? fd : fd.slice(0, newline);
         } catch {
@@ -19921,10 +19856,10 @@ function shouldShowWelcome() {
   return !existsSync13(welcomeMarkerPath()) && getAppConfig().welcome.show;
 }
 function markWelcomed() {
-  const path2 = welcomeMarkerPath();
+  const path = welcomeMarkerPath();
   try {
-    mkdirSync12(dirname19(path2), { recursive: true });
-    writeFileSync9(path2, (/* @__PURE__ */ new Date()).toISOString());
+    mkdirSync12(dirname19(path), { recursive: true });
+    writeFileSync9(path, (/* @__PURE__ */ new Date()).toISOString());
   } catch {
   }
 }
@@ -20050,10 +19985,10 @@ function isInstalled(settings, scriptPath) {
 function integrationPaths() {
   return { scriptPath: hookScriptPath(), settingsPath: claudeSettingsPath() };
 }
-function readSettings(path2) {
-  if (!existsSync14(path2)) return {};
+function readSettings(path) {
+  if (!existsSync14(path)) return {};
   try {
-    const parsed = JSON.parse(readFileSync16(path2, "utf8"));
+    const parsed = JSON.parse(readFileSync16(path, "utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
       throw new Error("settings must be an object");
     if (parsed.hooks !== void 0) {
@@ -20068,7 +20003,7 @@ function readSettings(path2) {
     }
     return parsed;
   } catch {
-    throw new Error(`${path2} is not valid settings JSON \u2014 fix or move it, then retry`);
+    throw new Error(`${path} is not valid settings JSON \u2014 fix or move it, then retry`);
   }
 }
 function installClaudeIntegration(paths) {
@@ -20224,10 +20159,10 @@ function shouldOfferIntegration(input) {
   return input.claudeOnPath && !input.integrationInstalled && !input.markerPresent && input.offerEnabled;
 }
 function markIntegrationOffered() {
-  const path2 = integrationOfferMarkerPath();
+  const path = integrationOfferMarkerPath();
   try {
-    mkdirSync14(dirname21(path2), { recursive: true });
-    writeFileSync11(path2, (/* @__PURE__ */ new Date()).toISOString());
+    mkdirSync14(dirname21(path), { recursive: true });
+    writeFileSync11(path, (/* @__PURE__ */ new Date()).toISOString());
   } catch {
   }
 }
@@ -20830,8 +20765,8 @@ function playPingSound(platform2 = process.platform) {
 }
 function binaryPath(name) {
   try {
-    const path2 = execFileSync11("which", [name], { encoding: "utf8" }).trim();
-    return path2.startsWith("/") ? path2 : null;
+    const path = execFileSync11("which", [name], { encoding: "utf8" }).trim();
+    return path.startsWith("/") ? path : null;
   } catch {
     return null;
   }
@@ -20851,7 +20786,7 @@ function resolveNativeMacosNotifierPath(io = {}) {
   const exists = io.exists ?? existsSync16;
   const cliPath = io.cliPath === void 0 ? process.env.TMUX_IDE_CLI : io.cliPath;
   const modulePath = io.modulePath ?? fileURLToPath8(import.meta.url);
-  const anchors = [cliPath, modulePath].filter((path2) => Boolean(path2)).map((path2) => dirname22(resolve12(path2)));
+  const anchors = [cliPath, modulePath].filter((path) => Boolean(path)).map((path) => dirname22(resolve12(path)));
   const visited = /* @__PURE__ */ new Set();
   for (const anchor of anchors) {
     let directory2 = anchor;
@@ -20869,8 +20804,8 @@ function resolveNativeMacosNotifierPath(io = {}) {
 function parseTmuxSocketPath(value) {
   if (!value) return null;
   const normalized = value.trim();
-  const path2 = (/^(.*),\d+,\d+$/.exec(normalized)?.[1] ?? normalized).trim();
-  return path2.startsWith("/") ? path2 : null;
+  const path = (/^(.*),\d+,\d+$/.exec(normalized)?.[1] ?? normalized).trim();
+  return path.startsWith("/") ? path : null;
 }
 function nativeMacosNotifierArgs(appPath, n, tmuxPath, socketPath) {
   const args = [
@@ -20954,19 +20889,19 @@ function pickBool2(value, fallback) {
 }
 function inQuietHours(now, quiet) {
   if (!quiet) return false;
-  const start3 = parseHHMM(quiet.start);
+  const start2 = parseHHMM(quiet.start);
   const end2 = parseHHMM(quiet.end);
-  if (start3 === null || end2 === null || start3 === end2) return false;
+  if (start2 === null || end2 === null || start2 === end2) return false;
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  return start3 < end2 ? nowMin >= start3 && nowMin < end2 : nowMin >= start3 || nowMin < end2;
+  return start2 < end2 ? nowMin >= start2 && nowMin < end2 : nowMin >= start2 || nowMin < end2;
 }
 function parseQuietHours(value) {
   const o = asObject2(value);
-  const start3 = typeof o.start === "string" ? o.start : null;
+  const start2 = typeof o.start === "string" ? o.start : null;
   const end2 = typeof o.end === "string" ? o.end : null;
-  if (start3 === null || end2 === null) return null;
-  if (parseHHMM(start3) === null || parseHHMM(end2) === null) return null;
-  return { start: start3, end: end2 };
+  if (start2 === null || end2 === null) return null;
+  if (parseHHMM(start2) === null || parseHHMM(end2) === null) return null;
+  return { start: start2, end: end2 };
 }
 function parseNotificationPrefs(rawConfig) {
   const base2 = parseAppConfig(rawConfig).notifications;
@@ -20987,10 +20922,10 @@ function applyKillSwitch(prefs, envValue) {
   return envValue === "0" ? { ...prefs, enabled: false, toast: false, macos: false, terminal: false, sound: "none" } : prefs;
 }
 function readRawConfig() {
-  const path2 = appConfigPath();
-  if (!existsSync16(path2)) return void 0;
+  const path = appConfigPath();
+  if (!existsSync16(path)) return void 0;
   try {
-    return JSON.parse(readFileSync17(path2, "utf-8"));
+    return JSON.parse(readFileSync17(path, "utf-8"));
   } catch {
     return void 0;
   }
@@ -21065,10 +21000,10 @@ function parseLastNotified(json3, nowMs) {
   return out;
 }
 function loadLastNotified(nowMs = Date.now()) {
-  const path2 = notifyStatePath();
-  if (!existsSync17(path2)) return /* @__PURE__ */ new Map();
+  const path = notifyStatePath();
+  if (!existsSync17(path)) return /* @__PURE__ */ new Map();
   try {
-    return parseLastNotified(readFileSync18(path2, "utf-8"), nowMs);
+    return parseLastNotified(readFileSync18(path, "utf-8"), nowMs);
   } catch {
     return /* @__PURE__ */ new Map();
   }
@@ -21194,7 +21129,7 @@ __export(snapshot_exports, {
 });
 import { existsSync as existsSync18, mkdirSync as mkdirSync16, readFileSync as readFileSync19, renameSync as renameSync10, writeFileSync as writeFileSync13 } from "node:fs";
 import { dirname as dirname23, join as join26 } from "node:path";
-import { z as z100 } from "zod";
+import { z as z99 } from "zod";
 function isBareShell(cmd) {
   return /^-?(zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu)$/.test(cmd.trim());
 }
@@ -21328,25 +21263,25 @@ function snapshotPath() {
   return runtimeOwnedPath(join26(resolveRuntimeNamespace().stateHome, "snapshot.json"));
 }
 function writeSnapshot(snapshot2) {
-  const path2 = snapshotPath();
+  const path = snapshotPath();
   try {
-    mkdirSync16(dirname23(path2), { recursive: true });
-    const tmp = `${path2}.tmp`;
+    mkdirSync16(dirname23(path), { recursive: true });
+    const tmp = `${path}.tmp`;
     writeFileSync13(tmp, JSON.stringify(snapshot2, null, 2) + "\n");
-    if (existsSync18(path2)) {
+    if (existsSync18(path)) {
       try {
-        renameSync10(path2, `${path2}.1`);
+        renameSync10(path, `${path}.1`);
       } catch {
       }
     }
-    renameSync10(tmp, path2);
+    renameSync10(tmp, path);
   } catch {
   }
 }
-function readSnapshot(path2 = snapshotPath()) {
+function readSnapshot(path = snapshotPath()) {
   try {
-    if (!existsSync18(path2)) return null;
-    const raw = readFileSync19(path2, "utf-8");
+    if (!existsSync18(path)) return null;
+    const raw = readFileSync19(path, "utf-8");
     if (raw.trim().length === 0) return null;
     const result2 = FleetSnapshotSchemaZ.safeParse(JSON.parse(raw));
     return result2.success ? result2.data : null;
@@ -21409,35 +21344,35 @@ var init_snapshot2 = __esm({
     init_daemon_crash_snapshot();
     init_sessions2();
     init_chrome_front_door();
-    PaneSnapshotSchemaZ = z100.object({
-      index: z100.number(),
-      cwd: z100.string(),
-      command: z100.string().nullable(),
-      agent: z100.string().nullable(),
-      agentSessionId: z100.string().nullable(),
-      agentState: z100.string().nullable(),
-      title: z100.string()
+    PaneSnapshotSchemaZ = z99.object({
+      index: z99.number(),
+      cwd: z99.string(),
+      command: z99.string().nullable(),
+      agent: z99.string().nullable(),
+      agentSessionId: z99.string().nullable(),
+      agentState: z99.string().nullable(),
+      title: z99.string()
     });
-    WindowSnapshotSchemaZ = z100.object({
-      index: z100.number(),
-      name: z100.string(),
-      active: z100.boolean(),
-      layout: z100.string(),
-      panes: z100.array(PaneSnapshotSchemaZ)
+    WindowSnapshotSchemaZ = z99.object({
+      index: z99.number(),
+      name: z99.string(),
+      active: z99.boolean(),
+      layout: z99.string(),
+      panes: z99.array(PaneSnapshotSchemaZ)
     });
-    SessionSnapshotSchemaZ = z100.object({
-      name: z100.string(),
-      cwd: z100.string(),
-      adopted: z100.boolean(),
-      chrome: z100.boolean().optional(),
-      app: z100.boolean().optional(),
-      group: z100.string().optional(),
-      windows: z100.array(WindowSnapshotSchemaZ)
+    SessionSnapshotSchemaZ = z99.object({
+      name: z99.string(),
+      cwd: z99.string(),
+      adopted: z99.boolean(),
+      chrome: z99.boolean().optional(),
+      app: z99.boolean().optional(),
+      group: z99.string().optional(),
+      windows: z99.array(WindowSnapshotSchemaZ)
     });
-    FleetSnapshotSchemaZ = z100.object({
-      version: z100.literal(1),
-      savedAt: z100.string(),
-      sessions: z100.array(SessionSnapshotSchemaZ)
+    FleetSnapshotSchemaZ = z99.object({
+      version: z99.literal(1),
+      savedAt: z99.string(),
+      sessions: z99.array(SessionSnapshotSchemaZ)
     });
     SNAPSHOT_PANE_FORMAT = [
       "#{session_name}",
@@ -22377,19 +22312,19 @@ function defineValue(target2, key2, value) {
     writable: true
   });
 }
-function assertAcyclicWorkspaceValue(value, ancestors = /* @__PURE__ */ new Set(), visited = /* @__PURE__ */ new WeakSet(), path2 = []) {
+function assertAcyclicWorkspaceValue(value, ancestors = /* @__PURE__ */ new Set(), visited = /* @__PURE__ */ new WeakSet(), path = []) {
   if (!Array.isArray(value) && !isPlainObject2(value)) return;
   const container = value;
-  if (ancestors.has(container)) throw new WorkspaceConfigMergeError(path2);
+  if (ancestors.has(container)) throw new WorkspaceConfigMergeError(path);
   if (visited.has(container)) return;
   ancestors.add(container);
   if (Array.isArray(value)) {
     for (const [index, nestedValue] of value.entries()) {
-      assertAcyclicWorkspaceValue(nestedValue, ancestors, visited, [...path2, index]);
+      assertAcyclicWorkspaceValue(nestedValue, ancestors, visited, [...path, index]);
     }
   } else {
     for (const [key2, nestedValue] of Object.entries(value)) {
-      assertAcyclicWorkspaceValue(nestedValue, ancestors, visited, [...path2, key2]);
+      assertAcyclicWorkspaceValue(nestedValue, ancestors, visited, [...path, key2]);
     }
   }
   ancestors.delete(container);
@@ -22426,20 +22361,20 @@ function mergeWorkspaceConfigValues(base2, overlay) {
 function errorDetail(error) {
   return error instanceof Error ? error.message : String(error);
 }
-function readText(path2, stage, io) {
+function readText(path, stage, io) {
   try {
-    return io.readFile(path2);
+    return io.readFile(path);
   } catch (cause) {
     throw new WorkspaceConfigLoadError({
       code: stage === "base" ? "BASE_READ_FAILED" : "LOCAL_READ_FAILED",
       stage,
-      path: path2,
-      message: `Cannot read ${stage} workspace config at ${path2}: ${errorDetail(cause)}`,
+      path,
+      message: `Cannot read ${stage} workspace config at ${path}: ${errorDetail(cause)}`,
       cause
     });
   }
 }
-function parseMapping(raw, path2, stage) {
+function parseMapping(raw, path, stage) {
   let document;
   try {
     document = yaml.load(raw);
@@ -22447,8 +22382,8 @@ function parseMapping(raw, path2, stage) {
     throw new WorkspaceConfigLoadError({
       code: stage === "base" ? "BASE_YAML_INVALID" : "LOCAL_YAML_INVALID",
       stage,
-      path: path2,
-      message: `Invalid YAML in ${stage} workspace config at ${path2}: ${errorDetail(cause)}`,
+      path,
+      message: `Invalid YAML in ${stage} workspace config at ${path}: ${errorDetail(cause)}`,
       cause
     });
   }
@@ -22456,8 +22391,8 @@ function parseMapping(raw, path2, stage) {
     throw new WorkspaceConfigLoadError({
       code: stage === "base" ? "BASE_NOT_MAPPING" : "LOCAL_NOT_MAPPING",
       stage,
-      path: path2,
-      message: `The ${stage} workspace config at ${path2} must contain a YAML mapping`
+      path,
+      message: `The ${stage} workspace config at ${path} must contain a YAML mapping`
     });
   }
   try {
@@ -22467,45 +22402,45 @@ function parseMapping(raw, path2, stage) {
     throw new WorkspaceConfigLoadError({
       code: stage === "base" ? "BASE_CYCLIC_REFERENCE" : "LOCAL_CYCLIC_REFERENCE",
       stage,
-      path: path2,
-      message: `The ${stage} workspace config at ${path2} contains a recursive YAML alias at ${cause.path.join(".") || "<root>"}`,
+      path,
+      message: `The ${stage} workspace config at ${path} contains a recursive YAML alias at ${cause.path.join(".") || "<root>"}`,
       cause
     });
   }
   return document;
 }
-function assertBaseVersion(document, path2) {
+function assertBaseVersion(document, path) {
   if (document.version !== 1) {
     throw new WorkspaceConfigLoadError({
       code: "BASE_VERSION_INVALID",
       stage: "base",
-      path: path2,
-      message: `The base workspace config at ${path2} must declare version: 1`
+      path,
+      message: `The base workspace config at ${path} must declare version: 1`
     });
   }
 }
-function assertLocalVersion(document, path2) {
+function assertLocalVersion(document, path) {
   if (Object.hasOwn(document, "version") && document.version !== 1) {
     throw new WorkspaceConfigLoadError({
       code: "LOCAL_VERSION_INVALID",
       stage: "local",
-      path: path2,
-      message: `The local workspace config at ${path2} cannot change version from 1`
+      path,
+      message: `The local workspace config at ${path} cannot change version from 1`
     });
   }
 }
-function safeExists2(path2, io) {
+function safeExists2(path, io) {
   try {
-    return io.exists(path2);
+    return io.exists(path);
   } catch {
     return false;
   }
 }
-function canonicalizeExisting(path2, io) {
+function canonicalizeExisting(path, io) {
   try {
-    return io.realpath(path2);
+    return io.realpath(path);
   } catch {
-    return path2;
+    return path;
   }
 }
 function validationIssues(error) {
@@ -22591,16 +22526,16 @@ var init_workspace_config_loader = __esm({
     WorkspaceConfigMergeError = class extends Error {
       code = "CYCLIC_VALUE";
       path;
-      constructor(path2) {
-        const location = path2.length > 0 ? path2.join(".") : "<root>";
+      constructor(path) {
+        const location = path.length > 0 ? path.join(".") : "<root>";
         super(`Workspace config value contains a cyclic reference at ${location}`);
         this.name = "WorkspaceConfigMergeError";
-        this.path = [...path2];
+        this.path = [...path];
       }
     };
     defaultLoaderIo = {
       exists: existsSync19,
-      readFile: (path2) => readFileSync20(path2, "utf-8"),
+      readFile: (path) => readFileSync20(path, "utf-8"),
       realpath: realpathSync10,
       resolveProject
     };
@@ -22625,8 +22560,8 @@ function legacyConfigPath(dir) {
 function hasLegacyConfigAt(dir) {
   return existsSync20(legacyConfigPath(dir));
 }
-function readLegacyConfigFile(path2) {
-  const raw = readFileSync21(path2, "utf-8");
+function readLegacyConfigFile(path) {
+  const raw = readFileSync21(path, "utf-8");
   return { raw, config: IdeConfigSchema.parse(yaml2.load(raw)) };
 }
 function readLegacyConfigAt(dir) {
@@ -22643,8 +22578,8 @@ var init_legacy_config_adapter = __esm({
 
 // packages/daemon/src/lib/legacy-config-migration.ts
 import yaml3 from "js-yaml";
-function pushDiagnostic(diagnostics, code2, path2, message2) {
-  diagnostics.push({ code: code2, path: path2, message: message2 });
+function pushDiagnostic(diagnostics, code2, path, message2) {
+  diagnostics.push({ code: code2, path, message: message2 });
 }
 function cloneTerminalPane(pane) {
   const result2 = {};
@@ -22811,25 +22746,25 @@ function mapWorkspaceLoadError(error) {
   }
   return configInvalidError(error.message, error);
 }
-function readLegacyConfigForResolution(path2) {
+function readLegacyConfigForResolution(path) {
   try {
-    return readLegacyConfigFile(path2);
+    return readLegacyConfigFile(path);
   } catch (cause) {
     const name = cause.name;
     if (name === "YAMLException") {
       throw configInvalidError(
-        `Invalid legacy ide.yml YAML at ${path2}: ${cause.message}. Run "tmux-ide validate" for details.`,
+        `Invalid legacy ide.yml YAML at ${path}: ${cause.message}. Run "tmux-ide validate" for details.`,
         cause
       );
     }
     if (name === "ZodError") {
       throw configInvalidError(
-        `Invalid legacy ide.yml at ${path2}: ${cause.message}. Run "tmux-ide validate" for details.`,
+        `Invalid legacy ide.yml at ${path}: ${cause.message}. Run "tmux-ide validate" for details.`,
         cause
       );
     }
     throw configReadError(
-      `Cannot read legacy ide.yml at ${path2}: ${cause.message}`,
+      `Cannot read legacy ide.yml at ${path}: ${cause.message}`,
       cause
     );
   }
@@ -23041,11 +22976,11 @@ function hasLegacyConfig(dir) {
 function hasLaunchConfig(dir) {
   return hasWorkspaceConfig(dir) || hasLegacyConfig(dir);
 }
-function canonicalConfigPath(path2) {
+function canonicalConfigPath(path) {
   try {
-    return realpathSync11(path2);
+    return realpathSync11(path);
   } catch {
-    return path2;
+    return path;
   }
 }
 function readLegacyConfigAtCompat(dir) {
@@ -23065,14 +23000,14 @@ var init_resolved_config = __esm({
     init_legacy_config_migration();
     WorkspaceConfigWriteError = class extends IdeError {
       path;
-      constructor(message2, code2, path2, cause) {
+      constructor(message2, code2, path, cause) {
         super(message2, {
           code: code2,
           exitCode: 1,
           cause: cause instanceof Error ? cause : cause === void 0 ? void 0 : new Error(String(cause))
         });
         this.name = "WorkspaceConfigWriteError";
-        this.path = path2;
+        this.path = path;
       }
     };
     UnsupportedLegacyConfigMutationError = class extends IdeError {
@@ -23171,7 +23106,7 @@ var init_contract = __esm({
 import { execFile as execFile4 } from "node:child_process";
 function boundedTmuxRead(executable, args, options) {
   if (options.signal?.aborted) return Promise.reject(new Error("Tmux read cancelled"));
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     let output = "";
     let errorOutput = "";
     let failure4 = null;
@@ -23201,7 +23136,7 @@ function boundedTmuxRead(executable, args, options) {
       if (abandon) clearTimeout(abandon);
       options.signal?.removeEventListener("abort", stop3);
       if (failure4)
-        reject4(
+        reject(
           Object.assign(failure4, {
             stdout: output.slice(0, FAILURE_STDOUT_CHARS),
             stderr: errorOutput.slice(0, FAILURE_STDERR_CHARS)
@@ -23262,8 +23197,8 @@ function createNamedSocketFence(authority2, executable, environment) {
   }
   const shared2 = state;
   const argv = () => shared2.identity ? ["-S", revalidateUnixSocketIdentity(shared2.identity)] : nameArgs;
-  const accept = (path2) => {
-    if (!shared2.identity) shared2.identity = captureUnixSocketIdentity(path2.trimEnd());
+  const accept = (path) => {
+    if (!shared2.identity) shared2.identity = captureUnixSocketIdentity(path.trimEnd());
     return argv();
   };
   const options = { encoding: "utf8", env: environment, timeout: 1e3, maxBuffer: 8192 };
@@ -23275,19 +23210,19 @@ function createNamedSocketFence(authority2, executable, environment) {
     },
     resolve() {
       if (shared2.identity) return argv();
-      let path2;
+      let path;
       try {
-        path2 = execFileSync14(executable, query, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+        path = execFileSync14(executable, query, { ...options, stdio: ["ignore", "pipe", "pipe"] });
       } catch {
         return argv();
       }
-      return accept(path2);
+      return accept(path);
     },
     async resolveAsync(signal) {
       if (shared2.identity) return argv();
-      let path2;
+      let path;
       try {
-        path2 = await boundedTmuxRead(executable, query, {
+        path = await boundedTmuxRead(executable, query, {
           env: environment,
           signal,
           timeoutMs: 1e3,
@@ -23297,7 +23232,7 @@ function createNamedSocketFence(authority2, executable, environment) {
         if (signal?.aborted) signal.throwIfAborted();
         return argv();
       }
-      return accept(path2);
+      return accept(path);
     },
     isPinned: () => shared2.identity !== null
   };
@@ -23419,8 +23354,8 @@ function safeCall(operation, fallback) {
     return fallback;
   }
 }
-function isValidAbsolutePath(path2) {
-  return isAbsolute11(path2) && path2.trim().length > 0 && !path2.includes("\0") && !/[\r\n]/u.test(path2);
+function isValidAbsolutePath(path) {
+  return isAbsolute11(path) && path.trim().length > 0 && !path.includes("\0") && !/[\r\n]/u.test(path);
 }
 function normalizeCommandResult(value) {
   if (!value || typeof value !== "object" || !("status" in value)) {
@@ -23454,18 +23389,18 @@ function environmentPath(environment) {
   const value = environment.PATH ?? environment.Path ?? environment.path;
   return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
-function canonicalExecutable(path2, io) {
-  const canonical = safeCall(() => io.realpath(path2), path2);
-  return isValidAbsolutePath(canonical) ? canonical : path2;
+function canonicalExecutable(path, io) {
+  const canonical = safeCall(() => io.realpath(path), path);
+  return isValidAbsolutePath(canonical) ? canonical : path;
 }
 function hasValidExecutableToken(executable) {
   return executable.length > 0 && executable === executable.trim() && !executable.includes("\0") && !/[\r\n]/u.test(executable);
 }
-function inspectExecutableCandidate(path2, io) {
-  const kind = safeCall(() => io.inspectExecutable(path2), "unknown");
+function inspectExecutableCandidate(path, io) {
+  const kind = safeCall(() => io.inspectExecutable(path), "unknown");
   if (kind === "missing" || kind === "other") return "missing";
   if (kind === "unknown") return "unknown";
-  return safeCall(() => io.isExecutable(path2), "unknown");
+  return safeCall(() => io.isExecutable(path), "unknown");
 }
 function locateExecutable(executable, cwd, environment, io) {
   if (!hasValidExecutableToken(executable)) {
@@ -23599,8 +23534,8 @@ async function probeProjectReadiness(requestedPath, options = {}) {
       resolution = await resolveProject(validCanonicalInput, {
         projectRootHint: options.projectRootHint,
         io: {
-          exists: (path2) => safeCall(() => io.exists(path2), false),
-          realpath: (path2) => io.realpath(path2),
+          exists: (path) => safeCall(() => io.exists(path), false),
+          realpath: (path) => io.realpath(path),
           runGit: async (args, cwd) => {
             const result2 = await gitRun(args, cwd);
             return result2.status === "success" ? (result2.stdout ?? "").trim() || null : null;
@@ -23710,9 +23645,9 @@ var init_project_readiness_probe = __esm({
       cwd: () => process.cwd(),
       environment: () => process.env,
       platform: () => ({ os: process.platform, arch: process.arch }),
-      inspectPath: (path2) => {
+      inspectPath: (path) => {
         try {
-          return statSync10(path2).isDirectory() ? "directory" : "other";
+          return statSync10(path).isDirectory() ? "directory" : "other";
         } catch (error) {
           const code2 = errorCode(error);
           return code2 === "ENOENT" || code2 === "ENOTDIR" ? "missing" : "unknown";
@@ -23720,17 +23655,17 @@ var init_project_readiness_probe = __esm({
       },
       exists: existsSync22,
       realpath: realpathSync13,
-      inspectExecutable: (path2) => {
+      inspectExecutable: (path) => {
         try {
-          return statSync10(path2).isFile() ? "file" : "other";
+          return statSync10(path).isFile() ? "file" : "other";
         } catch (error) {
           const code2 = errorCode(error);
           return code2 === "ENOENT" || code2 === "ENOTDIR" ? "missing" : "unknown";
         }
       },
-      isExecutable: (path2) => {
+      isExecutable: (path) => {
         try {
-          accessSync5(path2, constants9.X_OK);
+          accessSync5(path, constants9.X_OK);
           return "available";
         } catch (error) {
           const code2 = errorCode(error);
@@ -23872,15 +23807,15 @@ __export(agent_discovery_exports, {
 import { execFileSync as execFileSync15 } from "node:child_process";
 function discoverAgents(which = defaultWhich, isInstalled2 = defaultIntegrationProbe) {
   return KNOWN_AGENTS.map((agent) => {
-    const path2 = which(agent.bin);
-    const present = path2 !== null;
+    const path = which(agent.bin);
+    const present = path !== null;
     const installed = present && agent.integration ? isInstalled2(agent.id) : false;
     const captureActive = agent.capture === "probe" ? present : agent.capture !== null ? installed : false;
     return {
       id: agent.id,
       bin: agent.bin,
       integration: agent.integration,
-      path: path2,
+      path,
       installed,
       capture: agent.capture,
       captureActive
@@ -23954,7 +23889,7 @@ var init_agent_kind = __esm({
 import { EventEmitter as EventEmitter2 } from "node:events";
 import { existsSync as existsSync24, mkdirSync as mkdirSync19, readFileSync as readFileSync24, renameSync as renameSync12, writeFileSync as writeFileSync16 } from "node:fs";
 import { dirname as dirname28, join as join30 } from "node:path";
-import { z as z101 } from "zod";
+import { z as z100 } from "zod";
 function isSessionInventory(value) {
   return !Array.isArray(value);
 }
@@ -24030,9 +23965,9 @@ var init_workspace_registry = __esm({
     init_runtime_namespace();
     init_src2();
     init_runtime_namespace();
-    RegistryFileSchemaZ2 = z101.object({
-      version: z101.literal(1),
-      workspaces: z101.array(WorkspaceSchemaZ)
+    RegistryFileSchemaZ2 = z100.object({
+      version: z100.literal(1),
+      workspaces: z100.array(WorkspaceSchemaZ)
     });
     WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS = 2e3;
     WorkspaceAlreadyExistsError = class extends Error {
@@ -24196,11 +24131,11 @@ var init_workspace_registry = __esm({
         return runtimeOwnedPath(join30(this.dir, "workspaces.json"));
       }
       readDisk() {
-        const path2 = this.filePath();
-        if (!existsSync24(path2)) return [];
+        const path = this.filePath();
+        if (!existsSync24(path)) return [];
         let parsed;
         try {
-          parsed = JSON.parse(readFileSync24(path2, "utf-8"));
+          parsed = JSON.parse(readFileSync24(path, "utf-8"));
         } catch {
           return [];
         }
@@ -24209,15 +24144,15 @@ var init_workspace_registry = __esm({
         return result2.data.workspaces;
       }
       writeDisk() {
-        const path2 = this.filePath();
-        mkdirSync19(dirname28(path2), { recursive: true });
+        const path = this.filePath();
+        mkdirSync19(dirname28(path), { recursive: true });
         const file = {
           version: 1,
           workspaces: this.workspaces.filter(({ name }) => !this.volatileNames.has(name))
         };
-        const tmp = `${path2}.tmp`;
+        const tmp = `${path}.tmp`;
         writeFileSync16(tmp, JSON.stringify(file, null, 2) + "\n");
-        renameSync12(tmp, path2);
+        renameSync12(tmp, path);
       }
       /** @internal Test-only: assert the registry is loaded. */
       _isLoaded() {
@@ -24412,14 +24347,14 @@ var init_project_runtime_errors = __esm({
       path;
       expectedRevision;
       actualRevision;
-      constructor(path2, expectedRevision, actualRevision) {
+      constructor(path, expectedRevision, actualRevision) {
         super(
           "REVISION_CONFLICT",
-          `Revision conflict for "${path2}": expected ${String(expectedRevision)}, actual ${String(
+          `Revision conflict for "${path}": expected ${String(expectedRevision)}, actual ${String(
             actualRevision
           )}`
         );
-        this.path = path2;
+        this.path = path;
         this.expectedRevision = expectedRevision;
         this.actualRevision = actualRevision;
       }
@@ -24454,21 +24389,21 @@ async function openProjectRuntimeRepository(dir, options = {}) {
   });
   return createProjectRuntimeRepository(resolution, options);
 }
-function parseDocumentEnvelope(path2, raw) {
-  const value = parseJson(raw, () => new CorruptRuntimeDocumentError(path2, "invalid JSON"));
-  if (!isRecord(value)) throw new CorruptRuntimeDocumentError(path2, "envelope must be an object");
+function parseDocumentEnvelope(path, raw) {
+  const value = parseJson(raw, () => new CorruptRuntimeDocumentError(path, "invalid JSON"));
+  if (!isRecord(value)) throw new CorruptRuntimeDocumentError(path, "envelope must be an object");
   if (!sameKeys(Object.keys(value), ["version", "revision", "payload"])) {
-    throw new CorruptRuntimeDocumentError(path2, "envelope has invalid keys");
+    throw new CorruptRuntimeDocumentError(path, "envelope has invalid keys");
   }
   if (value.version !== DOCUMENT_ENVELOPE_VERSION) {
     if (Number.isInteger(value.version)) {
-      throw new UnsupportedRuntimeDocumentVersionError(path2, value.version);
+      throw new UnsupportedRuntimeDocumentVersionError(path, value.version);
     }
-    throw new CorruptRuntimeDocumentError(path2, "envelope version must be a supported integer");
+    throw new CorruptRuntimeDocumentError(path, "envelope version must be a supported integer");
   }
   const revision = value.revision;
   if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
-    throw new CorruptRuntimeDocumentError(path2, "revision must be a positive safe integer");
+    throw new CorruptRuntimeDocumentError(path, "revision must be a positive safe integer");
   }
   assertJsonPayload(value.payload);
   return {
@@ -24486,11 +24421,11 @@ function encodeUtf8(value) {
 function decodeUtf8(value) {
   return Buffer.from(value).toString("utf-8");
 }
-function decodeUtf8Strict(value, path2) {
+function decodeUtf8Strict(value, path) {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(value);
   } catch {
-    throw new CorruptRuntimeDocumentError(path2, "document is not valid UTF-8");
+    throw new CorruptRuntimeDocumentError(path, "document is not valid UTF-8");
   }
 }
 function isPromiseLike(value) {
@@ -24509,12 +24444,12 @@ function normalizeLockDuration(value, fallback, minimum2, maximum, field) {
 function sleepSync(milliseconds) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
-function assertLockDirectory(path2) {
-  const stat3 = lstatSync11(path2);
+function assertLockDirectory(path) {
+  const stat3 = lstatSync11(path);
   if (stat3.isSymbolicLink())
-    throw new InvalidRuntimePathError(path2, "symbolic links are not allowed");
+    throw new InvalidRuntimePathError(path, "symbolic links are not allowed");
   if (!stat3.isDirectory())
-    throw new InvalidRuntimePathError(path2, "writer lock parent must be a directory");
+    throw new InvalidRuntimePathError(path, "writer lock parent must be a directory");
 }
 function parseEventLog(stream, raw) {
   if (raw.length === 0) return [];
@@ -24570,48 +24505,48 @@ function serializeJsonPayload(value) {
   assertJsonPayload(value);
   return cloneJson(value);
 }
-function assertJsonPayload(value, errorFactory = (path2, reason3) => new InvalidJsonValueError(path2, reason3)) {
+function assertJsonPayload(value, errorFactory = (path, reason3) => new InvalidJsonValueError(path, reason3)) {
   const stack = /* @__PURE__ */ new Set();
-  function visit(candidate, path2) {
+  function visit(candidate, path) {
     if (candidate === null) return;
     if (typeof candidate === "string" || typeof candidate === "boolean") return;
     if (typeof candidate === "number") {
-      if (!Number.isFinite(candidate)) throw errorFactory(path2, "number must be finite");
+      if (!Number.isFinite(candidate)) throw errorFactory(path, "number must be finite");
       return;
     }
-    if (typeof candidate === "undefined") throw errorFactory(path2, "undefined is not JSON");
-    if (typeof candidate === "bigint") throw errorFactory(path2, "bigint is not JSON");
-    if (typeof candidate === "function") throw errorFactory(path2, "function is not JSON");
-    if (typeof candidate === "symbol") throw errorFactory(path2, "symbol is not JSON");
-    if (typeof candidate !== "object") throw errorFactory(path2, "value is not JSON");
-    if (stack.has(candidate)) throw errorFactory(path2, "cyclic values are not JSON");
+    if (typeof candidate === "undefined") throw errorFactory(path, "undefined is not JSON");
+    if (typeof candidate === "bigint") throw errorFactory(path, "bigint is not JSON");
+    if (typeof candidate === "function") throw errorFactory(path, "function is not JSON");
+    if (typeof candidate === "symbol") throw errorFactory(path, "symbol is not JSON");
+    if (typeof candidate !== "object") throw errorFactory(path, "value is not JSON");
+    if (stack.has(candidate)) throw errorFactory(path, "cyclic values are not JSON");
     stack.add(candidate);
     try {
       if (Array.isArray(candidate)) {
         for (let index = 0; index < candidate.length; index += 1) {
           if (!Object.hasOwn(candidate, index)) {
-            throw errorFactory(`${path2}[${index}]`, "sparse arrays are not JSON");
+            throw errorFactory(`${path}[${index}]`, "sparse arrays are not JSON");
           }
-          visit(candidate[index], `${path2}[${index}]`);
+          visit(candidate[index], `${path}[${index}]`);
         }
         const customKeys = Reflect.ownKeys(candidate).filter((key2) => {
           if (key2 === "length") return false;
           return typeof key2 === "symbol" || !/^(?:0|[1-9]\d*)$/.test(String(key2));
         });
-        if (customKeys.length > 0) throw errorFactory(path2, "arrays must not have custom keys");
+        if (customKeys.length > 0) throw errorFactory(path, "arrays must not have custom keys");
         return;
       }
       if (Object.getPrototypeOf(candidate) !== Object.prototype) {
-        throw errorFactory(path2, "object must be a plain object");
+        throw errorFactory(path, "object must be a plain object");
       }
       for (const key2 of Reflect.ownKeys(candidate)) {
-        if (typeof key2 === "symbol") throw errorFactory(path2, "symbol keys are not JSON");
+        if (typeof key2 === "symbol") throw errorFactory(path, "symbol keys are not JSON");
         const descriptor = Object.getOwnPropertyDescriptor(candidate, key2);
         if (!descriptor) continue;
         if ("get" in descriptor || "set" in descriptor) {
-          throw errorFactory(`${path2}.${key2}`, "accessors are not JSON");
+          throw errorFactory(`${path}.${key2}`, "accessors are not JSON");
         }
-        visit(candidate[key2], `${path2}.${key2}`);
+        visit(candidate[key2], `${path}.${key2}`);
       }
     } finally {
       stack.delete(candidate);
@@ -24640,8 +24575,8 @@ function validateSafeStreamId(value) {
     throw new InvalidEventStreamError(value, "event stream must be a safe filesystem id");
   }
 }
-function isWithinDirectory(path2, root) {
-  const fromRoot = relative6(root, path2);
+function isWithinDirectory(path, root) {
+  const fromRoot = relative6(root, path);
   return fromRoot === "" || fromRoot !== ".." && !fromRoot.startsWith(`..${sep8}`) && !isAbsolute12(fromRoot);
 }
 function safeTempId(value) {
@@ -24673,9 +24608,9 @@ var init_project_runtime_repository = __esm({
     PROJECT_RUNTIME_PROCESS_INSTANCE_ID = randomUUID6();
     InvalidRuntimePathError = class extends ProjectRuntimeRepositoryError {
       path;
-      constructor(path2, reason3) {
-        super("INVALID_PATH", `Invalid runtime path "${path2}": ${reason3}`);
-        this.path = path2;
+      constructor(path, reason3) {
+        super("INVALID_PATH", `Invalid runtime path "${path}": ${reason3}`);
+        this.path = path;
       }
     };
     InvalidEventStreamError = class extends InvalidRuntimePathError {
@@ -24688,29 +24623,29 @@ var init_project_runtime_repository = __esm({
     };
     MissingRuntimeDocumentError = class extends ProjectRuntimeRepositoryError {
       path;
-      constructor(path2) {
-        super("DOCUMENT_MISSING", `Runtime document "${path2}" does not exist`);
-        this.path = path2;
+      constructor(path) {
+        super("DOCUMENT_MISSING", `Runtime document "${path}" does not exist`);
+        this.path = path;
       }
     };
     CorruptRuntimeDocumentError = class extends ProjectRuntimeRepositoryError {
       path;
       reason;
-      constructor(path2, reason3) {
-        super("DOCUMENT_CORRUPT", `Runtime document "${path2}" is corrupt: ${reason3}`);
-        this.path = path2;
+      constructor(path, reason3) {
+        super("DOCUMENT_CORRUPT", `Runtime document "${path}" is corrupt: ${reason3}`);
+        this.path = path;
         this.reason = reason3;
       }
     };
     UnsupportedRuntimeDocumentVersionError = class extends ProjectRuntimeRepositoryError {
       path;
       version;
-      constructor(path2, version) {
+      constructor(path, version) {
         super(
           "UNSUPPORTED_DOCUMENT_VERSION",
-          `Runtime document "${path2}" uses unsupported envelope version ${String(version)}`
+          `Runtime document "${path}" uses unsupported envelope version ${String(version)}`
         );
-        this.path = path2;
+        this.path = path;
         this.version = version;
       }
     };
@@ -24764,39 +24699,39 @@ var init_project_runtime_repository = __esm({
     ProjectRuntimeIoError = class extends ProjectRuntimeRepositoryError {
       path;
       cause;
-      constructor(path2, operation, cause) {
-        super("IO_ERROR", `Unable to ${operation} runtime path "${path2}"`);
-        this.path = path2;
+      constructor(path, operation, cause) {
+        super("IO_ERROR", `Unable to ${operation} runtime path "${path}"`);
+        this.path = path;
         this.cause = cause;
       }
     };
     defaultIo3 = {
-      readFile: (path2) => readFileSync25(path2, "utf-8"),
-      writeFile: (path2, data) => writeFileSync17(path2, data, "utf-8"),
-      readBytes: (path2) => readFileSync25(path2),
-      writeBytes: (path2, data) => writeFileSync17(path2, data),
-      fsyncFile: (path2) => {
-        const descriptor = openSync7(path2, "r");
+      readFile: (path) => readFileSync25(path, "utf-8"),
+      writeFile: (path, data) => writeFileSync17(path, data, "utf-8"),
+      readBytes: (path) => readFileSync25(path),
+      writeBytes: (path, data) => writeFileSync17(path, data),
+      fsyncFile: (path) => {
+        const descriptor = openSync7(path, "r");
         try {
           fsyncSync(descriptor);
         } finally {
           closeSync7(descriptor);
         }
       },
-      fsyncDirectory: (path2) => {
-        const descriptor = openSync7(path2, "r");
+      fsyncDirectory: (path) => {
+        const descriptor = openSync7(path, "r");
         try {
           fsyncSync(descriptor);
         } finally {
           closeSync7(descriptor);
         }
       },
-      mkdir: (path2) => mkdirSync20(path2, { recursive: true }),
+      mkdir: (path) => mkdirSync20(path, { recursive: true }),
       rename: renameSync13,
       unlink: unlinkSync4,
-      isSymbolicLink: (path2) => {
+      isSymbolicLink: (path) => {
         try {
-          return lstatSync11(path2).isSymbolicLink();
+          return lstatSync11(path).isSymbolicLink();
         } catch (error) {
           if (isNodeError(error) && error.code === "ENOENT") return false;
           throw error;
@@ -24828,23 +24763,23 @@ var init_project_runtime_repository = __esm({
           runtimeRoot: this.runtimeRoot
         };
       }
-      readDocument(path2) {
-        const target2 = this.resolveRuntimePath(path2);
-        const bytes2 = this.readOptionalBytes(target2, path2);
-        const raw = bytes2 === null ? null : decodeUtf8Strict(bytes2, path2);
-        if (raw === null) return { found: false, path: path2, revision: null };
-        const envelope = parseDocumentEnvelope(path2, raw);
+      readDocument(path) {
+        const target2 = this.resolveRuntimePath(path);
+        const bytes2 = this.readOptionalBytes(target2, path);
+        const raw = bytes2 === null ? null : decodeUtf8Strict(bytes2, path);
+        if (raw === null) return { found: false, path, revision: null };
+        const envelope = parseDocumentEnvelope(path, raw);
         return {
           found: true,
-          path: path2,
+          path,
           version: DOCUMENT_ENVELOPE_VERSION,
           revision: envelope.revision,
           payload: cloneJson(envelope.payload)
         };
       }
-      readRequiredDocument(path2) {
-        const document = this.readDocument(path2);
-        if (!document.found) throw new MissingRuntimeDocumentError(path2);
+      readRequiredDocument(path) {
+        const document = this.readDocument(path);
+        if (!document.found) throw new MissingRuntimeDocumentError(path);
         return {
           path: document.path,
           version: document.version,
@@ -24852,8 +24787,8 @@ var init_project_runtime_repository = __esm({
           payload: document.payload
         };
       }
-      writeDocument(path2, payload, options) {
-        return this.withWriterLock(void 0, (writer) => writer.writeDocument(path2, payload, options));
+      writeDocument(path, payload, options) {
+        return this.withWriterLock(void 0, (writer) => writer.writeDocument(path, payload, options));
       }
       /**
        * Serialize a compound read/check/write transaction with every other
@@ -24877,13 +24812,13 @@ var init_project_runtime_repository = __esm({
           }
         };
         const writer = {
-          writeDocument: (path2, payload, writeOptions) => {
+          writeDocument: (path, payload, writeOptions) => {
             assertActive();
-            return this.writeDocumentUnlocked(path2, payload, writeOptions);
+            return this.writeDocumentUnlocked(path, payload, writeOptions);
           },
-          recoverDocument: (path2, payload, recoverOptions) => {
+          recoverDocument: (path, payload, recoverOptions) => {
             assertActive();
-            return this.recoverDocumentUnlocked(path2, payload, recoverOptions);
+            return this.recoverDocumentUnlocked(path, payload, recoverOptions);
           },
           appendEvent: (stream, payload, appendOptions = {}) => {
             assertActive();
@@ -24918,17 +24853,17 @@ var init_project_runtime_repository = __esm({
           };
         }
       }
-      writeDocumentUnlocked(path2, payload, options) {
+      writeDocumentUnlocked(path, payload, options) {
         if (options.expectedRevision !== null && (!Number.isSafeInteger(options.expectedRevision) || options.expectedRevision < 1)) {
-          throw new RevisionConflictError(path2, options.expectedRevision, null);
+          throw new RevisionConflictError(path, options.expectedRevision, null);
         }
-        const target2 = this.resolveRuntimePath(path2);
-        const existingBytes = this.readOptionalBytes(target2, path2);
-        const existing = existingBytes === null ? null : decodeUtf8Strict(existingBytes, path2);
-        const current = existing === null ? null : parseDocumentEnvelope(path2, existing);
+        const target2 = this.resolveRuntimePath(path);
+        const existingBytes = this.readOptionalBytes(target2, path);
+        const existing = existingBytes === null ? null : decodeUtf8Strict(existingBytes, path);
+        const current = existing === null ? null : parseDocumentEnvelope(path, existing);
         const actualRevision = current?.revision ?? null;
         if (options.expectedRevision !== actualRevision) {
-          throw new RevisionConflictError(path2, options.expectedRevision, actualRevision);
+          throw new RevisionConflictError(path, options.expectedRevision, actualRevision);
         }
         const serializedPayload = serializeJsonPayload(payload);
         const envelope = {
@@ -24937,9 +24872,9 @@ var init_project_runtime_repository = __esm({
           payload: serializedPayload
         };
         this.atomicWrite(target2, `${JSON.stringify(envelope, null, 2)}
-`, path2);
+`, path);
         return {
-          path: path2,
+          path,
           version: DOCUMENT_ENVELOPE_VERSION,
           revision: envelope.revision,
           payload: cloneJson(serializedPayload)
@@ -24949,9 +24884,9 @@ var init_project_runtime_repository = __esm({
        * Token for explicit recovery of a document whose envelope or payload cannot
        * be safely written through normal revision CAS. No bytes are exposed.
        */
-      documentRecoveryToken(path2) {
-        const target2 = this.resolveRuntimePath(path2);
-        const raw = this.readOptionalBytes(target2, path2);
+      documentRecoveryToken(path) {
+        const target2 = this.resolveRuntimePath(path);
+        const raw = this.readOptionalBytes(target2, path);
         return raw === null ? null : sha2563(raw);
       }
       /**
@@ -24959,13 +24894,13 @@ var init_project_runtime_repository = __esm({
        * beneath `recovery/` before the target is replaced. Normal writes must never
        * call this path.
        */
-      recoverDocument(path2, payload, options) {
+      recoverDocument(path, payload, options) {
         return this.withWriterLock(
           void 0,
-          (writer) => writer.recoverDocument(path2, payload, options)
+          (writer) => writer.recoverDocument(path, payload, options)
         );
       }
-      recoverDocumentUnlocked(path2, payload, options) {
+      recoverDocumentUnlocked(path, payload, options) {
         const reason3 = options.reason.trim();
         if (reason3.length === 0 || reason3.length > 512 || reason3.includes("\0")) {
           throw new InvalidJsonValueError(
@@ -24976,17 +24911,17 @@ var init_project_runtime_repository = __esm({
         if (!/^[a-f0-9]{64}$/u.test(options.expectedRawSha256)) {
           throw new InvalidJsonValueError("$.expectedRawSha256", "recovery token must be SHA-256");
         }
-        const target2 = this.resolveRuntimePath(path2);
-        const raw = this.readOptionalBytes(target2, path2);
-        if (raw === null) throw new MissingRuntimeDocumentError(path2);
+        const target2 = this.resolveRuntimePath(path);
+        const raw = this.readOptionalBytes(target2, path);
+        if (raw === null) throw new MissingRuntimeDocumentError(path);
         const actualToken = sha2563(raw);
         if (actualToken !== options.expectedRawSha256) {
-          throw new RevisionConflictError(path2, null, null);
+          throw new RevisionConflictError(path, null, null);
         }
         const serializedPayload = serializeJsonPayload(payload);
         let priorRevision = 0;
         try {
-          priorRevision = parseDocumentEnvelope(path2, decodeUtf8(raw)).revision;
+          priorRevision = parseDocumentEnvelope(path, decodeUtf8(raw)).revision;
         } catch {
         }
         const recoveredAt = this.io.now();
@@ -25000,14 +24935,14 @@ var init_project_runtime_repository = __esm({
         };
         const replacement = encodeUtf8(`${JSON.stringify(envelope, null, 2)}
 `);
-        const recovery2 = this.reserveRecoveryOperation(path2, actualToken);
+        const recovery2 = this.reserveRecoveryOperation(path, actualToken);
         const backupPath = `${recovery2.relativePath}/previous.bak`;
         const metadataPath = `${recovery2.relativePath}/audit.json`;
         const preparedMetadata = {
           version: 1,
           status: "prepared",
           operationId: recovery2.operationId,
-          path: path2,
+          path,
           backupPath,
           previousRawSha256: actualToken,
           replacementRawSha256: sha2563(replacement),
@@ -25034,11 +24969,11 @@ var init_project_runtime_repository = __esm({
           metadataPath,
           true
         );
-        const recheckedRaw = this.readOptionalBytes(target2, path2);
+        const recheckedRaw = this.readOptionalBytes(target2, path);
         if (recheckedRaw === null || sha2563(recheckedRaw) !== actualToken) {
-          throw new RevisionConflictError(path2, null, null);
+          throw new RevisionConflictError(path, null, null);
         }
-        this.atomicWriteBytes(target2, replacement, path2, true);
+        this.atomicWriteBytes(target2, replacement, path, true);
         const completedMetadata = serializeJsonPayload({
           ...preparedMetadata,
           status: "completed",
@@ -25052,7 +24987,7 @@ var init_project_runtime_repository = __esm({
           true
         );
         return {
-          path: path2,
+          path,
           version: DOCUMENT_ENVELOPE_VERSION,
           revision: envelope.revision,
           payload: cloneJson(serializedPayload),
@@ -25106,27 +25041,27 @@ var init_project_runtime_repository = __esm({
         );
         return cloneJson(event);
       }
-      resolveRuntimePath(path2, allowEventNamespace = false) {
-        if (path2.length === 0) throw new InvalidRuntimePathError(path2, "path must not be empty");
-        if (path2.includes("\0")) throw new InvalidRuntimePathError(path2, "path must not contain NUL");
-        if (path2.includes("\\")) {
-          throw new InvalidRuntimePathError(path2, "path must use forward slashes");
+      resolveRuntimePath(path, allowEventNamespace = false) {
+        if (path.length === 0) throw new InvalidRuntimePathError(path, "path must not be empty");
+        if (path.includes("\0")) throw new InvalidRuntimePathError(path, "path must not contain NUL");
+        if (path.includes("\\")) {
+          throw new InvalidRuntimePathError(path, "path must use forward slashes");
         }
-        if (isAbsolute12(path2) || win32.isAbsolute(path2)) {
-          throw new InvalidRuntimePathError(path2, "path must be relative");
+        if (isAbsolute12(path) || win32.isAbsolute(path)) {
+          throw new InvalidRuntimePathError(path, "path must be relative");
         }
-        const parts = path2.split("/");
+        const parts = path.split("/");
         if (parts.some((part) => part.length === 0 || part === "." || part === "..")) {
-          throw new InvalidRuntimePathError(path2, "path contains an unsafe segment");
+          throw new InvalidRuntimePathError(path, "path contains an unsafe segment");
         }
         if (!allowEventNamespace && parts[0] === "events") {
-          throw new InvalidRuntimePathError(path2, "the events namespace is reserved for event streams");
+          throw new InvalidRuntimePathError(path, "the events namespace is reserved for event streams");
         }
         const target2 = runtimeOwnedPath(resolve17(this.runtimeRoot, ...parts));
         if (!isWithinDirectory(target2, this.runtimeRoot)) {
-          throw new InvalidRuntimePathError(path2, "path escapes the runtime root");
+          throw new InvalidRuntimePathError(path, "path escapes the runtime root");
         }
-        this.assertNoSymbolicLink(path2, parts);
+        this.assertNoSymbolicLink(path, parts);
         return target2;
       }
       resolveEventPath(stream) {
@@ -25147,9 +25082,9 @@ var init_project_runtime_repository = __esm({
           }
         }
       }
-      readOptionalBytes(path2, displayPath) {
+      readOptionalBytes(path, displayPath) {
         try {
-          return this.io.readBytes(path2);
+          return this.io.readBytes(path);
         } catch (error) {
           if (isNodeError(error) && error.code === "ENOENT") return null;
           throw new ProjectRuntimeIoError(displayPath, "read exact bytes from", error);
@@ -25284,13 +25219,13 @@ var init_project_runtime_repository = __esm({
           }
         };
       }
-      reserveRecoveryOperation(path2, rawToken) {
+      reserveRecoveryOperation(path, rawToken) {
         const recoveryRoot = this.resolveRuntimePath("recovery");
         this.io.mkdir(recoveryRoot);
         this.io.fsyncDirectory(resolve17(recoveryRoot, ".."));
         for (let attempt = 0; attempt < 16; attempt += 1) {
           const operationId = safeTempId(this.io.randomId());
-          const relativePath = `recovery/${sha2563(path2)}-${rawToken}-${operationId}`;
+          const relativePath = `recovery/${sha2563(path)}-${rawToken}-${operationId}`;
           const target2 = this.resolveRuntimePath(relativePath);
           try {
             mkdirSync20(target2, { mode: 448 });
@@ -26308,8 +26243,8 @@ var init_tmux_terminal_color = __esm({
 // packages/daemon/src/lib/workspace-pane-creation.ts
 import { accessSync as accessSync6, constants as constants10, realpathSync as realpathSync14, statSync as statSync11 } from "node:fs";
 import { isAbsolute as isAbsolute13, relative as relative7, sep as sep9 } from "node:path";
-function canonicalProjectDir(path2) {
-  const canonical = realpathSync14(path2);
+function canonicalProjectDir(path) {
+  const canonical = realpathSync14(path);
   if (!statSync11(canonical).isDirectory()) throw new Error("project root is not a directory");
   return canonical;
 }
@@ -27593,7 +27528,7 @@ function spawnOwner(entryPath, cwd) {
         "Development owner startup requires the managed instance lifecycle; automatic detached bootstrap is disabled"
       )
     );
-  return new Promise((resolveSpawn, reject4) => {
+  return new Promise((resolveSpawn, reject) => {
     let child;
     try {
       child = spawn5(process.execPath, [entryPath, "--headless", "--json"], {
@@ -27603,12 +27538,12 @@ function spawnOwner(entryPath, cwd) {
         stdio: "ignore"
       });
     } catch (error) {
-      reject4(error);
+      reject(error);
       return;
     }
-    child.once("error", reject4);
+    child.once("error", reject);
     child.once("spawn", () => {
-      child.removeListener("error", reject4);
+      child.removeListener("error", reject);
       child.unref();
       resolveSpawn();
     });
@@ -28222,7 +28157,7 @@ import { createRequire } from "node:module";
 import { randomUUID as randomUUID9 } from "node:crypto";
 import { basename as basename10, dirname as dirname29, resolve as resolve19 } from "node:path";
 import { fileURLToPath as fileURLToPath9 } from "node:url";
-import { z as z102 } from "zod";
+import { z as z101 } from "zod";
 function defaultCliEntryPath() {
   const namespace = resolveRuntimeNamespace();
   if (namespace.development) return readDevelopmentBuild(namespace.development).cli;
@@ -28336,7 +28271,7 @@ async function tryDispatchAction(name, input, options = {}) {
         details: { status: status2 }
       });
     }
-    const success = z102.object({ ok: z102.literal(true), result: contract.result }).safeParse(body);
+    const success = z101.object({ ok: z101.literal(true), result: contract.result }).safeParse(body);
     if (success.success) return success.data.result;
   }
   return null;
@@ -28376,15 +28311,15 @@ var init_cli_action_bridge = __esm({
     init_canonical_daemon();
     init_canonical_daemon_bootstrap();
     init_pane_source_credentials();
-    FailureEnvelopeZ = z102.object({
-      ok: z102.literal(false),
-      error: z102.object({
-        code: z102.string(),
-        message: z102.string(),
-        details: z102.unknown().optional()
+    FailureEnvelopeZ = z101.object({
+      ok: z101.literal(false),
+      error: z101.object({
+        code: z101.string(),
+        message: z101.string(),
+        details: z101.unknown().optional()
       })
     });
-    GuardRefusalZ = z102.object({ error: z102.string().min(1) });
+    GuardRefusalZ = z101.object({ error: z101.string().min(1) });
     RETRY_SAFE_OWNER_ACTIONS = /* @__PURE__ */ new Set([
       "workspace.pane.create",
       "workspace.open",
@@ -28968,12 +28903,12 @@ var init_respawn_pane_held = __esm({
 // packages/daemon/src/control/lifecycle.ts
 import { execFile as execFile6 } from "node:child_process";
 function tmuxRun(args) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     execFile6(
       "tmux",
       runtimeTmuxArgs(args),
       { env: sanitizeTmuxClientEnvironment(runtimeTmuxEnvironment()) },
-      (err, stdout) => err ? reject4(err) : resolve48(stdout.trimEnd())
+      (err, stdout) => err ? reject(err) : resolve48(stdout.trimEnd())
     );
   });
 }
@@ -29028,8 +28963,8 @@ async function clearAgentAuthority(paneId) {
 }
 function paneStartAndPath(paneId) {
   return tmuxRun(["display", "-p", "-t", paneId, "#{pane_start_command}	#{pane_current_path}"]).then((out) => {
-    const [start3 = "", path2 = ""] = out.split("	");
-    return { start: start3, path: path2 };
+    const [start2 = "", path = ""] = out.split("	");
+    return { start: start2, path };
   }).catch(() => null);
 }
 async function stopAgent(paneId) {
@@ -29171,16 +29106,16 @@ import { dirname as dirname30 } from "node:path";
 function defaultControlSocketPath() {
   return runtimeOwnedPath(resolveRuntimeNamespace().controlSocketPath);
 }
-async function claimSocketPath(path2) {
-  if (!existsSync26(path2)) return;
-  if (!statSync12(path2).isSocket()) {
+async function claimSocketPath(path) {
+  if (!existsSync26(path)) return;
+  if (!statSync12(path).isSocket()) {
     throw new IdeError(
-      `${path2} exists and is not a socket \u2014 refusing to remove it. Pass a different --socket path.`,
+      `${path} exists and is not a socket \u2014 refusing to remove it. Pass a different --socket path.`,
       { code: "USAGE", exitCode: 1 }
     );
   }
   const alive = await new Promise((resolve48) => {
-    const probe = connect(path2);
+    const probe = connect(path);
     const done = (result2) => {
       probe.destroy();
       resolve48(result2);
@@ -29190,12 +29125,12 @@ async function claimSocketPath(path2) {
     probe.setTimeout(500, () => done(false));
   });
   if (alive) {
-    throw new IdeError(`another server is already listening on ${path2}`, {
+    throw new IdeError(`another server is already listening on ${path}`, {
       code: "USAGE",
       exitCode: 1
     });
   }
-  unlinkSync5(path2);
+  unlinkSync5(path);
 }
 async function startControlServer(opts = {}) {
   const socketPath = opts.socketPath ?? defaultControlSocketPath();
@@ -29265,10 +29200,10 @@ async function startControlServer(opts = {}) {
     conn.on("error", () => {
     });
   });
-  await new Promise((resolve48, reject4) => {
+  await new Promise((resolve48, reject) => {
     server.once("error", (err) => {
       if ((err.code === "EINVAL" || err.code === "ENAMETOOLONG") && socketPath.length > 100) {
-        reject4(
+        reject(
           new IdeError(
             `socket path is too long for a Unix socket (${socketPath.length} chars; the OS caps it around 104): ${socketPath}
 Pass a shorter path: tmux-ide serve --socket /tmp/tmux-ide-control.sock`,
@@ -29277,7 +29212,7 @@ Pass a shorter path: tmux-ide serve --socket /tmp/tmux-ide-control.sock`,
         );
         return;
       }
-      reject4(err);
+      reject(err);
     });
     server.listen(socketPath, () => {
       server.removeAllListeners("error");
@@ -29327,12 +29262,12 @@ __export(client_exports, {
 });
 import { connect as connect2 } from "node:net";
 function connectControl(opts = {}) {
-  const path2 = opts.socketPath ?? defaultControlSocketPath();
-  return new Promise((resolve48, reject4) => {
-    const socket = connect2(path2);
-    socket.once("error", reject4);
+  const path = opts.socketPath ?? defaultControlSocketPath();
+  return new Promise((resolve48, reject) => {
+    const socket = connect2(path);
+    socket.once("error", reject);
     socket.once("connect", () => {
-      socket.removeListener("error", reject4);
+      socket.removeListener("error", reject);
       resolve48(wrap(socket));
     });
   });
@@ -29374,8 +29309,8 @@ function wrap(socket) {
     }
   });
   const teardown = () => {
-    for (const { reject: reject4 } of pending.values()) {
-      reject4(new ControlRequestError("disconnected", "control socket closed"));
+    for (const { reject } of pending.values()) {
+      reject(new ControlRequestError("disconnected", "control socket closed"));
     }
     pending.clear();
     markDone();
@@ -29385,12 +29320,12 @@ function wrap(socket) {
   });
   const request3 = (verb, params) => {
     const id2 = nextId++;
-    return new Promise((resolve48, reject4) => {
+    return new Promise((resolve48, reject) => {
       if (socket.destroyed) {
-        reject4(new ControlRequestError("disconnected", "control socket closed"));
+        reject(new ControlRequestError("disconnected", "control socket closed"));
         return;
       }
-      pending.set(id2, { resolve: resolve48, reject: reject4 });
+      pending.set(id2, { resolve: resolve48, reject });
       socket.write(encodeFrame({ v: CONTROL_PROTOCOL_VERSION, id: id2, verb, params }));
     });
   };
@@ -29447,25 +29382,25 @@ function normalizeSettings(value) {
   return { ...value, remoteAccess: { enabled, token: token2 } };
 }
 function readAppSettings() {
-  const path2 = appSettingsPath();
-  if (!existsSync27(path2)) return structuredClone(DEFAULT_SETTINGS);
+  const path = appSettingsPath();
+  if (!existsSync27(path)) return structuredClone(DEFAULT_SETTINGS);
   try {
-    return normalizeSettings(JSON.parse(readFileSync26(path2, "utf-8")));
+    return normalizeSettings(JSON.parse(readFileSync26(path, "utf-8")));
   } catch {
     return structuredClone(DEFAULT_SETTINGS);
   }
 }
 function writeAppSettings(next) {
-  let path2 = appSettingsPath();
-  if (existsSync27(path2)) path2 = realpathSync15(path2);
-  mkdirSync23(dirname31(path2), { recursive: true });
-  const tmp = `${path2}.${process.pid}.${Date.now()}.tmp`;
+  let path = appSettingsPath();
+  if (existsSync27(path)) path = realpathSync15(path);
+  mkdirSync23(dirname31(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync19(tmp, `${JSON.stringify(normalizeSettings(next), null, 2)}
 `, {
     encoding: "utf-8",
     mode: 384
   });
-  renameSync14(tmp, path2);
+  renameSync14(tmp, path);
 }
 var DEFAULT_SETTINGS;
 var init_app_settings = __esm({
@@ -29781,15 +29716,15 @@ function shownNoticePath() {
 }
 function queueNotice() {
   if (existsSync28(shownNoticePath())) return;
-  const path2 = pendingNoticePath();
-  mkdirSync24(dirname32(path2), { recursive: true });
-  writeFileSync20(path2, "");
+  const path = pendingNoticePath();
+  mkdirSync24(dirname32(path), { recursive: true });
+  writeFileSync20(path, "");
 }
 function warnIfSettingsUnreadable() {
-  const path2 = appSettingsPath();
+  const path = appSettingsPath();
   let reason3 = "not valid JSON";
   try {
-    const content = readFileSync27(path2, "utf-8");
+    const content = readFileSync27(path, "utf-8");
     try {
       JSON.parse(content);
       return;
@@ -29803,7 +29738,7 @@ function warnIfSettingsUnreadable() {
   logger.warn(
     "remote-access",
     "the settings file can't be read, so an old remote-access token in it stays on disk; it no longer works, repair or delete the file",
-    { path: path2, reason: reason3 }
+    { path, reason: reason3 }
   );
 }
 function processMayExist(pid) {
@@ -29820,17 +29755,17 @@ function removeAbandonedSettingsCopies() {
   for (const name of readdirSync7(dir)) {
     const pid = SETTINGS_TEMP_FILE.exec(name)?.[1];
     if (pid === void 0) continue;
-    const path2 = join34(dir, name);
+    const path = join34(dir, name);
     try {
-      const stat3 = lstatSync12(path2);
+      const stat3 = lstatSync12(path);
       if (!stat3.isFile() || stat3.uid !== process.getuid?.()) continue;
       const recent = Date.now() - stat3.mtimeMs < SETTINGS_WRITE_MAX_MS;
       if (recent && processMayExist(Number(pid))) continue;
-      unlinkSync6(path2);
+      unlinkSync6(path);
     } catch (error) {
       if (error.code === "ENOENT") continue;
       logger.warn("remote-access", "could not remove an abandoned copy of the settings", {
-        path: path2,
+        path,
         error: String(error)
       });
     }
@@ -29922,10 +29857,10 @@ function cleanManagerEnvironment(source = process.env) {
     )
   );
 }
-function readPrivateDevelopmentFile(path2) {
+function readPrivateDevelopmentFile(path) {
   let fd;
   try {
-    fd = openSync8(path2, constants11.O_RDONLY | constants11.O_NOFOLLOW | constants11.O_NONBLOCK);
+    fd = openSync8(path, constants11.O_RDONLY | constants11.O_NOFOLLOW | constants11.O_NONBLOCK);
     const stat3 = fstatSync6(fd);
     if (!stat3.isFile() || stat3.size > 65536 || stat3.uid !== process.getuid?.() || (stat3.mode & 63) !== 0 || stat3.nlink !== 1)
       throw new Error("Unsafe development ownership record");
@@ -29937,15 +29872,15 @@ function readPrivateDevelopmentFile(path2) {
     if (fd !== void 0) closeSync8(fd);
   }
 }
-function readPrivateDevelopmentRecord(path2) {
-  const file = readPrivateDevelopmentFile(path2);
+function readPrivateDevelopmentRecord(path) {
+  const file = readPrivateDevelopmentFile(path);
   return file === null ? null : JSON.parse(file.bytes.toString("utf8"));
 }
-function writeDevelopmentRecord(path2, value) {
-  const temp = `${path2}.${randomUUID11()}.tmp`;
+function writeDevelopmentRecord(path, value) {
+  const temp = `${path}.${randomUUID11()}.tmp`;
   try {
     writeFileSync21(temp, JSON.stringify(value), { flag: "wx", mode: 384 });
-    renameSync16(temp, path2);
+    renameSync16(temp, path);
   } finally {
     rmSync4(temp, { force: true });
   }
@@ -30015,9 +29950,9 @@ async function developmentWorktreeIdentity(instance) {
       maxBuffer: 8192
     }
   );
-  const path2 = realpathSync16(stdout.trim());
-  const git = lstatSync13(path2);
-  return { tree: { dev: tree.dev, ino: tree.ino }, git: { path: path2, dev: git.dev, ino: git.ino } };
+  const path = realpathSync16(stdout.trim());
+  const git = lstatSync13(path);
+  return { tree: { dev: tree.dev, ino: tree.ino }, git: { path, dev: git.dev, ino: git.ino } };
 }
 async function readDevelopmentIdentity(instance, options = {}) {
   const record3 = readPrivateDevelopmentRecord(join35(instance.root, "instance.json")) ?? (options.allowReset ? readPrivateDevelopmentRecord(join35(instance.root, "reset.json")) : null);
@@ -30128,11 +30063,11 @@ var init_development_suspension = __esm({
 
 // packages/daemon/src/lib/development-log.ts
 import { close, closeSync as closeSync9, constants as constants12, fstatSync as fstatSync7, ftruncate, openSync as openSync9, write as write2 } from "node:fs";
-function createBoundedDevelopmentLog(path2, options = {}) {
+function createBoundedDevelopmentLog(path, options = {}) {
   const limit = options.limitBytes ?? 1024 * 1024;
   const capacity = options.queueBytes ?? 64 * 1024;
   const fd = openSync9(
-    path2,
+    path,
     constants12.O_CREAT | constants12.O_APPEND | constants12.O_WRONLY | constants12.O_NOFOLLOW | constants12.O_NONBLOCK,
     384
   );
@@ -30149,7 +30084,7 @@ function createBoundedDevelopmentLog(path2, options = {}) {
   let flight = null;
   const queue = [];
   const append = options.write ?? ((fd2, data) => new Promise(
-    (resolve48, reject4) => write2(fd2, data, (error, written) => error ? reject4(error) : resolve48(written))
+    (resolve48, reject) => write2(fd2, data, (error, written) => error ? reject(error) : resolve48(written))
   ));
   const drain = async () => {
     try {
@@ -30157,7 +30092,7 @@ function createBoundedDevelopmentLog(path2, options = {}) {
         const data = queue[0];
         if (size2 + data.length > limit) {
           await new Promise(
-            (resolve48, reject4) => ftruncate(fd, 0, (error) => error ? reject4(error) : resolve48())
+            (resolve48, reject) => ftruncate(fd, 0, (error) => error ? reject(error) : resolve48())
           );
           size2 = 0;
         }
@@ -30303,8 +30238,8 @@ var init_chat_option = __esm({
 
 // packages/daemon/src/terminal/protocol/reader-option.ts
 import { basename as basename11, isAbsolute as isAbsolute14 } from "node:path";
-function isMarkdownPath(path2) {
-  const name = basename11(path2);
+function isMarkdownPath(path) {
+  const name = basename11(path);
   return MARKDOWN.test(name) && !/^\.(?:md|markdown)$/iu.test(name);
 }
 function readerOption(value, panePid, alive = processAlive2) {
@@ -30318,16 +30253,16 @@ function readerOption(value, panePid, alive = processAlive2) {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
   const record3 = parsed;
   if (Object.keys(record3).sort().join(",") !== "path,pid,version") return null;
-  const { version, pid, path: path2 } = record3;
+  const { version, pid, path } = record3;
   if (version !== 1 || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0)
     return null;
   if (!/^[1-9][0-9]*$/u.test(panePid) || String(pid) !== panePid) return null;
-  if (typeof path2 !== "string" || path2.length > 4096 || !isAbsolute14(path2) || hasControlCharacter(path2) || !isMarkdownPath(path2))
+  if (typeof path !== "string" || path.length > 4096 || !isAbsolute14(path) || hasControlCharacter(path) || !isMarkdownPath(path))
     return null;
-  const name = basename11(path2);
+  const name = basename11(path);
   if (name.length > 255) return null;
   if (!alive(pid)) return null;
-  return { name, path: path2, pid };
+  return { name, path, pid };
 }
 function processAlive2(pid) {
   try {
@@ -30678,16 +30613,16 @@ function missingError(error) {
   const code2 = error?.code;
   return code2 === "ENOENT" || code2 === "ENOTDIR" || code2 === "ELOOP" || code2 === "EISDIR";
 }
-function realpathOrNull(path2) {
+function realpathOrNull(path) {
   try {
-    return realpathSync17(path2);
+    return realpathSync17(path);
   } catch (error) {
     if (missingError(error)) return null;
     throw error;
   }
 }
-function isInside3(root, path2) {
-  const rel = relative8(root, path2);
+function isInside3(root, path) {
+  const rel = relative8(root, path);
   return rel === "" || !isAbsolute15(rel) && rel !== ".." && !rel.startsWith(`..${sep10}`);
 }
 function gitRoot(directory2) {
@@ -30756,9 +30691,9 @@ function page(opened, limit, have, request3, seams) {
     return { state: "changed" };
   return { state: "ok", revision, size: size2, offset: offset2, chunk: bytes2.toString("base64") };
 }
-function readReaderPage(path2, have, request3, seams = NO_SEAMS) {
+function readReaderPage(path, have, request3, seams = NO_SEAMS) {
   for (let attempt = 0; ; attempt++) {
-    const real = realpathOrNull(path2);
+    const real = realpathOrNull(path);
     if (!real || !isMarkdownPath(real)) return { state: "missing" };
     const opened = openRegular(real, seams);
     if (!opened || opened === "swapped") {
@@ -30787,8 +30722,8 @@ function localImageReference(src) {
     return null;
   return decoded;
 }
-function imageMime(path2) {
-  return IMAGE_MIME[extname2(path2).toLowerCase()] ?? null;
+function imageMime(path) {
+  return IMAGE_MIME[extname2(path).toLowerCase()] ?? null;
 }
 function readReaderAssetPage(markdown, src, request3, seams = NO_SEAMS) {
   const reference = localImageReference(src);
@@ -30947,7 +30882,7 @@ import { randomUUID as randomUUID12 } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { isAbsolute as isAbsolute16 } from "node:path";
 import { connect as connect3 } from "node:net";
-import { z as z103 } from "zod";
+import { z as z102 } from "zod";
 async function nativeBrowserRpc(endpoint, command4, signal) {
   const target2 = NativeBrowserEndpointSchema.parse(endpoint);
   const payload = command4 ? NativeBrowserCommandSchemaZ.parse(command4) : null;
@@ -30969,7 +30904,7 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
     cmd: payload ? "native/1/command" : "native/1/state",
     ...payload ? { payload } : {}
   }) + "\n";
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     const socket = connect3(target2.socket);
     let finished = false;
     let size2 = 0;
@@ -30980,7 +30915,7 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       socket.destroy();
-      if (error) reject4(error);
+      if (error) reject(error);
       else resolve48(state);
     };
     const abort = () => finish(new NativeBrowserUnavailable());
@@ -31025,27 +30960,27 @@ var init_native_browser_rpc = __esm({
   "packages/daemon/src/lib/native-browser-rpc.ts"() {
     "use strict";
     init_src2();
-    NativeBrowserEndpointSchema = z103.object({
-      version: z103.literal(1),
-      pid: z103.number().int().positive(),
-      instance: z103.uuid(),
-      pane: z103.string().regex(/^%[0-9]+$/u).max(32),
-      socket: z103.string().min(1).max(1024).refine(isAbsolute16)
+    NativeBrowserEndpointSchema = z102.object({
+      version: z102.literal(1),
+      pid: z102.number().int().positive(),
+      instance: z102.uuid(),
+      pane: z102.string().regex(/^%[0-9]+$/u).max(32),
+      socket: z102.string().min(1).max(1024).refine(isAbsolute16)
     }).strict();
     NativeBrowserUnavailable = class extends Error {
       constructor() {
         super("Native browser controls are unavailable");
       }
     };
-    responseSchema = z103.discriminatedUnion("ok", [
-      z103.object({ id: z103.string(), ok: z103.literal(true), data: NativeBrowserStateSchemaZ.nullable() }).strict(),
-      z103.object({ id: z103.string(), ok: z103.literal(false), error: z103.string().max(4096) }).strict()
+    responseSchema = z102.discriminatedUnion("ok", [
+      z102.object({ id: z102.string(), ok: z102.literal(true), data: NativeBrowserStateSchemaZ.nullable() }).strict(),
+      z102.object({ id: z102.string(), ok: z102.literal(false), error: z102.string().max(4096) }).strict()
     ]);
   }
 });
 
 // packages/daemon/src/lib/tmux-native-browser.ts
-import { z as z104 } from "zod";
+import { z as z103 } from "zod";
 function createNativeBrowserResolver(options) {
   let readers = 0;
   return async (input, cancellation) => {
@@ -31117,7 +31052,7 @@ var init_tmux_native_browser = __esm({
     init_src2();
     init_session_descriptor_discovery();
     init_native_browser_rpc();
-    NativeBrowserRequestSchema = z104.object({
+    NativeBrowserRequestSchema = z103.object({
       target: PaneEditorContextTargetSchemaZ,
       command: NativeBrowserCommandSchemaZ.nullable()
     }).strict();
@@ -31126,9 +31061,9 @@ var init_tmux_native_browser = __esm({
 
 // packages/daemon/src/lib/native-surface-context.ts
 import { isAbsolute as isAbsolute17 } from "node:path";
-import { z as z105 } from "zod";
+import { z as z104 } from "zod";
 function createNativeSurfaceContextResolver(options) {
-  const generation = z105.uuid().parse(options.generation);
+  const generation = z104.uuid().parse(options.generation);
   return async (input, cancellation) => {
     const target2 = NativeSurfaceLocationSchema.parse(input);
     const signal = AbortSignal.any([
@@ -31204,11 +31139,11 @@ var init_native_surface_context = __esm({
   "packages/daemon/src/lib/native-surface-context.ts"() {
     "use strict";
     init_src2();
-    NativeSurfaceLocationSchema = z105.object({
-      socketPath: z105.string().min(1).max(4096).refine((p) => isAbsolute17(p) && !/[\0\r\n\t]/u.test(p)),
-      serverPid: z105.string().max(16).regex(/^[1-9][0-9]*$/u),
-      sessionId: z105.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u),
-      runtimePaneId: z105.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u)
+    NativeSurfaceLocationSchema = z104.object({
+      socketPath: z104.string().min(1).max(4096).refine((p) => isAbsolute17(p) && !/[\0\r\n\t]/u.test(p)),
+      serverPid: z104.string().max(16).regex(/^[1-9][0-9]*$/u),
+      sessionId: z104.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u),
+      runtimePaneId: z104.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u)
     }).strict();
   }
 });
@@ -31765,15 +31700,15 @@ function validSplitTree(tree) {
   };
   return visit(tree);
 }
-function locateSplit(tree, path2) {
+function locateSplit(tree, path) {
   let node = tree;
   let parent;
-  for (const index of path2) {
+  for (const index of path) {
     if (node.kind !== "split" || !node.children[index]) return null;
     parent = node;
     node = node.children[index];
   }
-  return parent && path2.at(-1) < parent.children.length - 1 ? { parent, node } : null;
+  return parent && path.at(-1) < parent.children.length - 1 ? { parent, node } : null;
 }
 function splitEdge(node, axis) {
   return axis === "cols" ? node.left + node.width : node.top + node.height;
@@ -32380,7 +32315,7 @@ function createPaneTmux(options) {
       if (number === null) return new PaneCommandRefused("state-changed");
       return new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
     };
-    const start3 = `list-panes -t ${paneId} -f '#{==:#{pane_id},${paneId}}' -F ${begun.trimEnd()}`;
+    const start2 = `list-panes -t ${paneId} -f '#{==:#{pane_id},${paneId}}' -F ${begun.trimEnd()}`;
     let output;
     try {
       signal?.throwIfAborted();
@@ -32388,7 +32323,7 @@ function createPaneTmux(options) {
         [
           ...buffer ? ["load-buffer", "-b", buffer.name, "-", ";"] : [],
           ...["if-shell", "-F", "-t", target2, all(checks.length > 0 ? checks : ["1"])],
-          types ? `${start3} ; ${command4}` : command4,
+          types ? `${start2} ; ${command4}` : command4,
           `display-message -p -t ${tmuxWord(target2)} '${refusal3} ${seen}'` + (buffer ? ` ; delete-buffer -b ${tmuxWord(buffer.name)}` : "")
         ],
         signal,
@@ -32604,7 +32539,7 @@ var init_tmux_interaction_retention = __esm({
 
 // packages/daemon/src/lib/tmux-external-interaction-observer.ts
 import { execFile as execFile8 } from "node:child_process";
-import { z as z106 } from "zod";
+import { z as z105 } from "zod";
 function processIsAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -32649,7 +32584,7 @@ function defaultWaiter(authority2, bufferName) {
 }
 function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCKING_CLIENT_KILL_GRACE_MS) {
   if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     let settled = false;
     let failure4 = null;
     let escalation = null;
@@ -32671,7 +32606,7 @@ function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCK
       if (escalation) clearTimeout(escalation);
       signal.removeEventListener("abort", cancel);
       if (!failure4 || signal.aborted) resolve48();
-      else reject4(failure4);
+      else reject(failure4);
     };
     const cancel = () => {
       if (escalation) return;
@@ -33162,7 +33097,7 @@ var init_tmux_external_interaction_observer = __esm({
         }
         const ownPrefix = `${this.#daemonInstanceId}:`;
         const authoredOperationId = record3.operationMarker?.startsWith(ownPrefix) ? record3.operationMarker.slice(ownPrefix.length) : null;
-        const operationId = z106.uuid().safeParse(authoredOperationId);
+        const operationId = z105.uuid().safeParse(authoredOperationId);
         if (this.#resolveCapturedTarget) {
           const target2 = record3.capturedTarget ? this.#resolveCapturedTarget(record3.capturedTarget) : null;
           if (!target2) {
@@ -33663,8 +33598,8 @@ function answeredOutput(failure4) {
 function tmuxFormatLiteral2(value) {
   return value.replaceAll("#", "##");
 }
-function canonicalProjectDir2(path2) {
-  const canonical = realpathSync18(path2);
+function canonicalProjectDir2(path) {
+  const canonical = realpathSync18(path);
   if (!statSync14(canonical).isDirectory()) throw new Error("project root is not a directory");
   return canonical;
 }
@@ -33840,11 +33775,11 @@ var init_workspace_multiplexer_verbs = __esm({
             return null;
           }
         };
-        const record3 = (operation, start3) => {
+        const record3 = (operation, start2) => {
           const end2 = now();
-          if (start3 !== null && end2 !== null) {
+          if (start2 !== null && end2 !== null) {
             try {
-              timing?.record(operation, start3, end2);
+              timing?.record(operation, start2, end2);
             } catch {
             }
           }
@@ -33963,9 +33898,9 @@ var init_workspace_multiplexer_verbs = __esm({
           });
         }
         control.authorize?.();
-        let start3 = Math.max(0, bytes2.byteLength - SESSION_RUNTIME_PANE_READ_MAX_BYTES);
-        while (start3 < bytes2.byteLength && (bytes2[start3] & 192) === 128) start3++;
-        const text2 = bytes2.subarray(start3).toString("utf8");
+        let start2 = Math.max(0, bytes2.byteLength - SESSION_RUNTIME_PANE_READ_MAX_BYTES);
+        while (start2 < bytes2.byteLength && (bytes2[start2] & 192) === 128) start2++;
+        const text2 = bytes2.subarray(start2).toString("utf8");
         return SessionRuntimePaneReadResultSchemaZ.parse({
           verb: "workspace.pane.read",
           operationId,
@@ -33975,9 +33910,9 @@ var init_workspace_multiplexer_verbs = __esm({
           format: "ansi",
           availability: "available",
           text: text2,
-          byteCount: bytes2.byteLength - start3,
+          byteCount: bytes2.byteLength - start2,
           capturedByteCount: bytes2.byteLength,
-          truncated: start3 > 0
+          truncated: start2 > 0
         });
       }
       dispose() {
@@ -34024,16 +33959,16 @@ var init_workspace_multiplexer_verbs = __esm({
        */
       adoptSessionPaneInventory(sessionName, rows) {
         if (this.#disposed || !boundedCacheIdentity(sessionName)) return false;
-        const refuse2 = () => {
+        const refuse = () => {
           this.#paneIdentityCache.delete(sessionName);
           return false;
         };
-        if (rows.length === 0 || rows.length > 512) return refuse2();
+        if (rows.length === 0 || rows.length > 512) return refuse();
         const identities = /* @__PURE__ */ new Map();
         const runtimePaneIds = /* @__PURE__ */ new Set();
         for (const row of rows) {
           if (row.sessionName !== sessionName || typeof row.semanticPaneId !== "string" || !boundedCacheIdentity(row.semanticPaneId) || !/^%(0|[1-9][0-9]*)$/u.test(row.runtimePaneId) || !/^@(0|[1-9][0-9]*)$/u.test(row.windowId) || identities.has(row.semanticPaneId) || runtimePaneIds.has(row.runtimePaneId))
-            return refuse2();
+            return refuse();
           identities.set(
             row.semanticPaneId,
             Object.freeze({ paneId: row.runtimePaneId, windowId: row.windowId })
@@ -35073,13 +35008,13 @@ var init_canonical_split_mutation = __esm({
 });
 
 // packages/daemon/src/lib/native-operation-command.ts
-import { z as z107 } from "zod";
+import { z as z106 } from "zod";
 function supportsNativeSessionGuard(session) {
   return typeof session.name === "string" && session.name.length > 0 && !session.name.includes("\0") && Buffer.byteLength(session.name, "utf8") <= 4096 && /^\$(0|[1-9][0-9]*)$/u.test(session.id) && BigInt(session.id.slice(1)) <= 4294967295n && NativeJournalUint64SchemaZ.safeParse(session.created).success;
 }
 function nativeOperationWrapperArgs(operationId, commands3, serverEpoch, target2, session) {
-  z107.uuid().parse(operationId);
-  if (serverEpoch !== void 0) z107.uuid().parse(serverEpoch);
+  z106.uuid().parse(operationId);
+  if (serverEpoch !== void 0) z106.uuid().parse(serverEpoch);
   if (session && (!serverEpoch || !supportsNativeSessionGuard(session)))
     throw new Error("Invalid guarded native session identity");
   if (target2) {
@@ -35262,31 +35197,31 @@ function reachingLeaf(node, axis) {
   }
   return null;
 }
-function stockSplitTarget(tree, path2, axis) {
-  const located = locateSplit(tree, path2);
+function stockSplitTarget(tree, path, axis) {
+  const located = locateSplit(tree, path);
   if (!located || located.parent.axis !== axis) return null;
   const leading = reachingLeaf(located.node, axis);
   if (leading) return leading;
-  const index = path2.at(-1);
+  const index = path.at(-1);
   if (index + 1 !== located.parent.children.length - 1) return null;
   return reachingLeaf(located.parent.children[index + 1], axis);
 }
-function stockSplitRange(tree, path2, axis, sizes) {
-  const located = locateSplit(tree, path2);
+function stockSplitRange(tree, path, axis, sizes) {
+  const located = locateSplit(tree, path);
   if (!located) return null;
-  const after = located.parent.children[path2.at(-1) + 1];
+  const after = located.parent.children[path.at(-1) + 1];
   const low = start(located.node, axis) + minimum(located.node, axis, sizes, tree);
   const high = start(after, axis) + span(after, axis) - minimum(after, axis, sizes, tree) - 1;
   return { low, high };
 }
-function stockSplitMovable(tree, path2, axis, sizes) {
-  const range = stockSplitRange(tree, path2, axis, sizes);
-  return stockSplitTarget(tree, path2, axis) !== null && range !== null && range.high > range.low;
+function stockSplitMovable(tree, path, axis, sizes) {
+  const range = stockSplitRange(tree, path, axis, sizes);
+  return stockSplitTarget(tree, path, axis) !== null && range !== null && range.high > range.low;
 }
-function planStockSplitResize(tree, path2, axis, boundary2, sizes) {
-  const paneId = stockSplitTarget(tree, path2, axis);
-  const range = stockSplitRange(tree, path2, axis, sizes);
-  const located = locateSplit(tree, path2);
+function planStockSplitResize(tree, path, axis, boundary2, sizes) {
+  const paneId = stockSplitTarget(tree, path, axis);
+  const range = stockSplitRange(tree, path, axis, sizes);
+  const located = locateSplit(tree, path);
   if (!paneId || !range || !located || range.high < range.low) return null;
   const clamped = Math.min(range.high, Math.max(range.low, boundary2));
   return { paneId, boundary: clamped, delta: clamped - splitEdge(located.node, axis) };
@@ -35617,7 +35552,7 @@ var init_native_grid_capture = __esm({
 });
 
 // packages/daemon/src/terminal/mirror/native-atomic-snapshot.ts
-import { z as z108 } from "zod";
+import { z as z107 } from "zod";
 function validLimit(limit) {
   return Number.isSafeInteger(limit) && limit > 0 && limit <= NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES;
 }
@@ -35790,26 +35725,26 @@ var init_native_atomic_snapshot = __esm({
     NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024;
     NATIVE_ATOMIC_DUAL_MAX_RECORDS = 1e5;
     MAX_LINES = NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES / 64;
-    TargetSchema = z108.object({
-      serverEpoch: z108.uuid(),
-      paneId: z108.string().regex(/^%(0|[1-9][0-9]{0,9})$/u).refine((value) => Number(value.slice(1)) <= 4294967295),
+    TargetSchema = z107.object({
+      serverEpoch: z107.uuid(),
+      paneId: z107.string().regex(/^%(0|[1-9][0-9]{0,9})$/u).refine((value) => Number(value.slice(1)) <= 4294967295),
       paneBirthId: NativeJournalUint64SchemaZ.refine((value) => value !== "0")
     }).strict();
     MetadataSchema = TargetSchema.extend({
-      snapshotVersion: z108.literal(1),
-      cursor: z108.string().max(1024),
-      resumed: z108.literal(true)
+      snapshotVersion: z107.literal(1),
+      cursor: z107.string().max(1024),
+      resumed: z107.literal(true)
     }).strict();
     decimal = (value) => value !== void 0 && /^(0|[1-9][0-9]*)$/u.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
     DualMetadataSchema = MetadataSchema.extend({
-      snapshotVersion: z108.literal(2),
-      representation: z108.literal("dual")
+      snapshotVersion: z107.literal(2),
+      representation: z107.literal("dual")
     }).strict();
-    AnsiChunkSchema = z108.object({ ansiHex: z108.string().regex(/^(?:[0-9a-f]{2}){1,4096}$/u) }).strict();
-    AnsiEndSchema = z108.object({
-      ansiEnd: z108.literal(true),
-      bytes: z108.number().int().nonnegative().max(NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES / 2),
-      chunks: z108.number().int().nonnegative().max(NATIVE_ATOMIC_DUAL_MAX_RECORDS)
+    AnsiChunkSchema = z107.object({ ansiHex: z107.string().regex(/^(?:[0-9a-f]{2}){1,4096}$/u) }).strict();
+    AnsiEndSchema = z107.object({
+      ansiEnd: z107.literal(true),
+      bytes: z107.number().int().nonnegative().max(NATIVE_ATOMIC_SNAPSHOT_MAX_BYTES / 2),
+      chunks: z107.number().int().nonnegative().max(NATIVE_ATOMIC_DUAL_MAX_RECORDS)
     }).strict();
   }
 });
@@ -36110,10 +36045,10 @@ function fill(table2, entries, width) {
   let at = 0;
   for (const entry of entries.split(" ")) {
     const [distance, more = "0"] = entry.split("+");
-    const start3 = at + Number.parseInt(distance, 16);
-    at = start3 + Number.parseInt(more, 16);
-    if (start3 < TABLE_SIZE) table2.fill(width, start3, Math.min(at + 1, TABLE_SIZE));
-    else if (width === 0) highZero.push([start3, at]);
+    const start2 = at + Number.parseInt(distance, 16);
+    at = start2 + Number.parseInt(more, 16);
+    if (start2 < TABLE_SIZE) table2.fill(width, start2, Math.min(at + 1, TABLE_SIZE));
+    else if (width === 0) highZero.push([start2, at]);
   }
 }
 function guessTable() {
@@ -36126,7 +36061,7 @@ function guessTable() {
 }
 function guessedCellWidth(codepoint) {
   if (codepoint < TABLE_SIZE) return guessTable()[codepoint] & WIDTH;
-  return highZero.some(([start3, end2]) => codepoint >= start3 && codepoint <= end2) ? 0 : 1;
+  return highZero.some(([start2, end2]) => codepoint >= start2 && codepoint <= end2) ? 0 : 1;
 }
 var TABLE_SIZE, FIRST, WIDTH, KNOWN, BATCH, MAX_WAITING, MAX_BEYOND_TABLE, SELECTOR, SELECTOR_OPTION, guesses, highZero, GUESSED_CELL_WIDTHS, Reader, TmuxCellWidths;
 var init_tmux_cell_widths = __esm({
@@ -37739,12 +37674,12 @@ var init_session_channel = __esm({
           if (!listing && !resize) throw new Error("Invalid resize control command");
           const pinned2 = listing ? [...args.slice(0, 3), identity4.runtimeSessionId, ...args.slice(4)] : args;
           const command4 = pinned2.map((arg, index) => resize && index === 5 ? ";" : tmuxSingleQuote(arg)).join(" ");
-          const lines2 = listing ? await this.io.request(command4) : await new Promise((resolve48, reject4) => {
+          const lines2 = listing ? await this.io.request(command4) : await new Promise((resolve48, reject) => {
             this.io.commandListInline(
               command4,
               2,
               1,
-              (reply) => reply.ok ? resolve48(reply.lines) : reject4(new Error("Resize control command failed"))
+              (reply) => reply.ok ? resolve48(reply.lines) : reject(new Error("Resize control command failed"))
             );
           });
           assertCurrent();
@@ -37805,8 +37740,8 @@ var init_session_channel = __esm({
       }
       /** One guarded resize on this control connection, for a stock tmux server. */
       stockSplitCommand(command4) {
-        return new Promise((resolve48, reject4) => {
-          const onReply = (reply) => reply.ok ? resolve48(reply.lines) : reject4(new Error("Stock split command failed"));
+        return new Promise((resolve48, reject) => {
+          const onReply = (reply) => reply.ok ? resolve48(reply.lines) : reject(new Error("Stock split command failed"));
           const limits = { maxBytes: 16 * 1024, maxLines: 4 };
           if (this.io.commandListBoundedInline)
             this.io.commandListBoundedInline(command4, 3, 2, limits, onReply);
@@ -38375,7 +38310,7 @@ var init_session_channel = __esm({
           endRow,
           Math.max(1, Math.floor(NATIVE_HISTORY_PIECE_CELL_BUDGET / cols))
         );
-        const start3 = endRow - wanted - historySize;
+        const start2 = endRow - wanted - historySize;
         const end2 = endRow - 1 - historySize;
         this.input.flush();
         const outputOrdinal = this.outputOrdinals.get(runtimeId) ?? 0;
@@ -38384,7 +38319,7 @@ var init_session_channel = __esm({
         let marker = null;
         this.captureWithViewer(
           runtimeId,
-          ["-R", "-S", String(start3), "-E", String(end2)],
+          ["-R", "-S", String(start2), "-E", String(end2)],
           (value) => {
             marker = value;
           },
@@ -38425,22 +38360,22 @@ var init_session_channel = __esm({
           this.sendStreamCut(sub, rows, true, current);
           return true;
         }
-        const refuse2 = (unavailable) => {
+        const refuse = (unavailable) => {
           if (!sub.closed && !this.disposed)
             sub.onEvent({ type: "cut", cut: null, ...unavailable ? { unavailable: true } : {} });
         };
         if (this.recoveryNowMs() < this.textReads.blockedUntilMs) {
-          queueMicrotask(() => refuse2(true));
+          queueMicrotask(() => refuse(true));
           return true;
         }
         this.io.commandInline(
           `display-message -p -t ${runtimeId} "${CAPTURE_HOOK_FORMAT}"`,
           (reply) => {
-            if (!reply.ok || !current()) return refuse2(false);
+            if (!reply.ok || !current()) return refuse(false);
             if (!hookMayWait(reply.lines.join("\n")))
               return this.sendStreamCut(sub, rows, false, current);
             this.textReads.blockedUntilMs = this.recoveryNowMs() + HOOK_WAITS_MS;
-            refuse2(true);
+            refuse(true);
           }
         );
         return true;
@@ -40722,7 +40657,7 @@ var init_session_channel = __esm({
 
 // packages/daemon/src/terminal/mirror/window-split-authority.ts
 import { randomUUID as randomUUID17 } from "node:crypto";
-import { z as z109 } from "zod";
+import { z as z108 } from "zod";
 var MAX_RETAINED_WINDOWS, WindowSplitLayoutUnavailable, WindowSplitAuthority;
 var init_window_split_authority = __esm({
   "packages/daemon/src/terminal/mirror/window-split-authority.ts"() {
@@ -40748,7 +40683,7 @@ var init_window_split_authority = __esm({
       #disposed = false;
       #capture(window2) {
         if (this.#disposed) throw new WindowSplitLayoutUnavailable();
-        const serverEpoch = z109.uuid().parse(this.options.serverEpoch());
+        const serverEpoch = z108.uuid().parse(this.options.serverEpoch());
         const snapshot2 = structuredClone(this.options.describe(window2));
         if (snapshot2.semanticWindowId !== window2.expectedSemanticWindowId || !/^@(0|[1-9][0-9]{0,9})$/u.test(snapshot2.runtimeWindowId) || Number(snapshot2.runtimeWindowId.slice(1)) > 4294967295 || !supportsNativeSessionGuard({
           id: snapshot2.runtimeSessionId,
@@ -40771,7 +40706,7 @@ var init_window_split_authority = __esm({
         const paths = /* @__PURE__ */ new Map();
         const splits = [];
         let nativeSerializationBudget = 5;
-        const visit = (node, path2) => {
+        const visit = (node, path) => {
           nativeSerializationBudget += 21;
           if (node.kind === "leaf") {
             nativeSerializationBudget += node.id.length - 1;
@@ -40787,7 +40722,7 @@ var init_window_split_authority = __esm({
             return;
           }
           node.children.forEach((child, index) => {
-            const childPath = [...path2, index];
+            const childPath = [...path, index];
             if (index < node.children.length - 1 && (!this.options.stock || stockSplitMovable(tree, childPath, node.axis, {
               borderStatus: snapshot2.paneBorderStatus ?? "off",
               scrollbar: 0
@@ -40846,7 +40781,7 @@ var init_window_split_authority = __esm({
         const target2 = WindowSplitResizeTargetSchemaZ.parse(rawTarget);
         this.resolve(target2);
         const original = this.#records.get(target2.window.linkId);
-        const path2 = original.paths.get(target2.splitId);
+        const path = original.paths.get(target2.splitId);
         return (postLayout) => {
           try {
             const current = this.#capture(target2.window);
@@ -40864,7 +40799,7 @@ var init_window_split_authority = __esm({
               const canonical = this.#records.get(target2.window.linkId);
               if (canonical.identity !== expectedIdentity) return null;
               const splitId = [...canonical.paths].find(
-                ([, candidate]) => candidate.length === path2.length && candidate.every((part, index) => part === path2[index])
+                ([, candidate]) => candidate.length === path.length && candidate.every((part, index) => part === path[index])
               )?.[0];
               return splitId ? { resource: resource3, splitId } : null;
             }
@@ -40880,16 +40815,16 @@ var init_window_split_authority = __esm({
         try {
           if (!record3 || record3.resource.layoutId !== target2.layoutId || JSON.stringify(record3.resource.window) !== JSON.stringify(target2.window))
             throw new WindowSplitLayoutUnavailable();
-          const path2 = record3.paths.get(target2.splitId);
+          const path = record3.paths.get(target2.splitId);
           const split = record3.resource.splits.find((entry) => entry.splitId === target2.splitId);
-          if (!path2 || !split || this.#capture(target2.window).identity !== record3.identity)
+          if (!path || !split || this.#capture(target2.window).identity !== record3.identity)
             throw new WindowSplitLayoutUnavailable();
           const anchor = record3.snapshot.panes[0];
           const request3 = {
             sessionId: record3.snapshot.runtimeSessionId,
             windowId: record3.snapshot.runtimeWindowId,
             expectedLayout: record3.snapshot.rawLayout,
-            path: [...path2],
+            path: [...path],
             axis: split.axis,
             boundary: target2.boundary
           };
@@ -41062,7 +40997,7 @@ var init_local_image_store = __esm({
         });
       }
       async #write(digest3, data) {
-        const path2 = join38(this.directory, digest3);
+        const path = join38(this.directory, digest3);
         const temporary = join38(this.directory, `.pending-${randomUUID18()}`);
         const file = await open(
           temporary,
@@ -41078,28 +41013,28 @@ var init_local_image_store = __esm({
           const current = await lstat2(temporary);
           if (!same2(current, temporaryIdentity) || !current.isFile())
             throw new Error("Local image staging replaced");
-          await link(temporary, path2);
+          await link(temporary, path);
         } finally {
           await file.close();
           await this.#unlinkOwned(temporary, temporaryIdentity);
         }
-        const stat3 = await lstat2(path2);
+        const stat3 = await lstat2(path);
         if (!same2(stat3, temporaryIdentity) || !stat3.isFile() || stat3.size !== data.byteLength)
           throw new Error("Local image publication replaced");
-        return { path: path2, bytes: data.byteLength, identity: stat3 };
+        return { path, bytes: data.byteLength, identity: stat3 };
       }
-      async #unlinkOwned(path2, expected, immutable = false) {
+      async #unlinkOwned(path, expected, immutable = false) {
         await this.#checkDirectory();
         let stat3;
         try {
-          stat3 = await lstat2(path2);
+          stat3 = await lstat2(path);
         } catch (error) {
           if (error.code === "ENOENT") return;
           throw error;
         }
         if (!stat3.isFile() || !same2(stat3, expected) || immutable && (stat3.size !== expected.size || stat3.mode !== expected.mode || stat3.uid !== expected.uid || stat3.mtimeMs !== expected.mtimeMs || stat3.ctimeMs !== expected.ctimeMs))
           throw new Error("Local image cleanup refused replacement");
-        await unlink(path2);
+        await unlink(path);
       }
       async #collect() {
         const referenced = new Set([...this.#leases.values()].map((lease) => lease.digest));
@@ -41177,15 +41112,15 @@ import {
   unlink as unlink2
 } from "node:fs/promises";
 import { basename as basename14, join as join39 } from "node:path";
-import { z as z110 } from "zod";
-async function directory(path2, expected) {
-  const stat3 = await lstat3(path2);
+import { z as z109 } from "zod";
+async function directory(path, expected) {
+  const stat3 = await lstat3(path);
   if (!privateDir(stat3) || expected && !same3(stat3, expected))
     throw new Error("Local image owner directory replaced");
   return stat3;
 }
-async function readManifest(path2) {
-  const file = await open2(path2, constants15.O_RDONLY | constants15.O_NOFOLLOW);
+async function readManifest(path) {
+  const file = await open2(path, constants15.O_RDONLY | constants15.O_NOFOLLOW);
   try {
     const stat3 = await file.stat();
     if (!privateFile(stat3) || stat3.size > 256 * 1024)
@@ -41197,7 +41132,7 @@ async function readManifest(path2) {
       if (!read.bytesRead) throw new Error("Truncated local image manifest");
       offset2 += read.bytesRead;
     }
-    const current = await lstat3(path2);
+    const current = await lstat3(path);
     if (!same3(stat3, current) || current.size !== stat3.size || current.mtimeMs !== stat3.mtimeMs)
       throw new Error("Local image manifest replaced");
     const manifest = ManifestSchema.parse(JSON.parse(bytes2.toString("utf8")));
@@ -41211,15 +41146,15 @@ async function readManifest(path2) {
 async function cleanupLocalImageOwner(options) {
   const owner = OwnerSchema.parse(options.owner);
   const rootIdentity = await directory(options.root);
-  const path2 = join39(options.root, `local-images-${owner.generation}`);
+  const path = join39(options.root, `local-images-${owner.generation}`);
   let pathIdentity2;
   try {
-    pathIdentity2 = await directory(path2);
+    pathIdentity2 = await directory(path);
   } catch (error) {
     if (error.code === "ENOENT") return false;
     throw error;
   }
-  const manifestPath = join39(path2, "owner.json");
+  const manifestPath = join39(path, "owner.json");
   const { manifest, identity: manifestIdentity } = await readManifest(manifestPath);
   if (JSON.stringify(manifest.owner) !== JSON.stringify(owner) || !same3(manifest.directory, pathIdentity2))
     return false;
@@ -41231,8 +41166,8 @@ async function cleanupLocalImageOwner(options) {
     if (error.code !== "ESRCH") return false;
   }
   await directory(options.root, rootIdentity);
-  await directory(path2, pathIdentity2);
-  const storePath = join39(path2, manifest.store.name);
+  await directory(path, pathIdentity2);
+  const storePath = join39(path, manifest.store.name);
   let storePresent = true;
   try {
     await directory(storePath, manifest.store.identity);
@@ -41242,7 +41177,7 @@ async function cleanupLocalImageOwner(options) {
   }
   for (const entry of storePresent ? manifest.files : []) {
     await directory(options.root, rootIdentity);
-    await directory(path2, pathIdentity2);
+    await directory(path, pathIdentity2);
     await directory(storePath, manifest.store.identity);
     const file = join39(storePath, entry.name);
     let stat3;
@@ -41265,10 +41200,10 @@ async function cleanupLocalImageOwner(options) {
   const current = await readManifest(manifestPath);
   if (JSON.stringify(record2(current.identity)) !== JSON.stringify(record2(manifestIdentity)))
     return false;
-  if ((await readdir(path2)).some((name) => name !== "owner.json")) return false;
+  if ((await readdir(path)).some((name) => name !== "owner.json")) return false;
   await unlink2(manifestPath);
   try {
-    await rmdir2(path2);
+    await rmdir2(path);
   } catch (error) {
     if (error.code === "ENOTEMPTY") return false;
     throw error;
@@ -41280,25 +41215,25 @@ var init_local_image_owner = __esm({
   "packages/daemon/src/terminal/graphics/local-image-owner.ts"() {
     "use strict";
     init_local_image_store();
-    OwnerSchema = z110.object({
-      generation: z110.uuid(),
-      pid: z110.number().int().positive().max(2147483647),
-      startedAt: z110.iso.datetime()
+    OwnerSchema = z109.object({
+      generation: z109.uuid(),
+      pid: z109.number().int().positive().max(2147483647),
+      startedAt: z109.iso.datetime()
     }).strict();
-    FileSchema = z110.object({
-      dev: z110.number().nonnegative(),
-      ino: z110.number().nonnegative(),
-      mode: z110.number().int(),
-      size: z110.number().nonnegative(),
-      mtimeMs: z110.number(),
-      ctimeMs: z110.number()
+    FileSchema = z109.object({
+      dev: z109.number().nonnegative(),
+      ino: z109.number().nonnegative(),
+      mode: z109.number().int(),
+      size: z109.number().nonnegative(),
+      mtimeMs: z109.number(),
+      ctimeMs: z109.number()
     }).strict();
-    ManifestSchema = z110.object({
-      version: z110.literal(1),
+    ManifestSchema = z109.object({
+      version: z109.literal(1),
       owner: OwnerSchema,
       directory: FileSchema,
-      store: z110.object({ name: z110.string().regex(/^local-images-[A-Za-z0-9]+$/u), identity: FileSchema }).strict(),
-      files: z110.array(z110.object({ name: z110.string().regex(/^[a-f0-9]{64}$/u), identity: FileSchema }).strict()).max(512)
+      store: z109.object({ name: z109.string().regex(/^local-images-[A-Za-z0-9]+$/u), identity: FileSchema }).strict(),
+      files: z109.array(z109.object({ name: z109.string().regex(/^[a-f0-9]{64}$/u), identity: FileSchema }).strict()).max(512)
     }).strict();
     record2 = (s) => ({
       dev: s.dev,
@@ -41312,8 +41247,8 @@ var init_local_image_owner = __esm({
     privateDir = (s) => s.isDirectory() && s.uid === process.getuid?.() && (s.mode & 63) === 0;
     privateFile = (s) => s.isFile() && s.uid === process.getuid?.() && (s.mode & 63) === 0;
     LocalImageOwner = class _LocalImageOwner {
-      constructor(path2, identity4, store, root, rootIdentity, pathIdentity2, storeIdentity) {
-        this.path = path2;
+      constructor(path, identity4, store, root, rootIdentity, pathIdentity2, storeIdentity) {
+        this.path = path;
         this.identity = identity4;
         this.store = store;
         this.root = root;
@@ -41340,16 +41275,16 @@ var init_local_image_owner = __esm({
         const rootIdentity = await directory(options.root);
         const root = await realpath2(options.root);
         await directory(root, rootIdentity);
-        const path2 = join39(root, `local-images-${identity4.generation}`);
-        await mkdir(path2, { mode: 448 });
-        const pathIdentity2 = await directory(path2);
+        const path = join39(root, `local-images-${identity4.generation}`);
+        await mkdir(path, { mode: 448 });
+        const pathIdentity2 = await directory(path);
         const store = await LocalImageStore.create({
-          parent: path2,
+          parent: path,
           generation: identity4.generation,
           ...options.store
         });
         const owner = new _LocalImageOwner(
-          path2,
+          path,
           identity4,
           store,
           root,
@@ -41387,9 +41322,9 @@ var init_local_image_owner = __esm({
           files: files.map((f) => ({ name: basename14(f.path), identity: record2(f.identity) }))
         };
         const encoded = JSON.stringify(ManifestSchema.parse(manifest));
-        const path2 = join39(this.path, "owner.json");
+        const path = join39(this.path, "owner.json");
         if (this.#manifestIdentity) {
-          const current = await readManifest(path2);
+          const current = await readManifest(path);
           if (JSON.stringify(record2(current.identity)) !== JSON.stringify(record2(this.#manifestIdentity)))
             throw new Error("Local image manifest replaced");
           if (JSON.stringify(current.manifest) === encoded) return;
@@ -41407,12 +41342,12 @@ var init_local_image_owner = __esm({
           await this.#check();
           if (!same3(await lstat3(temporary), stat3))
             throw new Error("Local image manifest staging replaced");
-          if (this.#manifestIdentity) await rename(temporary, path2);
+          if (this.#manifestIdentity) await rename(temporary, path);
           else {
-            await link2(temporary, path2);
+            await link2(temporary, path);
             await unlink2(temporary);
           }
-          this.#manifestIdentity = await lstat3(path2);
+          this.#manifestIdentity = await lstat3(path);
           if (!same3(this.#manifestIdentity, stat3))
             throw new Error("Local image manifest publication replaced");
         } finally {
@@ -41420,18 +41355,18 @@ var init_local_image_owner = __esm({
           await this.#removeStaging(temporary, stat3);
         }
       }
-      async #removeStaging(path2, identity4) {
+      async #removeStaging(path, identity4) {
         await this.#check();
         let remaining;
         try {
-          remaining = await lstat3(path2);
+          remaining = await lstat3(path);
         } catch (error) {
           if (error.code === "ENOENT") return;
           throw error;
         }
         if (!remaining.isFile() || !same3(remaining, identity4))
           throw new Error("Local image manifest cleanup refused replacement");
-        await unlink2(path2);
+        await unlink2(path);
       }
       acquire(input) {
         const lease = this.store.acquire(input);
@@ -41466,11 +41401,11 @@ var init_local_image_owner = __esm({
         return this.#disposal ??= this.#serial(async () => {
           await this.#check();
           await this.store.dispose();
-          const path2 = join39(this.path, "owner.json");
-          const current = await readManifest(path2);
+          const path = join39(this.path, "owner.json");
+          const current = await readManifest(path);
           if (!this.#manifestIdentity || JSON.stringify(record2(current.identity)) !== JSON.stringify(record2(this.#manifestIdentity)))
             throw new Error("Local image manifest replaced");
-          await unlink2(path2);
+          await unlink2(path);
           await rmdir2(this.path);
         });
       }
@@ -41652,10 +41587,10 @@ var init_pane_source_discovery = __esm({
             if (counts.get(session) !== 1) this.#fingerprints.delete(session);
         });
         this.#tail = work.catch(() => void 0);
-        return new Promise((resolve48, reject4) => {
-          const abort = () => reject4(bounded5.reason);
+        return new Promise((resolve48, reject) => {
+          const abort = () => reject(bounded5.reason);
           if (bounded5.aborted) {
-            reject4(bounded5.reason);
+            reject(bounded5.reason);
             return;
           }
           bounded5.addEventListener("abort", abort, { once: true });
@@ -41666,7 +41601,7 @@ var init_pane_source_discovery = __esm({
             },
             (error) => {
               bounded5.removeEventListener("abort", abort);
-              reject4(error);
+              reject(error);
             }
           );
         });
@@ -43246,8 +43181,8 @@ var init_native_journal_control_connection = __esm({
         const abort = () => this.#fail("Native journal request cancelled");
         signal.addEventListener("abort", abort, { once: true });
         try {
-          return await new Promise((resolve48, reject4) => {
-            this.#pending = { flags, phase: "begin", maxLines, resolve: resolve48, reject: reject4 };
+          return await new Promise((resolve48, reject) => {
+            this.#pending = { flags, phase: "begin", maxLines, resolve: resolve48, reject };
             this.#armPhaseDeadline();
             try {
               write3();
@@ -43379,14 +43314,14 @@ function freezeMetadata2(value) {
   Object.freeze(value);
 }
 function delay(milliseconds, signal) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     if (signal.aborted) {
-      reject4(signal.reason);
+      reject(signal.reason);
       return;
     }
     const abort = () => {
       clearTimeout(timer);
-      reject4(signal.reason);
+      reject(signal.reason);
     };
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", abort);
@@ -45236,8 +45171,8 @@ var init_fleet_lifecycle_authority = __esm({
         } catch {
           throw new FleetLifecycleAuthorityError("agent_not_found", "Agent pane disappeared.");
         }
-        const [start3 = "", path2 = ""] = output.split("	");
-        return { start: start3, path: path2 };
+        const [start2 = "", path = ""] = output.split("	");
+        return { start: start2, path };
       }
       async #stopAgent(paneId) {
         this.#paneStartAndPath(paneId);
@@ -45419,7 +45354,7 @@ var init_once_per_turn = __esm({
 });
 
 // packages/daemon/src/lib/tmux-server-agent-admission.ts
-import { z as z111 } from "zod";
+import { z as z110 } from "zod";
 async function captureAgentAdmission(run, session, observed) {
   const scan = async () => {
     const raw = await run([
@@ -45479,15 +45414,15 @@ var init_tmux_server_agent_admission = __esm({
     "use strict";
     init_src2();
     init_application_shell2();
-    observedAgentSchema = z111.object({
-      observedPaneId: z111.string().min(1).max(512),
-      observedAgentId: z111.string().min(1).max(512)
+    observedAgentSchema = z110.object({
+      observedPaneId: z110.string().min(1).max(512),
+      observedAgentId: z110.string().min(1).max(512)
     }).strict();
   }
 });
 
 // packages/daemon/src/terminal/attachments/semantic-pane-catalog.ts
-import { z as z112 } from "zod";
+import { z as z111 } from "zod";
 function analyzeTrustedSemanticPaneCatalog(candidates) {
   const rows = [];
   let invalidRuntimeProof = false;
@@ -45536,18 +45471,18 @@ var init_semantic_pane_catalog = __esm({
   "packages/daemon/src/terminal/attachments/semantic-pane-catalog.ts"() {
     "use strict";
     init_src2();
-    RuntimeSessionIdSchemaZ = z112.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u);
-    RuntimeWindowIdSchemaZ = z112.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u);
-    RuntimePaneIdSchemaZ = z112.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u);
-    TrustedSemanticPaneSnapshotSchemaZ = z112.object({
+    RuntimeSessionIdSchemaZ = z111.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u);
+    RuntimeWindowIdSchemaZ = z111.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u);
+    RuntimePaneIdSchemaZ = z111.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u);
+    TrustedSemanticPaneSnapshotSchemaZ = z111.object({
       workspaceName: WorkspaceIdSchemaZ,
       semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ.nullable(),
       windowStamp: TerminalAttachmentSemanticWindowIdSchemaZ.nullable().optional(),
       sessionId: RuntimeSessionIdSchemaZ,
       windowId: RuntimeWindowIdSchemaZ,
       runtimePaneId: RuntimePaneIdSchemaZ,
-      windowPaneCount: z112.number().int().positive(),
-      sessionWindowCount: z112.number().int().positive()
+      windowPaneCount: z111.number().int().positive(),
+      sessionWindowCount: z111.number().int().positive()
     }).strict();
     SemanticPaneCatalogError = class extends Error {
       code;
@@ -45570,7 +45505,7 @@ var init_semantic_pane_catalog = __esm({
       }
       /** Resolves a pane set from one trusted discovery snapshot. */
       async resolveMany(targets) {
-        const parsedTargets = z112.array(TerminalAttachmentSemanticTargetSchemaZ).min(1).max(4096).parse(targets);
+        const parsedTargets = z111.array(TerminalAttachmentSemanticTargetSchemaZ).min(1).max(4096).parse(targets);
         const diagnosticTarget = parsedTargets[0];
         let discovered;
         try {
@@ -45960,8 +45895,8 @@ var init_workspace_promotion2 = __esm({
     VALID_SEMANTIC_PANE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
     RESERVED_DISCOVERED_PREFIX = "terminal.discovered.";
     DEFAULT_IO3 = {
-      canonicalProjectDir: async (path2) => {
-        const canonical = await realpath4(path2);
+      canonicalProjectDir: async (path) => {
+        const canonical = await realpath4(path);
         if (!(await stat2(canonical)).isDirectory()) {
           throw new Error("project root is not a directory");
         }
@@ -46741,9 +46676,9 @@ var init_workspace_state2 = __esm({
 
 // packages/daemon/src/lib/tmux-pane-editor-context.ts
 import { isAbsolute as isAbsolute21, resolve as resolve24 } from "node:path";
-import { z as z113 } from "zod";
+import { z as z112 } from "zod";
 function createPaneEditorContextResolver(options) {
-  const generation = z113.uuid().parse(options.generation);
+  const generation = z112.uuid().parse(options.generation);
   return async (input, cancellation) => {
     const target2 = PaneEditorContextTargetSchemaZ.parse(input);
     const signal = cancellation ? AbortSignal.any([cancellation, AbortSignal.timeout(5e3)]) : AbortSignal.timeout(5e3);
@@ -47390,23 +47325,23 @@ import {
 } from "node:fs";
 import { dirname as dirname36, join as join41 } from "node:path";
 import { createConnection } from "node:net";
-import { z as z114 } from "zod";
-function readTmuxServerRegistrations(path2) {
+import { z as z113 } from "zod";
+function readTmuxServerRegistrations(path) {
   try {
-    return FileSchema2.parse(JSON.parse(readFileSync30(path2, "utf8"))).servers;
+    return FileSchema2.parse(JSON.parse(readFileSync30(path, "utf8"))).servers;
   } catch (error) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
 }
-function writeTmuxServerRegistrations(path2, registrations) {
+function writeTmuxServerRegistrations(path, registrations) {
   const file = FileSchema2.parse({ version: 1, servers: registrations });
-  mkdirSync25(dirname36(path2), { recursive: true, mode: 448 });
-  const temporary = `${path2}.${randomUUID28()}.tmp`;
+  mkdirSync25(dirname36(path), { recursive: true, mode: 448 });
+  const temporary = `${path}.${randomUUID28()}.tmp`;
   try {
     writeFileSync22(temporary, `${JSON.stringify(file, null, 2)}
 `, { mode: 384, flag: "wx" });
-    renameSync17(temporary, path2);
+    renameSync17(temporary, path);
   } finally {
     try {
       unlinkSync7(temporary);
@@ -47454,9 +47389,9 @@ async function tmuxServerProcessReplaced(identity4, processes = tmuxServerProces
     return false;
   }
 }
-function unixSocketRefusesConnections(path2, timeoutMs = SOCKET_CONNECT_TIMEOUT_MS) {
+function unixSocketRefusesConnections(path, timeoutMs = SOCKET_CONNECT_TIMEOUT_MS) {
   return new Promise((resolve48) => {
-    const socket = createConnection({ path: path2 });
+    const socket = createConnection({ path });
     const settle = (refused3) => {
       socket.removeAllListeners();
       socket.on("error", () => void 0);
@@ -47541,9 +47476,9 @@ var init_tmux_server_registration = __esm({
     init_unix_socket_authority();
     init_tmux_server_owners();
     exec2 = promisify3(execFile10);
-    FileSchema2 = z114.object({
-      version: z114.literal(1),
-      servers: z114.array(TmuxServerRegistrationSchemaZ).max(MAX_TMUX_SERVER_OWNERS)
+    FileSchema2 = z113.object({
+      version: z113.literal(1),
+      servers: z113.array(TmuxServerRegistrationSchemaZ).max(MAX_TMUX_SERVER_OWNERS)
     }).strict().superRefine((file, ctx) => {
       if (new Set(file.servers.map((server) => server.serverId)).size !== file.servers.length)
         ctx.addIssue({ code: "custom", message: "Duplicate server registration" });
@@ -47602,26 +47537,26 @@ function acceptProjectStarts() {
 }
 async function stopProjectStarts() {
   accepting = false;
-  await Promise.all([...starting.values()].map((start3) => end(start3, "the daemon stopped")));
+  await Promise.all([...starting.values()].map((start2) => end(start2, "the daemon stopped")));
 }
 async function stopProjectStart(sessionName) {
   await Promise.allSettled(lookups);
-  const start3 = starting.get(sessionName);
-  if (!start3) return false;
-  await end(start3, "the project was stopped");
-  return !await start3.done;
+  const start2 = starting.get(sessionName);
+  if (!start2) return false;
+  await end(start2, "the project was stopped");
+  return !await start2.done;
 }
-async function end(start3, reason3) {
-  start3.stopped ??= reason3;
-  await start3.endProgram?.();
+async function end(start2, reason3) {
+  start2.stopped ??= reason3;
+  await start2.endProgram?.();
 }
 async function startOnce(dir, run) {
   const lookup2 = resolveProjectConfigContext(dir).then(({ sessionName }) => register(sessionName));
   lookups.add(lookup2);
-  const { start: start3, finish } = await lookup2.finally(() => lookups.delete(lookup2));
+  const { start: start2, finish } = await lookup2.finally(() => lookups.delete(lookup2));
   let started = false;
   try {
-    await run(start3);
+    await run(start2);
     started = true;
   } finally {
     finish(started);
@@ -47632,10 +47567,10 @@ function register(sessionName) {
     throw new IdeError(alreadyStarting(sessionName), { code: "PROJECT_STARTING" });
   let resolveDone = (_started) => void 0;
   const done = new Promise((resolve48) => resolveDone = resolve48);
-  const start3 = { sessionName, stopped: null, endProgram: null, done };
-  starting.set(sessionName, start3);
+  const start2 = { sessionName, stopped: null, endProgram: null, done };
+  starting.set(sessionName, start2);
   return {
-    start: start3,
+    start: start2,
     finish: (started) => {
       starting.delete(sessionName);
       resolveDone(started);
@@ -47654,18 +47589,18 @@ function openOutput(sessionName) {
   try {
     const directory2 = runtimeOwnedPath(join42(resolveRuntimeNamespace().registryDir, "project-logs"));
     mkdirSync26(directory2, { recursive: true, mode: 448 });
-    const path2 = join42(directory2, name);
-    closeSync11(openSync11(path2, "w", 384));
-    return { path: path2, fd: openSync11(path2, "a") };
+    const path = join42(directory2, name);
+    closeSync11(openSync11(path, "w", 384));
+    return { path, fd: openSync11(path, "a") };
   } catch {
     return null;
   }
 }
-function endOf(path2) {
-  if (!path2) return "";
+function endOf(path) {
+  if (!path) return "";
   let fd = null;
   try {
-    fd = openSync11(path2, "r");
+    fd = openSync11(path, "r");
     const { size: size2 } = fstatSync9(fd);
     const bytes2 = Buffer.alloc(Math.min(size2, OUTPUT_CHARS));
     const read = readSync5(fd, bytes2, 0, bytes2.length, size2 - bytes2.length);
@@ -47676,11 +47611,11 @@ function endOf(path2) {
     if (fd !== null) closeSync11(fd);
   }
 }
-function runProgram(start3, program, fail5) {
-  if (!accepting) start3.stopped ??= "the daemon stopped";
-  if (start3.stopped) return Promise.reject(fail5(start3.stopped, ""));
-  return new Promise((resolve48, reject4) => {
-    const written = openOutput(start3.sessionName);
+function runProgram(start2, program, fail5) {
+  if (!accepting) start2.stopped ??= "the daemon stopped";
+  if (start2.stopped) return Promise.reject(fail5(start2.stopped, ""));
+  return new Promise((resolve48, reject) => {
+    const written = openOutput(start2.sessionName);
     const output = written?.fd ?? "ignore";
     const child = spawn7(program.file, program.args, {
       cwd: program.cwd,
@@ -47712,17 +47647,17 @@ function runProgram(start3, program, fail5) {
       if (settled) return;
       settled = true;
       clearTimeout(limit);
-      start3.endProgram = null;
+      start2.endProgram = null;
       if (child.pid) groups.delete(child.pid);
       resolveExited();
-      if (error) reject4(error);
+      if (error) reject(error);
       else resolve48();
     };
-    start3.endProgram = stop3;
+    start2.endProgram = stop3;
     child.once("error", (error) => settle(fail5(error.message, "")));
     child.once("exit", (code2, name) => {
-      if (code2 === 0 && !start3.stopped && !tooLong) return settle(null);
-      const reason3 = start3.stopped ?? tooLong ?? (name ? `ended by ${name}` : `exit code ${code2}`);
+      if (code2 === 0 && !start2.stopped && !tooLong) return settle(null);
+      const reason3 = start2.stopped ?? tooLong ?? (name ? `ended by ${name}` : `exit code ${code2}`);
       settle(fail5(reason3, endOf(written?.path)));
     });
   });
@@ -47746,11 +47681,11 @@ var init_project_start = __esm({
     process.once("exit", () => {
       for (const group of groups) signalGroup(group, "SIGKILL");
     });
-    runProjectCommand = (dir, command4) => startOnce(dir, async (start3) => {
+    runProjectCommand = (dir, command4) => startOnce(dir, async (start2) => {
       const [file, ...args] = resolveCliCommand();
       args.push(command4 === "restart" ? "restart" : "start", "--json");
       await runProgram(
-        start3,
+        start2,
         { file, args, cwd: dir, limitMs: COMMAND_LIMIT_MS },
         (reason3, output) => new IdeError(withOutput(`tmux-ide could not ${command4} the project (${reason3})`, output), {
           code: "PROJECT_START_FAILED"
@@ -47766,7 +47701,7 @@ ${output.trim()}` : message2;
 
 // packages/daemon/src/terminal/session-runtime/runtime-observability.ts
 import { randomUUID as randomUUID29 } from "node:crypto";
-import { z as z115 } from "zod";
+import { z as z114 } from "zod";
 function createSessionRuntimeObservability(options = {}) {
   const capacity = options.capacity ?? 1024;
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > 65536)
@@ -47784,7 +47719,7 @@ function createSessionRuntimeObservability(options = {}) {
     nowMicros,
     beginTrace(scenario, authority2, traceId) {
       return Object.freeze({
-        traceId: z115.uuid().parse(traceId ?? createTraceId()),
+        traceId: z114.uuid().parse(traceId ?? createTraceId()),
         scenario,
         authority: authority2
       });
@@ -48966,12 +48901,12 @@ var init_control_channel = __esm({
           this.core.fail("control channel exited");
           this.noteExit(null);
         });
-        return new Promise((resolve48, reject4) => {
+        return new Promise((resolve48, reject) => {
           let timer;
           const settle = (error) => {
             if (timer) clearTimeout(timer);
             this.guardedStart = null;
-            if (error) reject4(error);
+            if (error) reject(error);
             else resolve48();
           };
           if (this.opts.nativeServerIdentity) {
@@ -48992,7 +48927,7 @@ var init_control_channel = __esm({
           });
           proc.on("error", (err) => {
             this.core.fail(String(err));
-            reject4(err);
+            reject(err);
           });
         }).then(() => {
           if (this.opts.kittyGraphics) for (const command4 of KITTY_GRAPHICS_SETUP) this.send(command4);
@@ -49129,8 +49064,8 @@ var init_control_channel = __esm({
       request(cmd) {
         const proc = this.proc;
         if (!proc?.stdin?.writable) return Promise.reject(new Error("control channel not running"));
-        return new Promise((resolve48, reject4) => {
-          this.core.push({ kind: "promise", resolve: resolve48, reject: reject4, lines: [] });
+        return new Promise((resolve48, reject) => {
+          this.core.push({ kind: "promise", resolve: resolve48, reject, lines: [] });
           this.write(proc.stdin, `${cmd}
 `);
         });
@@ -50421,7 +50356,7 @@ var init_semantic_mutation_resource_changes = __esm({
 // packages/daemon/src/terminal/session-runtime/semantic-mutation-executor.ts
 import { randomUUID as randomUUID31 } from "node:crypto";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
-import { z as z116 } from "zod";
+import { z as z115 } from "zod";
 function replayedResult(result2) {
   if (result2 === void 0) return void 0;
   if (result2.verb === "workspace.pane.read") return retainedResult(result2);
@@ -50514,7 +50449,7 @@ var init_semantic_mutation_executor = __esm({
             new SessionRuntimeIntentError("rejected", "Session semantic mutation executor is disposed")
           );
         }
-        const operationId = z116.uuid().parse(rawOperationId);
+        const operationId = z115.uuid().parse(rawOperationId);
         let intent = SessionRuntimeSemanticIntentSchemaZ.parse(rawIntent);
         if (intent.verb === "workspace.pane.send" || intent.verb === "workspace.pane.read") {
           intent = { ...intent, origin: authority2.origin };
@@ -50563,7 +50498,7 @@ var init_semantic_mutation_executor = __esm({
               "Too many actions are waiting for tmux; nothing was done"
             )
           );
-        return new Promise((resolve48, reject4) => {
+        return new Promise((resolve48, reject) => {
           this.#admissions.push({
             sessionName,
             workspaceName,
@@ -50571,10 +50506,10 @@ var init_semantic_mutation_executor = __esm({
               try {
                 resolve48(admit(known ?? key2));
               } catch (error) {
-                reject4(error);
+                reject(error);
               }
             },
-            refuse: reject4
+            refuse: reject
           });
           void this.#answerAdmissions();
         });
@@ -50610,12 +50545,12 @@ var init_semantic_mutation_executor = __esm({
         try {
           return await Promise.race([
             this.#options.findSessionKeys(signal),
-            new Promise((_, reject4) => {
-              stop3 = () => reject4(new Error("The daemon stopped"));
+            new Promise((_, reject) => {
+              stop3 = () => reject(new Error("The daemon stopped"));
               this.#stopNow.signal.addEventListener("abort", stop3, { once: true });
               timer = this.#scheduler.timer(() => {
                 timeout.abort();
-                reject4(new Error("tmux did not answer in time"));
+                reject(new Error("tmux did not answer in time"));
               }, SESSION_RUNTIME_SESSION_KEY_TIMEOUT_MS);
             })
           ]);
@@ -50876,9 +50811,9 @@ var init_semantic_mutation_executor = __esm({
         if (needsTmuxObservation) {
           let settleObservation;
           let rejectObservation;
-          observed = new Promise((resolve48, reject4) => {
+          observed = new Promise((resolve48, reject) => {
             settleObservation = resolve48;
-            rejectObservation = reject4;
+            rejectObservation = reject;
           });
           observed.catch(() => void 0);
           let sessionPending = this.#pending.get(session);
@@ -51020,9 +50955,9 @@ var init_semantic_mutation_executor = __esm({
           try {
             await Promise.race([
               observed,
-              new Promise((_, reject4) => {
+              new Promise((_, reject) => {
                 timeout = this.#scheduler.timer(
-                  () => reject4(
+                  () => reject(
                     isSend ? new SessionRuntimeIntentError("unknown", UNKNOWN_SEND) : new SessionRuntimeIntentError(
                       "timed-out",
                       "tmux did not expose the interaction through its observation hook in time"
@@ -52463,9 +52398,9 @@ var init_terminal_fnv64_wasm = __esm({
         let offset2 = 0;
         while (offset2 < value.length) {
           const count = Math.min(SCRATCH_BYTES - this.#length, value.length - offset2);
-          const start3 = this.#length;
+          const start2 = this.#length;
           for (let index = 0; index < count; index++)
-            this.#buffer[start3 + index] = value.charCodeAt(offset2 + index);
+            this.#buffer[start2 + index] = value.charCodeAt(offset2 + index);
           this.#length += count;
           offset2 += count;
           if (this.#length === SCRATCH_BYTES) this.#flush();
@@ -54056,17 +53991,17 @@ function deriveTerminalReplicaHistory(previous, trim, append) {
   recordHistoryWindow(previous, next, trim);
   return next;
 }
-function sliceTerminalReplicaRows(rows, start3, end2 = rows.length) {
-  if (!Object.isFrozen(rows)) return rows.slice(start3, end2);
+function sliceTerminalReplicaRows(rows, start2, end2 = rows.length) {
+  if (!Object.isFrozen(rows)) return rows.slice(start2, end2);
   const stop3 = Math.min(end2, rows.length);
-  if (16 * (stop3 - start3) < rows.length) {
+  if (16 * (stop3 - start2) < rows.length) {
     const few = [];
-    for (let index = start3; index < stop3; index++) few.push(rows[index]);
+    for (let index = start2; index < stop3; index++) few.push(rows[index]);
     return few;
   }
   const copy = Array.from(rows);
   if (end2 < copy.length) copy.length = Math.max(0, end2);
-  copy.splice(0, start3);
+  copy.splice(0, start2);
   return copy;
 }
 function rowsDeltaHash(previous, prior, trim, append) {
@@ -54086,10 +54021,10 @@ function rowsDeltaHash(previous, prior, trim, append) {
   );
   return BigInt.asUintN(64, hash * pow64(ROW_SEQUENCE_BASE, append.length) + appended);
 }
-function foldRowHashes(rows, start3, end2, hashRow) {
+function foldRowHashes(rows, start2, end2, hashRow) {
   let low = 0;
   let high = 0;
-  for (let index = start3; index < end2; index += 1) {
+  for (let index = start2; index < end2; index += 1) {
     const row = rows[index];
     const packed = packedRowInit(row);
     let rowLow;
@@ -54322,7 +54257,7 @@ var init_terminal_partial_history = __esm({
 });
 
 // packages/core/src/terminal-delivery.ts
-import { z as z117 } from "zod";
+import { z as z116 } from "zod";
 function negotiateTerminalDelivery(offer, generation, deliveryNonce) {
   if (!offer.protocolVersions.includes(TERMINAL_DELIVERY_PROTOCOL_VERSION))
     return { accepted: false, reason: "protocol-version-mismatch" };
@@ -55227,8 +55162,8 @@ var init_terminal_delivery2 = __esm({
     validatedOwnedEncodingRows = /* @__PURE__ */ new WeakSet();
     CompactCellSliceSchema = /* @__PURE__ */ TerminalReplicaCellSchemaZ.array();
     trustedBlankCellsValidated = false;
-    CompactOwnedCellSchema = z117.union([
-      z117.custom((cell) => {
+    CompactOwnedCellSchema = z116.union([
+      z116.custom((cell) => {
         if (cell !== TERMINAL_REPLICA_EMPTY_CELL && cell !== TERMINAL_REPLICA_SPACE_CELL) return false;
         validateTrustedBlankCells();
         return true;
@@ -55239,8 +55174,8 @@ var init_terminal_delivery2 = __esm({
     CompactOwnedEncodingRowSchema = TerminalReplicaRowSchemaZ.extend({
       cells: CompactOwnedCellSliceSchema
     });
-    CompactEncodingRowSchema = z117.union([
-      z117.custom((input) => {
+    CompactEncodingRowSchema = z116.union([
+      z116.custom((input) => {
         if (!isOwnedTerminalReplicaRow(input)) return false;
         if (validatedOwnedEncodingRows.has(input) || isSchemaValidProjectedTerminalReplicaRow(input))
           return true;
@@ -55262,7 +55197,7 @@ var init_terminal_delivery2 = __esm({
     StrictCompactPatchRowSchema = TerminalReplicaRowSchemaZ.catch((context) => {
       throw new CompactPatchRowFailure(context.issues, context.value);
     });
-    CompactPatchEncodingRowSchema = z117.custom(() => true).transform((input, context) => {
+    CompactPatchEncodingRowSchema = z116.custom(() => true).transform((input, context) => {
       const owned = isOwnedTerminalReplicaRow(input);
       if (owned && (validatedOwnedEncodingRows.has(input) || isSchemaValidProjectedTerminalReplicaRow(input)))
         return input;
@@ -55286,28 +55221,28 @@ var init_terminal_delivery2 = __esm({
     });
     CompactPatchEncodingPayloadSchema = TerminalSemanticDeliveryPayloadSchemaZ.options[1].safeExtend({
       patch: TerminalReplicaPatchPayloadSchemaZ.extend({
-        rows: z117.array(
+        rows: z116.array(
           TerminalReplicaPatchPayloadSchemaZ.shape.rows.element.extend({
             row: CompactPatchEncodingRowSchema
           })
         ),
-        history: z117.array(CompactPatchEncodingRowSchema).optional(),
-        historyDelta: TerminalReplicaPatchPayloadSchemaZ.shape.historyDelta.unwrap().extend({ append: z117.array(CompactPatchEncodingRowSchema) }).optional(),
+        history: z116.array(CompactPatchEncodingRowSchema).optional(),
+        historyDelta: TerminalReplicaPatchPayloadSchemaZ.shape.historyDelta.unwrap().extend({ append: z116.array(CompactPatchEncodingRowSchema) }).optional(),
         scroll: TerminalDeliveryScrollSchemaZ.optional()
       })
     });
-    CompactEncodingPayloadSchema = z117.discriminatedUnion("frame", [
+    CompactEncodingPayloadSchema = z116.discriminatedUnion("frame", [
       TerminalSemanticDeliveryPayloadSchemaZ.options[0].extend({
         snapshot: TerminalReplicaSnapshotSchemaZ.extend({
-          grid: z117.array(CompactEncodingRowSchema),
-          history: z117.array(CompactEncodingRowSchema)
+          grid: z116.array(CompactEncodingRowSchema),
+          history: z116.array(CompactEncodingRowSchema)
         })
       }),
       TerminalSemanticDeliveryPayloadSchemaZ.options[1],
       TerminalSemanticDeliveryPayloadSchemaZ.options[2]
     ]);
     HistoryEncodingPayloadSchema = TerminalSemanticHistoryPayloadSchemaZ.extend({
-      rows: z117.array(CompactPatchEncodingRowSchema).min(1).max(TERMINAL_DELIVERY_HISTORY_CHUNK_MAX_ROWS)
+      rows: z116.array(CompactPatchEncodingRowSchema).min(1).max(TERMINAL_DELIVERY_HISTORY_CHUNK_MAX_ROWS)
     });
     TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS = 8192;
     CompactSeedHeaderSchema = /* @__PURE__ */ TerminalSemanticDeliveryPayloadSchemaZ.options[0].omit({ snapshot: true });
@@ -55472,47 +55407,47 @@ var init_saved_machines2 = __esm({
 });
 
 // packages/contracts/src/fleet-client-state.ts
-import { z as z118 } from "zod";
+import { z as z117 } from "zod";
 var key, label2, FleetCacheRouteIdSchema, FleetCachedSessionSchema, FleetCachedRouteSchema, FleetClientStateSchema, FleetClientStateChangeSchema, FleetClientStateRequestSchema;
 var init_fleet_client_state = __esm({
   "packages/contracts/src/fleet-client-state.ts"() {
     "use strict";
     init_tmux_server_scope();
     init_saved_machines();
-    key = /* @__PURE__ */ (() => z118.string().min(1).max(1024).regex(/^[^\p{Cc}\p{Cf}]+$/u))();
-    label2 = /* @__PURE__ */ (() => z118.string().min(1).max(255).regex(/^[^\p{Cc}\p{Cf}]+$/u))();
-    FleetCacheRouteIdSchema = /* @__PURE__ */ (() => z118.union([z118.literal("local"), SavedMachineIdSchema]))();
-    FleetCachedSessionSchema = /* @__PURE__ */ (() => z118.strictObject({
+    key = /* @__PURE__ */ (() => z117.string().min(1).max(1024).regex(/^[^\p{Cc}\p{Cf}]+$/u))();
+    label2 = /* @__PURE__ */ (() => z117.string().min(1).max(255).regex(/^[^\p{Cc}\p{Cf}]+$/u))();
+    FleetCacheRouteIdSchema = /* @__PURE__ */ (() => z117.union([z117.literal("local"), SavedMachineIdSchema]))();
+    FleetCachedSessionSchema = /* @__PURE__ */ (() => z117.strictObject({
       id: key,
       liveSessionId: key.optional(),
       server: TmuxServerScopeSchemaZ.optional(),
       serverLabel: label2.optional(),
       name: label2,
-      paneCount: z118.number().int().min(0).max(4096)
+      paneCount: z117.number().int().min(0).max(4096)
     }))();
-    FleetCachedRouteSchema = /* @__PURE__ */ (() => z118.strictObject({
+    FleetCachedRouteSchema = /* @__PURE__ */ (() => z117.strictObject({
       routeId: FleetCacheRouteIdSchema,
-      environmentId: z118.uuid().nullable(),
+      environmentId: z117.uuid().nullable(),
       generation: key.nullable(),
-      seenAt: z118.number().int().nonnegative(),
-      sessions: z118.array(FleetCachedSessionSchema).max(64)
+      seenAt: z117.number().int().nonnegative(),
+      sessions: z117.array(FleetCachedSessionSchema).max(64)
     }))();
-    FleetClientStateSchema = /* @__PURE__ */ (() => z118.strictObject({
-      version: z118.literal(1),
-      favorites: z118.array(key).max(128),
-      collapsed: z118.array(key).max(64),
-      recent: z118.array(key).max(64),
-      catalog: z118.array(FleetCachedRouteSchema).max(64)
+    FleetClientStateSchema = /* @__PURE__ */ (() => z117.strictObject({
+      version: z117.literal(1),
+      favorites: z117.array(key).max(128),
+      collapsed: z117.array(key).max(64),
+      recent: z117.array(key).max(64),
+      catalog: z117.array(FleetCachedRouteSchema).max(64)
     }))();
-    FleetClientStateChangeSchema = /* @__PURE__ */ (() => z118.discriminatedUnion("type", [
-      z118.strictObject({ type: z118.literal("cache"), route: FleetCachedRouteSchema }),
-      z118.strictObject({ type: z118.literal("favorite"), key, enabled: z118.boolean() }),
-      z118.strictObject({ type: z118.literal("collapse"), key, enabled: z118.boolean() }),
-      z118.strictObject({ type: z118.literal("visit"), key }),
-      z118.strictObject({ type: z118.literal("forget-route"), routeId: FleetCacheRouteIdSchema })
+    FleetClientStateChangeSchema = /* @__PURE__ */ (() => z117.discriminatedUnion("type", [
+      z117.strictObject({ type: z117.literal("cache"), route: FleetCachedRouteSchema }),
+      z117.strictObject({ type: z117.literal("favorite"), key, enabled: z117.boolean() }),
+      z117.strictObject({ type: z117.literal("collapse"), key, enabled: z117.boolean() }),
+      z117.strictObject({ type: z117.literal("visit"), key }),
+      z117.strictObject({ type: z117.literal("forget-route"), routeId: FleetCacheRouteIdSchema })
     ]))();
-    FleetClientStateRequestSchema = /* @__PURE__ */ (() => z118.strictObject({
-      expectedInstanceId: z118.uuid(),
+    FleetClientStateRequestSchema = /* @__PURE__ */ (() => z117.strictObject({
+      expectedInstanceId: z117.uuid(),
       change: FleetClientStateChangeSchema
     }))();
   }
@@ -55595,7 +55530,7 @@ var init_kitty_placeholders = __esm({
 });
 
 // packages/core/src/terminal-projection.ts
-import { z as z119 } from "zod";
+import { z as z118 } from "zod";
 function terminalHistoryCommitment(snapshot2) {
   return Object.freeze(
     TerminalDeferredHistorySchemaZ.parse({
@@ -55702,17 +55637,17 @@ async function encodeProjectionCooperatively(input, options) {
   if (input.frame === "tombstone") return encodeTerminalProjection(input);
   if (input.frame === "patch") {
     const { patch, ...header2 } = input;
-    const parsedHeader2 = z119.object({
-      frame: z119.literal("patch"),
-      revision: z119.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-      baseRevision: z119.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
+    const parsedHeader2 = z118.object({
+      frame: z118.literal("patch"),
+      revision: z118.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      baseRevision: z118.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
     }).strict().parse(header2);
     if (parsedHeader2.revision <= parsedHeader2.baseRevision)
       throw new TypeError("Projection revision must advance");
     const { rows, ...metadata2 } = patch;
     const { rows: _rowSchema, ...shape } = TerminalProjectionPatchSchemaZ.shape;
     void _rowSchema;
-    const parsed2 = z119.object(shape).strict().parse(metadata2);
+    const parsed2 = z118.object(shape).strict().parse(metadata2);
     if (!Array.isArray(rows) || rows.length > 4096 || parsed2.dimensions && (parsed2.dimensions.cols > 4096 || parsed2.dimensions.rows > 4096))
       throw new TypeError("Projection patch bound");
     let cells = 0;
@@ -55724,7 +55659,7 @@ async function encodeProjectionCooperatively(input, options) {
     writer2.array(rows.length);
     const checkpoint2 = rowCheckpoints(writer2, options);
     for (const entry of rows) {
-      const parsedEntry = z119.object({ index: z119.number().int().min(0).max(4095), row: z119.unknown() }).strict().parse(entry);
+      const parsedEntry = z118.object({ index: z118.number().int().min(0).max(4095), row: z118.unknown() }).strict().parse(entry);
       if (indices.has(parsedEntry.index)) throw new TypeError("Duplicate projection row");
       indices.add(parsedEntry.index);
       cells += entry.row.cells.length;
@@ -55758,14 +55693,14 @@ async function encodeProjectionCooperatively(input, options) {
     return writer2.finish();
   }
   const { projection, ...header } = input;
-  const parsedHeader = z119.object({
-    frame: z119.literal("seed"),
-    revision: z119.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
+  const parsedHeader = z118.object({
+    frame: z118.literal("seed"),
+    revision: z118.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
   }).strict().parse(header);
   const { grid, ...metadata } = projection;
   const { grid: _gridSchema, ...metadataShape } = TerminalProjectionSnapshotSchemaZ.shape;
   void _gridSchema;
-  const parsed = z119.object(metadataShape).strict().parse(metadata);
+  const parsed = z118.object(metadataShape).strict().parse(metadata);
   if (!Array.isArray(grid) || grid.length !== parsed.rows || parsed.cols * parsed.rows > 1e6 || parsed.cursor.x >= parsed.cols || parsed.cursor.y >= parsed.rows || parsed.placements.some(
     (p) => p.row + p.rows > parsed.rows || p.column + p.columns > parsed.cols
   ))
@@ -55814,7 +55749,7 @@ var init_terminal_projection2 = __esm({
     init_terminal_delivery_binary();
     init_terminal_delivery2();
     ({ grid: _projectionGrid, ...projectionMetadataShape } = TerminalProjectionSnapshotSchemaZ.shape);
-    ProjectionMetadataSchema = z119.object(projectionMetadataShape).strict();
+    ProjectionMetadataSchema = z118.object(projectionMetadataShape).strict();
   }
 });
 
@@ -56233,9 +56168,9 @@ function stringFromCodePoint(codePoint) {
   }
   return String.fromCharCode(codePoint);
 }
-function utf32ToString(data, start3 = 0, end2 = data.length) {
+function utf32ToString(data, start2 = 0, end2 = data.length) {
   let result2 = "";
-  for (let i = start3; i < end2; ++i) {
+  for (let i = start2; i < end2; ++i) {
     let codepoint = data[i];
     if (codepoint > 65535) {
       codepoint -= 65536;
@@ -59252,30 +59187,30 @@ ${stackTraceFormattedLines.join("\n")}
           this.setCellFromCodepoint(pos, 0, 1, fillCellData);
         }
       }
-      replaceCells(start3, end2, fillCellData, respectProtect = false) {
+      replaceCells(start2, end2, fillCellData, respectProtect = false) {
         if (respectProtect) {
-          if (start3 && this.getWidth(start3 - 1) === 2 && !this.isProtected(start3 - 1)) {
-            this.setCellFromCodepoint(start3 - 1, 0, 1, fillCellData);
+          if (start2 && this.getWidth(start2 - 1) === 2 && !this.isProtected(start2 - 1)) {
+            this.setCellFromCodepoint(start2 - 1, 0, 1, fillCellData);
           }
           if (end2 < this.length && this.getWidth(end2 - 1) === 2 && !this.isProtected(end2)) {
             this.setCellFromCodepoint(end2, 0, 1, fillCellData);
           }
-          while (start3 < end2 && start3 < this.length) {
-            if (!this.isProtected(start3)) {
-              this.setCell(start3, fillCellData);
+          while (start2 < end2 && start2 < this.length) {
+            if (!this.isProtected(start2)) {
+              this.setCell(start2, fillCellData);
             }
-            start3++;
+            start2++;
           }
           return;
         }
-        if (start3 && this.getWidth(start3 - 1) === 2) {
-          this.setCellFromCodepoint(start3 - 1, 0, 1, fillCellData);
+        if (start2 && this.getWidth(start2 - 1) === 2) {
+          this.setCellFromCodepoint(start2 - 1, 0, 1, fillCellData);
         }
         if (end2 < this.length && this.getWidth(end2 - 1) === 2) {
           this.setCellFromCodepoint(end2, 0, 1, fillCellData);
         }
-        while (start3 < end2 && start3 < this.length) {
-          this.setCell(start3++, fillCellData);
+        while (start2 < end2 && start2 < this.length) {
+          this.setCell(start2++, fillCellData);
         }
       }
       /**
@@ -59744,22 +59679,22 @@ ${stackTraceFormattedLines.join("\n")}
        * @param deleteCount The number of elements to delete.
        * @param items The items to insert.
        */
-      splice(start3, deleteCount, ...items) {
+      splice(start2, deleteCount, ...items) {
         if (deleteCount) {
-          for (let i = start3; i < this._length - deleteCount; i++) {
+          for (let i = start2; i < this._length - deleteCount; i++) {
             this._array[this._getCyclicIndex(i)] = this._array[this._getCyclicIndex(i + deleteCount)];
           }
           this._length -= deleteCount;
-          this.onDeleteEmitter.fire({ index: start3, amount: deleteCount });
+          this.onDeleteEmitter.fire({ index: start2, amount: deleteCount });
         }
-        for (let i = this._length - 1; i >= start3; i--) {
+        for (let i = this._length - 1; i >= start2; i--) {
           this._array[this._getCyclicIndex(i + items.length)] = this._array[this._getCyclicIndex(i)];
         }
         for (let i = 0; i < items.length; i++) {
-          this._array[this._getCyclicIndex(start3 + i)] = items[i];
+          this._array[this._getCyclicIndex(start2 + i)] = items[i];
         }
         if (items.length) {
-          this.onInsertEmitter.fire({ index: start3, amount: items.length });
+          this.onInsertEmitter.fire({ index: start2, amount: items.length });
         }
         if (this._length + items.length > this._maxLength) {
           const countToTrim = this._length + items.length - this._maxLength;
@@ -59782,21 +59717,21 @@ ${stackTraceFormattedLines.join("\n")}
         this._length -= count;
         this.onTrimEmitter.fire(count);
       }
-      shiftElements(start3, count, offset2) {
+      shiftElements(start2, count, offset2) {
         if (count <= 0) {
           return;
         }
-        if (start3 < 0 || start3 >= this._length) {
+        if (start2 < 0 || start2 >= this._length) {
           throw new Error("start argument out of range");
         }
-        if (start3 + offset2 < 0) {
+        if (start2 + offset2 < 0) {
           throw new Error("Cannot shift elements in list beyond index 0");
         }
         if (offset2 > 0) {
           for (let i = count - 1; i >= 0; i--) {
-            this.set(start3 + i + offset2, this.get(start3 + i));
+            this.set(start2 + i + offset2, this.get(start2 + i));
           }
-          const expandListBy = start3 + count + offset2 - this._length;
+          const expandListBy = start2 + count + offset2 - this._length;
           if (expandListBy > 0) {
             this._length += expandListBy;
             while (this._length > this._maxLength) {
@@ -59807,7 +59742,7 @@ ${stackTraceFormattedLines.join("\n")}
           }
         } else {
           for (let i = 0; i < count; i++) {
-            this.set(start3 + i + offset2, this.get(start3 + i));
+            this.set(start2 + i + offset2, this.get(start2 + i));
           }
         }
       }
@@ -61815,10 +61750,10 @@ ${stackTraceFormattedLines.join("\n")}
         const res = [];
         for (let i = 0; i < this.length; ++i) {
           res.push(this.params[i]);
-          const start3 = this._subParamsIdx[i] >> 8;
+          const start2 = this._subParamsIdx[i] >> 8;
           const end2 = this._subParamsIdx[i] & 255;
-          if (end2 - start3 > 0) {
-            res.push(Array.prototype.slice.call(this._subParams, start3, end2));
+          if (end2 - start2 > 0) {
+            res.push(Array.prototype.slice.call(this._subParams, start2, end2));
           }
         }
         return res;
@@ -61886,10 +61821,10 @@ ${stackTraceFormattedLines.join("\n")}
        * the values if you need to hold them in nonlocal scope.
        */
       getSubParams(idx) {
-        const start3 = this._subParamsIdx[idx] >> 8;
+        const start2 = this._subParamsIdx[idx] >> 8;
         const end2 = this._subParamsIdx[idx] & 255;
-        if (end2 - start3 > 0) {
-          return this._subParams.subarray(start3, end2);
+        if (end2 - start2 > 0) {
+          return this._subParams.subarray(start2, end2);
         }
         return null;
       }
@@ -61900,10 +61835,10 @@ ${stackTraceFormattedLines.join("\n")}
       getSubParamsAll() {
         const result2 = {};
         for (let i = 0; i < this.length; ++i) {
-          const start3 = this._subParamsIdx[i] >> 8;
+          const start2 = this._subParamsIdx[i] >> 8;
           const end2 = this._subParamsIdx[i] & 255;
-          if (end2 - start3 > 0) {
-            result2[i] = this._subParams.slice(start3, end2);
+          if (end2 - start2 > 0) {
+            result2[i] = this._subParams.slice(start2, end2);
           }
         }
         return result2;
@@ -61985,12 +61920,12 @@ ${stackTraceFormattedLines.join("\n")}
           }
         }
       }
-      _put(data, start3, end2) {
+      _put(data, start2, end2) {
         if (!this._active.length) {
-          this._handlerFb(this._id, "PUT", utf32ToString(data, start3, end2));
+          this._handlerFb(this._id, "PUT", utf32ToString(data, start2, end2));
         } else {
           for (let j = this._active.length - 1; j >= 0; j--) {
-            this._active[j].put(data, start3, end2);
+            this._active[j].put(data, start2, end2);
           }
         }
       }
@@ -62005,13 +61940,13 @@ ${stackTraceFormattedLines.join("\n")}
        * Payload chunks are not further processed and get
        * directly passed to the handlers.
        */
-      put(data, start3, end2) {
+      put(data, start2, end2) {
         if (this._state === 3) {
           return;
         }
         if (this._state === 1) {
-          while (start3 < end2) {
-            const code2 = data[start3++];
+          while (start2 < end2) {
+            const code2 = data[start2++];
             if (code2 === 59) {
               this._state = 2;
               this._start();
@@ -62027,8 +61962,8 @@ ${stackTraceFormattedLines.join("\n")}
             this._id = this._id * 10 + code2 - 48;
           }
         }
-        if (this._state === 2 && end2 - start3 > 0) {
-          this._put(data, start3, end2);
+        if (this._state === 2 && end2 - start2 > 0) {
+          this._put(data, start2, end2);
         }
       }
       /**
@@ -62096,11 +62031,11 @@ ${stackTraceFormattedLines.join("\n")}
         this._data = "";
         this._hitLimit = false;
       }
-      put(data, start3, end2) {
+      put(data, start2, end2) {
         if (this._hitLimit) {
           return;
         }
-        this._data += utf32ToString(data, start3, end2);
+        this._data += utf32ToString(data, start2, end2);
         if (this._data.length > PAYLOAD_LIMIT) {
           this._data = "";
           this._hitLimit = true;
@@ -62188,12 +62123,12 @@ ${stackTraceFormattedLines.join("\n")}
           }
         }
       }
-      put(data, start3, end2) {
+      put(data, start2, end2) {
         if (!this._active.length) {
-          this._handlerFb(this._ident, "PUT", utf32ToString(data, start3, end2));
+          this._handlerFb(this._ident, "PUT", utf32ToString(data, start2, end2));
         } else {
           for (let j = this._active.length - 1; j >= 0; j--) {
-            this._active[j].put(data, start3, end2);
+            this._active[j].put(data, start2, end2);
           }
         }
       }
@@ -62252,11 +62187,11 @@ ${stackTraceFormattedLines.join("\n")}
         this._data = "";
         this._hitLimit = false;
       }
-      put(data, start3, end2) {
+      put(data, start2, end2) {
         if (this._hitLimit) {
           return;
         }
-        this._data += utf32ToString(data, start3, end2);
+        this._data += utf32ToString(data, start2, end2);
         if (this._data.length > PAYLOAD_LIMIT) {
           this._data = "";
           this._hitLimit = true;
@@ -62323,7 +62258,7 @@ ${stackTraceFormattedLines.join("\n")}
       const table2 = new TransitionTable(4095);
       const BYTE_VALUES = 256;
       const blueprint = Array.apply(null, Array(BYTE_VALUES)).map((unused, i) => i);
-      const r = (start3, end2) => blueprint.slice(start3, end2);
+      const r = (start2, end2) => blueprint.slice(start2, end2);
       const PRINTABLES = r(32, 127);
       const EXECUTABLES = r(0, 24);
       EXECUTABLES.push(25);
@@ -62972,7 +62907,7 @@ ${stackTraceFormattedLines.join("\n")}
         this._params.addParam(0);
         this._collect = 0;
         this.precedingJoinState = 0;
-        this._printHandlerFb = (data, start3, end2) => {
+        this._printHandlerFb = (data, start2, end2) => {
         };
         this._executeHandlerFb = (code2) => {
         };
@@ -63197,12 +63132,12 @@ ${stackTraceFormattedLines.join("\n")}
       parse(data, length, promiseResult) {
         let code2 = 0;
         let transition = 0;
-        let start3 = 0;
+        let start2 = 0;
         let handlerResult;
         if (this._parseStack.state) {
           if (this._parseStack.state === 2) {
             this._parseStack.state = 0;
-            start3 = this._parseStack.chunkPos + 1;
+            start2 = this._parseStack.chunkPos + 1;
           } else {
             if (promiseResult === void 0 || this._parseStack.state === 1) {
               this._parseStack.state = 1;
@@ -63263,12 +63198,12 @@ ${stackTraceFormattedLines.join("\n")}
                 break;
             }
             this._parseStack.state = 0;
-            start3 = this._parseStack.chunkPos + 1;
+            start2 = this._parseStack.chunkPos + 1;
             this.precedingJoinState = 0;
             this.currentState = this._parseStack.transition & 15;
           }
         }
-        for (let i = start3; i < length; ++i) {
+        for (let i = start2; i < length; ++i) {
           code2 = data[i];
           transition = this._transitions.table[this.currentState << 8 | (code2 < 160 ? code2 : NON_ASCII_PRINTABLE)];
           switch (transition >> 4) {
@@ -63597,7 +63532,7 @@ ${stackTraceFormattedLines.join("\n")}
           }
           this._logService.debug("Unknown DCS code: ", { identifier: this._parser.identToString(ident), action, payload });
         });
-        this._parser.setPrintHandler((data, start3, end2) => this.print(data, start3, end2));
+        this._parser.setPrintHandler((data, start2, end2) => this.print(data, start2, end2));
         this._parser.registerCsiHandler({ final: "@" }, (params) => this.insertChars(params));
         this._parser.registerCsiHandler({ intermediates: " ", final: "@" }, (params) => this.scrollLeft(params));
         this._parser.registerCsiHandler({ final: "A" }, (params) => this.cursorUp(params));
@@ -63751,7 +63686,7 @@ ${stackTraceFormattedLines.join("\n")}
         let result2;
         let cursorStartX = this._activeBuffer.x;
         let cursorStartY = this._activeBuffer.y;
-        let start3 = 0;
+        let start2 = 0;
         const wasPaused = this._parseStack.paused;
         if (wasPaused) {
           if (result2 = this._parser.parse(this._parseBuffer, this._parseStack.decodedLength, promiseResult)) {
@@ -63762,7 +63697,7 @@ ${stackTraceFormattedLines.join("\n")}
           cursorStartY = this._parseStack.cursorStartY;
           this._parseStack.paused = false;
           if (data.length > MAX_PARSEBUFFER_LENGTH) {
-            start3 = this._parseStack.position + MAX_PARSEBUFFER_LENGTH;
+            start2 = this._parseStack.position + MAX_PARSEBUFFER_LENGTH;
           }
         }
         if (this._logService.logLevel <= 1) {
@@ -63783,7 +63718,7 @@ ${stackTraceFormattedLines.join("\n")}
           this._dirtyRowTracker.clearRange();
         }
         if (data.length > MAX_PARSEBUFFER_LENGTH) {
-          for (let i = start3; i < data.length; i += MAX_PARSEBUFFER_LENGTH) {
+          for (let i = start2; i < data.length; i += MAX_PARSEBUFFER_LENGTH) {
             const end2 = i + MAX_PARSEBUFFER_LENGTH < data.length ? i + MAX_PARSEBUFFER_LENGTH : data.length;
             const len = typeof data === "string" ? this._stringDecoder.decode(data.substring(i, end2), this._parseBuffer) : this._utf8Decoder.decode(data.subarray(i, end2), this._parseBuffer);
             if (result2 = this._parser.parse(this._parseBuffer, len)) {
@@ -63814,7 +63749,7 @@ ${stackTraceFormattedLines.join("\n")}
           });
         }
       }
-      print(data, start3, end2) {
+      print(data, start2, end2) {
         let code2;
         let chWidth;
         const charset = this._charsetService.charset;
@@ -63828,10 +63763,10 @@ ${stackTraceFormattedLines.join("\n")}
         let bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
         let insideWide = -1;
-        if (this._activeBuffer.x && end2 - start3 > 0 && bufferRow.getWidth(this._activeBuffer.x - 1) === 2) {
-          while (start3 < end2 && (tmuxCells && data[start3] > 126 ? tmuxJoin(data[start3], tmuxCells.width(data[start3]), void 0, false) === 1 : this._unicodeService.wcwidth(data[start3]) === 0)) start3++;
-          if (start3 === end2) return;
-          insideWide = start3;
+        if (this._activeBuffer.x && end2 - start2 > 0 && bufferRow.getWidth(this._activeBuffer.x - 1) === 2) {
+          while (start2 < end2 && (tmuxCells && data[start2] > 126 ? tmuxJoin(data[start2], tmuxCells.width(data[start2]), void 0, false) === 1 : this._unicodeService.wcwidth(data[start2]) === 0)) start2++;
+          if (start2 === end2) return;
+          insideWide = start2;
           bufferRow.setCellFromCodepoint(this._activeBuffer.x - 1, 0, 1, curAttr);
         }
         let precedingJoinState = this._parser.precedingJoinState;
@@ -63840,7 +63775,7 @@ ${stackTraceFormattedLines.join("\n")}
         let widthOf = -1;
         let lastWidth = 1;
         const onlyWrite = !!tmuxCells && wraparoundMode && !insertMode && !screenReaderMode;
-        for (let pos = start3; pos < end2; ++pos) {
+        for (let pos = start2; pos < end2; ++pos) {
           code2 = data[pos];
           if (code2 < 127 && charset) {
             const ch = charset[String.fromCharCode(code2)];
@@ -63970,7 +63905,7 @@ ${stackTraceFormattedLines.join("\n")}
           afterJoiner = !wraparoundMode;
         }
         this._parser.precedingJoinState = precedingJoinState;
-        if (end2 - start3 > 0) {
+        if (end2 - start2 > 0) {
           this._resetLoneSecondCell(bufferRow, this._activeBuffer.x, curAttr);
         }
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
@@ -63999,10 +63934,10 @@ ${stackTraceFormattedLines.join("\n")}
         const joinable = column >= 0 && line.getWidth(column) === x - column;
         const text2 = joinable && line.isCombined(column) ? line.getString(column) : void 0;
         const left = joinable ? line.getCodePoint(column) || (x - column === 2 ? 0 : 32) : -1;
-        const join89 = text2 ? tmuxJoin(code2, width, text2, selectorAlwaysWide) : tmuxJoinTo(code2, width, left, left, void 0, selectorAlwaysWide);
-        if (join89 === 0) return false;
-        if (join89 === 1) return true;
-        const widen = join89 === 3 && x - column === 1;
+        const join88 = text2 ? tmuxJoin(code2, width, text2, selectorAlwaysWide) : tmuxJoinTo(code2, width, left, left, void 0, selectorAlwaysWide);
+        if (join88 === 0) return false;
+        if (join88 === 1) return true;
+        const widen = join88 === 3 && x - column === 1;
         if (widen && x >= this._bufferService.cols) {
           line.setCellFromCodepoint(column, 0, 1, line.loadCell(column, new CellData()));
           return true;
@@ -64514,15 +64449,15 @@ ${stackTraceFormattedLines.join("\n")}
        * @param clearWrap clear the isWrapped flag
        * @param respectProtect Whether to respect the protection attribute (DECSCA).
        */
-      _eraseInBufferLine(y, start3, end2, clearWrap = false, respectProtect = false) {
+      _eraseInBufferLine(y, start2, end2, clearWrap = false, respectProtect = false) {
         const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + y);
         line.replaceCells(
-          start3,
+          start2,
           end2,
           this._activeBuffer.getNullCell(this._eraseAttrData()),
           respectProtect
         );
-        if (!respectProtect && start3 === 0 && end2 >= this._bufferService.cols) line.tmuxCellUsed = 0;
+        if (!respectProtect && start2 === 0 && end2 >= this._bufferService.cols) line.tmuxCellUsed = 0;
         if (clearWrap) {
           line.isWrapped = false;
         }
@@ -67708,8 +67643,8 @@ function lineDataSignature(data) {
     cell = end2;
   }
   let signature = "";
-  for (let start3 = 0; start3 < units.length; start3 += 8192)
-    signature += String.fromCharCode.apply(null, units.slice(start3, start3 + 8192));
+  for (let start2 = 0; start2 < units.length; start2 += 8192)
+    signature += String.fromCharCode.apply(null, units.slice(start2, start2 + 8192));
   return signature;
 }
 function cellColorKind(cell, channel) {
@@ -68031,7 +67966,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
         const now = this.#prioritizeNextWrite && this.#writesWaiting === 0;
         this.#prioritizeNextWrite = false;
         this.#writesWaiting += 1;
-        return new Promise((resolve48, reject4) => {
+        return new Promise((resolve48, reject) => {
           const parse2 = () => {
             this.#writesWaiting -= 1;
             let parsed = false;
@@ -68043,7 +67978,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
               if (!parsed) throw new Error("The terminal parser did not finish a write");
               resolve48();
             } catch (error) {
-              reject4(error);
+              reject(error);
             }
           };
           if (now) parse2();
@@ -69310,15 +69245,15 @@ var init_kitty_graphics = __esm({
 });
 
 // packages/daemon/src/terminal/session-runtime/skipped-output.ts
-function readSequence(data, start3) {
-  const intro = data[start3 + 1];
+function readSequence(data, start2) {
+  const intro = data[start2 + 1];
   if (intro === void 0) return { kind: "esc", end: -1 };
-  if (intro === 93) return readString(data, start3 + 2, "osc");
+  if (intro === 93) return readString(data, start2 + 2, "osc");
   if (intro === 80 || intro === 88 || intro === 94 || intro === 95)
-    return readString(data, start3 + 2, "string");
+    return readString(data, start2 + 2, "string");
   const csi = intro === 91;
   const kind = csi ? "csi" : "esc";
-  for (let index = csi ? start3 + 2 : start3 + 1; index < data.length; index += 1) {
+  for (let index = csi ? start2 + 2 : start2 + 1; index < data.length; index += 1) {
     const byte = data[index];
     if (byte === ESC2) return { kind: "text", end: index };
     if (byte === CAN || byte === SUB || byte >= 128) return { kind: "text", end: index + 1 };
@@ -69432,28 +69367,28 @@ var init_skipped_output = __esm({
           index = end2;
         }
         while ((index = nextControl(data, index, true)) < data.length) {
-          const start3 = index;
-          if (data[start3] !== ESC2) {
+          const start2 = index;
+          if (data[start2] !== ESC2) {
             this.#flushRenditions(kept);
             index += 1;
-            kept.push(data.subarray(start3, index));
+            kept.push(data.subarray(start2, index));
             continue;
           }
-          const sequence = readSequence(data, start3);
+          const sequence = readSequence(data, start2);
           if (sequence.end < 0) {
             this.#flushRenditions(kept);
-            this.#keep(data, start3, sequence.kind, false, start3 === 0 ? fed : 0);
+            this.#keep(data, start2, sequence.kind, false, start2 === 0 ? fed : 0);
             return Buffer.concat(kept);
           }
           index = sequence.end;
-          if (start3 === 0 && fed > 0) {
+          if (start2 === 0 && fed > 0) {
             rest(sequence.end);
             if (sequence.cut) kept.push(STRING_END);
             if (sequence.kind === "text") kept.push(Uint8Array.of(CAN));
             this.#noteSavedCursor(data, 0, sequence);
             continue;
           }
-          this.#keepEffect(data, start3, sequence, kept);
+          this.#keepEffect(data, start2, sequence, kept);
         }
         this.#flushRenditions(kept);
         this.#keep(data, unfinishedCharacter(data), "text", false);
@@ -69483,15 +69418,15 @@ var init_skipped_output = __esm({
       #join(chunk) {
         if (this.#overflow) {
           const kind = this.#overflow;
-          const start3 = Buffer.from(IGNORED_START[kind], "latin1");
+          const start2 = Buffer.from(IGNORED_START[kind], "latin1");
           const held = this.#open.at(-1) === ESC2 ? Uint8Array.of(ESC2) : EMPTY2;
-          const data = Buffer.concat([start3, held, chunk]);
+          const data = Buffer.concat([start2, held, chunk]);
           const end2 = readSequence(data, 0).end;
-          const fed = this.#fed > 0 ? start3.length + held.length : 0;
+          const fed = this.#fed > 0 ? start2.length + held.length : 0;
           this.#open = EMPTY2;
           this.#fed = 0;
           if (end2 < 0) {
-            this.#open = chunk.at(-1) === ESC2 ? Buffer.concat([start3, Uint8Array.of(ESC2)]) : start3;
+            this.#open = chunk.at(-1) === ESC2 ? Buffer.concat([start2, Uint8Array.of(ESC2)]) : start2;
             this.#fed = fed > 0 ? this.#open.length : 0;
             return null;
           }
@@ -69501,8 +69436,8 @@ var init_skipped_output = __esm({
         }
         return this.#open.length === 0 ? chunk : Buffer.concat([this.#open, chunk]);
       }
-      #keep(data, start3, kind, taken, fed = 0) {
-        const length = data.length - start3;
+      #keep(data, start2, kind, taken, fed = 0) {
+        const length = data.length - start2;
         if (length > MAX_UNFINISHED_BYTES && kind !== "text" && kind !== "esc") {
           this.#overflow = kind;
           const head4 = Buffer.from(IGNORED_START[kind], "latin1");
@@ -69510,26 +69445,26 @@ var init_skipped_output = __esm({
           this.#fed = taken || fed > 0 ? this.#open.length : 0;
           return;
         }
-        this.#open = length === 0 ? EMPTY2 : data.slice(start3);
+        this.#open = length === 0 ? EMPTY2 : data.slice(start2);
         this.#fed = taken ? length : fed;
       }
       #flushRenditions(kept) {
         kept.push(...this.#renditions);
         this.#renditions = [];
       }
-      #noteSavedCursor(data, start3, sequence) {
-        const body = Buffer.from(data.subarray(start3 + 1, sequence.end)).toString("latin1");
+      #noteSavedCursor(data, start2, sequence) {
+        const body = Buffer.from(data.subarray(start2 + 1, sequence.end)).toString("latin1");
         if (body === "7" || body === "[s") this.#savedCursorMoved = true;
         else if (/^\[\?(?:[0-9]*;)*1049(?:;[0-9]*)*h$/u.test(body)) this.#savedScreenCursorMoved = true;
         else if (body === "c") this.#savedCursorMoved = false;
       }
-      #keepEffect(data, start3, sequence, kept) {
+      #keepEffect(data, start2, sequence, kept) {
         const { kind, end: end2 } = sequence;
-        const bytes2 = data.subarray(start3, end2);
+        const bytes2 = data.subarray(start2, end2);
         const final = data[end2 - 1];
-        const first = data[start3 + 2];
+        const first = data[start2 + 2];
         if (kind === "csi" && final === 109 && (first < 60 || first === final)) {
-          const second = data[start3 + 3];
+          const second = data[start2 + 3];
           if (first === 109 || first === 59 || first === 48 && (second === 109 || second === 59))
             this.#renditions = [];
           this.#renditions.push(bytes2);
@@ -69540,13 +69475,13 @@ var init_skipped_output = __esm({
         if (kind === "esc")
           keep = bytes2.length > 2 || "78cno|}~".includes(String.fromCharCode(final));
         else if (kind === "csi") {
-          const body = Buffer.from(data.subarray(start3 + 2, end2)).toString("latin1");
+          const body = Buffer.from(data.subarray(start2 + 2, end2)).toString("latin1");
           keep = body === "s" || body === "u" || body.endsWith(" q") || // Leaving the alternate screen restores the rendition saved on entry.
           /^\?[0-9;]*(?:47|104[789])[0-9;]*[hl]$/u.test(body);
         }
         if (!keep) return;
         this.#flushRenditions(kept);
-        this.#noteSavedCursor(data, start3, sequence);
+        this.#noteSavedCursor(data, start2, sequence);
         kept.push(bytes2);
         if (sequence.cut) kept.push(STRING_END);
       }
@@ -69555,10 +69490,10 @@ var init_skipped_output = __esm({
 });
 
 // packages/daemon/src/terminal/session-runtime/terminal-replica-interpreter.ts
-function parseTurnEnd(data, start3) {
-  const end2 = Math.min(data.length, start3 + MAX_PARSE_TURN_BYTES);
+function parseTurnEnd(data, start2) {
+  const end2 = Math.min(data.length, start2 + MAX_PARSE_TURN_BYTES);
   let lines2 = 0;
-  for (let index = start3; index < end2; index += 1)
+  for (let index = start2; index < end2; index += 1)
     if (data[index] === 10 && ++lines2 === MAX_PARSE_TURN_LINES) return index + 1;
   return end2;
 }
@@ -69721,9 +69656,9 @@ var init_terminal_replica_interpreter = __esm({
         this.#attachKitty(this.#backend);
         this.#attachClipboard(this.#backend);
         this.#snapshot = blankTerminalReplicaSnapshot(options.cols, options.rows);
-        this.#seedReady = new Promise((resolve48, reject4) => {
+        this.#seedReady = new Promise((resolve48, reject) => {
           this.#resolveSeedReady = resolve48;
-          this.#rejectSeedReady = reject4;
+          this.#rejectSeedReady = reject;
         });
         void this.#seedReady.catch(() => void 0);
         if (options.onUpdate) this.#listeners.add(options.onUpdate);
@@ -69747,8 +69682,8 @@ var init_terminal_replica_interpreter = __esm({
             flushQueued: false,
             trace
           };
-          const promise = new Promise((resolve48, reject4) => {
-            group.entries.push({ data, offset: 0, resolve: resolve48, reject: reject4 });
+          const promise = new Promise((resolve48, reject) => {
+            group.entries.push({ data, offset: 0, resolve: resolve48, reject });
             group.bytes += data.length;
           });
           this.#unfinishedGroups.add(group);
@@ -70215,17 +70150,17 @@ var init_terminal_replica_interpreter = __esm({
        * resulting difference in history length (`reconstructedSeed`).
        */
       async #writeStockCapture(backend2, chunk, tabs) {
-        let start3 = 0;
+        let start2 = 0;
         for (; ; ) {
-          const tab = chunk.indexOf(9, start3);
+          const tab = chunk.indexOf(9, start2);
           if (tab < 0) break;
-          if (tab > start3) await this.#writeToBackend(backend2, chunk.subarray(start3, tab));
+          if (tab > start2) await this.#writeToBackend(backend2, chunk.subarray(start2, tab));
           const column = backend2.graphicsCursor().x;
           const next = tabs ? tabs.find((stop4) => stop4 > column) ?? backend2.cols : (Math.floor(column / 8) + 1) * 8;
           const stop3 = Math.min(backend2.cols - 1, next);
           if (stop3 > column)
             await this.#writeToBackend(backend2, `\x1B[${stop3 - column}X\x1B[${stop3 - column}C`);
-          start3 = tab + 1;
+          start2 = tab + 1;
         }
         if (!this.#stockTabsNoted) {
           this.#stockTabsNoted = true;
@@ -70234,7 +70169,7 @@ var init_terminal_replica_interpreter = __esm({
             workspace: this.#workspaceName
           });
         }
-        if (start3 < chunk.length) await this.#writeToBackend(backend2, chunk.subarray(start3));
+        if (start2 < chunk.length) await this.#writeToBackend(backend2, chunk.subarray(start2));
       }
       #writeToBackend(backend2, data) {
         if (this.#prioritizeNextWrite) {
@@ -71133,10 +71068,10 @@ var init_terminal_replica_owner = __esm({
         }
         const data = cut.seed.data;
         const pieces = [];
-        for (let start3 = 0; start3 < data.length && !cut.seed.native; ) {
-          const end2 = parseTurnEnd(data, start3);
-          pieces.push(data.subarray(start3, end2));
-          start3 = end2;
+        for (let start2 = 0; start2 < data.length && !cut.seed.native; ) {
+          const end2 = parseTurnEnd(data, start2);
+          pieces.push(data.subarray(start2, end2));
+          start2 = end2;
         }
         const history = purpose === "history";
         this.#observePane(cut.reset, cut, history);
@@ -74398,9 +74333,9 @@ var init_terminal_delivery_hub = __esm({
         try {
           return await Promise.race([
             promise,
-            new Promise((_, reject4) => {
+            new Promise((_, reject) => {
               timer = this.#scheduler.timer(
-                () => reject4(new Error("Terminal delivery sink timed out")),
+                () => reject(new Error("Terminal delivery sink timed out")),
                 milliseconds
               );
             })
@@ -74745,14 +74680,14 @@ var init_authority_arbiter = __esm({
 
 // packages/daemon/src/terminal/session-runtime/registry.ts
 import { randomUUID as randomUUID33 } from "node:crypto";
-import { z as z120 } from "zod";
+import { z as z119 } from "zod";
 async function abortable(promise, signal) {
   if (!signal) return promise;
   signal.throwIfAborted();
-  return new Promise((resolve48, reject4) => {
-    const onAbort = () => reject4(signal.reason);
+  return new Promise((resolve48, reject) => {
+    const onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
-    void promise.then(resolve48, reject4).then(
+    void promise.then(resolve48, reject).then(
       () => signal.removeEventListener("abort", onAbort),
       () => signal.removeEventListener("abort", onAbort)
     );
@@ -75845,7 +75780,7 @@ var init_registry2 = __esm({
           );
         }
         const input = SessionRuntimeTerminalInputSchemaZ.parse(rawInput);
-        if (performanceTraceId !== void 0) performanceTraceId = z120.uuid().parse(performanceTraceId);
+        if (performanceTraceId !== void 0) performanceTraceId = z119.uuid().parse(performanceTraceId);
         const causalProbe = rawCausalProbe === void 0 ? null : CausalCellProbeV1SchemaZ.parse(rawCausalProbe);
         if (causalProbe) {
           if (causalProbe.traceId !== performanceTraceId || causalProbe.clientId !== clientId || causalProbe.semanticPaneId !== semanticPaneId3 || causalProbe.generation !== this.generation)
@@ -76317,7 +76252,7 @@ var init_registry2 = __esm({
       #assignController(clientId) {
         this.#controllerRevision += 1;
         this.#controllerClientId = clientId;
-        this.#controllerToken = z120.uuid().parse(this.#createControllerToken());
+        this.#controllerToken = z119.uuid().parse(this.#createControllerToken());
         return this.#currentLease();
       }
       #clearController() {
@@ -76599,7 +76534,7 @@ var init_registry2 = __esm({
 });
 
 // packages/daemon/src/terminal/session-runtime/transport-binding.ts
-import { z as z121 } from "zod";
+import { z as z120 } from "zod";
 function sameAuthorityLease(left, right) {
   return left.generation === right.generation && left.session === right.session && left.clientId === right.clientId && left.authority === right.authority && left.token === right.token && left.revision === right.revision;
 }
@@ -76657,9 +76592,9 @@ var init_transport_binding = __esm({
     "use strict";
     init_src2();
     init_registry2();
-    TransportSchemaZ = z121.enum(["terminal-attachment", "pane-stream"]);
-    LeaseIdSchemaZ = z121.uuid();
-    HostClientIdSchemaZ = z121.string().min(1).max(4096).refine((v) => !/[\0\r\n]/u.test(v));
+    TransportSchemaZ = z120.enum(["terminal-attachment", "pane-stream"]);
+    LeaseIdSchemaZ = z120.uuid();
+    HostClientIdSchemaZ = z120.string().min(1).max(4096).refine((v) => !/[\0\r\n]/u.test(v));
     clientsByRegistry = /* @__PURE__ */ new WeakMap();
     SessionRuntimeTransportBinding = class {
       #binder;
@@ -77273,7 +77208,7 @@ var init_admission_util = __esm({
 });
 
 // packages/contracts/src/terminal-attachment-stream.ts
-import { z as z122 } from "zod";
+import { z as z121 } from "zod";
 function decodeTerminalAttachmentInputFrame(frame) {
   if (!(frame instanceof Uint8Array) || frame.byteLength <= TERMINAL_ATTACHMENT_INPUT_FRAME_HEADER_BYTES || frame.byteLength > TERMINAL_ATTACHMENT_MAX_INPUT_WIRE_BYTES || frame[0] !== TERMINAL_ATTACHMENT_INPUT_FRAME_KIND) {
     return null;
@@ -77296,10 +77231,10 @@ var init_terminal_attachment_stream = __esm({
     TERMINAL_ATTACHMENT_INPUT_FRAME_HEADER_BYTES = /* @__PURE__ */ (() => 5)();
     TERMINAL_ATTACHMENT_MAX_INPUT_FRAME_BYTES = /* @__PURE__ */ (() => 64 * 1024)();
     TERMINAL_ATTACHMENT_MAX_INPUT_WIRE_BYTES = /* @__PURE__ */ (() => TERMINAL_ATTACHMENT_INPUT_FRAME_HEADER_BYTES + TERMINAL_ATTACHMENT_MAX_INPUT_FRAME_BYTES)();
-    TerminalAttachmentInputLimitsSchemaZ = /* @__PURE__ */ (() => z122.object({
-      maxFrameBytes: z122.number().int().positive().max(TERMINAL_ATTACHMENT_MAX_INPUT_FRAME_BYTES),
-      maxAcceptedBytes: z122.number().int().positive().max(4 * 1024 * 1024),
-      maxAcceptedFrames: z122.number().int().positive().max(16384)
+    TerminalAttachmentInputLimitsSchemaZ = /* @__PURE__ */ (() => z121.object({
+      maxFrameBytes: z121.number().int().positive().max(TERMINAL_ATTACHMENT_MAX_INPUT_FRAME_BYTES),
+      maxAcceptedBytes: z121.number().int().positive().max(4 * 1024 * 1024),
+      maxAcceptedFrames: z121.number().int().positive().max(16384)
     }).strict().refine((limits) => limits.maxFrameBytes <= limits.maxAcceptedBytes, {
       message: "terminal input frame limit cannot exceed its lifetime byte limit"
     }))();
@@ -77307,13 +77242,13 @@ var init_terminal_attachment_stream = __esm({
 });
 
 // packages/daemon/src/terminal/attachments/grouped-tmux.ts
-import { z as z123 } from "zod";
+import { z as z122 } from "zod";
 function tmux4(argv) {
   return { executable: "tmux", argv };
 }
 function groupedTmuxViewSessionName(attachmentId, generation) {
   const parsed = GroupedTmuxAttachmentPlanInputSchemaZ.shape.attachmentId.parse(attachmentId);
-  const parsedGeneration = z123.number().int().min(0).max(GROUPED_TMUX_MAX_GENERATION).parse(generation);
+  const parsedGeneration = z122.number().int().min(0).max(GROUPED_TMUX_MAX_GENERATION).parse(generation);
   return `${GROUPED_TMUX_VIEW_SESSION_PREFIX}${parsed.replaceAll("-", "").toLowerCase()}-${parsedGeneration.toString(36)}`;
 }
 function markerValue(attachmentId, generation) {
@@ -77461,17 +77396,17 @@ var init_grouped_tmux = __esm({
     GROUPED_TMUX_PLACEHOLDER_WINDOW = "__tmux_ide_attachment_placeholder";
     VIEW_PROOF_MISMATCH_SENTINEL = "__tmux_ide_view_proof_mismatch_v1__";
     GROUPED_TMUX_PLACEHOLDER_COMMAND = "exec sleep 2147483647";
-    RuntimeSessionIdSchemaZ2 = z123.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u, "source session id must be a tmux runtime id");
-    RuntimeWindowIdSchemaZ2 = z123.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u, "source window id must be a tmux runtime id");
-    RuntimePaneIdSchemaZ2 = z123.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u, "source pane id must be a tmux runtime id");
-    GroupedTmuxAttachmentPlanInputSchemaZ = z123.object({
-      attachmentId: z123.uuid(),
-      generation: z123.number().int().min(0).max(GROUPED_TMUX_MAX_GENERATION),
+    RuntimeSessionIdSchemaZ2 = z122.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u, "source session id must be a tmux runtime id");
+    RuntimeWindowIdSchemaZ2 = z122.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u, "source window id must be a tmux runtime id");
+    RuntimePaneIdSchemaZ2 = z122.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u, "source pane id must be a tmux runtime id");
+    GroupedTmuxAttachmentPlanInputSchemaZ = z122.object({
+      attachmentId: z122.uuid(),
+      generation: z122.number().int().min(0).max(GROUPED_TMUX_MAX_GENERATION),
       target: TerminalAttachmentSemanticTargetSchemaZ,
       viewerMode: TerminalAttachmentViewerModeSchemaZ,
       geometryOwnership: TerminalAttachmentGeometryOwnershipSchemaZ.default("passive"),
       viewport: TerminalAttachmentViewportSchemaZ,
-      source: z123.object({
+      source: z122.object({
         sessionId: RuntimeSessionIdSchemaZ2,
         windowId: RuntimeWindowIdSchemaZ2,
         runtimePaneId: RuntimePaneIdSchemaZ2,
@@ -77481,7 +77416,7 @@ var init_grouped_tmux = __esm({
          * gate: any positive count is valid. Single-pane windows keep passing
          * `1`, so their plans stay byte-identical.
          */
-        windowPaneCount: z123.number().int().positive()
+        windowPaneCount: z122.number().int().positive()
       }).strict()
     }).strict().superRefine(refuseReadOnlyGeometryOwner);
     onPlaceholder = (sourceWindowId) => `#{&&:#{==:#{window_name},${GROUPED_TMUX_PLACEHOLDER_WINDOW}},#{!=:#{window_id},${sourceWindowId}}}`;
@@ -77490,7 +77425,7 @@ var init_grouped_tmux = __esm({
 
 // packages/daemon/src/terminal/attachments/tmux-view-executor.ts
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
-import { z as z124 } from "zod";
+import { z as z123 } from "zod";
 function tmux5(argv) {
   return { executable: "tmux", argv };
 }
@@ -77581,7 +77516,7 @@ function parseViewSessionName(value) {
   const match = ViewNamePattern.exec(value);
   if (!match) return null;
   const attachmentId = uuidFromCompactHex(match[1]);
-  if (!z124.uuid().safeParse(attachmentId).success) return null;
+  if (!z123.uuid().safeParse(attachmentId).success) return null;
   const generation = Number.parseInt(match[2], 36);
   if (!Number.isSafeInteger(generation) || generation < 0 || generation > GROUPED_TMUX_MAX_GENERATION || generation.toString(36) !== match[2]) {
     return null;
@@ -77646,9 +77581,9 @@ var init_tmux_view_executor = __esm({
     MAX_ENUMERATED_WINDOWS_PER_VIEW = 16;
     MAX_WINDOW_PANES = 256;
     MAX_MARKER_OUTPUT_ROWS = 1;
-    RuntimeSessionIdSchemaZ3 = z124.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u);
-    RuntimeWindowIdSchemaZ3 = z124.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u);
-    RuntimePaneIdSchemaZ3 = z124.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u);
+    RuntimeSessionIdSchemaZ3 = z123.string().max(32).regex(/^\$(?:0|[1-9][0-9]*)$/u);
+    RuntimeWindowIdSchemaZ3 = z123.string().max(32).regex(/^@(?:0|[1-9][0-9]*)$/u);
+    RuntimePaneIdSchemaZ3 = z123.string().max(32).regex(/^%(?:0|[1-9][0-9]*)$/u);
     MarkerPattern = /^v1:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(0|[1-9][0-9]*)$/u;
     ViewNamePattern = /^_tmux-ide-view-v1-([0-9a-f]{32})-([0-9a-z]+)$/u;
     TmuxAttachmentClientTransportError = class extends Error {
@@ -77711,18 +77646,18 @@ var init_tmux_view_executor = __esm({
         }
       }
     };
-    TmuxAttachmentClientTransportInputSchemaZ = z124.object({
-      operation: z124.enum(["attach", "recover"]),
-      identity: z124.object({
-        attachmentId: z124.uuid(),
-        generation: z124.number().int().min(0).max(GROUPED_TMUX_MAX_GENERATION),
-        viewSessionName: z124.string(),
-        markerValue: z124.string(),
+    TmuxAttachmentClientTransportInputSchemaZ = z123.object({
+      operation: z123.enum(["attach", "recover"]),
+      identity: z123.object({
+        attachmentId: z123.uuid(),
+        generation: z123.number().int().min(0).max(GROUPED_TMUX_MAX_GENERATION),
+        viewSessionName: z123.string(),
+        markerValue: z123.string(),
         expectedSourceSessionId: RuntimeSessionIdSchemaZ3,
         expectedViewSessionId: RuntimeSessionIdSchemaZ3,
         expectedWindowId: RuntimeWindowIdSchemaZ3,
         expectedPaneId: RuntimePaneIdSchemaZ3,
-        expectedWindowPaneCount: z124.number().int().positive()
+        expectedWindowPaneCount: z123.number().int().positive()
       }).strict(),
       viewport: TerminalAttachmentViewportSchemaZ,
       viewerMode: TerminalAttachmentViewerModeSchemaZ,
@@ -77792,7 +77727,7 @@ var init_tmux_view_executor = __esm({
             throw new TmuxAttachmentViewExecutorError("invalid-request");
           }
           const result2 = this.#clientTransport.beginGuardedAttach(input);
-          if (result2.status !== "claimed" || !z124.uuid().safeParse(result2.attemptId).success || result2.attachmentId !== plan.identity.attachmentId || result2.generation !== plan.identity.generation || !(result2.outcome instanceof Promise)) {
+          if (result2.status !== "claimed" || !z123.uuid().safeParse(result2.attemptId).success || result2.attachmentId !== plan.identity.attachmentId || result2.generation !== plan.identity.generation || !(result2.outcome instanceof Promise)) {
             throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
           }
           return result2;
@@ -78216,7 +78151,7 @@ var init_tmux_view_executor = __esm({
 
 // packages/daemon/src/terminal/attachments/lease-manager.ts
 import { createHash as createHash26, randomBytes as randomBytes7, randomUUID as randomUUID34, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
-import { z as z125 } from "zod";
+import { z as z124 } from "zod";
 function positiveDuration(value, fallback, label4) {
   const resolved2 = value ?? fallback;
   if (!Number.isSafeInteger(resolved2) || resolved2 <= 0) {
@@ -78253,10 +78188,10 @@ var init_lease_manager = __esm({
     init_tmux_view_executor();
     init_src2();
     init_grouped_tmux();
-    BindingIdSchemaZ = z125.string().min(1).max(4096).refine((value) => !value.includes("\0"));
-    RequestIdSchemaZ2 = z125.uuid();
+    BindingIdSchemaZ = z124.string().min(1).max(4096).refine((value) => !value.includes("\0"));
+    RequestIdSchemaZ2 = z124.uuid();
     RuntimeWindowId = /^@(?:0|[1-9][0-9]*)$/u;
-    AttachmentViewOperationSchemaZ = z125.enum(["create", "attach", "recover"]);
+    AttachmentViewOperationSchemaZ = z124.enum(["create", "attach", "recover"]);
     RedemptionTicketPattern = /^ta1_[A-Za-z0-9_-]{43}$/u;
     MarkerPattern2 = /^v1:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(0|[1-9][0-9]*)$/iu;
     AttachmentLeaseError = class extends Error {
@@ -78551,7 +78486,7 @@ var init_lease_manager = __esm({
             throw new AttachmentLeaseError("lease-expired", "The attachment lease has expired.");
           }
           const clientClaim = typeof executionResult === "object" && executionResult.status === "executed" ? executionResult.clientClaim : null;
-          if (clientClaim && (!z125.uuid().safeParse(clientClaim.attemptId).success || clientClaim.attachmentId !== state.plan.identity.attachmentId || clientClaim.generation !== state.plan.identity.generation || parsedOperation === "create")) {
+          if (clientClaim && (!z124.uuid().safeParse(clientClaim.attemptId).success || clientClaim.attachmentId !== state.plan.identity.attachmentId || clientClaim.generation !== state.plan.identity.generation || parsedOperation === "create")) {
             this.#removeState(state);
             await this.#cleanupPlan(state);
             throw new AttachmentLeaseError(
@@ -78710,7 +78645,7 @@ var init_lease_manager = __esm({
       #freshId() {
         for (let attempt = 0; attempt < 16; attempt += 1) {
           const candidate = this.#createId();
-          if (z125.uuid().safeParse(candidate).success && !this.#leases.has(candidate)) return candidate;
+          if (z124.uuid().safeParse(candidate).success && !this.#leases.has(candidate)) return candidate;
         }
         throw new AttachmentLeaseError(
           "identity-generation-failed",
@@ -78896,7 +78831,7 @@ var init_lease_manager = __esm({
 });
 
 // packages/daemon/src/terminal/attachments/direct-websocket.ts
-import { z as z126 } from "zod";
+import { z as z125 } from "zod";
 function reasonOf(error) {
   if (!(error instanceof Error)) return { name: typeof error };
   const { code: code2 } = error;
@@ -78958,7 +78893,7 @@ function sameTarget(left, right) {
   return left.workspaceName === right.workspaceName && left.semanticPaneId === right.semanticPaneId;
 }
 function validDescriptorIdentity(descriptor) {
-  return z126.uuid().safeParse(descriptor.leaseId).success && z126.uuid().safeParse(descriptor.requestId).success && Number.isSafeInteger(descriptor.issuedAt) && Number.isSafeInteger(descriptor.expiresAt) && Number.isSafeInteger(descriptor.bindingGeneration) && descriptor.bindingGeneration >= 0 && Number.isSafeInteger(descriptor.viewGeneration) && descriptor.viewGeneration >= 0;
+  return z125.uuid().safeParse(descriptor.leaseId).success && z125.uuid().safeParse(descriptor.requestId).success && Number.isSafeInteger(descriptor.issuedAt) && Number.isSafeInteger(descriptor.expiresAt) && Number.isSafeInteger(descriptor.bindingGeneration) && descriptor.bindingGeneration >= 0 && Number.isSafeInteger(descriptor.viewGeneration) && descriptor.viewGeneration >= 0;
 }
 function boundedInputCapability(client, viewerMode) {
   const input = viewerMode === "interactive" ? client.boundedInput : null;
@@ -79001,18 +78936,18 @@ var init_direct_websocket = __esm({
     TERMINAL_ATTACHMENT_MAX_LIVE_CONTROL_FRAMES = 1024;
     WS_OPEN2 = 1;
     TicketPattern = /^ta1_[A-Za-z0-9_-]{43}$/u;
-    BindingIdSchemaZ2 = z126.string().min(1).max(4096).refine((value) => !value.includes("\0"));
-    RedemptionFrameSchemaZ = z126.object({
-      type: z126.literal("redeem"),
-      protocolVersion: z126.literal(TERMINAL_ATTACHMENT_PROTOCOL_VERSION),
-      ticket: z126.string().regex(TicketPattern),
-      requestId: z126.uuid(),
+    BindingIdSchemaZ2 = z125.string().min(1).max(4096).refine((value) => !value.includes("\0"));
+    RedemptionFrameSchemaZ = z125.object({
+      type: z125.literal("redeem"),
+      protocolVersion: z125.literal(TERMINAL_ATTACHMENT_PROTOCOL_VERSION),
+      ticket: z125.string().regex(TicketPattern),
+      requestId: z125.uuid(),
       daemonInstanceId: BindingIdSchemaZ2
     }).strict();
-    ResizeFrameSchemaZ = z126.object({
-      type: z126.literal("resize"),
-      protocolVersion: z126.literal(TERMINAL_ATTACHMENT_PROTOCOL_VERSION),
-      generation: z126.number().int().nonnegative(),
+    ResizeFrameSchemaZ = z125.object({
+      type: z125.literal("resize"),
+      protocolVersion: z125.literal(TERMINAL_ATTACHMENT_PROTOCOL_VERSION),
+      generation: z125.number().int().nonnegative(),
       viewport: TerminalAttachmentViewportSchemaZ
     }).strict();
     GridSchemaZ = TerminalAttachmentViewportSchemaZ;
@@ -79134,7 +79069,7 @@ var init_direct_websocket = __esm({
           const parsedRequest = TerminalAttachRequestSchemaZ.parse(request3);
           const origin = canonicalRendererOrigin(context.rendererOrigin);
           const device = context.device ?? null;
-          const requestId = z126.uuid().parse(context.requestId);
+          const requestId = z125.uuid().parse(context.requestId);
           const projectIdentity = BindingIdSchemaZ2.parse(context.projectIdentity);
           if (this.#pending.size + this.#pendingReservations >= this.#maxPending) {
             throw new TerminalAttachmentAdmissionError(
@@ -80917,7 +80852,7 @@ var init_pty_tmux_attachment_launcher = __esm({
 import { accessSync as accessSync9, constants as constants18, realpathSync as realpathSync22, statSync as statSync19 } from "node:fs";
 import { execFile as execFile12 } from "node:child_process";
 import { isAbsolute as isAbsolute24 } from "node:path";
-import { z as z127 } from "zod";
+import { z as z126 } from "zod";
 function presentationEnvironment(source) {
   const environment = {
     TERM: SAFE_TERMINAL_VALUE2.test(source.TERM ?? "") ? source.TERM : "xterm-256color"
@@ -80944,9 +80879,9 @@ function canonicalAuthority(input) {
     let socketIdentity = null;
     if (input.socketSelector.kind === "path") {
       socketIdentity = captureUnixSocketIdentity(input.socketSelector.path);
-      const path2 = socketIdentity.path;
-      socketSelector = { kind: "path", path: path2 };
-      socketArgv = ["-S", path2];
+      const path = socketIdentity.path;
+      socketSelector = { kind: "path", path };
+      socketArgv = ["-S", path];
     } else {
       if (!SAFE_SESSION_NAME.test(input.socketSelector.name)) throw new Error();
       socketSelector = { kind: "name", name: input.socketSelector.name };
@@ -80980,7 +80915,7 @@ function defaultCommandExecutor(executable, argv, options) {
   });
 }
 function defaultReadCommandExecutor(executable, argv, options) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     execFile12(
       executable,
       [...argv],
@@ -80993,7 +80928,7 @@ function defaultReadCommandExecutor(executable, argv, options) {
         signal: options.signal,
         windowsHide: true
       },
-      (error, stdout) => error ? reject4(error) : resolve48(stdout)
+      (error, stdout) => error ? reject(error) : resolve48(stdout)
     );
   });
 }
@@ -81245,8 +81180,8 @@ function projectQualifiedInventory(trusted2, workspaceName, sessionName) {
 async function awaitInventoryUnlessAborted(promise, signal) {
   if (signal.aborted) throw new NativeTerminalAttachmentRuntimeError("runtime-disposed");
   let rejectAbort;
-  const aborted = new Promise((_resolve, reject4) => {
-    rejectAbort = reject4;
+  const aborted = new Promise((_resolve, reject) => {
+    rejectAbort = reject;
   });
   const onAbort = () => rejectAbort(new NativeTerminalAttachmentRuntimeError("runtime-disposed"));
   signal.addEventListener("abort", onAbort, { once: true });
@@ -81540,7 +81475,7 @@ function commandString(argv) {
   return argv.map((value) => value === ";" ? ";" : quoteArgument(value)).join(" ");
 }
 function geometryDescriptorIsValid(descriptor, client) {
-  return z127.uuid().safeParse(descriptor.leaseId).success && z127.uuid().safeParse(descriptor.requestId).success && TerminalAttachmentSemanticTargetSchemaZ.safeParse(descriptor.target).success && descriptor.status === "active" && Number.isSafeInteger(descriptor.bindingGeneration) && descriptor.bindingGeneration >= 0 && Number.isSafeInteger(descriptor.viewGeneration) && descriptor.viewGeneration >= 0 && descriptor.viewGeneration <= GROUPED_TMUX_MAX_GENERATION && z127.uuid().safeParse(client.attemptId).success && client.attachmentId === descriptor.leaseId && client.generation === descriptor.viewGeneration && Number.isSafeInteger(client.pid) && client.pid > 0;
+  return z126.uuid().safeParse(descriptor.leaseId).success && z126.uuid().safeParse(descriptor.requestId).success && TerminalAttachmentSemanticTargetSchemaZ.safeParse(descriptor.target).success && descriptor.status === "active" && Number.isSafeInteger(descriptor.bindingGeneration) && descriptor.bindingGeneration >= 0 && Number.isSafeInteger(descriptor.viewGeneration) && descriptor.viewGeneration >= 0 && descriptor.viewGeneration <= GROUPED_TMUX_MAX_GENERATION && z126.uuid().safeParse(client.attemptId).success && client.attachmentId === descriptor.leaseId && client.generation === descriptor.viewGeneration && Number.isSafeInteger(client.pid) && client.pid > 0;
 }
 async function enumerateStartupMarkedViews(executor) {
   let failure4;
@@ -83007,8 +82942,8 @@ function createTmuxAgentStatusProbe(deps2) {
       );
       if (!signal) return result2;
       if (signal.aborted) return Promise.reject(signal.reason);
-      return new Promise((resolve48, reject4) => {
-        const aborted = () => reject4(signal.reason);
+      return new Promise((resolve48, reject) => {
+        const aborted = () => reject(signal.reason);
         signal.addEventListener("abort", aborted, { once: true });
         void result2.then(
           (value) => {
@@ -83017,7 +82952,7 @@ function createTmuxAgentStatusProbe(deps2) {
           },
           (error) => {
             signal.removeEventListener("abort", aborted);
-            reject4(error);
+            reject(error);
           }
         );
       });
@@ -83058,7 +82993,7 @@ var init_agent_status_probe = __esm({
 
 // packages/daemon/src/terminal/pane-stream/lease-manager.ts
 import { createHash as createHash27, randomBytes as randomBytes8, randomUUID as randomUUID36, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
-import { z as z128 } from "zod";
+import { z as z127 } from "zod";
 function positiveDuration2(value, fallback, label4) {
   const resolved2 = value ?? fallback;
   if (!Number.isSafeInteger(resolved2) || resolved2 <= 0) {
@@ -83084,9 +83019,9 @@ var init_lease_manager2 = __esm({
   "packages/daemon/src/terminal/pane-stream/lease-manager.ts"() {
     "use strict";
     init_src2();
-    BindingIdSchemaZ3 = z128.string().min(1).max(4096).refine((value) => !value.includes("\0"));
-    RequestIdSchemaZ3 = z128.uuid();
-    SessionNameSchemaZ = z128.string().min(1).max(256).refine((value) => !/[\0\r\n]/u.test(value));
+    BindingIdSchemaZ3 = z127.string().min(1).max(4096).refine((value) => !value.includes("\0"));
+    RequestIdSchemaZ3 = z127.uuid();
+    SessionNameSchemaZ = z127.string().min(1).max(256).refine((value) => !/[\0\r\n]/u.test(value));
     TicketPattern2 = /^ps2_[A-Za-z0-9_-]{43}$/u;
     PaneStreamLeaseError = class extends Error {
       code;
@@ -83242,7 +83177,7 @@ var init_lease_manager2 = __esm({
       #freshId() {
         for (let attempt = 0; attempt < 16; attempt += 1) {
           const candidate = this.#createId();
-          if (z128.uuid().safeParse(candidate).success && !this.#leases.has(candidate)) return candidate;
+          if (z127.uuid().safeParse(candidate).success && !this.#leases.has(candidate)) return candidate;
         }
         throw new PaneStreamLeaseError(
           "identity-generation-failed",
@@ -83597,7 +83532,7 @@ var init_wire_ledger = __esm({
 
 // packages/daemon/src/terminal/pane-stream/pane-stream-websocket.ts
 import { inflateSync as inflateSync2 } from "node:zlib";
-import { z as z129 } from "zod";
+import { z as z128 } from "zod";
 function paneStreamCloseForRetirement(retirement) {
   if (retirement === void 0 || retirement === "shutdown")
     return PANE_STREAM_DAEMON_SHUTDOWN_CLOSE;
@@ -83829,7 +83764,7 @@ var init_pane_stream_websocket = __esm({
     ]);
     TYPE_FIRST_INPUT_FRAME_PREFIX = Buffer.from('{"type":"input",', "utf8");
     TicketPattern3 = /^ps2_[A-Za-z0-9_-]{43}$/u;
-    BindingIdSchemaZ4 = z129.string().min(1).max(4096).refine((value) => !value.includes("\0"));
+    BindingIdSchemaZ4 = z128.string().min(1).max(4096).refine((value) => !value.includes("\0"));
     PaneStreamAdmissionError = class extends Error {
       code;
       constructor(code2, message2) {
@@ -83944,7 +83879,7 @@ var init_pane_stream_websocket = __esm({
             throw new PaneStreamAdmissionError("invalid-origin", "Renderer Origin is invalid.");
           }
           const device = context.device ?? null;
-          const requestId = z129.uuid().parse(context.requestId);
+          const requestId = z128.uuid().parse(context.requestId);
           const projectIdentity = BindingIdSchemaZ4.parse(context.projectIdentity);
           if (this.#pending.size >= this.#maxPending) {
             throw new PaneStreamAdmissionError(
@@ -84023,7 +83958,7 @@ var init_pane_stream_websocket = __esm({
           });
           const descriptor = issued.descriptor;
           const ticket = issued.redemptionTicket;
-          const valid = TicketPattern3.test(ticket) && z129.uuid().safeParse(descriptor.leaseId).success && descriptor.requestId === requestId && device?.ended !== true && (this.#mirror.describeSessionAuthority === void 0 || descriptor.runtimeSessionId === runtimeSessionId) && descriptor.status === "awaiting-redemption" && descriptor.viewerMode === request3.viewerMode && descriptor.workspaceName === request3.workspaceName && descriptor.panes.length === request3.panes.length && descriptor.panes.every((pane, index) => pane === request3.panes[index]) && descriptor.expiresAt > this.#now();
+          const valid = TicketPattern3.test(ticket) && z128.uuid().safeParse(descriptor.leaseId).success && descriptor.requestId === requestId && device?.ended !== true && (this.#mirror.describeSessionAuthority === void 0 || descriptor.runtimeSessionId === runtimeSessionId) && descriptor.status === "awaiting-redemption" && descriptor.viewerMode === request3.viewerMode && descriptor.workspaceName === request3.workspaceName && descriptor.panes.length === request3.panes.length && descriptor.panes.every((pane, index) => pane === request3.panes[index]) && descriptor.expiresAt > this.#now();
           const ticketDigest = digestSecret(ticket);
           const duplicate = [...this.#pending.values()].some(
             (pending2) => digestsEqual(pending2.ticketDigest, ticketDigest)
@@ -84101,7 +84036,7 @@ var init_pane_stream_websocket = __esm({
         if (input.hostClientId && !hostClientId) {
           return { accepted: false, code: "origin-rejected", httpStatus: 403 };
         }
-        const requestId = input.requestId ? z129.uuid().safeParse(input.requestId).data : void 0;
+        const requestId = input.requestId ? z128.uuid().safeParse(input.requestId).data : void 0;
         if (input.requestId && !requestId) {
           return { accepted: false, code: "origin-rejected", httpStatus: 403 };
         }
@@ -85831,9 +85766,9 @@ var init_pane_stream_websocket = __esm({
         if (!batch || this.#closed || channel.closed) return;
         let seed = batch.seed ?? new Uint8Array(0);
         if (seed.byteLength > PANE_STREAM_MAX_SEED_BYTES) {
-          let start3 = seed.byteLength - PANE_STREAM_MAX_SEED_BYTES;
-          while (start3 < seed.byteLength && seed[start3] !== 10) start3 += 1;
-          seed = seed.subarray(Math.min(start3 + 1, seed.byteLength));
+          let start2 = seed.byteLength - PANE_STREAM_MAX_SEED_BYTES;
+          while (start2 < seed.byteLength && seed[start2] !== 10) start2 += 1;
+          seed = seed.subarray(Math.min(start2 + 1, seed.byteLength));
         }
         const held = chunkBytes(concatBytes(batch.held), PANE_STREAM_MAX_OUTPUT_BYTES).slice(
           0,
@@ -88095,7 +88030,7 @@ async function evictOrphanedControlClients(io, ownPid, selector) {
 }
 function orphanedControlClientIo() {
   return {
-    listProcesses: () => new Promise((resolve48, reject4) => {
+    listProcesses: () => new Promise((resolve48, reject) => {
       execFile13(
         "/bin/ps",
         ["-xww", "-o", "pid=,ppid=,command="],
@@ -88105,7 +88040,7 @@ function orphanedControlClientIo() {
           maxBuffer: 16 * 1024 * 1024,
           env: { LC_ALL: "C", PATH: "/usr/bin:/bin" }
         },
-        (error, stdout) => error ? reject4(error) : resolve48(parseProcessTable(stdout))
+        (error, stdout) => error ? reject(error) : resolve48(parseProcessTable(stdout))
       );
     }),
     kill: (pid, signal) => {
@@ -88166,7 +88101,7 @@ var init_orphaned_control_clients = __esm({
     "use strict";
     init_log();
     ORPHAN_KILL_GRACE_MS = 500;
-    withoutPrivate = (path2) => path2.replace(/^\/private(?=\/)/u, "");
+    withoutPrivate = (path) => path.replace(/^\/private(?=\/)/u, "");
     EMPTY_SERVER_PASS_INTERVAL_MS = 1e4;
     EMPTY_SERVER_LOG_INTERVAL_MS = 6e4;
   }
@@ -88623,7 +88558,7 @@ var init_tmux_interaction_observation_handler = __esm({
 import { execFileSync as execFileSync19 } from "node:child_process";
 import { createHash as createHash28, randomUUID as randomUUID40 } from "node:crypto";
 import { mkdirSync as mkdirSync27 } from "node:fs";
-import { z as z130 } from "zod";
+import { z as z129 } from "zod";
 function discoveredWorkspaceName(registry, sessionName) {
   if (WorkspaceIdSchemaZ.safeParse(sessionName).success && !registry.has(sessionName))
     return sessionName;
@@ -88710,7 +88645,7 @@ function createNativeTmuxServerCatalog(workspaceRegistry, run, assertOpen = () =
   };
 }
 async function createNativeTmuxServerOwner(options) {
-  const generation = z130.uuid().parse(options.generation);
+  const generation = z129.uuid().parse(options.generation);
   const authority2 = options.tmuxAuthority;
   requireSupportedTmuxVersion(
     execFileSync19(authority2.executablePath, ["-V"], { encoding: "utf8", timeout: 3e3 })
@@ -89366,9 +89301,6 @@ var init_access_decisions = __esm({
       [`POST ${SERVER}/panes/create`]: "full",
       [`POST ${SERVER}/mutations`]: "full",
       "POST /api/v1/terminal/attachments/issue": "full",
-      "POST /api/project/:name/terminals": "full",
-      "POST /api/project/:name/terminals/:id/rename": "full",
-      "DELETE /api/project/:name/terminals/:id": "full",
       "POST /api/project/:name/inject": "full",
       "POST /api/project/:name/send": "full",
       "POST /api/project/:name/restart": "full",
@@ -89385,7 +89317,6 @@ var init_access_decisions = __esm({
       "GET /api/project/:name/file-preview": "full",
       [`POST ${SERVER}/pane-editor-context`]: "full",
       [`POST ${SERVER}/native-surface-context`]: "full",
-      "GET /api/project/:name/terminals": "full",
       "GET /api/widget/:name/spawn": "full",
       "GET /api/widget-assets/:assetId": "full",
       "POST /api/v2/uploads": "full",
@@ -89436,8 +89367,6 @@ var init_access_decisions = __esm({
       "project.stop": "full",
       "project.restart": "full",
       "project.activate": "full",
-      "terminal.respawn": "full",
-      "terminal.stop": "full",
       "config.set": "full",
       "config.addPane": "full",
       "config.removePane": "full",
@@ -89476,7 +89405,6 @@ var init_access_decisions = __esm({
       "daemon-events": "read",
       "pane-stream": "read",
       chat: "read",
-      pty: "full",
       "terminal-attachment": "full",
       "remote-bridge": "full",
       "port-forward": "full",
@@ -89615,6 +89543,36 @@ var init_device_access = __esm({
   }
 });
 
+// packages/daemon/src/lib/refuse-upgrade.ts
+import { STATUS_CODES } from "node:http";
+function refuseUpgrade(socket, status2) {
+  socket.on("error", () => socket.destroy());
+  const timer = setTimeout(() => socket.destroy(), CLOSE_GRACE_MS);
+  timer.unref();
+  socket.once("close", () => clearTimeout(timer));
+  socket.resume();
+  socket.end(
+    `HTTP/1.1 ${status2} ${STATUS_CODES[status2] ?? "Refused"}\r
+Connection: close\r
+Content-Length: 0\r
+\r
+`
+  );
+}
+function refuseWebSocket(ws, code2, reason3) {
+  const timer = setTimeout(() => ws.terminate(), CLOSE_GRACE_MS);
+  timer.unref();
+  ws.once("close", () => clearTimeout(timer));
+  ws.close(code2, reason3);
+}
+var CLOSE_GRACE_MS;
+var init_refuse_upgrade = __esm({
+  "packages/daemon/src/lib/refuse-upgrade.ts"() {
+    "use strict";
+    CLOSE_GRACE_MS = 1e3;
+  }
+});
+
 // packages/daemon/src/server/upgrade-routes.ts
 function admitDeviceUpgrades(server, devices) {
   devicesByServer.set(server, devices);
@@ -89631,9 +89589,6 @@ function listen(server, claims, listener) {
     server.off("upgrade", listener);
   };
 }
-function refuse(socket) {
-  socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-}
 function onUpgrade(server, route, claims, handle) {
   const listener = (request3, socket, head4) => {
     if (!claims(pathnameOf(request3))) return;
@@ -89642,15 +89597,15 @@ function onUpgrade(server, route, claims, handle) {
       device.holdSocket(socket);
       const clientIds = rawHeaderValues(request3, "x-tmux-ide-host-client-id");
       if (rawHeaderValues(request3, "authorization").length > 1 || !decisionAllows(SOCKET_ACCESS[route], device.rights) || !clientIds.every((id2) => deviceMayUseClientId(device, id2)))
-        return refuse(socket);
+        return refuseUpgrade(socket, 403);
     }
     handle(request3, socket, head4, device);
   };
   return listen(server, claims, listener);
 }
-function onUnservedUpgrade(server, unserved, answer) {
+function onUnservedUpgrade(server, unserved, status2) {
   const listener = (request3, socket) => {
-    if (unserved(pathnameOf(request3))) socket.end(answer);
+    if (unserved(pathnameOf(request3))) refuseUpgrade(socket, status2);
   };
   return listen(server, unserved, listener);
 }
@@ -89659,8 +89614,9 @@ function answerUnclaimedUpgrades(server) {
     const pathname = pathnameOf(request3);
     for (const claims of claimsByServer.get(server) ?? []) if (claims(pathname)) return;
     const { authorization } = request3.headers;
-    if (devicesByServer.get(server)?.identify({ authorization, socket })) return refuse(socket);
-    socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    if (devicesByServer.get(server)?.identify({ authorization, socket }))
+      return refuseUpgrade(socket, 403);
+    refuseUpgrade(socket, 404);
   };
   declared.add(listener);
   server.on("upgrade", listener);
@@ -89672,6 +89628,7 @@ var init_upgrade_routes = __esm({
     init_access_decisions();
     init_browser_origin_policy();
     init_device_access();
+    init_refuse_upgrade();
     devicesByServer = /* @__PURE__ */ new WeakMap();
     declared = /* @__PURE__ */ new WeakSet();
     claimsByServer = /* @__PURE__ */ new WeakMap();
@@ -89682,17 +89639,17 @@ var init_upgrade_routes = __esm({
 // packages/daemon/src/lib/tmux-socket-watch.ts
 import { statSync as statSync20, watch } from "node:fs";
 import { basename as basename18, dirname as dirname38 } from "node:path";
-function socketFileMark(path2) {
+function socketFileMark(path) {
   try {
-    const file = statSync20(path2, { bigint: true });
+    const file = statSync20(path, { bigint: true });
     return file.isSocket() ? [file.dev, file.ino, file.birthtimeNs, file.mtimeNs].join(":") : null;
   } catch {
     return null;
   }
 }
-function directoryId(path2) {
+function directoryId(path) {
   try {
-    const { dev, ino, birthtimeNs } = statSync20(path2, { bigint: true });
+    const { dev, ino, birthtimeNs } = statSync20(path, { bigint: true });
     return [dev, ino, birthtimeNs].join(":");
   } catch {
     return null;
@@ -89723,7 +89680,7 @@ function createTmuxSocketWatch(options) {
     update() {
       if (closed) return;
       const wanted = new Set(
-        options.paths().map((path2) => dirname38(path2)).filter((directory2) => basename18(directory2) === own2)
+        options.paths().map((path) => dirname38(path)).filter((directory2) => basename18(directory2) === own2)
       );
       for (const [directory2, { id: id2 }] of watchers)
         if (!wanted.has(directory2) || directoryId(directory2) !== id2) drop(directory2);
@@ -89734,7 +89691,7 @@ function createTmuxSocketWatch(options) {
         try {
           const watcher = watch(directory2, { persistent: false }, (_event, file) => {
             const name = file?.toString();
-            const ours = options.paths().some((path2) => dirname38(path2) === directory2 && basename18(path2) === name);
+            const ours = options.paths().some((path) => dirname38(path) === directory2 && basename18(path) === name);
             if (name !== void 0 && !ours) {
               if (name === own2 && directoryId(directory2) !== id2) drop(directory2);
               return;
@@ -89957,13 +89914,6 @@ function acceptUpgrade(wss, request3, socket, head4, serve) {
     serve(ws);
   });
 }
-function terminalIdFromUrl(encoded) {
-  try {
-    return decodeURIComponent(encoded);
-  } catch {
-    return null;
-  }
-}
 var init_accept_upgrade = __esm({
   "packages/daemon/src/lib/accept-upgrade.ts"() {
     "use strict";
@@ -89994,18 +89944,6 @@ function upgradeRedeemFrame(request3) {
   const frame = Buffer.from(value, "base64url");
   return frame.byteLength === 0 || frame.byteLength > PANE_STREAM_MAX_REDEMPTION_BYTES ? "invalid" : frame;
 }
-function rejectUpgrade(socket, status2) {
-  const phrase = status2 === 403 ? "Forbidden" : status2 === 404 ? "Not Found" : status2 === 410 ? "Gone" : status2 === 426 ? "Upgrade Required" : "Service Unavailable";
-  try {
-    socket.end(`HTTP/1.1 ${status2} ${phrase}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-  } catch {
-    socket.destroy();
-  }
-}
 function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_STREAM_REDEEM_PATH, isCurrent = () => true, heartbeat = daemonWebSocketHeartbeat()) {
   const wss = new WebSocketServer({
     noServer: true,
@@ -90029,40 +89967,40 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
     const rawPath = request3.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
     if (redemptionPath === PANE_STREAM_REDEEM_PATH && pathname.startsWith("/v1/terminal/pane-streams/")) {
-      rejectUpgrade(socket, 426);
+      refuseUpgrade(socket, 426);
       return;
     }
     if (pathname !== redemptionPath) {
-      rejectUpgrade(socket, 404);
+      refuseUpgrade(socket, 404);
       return;
     }
     const originHeaders = rawHeaderValues2(request3, "origin");
     if (originHeaders.length !== 1) {
-      rejectUpgrade(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const protocolHeaders = rawHeaderValues2(request3, "sec-websocket-protocol");
     if (protocolHeaders.length !== 1) {
-      rejectUpgrade(socket, 426);
+      refuseUpgrade(socket, 426);
       return;
     }
     const hostClientHeaders = rawHeaderValues2(request3, "x-tmux-ide-host-client-id");
     if (hostClientHeaders.length > 1) {
-      rejectUpgrade(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const requestIdHeaders = rawHeaderValues2(request3, "x-tmux-ide-request-id");
     if (requestIdHeaders.length > 1) {
-      rejectUpgrade(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const redeemFrame = upgradeRedeemFrame(request3);
     if (redeemFrame === "invalid") {
-      rejectUpgrade(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     if (!isCurrent()) {
-      rejectUpgrade(socket, 410);
+      refuseUpgrade(socket, 410);
       return;
     }
     const decision = coordinator.reserveUpgrade({
@@ -90074,7 +90012,7 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
       ...requestIdHeaders[0] ? { requestId: requestIdHeaders[0] } : {}
     });
     if (!decision.accepted) {
-      rejectUpgrade(socket, decision.httpStatus);
+      refuseUpgrade(socket, decision.httpStatus);
       return;
     }
     const cancelUnbound = () => decision.admission.cancelBeforeBind();
@@ -90115,6 +90053,7 @@ var PANE_STREAM_REDEEM_HEADER;
 var init_pane_stream_upgrade = __esm({
   "packages/daemon/src/server/pane-stream-upgrade.ts"() {
     "use strict";
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_src2();
     init_websocket_heartbeat2();
@@ -90143,8 +90082,8 @@ function logTmuxServerOwnersEvent(event) {
   else logger.info("tmux-server-owners", "owner built", fields);
 }
 async function createEmbeddedTmuxServerOwners(options) {
-  const path2 = join45(options.stateDirectory, "tmux-servers.json");
-  const persisted = readTmuxServerRegistrations(path2);
+  const path = join45(options.stateDirectory, "tmux-servers.json");
+  const persisted = readTmuxServerRegistrations(path);
   const probe = createDiagnosedTmuxServerProbe(options.defaultAuthority.executablePath);
   let defaultProbe2 = null;
   for (let attempt = 1; attempt <= DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS; attempt += 1) {
@@ -90243,7 +90182,7 @@ async function createEmbeddedTmuxServerOwners(options) {
         }
       }
     },
-    persist: (registrations) => writeTmuxServerRegistrations(path2, registrations),
+    persist: (registrations) => writeTmuxServerRegistrations(path, registrations),
     create: async (registration, scope2, observation2) => {
       if (registration.serverId === defaultRegistration.serverId)
         await retireDefault("server-replaced");
@@ -90304,7 +90243,7 @@ async function createEmbeddedTmuxServerOwners(options) {
       if (registration.serverId !== defaultRegistration.serverId)
         await owners.register(registration);
     }
-    writeTmuxServerRegistrations(path2, owners.registrations());
+    writeTmuxServerRegistrations(path, owners.registrations());
   } catch (error) {
     await Promise.allSettled([owners.dispose(), retireDefault()]);
     throw error;
@@ -90354,7 +90293,7 @@ async function createEmbeddedTmuxServerOwners(options) {
       stopRefusing = onUnservedUpgrade(
         server,
         (pathname) => pathname.startsWith("/v2/tmux-servers/") && !pending.has(pathname),
-        "HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        410
       );
       server.setMaxListeners(
         Math.max(
@@ -90477,7 +90416,7 @@ var init_owner_authority = __esm({
 });
 
 // packages/daemon/src/command-center/resources/fleet-preview-route.ts
-import { z as z131 } from "zod";
+import { z as z130 } from "zod";
 import { bodyLimit } from "hono/body-limit";
 import { stripVTControlCharacters } from "node:util";
 function createFleetPreviewCapture(run, native2) {
@@ -90661,17 +90600,17 @@ var init_fleet_preview_route = __esm({
     init_owner_authority();
     init_discovery();
     cleanText = (value) => stripVTControlCharacters(value).replace(/[^\P{Cc}\n\t]/gu, "");
-    requestSchema = z131.strictObject({
-      expectedInstanceId: z131.uuid(),
-      paneId: z131.string().regex(/^%\d+$/u).optional(),
-      windowId: z131.string().regex(/^@\d+$/u).optional(),
-      liveSessionId: z131.string().regex(/^live-session\.[a-f0-9]{20}$/u)
+    requestSchema = z130.strictObject({
+      expectedInstanceId: z130.uuid(),
+      paneId: z130.string().regex(/^%\d+$/u).optional(),
+      windowId: z130.string().regex(/^@\d+$/u).optional(),
+      liveSessionId: z130.string().regex(/^live-session\.[a-f0-9]{20}$/u)
     });
   }
 });
 
 // packages/daemon/src/command-center/resources/terminal-native-backing-route.ts
-import { z as z132 } from "zod";
+import { z as z131 } from "zod";
 function mountTerminalNativeBackingRoute(app, options) {
   const authorize = ownerAuthorityGate(options.ownerToken, {
     whenOwnerless: "unavailable",
@@ -90737,17 +90676,17 @@ var init_terminal_native_backing_route = __esm({
     "use strict";
     init_owner_authority();
     init_native_grid_capture();
-    requestSchema2 = z132.object({
-      generation: z132.uuid(),
-      incarnation: z132.string().min(1).max(512),
-      revision: z132.coerce.number().int().nonnegative(),
-      stateHash: z132.string().min(1).max(128)
+    requestSchema2 = z131.object({
+      generation: z131.uuid(),
+      incarnation: z131.string().min(1).max(512),
+      revision: z131.coerce.number().int().nonnegative(),
+      stateHash: z131.string().min(1).max(128)
     }).strict();
   }
 });
 
 // packages/daemon/src/lib/embedded-daemon-lifecycle.ts
-async function startOwnedEmbeddedDaemon(options, start3) {
+async function startOwnedEmbeddedDaemon(options, start2) {
   let closed = false;
   let available = false;
   let current;
@@ -90755,7 +90694,7 @@ async function startOwnedEmbeddedDaemon(options, start3) {
   let stopping = null;
   let pendingRequest = null;
   const launch2 = async (nextOptions) => {
-    const generation = await start3({
+    const generation = await start2({
       ...nextOptions,
       requestRestart: (request3) => restart2(generation, request3)
     });
@@ -90923,7 +90862,7 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
       if (closing) return closing;
       closed = true;
       if (incomplete) failed = true;
-      closing = new Promise((resolve48, reject4) => {
+      closing = new Promise((resolve48, reject) => {
         let settled = false;
         const finish = (error) => {
           if (settled) return;
@@ -90935,7 +90874,7 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
           if (error) {
             failed = true;
             stream.destroy();
-            reject4(error);
+            reject(error);
           } else resolve48();
         };
         const prematureClose = () => finish(new Error("Runtime trace closed before final summary completion"));
@@ -91193,13 +91132,13 @@ function parseDaemonMonitorPanes(raw) {
   });
 }
 function execMonitorCommandAsync(executable, args, signal) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     execFile15(
       executable,
       [...args],
       { encoding: "utf8", maxBuffer: 1024 * 1024, signal },
       (error, stdout) => {
-        if (error) reject4(error);
+        if (error) reject(error);
         else resolve48(stdout.trim());
       }
     );
@@ -91357,735 +91296,6 @@ var init_daemon_session_monitor = __esm({
         if (!signal.aborted) this.#lastState = stateKey;
       }
     };
-  }
-});
-
-// packages/daemon/src/server/pty-bridge.ts
-import { EventEmitter as EventEmitter3 } from "node:events";
-import * as fs from "node:fs";
-function assertValidCwd2(cwd, statCwd = fs.statSync) {
-  let stats;
-  try {
-    stats = statCwd(cwd);
-  } catch (err) {
-    const errno = err?.code;
-    if (errno === "ENOENT") {
-      throw new TerminalCwdError({ cwd, reason: "notFound", cause: err });
-    }
-    throw new TerminalCwdError({ cwd, reason: "statFailed", cause: err });
-  }
-  if (!stats.isDirectory()) {
-    throw new TerminalCwdError({ cwd, reason: "notDirectory" });
-  }
-}
-function cleanEnv() {
-  const env = {};
-  for (const [key2, value] of Object.entries(process.env)) {
-    if (value !== void 0) env[key2] = value;
-  }
-  return env;
-}
-function outputToBuffer(data) {
-  if (Buffer.isBuffer(data)) return data;
-  if (data instanceof ArrayBuffer) return Buffer.from(data);
-  if (ArrayBuffer.isView(data)) {
-    return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  }
-  return Buffer.from(String(data), "utf8");
-}
-function assertPositiveDimension(name, value) {
-  if (!Number.isInteger(value) || value <= 0) {
-    throw new Error(`${name} must be a positive integer`);
-  }
-}
-function readPositiveIntEnv(name, fallback) {
-  const parsed = Number.parseInt(process.env[name] ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-function endProcess(child) {
-  const send2 = (signal) => {
-    try {
-      child.kill(signal);
-    } catch {
-    }
-  };
-  const timer = setTimeout(() => send2("SIGKILL"), HANGUP_GRACE_MS);
-  timer.unref();
-  child.onExit(() => clearTimeout(timer));
-  send2("SIGHUP");
-}
-var DEFAULT_RING_BUFFER_BYTES, TerminalCwdError, HANGUP_GRACE_MS, EXIT_REPORT_POLLS, PtyBridge;
-var init_pty_bridge = __esm({
-  "packages/daemon/src/server/pty-bridge.ts"() {
-    "use strict";
-    init_NodePtyAdapter();
-    DEFAULT_RING_BUFFER_BYTES = 256 * 1024;
-    TerminalCwdError = class _TerminalCwdError extends Error {
-      cwd;
-      reason;
-      constructor(args) {
-        const message2 = _TerminalCwdError.formatMessage(args.cwd, args.reason);
-        super(message2, args.cause !== void 0 ? { cause: args.cause } : void 0);
-        this.name = "TerminalCwdError";
-        this.cwd = args.cwd;
-        this.reason = args.reason;
-      }
-      static formatMessage(cwd, reason3) {
-        switch (reason3) {
-          case "notFound":
-            return `cwd does not exist: ${cwd}`;
-          case "notDirectory":
-            return `cwd is not a directory: ${cwd}`;
-          case "statFailed":
-            return `cwd stat failed: ${cwd}`;
-        }
-      }
-    };
-    HANGUP_GRACE_MS = 2e3;
-    EXIT_REPORT_POLLS = 10;
-    PtyBridge = class extends EventEmitter3 {
-      ptyProcess = null;
-      dataDispose = null;
-      exitDispose = null;
-      exitPoll = null;
-      outputTimer = null;
-      outputChunks = [];
-      pausedOutputChunks = [];
-      outputPaused = false;
-      replayChunks = [];
-      replayBytes = 0;
-      lastCwd = null;
-      options;
-      adapter;
-      ringBufferBytes;
-      statCwd;
-      constructor(options = {}) {
-        super();
-        this.options = options;
-        if (options.ptyAdapter) {
-          this.adapter = options.ptyAdapter;
-        } else if (options.pty?.spawn) {
-          this.adapter = new NodePtyAdapter({
-            spawnPty: options.pty.spawn,
-            statCwd: options.statCwd,
-            skipHelperEnsure: true
-          });
-        } else {
-          this.adapter = defaultNodePtyAdapter;
-        }
-        this.ringBufferBytes = options.ringBufferBytes ?? readPositiveIntEnv("TMUX_IDE_PTY_RING_BUFFER_BYTES", DEFAULT_RING_BUFFER_BYTES);
-        this.statCwd = options.statCwd ?? fs.statSync;
-      }
-      /**
-       * Returns the cwd used by the most recent spawn (or restart). `null`
-       * if the bridge has never been spawned. Used by ws-route to detect
-       * stale-cwd reuse and trigger a respawn.
-       */
-      getCwd() {
-        return this.lastCwd;
-      }
-      get pid() {
-        return this.ptyProcess?.pid ?? null;
-      }
-      // `cols`/`rows` aren't on the canonical PtyProcess shape — we mirror the
-      // most recent value the bridge handed to the adapter so external readers
-      // (status views) can still see the size without rummaging in the child.
-      lastCols = null;
-      lastRows = null;
-      get cols() {
-        return this.lastCols;
-      }
-      get rows() {
-        return this.lastRows;
-      }
-      get running() {
-        return this.ptyProcess !== null;
-      }
-      getReplayBuffer() {
-        return Buffer.concat(this.replayChunks, this.replayBytes);
-      }
-      flushReplayBuffer() {
-        this.replayChunks = [];
-        this.replayBytes = 0;
-      }
-      spawn(cols, rows, spawnOptions = {}) {
-        if (this.running) {
-          throw new Error("PTY already spawned");
-        }
-        assertPositiveDimension("cols", cols);
-        assertPositiveDimension("rows", rows);
-        const defaultShell = this.options.shell ?? process.env.SHELL ?? "bash";
-        let executable = spawnOptions.cmd?.[0] ?? defaultShell;
-        let args = spawnOptions.cmd ? spawnOptions.cmd.slice(1) : this.options.args ?? ["-l"];
-        if (executable === "__login_shell__" && args.length > 0) {
-          const innerCmd = args.map((part) => `'${part.replace(/'/g, "'\\''")}'`).join(" ");
-          executable = defaultShell;
-          args = ["-l", "-c", `exec ${innerCmd}`];
-        }
-        const cwd = spawnOptions.cwd ?? this.options.cwd ?? process.env.HOME ?? "/";
-        assertValidCwd2(cwd, this.statCwd);
-        const env = this.options.env ?? cleanEnv();
-        const spawnInput = {
-          shell: executable,
-          args,
-          cwd,
-          cols,
-          rows,
-          env,
-          name: this.options.name ?? "xterm-256color",
-          encoding: null
-        };
-        let child;
-        try {
-          child = this.adapter.spawnSync(spawnInput);
-        } catch (err) {
-          if (err.code === "ENOENT" && executable === "tmux-ide") {
-            throw new Error("tmux-ide not found in PATH", { cause: err });
-          }
-          throw err;
-        }
-        this.ptyProcess = child;
-        this.lastCwd = cwd;
-        this.lastCols = cols;
-        this.lastRows = rows;
-        this.exitDispose = child.onExit(({ exitCode, signal }) => {
-          this.emitExit({ code: exitCode, signal: signal ?? null });
-        });
-        this.dataDispose = child.onData((data) => {
-          this.enqueueOutput(outputToBuffer(data));
-        });
-        this.startExitPoll(child);
-      }
-      /**
-       * Stop the currently-running PTY process synchronously. Drops listeners
-       * and clears replay so a follow-up spawn starts from a clean slate.
-       * Idempotent — no-op when no process is running.
-       *
-       * Used by {@link restartWith} to swap out a sticky bridge whose cwd no
-       * longer matches the client request.
-       */
-      stopProcess() {
-        if (!this.ptyProcess) return;
-        const child = this.ptyProcess;
-        this.disposeListeners();
-        this.ptyProcess = null;
-        this.lastCwd = null;
-        this.flushReplayBuffer();
-        endProcess(child);
-      }
-      /**
-       * Stop the running process (if any) and spawn a new one with the
-       * supplied options. Preserves bridge identity (id, registry slot) but
-       * resets the replay buffer — the prior process is gone, there is no
-       * meaningful output to replay. Used when a reconnect requests a new
-       * cwd; modeled on t3code's `stopProcess + spawn` pattern.
-       */
-      restartWith(cols, rows, spawnOptions = {}) {
-        this.stopProcess();
-        this.spawn(cols, rows, spawnOptions);
-      }
-      pause() {
-        this.outputPaused = true;
-      }
-      resume() {
-        if (!this.outputPaused) return;
-        this.flushCoalescedOutput();
-        this.outputPaused = false;
-        this.flushPausedOutput();
-      }
-      write(bytes2) {
-        if (!this.ptyProcess) {
-          throw new Error("PTY is not running");
-        }
-        this.ptyProcess.write(typeof bytes2 === "string" ? bytes2 : Buffer.from(bytes2));
-      }
-      resize(cols, rows) {
-        assertPositiveDimension("cols", cols);
-        assertPositiveDimension("rows", rows);
-        if (!this.ptyProcess) {
-          throw new Error("PTY is not running");
-        }
-        this.ptyProcess.resize(cols, rows);
-        this.lastCols = cols;
-        this.lastRows = rows;
-      }
-      kill(signal = "SIGTERM") {
-        if (!this.ptyProcess) return;
-        try {
-          this.ptyProcess.kill(signal);
-        } catch {
-        }
-      }
-      /** Close the terminal for good: its process ends, whatever it ignores. */
-      end() {
-        if (this.ptyProcess) endProcess(this.ptyProcess);
-      }
-      dispose() {
-        this.disposeListeners();
-        this.end();
-        this.flushReplayBuffer();
-      }
-      disposeListeners() {
-        this.flushAllOutput();
-        this.dataDispose?.();
-        this.exitDispose?.();
-        if (this.exitPoll) {
-          clearInterval(this.exitPoll);
-          this.exitPoll = null;
-        }
-        this.dataDispose = null;
-        this.exitDispose = null;
-      }
-      enqueueOutput(bytes2) {
-        if (bytes2.byteLength === 0) return;
-        const coalesceMs = this.options.coalesceMs ?? 8;
-        if (coalesceMs <= 0) {
-          this.deliverOutput(bytes2);
-          return;
-        }
-        this.outputChunks.push(bytes2);
-        if (this.outputTimer) return;
-        this.outputTimer = setTimeout(() => {
-          this.outputTimer = null;
-          this.flushCoalescedOutput();
-        }, coalesceMs);
-        this.outputTimer.unref?.();
-      }
-      flushCoalescedOutput() {
-        if (this.outputTimer) {
-          clearTimeout(this.outputTimer);
-          this.outputTimer = null;
-        }
-        if (this.outputChunks.length === 0) return;
-        const chunks = this.outputChunks;
-        this.outputChunks = [];
-        this.deliverOutput(Buffer.concat(chunks));
-      }
-      deliverOutput(bytes2) {
-        this.appendReplay(bytes2);
-        if (this.outputPaused) {
-          this.pausedOutputChunks.push(bytes2);
-          return;
-        }
-        this.emit("output", bytes2);
-      }
-      flushPausedOutput() {
-        if (this.pausedOutputChunks.length === 0) return;
-        const chunks = this.pausedOutputChunks;
-        this.pausedOutputChunks = [];
-        this.emit("output", Buffer.concat(chunks));
-      }
-      flushAllOutput() {
-        if (this.outputTimer) {
-          clearTimeout(this.outputTimer);
-          this.outputTimer = null;
-        }
-        if (this.outputChunks.length > 0) this.appendReplay(Buffer.concat(this.outputChunks));
-        const chunks = [...this.pausedOutputChunks, ...this.outputChunks];
-        this.pausedOutputChunks = [];
-        this.outputChunks = [];
-        if (chunks.length > 0) {
-          const bytes2 = Buffer.concat(chunks);
-          this.emit("output", bytes2);
-        }
-      }
-      appendReplay(bytes2) {
-        if (this.ringBufferBytes <= 0 || bytes2.byteLength === 0) return;
-        if (bytes2.byteLength >= this.ringBufferBytes) {
-          const tail2 = bytes2.subarray(bytes2.byteLength - this.ringBufferBytes);
-          this.replayChunks = [Buffer.from(tail2)];
-          this.replayBytes = tail2.byteLength;
-          return;
-        }
-        this.replayChunks.push(Buffer.from(bytes2));
-        this.replayBytes += bytes2.byteLength;
-        while (this.replayBytes > this.ringBufferBytes && this.replayChunks.length > 0) {
-          const first = this.replayChunks[0];
-          const overflow = this.replayBytes - this.ringBufferBytes;
-          if (first.byteLength <= overflow) {
-            this.replayChunks.shift();
-            this.replayBytes -= first.byteLength;
-          } else {
-            this.replayChunks[0] = first.subarray(overflow);
-            this.replayBytes -= overflow;
-          }
-        }
-      }
-      startExitPoll(child) {
-        let gone = 0;
-        this.exitPoll = setInterval(() => {
-          if (this.ptyProcess !== child) {
-            this.disposeListeners();
-            return;
-          }
-          try {
-            process.kill(child.pid, 0);
-          } catch (err) {
-            if (err.code === "ESRCH" && ++gone > EXIT_REPORT_POLLS) {
-              this.emitExit({ code: 0, signal: null });
-            }
-          }
-        }, 100);
-        this.exitPoll.unref?.();
-      }
-      emitExit(exit) {
-        if (!this.ptyProcess) return;
-        this.flushAllOutput();
-        this.disposeListeners();
-        this.ptyProcess = null;
-        this.lastCwd = null;
-        this.flushReplayBuffer();
-        this.emit("exit", exit);
-      }
-    };
-  }
-});
-
-// packages/daemon/src/server/ws-route.ts
-function isPositiveInteger(value) {
-  return Number.isInteger(value) && Number(value) > 0;
-}
-function rawDataToBuffer2(data) {
-  if (typeof data === "string") return Buffer.from(data, "utf8");
-  if (Buffer.isBuffer(data)) return data;
-  if (data instanceof ArrayBuffer) return Buffer.from(data);
-  if (Array.isArray(data)) return Buffer.concat(data);
-  return Buffer.from(data);
-}
-function rawDataToText(data) {
-  return typeof data === "string" ? data : rawDataToBuffer2(data).toString("utf8");
-}
-function isJsonControlFrame(data, isBinary) {
-  return !isBinary && rawDataToText(data).startsWith("{");
-}
-function parseJsonObject(data) {
-  const parsed = JSON.parse(rawDataToText(data));
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("control frame must be a JSON object");
-  }
-  return parsed;
-}
-function parseInitFrame(data) {
-  const frame = parseJsonObject(data);
-  if (frame.type !== "init") {
-    throw new Error("first frame must be init");
-  }
-  if (!isPositiveInteger(frame.cols) || !isPositiveInteger(frame.rows)) {
-    throw new Error("init requires positive integer cols and rows");
-  }
-  if (frame.cwd !== void 0 && typeof frame.cwd !== "string") {
-    throw new Error("init cwd must be a string");
-  }
-  if (frame.cmd !== void 0 && (!Array.isArray(frame.cmd) || frame.cmd.length === 0 || !frame.cmd.every((part) => typeof part === "string"))) {
-    throw new Error("init cmd must be a non-empty string array");
-  }
-  return {
-    type: "init",
-    cols: frame.cols,
-    rows: frame.rows,
-    ...frame.cwd !== void 0 ? { cwd: frame.cwd } : {},
-    ...frame.cmd !== void 0 ? { cmd: frame.cmd } : {}
-  };
-}
-function parseResizeFrame(data) {
-  const frame = parseJsonObject(data);
-  if (frame.type !== "resize") {
-    throw new Error(`unsupported control frame: ${String(frame.type)}`);
-  }
-  if (!isPositiveInteger(frame.cols) || !isPositiveInteger(frame.rows)) {
-    throw new Error("resize requires positive integer cols and rows");
-  }
-  return { type: "resize", cols: frame.cols, rows: frame.rows };
-}
-function sendError(ws, message2, extras) {
-  if (ws.readyState !== WS_OPEN4) return;
-  const frame = { type: "error", message: message2 };
-  if (extras?.reason !== void 0) frame.reason = extras.reason;
-  if (extras?.cwd !== void 0) frame.cwd = extras.cwd;
-  ws.send(JSON.stringify(frame));
-}
-function sendCwdError(ws, err) {
-  sendError(ws, err.message, {
-    reason: CWD_ERROR_WIRE_REASON[err.reason],
-    cwd: err.cwd
-  });
-}
-function closeWs(ws) {
-  if (ws.readyState === WS_OPEN4) {
-    ws.close();
-  }
-}
-function backpressureBytes() {
-  const parsed = Number.parseInt(process.env.TMUX_IDE_PTY_BACKPRESSURE_BYTES ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_BACKPRESSURE_BYTES;
-}
-function bridgeIdleMs(options) {
-  if (options?.idleMs !== void 0) return options.idleMs;
-  const parsed = Number.parseInt(process.env.TMUX_IDE_BRIDGE_IDLE_MS ?? "", 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_BRIDGE_IDLE_MS;
-}
-function shutdownPtyBridges() {
-  defaultPtyBridgeRegistry.shutdown();
-}
-function handlePtyWebSocket(ws, id2, options = {}) {
-  const socket = ws;
-  let bridge = null;
-  let initialized2 = false;
-  let ptyExited = false;
-  let killTimer = null;
-  let drainTimer = null;
-  let releaseBridge = null;
-  let outputListener = null;
-  let exitListener = null;
-  const backpressureThreshold = backpressureBytes();
-  const resumeThreshold = Math.floor(backpressureThreshold / 2);
-  const clearKillTimer = () => {
-    if (!killTimer) return;
-    clearTimeout(killTimer);
-    killTimer = null;
-  };
-  const clearDrainTimer = () => {
-    if (!drainTimer) return;
-    clearTimeout(drainTimer);
-    drainTimer = null;
-  };
-  const scheduleDrainCheck = () => {
-    if (drainTimer || !bridge) return;
-    drainTimer = setTimeout(() => {
-      drainTimer = null;
-      if (!bridge || socket.readyState !== WS_OPEN4) return;
-      if ((socket.bufferedAmount ?? 0) <= resumeThreshold) {
-        bridge.resume();
-        return;
-      }
-      scheduleDrainCheck();
-    }, DRAIN_POLL_MS);
-    drainTimer.unref?.();
-  };
-  const maybePauseForBackpressure = () => {
-    if (!bridge || (socket.bufferedAmount ?? 0) <= backpressureThreshold) return;
-    bridge.pause();
-    scheduleDrainCheck();
-  };
-  const closeWithError = (message2) => {
-    sendError(socket, message2);
-    closeWs(socket);
-  };
-  const closeWithCwdError = (err) => {
-    sendCwdError(socket, err);
-    closeWs(socket);
-  };
-  const attachBridgeEvents = (ptyBridge) => {
-    outputListener = (bytes2) => {
-      if (socket.readyState === WS_OPEN4) {
-        maybePauseForBackpressure();
-        socket.send(bytes2, { binary: true });
-        maybePauseForBackpressure();
-      }
-    };
-    exitListener = (exit) => {
-      ptyExited = true;
-      clearKillTimer();
-      clearDrainTimer();
-      if (socket.readyState === WS_OPEN4) {
-        socket.send(JSON.stringify({ type: "exit", code: exit.code, signal: exit.signal }));
-        socket.close();
-      }
-    };
-    ptyBridge.on("output", outputListener);
-    ptyBridge.on("exit", exitListener);
-  };
-  const detachBridgeEvents = () => {
-    if (bridge && outputListener) bridge.off("output", outputListener);
-    if (bridge && exitListener) bridge.off("exit", exitListener);
-    outputListener = null;
-    exitListener = null;
-  };
-  socket.on("message", (data, isBinary) => {
-    if (!initialized2) {
-      if (!isJsonControlFrame(data, isBinary)) {
-        closeWithError("init frame required before input");
-        return;
-      }
-      let init2;
-      try {
-        init2 = parseInitFrame(data);
-      } catch (err) {
-        closeWithError(err instanceof Error ? err.message : String(err));
-        return;
-      }
-      const registry = options.registry ?? defaultPtyBridgeRegistry;
-      const acquired = registry.acquire(
-        id2,
-        options.createBridge ?? ((bridgeId) => new PtyBridge({ id: bridgeId })),
-        {
-          idleMs: options.idleMs
-        }
-      );
-      bridge = acquired.bridge;
-      releaseBridge = acquired.release;
-      attachBridgeEvents(bridge);
-      try {
-        const spawnOptions = {};
-        if (init2.cwd !== void 0) spawnOptions.cwd = init2.cwd;
-        if (init2.cmd !== void 0) spawnOptions.cmd = init2.cmd;
-        const currentCwd = bridge.getCwd?.() ?? null;
-        const cwdChanged = init2.cwd !== void 0 && currentCwd !== null && currentCwd !== init2.cwd;
-        if (!acquired.reused) {
-          bridge.spawn(init2.cols, init2.rows, spawnOptions);
-        } else if (cwdChanged && bridge.restartWith) {
-          bridge.restartWith(init2.cols, init2.rows, spawnOptions);
-          if (socket.readyState === WS_OPEN4) {
-            socket.send(JSON.stringify({ type: "replay-end", bytes: 0 }));
-          }
-        } else {
-          try {
-            bridge.resize(init2.cols, init2.rows);
-          } catch {
-          }
-          const replay = bridge.getReplayBuffer?.() ?? Buffer.alloc(0);
-          if (replay.byteLength > 0 && socket.readyState === WS_OPEN4) {
-            socket.send(replay, { binary: true });
-          }
-          if (socket.readyState === WS_OPEN4) {
-            socket.send(JSON.stringify({ type: "replay-end", bytes: replay.byteLength }));
-          }
-        }
-        initialized2 = true;
-      } catch (err) {
-        detachBridgeEvents();
-        releaseBridge?.();
-        if (err instanceof TerminalCwdError) {
-          closeWithCwdError(err);
-        } else {
-          closeWithError(`spawn failed: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-      return;
-    }
-    if (isJsonControlFrame(data, isBinary)) {
-      try {
-        const resize = parseResizeFrame(data);
-        bridge?.resize(resize.cols, resize.rows);
-      } catch (err) {
-        closeWithError(err instanceof Error ? err.message : String(err));
-      }
-      return;
-    }
-    try {
-      bridge?.write(rawDataToBuffer2(data));
-    } catch (err) {
-      closeWithError(err instanceof Error ? err.message : String(err));
-    }
-  });
-  socket.on("close", () => {
-    clearDrainTimer();
-    detachBridgeEvents();
-    if (!bridge || ptyExited) return;
-    releaseBridge?.();
-  });
-  socket.on("error", () => {
-    closeWs(socket);
-  });
-  return {
-    getBridge: () => bridge
-  };
-}
-var WS_OPEN4, DEFAULT_BACKPRESSURE_BYTES, DRAIN_POLL_MS, DEFAULT_BRIDGE_IDLE_MS, CWD_ERROR_WIRE_REASON, PtyBridgeRegistry, defaultPtyBridgeRegistry;
-var init_ws_route = __esm({
-  "packages/daemon/src/server/ws-route.ts"() {
-    "use strict";
-    init_pty_bridge();
-    WS_OPEN4 = 1;
-    DEFAULT_BACKPRESSURE_BYTES = 1 << 20;
-    DRAIN_POLL_MS = 16;
-    DEFAULT_BRIDGE_IDLE_MS = 3e5;
-    CWD_ERROR_WIRE_REASON = {
-      notFound: "cwd-not-found",
-      notDirectory: "cwd-not-directory",
-      statFailed: "cwd-stat-failed"
-    };
-    PtyBridgeRegistry = class {
-      entries = /* @__PURE__ */ new Map();
-      acquire(id2, createBridge, options = {}) {
-        let entry = this.entries.get(id2);
-        const reused = !!entry && entry.bridge.running !== false;
-        if (!entry || entry.bridge.running === false) {
-          const created = { bridge: createBridge(id2), clients: 0, idleTimer: null };
-          entry = created;
-          this.entries.set(id2, created);
-          created.bridge.on("exit", () => {
-            if (this.entries.get(id2) === created) this.entries.delete(id2);
-          });
-        }
-        const held = entry;
-        if (entry.idleTimer) {
-          clearTimeout(entry.idleTimer);
-          entry.idleTimer = null;
-        }
-        entry.clients++;
-        let released = false;
-        const release = () => {
-          if (released) return;
-          released = true;
-          const current = this.entries.get(id2);
-          if (current !== held) return;
-          current.clients = Math.max(0, current.clients - 1);
-          if (current.clients > 0 || current.bridge.running === false) return;
-          const idleMs = bridgeIdleMs(options);
-          current.idleTimer = setTimeout(() => {
-            const latest = this.entries.get(id2);
-            if (latest !== held || latest.clients > 0) return;
-            latest.bridge.end();
-            this.entries.delete(id2);
-          }, idleMs);
-          current.idleTimer.unref?.();
-        };
-        return { bridge: entry.bridge, reused, release };
-      }
-      /**
-       * Look up a bridge by id without acquiring it. Returns `null` when no
-       * bridge is registered for the id. Used by server-side action handlers
-       * (terminal.respawn, terminal.stop) that need to operate on an existing
-       * bridge — they should not bump the client refcount.
-       */
-      peek(id2) {
-        const entry = this.entries.get(id2);
-        if (!entry) return null;
-        if (entry.bridge.running === false) return null;
-        return entry.bridge;
-      }
-      /**
-       * Drop the bridge for `id`, killing it synchronously. Used by the
-       * terminal.stop action handler to release a sticky bridge whose owner
-       * has explicitly asked to terminate it.
-       */
-      delete(id2) {
-        const entry = this.entries.get(id2);
-        if (!entry) return false;
-        if (entry.idleTimer) {
-          clearTimeout(entry.idleTimer);
-          entry.idleTimer = null;
-        }
-        try {
-          entry.bridge.end();
-        } catch {
-        }
-        this.entries.delete(id2);
-        return true;
-      }
-      shutdown() {
-        for (const entry of this.entries.values()) {
-          if (entry.idleTimer) clearTimeout(entry.idleTimer);
-          entry.bridge.end();
-        }
-        this.entries.clear();
-      }
-      size() {
-        return this.entries.size;
-      }
-    };
-    defaultPtyBridgeRegistry = new PtyBridgeRegistry();
   }
 });
 
@@ -92551,24 +91761,24 @@ var init_workspace_resource_observer = __esm({
         this.#pendingStarts.add(pending);
         return pending;
       }
-      #ensureSlot(entry, channel, path2, startWatch) {
+      #ensureSlot(entry, channel, path, startWatch) {
         const current = entry.slots[channel];
-        if (current.path === path2) {
+        if (current.path === path) {
           if (current.start) return current.start;
           if (current.stop) return Promise.resolve({ status: "installed" });
         }
         this.#retireSlot(current);
         const epoch = ++current.epoch;
-        current.path = path2;
-        current.source = path2;
-        return this.#openSlot(entry, channel, path2, startWatch, epoch);
+        current.path = path;
+        current.source = path;
+        return this.#openSlot(entry, channel, path, startWatch, epoch);
       }
-      #openSlot(entry, channel, path2, startWatch, epoch) {
+      #openSlot(entry, channel, path, startWatch, epoch) {
         const current = entry.slots[channel];
         let pending;
         pending = Promise.resolve().then(
           () => startWatch(
-            path2,
+            path,
             () => this.#markDirty(entry, channel, epoch),
             (error) => this.#watchUnavailable(entry, channel, epoch, error)
           )
@@ -92856,10 +92066,10 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
         writing = true;
         await Promise.race([
           stream.writeSSE({ data }),
-          new Promise((_, reject4) => {
+          new Promise((_, reject) => {
             timer = setTimeout(() => {
               stream.abort();
-              reject4(new Error("Slow receipt stream"));
+              reject(new Error("Slow receipt stream"));
             }, 3e4);
           })
         ]);
@@ -93083,9 +92293,9 @@ var init_tmux_server_reader = __esm({
 import { constants as constants20 } from "node:fs";
 import { lstat as lstat4, open as open4 } from "node:fs/promises";
 import { extname as extname3, isAbsolute as isAbsolute26, join as join47 } from "node:path";
-async function lstatOrNull(io, path2) {
+async function lstatOrNull(io, path) {
   try {
-    return await io.lstat(path2);
+    return await io.lstat(path);
   } catch {
     return null;
   }
@@ -93195,11 +92405,11 @@ var init_session_favicon = __esm({
       ".gif": "image/gif"
     };
     defaultSessionFaviconIo = {
-      lstat: (path2) => lstat4(path2),
-      readNoFollow: async (path2, maxBytes) => {
+      lstat: (path) => lstat4(path),
+      readNoFollow: async (path, maxBytes) => {
         let handle;
         try {
-          handle = await open4(path2, constants20.O_RDONLY | constants20.O_NOFOLLOW | constants20.O_NONBLOCK);
+          handle = await open4(path, constants20.O_RDONLY | constants20.O_NOFOLLOW | constants20.O_NONBLOCK);
         } catch {
           return null;
         }
@@ -93445,7 +92655,7 @@ var init_pane_stream_issue = __esm({
 });
 
 // packages/daemon/src/command-center/tmux-server-attach.ts
-import { z as z133 } from "zod";
+import { z as z132 } from "zod";
 function chooseAttachSelection(inventory, preferredPane, maxPanes) {
   const panes = inventory.semanticPaneIds;
   if (panes.length === 0) return null;
@@ -93489,14 +92699,14 @@ var TmuxServerAttachRequestSchemaZ, MANY_PANE_MAX_VISIBLE;
 var init_tmux_server_attach = __esm({
   "packages/daemon/src/command-center/tmux-server-attach.ts"() {
     "use strict";
-    TmuxServerAttachRequestSchemaZ = z133.object({
-      version: z133.literal(1),
-      preferredPane: z133.string().min(1).max(128).nullable(),
-      maxPanes: z133.number().int().min(1).max(256),
-      issue: z133.object({
-        expectedDaemonInstanceId: z133.uuid(),
-        stream: z133.record(z133.string(), z133.unknown())
-      }).catchall(z133.unknown())
+    TmuxServerAttachRequestSchemaZ = z132.object({
+      version: z132.literal(1),
+      preferredPane: z132.string().min(1).max(128).nullable(),
+      maxPanes: z132.number().int().min(1).max(256),
+      issue: z132.object({
+        expectedDaemonInstanceId: z132.uuid(),
+        stream: z132.record(z132.string(), z132.unknown())
+      }).catchall(z132.unknown())
     }).strict();
     MANY_PANE_MAX_VISIBLE = 24;
   }
@@ -93610,7 +92820,7 @@ var init_terminal_runtime_inventory2 = __esm({
 // packages/daemon/src/command-center/tmux-servers.ts
 import { Hono as Hono2 } from "hono";
 import { streamSSE as streamSSE2 } from "hono/streaming";
-import { z as z134 } from "zod";
+import { z as z133 } from "zod";
 async function boundedJson(request3, limit = 64 * 1024) {
   if (!request3.body) throw new TypeError("Missing body");
   const reader = request3.body.getReader();
@@ -93650,7 +92860,7 @@ function failure(c, error) {
     return c.json({ error: { code: "harness_unavailable" } }, 409);
   if (error instanceof WorkspaceMultiplexerError)
     return c.json({ error: { code: error.code } }, 409);
-  if (error instanceof z134.ZodError || error instanceof SyntaxError || error instanceof TypeError)
+  if (error instanceof z133.ZodError || error instanceof SyntaxError || error instanceof TypeError)
     return c.json({ error: { code: "invalid-request" } }, 400);
   if (error instanceof TooManyPanesError)
     return c.json(
@@ -93847,9 +93057,9 @@ function mountTmuxServerRoutes(app, options) {
     `${scoped}/sessions/create`,
     route(async (c) => {
       const server = scope2(c);
-      const request3 = z134.object({
-        operationId: z134.uuid(),
-        expectedDaemonInstanceId: z134.uuid(),
+      const request3 = z133.object({
+        operationId: z133.uuid(),
+        expectedDaemonInstanceId: z133.uuid(),
         intent: WorkspaceSessionCreateArgumentsSchemaZ
       }).strict().parse(await boundedJson(c.req.raw));
       if (request3.expectedDaemonInstanceId !== server.generation || request3.intent.expectedDaemonInstanceId && request3.intent.expectedDaemonInstanceId !== server.generation)
@@ -94296,7 +93506,7 @@ var init_tmux_servers = __esm({
     init_terminal_runtime_inventory2();
     SESSIONS_RESOURCE_FAVICON_BUDGET_BYTES = 512 * 1024;
     registrationSchema = TmuxServerRegistrationSchemaZ.omit({ serverId: true }).strict();
-    workspaceSchema = z134.string().min(1).max(160).refine((value) => !/[\0\r\n]/u.test(value));
+    workspaceSchema = z133.string().min(1).max(160).refine((value) => !/[\0\r\n]/u.test(value));
   }
 });
 
@@ -94519,13 +93729,13 @@ import { basename as basename19, dirname as dirname40, join as join48 } from "no
 function savedMachinesPath() {
   return runtimeOwnedPath(join48(resolveRuntimeNamespace().registryDir, "machines.json"));
 }
-function loadSavedMachines(path2 = savedMachinesPath()) {
-  return SavedMachineRegistryReadSchema.parse(readSavedMachines(path2));
+function loadSavedMachines(path = savedMachinesPath()) {
+  return SavedMachineRegistryReadSchema.parse(readSavedMachines(path));
 }
-function readSavedMachines(path2) {
+function readSavedMachines(path) {
   let fd;
   try {
-    fd = openSync12(path2, "r");
+    fd = openSync12(path, "r");
   } catch (error) {
     if (error.code === "ENOENT") return { version: 1, machines: [] };
     throw error;
@@ -94549,21 +93759,21 @@ function refuseNewer(saved) {
   if (typeof saved === "object" && saved !== null && "version" in saved && typeof saved.version === "number" && saved.version > 1)
     throw new NewerSavedMachinesError();
 }
-function watchSavedMachines(onChange, onError, path2 = savedMachinesPath()) {
+function watchSavedMachines(onChange, onError, path = savedMachinesPath()) {
   let stopped = false;
   let pending = null;
   const refresh = () => {
     pending = null;
     if (stopped) return;
     try {
-      onChange(loadSavedMachines(path2));
+      onChange(loadSavedMachines(path));
     } catch {
       onError();
     }
   };
-  mkdirSync28(dirname40(path2), { recursive: true, mode: 448 });
-  const watcher = watch2(dirname40(path2), (_event, file) => {
-    if (stopped || file !== null && file.toString() !== basename19(path2)) return;
+  mkdirSync28(dirname40(path), { recursive: true, mode: 448 });
+  const watcher = watch2(dirname40(path), (_event, file) => {
+    if (stopped || file !== null && file.toString() !== basename19(path)) return;
     if (pending) clearTimeout(pending);
     pending = setTimeout(refresh, 50);
     pending.unref();
@@ -94578,19 +93788,19 @@ function watchSavedMachines(onChange, onError, path2 = savedMachinesPath()) {
     watcher.close();
   };
 }
-function updateSavedMachines(change, path2 = savedMachinesPath()) {
-  const registry = changeSavedMachines(readSavedMachines(path2), change);
-  return persistSavedMachines(registry, path2);
+function updateSavedMachines(change, path = savedMachinesPath()) {
+  const registry = changeSavedMachines(readSavedMachines(path), change);
+  return persistSavedMachines(registry, path);
 }
-function persistSavedMachines(registry, path2) {
+function persistSavedMachines(registry, path) {
   const contents = JSON.stringify(registry, null, 2) + "\n";
   if (Buffer.byteLength(contents) > MAX_REGISTRY_BYTES)
     throw new Error("Saved machine registry exceeds size limit");
-  mkdirSync28(dirname40(path2), { recursive: true });
-  const temporary = `${path2}.${randomUUID42()}.tmp`;
+  mkdirSync28(dirname40(path), { recursive: true });
+  const temporary = `${path}.${randomUUID42()}.tmp`;
   try {
     writeFileSync23(temporary, contents, { flag: "wx", mode: 384 });
-    renameSync18(temporary, path2);
+    renameSync18(temporary, path);
   } catch (error) {
     try {
       unlinkSync8(temporary);
@@ -94613,8 +93823,8 @@ function planSavedMachineMerge(current, incoming) {
   }
   return next;
 }
-function mergeSavedMachines(incoming, path2 = savedMachinesPath()) {
-  return persistSavedMachines(planSavedMachineMerge(readSavedMachines(path2), incoming), path2);
+function mergeSavedMachines(incoming, path = savedMachinesPath()) {
+  return persistSavedMachines(planSavedMachineMerge(readSavedMachines(path), incoming), path);
 }
 var MAX_REGISTRY_BYTES, NewerSavedMachinesError;
 var init_saved_machines3 = __esm({
@@ -94637,7 +93847,7 @@ var init_saved_machines3 = __esm({
 
 // packages/daemon/src/command-center/resources/saved-machine-watch.ts
 import { createHash as createHash31 } from "node:crypto";
-import { z as z135 } from "zod";
+import { z as z134 } from "zod";
 function savedMachineSnapshot(value) {
   const registry = SavedMachineRegistrySchema.parse(value);
   return {
@@ -94746,9 +93956,9 @@ var init_saved_machine_watch = __esm({
     init_owner_authority();
     SAVED_MACHINE_WATCH_WAIT_MS = 2e4;
     MAX_WATCHERS = 32;
-    Query = z135.strictObject({
-      expectedInstanceId: z135.uuid(),
-      after: z135.string().regex(/^[a-f0-9]{64}$/u).optional()
+    Query = z134.strictObject({
+      expectedInstanceId: z134.uuid(),
+      after: z134.string().regex(/^[a-f0-9]{64}$/u).optional()
     });
   }
 });
@@ -95177,7 +94387,7 @@ function broadcastTerminalsChanged(sessionName) {
     );
   }
 }
-function rawDataToText2(data) {
+function rawDataToText(data) {
   if (typeof data === "string") return data;
   if (Buffer.isBuffer(data)) return data.toString("utf8");
   if (data instanceof ArrayBuffer) return Buffer.from(data).toString("utf8");
@@ -95219,7 +94429,7 @@ function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
     }
   });
   const send2 = (frame) => {
-    if (closed || ws.readyState !== WS_OPEN5) return;
+    if (closed || ws.readyState !== WS_OPEN4) return;
     if (device && !decisionAllows(EVENT_FRAME_ACCESS[frame.type], device.rights)) return;
     try {
       writer.send(JSON.stringify(frame));
@@ -95434,7 +94644,7 @@ function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
     if (closed) return;
     let raw;
     try {
-      raw = JSON.parse(rawDataToText2(data));
+      raw = JSON.parse(rawDataToText(data));
     } catch {
       send2({
         type: "protocol.error",
@@ -95591,7 +94801,7 @@ async function shutdownWsEventObservation() {
   workspaceResourceObserver = null;
   await observer?.dispose();
 }
-var WS_OPEN5, KEEPALIVE_INTERVAL_MS, allClients, RESOURCE_EVENT_JOURNAL_LIMIT, resourceEventGeneration, resourceEventSequence, resourceEventJournal, resourceRevisions, agentCausedSequences, fleetPushSource, catalogPushTimer, catalogPushRunning, catalogPushAgain, catalogPushCoalesceMs, agentPushes, serverFleetObservers, savedMachinesOverride, projectRegistryListener, workspaceRegistryListenerReleases, fleetFactsObserver, fleetFactsDiagnostics, fleetFactsReaderOverride, sessionCompositionReaderOverride, agentStateReaderOverride, sessionsObserverRefs, projectRegistryObserverRefs, agentStatusObserverRefs, fleetObserverRefs, workspaceResourceObserver, resourceObservationOverride;
+var WS_OPEN4, KEEPALIVE_INTERVAL_MS, allClients, RESOURCE_EVENT_JOURNAL_LIMIT, resourceEventGeneration, resourceEventSequence, resourceEventJournal, resourceRevisions, agentCausedSequences, fleetPushSource, catalogPushTimer, catalogPushRunning, catalogPushAgain, catalogPushCoalesceMs, agentPushes, serverFleetObservers, savedMachinesOverride, projectRegistryListener, workspaceRegistryListenerReleases, fleetFactsObserver, fleetFactsDiagnostics, fleetFactsReaderOverride, sessionCompositionReaderOverride, agentStateReaderOverride, sessionsObserverRefs, projectRegistryObserverRefs, agentStatusObserverRefs, fleetObserverRefs, workspaceResourceObserver, resourceObservationOverride;
 var init_ws_events = __esm({
   "packages/daemon/src/command-center/ws-events.ts"() {
     "use strict";
@@ -95608,7 +94818,7 @@ var init_ws_events = __esm({
     init_fleet_push();
     init_saved_machines3();
     init_saved_machine_watch();
-    WS_OPEN5 = 1;
+    WS_OPEN4 = 1;
     KEEPALIVE_INTERVAL_MS = 25e3;
     allClients = /* @__PURE__ */ new Set();
     RESOURCE_EVENT_JOURNAL_LIMIT = 256;
@@ -95660,6 +94870,51 @@ var init_ws_events = __esm({
   }
 });
 
+// packages/daemon/src/lib/terminal-cwd.ts
+import * as fs from "node:fs";
+function assertValidCwd2(cwd, statCwd = fs.statSync) {
+  let stats;
+  try {
+    stats = statCwd(cwd);
+  } catch (err) {
+    const errno = err?.code;
+    if (errno === "ENOENT") {
+      throw new TerminalCwdError({ cwd, reason: "notFound", cause: err });
+    }
+    throw new TerminalCwdError({ cwd, reason: "statFailed", cause: err });
+  }
+  if (!stats.isDirectory()) {
+    throw new TerminalCwdError({ cwd, reason: "notDirectory" });
+  }
+}
+var TerminalCwdError;
+var init_terminal_cwd = __esm({
+  "packages/daemon/src/lib/terminal-cwd.ts"() {
+    "use strict";
+    TerminalCwdError = class _TerminalCwdError extends Error {
+      cwd;
+      reason;
+      constructor(args) {
+        const message2 = _TerminalCwdError.formatMessage(args.cwd, args.reason);
+        super(message2, args.cause !== void 0 ? { cause: args.cause } : void 0);
+        this.name = "TerminalCwdError";
+        this.cwd = args.cwd;
+        this.reason = args.reason;
+      }
+      static formatMessage(cwd, reason3) {
+        switch (reason3) {
+          case "notFound":
+            return `cwd does not exist: ${cwd}`;
+          case "notDirectory":
+            return `cwd is not a directory: ${cwd}`;
+          case "statFailed":
+            return `cwd stat failed: ${cwd}`;
+        }
+      }
+    };
+  }
+});
+
 // packages/daemon/src/command-center/actions/errors.ts
 function actionErrorFromCwdError(err) {
   return new ActionError({
@@ -95679,7 +94934,7 @@ var ActionError, CWD_REASON_TO_CODE;
 var init_errors3 = __esm({
   "packages/daemon/src/command-center/actions/errors.ts"() {
     "use strict";
-    init_pty_bridge();
+    init_terminal_cwd();
     ActionError = class extends Error {
       code;
       details;
@@ -97206,8 +96461,8 @@ function canonicalScene(scene) {
     focusedWindowId: scene.focusedWindowId
   };
 }
-function diagnostic2(code2, path2, message2) {
-  return { code: code2, path: path2, message: message2 };
+function diagnostic2(code2, path, message2) {
+  return { code: code2, path, message: message2 };
 }
 function isRecord2(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -97728,20 +96983,20 @@ function sameScene(left, right) {
     focusedWindowId: right.focusedWindowId
   });
 }
-function requireNonnegativeIndex(value, path2, message2) {
+function requireNonnegativeIndex(value, path, message2) {
   if (!Number.isInteger(value) || value < 0) {
-    throw new AppWindowKernelError("INVALID_INPUT", path2, message2);
+    throw new AppWindowKernelError("INVALID_INPUT", path, message2);
   }
 }
-function boundedCoordinate(value, path2) {
+function boundedCoordinate(value, path) {
   if (!Number.isFinite(value)) {
-    throw new AppWindowKernelError("INVALID_INPUT", path2, "coordinate must be finite");
+    throw new AppWindowKernelError("INVALID_INPUT", path, "coordinate must be finite");
   }
   return Math.max(-APP_WINDOW_COORDINATE_LIMIT, Math.min(APP_WINDOW_COORDINATE_LIMIT, value));
 }
-function boundedExtent(value, minimum2, path2) {
+function boundedExtent(value, minimum2, path) {
   if (!Number.isFinite(value)) {
-    throw new AppWindowKernelError("INVALID_INPUT", path2, "extent must be finite");
+    throw new AppWindowKernelError("INVALID_INPUT", path, "extent must be finite");
   }
   return Math.max(minimum2, Math.min(APP_WINDOW_COORDINATE_LIMIT, value));
 }
@@ -97768,11 +97023,11 @@ function requireDocument(value) {
     throw translateStateError(error, "$");
   }
 }
-function requireId(value, path2) {
+function requireId(value, path) {
   try {
     return AppWindowIdSchemaZ.parse(value);
   } catch (error) {
-    throw translateStateError(error, path2);
+    throw translateStateError(error, path);
   }
 }
 function finalize(current, timestamp, patch) {
@@ -97788,10 +97043,10 @@ function finalize(current, timestamp, patch) {
     throw translateStateError(error, "$");
   }
 }
-function translateStateError(error, path2) {
+function translateStateError(error, path) {
   if (error instanceof AppWindowKernelError) return error;
   const message2 = error.message;
-  return new AppWindowKernelError("INVALID_INPUT", path2, message2);
+  return new AppWindowKernelError("INVALID_INPUT", path, message2);
 }
 var APP_WINDOW_FLOAT_MIN_WIDTH, APP_WINDOW_FLOAT_MIN_HEIGHT, APP_WINDOW_COORDINATE_LIMIT, AppWindowKernelError;
 var init_app_window_kernel = __esm({
@@ -97805,11 +97060,11 @@ var init_app_window_kernel = __esm({
     AppWindowKernelError = class extends Error {
       code;
       path;
-      constructor(code2, path2, message2) {
+      constructor(code2, path, message2) {
         super(message2);
         this.name = "AppWindowKernelError";
         this.code = code2;
-        this.path = path2;
+        this.path = path;
       }
     };
   }
@@ -98178,8 +97433,8 @@ function validateExpectedRevision(value) {
   }
   return value;
 }
-function diagnostic3(code2, path2, message2) {
-  return { code: code2, path: path2, message: message2 };
+function diagnostic3(code2, path, message2) {
+  return { code: code2, path, message: message2 };
 }
 var APP_WINDOW_DOCUMENT_PATH, LEGACY_WORKSPACE_UI_PATH, AppWindowRepositoryError, AppWindowService;
 var init_app_window_repository = __esm({
@@ -98423,18 +97678,6 @@ function rawHeaderValues3(request3, expectedName) {
   }
   return values2;
 }
-function rejectUpgrade2(socket, status2) {
-  const phrase = status2 === 403 ? "Forbidden" : status2 === 404 ? "Not Found" : status2 === 426 ? "Upgrade Required" : "Service Unavailable";
-  try {
-    socket.end(`HTTP/1.1 ${status2} ${phrase}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-  } catch {
-    socket.destroy();
-  }
-}
 function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
   const coordinator = (create) => typeof coordinatorOrProvider === "function" ? coordinatorOrProvider(create) : coordinatorOrProvider;
   const wss = new WebSocketServer2({
@@ -98456,27 +97699,27 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
     const rawPath = request3.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
     if (pathname !== TERMINAL_ATTACHMENT_REDEEM_PATH) {
-      rejectUpgrade2(socket, 404);
+      refuseUpgrade(socket, 404);
       return;
     }
     const originHeaders = rawHeaderValues3(request3, "origin");
     if (originHeaders.length !== 1) {
-      rejectUpgrade2(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const protocolHeaders = rawHeaderValues3(request3, "sec-websocket-protocol");
     if (protocolHeaders.length !== 1) {
-      rejectUpgrade2(socket, 426);
+      refuseUpgrade(socket, 426);
       return;
     }
     const hostClientHeaders = rawHeaderValues3(request3, "x-tmux-ide-host-client-id");
     if (hostClientHeaders.length > 1) {
-      rejectUpgrade2(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const authority2 = coordinator(true);
     if (!authority2) {
-      rejectUpgrade2(socket, 503);
+      refuseUpgrade(socket, 503);
       return;
     }
     const decision = authority2.reserveUpgrade({
@@ -98487,7 +97730,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
       ...hostClientHeaders[0] ? { hostClientId: hostClientHeaders[0] } : {}
     });
     if (!decision.accepted) {
-      rejectUpgrade2(socket, decision.httpStatus);
+      refuseUpgrade(socket, decision.httpStatus);
       return;
     }
     const cancelUnbound = () => decision.admission.cancelBeforeBind();
@@ -98523,6 +97766,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
 var init_terminal_attachment_upgrade = __esm({
   "packages/daemon/src/server/terminal-attachment-upgrade.ts"() {
     "use strict";
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_terminal_attachment_stream();
     init_src2();
@@ -98533,26 +97777,26 @@ var init_terminal_attachment_upgrade = __esm({
 
 // packages/daemon/src/terminal/graphics/native-surface-provider-channel.ts
 import { randomUUID as randomUUID44 } from "node:crypto";
-import { z as z136 } from "zod";
+import { z as z135 } from "zod";
 var Register, Offer, WatchDemand, NativeSurfaceProviderChannel;
 var init_native_surface_provider_channel = __esm({
   "packages/daemon/src/terminal/graphics/native-surface-provider-channel.ts"() {
     "use strict";
     init_src2();
-    Register = z136.object({
-      type: z136.literal("register"),
-      version: z136.literal(1),
-      generation: z136.uuid(),
+    Register = z135.object({
+      type: z135.literal("register"),
+      version: z135.literal(1),
+      generation: z135.uuid(),
       auditToken: TerminalSurfaceAuditTokenSchemaZ
     }).strict();
-    Offer = z136.object({
-      type: z136.literal("offer"),
-      connection: z136.uuid(),
+    Offer = z135.object({
+      type: z135.literal("offer"),
+      connection: z135.uuid(),
       offer: TerminalSurfaceOfferSchemaZ
     }).strict();
-    WatchDemand = z136.object({
-      type: z136.literal("watch-demand"),
-      panes: z136.array(TerminalAttachmentSemanticPaneIdSchemaZ).min(1).max(32)
+    WatchDemand = z135.object({
+      type: z135.literal("watch-demand"),
+      panes: z135.array(TerminalAttachmentSemanticPaneIdSchemaZ).min(1).max(32)
     }).strict();
     NativeSurfaceProviderChannel = class {
       constructor(registry, send2, disconnect) {
@@ -98696,14 +97940,7 @@ function attachNativeSurfaceProvider(server, registry, ownerToken, isCurrent) {
     const headers2 = (name) => request3.rawHeaders.filter((_, i) => i % 2 === 0).filter((key2) => key2.toLowerCase() === name).length;
     const authorized = headers2("authorization") === 1 && ownerBearerMatches(request3.headers.authorization, ownerToken);
     const status2 = !authorized ? 403 : closed || !isCurrent() ? 410 : active3 || registry.available ? 409 : request3.url !== NATIVE_SURFACE_PROVIDER_PATH || headers2("sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== PROTOCOL ? 400 : 0;
-    if (status2) {
-      socket.end(`HTTP/1.1 ${status2} Rejected\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-      return;
-    }
+    if (status2) return refuseUpgrade(socket, status2);
     acceptUpgrade(wss, request3, socket, head4, (ws) => {
       active3 = ws;
       const owner = new NativeSurfaceProviderChannel(
@@ -98761,6 +97998,7 @@ var init_native_surface_provider_upgrade = __esm({
     "use strict";
     init_src2();
     init_owner_authority();
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_native_surface_provider_channel();
     init_accept_upgrade();
@@ -98776,18 +98014,6 @@ function headerCount(request3, name) {
   for (let index = 0; index < request3.rawHeaders.length; index += 2)
     if (request3.rawHeaders[index]?.toLowerCase() === name) count += 1;
   return count;
-}
-function reject(socket, status2) {
-  const phrase = status2 === 400 ? "Bad Request" : status2 === 403 ? "Forbidden" : "Gone";
-  try {
-    socket.end(`HTTP/1.1 ${status2} ${phrase}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-  } catch {
-    socket.destroy();
-  }
 }
 function frameText(data) {
   if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
@@ -98856,10 +98082,10 @@ function attachRemoteBridge(server, options) {
   const upgrade = (request3, socket, head4, device) => {
     const url = request3.url ?? "";
     const authorized = device !== null || headerCount(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
-    if (!authorized) return reject(socket, 403);
-    if (closed) return reject(socket, 410);
+    if (!authorized) return refuseUpgrade(socket, 403);
+    if (closed) return refuseUpgrade(socket, 410);
     if (url !== REMOTE_BRIDGE_PATH || headerCount(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== REMOTE_BRIDGE_SUBPROTOCOL)
-      return reject(socket, 400);
+      return refuseUpgrade(socket, 400);
     try {
       acceptUpgrade(wss, request3, socket, head4, serve);
     } catch {
@@ -98888,6 +98114,7 @@ var init_remote_bridge_upgrade = __esm({
     "use strict";
     init_src2();
     init_owner_authority();
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_websocket_heartbeat2();
     init_accept_upgrade();
@@ -98907,30 +98134,17 @@ function headerCount2(request3, name) {
     if (request3.rawHeaders[index]?.toLowerCase() === name) count += 1;
   return count;
 }
-function reject2(socket, status2) {
-  try {
-    socket.end(
-      `HTTP/1.1 ${status2} ${PHRASES[status2]}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`
-    );
-  } catch {
-    socket.destroy();
-  }
-}
 function requestedPort(url) {
   const query = url.slice(PORT_FORWARD_PATH.length);
   if (!query.startsWith("?port=")) return null;
   return parseForwardPort(query.slice("?port=".length));
 }
 function dialLoopback(host, port, timeoutMs) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     const socket = connect4({ host, port, family: host === "::1" ? 6 : 4, allowHalfOpen: true });
     const timer = setTimeout(() => {
       socket.destroy();
-      reject4(Object.assign(new Error("dial timed out"), { code: "ETIMEDOUT" }));
+      reject(Object.assign(new Error("dial timed out"), { code: "ETIMEDOUT" }));
     }, timeoutMs);
     timer.unref?.();
     socket.once("connect", () => {
@@ -98941,7 +98155,7 @@ function dialLoopback(host, port, timeoutMs) {
     socket.once("error", (error) => {
       clearTimeout(timer);
       socket.destroy();
-      reject4(error);
+      reject(error);
     });
   });
 }
@@ -98988,7 +98202,7 @@ function attachPortForward(server, options) {
       finished = true;
       target2.destroy();
       if (ws.readyState === WebSocket3.OPEN || ws.readyState === WebSocket3.CONNECTING) ws.close();
-      setTimeout(() => ws.terminate(), CLOSE_GRACE_MS).unref?.();
+      setTimeout(() => ws.terminate(), CLOSE_GRACE_MS2).unref?.();
     };
     ws.on("message", (data) => {
       const chunk = bytes(data);
@@ -99021,15 +98235,15 @@ function attachPortForward(server, options) {
   const upgrade = (request3, socket, head4, device) => {
     const url = request3.url ?? "";
     const authorized = device !== null || headerCount2(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
-    if (!authorized) return reject2(socket, 403);
-    if (closed || !options.enabled()) return reject2(socket, 410);
+    if (!authorized) return refuseUpgrade(socket, 403);
+    if (closed || !options.enabled()) return refuseUpgrade(socket, 410);
     const port = requestedPort(url);
     if (port === null || headerCount2(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== PORT_FORWARD_SUBPROTOCOL)
-      return reject2(socket, 400);
-    if (new Set(options.reservedPorts()).has(port)) return reject2(socket, 403);
+      return refuseUpgrade(socket, 400);
+    if (new Set(options.reservedPorts()).has(port)) return refuseUpgrade(socket, 403);
     if (!admit()) {
       refused3 += 1;
-      return reject2(socket, 429);
+      return refuseUpgrade(socket, 429);
     }
     const entry = {
       ws: null,
@@ -99055,7 +98269,7 @@ function attachPortForward(server, options) {
       socket.off("close", leave);
       if (!target2) {
         live.delete(entry);
-        return reject2(socket, 502);
+        return refuseUpgrade(socket, 502);
       }
       entry.target = target2;
       const release = () => {
@@ -99067,7 +98281,7 @@ function attachPortForward(server, options) {
       });
       if (gone || closed || !options.enabled()) {
         target2.destroy();
-        return reject2(socket, 410);
+        return refuseUpgrade(socket, 410);
       }
       try {
         acceptUpgrade(wss, request3, socket, head4, (ws) => {
@@ -99100,26 +98314,20 @@ function attachPortForward(server, options) {
     stats: () => ({ connections: live.size, refused: refused3 })
   };
 }
-var LOOPBACK, HIGH_WATER_BYTES, GOING_AWAY2, CLOSE_GRACE_MS, PHRASES;
+var LOOPBACK, HIGH_WATER_BYTES, GOING_AWAY2, CLOSE_GRACE_MS2;
 var init_port_forward_upgrade = __esm({
   "packages/daemon/src/server/port-forward-upgrade.ts"() {
     "use strict";
     init_src2();
     init_owner_authority();
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_websocket_heartbeat2();
     init_accept_upgrade();
     LOOPBACK = ["127.0.0.1", "::1"];
     HIGH_WATER_BYTES = 1024 * 1024;
     GOING_AWAY2 = 1001;
-    CLOSE_GRACE_MS = 1e3;
-    PHRASES = {
-      400: "Bad Request",
-      403: "Forbidden",
-      410: "Gone",
-      429: "Too Many Requests",
-      502: "Bad Gateway"
-    };
+    CLOSE_GRACE_MS2 = 1e3;
   }
 });
 
@@ -99173,7 +98381,7 @@ import {
   writeSync as writeSync4
 } from "node:fs";
 import { join as join49 } from "node:path";
-import { z as z137 } from "zod";
+import { z as z136 } from "zod";
 function savingProblem(error) {
   const gone = error instanceof FolderGoneError;
   const code2 = (gone ? error.cause : error)?.code;
@@ -99330,9 +98538,9 @@ var init_chat_event_log = __esm({
         mkdirSync29(this.root, { recursive: true, mode: 448 });
         mkdirSync29(this.dir, { recursive: true, mode: 448 });
         chmodSync7(this.dir, 448);
-        const path2 = join49(this.dir, EVENTS_FILE);
-        this.fd = openSync13(path2, "a+", 384);
-        chmodSync7(path2, 384);
+        const path = join49(this.dir, EVENTS_FILE);
+        this.fd = openSync13(path, "a+", 384);
+        chmodSync7(path, 384);
         if (endsInsideLine(this.fd))
           this.unwritten = Buffer.concat([Buffer.from("\n"), this.unwritten]);
       }
@@ -99370,12 +98578,12 @@ var init_chat_event_log = __esm({
         this.metaOnDisk = true;
       }
       replace(file, text2) {
-        const path2 = join49(this.dir, file);
-        const temp = `${path2}.${process.pid}.tmp`;
+        const path = join49(this.dir, file);
+        const temp = `${path}.${process.pid}.tmp`;
         try {
           writeFileSync24(temp, text2, { mode: 384 });
           chmodSync7(temp, 384);
-          renameSync19(temp, path2);
+          renameSync19(temp, path);
         } catch (error) {
           try {
             unlinkSync9(temp);
@@ -99429,13 +98637,13 @@ var init_chat_event_log = __esm({
       }
       cause;
     };
-    chatMetaSchema = z137.object({
-      version: z137.literal(1),
-      chatId: z137.string(),
-      harness: z137.enum(["claude-code", "custom"]),
-      cwd: z137.string(),
-      acpSessionId: z137.string().nullable(),
-      pane: z137.string().regex(/^%\d+$/u).nullable().default(null)
+    chatMetaSchema = z136.object({
+      version: z136.literal(1),
+      chatId: z136.string(),
+      harness: z136.enum(["claude-code", "custom"]),
+      cwd: z136.string(),
+      acpSessionId: z136.string().nullable(),
+      pane: z136.string().regex(/^%\d+$/u).nullable().default(null)
     });
   }
 });
@@ -99448,14 +98656,14 @@ function head3(text2, max) {
 }
 function tail(text2, max) {
   if (text2.length <= max) return text2;
-  let start3 = text2.length - max;
-  const newline = text2.indexOf("\n", start3);
-  if (newline !== -1 && newline + 1 < text2.length) start3 = newline + 1;
+  let start2 = text2.length - max;
+  const newline = text2.indexOf("\n", start2);
+  if (newline !== -1 && newline + 1 < text2.length) start2 = newline + 1;
   else {
-    const code2 = text2.charCodeAt(start3);
-    if (code2 >= 56320 && code2 <= 57343) start3 += 1;
+    const code2 = text2.charCodeAt(start2);
+    if (code2 >= 56320 && code2 <= 57343) start2 += 1;
   }
-  return text2.slice(start3);
+  return text2.slice(start2);
 }
 function jsonLength(value) {
   try {
@@ -99535,18 +98743,6 @@ function headerCount3(request3, name) {
   for (let index = 0; index < request3.rawHeaders.length; index += 2)
     if (request3.rawHeaders[index]?.toLowerCase() === name) count += 1;
   return count;
-}
-function reject3(socket, status2) {
-  const phrase = status2 === 400 ? "Bad Request" : status2 === 403 ? "Forbidden" : "Gone";
-  try {
-    socket.end(`HTTP/1.1 ${status2} ${phrase}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-  } catch {
-    socket.destroy();
-  }
 }
 function parseFrame(data, binary) {
   if (binary) return null;
@@ -99670,10 +98866,10 @@ function attachChatLane(server, options) {
       while (!ended && pending.size > 0 && catchUpRoom(ws.bufferedAmount)) {
         const [chatId, afterSeq] = pending.entries().next().value;
         pending.delete(chatId);
-        start3(chatId, afterSeq);
+        start2(chatId, afterSeq);
       }
     };
-    const start3 = (chatId, afterSeq) => {
+    const start2 = (chatId, afterSeq) => {
       const session = options.chats.get(chatId);
       if (session === null) {
         send2({ type: "subscribe.refused", chatId, reason: "unknown_chat" });
@@ -99777,10 +98973,10 @@ function attachChatLane(server, options) {
   const upgrade = (request3, socket, head4, device) => {
     const url = request3.url ?? "";
     const authorized = device !== null || headerCount3(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
-    if (!authorized) return reject3(socket, 403);
-    if (closed) return reject3(socket, 410);
+    if (!authorized) return refuseUpgrade(socket, 403);
+    if (closed) return refuseUpgrade(socket, 410);
     if (url !== CHAT_LANE_PATH || headerCount3(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== CHAT_LANE_SUBPROTOCOL)
-      return reject3(socket, 400);
+      return refuseUpgrade(socket, 400);
     try {
       acceptUpgrade(wss, request3, socket, head4, (ws) => serve(ws, device));
     } catch {
@@ -99825,6 +99021,7 @@ var init_chat_lane_upgrade = __esm({
     init_chat_lane_snapshot();
     init_access_decisions();
     init_owner_authority();
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_websocket_heartbeat2();
     init_accept_upgrade();
@@ -99873,39 +99070,39 @@ var init_agent_env = __esm({
 });
 
 // packages/daemon/src/chat/acp-schema.ts
-import { z as z138 } from "zod";
+import { z as z137 } from "zod";
 var ACP_PROTOCOL_VERSION, initializeResultSchema, newSessionResultSchema, loadSessionResultSchema, stopReasonSchema, promptResultSchema, textContentSchema, otherContentSchema, contentBlockSchema, toolKindSchema, toolStatusSchema, toolCallContentSchema, toolCallFields, planEntrySchema, sessionUpdateSchema, sessionUpdateParamsSchema, permissionOptionKindSchema, permissionOptionSchema, requestPermissionParamsSchema;
 var init_acp_schema = __esm({
   "packages/daemon/src/chat/acp-schema.ts"() {
     "use strict";
     ACP_PROTOCOL_VERSION = 1;
-    initializeResultSchema = z138.looseObject({
-      protocolVersion: z138.number(),
-      agentCapabilities: z138.looseObject({ loadSession: z138.boolean().optional() }).optional(),
-      authMethods: z138.array(z138.looseObject({ id: z138.string(), name: z138.string().optional() })).optional()
+    initializeResultSchema = z137.looseObject({
+      protocolVersion: z137.number(),
+      agentCapabilities: z137.looseObject({ loadSession: z137.boolean().optional() }).optional(),
+      authMethods: z137.array(z137.looseObject({ id: z137.string(), name: z137.string().optional() })).optional()
     });
-    newSessionResultSchema = z138.looseObject({
-      sessionId: z138.string(),
-      modes: z138.looseObject({
-        currentModeId: z138.string(),
-        availableModes: z138.array(z138.looseObject({ id: z138.string(), name: z138.string() }))
+    newSessionResultSchema = z137.looseObject({
+      sessionId: z137.string(),
+      modes: z137.looseObject({
+        currentModeId: z137.string(),
+        availableModes: z137.array(z137.looseObject({ id: z137.string(), name: z137.string() }))
       }).nullish()
     });
-    loadSessionResultSchema = z138.looseObject({
-      modes: z138.looseObject({ currentModeId: z138.string() }).nullish()
+    loadSessionResultSchema = z137.looseObject({
+      modes: z137.looseObject({ currentModeId: z137.string() }).nullish()
     }).nullish();
-    stopReasonSchema = z138.enum([
+    stopReasonSchema = z137.enum([
       "end_turn",
       "max_tokens",
       "max_turn_requests",
       "refusal",
       "cancelled"
     ]);
-    promptResultSchema = z138.looseObject({ stopReason: stopReasonSchema });
-    textContentSchema = z138.looseObject({ type: z138.literal("text"), text: z138.string() });
-    otherContentSchema = z138.looseObject({ type: z138.string() });
-    contentBlockSchema = z138.union([textContentSchema, otherContentSchema]);
-    toolKindSchema = z138.enum([
+    promptResultSchema = z137.looseObject({ stopReason: stopReasonSchema });
+    textContentSchema = z137.looseObject({ type: z137.literal("text"), text: z137.string() });
+    otherContentSchema = z137.looseObject({ type: z137.string() });
+    contentBlockSchema = z137.union([textContentSchema, otherContentSchema]);
+    toolKindSchema = z137.enum([
       "read",
       "edit",
       "delete",
@@ -99917,73 +99114,73 @@ var init_acp_schema = __esm({
       "switch_mode",
       "other"
     ]);
-    toolStatusSchema = z138.enum(["pending", "in_progress", "completed", "failed"]);
-    toolCallContentSchema = z138.union([
-      z138.looseObject({ type: z138.literal("content"), content: contentBlockSchema }),
-      z138.looseObject({
-        type: z138.literal("diff"),
-        path: z138.string(),
-        oldText: z138.string().nullish(),
-        newText: z138.string()
+    toolStatusSchema = z137.enum(["pending", "in_progress", "completed", "failed"]);
+    toolCallContentSchema = z137.union([
+      z137.looseObject({ type: z137.literal("content"), content: contentBlockSchema }),
+      z137.looseObject({
+        type: z137.literal("diff"),
+        path: z137.string(),
+        oldText: z137.string().nullish(),
+        newText: z137.string()
       }),
-      z138.looseObject({ type: z138.literal("terminal"), terminalId: z138.string() })
+      z137.looseObject({ type: z137.literal("terminal"), terminalId: z137.string() })
     ]);
     toolCallFields = {
-      toolCallId: z138.string(),
-      title: z138.string().optional(),
+      toolCallId: z137.string(),
+      title: z137.string().optional(),
       kind: toolKindSchema.optional(),
       status: toolStatusSchema.optional(),
-      content: z138.array(toolCallContentSchema).optional(),
-      rawInput: z138.unknown().optional(),
-      rawOutput: z138.unknown().optional()
+      content: z137.array(toolCallContentSchema).optional(),
+      rawInput: z137.unknown().optional(),
+      rawOutput: z137.unknown().optional()
     };
-    planEntrySchema = z138.looseObject({
-      content: z138.string(),
-      priority: z138.string().optional(),
-      status: z138.string().optional()
+    planEntrySchema = z137.looseObject({
+      content: z137.string(),
+      priority: z137.string().optional(),
+      status: z137.string().optional()
     });
-    sessionUpdateSchema = z138.discriminatedUnion("sessionUpdate", [
-      z138.looseObject({ sessionUpdate: z138.literal("user_message_chunk"), content: contentBlockSchema }),
-      z138.looseObject({ sessionUpdate: z138.literal("agent_message_chunk"), content: contentBlockSchema }),
-      z138.looseObject({ sessionUpdate: z138.literal("agent_thought_chunk"), content: contentBlockSchema }),
-      z138.looseObject({ sessionUpdate: z138.literal("tool_call"), ...toolCallFields }),
-      z138.looseObject({ sessionUpdate: z138.literal("tool_call_update"), ...toolCallFields }),
-      z138.looseObject({ sessionUpdate: z138.literal("plan"), entries: z138.array(planEntrySchema) }),
-      z138.looseObject({ sessionUpdate: z138.literal("current_mode_update"), currentModeId: z138.string() }),
-      z138.looseObject({
-        sessionUpdate: z138.literal("session_info_update"),
-        title: z138.string().nullish()
+    sessionUpdateSchema = z137.discriminatedUnion("sessionUpdate", [
+      z137.looseObject({ sessionUpdate: z137.literal("user_message_chunk"), content: contentBlockSchema }),
+      z137.looseObject({ sessionUpdate: z137.literal("agent_message_chunk"), content: contentBlockSchema }),
+      z137.looseObject({ sessionUpdate: z137.literal("agent_thought_chunk"), content: contentBlockSchema }),
+      z137.looseObject({ sessionUpdate: z137.literal("tool_call"), ...toolCallFields }),
+      z137.looseObject({ sessionUpdate: z137.literal("tool_call_update"), ...toolCallFields }),
+      z137.looseObject({ sessionUpdate: z137.literal("plan"), entries: z137.array(planEntrySchema) }),
+      z137.looseObject({ sessionUpdate: z137.literal("current_mode_update"), currentModeId: z137.string() }),
+      z137.looseObject({
+        sessionUpdate: z137.literal("session_info_update"),
+        title: z137.string().nullish()
       }),
-      z138.looseObject({
-        sessionUpdate: z138.literal("usage_update"),
-        used: z138.number().optional(),
-        size: z138.number().optional()
+      z137.looseObject({
+        sessionUpdate: z137.literal("usage_update"),
+        used: z137.number().optional(),
+        size: z137.number().optional()
       })
     ]);
-    sessionUpdateParamsSchema = z138.looseObject({
-      sessionId: z138.string(),
-      update: z138.looseObject({ sessionUpdate: z138.string() })
+    sessionUpdateParamsSchema = z137.looseObject({
+      sessionId: z137.string(),
+      update: z137.looseObject({ sessionUpdate: z137.string() })
     });
-    permissionOptionKindSchema = z138.enum([
+    permissionOptionKindSchema = z137.enum([
       "allow_once",
       "allow_always",
       "reject_once",
       "reject_always"
     ]);
-    permissionOptionSchema = z138.looseObject({
-      optionId: z138.string(),
-      name: z138.string(),
+    permissionOptionSchema = z137.looseObject({
+      optionId: z137.string(),
+      name: z137.string(),
       kind: permissionOptionKindSchema
     });
-    requestPermissionParamsSchema = z138.looseObject({
-      sessionId: z138.string(),
-      toolCall: z138.looseObject({
-        toolCallId: z138.string(),
-        title: z138.string().nullish(),
+    requestPermissionParamsSchema = z137.looseObject({
+      sessionId: z137.string(),
+      toolCall: z137.looseObject({
+        toolCallId: z137.string(),
+        title: z137.string().nullish(),
         kind: toolKindSchema.nullish(),
-        rawInput: z138.unknown().optional()
+        rawInput: z137.unknown().optional()
       }),
-      options: z138.array(permissionOptionSchema)
+      options: z137.array(permissionOptionSchema)
     });
   }
 });
@@ -100324,26 +99521,26 @@ var init_chat_transcript = __esm({
 });
 
 // packages/daemon/src/chat/json-rpc.ts
-import { z as z139 } from "zod";
+import { z as z138 } from "zod";
 var idSchema, incomingSchema, DEFAULT_MAX_LINE_CHARS, JsonRpcError, JsonRpcClosedError, JsonRpcConnection;
 var init_json_rpc = __esm({
   "packages/daemon/src/chat/json-rpc.ts"() {
     "use strict";
-    idSchema = z139.union([z139.number(), z139.string()]);
-    incomingSchema = z139.union([
-      z139.object({
+    idSchema = z138.union([z138.number(), z138.string()]);
+    incomingSchema = z138.union([
+      z138.object({
         id: idSchema,
-        method: z139.string(),
-        params: z139.unknown().optional()
+        method: z138.string(),
+        params: z138.unknown().optional()
       }),
-      z139.object({
-        method: z139.string(),
-        params: z139.unknown().optional()
+      z138.object({
+        method: z138.string(),
+        params: z138.unknown().optional()
       }),
-      z139.object({
+      z138.object({
         id: idSchema,
-        result: z139.unknown().optional(),
-        error: z139.object({ code: z139.number(), message: z139.string(), data: z139.unknown().optional() }).optional()
+        result: z138.unknown().optional(),
+        error: z138.object({ code: z138.number(), message: z138.string(), data: z138.unknown().optional() }).optional()
       })
     ]);
     DEFAULT_MAX_LINE_CHARS = 32 * 1024 * 1024;
@@ -100388,8 +99585,8 @@ var init_json_rpc = __esm({
       request(method, params) {
         if (this.closed) return Promise.reject(new JsonRpcClosedError());
         const id2 = this.nextId++;
-        return new Promise((resolve48, reject4) => {
-          this.pending.set(id2, { resolve: resolve48, reject: reject4 });
+        return new Promise((resolve48, reject) => {
+          this.pending.set(id2, { resolve: resolve48, reject });
           this.write({ jsonrpc: "2.0", id: id2, method, params });
         });
       }
@@ -100414,10 +99611,10 @@ var init_json_rpc = __esm({
       }
       receive(chunk) {
         if (this.closed) return;
-        let start3 = 0;
+        let start2 = 0;
         let index = chunk.indexOf("\n");
         while (index >= 0) {
-          const piece = chunk.slice(start3, index);
+          const piece = chunk.slice(start2, index);
           const length = this.partialLength + piece.length;
           const line = this.partial.length > 0 ? this.partial.join("") + piece : piece;
           this.partial = [];
@@ -100429,11 +99626,11 @@ var init_json_rpc = __esm({
           const trimmed = line.trim();
           if (trimmed.length > 0) this.dispatch(trimmed);
           if (this.closed) return;
-          start3 = index + 1;
-          index = chunk.indexOf("\n", start3);
+          start2 = index + 1;
+          index = chunk.indexOf("\n", start2);
         }
-        if (start3 < chunk.length) {
-          const rest = chunk.slice(start3);
+        if (start2 < chunk.length) {
+          const rest = chunk.slice(start2);
           this.partial.push(rest);
           this.partialLength += rest.length;
           if (this.partialLength > this.maxLineChars) this.overflow();
@@ -100504,7 +99701,7 @@ var init_json_rpc = __esm({
 // packages/daemon/src/chat/claude-login.ts
 import { spawn as spawn11 } from "node:child_process";
 import { join as join50 } from "node:path";
-import { z as z140 } from "zod";
+import { z as z139 } from "zod";
 function unknownLogin(reason3) {
   return { kind: "unknown", reason: reason3, label: "Claude login unknown" };
 }
@@ -100598,12 +99795,12 @@ var authStatusSchema, API_KEY_METHODS, PROVIDER_LABELS, squash, NOT_RUNNABLE;
 var init_claude_login = __esm({
   "packages/daemon/src/chat/claude-login.ts"() {
     "use strict";
-    authStatusSchema = z140.looseObject({
-      loggedIn: z140.boolean().optional(),
-      authMethod: z140.string().nullish(),
-      apiKeySource: z140.string().nullish(),
-      apiProvider: z140.string().nullish(),
-      subscriptionType: z140.string().nullish()
+    authStatusSchema = z139.looseObject({
+      loggedIn: z139.boolean().optional(),
+      authMethod: z139.string().nullish(),
+      apiKeySource: z139.string().nullish(),
+      apiProvider: z139.string().nullish(),
+      subscriptionType: z139.string().nullish()
     });
     API_KEY_METHODS = /* @__PURE__ */ new Set(["apikey", "anthropicapikey", "anthropicauthtoken"]);
     PROVIDER_LABELS = {
@@ -101115,14 +100312,14 @@ var init_chat_session = __esm({
       /** A prompt during a turn steers it (owner, #895): deny a waiting permission, cancel, wait for the end. */
       async steer(turn, viewer) {
         for (const [key2, pending] of [...this.permissions]) {
-          const reject4 = pending.options.find((option) => option.kind === "reject_once") ?? pending.options.find((option) => option.kind === "reject_always");
-          if (reject4 === void 0) {
+          const reject = pending.options.find((option) => option.kind === "reject_once") ?? pending.options.find((option) => option.kind === "reject_always");
+          if (reject === void 0) {
             this.settlePermission(key2, { outcome: "cancelled" }, { status: "cancelled" });
           } else {
             this.settlePermission(
               key2,
-              { outcome: "selected", optionId: reject4.optionId },
-              { status: "answered", optionId: reject4.optionId, by: viewer }
+              { outcome: "selected", optionId: reject.optionId },
+              { status: "answered", optionId: reject.optionId, by: viewer }
             );
           }
         }
@@ -101316,7 +100513,7 @@ import {
   statSync as statSync24
 } from "node:fs";
 import { delimiter as delimiter4, dirname as dirname41, isAbsolute as isAbsolute28, join as join51, resolve as resolve26 } from "node:path";
-import { z as z141 } from "zod";
+import { z as z140 } from "zod";
 function claudeAgentDir(env) {
   const xdg = env.XDG_DATA_HOME?.trim();
   const data = xdg && isAbsolute28(xdg) ? xdg : join51(env.HOME?.trim() || "/nonexistent", ".local", "share");
@@ -101413,17 +100610,17 @@ function claudeCandidates(env) {
     return found === null ? [] : [found];
   });
 }
-function runVersion(path2, env, timeoutMs) {
+function runVersion(path, env, timeoutMs) {
   return new Promise((settle) => {
-    execFile16(path2, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
+    execFile16(path, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
       settle(error && stdout === "" ? null : stdout);
     });
   });
 }
 async function findClaude(env, options = {}) {
-  for (const path2 of claudeCandidates(env)) {
-    const output = await runVersion(path2, env, options.timeoutMs ?? 1e4);
-    if (output !== null) return { kind: "found", path: path2, output };
+  for (const path of claudeCandidates(env)) {
+    const output = await runVersion(path, env, options.timeoutMs ?? 1e4);
+    if (output !== null) return { kind: "found", path, output };
   }
   return { kind: "missing" };
 }
@@ -101467,10 +100664,10 @@ function removeAbandoned(dir) {
   }
   for (const name of names) {
     if (!/\.(partial|old)-/u.test(name)) continue;
-    const path2 = join51(dir, name);
+    const path = join51(dir, name);
     try {
-      if (Date.now() - statSync24(path2).mtimeMs > ABANDONED_MS) {
-        rmSync5(path2, { recursive: true, force: true });
+      if (Date.now() - statSync24(path).mtimeMs > ABANDONED_MS) {
+        rmSync5(path, { recursive: true, force: true });
       }
     } catch {
     }
@@ -101696,9 +100893,9 @@ var init_claude_agent_command = __esm({
     CLAUDE_AGENT_FIX = "tmux-ide doctor --agents --fix";
     CLAUDE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash";
     PATH_COMMAND = { source: "path", command: CLAUDE_AGENT_BIN, args: [] };
-    manifestSchema = z141.object({
-      version: z141.string(),
-      bin: z141.union([z141.string(), z141.record(z141.string(), z141.string())])
+    manifestSchema = z140.object({
+      version: z140.string(),
+      bin: z140.union([z140.string(), z140.record(z140.string(), z140.string())])
     });
     VERSION_DIR = /^\d+\.\d+\.\d+$/u;
     installing = /* @__PURE__ */ new Map();
@@ -101709,17 +100906,17 @@ var init_claude_agent_command = __esm({
       install: CLAUDE_AGENT_FIX,
       signedOut: "Claude Code isn't logged in. Run claude in a terminal and log in, then send your message again."
     };
-    initializeAnswerSchema = z141.object({
-      id: z141.literal(0),
-      result: z141.looseObject({
-        agentInfo: z141.looseObject({ name: z141.string(), version: z141.string() }).optional()
+    initializeAnswerSchema = z140.object({
+      id: z140.literal(0),
+      result: z140.looseObject({
+        agentInfo: z140.looseObject({ name: z140.string(), version: z140.string() }).optional()
       })
     });
-    sessionAnswerSchema = z141.union([
-      z141.object({ id: z141.literal(1), result: z141.looseObject({ sessionId: z141.string() }) }),
-      z141.object({
-        id: z141.literal(1),
-        error: z141.looseObject({ message: z141.string(), data: z141.unknown().optional() })
+    sessionAnswerSchema = z140.union([
+      z140.object({ id: z140.literal(1), result: z140.looseObject({ sessionId: z140.string() }) }),
+      z140.object({
+        id: z140.literal(1),
+        error: z140.looseObject({ message: z140.string(), data: z140.unknown().optional() })
       })
     ]);
   }
@@ -101869,9 +101066,9 @@ import { dirname as dirname42, join as join53 } from "node:path";
 function environmentIdentityPath() {
   return runtimeOwnedPath(join53(stateHome(), "environment.json"));
 }
-function readPersistedEnvironmentId(path2) {
+function readPersistedEnvironmentId(path) {
   try {
-    const parsed = JSON.parse(readFileSync34(path2, "utf-8"));
+    const parsed = JSON.parse(readFileSync34(path, "utf-8"));
     if (!parsed || typeof parsed !== "object") return null;
     const id2 = parsed.environmentId;
     return typeof id2 === "string" && UUID_PATTERN.test(id2) ? id2 : null;
@@ -101879,17 +101076,17 @@ function readPersistedEnvironmentId(path2) {
     return null;
   }
 }
-function persistEnvironmentId(path2, environmentId) {
-  const temporary = `${path2}.${process.pid}.${randomUUID45()}.tmp`;
+function persistEnvironmentId(path, environmentId) {
+  const temporary = `${path}.${process.pid}.${randomUUID45()}.tmp`;
   try {
-    mkdirSync31(dirname42(path2), { recursive: true });
+    mkdirSync31(dirname42(path), { recursive: true });
     writeFileSync25(
       temporary,
       `${JSON.stringify({ environmentId, mintedAt: (/* @__PURE__ */ new Date()).toISOString() }, null, 2)}
 `,
       { encoding: "utf-8", mode: 384 }
     );
-    linkSync3(temporary, path2);
+    linkSync3(temporary, path);
   } catch {
   } finally {
     try {
@@ -101899,16 +101096,16 @@ function persistEnvironmentId(path2, environmentId) {
   }
 }
 function readOrMintEnvironmentId() {
-  const path2 = environmentIdentityPath();
-  const existing = readPersistedEnvironmentId(path2);
+  const path = environmentIdentityPath();
+  const existing = readPersistedEnvironmentId(path);
   if (existing) return existing;
   try {
-    rmSync6(path2, { force: true });
+    rmSync6(path, { force: true });
   } catch {
   }
   const minted = randomUUID45();
-  persistEnvironmentId(path2, minted);
-  return readPersistedEnvironmentId(path2) ?? minted;
+  persistEnvironmentId(path, minted);
+  return readPersistedEnvironmentId(path) ?? minted;
 }
 var UUID_PATTERN;
 var init_environment_identity = __esm({
@@ -101975,22 +101172,22 @@ function classifySupervisor(facts) {
     evidence: parentPid === 1 ? "detached (parent pid 1)" : "foreground or detached shell"
   };
 }
-function describeStream(stat3, path2, isTTY) {
+function describeStream(stat3, path, isTTY) {
   if (!stat3) return { kind: "unknown", detail: "fstat failed" };
-  if (isTTY) return { kind: "tty", ...path2 ? { path: path2 } : {} };
+  if (isTTY) return { kind: "tty", ...path ? { path } : {} };
   if (stat3.isFile) {
     return {
       kind: "file",
-      ...path2 ? { path: path2 } : {},
+      ...path ? { path } : {},
       dev: Number(stat3.dev),
       ino: Number(stat3.ino)
     };
   }
-  if (stat3.isFIFO) return { kind: "pipe", ...path2 ? { path: path2 } : {} };
-  if (stat3.isSocket) return { kind: "socket", ...path2 ? { path: path2 } : {} };
+  if (stat3.isFIFO) return { kind: "pipe", ...path ? { path } : {} };
+  if (stat3.isSocket) return { kind: "socket", ...path ? { path } : {} };
   if (stat3.isCharacterDevice) {
-    if (!path2 || path2 === "/dev/null") return { kind: "null", path: "/dev/null" };
-    return { kind: "unknown", path: path2, detail: "character device" };
+    if (!path || path === "/dev/null") return { kind: "null", path: "/dev/null" };
+    return { kind: "unknown", path, detail: "character device" };
   }
   return { kind: "unknown", detail: "unrecognized stream type" };
 }
@@ -102041,7 +101238,7 @@ function captureDaemonProvenance(options) {
       warnings.push(`${name}: fstat failed (${errorMessage(error)})`);
       return { kind: "unknown", detail: "fstat failed" };
     }
-    let path2;
+    let path;
     let tty = false;
     try {
       tty = isTTY(fd);
@@ -102057,13 +101254,13 @@ function captureDaemonProvenance(options) {
     }
     if (stat3.isFile) {
       try {
-        path2 = fdPath(fd, pid, platform2);
+        path = fdPath(fd, pid, platform2);
       } catch (error) {
         warnings.push(`${name}: path resolution failed (${errorMessage(error)})`);
       }
-      if (!path2) warnings.push(`${name}: regular file but its path could not be resolved`);
+      if (!path) warnings.push(`${name}: regular file but its path could not be resolved`);
     }
-    return describeStream(stat3, path2, false);
+    return describeStream(stat3, path, false);
   };
   const stdout = capture(1, "stdout");
   const stderr = capture(2, "stderr");
@@ -102288,8 +101485,8 @@ function extractLogIdentity(text2) {
   if (version) out.productVersion = version;
   return out;
 }
-function readWindow(path2, size2) {
-  const fd = openSync14(path2, "r");
+function readWindow(path, size2) {
+  const fd = openSync14(path, "r");
   try {
     const head4 = Buffer.alloc(Math.min(size2, READ_WINDOW_BYTES));
     const headRead = readSync7(fd, head4, 0, head4.length, 0);
@@ -102302,23 +101499,23 @@ ${tail2.subarray(0, tailRead).toString("utf8")}`;
     closeSync14(fd);
   }
 }
-function observeLogFile(path2) {
+function observeLogFile(path) {
   let stat3;
   try {
-    stat3 = lstatSync17(path2);
+    stat3 = lstatSync17(path);
   } catch {
     return null;
   }
   if (!stat3.isFile()) return null;
   const base2 = {
-    path: path2,
+    path,
     bytes: stat3.size,
     lastWriteAt: stat3.mtime.toISOString(),
     dev: Number(stat3.dev),
     ino: Number(stat3.ino)
   };
   try {
-    const identity4 = extractLogIdentity(readWindow(path2, stat3.size));
+    const identity4 = extractLogIdentity(readWindow(path, stat3.size));
     return { ...base2, ...identity4 };
   } catch (error) {
     return { ...base2, readError: errorMessage(error) };
@@ -102328,15 +101525,15 @@ function discoverLogFiles(options) {
   const seen = /* @__PURE__ */ new Set();
   const files = [];
   const warnings = [];
-  const consider = (path2) => {
-    let key2 = path2;
+  const consider = (path) => {
+    let key2 = path;
     try {
-      key2 = realpathSync25(path2);
+      key2 = realpathSync25(path);
     } catch {
     }
     if (seen.has(key2) || files.length >= MAX_DISCOVERED_FILES) return;
     seen.add(key2);
-    const observed = observeLogFile(path2);
+    const observed = observeLogFile(path);
     if (observed) files.push(observed);
   };
   for (const dir of options.directories) {
@@ -102353,7 +101550,7 @@ function discoverLogFiles(options) {
       consider(join54(dir, entry.name));
     }
   }
-  for (const path2 of options.extraPaths ?? []) consider(resolve27(path2));
+  for (const path of options.extraPaths ?? []) consider(resolve27(path));
   if (files.length >= MAX_DISCOVERED_FILES)
     warnings.push(`log discovery capped at ${MAX_DISCOVERED_FILES} files`);
   return { files, warnings };
@@ -102845,14 +102042,14 @@ function takeOverPane(options, target2, launch2) {
 function giveBack(run, pane, chatId, cwd) {
   try {
     run(["set-option", "-p", "-u", "-t", pane, "remain-on-exit"]);
-    const [dead2 = "", start3 = ""] = run([
+    const [dead2 = "", start2 = ""] = run([
       "display-message",
       "-p",
       "-t",
       pane,
       "#{pane_dead}	#{pane_start_command}"
     ]).replace(/\n$/u, "").split("	");
-    if (dead2 !== "1" && !start3.includes(`chat ${chatId}`)) return;
+    if (dead2 !== "1" && !start2.includes(`chat ${chatId}`)) return;
     const shell = run(["show-options", "-gqv", "default-shell"]).trim() || "/bin/sh";
     run(["respawn-pane", "-k", "-t", pane, "-c", cwd, shell]);
   } catch {
@@ -103048,7 +102245,7 @@ import {
 } from "node:fs";
 import { connect as connect5, createServer as createServer2 } from "node:net";
 import { dirname as dirname43, join as join55 } from "node:path";
-import { z as z142 } from "zod";
+import { z as z141 } from "zod";
 function defaultChatSocketPath() {
   return runtimeOwnedPath(join55(resolveRuntimeNamespace().runtimeDir, "chat", "chat.sock"));
 }
@@ -103073,15 +102270,15 @@ function sameKey(given, expected) {
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual7(a, b);
 }
-async function claimSocketPath2(path2) {
-  if (!existsSync32(path2)) return;
-  if (!statSync26(path2).isSocket()) {
-    throw new IdeError(`${path2} exists and is not a socket; refusing to remove it.`, {
+async function claimSocketPath2(path) {
+  if (!existsSync32(path)) return;
+  if (!statSync26(path).isSocket()) {
+    throw new IdeError(`${path} exists and is not a socket; refusing to remove it.`, {
       code: "USAGE"
     });
   }
   const alive = await new Promise((resolve48) => {
-    const probe = connect5(path2);
+    const probe = connect5(path);
     const done = (result2) => {
       probe.destroy();
       resolve48(result2);
@@ -103091,9 +102288,9 @@ async function claimSocketPath2(path2) {
     probe.setTimeout(500, () => done(false));
   });
   if (alive) {
-    throw new IdeError(`another server is already listening on ${path2}`, { code: "USAGE" });
+    throw new IdeError(`another server is already listening on ${path}`, { code: "USAGE" });
   }
-  unlinkSync10(path2);
+  unlinkSync10(path);
 }
 function parseLine(line) {
   try {
@@ -103107,16 +102304,16 @@ function isTurnRunning(session) {
   return phase === "running" || phase === "waiting" || phase === "stopping";
 }
 async function startChatViewerSocket(options) {
-  const path2 = options.path;
-  const dir = dirname43(path2);
+  const path = options.path;
+  const dir = dirname43(path);
   if (!existsSync32(dir)) {
     mkdirSync32(dir, { recursive: true, mode: 448 });
     chmodSync8(dir, 448);
   }
   assertPrivateChatDir(dir);
-  await claimSocketPath2(path2);
+  await claimSocketPath2(path);
   const key2 = randomBytes11(32).toString("base64url");
-  const keyPath = chatKeyPath(path2);
+  const keyPath = chatKeyPath(path);
   const keyTemp = `${keyPath}.${process.pid}.tmp`;
   writeFileSync26(keyTemp, `${key2}
 `, { mode: 384 });
@@ -103134,7 +102331,7 @@ async function startChatViewerSocket(options) {
     const send2 = (frame) => {
       if (!conn.destroyed && conn.writable) conn.write(encodeFrame(frame));
     };
-    const refuse2 = (code2) => {
+    const refuse = (code2) => {
       send2({ type: "refused", code: code2 });
       conn.end();
       conn.destroySoon();
@@ -103142,16 +102339,16 @@ async function startChatViewerSocket(options) {
     const hello = (raw) => {
       const parsed = helloFrameSchema.safeParse(raw);
       if (!parsed.success) {
-        refuse2("bad_hello");
+        refuse("bad_hello");
         return false;
       }
       if (!sameKey(parsed.data.key, key2)) {
-        refuse2("bad_key");
+        refuse("bad_key");
         return false;
       }
       const found = options.chats.get(parsed.data.chatId);
       if (found === null) {
-        refuse2("unknown_chat");
+        refuse("unknown_chat");
         return false;
       }
       session = found;
@@ -103229,16 +102426,16 @@ async function startChatViewerSocket(options) {
     conn.on("error", () => {
     });
   });
-  await new Promise((resolve48, reject4) => {
-    server.once("error", reject4);
-    server.listen(path2, () => {
-      server.removeListener("error", reject4);
+  await new Promise((resolve48, reject) => {
+    server.once("error", reject);
+    server.listen(path, () => {
+      server.removeListener("error", reject);
       resolve48();
     });
   });
-  chmodSync8(path2, 384);
+  chmodSync8(path, 384);
   return {
-    path: path2,
+    path,
     close: () => new Promise((resolve48) => {
       for (const conn of connections) conn.destroy();
       server.close(() => {
@@ -103247,7 +102444,7 @@ async function startChatViewerSocket(options) {
         } catch {
         }
         try {
-          unlinkSync10(path2);
+          unlinkSync10(path);
         } catch {
         }
         resolve48();
@@ -103264,26 +102461,26 @@ var init_chat_viewer_socket = __esm({
     init_runtime_namespace();
     CHAT_VIEWER_PROTOCOL_VERSION = 1;
     MAX_VIEWER_FRAME_CHARS = 1024 * 1024;
-    helloFrameSchema = z142.object({
-      type: z142.literal("hello"),
-      version: z142.literal(CHAT_VIEWER_PROTOCOL_VERSION),
-      chatId: z142.string().min(1).max(200),
-      afterSeq: z142.number().int().nonnegative().nullable(),
-      key: z142.string().min(1).max(200)
+    helloFrameSchema = z141.object({
+      type: z141.literal("hello"),
+      version: z141.literal(CHAT_VIEWER_PROTOCOL_VERSION),
+      chatId: z141.string().min(1).max(200),
+      afterSeq: z141.number().int().nonnegative().nullable(),
+      key: z141.string().min(1).max(200)
     });
-    commandFrameSchema = z142.discriminatedUnion("type", [
-      z142.object({
-        type: z142.literal("prompt"),
-        text: z142.string(),
-        clientMsgId: z142.string().min(1).max(200)
+    commandFrameSchema = z141.discriminatedUnion("type", [
+      z141.object({
+        type: z141.literal("prompt"),
+        text: z141.string(),
+        clientMsgId: z141.string().min(1).max(200)
       }),
-      z142.object({
-        type: z142.literal("answer"),
-        key: z142.string().min(1).max(200),
-        optionId: z142.string().max(1e3)
+      z141.object({
+        type: z141.literal("answer"),
+        key: z141.string().min(1).max(200),
+        optionId: z141.string().max(1e3)
       }),
-      z142.object({ type: z142.literal("cancel") }),
-      z142.object({ type: z142.literal("resume") })
+      z141.object({ type: z141.literal("cancel") }),
+      z141.object({ type: z141.literal("resume") })
     ]);
   }
 });
@@ -103815,7 +103012,7 @@ var init_chat_runtime = __esm({
           throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
         }
         const cwd = [workspace?.projectDir, sessionPath, panePath].find(
-          (path2) => path2 !== void 0 && isAbsolute30(path2)
+          (path) => path !== void 0 && isAbsolute30(path)
         ) ?? homedir6();
         const here = intent.placement === "here";
         if (here && chatStamp !== "") {
@@ -103881,9 +103078,9 @@ var init_chat_runtime = __esm({
           } catch {
             return busy;
           }
-          const [, , , , , now = "", , , pid = "", ...start3] = facts;
+          const [, , , , , now = "", , , pid = "", ...start2] = facts;
           if (pid !== panePid) return busy;
-          busy = await this.busyProgram(server, now, panePid, start3.join("	"));
+          busy = await this.busyProgram(server, now, panePid, start2.join("	"));
         }
         return busy;
       }
@@ -104064,21 +103261,21 @@ import { dirname as dirname44, join as join56 } from "node:path";
 function pluginLogPath(stateHome2) {
   return join56(stateHome2, "logs", "plugins.log");
 }
-function appendPluginLog(path2, entry) {
+function appendPluginLog(path, entry) {
   try {
-    mkdirSync33(dirname44(path2), { recursive: true, mode: 448 });
-    if (existsSync33(path2) && statSync27(path2).size > PLUGIN_LOG_MAX_BYTES) {
-      renameSync22(path2, `${path2}.1`);
+    mkdirSync33(dirname44(path), { recursive: true, mode: 448 });
+    if (existsSync33(path) && statSync27(path).size > PLUGIN_LOG_MAX_BYTES) {
+      renameSync22(path, `${path}.1`);
     }
-    appendFileSync2(path2, `${JSON.stringify(entry)}
+    appendFileSync2(path, `${JSON.stringify(entry)}
 `, { mode: 384 });
   } catch {
   }
 }
-function readPluginLog(path2, options = {}) {
+function readPluginLog(path, options = {}) {
   const limit = options.limit ?? 200;
   const out = [];
-  for (const file of [`${path2}.1`, path2]) {
+  for (const file of [`${path}.1`, path]) {
     let text2;
     try {
       text2 = readFileSync36(file, "utf8");
@@ -104112,17 +103309,17 @@ var init_plugin_log = __esm({
 // packages/daemon/src/plugins/exec-sandbox.ts
 import { accessSync as accessSync10, constants as constants21, existsSync as existsSync34, readdirSync as readdirSync10, realpathSync as realpathSync26, statSync as statSync28 } from "node:fs";
 import { basename as basename22, delimiter as delimiter5, dirname as dirname45, isAbsolute as isAbsolute31, join as join57 } from "node:path";
-function isDirectory(path2) {
+function isDirectory(path) {
   try {
-    return statSync28(path2).isDirectory();
+    return statSync28(path).isDirectory();
   } catch {
     return false;
   }
 }
-function realPath(path2) {
-  if (existsSync34(path2)) return realpathSync26(path2);
-  const parent = dirname45(path2);
-  return parent === path2 ? path2 : join57(realPath(parent), basename22(path2));
+function realPath(path) {
+  if (existsSync34(path)) return realpathSync26(path);
+  const parent = dirname45(path);
+  return parent === path ? path : join57(realPath(parent), basename22(path));
 }
 function sbplPrefixRegex(prefix) {
   const escaped = prefix.replace(/[\\^$.*+?()[\]{}|"]/gu, (char) => `\\${char}`);
@@ -104130,8 +103327,8 @@ function sbplPrefixRegex(prefix) {
 }
 function immovable(paths) {
   const out = /* @__PURE__ */ new Set();
-  for (const path2 of paths) {
-    for (let current = path2; current !== dirname45(current); current = dirname45(current))
+  for (const path of paths) {
+    for (let current = path; current !== dirname45(current); current = dirname45(current))
       out.add(current);
   }
   return [...out];
@@ -104158,7 +103355,7 @@ function darwinProfile(paths, resolve48 = realPath) {
     `(deny file-write* (subpath ${sbplString(resolve48(paths.stateHome))}))`,
     `(allow file-write* (subpath ${sbplString(writablePath(paths, resolve48))}))`,
     ...(paths.unreadable ?? []).map(
-      (path2) => `(deny file-read* file-write* (regex ${sbplPrefixRegex(resolve48(path2))}))`
+      (path) => `(deny file-read* file-write* (regex ${sbplPrefixRegex(resolve48(path))}))`
     ),
     ...(paths.tmuxSockets ?? []).flatMap((dir) => {
       const inside2 = sbplPrefixRegex(`${resolve48(dir)}/`);
@@ -104168,7 +103365,7 @@ function darwinProfile(paths, resolve48 = realPath) {
       ];
     }),
     ...(paths.privateSockets ?? []).map(
-      (path2) => `(deny network-outbound (remote unix-socket (path-regex ${sbplPrefixRegex(resolve48(path2))})))`
+      (path) => `(deny network-outbound (remote unix-socket (path-regex ${sbplPrefixRegex(resolve48(path))})))`
     ),
     // A path rule is only as good as the path: the state home, the private
     // files, the socket directories, the control socket and every directory
@@ -104182,12 +103379,12 @@ function darwinProfile(paths, resolve48 = realPath) {
         ...paths.tmuxSockets ?? [],
         ...paths.privateSockets ?? []
       ].map(resolve48)
-    ).map((path2) => `(deny file-write* (literal ${sbplString(path2)}))`),
+    ).map((path) => `(deny file-write* (literal ${sbplString(path)}))`),
     ...(paths.daemonPorts ?? []).filter((port) => Number.isInteger(port) && port > 0 && port < 65536).map((port) => `(deny network-outbound (remote ip "*:${port}"))`)
   ].join("");
 }
-function findOnPath(name, path2 = process.env.PATH ?? "") {
-  for (const dir of path2.split(delimiter5)) {
+function findOnPath(name, path = process.env.PATH ?? "") {
+  for (const dir of path.split(delimiter5)) {
     if (!dir || !isAbsolute31(dir)) continue;
     const candidate = join57(dir, name);
     try {
@@ -104227,7 +103424,7 @@ function sandboxedArgv(command4, paths, options = {}) {
     const writable = writablePath(paths, resolve48);
     const hidden = (paths.unreadable ?? []).map(resolve48).flatMap(
       (prefix) => (exists(prefix) ? [prefix] : []).concat(
-        existingWithPrefix(prefix).filter((path2) => path2 !== prefix)
+        existingWithPrefix(prefix).filter((path) => path !== prefix)
       )
     );
     return {
@@ -104246,7 +103443,7 @@ function sandboxedArgv(command4, paths, options = {}) {
         // Hide each unreadable file behind an empty one, each directory
         // behind an empty tmpfs.
         ...hidden.flatMap(
-          (path2) => isDirectory(path2) ? ["--tmpfs", path2] : ["--ro-bind", "/dev/null", path2]
+          (path) => isDirectory(path) ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]
         ),
         // tmux socket directories become empty: no tmux server to reach.
         ...(paths.tmuxSockets ?? []).map(resolve48).filter((dir) => exists(dir) && isDirectory(dir)).flatMap((dir) => ["--tmpfs", dir]),
@@ -104278,7 +103475,7 @@ var init_exec_sandbox = __esm({
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync as existsSync35, statSync as statSync29 } from "node:fs";
 import { isAbsolute as isAbsolute32 } from "node:path";
-import { z as z143 } from "zod";
+import { z as z142 } from "zod";
 function fail2(message2) {
   throw new ExecError(message2);
 }
@@ -104377,7 +103574,7 @@ async function runPluginExec(raw, deps2) {
     throw new ExecError("E_UNAVAILABLE: the plugin was stopped before its program started");
   const spawn19 = deps2.spawn ?? nodeSpawn;
   const [file, ...args] = prepared.argv;
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     let child;
     try {
       child = spawn19(file, args, {
@@ -104388,7 +103585,7 @@ async function runPluginExec(raw, deps2) {
         detached: true
       });
     } catch (error) {
-      reject4(
+      reject(
         new ExecError(`E_UNAVAILABLE: could not start the program: ${error.message}`)
       );
       return;
@@ -104409,7 +103606,7 @@ async function runPluginExec(raw, deps2) {
     child.on("error", (error) => {
       clearTimeout(timer);
       forget();
-      reject4(new ExecError(`E_UNAVAILABLE: could not start the program: ${error.message}`));
+      reject(new ExecError(`E_UNAVAILABLE: could not start the program: ${error.message}`));
     });
     child.on("close", (code2, signal) => {
       clearTimeout(timer);
@@ -104440,19 +103637,19 @@ var init_plugin_exec = __esm({
     PROGRAM_NAME = /^[\w.+-]{1,64}$/u;
     ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
     ALLOWED_ENV = /^(?:LANG|LANGUAGE|LC_[A-Z]+|TZ|TERM|COLORTERM|NO_COLOR|FORCE_COLOR|CLICOLOR|CLICOLOR_FORCE|COLUMNS|LINES|PLUGIN_[A-Z0-9_]+)$/u;
-    ExecRequestSchemaZ = z143.object({
-      cmd: z143.string().min(1).max(64 * 1024),
-      args: z143.array(z143.string().max(64 * 1024)).max(256).default([]),
-      cwd: z143.string().min(1).max(4096).optional(),
-      env: z143.record(z143.string().regex(ENV_NAME), z143.string().max(64 * 1024)).optional(),
-      stdin: z143.string().max(1024 * 1024).optional(),
-      timeout_ms: z143.number().int().min(1).max(EXEC_MAX_TIMEOUT_MS).optional(),
+    ExecRequestSchemaZ = z142.object({
+      cmd: z142.string().min(1).max(64 * 1024),
+      args: z142.array(z142.string().max(64 * 1024)).max(256).default([]),
+      cwd: z142.string().min(1).max(4096).optional(),
+      env: z142.record(z142.string().regex(ENV_NAME), z142.string().max(64 * 1024)).optional(),
+      stdin: z142.string().max(1024 * 1024).optional(),
+      timeout_ms: z142.number().int().min(1).max(EXEC_MAX_TIMEOUT_MS).optional(),
       /** A tmux pane id like `%12`: run as if typed there. */
-      context: z143.string().regex(
+      context: z142.string().regex(
         /^%\d{1,9}$/u,
         "must be a tmux pane id like %3; ctx.pane is set only when the caller knows one"
       ).optional(),
-      shell: z143.boolean().optional()
+      shell: z142.boolean().optional()
     }).strict();
     ExecError = class extends Error {
     };
@@ -104533,8 +103730,8 @@ var init_plugin_store = __esm({
     };
     PluginStore = class {
       #path;
-      constructor(path2) {
-        this.#path = path2;
+      constructor(path) {
+        this.#path = path;
       }
       #read() {
         let text2;
@@ -104587,7 +103784,7 @@ var init_plugin_store = __esm({
 // packages/daemon/src/plugins/worktree-calls.ts
 import { spawn as spawn13 } from "node:child_process";
 import { homedir as homedir7 } from "node:os";
-import { z as z144 } from "zod";
+import { z as z143 } from "zod";
 function fail3(message2) {
   throw new WorktreeCallError(message2);
 }
@@ -104644,7 +103841,7 @@ async function worktreeCall(operation, raw, deps2) {
   }
 }
 function cliRunner(command4, timeoutMs = 6e4) {
-  return (args, env) => new Promise((resolve48, reject4) => {
+  return (args, env) => new Promise((resolve48, reject) => {
     const [file, ...prefix] = command4;
     const child = spawn13(file, [...prefix, ...args], {
       cwd: homedir7(),
@@ -104662,7 +103859,7 @@ function cliRunner(command4, timeoutMs = 6e4) {
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     child.on("error", (error) => {
       clearTimeout(timer);
-      reject4(new WorktreeCallError(`E_UNAVAILABLE: could not run tmux-ide: ${error.message}`));
+      reject(new WorktreeCallError(`E_UNAVAILABLE: could not run tmux-ide: ${error.message}`));
     });
     child.on("close", (code2) => {
       clearTimeout(timer);
@@ -104676,12 +103873,12 @@ var init_worktree_calls = __esm({
     "use strict";
     init_session_target();
     WORKTREE_OPERATIONS = ["list", "create", "open", "remove"];
-    REF = z144.string().min(1).max(200).regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/u, "must be letters, digits and . _ / - only").refine(
+    REF = z143.string().min(1).max(200).regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/u, "must be letters, digits and . _ / - only").refine(
       (ref) => !ref.includes("..") && !ref.includes("//") && !ref.endsWith("/") && !ref.endsWith(".") && !ref.endsWith(".lock") && !ref.split("/").some((part) => part.startsWith(".")),
       "is not a valid git branch name"
     );
-    SESSION = z144.string().min(1).max(200).regex(/^[\p{L}\p{N}_@+][\p{L}\p{N} _@+,-]*$/u, "is not a plain tmux session name");
-    RequestSchemaZ = z144.object({
+    SESSION = z143.string().min(1).max(200).regex(/^[\p{L}\p{N}_@+][\p{L}\p{N} _@+,-]*$/u, "is not a plain tmux session name");
+    RequestSchemaZ = z143.object({
       session: SESSION,
       branch: REF.optional(),
       from: REF.optional()
@@ -104695,7 +103892,7 @@ var init_worktree_calls = __esm({
 // packages/daemon/src/plugins/host-calls.ts
 import { randomUUID as randomUUID46 } from "node:crypto";
 import { join as join59 } from "node:path";
-import { z as z145 } from "zod";
+import { z as z144 } from "zod";
 function daemonPort(endpoint) {
   if (!endpoint) return [];
   try {
@@ -104724,10 +103921,10 @@ function paneContextFromTmux(pane, line) {
 }
 function createHostCallHandler(deps2) {
   const programs = new PluginPrograms();
-  const request3 = async (path2, init2) => {
+  const request3 = async (path, init2) => {
     const endpoint = deps2.endpoint();
     if (!endpoint) fail4("E_UNAVAILABLE: the daemon is not ready yet");
-    const response3 = await (deps2.fetch ?? fetch)(`${endpoint.baseUrl}${path2}`, {
+    const response3 = await (deps2.fetch ?? fetch)(`${endpoint.baseUrl}${path}`, {
       ...init2,
       redirect: "error",
       headers: {
@@ -104742,7 +103939,7 @@ function createHostCallHandler(deps2) {
       const error = body && typeof body === "object" && "error" in body ? body.error : null;
       if (error && typeof error === "object" && "code" in error)
         failWithOutcome(
-          path2.endsWith("/reserve") && error.code === "capacity" ? "busy" : error.code
+          path.endsWith("/reserve") && error.code === "capacity" ? "busy" : error.code
         );
       const message2 = typeof error === "string" ? error : error && typeof error === "object" && "message" in error ? String(error.message) : error && typeof error === "object" && "code" in error ? String(error.code) : `HTTP ${response3.status}`;
       fail4(`E_FAILED: ${message2}`);
@@ -104903,7 +104100,7 @@ function createHostCallHandler(deps2) {
         return await fn(caller, args);
       } catch (error) {
         if (error instanceof HostCallError) throw error;
-        if (error instanceof z145.ZodError) fail4(`E_INVALID: bad arguments to ${method.slice(1)}`);
+        if (error instanceof z144.ZodError) fail4(`E_INVALID: bad arguments to ${method.slice(1)}`);
         throw new HostCallError(error.message);
       }
     }
@@ -104936,30 +104133,30 @@ var init_host_calls = __esm({
     HostCallError = class extends Error {
     };
     EndpointArgZ = AutomationPaneEndpointSchemaZ;
-    PaneReadArgsZ = z145.tuple([EndpointArgZ]);
-    PaneSendArgsZ = z145.tuple([
+    PaneReadArgsZ = z144.tuple([EndpointArgZ]);
+    PaneSendArgsZ = z144.tuple([
       EndpointArgZ,
-      z145.string().min(1).max(16 * 1024),
-      z145.boolean()
+      z144.string().min(1).max(16 * 1024),
+      z144.boolean()
     ]);
-    ActionArgsZ = z145.tuple([z145.string(), z145.record(z145.string(), z145.json())]);
-    NotifyArgsZ = z145.tuple([
-      z145.string().min(1).max(1e4),
-      z145.enum(["info", "warn", "error"]).optional()
+    ActionArgsZ = z144.tuple([z144.string(), z144.record(z144.string(), z144.json())]);
+    NotifyArgsZ = z144.tuple([
+      z144.string().min(1).max(1e4),
+      z144.enum(["info", "warn", "error"]).optional()
     ]);
-    StoreKeyZ = z145.string().min(1).max(200);
-    ActionEnvelopeZ = z145.discriminatedUnion("ok", [
-      z145.object({ ok: z145.literal(true), result: z145.unknown().optional() }),
-      z145.object({
-        ok: z145.literal(false),
-        error: z145.object({ code: z145.string().optional(), message: z145.string() })
+    StoreKeyZ = z144.string().min(1).max(200);
+    ActionEnvelopeZ = z144.discriminatedUnion("ok", [
+      z144.object({ ok: z144.literal(true), result: z144.unknown().optional() }),
+      z144.object({
+        ok: z144.literal(false),
+        error: z144.object({ code: z144.string().optional(), message: z144.string() })
       })
     ]);
   }
 });
 
 // packages/daemon/src/plugins/action-catalog.ts
-import { z as z146 } from "zod";
+import { z as z145 } from "zod";
 function pluginCommandId(plugin, action) {
   return `plugin.${plugin}.${action}`;
 }
@@ -104973,17 +104170,17 @@ var init_action_catalog = __esm({
     "use strict";
     init_src2();
     init_actions_prelude();
-    PublishedActionSchemaZ = z146.object({
+    PublishedActionSchemaZ = z145.object({
       // "plugin." + a 63-character plugin name + "." + 80 = 151, under the
       // catalog's 160-character id limit.
-      id: z146.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*$/u).max(MAX_LOCAL_ACTION_ID),
+      id: z145.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*$/u).max(MAX_LOCAL_ACTION_ID),
       title: plainTextSchema(1, 160),
       category: plainTextSchema(1, 80),
       description: plainTextSchema(1, 500).optional(),
-      dangerous: z146.boolean(),
-      params: z146.array(CommandParamSchemaZ).max(32)
+      dangerous: z145.boolean(),
+      params: z145.array(CommandParamSchemaZ).max(32)
     }).strict();
-    PublishedActionsSchemaZ = z146.array(PublishedActionSchemaZ).max(MAX_ACTIONS_PER_PLUGIN);
+    PublishedActionsSchemaZ = z145.array(PublishedActionSchemaZ).max(MAX_ACTIONS_PER_PLUGIN);
     PluginActionCatalog = class {
       #byPlugin = /* @__PURE__ */ new Map();
       #onChange;
@@ -105072,7 +104269,7 @@ var init_action_catalog = __esm({
 });
 
 // packages/daemon/src/plugins/manifest.ts
-import { z as z147 } from "zod";
+import { z as z146 } from "zod";
 function apiSatisfies(range, hostVersion = PLUGIN_API_VERSION) {
   const wanted = /^\^?(\d+)\.(\d+)$/u.exec(range);
   const have = /^(\d+)\.(\d+)$/u.exec(hostVersion);
@@ -105092,34 +104289,34 @@ var init_manifest2 = __esm({
     "use strict";
     init_src2();
     init_protocol();
-    SettingSchemaZ = z147.object({
-      type: z147.enum(["string", "integer", "number", "boolean"]),
-      default: z147.union([z147.string(), z147.number(), z147.boolean()]).optional(),
+    SettingSchemaZ = z146.object({
+      type: z146.enum(["string", "integer", "number", "boolean"]),
+      default: z146.union([z146.string(), z146.number(), z146.boolean()]).optional(),
       description: plainTextSchema(0, 500).optional(),
-      optional: z147.boolean().optional(),
-      minimum: z147.number().optional(),
-      maximum: z147.number().optional()
+      optional: z146.boolean().optional(),
+      minimum: z146.number().optional(),
+      maximum: z146.number().optional()
     }).strict();
-    PluginManifestSchemaZ = z147.object({
+    PluginManifestSchemaZ = z146.object({
       name: PluginNameSchemaZ,
-      version: z147.string().regex(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u, "version must be semver"),
+      version: z146.string().regex(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u, "version must be semver"),
       description: plainTextSchema(0, 500).optional(),
       /** The Lua API versions this plugin works with: `^1.0` or `1.0`. */
-      api: z147.string().regex(/^\^?\d+\.\d+$/u, "api must look like ^1.0"),
-      entry: z147.string().regex(/^[\w-]+(?:\/[\w-]+)*\.lua$/u, "entry must be a relative .lua path").default("init.lua"),
-      capabilities: z147.object({
-        exec: z147.array(z147.string().regex(/^[\w.+-]{1,64}$/u)).max(32).optional(),
-        sidebar: z147.boolean().optional(),
-        status: z147.boolean().optional(),
-        keys: z147.boolean().optional(),
+      api: z146.string().regex(/^\^?\d+\.\d+$/u, "api must look like ^1.0"),
+      entry: z146.string().regex(/^[\w-]+(?:\/[\w-]+)*\.lua$/u, "entry must be a relative .lua path").default("init.lua"),
+      capabilities: z146.object({
+        exec: z146.array(z146.string().regex(/^[\w.+-]{1,64}$/u)).max(32).optional(),
+        sidebar: z146.boolean().optional(),
+        status: z146.boolean().optional(),
+        keys: z146.boolean().optional(),
         /** Run any shell command line (ide.exec with shell = true). */
-        shell: z147.boolean().optional(),
+        shell: z146.boolean().optional(),
         /** Type into panes (pane:send) and run programs in one (ide.exec context). */
-        "panes.send": z147.boolean().optional(),
+        "panes.send": z146.boolean().optional(),
         /** ide.worktree: create, open and remove git worktrees and their sessions. */
-        worktree: z147.boolean().optional()
+        worktree: z146.boolean().optional()
       }).strict().default({}),
-      settings: z147.record(z147.string().regex(/^[a-z_][a-z0-9_]{0,63}$/u), SettingSchemaZ).default({})
+      settings: z146.record(z146.string().regex(/^[a-z_][a-z0-9_]{0,63}$/u), SettingSchemaZ).default({})
     }).strict();
   }
 });
@@ -105268,7 +104465,7 @@ var init_discovery2 = __esm({
 import { spawn as spawn14 } from "node:child_process";
 import { randomUUID as randomUUID47 } from "node:crypto";
 import { createInterface as createInterface2 } from "node:readline";
-import { z as z148 } from "zod";
+import { z as z147 } from "zod";
 function minimalHostEnv(env = process.env) {
   const out = {};
   for (const key2 of HOST_ENV_ALLOWLIST) {
@@ -105319,9 +104516,9 @@ var init_supervisor = __esm({
       "TEMP",
       "TMP"
     ]);
-    ParamOptionsReplySchemaZ = z148.object({
-      choices: z148.array(CommandChoiceSchemaZ).max(500).optional(),
-      default: z148.union([z148.string().max(1e4), z148.number(), z148.boolean()]).optional()
+    ParamOptionsReplySchemaZ = z147.object({
+      choices: z147.array(CommandChoiceSchemaZ).max(500).optional(),
+      default: z147.union([z147.string().max(1e4), z147.number(), z147.boolean()]).optional()
     }).strip();
     defaultRestartDelay = (attempt) => Math.min(1e3 * 2 ** attempt, 6e4);
     PluginSupervisor = class {
@@ -106201,7 +105398,7 @@ var init_automation_operation_registry = __esm({
 
 // packages/daemon/src/command-center/automation.ts
 import { stripVTControlCharacters as stripVTControlCharacters2 } from "node:util";
-import { z as z149 } from "zod";
+import { z as z148 } from "zod";
 async function boundedJson2(request3) {
   if (!request3.body) throw new AutomationRequestError("invalid-request");
   const reader = request3.body.getReader();
@@ -106243,7 +105440,7 @@ function mountAutomationRoutes(app, options) {
       return await work(c);
     } catch (error) {
       const knowsOutcomes = c.req.header(AUTOMATION_ERRORS_HEADER) === AUTOMATION_ERRORS_VERSION;
-      const code2 = error instanceof AutomationRequestError ? !knowsOutcomes && (error.code === "busy" || error.code === "outcome-unknown") ? "operation-unavailable" : error.code : error instanceof z149.ZodError || error instanceof SyntaxError || error instanceof TypeError ? "invalid-request" : "server-unavailable";
+      const code2 = error instanceof AutomationRequestError ? !knowsOutcomes && (error.code === "busy" || error.code === "outcome-unknown") ? "operation-unavailable" : error.code : error instanceof z148.ZodError || error instanceof SyntaxError || error instanceof TypeError ? "invalid-request" : "server-unavailable";
       return c.json(
         { error: { code: code2 } },
         code2 === "invalid-request" ? 400 : code2 === "capacity" || code2 === "busy" ? 429 : code2 === "server-unavailable" ? 503 : 409
@@ -106631,7 +105828,7 @@ var init_workspace_admission_route = __esm({
 
 // packages/daemon/src/command-center/resources/saved-machine-route.ts
 import { bodyLimit as bodyLimit2 } from "hono/body-limit";
-import { z as z150 } from "zod";
+import { z as z149 } from "zod";
 function mountSavedMachineRoute(app, options) {
   mountSavedMachineWatch(app, options);
   const authorize = ownerAuthorityGate(options.ownerToken, {
@@ -106718,12 +105915,12 @@ var init_saved_machine_route = __esm({
     init_saved_machines();
     init_saved_machines3();
     init_owner_authority();
-    Request2 = z150.strictObject({
-      expectedInstanceId: z150.uuid(),
+    Request2 = z149.strictObject({
+      expectedInstanceId: z149.uuid(),
       registry: SavedMachineRegistrySchema
     });
-    MutationRequest = z150.strictObject({
-      expectedInstanceId: z150.uuid(),
+    MutationRequest = z149.strictObject({
+      expectedInstanceId: z149.uuid(),
       change: SavedMachineMutationSchema
     });
   }
@@ -106851,12 +106048,12 @@ function mountUploadRoute(app, options) {
       await handle.close();
       const id2 = hash.digest("hex");
       const { ext, type } = sniff(head4, requestedExt);
-      const path2 = join62(dir, `${id2}.${ext}`);
-      await fs2.rename(tempPath, path2);
+      const path = join62(dir, `${id2}.${ext}`);
+      await fs2.rename(tempPath, path);
       kept = true;
       const answer = {
         status: "ok",
-        upload: { id: id2, path: path2, bytes: total, type }
+        upload: { id: id2, path, bytes: total, type }
       };
       return c.json(answer);
     } catch {
@@ -106902,10 +106099,10 @@ import { dirname as dirname48, join as join63 } from "node:path";
 function fleetClientStatePath() {
   return runtimeOwnedPath(join63(resolveRuntimeNamespace().registryDir, "fleet-view.json"));
 }
-function loadFleetClientState(path2 = fleetClientStatePath()) {
+function loadFleetClientState(path = fleetClientStatePath()) {
   let fd;
   try {
-    fd = openSync15(path2, "r");
+    fd = openSync15(path, "r");
   } catch (error) {
     if (error.code === "ENOENT") return emptyFleetClientState();
     throw new Error("Fleet view state is unavailable", { cause: error });
@@ -106919,19 +106116,19 @@ function loadFleetClientState(path2 = fleetClientStatePath()) {
     closeSync15(fd);
   }
 }
-function updateFleetClientState(change, path2 = fleetClientStatePath()) {
+function updateFleetClientState(change, path = fleetClientStatePath()) {
   const state = changeFleetClientState(
-    loadFleetClientState(path2),
+    loadFleetClientState(path),
     FleetClientStateChangeSchema.parse(change)
   );
   const contents = JSON.stringify(state);
   if (Buffer.byteLength(contents) > MAX_BYTES3)
     throw new Error("Fleet view state exceeds its size limit");
-  mkdirSync34(dirname48(path2), { recursive: true });
-  const temporary = `${path2}.${randomUUID49()}.tmp`;
+  mkdirSync34(dirname48(path), { recursive: true });
+  const temporary = `${path}.${randomUUID49()}.tmp`;
   try {
     writeFileSync27(temporary, contents, { flag: "wx", mode: 384 });
-    renameSync23(temporary, path2);
+    renameSync23(temporary, path);
   } finally {
     try {
       unlinkSync11(temporary);
@@ -107078,189 +106275,94 @@ var init_semantic_multiplexer_actions = __esm({
 });
 
 // packages/daemon/src/command-center/schemas.ts
-import { z as z151 } from "zod";
+import { z as z150 } from "zod";
 var updateTaskSchema, createTaskSchema, savePlanSchema, savePlanContentSchema, sendCommandSchema, createMilestoneSchema, updateMilestoneSchema, updateAssertionSchema, triggerResearchSchema, launchSchema, stopSchema, skillNameRegex, createSkillSchema, updateSkillSchema;
 var init_schemas = __esm({
   "packages/daemon/src/command-center/schemas.ts"() {
     "use strict";
-    updateTaskSchema = z151.object({
-      status: z151.enum(["todo", "in-progress", "review", "done"]).optional(),
-      assignee: z151.string().optional(),
-      title: z151.string().optional(),
-      description: z151.string().optional(),
-      priority: z151.number().optional()
+    updateTaskSchema = z150.object({
+      status: z150.enum(["todo", "in-progress", "review", "done"]).optional(),
+      assignee: z150.string().optional(),
+      title: z150.string().optional(),
+      description: z150.string().optional(),
+      priority: z150.number().optional()
     });
-    createTaskSchema = z151.object({
-      title: z151.string().trim().min(1, "Title is required"),
-      description: z151.string().optional(),
-      priority: z151.number().optional(),
-      goal: z151.string().optional(),
-      tags: z151.array(z151.string()).optional()
+    createTaskSchema = z150.object({
+      title: z150.string().trim().min(1, "Title is required"),
+      description: z150.string().optional(),
+      priority: z150.number().optional(),
+      goal: z150.string().optional(),
+      tags: z150.array(z150.string()).optional()
     });
-    savePlanSchema = z151.object({
-      content: z151.string().max(1e6, "Plan content is too large")
+    savePlanSchema = z150.object({
+      content: z150.string().max(1e6, "Plan content is too large")
     });
-    savePlanContentSchema = z151.object({
-      content: z151.string().max(1e6, "Plan content is too large")
+    savePlanContentSchema = z150.object({
+      content: z150.string().max(1e6, "Plan content is too large")
     });
-    sendCommandSchema = z151.object({
-      target: z151.string().min(1, "Target pane is required"),
-      message: z151.string().min(1, "Message is required"),
-      noEnter: z151.boolean().optional()
+    sendCommandSchema = z150.object({
+      target: z150.string().min(1, "Target pane is required"),
+      message: z150.string().min(1, "Message is required"),
+      noEnter: z150.boolean().optional()
     });
-    createMilestoneSchema = z151.object({
-      title: z151.string().trim().min(1, "Title is required"),
-      sequence: z151.number().int().positive(),
-      description: z151.string().optional()
+    createMilestoneSchema = z150.object({
+      title: z150.string().trim().min(1, "Title is required"),
+      sequence: z150.number().int().positive(),
+      description: z150.string().optional()
     });
-    updateMilestoneSchema = z151.object({
-      status: z151.enum(["locked", "active", "done", "validating"]).optional(),
-      title: z151.string().optional(),
-      description: z151.string().optional()
+    updateMilestoneSchema = z150.object({
+      status: z150.enum(["locked", "active", "done", "validating"]).optional(),
+      title: z150.string().optional(),
+      description: z150.string().optional()
     });
-    updateAssertionSchema = z151.object({
-      status: z151.enum(["pending", "passing", "failing", "blocked"]),
-      evidence: z151.string().optional(),
-      verifiedBy: z151.string().optional()
+    updateAssertionSchema = z150.object({
+      status: z150.enum(["pending", "passing", "failing", "blocked"]),
+      evidence: z150.string().optional(),
+      verifiedBy: z150.string().optional()
     });
-    triggerResearchSchema = z151.object({
-      type: z151.string().trim().min(1, "Research type is required")
+    triggerResearchSchema = z150.object({
+      type: z150.string().trim().min(1, "Research type is required")
     });
-    launchSchema = z151.object({
-      attach: z151.boolean().optional()
+    launchSchema = z150.object({
+      attach: z150.boolean().optional()
     }).optional();
-    stopSchema = z151.object({}).optional();
+    stopSchema = z150.object({}).optional();
     skillNameRegex = /^[A-Za-z0-9._ -]+$/;
-    createSkillSchema = z151.object({
-      name: z151.string().trim().min(1, "Skill name is required").regex(
+    createSkillSchema = z150.object({
+      name: z150.string().trim().min(1, "Skill name is required").regex(
         skillNameRegex,
         "Skill name may only contain letters, digits, dot, dash, underscore, or space"
       ),
-      role: z151.string().trim().optional(),
-      description: z151.string().optional(),
-      specialties: z151.array(z151.string()).optional(),
-      body: z151.string().optional()
+      role: z150.string().trim().optional(),
+      description: z150.string().optional(),
+      specialties: z150.array(z150.string()).optional(),
+      body: z150.string().optional()
     });
-    updateSkillSchema = z151.object({
-      role: z151.string().trim().optional(),
-      description: z151.string().optional(),
-      specialties: z151.array(z151.string()).optional(),
-      body: z151.string().optional()
+    updateSkillSchema = z150.object({
+      role: z150.string().trim().optional(),
+      description: z150.string().optional(),
+      specialties: z150.array(z150.string()).optional(),
+      body: z150.string().optional()
     });
-  }
-});
-
-// packages/daemon/src/lib/terminals-store.ts
-import { createHash as createHash35 } from "node:crypto";
-import { realpathSync as realpathSync28 } from "node:fs";
-import { existsSync as existsSync38, mkdirSync as mkdirSync35, readFileSync as readFileSync39, renameSync as renameSync24, writeFileSync as writeFileSync28 } from "node:fs";
-import { dirname as dirname50, join as join65 } from "node:path";
-function path(dir) {
-  const namespace = resolveRuntimeNamespace();
-  if (namespace.development) {
-    const identity4 = createHash35("sha256").update(realpathSync28(dir)).digest("hex");
-    return runtimeOwnedPath(join65(namespace.stateHome, "projects", identity4, "terminals.json"));
-  }
-  return join65(dir, TERMINALS_FILE);
-}
-function ensureDir(dir) {
-  mkdirSync35(dirname50(path(dir)), { recursive: true });
-}
-function loadTerminals(dir) {
-  const file = path(dir);
-  if (!existsSync38(file)) return [];
-  try {
-    const body = readFileSync39(file, "utf-8");
-    const parsed = JSON.parse(body);
-    if (!parsed.terminals || !Array.isArray(parsed.terminals)) return [];
-    return parsed.terminals.filter((t) => isTerminal(t)).map((t) => ({ ...t }));
-  } catch {
-    return [];
-  }
-}
-function isTerminal(value) {
-  if (!value || typeof value !== "object") return false;
-  const v = value;
-  return typeof v.id === "string" && SAFE_ID.test(v.id) && typeof v.projectId === "string" && typeof v.scopeId === "string" && typeof v.name === "string" && (v.kind === "shell" || v.kind === "setup" || v.kind === "run" || v.kind === "teardown") && typeof v.createdAt === "string" && typeof v.updatedAt === "string";
-}
-function writeAtomic(dir, terminals) {
-  ensureDir(dir);
-  const file = path(dir);
-  const tmp = `${file}.tmp`;
-  writeFileSync28(tmp, JSON.stringify({ terminals }, null, 2) + "\n");
-  renameSync24(tmp, file);
-}
-function upsertTerminal(dir, input) {
-  if (!SAFE_ID.test(input.id)) {
-    throw new Error(`invalid terminal id "${input.id}"`);
-  }
-  const existing = loadTerminals(dir);
-  const idx = existing.findIndex((t) => t.id === input.id);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const next = {
-    id: input.id,
-    projectId: input.projectId,
-    scopeId: input.scopeId,
-    name: input.name,
-    kind: input.kind,
-    createdAt: existing[idx]?.createdAt ?? now,
-    updatedAt: now,
-    ...input.scripted ? { scripted: true } : {}
-  };
-  if (idx === -1) existing.push(next);
-  else existing[idx] = next;
-  writeAtomic(dir, existing);
-  return next;
-}
-function renameTerminal(dir, id2, name) {
-  const all2 = loadTerminals(dir);
-  const idx = all2.findIndex((t) => t.id === id2);
-  if (idx === -1) return null;
-  const trimmed = name.trim();
-  if (!trimmed) throw new Error("name required");
-  const next = {
-    ...all2[idx],
-    name: trimmed,
-    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-  };
-  all2[idx] = next;
-  writeAtomic(dir, all2);
-  return next;
-}
-function deleteTerminal(dir, id2) {
-  const all2 = loadTerminals(dir);
-  const next = all2.filter((t) => t.id !== id2);
-  if (next.length === all2.length) return false;
-  writeAtomic(dir, next);
-  return true;
-}
-var TERMINALS_FILE, SAFE_ID;
-var init_terminals_store = __esm({
-  "packages/daemon/src/lib/terminals-store.ts"() {
-    "use strict";
-    init_runtime_namespace();
-    init_runtime_namespace();
-    TERMINALS_FILE = ".tmux-ide/terminals.json";
-    SAFE_ID = /^[A-Za-z0-9_-]+$/u;
   }
 });
 
 // packages/daemon/src/lib/workspace-config-lock.ts
-import { createHash as createHash36 } from "node:crypto";
-import { mkdirSync as mkdirSync36, realpathSync as realpathSync29 } from "node:fs";
-import { join as join66 } from "node:path";
+import { createHash as createHash35 } from "node:crypto";
+import { mkdirSync as mkdirSync35, realpathSync as realpathSync28 } from "node:fs";
+import { join as join65 } from "node:path";
 function configFolder(dir) {
   try {
-    return realpathSync29.native(join66(dir, ".tmux-ide"));
+    return realpathSync28.native(join65(dir, ".tmux-ide"));
   } catch {
-    return join66(realpathSync29.native(dir), ".tmux-ide");
+    return join65(realpathSync28.native(dir), ".tmux-ide");
   }
 }
 async function withWorkspaceConfigLock(dir, change) {
-  const locks = runtimeOwnedPath(join66(resolveRuntimeNamespace().registryDir, "config-locks"));
-  mkdirSync36(locks, { recursive: true, mode: 448 });
-  const name = createHash36("sha256").update(configFolder(dir)).digest("hex");
-  const release = await acquirePrivateOperationLock(join66(locks, name), WAIT_MS).catch((cause) => {
+  const locks = runtimeOwnedPath(join65(resolveRuntimeNamespace().registryDir, "config-locks"));
+  mkdirSync35(locks, { recursive: true, mode: 448 });
+  const name = createHash35("sha256").update(configFolder(dir)).digest("hex");
+  const release = await acquirePrivateOperationLock(join65(locks, name), WAIT_MS).catch((cause) => {
     const why = cause.message;
     throw new IdeError(
       why.startsWith("timed out") ? "Another command is still changing this project's config. Nothing was changed; try again." : `The project's config could not be locked (${why}). Nothing was changed.`,
@@ -107290,8 +106392,8 @@ __export(auth_service_exports, {
   AuthService: () => AuthService
 });
 import * as crypto2 from "node:crypto";
-import { readFileSync as readFileSync40, existsSync as existsSync39 } from "node:fs";
-import { join as join67 } from "node:path";
+import { readFileSync as readFileSync39, existsSync as existsSync38 } from "node:fs";
+import { join as join66 } from "node:path";
 import { homedir as homedir8 } from "node:os";
 function base64url(buf) {
   const b = typeof buf === "string" ? Buffer.from(buf) : buf;
@@ -107437,9 +106539,9 @@ var init_auth_service = __esm({
         if (resolveRuntimeNamespace().development) return false;
         try {
           const home = userId === process.env.USER ? homedir8() : `/home/${userId}`;
-          const authKeysPath = join67(home, ".ssh", "authorized_keys");
-          if (!existsSync39(authKeysPath)) return false;
-          const authorizedKeys = readFileSync40(authKeysPath, "utf-8");
+          const authKeysPath = join66(home, ".ssh", "authorized_keys");
+          if (!existsSync38(authKeysPath)) return false;
+          const authorizedKeys = readFileSync39(authKeysPath, "utf-8");
           const parts = publicKey.trim().split(" ");
           const keyData = parts.length > 1 ? parts[1] : parts[0];
           return authorizedKeys.includes(keyData);
@@ -107460,8 +106562,8 @@ function authMiddleware(authService, config2) {
     if (config2.method === "none") {
       return next();
     }
-    const path2 = new URL(c.req.url).pathname;
-    if (path2 === "/health" || path2 === "/healthz" || path2 === "/identity" || path2.startsWith("/api/auth/")) {
+    const path = new URL(c.req.url).pathname;
+    if (path === "/health" || path === "/healthz" || path === "/identity" || path.startsWith("/api/auth/")) {
       return next();
     }
     const authHeader = c.req.header("Authorization");
@@ -107603,7 +106705,7 @@ var init_project_open_terminal = __esm({
     init_src();
     init_project_start();
     init_active_projects();
-    init_pty_bridge();
+    init_terminal_cwd();
     init_errors3();
     init_resolve_project();
     TERMINAL_TAB_ID_PREFIX = "terminal";
@@ -107751,108 +106853,9 @@ var init_project_restart = __esm({
   }
 });
 
-// packages/daemon/src/command-center/actions/handlers/terminal-respawn.ts
-function terminalRespawnHandler(input, deps2 = {}) {
-  const registry = deps2.registry ?? defaultPtyBridgeRegistry;
-  const bridge = registry.peek(input.terminalId);
-  if (!bridge) {
-    throw new ActionError({
-      code: "terminal_not_found",
-      message: `No running terminal bridge for id "${input.terminalId}"`,
-      details: { terminalId: input.terminalId, sessionName: input.sessionName }
-    });
-  }
-  if (!bridge.restartWith) {
-    throw new ActionError({
-      code: "internal",
-      message: "Bridge does not support restartWith",
-      details: { terminalId: input.terminalId }
-    });
-  }
-  const cwd = resolveRespawnCwd(input, bridge, deps2.statCwd);
-  const cols = deps2.cols ?? bridge.cols ?? DEFAULT_RESPAWN_COLS;
-  const rows = deps2.rows ?? bridge.rows ?? DEFAULT_RESPAWN_ROWS;
-  try {
-    bridge.restartWith(cols, rows, { cwd });
-  } catch (err) {
-    if (err instanceof TerminalCwdError) {
-      throw actionErrorFromCwdError(err);
-    }
-    throw new ActionError({
-      code: "internal",
-      message: `Failed to respawn terminal "${input.terminalId}": ${err.message ?? String(err)}`,
-      details: { terminalId: input.terminalId },
-      cause: err
-    });
-  }
-  return { respawned: true, cwd };
-}
-function resolveRespawnCwd(input, bridge, statCwd) {
-  if (input.cwd) {
-    try {
-      assertValidCwd2(input.cwd, statCwd);
-    } catch (err) {
-      if (err instanceof TerminalCwdError) {
-        throw actionErrorFromCwdError(err);
-      }
-      throw err;
-    }
-    return input.cwd;
-  }
-  const last = bridge.getCwd?.() ?? null;
-  if (!last) {
-    throw new ActionError({
-      code: "internal",
-      message: "Cannot respawn terminal without an explicit cwd: bridge has no recorded cwd",
-      details: { terminalId: input.terminalId }
-    });
-  }
-  try {
-    assertValidCwd2(last, statCwd);
-  } catch (err) {
-    if (err instanceof TerminalCwdError) {
-      throw actionErrorFromCwdError(err);
-    }
-    throw err;
-  }
-  return last;
-}
-var DEFAULT_RESPAWN_COLS, DEFAULT_RESPAWN_ROWS;
-var init_terminal_respawn = __esm({
-  "packages/daemon/src/command-center/actions/handlers/terminal-respawn.ts"() {
-    "use strict";
-    init_ws_route();
-    init_pty_bridge();
-    init_errors3();
-    DEFAULT_RESPAWN_COLS = 80;
-    DEFAULT_RESPAWN_ROWS = 24;
-  }
-});
-
-// packages/daemon/src/command-center/actions/handlers/terminal-stop.ts
-function terminalStopHandler(input, deps2 = {}) {
-  const registry = deps2.registry ?? defaultPtyBridgeRegistry;
-  const ok2 = registry.delete(input.terminalId);
-  if (!ok2) {
-    throw new ActionError({
-      code: "terminal_not_found",
-      message: `No terminal bridge for id "${input.terminalId}"`,
-      details: { terminalId: input.terminalId, sessionName: input.sessionName }
-    });
-  }
-  return { stopped: true };
-}
-var init_terminal_stop = __esm({
-  "packages/daemon/src/command-center/actions/handlers/terminal-stop.ts"() {
-    "use strict";
-    init_ws_route();
-    init_errors3();
-  }
-});
-
 // packages/daemon/src/lib/dot-path.ts
-function setByPath(obj, path2, value) {
-  const keys = path2.split(".");
+function setByPath(obj, path, value) {
+  const keys = path.split(".");
   const last = keys.pop();
   let i = 0;
   const target2 = keys.reduce((o, k) => {
@@ -107924,10 +106927,10 @@ function mutateConfig(dir, mutator) {
   writeConfig(dir, cfg);
   return { config: cfg, result: result2 };
 }
-function configSetValue(dir, path2, value) {
-  if (!isDotPath(path2)) throw new Error(`Invalid config path "${path2}"`);
+function configSetValue(dir, path, value) {
+  if (!isDotPath(path)) throw new Error(`Invalid config path "${path}"`);
   return mutateConfig(dir, (cfg) => {
-    setByPath(cfg, path2, value);
+    setByPath(cfg, path, value);
   }).config;
 }
 function configAddPane(dir, rowIndex, pane) {
@@ -108238,7 +107241,7 @@ var init_config = __esm({
     init_config_context();
     init_workspace_config_lock();
     NOT_A_KEY = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
-    isDotPath = (path2) => path2.split(".").every((part) => part.trim() && !NOT_A_KEY.has(part));
+    isDotPath = (path) => path.split(".").every((part) => part.trim() && !NOT_A_KEY.has(part));
     CHANGES = {
       set: setConfig,
       "add-pane": addPane,
@@ -108711,8 +107714,6 @@ var init_registry3 = __esm({
     init_project_launch();
     init_project_stop();
     init_project_restart();
-    init_terminal_respawn();
-    init_terminal_stop();
     init_config_actions();
     init_app_set_remote_access();
     init_daemon_shutdown();
@@ -108747,16 +107748,6 @@ var init_registry3 = __esm({
         inputSchema: ActionContractsZ["project.activate"].input,
         resultSchema: ActionContractsZ["project.activate"].result,
         handler: projectActivateHandler
-      },
-      "terminal.respawn": {
-        inputSchema: ActionContractsZ["terminal.respawn"].input,
-        resultSchema: ActionContractsZ["terminal.respawn"].result,
-        handler: terminalRespawnHandler
-      },
-      "terminal.stop": {
-        inputSchema: ActionContractsZ["terminal.stop"].input,
-        resultSchema: ActionContractsZ["terminal.stop"].result,
-        handler: terminalStopHandler
       },
       "config.set": {
         inputSchema: ActionContractsZ["config.set"].input,
@@ -109083,8 +108074,6 @@ var init_command_definitions = __esm({
       "project.stop": { label: "Stop project", category: "project", dangerous: true },
       "project.restart": { label: "Restart project", category: "project", dangerous: true },
       "project.activate": { label: "Activate project", category: "project" },
-      "terminal.respawn": { label: "Respawn terminal", category: "terminal" },
-      "terminal.stop": { label: "Stop terminal", category: "terminal", dangerous: true },
       "config.set": { label: "Set configuration value", category: "configuration" },
       "config.addPane": { label: "Add configuration pane", category: "configuration" },
       "config.removePane": {
@@ -109478,7 +108467,7 @@ async function runInit(options) {
     stderrBuffer += text2;
     stderrStreamer.push(text2);
   });
-  return new Promise((resolveResult, reject4) => {
+  return new Promise((resolveResult, reject) => {
     let timer = null;
     let settled = false;
     const settle = (fn) => {
@@ -109494,17 +108483,17 @@ async function runInit(options) {
         child.kill("SIGKILL");
       } catch {
       }
-      settle(() => reject4(new ProjectInitTimeoutError(timeoutMs)));
+      settle(() => reject(new ProjectInitTimeoutError(timeoutMs)));
     }, timeoutMs);
     timer.unref?.();
     child.on("error", (err) => {
-      settle(() => reject4(err));
+      settle(() => reject(err));
     });
     child.on("close", (code2) => {
       if (code2 === 0) {
         settle(() => resolveResult({ ok: true }));
       } else {
-        settle(() => reject4(new ProjectInitFailedError(code2, stderrBuffer.trim())));
+        settle(() => reject(new ProjectInitFailedError(code2, stderrBuffer.trim())));
       }
     });
   });
@@ -109536,72 +108525,72 @@ var init_project_init_runner = __esm({
 });
 
 // packages/daemon/src/schemas/inspect.ts
-import { z as z152 } from "zod";
+import { z as z151 } from "zod";
 var ProjectInspectDetectedSchemaZ, ProjectInspectSchemaZ, InspectFilesystemRequestSchemaZ, OnboardProjectRequestSchemaZ;
 var init_inspect = __esm({
   "packages/daemon/src/schemas/inspect.ts"() {
     "use strict";
-    ProjectInspectDetectedSchemaZ = z152.object({
+    ProjectInspectDetectedSchemaZ = z151.object({
       /** Detected package manager from lockfile, or `null`. */
-      packageManager: z152.enum(["pnpm", "npm", "yarn", "bun"]).nullable(),
+      packageManager: z151.enum(["pnpm", "npm", "yarn", "bun"]).nullable(),
       /** Detected frameworks (e.g. `["next", "convex"]`). Empty array when none. */
-      frameworks: z152.array(z152.string()),
+      frameworks: z151.array(z151.string()),
       /** Suggested dev command (e.g. `pnpm dev`). `null` if no dev script found. */
-      devCommand: z152.string().nullable(),
+      devCommand: z151.string().nullable(),
       /** Suggested test command (e.g. `pnpm test`). `null` if no test script found. */
-      testCommand: z152.string().nullable()
+      testCommand: z151.string().nullable()
     });
-    ProjectInspectSchemaZ = z152.object({
+    ProjectInspectSchemaZ = z151.object({
       /** Sanitized basename of the directory — safe to use as a tmux session name. */
-      name: z152.string(),
+      name: z151.string(),
       /** Absolute, canonical path to the directory. */
-      dir: z152.string(),
+      dir: z151.string(),
       /** Whether `<dir>/ide.yml` exists. Legacy compatibility fact. */
-      hasIdeYml: z152.boolean(),
+      hasIdeYml: z151.boolean(),
       /** Whether `.tmux-ide/workspace.yml` exists or wins discovery. */
-      hasWorkspaceConfig: z152.boolean().optional(),
+      hasWorkspaceConfig: z151.boolean().optional(),
       /** Generalized winning config kind. Added without replacing `hasIdeYml`. */
-      configKind: z152.enum(["workspace", "legacy", "none"]).optional(),
+      configKind: z151.enum(["workspace", "legacy", "none"]).optional(),
       /** Generalized winning config path. Added without replacing legacy path facts. */
-      configPath: z152.string().nullable().optional(),
+      configPath: z151.string().nullable().optional(),
       /** Legacy config path when an `ide.yml` is present. */
-      ideConfigPath: z152.string().nullable().optional(),
+      ideConfigPath: z151.string().nullable().optional(),
       /** Git remote origin URL, or `null` if not a git repo / no origin / probe failed. */
-      gitOrigin: z152.string().nullable(),
+      gitOrigin: z151.string().nullable(),
       /** Current git branch, or `null` if not a git repo / detached HEAD / probe failed. */
-      gitBranch: z152.string().nullable(),
+      gitBranch: z151.string().nullable(),
       /** Detected stack signals (reuses `tmux-ide detect` logic). */
       detected: ProjectInspectDetectedSchemaZ
     });
-    InspectFilesystemRequestSchemaZ = z152.object({
-      dir: z152.string().min(1)
+    InspectFilesystemRequestSchemaZ = z151.object({
+      dir: z151.string().min(1)
     });
-    OnboardProjectRequestSchemaZ = z152.object({
-      dir: z152.string().min(1),
+    OnboardProjectRequestSchemaZ = z151.object({
+      dir: z151.string().min(1),
       /** Optional override for the project name — defaults to inspect.name. */
-      name: z152.string().min(1).optional(),
+      name: z151.string().min(1).optional(),
       /** 1, 2, or 3 — how many Claude panes to scaffold in the top row. */
-      agents: z152.number().int().min(1).max(3),
+      agents: z151.number().int().min(1).max(3),
       /**
        * Optional per-agent pane titles. When provided, length must equal
        * `agents`; the server uses these as `title:` for the Claude panes
        * instead of the canonical `Lead`/`Teammate N`/`Claude N` defaults.
        */
-      agentNames: z152.array(z152.string().min(1)).optional(),
+      agentNames: z151.array(z151.string().min(1)).optional(),
       /** Dev server command (e.g. `pnpm dev`). Omit / null to skip the dev pane. */
-      devCommand: z152.string().min(1).nullable().optional(),
+      devCommand: z151.string().min(1).nullable().optional(),
       /** Test command (e.g. `pnpm test`). Currently informational; stored for later. */
-      testCommand: z152.string().min(1).nullable().optional(),
+      testCommand: z151.string().min(1).nullable().optional(),
       /** Lint command (e.g. `pnpm lint`). Currently informational; stored for later. */
-      lintCommand: z152.string().min(1).nullable().optional()
+      lintCommand: z151.string().min(1).nullable().optional()
     });
   }
 });
 
 // packages/daemon/src/lib/filesystem-browser.ts
-import { realpathSync as realpathSync30, readdirSync as readdirSync12, statSync as statSync31 } from "node:fs";
+import { realpathSync as realpathSync29, readdirSync as readdirSync12, statSync as statSync31 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
-import { isAbsolute as isAbsolute35, join as join68, resolve as resolve29, sep as sep13 } from "node:path";
+import { isAbsolute as isAbsolute35, join as join67, resolve as resolve29, sep as sep13 } from "node:path";
 function isUnderRoot(canonical, root) {
   if (canonical === root) return true;
   const prefix = root.endsWith(sep13) ? root : root + sep13;
@@ -109621,8 +108610,8 @@ var init_filesystem_browser = __esm({
     ALLOWED_PLATFORM_ROOTS = ["/Users", "/home", "/Volumes"];
     SandboxViolationError = class extends Error {
       code = "outside-sandbox";
-      constructor(path2) {
-        super(`Path "${path2}" is outside the allowed sandbox`);
+      constructor(path) {
+        super(`Path "${path}" is outside the allowed sandbox`);
         this.name = "SandboxViolationError";
       }
     };
@@ -109637,13 +108626,13 @@ __export(detect_exports, {
   suggestConfig: () => suggestConfig
 });
 import { resolve as resolve30, basename as basename24 } from "node:path";
-import { readFileSync as readFileSync41, existsSync as existsSync40 } from "node:fs";
+import { readFileSync as readFileSync40, existsSync as existsSync39 } from "node:fs";
 function fileExists(dir, name) {
-  return existsSync40(resolve30(dir, name));
+  return existsSync39(resolve30(dir, name));
 }
 function readJson(dir, name) {
   try {
-    return JSON.parse(readFileSync41(resolve30(dir, name), "utf-8"));
+    return JSON.parse(readFileSync40(resolve30(dir, name), "utf-8"));
   } catch {
     return null;
   }
@@ -109705,7 +108694,7 @@ function detectStack(dir) {
     detected2.language = detected2.language ?? "python";
     detected2.reasons.push('Detected Python from "pyproject.toml" or "requirements.txt".');
     try {
-      const pyproject = readFileSync41(resolve30(dir, "pyproject.toml"), "utf-8");
+      const pyproject = readFileSync40(resolve30(dir, "pyproject.toml"), "utf-8");
       if (pyproject.includes("fastapi"))
         pushFramework(detected2, "fastapi", 'Found "fastapi" in pyproject.toml.');
       else if (pyproject.includes("django"))
@@ -109844,7 +108833,7 @@ var init_detect = __esm({
 });
 
 // packages/daemon/src/lib/project-inspect.ts
-import { existsSync as existsSync41 } from "node:fs";
+import { existsSync as existsSync40 } from "node:fs";
 import { isAbsolute as isAbsolute36, resolve as resolve31 } from "node:path";
 function narrowPackageManager(raw) {
   if (!raw) return null;
@@ -109855,7 +108844,7 @@ function inferTestCommand(packageManager) {
   return packageManager === "npm" ? "npm test" : `${packageManager} test`;
 }
 async function inspectProject(dir, io = {}) {
-  const exists = io.exists ?? existsSync41;
+  const exists = io.exists ?? existsSync40;
   const absoluteDir = isAbsolute36(dir) ? dir : resolve31(dir);
   if (!exists(absoluteDir)) {
     throw new InspectDirNotFoundError(absoluteDir);
@@ -109967,8 +108956,8 @@ var init_project_onboard = __esm({
     init_project_resolver();
     OnboardConflictError = class extends Error {
       code;
-      constructor(path2, code2 = "IDE_YML_EXISTS") {
-        super(`project config already exists at ${path2}`);
+      constructor(path, code2 = "IDE_YML_EXISTS") {
+        super(`project config already exists at ${path}`);
         this.name = "OnboardConflictError";
         this.code = code2;
       }
@@ -109984,9 +108973,9 @@ var init_project_onboard = __esm({
 });
 
 // packages/daemon/src/command-center/resources/workspace-resource-ids.ts
-import { createHash as createHash37 } from "node:crypto";
+import { createHash as createHash36 } from "node:crypto";
 function opaqueDigest(...parts) {
-  const hash = createHash37("sha256");
+  const hash = createHash36("sha256");
   for (const part of parts) {
     hash.update(part, "utf8");
     hash.update("\0");
@@ -110041,8 +109030,8 @@ var init_workspace_resource_ids = __esm({
 });
 
 // packages/daemon/src/command-center/resources/workspace-files-authority.ts
-import { lstatSync as lstatSync19, readdirSync as readdirSync13, readFileSync as readFileSync42, realpathSync as realpathSync31 } from "node:fs";
-import { basename as basename25, dirname as dirname51, resolve as resolvePath, sep as sep14 } from "node:path";
+import { lstatSync as lstatSync19, readdirSync as readdirSync13, readFileSync as readFileSync41, realpathSync as realpathSync30 } from "node:fs";
+import { basename as basename25, dirname as dirname50, resolve as resolvePath, sep as sep14 } from "node:path";
 import ignore from "ignore";
 function extensionOf(name) {
   const dot = name.lastIndexOf(".");
@@ -110108,7 +109097,7 @@ function directoryHasChildren(absDir) {
 function buildIgnore(root) {
   const ig = ignore();
   try {
-    ig.add(readFileSync42(resolvePath(root, ".gitignore"), "utf8"));
+    ig.add(readFileSync41(resolvePath(root, ".gitignore"), "utf8"));
   } catch {
   }
   return ig;
@@ -110210,7 +109199,7 @@ var init_workspace_files_authority = __esm({
       catalog(directoryId2) {
         let realRoot;
         try {
-          realRoot = realpathSync31(this.root);
+          realRoot = realpathSync30(this.root);
         } catch {
           return this.catalogUnavailable(
             "workspace-unavailable",
@@ -110236,7 +109225,7 @@ var init_workspace_files_authority = __esm({
         const absCandidate = relPath === "" ? realRoot : resolvePath(realRoot, relPath);
         let absReal;
         try {
-          absReal = realpathSync31(absCandidate);
+          absReal = realpathSync30(absCandidate);
         } catch (error) {
           const code2 = error.code;
           if (code2 === "EACCES" || code2 === "EPERM") {
@@ -110335,7 +109324,7 @@ var init_workspace_files_authority = __esm({
       rootEntryCount() {
         let realRoot;
         try {
-          realRoot = realpathSync31(this.root);
+          realRoot = realpathSync30(this.root);
         } catch {
           return null;
         }
@@ -110358,7 +109347,7 @@ var init_workspace_files_authority = __esm({
       preview(fileId) {
         let realRoot;
         try {
-          realRoot = realpathSync31(this.root);
+          realRoot = realpathSync30(this.root);
         } catch {
           return this.previewWorkspaceUnavailable(fileId);
         }
@@ -110390,7 +109379,7 @@ var init_workspace_files_authority = __esm({
         }
         let realParent;
         try {
-          realParent = realpathSync31(dirname51(abs));
+          realParent = realpathSync30(dirname50(abs));
         } catch {
           return this.previewUnavailable(
             fileId,
@@ -110425,7 +109414,7 @@ var init_workspace_files_authority = __esm({
         }
         let buffer;
         try {
-          buffer = readFileSync42(abs);
+          buffer = readFileSync41(abs);
         } catch (error) {
           const code2 = error.code;
           if (code2 === "EACCES" || code2 === "EPERM") {
@@ -110522,14 +109511,14 @@ var init_workspace_files_authority = __esm({
 // packages/daemon/src/command-center/resources/workspace-changes-git.ts
 function splitNul(buffer) {
   const tokens = [];
-  let start3 = 0;
+  let start2 = 0;
   for (let i = 0; i < buffer.length; i += 1) {
     if (buffer[i] === 0) {
-      tokens.push(buffer.toString("utf8", start3, i));
-      start3 = i + 1;
+      tokens.push(buffer.toString("utf8", start2, i));
+      start2 = i + 1;
     }
   }
-  if (start3 < buffer.length) tokens.push(buffer.toString("utf8", start3));
+  if (start2 < buffer.length) tokens.push(buffer.toString("utf8", start2));
   return tokens;
 }
 function mapStatusLetter(letter) {
@@ -110575,7 +109564,7 @@ function parseStatusV2(buffer) {
       const fields = token2.split(" ");
       const xy = fields[1] ?? "..";
       const pathFrom = type === "1" ? 8 : 9;
-      const path2 = fields.slice(pathFrom).join(" ");
+      const path = fields.slice(pathFrom).join(" ");
       let originPath = null;
       if (type === "2") {
         originPath = tokens[i + 1] ?? null;
@@ -110589,7 +109578,7 @@ function parseStatusV2(buffer) {
           changes.push({
             group: "staged",
             status: status2,
-            path: path2,
+            path,
             originPath: status2 === "renamed" || status2 === "copied" ? originPath : null
           });
         }
@@ -110600,21 +109589,21 @@ function parseStatusV2(buffer) {
           changes.push({
             group: "unstaged",
             status: status2,
-            path: path2,
+            path,
             originPath: status2 === "renamed" || status2 === "copied" ? originPath : null
           });
         }
       }
     } else if (type === "u") {
       const fields = token2.split(" ");
-      const path2 = fields.slice(10).join(" ");
-      if (path2.length > 0) {
-        changes.push({ group: "unstaged", status: "conflicted", path: path2, originPath: null });
+      const path = fields.slice(10).join(" ");
+      if (path.length > 0) {
+        changes.push({ group: "unstaged", status: "conflicted", path, originPath: null });
       }
     } else if (type === "?") {
-      const path2 = token2.slice(2);
-      if (path2.length > 0) {
-        changes.push({ group: "untracked", status: "untracked", path: path2, originPath: null });
+      const path = token2.slice(2);
+      if (path.length > 0) {
+        changes.push({ group: "untracked", status: "untracked", path, originPath: null });
       }
     }
   }
@@ -110631,17 +109620,17 @@ function parseNumstatZ(buffer) {
     const addRaw = parts[0];
     const delRaw = parts[1];
     const inlinePath = parts.slice(2).join("	");
-    let path2;
+    let path;
     if (inlinePath.length > 0) {
-      path2 = inlinePath;
+      path = inlinePath;
     } else {
       i += 1;
-      path2 = tokens[i + 1] ?? "";
+      path = tokens[i + 1] ?? "";
       i += 1;
-      if (path2.length === 0) continue;
+      if (path.length === 0) continue;
     }
     const binary = addRaw === "-" || delRaw === "-";
-    map.set(path2, {
+    map.set(path, {
       additions: binary ? null : Number.parseInt(addRaw, 10) || 0,
       deletions: binary ? null : Number.parseInt(delRaw, 10) || 0,
       binary
@@ -110721,9 +109710,9 @@ import {
   fstatSync as fstatSync14,
   lstatSync as lstatSync20,
   openSync as openSync16,
-  readFileSync as readFileSync43,
+  readFileSync as readFileSync42,
   readlinkSync as readlinkSync6,
-  realpathSync as realpathSync32
+  realpathSync as realpathSync31
 } from "node:fs";
 import { basename as basename26, isAbsolute as isAbsolute37, relative as relative11, resolve as resolvePath2 } from "node:path";
 function runGit(args, cwd) {
@@ -110995,7 +109984,7 @@ var init_workspace_changes_authority = __esm({
                 limitBytes: DIFF_MAX_BYTES
               });
             }
-            buffer = readFileSync43(file);
+            buffer = readFileSync42(file);
           }
         } catch {
           return this.diffUnavailable(changeId, "io-error", "The file could not be read.");
@@ -111041,7 +110030,7 @@ var init_workspace_changes_authority = __esm({
       resolveRepo() {
         let realRoot;
         try {
-          realRoot = realpathSync32(this.root);
+          realRoot = realpathSync31(this.root);
         } catch {
           return {
             reason: "workspace-unavailable",
@@ -111130,7 +110119,7 @@ var init_workspace_changes_authority = __esm({
       countsFor(raw, repoRoot, staged, unstaged) {
         if (raw.group === "untracked") {
           try {
-            const buffer = readFileSync43(resolvePath2(repoRoot, raw.path));
+            const buffer = readFileSync42(resolvePath2(repoRoot, raw.path));
             if (looksBinary(buffer)) return { additions: null, deletions: null, binary: true };
             const text2 = buffer.toString("utf8");
             const lines2 = text2.length === 0 ? 0 : text2.replace(/\n$/u, "").split("\n").length;
@@ -111430,7 +110419,7 @@ var init_application_shell_app_windows = __esm({
 
 // packages/daemon/src/command-center/plugin-routes.ts
 import { bodyLimit as bodyLimit3 } from "hono/body-limit";
-import { z as z153 } from "zod";
+import { z as z152 } from "zod";
 function ownerOnlyNonBrowserGuard(ownerToken) {
   const authorize = ownerAuthorityGate(ownerToken, {
     whenOwnerless: "unavailable",
@@ -111499,11 +110488,11 @@ var init_plugin_routes = __esm({
     "use strict";
     init_browser_origin_policy();
     init_owner_authority();
-    ReloadRequestZ = z153.strictObject({ name: z153.string().min(1).max(64).optional() });
-    RunRequestZ = z153.strictObject({
-      code: z153.string().max(1024 * 1024),
-      chunkName: z153.string().min(1).max(200).regex(/^[=@][^\0\n]*$/u).optional(),
-      budgetMs: z153.number().int().min(10).max(6e5).optional()
+    ReloadRequestZ = z152.strictObject({ name: z152.string().min(1).max(64).optional() });
+    RunRequestZ = z152.strictObject({
+      code: z152.string().max(1024 * 1024),
+      chunkName: z152.string().min(1).max(200).regex(/^[=@][^\0\n]*$/u).optional(),
+      budgetMs: z152.number().int().min(10).max(6e5).optional()
     });
   }
 });
@@ -112556,7 +111545,7 @@ var init_fleet_resource_route = __esm({
 });
 
 // packages/daemon/src/command-center/resources/agent-graph-overlay.ts
-import { createHash as createHash38 } from "node:crypto";
+import { createHash as createHash37 } from "node:crypto";
 function pairKey(a, b) {
   return a < b ? `${a}\0${b}` : `${b}\0${a}`;
 }
@@ -112572,7 +111561,7 @@ function nodeLabel(value) {
   return normalized.length > 0 ? normalized : null;
 }
 function groupId(missionId) {
-  const token2 = createHash38("sha256").update(missionId).digest("hex").slice(0, 32);
+  const token2 = createHash37("sha256").update(missionId).digest("hex").slice(0, 32);
   return `group.${token2}`;
 }
 function projectApplicationShellAgentGraphOverlay(input) {
@@ -113168,25 +112157,25 @@ __export(widget_asset_store_exports, {
   publishWidgetAsset: () => publishWidgetAsset,
   readWidgetAsset: () => readWidgetAsset
 });
-import { createHash as createHash39, randomUUID as randomUUID51 } from "node:crypto";
+import { createHash as createHash38, randomUUID as randomUUID51 } from "node:crypto";
 import {
   chmodSync as chmodSync9,
-  existsSync as existsSync42,
+  existsSync as existsSync41,
   lstatSync as lstatSync21,
-  mkdirSync as mkdirSync37,
-  readFileSync as readFileSync44,
+  mkdirSync as mkdirSync36,
+  readFileSync as readFileSync43,
   readdirSync as readdirSync14,
-  renameSync as renameSync25,
+  renameSync as renameSync24,
   rmSync as rmSync7,
-  writeFileSync as writeFileSync29
+  writeFileSync as writeFileSync28
 } from "node:fs";
-import { join as join69 } from "node:path";
+import { join as join68 } from "node:path";
 function assetRoot() {
-  return runtimeOwnedPath(join69(stateHome(), ASSET_DIRECTORY));
+  return runtimeOwnedPath(join68(stateHome(), ASSET_DIRECTORY));
 }
 function ensureAssetRoot() {
   const root = assetRoot();
-  mkdirSync37(root, { recursive: true, mode: 448 });
+  mkdirSync36(root, { recursive: true, mode: 448 });
   chmodSync9(root, 448);
   return root;
 }
@@ -113202,8 +112191,8 @@ function safeName2(name) {
 }
 function assetPaths(root, assetId) {
   return {
-    data: join69(root, `${assetId}.bin`),
-    metadata: join69(root, `${assetId}.json`)
+    data: join68(root, `${assetId}.bin`),
+    metadata: join68(root, `${assetId}.json`)
   };
 }
 function parseMetadata(raw) {
@@ -113228,9 +112217,9 @@ function parseMetadata(raw) {
 }
 function pruneAssets(root, now = Date.now()) {
   const metadataFiles = readdirSync14(root).filter((name) => /^[0-9a-f]{64}\.json$/u.test(name)).map((name) => {
-    const path2 = join69(root, name);
+    const path = join68(root, name);
     try {
-      const stat3 = lstatSync21(path2);
+      const stat3 = lstatSync21(path);
       return stat3.isFile() && !stat3.isSymbolicLink() ? { name, mtimeMs: stat3.mtimeMs } : null;
     } catch {
       return null;
@@ -113239,8 +112228,8 @@ function pruneAssets(root, now = Date.now()) {
   for (const [index, entry] of metadataFiles.entries()) {
     if (index < MAX_ASSET_FILES && now - entry.mtimeMs <= WIDGET_ASSET_RETENTION_MS) continue;
     const assetId = entry.name.slice(0, -".json".length);
-    rmSync7(join69(root, `${assetId}.json`), { force: true });
-    rmSync7(join69(root, `${assetId}.bin`), { force: true });
+    rmSync7(join68(root, `${assetId}.json`), { force: true });
+    rmSync7(join68(root, `${assetId}.bin`), { force: true });
   }
 }
 function publishWidgetAsset(bytes2, options) {
@@ -113258,7 +112247,7 @@ function publishWidgetAsset(bytes2, options) {
     throw new WidgetAssetStoreError("unsupported-media", "The widget asset media type is unsafe.");
   }
   const root = ensureAssetRoot();
-  const assetId = createHash39("sha256").update(bytes2).digest("hex");
+  const assetId = createHash38("sha256").update(bytes2).digest("hex");
   const paths = assetPaths(root, assetId);
   const metadata = {
     version: 1,
@@ -113268,15 +112257,15 @@ function publishWidgetAsset(bytes2, options) {
     byteLength: bytes2.byteLength,
     createdAt: (/* @__PURE__ */ new Date()).toISOString()
   };
-  if (!existsSync42(paths.data)) {
-    const temporary = join69(root, `.${assetId}.${randomUUID51()}.bin`);
-    writeFileSync29(temporary, bytes2, { mode: 384, flag: "wx" });
-    renameSync25(temporary, paths.data);
+  if (!existsSync41(paths.data)) {
+    const temporary = join68(root, `.${assetId}.${randomUUID51()}.bin`);
+    writeFileSync28(temporary, bytes2, { mode: 384, flag: "wx" });
+    renameSync24(temporary, paths.data);
   }
-  const metadataTemporary = join69(root, `.${assetId}.${randomUUID51()}.json`);
-  writeFileSync29(metadataTemporary, `${JSON.stringify(metadata)}
+  const metadataTemporary = join68(root, `.${assetId}.${randomUUID51()}.json`);
+  writeFileSync28(metadataTemporary, `${JSON.stringify(metadata)}
 `, { mode: 384, flag: "wx" });
-  renameSync25(metadataTemporary, paths.metadata);
+  renameSync24(metadataTemporary, paths.metadata);
   pruneAssets(root);
   return metadata;
 }
@@ -113291,12 +112280,12 @@ function readWidgetAsset(assetIdInput) {
     if (metadataStat.isSymbolicLink() || dataStat.isSymbolicLink() || !metadataStat.isFile() || !dataStat.isFile() || dataStat.size < 1 || dataStat.size > WIDGET_ASSET_MAX_BYTES) {
       return null;
     }
-    const metadata = parseMetadata(readFileSync44(paths.metadata, "utf8"));
+    const metadata = parseMetadata(readFileSync43(paths.metadata, "utf8"));
     if (!metadata || metadata.assetId !== parsedId.data || metadata.byteLength !== dataStat.size || Date.now() - Date.parse(metadata.createdAt) > WIDGET_ASSET_RETENTION_MS) {
       return null;
     }
-    const bytes2 = readFileSync44(paths.data);
-    if (createHash39("sha256").update(bytes2).digest("hex") !== parsedId.data) return null;
+    const bytes2 = readFileSync43(paths.data);
+    if (createHash38("sha256").update(bytes2).digest("hex") !== parsedId.data) return null;
     return { ...metadata, bytes: bytes2 };
   } catch {
     return null;
@@ -113331,12 +112320,12 @@ __export(resolve_exports, {
   resolveWidgetCommand: () => resolveWidgetCommand,
   resolveWidgetSpawn: () => resolveWidgetSpawn
 });
-import { resolve as resolve32, dirname as dirname52 } from "node:path";
-import { existsSync as existsSync43 } from "node:fs";
+import { resolve as resolve32, dirname as dirname51 } from "node:path";
+import { existsSync as existsSync42 } from "node:fs";
 import { fileURLToPath as fileURLToPath12 } from "node:url";
 function widgetEntryPath(entry) {
   const sibling = resolve32(__dirname3, entry);
-  if (existsSync43(sibling)) return sibling;
+  if (existsSync42(sibling)) return sibling;
   return resolve32(__dirname3, "../packages/daemon/src/widgets", entry);
 }
 function widgetArgs(opts) {
@@ -113392,7 +112381,7 @@ var init_resolve = __esm({
     "use strict";
     init_shell();
     init_compiled();
-    __dirname3 = dirname52(fileURLToPath12(import.meta.url));
+    __dirname3 = dirname51(fileURLToPath12(import.meta.url));
     WIDGET_ENTRY_POINTS = {
       explorer: "explorer/index.tsx",
       changes: "changes/index.tsx",
@@ -113401,7 +112390,7 @@ var init_resolve = __esm({
       config: "config/index.tsx",
       sidebar: "sidebar/index.tsx"
     };
-    REPO_ROOT = existsSync43(resolve32(__dirname3, "explorer/index.tsx")) ? resolve32(__dirname3, "../../../..") : resolve32(__dirname3, "..");
+    REPO_ROOT = existsSync42(resolve32(__dirname3, "explorer/index.tsx")) ? resolve32(__dirname3, "../../../..") : resolve32(__dirname3, "..");
     WIDGET_TYPES = Object.keys(WIDGET_ENTRY_POINTS);
   }
 });
@@ -113413,14 +112402,14 @@ __export(server_exports2, {
   getCompatibilityMetrics: () => getCompatibilityMetrics,
   getSseMetrics: () => getSseMetrics
 });
-import { existsSync as existsSync44, readdirSync as readdirSync15 } from "node:fs";
+import { existsSync as existsSync43, readdirSync as readdirSync15 } from "node:fs";
 import { basename as basename27 } from "node:path";
 import { Hono as Hono3 } from "hono";
 import { streamSSE as streamSSE3 } from "hono/streaming";
 import { cors } from "hono/cors";
 import { zValidator } from "@hono/zod-validator";
-import { z as z154 } from "zod";
-import { realpathSync as realpathSync33 } from "node:fs";
+import { z as z153 } from "zod";
+import { realpathSync as realpathSync32 } from "node:fs";
 import { homedir as homedir10 } from "node:os";
 import { isAbsolute as isAbsolute38, resolve as pathResolve } from "node:path";
 import { randomUUID as randomUUID52 } from "node:crypto";
@@ -113503,7 +112492,7 @@ function requireHostCapability(ownerToken) {
       if (denied) return denied;
       markActionOwnerAuthorized(c);
     }
-    if (requirement === "owner-and-operation-id" && !z154.uuid().safeParse(c.req.header("X-Tmux-Ide-Operation-Id")).success) {
+    if (requirement === "owner-and-operation-id" && !z153.uuid().safeParse(c.req.header("X-Tmux-Ide-Operation-Id")).success) {
       return c.json({ error: "A stable host operation id is required" }, 400);
     }
     return next();
@@ -113568,7 +112557,7 @@ function sandboxResolveDir(rawDir) {
   const resolved2 = pathResolve(candidate);
   let canonical;
   try {
-    canonical = realpathSync33(resolved2);
+    canonical = realpathSync32(resolved2);
   } catch (err) {
     const code2 = err.code;
     if (code2 === "ENOENT" || code2 === "ENOTDIR") {
@@ -113720,7 +112709,7 @@ function createApp(options = {}) {
       } catch {
         return c.json({ error: "Invalid capability request" }, 400);
       }
-      if (!z154.object({}).strict().safeParse(body).success) {
+      if (!z153.object({}).strict().safeParse(body).success) {
         return c.json({ error: "Invalid capability request" }, 400);
       }
       const appWindowCommandRegistered = daemonActionCommandRegistry.descriptors().some(({ id: id2 }) => id2 === "workspace.app-window.mutate");
@@ -114199,98 +113188,6 @@ function createApp(options = {}) {
       }))
     });
   });
-  app.get("/api/project/:name/terminals", async (c) => {
-    const name = c.req.param("name");
-    const session = lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
-    const records = loadTerminals(session.dir);
-    const terminals = records.map((t) => {
-      const bridge = defaultPtyBridgeRegistry.peek(t.id);
-      let runtime = { running: false };
-      if (bridge) {
-        const cols = typeof bridge.cols === "number" ? bridge.cols : void 0;
-        const rows = typeof bridge.rows === "number" ? bridge.rows : void 0;
-        const replay = typeof bridge.getReplayBuffer === "function" ? bridge.getReplayBuffer().byteLength : void 0;
-        runtime = {
-          running: bridge.running !== false,
-          ...cols !== void 0 ? { cols } : {},
-          ...rows !== void 0 ? { rows } : {},
-          ...replay !== void 0 ? { replayBytes: replay } : {}
-        };
-      }
-      return { ...t, runtime };
-    });
-    return c.json({ terminals });
-  });
-  app.post(
-    "/api/project/:name/terminals",
-    zValidator("json", terminalCreateRequestSchema),
-    async (c) => {
-      const name = c.req.param("name");
-      const session = lookupSession(name);
-      if (typeof session === "string") return sessionMissing(c, session);
-      const body = c.req.valid("json");
-      let id2 = body.id;
-      let scripted = false;
-      const kind = body.kind ?? "shell";
-      if (!id2 && body.script) {
-        id2 = await createScriptTerminalId({
-          projectId: name,
-          scopeId: body.scopeId,
-          kind,
-          script: body.script
-        });
-        scripted = true;
-      }
-      if (!id2) id2 = randomUUID52();
-      try {
-        const upsertInput = {
-          id: id2,
-          projectId: name,
-          scopeId: body.scopeId,
-          name: body.name,
-          kind
-        };
-        if (scripted) upsertInput.scripted = true;
-        const record3 = upsertTerminal(session.dir, upsertInput);
-        broadcastTerminalsChanged(name);
-        return c.json({ ok: true, terminal: record3 });
-      } catch (err) {
-        return c.json({ error: err.message }, 400);
-      }
-    }
-  );
-  app.post(
-    "/api/project/:name/terminals/:id/rename",
-    zValidator("json", terminalRenameRequestSchema),
-    async (c) => {
-      const name = c.req.param("name");
-      const id2 = c.req.param("id");
-      const session = lookupSession(name);
-      if (typeof session === "string") return sessionMissing(c, session);
-      try {
-        const record3 = renameTerminal(session.dir, id2, c.req.valid("json").name);
-        if (!record3) return c.json({ error: "Terminal not found" }, 404);
-        broadcastTerminalsChanged(name);
-        return c.json({ ok: true, terminal: record3 });
-      } catch (err) {
-        return c.json({ error: err.message }, 400);
-      }
-    }
-  );
-  app.delete("/api/project/:name/terminals/:id", async (c) => {
-    const name = c.req.param("name");
-    const id2 = c.req.param("id");
-    const session = lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
-    const removedRecord = deleteTerminal(session.dir, id2);
-    const killed = defaultPtyBridgeRegistry.delete(id2);
-    if (!removedRecord && !killed) {
-      return c.json({ error: "Terminal not found" }, 404);
-    }
-    broadcastTerminalsChanged(name);
-    return c.json({ ok: true });
-  });
   app.get("/api/project/:name/events", (c) => {
     const name = c.req.param("name");
     const session = lookupSession(name);
@@ -114651,7 +113548,7 @@ function createApp(options = {}) {
     if (!parsed.success) {
       return c.json({ error: "Invalid request", details: parsed.error.issues }, 400);
     }
-    if (!existsSync44(parsed.data.dir)) {
+    if (!existsSync43(parsed.data.dir)) {
       return c.json({ error: `Directory "${parsed.data.dir}" does not exist` }, 400);
     }
     const jobId = randomUUID52();
@@ -114757,7 +113654,7 @@ function createApp(options = {}) {
 }
 function listAvailableTemplates() {
   const dir = templatesDir();
-  if (!existsSync44(dir)) return [];
+  if (!existsSync43(dir)) return [];
   const labels = {
     default: { label: "Default", description: "Single Claude pane + dev/shell row" },
     nextjs: {
@@ -114828,9 +113725,6 @@ var init_server2 = __esm({
     init_workspace_registry();
     init_src2();
     init_schemas();
-    init_src2();
-    init_terminals_store();
-    init_ws_route();
     init_ws_events();
     init_workspace_config_lock();
     init_auth_service();
@@ -114912,8 +113806,6 @@ var init_server2 = __esm({
       "project.restart": "owner",
       "project.activate": "owner",
       "project.openTerminal": "owner",
-      "terminal.respawn": "owner",
-      "terminal.stop": "owner",
       "config.set": "owner",
       "config.addPane": "owner",
       "config.removePane": "owner",
@@ -114954,7 +113846,7 @@ var init_types = __esm({
 });
 
 // packages/daemon/src/lib/daemon-embed.ts
-import { dirname as dirname53, join as join70 } from "node:path";
+import { dirname as dirname52, join as join69 } from "node:path";
 import { execFileSync as execFileSync24 } from "node:child_process";
 import { randomBytes as randomBytes14, randomUUID as randomUUID53 } from "node:crypto";
 import { createWriteStream } from "node:fs";
@@ -115029,14 +113921,14 @@ async function retireTerminalAttachmentTransport(runtime, boundary2) {
 }
 async function pickFreePort(hostname4) {
   const probe = createServer3();
-  return await new Promise((resolve48, reject4) => {
-    probe.once("error", reject4);
+  return await new Promise((resolve48, reject) => {
+    probe.once("error", reject);
     probe.listen(0, hostname4, () => {
       const address = probe.address();
       const port = typeof address === "object" && address ? address.port : null;
       probe.close(() => {
         if (port) resolve48(port);
-        else reject4(new DaemonStartupError("Could not allocate daemon port", "bind_failed"));
+        else reject(new DaemonStartupError("Could not allocate daemon port", "bind_failed"));
       });
     });
   });
@@ -115075,20 +113967,9 @@ function decideLegacyUpgrade(req, opts) {
   if (rawHeaderValues(req, "authorization").length > 1) return "forbidden";
   return secretMatches(requestToken(req), opts.localBypassToken) ? "authorized" : "credential-required";
 }
-function rejectUpgrade3(socket, status2) {
-  try {
-    socket.end(`HTTP/1.1 ${status2}\r
-Connection: close\r
-Content-Length: 0\r
-\r
-`);
-  } catch {
-    socket.destroy();
-  }
-}
 function rejectUpgradeWithPolicy(wss, req, socket, head4) {
   acceptUpgrade(wss, req, socket, head4, (ws) => {
-    ws.close(1008, "Daemon credential required");
+    refuseWebSocket(ws, 1008, "Daemon credential required");
   });
 }
 function attachWebSockets(server, opts) {
@@ -115112,7 +113993,6 @@ function attachWebSockets(server, opts) {
     const { push } = eventsSocket(req);
     if (push.length > 0) headers2.push(`${DAEMON_EVENTS_PUSH_HEADER}: ${push.join(",")}`);
   });
-  const ptyWss = new WebSocketServer7({ noServer: true });
   const clients = /* @__PURE__ */ new Set();
   const track = (ws) => {
     clients.add(ws);
@@ -115122,7 +114002,7 @@ function attachWebSockets(server, opts) {
   const admitted = (wss, req, socket, head4, device) => {
     const decision = decideLegacyUpgrade(req, opts);
     if (decision === "forbidden") {
-      rejectUpgrade3(socket, "403 Forbidden");
+      refuseUpgrade(socket, 403);
       return false;
     }
     if (decision === "credential-required" && !device) {
@@ -115151,22 +114031,6 @@ function attachWebSockets(server, opts) {
       });
     }
   );
-  const stopPty = onUpgrade(
-    server,
-    "pty",
-    (pathname) => /^\/ws\/pty\/[^/]+$/u.test(pathname),
-    (req, socket, head4, device) => {
-      if (!admitted(ptyWss, req, socket, head4, device)) return;
-      const ptyMatch = (req.url ?? "/").split("?")[0].match(/^\/ws\/pty\/([^/]+)$/);
-      if (!ptyMatch) return;
-      const id2 = terminalIdFromUrl(ptyMatch[1]);
-      if (id2 === null) return rejectUpgrade3(socket, "400 Bad Request");
-      acceptUpgrade(ptyWss, req, socket, head4, (ws) => {
-        track(ws);
-        handlePtyWebSocket(ws, id2);
-      });
-    }
-  );
   return {
     closeClients: () => {
       for (const ws of clients) {
@@ -115177,21 +114041,20 @@ function attachWebSockets(server, opts) {
     },
     closeServers: async () => {
       stopEvents();
-      stopPty();
       for (const ws of clients) {
         if (ws.readyState === WebSocket5.OPEN || ws.readyState === WebSocket5.CLOSING) {
           ws.terminate();
         }
       }
       const closeWss = (wss) => Promise.race([new Promise((resolve48) => wss.close(() => resolve48())), delay2(100)]);
-      await Promise.all([closeWss(eventsWss), closeWss(ptyWss)]);
+      await closeWss(eventsWss);
     }
   };
 }
 function waitForServerClose(server) {
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     server.close((err) => {
-      if (err) reject4(err);
+      if (err) reject(err);
       else resolve48();
     });
   });
@@ -115443,8 +114306,8 @@ async function startHttpServer({
   devices,
   inspectHttp
 }) {
-  const { createApp: createApp3 } = await Promise.resolve().then(() => (init_server2(), server_exports2));
-  const { getRequestListener: getRequestListener3 } = await import(requireFromHere2.resolve("@hono/node-server"));
+  const { createApp: createApp2 } = await Promise.resolve().then(() => (init_server2(), server_exports2));
+  const { getRequestListener: getRequestListener2 } = await import(requireFromHere2.resolve("@hono/node-server"));
   const { AuthService: AuthService2 } = await Promise.resolve().then(() => (init_auth_service(), auth_service_exports));
   const { AuthConfigSchema: AuthConfigSchema2 } = await Promise.resolve().then(() => (init_types(), types_exports));
   let authConfig = AuthConfigSchema2.parse({});
@@ -115461,7 +114324,7 @@ async function startHttpServer({
   let portForward = null;
   const portForwardSwitchedOn = portForwardEnabled(process.env);
   let chatLane = null;
-  const app = createApp3({
+  const app = createApp2({
     tmuxServerOwners: serverOwners.owners,
     authService,
     authConfig,
@@ -115519,7 +114382,7 @@ async function startHttpServer({
       compatibilityTerminalAttachmentRuntimeConstructed: peekTerminalAttachmentRuntime() !== null
     });
   });
-  const server = createServer3(getRequestListener3(app.fetch));
+  const server = createServer3(getRequestListener2(app.fetch));
   if (devices) admitDeviceUpgrades(server, devices);
   answerUnclaimedUpgrades(server);
   const sockets = /* @__PURE__ */ new Set();
@@ -115581,17 +114444,17 @@ async function startHttpServer({
   };
   serverOwners.attach(server);
   try {
-    await new Promise((resolve48, reject4) => {
+    await new Promise((resolve48, reject) => {
       const onError = (err) => {
         server.off("listening", onListening);
         if (err.code === "EADDRINUSE") {
-          reject4(
+          reject(
             new DaemonStartupError(`Port ${requestedPort2} is already in use`, "port_in_use", {
               cause: err
             })
           );
         } else {
-          reject4(
+          reject(
             new DaemonStartupError(
               `Failed to bind daemon on port ${requestedPort2}`,
               "bind_failed",
@@ -115724,7 +114587,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       execFileSync24(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3e3 })
     );
     const readTeamMemberships = createClaudeTeamMembershipReader(
-      join70(resolveRuntimeNamespace().claudeDir, "teams")
+      join69(resolveRuntimeNamespace().claudeDir, "teams")
     );
     const catalogTmuxRunner = createPinnedWorkspaceTmuxRunner(tmuxAuthority);
     const initialTmuxProof = captureTmuxServerProof(catalogTmuxRunner);
@@ -116219,9 +115082,9 @@ async function startEmbeddedDaemonGeneration(opts) {
               );
             }
             const semanticPaneId3 = layout.panes.find((pane) => pane.semanticPaneId === preferredPaneId)?.semanticPaneId ?? layout.panes.find((pane) => pane.active)?.semanticPaneId ?? layout.panes[0].semanticPaneId;
-            const seed = await new Promise((resolve48, reject4) => {
+            const seed = await new Promise((resolve48, reject) => {
               const timeout = setTimeout(
-                () => reject4(new Error("Timed out awaiting first coherent terminal seed.")),
+                () => reject(new Error("Timed out awaiting first coherent terminal seed.")),
                 5e3
               );
               void consumer.subscribeReplica(semanticPaneId3, (update) => {
@@ -116230,7 +115093,7 @@ async function startEmbeddedDaemonGeneration(opts) {
                 resolve48({ revision: update.revision, stateHash: update.stateHash });
               }).catch((error) => {
                 clearTimeout(timeout);
-                reject4(error);
+                reject(error);
               });
             });
             return {
@@ -116336,7 +115199,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       };
       const peekTerminalAttachmentRuntime = () => terminalAttachmentRuntime;
       if (process.platform !== "win32") {
-        const root = dirname53(getCanonicalDaemonInfoPath());
+        const root = dirname52(getCanonicalDaemonInfoPath());
         try {
           if (existingCanonical.status === "valid") {
             await cleanupLocalImageOwner({
@@ -117133,7 +115996,6 @@ async function startEmbeddedDaemonGeneration(opts) {
               await capture("active-projects", () => stop3.stop());
             }
             activeProjectStops.clear();
-            await capture("pty-bridges", () => shutdownPtyBridges());
             await capture(
               "http-close-grace",
               () => Promise.race([closePromise, delay2(gracefulMs)])
@@ -117241,6 +116103,7 @@ var init_daemon_embed = __esm({
     init_embedded_daemon_lifecycle();
     init_runtime_trace_writer();
     init_owner_authority();
+    init_refuse_upgrade();
     init_upgrade_routes();
     init_browser_origin_policy();
     init_tmux_authority_replacement();
@@ -117249,7 +116112,6 @@ var init_daemon_embed = __esm({
     init_src2();
     init_daemon_session_monitor();
     init_errors2();
-    init_ws_route();
     init_ws_events();
     init_fleet_push();
     init_session_favicon();
@@ -117538,8 +116400,8 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
   const deadlineMs = deps2.signalStopDeadlineMs ?? SIGNAL_STOP_DEADLINE_MS;
   let deadlineTimer = null;
   let rejectDeadline;
-  const deadlineExceeded = new Promise((_resolve, reject4) => {
-    rejectDeadline = reject4;
+  const deadlineExceeded = new Promise((_resolve, reject) => {
+    rejectDeadline = reject;
   });
   deadlineExceeded.catch(() => void 0);
   const maxMs = Math.max(deadlineMs, deps2.signalStopMaxMs ?? SIGNAL_STOP_MAX_MS);
@@ -117904,16 +116766,16 @@ __export(development_owner_exports, {
   runManagedDevelopmentOwner: () => runManagedDevelopmentOwner,
   verifyManagedDevelopmentAdmission: () => verifyManagedDevelopmentAdmission
 });
-import { realpathSync as realpathSync34, writeFileSync as writeFileSync30 } from "node:fs";
-import { join as join71 } from "node:path";
+import { realpathSync as realpathSync33, writeFileSync as writeFileSync29 } from "node:fs";
+import { join as join70 } from "node:path";
 async function claimManagedDevelopmentLaunch(instance, attempt) {
   if (!/^[a-f0-9-]{36}$/u.test(attempt)) throw new Error("Invalid development launch attempt");
   const owner = readDevelopmentOwner(instance);
   if (owner && await developmentProcessIdentity(owner.pid) !== null)
     throw new Error("A live or unknown managed owner is protected");
   requireDevelopmentNotSuspended(instance);
-  writeFileSync30(
-    join71(instance.root, `launch-${attempt}.json`),
+  writeFileSync29(
+    join70(instance.root, `launch-${attempt}.json`),
     JSON.stringify({ version: 1, attempt, pid: process.pid }),
     { flag: "wx", mode: 384 }
   );
@@ -117922,7 +116784,7 @@ async function claimManagedDevelopmentLaunch(instance, attempt) {
 function verifyManagedDevelopmentAdmission(instance, attempt, expected) {
   requireDevelopmentNotSuspended(instance);
   const current = readPrivateDevelopmentRecord(
-    join71(instance.root, "startup.json")
+    join70(instance.root, "startup.json")
   );
   if (!current || current.attempt !== attempt || current.attempt !== expected.attempt || current.generation !== expected.generation || current.manifestHash !== expected.manifestHash)
     throw new Error("Managed owner admission changed before startup");
@@ -117933,17 +116795,17 @@ async function runManagedDevelopmentOwner() {
   if (!instance) throw new Error("Managed development owner requires a development namespace");
   const identity4 = await readDevelopmentIdentity(instance);
   const attempt = process.env.TMUX_IDE_DEVELOPMENT_ATTEMPT;
-  const pending = readPrivateDevelopmentRecord(join71(instance.root, "startup.json"));
+  const pending = readPrivateDevelopmentRecord(join70(instance.root, "startup.json"));
   const build = readDevelopmentBuild(instance);
   if (!identity4 || identity4.capability !== namespace.cleanupToken || !attempt || pending?.attempt !== attempt || pending.generation !== build.generation || pending.manifestHash !== process.env.TMUX_IDE_DEVELOPMENT_BUILD_HASH)
     throw new Error("Development launch admission does not match owner");
-  if (!process.argv[1] || realpathSync34(process.argv[1]) !== build.cli || realpathSync34(process.execPath) !== build.tools.node)
+  if (!process.argv[1] || realpathSync33(process.argv[1]) !== build.cli || realpathSync33(process.execPath) !== build.tools.node)
     throw new Error("Managed owner executable is not the selected build");
   const incarnation = await developmentProcessIdentity(process.pid);
   if (!incarnation) throw new Error("Cannot establish managed owner incarnation");
   await claimManagedDevelopmentLaunch(instance, attempt);
   verifyManagedDevelopmentAdmission(instance, attempt, pending);
-  const log = createBoundedDevelopmentLog(join71(instance.root, "logs/owner.log"));
+  const log = createBoundedDevelopmentLog(join70(instance.root, "logs/owner.log"));
   const originalOut = process.stdout.write;
   const originalErr = process.stderr.write;
   const writer = ((chunk, encodingOrCallback, callback) => {
@@ -117960,7 +116822,7 @@ async function runManagedDevelopmentOwner() {
       json: true,
       expectedVersion: build.packageVersion,
       onOwnedReady: () => {
-        writeDevelopmentRecord(join71(instance.root, "owner.json"), {
+        writeDevelopmentRecord(join70(instance.root, "owner.json"), {
           version: 1,
           attempt,
           pid: process.pid,
@@ -118026,9 +116888,9 @@ var init_sizes = __esm({
 
 // packages/daemon/src/lib/launch-plan.ts
 import { resolve as resolve33 } from "node:path";
-import { createHash as createHash40 } from "node:crypto";
+import { createHash as createHash39 } from "node:crypto";
 function semanticWindowIdForSession(session) {
-  const digest3 = createHash40("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
+  const digest3 = createHash39("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
   return `window.launch.${digest3}`;
 }
 function semanticPaneIdForPane(pane) {
@@ -118044,7 +116906,7 @@ function semanticPaneIdForPane(pane) {
       ([left], [right]) => left < right ? -1 : left > right ? 1 : 0
     )
   });
-  const digest3 = createHash40("sha256").update(metadata).digest("hex").slice(0, 16);
+  const digest3 = createHash39("sha256").update(metadata).digest("hex").slice(0, 16);
   const label4 = paneIdentityLabel(pane);
   return `pane-${label4}-${digest3}`;
 }
@@ -118302,10 +117164,10 @@ function validateConfig(config2) {
   }
   return errors;
 }
-function formatPath(path2) {
+function formatPath(path) {
   let result2 = "";
-  for (let i = 0; i < path2.length; i++) {
-    const seg = path2[i];
+  for (let i = 0; i < path.length; i++) {
+    const seg = path[i];
     if (typeof seg === "number") {
       result2 += `[${seg}]`;
     } else if (i === 0) {
@@ -118316,27 +117178,27 @@ function formatPath(path2) {
   }
   return result2;
 }
-function shouldQuote(path2) {
-  if (path2.length === 1 && typeof path2[0] === "string") return true;
-  if (path2[0] === "team") return true;
+function shouldQuote(path) {
+  if (path.length === 1 && typeof path[0] === "string") return true;
+  if (path[0] === "team") return true;
   return false;
 }
-function isSizePath(path2) {
-  return path2[path2.length - 1] === "size";
+function isSizePath(path) {
+  return path[path.length - 1] === "size";
 }
-function isEnvValuePath(path2) {
-  const envIdx = path2.indexOf("env");
-  return envIdx >= 0 && envIdx < path2.length - 1;
+function isEnvValuePath(path) {
+  const envIdx = path.indexOf("env");
+  return envIdx >= 0 && envIdx < path.length - 1;
 }
-function getValueAtPath(obj, path2) {
+function getValueAtPath(obj, path) {
   let current = obj;
-  for (const seg of path2) {
+  for (const seg of path) {
     if (current == null || typeof current !== "object") return void 0;
     current = current[String(seg)];
   }
   return current;
 }
-function typeDesc(path2, expected) {
+function typeDesc(path, expected) {
   const base2 = expected.replace(/\s*\|\s*undefined/g, "").trim();
   let desc;
   if (base2 === "string") desc = "a string";
@@ -118345,32 +117207,32 @@ function typeDesc(path2, expected) {
   else if (base2 === "array") desc = "an array";
   else if (base2 === "object" || base2 === "record") desc = "an object";
   else desc = base2;
-  const field = path2[path2.length - 1];
-  if (path2[0] === "orchestrator" && typeof field === "string" && MS_FIELDS.has(field)) {
+  const field = path[path.length - 1];
+  if (path[0] === "orchestrator" && typeof field === "string" && MS_FIELDS.has(field)) {
     return `${desc} (ms)`;
   }
   return desc;
 }
 function mapZodIssue(issue, config2) {
-  const path2 = issue.path ?? [];
+  const path = issue.path ?? [];
   const code2 = issue.code ?? "";
-  const rawPath = formatPath(path2);
-  const display = shouldQuote(path2) ? `'${rawPath}'` : rawPath;
-  const lastSeg = path2[path2.length - 1];
-  if (isEnvValuePath(path2)) {
-    return `${formatPath(path2)} must be a string or number`;
+  const rawPath = formatPath(path);
+  const display = shouldQuote(path) ? `'${rawPath}'` : rawPath;
+  const lastSeg = path[path.length - 1];
+  if (isEnvValuePath(path)) {
+    return `${formatPath(path)} must be a string or number`;
   }
-  if (isSizePath(path2) && code2 !== "invalid_type") {
+  if (isSizePath(path) && code2 !== "invalid_type") {
     if (code2 === "custom") {
       return `${rawPath} must not exceed 100%`;
     }
-    const val = getValueAtPath(config2, path2);
+    const val = getValueAtPath(config2, path);
     return `${rawPath} "${val}" must be a percentage (e.g. "50%")`;
   }
   if (code2 === "too_small") {
     return `${display} must not be empty`;
   }
-  if (code2 === "invalid_value" && lastSeg === "type" && path2.includes("panes")) {
+  if (code2 === "invalid_value" && lastSeg === "type" && path.includes("panes")) {
     return `${rawPath} must be one of: explorer, changes, preview, tasks, costs, config, mission-control`;
   }
   if (code2 === "invalid_value" && lastSeg === "role") {
@@ -118379,13 +117241,13 @@ function mapZodIssue(issue, config2) {
   if (code2 === "invalid_value" && lastSeg === "dispatch_mode") {
     return `${rawPath} must be "tasks" or "goals"`;
   }
-  if (path2.length === 2 && path2[0] === "team" && path2[1] === "name") {
+  if (path.length === 2 && path[0] === "team" && path[1] === "name") {
     if (issue.received === "undefined") {
       return "'team.name' is required when team is specified";
     }
   }
   if (code2 === "invalid_type") {
-    return `${display} must be ${typeDesc(path2, issue.expected ?? "")}`;
+    return `${display} must be ${typeDesc(path, issue.expected ?? "")}`;
   }
   return `${display}: ${issue.message ?? "invalid value"}`;
 }
@@ -118447,7 +117309,7 @@ __export(launch_exports, {
 });
 import { resolve as resolve35 } from "node:path";
 import { execSync } from "node:child_process";
-import { createHash as createHash41 } from "node:crypto";
+import { createHash as createHash40 } from "node:crypto";
 function stripWidgetPanes(rows) {
   return rows.map((row) => ({
     ...row,
@@ -118458,7 +117320,7 @@ function sleepMs3(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function configHash(config2) {
-  return createHash41("sha256").update(JSON.stringify(config2)).digest("hex").slice(0, 12);
+  return createHash40("sha256").update(JSON.stringify(config2)).digest("hex").slice(0, 12);
 }
 function waitForPaneCommand(targetPane, expectedCommands, {
   attempts = 20,
@@ -118704,45 +117566,45 @@ __export(init_exports, {
   init: () => init
 });
 import {
-  existsSync as existsSync45,
-  readFileSync as readFileSync45,
-  writeFileSync as writeFileSync31,
-  mkdirSync as mkdirSync38,
+  existsSync as existsSync44,
+  readFileSync as readFileSync44,
+  writeFileSync as writeFileSync30,
+  mkdirSync as mkdirSync37,
   readdirSync as readdirSync16,
   copyFileSync as copyFileSync2
 } from "node:fs";
-import { join as join72, basename as basename28 } from "node:path";
+import { join as join71, basename as basename28 } from "node:path";
 function copyTemplateSkills(targetDir) {
   const created = [];
-  const templateSkillsDir = join72(templatesDir(), "skills");
-  if (!existsSync45(templateSkillsDir)) return created;
-  mkdirSync38(targetDir, { recursive: true });
+  const templateSkillsDir = join71(templatesDir(), "skills");
+  if (!existsSync44(templateSkillsDir)) return created;
+  mkdirSync37(targetDir, { recursive: true });
   for (const file of readdirSync16(templateSkillsDir)) {
     if (!file.endsWith(".md")) continue;
-    const destination = join72(targetDir, file);
-    copyFileSync2(join72(templateSkillsDir, file), destination);
+    const destination = join71(targetDir, file);
+    copyFileSync2(join71(templateSkillsDir, file), destination);
     created.push(destination);
   }
   return created;
 }
 function scaffoldLibraryStubs(dir) {
   const created = [];
-  const libraryDir = join72(dir, ".tmux-ide", "library");
-  if (!existsSync45(libraryDir)) {
-    mkdirSync38(libraryDir, { recursive: true });
+  const libraryDir = join71(dir, ".tmux-ide", "library");
+  if (!existsSync44(libraryDir)) {
+    mkdirSync37(libraryDir, { recursive: true });
     created.push(libraryDir);
   }
-  const archPath = join72(libraryDir, "architecture.md");
-  if (!existsSync45(archPath)) {
-    writeFileSync31(
+  const archPath = join71(libraryDir, "architecture.md");
+  if (!existsSync44(archPath)) {
+    writeFileSync30(
       archPath,
       "# Architecture\n\n<!-- Describe your project's architecture here. This context is injected into agent dispatch prompts. -->\n"
     );
     created.push(archPath);
   }
-  const learningsPath = join72(libraryDir, "learnings.md");
-  if (!existsSync45(learningsPath)) {
-    writeFileSync31(
+  const learningsPath = join71(libraryDir, "learnings.md");
+  if (!existsSync44(learningsPath)) {
+    writeFileSync30(
       learningsPath,
       "# Learnings\n\n<!-- Task summaries are automatically appended here by the orchestrator. -->\n"
     );
@@ -118752,13 +117614,13 @@ function scaffoldLibraryStubs(dir) {
 }
 function scaffoldValidationContract(dir) {
   const created = [];
-  const tasksDir = join72(dir, ".tasks");
-  if (!existsSync45(tasksDir)) {
-    mkdirSync38(tasksDir, { recursive: true });
+  const tasksDir = join71(dir, ".tasks");
+  if (!existsSync44(tasksDir)) {
+    mkdirSync37(tasksDir, { recursive: true });
   }
-  const contractPath = join72(tasksDir, "validation-contract.md");
-  if (!existsSync45(contractPath)) {
-    writeFileSync31(
+  const contractPath = join71(tasksDir, "validation-contract.md");
+  if (!existsSync44(contractPath)) {
+    writeFileSync30(
       contractPath,
       "# Validation Contract\n\n<!-- Define assertions that the validator agent will verify. Example: -->\n<!-- - VAL-001: All tests pass -->\n<!-- - VAL-002: No TypeScript errors -->\n<!-- - VAL-003: Lint passes with zero warnings -->\n"
     );
@@ -118768,12 +117630,12 @@ function scaffoldValidationContract(dir) {
 }
 function scaffoldAgentsMd(dir, name) {
   const created = [];
-  const agentsTemplatePath = join72(templatesDir(), "AGENTS.md");
-  if (existsSync45(agentsTemplatePath)) {
-    const agentsPath = join72(dir, "AGENTS.md");
-    if (!existsSync45(agentsPath)) {
-      const content = readFileSync45(agentsTemplatePath, "utf-8").replace(/{{name}}/g, name);
-      writeFileSync31(agentsPath, content);
+  const agentsTemplatePath = join71(templatesDir(), "AGENTS.md");
+  if (existsSync44(agentsTemplatePath)) {
+    const agentsPath = join71(dir, "AGENTS.md");
+    if (!existsSync44(agentsPath)) {
+      const content = readFileSync44(agentsTemplatePath, "utf-8").replace(/{{name}}/g, name);
+      writeFileSync30(agentsPath, content);
       created.push(agentsPath);
     }
   }
@@ -118794,7 +117656,7 @@ function yamlScalar(value) {
 }
 function scaffoldMissionsWorkspace(dir, name) {
   const created = [];
-  const skillsDir = join72(dir, ".tmux-ide", "skills");
+  const skillsDir = join71(dir, ".tmux-ide", "skills");
   created.push(...copyTemplateSkills(skillsDir));
   created.push(...scaffoldTeamWorkspace(dir, name));
   return created;
@@ -118810,11 +117672,11 @@ async function init({
     outputError(`workspace config already exists at ${context.configPath}`, "EXISTS");
   }
   if (template) {
-    const templatePath = join72(templatesDir(), `${template}.yml`);
-    if (!existsSync45(templatePath)) {
+    const templatePath = join71(templatesDir(), `${template}.yml`);
+    if (!existsSync44(templatePath)) {
       outputError(`Template "${template}" not found`, "NOT_FOUND");
     }
-    let content = readFileSync45(templatePath, "utf-8");
+    let content = readFileSync44(templatePath, "utf-8");
     const name2 = basename28(dir);
     content = content.replace(/^name: .+/m, `name: ${yamlScalar(name2)}`);
     const yaml6 = (await import("js-yaml")).default;
@@ -118826,11 +117688,11 @@ async function init({
       created = scaffoldMissionsWorkspace(dir, name2);
     } else if (isTeamTemplate(template)) {
       created = [
-        ...copyTemplateSkills(join72(dir, ".tmux-ide", "skills")),
+        ...copyTemplateSkills(join71(dir, ".tmux-ide", "skills")),
         ...scaffoldTeamWorkspace(dir, name2)
       ];
     } else {
-      created = copyTemplateSkills(join72(dir, ".tmux-ide", "skills"));
+      created = copyTemplateSkills(join71(dir, ".tmux-ide", "skills"));
     }
     if (json3) {
       console.log(JSON.stringify({ created: true, template, name: name2, paths: created }));
@@ -118857,8 +117719,8 @@ async function init({
       console.log("Edit it to customize, then run: tmux-ide");
     }
   } else {
-    const templatePath = join72(templatesDir(), "default.yml");
-    let content = readFileSync45(templatePath, "utf-8");
+    const templatePath = join71(templatesDir(), "default.yml");
+    let content = readFileSync44(templatePath, "utf-8");
     content = content.replace(/^name: .+/m, `name: ${yamlScalar(name)}`);
     const yaml6 = (await import("js-yaml")).default;
     const workspace = WorkspaceConfigV1SchemaZ.parse(yaml6.load(content));
@@ -118872,8 +117734,8 @@ async function init({
       console.log("Edit it to configure your workspace, then run: tmux-ide");
     }
   }
-  const skillsDir = join72(dir, ".tmux-ide", "skills");
-  if (!existsSync45(skillsDir)) {
+  const skillsDir = join71(dir, ".tmux-ide", "skills");
+  if (!existsSync44(skillsDir)) {
     const created = copyTemplateSkills(skillsDir);
     if (created.length > 0 && !json3) {
       console.log("Copied built-in skill templates to .tmux-ide/skills/");
@@ -118935,14 +117797,14 @@ __export(open_browser_exports, {
   resolveTerminalBrowser: () => resolveTerminalBrowser,
   validateBrowserOpen: () => validateBrowserOpen
 });
-import { accessSync as accessSync11, constants as constants24, realpathSync as realpathSync35, statSync as statSync32 } from "node:fs";
-import { delimiter as delimiter6, isAbsolute as isAbsolute39, join as join73, resolve as resolve37 } from "node:path";
+import { accessSync as accessSync11, constants as constants24, realpathSync as realpathSync34, statSync as statSync32 } from "node:fs";
+import { delimiter as delimiter6, isAbsolute as isAbsolute39, join as join72, resolve as resolve37 } from "node:path";
 import { homedir as homedir11 } from "node:os";
 function resolveTerminalBrowser(environment = process.env, platform2 = process.platform) {
   const configured = environment.TMUX_IDE_TERMINAL_BROWSER_BIN;
   const home = environment.HOME ?? homedir11();
   const bundled = platform2 === "darwin" && isAbsolute39(home) ? [
-    join73(
+    join72(
       home,
       "Library",
       "Application Support",
@@ -118957,14 +117819,14 @@ function resolveTerminalBrowser(environment = process.env, platform2 = process.p
   ] : [];
   const candidates = configured ? [configured] : [
     ...bundled,
-    ...(environment.PATH ?? "").split(delimiter6).filter(isAbsolute39).map((dir) => join73(dir, "terminal-browser"))
+    ...(environment.PATH ?? "").split(delimiter6).filter(isAbsolute39).map((dir) => join72(dir, "terminal-browser"))
   ];
   for (const candidate of candidates) {
     try {
       if (!isAbsolute39(candidate)) continue;
       accessSync11(candidate, constants24.X_OK);
-      const path2 = realpathSync35(candidate);
-      if (statSync32(path2).isFile()) return path2;
+      const path = realpathSync34(candidate);
+      if (statSync32(path).isFile()) return path;
     } catch {
     }
   }
@@ -119178,34 +118040,34 @@ __export(open_reader_exports, {
   createReaderPane: () => createReaderPane,
   openReader: () => openReader
 });
-import { realpathSync as realpathSync36, statSync as statSync33 } from "node:fs";
+import { realpathSync as realpathSync35, statSync as statSync33 } from "node:fs";
 import { relative as relative12, resolve as resolve38 } from "node:path";
 function classifyOpenTarget(arg, cwd, fs3 = {
-  realpath: (path2) => realpathSync36(path2),
-  isFile: (path2) => statSync33(path2).isFile()
+  realpath: (path) => realpathSync35(path),
+  isFile: (path) => statSync33(path).isFile()
 }) {
   if (arg === void 0 || SCHEME_URL.test(arg) || !MARKDOWN_ARGUMENT.test(arg))
     return { kind: "browser" };
   const named = resolve38(cwd, arg);
   const display = relative12(cwd, named) || named;
-  let path2;
+  let path;
   try {
-    path2 = fs3.realpath(named);
-    if (!fs3.isFile(path2)) throw new Error("not a file");
+    path = fs3.realpath(named);
+    if (!fs3.isFile(path)) throw new Error("not a file");
   } catch {
     throw new IdeError(`No Markdown file at ${display}.`, {
       code: "FILE_NOT_FOUND",
       exitCode: 2
     });
   }
-  if (!isMarkdownPath(path2))
+  if (!isMarkdownPath(path))
     throw new IdeError(`${display} does not resolve to a Markdown file.`, {
       code: "NOT_MARKDOWN",
       exitCode: 2
     });
-  return { kind: "reader", path: path2, display };
+  return { kind: "reader", path, display };
 }
-function createReaderPane(run, cli, path2, options, environment, cwd, namespace) {
+function createReaderPane(run, cli, path, options, environment, cwd, namespace) {
   validateBrowserOpen(void 0, options);
   const target2 = resolveOpenPaneTarget(run, options, environment, "READER");
   const args = openPaneArgs(
@@ -119214,7 +118076,7 @@ function createReaderPane(run, cli, path2, options, environment, cwd, namespace)
     environment,
     cwd,
     namespace,
-    [...cli, "show", path2],
+    [...cli, "show", path],
     "#{session_id}	#{window_id}	#{pane_id}	#{pane_pid}",
     "Reader"
   );
@@ -119229,7 +118091,7 @@ function createReaderPane(run, cli, path2, options, environment, cwd, namespace)
     "-t",
     pane,
     "@tmux_ide_reader",
-    JSON.stringify({ version: 1, pid: Number(pid), path: path2 })
+    JSON.stringify({ version: 1, pid: Number(pid), path })
   ]);
   return { pane, session, window: window2, status: "created", kind: "reader" };
 }
@@ -119330,16 +118192,16 @@ function createDaemonServiceManager(plan, run = runCommand2) {
         if (result2.code === 113 && result2.stderr.includes("Could not find service")) return absent;
         if (result2.code !== 0) throw new DaemonServiceManagerError("inspection", plan.manager);
         const field = (name) => result2.stdout.match(new RegExp(`^\\t${name} = (.*)$`, "m"))?.[1];
-        const path3 = field("path");
+        const path2 = field("path");
         const pidText2 = field("pid");
         const state = field("state");
-        if (!path3 || !state || pidText2 !== void 0 && !/^[1-9][0-9]*$/u.test(pidText2))
+        if (!path2 || !state || pidText2 !== void 0 && !/^[1-9][0-9]*$/u.test(pidText2))
           throw new DaemonServiceManagerError("inspection format", plan.manager);
         return {
           loaded: true,
           active: state === "running",
           pid: pidText2 ? Number(pidText2) : null,
-          definitionPath: path3
+          definitionPath: path2
         };
       }
       const fields = /* @__PURE__ */ new Map();
@@ -119354,14 +118216,14 @@ function createDaemonServiceManager(plan, run = runCommand2) {
       if (result2.code !== 0 || fields.get("LoadState") !== "loaded" || !fields.has("ActiveState"))
         throw new DaemonServiceManagerError("inspection", plan.manager);
       const pidText = fields.get("MainPID");
-      const path2 = fields.get("FragmentPath");
-      if (!pidText || !/^(0|[1-9][0-9]*)$/u.test(pidText) || !path2)
+      const path = fields.get("FragmentPath");
+      if (!pidText || !/^(0|[1-9][0-9]*)$/u.test(pidText) || !path)
         throw new DaemonServiceManagerError("inspection format", plan.manager);
       return {
         loaded: true,
         active: fields.get("ActiveState") === "active",
         pid: Number(pidText) || null,
-        definitionPath: path2
+        definitionPath: path
       };
     },
     async install() {
@@ -119426,8 +118288,8 @@ var init_daemon_service_manager = __esm({
 });
 
 // packages/daemon/src/lib/daemon-service-plan.ts
-import { createHash as createHash42 } from "node:crypto";
-import { isAbsolute as isAbsolute40, join as join74 } from "node:path";
+import { createHash as createHash41 } from "node:crypto";
+import { isAbsolute as isAbsolute40, join as join73 } from "node:path";
 function safeValue(value, name) {
   if (!value || [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
     throw new TypeError(`${name} must be nonempty and contain no control characters`);
@@ -119457,10 +118319,10 @@ function planDaemonService(options) {
     throw new TypeError("Development instances own their lifecycle; use dev:instance instead");
   const home = absolute(options.home, "Home directory");
   const executable = absolute(options.executable, "Stable CLI executable");
-  const identity4 = createHash42("sha256").update(absolute(namespace.daemonInfoDir, "Daemon state directory")).digest("hex").slice(0, 24);
+  const identity4 = createHash41("sha256").update(absolute(namespace.daemonInfoDir, "Daemon state directory")).digest("hex").slice(0, 24);
   const supervisionId = `tmux-ide.${identity4}`;
-  const stdoutPath = join74(namespace.daemonInfoDir, "service.stdout.log");
-  const stderrPath = join74(namespace.daemonInfoDir, "service.stderr.log");
+  const stdoutPath = join73(namespace.daemonInfoDir, "service.stdout.log");
+  const stderrPath = join73(namespace.daemonInfoDir, "service.stderr.log");
   const environment = {
     HOME: home,
     PATH: safeValue(options.path, "Service PATH"),
@@ -119477,7 +118339,7 @@ function planDaemonService(options) {
   const shared2 = {
     supervisionId,
     executable,
-    recordPath: join74(namespace.daemonInfoDir, "service.json"),
+    recordPath: join73(namespace.daemonInfoDir, "service.json"),
     stdoutPath,
     stderrPath
   };
@@ -119488,7 +118350,7 @@ function planDaemonService(options) {
       ...shared2,
       manager: "launchd",
       target: `gui/${options.uid}/${label4}`,
-      unitPath: join74(home, "Library", "LaunchAgents", `${label4}.plist`),
+      unitPath: join73(home, "Library", "LaunchAgents", `${label4}.plist`),
       contents: `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -119507,14 +118369,14 @@ function planDaemonService(options) {
 `
     });
   }
-  const configHome = absolute(options.configHome ?? join74(home, ".config"), "Config directory");
+  const configHome = absolute(options.configHome ?? join73(home, ".config"), "Config directory");
   const target2 = `${supervisionId}.service`;
   const workingDirectory = `${home.replace(/%/gu, "%%")}/.`;
   return Object.freeze({
     ...shared2,
     manager: "systemd",
     target: target2,
-    unitPath: join74(configHome, "systemd", "user", target2),
+    unitPath: join73(configHome, "systemd", "user", target2),
     contents: `[Unit]
 Description=tmux-ide canonical user daemon
 StartLimitIntervalSec=60
@@ -119556,19 +118418,19 @@ import {
   openSync as openSync17,
   closeSync as closeSync17,
   fstatSync as fstatSync15,
-  mkdirSync as mkdirSync39,
-  readFileSync as readFileSync46,
+  mkdirSync as mkdirSync38,
+  readFileSync as readFileSync45,
   unlinkSync as unlinkSync12,
-  writeFileSync as writeFileSync32,
-  renameSync as renameSync26,
+  writeFileSync as writeFileSync31,
+  renameSync as renameSync25,
   rmSync as rmSync8,
-  realpathSync as realpathSync37,
+  realpathSync as realpathSync36,
   linkSync as linkSync4
 } from "node:fs";
 import { randomUUID as randomUUID54 } from "node:crypto";
-import { dirname as dirname54, join as join75 } from "node:path";
+import { dirname as dirname53, join as join74 } from "node:path";
 import { homedir as homedir12 } from "node:os";
-import { z as z155 } from "zod";
+import { z as z154 } from "zod";
 function defaults() {
   const namespace = resolveRuntimeNamespace();
   return {
@@ -119586,21 +118448,21 @@ function defaults() {
     reserve: reserveCanonicalDaemonSupervision,
     release: releaseCanonicalDaemonSupervision,
     probe: probeCanonicalDaemonIdentity,
-    recordPath: join75(dirname54(getCanonicalDaemonInfoPath()), "service.json"),
+    recordPath: join74(dirname53(getCanonicalDaemonInfoPath()), "service.json"),
     waitMs: 3e4
   };
 }
 function refused(message2) {
   throw new IdeError(message2, { code: "DAEMON_SERVICE_REFUSED" });
 }
-function ownedFile(path2) {
+function ownedFile(path) {
   let descriptor;
   try {
-    descriptor = openSync17(path2, constants25.O_RDONLY | constants25.O_NOFOLLOW | constants25.O_NONBLOCK);
+    descriptor = openSync17(path, constants25.O_RDONLY | constants25.O_NOFOLLOW | constants25.O_NONBLOCK);
     const stat3 = fstatSync15(descriptor);
     if (!stat3.isFile() || stat3.uid !== process.getuid?.() || (stat3.mode & 18) !== 0 || stat3.size > 128 * 1024)
-      refused(`Service file is not a bounded, user-owned regular file: ${path2}`);
-    return readFileSync46(descriptor, "utf8");
+      refused(`Service file is not a bounded, user-owned regular file: ${path}`);
+    return readFileSync45(descriptor, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -119639,7 +118501,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
   };
   const inspectManager = async () => {
     const state = await manager.inspect();
-    if (state.loaded && (!state.definitionPath || realpathSync37(state.definitionPath) !== realpathSync37(plan.unitPath)))
+    if (state.loaded && (!state.definitionPath || realpathSync36(state.definitionPath) !== realpathSync36(plan.unitPath)))
       refused("The service manager loaded a different definition; refusing to control it");
     return state;
   };
@@ -119700,15 +118562,15 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
   try {
     if (record3) assertFiles(allowMissingUnit);
     if (action === "install" && !record3) {
-      writeFileSync32(
+      writeFileSync31(
         plan.recordPath,
         JSON.stringify({ version: 1, executable: plan.executable, contents }) + "\n",
         { flag: "wx", mode: 384 }
       );
       wroteRecord = true;
-      mkdirSync39(dirname54(plan.unitPath), { recursive: true, mode: 448 });
+      mkdirSync38(dirname53(plan.unitPath), { recursive: true, mode: 448 });
       const unitStage = `${plan.unitPath}.${randomUUID54()}.tmp`;
-      writeFileSync32(unitStage, contents, { flag: "wx", mode: 384 });
+      writeFileSync31(unitStage, contents, { flag: "wx", mode: 384 });
       try {
         linkSync4(unitStage, plan.unitPath);
       } finally {
@@ -119732,11 +118594,11 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
       assertFiles(allowMissingUnit);
       const removalRecord = JSON.stringify({ ...record3, removing: true }) + "\n";
       const temporaryRecord = `${plan.recordPath}.${randomUUID54()}.tmp`;
-      writeFileSync32(temporaryRecord, removalRecord, { flag: "wx", mode: 384 });
+      writeFileSync31(temporaryRecord, removalRecord, { flag: "wx", mode: 384 });
       try {
         if (ownedFile(plan.recordPath) !== previousRecord)
           refused("Service ownership record changed during removal");
-        renameSync26(temporaryRecord, plan.recordPath);
+        renameSync25(temporaryRecord, plan.recordPath);
       } finally {
         rmSync8(temporaryRecord, { force: true });
       }
@@ -119778,11 +118640,11 @@ var init_daemon_service = __esm({
     init_runtime_namespace();
     init_errors2();
     init_private_operation_lock();
-    RecordSchema = z155.strictObject({
-      version: z155.literal(1),
-      removing: z155.boolean().optional(),
-      executable: z155.string().min(1),
-      contents: z155.string().min(1).max(64 * 1024)
+    RecordSchema = z154.strictObject({
+      version: z154.literal(1),
+      removing: z154.boolean().optional(),
+      executable: z154.string().min(1),
+      contents: z154.string().min(1).max(64 * 1024)
     });
   }
 });
@@ -119803,16 +118665,16 @@ async function restartCanonicalDaemon(options = {}, deps2 = defaults2) {
   );
   const timer = setTimeout(() => controller.abort(timeout), timeoutMs);
   const signal = controller.signal;
-  const wait = (operation) => new Promise((resolve48, reject4) => {
-    const abort = () => reject4(signal.reason);
+  const wait = (operation) => new Promise((resolve48, reject) => {
+    const abort = () => reject(signal.reason);
     if (signal.aborted) return abort();
     signal.addEventListener("abort", abort, { once: true });
-    operation.then(resolve48, reject4).finally(() => signal.removeEventListener("abort", abort));
+    operation.then(resolve48, reject).finally(() => signal.removeEventListener("abort", abort));
   });
   const verified = async (info) => {
-    const read = async (path2) => {
+    const read = async (path) => {
       const response3 = await wait(
-        deps2.fetch(canonicalDaemonUrl("http", info.bindHostname, info.port, path2), {
+        deps2.fetch(canonicalDaemonUrl("http", info.bindHostname, info.port, path), {
           signal,
           redirect: "error"
         })
@@ -119913,10 +118775,10 @@ var init_restart_canonical_daemon = __esm({
     defaults2 = {
       inspect: inspectCanonicalDaemonInfo,
       fetch,
-      sleep: (ms, signal) => new Promise((resolve48, reject4) => {
+      sleep: (ms, signal) => new Promise((resolve48, reject) => {
         const abort = () => {
           clearTimeout(timer);
-          reject4(signal.reason);
+          reject(signal.reason);
         };
         const timer = setTimeout(() => {
           signal.removeEventListener("abort", abort);
@@ -119956,7 +118818,7 @@ var init_restart = __esm({
 });
 
 // packages/daemon/src/tmux-upgrade/layout.ts
-import { z as z156 } from "zod";
+import { z as z155 } from "zod";
 function layoutChecksum(body) {
   let sum = 0;
   for (const char of body) sum = (sum >> 1) + ((sum & 1) << 15) + char.charCodeAt(0) & 65535;
@@ -119991,24 +118853,24 @@ var size, offset, box, CellSchemaZ, JsonLayoutSchemaZ;
 var init_layout = __esm({
   "packages/daemon/src/tmux-upgrade/layout.ts"() {
     "use strict";
-    size = z156.number().int().positive();
-    offset = z156.number().int().nonnegative();
+    size = z155.number().int().positive();
+    offset = z155.number().int().nonnegative();
     box = { w: size, h: size, x: offset, y: offset };
-    CellSchemaZ = z156.lazy(
-      () => z156.union([
-        z156.object({ t: z156.literal("p"), ...box, i: offset, z: z156.number().optional() }),
-        z156.object({ t: z156.enum(["h", "v"]), ...box, c: z156.array(CellSchemaZ).min(1) })
+    CellSchemaZ = z155.lazy(
+      () => z155.union([
+        z155.object({ t: z155.literal("p"), ...box, i: offset, z: z155.number().optional() }),
+        z155.object({ t: z155.enum(["h", "v"]), ...box, c: z155.array(CellSchemaZ).min(1) })
       ])
     );
-    JsonLayoutSchemaZ = z156.object({ V: z156.literal(2), L: CellSchemaZ });
+    JsonLayoutSchemaZ = z155.object({ V: z155.literal(2), L: CellSchemaZ });
   }
 });
 
 // packages/daemon/src/tmux-upgrade/lock.ts
 import { execFileSync as execFileSync25 } from "node:child_process";
-import { createHash as createHash43 } from "node:crypto";
-import { mkdirSync as mkdirSync40, readdirSync as readdirSync17, realpathSync as realpathSync38, rmSync as rmSync9, writeFileSync as writeFileSync33 } from "node:fs";
-import { basename as basename29, dirname as dirname55, join as join76 } from "node:path";
+import { createHash as createHash42 } from "node:crypto";
+import { mkdirSync as mkdirSync39, readdirSync as readdirSync17, realpathSync as realpathSync37, rmSync as rmSync9, writeFileSync as writeFileSync32 } from "node:fs";
+import { basename as basename29, dirname as dirname54, join as join75 } from "node:path";
 function processStart(pid) {
   try {
     return execFileSync25("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
@@ -120024,27 +118886,27 @@ function processStart(pid) {
 function ticketRuns(ticket) {
   const pid = Number.parseInt(ticket, 10);
   if (!(pid > 0)) return false;
-  const start3 = processStart(pid);
-  return start3 !== "" && ticketName(pid, start3) === ticket;
+  const start2 = processStart(pid);
+  return start2 !== "" && ticketName(pid, start2) === ticket;
 }
 function lockFolder(home, socket) {
-  let parent = dirname55(socket);
+  let parent = dirname54(socket);
   try {
-    parent = realpathSync38(parent);
+    parent = realpathSync37(parent);
   } catch {
   }
-  const id2 = createHash43("sha256").update(join76(parent, basename29(socket))).digest("hex");
-  return join76(home, "upgrade-locks", id2.slice(0, 16));
+  const id2 = createHash42("sha256").update(join75(parent, basename29(socket))).digest("hex");
+  return join75(home, "upgrade-locks", id2.slice(0, 16));
 }
 function takeUpgradeLock(home, socket) {
   const folder = lockFolder(home, socket);
-  mkdirSync40(folder, { recursive: true, mode: 448 });
+  mkdirSync39(folder, { recursive: true, mode: 448 });
   const share = (pid) => {
     const name = processTicket(pid);
-    writeFileSync33(join76(folder, name), "", { mode: 384 });
+    writeFileSync32(join75(folder, name), "", { mode: 384 });
     return name;
   };
-  const drop = (name) => rmSync9(join76(folder, name), { force: true });
+  const drop = (name) => rmSync9(join75(folder, name), { force: true });
   const mine = share(process.pid);
   const release = () => drop(mine);
   for (const name of readdirSync17(folder)) {
@@ -120061,14 +118923,14 @@ var ticketName, processTicket;
 var init_lock = __esm({
   "packages/daemon/src/tmux-upgrade/lock.ts"() {
     "use strict";
-    ticketName = (pid, start3) => `${pid}-${start3.replace(/\W+/gu, "_")}`;
+    ticketName = (pid, start2) => `${pid}-${start2.replace(/\W+/gu, "_")}`;
     processTicket = (pid) => ticketName(pid, processStart(pid));
   }
 });
 
 // packages/daemon/src/restore-marks.ts
 import { execFileSync as execFileSync26 } from "node:child_process";
-import { createHash as createHash44 } from "node:crypto";
+import { createHash as createHash43 } from "node:crypto";
 import { basename as basename30 } from "node:path";
 function createMarked(create, name, token2) {
   if (/[:.]|^[$@%=]/u.test(name)) return create;
@@ -120123,8 +118985,8 @@ function runsNothing(id2) {
   const table2 = processTable();
   const shell = basename30(lines(["show-options", "-gv", "default-shell"])[0] ?? "");
   return panes.length > 0 && panes.every((pane) => {
-    const [pid = "", ...start3] = pane.split("	");
-    return start3.join("") === "" && waitsAtPrompt(table2, pid, shell);
+    const [pid = "", ...start2] = pane.split("	");
+    return start2.join("") === "" && waitsAtPrompt(table2, pid, shell);
   });
 }
 function processTable() {
@@ -120236,7 +119098,7 @@ var init_restore_marks = __esm({
     init_lock();
     SESSION_MARK = "@tmux_ide_restore";
     STARTED_BY = "TMUX_IDE_RESTORE_START";
-    snapshotToken = (snapshot2) => createHash44("sha256").update(JSON.stringify(snapshot2)).digest("hex").slice(0, 16);
+    snapshotToken = (snapshot2) => createHash43("sha256").update(JSON.stringify(snapshot2)).digest("hex").slice(0, 16);
     own = "";
     ownTicket = () => own ||= processTicket(process.pid);
     NEVER_ATTACHED = "#{&&:#{==:#{session_attached},0},#{?session_last_attached,0,1}}";
@@ -120430,8 +119292,8 @@ __export(restore_exports, {
   restoreFleet: () => restoreFleet,
   restorePrefs: () => restorePrefs
 });
-import { accessSync as accessSync13, constants as constants26, mkdirSync as mkdirSync41, statSync as statSync34 } from "node:fs";
-import { dirname as dirname56 } from "node:path";
+import { accessSync as accessSync13, constants as constants26, mkdirSync as mkdirSync40, statSync as statSync34 } from "node:fs";
+import { dirname as dirname55 } from "node:path";
 function buildRestorePlan(snapshot2, liveSessionNames, ideProjects = /* @__PURE__ */ new Map()) {
   const live = new Set(liveSessionNames);
   const actions = [];
@@ -120521,7 +119383,7 @@ function rebuildSession(session, opts) {
       rebuilt.problems.push(`session ${session.name} shows another window (${reason2(error)})`);
     }
   }
-  for (const start3 of starts) start3();
+  for (const start2 of starts) start2();
   return rebuilt;
 }
 function joinGroup(session, leader, token2) {
@@ -120684,7 +119546,7 @@ function repairAdvice({ failed, others, snapshot: snapshot2 }, { from, socket = 
   ];
 }
 function pinned(socket, work) {
-  mkdirSync41(dirname56(socket), { recursive: true, mode: 448 });
+  mkdirSync40(dirname55(socket), { recursive: true, mode: 448 });
   return onServer(resolveTmuxExecutable(), socket, work);
 }
 async function restoreKeeping(options) {
@@ -121249,7 +120111,7 @@ var init_shell_work = __esm({
   "packages/daemon/src/tmux-upgrade/shell-work.ts"() {
     "use strict";
     SHELL3 = /^-?(?:zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu)$/u;
-    baseName = (path2) => path2.slice(path2.lastIndexOf("/") + 1);
+    baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
     UNREAD = "a shell (what it runs can't be read)";
     SHELL_WORK_FORMAT = "#{session_name}:#{window_index}.#{pane_index}	#{pane_dead}	#{pane_pid}";
   }
@@ -121278,41 +120140,41 @@ import { execFileSync as execFileSync27, spawn as spawn16 } from "node:child_pro
 import {
   closeSync as closeSync18,
   fsyncSync as fsyncSync2,
-  mkdirSync as mkdirSync42,
+  mkdirSync as mkdirSync41,
   mkdtempSync,
   openSync as openSync18,
-  readFileSync as readFileSync47,
+  readFileSync as readFileSync46,
   readlinkSync as readlinkSync7,
-  realpathSync as realpathSync39,
-  renameSync as renameSync27,
+  realpathSync as realpathSync38,
+  renameSync as renameSync26,
   rmSync as rmSync10,
-  writeFileSync as writeFileSync34,
+  writeFileSync as writeFileSync33,
   writeSync as writeSync5
 } from "node:fs";
 import { hostname as hostname3, tmpdir } from "node:os";
-import { dirname as dirname57, join as join77, resolve as resolve41 } from "node:path";
+import { dirname as dirname56, join as join76, resolve as resolve41 } from "node:path";
 import { createInterface as createInterface3 } from "node:readline/promises";
-import { z as z157 } from "zod";
+import { z as z156 } from "zod";
 function targetSocket(target2, environment = process.env) {
   if (target2.socketPath && target2.socketName)
     throw new IdeError("Pass --socket-path or --socket-name, not both.", {
       code: "USAGE",
       exitCode: 2
     });
-  const directory2 = join77(environment.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid?.() ?? 0}`);
+  const directory2 = join76(environment.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid?.() ?? 0}`);
   if (target2.socketPath) return resolve41(target2.socketPath);
-  if (target2.socketName) return join77(directory2, target2.socketName);
+  if (target2.socketName) return join76(directory2, target2.socketName);
   const envPath = environment.TMUX_IDE_TMUX_SOCKET_PATH?.trim();
   if (envPath) return envPath;
   const envName = environment.TMUX_IDE_TMUX_SOCKET_NAME?.trim();
-  if (envName) return join77(directory2, envName);
+  if (envName) return join76(directory2, envName);
   const inside2 = environment.TMUX?.split(",")[0];
   if (inside2) return inside2;
-  return join77(directory2, "default");
+  return join76(directory2, "default");
 }
 function sameFile2(a, b) {
   try {
-    return realpathSync39(a) === realpathSync39(b);
+    return realpathSync38(a) === realpathSync38(b);
   } catch {
     return a === b;
   }
@@ -121414,9 +120276,9 @@ async function confirmAt(question, terminal) {
 function answerIsYes(answer) {
   return answer !== null && /^y(es)?$/iu.test(answer.trim());
 }
-function writeDurably(path2, text2) {
-  mkdirSync42(dirname57(path2), { recursive: true, mode: 448 });
-  const temporary = `${path2}.${process.pid}.tmp`;
+function writeDurably(path, text2) {
+  mkdirSync41(dirname56(path), { recursive: true, mode: 448 });
+  const temporary = `${path}.${process.pid}.tmp`;
   const fd = openSync18(temporary, "w", 384);
   try {
     writeSync5(fd, text2);
@@ -121424,9 +120286,9 @@ function writeDurably(path2, text2) {
   } finally {
     closeSync18(fd);
   }
-  renameSync27(temporary, path2);
+  renameSync26(temporary, path);
   try {
-    const dir = openSync18(dirname57(path2), "r");
+    const dir = openSync18(dirname56(path), "r");
     try {
       fsyncSync2(dir);
     } finally {
@@ -121436,12 +120298,12 @@ function writeDurably(path2, text2) {
   }
 }
 function newUpgradeDirectory(now = /* @__PURE__ */ new Date()) {
-  const upgrades = join77(resolveRuntimeNamespace().stateHome, "upgrades");
-  mkdirSync42(upgrades, { recursive: true, mode: 448 });
+  const upgrades = join76(resolveRuntimeNamespace().stateHome, "upgrades");
+  mkdirSync41(upgrades, { recursive: true, mode: 448 });
   for (let at = now.getTime(); ; at += 1) {
-    const directory2 = join77(upgrades, new Date(at).toISOString().replace(/[:.]/gu, "-"));
+    const directory2 = join76(upgrades, new Date(at).toISOString().replace(/[:.]/gu, "-"));
     try {
-      mkdirSync42(directory2, { mode: 448 });
+      mkdirSync41(directory2, { mode: 448 });
       return directory2;
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
@@ -121451,20 +120313,20 @@ function newUpgradeDirectory(now = /* @__PURE__ */ new Date()) {
 function parseWorkerState(text2) {
   return WorkerStateSchemaZ.parse(JSON.parse(text2));
 }
-function readWorkerResult(path2) {
+function readWorkerResult(path) {
   try {
-    return WorkerResultSchemaZ.parse(JSON.parse(readFileSync47(path2, "utf8")));
+    return WorkerResultSchemaZ.parse(JSON.parse(readFileSync46(path, "utf8")));
   } catch {
     return null;
   }
 }
-function writeWorkerResult(path2, result2) {
+function writeWorkerResult(path, result2) {
   const { status: status2, message: message2, restored, failed } = result2;
-  const temporary = `${path2}.${process.pid}.tmp`;
-  writeFileSync34(temporary, JSON.stringify({ status: status2, message: message2, restored, failed }) + "\n", {
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync33(temporary, JSON.stringify({ status: status2, message: message2, restored, failed }) + "\n", {
     mode: 384
   });
-  renameSync27(temporary, path2);
+  renameSync26(temporary, path);
 }
 function processAlive4(pid) {
   try {
@@ -121519,8 +120381,8 @@ async function withScratchServer(client, prefix, work) {
     await turn();
     if (exitCode) throw new Error("interrupted");
   };
-  const folder = mkdtempSync(join77(tmpdir(), prefix));
-  const socket = join77(folder, "s");
+  const folder = mkdtempSync(join76(tmpdir(), prefix));
+  const socket = join76(folder, "s");
   try {
     return await work({ folder, socket, checkpoint });
   } finally {
@@ -121657,11 +120519,11 @@ function createUpgradeIo(options) {
       })
     ),
     saveSnapshot(snapshot2) {
-      const path2 = join77(runDirectory(), "snapshot.json");
-      writeDurably(path2, JSON.stringify(snapshot2, null, 2) + "\n");
-      return path2;
+      const path = join76(runDirectory(), "snapshot.json");
+      writeDurably(path, JSON.stringify(snapshot2, null, 2) + "\n");
+      return path;
     },
-    loadSnapshot: (path2) => readSnapshot(path2),
+    loadSnapshot: (path) => readSnapshot(path),
     ownPane(client, at) {
       let lines2;
       try {
@@ -121695,10 +120557,10 @@ function createUpgradeIo(options) {
     }),
     startWorker(work) {
       const folder = runDirectory();
-      const statePath = join77(folder, "worker.json");
+      const statePath = join76(folder, "worker.json");
       writeDurably(statePath, JSON.stringify(work, null, 2) + "\n");
-      const log = join77(folder, "log");
-      const resultPath = join77(folder, "result.json");
+      const log = join76(folder, "log");
+      const resultPath = join76(folder, "result.json");
       const fd = openSync18(log, "a", 384);
       let pid;
       try {
@@ -121771,9 +120633,9 @@ The restart continues in the background. Log: ${handle.log}`);
         "tmi-rehearse-",
         async ({ folder, socket: at, checkpoint }) => {
           try {
-            const copy = join77(folder, "snapshot.json");
+            const copy = join76(folder, "snapshot.json");
             const sessions = snapshot2.sessions.map((session) => ({ ...session, adopted: false }));
-            writeFileSync34(copy, JSON.stringify({ ...snapshot2, sessions }), { mode: 384 });
+            writeFileSync33(copy, JSON.stringify({ ...snapshot2, sessions }), { mode: 384 });
             tmux6(client, at, [
               ...["-f", "/dev/null", "new-session", "-d", "-s", HOLD_SESSION, "sleep", "600", ";"],
               ...["set-option", "-g", "default-shell", "/bin/sh", ";"],
@@ -121839,23 +120701,23 @@ var init_io = __esm({
     init_shell_work();
     processTable2 = () => readProcessTable({ timeout: 5e3, maxBuffer: 64 * 1024 * 1024 });
     NO_SERVER2 = /no server running|error connecting|failed to connect|connection refused/u;
-    ServerIdentitySchemaZ = z157.object({
-      host: z157.string(),
-      socketPath: z157.string().min(1),
-      pid: z157.number().int().positive(),
-      startTime: z157.number().int().nonnegative(),
-      version: z157.string(),
-      executable: z157.string(),
-      features: z157.enum(["full", "stock", "older", "partial", "unknown"])
+    ServerIdentitySchemaZ = z156.object({
+      host: z156.string(),
+      socketPath: z156.string().min(1),
+      pid: z156.number().int().positive(),
+      startTime: z156.number().int().nonnegative(),
+      version: z156.string(),
+      executable: z156.string(),
+      features: z156.enum(["full", "stock", "older", "partial", "unknown"])
     }).strict();
-    WorkerStateSchemaZ = z157.object({
+    WorkerStateSchemaZ = z156.object({
       server: ServerIdentitySchemaZ,
-      client: z157.string().min(1),
-      snapshotPath: z157.string().min(1),
-      resumeAgents: z157.boolean()
+      client: z156.string().min(1),
+      snapshotPath: z156.string().min(1),
+      resumeAgents: z156.boolean()
     }).strict();
-    WorkerResultSchemaZ = z157.object({
-      status: z157.enum([
+    WorkerResultSchemaZ = z156.object({
+      status: z156.enum([
         "already-full",
         "preview",
         "declined",
@@ -121864,9 +120726,9 @@ var init_io = __esm({
         "upgraded",
         "failed"
       ]),
-      message: z157.string(),
-      restored: z157.array(z157.string()).optional(),
-      failed: z157.array(z157.string()).optional()
+      message: z156.string(),
+      restored: z156.array(z156.string()).optional(),
+      failed: z156.array(z156.string()).optional()
     });
     SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
   }
@@ -121932,27 +120794,27 @@ __export(skill_sync_exports, {
   syncSkill: () => syncSkill,
   versionMarker: () => versionMarker
 });
-import { existsSync as existsSync46, mkdirSync as mkdirSync43, readFileSync as readFileSync48, writeFileSync as writeFileSync35 } from "node:fs";
-import { dirname as dirname58, join as join78 } from "node:path";
+import { existsSync as existsSync45, mkdirSync as mkdirSync42, readFileSync as readFileSync47, writeFileSync as writeFileSync34 } from "node:fs";
+import { dirname as dirname57, join as join77 } from "node:path";
 import { fileURLToPath as fileURLToPath13 } from "node:url";
 function claudeDir() {
   return resolveRuntimeNamespace().claudeDir;
 }
 function skillTargetDir() {
-  return runtimeOwnedPath(join78(claudeDir(), "skills", "tmux-ide"));
+  return runtimeOwnedPath(join77(claudeDir(), "skills", "tmux-ide"));
 }
 function skillTargetFile() {
-  return join78(skillTargetDir(), "SKILL.md");
+  return join77(skillTargetDir(), "SKILL.md");
 }
 function defaultSkillSource() {
-  const here = dirname58(fileURLToPath13(import.meta.url));
+  const here = dirname57(fileURLToPath13(import.meta.url));
   const candidates = [
-    join78(here, "../skill/SKILL.md"),
+    join77(here, "../skill/SKILL.md"),
     // bundled bin/cli.js → repo root
-    join78(here, "../../../../skill/SKILL.md")
+    join77(here, "../../../../skill/SKILL.md")
     // dev src/lib → repo root
   ];
-  return candidates.find((c) => existsSync46(c)) ?? candidates[0];
+  return candidates.find((c) => existsSync45(c)) ?? candidates[0];
 }
 function versionMarker(version) {
   return `<!-- tmux-ide-skill-version: ${version} -->`;
@@ -121966,10 +120828,10 @@ function rewriteVersionMarker(content, version) {
   return content.replace(VERSION_MARKER_RE, versionMarker(version));
 }
 function installedSkillVersion(dir = skillTargetDir()) {
-  const file = join78(dir, "SKILL.md");
-  if (!existsSync46(file)) return null;
+  const file = join77(dir, "SKILL.md");
+  if (!existsSync45(file)) return null;
   try {
-    return parseSkillVersion(readFileSync48(file, "utf-8"));
+    return parseSkillVersion(readFileSync47(file, "utf-8"));
   } catch {
     return null;
   }
@@ -121980,15 +120842,15 @@ function syncSkill({
 } = {}) {
   if (resolveRuntimeNamespace().development)
     throw new Error("Automatic skill sync is disabled in development instances");
-  const rendered = rewriteVersionMarker(readFileSync48(source, "utf-8"), version);
+  const rendered = rewriteVersionMarker(readFileSync47(source, "utf-8"), version);
   const dir = skillTargetDir();
-  const target2 = join78(dir, "SKILL.md");
-  const existing = existsSync46(target2) ? readFileSync48(target2, "utf-8") : null;
+  const target2 = join77(dir, "SKILL.md");
+  const existing = existsSync45(target2) ? readFileSync47(target2, "utf-8") : null;
   if (existing === rendered) {
     return { action: "unchanged", path: target2, to: version };
   }
-  mkdirSync43(dir, { recursive: true });
-  writeFileSync35(target2, rendered, "utf-8");
+  mkdirSync42(dir, { recursive: true });
+  writeFileSync34(target2, rendered, "utf-8");
   if (existing === null) return { action: "installed", path: target2, to: version };
   return { action: "updated", path: target2, from: parseSkillVersion(existing), to: version };
 }
@@ -122024,9 +120886,9 @@ __export(doctor_exports, {
   workspaceConfigRow: () => workspaceConfigRow
 });
 import { execSync as execSync3, execFileSync as execFileSync28 } from "node:child_process";
-import { accessSync as accessSync14, constants as constants27, existsSync as existsSync47, mkdtempSync as mkdtempSync2, realpathSync as realpathSync40, rmSync as rmSync11 } from "node:fs";
+import { accessSync as accessSync14, constants as constants27, existsSync as existsSync46, mkdtempSync as mkdtempSync2, realpathSync as realpathSync39, rmSync as rmSync11 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { delimiter as delimiter7, resolve as resolve42, dirname as dirname59, join as join79 } from "node:path";
+import { delimiter as delimiter7, resolve as resolve42, dirname as dirname58, join as join78 } from "node:path";
 import { fileURLToPath as fileURLToPath14 } from "node:url";
 function agentIntegrationRows(agents) {
   return presentAgents(agents).map((agent) => {
@@ -122267,10 +121129,10 @@ function snapshotRow(snapshot2, liveSessions2, nowMs, serverStartMs = null) {
 function firstOnPath(name) {
   for (const directory2 of (process.env.PATH ?? "").split(delimiter7)) {
     if (!directory2) continue;
-    const candidate = join79(directory2, name);
+    const candidate = join78(directory2, name);
     try {
       accessSync14(candidate, constants27.X_OK);
-      return realpathSync40(candidate);
+      return realpathSync39(candidate);
     } catch {
     }
   }
@@ -122279,7 +121141,7 @@ function firstOnPath(name) {
 function safeBundledTmux() {
   try {
     const bundled = resolveBundledTmux();
-    return bundled ? realpathSync40(bundled) : null;
+    return bundled ? realpathSync39(bundled) : null;
   } catch {
     return null;
   }
@@ -122341,8 +121203,8 @@ function runTmuxFeatureProbes(executable) {
     let scratch = null;
     return (args) => {
       scratch ??= (() => {
-        const dir = mkdtempSync2(join79(tmpdir2(), "tmi-doctor-"));
-        const prefix = ["-S", join79(dir, "s"), "-f", "/dev/null"];
+        const dir = mkdtempSync2(join78(tmpdir2(), "tmi-doctor-"));
+        const prefix = ["-S", join78(dir, "s"), "-f", "/dev/null"];
         cleanups.push(() => {
           try {
             run(prefix)(["kill-server"]);
@@ -122363,12 +121225,12 @@ function runTmuxFeatureProbes(executable) {
   }
 }
 function tmuxServerSocketRow(environment, uid) {
-  const defaultDirectory = join79("/tmp", `tmux-${String(uid)}`);
+  const defaultDirectory = join78("/tmp", `tmux-${String(uid)}`);
   const explicitPath = environment[TMUX_SOCKET_PATH_ENV];
   const explicitName = environment.TMUX_IDE_TMUX_SOCKET_NAME;
-  const daemonSocket = explicitPath ? explicitPath : join79(defaultDirectory, explicitName ? explicitName : "default");
+  const daemonSocket = explicitPath ? explicitPath : join78(defaultDirectory, explicitName ? explicitName : "default");
   const insideTmux = /^(.*),[0-9]+,[0-9]+$/u.exec(environment.TMUX ?? "")?.[1];
-  const shellSocket = insideTmux ?? join79(environment.TMUX_TMPDIR || "/tmp", `tmux-${String(uid)}`, "default");
+  const shellSocket = insideTmux ?? join78(environment.TMUX_TMPDIR || "/tmp", `tmux-${String(uid)}`, "default");
   const same8 = (left, right) => left.replace(/^\/private\/tmp\//u, "/tmp/") === right.replace(/^\/private\/tmp\//u, "/tmp/");
   if (explicitPath || explicitName || same8(shellSocket, daemonSocket))
     return {
@@ -122461,11 +121323,11 @@ async function doctor({
     check(
       "TUI surfaces (cockpit / widgets)",
       () => {
-        const here = dirname59(fileURLToPath14(import.meta.url));
+        const here = dirname58(fileURLToPath14(import.meta.url));
         const checkoutEntry = [
           resolve42(here, "../packages/daemon/src/tui/team/index.tsx"),
           resolve42(here, "tui/team/index.tsx")
-        ].find(existsSync47);
+        ].find(existsSync46);
         const binary = findCompiledTui();
         if (checkoutEntry && hasDevelopmentTuiSource(checkoutEntry) && isBunAvailable()) {
           return "dev checkout (bun)";
@@ -122507,10 +121369,10 @@ async function doctor({
   checks.push(
     (() => {
       const settingsPath = claudeSettingsPath();
-      const fileExists2 = existsSync47(settingsPath);
-      let probe = fileExists2 ? settingsPath : dirname59(settingsPath);
-      while (!existsSync47(probe)) {
-        const parent = dirname59(probe);
+      const fileExists2 = existsSync46(settingsPath);
+      let probe = fileExists2 ? settingsPath : dirname58(settingsPath);
+      while (!existsSync46(probe)) {
+        const parent = dirname58(probe);
         if (parent === probe) break;
         probe = parent;
       }
@@ -122734,7 +121596,7 @@ async function createSshDaemonRelay(options) {
   const authenticate = async (lease) => {
     const timer = setTimeout(() => lease.controller.abort(), probeTimeout);
     try {
-      const actual = await new Promise((resolve48, reject4) => {
+      const actual = await new Promise((resolve48, reject) => {
         const req = ownRequest(
           lease,
           request(
@@ -122750,7 +121612,7 @@ async function createSshDaemonRelay(options) {
             (response3) => {
               const chunks = [];
               let bytes2 = 0;
-              response3.on("error", reject4);
+              response3.on("error", reject);
               response3.on("data", (chunk) => {
                 bytes2 += chunk.length;
                 if (bytes2 > 32 * 1024) {
@@ -122767,13 +121629,13 @@ async function createSshDaemonRelay(options) {
                     DaemonIdentitySchema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")))
                   );
                 } catch {
-                  reject4(refused2());
+                  reject(refused2());
                 }
               });
             }
           )
         );
-        req.once("error", reject4);
+        req.once("error", reject);
         req.end();
       });
       if (!sameIdentity(actual, expected)) throw new IdentityMismatch();
@@ -122951,12 +121813,12 @@ ${lines2.join("")}\r
     throw refused2();
   }
   try {
-    await new Promise((resolve48, reject4) => {
+    await new Promise((resolve48, reject) => {
       const cancelled = () => done(refused2());
       const done = (error) => {
         options.signal?.removeEventListener("abort", cancelled);
         server.removeListener("error", done);
-        if (error) reject4(error);
+        if (error) reject(error);
         else resolve48();
       };
       server.once("error", done);
@@ -123029,7 +121891,7 @@ __export(ssh_daemon_transport_exports, {
 });
 import { spawn as spawn17 } from "node:child_process";
 import { createServer as createServer5 } from "node:net";
-import { z as z158 } from "zod";
+import { z as z157 } from "zod";
 function failure3(message2, code2 = "unavailable") {
   return new SshConnectionError(message2, code2);
 }
@@ -123060,16 +121922,16 @@ function stop2(child) {
 }
 async function allocatePort() {
   const server = createServer5();
-  return new Promise((resolve48, reject4) => {
-    server.once("error", reject4);
+  return new Promise((resolve48, reject) => {
+    server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       if (!address || typeof address === "string") {
         server.close();
-        reject4(failure3("could not allocate local port"));
+        reject(failure3("could not allocate local port"));
         return;
       }
-      server.close((error) => error ? reject4(error) : resolve48(address.port));
+      server.close((error) => error ? reject(error) : resolve48(address.port));
     });
   });
 }
@@ -123114,16 +121976,16 @@ async function probeSshDaemonIdentity(baseUrl, daemon, signal, request3 = fetch)
   return parsed.success && parsed.data.status === "ok" && matches(parsed.data.daemon);
 }
 function cancellable(work, signal) {
-  return new Promise((resolve48, reject4) => {
-    const abort = () => reject4(failure3("cancelled or timed out"));
+  return new Promise((resolve48, reject) => {
+    const abort = () => reject(failure3("cancelled or timed out"));
     signal.addEventListener("abort", abort, { once: true });
-    work.then(resolve48, reject4).finally(() => signal.removeEventListener("abort", abort));
+    work.then(resolve48, reject).finally(() => signal.removeEventListener("abort", abort));
     if (signal.aborted) abort();
   });
 }
 function discover(child, signal) {
   const sshFailure = observeSshFailure(child);
-  return new Promise((resolve48, reject4) => {
+  return new Promise((resolve48, reject) => {
     const chunks = [];
     let bytes2 = 0;
     let settled = false;
@@ -123134,7 +121996,7 @@ function discover(child, signal) {
       chunks.length = 0;
       if (error) {
         stop2(child);
-        reject4(error);
+        reject(error);
       } else resolve48(daemon);
     };
     const abort = () => finish(failure3("cancelled or timed out"));
@@ -123311,29 +122173,29 @@ var init_ssh_daemon_transport = __esm({
     init_ssh_daemon_relay();
     init_src2();
     remoteDaemon = {
-      bindHostname: z158.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
-      authToken: z158.string().min(1).max(4096)
+      bindHostname: z157.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
+      authToken: z157.string().min(1).max(4096)
     };
-    RemoteDaemonHandshakeSchema = z158.object({
-      version: z158.literal(1),
+    RemoteDaemonHandshakeSchema = z157.object({
+      version: z157.literal(1),
       daemon: CanonicalDaemonInfoSchema.strict().extend(remoteDaemon)
     }).strict();
-    RemoteDaemonHandshakeReadSchema = z158.object({
-      version: z158.literal(1),
+    RemoteDaemonHandshakeReadSchema = z157.object({
+      version: z157.literal(1),
       daemon: CanonicalDaemonInfoSchema.extend({
         ...remoteDaemon,
         provenance: CanonicalDaemonInfoSchema.shape.provenance.catch(void 0)
       })
     });
-    RemoteDaemonHandshakeFailureSchema = z158.strictObject({
-      version: z158.literal(1),
-      error: z158.strictObject({ code: z158.enum(["daemon-missing", "incompatible", "unavailable"]) })
+    RemoteDaemonHandshakeFailureSchema = z157.strictObject({
+      version: z157.literal(1),
+      error: z157.strictObject({ code: z157.enum(["daemon-missing", "incompatible", "unavailable"]) })
     });
-    RemoteDaemonHandshakeFailureReadSchema = z158.object({
-      version: z158.literal(1),
-      error: z158.object({
+    RemoteDaemonHandshakeFailureReadSchema = z157.object({
+      version: z157.literal(1),
+      error: z157.object({
         code: RemoteDaemonHandshakeFailureSchema.shape.error.shape.code.or(
-          z158.string().transform(() => "unavailable")
+          z157.string().transform(() => "unavailable")
         )
       })
     });
@@ -123421,25 +122283,25 @@ var init_remote_daemon_info = __esm({
 // packages/daemon/src/tmux-upgrade/run.ts
 function pinnedSnapshot(io, client, socket) {
   const snapshot2 = io.collect(client, socket);
-  let path2;
+  let path;
   try {
-    path2 = io.saveSnapshot(snapshot2);
+    path = io.saveSnapshot(snapshot2);
   } catch (error) {
     throw nothingChanged(
       `The snapshot could not be written: ${error.message}.`,
       "SNAPSHOT_WRITE"
     );
   }
-  const saved = io.loadSnapshot(path2);
+  const saved = io.loadSnapshot(path);
   if (!saved)
-    throw nothingChanged(`The snapshot at ${path2} could not be read back.`, "SNAPSHOT_READ");
+    throw nothingChanged(`The snapshot at ${path} could not be read back.`, "SNAPSHOT_READ");
   const covered = coverage(saved, io.listPanes(client, socket));
   if (!covered.ok)
     throw nothingChanged(
       `The snapshot does not cover the server: ${covered.problems.join("; ")}.`,
       "SNAPSHOT_COVERAGE"
     );
-  return { snapshot: saved, path: path2, notRestored: covered.notRestored };
+  return { snapshot: saved, path, notRestored: covered.notRestored };
 }
 async function upgradeServer(io, options) {
   const configured = io.configuredBinary();
@@ -123496,12 +122358,12 @@ async function askAndStart(io, options, {
   const { resumeAgents } = options;
   const selfPane = io.ownPane(client, server.socketPath);
   const look = () => {
-    const { snapshot: snapshot2, path: path2, notRestored } = pinnedSnapshot(io, client, server.socketPath);
+    const { snapshot: snapshot2, path, notRestored } = pinnedSnapshot(io, client, server.socketPath);
     return buildUpgradePlan({
       server,
       bundled,
       snapshot: snapshot2,
-      snapshotPath: path2,
+      snapshotPath: path,
       notRestored,
       ending: io.endingPanes(client, server.socketPath),
       shellWork: io.shellWork(client, server.socketPath),
@@ -123724,8 +122586,8 @@ __export(cli_exports, {
   runUpgradeCli: () => runUpgradeCli
 });
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { readFileSync as readFileSync49 } from "node:fs";
-import { dirname as dirname60, join as join80 } from "node:path";
+import { readFileSync as readFileSync48 } from "node:fs";
+import { dirname as dirname59, join as join79 } from "node:path";
 function forwardedUpgradeArgs(options) {
   const args = [];
   if (options.yes) args.push("--yes");
@@ -123772,7 +122634,7 @@ async function runUpgradeCli(options) {
     return;
   }
   if (options.continueFrom !== void 0) {
-    const work = parseWorkerState(readFileSync49(options.continueFrom, "utf8"));
+    const work = parseWorkerState(readFileSync48(options.continueFrom, "utf8"));
     const io2 = createUpgradeIo({
       target: { socketPath: work.server.socketPath },
       cliEntry: options.cliEntry,
@@ -123792,7 +122654,7 @@ async function runUpgradeCli(options) {
       };
     }
     console.log(`${(/* @__PURE__ */ new Date()).toISOString()} ${result3.status}: ${result3.message}`);
-    writeWorkerResult(join80(dirname60(options.continueFrom), "result.json"), result3);
+    writeWorkerResult(join79(dirname59(options.continueFrom), "result.json"), result3);
     process.exitCode = EXIT[result3.status];
     return;
   }
@@ -123868,9 +122730,9 @@ var init_pane_creation_refusal = __esm({
 });
 
 // packages/daemon-client/src/tmux-server-client.ts
-async function request2(options, path2, body, headers2, method, signal, responseLimit, paneCreationRefusal = false) {
+async function request2(options, path, body, headers2, method, signal, responseLimit, paneCreationRefusal = false) {
   const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs ?? 5e3)]) : AbortSignal.timeout(options.timeoutMs ?? 5e3);
-  const response3 = await (options.fetch ?? fetch)(new URL(path2, options.baseUrl), {
+  const response3 = await (options.fetch ?? fetch)(new URL(path, options.baseUrl), {
     method: method ?? (body === void 0 ? "GET" : "POST"),
     headers: {
       Authorization: `Bearer ${options.ownerToken}`,
@@ -124388,7 +123250,7 @@ async function startInstalledRemoteDaemon(alias, options = {}) {
     AbortSignal.timeout(3e4)
   ]);
   if (signal.aborted) throw new Error("Remote daemon start cancelled");
-  await new Promise((resolve48, reject4) => {
+  await new Promise((resolve48, reject) => {
     const child = (options.spawn ?? spawn18)(
       "ssh",
       [
@@ -124413,7 +123275,7 @@ async function startInstalledRemoteDaemon(alias, options = {}) {
       signal.removeEventListener("abort", abort);
       if (ok2) resolve48();
       else
-        reject4(
+        reject(
           new Error(
             "Remote daemon start failed. Check SSH access and the installed tmux-ide version."
           )
@@ -124451,7 +123313,7 @@ var machines_exports = {};
 __export(machines_exports, {
   machines: () => machines
 });
-import { readFileSync as readFileSync50, statSync as statSync35 } from "node:fs";
+import { readFileSync as readFileSync49, statSync as statSync35 } from "node:fs";
 import { randomUUID as randomUUID57 } from "node:crypto";
 async function machines(command4, argument, options) {
   const current = loadSavedMachines();
@@ -124529,7 +123391,7 @@ async function machines(command4, argument, options) {
   let incoming;
   if (command4 === "import" && argument) {
     if (statSync35(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
-    incoming = readExportedMachines(readFileSync50(argument, "utf8"));
+    incoming = readExportedMachines(readFileSync49(argument, "utf8"));
   } else if (command4 === "add" && argument) {
     const existing = current.machines.find((machine) => machine.sshTarget === argument);
     incoming = {
@@ -124793,7 +123655,7 @@ __export(migrate_exports, {
   migrate: () => migrate
 });
 import { execFileSync as execFileSync29 } from "node:child_process";
-import { dirname as dirname61, resolve as resolve45 } from "node:path";
+import { dirname as dirname60, resolve as resolve45 } from "node:path";
 function gitIgnoresWorkspace(dir) {
   try {
     execFileSync29("git", ["-C", dir, "check-ignore", "-q", ".tmux-ide/workspace.yml"], {
@@ -124851,7 +123713,7 @@ async function migrate(targetDir, {
       outputError("No resolved legacy ide.yml found to migrate", "CONFIG_NOT_FOUND");
     }
     const legacyPath = resolution.config.path;
-    const writeRoot = dirname61(legacyPath);
+    const writeRoot = dirname60(legacyPath);
     const workspacePath = workspaceConfigPath(writeRoot);
     const { raw, config: config2 } = readLegacyForMigration(legacyPath);
     await onAfterRead?.();
@@ -124922,9 +123784,9 @@ function subscribeTmuxServerInteractions(options) {
   const lifetime = new AbortController();
   let resolveReady;
   let rejectReady;
-  const ready = new Promise((resolve48, reject4) => {
+  const ready = new Promise((resolve48, reject) => {
     resolveReady = resolve48;
-    rejectReady = reject4;
+    rejectReady = reject;
   });
   void ready.catch(() => void 0);
   const timer = setTimeout(
@@ -124992,8 +123854,8 @@ function subscribeTmuxServerInteractions(options) {
                   lifetime.signal.throwIfAborted();
                   return options.onBatch(frame, lifetime.signal);
                 }),
-                new Promise((_, reject4) => {
-                  onAbort = () => reject4(lifetime.signal.reason);
+                new Promise((_, reject) => {
+                  onAbort = () => reject(lifetime.signal.reason);
                   if (lifetime.signal.aborted) onAbort();
                   else lifetime.signal.addEventListener("abort", onAbort, { once: true });
                 })
@@ -125089,17 +123951,17 @@ function createAutomationClient(options) {
     [AUTOMATION_ERRORS_HEADER]: AUTOMATION_ERRORS_VERSION,
     ...options.sourceCredential ? { "X-Tmux-Ide-Pane-Source-Credential": options.sourceCredential } : {}
   };
-  async function request3(path2, schema, body, handle = null, signal) {
+  async function request3(path, schema, body, handle = null, signal) {
     if (signal?.aborted) throw new AutomationInvocationError("request-cancelled", handle);
     const serialized = body === void 0 ? void 0 : JSON.stringify(body);
     let dispatched = false;
-    const attempts = path2 === "/execute" ? 2 : 1;
+    const attempts = path === "/execute" ? 2 : 1;
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         signal?.throwIfAborted();
         const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
         dispatched = true;
-        const response3 = await requestFetch(`${baseUrl}${AUTOMATION_API_PATH}${path2}`, {
+        const response3 = await requestFetch(`${baseUrl}${AUTOMATION_API_PATH}${path}`, {
           method: serialized === void 0 ? "GET" : "POST",
           headers: headers2,
           body: serialized,
@@ -125109,7 +123971,7 @@ function createAutomationClient(options) {
         });
         const result2 = await boundedResponse(
           response3,
-          path2 === "/panes" ? 8 * 1024 * 1024 : 128 * 1024,
+          path === "/panes" ? 8 * 1024 * 1024 : 128 * 1024,
           requestSignal
         );
         const failure4 = AutomationErrorResponseSchemaZ.safeParse(result2);
@@ -125212,7 +124074,7 @@ __export(automation_exports, {
   resolveAutomationIntent: () => resolveAutomationIntent,
   runAutomationCli: () => runAutomationCli
 });
-import { z as z159 } from "zod";
+import { z as z158 } from "zod";
 import { execFileSync as execFileSync30 } from "node:child_process";
 import { parseArgs } from "node:util";
 function invokingPaneCredential(env = process.env) {
@@ -125379,7 +124241,7 @@ var init_automation2 = __esm({
         return { ...super.toJSON(), handle: this.handle };
       }
     };
-    AutomationInvocationIntentSchemaZ = z159.discriminatedUnion("kind", [
+    AutomationInvocationIntentSchemaZ = z158.discriminatedUnion("kind", [
       AutomationOperationIntentSchemaZ.options[0].extend({
         source: AutomationOperationIntentSchemaZ.options[0].shape.source.optional()
       }),
@@ -125794,16 +124656,16 @@ __export(cli_exports2, {
 import { execFileSync as execFileSync31 } from "node:child_process";
 import {
   closeSync as closeSync19,
-  existsSync as existsSync48,
-  realpathSync as realpathSync41,
-  mkdirSync as mkdirSync44,
+  existsSync as existsSync47,
+  realpathSync as realpathSync40,
+  mkdirSync as mkdirSync43,
   openSync as openSync19,
-  readFileSync as readFileSync51,
+  readFileSync as readFileSync50,
   readSync as readSync8,
   statSync as statSync36,
-  writeFileSync as writeFileSync36
+  writeFileSync as writeFileSync35
 } from "node:fs";
-import { basename as basename31, join as join81 } from "node:path";
+import { basename as basename31, join as join80 } from "node:path";
 import { parseArgs as parseArgs2 } from "node:util";
 function terminalSafeIo(io) {
   return {
@@ -125813,7 +124675,7 @@ function terminalSafeIo(io) {
     ask: (question) => io.ask(terminalSafe(question))
   };
 }
-async function callDaemon(io, method, path2, body) {
+async function callDaemon(io, method, path, body) {
   const daemon = await io.daemon();
   if (!daemon)
     throw new PluginCliError(
@@ -125821,7 +124683,7 @@ async function callDaemon(io, method, path2, body) {
     );
   let response3;
   try {
-    response3 = await io.fetch(`${daemon.baseUrl}${path2}`, {
+    response3 = await io.fetch(`${daemon.baseUrl}${path}`, {
       method,
       headers: {
         ...body !== void 0 ? { "Content-Type": "application/json" } : {},
@@ -125977,16 +124839,16 @@ ${LUA_USAGE}`, 2);
 ${LUA_USAGE}`, 2);
   }
 }
-async function followLog(path2, plugin, io) {
-  let offset2 = existsSync48(path2) ? statSync36(path2).size : 0;
+async function followLog(path, plugin, io) {
+  let offset2 = existsSync47(path) ? statSync36(path).size : 0;
   let pending = "";
   for (; ; ) {
     await io.sleep(500);
-    if (!existsSync48(path2)) continue;
-    const size2 = statSync36(path2).size;
+    if (!existsSync47(path)) continue;
+    const size2 = statSync36(path).size;
     if (size2 < offset2) offset2 = 0;
     if (size2 === offset2) continue;
-    const fd = openSync19(path2, "r");
+    const fd = openSync19(path, "r");
     try {
       const buffer = Buffer.alloc(size2 - offset2);
       readSync8(fd, buffer, 0, buffer.length, offset2);
@@ -126006,12 +124868,12 @@ async function followLog(path2, plugin, io) {
     }
   }
 }
-function givesFullControl(program, path2 = process.env.PATH ?? "") {
+function givesFullControl(program, path = process.env.PATH ?? "") {
   if (!NOT_FULL_CONTROL_PROGRAMS.has(program)) return true;
-  const found = findOnPath(program, path2);
+  const found = findOnPath(program, path);
   if (!found) return false;
   try {
-    return !NOT_FULL_CONTROL_PROGRAMS.has(basename31(realpathSync41(found)));
+    return !NOT_FULL_CONTROL_PROGRAMS.has(basename31(realpathSync40(found)));
   } catch {
     return true;
   }
@@ -126148,16 +125010,16 @@ ${PLUGIN_USAGE}`, 2);
           `No example plugin named '${name}'. See \`tmux-ide plugin example\`.`,
           2
         );
-      const dir = join81(pluginPaths(io.stateHome()).plugins, name);
-      if (existsSync48(dir))
+      const dir = join80(pluginPaths(io.stateHome()).plugins, name);
+      if (existsSync47(dir))
         throw new PluginCliError(
           `${dir} already exists. Remove it first to install the example again.`
         );
-      mkdirSync44(dir, { recursive: true, mode: 493 });
-      writeFileSync36(join81(dir, "manifest.json"), `${JSON.stringify(example.manifest, null, 2)}
+      mkdirSync43(dir, { recursive: true, mode: 493 });
+      writeFileSync35(join80(dir, "manifest.json"), `${JSON.stringify(example.manifest, null, 2)}
 `);
       for (const [file, text2] of Object.entries(example.files))
-        writeFileSync36(join81(dir, file), text2);
+        writeFileSync35(join80(dir, file), text2);
       io.out(
         [
           `Copied the ${name} example to ${dir}.`,
@@ -126180,15 +125042,15 @@ ${PLUGIN_USAGE}`, 2);
       return 0;
     }
     case "logs": {
-      const path2 = pluginLogPath(io.stateHome());
+      const path = pluginLogPath(io.stateHome());
       const plugin = positionals2[0];
       const limit = values2.lines !== void 0 ? Number(values2.lines) : 50;
       if (!Number.isInteger(limit) || limit < 0)
         throw new PluginCliError("-n must be a whole number.", 2);
-      const entries = readPluginLog(path2, { limit, ...plugin ? { plugin } : {} });
+      const entries = readPluginLog(path, { limit, ...plugin ? { plugin } : {} });
       for (const entry of entries)
         io.out(values2.json ? JSON.stringify(entry) : formatPluginLogEntry(entry));
-      if (values2.follow) await followLog(path2, plugin, io);
+      if (values2.follow) await followLog(path, plugin, io);
       return 0;
     }
     default:
@@ -126221,8 +125083,8 @@ async function defaultPluginCliIo() {
 `),
     err: (text2) => process.stderr.write(`${text2}
 `),
-    readFile: (path2) => readFileSync51(path2, "utf8"),
-    readStdin: () => readFileSync51(0, "utf8"),
+    readFile: (path) => readFileSync50(path, "utf8"),
+    readStdin: () => readFileSync50(0, "utf8"),
     daemon: () => resolveCanonicalDaemonEndpoint2(),
     fetch: (...args) => cliBridgeFetch2()(...args),
     stateHome: stateHome2,
@@ -126541,7 +125403,7 @@ __export(mcp_exports, {
 });
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { z as z160 } from "zod";
+import { z as z159 } from "zod";
 function recovery(code2) {
   if (code2 === "busy")
     return "Nothing was done. Wait a moment, then execute this exact handle again.";
@@ -126571,7 +125433,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_panes",
     {
       description: "Discover current panes across this daemon's tmux servers. Use returned endpoint objects unchanged; names and native pane numbers are not unique identities.",
-      inputSchema: z160.object({}).strict(),
+      inputSchema: z159.object({}).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async (_args, context) => call(() => client.discover({ signal: context.mcpReq.signal }))
@@ -126580,7 +125442,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_prepare",
     {
       description: "Prepare a read or send and receive a generation-fenced operation handle. This does not send input. Save the handle before executing. Omit source to resolve this MCP process\u2019s verified pane automatically, or use source:null for an unbound caller. Save the returned intent unchanged with the handle.",
-      inputSchema: z160.object({ intent: AutomationInvocationIntentSchemaZ }).strict(),
+      inputSchema: z159.object({ intent: AutomationInvocationIntentSchemaZ }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
     },
     async ({ intent }, context) => call(async () => {
@@ -126597,7 +125459,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_execute",
     {
       description: "Execute a prepared read or send using its exact handle and unchanged intent. Sends may run terminal commands. On uncertainty, check status or retry this same handle; never prepare another operation. Read text is returned once; replay returns metadata only. A completed send is command completion, not proof the recipient consumed it.",
-      inputSchema: z160.object({
+      inputSchema: z159.object({
         handle: AutomationOperationHandleSchemaZ,
         intent: AutomationOperationIntentSchemaZ
       }).strict(),
@@ -126609,7 +125471,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_operation_status",
     {
       description: "Look up a prepared operation without repeating its effect. Status contains no sent or captured text. Outcome-unknown includes expired retention and must not be interpreted as not executed.",
-      inputSchema: z160.object({ handle: AutomationOperationHandleSchemaZ }).strict(),
+      inputSchema: z159.object({ handle: AutomationOperationHandleSchemaZ }).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async ({ handle }, context) => call(() => client.status(handle, { signal: context.mcpReq.signal }))
@@ -126618,9 +125480,9 @@ function createTmuxIdeMcpServer(client) {
     "tmux_interactions",
     {
       description: "Read at most one batch of scoped interaction metadata, optionally waiting for new events. Carry the returned cursor into the next call. Gaps explicitly mean missing history; these events contain no terminal contents.",
-      inputSchema: z160.object({
+      inputSchema: z159.object({
         resume: TmuxInteractionCursorSchemaZ,
-        waitMs: z160.number().int().min(1).max(3e4).default(1e3)
+        waitMs: z159.number().int().min(1).max(3e4).default(1e3)
       }).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
@@ -126921,19 +125783,19 @@ __export(claude_agent_teams_exports, {
 });
 import {
   chmodSync as chmodSync10,
-  existsSync as existsSync49,
-  mkdirSync as mkdirSync45,
-  readFileSync as readFileSync52,
+  existsSync as existsSync48,
+  mkdirSync as mkdirSync44,
+  readFileSync as readFileSync51,
   readdirSync as readdirSync18,
-  renameSync as renameSync28,
+  renameSync as renameSync27,
   statSync as statSync37,
   copyFileSync as copyFileSync3,
   unlinkSync as unlinkSync13,
-  writeFileSync as writeFileSync37,
+  writeFileSync as writeFileSync36,
   accessSync as accessSync15,
   constants as constants28
 } from "node:fs";
-import { basename as basename32, delimiter as delimiter8, dirname as dirname62, join as join82 } from "node:path";
+import { basename as basename32, delimiter as delimiter8, dirname as dirname61, join as join81 } from "node:path";
 function isOptOut(value) {
   if (value === false || value === 0) return true;
   return typeof value === "string" && /^\s*(0|false|off|no)\s*$/iu.test(value);
@@ -126978,57 +125840,57 @@ function agentTeamsPaths() {
   const namespace = resolveRuntimeNamespace();
   return { settingsPath: namespace.claudeSettingsPath, claudeDir: namespace.claudeDir };
 }
-function claudeOnPath2(path2 = process.env.PATH ?? "") {
-  return path2.split(delimiter8).filter(Boolean).some((dir) => {
+function claudeOnPath2(path = process.env.PATH ?? "") {
+  return path.split(delimiter8).filter(Boolean).some((dir) => {
     try {
-      accessSync15(join82(dir, "claude"), constants28.X_OK);
-      return statSync37(join82(dir, "claude")).isFile();
+      accessSync15(join81(dir, "claude"), constants28.X_OK);
+      return statSync37(join81(dir, "claude")).isFile();
     } catch {
       return false;
     }
   });
 }
-function readSettings2(path2) {
-  if (!existsSync49(path2)) return { settings: {}, exists: false };
+function readSettings2(path) {
+  if (!existsSync48(path)) return { settings: {}, exists: false };
   try {
-    const parsed = JSON.parse(readFileSync52(path2, "utf8"));
+    const parsed = JSON.parse(readFileSync51(path, "utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
       throw new Error("not an object");
     envOf(parsed);
     return { settings: parsed, exists: true };
   } catch {
     throw new InvalidClaudeSettingsError(
-      `${path2} is not valid settings JSON \u2014 fix or move it, then retry`
+      `${path} is not valid settings JSON \u2014 fix or move it, then retry`
     );
   }
 }
 function existingBackup(settingsPath) {
-  const dir = dirname62(settingsPath);
+  const dir = dirname61(settingsPath);
   const prefix = `${basename32(settingsPath)}${BACKUP_INFIX}`;
   try {
     const found = readdirSync18(dir).find((name) => name.startsWith(prefix));
-    return found ? join82(dir, found) : null;
+    return found ? join81(dir, found) : null;
   } catch {
     return null;
   }
 }
-function writeSettings(path2, settings, exists) {
-  mkdirSync45(dirname62(path2), { recursive: true });
+function writeSettings(path, settings, exists) {
+  mkdirSync44(dirname61(path), { recursive: true });
   let backup = null;
   if (exists) {
-    backup = existingBackup(path2);
+    backup = existingBackup(path);
     if (!backup) {
       const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/gu, "").replace(/\.\d+Z$/u, "Z");
-      backup = `${path2}${BACKUP_INFIX}${stamp}`;
-      copyFileSync3(path2, backup);
+      backup = `${path}${BACKUP_INFIX}${stamp}`;
+      copyFileSync3(path, backup);
     }
   }
-  const temporary = join82(dirname62(path2), `.${basename32(path2)}.tmux-ide-${process.pid}.tmp`);
+  const temporary = join81(dirname61(path), `.${basename32(path)}.tmux-ide-${process.pid}.tmp`);
   try {
-    writeFileSync37(temporary, `${JSON.stringify(settings, null, 2)}
+    writeFileSync36(temporary, `${JSON.stringify(settings, null, 2)}
 `, { mode: 384 });
-    if (exists) chmodSync10(temporary, statSync37(path2).mode & 511);
-    renameSync28(temporary, path2);
+    if (exists) chmodSync10(temporary, statSync37(path).mode & 511);
+    renameSync27(temporary, path);
   } catch (error) {
     try {
       unlinkSync13(temporary);
@@ -127039,7 +125901,7 @@ function writeSettings(path2, settings, exists) {
   return backup;
 }
 function detected(paths, onPath2) {
-  return existsSync49(paths.claudeDir) || onPath2();
+  return existsSync48(paths.claudeDir) || onPath2();
 }
 function guarded(paths) {
   if (!paths && resolveRuntimeNamespace().development)
@@ -127165,7 +126027,7 @@ __export(worktree_exports, {
   worktreeSessionName: () => worktreeSessionName
 });
 import { execFileSync as execFileSync33 } from "node:child_process";
-import { basename as basename33, dirname as dirname63, isAbsolute as isAbsolute42, join as join83, resolve as resolve46 } from "node:path";
+import { basename as basename33, dirname as dirname62, isAbsolute as isAbsolute42, join as join82, resolve as resolve46 } from "node:path";
 function sanitizeForTmux(part) {
   return part.replace(/[.:/\s]+/g, "-");
 }
@@ -127174,11 +126036,11 @@ function worktreeSessionName(project, branch) {
 }
 function defaultWorktreeBaseDir(repoDir) {
   const abs = resolve46(repoDir);
-  return join83(dirname63(abs), `${basename33(abs)}-worktrees`);
+  return join82(dirname62(abs), `${basename33(abs)}-worktrees`);
 }
 function worktreePath(repoDir, branch, configuredDir) {
   const base2 = configuredDir && configuredDir.length > 0 ? isAbsolute42(configuredDir) ? configuredDir : resolve46(repoDir, configuredDir) : defaultWorktreeBaseDir(repoDir);
-  return join83(base2, branch);
+  return join82(base2, branch);
 }
 function parseWorktreeList(porcelain) {
   const entries = [];
@@ -127343,8 +126205,8 @@ var init_update_daemon_outcome = __esm({
 });
 
 // packages/daemon/src/lib/managed-installer-update.ts
-import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync53, realpathSync as realpathSync42, rmSync as rmSync12 } from "node:fs";
-import { dirname as dirname64, join as join84 } from "node:path";
+import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync52, realpathSync as realpathSync41, rmSync as rmSync12 } from "node:fs";
+import { dirname as dirname63, join as join83 } from "node:path";
 import { tmpdir as tmpdir3 } from "node:os";
 import { execFileSync as execFileSync34 } from "node:child_process";
 function managedInstallerPrefix(cliPath) {
@@ -127353,16 +126215,16 @@ function managedInstallerPrefix(cliPath) {
   );
   if (!match) return null;
   const prefix = match[1] || "/";
-  const root = join84(prefix, "share/tmux-ide");
-  const release = join84(root, "releases", match[2]);
+  const root = join83(prefix, "share/tmux-ide");
+  const release = join83(root, "releases", match[2]);
   try {
-    if (realpathSync42(join84(root, "current")) !== release) return null;
-    if (realpathSync42(release) !== release) return null;
-    if (readFileSync53(join84(root, "installer-v1"), "utf8") !== "1\n") return null;
-    if (readFileSync53(join84(release, ".installer-release-v1"), "utf8") !== "1\n") return null;
-    if (!readFileSync53(join84(prefix, "bin/tmux-ide"), "utf8").split("\n").includes("# tmux-ide universal installer v1"))
+    if (realpathSync41(join83(root, "current")) !== release) return null;
+    if (realpathSync41(release) !== release) return null;
+    if (readFileSync52(join83(root, "installer-v1"), "utf8") !== "1\n") return null;
+    if (readFileSync52(join83(release, ".installer-release-v1"), "utf8") !== "1\n") return null;
+    if (!readFileSync52(join83(prefix, "bin/tmux-ide"), "utf8").split("\n").includes("# tmux-ide universal installer v1"))
       return null;
-    if (JSON.parse(readFileSync53(join84(dirname64(cliPath), "package.json"), "utf8")).name !== "tmux-ide")
+    if (JSON.parse(readFileSync52(join83(dirname63(cliPath), "package.json"), "utf8")).name !== "tmux-ide")
       return null;
     return prefix;
   } catch {
@@ -127370,8 +126232,8 @@ function managedInstallerPrefix(cliPath) {
   }
 }
 function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSync34) {
-  const temporary = mkdtempSync3(join84(tmpdir3(), "tmux-ide-update-"));
-  const script = join84(temporary, "install.sh");
+  const temporary = mkdtempSync3(join83(tmpdir3(), "tmux-ide-update-"));
+  const script = join83(temporary, "install.sh");
   try {
     execute2(
       "curl",
@@ -127394,7 +126256,7 @@ function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSy
       ],
       { stdio: ["ignore", 2, 2] }
     );
-    if (!readFileSync53(script, "utf8").startsWith("#!/bin/sh\n"))
+    if (!readFileSync52(script, "utf8").startsWith("#!/bin/sh\n"))
       throw new Error("Installer download was not a shell script; installation unchanged");
     execute2("/bin/sh", ["-n", script], { stdio: ["ignore", 2, 2] });
     execute2("/bin/sh", [script, "--prefix", prefix, "--version", channel], {
@@ -127413,55 +126275,55 @@ var init_managed_installer_update = __esm({
 });
 
 // packages/daemon/src/lib/install-origin.ts
-import { existsSync as existsSync50, readFileSync as readFileSync54, realpathSync as realpathSync43 } from "node:fs";
-import { dirname as dirname65, join as join85 } from "node:path";
+import { existsSync as existsSync49, readFileSync as readFileSync53, realpathSync as realpathSync42 } from "node:fs";
+import { dirname as dirname64, join as join84 } from "node:path";
 import { fileURLToPath as fileURLToPath15 } from "node:url";
-function detectPackageManager(path2) {
-  if (/\/share\/tmux-ide\/releases\/install-[^/]+\/npm\/lib\/node_modules\/tmux-ide\/bin$/.test(path2))
+function detectPackageManager(path) {
+  if (/\/share\/tmux-ide\/releases\/install-[^/]+\/npm\/lib\/node_modules\/tmux-ide\/bin$/.test(path))
     return "installer";
-  if (/\/(?:Cellar|Caskroom)\//.test(path2)) return "homebrew";
-  if (/\/_npx\//.test(path2)) return "npx";
-  if (/\/(?:\.yarn|yarn)\//.test(path2)) return "yarn";
-  if (/\/(?:\.bun|bun)\/install\/global\//.test(path2)) return "bun";
-  if (/\/pnpm\/global\/[^/]+\//.test(path2)) return "pnpm";
-  if (/\/lib\/node_modules\/tmux-ide(?:\/|$)/.test(path2)) return "npm";
+  if (/\/(?:Cellar|Caskroom)\//.test(path)) return "homebrew";
+  if (/\/_npx\//.test(path)) return "npx";
+  if (/\/(?:\.yarn|yarn)\//.test(path)) return "yarn";
+  if (/\/(?:\.bun|bun)\/install\/global\//.test(path)) return "bun";
+  if (/\/pnpm\/global\/[^/]+\//.test(path)) return "pnpm";
+  if (/\/lib\/node_modules\/tmux-ide(?:\/|$)/.test(path)) return "npm";
   return "unknown";
 }
 function findGitCheckoutRoot(startDir) {
   let dir = startDir;
   for (; ; ) {
     if (dir.endsWith("/node_modules")) return null;
-    if (existsSync50(join85(dir, ".git"))) {
+    if (existsSync49(join84(dir, ".git"))) {
       try {
-        if (JSON.parse(readFileSync54(join85(dir, "package.json"), "utf8")).name === "tmux-ide")
+        if (JSON.parse(readFileSync53(join84(dir, "package.json"), "utf8")).name === "tmux-ide")
           return dir;
       } catch {
       }
       return null;
     }
-    const parent = dirname65(dir);
+    const parent = dirname64(dir);
     if (parent === dir) return null;
     dir = parent;
   }
 }
-function installOrigin(cliDir = dirname65(fileURLToPath15(import.meta.url))) {
-  let path2;
+function installOrigin(cliDir = dirname64(fileURLToPath15(import.meta.url))) {
+  let path;
   try {
-    path2 = realpathSync43(cliDir);
+    path = realpathSync42(cliDir);
   } catch {
     return { origin: "unknown", path: cliDir, gitRoot: null };
   }
-  let detected2 = detectPackageManager(path2);
+  let detected2 = detectPackageManager(path);
   if (detected2 === "npm" || detected2 === "pnpm" || detected2 === "bun") {
     try {
-      if (JSON.parse(readFileSync54(join85(path2, "../package.json"), "utf8")).name !== "tmux-ide")
+      if (JSON.parse(readFileSync53(join84(path, "../package.json"), "utf8")).name !== "tmux-ide")
         detected2 = "unknown";
     } catch {
       detected2 = "unknown";
     }
   }
-  const gitRoot2 = detected2 === "unknown" ? findGitCheckoutRoot(path2) : null;
-  return { origin: gitRoot2 ? "dev" : detected2, path: path2, gitRoot: gitRoot2 };
+  const gitRoot2 = detected2 === "unknown" ? findGitCheckoutRoot(path) : null;
+  return { origin: gitRoot2 ? "dev" : detected2, path, gitRoot: gitRoot2 };
 }
 var init_install_origin = __esm({
   "packages/daemon/src/lib/install-origin.ts"() {
@@ -127479,8 +126341,8 @@ __export(update_exports, {
   renderPlan: () => renderPlan2,
   runUpdate: () => runUpdate
 });
-import { realpathSync as realpathSync44 } from "node:fs";
-import { dirname as dirname66, join as join86 } from "node:path";
+import { realpathSync as realpathSync43 } from "node:fs";
+import { dirname as dirname65, join as join85 } from "node:path";
 import { execFileSync as execFileSync35 } from "node:child_process";
 function planUpdate(input) {
   const current = input.currentVersion ?? getCurrentVersion();
@@ -127583,7 +126445,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
         plan.executable === "bun" ? ["pm", "bin", "-g"] : ["root", "-g"]
       ).trim();
       if (!root.startsWith("/")) throw new Error("invalid manager path");
-      const target2 = plan.executable === "bun" ? dirname66(realpathSync44(join86(root, "tmux-ide"))) : realpathSync44(join86(root, "tmux-ide", "bin"));
+      const target2 = plan.executable === "bun" ? dirname65(realpathSync43(join85(root, "tmux-ide"))) : realpathSync43(join85(root, "tmux-ide", "bin"));
       if (target2 !== source.path) throw new Error("different installation");
     } catch {
       plan = {
@@ -127772,7 +126634,7 @@ __export(chat_viewer_exports, {
 import { randomBytes as randomBytes16 } from "node:crypto";
 import { connect as connect6 } from "node:net";
 import { createInterface as createInterface4 } from "node:readline";
-import { z as z161 } from "zod";
+import { z as z160 } from "zod";
 function unsavedLine(problem) {
   const why = {
     disk_full: " The disk is full. Free some space and saving continues by itself.",
@@ -128019,32 +126881,32 @@ var init_chat_viewer = __esm({
     DEFAULT_RECONNECT_MS = 1e3;
     isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
     savingProblemSchema = ChatSavingProblemSchemaZ.catch("other").nullable();
-    daemonFrameSchema = z161.discriminatedUnion("type", [
-      z161.object({
-        type: z161.literal("welcome"),
-        initial: z161.custom(isRecord3),
+    daemonFrameSchema = z160.discriminatedUnion("type", [
+      z160.object({
+        type: z160.literal("welcome"),
+        initial: z160.custom(isRecord3),
         // An older daemon doesn't say.
         saving: savingProblemSchema.default(null)
       }),
-      z161.object({
-        type: z161.literal("refused"),
-        code: z161.custom((value) => typeof value === "string")
+      z160.object({
+        type: z160.literal("refused"),
+        code: z160.custom((value) => typeof value === "string")
       }),
-      z161.object({ type: z161.literal("saving"), problem: savingProblemSchema }),
-      z161.object({ type: z161.literal("event"), event: z161.custom(isRecord3) }),
-      z161.object({
-        type: z161.literal("prompt.result"),
-        clientMsgId: z161.string(),
-        result: z161.custom(isRecord3),
-        steered: z161.boolean()
+      z160.object({ type: z160.literal("saving"), problem: savingProblemSchema }),
+      z160.object({ type: z160.literal("event"), event: z160.custom(isRecord3) }),
+      z160.object({
+        type: z160.literal("prompt.result"),
+        clientMsgId: z160.string(),
+        result: z160.custom(isRecord3),
+        steered: z160.boolean()
       }),
-      z161.object({
-        type: z161.literal("answer.result"),
-        key: z161.string(),
-        result: z161.custom(isRecord3)
+      z160.object({
+        type: z160.literal("answer.result"),
+        key: z160.string(),
+        result: z160.custom(isRecord3)
       }),
-      z161.object({ type: z161.literal("cancel.result"), result: z161.custom(isRecord3) }),
-      z161.object({ type: z161.literal("resume.result"), result: z161.custom(isRecord3) })
+      z160.object({ type: z160.literal("cancel.result"), result: z160.custom(isRecord3) }),
+      z160.object({ type: z160.literal("resume.result"), result: z160.custom(isRecord3) })
     ]);
     PROMPT_REFUSALS = {
       empty: "the message is empty",
@@ -128177,18 +127039,18 @@ var init_chat_viewer = __esm({
 
 // packages/daemon/src/lib/local-access-token.ts
 import { randomBytes as randomBytes17 } from "node:crypto";
-import { closeSync as closeSync20, constants as constants29, fchmodSync as fchmodSync2, mkdirSync as mkdirSync46, openSync as openSync20, writeSync as writeSync6 } from "node:fs";
-import { dirname as dirname67, join as join87 } from "node:path";
+import { closeSync as closeSync20, constants as constants29, fchmodSync as fchmodSync2, mkdirSync as mkdirSync45, openSync as openSync20, writeSync as writeSync6 } from "node:fs";
+import { dirname as dirname66, join as join86 } from "node:path";
 function generateAccessToken() {
   return randomBytes17(32).toString("base64url");
 }
 function accessTokenPath(name) {
-  return runtimeOwnedPath(join87(stateHome(), name));
+  return runtimeOwnedPath(join86(stateHome(), name));
 }
-function writeAccessTokenFile(path2, token2) {
-  mkdirSync46(dirname67(path2), { recursive: true, mode: 448 });
+function writeAccessTokenFile(path, token2) {
+  mkdirSync45(dirname66(path), { recursive: true, mode: 448 });
   const fd = openSync20(
-    path2,
+    path,
     constants29.O_WRONLY | constants29.O_CREAT | constants29.O_TRUNC | constants29.O_NOFOLLOW,
     384
   );
@@ -128276,10 +127138,10 @@ async function startCommandCenter(options = {}) {
   const app = createCommandCenterApp(access, options);
   const listener = getRequestListener(app.fetch);
   const server = createServer6(listener);
-  return new Promise((resolve48, reject4) => {
-    server.once("error", reject4);
+  return new Promise((resolve48, reject) => {
+    server.once("error", reject);
     server.listen(port, access.hostname, () => {
-      server.off("error", reject4);
+      server.off("error", reject);
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : port;
       for (const line of commandCenterStartupLines(access, boundPort)) log(line);
@@ -128323,156 +127185,6 @@ var init_command_center = __esm({
   }
 });
 
-// packages/daemon/src/server/deprecated-server-args.ts
-var deprecated_server_args_exports = {};
-__export(deprecated_server_args_exports, {
-  ALLOW_DEPRECATED_FLAG: () => ALLOW_DEPRECATED_FLAG,
-  deprecatedServerArgv: () => deprecatedServerArgv,
-  deprecatedServerOptions: () => deprecatedServerOptions
-});
-function deprecatedServerOptions(values2) {
-  return {
-    allowDeprecated: values2["allow-deprecated"] === true,
-    ...values2.port ? { port: Number.parseInt(values2.port, 10) } : {}
-  };
-}
-function deprecatedServerArgv(values2) {
-  const options = deprecatedServerOptions(values2);
-  return [
-    ...options.allowDeprecated ? [ALLOW_DEPRECATED_FLAG] : [],
-    ...options.port !== void 0 ? ["--port", String(options.port)] : []
-  ];
-}
-var ALLOW_DEPRECATED_FLAG;
-var init_deprecated_server_args = __esm({
-  "packages/daemon/src/server/deprecated-server-args.ts"() {
-    "use strict";
-    ALLOW_DEPRECATED_FLAG = "--allow-deprecated";
-  }
-});
-
-// packages/daemon/src/server/index.ts
-var server_exports3 = {};
-__export(server_exports3, {
-  ALLOW_DEPRECATED_FLAG: () => ALLOW_DEPRECATED_FLAG,
-  DeprecatedServerRefusedError: () => DeprecatedServerRefusedError,
-  SERVER_BIND_HOST: () => SERVER_BIND_HOST,
-  createApp: () => createApp2,
-  deprecatedServerArgv: () => deprecatedServerArgv,
-  deprecatedServerOptions: () => deprecatedServerOptions,
-  resolvePort: () => resolvePort,
-  start: () => start2,
-  startDeprecatedServer: () => startDeprecatedServer
-});
-import { createServer as createServer7 } from "node:http";
-import { Hono as Hono4 } from "hono";
-import { getRequestListener as getRequestListener2 } from "@hono/node-server";
-import { WebSocketServer as WebSocketServer8 } from "ws";
-function resolvePort(port) {
-  const raw = port ?? Number.parseInt(process.env.TMUX_IDE_PORT ?? String(DEFAULT_PORT), 10);
-  if (!Number.isInteger(raw) || raw <= 0) {
-    throw new Error(`Invalid server port: ${String(port ?? process.env.TMUX_IDE_PORT)}`);
-  }
-  return raw;
-}
-function createApp2() {
-  const app = new Hono4();
-  app.get("/", (c) => c.text("tmux-ide server"));
-  app.get("/health", (c) => c.json({ ok: true }));
-  return app;
-}
-async function startDeprecatedServer(options) {
-  if (!options.allowDeprecated) throw new DeprecatedServerRefusedError();
-  const log = options.log ?? ((line) => console.log(line));
-  const token2 = generateAccessToken();
-  const tokenFile = options.tokenFile ?? accessTokenPath(SERVER_TOKEN_FILE);
-  writeAccessTokenFile(tokenFile, token2);
-  const running2 = await start2(options.port, { token: token2 });
-  log(`Access token written to ${tokenFile} (readable only by you).`);
-  log('Send it as "Authorization: Bearer <token>" on every /ws/pty upgrade.');
-  return { ...running2, tokenFile };
-}
-function bearerToken3(req) {
-  const authorizations = rawHeaderValues(req, "authorization");
-  if (authorizations.length > 1) return null;
-  const header = authorizations[0];
-  return header?.startsWith("Bearer ") ? header.slice("Bearer ".length) : null;
-}
-async function start2(port, options) {
-  if (!options.token) throw new TypeError("The deprecated server requires an access token");
-  const resolvedPort = resolvePort(port);
-  const app = createApp2();
-  const server = createServer7(getRequestListener2(app.fetch));
-  const ptyWss = new WebSocketServer8({ noServer: true });
-  server.on("upgrade", (req, socket, head4) => {
-    socket.on("error", () => socket.destroy());
-    const match = (req.url ?? "").split("?", 1)[0].match(/^\/ws\/pty\/([^/]+)$/);
-    if (!match) {
-      socket.destroy();
-      return;
-    }
-    if (classifyIncomingBrowserRequest(req, SERVER_BIND_HOST) !== "not-browser") {
-      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-      return;
-    }
-    if (!secretMatches(bearerToken3(req), options.token)) {
-      socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-      return;
-    }
-    const id2 = terminalIdFromUrl(match[1] ?? "");
-    if (id2 === null) {
-      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-      return;
-    }
-    acceptUpgrade(ptyWss, req, socket, head4, (ws) => {
-      handlePtyWebSocket(ws, id2);
-    });
-  });
-  await new Promise((resolve48, reject4) => {
-    server.once("error", reject4);
-    server.listen(resolvedPort, SERVER_BIND_HOST, () => {
-      server.off("error", reject4);
-      resolve48();
-    });
-  });
-  console.warn(
-    "[tmux-ide] `tmux-ide server` is deprecated; use `tmux-ide --headless` for the supported daemon."
-  );
-  console.log(`tmux-ide server listening on http://${SERVER_BIND_HOST}:${resolvedPort}`);
-  return {
-    port: resolvedPort,
-    server,
-    close: () => new Promise((resolve48, reject4) => {
-      shutdownPtyBridges();
-      ptyWss.close();
-      server.close((err) => err ? reject4(err) : resolve48());
-    })
-  };
-}
-var DEFAULT_PORT, SERVER_BIND_HOST, SERVER_TOKEN_FILE, DeprecatedServerRefusedError;
-var init_server3 = __esm({
-  "packages/daemon/src/server/index.ts"() {
-    "use strict";
-    init_browser_origin_policy();
-    init_local_access_token();
-    init_ws_route();
-    init_deprecated_server_args();
-    init_accept_upgrade();
-    init_deprecated_server_args();
-    DEFAULT_PORT = 6070;
-    SERVER_BIND_HOST = "127.0.0.1";
-    SERVER_TOKEN_FILE = "server-token";
-    DeprecatedServerRefusedError = class extends Error {
-      constructor() {
-        super(
-          `\`tmux-ide server\` is deprecated and starts only with ${ALLOW_DEPRECATED_FLAG}. Use \`tmux-ide --headless\` for the supported daemon.`
-        );
-        this.name = "DeprecatedServerRefusedError";
-      }
-    };
-  }
-});
-
 // packages/daemon/src/lib/require-supported-node.ts
 init_node_requirement();
 var message = unsupportedNodeMessage(process.versions);
@@ -128485,9 +127197,9 @@ if (message !== null) {
 init_src();
 init_tmux_client_execution();
 import { parseArgs as parseArgs4 } from "node:util";
-import { resolve as resolve47, dirname as dirname68, join as join88 } from "node:path";
+import { resolve as resolve47, dirname as dirname67, join as join87 } from "node:path";
 import { execFileSync as execFileSync36 } from "node:child_process";
-import { appendFileSync as appendFileSync3, existsSync as existsSync51, mkdirSync as mkdirSync47, writeFileSync as writeFileSync38 } from "node:fs";
+import { appendFileSync as appendFileSync3, existsSync as existsSync50, mkdirSync as mkdirSync46, writeFileSync as writeFileSync37 } from "node:fs";
 import { fileURLToPath as fileURLToPath16 } from "node:url";
 
 // packages/daemon/src/tui/team/entry.ts
@@ -128512,7 +127224,7 @@ if (process.argv[2] === "__plugin-host") {
   await new Promise(() => {
   });
 }
-var __dirname4 = dirname68(fileURLToPath16(import.meta.url));
+var __dirname4 = dirname67(fileURLToPath16(import.meta.url));
 var selfPath = fileURLToPath16(import.meta.url);
 var nodeCliPath = selfPath.endsWith(".js") ? selfPath : resolve47(__dirname4, "cli.js");
 var { positionals, values } = parseArgs4({
@@ -128550,7 +127262,7 @@ var { positionals, values } = parseArgs4({
     port: { type: "string" },
     // command-center: the bind host (loopback only)
     host: { type: "string" },
-    // server: the deprecated PTY server starts only with this flag
+    // server: gone, but a script that still passes this flag gets the reason
     "allow-deprecated": { type: "boolean" },
     // setup command flags
     edit: { type: "boolean" },
@@ -128819,7 +127531,6 @@ ${bold3("Pane Messaging:")}
 ${bold3("Server:")}
   ${cyan2("tmux-ide serve")} [socket-path]         ${dim3("Foreground owner-only local NDJSON control socket")}
   ${cyan2("tmux-ide command-center")} [--port N] [--host H]  ${dim3("Command-center HTTP API; this machine only; token required")}
-  ${cyan2("tmux-ide server")} --allow-deprecated [--port N]  ${dim3("Deprecated loopback PTY server; token required")}
 
 ${bold3("Discover (in the TUI):")}
   ${dim3("Bare")} ${cyan2("tmux-ide")} ${dim3("with no project config opens the HOME cockpit \u2014 the fleet home screen.")}
@@ -128865,10 +127576,10 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   let automaticDiagnosticLog;
   if (surface === "app" && !process.env.TMUX_IDE_TUI_PERF_LOG && !process.env.TMUX_IDE_TUI_LOG) {
     try {
-      const logDirectory = join88(stateHome(), "logs");
-      mkdirSync47(logDirectory, { recursive: true, mode: 448 });
-      automaticDiagnosticLog = join88(logDirectory, "tui-latest.jsonl");
-      writeFileSync38(
+      const logDirectory = join87(stateHome(), "logs");
+      mkdirSync46(logDirectory, { recursive: true, mode: 448 });
+      automaticDiagnosticLog = join87(logDirectory, "tui-latest.jsonl");
+      writeFileSync37(
         automaticDiagnosticLog,
         `${JSON.stringify({
           phase: "launcher-start",
@@ -129207,7 +127918,7 @@ try {
         }
       }
       const targetDir = resolve47(startTargetDir || ".");
-      if (startTargetDir && !existsSync51(targetDir)) {
+      if (startTargetDir && !existsSync50(targetDir)) {
         throw new IdeError(
           `No workspace config found in ${targetDir}. Run "tmux-ide init" or "tmux-ide detect --write" to create one.`,
           { code: "CONFIG_NOT_FOUND", exitCode: 1 }
@@ -129540,8 +128251,8 @@ try {
       const messageStart = values.to ? 1 : 2;
       let message2 = positionals.slice(messageStart).join(" ");
       if (!message2 && !process.stdin.isTTY) {
-        const { readFileSync: readFileSync55 } = await import("node:fs");
-        message2 = readFileSync55(0, "utf-8").trim();
+        const { readFileSync: readFileSync54 } = await import("node:fs");
+        message2 = readFileSync54(0, "utf-8").trim();
       }
       await (await Promise.resolve().then(() => (init_send(), send_exports))).send(null, { json: json2, to: target2, message: message2, noEnter: values["no-enter"] });
       break;
@@ -129721,9 +128432,9 @@ try {
       break;
     }
     case "events": {
-      const { readFileSync: readFileSync55, existsSync: existsSync52, statSync: statSync38, openSync: openSync21, readSync: readSync9, closeSync: closeSync21 } = await import("node:fs");
+      const { readFileSync: readFileSync54, existsSync: existsSync51, statSync: statSync38, openSync: openSync21, readSync: readSync9, closeSync: closeSync21 } = await import("node:fs");
       const { eventsPath: eventsPath2, formatEventLine: formatEventLine2 } = await Promise.resolve().then(() => (init_events(), events_exports));
-      const path2 = eventsPath2();
+      const path = eventsPath2();
       const paintStatus = (status2, text2) => {
         if (noColor || status2 === null) return text2;
         const code2 = status2 === "blocked" ? "203" : status2 === "working" ? "221" : status2 === "done" ? "111" : status2 === "idle" ? "114" : "244";
@@ -129746,8 +128457,8 @@ try {
           socketPath: typeof socketFlag === "string" ? socketFlag : void 0
         }).catch(() => null);
         if (client) {
-          if (existsSync52(path2)) {
-            const backlog = readFileSync55(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
+          if (existsSync51(path)) {
+            const backlog = readFileSync54(path, "utf8").split("\n").filter((l) => l.trim().length > 0);
             for (const line of backlog.slice(-50)) printLine(line);
           }
           await client.subscribe((frame) => {
@@ -129761,19 +128472,19 @@ try {
           break;
         }
       }
-      if (!existsSync52(path2)) {
+      if (!existsSync51(path)) {
         console.log("no events yet \u2014 is a session adopted? (the chrome updater writes events)");
         break;
       }
-      const allLines = readFileSync55(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
+      const allLines = readFileSync54(path, "utf8").split("\n").filter((l) => l.trim().length > 0);
       for (const line of allLines.slice(-50)) printLine(line);
       if (!values.follow) break;
-      let offset2 = statSync38(path2).size;
+      let offset2 = statSync38(path).size;
       let leftover = "";
       const timer = setInterval(() => {
         let size2;
         try {
-          size2 = statSync38(path2).size;
+          size2 = statSync38(path).size;
         } catch {
           return;
         }
@@ -129782,7 +128493,7 @@ try {
           leftover = "";
         }
         if (size2 <= offset2) return;
-        const fd = openSync21(path2, "r");
+        const fd = openSync21(path, "r");
         try {
           const buf = Buffer.alloc(size2 - offset2);
           readSync9(fd, buf, 0, buf.length, offset2);
@@ -130490,11 +129201,11 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
       }
       if (values["tui-binary"] === true) {
         const { downloadTuiBinary: downloadTuiBinary2 } = await Promise.resolve().then(() => (init_tui_binary(), tui_binary_exports));
-        const { path: path2 } = await downloadTuiBinary2({ log: (m) => console.error(m) });
+        const { path } = await downloadTuiBinary2({ log: (m) => console.error(m) });
         if (json2) {
-          console.log(JSON.stringify({ ok: true, path: path2 }, null, 2));
+          console.log(JSON.stringify({ ok: true, path }, null, 2));
         } else {
-          console.log(`TUI binary ready: ${path2}`);
+          console.log(`TUI binary ready: ${path}`);
         }
         break;
       }
@@ -130528,7 +129239,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         paneWidgetIdForFile: paneWidgetIdForFile2
       } = await Promise.resolve().then(() => (init_pane_widget(), pane_widget_exports));
       const { publishWidgetAsset: publishWidgetAsset2, WidgetAssetStoreError: WidgetAssetStoreError2 } = await Promise.resolve().then(() => (init_widget_asset_store(), widget_asset_store_exports));
-      const { readFileSync: readFileSync55, watchFile, unwatchFile } = await import("node:fs");
+      const { readFileSync: readFileSync54, watchFile, unwatchFile } = await import("node:fs");
       const { basename: basename35 } = await import("node:path");
       const readStdin = async () => {
         const chunks = [];
@@ -130548,7 +129259,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         if (id2 === "markdown") {
           if (file) {
             const publish = () => {
-              const asset = publishWidgetAsset2(readFileSync55(file), {
+              const asset = publishWidgetAsset2(readFileSync54(file), {
                 media: "text/markdown",
                 name: basename35(file)
               });
@@ -130570,7 +129281,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
                 `"${basename35(file)}" is not a supported raster image.`
               );
             }
-            const asset = publishWidgetAsset2(readFileSync55(file), {
+            const asset = publishWidgetAsset2(readFileSync54(file), {
               media,
               name: basename35(file)
             });
@@ -130580,7 +129291,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
           watchedFile = file;
           refreshAnnouncement = publish;
         } else {
-          const source = file ? readFileSync55(file, "utf8") : await readStdin();
+          const source = file ? readFileSync54(file, "utf8") : await readStdin();
           announcement = buildCardAnnouncement2(JSON.parse(source));
         }
       } catch (error) {
@@ -130687,28 +129398,11 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
       }
       break;
     }
-    case "server": {
-      const { deprecatedServerArgv: deprecatedServerArgv2, deprecatedServerOptions: deprecatedServerOptions2 } = await Promise.resolve().then(() => (init_deprecated_server_args(), deprecated_server_args_exports));
-      if ("bun" in process.versions) {
-        const scriptPath = resolve47(__dirname4, "../packages/daemon/src/server/standalone.ts");
-        execFileSync36(
-          "node",
-          ["--experimental-strip-types", scriptPath, ...deprecatedServerArgv2(values)],
-          { stdio: "inherit" }
-        );
-      } else {
-        const { DeprecatedServerRefusedError: DeprecatedServerRefusedError2, startDeprecatedServer: startDeprecatedServer2 } = await Promise.resolve().then(() => (init_server3(), server_exports3));
-        try {
-          await startDeprecatedServer2(deprecatedServerOptions2(values));
-        } catch (error) {
-          if (error instanceof DeprecatedServerRefusedError2) {
-            throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });
-          }
-          throw error;
-        }
-      }
-      break;
-    }
+    case "server":
+      throw new IdeError("`tmux-ide server` was removed. Use `tmux-ide --headless` instead.", {
+        code: "USAGE",
+        exitCode: 1
+      });
     case "help":
       printHelp();
       break;

@@ -31,17 +31,23 @@ function tempHome(): string {
 }
 
 describe("bin/cli.ts entry points", () => {
-  it("refuses `server` without --allow-deprecated and writes nothing", () => {
-    const home = tempHome();
-    const result = spawnSync(
-      process.execPath,
-      ["--import", TSX_LOADER, CLI, "server", "--port", "0"],
-      { env: { ...process.env, TMUX_IDE_HOME: home }, encoding: "utf8", timeout: 60_000 },
-    );
-    expect(result.status).toBe(1);
-    expect(result.stderr + result.stdout).toContain("starts only with --allow-deprecated");
-    expect(() => statSync(join(home, "server-token"))).toThrow();
-  }, 90_000);
+  it.each([[], ["--allow-deprecated"]])(
+    "says that `server` was removed, given %j",
+    (...flags) => {
+      const home = tempHome();
+      const result = spawnSync(
+        process.execPath,
+        ["--import", TSX_LOADER, CLI, "server", "--port", "0", ...flags],
+        { env: { ...process.env, TMUX_IDE_HOME: home }, encoding: "utf8", timeout: 60_000 },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr + result.stdout).toContain(
+        "was removed. Use `tmux-ide --headless` instead",
+      );
+      expect(() => statSync(join(home, "server-token"))).toThrow();
+    },
+    90_000,
+  );
 
   it.each(["0.0.0.0", ""])(
     "refuses `command-center --host %j` and writes no token",

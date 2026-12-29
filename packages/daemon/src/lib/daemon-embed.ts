@@ -89,6 +89,7 @@ import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
 import type { DeviceAccess, DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { refuseUpgrade, refuseWebSocket } from "./refuse-upgrade.ts";
 import {
   admitDeviceUpgrades,
   answerUnclaimedUpgrades,
@@ -120,7 +121,6 @@ import {
   readPortProcessFactsAsync,
 } from "./daemon-session-monitor.ts";
 import { DaemonShutdownError, DaemonStartupError } from "./errors.ts";
-import { handlePtyWebSocket, shutdownPtyBridges } from "../server/ws-route.ts";
 import {
   broadcastInteractionReceipt,
   broadcastResourceChanged,
@@ -240,7 +240,7 @@ import {
   type CanonicalDaemonClaim,
   type CanonicalDaemonInfo,
 } from "./canonical-daemon.ts";
-import { acceptUpgrade, terminalIdFromUrl } from "./accept-upgrade.ts";
+import { acceptUpgrade } from "./accept-upgrade.ts";
 
 const requireFromHere = createRequire(import.meta.url);
 const DEFAULT_HOSTNAME = "127.0.0.1";
@@ -503,7 +503,7 @@ function canonicalDaemonPort(): number | null {
 }
 
 /**
- * The gate for the legacy `/ws/events` and `/ws/pty/:id` upgrades.
+ * The gate for the legacy `/ws/events` upgrade.
  *
  * A browser may connect only from the daemon's own served origin; any other
  * page is refused before the upgrade. Every caller, browser or not, must
@@ -536,14 +536,6 @@ export function decideLegacyUpgrade(
     : "credential-required";
 }
 
-function rejectUpgrade(socket: Socket, status: "400 Bad Request" | "403 Forbidden"): void {
-  try {
-    socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-  } catch {
-    socket.destroy();
-  }
-}
-
 function rejectUpgradeWithPolicy(
   wss: WebSocketServer,
   req: import("node:http").IncomingMessage,
@@ -551,7 +543,7 @@ function rejectUpgradeWithPolicy(
   head: Buffer,
 ): void {
   acceptUpgrade(wss, req, socket, head, (ws) => {
-    ws.close(1008, "Daemon credential required");
+    refuseWebSocket(ws, 1008, "Daemon credential required");
   });
 }
 
@@ -589,7 +581,6 @@ export function attachWebSockets(
     const { push } = eventsSocket(req);
     if (push.length > 0) headers.push(`${DAEMON_EVENTS_PUSH_HEADER}: ${push.join(",")}`);
   });
-  const ptyWss = new WebSocketServer({ noServer: true });
   const clients = new Set<WebSocket>();
 
   const track = (ws: WebSocket): void => {
@@ -608,7 +599,7 @@ export function attachWebSockets(
   ): boolean => {
     const decision = decideLegacyUpgrade(req, opts);
     if (decision === "forbidden") {
-      rejectUpgrade(socket, "403 Forbidden");
+      refuseUpgrade(socket, 403);
       return false;
     }
     if (decision === "credential-required" && !device) {
@@ -638,23 +629,6 @@ export function attachWebSockets(
       });
     },
   );
-  const stopPty = onUpgrade(
-    server,
-    "pty",
-    (pathname) => /^\/ws\/pty\/[^/]+$/u.test(pathname),
-    (req, socket, head, device) => {
-      if (!admitted(ptyWss, req, socket, head, device)) return;
-      const ptyMatch = (req.url ?? "/").split("?")[0]!.match(/^\/ws\/pty\/([^/]+)$/);
-      if (!ptyMatch) return;
-      const id = terminalIdFromUrl(ptyMatch[1]!);
-      if (id === null) return rejectUpgrade(socket, "400 Bad Request");
-      acceptUpgrade(ptyWss, req, socket, head, (ws) => {
-        track(ws);
-        handlePtyWebSocket(ws, id);
-      });
-    },
-  );
-
   return {
     closeClients: () => {
       for (const ws of clients) {
@@ -665,7 +639,6 @@ export function attachWebSockets(
     },
     closeServers: async () => {
       stopEvents();
-      stopPty();
       for (const ws of clients) {
         if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) {
           ws.terminate();
@@ -673,7 +646,7 @@ export function attachWebSockets(
       }
       const closeWss = (wss: WebSocketServer) =>
         Promise.race([new Promise<void>((resolve) => wss.close(() => resolve())), delay(100)]);
-      await Promise.all([closeWss(eventsWss), closeWss(ptyWss)]);
+      await closeWss(eventsWss);
     },
   };
 }
@@ -3032,7 +3005,6 @@ async function startEmbeddedDaemonGeneration(
               await capture("active-projects", () => stop.stop());
             }
             activeProjectStops.clear();
-            await capture("pty-bridges", () => shutdownPtyBridges());
             await capture("http-close-grace", () =>
               Promise.race([closePromise, delay(gracefulMs)]),
             );

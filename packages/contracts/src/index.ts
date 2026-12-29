@@ -28,7 +28,6 @@ export * from "./workspace-config.ts";
 export * from "./actions-contract.ts";
 export * from "./chat-actions.ts";
 export * from "./actions-errors.ts";
-export * from "./terminals.ts";
 export * from "./issue-error.ts";
 export * from "./terminal-attachments.ts";
 export * from "./pane-stream.ts";

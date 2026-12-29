@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { constants, inflateRawSync } from "node:zlib";
 import { PANE_STREAM_WEBSOCKET_SUBPROTOCOL } from "@tmux-ide/contracts";
@@ -15,7 +16,7 @@ describe("pane stream protocol upgrade", () => {
       server,
       coordinator as unknown as PaneStreamAdmissionCoordinator,
     );
-    const socket = { end: vi.fn(), destroy: vi.fn() };
+    const socket = Object.assign(new EventEmitter(), { end: vi.fn(), resume: vi.fn() });
     try {
       server.emit(
         "upgrade",

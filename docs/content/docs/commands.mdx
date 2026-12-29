@@ -925,18 +925,6 @@ The API is then at `http://127.0.0.1:4000` on that computer, with the same token
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide server --allow-deprecated [--port N]">
-The deprecated loopback PTY server; use `--headless` instead. Each start
-writes a new token to `~/.tmux-ide/server-token` (mode 0600), and every
-`/ws/pty` upgrade must send it as `Authorization: Bearer <token>`.
-
-| Flag                 | Description                      |
-| -------------------- | -------------------------------- |
-| `--allow-deprecated` | Required: it starts only with it |
-| `--port N`           | The port to listen on            |
-
-</CommandEntry>
-
 ## Global flags
 
 | Flag              | Description                                                    |
@@ -957,7 +945,8 @@ Versions `2.9.23` to `2.9.29` add no commands you run yourself; `2.9.30` adds
 Version `2.9.32` adds no commands, and `2.9.33` limits
 `tmux-ide command-center --host` to addresses of this machine. Versions
 `2.9.34` to `2.9.36` add no commands, and `2.9.37` adds `--socket-path` and
-`--socket-name` to `restore`. Version `2.9.38` adds no commands.
+`--socket-name` to `restore`. Version `2.9.38` adds no commands. The version
+after it removes `tmux-ide server`; use `tmux-ide --headless` instead.
 See the [release notes](/changelog).
 
 ## See also

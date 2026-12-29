@@ -100,8 +100,7 @@ export interface WidgetSpawnSpec {
 
 /**
  * Structured form of `resolveWidgetCommand` for direct PTY spawning. Callers
- * that own the cwd separately (e.g. the /ws/pty bridge accepting cwd in its
- * init frame) avoid the shell hop and get exec-style argv.
+ * that own the cwd separately avoid the shell hop and get exec-style argv.
  */
 export function resolveWidgetSpawn(type: string, opts: WidgetOptions): WidgetSpawnSpec {
   const entry = WIDGET_ENTRY_POINTS[type];
