@@ -118,9 +118,44 @@ fn rights_and_terminal_contents_stay_exact() {
     };
     assert!(wire::parse_live(&ready("interactive"), &options, &mut live, false).is_ok());
     assert!(wire::parse_live(&ready(LATER), &options, &mut live, false).is_err());
-    let contents = json!({"type":"terminal-delivery-envelope","pane":"pane.a","envelope":{}});
-    assert!(read(&contents).is_ok());
-    let mut extra = contents;
-    extra[LATER] = json!(1);
-    assert!(read(&extra).is_err());
+    let transaction = "b987f903-e864-43dd-8591-8d0a464ca6e8";
+    for contents in [
+        json!({"type":"terminal-delivery-envelope","pane":"pane.a","envelope":{}}),
+        json!({"type":"terminal-projection-envelope","pane":"pane.a","envelope":{}}),
+        json!({"type":"terminal-delivery-ready","pane":"pane.a","negotiation":{}}),
+        json!({"type":"terminal-delivery-chunk","pane":"pane.a","transactionId":transaction,
+            "index":0,"data":""}),
+    ] {
+        assert!(read(&contents).is_ok(), "{contents}");
+        let mut extra = contents;
+        extra[LATER] = json!(1);
+        assert!(read(&extra).is_err(), "{extra}");
+    }
+    let chunk = |header: &Value| {
+        let header = header.to_string().into_bytes();
+        let mut bytes = b"TDC1".to_vec();
+        bytes.extend(u32::try_from(header.len()).unwrap().to_be_bytes());
+        bytes.extend(header);
+        let (_, live) = stream();
+        wire::parse_binary_live(&bytes, &live)
+    };
+    let mut header = json!({"pane":"pane.a","transactionId":transaction,"index":0});
+    assert!(chunk(&header).is_ok());
+    header[LATER] = json!(1);
+    assert!(chunk(&header).is_err());
+}
+
+/// The ticket says which panes, with which rights: all of it must be known.
+#[test]
+fn a_ticket_with_a_field_of_a_later_daemon_is_refused() {
+    let mut ticket = json!({"protocolVersion":2,
+        "webSocketUrl":"ws://127.0.0.1:4111/v2/terminal/pane-streams/redeem",
+        "subprotocol":SUBPROTOCOL,"redemptionTicket":format!("ps2_{}", "a".repeat(43)),
+        "daemonInstanceId":"e01ce8ee-74d8-40d0-9a59-a096050a6ade",
+        "requestId":"b987f903-e864-43dd-8591-8d0a464ca6e8","expiresAt":9_999_999_999_999_u64,
+        "panes":["pane.a"],"effectiveViewerMode":"interactive"});
+    let read = |ticket: &Value| serde_json::from_value::<IssuedDescriptor>(ticket.clone());
+    assert!(read(&ticket).unwrap().validate().is_ok());
+    ticket[LATER] = json!(1);
+    assert!(read(&ticket).is_err());
 }

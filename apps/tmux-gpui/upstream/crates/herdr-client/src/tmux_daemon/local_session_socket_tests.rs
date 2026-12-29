@@ -7,7 +7,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-fn exercise(online_before: bool, lose_response: bool) {
+/// `before`: the state of a server that is there once creation was offered,
+/// beside an offline one.
+fn exercise(before: Option<&'static str>, lose_response: bool) {
     let sandbox = super::super::super::tests::Sandbox::new();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -61,7 +63,7 @@ fn exercise(online_before: bool, lose_response: bool) {
                 identity.to_string()
             } else if headers.starts_with("GET /api/v1/tmux-servers ") {
                 assert!(headers.contains("Bearer private-fixture-secret"));
-                serde_json::json!({"version":1,"servers":if server_online.load(Ordering::Acquire){vec![serde_json::json!({"state":"online","serverId":format!("tmux-server.{}","a".repeat(32)),"label":"fixture","generation":owner_id})]}else{vec![]}}).to_string()
+                serde_json::json!({"version":1,"servers":if server_online.load(Ordering::Acquire){vec![serde_json::json!({"state":before,"serverId":format!("tmux-server.{}","a".repeat(32)),"label":"fixture","generation":owner_id}),serde_json::json!({"state":"offline","serverId":format!("tmux-server.{}","b".repeat(32)),"label":"off","generation":null})]}else{vec![]}}).to_string()
             } else {
                 assert!(headers.starts_with("POST /api/v2/action/workspace.session.create "));
                 assert!(headers.contains("Bearer private-fixture-secret"));
@@ -103,11 +105,13 @@ fn exercise(online_before: bool, lose_response: bool) {
     let cancelled = AtomicBool::new(false);
     let proof = daemon.prove_local_session_create(&cancelled).unwrap();
     let duplicate = proof.clone();
-    online.store(online_before, Ordering::Release);
+    online.store(before.is_some(), Ordering::Release);
     let operation = Uuid::new_v4();
     let result = daemon.create_local_session(&proof, operation, "Fixture shell", &cancelled);
-    if online_before {
+    if before == Some("online") {
         assert!(matches!(result, Err(Error::ServerChanged)));
+    } else if before.is_some() {
+        assert!(matches!(result, Err(Error::ResourceFormat)));
     } else if lose_response {
         assert!(
             matches!(result,Err(Error::ActionUncertain{operation_id,..}) if operation_id==operation)
@@ -122,17 +126,22 @@ fn exercise(online_before: bool, lose_response: bool) {
     ));
     stop.store(true, Ordering::Release);
     server.join().unwrap();
-    assert_eq!(posts.lock().unwrap().len(), usize::from(!online_before));
+    assert_eq!(posts.lock().unwrap().len(), usize::from(before.is_none()));
 }
 #[test]
 fn one_post_and_validated_receipt() {
-    exercise(false, false);
+    exercise(None, false);
 }
 #[test]
 fn server_appearing_after_offer_prevents_post() {
-    exercise(true, false);
+    exercise(Some("online"), false);
+}
+/// #1190: a server this app can't read may be running.
+#[test]
+fn a_server_of_a_later_daemon_prevents_post() {
+    exercise(Some(crate::from_the_future::LATER), false);
 }
 #[test]
 fn lost_response_is_uncertain_and_cannot_be_replayed() {
-    exercise(false, true);
+    exercise(None, true);
 }

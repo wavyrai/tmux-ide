@@ -278,12 +278,13 @@ mod later {
             for list in [&mut later, &mut today] {
                 list["resources"][0]["nativeIdentity"] = proof.clone();
             }
+            let available = today["resources"][0]["attachability"]["status"] == "available";
             let opens = match adds.as_str() {
                 "kind" => true,
                 "status" | "unavailable reason" => false,
                 other => panic!("say here how the app reads a later {other}"),
             };
-            assert_eq!(with(today).native_identity.is_some(), opens, "{adds}");
+            assert_eq!(with(today).native_identity.is_some(), available, "{adds}");
             assert_eq!(with(later).native_identity.is_some(), opens, "{adds}");
         }
     }

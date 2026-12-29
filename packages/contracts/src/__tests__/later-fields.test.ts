@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { DaemonEventServerFrameSchemaZ } from "../daemon-events.ts";
 import { parseIgnoringLaterFields, readIgnoringLaterFields } from "../later-fields.ts";
+import { PaneStreamServerFrameSchemaZ } from "../pane-stream.ts";
 import {
   TmuxServerSessionsResourceSchemaZ,
   TmuxServersResourceSchemaZ,
@@ -57,6 +58,35 @@ describe("fields a later daemon added (#1190)", () => {
       expect(read({ ...now, later: 1 }).data).toEqual(read(now).data);
       expect(read(later).success).toBe(false);
     }
+  });
+
+  it("stay refused in who owns the input", () => {
+    const owners = { input: "app", focus: null, geometry: null };
+    const authority = {
+      generation: daemon.instanceId,
+      session: "alpha",
+      revision: 1,
+      nativeGeometryYieldUntilMs: 0,
+      owners,
+      clients: [],
+    };
+    const ready = {
+      type: "ready",
+      protocolVersion: 2,
+      daemonInstanceId: daemon.instanceId,
+      requestId: scope.generation,
+      panes: ["pane.one"],
+      effectiveViewerMode: "interactive",
+      authority,
+    };
+    const read = (value: unknown) => readIgnoringLaterFields(PaneStreamServerFrameSchemaZ, value);
+    expect(read(ready).error).toBeUndefined();
+    expect(read({ ...ready, later: 1 }).data).toEqual(read(ready).data);
+    for (const later of [
+      { ...authority, later: 1 },
+      { ...authority, owners: { ...owners, later: 1 } },
+    ])
+      expect(read({ ...ready, authority: later }).success).toBe(false);
   });
 
   it("are left out of the choice that knows most of the message", () => {

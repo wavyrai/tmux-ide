@@ -68,6 +68,40 @@
       }
     },
     {
+      "adds": "status",
+      "now": "available",
+      "frame": {
+        "activeResourceId": null,
+        "resources": [
+          {
+            "id": "pane.one",
+            "title": "Build",
+            "kind": "agent",
+            "active": false,
+            "attachability": {
+              "status": "from_the_future",
+              "semanticPaneId": "pane.one"
+            },
+            "interactionEndpoint": null,
+            "nativeIdentity": null,
+            "windowResourceId": "terminal-window.0123456789abcdef0123"
+          },
+          {
+            "id": "pane.two",
+            "title": "Build",
+            "kind": "agent",
+            "active": false,
+            "attachability": {
+              "status": "available",
+              "semanticPaneId": "pane.two"
+            },
+            "interactionEndpoint": null,
+            "nativeIdentity": null
+          }
+        ]
+      }
+    },
+    {
       "adds": "unavailable reason",
       "now": "missing-window-stamp",
       "frame": {

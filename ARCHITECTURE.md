@@ -170,7 +170,8 @@ the same version, so each side keeps to one rule:
   already installed refuse the whole message over it.
 - **The reader is lenient.** It ignores a field it does not know, and gives a
   value it does not know a sensible meaning, never more access than it says. A
-  row it cannot read is left out of the list and logged.
+  row it cannot read is left out of the list and logged, and such a list never
+  proves that no server runs.
 - **Exact on both sides** stay what a client sends, tickets, identity, sizes
   and limits, terminal contents, input rights, image data and answers to
   commands. Each of those places says why in the code.

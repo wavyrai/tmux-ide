@@ -12317,7 +12317,7 @@ function laterFields(issues2, base2) {
   const found = [];
   for (const issue of issues2) {
     const path2 = [...base2, ...issue.path];
-    if (path2.includes("daemon") || path2.includes("server")) return null;
+    if (path2.some((key2) => EXACT.has(key2))) return null;
     if (issue.code === "unrecognized_keys") {
       found.push(...issue.keys.map((key2) => ({ path: path2, key: key2 })));
       continue;
@@ -12329,9 +12329,11 @@ function laterFields(issues2, base2) {
   }
   return found;
 }
+var EXACT;
 var init_later_fields = __esm({
   "packages/contracts/src/later-fields.ts"() {
     "use strict";
+    EXACT = /* @__PURE__ */ (() => /* @__PURE__ */ new Set(["daemon", "server", "authority"]))();
   }
 });
 

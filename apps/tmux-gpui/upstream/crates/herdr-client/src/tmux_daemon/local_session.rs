@@ -1,8 +1,5 @@
 //! Single-use local default-server creation. A remote owner cannot mint this proof.
-use super::{
-    CreatedSession, Error, FleetCatalog, LocalDaemon, LocalOwnerStamp, ServerRegistration,
-    owner::Owner,
-};
+use super::{CreatedSession, Error, FleetCatalog, LocalDaemon, LocalOwnerStamp, owner::Owner};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -40,13 +37,7 @@ impl LocalDaemon {
     fn no_online_servers(&self, cancelled: &AtomicBool) -> Result<(), Error> {
         current(cancelled)?;
         self.verify_current()?;
-        if self
-            .list_servers()?
-            .iter()
-            .any(|s| matches!(s, ServerRegistration::Online { .. }))
-        {
-            return Err(Error::ServerChanged);
-        }
+        self.read_servers()?.none_online()?;
         current(cancelled)?;
         self.verify_current()
     }

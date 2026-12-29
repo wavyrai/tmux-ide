@@ -36,10 +36,13 @@ impl LocalDaemon {
     /// Fetch server generations only after private-record identity verification.
     /// Always asks the daemon, and remembers the answer for [`Self::known_servers`].
     pub fn list_servers(&self) -> Result<Vec<ServerRegistration>, Error> {
+        self.read_servers().map(|list| list.servers)
+    }
+    pub(super) fn read_servers(&self) -> Result<ServerList, Error> {
         let (epoch, started) = (known_epoch(), Instant::now());
-        let servers = parse(&self.get_resource("api/v1/tmux-servers")?)?;
-        remember(self.fingerprint, epoch, started, &servers);
-        Ok(servers)
+        let list = parse(&self.get_resource("api/v1/tmux-servers")?)?;
+        remember(self.fingerprint, epoch, started, &list.servers);
+        Ok(list)
     }
     /// The server list for a check that precedes a scoped request: the one
     /// this daemon generation last sent, if nothing has dropped it, else a new
@@ -149,12 +152,37 @@ pub(super) fn backdate(by: Duration) {
         *at -= by;
     }
 }
-pub(super) fn parse(bytes: &[u8]) -> Result<Vec<ServerRegistration>, Error> {
+/// The servers this app can read, and whether those are all there are.
+#[derive(Debug)]
+pub(super) struct ServerList {
+    pub servers: Vec<ServerRegistration>,
+    whole: bool,
+}
+impl ServerList {
+    /// For a first session, which only a machine without a running server
+    /// gets. A server this app can't read may be running: that refuses too,
+    /// as a list it can't read does (#1190).
+    pub(super) fn none_online(&self) -> Result<(), Error> {
+        let online =
+            |server: &ServerRegistration| matches!(server, ServerRegistration::Online { .. });
+        if self.servers.iter().any(online) {
+            return Err(Error::ServerChanged);
+        }
+        if !self.whole {
+            return Err(Error::ResourceFormat);
+        }
+        Ok(())
+    }
+}
+pub(super) fn parse(bytes: &[u8]) -> Result<ServerList, Error> {
     let resource: Resource = serde_json::from_slice(bytes).map_err(|_| Error::ResourceFormat)?;
     if resource.version != 1 {
         return Err(Error::ResourceFormat);
     }
-    parse_list(resource.servers)?.ok_or(Error::ResourceFormat)
+    let listed = resource.servers.len();
+    let servers = parse_list(resource.servers)?.ok_or(Error::ResourceFormat)?;
+    let whole = servers.len() == listed;
+    Ok(ServerList { servers, whole })
 }
 /// The servers of a read, or of a pushed catalog (card #979). `None`: there
 /// are servers, and this app can read none of them (#1190).

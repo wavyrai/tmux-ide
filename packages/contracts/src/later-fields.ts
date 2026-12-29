@@ -6,12 +6,15 @@ interface LaterField {
 }
 
 /**
+ * Stays exact: a field in what says which daemon or server this is may tell
+ * two of them apart, and one in `authority` may change who owns the input.
+ */
+const EXACT: ReadonlySet<PropertyKey> = new Set(["daemon", "server", "authority"]);
+
+/**
  * Reads what a daemon that may be newer sends (#1190): a field this version
  * does not know is left out, anything else is refused as before. Never for
  * what a client sends, where a field left out could change what is done.
- *
- * What says which daemon or server this is stays exact: a field there may tell
- * two of them apart.
  */
 export function readIgnoringLaterFields<T>(
   schema: z.ZodType<T>,
@@ -47,7 +50,7 @@ function laterFields(
   const found: LaterField[] = [];
   for (const issue of issues) {
     const path = [...base, ...issue.path];
-    if (path.includes("daemon") || path.includes("server")) return null;
+    if (path.some((key) => EXACT.has(key))) return null;
     if (issue.code === "unrecognized_keys") {
       found.push(...issue.keys.map((key) => ({ path, key })));
       continue;

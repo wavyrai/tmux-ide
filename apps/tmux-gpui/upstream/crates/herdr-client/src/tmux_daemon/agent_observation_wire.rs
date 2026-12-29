@@ -145,10 +145,12 @@ pub(super) enum Attachability {
         #[serde(rename = "semanticPaneId")]
         semantic_pane_id: String,
     },
-    /// Whatever the reason, and also a status a later daemon added: this app
-    /// can't tell that it may attach, so it doesn't.
-    #[serde(other)]
+    /// Whatever the reason.
     Unavailable,
+    /// A status a later daemon added: this app can't tell that it may attach,
+    /// so it doesn't.
+    #[serde(other)]
+    Unknown,
 }
 /// What proves which pane an agent is in. Exact (#1190): a field this app does
 /// not know may be what tells two panes apart. So such a proof reads as none,
@@ -240,6 +242,8 @@ impl Resource {
                         return Err(fail());
                     }
                 }
+                // Its other fields may mean something new with it.
+                Attachability::Unknown => {}
             }
             if r.window_resource_id
                 .as_ref()

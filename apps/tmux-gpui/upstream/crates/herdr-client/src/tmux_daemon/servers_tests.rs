@@ -1,5 +1,9 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+
+fn parse(bytes: &[u8]) -> Result<Vec<ServerRegistration>, Error> {
+    super::parse(bytes).map(|list| list.servers)
+}
 fn online() -> serde_json::Value {
     serde_json::json!({"state":"online","label":" primary ","serverId":"tmux-server.0123456789abcdef0123456789abcdef","generation":"d9c81ebd-5785-45a3-9206-a2aa497d68fc"})
 }
@@ -61,4 +65,23 @@ fn a_row_of_a_later_daemon_is_left_out_and_later_fields_are_ignored() {
             "{key}"
         );
     }
+}
+/// #1190: a list with a server this app can't read never says that none runs.
+#[test]
+fn only_a_list_read_whole_says_that_no_server_is_online() {
+    let offline = serde_json::json!({"state":"offline","serverId":format!("tmux-server.{}","b".repeat(32)),"label":"off","generation":null});
+    let mut later = offline.clone();
+    later["serverId"] = format!("tmux-server.{}", "c".repeat(32)).into();
+    later["state"] = crate::from_the_future::LATER.into();
+    let asked = |rows| super::parse(&resource(rows)).unwrap().none_online();
+    assert!(asked(vec![]).is_ok());
+    assert!(asked(vec![offline.clone()]).is_ok());
+    assert!(matches!(
+        asked(vec![offline, later.clone()]),
+        Err(Error::ResourceFormat)
+    ));
+    assert!(matches!(
+        asked(vec![later, online()]),
+        Err(Error::ServerChanged)
+    ));
 }
