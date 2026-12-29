@@ -14,10 +14,32 @@ import {
 
 const devicesByServer = new WeakMap<Server, DeviceAccess>();
 const declared = new WeakSet<object>();
+type Claims = (pathname: string) => boolean;
+const claimsByServer = new WeakMap<Server, Set<Claims>>();
 
 /** The devices this server's upgrades admit. Without this call it knows only its owner. */
 export function admitDeviceUpgrades(server: Server, devices: DeviceAccess): void {
   devicesByServer.set(server, devices);
+}
+
+const pathnameOf = (request: IncomingMessage): string => (request.url ?? "").split("?", 1)[0]!;
+
+function listen(
+  server: Server,
+  claims: Claims,
+  listener: (request: IncomingMessage, socket: Socket, head: Buffer) => void,
+): () => void {
+  const all = claimsByServer.get(server) ?? new Set();
+  claimsByServer.set(server, all);
+  // One entry per call, also when two callers pass the same function.
+  const entry: Claims = (pathname) => claims(pathname);
+  all.add(entry);
+  declared.add(listener);
+  server.on("upgrade", listener);
+  return () => {
+    all.delete(entry);
+    server.off("upgrade", listener);
+  };
 }
 
 function refuse(socket: Socket): void {
@@ -33,7 +55,7 @@ function refuse(socket: Socket): void {
 export function onUpgrade(
   server: Server,
   route: SocketRoute,
-  claims: (pathname: string) => boolean,
+  claims: Claims,
   handle: (
     request: IncomingMessage,
     socket: Socket,
@@ -42,7 +64,7 @@ export function onUpgrade(
   ) => void,
 ): () => void {
   const listener = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
-    if (!claims((request.url ?? "").split("?", 1)[0]!)) return;
+    if (!claims(pathnameOf(request))) return;
     const device =
       devicesByServer
         .get(server)
@@ -59,27 +81,31 @@ export function onUpgrade(
     }
     handle(request, socket, head, device);
   };
-  declared.add(listener);
-  server.on("upgrade", listener);
-  return () => {
-    server.off("upgrade", listener);
-  };
+  return listen(server, claims, listener);
 }
 
 /** A listener that only refuses paths nobody serves, and so needs no decision. */
-export function onUnservedUpgrade(
-  server: Server,
-  unserved: (pathname: string) => boolean,
-  answer: string,
-): () => void {
+export function onUnservedUpgrade(server: Server, unserved: Claims, answer: string): () => void {
   const listener = (request: IncomingMessage, socket: Socket): void => {
-    if (unserved((request.url ?? "").split("?", 1)[0]!)) socket.end(answer);
+    if (unserved(pathnameOf(request))) socket.end(answer);
+  };
+  return listen(server, unserved, listener);
+}
+
+/**
+ * Answer an upgrade that no route claims. Node leaves it open without an answer
+ * once a server has any upgrade listener, and some routes exist on macOS only.
+ */
+export function answerUnclaimedUpgrades(server: Server): void {
+  const listener = (request: IncomingMessage, socket: Socket): void => {
+    const pathname = pathnameOf(request);
+    for (const claims of claimsByServer.get(server) ?? []) if (claims(pathname)) return;
+    const { authorization } = request.headers;
+    if (devicesByServer.get(server)?.identify({ authorization, socket })) return refuse(socket);
+    socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
   };
   declared.add(listener);
   server.on("upgrade", listener);
-  return () => {
-    server.off("upgrade", listener);
-  };
 }
 
 /** Upgrade listeners added past {@link onUpgrade}. The tests expect none. */

@@ -19,6 +19,9 @@ starts. It also handles `/ws/events` and `/ws/pty/:id` itself.
 
 `websocket-heartbeat.ts` pings sockets and closes the ones that stop answering.
 
+A path that no route claims gets 404, or 403 for a paired device
+(`answerUnclaimedUpgrades`). The native surface route exists on macOS only.
+
 The pane-stream upgrade reads two optional headers, and repeats each in the 101
 answer when it takes effect:
 
