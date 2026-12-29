@@ -22,6 +22,8 @@ Daemon and CLI:
 - An action with an uncertain result no longer costs an app its connection (#1139).
 - Stopping, restarting and typing stay on the daemon's own tmux server, also when another one has a session of the same name (#1150).
 - Sending, reading, splitting, closing, zooming, swapping, renaming and chat no longer stop the whole daemon while tmux is slow (#1110, #1119, #1140). A send can answer `busy` or `outcome-unknown`.
+- Starting or restarting a project no longer holds up typing in other panes (#1181). That could take up to about three seconds.
+- Changing a project's configuration is no longer sometimes refused while another change is just finishing (#1209).
 - The bundled tmux is checked in full once per install, not at every start (#1123). In a test on one Mac, a start took 458 ms instead of 761 ms. `tmux-ide doctor` still reads every file.
 - The daemon says when its last tmux server ended and when one starts again (#1085, #1089, #1109, #1126).
 - `workspace.open` works when the daemon started before tmux, after a rename and after a split (#1149, #1179, #1206).

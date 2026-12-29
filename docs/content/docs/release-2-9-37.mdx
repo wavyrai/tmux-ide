@@ -76,6 +76,8 @@ it asks.
 
 - A slow tmux, or a slow hook in your tmux configuration, no longer stops the whole daemon
   when you type, read a pane, split, close, zoom, swap or rename, or when you use chat.
+- Starting or restarting a project no longer holds up what you type in other panes. That could
+  take up to about three seconds.
 - The daemon starts faster. It checks all files of its own tmux once after an install or
   update, no longer at every start. In a
   test on one Mac, a start took 0.46 s instead of 0.76 s.
@@ -111,6 +113,8 @@ it asks.
 
 ### Names, text and the terminal interface
 
+- Changing a project's configuration is no longer sometimes refused while another change is just
+  finishing.
 - A folder or name that ends in `;` works everywhere. Before, a pane could open in your home
   folder instead, and closing the session `api;` could close `api`.
 - The terminal interface opens sessions with a `:`, a quote or a backslash in their name, or
@@ -160,7 +164,9 @@ it asks.
 - `tmux-ide servers upgrade` can't move a window with a floating pane; close that pane first. It
   doesn't see background jobs, a loop typed at the prompt, or a script read from input, such as
   `bash < deploy.sh`.
-- Starting or restarting a project can hold up typing in other panes for about three seconds.
+- A link that shows a label instead of its address, such as "click here", can't be opened with a
+  click, and it is underlined only when the program asks for that. A web address you can read in
+  the text opens as before.
 - If you close the first pane of a project while its split stays, `workspace.open` still refuses
   that project. Open its session from the session list.
 - On a tmux server that already runs, a click on an ended session in the status bar can still
