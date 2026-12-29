@@ -1,6 +1,7 @@
 import { defineConfig } from "vitest/config";
 import solid from "vite-plugin-solid";
 import { fileURLToPath } from "node:url";
+import { CI_LIMITS } from "./test-support/ci-limits.ts";
 
 /**
  * Vitest config for the daemon package. Collection is a glob over every
@@ -21,6 +22,7 @@ export default defineConfig({
     alias: [{ find: /^ws$/, replacement: fileURLToPath(import.meta.resolve("ws")) }],
   },
   test: {
+    ...CI_LIMITS,
     css: true,
     environment: "node",
     // No test may reach a live tmux server: private socket directory + guard.
