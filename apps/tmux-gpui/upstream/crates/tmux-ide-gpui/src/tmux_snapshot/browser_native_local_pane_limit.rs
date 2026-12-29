@@ -150,6 +150,9 @@ impl Local {
             return None;
         };
         let status = match error {
+            // A session that was open may only share a window for a while
+            // (#1173): its recovery goes on, with its last picture on screen.
+            DaemonError::SharesWindows if self.reconnect_waits_for_shared() => return None,
             DaemonError::SharesWindows => {
                 return Some(self.home_with_notice(self.shared_windows_notice(target)));
             }
