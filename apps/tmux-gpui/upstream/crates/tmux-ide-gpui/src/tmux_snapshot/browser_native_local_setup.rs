@@ -70,6 +70,9 @@ impl Gate {
                         Ok(installation) if run => match installation.run(&stop) {
                             Ok(()) => None,
                             Err(LocalSetupError::Stopped) => Some(Phase::StoppedWaiting),
+                            // The service may well run: the answer is one this
+                            // app doesn't know.
+                            Err(LocalSetupError::Response) => Some(Phase::Unsupported),
                             Err(_) => Some(Phase::Failed),
                         },
                         Ok(_) => Some(Phase::Available),

@@ -20,7 +20,11 @@ import { acquirePrivateOperationLock } from "../private-operation-lock.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs")>();
-  return { ...original, writeFileSync: vi.fn(original.writeFileSync) };
+  return {
+    ...original,
+    lstatSync: vi.fn(original.lstatSync),
+    writeFileSync: vi.fn(original.writeFileSync),
+  };
 });
 
 const roots: string[] = [];
@@ -59,6 +63,23 @@ describe("private operation owner lock", () => {
     expect(peak).toBe(1);
     expect(readdirSync(root)).toEqual([]);
   });
+  it("waits for an owner file that is just being deleted", async () => {
+    const { lock, root } = fixture();
+    const release = await acquirePrivateOperationLock(lock, 1000);
+    const { lstatSync } = await vi.importActual<typeof import("node:fs")>("node:fs");
+    let seen = 0;
+    vi.mocked(fs.lstatSync).mockImplementation(((path: string) => {
+      const value = lstatSync(path);
+      if (!path.startsWith(join(lock, "owner-")) || seen++ > 0) return value;
+      // macOS can still show a file while its last link goes away.
+      release();
+      return Object.assign(value, { nlink: 0 });
+    }) as typeof fs.lstatSync);
+    (await acquirePrivateOperationLock(lock, 1000))();
+    expect(seen).toBeGreaterThan(0);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
   it("does not evict an old live owner", async () => {
     const { lock } = fixture();
     writeFileSync(lock, `${process.pid}\n`, { mode: 0o600 });

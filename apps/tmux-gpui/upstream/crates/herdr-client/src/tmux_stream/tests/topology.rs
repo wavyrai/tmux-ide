@@ -212,14 +212,8 @@ fn a_frame_that_disagrees_with_this_sides_set_ends_the_stream() {
     let full = topology(1, &over[1..], &[], &many_refs[1..]);
     assert!(wire::parse_live(&full.to_string(), &options, &mut live, true).is_ok());
     assert!(wire::parse_live(&delivery_ready("pane.n22"), &options, &mut live, true).is_ok());
-    // An unknown field or a missing one is not this frame.
+    // Without one of its fields it is not this frame.
     let (options, mut live) = opened(Some(true));
-    let mut extra = topology(1, &["pane.a"], &["pane.b"], &[]);
-    extra["more"] = true.into();
-    assert!(matches!(
-        wire::parse_live(&extra.to_string(), &options, &mut live, true),
-        Err(Error::Json(_))
-    ));
     let missing =
         json!({"type":"topology","topologyEpoch":1,"panes":["pane.a"],"removed":["pane.b"]});
     assert!(wire::parse_live(&missing.to_string(), &options, &mut live, true).is_err());

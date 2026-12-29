@@ -34,11 +34,9 @@ fn a_pane_fault_names_a_known_pane_its_reason_and_retry_time() {
         Err(Error::Identity)
     ));
     for bad in [
-        serde_json::json!({"type":"pane-fault","pane":"pane.one","reason":"other","retryInMs":0}),
         serde_json::json!({"type":"pane-fault","pane":"pane.one","reason":"backlog","retryInMs":-1}),
         serde_json::json!({"type":"pane-fault","pane":"pane.one","reason":"backlog","retryInMs":600001}),
         serde_json::json!({"type":"pane-fault","pane":"pane.one","reason":"backlog"}),
-        serde_json::json!({"type":"pane-fault","pane":"pane.one","reason":"backlog","retryInMs":0,"extra":1}),
         serde_json::json!({"type":"pane-fault","pane":"pane.one","reason":"backlog","why":"failed","retryInMs":0}),
         serde_json::json!({"type":"pane-fault","pane":"pane.one","reason":"held","retryInMs":0}),
     ] {

@@ -1,19 +1,17 @@
 /**
  * Handler: `project.restart`.
  *
- * Programmatic version of `tmux-ide restart`. Stops the session monitor +
- * kills the existing tmux session (when present), then re-launches with
- * `attach: false`. Always reports `restarted: true` on success — the call
+ * Runs `tmux-ide restart` beside the daemon. Always reports `restarted: true` on success — the call
  * is meaningful whether or not a session was previously running.
  */
 
-import { restartProject as restartDefault } from "../../../lib/project-start.ts";
+import { runProjectCommand } from "../../../lib/project-start.ts";
 import { ActionError } from "../errors.ts";
 import { type ActionInput, type ActionResult } from "../contract.ts";
 import { resolveProject, type ProjectResolverDeps } from "./_resolve-project.ts";
 
 export interface ProjectRestartDeps extends ProjectResolverDeps {
-  restart?: (dir: string, options: { json?: boolean; attach?: boolean }) => Promise<void>;
+  restart?: (dir: string) => Promise<void>;
 }
 
 export async function projectRestartHandler(
@@ -21,10 +19,10 @@ export async function projectRestartHandler(
   deps: ProjectRestartDeps = {},
 ): Promise<ActionResult<"project.restart">> {
   const project = resolveProject(input.name, deps);
-  const restart = deps.restart ?? restartDefault;
+  const restart = deps.restart ?? ((dir) => runProjectCommand(dir, "restart"));
 
   try {
-    await restart(project.dir, { json: false, attach: false });
+    await restart(project.dir);
   } catch (err) {
     throw new ActionError({
       code: "launch_failed",

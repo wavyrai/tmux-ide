@@ -69,6 +69,11 @@ export function resolveNativeAppearance(selected: string, system: SystemAppearan
     : light
       ? { canvas: 0xffffff, surface: 0xf9f9f9, active: 0xe8e8e8 }
       : { canvas: 0x181818, surface: 0x212121, active: 0x303030 };
+  // A preset may take colours 1 to 15 from the built-in dark or light theme.
+  // Typed here: the function calls itself, so its result can't be inferred.
+  const palette: readonly number[] = terminal
+    ? [colors.background, ...resolveNativeAppearance(terminal, terminal).theme.palette.slice(1)]
+    : createVisualTerminalPalette(colors);
   return {
     selected,
     system,
@@ -82,10 +87,7 @@ export function resolveNativeAppearance(selected: string, system: SystemAppearan
       active: chrome.active,
       muted: colors.muted,
       accent: colors.accent,
-      // A preset may take colours 1 to 15 from the built-in dark or light theme.
-      palette: terminal
-        ? [colors.background, ...resolveNativeAppearance(terminal, terminal).theme.palette.slice(1)]
-        : createVisualTerminalPalette(colors),
+      palette,
       // Only a preset that names its card border sends one (#746).
       ...(cardBorder ? { cardBorder: hex(cardBorder) } : {}),
       // Only a preset that names the app's own greys sends them (#1076).

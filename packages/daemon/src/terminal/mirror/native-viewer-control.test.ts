@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 const spawned = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", async (original) => ({
@@ -45,6 +48,7 @@ function fixture(options?: {
   configured?: boolean;
   session?: string;
   socketPath?: string;
+  executable?: string;
   late?: {
     ready: boolean;
     wake?: () => void;
@@ -77,6 +81,7 @@ function fixture(options?: {
   const channel = new MirrorControlChannel({
     session: options?.session ?? "test",
     ...(options?.socketPath ? { socketPath: options.socketPath } : {}),
+    ...(options?.executable ? { executable: options.executable } : {}),
     handlers: { onOutput: vi.fn(), onNotify: vi.fn(), onExit: vi.fn() },
     ...(options?.late
       ? {
@@ -126,15 +131,39 @@ describe("native viewer identity lifetime", () => {
     expect(args[args.indexOf("-S") + 1]).toBe("/s/a;");
     await f.channel.dispose();
   });
-  it("starts no control client when it is disposed while it looks for the session's id", async () => {
-    const f = fixture({ configured: false, session: "$x", socketPath: "/nowhere/s" });
-    spawned.spawn.mockReset();
-    const started = f.channel.start();
-    await f.channel.dispose();
-    await expect(started).rejects.toThrow();
-    await expect(f.channel.start()).rejects.toThrow("cannot restart");
-    expect(spawned.spawn).not.toHaveBeenCalled();
-  });
+  it("ends the search for the session's id when it is disposed, and starts no control client", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tmux-id-lookup-"));
+    try {
+      // Stands in for a tmux that has not answered yet. With the tmux on PATH,
+      // it depends on the machine's load whether the call gets to run at all.
+      const executable = join(dir, "tmux");
+      const pidFile = join(dir, "pid");
+      writeFileSync(executable, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 30\n`, {
+        mode: 0o755,
+      });
+      const f = fixture({
+        configured: false,
+        session: "$x",
+        socketPath: join(dir, "s"),
+        executable,
+      });
+      spawned.spawn.mockReset();
+      const started = f.channel.start();
+      const refused = expect(started).rejects.toThrow("cancelled");
+      const pid = () => (existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim() : "");
+      await vi.waitFor(() => expect(pid()).not.toBe(""), { timeout: 4_000 });
+      const disposedAt = performance.now();
+      await f.channel.dispose();
+      await refused;
+      // The lookup itself is ended, long before its own limit of 5 s.
+      expect(performance.now() - disposedAt).toBeLessThan(3_000);
+      expect(() => process.kill(Number(pid()), 0)).toThrow("ESRCH");
+      await expect(f.channel.start()).rejects.toThrow("cannot restart");
+      expect(spawned.spawn).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
   it("keeps stock transport unchanged without owner capability", async () => {
     const f = fixture({ configured: false });
     await start(f);

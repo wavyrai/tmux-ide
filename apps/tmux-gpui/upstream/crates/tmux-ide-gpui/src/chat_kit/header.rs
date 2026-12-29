@@ -97,6 +97,7 @@ pub(crate) fn meta_row(
         .overflow_hidden()
         .typeset(typography::SMALL)
         .text_color(theme.text_muted);
+    let inked = style::on_chip(theme);
     let row = match compact {
         false => row
             .debug_selector(|| "chat-meta-full".into())
@@ -109,9 +110,9 @@ pub(crate) fn meta_row(
                     style::chip(theme)
                         .id("chat-meta-menu")
                         .cursor_pointer()
-                        .child(mark::agent_mark(&vm.agent, 11., theme.text_muted))
+                        .child(mark::agent_mark(&vm.agent, 11., inked.text_muted))
                         .child(vm.agent.name.clone())
-                        .child(style::icon(glyph::ChevronDown, 11., theme.text_muted)),
+                        .child(style::icon(glyph::ChevronDown, 11., inked.text_muted)),
                 ))
                 .children(open.then(|| menu(vm, theme))),
         ),
@@ -128,10 +129,13 @@ const MACHINE_MIN: f32 = 34.;
 /// The agent, machine and login chips, in that order. The machine shows only
 /// for a remote chat or with more than one machine connected.
 fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
+    let inked = style::on_chip(theme);
     let mut chips = vec![
         style::chip(theme)
-            .child(mark::agent_mark(&vm.agent, 11., theme.text_muted))
+            .debug_selector(|| "chat-agent".into())
+            .child(mark::agent_mark(&vm.agent, 11., inked.text_muted))
             .child(vm.agent.name.clone())
+            .children(ink_probe(|| "chat-chip".into()))
             .into_any_element(),
     ];
     if vm.shows_machine() {
@@ -147,7 +151,7 @@ fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
                 .child(style::icon(
                     Icon::asset(MACHINE_ICON),
                     12.,
-                    theme.text_muted,
+                    inked.text_muted,
                 ))
                 .child(
                     div()
@@ -167,7 +171,7 @@ fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
                 .child(style::icon(
                     Icon::asset("icons/lock.svg"),
                     12.,
-                    theme.text_muted,
+                    inked.text_muted,
                 ))
                 .child(login.clone())
                 .into_any_element(),

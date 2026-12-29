@@ -1,4 +1,5 @@
 import type { NativeGridCapture, NativeHistoryPiece } from "../mirror/native-grid-capture.ts";
+import type { TmuxCellWidthReader } from "../cells/tmux-cell-widths.ts";
 import type { InheritedParserState } from "./xterm-parser-state.ts";
 import type { MirrorObservedTerminalModes } from "../mirror/events.ts";
 import type {
@@ -114,6 +115,8 @@ export interface TerminalInterpreterBackendFactoryOptions {
    * history-limit. Older rows stay in tmux and count as left out.
    */
   readonly historyRowCap?: number;
+  /** #1157: the cells of a character as the pane's tmux counts them. */
+  readonly cellWidths?: TmuxCellWidthReader;
 }
 
 /** #873, owner decision of 25 Nov 2026: the daemon holds at most this many history rows per pane. */

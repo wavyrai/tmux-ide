@@ -240,7 +240,6 @@ fn malformed_topology_and_revisions_retire_without_partial_replacement() {
         "link-identity",
         "duplicate-pane",
         "current",
-        "extra",
     ] {
         let mut state = topology(&frames()[4]);
         let mut next = frames()[4].clone();
@@ -250,8 +249,7 @@ fn malformed_topology_and_revisions_retire_without_partial_replacement() {
             "link-revision" => next["windowLinks"]["linkRevision"] = json!(0),
             "link-identity" => next["windowLinks"]["links"][0]["displayIndex"] = json!(1),
             "duplicate-pane" => next["layouts"][0]["panes"][1]["pane"] = json!("left"),
-            "current" => next["layouts"][0]["currentWindow"] = json!(false),
-            _ => next["unknown"] = json!(true),
+            _ => next["layouts"][0]["currentWindow"] = json!(false),
         }
         assert!(
             state.apply_control(&to_raw_value(&next).unwrap()).is_err(),
@@ -391,8 +389,8 @@ fn a_duplicate_or_missing_pane_id_stays_an_identity_fault() {
 }
 
 /// #756: a reader pane carries its file name only. A name that could be a
-/// path, carries C0 or C1 control characters, is too long, or a badge with
-/// unknown fields is dropped, and the layout stands (review round 1, item 2).
+/// path, carries C0 or C1 control characters, or is too long, is dropped, and the
+/// layout stands (review round 1, item 2).
 #[test]
 fn reader_badges_carry_a_bounded_file_name() {
     let mut frame = frames()
@@ -412,7 +410,6 @@ fn reader_badges_carry_a_bounded_file_name() {
         json!({"name": "a\nb.md"}),
         json!({"name": "a\u{85}b.md"}),
         json!({"name": "a\u{9f}b.md"}),
-        json!({"name": "x.md", "path": "/etc/x.md"}),
         json!({"name": "x".repeat(256)}),
         json!("x.md"),
     ] {
@@ -466,7 +463,7 @@ fn layout_panes_carry_the_browser_kind() {
 
 /// #895: with capability 125 a chat pane's layout entry names its chat and
 /// agent. A badge this app can't read (a bad chat id, an agent it does not
-/// know, unknown fields, the wrong type) reads as no badge, so the pane shows
+/// know, the wrong type) reads as no badge, so the pane shows
 /// as a terminal, and the layout still stands.
 #[test]
 fn chat_badges_name_the_chat_or_read_as_none() {
@@ -491,10 +488,6 @@ fn chat_badges_name_the_chat_or_read_as_none() {
             false,
         ),
         (json!({"chatId": "chat_x"}), false),
-        (
-            json!({"chatId": "chat_x", "harness": "custom", "pid": 4}),
-            false,
-        ),
         (json!("chat_x"), false),
     ] {
         frame["topologyEpoch"] = json!(frame["topologyEpoch"].as_u64().unwrap() + 1);

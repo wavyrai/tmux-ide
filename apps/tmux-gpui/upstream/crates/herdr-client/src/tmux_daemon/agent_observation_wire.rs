@@ -1,5 +1,7 @@
 //! Decode only the observation projection; unrelated shell UI fields are not
-//! retained or interpreted. Agent and inventory records remain strict.
+//! retained or interpreted. An agent or terminal this app can't read is left
+//! out (#1190); what proves which pane an agent is in stays exact.
+use super::super::later_rows::readable;
 use super::*;
 use std::collections::BTreeSet;
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -11,6 +13,9 @@ pub enum AgentActivity {
     Complete,
     Failed,
     Disconnected,
+    /// One a later daemon added.
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -18,15 +23,21 @@ pub enum ObservedHarness {
     Codex,
     ClaudeCode,
     Custom,
+    /// One a later daemon added.
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TeamSource {
     Manual,
     ClaudeCode,
+    /// One a later daemon added.
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ObservedTeam {
     pub id: String,
     pub name: String,
@@ -36,7 +47,7 @@ pub struct ObservedTeam {
 /// permission's title while it is blocked, "Agent exited" when its agent
 /// failed, otherwise none.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ObservedChat {
     #[serde(deserialize_with = "required_option")]
     pub status_text: Option<String>,
@@ -58,7 +69,6 @@ pub struct ObservedPaneEndpoint {
     pub semantic_pane_id: String,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Envelope {
     pub version: u8,
     pub server: ServerScope,
@@ -81,10 +91,10 @@ pub(super) struct Workspace {
 }
 #[derive(Deserialize)]
 pub(super) struct Sidebar {
-    pub agents: Vec<Agent>,
+    pub agents: Vec<serde_json::Value>,
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Agent {
     pub id: String,
     pub name: String,
@@ -99,37 +109,57 @@ pub(super) struct Agent {
     pub chat: Option<ObservedChat>,
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Inventory {
     #[serde(deserialize_with = "required_option")]
     active_resource_id: Option<String>,
-    pub resources: Vec<Terminal>,
+    pub resources: Vec<serde_json::Value>,
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Terminal {
     pub id: String,
     title: String,
-    kind: super::super::PaneKind,
+    kind: Kind,
     active: bool,
     pub attachability: Attachability,
-    #[serde(deserialize_with = "required_option")]
+    #[serde(deserialize_with = "proof")]
     pub interaction_endpoint: Option<ObservedPaneEndpoint>,
-    #[serde(deserialize_with = "required_option")]
+    #[serde(deserialize_with = "proof")]
     pub native_identity: Option<ObservedNativePane>,
     #[serde(default, deserialize_with = "present")]
     pub window_resource_id: Option<String>,
 }
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Terminal,
+    Agent,
+    #[serde(other)]
+    Unknown,
+}
 #[derive(Deserialize)]
-#[serde(tag = "status", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(tag = "status", rename_all = "lowercase")]
 pub(super) enum Attachability {
     Available {
         #[serde(rename = "semanticPaneId")]
         semantic_pane_id: String,
     },
-    Unavailable {
-        reason: String,
-    },
+    /// Whatever the reason.
+    Unavailable,
+    /// A status a later daemon added: this app can't tell that it may attach,
+    /// so it doesn't.
+    #[serde(other)]
+    Unknown,
+}
+/// What proves which pane an agent is in. Exact (#1190): a field this app does
+/// not know may be what tells two panes apart. So such a proof reads as none,
+/// and the agent is shown but not opened.
+pub(super) fn proof<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 pub(super) fn required_option<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
@@ -162,19 +192,38 @@ pub(super) fn digest(s: &str, prefix: &str, n: usize) -> bool {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })
 }
+/// What the app keeps of a shell read, once it holds together.
+pub(super) struct Rows {
+    pub agents: Vec<Agent>,
+    pub terminals: Vec<Terminal>,
+}
+impl Agent {
+    pub(super) fn valid(&self) -> bool {
+        valid_agent(&self.id, &self.name, self.team.as_ref())
+    }
+}
+pub(super) fn valid_agent(id: &str, name: &str, team: Option<&ObservedTeam>) -> bool {
+    semantic(id) && display(name, 160) && team.is_none_or(valid_team)
+}
 impl Resource {
-    pub(super) fn validate(&self, scope: &ServerScope, workspace_name: &str) -> Result<(), Error> {
+    pub(super) fn rows(self, scope: &ServerScope, workspace_name: &str) -> Result<Rows, Error> {
         let fail = || Error::ResourceFormat;
-        if !display(&self.project.name, 160)
-            || self.workspace.sidebar.agents.len() > 64
-            || self.terminal_inventory.resources.len() > 512
+        let inventory = self.terminal_inventory;
+        let agents = self.workspace.sidebar.agents;
+        if !display(&self.project.name, 160) || agents.len() > 64 || inventory.resources.len() > 512
         {
             return Err(fail());
         }
+        // An agent may be in a terminal this app can't read: shown, not opened.
+        let named: BTreeSet<String> = (inventory.resources.iter())
+            .filter_map(|r| r["id"].as_str().map(str::to_owned))
+            .collect();
+        let terminals =
+            readable("terminals", inventory.resources, |_: &Terminal| true).unwrap_or_default();
         let mut ids = BTreeSet::new();
         let mut active = None;
-        for r in &self.terminal_inventory.resources {
-            if !semantic(&r.id) || !display(&r.title, 160) || !ids.insert(&r.id) {
+        for r in &terminals {
+            if !semantic(&r.id) || !display(&r.title, 160) || !ids.insert(r.id.as_str()) {
                 return Err(fail());
             }
             if r.active && active.replace(&r.id).is_some() {
@@ -188,24 +237,13 @@ impl Resource {
                         return Err(fail());
                     }
                 }
-                Attachability::Unavailable { reason } => {
-                    if r.window_resource_id.is_some()
-                        || !matches!(
-                            reason.as_str(),
-                            "invalid-runtime-proof"
-                                | "missing-semantic-stamp"
-                                | "invalid-semantic-stamp"
-                                | "duplicate-semantic-stamp"
-                                | "duplicate-runtime-pane-binding"
-                                | "not-single-pane-window"
-                                | "missing-window-stamp"
-                                | "window-stamp-inconsistent"
-                                | "duplicate-window-stamp"
-                        )
-                    {
+                Attachability::Unavailable => {
+                    if r.window_resource_id.is_some() {
                         return Err(fail());
                     }
                 }
+                // Its other fields may mean something new with it.
+                Attachability::Unknown => {}
             }
             if r.window_resource_id
                 .as_ref()
@@ -228,31 +266,35 @@ impl Resource {
                 return Err(fail());
             }
         }
-        if active != self.terminal_inventory.active_resource_id.as_ref() {
+        let left_out = |id: &str| named.contains(id) && !ids.contains(id);
+        if active != inventory.active_resource_id.as_ref()
+            && !(active.is_none()
+                && inventory
+                    .active_resource_id
+                    .as_deref()
+                    .is_some_and(left_out))
+        {
             return Err(fail());
         }
-        let mut agents = BTreeSet::new();
+        let agents = readable("agents", agents, Agent::valid).ok_or_else(fail)?;
+        let mut seen = BTreeSet::new();
         let mut panes = BTreeSet::new();
-        for a in &self.workspace.sidebar.agents {
-            if !semantic(&a.id) || !agents.insert(&a.id) || !display(&a.name, 160) {
+        for a in &agents {
+            if !seen.insert(&a.id) {
                 return Err(fail());
             }
             if let Some(pane) = &a.pane_id
                 && (!semantic(pane)
                     || !panes.insert(pane)
-                    || !self
-                        .terminal_inventory
-                        .resources
-                        .iter()
-                        .any(|r| &r.id == pane && r.kind == super::super::PaneKind::Agent))
+                    || !(left_out(pane)
+                        || terminals
+                            .iter()
+                            .any(|r| &r.id == pane && r.kind != Kind::Terminal)))
             {
                 return Err(fail());
             }
-            if a.team.as_ref().is_some_and(|t| !team(t)) {
-                return Err(fail());
-            }
         }
-        Ok(())
+        Ok(Rows { agents, terminals })
     }
 }
 
@@ -260,7 +302,7 @@ pub(super) fn native(n: &ObservedNativePane) -> bool {
     let birth = n.pane_birth_id.parse::<u64>().ok();
     uuid(&n.server_epoch) && birth.is_some_and(|b| b != 0 && b.to_string() == n.pane_birth_id)
 }
-pub(super) fn team(t: &ObservedTeam) -> bool {
+fn valid_team(t: &ObservedTeam) -> bool {
     let valid_id = t.id.strip_prefix("team.").is_some_and(|s| {
         (16..=64).contains(&s.len())
             && s.bytes()

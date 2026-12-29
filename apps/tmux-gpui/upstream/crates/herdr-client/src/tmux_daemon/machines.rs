@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::LazyLock, time::Duration};
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct SavedMachine {
     pub id: String,
     pub label: String,
@@ -22,12 +22,16 @@ pub struct SavedMachine {
 fn enabled() -> bool {
     true
 }
+/// Fields a later version saved are ignored here (#1190); the daemon, which
+/// writes the file, keeps them. A field that decides which machine a route
+/// reaches raises `version`, and then [`SavedMachineRegistry::read`] refuses
+/// the list.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct SavedMachineRegistry {
     pub version: u8,
     pub machines: Vec<SavedMachine>,
 }
+/// Sent to the daemon, so exact: a field left out could change another thing.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "operation", rename_all = "lowercase", deny_unknown_fields)]
 pub enum MachineChange {
@@ -94,6 +98,16 @@ pub(super) fn target(value: &str) -> Result<(), Error> {
     Ok(())
 }
 impl SavedMachineRegistry {
+    /// What a daemon that may be newer sends.
+    pub(super) fn read(sent: serde_json::Value) -> Result<Self, Error> {
+        // Before the rest: a later version may hold no address this one knows.
+        if sent["version"].as_u64().is_some_and(|version| version > 1) {
+            return Err(Error::NewerMachines);
+        }
+        serde_json::from_value::<Self>(sent)
+            .map_err(|_| Error::ResourceFormat)?
+            .validated()
+    }
     pub fn validated(mut self) -> Result<Self, Error> {
         if self.version != 1 || self.machines.len() > 64 {
             return Err(Error::ResourceFormat);
@@ -151,6 +165,7 @@ impl MachineChange {
         Ok(())
     }
 }
+/// Exact, also for a later daemon: it says which daemon this is.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Identity {
@@ -162,10 +177,16 @@ pub(super) struct Identity {
     environment_id: Option<String>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Resource {
     daemon: Identity,
-    registry: SavedMachineRegistry,
+    registry: serde_json::Value,
+}
+/// The daemon's answer when a newer version saved the list (HTTP 501).
+pub(super) fn newer_machines(error: Error) -> Error {
+    match error {
+        Error::RequestStatus(501) => Error::NewerMachines,
+        error => error,
+    }
 }
 impl LocalDaemon {
     pub(super) fn machine_resource(&self, bytes: &[u8]) -> Result<SavedMachineRegistry, Error> {
@@ -176,7 +197,7 @@ impl LocalDaemon {
             serde_json::from_slice(bytes).map_err(|_| Error::ResourceFormat)?;
         let identity = resource.daemon;
         self.machine_identity(&identity)?;
-        resource.registry.validated()
+        SavedMachineRegistry::read(resource.registry)
     }
     pub(super) fn machine_identity(&self, identity: &Identity) -> Result<(), Error> {
         if identity.protocol_version != self.record.protocol_version
@@ -191,7 +212,9 @@ impl LocalDaemon {
     }
     pub fn saved_machines(&self) -> Result<SavedMachineRegistry, Error> {
         self.verify_current()?;
-        let bytes = self.get_resource("api/resources/saved-machines")?;
+        let bytes = self
+            .get_resource("api/resources/saved-machines")
+            .map_err(newer_machines)?;
         self.verify_current()?;
         self.machine_resource(&bytes)
     }

@@ -2,11 +2,11 @@
 //! and writes it on the chat lane. The app never speaks ACP: the daemon owns
 //! each chat and sends these items and events.
 //!
-//! Parsing mirrors the zod schemas: daemon frames are strict (no unknown
-//! fields), enums and ids are checked, and inside items, events, snapshots and
-//! statuses unknown fields are ignored, as zod strips them. One difference,
-//! taken from the bridge: a frame type this app does not know is ignored, so a
-//! later daemon can add one without breaking older apps.
+//! Ids, bounds and the fields this app needs are checked as the zod schemas
+//! do. What a later daemon adds must not end the lane (#1190): fields this app
+//! does not know are ignored, a type or value it does not know reads as
+//! `Unknown` or `Later`, and the view leaves it out or says so. None of them
+//! ever reads as an allowance.
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use std::fmt;
 
@@ -140,6 +140,41 @@ fn only_true<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
         .then_some(true)
         .ok_or_else(|| D::Error::custom("truncated is only ever true"))
 }
+/// A tag that is not one of `known`: something a later daemon added. A known
+/// tag here means its own fields were wrong, which stays an error.
+fn later<'de, D: Deserializer<'de>>(d: D, known: &[&str]) -> Result<String, D::Error> {
+    let tag = String::deserialize(d)?;
+    (!known.contains(&tag.as_str()))
+        .then_some(tag)
+        .ok_or_else(|| D::Error::custom("a known type with the wrong fields"))
+}
+fn later_item<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    const KNOWN: [&str; 8] = [
+        "user",
+        "agent_text",
+        "thought",
+        "tool",
+        "permission",
+        "plan",
+        "notice",
+        "error",
+    ];
+    later(d, &KNOWN)
+}
+fn later_event<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    const KNOWN: [&str; 4] = ["item.upsert", "item.append", "chat.state", "viewer.count"];
+    later(d, &KNOWN)
+}
+fn later_login<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    const KNOWN: [&str; 5] = [
+        "subscription",
+        "api_key",
+        "cloud_provider",
+        "signed_out",
+        "unknown",
+    ];
+    later(d, &KNOWN)
+}
 fn viewer<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let text = String::deserialize(d)?;
     let chars = text.encode_utf16().count();
@@ -184,6 +219,8 @@ pub enum ToolKind {
     Think,
     Fetch,
     SwitchMode,
+    /// Also a kind only a later daemon knows.
+    #[serde(other)]
     Other,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -193,6 +230,8 @@ pub enum ToolStatus {
     InProgress,
     Completed,
     Failed,
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -202,6 +241,8 @@ pub enum StopReason {
     MaxTurnRequests,
     Refusal,
     Cancelled,
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -210,6 +251,9 @@ pub enum PermissionOptionKind {
     AllowAlways,
     RejectOnce,
     RejectAlways,
+    /// Never offered: the app can't say whether it allows or denies.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -241,6 +285,9 @@ pub enum PermissionState {
     },
     Cancelled,
     AgentGone,
+    /// Not `Pending`, so it takes no answer.
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct PlanEntry {
@@ -304,6 +351,15 @@ pub struct PlanItem {
     pub entries: Vec<PlanEntry>,
 }
 
+/// An item of a type only a later daemon knows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LaterItem {
+    #[serde(flatten)]
+    pub head: ItemHead,
+    #[serde(rename = "type", deserialize_with = "later_item")]
+    pub kind: String,
+}
+
 /// One entry of a chat's transcript.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -316,6 +372,8 @@ pub enum ChatItem {
     Plan(PlanItem),
     Notice(TextItem),
     Error(TextItem),
+    #[serde(untagged)]
+    Later(LaterItem),
 }
 impl ChatItem {
     pub fn head(&self) -> &ItemHead {
@@ -328,15 +386,20 @@ impl ChatItem {
             Self::Tool(item) => &item.head,
             Self::Permission(item) => &item.head,
             Self::Plan(item) => &item.head,
+            Self::Later(item) => &item.head,
         }
     }
     pub fn id(&self) -> ItemId {
         self.head().id
     }
-    /// Streamed text arrives as `item.append` on these two kinds only.
-    pub(super) fn streamed_text(&mut self) -> Option<(&mut ItemHead, &mut String)> {
+    /// Streamed text arrives as `item.append` on two of the kinds this app
+    /// knows. A later kind may stream too: its text is not kept.
+    pub(super) fn streamed_text(&mut self) -> Option<(&mut ItemHead, Option<&mut String>)> {
         match self {
-            Self::AgentText(item) | Self::Thought(item) => Some((&mut item.head, &mut item.text)),
+            Self::AgentText(item) | Self::Thought(item) => {
+                Some((&mut item.head, Some(&mut item.text)))
+            }
+            Self::Later(item) => Some((&mut item.head, None)),
             _ => None,
         }
     }
@@ -370,6 +433,7 @@ impl ChatItem {
                         + item.options.iter().map(|o| o.name.len()).sum::<usize>()
                 }
                 Self::Plan(item) => item.entries.iter().map(|e| e.content.len()).sum(),
+                Self::Later(_) => 0,
             }
     }
 }
@@ -384,12 +448,17 @@ pub enum ChatPhase {
     Stopping,
     Stopped,
     Failed,
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChatHarness {
     ClaudeCode,
     Custom,
+    /// An agent only a later daemon knows. The app never asks for it.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -397,6 +466,8 @@ pub enum TitleSource {
     Default,
     FirstMessage,
     Agent,
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ChatTitle {
@@ -426,6 +497,13 @@ pub enum LoginReport {
         reason: String,
         label: String,
     },
+    /// A login only a later daemon knows; its label says enough.
+    #[serde(untagged)]
+    Later {
+        #[serde(rename = "kind", deserialize_with = "later_login")]
+        kind: String,
+        label: String,
+    },
 }
 impl LoginReport {
     pub fn label(&self) -> &str {
@@ -434,7 +512,8 @@ impl LoginReport {
             | Self::ApiKey { label }
             | Self::CloudProvider { label, .. }
             | Self::SignedOut { label }
-            | Self::Unknown { label, .. } => label,
+            | Self::Unknown { label, .. }
+            | Self::Later { label, .. } => label,
         }
     }
 }
@@ -484,11 +563,22 @@ pub enum LoggedEvent {
         seq: u64,
         status: ChatStatus,
     },
+    /// An event only a later daemon knows: it counts, and changes nothing.
+    #[serde(untagged)]
+    Later {
+        #[serde(deserialize_with = "safe")]
+        seq: u64,
+        #[serde(rename = "type", deserialize_with = "later_event")]
+        kind: String,
+    },
 }
 impl LoggedEvent {
     pub fn seq(&self) -> u64 {
         match self {
-            Self::Upsert { seq, .. } | Self::Append { seq, .. } | Self::State { seq, .. } => *seq,
+            Self::Upsert { seq, .. }
+            | Self::Append { seq, .. }
+            | Self::State { seq, .. }
+            | Self::Later { seq, .. } => *seq,
         }
     }
 }
@@ -497,6 +587,12 @@ impl LoggedEvent {
 #[serde(untagged)]
 pub enum LiveEvent {
     Logged(Box<LoggedEvent>),
+    /// A live-only event of a later daemon, without a `seq`: ignored. Before the
+    /// viewer count, whose own `type` serde does not check.
+    Later {
+        #[serde(rename = "type", deserialize_with = "later_event")]
+        kind: String,
+    },
     ViewerCount(ViewerCount),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -537,6 +633,8 @@ pub enum SavingProblem {
 pub enum SubscribeRefusal {
     UnknownChat,
     TooManySubscriptions,
+    #[serde(other)]
+    Unknown,
 }
 /// Why the daemon refused a command; nothing changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -554,6 +652,9 @@ pub enum CommandRefusal {
     NotPending,
     UnknownOption,
     NotAllowed,
+    /// Refused for a reason only a later daemon knows.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What the daemon sends on the lane.
@@ -581,19 +682,18 @@ pub(super) enum ServerFrame {
     Unknown,
 }
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Ready {
     pub(super) version: u64,
     pub(super) features: Vec<String>,
 }
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub(super) struct SnapshotFrame {
     pub(super) chat_id: ChatId,
     pub(super) snapshot: ChatSnapshot,
 }
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub(super) struct CatchupFrame {
     pub(super) chat_id: ChatId,
     #[serde(deserialize_with = "safe")]
@@ -601,13 +701,12 @@ pub(super) struct CatchupFrame {
     pub(super) events: Vec<LoggedEvent>,
 }
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub(super) struct EventFrame {
     pub(super) chat_id: ChatId,
     pub(super) event: LiveEvent,
 }
-/// Whether the chat's history is being saved; `None` when it is. Fields this
-/// app does not know are ignored, so a later daemon can add some.
+/// Whether the chat's history is being saved; `None` when it is.
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SavingFrame {
@@ -615,13 +714,13 @@ pub(super) struct SavingFrame {
     pub(super) problem: Option<SavingProblem>,
 }
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub(super) struct SubscribeRefusedFrame {
     pub(super) chat_id: ChatId,
     pub(super) reason: SubscribeRefusal,
 }
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub(super) struct ResultFrame {
     pub(super) request_id: RequestId,
     /// The turn a prompt started.
@@ -629,7 +728,7 @@ pub(super) struct ResultFrame {
     pub(super) turn: Option<u64>,
 }
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub(super) struct RefusedFrame {
     pub(super) request_id: RequestId,
     pub(super) reason: CommandRefusal,

@@ -12,7 +12,7 @@
  *
  * `buildStatusline` is pure (tested); the io wrappers are thin.
  */
-import { runTmux } from "@tmux-ide/tmux-bridge";
+import { runTmux, runTmuxJoined } from "@tmux-ide/tmux-bridge";
 import { DEFAULT_THEME, getAppConfig, type AppKeys, type AppTheme } from "../../lib/app-config.ts";
 import type { AgentStatus } from "../detect/classify.ts";
 import type { TeamProject } from "../team/projects.ts";
@@ -495,7 +495,7 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
   startUpdaterIfNeeded();
   runTmux(watchForAdoptArgv(target));
   saveSessionOptions(runTmux, target);
-  for (const argv of adoptOptionCommands(target)) runTmux(argv);
+  runTmuxJoined(adoptOptionCommands(target));
   // The current window always gets the pane title row, with the agent chip in
   // it. tmux draws it only once a window has been split.
   const current = runTmux(["display-message", "-p", "-t", target, "#{window_id}"])
@@ -519,25 +519,30 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
   const keys = getAppConfig().keys;
   // The mouse binds: the status-click router and the two right-click menu
   // openers (chrome row + any pane body). Not Alt keys → no kitty fallback.
-  runTmux(statusClickBindCommand(switcherCmd));
-  runTmux(menuStatusBindCommand());
-  runTmux(menuPaneBindCommand());
+  const binds = [
+    statusClickBindCommand(switcherCmd),
+    menuStatusBindCommand(),
+    menuPaneBindCommand(),
+  ];
   // Every root-table Alt-key bind, PLUS a kitty-protocol User-key fallback so the
   // shortcut still fires when a focused Claude Code pane has the Kitty keyboard
   // protocol on (tmux 3.6 doesn't normalize the `ESC[<code>;3:1u` full form back
   // to `M-…`). The UserN twin runs the identical action argv (`bind.slice(3)` —
   // everything after `bind-key -n <key>`). See {@link ./kitty-keys.ts}.
   altKeyBinds(keys, switcherCmd).forEach(({ key, bind }, i) => {
-    runTmux(bind);
+    binds.push(bind);
     const escape = kittyEscapeFor(key);
     if (escape === null) return; // not an `M-<c>` key → no fallback
     const idx = kittyUserKeyIndex(i);
-    runTmux(["set-option", "-s", `user-keys[${idx}]`, escape]);
-    runTmux(["bind-key", "-n", kittyUserKeyName(i), ...bind.slice(3)]);
+    binds.push(
+      ["set-option", "-s", `user-keys[${idx}]`, escape],
+      ["bind-key", "-n", kittyUserKeyName(i), ...bind.slice(3)],
+    );
   });
   // The RELIABLE twins: prefix + letter for every action (the prefix survives
   // kitty/CSI-u keyboard protocols; Alt keys don't always).
-  for (const { bind } of prefixKeyBinds(keys, switcherCmd)) runTmux(bind);
+  for (const { bind } of prefixKeyBinds(keys, switcherCmd)) binds.push(bind);
+  runTmuxJoined(binds);
   // Seed the bar now so it's never blank, then make sure the loop that keeps it
   // fresh is up.
   seedSessionStatus(session);

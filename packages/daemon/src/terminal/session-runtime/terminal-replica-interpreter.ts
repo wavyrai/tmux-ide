@@ -6,6 +6,7 @@ import {
 import { OSC_CLIPBOARD, parseOsc52 } from "../remote-bridge/osc52.ts";
 import { logger } from "../../lib/log.ts";
 import { rememberNativeSeedBacking } from "./native-seed-backing.ts";
+import type { TmuxCellWidthReader } from "../cells/tmux-cell-widths.ts";
 import type { NativeGridCapture, NativeHistoryPiece } from "../mirror/native-grid-capture.ts";
 import type { MirrorObservedTerminalModes } from "../mirror/events.ts";
 import {
@@ -193,7 +194,7 @@ export type TerminalReplicaInterpreterOperation =
        * A stream cut: tmux's state after every write queued so far. Those
        * writes are not drawn, and the new parser continues exactly there.
        */
-      readonly cut?: Omit<InheritedParserState, "savedCursorMoved"> & {
+      readonly cut?: Omit<InheritedParserState, "savedCursorMoved" | "savedScreenCursorMoved"> & {
         /** The most history rows the capture could hold. */
         readonly historyRows: number;
         /** Read for its history: writes before it are drawn, unless they are many. */
@@ -213,6 +214,8 @@ export interface TerminalReplicaInterpreterOptions {
   readonly scrollback?: number;
   /** #873: the most history rows held per pane; DAEMON_HISTORY_ROW_CAP by default. */
   readonly historyRowCap?: number;
+  /** #1157: the cells of a character as the pane's tmux counts them. */
+  readonly cellWidths?: TmuxCellWidthReader;
   readonly onUpdate?: (
     update: CanonicalTerminalReplicaUpdate,
     trace: SessionRuntimeTraceContext | null,
@@ -299,6 +302,7 @@ export class TerminalReplicaInterpreter {
   #pendingWrites: WriteGroup | null = null;
   readonly #unfinishedGroups = new Set<WriteGroup>();
   readonly #backlog: OutputBacklog;
+  readonly #cellWidths: TmuxCellWidthReader | undefined;
   readonly #skippedOutput = new SkippedOutput();
   /** Output since the last capture was not drawn. */
   #undrawnOutput = false;
@@ -355,12 +359,14 @@ export class TerminalReplicaInterpreter {
       options.backlogBudget,
     );
     this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
+    this.#cellWidths = options.cellWidths;
     this.#backendFactory = options.backendFactory ?? createXtermTerminalInterpreterBackend;
     this.#backend = this.#backendFactory({
       cols: options.cols,
       rows: options.rows,
       scrollback: this.#scrollback,
       historyRowCap: this.#historyRowCap,
+      cellWidths: this.#cellWidths,
     });
     this.#backend.startHistoryCollection?.();
     this.#kitty = new KittyImageStore(
@@ -620,6 +626,7 @@ export class TerminalReplicaInterpreter {
         scrollback,
         historyLimit: operation.historyLimit ?? scrollback,
         historyRowCap: this.#historyRowCap,
+        cellWidths: this.#cellWidths,
       });
       try {
         if (operation.native && !replacement.importNativeGrid?.(operation.native))
@@ -655,6 +662,7 @@ export class TerminalReplicaInterpreter {
           replacement.inheritParserState?.(this.#backend, {
             ...operation.cut,
             savedCursorMoved: this.#skippedOutput.savedCursorMoved,
+            savedScreenCursorMoved: this.#skippedOutput.savedScreenCursorMoved,
           });
           // The capture held the newest rows only.
           if (!operation.native && (operation.historySize ?? 0) > operation.cut.historyRows)

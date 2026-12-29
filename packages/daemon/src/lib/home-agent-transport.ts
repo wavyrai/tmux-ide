@@ -7,6 +7,7 @@ import {
   WorkspaceCatalogResourceV3SchemaZ,
   type CanonicalDaemonInfo,
   type DaemonInstanceIdentity,
+  readIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 import WebSocket from "ws";
 
@@ -208,7 +209,7 @@ export function createHomeAgentTransport(options: {
             fail();
             return;
           }
-          const parsed = DaemonEventServerFrameSchemaZ.safeParse(body);
+          const parsed = readIgnoringLaterFields(DaemonEventServerFrameSchemaZ, body);
           if (!parsed.success) {
             fail();
             return;

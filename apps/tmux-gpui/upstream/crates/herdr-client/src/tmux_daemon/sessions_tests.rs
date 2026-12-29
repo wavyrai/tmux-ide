@@ -78,8 +78,6 @@ fn version_2_carries_windows_activity_and_favicon() {
     for broken in [
         serde_json::json!({"windowCount": serde_json::Value::Null}),
         serde_json::json!({"windowCount": 0}),
-        serde_json::json!({"favicon": {"mime": "image/png", "data": "AA==", "extra": 1}}),
-        serde_json::json!({"unknown": 1}),
     ] {
         let mut value = resource_v2();
         for (key, field) in broken.as_object().unwrap() {
@@ -142,4 +140,24 @@ fn version_3_carries_the_largest_window_pane_count() {
             .largest_window_pane_count,
         None
     );
+}
+
+/// #1190: a session this app can't read is left out, and the others stand.
+#[test]
+fn a_row_of_a_later_daemon_is_left_out_and_later_fields_are_ignored() {
+    use crate::from_the_future::{with_extra_fields, with_today};
+    for (adds, list, today) in with_today("sessions") {
+        assert_eq!(adds, "favicon type", "say here what a later {adds} does");
+        let scope: ServerScope = serde_json::from_value(list["server"].clone()).unwrap();
+        let read = |list: &serde_json::Value| parse(list.to_string().as_bytes(), &scope);
+        let both = read(&today).unwrap();
+        assert_eq!(read(&with_extra_fields(&today)).unwrap(), both);
+        // The type is not this reader's to judge: the row stands.
+        assert_eq!(read(&list).unwrap().len(), 2);
+        let mut broken = today;
+        broken["sessions"][0]["paneCount"] = "many".into();
+        assert_eq!(read(&broken).unwrap(), both[1..]);
+        broken["sessions"][1]["windowCount"] = 0.into();
+        assert!(matches!(read(&broken), Err(Error::ResourceFormat)));
+    }
 }

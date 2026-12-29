@@ -221,7 +221,7 @@ impl SnapshotView {
         let error = if self.attention.pending.is_some() {
             Some("Attention navigation pending — wait or choose another destination")
         } else if !self.browser_state.attention_supported {
-            Some("Attention overview is unavailable with this helper")
+            Some("Attention isn't available right now. Try again in a moment.")
         } else if !self.presence.ready() {
             Some("Activate the window and reopen attention")
         } else if self.attention.pending_close.is_some() {

@@ -680,3 +680,26 @@ fn a_chats_facts_reach_its_row_within_the_display_bounds() {
         );
     }
 }
+/// #1190: an agent of a type or in a state that only a later daemon knows is
+/// listed as "Agent" without a state, and opens. Whether it waits for you is
+/// said apart from the state, so that still shows.
+#[test]
+fn an_agent_of_a_later_daemon_is_listed_without_a_state() {
+    for (attention, words) in [(false, "Unknown"), (true, "Needs input")] {
+        let mut gate = ready();
+        let Observed::Ready(result) = &mut gate.slots[0].observed else {
+            panic!()
+        };
+        result.agents[0].harness = ObservedHarness::Unknown;
+        result.agents[0].activity = AgentActivity::Unknown;
+        result.agents[0].attention = attention;
+        let roster = gate.publication();
+        let row = &roster.rows[0];
+        assert_eq!(row.harness.as_deref(), Some("agent"));
+        assert_eq!(
+            crate::tmux_snapshot::agent_indicator::state_label(row, false),
+            words
+        );
+        assert!(row.available);
+    }
+}

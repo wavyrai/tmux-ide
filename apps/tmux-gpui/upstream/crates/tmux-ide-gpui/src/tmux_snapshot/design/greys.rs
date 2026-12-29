@@ -134,17 +134,30 @@ fn main_button(theme: &Theme) -> (u32, u32) {
 
 /// How far a message's bubble stands off its pane (#1076).
 const BUBBLE_STEP: f32 = 1.25;
+/// How far a chip in the chat's header does: quieter than the bubble, and as
+/// far in dark as in light.
+const CHIP_STEP: f32 = 1.17;
 /// How much of the needs-input colour the permission card has.
 const PERMISSION: f32 = 0.08;
 
 /// The bubble a person's words sit in: the pane, with just enough of the
 /// text's colour mixed in to stand out.
 pub(crate) fn bubble(bezel: &bezel_theme::Theme) -> Hsla {
+    off_the_pane(bezel, BUBBLE_STEP)
+}
+
+/// A chip in the chat's header: the agent, the machine, the login.
+pub(crate) fn chip(bezel: &bezel_theme::Theme) -> Hsla {
+    off_the_pane(bezel, CHIP_STEP)
+}
+
+/// The pane with the least of the text's colour that is `step` from it.
+fn off_the_pane(bezel: &bezel_theme::Theme, step: f32) -> Hsla {
     let pane = bezel.terminal_bg;
     let text = flatten(bezel.text, pane);
     (1..=100)
         .map(|n| flatten(text.opacity(n as f32 / 100.), pane))
-        .find(|fill| crate::contrast::ratio(pack(*fill), pack(pane)) >= BUBBLE_STEP)
+        .find(|fill| crate::contrast::ratio(pack(*fill), pack(pane)) >= step)
         .unwrap_or(text)
 }
 

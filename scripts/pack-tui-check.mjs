@@ -48,6 +48,7 @@ const files = new Set(report.files.map((entry) => entry.path));
 assertNoPackagedContributorTests(files);
 
 for (const required of [
+  "packages/daemon/src/terminal/cells/THIRD_PARTY_NOTICES.txt",
   "bin/cli.js",
   "scripts/postinstall.js",
   "templates/default.yml",

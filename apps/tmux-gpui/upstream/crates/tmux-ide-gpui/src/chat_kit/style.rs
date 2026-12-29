@@ -1,7 +1,7 @@
 //! The kit's shared pieces: the palette it draws with, icons, chips and buttons.
 //! Colours come from the window's Bezel palette (`design::palette`), so a chat
 //! pane follows the tmux theme as the reader does.
-use crate::tmux_snapshot::design::ink_probe;
+use crate::tmux_snapshot::design::{self, ink_probe};
 use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use gpui::{prelude::*, *};
@@ -36,7 +36,7 @@ impl Look {
     /// The same look for what is drawn on `fill`.
     pub(crate) fn on(&self, fill: Hsla) -> Self {
         Self {
-            theme: crate::tmux_snapshot::design::inked_on(&self.theme, fill),
+            theme: design::inked_on(&self.theme, fill),
             high: self.high,
         }
     }
@@ -46,7 +46,7 @@ impl Look {
 pub(crate) fn theme(cx: &App) -> Look {
     let theme = match cx.try_global::<Theme>() {
         Some(theme) => theme.clone(),
-        None => crate::tmux_snapshot::design::palette(&crate::config::Theme::default()),
+        None => design::palette(&crate::config::Theme::default()),
     };
     Look { theme, high: false }
 }
@@ -66,7 +66,7 @@ pub(crate) fn icon(glyph: impl Into<bezel_ui::icons::Icon>, size: f32, ink: Hsla
     bezel_ui::icons::icon(glyph).size(px(size)).text_color(ink)
 }
 
-/// A small rounded chip: agent, machine, login.
+/// A small rounded chip: agent, machine, login. Its icons take [`on_chip`]'s inks.
 pub(crate) fn chip(theme: &Theme) -> Div {
     div()
         .h(px(20.))
@@ -76,9 +76,14 @@ pub(crate) fn chip(theme: &Theme) -> Div {
         .items_center()
         .gap(px(crate::lattice::SNUG))
         .rounded(px(crate::lattice::size::PILL))
-        .bg(theme.surface_raised)
-        .text_color(theme.text_muted)
+        .bg(design::chip(theme))
+        .text_color(on_chip(theme).text_muted)
         .whitespace_nowrap()
+}
+
+/// `theme` with inks that read on a chip.
+pub(crate) fn on_chip(theme: &Theme) -> Theme {
+    design::inked_on(theme, design::chip(theme))
 }
 
 /// "Needs input": a dot and words with no fill, as a terminal pane's header

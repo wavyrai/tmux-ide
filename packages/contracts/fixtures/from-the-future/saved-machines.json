@@ -1,0 +1,35 @@
+{
+  "about": "A list of saved machines written by a version that is newer than its reader: today's list with fields the contract does not have yet. Every reader must use the machines, and who writes the list again must keep the fields (#1190).",
+  "registry": {
+    "version": 1,
+    "machines": [
+      {
+        "id": "a1ea9939-7496-4a45-bae2-7e611aecc011",
+        "label": "Build host",
+        "sshTarget": "dev@build",
+        "enabled": true,
+        "from_the_future": {
+          "added": true
+        }
+      },
+      {
+        "id": "a1ea9939-7496-4a45-bae2-7e611aecc012",
+        "label": "Mini",
+        "sshTarget": "mini",
+        "enabled": false,
+        "from_the_future": [1, 2]
+      }
+    ],
+    "from_the_future": "kept"
+  },
+  "refused": {
+    "version": 2,
+    "machines": [
+      {
+        "id": "a1ea9939-7496-4a45-bae2-7e611aecc011",
+        "label": "Build host",
+        "reach": "from_the_future"
+      }
+    ]
+  }
+}

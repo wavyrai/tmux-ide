@@ -157,18 +157,18 @@ the terminal, and it stops while the window is hidden or minimised. While the
 window is inactive or a picker or menu is open, a working marker shows a still
 spinner frame. Native reduced-motion preference wiring remains pending.
 
-Panes are separate rounded cards with 34-pixel headers, 10-pixel content padding and 10-pixel gutters. Each header shares its terminal background; Close sits at the far right. Painting, pointer input, selection, links, IME placement and divider dragging use the same card coordinate map. Chrome is deducted from the terminal fit before resizing, rather than covering terminal cells. Expand/restore and Close have direct labeled icon buttons; Close always asks for confirmation. Narrow headers keep these actions in **⋯**, alongside Rename and Split right/down.
+Panes meet at a 1-point line. Each has a 36-point header and 8 points of padding around its content, 4 above the first row. A divider takes a press over 12 points. Each header shares its terminal background; Close sits at the far right. Painting, pointer input, selection, links, IME placement and divider dragging use the same card coordinate map. Chrome is deducted from the terminal fit before resizing, rather than covering terminal cells. Expand/restore and Close have direct labeled icon buttons; Close always asks for confirmation. Narrow headers keep these actions in **⋯**, alongside Rename and Split right/down.
 Opening another pane's menu first selects that exact pane and waits for its
 current action capability. Close keeps its confirmation. **Back to live** and
 **Restore** appear in the selected pane header when applicable (Restore uses the icon when space allows). Compact headers
-reserve control space; headers occupy dedicated space outside terminal cells, and dividers live in the gutters. Normal mode has no connection footer. Exceptional notices temporarily occupy the titlebar context area without covering terminal cells or changing their geometry. Developer mode retains its diagnostic footer.
+reserve control space; headers occupy dedicated space outside terminal cells, and dividers live on the line between panes. Normal mode has no connection footer. Exceptional notices temporarily occupy the titlebar context area without covering terminal cells or changing their geometry. Developer mode retains its diagnostic footer.
 
 ## Preview release gates
 
 See [INTEGRATION.md](INTEGRATION.md). Native session/pane selection, multi-pane
 rendering, keyboard/paste, bounded history navigation, whole-pane copy and initial
 text composition are implemented. Read-only local daemon discovery is available.
-The compact titlebar contains the sidebar toggle, Home, horizontally scrolling tmux window tabs, and a new-window button. On Home, the + button creates a local session. The sidebar switches sessions. Rounded pane cards sit directly on the application background with compact gutters; there is no extra workspace background or second tab row.
+The compact titlebar contains the sidebar toggle, Home, horizontally scrolling tmux window tabs, and a new-window button. On Home, the + button creates a local session. The sidebar switches sessions. Panes fill the space under it and meet at a thin line; there is no extra workspace background or second tab row.
 Home uses a full-width layout with the current session catalog and loading, empty
 and unavailable states. It hides the workspace sidebar unless a picker is open.
 The native switcher and theme picker are implemented. Remaining release gates include physical comparison
@@ -434,7 +434,7 @@ opens the close-pane confirmation. **Cmd-Shift-[ / ]** switches to the previous
 or next window in the current session. Pane menus show these
 shortcuts in key badges; the zoom button also names its shortcut on hover.
 These shortcuts leave text fields, dialogs and active composition in control.
-Clicks in separator gaps are ignored; layout changes must be painted before a
+Clicks on the line between panes are ignored; layout changes must be painted before a
 click can select a pane. Current subscriptions are limited to 24 panes across the
 session. Window tabs and session navigation use verified daemon metadata. Native
 pane titles are implemented in source: top titles occupy a separate row and lower
@@ -456,7 +456,9 @@ answer was lost is sent again as it was, so it never makes a second session. A
 session's row has a menu (right click, or **Shift-F10**) with **Rename**: the name is
 typed where it stands. Every window of the app closes its stream of the session for
 the rename and opens it again after, because a daemon keeps the old name while one
-is open; a session that is also open in a terminal or on another device is refused.
+is open. A session that is also open in a terminal or on another device can be
+renamed when its daemon offers `sessionRename` in its capabilities; an older daemon
+(2.9.36 and before) refuses.
 Home also observes agent rows
 from already registered sessions using the shared TUI projection and status ordering.
 It reads at most 32 sessions, displays at most 256 rows, and reports partial or
@@ -902,7 +904,7 @@ It is not full Herdr palette or integration parity.
 ### Application and tmux navigation (source preview)
 
 Home and tmux window tabs share one titlebar row. Home uses the full window;
-the workspace sidebar lists sessions. Pane cards sit directly below the titlebar,
+the workspace sidebar lists sessions. Panes sit directly below the titlebar,
 without a second tab row or workspace wrapper. Normal mode has no connection
 footer; exceptional notices use a bounded titlebar area. Cmd+K can select
 individual panes. Exact daemon identities, rather than labels, determine the

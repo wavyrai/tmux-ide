@@ -160,6 +160,30 @@ function runTmux(args, options = {}) {
     resolved2 ? { ...options, env: resolved2.environment } : options
   );
 }
+function runTmuxJoined(commands3, options) {
+  const calls = [];
+  let bytes2 = Infinity;
+  for (const command4 of commands3) {
+    const size2 = command4.reduce((sum, arg) => sum + Buffer.byteLength(arg) + 1, 2);
+    if (bytes2 + size2 > JOINED_BYTES) {
+      calls.push([]);
+      bytes2 = 0;
+    }
+    calls.at(-1).push(command4);
+    bytes2 += size2;
+  }
+  for (const call2 of calls) {
+    try {
+      runTmux(
+        call2.flatMap((command4, index) => index ? [";", ...command4] : command4),
+        options
+      );
+    } catch (error) {
+      if (call2.length === 1) throw error;
+      for (const command4 of call2) runTmux(command4, options);
+    }
+  }
+}
 function sanitizeTmuxClientEnvironment(source = process.env) {
   const environment = {
     ...source,
@@ -234,7 +258,7 @@ function getErrorDetail(error) {
   if (Buffer.isBuffer(stderr) && stderr.length > 0) return stderr.toString("utf-8");
   return error?.message ?? "";
 }
-var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver;
+var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver, JOINED_BYTES;
 var init_runner = __esm({
   "packages/tmux-bridge/src/runner.ts"() {
     "use strict";
@@ -257,6 +281,7 @@ var init_runner = __esm({
     ];
     _executor = execFileSync;
     _spawner = spawn;
+    JOINED_BYTES = 8e3;
   }
 });
 
@@ -642,6 +667,7 @@ __export(src_exports, {
   runTmux: () => runTmux,
   runTmuxBinary: () => runTmuxBinary,
   runTmuxBinaryAsync: () => runTmuxBinaryAsync,
+  runTmuxJoined: () => runTmuxJoined,
   sanitizeTmuxClientEnvironment: () => sanitizeTmuxClientEnvironment,
   selectPane: () => selectPane,
   sendKeys: () => sendKeys,
@@ -761,6 +787,37 @@ function resolveDevelopmentInstancePaths(input) {
 var init_development_instance = __esm({
   "packages/daemon/src/lib/development-instance.ts"() {
     "use strict";
+  }
+});
+
+// packages/daemon/src/lib/tmux-word.ts
+function quotedTmuxWord(value) {
+  if (/\\\n|\n[ \t#]/u.test(value))
+    return `"${value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r")}"`;
+  return value.split(/('+)/u).map((part) => {
+    if (part === "" || part === "'") return part && "\\'";
+    return part.startsWith("'") ? `"${part}"` : `'${part}'`;
+  }).join("") || "''";
+}
+function tmuxWord(value) {
+  return PLAIN_WORD.test(value) ? value : quotedTmuxWord(value);
+}
+var PLAIN_WORD;
+var init_tmux_word = __esm({
+  "packages/daemon/src/lib/tmux-word.ts"() {
+    "use strict";
+    PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@-][A-Za-z0-9_@.:/-]*)$/u;
+  }
+});
+
+// packages/daemon/src/lib/tmux-command-line.ts
+var tmuxCommandLine;
+var init_tmux_command_line = __esm({
+  "packages/daemon/src/lib/tmux-command-line.ts"() {
+    "use strict";
+    init_src();
+    init_tmux_word();
+    tmuxCommandLine = (args) => args.map((arg, index) => separatesCommands(args, index) ? arg : quotedTmuxWord(arg)).join(" ");
   }
 });
 
@@ -1123,8 +1180,8 @@ var RUNTIME_MODE_ENV, STATE_HOME_ENV, REGISTRY_DIR_ENV, DAEMON_INFO_DIR_ENV, TMU
 var init_runtime_namespace = __esm({
   "packages/daemon/src/lib/runtime-namespace.ts"() {
     "use strict";
-    init_src();
     init_development_instance();
+    init_tmux_command_line();
     init_unix_socket_authority();
     RUNTIME_MODE_ENV = "TMUX_IDE_RUNTIME_MODE";
     STATE_HOME_ENV = "TMUX_IDE_HOME";
@@ -1864,8 +1921,10 @@ function code(error) {
 }
 function trusted(path2, directory2) {
   const value = lstatSync8(path2);
-  if ((directory2 ? !value.isDirectory() : !value.isFile()) || value.uid !== process.getuid?.() || (value.mode & 511) !== (directory2 ? 448 : 384) || !directory2 && value.nlink !== 1)
+  if ((directory2 ? !value.isDirectory() : !value.isFile()) || value.uid !== process.getuid?.() || (value.mode & 511) !== (directory2 ? 448 : 384) || !directory2 && value.nlink > 1)
     throw new Error("unsafe private operation lock");
+  if (!directory2 && value.nlink === 0)
+    throw Object.assign(new Error("private operation lock is gone"), { code: "ENOENT" });
   return value;
 }
 function readOwner(path2) {
@@ -11073,11 +11132,29 @@ __export(saved_machines_exports, {
   MAX_SAVED_MACHINES: () => MAX_SAVED_MACHINES,
   SavedMachineIdSchema: () => SavedMachineIdSchema,
   SavedMachineMutationSchema: () => SavedMachineMutationSchema,
+  SavedMachineRegistryKeepSchema: () => SavedMachineRegistryKeepSchema,
+  SavedMachineRegistryReadSchema: () => SavedMachineRegistryReadSchema,
   SavedMachineRegistrySchema: () => SavedMachineRegistrySchema,
   SavedMachineSchema: () => SavedMachineSchema
 });
 import { z as z71 } from "zod";
-var LOCAL_MACHINE_ID, MAX_SAVED_MACHINES, SavedMachineIdSchema, SshTargetSchema, SavedMachineSchema, SavedMachineRegistrySchema, SavedMachineMutationSchema;
+function uniqueMachines(registry, context) {
+  const ids = /* @__PURE__ */ new Set();
+  const labels = /* @__PURE__ */ new Set(["local"]);
+  registry.machines.forEach((machine, index) => {
+    const label4 = machine.label.normalize("NFKC").toLowerCase();
+    if (ids.has(machine.id) || labels.has(label4)) {
+      context.addIssue({
+        code: "custom",
+        path: ["machines", index],
+        message: "Machine IDs and labels must be unique; Local is reserved"
+      });
+    }
+    ids.add(machine.id);
+    labels.add(label4);
+  });
+}
+var LOCAL_MACHINE_ID, MAX_SAVED_MACHINES, SavedMachineIdSchema, SshTargetSchema, savedMachineShape, SavedMachineSchema, registryShape, SavedMachineRegistrySchema, SavedMachineRegistryReadSchema, SavedMachineRegistryKeepSchema, SavedMachineMutationSchema;
 var init_saved_machines = __esm({
   "packages/contracts/src/saved-machines.ts"() {
     "use strict";
@@ -11088,7 +11165,7 @@ var init_saved_machines = __esm({
       /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?(?:[A-Za-z0-9_][A-Za-z0-9_.-]*|\[[A-Fa-f0-9:]+\])$/u,
       "Expected an SSH alias or [user@]host"
     ))();
-    SavedMachineSchema = /* @__PURE__ */ (() => z71.strictObject({
+    savedMachineShape = /* @__PURE__ */ (() => ({
       id: SavedMachineIdSchema,
       label: z71.string().trim().min(1).max(80).regex(/^[^\p{Cc}\p{Cf}]+$/u),
       sshTarget: SshTargetSchema,
@@ -11096,25 +11173,14 @@ var init_saved_machines = __esm({
       expectedEnvironmentId: z71.uuid().transform((id2) => id2.toLowerCase()).optional(),
       enabled: z71.boolean().default(true)
     }))();
-    SavedMachineRegistrySchema = /* @__PURE__ */ (() => z71.strictObject({
+    SavedMachineSchema = /* @__PURE__ */ (() => z71.strictObject(savedMachineShape))();
+    registryShape = (machine) => ({
       version: z71.literal(1),
-      machines: z71.array(SavedMachineSchema).max(MAX_SAVED_MACHINES)
-    }).superRefine((registry, context) => {
-      const ids = /* @__PURE__ */ new Set();
-      const labels = /* @__PURE__ */ new Set(["local"]);
-      registry.machines.forEach((machine, index) => {
-        const label4 = machine.label.normalize("NFKC").toLowerCase();
-        if (ids.has(machine.id) || labels.has(label4)) {
-          context.addIssue({
-            code: "custom",
-            path: ["machines", index],
-            message: "Machine IDs and labels must be unique; Local is reserved"
-          });
-        }
-        ids.add(machine.id);
-        labels.add(label4);
-      });
-    }))();
+      machines: z71.array(machine).max(MAX_SAVED_MACHINES)
+    });
+    SavedMachineRegistrySchema = /* @__PURE__ */ (() => z71.strictObject(registryShape(SavedMachineSchema)).superRefine(uniqueMachines))();
+    SavedMachineRegistryReadSchema = /* @__PURE__ */ (() => z71.object(registryShape(z71.object(savedMachineShape))).superRefine(uniqueMachines))();
+    SavedMachineRegistryKeepSchema = /* @__PURE__ */ (() => z71.looseObject(registryShape(z71.looseObject(savedMachineShape))).superRefine(uniqueMachines))();
     SavedMachineMutationSchema = /* @__PURE__ */ (() => z71.discriminatedUnion("operation", [
       z71.strictObject({
         id: SavedMachineIdSchema,
@@ -12364,6 +12430,51 @@ var init_visual_theme_presets = __esm({
   }
 });
 
+// packages/contracts/src/later-fields.ts
+function readIgnoringLaterFields(schema, value) {
+  const read = schema.safeParse(value);
+  if (read.success) return read;
+  const later = laterFields(read.error.issues, []);
+  if (!later) return read;
+  const known = structuredClone(value);
+  for (const { path: path2, key: key2 } of later) {
+    const holder = path2.reduce(
+      (at, step) => at[step],
+      known
+    );
+    delete holder[key2];
+  }
+  return schema.safeParse(known);
+}
+function parseIgnoringLaterFields(schema, value) {
+  const read = readIgnoringLaterFields(schema, value);
+  if (!read.success) throw read.error;
+  return read.data;
+}
+function laterFields(issues2, base2) {
+  const found = [];
+  for (const issue of issues2) {
+    const path2 = [...base2, ...issue.path];
+    if (path2.some((key2) => EXACT.has(key2))) return null;
+    if (issue.code === "unrecognized_keys") {
+      found.push(...issue.keys.map((key2) => ({ path: path2, key: key2 })));
+      continue;
+    }
+    if (issue.code !== "invalid_union") return null;
+    const [choice] = issue.errors.map((errors) => laterFields(errors, path2)).filter((fields) => fields !== null).sort((a, b) => a.length - b.length);
+    if (!choice) return null;
+    found.push(...choice);
+  }
+  return found;
+}
+var EXACT;
+var init_later_fields = __esm({
+  "packages/contracts/src/later-fields.ts"() {
+    "use strict";
+    EXACT = /* @__PURE__ */ (() => /* @__PURE__ */ new Set(["daemon", "server", "authority"]))();
+  }
+});
+
 // packages/contracts/src/semantic-icons.ts
 import { z as z85 } from "zod";
 var init_semantic_icons = __esm({
@@ -12953,6 +13064,7 @@ var init_src2 = __esm({
     init_causal_cell();
     init_shared_monotonic_clock();
     init_visual_theme_presets();
+    init_later_fields();
     init_saved_machines();
     init_semantic_icons();
     init_workspace_admission();
@@ -20358,7 +20470,7 @@ function adoptSession(session, switcherCmd = "tmux-ide switcher") {
   startUpdaterIfNeeded();
   runTmux(watchForAdoptArgv(target2));
   saveSessionOptions(runTmux, target2);
-  for (const argv of adoptOptionCommands(target2)) runTmux(argv);
+  runTmuxJoined(adoptOptionCommands(target2));
   const current = runTmux(["display-message", "-p", "-t", target2, "#{window_id}"]).toString().trim();
   if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, target2 + current);
   enforcePaneChromeWindows([session], true);
@@ -20369,18 +20481,23 @@ function adoptSession(session, switcherCmd = "tmux-ide switcher") {
     }
   }
   const keys = getAppConfig().keys;
-  runTmux(statusClickBindCommand(switcherCmd));
-  runTmux(menuStatusBindCommand());
-  runTmux(menuPaneBindCommand());
+  const binds = [
+    statusClickBindCommand(switcherCmd),
+    menuStatusBindCommand(),
+    menuPaneBindCommand()
+  ];
   altKeyBinds(keys, switcherCmd).forEach(({ key: key2, bind }, i) => {
-    runTmux(bind);
+    binds.push(bind);
     const escape = kittyEscapeFor(key2);
     if (escape === null) return;
     const idx = kittyUserKeyIndex(i);
-    runTmux(["set-option", "-s", `user-keys[${idx}]`, escape]);
-    runTmux(["bind-key", "-n", kittyUserKeyName(i), ...bind.slice(3)]);
+    binds.push(
+      ["set-option", "-s", `user-keys[${idx}]`, escape],
+      ["bind-key", "-n", kittyUserKeyName(i), ...bind.slice(3)]
+    );
   });
-  for (const { bind } of prefixKeyBinds(keys, switcherCmd)) runTmux(bind);
+  for (const { bind } of prefixKeyBinds(keys, switcherCmd)) binds.push(bind);
+  runTmuxJoined(binds);
   seedSessionStatus(session);
   startUpdaterIfNeeded();
   maybeShowWelcomePopup();
@@ -23123,7 +23240,7 @@ var BOUNDED_TMUX_KILL_GRACE_MS, FAILURE_STDOUT_CHARS, FAILURE_STDERR_CHARS;
 var init_bounded_tmux_read = __esm({
   "packages/daemon/src/lib/bounded-tmux-read.ts"() {
     "use strict";
-    init_src();
+    init_tmux_command_line();
     init_bundled_tmux();
     BOUNDED_TMUX_KILL_GRACE_MS = 250;
     FAILURE_STDOUT_CHARS = 2100;
@@ -27857,26 +27974,6 @@ var init_canonical_daemon_bootstrap = __esm({
       })
     };
     DAEMON_PROOF_PENDING = /* @__PURE__ */ Symbol("daemon-server-proof-pending");
-  }
-});
-
-// packages/daemon/src/lib/tmux-word.ts
-function quotedTmuxWord(value) {
-  if (/\\\n|\n[ \t#]/u.test(value))
-    return `"${value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r")}"`;
-  return value.split(/('+)/u).map((part) => {
-    if (part === "" || part === "'") return part && "\\'";
-    return part.startsWith("'") ? `"${part}"` : `'${part}'`;
-  }).join("") || "''";
-}
-function tmuxWord(value) {
-  return PLAIN_WORD.test(value) ? value : quotedTmuxWord(value);
-}
-var PLAIN_WORD;
-var init_tmux_word = __esm({
-  "packages/daemon/src/lib/tmux-word.ts"() {
-    "use strict";
-    PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@-][A-Za-z0-9_@.:/-]*)$/u;
   }
 });
 
@@ -35998,6 +36095,205 @@ var init_native_grid_reader = __esm({
   }
 });
 
+// packages/daemon/src/terminal/cells/tmux-cell-width-table.ts
+var ZERO_CELLS, TWO_CELLS;
+var init_tmux_cell_width_table = __esm({
+  "packages/daemon/src/terminal/cells/tmux-cell-width-table.ts"() {
+    "use strict";
+    ZERO_CELLS = "300+6f 114+6 108+2c 2 2+1 2+1 2+2 37+5 b+a 2 2f+14 11 66+7 2+5 3+1 2+3 22 2 1f+1a 5c+a 3b+8 a 19+3 2+8 2+2 2+4 2c+2 35+1 6+8 2b+39 37+2 2+11 2+6 b+1 1e+2 39 2+6 3+1 3+2 a b+1 1b 3+2 39 2+4 5+1 3+2 4 1f+1 4 c+2 39 2+7 2+2 2+2 15+1 17+5 2+2 39 2+6 3+1 3+2 6+4 b+1 1f 3c+4 4+2 2+3 a 29+4 38 2+6 2+2 2+3 8+1 c+1 1e+2 39 2+6 2+2 2+3 8+1 c+1 10 d+3 38+1 2+6 2+2 2+3 a b+1 1e+2 47 5+5 2 2+7 13+1 3e 3+6 d+7 63 3+8 c+6 4a+1 1c 2 2 5+1 32+13 2+1 6+a 2+23 a 65+13 18+3 5+2 2+2 3+6 4+3 e+b 2 b+3 2c0+2 3b3+3 1d+2 1e+1 1f+1 41+1f a 2e+4 76+1 23 77+b 5+b dc+4 3a+9 2+1c 3 31+40 10+4 30+10 27+8 d+2 1f+c 39+d 31+13 99+2 2+14 5 7 3+2 c7+3f 20c+4 19+6 32+4 2+9 61+20 bff+2 8e 61+1f 22b+3 6c+1 75d5+3 2+9 21+1 51+1 111 4 5 18+4 5 54+1 33+11 1b+11 e 27+7 1a+c 2d+3 30+d 25 44+d d 9+1 2e+2 33 2+2 3+1 6+1 2 2a+4 6+1 ed+7 2+1 4f31 2e2+f 11+f d0 fa+2 202 e3 96+4 687+2 2+1 6+3 29+2 5 a6+1 23e+3 42+4 13e+1 1f+4 21+f 47+a 32+3 7b+2 36+e 2a 3+1 b+3 2e+a 3 5 b 33+2 25+d 11+1 2d d+2 31+d 9+3 2+1 5d+b 7 3 9e+b 16+3 38+1 2+6 3+1 3+2 a b+1 3+6 4+4 44+8 2 3 2+3 2+4 2 f+1 53+11 18 52+13 ec+6 3+8 1c+1 53+10 6b+c 66+e 101+e f6+5 2+1 3+3 2 2+1 8e+6 3+6 4 1d+9 29+6 2+3 9 a+a 2f+f c7+7 c8+7 2+7 53+15 2+d 7b+5 4 2+1 2+6 2 43+4 2+1 2+4 59 103+3 a+1 2 31+6 4+4 18 14d6+10 7+e 2cc9+11 9c1+4 3c+6 419 2+36 8+3 52 4cb9+1 2+3 125d+2d 3+16 1e1+1 3d+4 4+15 3+6 1f+3 95+2 c+2 9+1 3 21+1 77f+36 5+31 9 f 17+4 2+e 551+6 2+10 3+6 2+1 2+4 65 a1+6 178 3e+3 1fd+3 ff+1 f4 3 8+1 6 1db+6 6e+6 c16b7 1f+5f 81+ef";
+    TWO_CELLS = "1100+5f 11bb+1 e+1 bf+3 4 3 20a+1 16+1 8 13+7 11+b 2c b+5 4 e 9+1 12+1 6+1 9 6 16 8+1 2 4+1 3 8 5+3 1b 24 2 5+2 2 3e+2 19 f 35c+1 34 5 32b+19 2+58 d+d5 1b+39 5+10 3+55 5+64 6+2a 2+5d 2+55 a+2f 2+27 9+723c 4+36 49a+1c 284+2ba3 215d+16d 3+69 337+9 17+22 2+12 2+3 96+5f 80+6 6ffa+3 d+6 a+1cda 25+21 60+72 e+391 f+32 1e1e+3 2+6 2+1 2+128 a 1e+2 3 f+4 8+18b 2005+56 a+16 1c8e cb bf 3+9 14 52+2 e+2b 5+8 8+1 f+5 9b+20 d+8 2+45 2+15 d+2c 3+4 d+10 4 4+46 2 2+ba 3+3e e+3 2+17 d+1 5 16 5+1 e 57+54 31+45 7 4+2 3+4 3+3 c+1 8+8 de 6+b 5 11c+2e 2+9 2+b8 71+c 4+46 2 4+11 2+c 4+b 506+a6df 21+111e 2+168d 3+1d30 10+26d 9a3+21d 5e3+134a 6+2129 9b87+2c3f";
+  }
+});
+
+// packages/daemon/src/terminal/cells/tmux-cell-widths.ts
+function fill(table2, entries, width) {
+  let at = 0;
+  for (const entry of entries.split(" ")) {
+    const [distance, more = "0"] = entry.split("+");
+    const start3 = at + Number.parseInt(distance, 16);
+    at = start3 + Number.parseInt(more, 16);
+    if (start3 < TABLE_SIZE) table2.fill(width, start3, Math.min(at + 1, TABLE_SIZE));
+    else if (width === 0) highZero.push([start3, at]);
+  }
+}
+function guessTable() {
+  if (guesses) return guesses;
+  guesses = new Uint8Array(TABLE_SIZE).fill(1);
+  fill(guesses, ZERO_CELLS, 0);
+  fill(guesses, TWO_CELLS, 2);
+  guesses.fill(KNOWN, 0, FIRST);
+  return guesses;
+}
+function guessedCellWidth(codepoint) {
+  if (codepoint < TABLE_SIZE) return guessTable()[codepoint] & WIDTH;
+  return highZero.some(([start3, end2]) => codepoint >= start3 && codepoint <= end2) ? 0 : 1;
+}
+var TABLE_SIZE, FIRST, WIDTH, KNOWN, BATCH, MAX_WAITING, MAX_BEYOND_TABLE, SELECTOR, SELECTOR_OPTION, guesses, highZero, GUESSED_CELL_WIDTHS, Reader, TmuxCellWidths;
+var init_tmux_cell_widths = __esm({
+  "packages/daemon/src/terminal/cells/tmux-cell-widths.ts"() {
+    "use strict";
+    init_tmux_cell_width_table();
+    TABLE_SIZE = 262144;
+    FIRST = 160;
+    WIDTH = 3;
+    KNOWN = 4;
+    BATCH = 128;
+    MAX_WAITING = 4096;
+    MAX_BEYOND_TABLE = 8192;
+    SELECTOR = 65039;
+    SELECTOR_OPTION = "#{variation-selector-always-wide}";
+    guesses = null;
+    highZero = [];
+    GUESSED_CELL_WIDTHS = {
+      width: guessedCellWidth,
+      selectorAlwaysWide: true
+    };
+    Reader = class {
+      constructor(shared2, note, beyondTable, corrected, closed) {
+        this.shared = shared2;
+        this.note = note;
+        this.beyondTable = beyondTable;
+        this.corrected = corrected;
+        this.closed = closed;
+      }
+      shared;
+      note;
+      beyondTable;
+      corrected;
+      closed;
+      width(codepoint) {
+        if (codepoint >= TABLE_SIZE) return this.beyondTable(codepoint, this);
+        const value = this.shared.table[codepoint];
+        if ((value & KNOWN) === 0) this.note(codepoint, this);
+        return value & WIDTH;
+      }
+      get known() {
+        return this.shared.table;
+      }
+      get selectorAlwaysWide() {
+        return this.shared.selectorAlwaysWide;
+      }
+      close() {
+        this.closed(this);
+      }
+    };
+    TmuxCellWidths = class {
+      #shared = {
+        table: Uint8Array.from(guessTable()),
+        selectorAlwaysWide: true
+      };
+      #high = /* @__PURE__ */ new Map();
+      #server = null;
+      /** Open control connections to that server; any of them can answer. */
+      #connections = /* @__PURE__ */ new Set();
+      #asking = false;
+      /** Characters to ask about, and who printed them. */
+      #unasked = /* @__PURE__ */ new Map();
+      /**
+       * A control connection to `server` is open; it answers until `disconnected`.
+       * Options can have changed since the last one, so everything is asked again.
+       */
+      connected(server, selectorOption, send2) {
+        if (this.#server !== server) {
+          this.#server = server;
+          this.#connections.clear();
+          this.#shared.table = Uint8Array.from(guessTable());
+          this.#high.clear();
+        } else {
+          for (let code2 = FIRST; code2 < TABLE_SIZE; code2++) this.#shared.table[code2] &= WIDTH;
+          for (const [code2, value] of this.#high) this.#high.set(code2, value & WIDTH);
+        }
+        this.#setSelector(selectorOption);
+        const connection = { send: send2 };
+        this.#connections.add(connection);
+        this.#flush();
+        return { disconnected: () => void this.#connections.delete(connection) };
+      }
+      /** The widths for one pane. `corrected` runs when tmux gave another answer than the pane got. */
+      reader(corrected) {
+        return new Reader(
+          this.#shared,
+          (codepoint, reader) => this.#note(codepoint, reader),
+          (codepoint, reader) => {
+            const held = this.#high.get(codepoint);
+            const value = held ?? guessedCellWidth(codepoint);
+            const full = held === void 0 && this.#high.size >= MAX_BEYOND_TABLE;
+            if ((value & KNOWN) === 0 && !full) this.#note(codepoint, reader);
+            return value & WIDTH;
+          },
+          corrected,
+          (reader) => {
+            for (const [code2, readers] of this.#unasked)
+              if (readers.delete(reader) && readers.size === 0) this.#unasked.delete(code2);
+          }
+        );
+      }
+      /** How many characters are held besides the table, for tests and diagnostics. */
+      held() {
+        return { waiting: this.#unasked.size, beyondTable: this.#high.size };
+      }
+      #note(codepoint, reader) {
+        let readers = this.#unasked.get(codepoint);
+        if (!readers) {
+          if (this.#unasked.size >= MAX_WAITING) return;
+          this.#unasked.set(codepoint, readers = /* @__PURE__ */ new Set());
+          this.#flush();
+        }
+        readers.add(reader);
+      }
+      #flush() {
+        if (this.#asking || this.#connections.size === 0 || this.#unasked.size === 0) return;
+        this.#asking = true;
+        setImmediate(() => void this.#askNext());
+      }
+      async #askNext() {
+        const [connection] = this.#connections;
+        const batch = [];
+        for (const waiting of this.#unasked) if (batch.push(waiting) === BATCH) break;
+        try {
+          if (!connection || batch.length === 0) return;
+          const format = batch.map(([code2]) => `#{w:#{l:${String.fromCodePoint(code2)}}}`).concat(SELECTOR_OPTION).join(" ");
+          const reply = (await connection.send(`display-message -p '${format}'`))[0]?.split(" ") ?? [];
+          if (!this.#connections.has(connection)) return;
+          if (reply.length !== batch.length + 1) throw new Error("tmux gave no character widths");
+          const wrong = /* @__PURE__ */ new Set();
+          batch.forEach(([code2, readers], index) => {
+            this.#unasked.delete(code2);
+            const valid = /^[012]$/u.test(reply[index]);
+            const width = Number(reply[index]);
+            const before = this.#stored(code2) & WIDTH;
+            this.#store(code2, (valid ? width : before) | KNOWN);
+            if (valid && width !== before) for (const reader of readers) wrong.add(reader);
+            if (code2 === SELECTOR && this.#setSelector(reply.at(-1)))
+              for (const reader of readers) wrong.add(reader);
+          });
+          for (const reader of wrong) reader.corrected();
+        } catch {
+          if (connection) this.#connections.delete(connection);
+        } finally {
+          this.#asking = false;
+          this.#flush();
+        }
+      }
+      /** True when the option changed. A tmux without it always widens. */
+      #setSelector(value) {
+        const wide = value?.trim() !== "0";
+        if (wide === this.#shared.selectorAlwaysWide) return false;
+        this.#shared.selectorAlwaysWide = wide;
+        return true;
+      }
+      #stored(code2) {
+        return code2 < TABLE_SIZE ? this.#shared.table[code2] : this.#high.get(code2) ?? guessedCellWidth(code2);
+      }
+      #store(code2, value) {
+        if (code2 < TABLE_SIZE) this.#shared.table[code2] = value;
+        else if (this.#high.size < MAX_BEYOND_TABLE || this.#high.has(code2))
+          this.#high.set(code2, value);
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/protocol/workspace-tmux-adapter.ts
 function planWorkspaceTmuxReconciliation(input) {
   const diagnostics = [];
@@ -36947,6 +37243,7 @@ var init_session_channel = __esm({
     init_control2();
     init_input_coalescer();
     init_native_grid_reader();
+    init_tmux_cell_widths();
     init_layout_parse();
     init_session_descriptor_discovery();
     init_pane_display_name();
@@ -37066,6 +37363,7 @@ var init_session_channel = __esm({
       currentWindow = "";
       windowLinkAuthority = null;
       latestWindowStage = null;
+      cellWidthConnection;
       attachedServerGeneration = null;
       diagnostics = [];
       degraded = false;
@@ -37391,14 +37689,14 @@ var init_session_channel = __esm({
       }
       async captureAttachedSessionIdentity() {
         const lines2 = await this.io.request(
-          `display-message -p "#{qa:session_name}	#{session_id}	#{pid}	#{session_created}"`
+          `display-message -p "#{qa:session_name}	#{session_id}	#{pid}	#{session_created}	${SELECTOR_OPTION}"`
         );
         if (lines2.length !== 1)
           throw new Error(`mirror session ${this.opts.session} identity is absent`);
         const decodedLine = decodeControlReplyUtf8(lines2[0]);
         if (decodedLine === null)
           throw new Error(`mirror session ${this.opts.session} identity is malformed`);
-        const [encodedName = "", runtimeSessionId = "", serverPid = "", sessionCreated = ""] = decodedLine.split("	");
+        const [encodedName = "", runtimeSessionId = "", serverPid = "", sessionCreated = "", selector] = decodedLine.split("	");
         const sessionName = decodeTmuxArgument(encodedName);
         if (sessionName.length === 0 || sessionName.length > 160 || !/^\$(?:0|[1-9][0-9]*)$/u.test(runtimeSessionId) || runtimeSessionId.length > 32 || !/^[1-9][0-9]*$/u.test(serverPid) || !/^[0-9]+$/u.test(sessionCreated)) {
           throw new Error(`mirror session ${this.opts.session} identity is malformed`);
@@ -37407,6 +37705,11 @@ var init_session_channel = __esm({
           throw new Error(`mirror session ${this.opts.session} has another name now`);
         this.attachedIdentity = Object.freeze({ sessionName, runtimeSessionId });
         this.attachedServerGeneration = { serverPid, sessionCreated };
+        this.cellWidthConnection = this.opts.cellWidths?.connected(
+          serverPid,
+          selector,
+          (command4) => this.io.request(command4)
+        );
         if (this.disposed) return;
         this.bindWindowLinkAuthority(
           liveSessionIdForNativeIdentity(serverPid, runtimeSessionId, sessionCreated)
@@ -37900,6 +38203,7 @@ var init_session_channel = __esm({
       async dispose() {
         if (this.disposed) return;
         this.disposed = true;
+        this.cellWidthConnection?.disconnected();
         this.opts.onNativeClientPresence?.(null);
         this.snapshotActive?.cleanup?.();
         this.snapshotActive?.cancelFence?.();
@@ -42773,17 +43077,6 @@ var init_owned_native_interaction_bindings = __esm({
   }
 });
 
-// packages/daemon/src/lib/tmux-command-line.ts
-var tmuxCommandLine;
-var init_tmux_command_line = __esm({
-  "packages/daemon/src/lib/tmux-command-line.ts"() {
-    "use strict";
-    init_src();
-    init_tmux_word();
-    tmuxCommandLine = (args) => args.map((arg, index) => separatesCommands(args, index) ? arg : quotedTmuxWord(arg)).join(" ");
-  }
-});
-
 // packages/daemon/src/lib/tmux-server-generation-runner.ts
 import { randomUUID as randomUUID23 } from "node:crypto";
 function fenceNativeTmuxCommand(args, expected) {
@@ -46528,808 +46821,6 @@ var init_tmux_pane_editor_context = __esm({
   }
 });
 
-// packages/daemon/src/lib/sizes.ts
-function computeSizes(items) {
-  let claimed = 0;
-  let unclaimed = 0;
-  for (const item of items) {
-    if (item.size) {
-      claimed += parseFloat(item.size);
-    } else {
-      unclaimed++;
-    }
-  }
-  const remaining = Math.max(0, 100 - claimed);
-  const defaultSize = unclaimed > 0 ? remaining / unclaimed : 0;
-  return items.map((item) => item.size ? parseFloat(item.size) : defaultSize);
-}
-function toSplitPercents(sizes) {
-  const percents = [];
-  for (let i = 1; i < sizes.length; i++) {
-    const remaining = sizes.slice(i - 1).reduce((a, b) => a + b, 0);
-    const topShare = sizes[i - 1];
-    percents.push(Math.round((remaining - topShare) / remaining * 100));
-  }
-  return percents;
-}
-var init_sizes = __esm({
-  "packages/daemon/src/lib/sizes.ts"() {
-    "use strict";
-  }
-});
-
-// packages/daemon/src/lib/launch-plan.ts
-import { resolve as resolve25 } from "node:path";
-import { createHash as createHash22 } from "node:crypto";
-function semanticWindowIdForSession(session) {
-  const digest3 = createHash22("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
-  return `window.launch.${digest3}`;
-}
-function semanticPaneIdForPane(pane) {
-  if (pane.id) return pane.id;
-  const metadata = JSON.stringify({
-    title: pane.title ?? null,
-    command: pane.command ?? null,
-    type: pane.type ?? null,
-    target: pane.target ?? null,
-    dir: pane.dir ?? null,
-    role: pane.role ?? null,
-    env: Object.entries(pane.env ?? {}).sort(
-      ([left], [right]) => left < right ? -1 : left > right ? 1 : 0
-    )
-  });
-  const digest3 = createHash22("sha256").update(metadata).digest("hex").slice(0, 16);
-  const label4 = paneIdentityLabel(pane);
-  return `pane-${label4}-${digest3}`;
-}
-function paneIdentityOptions(action) {
-  return [
-    [WORKSPACE_SEMANTIC_PANE_OPTION, action.semanticPaneId],
-    ["@ide_role", action.paneRole ?? "shell"],
-    ["@ide_name", action.title ?? ""],
-    ["@ide_type", action.paneType ?? "shell"],
-    ["@agent_hint", agentHintForCommand(action.command) ?? ""]
-  ];
-}
-function buildPaneCommand(pane) {
-  if (!pane.command) return null;
-  return pane.command;
-}
-function collectPaneStartupPlan(rows, paneMap, firstPanesOfRows, dir) {
-  let focusPane = paneMap[0][0];
-  const paneActions = [];
-  const diagnostics = [];
-  const paneIdentities3 = assignPaneIdentities(rows, diagnostics);
-  for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
-    const row = rows[rowIdx];
-    const panes = row.panes ?? [];
-    for (let paneIdx = 0; paneIdx < panes.length; paneIdx++) {
-      const pane = panes[paneIdx];
-      const tmuxPane = paneMap[rowIdx][paneIdx];
-      let paneRole;
-      if (pane.role === "lead") {
-        paneRole = "lead";
-      } else if (pane.role === "teammate" || pane.role === "planner") {
-        paneRole = "teammate";
-      } else if (pane.type) {
-        paneRole = "widget";
-      } else {
-        paneRole = "shell";
-      }
-      let paneType;
-      if (pane.type) {
-        paneType = pane.type;
-      } else if (pane.command && /claude|codex/i.test(pane.command)) {
-        paneType = "agent";
-      } else {
-        paneType = "shell";
-      }
-      const action = {
-        targetPane: tmuxPane,
-        semanticPaneId: paneIdentities3[rowIdx][paneIdx],
-        title: pane.title ?? null,
-        chdir: null,
-        exports: [],
-        command: null,
-        widgetType: pane.type ?? null,
-        widgetTarget: pane.target ?? null,
-        paneRole,
-        paneType
-      };
-      if (pane.dir && firstPanesOfRows.has(tmuxPane)) {
-        action.chdir = resolve25(dir, pane.dir);
-      }
-      if (pane.env && typeof pane.env === "object") {
-        action.exports = Object.entries(pane.env).map(
-          ([key2, value]) => `export ${shellEscape(key2)}=${shellEscape(String(value))}`
-        );
-      }
-      let command4 = buildPaneCommand(pane);
-      if (command4 && pane.title && /claude|codex/i.test(command4) && !command4.includes("--name")) {
-        command4 = `${command4} --name ${shellEscape(pane.title)}`;
-      }
-      if (command4) {
-        action.command = command4;
-      }
-      if (pane.focus) {
-        focusPane = tmuxPane;
-      }
-      paneActions.push(action);
-    }
-  }
-  return { focusPane, paneActions, diagnostics };
-}
-function assignPaneIdentities(rows, diagnostics) {
-  const bases = rows.map((row) => row.panes.map(semanticPaneIdForPane));
-  const implicitCounts = /* @__PURE__ */ new Map();
-  const explicitIds = /* @__PURE__ */ new Set();
-  for (const [rowIndex, row] of rows.entries()) {
-    for (const [paneIndex, pane] of row.panes.entries()) {
-      const base2 = bases[rowIndex][paneIndex];
-      if (pane.id) {
-        if (explicitIds.has(base2)) throw new Error(`duplicate explicit pane id "${base2}"`);
-        explicitIds.add(base2);
-      } else {
-        implicitCounts.set(base2, (implicitCounts.get(base2) ?? 0) + 1);
-      }
-    }
-  }
-  const occurrences = /* @__PURE__ */ new Map();
-  const assigned = new Set(explicitIds);
-  return rows.map(
-    (row, rowIndex) => row.panes.map((pane, paneIndex) => {
-      const base2 = bases[rowIndex][paneIndex];
-      if (pane.id) return base2;
-      const total = implicitCounts.get(base2) ?? 1;
-      const occurrence = (occurrences.get(base2) ?? 0) + 1;
-      occurrences.set(base2, occurrence);
-      const candidate = total === 1 ? base2 : `${base2}-${occurrence}`;
-      if (assigned.has(candidate)) {
-        throw new Error(
-          `explicit pane id "${candidate}" collides with a derived pane identity; choose another explicit id`
-        );
-      }
-      assigned.add(candidate);
-      if (total > 1 && occurrence === 1) {
-        diagnostics.push({
-          code: "AMBIGUOUS_IMPLICIT_PANE_ID",
-          message: `${total} panes produce the same implicit identity fingerprint. Assigned occurrence suffixes for compatibility; add explicit pane ids to preserve their individual identity across insert/delete.`
-        });
-      }
-      return candidate;
-    })
-  );
-}
-function paneIdentityLabel(pane) {
-  const raw = pane.title ?? pane.type ?? pane.role ?? pane.command?.trim().split(/\s+/u)[0] ?? "shell";
-  const slug = raw.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 32);
-  return slug || "pane";
-}
-var init_launch_plan = __esm({
-  "packages/daemon/src/lib/launch-plan.ts"() {
-    "use strict";
-    init_src2();
-    init_agent_kind();
-    init_shell();
-  }
-});
-
-// packages/daemon/src/lib/session-options.ts
-function buildSessionOptions(target2, session, { theme = {} } = {}) {
-  return [
-    ...themeOptions(target2, theme),
-    ...borderOptions(target2, theme),
-    ...behaviorOptions(target2),
-    ...statusBarOptions(target2, session, theme),
-    ...keyBindings()
-  ];
-}
-function themeOptions(target2, theme) {
-  const accent = theme.accent ?? "colour75";
-  const border = theme.border ?? "colour238";
-  const bg = theme.bg ?? "colour235";
-  const fg = theme.fg ?? "colour248";
-  return [
-    ["set-option", "-t", target2, "status-style", `bg=${bg},fg=${fg}`],
-    ["set-option", "-t", target2, "pane-border-style", `fg=${border}`],
-    ["set-option", "-t", target2, "pane-active-border-style", `fg=${accent}`]
-  ];
-}
-function borderOptions(target2, theme) {
-  void theme;
-  return [
-    ["set-option", "-t", target2, "pane-border-status", "top"],
-    ["set-option", "-t", target2, "pane-border-format", PANE_CHROME_BORDER_FORMAT]
-  ];
-}
-function behaviorOptions(target2) {
-  return [
-    ["set-option", "-t", target2, "mouse", "on"],
-    ["set-option", "-t", target2, "escape-time", "0"],
-    ["set-option", "-t", target2, "status-interval", "1"]
-  ];
-}
-function statusBarOptions(target2, session, theme) {
-  const accent = theme.accent ?? "colour75";
-  const border = theme.border ?? "colour238";
-  const fg = theme.fg ?? "colour248";
-  const agentIndicator = [
-    `#{?#{==:#{@agent_busy},1},#[fg=${accent}]\u23FA ,`,
-    `#{?#{==:#{@agent_idle},1},#[fg=${border}]\u25CF ,}}`
-  ].join("");
-  const portIndicator = `#{?#{==:#{@has_port},1},#[fg=green]\u23FA ,}`;
-  const paneStyle = `#{?pane_active,#[fg=${accent}],#[fg=${border}]}`;
-  const paneTab = `${agentIndicator}${portIndicator}${paneStyle}#[range=pane|#{pane_id}] #T #[norange]#[default]`;
-  const separator = `#{?loop_last_flag,,#[fg=${border}]\u2502}`;
-  return [
-    [
-      "set-option",
-      "-t",
-      target2,
-      "status-left",
-      `#[fg=colour0,bg=${accent},bold]  ${session.toUpperCase()} IDE #[default] `
-    ],
-    ["set-option", "-t", target2, "status-left-length", "30"],
-    [
-      "set-option",
-      "-t",
-      target2,
-      "status-right",
-      `#[fg=colour243]%H:%M #[fg=${accent}]\u2502 #[fg=${fg}]%b %d `
-    ],
-    ["set-option", "-t", target2, "status-justify", "centre"],
-    ["set-option", "-t", target2, "window-status-current-format", `#[fg=${accent},bold]\u25CF`],
-    ["set-option", "-t", target2, "window-status-format", `#[fg=${border}]\u25CB`],
-    ["set-option", "-t", target2, "status", "2"],
-    ["set-option", "-t", target2, "status-format[1]", `  #{P:${paneTab}${separator}}`]
-  ];
-}
-function keyBindings() {
-  return [["bind-key", "-n", "MouseDown1StatusDefault", "select-pane", "-t", "="]];
-}
-var init_session_options = __esm({
-  "packages/daemon/src/lib/session-options.ts"() {
-    "use strict";
-    init_pane_chrome();
-  }
-});
-
-// packages/daemon/src/validate.ts
-var validate_exports = {};
-__export(validate_exports, {
-  validate: () => validate,
-  validateConfig: () => validateConfig
-});
-import { resolve as resolve26 } from "node:path";
-function validateConfig(config2) {
-  if (config2 == null || typeof config2 !== "object" || Array.isArray(config2)) {
-    return ["config must be an object"];
-  }
-  const result2 = IdeConfigSchema.safeParse(config2);
-  if (!result2.success) {
-    return result2.error.issues.map((issue) => mapZodIssue(issue, config2));
-  }
-  const errors = [];
-  const cfg = result2.data;
-  const rowSizes = cfg.rows.filter((r) => r.size !== void 0).map((r) => parseInt(r.size, 10));
-  const rowSum = rowSizes.reduce((a, b) => a + b, 0);
-  if (rowSum > 100) {
-    errors.push(`Row sizes sum to ${rowSum}%, which exceeds 100%`);
-  }
-  for (let i = 0; i < cfg.rows.length; i++) {
-    const row = cfg.rows[i];
-    const paneSizes = row.panes.filter((p) => p.size !== void 0).map((p) => parseInt(p.size, 10));
-    const paneSum = paneSizes.reduce((a, b) => a + b, 0);
-    if (paneSum > 100) {
-      errors.push(`Row ${i} pane sizes sum to ${paneSum}%, which exceeds 100%`);
-    }
-    const focusCount = row.panes.filter((p) => p.focus === true).length;
-    if (focusCount > 1) {
-      errors.push(`Row ${i} has ${focusCount} panes with focus: true (max 1)`);
-    }
-    for (let j = 0; j < row.panes.length; j++) {
-      const pane = row.panes[j];
-      if (pane.type !== void 0 && pane.command !== void 0) {
-        errors.push(`rows[${i}].panes[${j}] cannot have both 'type' and 'command'`);
-      }
-    }
-  }
-  return errors;
-}
-function formatPath(path2) {
-  let result2 = "";
-  for (let i = 0; i < path2.length; i++) {
-    const seg = path2[i];
-    if (typeof seg === "number") {
-      result2 += `[${seg}]`;
-    } else if (i === 0) {
-      result2 += seg;
-    } else {
-      result2 += `.${seg}`;
-    }
-  }
-  return result2;
-}
-function shouldQuote(path2) {
-  if (path2.length === 1 && typeof path2[0] === "string") return true;
-  if (path2[0] === "team") return true;
-  return false;
-}
-function isSizePath(path2) {
-  return path2[path2.length - 1] === "size";
-}
-function isEnvValuePath(path2) {
-  const envIdx = path2.indexOf("env");
-  return envIdx >= 0 && envIdx < path2.length - 1;
-}
-function getValueAtPath(obj, path2) {
-  let current = obj;
-  for (const seg of path2) {
-    if (current == null || typeof current !== "object") return void 0;
-    current = current[String(seg)];
-  }
-  return current;
-}
-function typeDesc(path2, expected) {
-  const base2 = expected.replace(/\s*\|\s*undefined/g, "").trim();
-  let desc;
-  if (base2 === "string") desc = "a string";
-  else if (base2 === "boolean") desc = "a boolean";
-  else if (base2 === "number") desc = "a number";
-  else if (base2 === "array") desc = "an array";
-  else if (base2 === "object" || base2 === "record") desc = "an object";
-  else desc = base2;
-  const field = path2[path2.length - 1];
-  if (path2[0] === "orchestrator" && typeof field === "string" && MS_FIELDS.has(field)) {
-    return `${desc} (ms)`;
-  }
-  return desc;
-}
-function mapZodIssue(issue, config2) {
-  const path2 = issue.path ?? [];
-  const code2 = issue.code ?? "";
-  const rawPath = formatPath(path2);
-  const display = shouldQuote(path2) ? `'${rawPath}'` : rawPath;
-  const lastSeg = path2[path2.length - 1];
-  if (isEnvValuePath(path2)) {
-    return `${formatPath(path2)} must be a string or number`;
-  }
-  if (isSizePath(path2) && code2 !== "invalid_type") {
-    if (code2 === "custom") {
-      return `${rawPath} must not exceed 100%`;
-    }
-    const val = getValueAtPath(config2, path2);
-    return `${rawPath} "${val}" must be a percentage (e.g. "50%")`;
-  }
-  if (code2 === "too_small") {
-    return `${display} must not be empty`;
-  }
-  if (code2 === "invalid_value" && lastSeg === "type" && path2.includes("panes")) {
-    return `${rawPath} must be one of: explorer, changes, preview, tasks, costs, config, mission-control`;
-  }
-  if (code2 === "invalid_value" && lastSeg === "role") {
-    return `${rawPath} must be "lead", "teammate", or "planner"`;
-  }
-  if (code2 === "invalid_value" && lastSeg === "dispatch_mode") {
-    return `${rawPath} must be "tasks" or "goals"`;
-  }
-  if (path2.length === 2 && path2[0] === "team" && path2[1] === "name") {
-    if (issue.received === "undefined") {
-      return "'team.name' is required when team is specified";
-    }
-  }
-  if (code2 === "invalid_type") {
-    return `${display} must be ${typeDesc(path2, issue.expected ?? "")}`;
-  }
-  return `${display}: ${issue.message ?? "invalid value"}`;
-}
-async function validate(targetDir, { json: json3 } = {}) {
-  const dir = resolve26(targetDir ?? ".");
-  const resolved2 = await resolveConfig(dir);
-  const config2 = resolved2.launchConfig;
-  if (!config2) {
-    outputError("Cannot read workspace config: no config found", "READ_ERROR");
-    return;
-  }
-  const errors = validateConfig(config2);
-  const valid = errors.length === 0;
-  if (json3) {
-    console.log(
-      JSON.stringify(
-        {
-          valid,
-          errors,
-          configKind: resolved2.kind,
-          configPath: resolved2.path,
-          legacyDiagnostics: resolved2.diagnostics
-        },
-        null,
-        2
-      )
-    );
-    return;
-  }
-  if (valid) {
-    console.log(`\u2713 ${resolved2.kind === "legacy" ? "legacy ide.yml" : "workspace config"} is valid`);
-    if (resolved2.migrationHint) console.log(resolved2.migrationHint);
-  } else {
-    console.log("\u2717 workspace config has errors:");
-    for (const e of errors) {
-      console.log(`  - ${e}`);
-    }
-    process.exitCode = 1;
-  }
-}
-var MS_FIELDS;
-var init_validate = __esm({
-  "packages/daemon/src/validate.ts"() {
-    "use strict";
-    init_output();
-    init_ide_config2();
-    init_resolved_config();
-    MS_FIELDS = /* @__PURE__ */ new Set(["stall_timeout", "poll_interval"]);
-  }
-});
-
-// packages/daemon/src/widgets/resolve.ts
-var resolve_exports = {};
-__export(resolve_exports, {
-  WIDGET_TYPES: () => WIDGET_TYPES,
-  resolveWidgetCommand: () => resolveWidgetCommand,
-  resolveWidgetSpawn: () => resolveWidgetSpawn
-});
-import { resolve as resolve27, dirname as dirname36 } from "node:path";
-import { existsSync as existsSync29 } from "node:fs";
-import { fileURLToPath as fileURLToPath10 } from "node:url";
-function widgetEntryPath(entry) {
-  const sibling = resolve27(__dirname3, entry);
-  if (existsSync29(sibling)) return sibling;
-  return resolve27(__dirname3, "../packages/daemon/src/widgets", entry);
-}
-function widgetArgs(opts) {
-  const args = [`--session=${opts.session}`, `--dir=${opts.dir}`];
-  if (opts.target) args.push(`--target=${opts.target}`);
-  if (opts.theme) args.push(`--theme=${JSON.stringify(opts.theme)}`);
-  return args;
-}
-function resolveWidgetCommand(type, opts) {
-  const entry = WIDGET_ENTRY_POINTS[type];
-  if (!entry) throw new Error(`Unknown widget type: ${type}`);
-  const scriptPath = widgetEntryPath(entry);
-  const launch2 = resolveTuiLaunch({
-    surface: type,
-    scriptPath,
-    args: widgetArgs(opts),
-    checkoutExists: hasDevelopmentTuiSource(scriptPath),
-    bunAvailable: isBunAvailable(),
-    compiledBinary: findCompiledTui(),
-    preferSource: process.env.TMUX_IDE_TUI_SOURCE === "1"
-  });
-  if (launch2.mode === "unavailable") {
-    throw new Error(`Cannot launch ${type} widget: ${launch2.reasons.join("; ")}`);
-  }
-  const escapedArgs = launch2.argv.map(shellEscape).join(" ");
-  if (launch2.mode === "bun") {
-    return `cd ${shellEscape(REPO_ROOT)} && bun ${escapedArgs}`;
-  }
-  return `cd ${shellEscape(ensureCompiledTuiRuntimeDir())} && ${shellEscape(launch2.bin)} ${escapedArgs}`;
-}
-function resolveWidgetSpawn(type, opts) {
-  const entry = WIDGET_ENTRY_POINTS[type];
-  if (!entry) throw new Error(`Unknown widget type: ${type}`);
-  const scriptPath = widgetEntryPath(entry);
-  const launch2 = resolveTuiLaunch({
-    surface: type,
-    scriptPath,
-    args: widgetArgs(opts),
-    checkoutExists: hasDevelopmentTuiSource(scriptPath),
-    bunAvailable: isBunAvailable(),
-    compiledBinary: findCompiledTui(),
-    preferSource: process.env.TMUX_IDE_TUI_SOURCE === "1"
-  });
-  if (launch2.mode === "unavailable") {
-    throw new Error(`Cannot launch ${type} widget: ${launch2.reasons.join("; ")}`);
-  }
-  const cwd = launch2.mode === "bun" ? REPO_ROOT : ensureCompiledTuiRuntimeDir();
-  return { cwd, cmd: [launch2.bin, ...launch2.argv] };
-}
-var __dirname3, WIDGET_ENTRY_POINTS, REPO_ROOT, WIDGET_TYPES;
-var init_resolve = __esm({
-  "packages/daemon/src/widgets/resolve.ts"() {
-    "use strict";
-    init_shell();
-    init_compiled();
-    __dirname3 = dirname36(fileURLToPath10(import.meta.url));
-    WIDGET_ENTRY_POINTS = {
-      explorer: "explorer/index.tsx",
-      changes: "changes/index.tsx",
-      preview: "preview/index.tsx",
-      setup: "setup/index.tsx",
-      config: "config/index.tsx",
-      sidebar: "sidebar/index.tsx"
-    };
-    REPO_ROOT = existsSync29(resolve27(__dirname3, "explorer/index.tsx")) ? resolve27(__dirname3, "../../../..") : resolve27(__dirname3, "..");
-    WIDGET_TYPES = Object.keys(WIDGET_ENTRY_POINTS);
-  }
-});
-
-// packages/daemon/src/launch.ts
-var launch_exports = {};
-__export(launch_exports, {
-  buildPaneMap: () => buildPaneMap,
-  launch: () => launch,
-  launchRuntimeDir: () => launchRuntimeDir,
-  waitForPaneCommand: () => waitForPaneCommand
-});
-import { resolve as resolve28 } from "node:path";
-import { execSync } from "node:child_process";
-import { createHash as createHash23 } from "node:crypto";
-function stripWidgetPanes(rows) {
-  return rows.map((row) => ({
-    ...row,
-    panes: row.panes.filter((p) => !p.type)
-  })).filter((row) => row.panes.length > 0);
-}
-function sleepMs3(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-function configHash(config2) {
-  return createHash23("sha256").update(JSON.stringify(config2)).digest("hex").slice(0, 12);
-}
-function waitForPaneCommand(targetPane, expectedCommands, {
-  attempts = 20,
-  delayMs = 100,
-  getCurrentCommand = getPaneCurrentCommand,
-  sleep: sleep3 = sleepMs3
-} = {}) {
-  const allowed = new Set(expectedCommands.map((command4) => command4.toLowerCase()));
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    try {
-      const current = getCurrentCommand(targetPane)?.trim().toLowerCase();
-      if (current && allowed.has(current)) return true;
-    } catch {
-    }
-    if (attempt < attempts - 1) {
-      sleep3(delayMs);
-    }
-  }
-  return false;
-}
-function buildPaneMap(rows, dir, rootPaneId, splitPaneFn) {
-  const rowSizes = computeSizes(rows);
-  const rowSplitPercents = toSplitPercents(rowSizes);
-  const rowPaneIds = [rootPaneId];
-  for (let rowIdx = 1; rowIdx < rows.length; rowIdx++) {
-    const splitFrom = rowPaneIds[rowIdx - 1];
-    const newPaneId = splitPaneFn({
-      targetPane: splitFrom,
-      direction: "vertical",
-      cwd: dir,
-      percent: rowSplitPercents[rowIdx - 1]
-    });
-    rowPaneIds.push(newPaneId);
-  }
-  const paneMap = [];
-  const firstPanesOfRows = new Set(rowPaneIds);
-  for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
-    const row = rows[rowIdx];
-    const panes = row.panes ?? [];
-    const rowPaneId = rowPaneIds[rowIdx];
-    const rowPanes = [rowPaneId];
-    const paneSizes = computeSizes(panes);
-    const paneSplitPercents = toSplitPercents(paneSizes);
-    for (let paneIdx = 1; paneIdx < panes.length; paneIdx++) {
-      const pane = panes[paneIdx];
-      const targetPane = rowPanes[paneIdx - 1];
-      const paneDir = pane.dir ? resolve28(dir, pane.dir) : dir;
-      const newPaneId = splitPaneFn({
-        targetPane,
-        direction: "horizontal",
-        cwd: paneDir,
-        percent: paneSplitPercents[paneIdx - 1]
-      });
-      rowPanes.push(newPaneId);
-    }
-    paneMap.push(rowPanes);
-  }
-  return { paneMap, firstPanesOfRows };
-}
-async function loadLaunchConfig(context, json3) {
-  const config2 = context.resolved?.launchConfig ?? null;
-  if (!config2) {
-    outputError(
-      `No workspace config found in ${context.inputDir}. Run "tmux-ide init" or "tmux-ide detect --write" to create one.`,
-      "CONFIG_NOT_FOUND"
-    );
-  }
-  const errors = validateConfig(config2);
-  if (errors.length > 0) {
-    const configLocation = context.configPath ?? context.inputDir ?? context.projectRoot;
-    outputError(
-      `Invalid workspace config in ${configLocation}. Run "tmux-ide validate" for details.`,
-      "INVALID_CONFIG"
-    );
-  }
-  if (context.resolved?.migrationHint && !json3 && !process.env.TMUX_IDE_SUPPRESS_MIGRATION_HINT) {
-    console.log(context.resolved.migrationHint);
-  }
-  return config2;
-}
-async function bestEffortAdopt(session) {
-  try {
-    const { adoptSession: adoptSession2 } = await Promise.resolve().then(() => (init_statusline(), statusline_exports));
-    adoptSession2(session);
-  } catch {
-  }
-}
-function runBeforeHook(command4, dir) {
-  console.log(`Running: ${command4}`);
-  try {
-    execSync(command4, { cwd: dir, stdio: "inherit", timeout: 6e4 });
-  } catch (error) {
-    const { status: status2, signal } = error;
-    const reason3 = signal ? `ended by ${signal}` : `exit code ${status2}`;
-    outputError(`The before hook failed: ${command4} (${reason3})`, "BEFORE_HOOK_FAILED");
-  }
-}
-function launchRuntimeDir(context) {
-  return context.configWriteRoot;
-}
-async function launch(targetDir, { json: json3 = false, attach: attach2 = true, sessionName, runBefore: runBefore2 = runBeforeHook } = {}) {
-  const inputDir = resolve28(targetDir ?? ".");
-  const context = await resolveProjectConfigContext(inputDir);
-  const dir = launchRuntimeDir(context);
-  const config2 = await loadLaunchConfig(context, json3);
-  const session = sessionName ?? config2.name ?? context.sessionName;
-  const headless = config2.orchestrator?.widgets === false;
-  const rows = headless ? stripWidgetPanes(config2.rows) : config2.rows;
-  const theme = config2.theme ?? {};
-  const team = config2.team ?? null;
-  if (config2.before) await runBefore2(config2.before, dir);
-  if (hasSession(session)) {
-    const currentHash = configHash(config2);
-    const storedHash = getSessionVariable(session, "@config_hash");
-    const configChanged = Boolean(storedHash && currentHash !== storedHash);
-    if (json3) {
-      console.log(JSON.stringify({ session, running: true, configChanged }));
-    } else if (configChanged) {
-      console.log(`Session "${session}" is running but workspace config has changed.`);
-      console.log(`Run "tmux-ide restart" to apply changes.`);
-    } else {
-      console.log(`Session "${session}" is already running. Attaching...`);
-    }
-    await bestEffortAdopt(session);
-    if (attach2) {
-      attachSession(session);
-    }
-    return;
-  }
-  const cols = process.stdout.columns ?? 200;
-  const lines2 = process.stdout.rows ?? 50;
-  const rootPaneId = createDetachedSession(session, dir, { cols, lines: lines2 });
-  if (team) {
-    setSessionEnvironment(session, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "1");
-  }
-  const { paneMap, firstPanesOfRows } = buildPaneMap(
-    rows,
-    dir,
-    rootPaneId,
-    ({ targetPane, direction, cwd, percent }) => splitPane(targetPane, direction, cwd, percent)
-  );
-  const {
-    focusPane,
-    paneActions,
-    diagnostics: launchDiagnostics
-  } = collectPaneStartupPlan(rows, paneMap, firstPanesOfRows, dir);
-  for (const diagnostic4 of launchDiagnostics) {
-    console.error(`tmux-ide: warning: ${diagnostic4.message}`);
-  }
-  setWindowOption(
-    rootPaneId,
-    WORKSPACE_SEMANTIC_WINDOW_OPTION,
-    semanticWindowIdForSession(session)
-  );
-  for (const action of paneActions) {
-    if (action.title) {
-      setPaneTitle(action.targetPane, action.title);
-    }
-    for (const [option, value] of paneIdentityOptions(action)) {
-      setPaneOption(action.targetPane, option, value);
-    }
-    if (action.paneRole === "lead" || action.paneRole === "teammate") {
-      setPaneOption(action.targetPane, "allow-rename", "off");
-    }
-    if (action.chdir) {
-      sendLiteral(action.targetPane, `cd ${shellEscape(action.chdir)}`);
-    }
-    for (const exportCommand of action.exports) {
-      sendLiteral(action.targetPane, exportCommand);
-    }
-    if (action.widgetType) {
-      const widgetCmd = resolveWidgetCommand(action.widgetType, {
-        session,
-        dir,
-        target: action.widgetTarget ?? null,
-        theme: config2.theme ?? null
-      });
-      sendLiteral(action.targetPane, widgetCmd);
-    } else if (action.command) {
-      sendLiteral(action.targetPane, action.command);
-    }
-  }
-  for (const command4 of buildSessionOptions(exactTarget(runTmux, session), session, { theme })) {
-    runSessionCommand(command4);
-  }
-  setSessionVariable(session, "@config_hash", configHash(config2));
-  const sidebar = resolveSidebarConfig(config2.sidebar);
-  if (sidebar.enabled) {
-    try {
-      const { openSidebarPane: openSidebarPane2 } = await Promise.resolve().then(() => (init_sidebar(), sidebar_exports));
-      openSidebarPane2(session, dir, sidebar.width, config2.theme ?? null);
-    } catch {
-    }
-  }
-  selectPane(focusPane);
-  const totalPanes = rows.reduce((sum, r) => sum + (r.panes?.length ?? 0), 0);
-  console.log(
-    `Starting "${session}" (${rows.length} row${rows.length === 1 ? "" : "s"}, ${totalPanes} pane${totalPanes === 1 ? "" : "s"})...`
-  );
-  try {
-    const { canonicalDaemonUrl: canonicalDaemonUrl2, readCanonicalDaemonInfo: readCanonicalDaemonInfo2 } = await Promise.resolve().then(() => (init_canonical_daemon(), canonical_daemon_exports));
-    const info = readCanonicalDaemonInfo2();
-    if (info) {
-      console.log(`Command center: ${canonicalDaemonUrl2("http", info.bindHostname, info.port)}/`);
-    }
-  } catch {
-  }
-  await bestEffortAdopt(session);
-  if (attach2) {
-    attachSession(session);
-  }
-}
-var init_launch = __esm({
-  "packages/daemon/src/launch.ts"() {
-    "use strict";
-    init_config_context();
-    init_sizes();
-    init_output();
-    init_launch_plan();
-    init_src2();
-    init_session_options();
-    init_src();
-    init_session_target();
-    init_validate();
-    init_sidebar();
-    init_resolve();
-    init_shell();
-  }
-});
-
-// packages/daemon/src/restart.ts
-var restart_exports = {};
-__export(restart_exports, {
-  restart: () => restart
-});
-import { resolve as resolve29 } from "node:path";
-async function restart(targetDir, { json: json3, attach: attach2, runBefore: runBefore2 } = {}) {
-  const dir = resolve29(targetDir ?? ".");
-  const { sessionName: session } = await resolveProjectConfigContext(dir);
-  stopSessionMonitor(session);
-  const result2 = killSession(session);
-  if (result2.stopped) {
-    console.log(`Stopped session "${session}"`);
-  }
-  await launch(dir, { json: json3, attach: attach2, runBefore: runBefore2 });
-}
-var init_restart = __esm({
-  "packages/daemon/src/restart.ts"() {
-    "use strict";
-    init_config_context();
-    init_launch();
-    init_src();
-  }
-});
-
 // packages/daemon/src/lib/tmux-server-process.ts
 import { execFile as execFile9 } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -47887,7 +47378,7 @@ var init_tmux_server_owners = __esm({
 // packages/daemon/src/lib/tmux-server-registration.ts
 import { execFile as execFile10 } from "node:child_process";
 import { promisify as promisify3 } from "node:util";
-import { createHash as createHash24, randomUUID as randomUUID28 } from "node:crypto";
+import { createHash as createHash22, randomUUID as randomUUID28 } from "node:crypto";
 import {
   mkdirSync as mkdirSync25,
   readFileSync as readFileSync30,
@@ -47897,7 +47388,7 @@ import {
   statSync as statSync15,
   unlinkSync as unlinkSync7
 } from "node:fs";
-import { dirname as dirname37, join as join41 } from "node:path";
+import { dirname as dirname36, join as join41 } from "node:path";
 import { createConnection } from "node:net";
 import { z as z114 } from "zod";
 function readTmuxServerRegistrations(path2) {
@@ -47910,7 +47401,7 @@ function readTmuxServerRegistrations(path2) {
 }
 function writeTmuxServerRegistrations(path2, registrations) {
   const file = FileSchema2.parse({ version: 1, servers: registrations });
-  mkdirSync25(dirname37(path2), { recursive: true, mode: 448 });
+  mkdirSync25(dirname36(path2), { recursive: true, mode: 448 });
   const temporary = `${path2}.${randomUUID28()}.tmp`;
   try {
     writeFileSync22(temporary, `${JSON.stringify(file, null, 2)}
@@ -48025,7 +47516,7 @@ function createDiagnosedTmuxServerProbe(executable) {
       tmuxServerProcesses.remember(nativeServerIdentity);
       return {
         nativeServerIdentity,
-        fingerprint: createHash24("sha256").update(JSON.stringify([socket.path, match[2], match[3]])).digest("hex"),
+        fingerprint: createHash22("sha256").update(JSON.stringify([socket.path, match[2], match[3]])).digest("hex"),
         authority: { executablePath, socketSelector: { kind: "path", path: socket.path } },
         valid: () => {
           try {
@@ -48103,7 +47594,7 @@ var init_daemon_tmux_server = __esm({
 
 // packages/daemon/src/lib/project-start.ts
 import { spawn as spawn7 } from "node:child_process";
-import { createHash as createHash25 } from "node:crypto";
+import { createHash as createHash23 } from "node:crypto";
 import { closeSync as closeSync11, fstatSync as fstatSync9, mkdirSync as mkdirSync26, openSync as openSync11, readSync as readSync5 } from "node:fs";
 import { join as join42 } from "node:path";
 function acceptProjectStarts() {
@@ -48130,7 +47621,7 @@ async function startOnce(dir, run) {
   const { start: start3, finish } = await lookup2.finally(() => lookups.delete(lookup2));
   let started = false;
   try {
-    await run((command4, cwd) => runBefore(start3, command4, cwd), start3);
+    await run(start3);
     started = true;
   } finally {
     finish(started);
@@ -48158,7 +47649,7 @@ function signalGroup(pid, signal) {
   }
 }
 function openOutput(sessionName) {
-  const id2 = createHash25("sha256").update(sessionName).digest("hex").slice(0, 8);
+  const id2 = createHash23("sha256").update(sessionName).digest("hex").slice(0, 8);
   const name = `${encodeURIComponent(sessionName).slice(0, 80)}-${id2}.log`;
   try {
     const directory2 = runtimeOwnedPath(join42(resolveRuntimeNamespace().registryDir, "project-logs"));
@@ -48236,18 +47727,15 @@ function runProgram(start3, program, fail5) {
     });
   });
 }
-var HOOK_LIMIT_MS, COMMAND_LIMIT_MS, STOP_MS, OUTPUT_CHARS, accepting, starting, lookups, groups, launchProject, restartProject, runProjectCommand, projectIsStarting, alreadyStarting, withOutput, runBefore;
+var COMMAND_LIMIT_MS, STOP_MS, OUTPUT_CHARS, accepting, starting, lookups, groups, runProjectCommand, projectIsStarting, alreadyStarting, withOutput;
 var init_project_start = __esm({
   "packages/daemon/src/lib/project-start.ts"() {
     "use strict";
-    init_launch();
-    init_restart();
     init_cli_command();
     init_config_context();
     init_daemon_tmux_server();
     init_errors2();
     init_runtime_namespace();
-    HOOK_LIMIT_MS = 6e4;
     COMMAND_LIMIT_MS = 9e4;
     STOP_MS = 2e3;
     OUTPUT_CHARS = 4e3;
@@ -48258,9 +47746,7 @@ var init_project_start = __esm({
     process.once("exit", () => {
       for (const group of groups) signalGroup(group, "SIGKILL");
     });
-    launchProject = (dir, options = {}) => startOnce(dir, (runBefore2) => launch(dir, { ...options, runBefore: runBefore2 }));
-    restartProject = (dir, options = {}) => startOnce(dir, (runBefore2) => restart(dir, { ...options, runBefore: runBefore2 }));
-    runProjectCommand = (dir, command4) => startOnce(dir, async (_, start3) => {
+    runProjectCommand = (dir, command4) => startOnce(dir, async (start3) => {
       const [file, ...args] = resolveCliCommand();
       args.push(command4 === "restart" ? "restart" : "start", "--json");
       await runProgram(
@@ -48275,13 +47761,6 @@ var init_project_start = __esm({
     alreadyStarting = (sessionName) => `"${sessionName}" is already starting. Try again when that has ended.`;
     withOutput = (message2, output) => output.trim() ? `${message2}
 ${output.trim()}` : message2;
-    runBefore = (start3, command4, cwd) => runProgram(
-      start3,
-      { file: "/bin/sh", args: ["-c", command4], cwd, limitMs: HOOK_LIMIT_MS },
-      (reason3, output) => new IdeError(withOutput(`The before hook failed: ${command4} (${reason3})`, output), {
-        code: "BEFORE_HOOK_FAILED"
-      })
-    );
   }
 });
 
@@ -48611,7 +48090,7 @@ var init_control_channel = __esm({
     "use strict";
     init_session_target();
     init_text_reply_end();
-    init_src();
+    init_tmux_command_line();
     init_bounded_tmux_read();
     init_bundled_tmux();
     init_shell();
@@ -49945,11 +49424,14 @@ var init_mirror_service = __esm({
     init_unix_socket_authority();
     init_control_channel();
     init_session_channel();
+    init_tmux_cell_widths();
     init_control_mode_ownership();
     OWNERSHIP_RETRY_MS = [100, 250, 500, 1e3];
     MirrorService = class {
       opts;
       channels = /* @__PURE__ */ new Map();
+      /** #1157: the width of characters as this service's tmux server counts them. */
+      cellWidths = new TmuxCellWidths();
       textReads = /* @__PURE__ */ new Map();
       sharedWindows = new SharedWindowIndex();
       channelSessions = /* @__PURE__ */ new Map();
@@ -50584,6 +50066,7 @@ var init_mirror_service = __esm({
               },
               historyLines: this.opts.historyLines,
               textReads: this.textReadsOf(session),
+              cellWidths: this.cellWidths,
               internalReadHookEmission: this.opts.internalReadHookEmission,
               generatePaneId: this.opts.generatePaneId,
               generateWindowId: this.opts.generateWindowId,
@@ -55964,9 +55447,9 @@ var init_app_window_identity = __esm({
 
 // packages/core/src/saved-machines.ts
 function changeSavedMachines(value, change) {
-  const registry = SavedMachineRegistrySchema.parse(value);
+  const registry = SavedMachineRegistryKeepSchema.parse(value);
   if (change.type === "add") {
-    return SavedMachineRegistrySchema.parse({
+    return SavedMachineRegistryKeepSchema.parse({
       ...registry,
       machines: [...registry.machines, change.machine]
     });
@@ -55974,7 +55457,7 @@ function changeSavedMachines(value, change) {
   const id2 = SavedMachineIdSchema.parse(change.id);
   if (!registry.machines.some((machine) => machine.id === id2))
     throw new Error("Saved machine not found");
-  return SavedMachineRegistrySchema.parse({
+  return SavedMachineRegistryKeepSchema.parse({
     ...registry,
     machines: change.type === "remove" ? registry.machines.filter((machine) => machine.id !== id2) : registry.machines.map(
       (machine) => machine.id === id2 ? { ...machine, ...change.patch, id: id2 } : machine
@@ -56742,7 +56225,7 @@ var init_terminal_interpreter_backend = __esm({
   }
 });
 
-// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.7.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
+// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.19.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
 function stringFromCodePoint(codePoint) {
   if (codePoint > 65535) {
     codePoint -= 65536;
@@ -56884,6 +56367,18 @@ function toDisposable(fn) {
     })
   });
   return self;
+}
+function joinedText(before, code2) {
+  const single = typeof before === "number";
+  if (!single && before.length > JOINED_MAX_LENGTH) return before + stringFromCodePoint(code2);
+  const last = single ? before : before.charCodeAt(before.length - 1) + before.length;
+  const slot2 = last * 31 + code2 & JOINED_SLOTS - 1;
+  if (joinedCode[slot2] === code2 && joinedBefore[slot2] === before) return joinedResult[slot2];
+  const text2 = (single ? stringFromCodePoint(before) : before) + stringFromCodePoint(code2);
+  joinedBefore[slot2] = before;
+  joinedCode[slot2] = code2;
+  joinedResult[slot2] = text2;
+  return text2;
 }
 function getServiceDependencies(ctor) {
   return ctor[DI_DEPENDENCIES] || [];
@@ -57106,6 +56601,76 @@ function updateWindowsModeWrappedState(bufferService) {
     nextLine.isWrapped = lastChar[CHAR_DATA_CODE_INDEX] !== NULL_CELL_CODE && lastChar[CHAR_DATA_CODE_INDEX] !== WHITESPACE_CELL_CODE;
   }
 }
+function jamo(code2) {
+  if (code2 >= 4352 && code2 <= 4447 || code2 >= 43360 && code2 <= 43388) return 1;
+  if (code2 >= 4448 && code2 <= 4519 || code2 >= 55216 && code2 <= 55238) return 2;
+  if (code2 >= 4520 && code2 <= 4607 || code2 >= 55243 && code2 <= 55291) return 3;
+  return 0;
+}
+function isRegional(code2) {
+  return code2 >= 127462 && code2 <= 127487;
+}
+function isTone(code2) {
+  return code2 >= 127995 && code2 <= 127999;
+}
+function takesTone(code2) {
+  return TONED[code2 - TONED_FIRST] === 1;
+}
+function pairs(first, text2, code2) {
+  if (isRegional(first) && isRegional(code2)) {
+    if (text2 === void 0) return true;
+    let count = 0;
+    for (const char of text2) if (isRegional(char.codePointAt(0))) count++;
+    return count === 1;
+  }
+  return isTone(code2) && takesTone(first) || isTone(first) && takesTone(code2);
+}
+function lastCodePoint(text2) {
+  const last = text2.charCodeAt(text2.length - 1);
+  return last >= 56320 && last <= 57343 && text2.length > 1 ? text2.codePointAt(text2.length - 2) : last;
+}
+function tmuxLosesText(cell) {
+  return cell.length >= CELL_BYTES / 4 && utf8Length(cell) === CELL_BYTES;
+}
+function utf8Length(text2) {
+  let bytes2 = 0;
+  for (let i = 0; i < text2.length; i++) {
+    const code2 = text2.codePointAt(i);
+    bytes2 += code2 < 128 ? 1 : code2 < 2048 ? 2 : code2 < 65536 ? 3 : 4;
+    if (code2 >= 65536) i++;
+  }
+  return bytes2;
+}
+function tmuxStandsAlone(code2) {
+  if (code2 < 4448) return true;
+  if (code2 < 8192) return code2 > 4607;
+  if (code2 < 55216) return code2 !== TMUX_JOINER && code2 !== HANGUL_FILLER;
+  if (code2 < 127462) return code2 > 55291 && code2 !== SELECTOR2;
+  return !isRegional(code2) && !isTone(code2) && !takesTone(code2);
+}
+function tmuxJoin(code2, width, cell, selectorAlwaysWide) {
+  return cell === void 0 ? tmuxJoinTo(code2, width, -1, -1, void 0, selectorAlwaysWide) : tmuxJoinTo(code2, width, cell.codePointAt(0) ?? 0, cell ? lastCodePoint(cell) : 0, cell, selectorAlwaysWide);
+}
+function tmuxJoinTo(code2, width, first, last, text2, selectorAlwaysWide) {
+  if (code2 === HANGUL_FILLER) return 1;
+  const zero = width === 0 || code2 === TMUX_JOINER || code2 === SELECTOR2;
+  const alone = zero ? 1 : 0;
+  if (first < 0) return alone;
+  let wide = code2 === SELECTOR2 && selectorAlwaysWide;
+  if (!zero) {
+    const kind = jamo(code2);
+    if (kind === 1) return 0;
+    if (kind !== 0) {
+      if (jamo(last) !== kind - 1) return 1;
+    } else if (pairs(first, text2, code2)) {
+      wide = true;
+    } else if (last !== TMUX_JOINER) {
+      return 0;
+    }
+  }
+  if (text2 !== void 0 && text2.length >= CELL_BYTES / 4 - 1 && utf8Length(text2) + utf8Length(String.fromCodePoint(code2)) > CELL_BYTES) return alone;
+  return wide ? 3 : 2;
+}
 function parseColor(data) {
   if (!data) return;
   let low = data.toLowerCase();
@@ -57188,9 +56753,9 @@ function paramToWindowOption(n, opts) {
 function isValidColorIndex(value) {
   return 0 <= value && value < 256;
 }
-var __defProp2, __getOwnPropDesc2, __decorateClass, __decorateParam, StringToUtf32, Utf8ToUtf32, DEFAULT_COLOR, DEFAULT_ATTR, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, CHAR_DATA_CODE_INDEX, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE, AttributeData, ExtendedAttrs, CellData, BufferLineApiView, BufferApiView, ErrorHandler, errorHandler, canceledName, CancellationError, ErrorNoTelemetry, _MonotonousArray, CompareResult, numberComparator, _CallbackIterable, _a, _b, SetWithKey, SetMap, Iterable, TRACK_DISPOSABLES, disposableTracker, _DisposableTracker, _DisposableStore, DisposableStore, Disposable, MutableDisposable, _Node, hasPerformanceNow, StopWatch, _enableListenerGCedWarning, _enableDisposeWithListenerWarning, _enableSnapshotPotentialLeakWarning, Event, _EventProfiling, EventProfiling, _globalLeakWarningThreshold, _LeakageMonitor, LeakageMonitor, Stacktrace, ListenerLeakError, ListenerRefusalError, id, UniqueContainer, compactionThreshold, forEachListener, _listenerFinalizers, Emitter, EventDeliveryQueuePrivate, BufferNamespaceApi, ParserApi, UnicodeApi, CELL_SIZE, DEFAULT_ATTR_DATA, $startIndex, CLEANUP_THRESHOLD, BufferLine, DI_TARGET, DI_DEPENDENCIES, serviceRegistry, IBufferService, ICoreMouseService, ICoreService, ICharsetService, IInstantiationService, ILogService, IOptionsService, IOscLinkService, IUnicodeService, IDecorationService, ServiceCollection, InstantiationService, optionsKeyToLogLevel, LOG_PREFIX, LogService, traceLogger, CircularList, isNode, userAgent, platform, isFirefox, isLegacyEdge, isSafari, isMac, isWindows, isLinux, isChromeOS, TaskQueue, PriorityTaskQueue, IdleTaskQueueInternal, IdleTaskQueue, _Marker, Marker, CHARSETS, DEFAULT_CHARSET, MAX_BUFFER_SIZE, Buffer2, BufferSet, MINIMUM_COLS, MINIMUM_ROWS, BufferService, DEFAULT_OPTIONS, FONT_WEIGHT_OPTIONS, OptionsService, DEFAULT_MODES, DEFAULT_DEC_PRIVATE_MODES, CoreService, DEFAULT_PROTOCOLS, S, DEFAULT_ENCODINGS, CoreMouseService, BMP_COMBINING, HIGH_COMBINING, table, UnicodeV6, UnicodeService, CharsetService, C0, C1, C1_ESCAPED, PAYLOAD_LIMIT, MAX_VALUE, MAX_SUBPARAMS, Params, EMPTY_HANDLERS, OscParser, OscHandler, EMPTY_HANDLERS2, DcsParser, EMPTY_PARAMS, DcsHandler, TransitionTable, NON_ASCII_PRINTABLE, VT500_TRANSITION_TABLE, EscapeSequenceParser, RGB_REX, HASH_REX, GLEVEL, MAX_PARSEBUFFER_LENGTH, STACK_LIMIT, SLOW_ASYNC_LIMIT, $temp, InputHandler, DirtyRowTracker, DISCARD_WATERMARK, WRITE_TIMEOUT_MS, WRITE_BUFFER_LENGTH_THRESHOLD, WriteBuffer, SWEEP_MIN_LINKS, OscLinkService, hasWriteSyncWarnHappened, CoreTerminal, Terminal, AddonManager, CONSTRUCTOR_ONLY_OPTIONS, Terminal2;
+var __defProp2, __getOwnPropDesc2, __decorateClass, __decorateParam, StringToUtf32, Utf8ToUtf32, DEFAULT_COLOR, DEFAULT_ATTR, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, CHAR_DATA_CODE_INDEX, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE, AttributeData, ExtendedAttrs, CellData, BufferLineApiView, BufferApiView, ErrorHandler, errorHandler, canceledName, CancellationError, ErrorNoTelemetry, _MonotonousArray, CompareResult, numberComparator, _CallbackIterable, _a, _b, SetWithKey, SetMap, Iterable, TRACK_DISPOSABLES, disposableTracker, _DisposableTracker, _DisposableStore, DisposableStore, Disposable, MutableDisposable, _Node, hasPerformanceNow, StopWatch, _enableListenerGCedWarning, _enableDisposeWithListenerWarning, _enableSnapshotPotentialLeakWarning, Event, _EventProfiling, EventProfiling, _globalLeakWarningThreshold, _LeakageMonitor, LeakageMonitor, Stacktrace, ListenerLeakError, ListenerRefusalError, id, UniqueContainer, compactionThreshold, forEachListener, _listenerFinalizers, Emitter, EventDeliveryQueuePrivate, BufferNamespaceApi, ParserApi, UnicodeApi, CELL_SIZE, DEFAULT_ATTR_DATA, $startIndex, CLEANUP_THRESHOLD, JOINED_SLOTS, JOINED_MAX_LENGTH, joinedBefore, joinedCode, joinedResult, BufferLine, DI_TARGET, DI_DEPENDENCIES, serviceRegistry, IBufferService, ICoreMouseService, ICoreService, ICharsetService, IInstantiationService, ILogService, IOptionsService, IOscLinkService, IUnicodeService, IDecorationService, ServiceCollection, InstantiationService, optionsKeyToLogLevel, LOG_PREFIX, LogService, traceLogger, CircularList, isNode, userAgent, platform, isFirefox, isLegacyEdge, isSafari, isMac, isWindows, isLinux, isChromeOS, TaskQueue, PriorityTaskQueue, IdleTaskQueueInternal, IdleTaskQueue, _Marker, Marker, CHARSETS, DEFAULT_CHARSET, MAX_BUFFER_SIZE, Buffer2, BufferSet, MINIMUM_COLS, MINIMUM_ROWS, BufferService, DEFAULT_OPTIONS, FONT_WEIGHT_OPTIONS, OptionsService, DEFAULT_MODES, DEFAULT_DEC_PRIVATE_MODES, CoreService, DEFAULT_PROTOCOLS, S, DEFAULT_ENCODINGS, CoreMouseService, BMP_COMBINING, HIGH_COMBINING, table, UnicodeV6, UnicodeService, CharsetService, C0, C1, C1_ESCAPED, PAYLOAD_LIMIT, MAX_VALUE, MAX_SUBPARAMS, Params, EMPTY_HANDLERS, OscParser, OscHandler, EMPTY_HANDLERS2, DcsParser, EMPTY_PARAMS, DcsHandler, TransitionTable, NON_ASCII_PRINTABLE, VT500_TRANSITION_TABLE, EscapeSequenceParser, TMUX_WIDTH_KNOWN, TMUX_JOINER, SELECTOR2, HANGUL_FILLER, CELL_BYTES, TONED_FIRST, TONED, RGB_REX, HASH_REX, GLEVEL, MAX_PARSEBUFFER_LENGTH, STACK_LIMIT, SLOW_ASYNC_LIMIT, $temp, InputHandler, DirtyRowTracker, DISCARD_WATERMARK, WRITE_TIMEOUT_MS, WRITE_BUFFER_LENGTH_THRESHOLD, WriteBuffer, SWEEP_MIN_LINKS, OscLinkService, hasWriteSyncWarnHappened, CoreTerminal, Terminal, AddonManager, CONSTRUCTOR_ONLY_OPTIONS, Terminal2;
 var init_xterm_headless = __esm({
-  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.7.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
+  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.19.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
     __defProp2 = Object.defineProperty;
     __getOwnPropDesc2 = Object.getOwnPropertyDescriptor;
     __decorateClass = (decorators, target2, key2, kind) => {
@@ -57297,9 +56862,9 @@ var init_xterm_headless = __esm({
           cp &= (cp & 224) === 192 ? 31 : (cp & 240) === 224 ? 15 : 7;
           let pos = 0;
           let tmp;
-          while ((tmp = this.interim[++pos] & 63) && pos < 4) {
+          while ((tmp = this.interim[++pos]) && pos < 4) {
             cp <<= 6;
-            cp |= tmp;
+            cp |= tmp & 63;
           }
           const type = (this.interim[0] & 224) === 192 ? 2 : (this.interim[0] & 240) === 224 ? 3 : 4;
           const missing = type - pos;
@@ -59366,6 +58931,11 @@ ${stackTraceFormattedLines.join("\n")}
     DEFAULT_ATTR_DATA = Object.freeze(new AttributeData());
     $startIndex = 0;
     CLEANUP_THRESHOLD = 2;
+    JOINED_SLOTS = 256;
+    JOINED_MAX_LENGTH = 32;
+    joinedBefore = new Array(JOINED_SLOTS).fill(-1);
+    joinedCode = new Uint32Array(JOINED_SLOTS);
+    joinedResult = new Array(JOINED_SLOTS).fill("");
     BufferLine = class _BufferLine {
       constructor(cols, fillCellData, isWrapped = false) {
         this.isWrapped = isWrapped;
@@ -59587,6 +59157,11 @@ ${stackTraceFormattedLines.join("\n")}
           /* BG */
         ] = attrs.bg;
       }
+      /** Set both cells of a wide character. */
+      setWideFromCodepoint(index, codePoint, attrs) {
+        this.setCellFromCodepoint(index, codePoint, 2, attrs);
+        this.setCellFromCodepoint(index + 1, 0, 0, attrs);
+      }
       /**
        * Add a codepoint to a cell from input handler.
        * During input stage combining chars with a width of 0 follow and stack
@@ -59599,13 +59174,10 @@ ${stackTraceFormattedLines.join("\n")}
           /* CONTENT */
         ];
         if (content & 2097152) {
-          this._combined[index] += stringFromCodePoint(codePoint);
+          this._combined[index] = joinedText(this._combined[index], codePoint);
         } else {
           if (content & 2097151) {
-            this._combined[index] = stringFromCodePoint(
-              content & 2097151
-              /* CODEPOINT_MASK */
-            ) + stringFromCodePoint(codePoint);
+            this._combined[index] = joinedText(content & 2097151, codePoint);
             content &= ~2097151;
             content |= 2097152;
           } else {
@@ -59819,11 +59391,12 @@ ${stackTraceFormattedLines.join("\n")}
         return newLine;
       }
       getTrimmedLength() {
+        const used = 4194303 | 2 << 22;
         for (let i = this.length - 1; i >= 0; --i) {
           if (this._data[
             i * CELL_SIZE + 0
             /* CONTENT */
-          ] & 4194303) {
+          ] & used) {
             return i + (this._data[
               i * CELL_SIZE + 0
               /* CONTENT */
@@ -61272,6 +60845,9 @@ ${stackTraceFormattedLines.join("\n")}
           buffer.lines.shiftElements(topRow + 1, scrollRegionHeight - 1, -1);
           buffer.lines.set(bottomRow, newLine.clone());
         }
+        if (this._optionsService.rawOptions.tmuxCursor && (!buffer.hasScrollback || buffer.scrollTop > 0 && !this.scrollsRegionIntoHistory)) {
+          buffer.lines.get(buffer.ybase + buffer.scrollTop).isWrapped = false;
+        }
         if (!this.isUserScrolling) {
           buffer.ydisp = buffer.ybase;
         }
@@ -61333,7 +60909,9 @@ ${stackTraceFormattedLines.join("\n")}
       scrollOnEraseInDisplay: false,
       tmuxScrollOnClear: false,
       tmuxHistoryLimit: -1,
+      tmuxCellWidths: void 0,
       tmuxScrollRegionHistory: false,
+      tmuxCursor: false,
       scrollOnUserInput: true,
       scrollSensitivity: 1,
       screenReaderMode: false,
@@ -63849,6 +63427,87 @@ ${stackTraceFormattedLines.join("\n")}
         }
       }
     };
+    TMUX_WIDTH_KNOWN = 4;
+    TMUX_JOINER = 8205;
+    SELECTOR2 = 65039;
+    HANGUL_FILLER = 12644;
+    CELL_BYTES = 32;
+    TONED_FIRST = 128075;
+    TONED = new Uint8Array(129503 - TONED_FIRST + 1);
+    for (const code2 of [
+      128075,
+      128076,
+      128077,
+      128078,
+      128079,
+      128080,
+      128102,
+      128103,
+      128104,
+      128105,
+      128110,
+      128112,
+      128113,
+      128114,
+      128115,
+      128116,
+      128117,
+      128118,
+      128119,
+      128120,
+      128124,
+      128129,
+      128130,
+      128131,
+      128133,
+      128134,
+      128135,
+      128170,
+      128373,
+      128378,
+      128400,
+      128405,
+      128406,
+      128581,
+      128582,
+      128583,
+      128587,
+      128588,
+      128589,
+      128590,
+      128591,
+      128692,
+      128693,
+      128694,
+      129318,
+      129335,
+      129336,
+      129337,
+      129341,
+      129342,
+      129461,
+      129462,
+      129464,
+      129465,
+      129485,
+      129486,
+      129487,
+      129489,
+      129490,
+      129491,
+      129492,
+      129493,
+      129494,
+      129495,
+      129496,
+      129497,
+      129498,
+      129499,
+      129500,
+      129501,
+      129502,
+      129503
+    ]) TONED[code2 - TONED_FIRST] = 1;
     RGB_REX = /^([\da-f])\/([\da-f])\/([\da-f])$|^([\da-f]{2})\/([\da-f]{2})\/([\da-f]{2})$|^([\da-f]{3})\/([\da-f]{3})\/([\da-f]{3})$|^([\da-f]{4})\/([\da-f]{4})\/([\da-f]{4})$/;
     HASH_REX = /^[\da-f]+$/;
     GLEVEL = { "(": 0, ")": 1, "*": 2, "+": 3, "-": 1, ".": 2 };
@@ -64163,15 +63822,24 @@ ${stackTraceFormattedLines.join("\n")}
         const cols = this._bufferService.cols;
         const wraparoundMode = this._coreService.decPrivateModes.wraparound;
         const insertMode = this._coreService.modes.insertMode;
+        const tmuxCells = this._optionsService.rawOptions.tmuxCellWidths;
+        const tmuxCursor = this._tmuxCursor;
         const curAttr = this._curAttrData;
         let bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+        let insideWide = -1;
         if (this._activeBuffer.x && end2 - start3 > 0 && bufferRow.getWidth(this._activeBuffer.x - 1) === 2) {
-          while (start3 < end2 && this._unicodeService.wcwidth(data[start3]) === 0) start3++;
+          while (start3 < end2 && (tmuxCells && data[start3] > 126 ? tmuxJoin(data[start3], tmuxCells.width(data[start3]), void 0, false) === 1 : this._unicodeService.wcwidth(data[start3]) === 0)) start3++;
           if (start3 === end2) return;
+          insideWide = start3;
           bufferRow.setCellFromCodepoint(this._activeBuffer.x - 1, 0, 1, curAttr);
         }
         let precedingJoinState = this._parser.precedingJoinState;
+        let afterJoiner = !!tmuxCells && (!wraparoundMode || this._isAfterJoiner(bufferRow));
+        const knownWidths = tmuxCells?.known;
+        let widthOf = -1;
+        let lastWidth = 1;
+        const onlyWrite = !!tmuxCells && wraparoundMode && !insertMode && !screenReaderMode;
         for (let pos = start3; pos < end2; ++pos) {
           code2 = data[pos];
           if (code2 < 127 && charset) {
@@ -64180,11 +63848,39 @@ ${stackTraceFormattedLines.join("\n")}
               code2 = ch.charCodeAt(0);
             }
           }
-          const currentInfo = this._unicodeService.charProperties(code2, precedingJoinState);
-          chWidth = UnicodeService.extractWidth(currentInfo);
-          const shouldJoin = UnicodeService.extractShouldJoin(currentInfo);
-          const oldWidth = shouldJoin ? UnicodeService.extractWidth(precedingJoinState) : 0;
-          precedingJoinState = currentInfo;
+          let shouldJoin = false;
+          let oldWidth = 0;
+          let wrapped = false;
+          if (tmuxCells) {
+            chWidth = 1;
+            if (code2 > 126) {
+              if (code2 !== widthOf) {
+                widthOf = code2;
+                const known = knownWidths ? knownWidths[code2] : 0;
+                lastWidth = known & TMUX_WIDTH_KNOWN ? known - TMUX_WIDTH_KNOWN : tmuxCells.width(code2);
+              }
+              chWidth = lastWidth;
+              if ((afterJoiner || chWidth === 0 || !tmuxStandsAlone(code2)) && pos !== insideWide && this._joinAsTmux(bufferRow, code2, chWidth, tmuxCells.selectorAlwaysWide)) {
+                afterJoiner = !wraparoundMode || this._isAfterJoiner(bufferRow);
+                continue;
+              }
+            }
+            precedingJoinState = UnicodeService.createPropertyValue(0, chWidth, false);
+            const x = this._activeBuffer.x;
+            if (onlyWrite && chWidth > 0 && x + chWidth <= cols) {
+              if (chWidth === 2) bufferRow.setWideFromCodepoint(x, code2, curAttr);
+              else bufferRow.setCellFromCodepoint(x, code2, chWidth, curAttr);
+              this._activeBuffer.x = x + chWidth;
+              afterJoiner = false;
+              continue;
+            }
+          } else {
+            const currentInfo = this._unicodeService.charProperties(code2, precedingJoinState);
+            chWidth = UnicodeService.extractWidth(currentInfo);
+            shouldJoin = UnicodeService.extractShouldJoin(currentInfo);
+            oldWidth = shouldJoin ? UnicodeService.extractWidth(precedingJoinState) : 0;
+            precedingJoinState = currentInfo;
+          }
           if (screenReaderMode) {
             this._onA11yChar.fire(stringFromCodePoint(code2));
           }
@@ -64202,12 +63898,16 @@ ${stackTraceFormattedLines.join("\n")}
                 this._activeBuffer.y--;
                 this._bufferService.scroll(this._eraseAttrData(), true);
               } else {
-                if (this._activeBuffer.y >= this._bufferService.rows) {
+                const stays = this._activeBuffer.y >= this._bufferService.rows;
+                if (stays) {
                   this._activeBuffer.y = this._bufferService.rows - 1;
                 }
-                this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y).isWrapped = true;
+                if (!stays || !tmuxCursor) {
+                  this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y).isWrapped = true;
+                }
               }
               bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
+              wrapped = true;
               if (oldWidth > 0 && bufferRow instanceof BufferLine) {
                 bufferRow.copyCellsFrom(
                   oldRow,
@@ -64217,11 +63917,12 @@ ${stackTraceFormattedLines.join("\n")}
                   false
                 );
               }
-              while (oldCol < cols) {
+              while (oldCol < cols && !tmuxCursor) {
                 oldRow.setCellFromCodepoint(oldCol++, 0, 1, curAttr);
               }
               this._resetLoneSecondCell(oldRow, cols, curAttr);
             } else {
+              if (tmuxCursor && this._activeBuffer.x >= cols) continue;
               this._activeBuffer.x = cols - 1;
               if (chWidth === 2) {
                 precedingJoinState = 0;
@@ -64252,7 +63953,7 @@ ${stackTraceFormattedLines.join("\n")}
           if (!wraparoundMode && this._activeBuffer.x === cols - 1 && cols > 1 && bufferRow.getWidth(cols - 2) === 2) {
             bufferRow.setCellFromCodepoint(cols - 2, 0, 1, curAttr);
           }
-          if (insertMode) {
+          if (insertMode && !(tmuxCursor && wrapped)) {
             bufferRow.insertCells(this._activeBuffer.x, chWidth - oldWidth, this._activeBuffer.getNullCell(curAttr));
             if (bufferRow.getWidth(cols - 1) === 2) {
               bufferRow.setCellFromCodepoint(cols - 1, NULL_CELL_CODE, NULL_CELL_WIDTH, curAttr);
@@ -64265,6 +63966,8 @@ ${stackTraceFormattedLines.join("\n")}
               bufferRow.setCellFromCodepoint(this._activeBuffer.x++, 0, 0, curAttr);
             }
           }
+          if (tmuxCursor && !wraparoundMode && this._activeBuffer.x >= cols) this._activeBuffer.x = cols - 1;
+          afterJoiner = !wraparoundMode;
         }
         this._parser.precedingJoinState = precedingJoinState;
         if (end2 - start3 > 0) {
@@ -64281,6 +63984,35 @@ ${stackTraceFormattedLines.join("\n")}
         if (x < line.length && line.getWidth(x) === 0 && !line.hasContent(x) && !(x && line.getWidth(x - 1) === 2)) {
           line.setCellFromCodepoint(x, 0, 1, attrs);
         }
+      }
+      /** Whether the character left of the cursor ends in a joiner, so that any character may join it. */
+      _isAfterJoiner(line) {
+        let column = this._activeBuffer.x - 1;
+        if (column > 0 && line.getWidth(column) === 0) column--;
+        return column >= 0 && line.getCodePoint(column) === TMUX_JOINER;
+      }
+      /** Join `code` to the cell left of the cursor, or drop it, as tmux does. False: print it. */
+      _joinAsTmux(line, code2, width, selectorAlwaysWide) {
+        const x = this._activeBuffer.x;
+        let column = x - 1;
+        if (column > 0 && line.getWidth(column) === 0) column--;
+        const joinable = column >= 0 && line.getWidth(column) === x - column;
+        const text2 = joinable && line.isCombined(column) ? line.getString(column) : void 0;
+        const left = joinable ? line.getCodePoint(column) || (x - column === 2 ? 0 : 32) : -1;
+        const join89 = text2 ? tmuxJoin(code2, width, text2, selectorAlwaysWide) : tmuxJoinTo(code2, width, left, left, void 0, selectorAlwaysWide);
+        if (join89 === 0) return false;
+        if (join89 === 1) return true;
+        const widen = join89 === 3 && x - column === 1;
+        if (widen && x >= this._bufferService.cols) {
+          line.setCellFromCodepoint(column, 0, 1, line.loadCell(column, new CellData()));
+          return true;
+        }
+        const cells = widen ? 2 : x - column;
+        if (left === 32) line.setCellFromCodepoint(column, 32, 1, line.loadCell(column, new CellData()));
+        line.addCodepointToCell(column, code2, cells);
+        if (tmuxLosesText(line.getString(column))) line.setCellFromCodepoint(column, 0, cells, line.loadCell(column, new CellData()));
+        if (widen) line.setCellFromCodepoint(this._activeBuffer.x++, 0, 0, line.loadCell(column, new CellData()));
+        return true;
       }
       /** As tmux: join `code` to the cell left of the cursor, or drop it at column 0. */
       _combineAtCursor(line, code2) {
@@ -64357,10 +64089,10 @@ ${stackTraceFormattedLines.join("\n")}
           this._bufferService.scroll(this._eraseAttrData());
         } else if (this._activeBuffer.y >= this._bufferService.rows) {
           this._activeBuffer.y = this._bufferService.rows - 1;
-        } else {
+        } else if (!this._tmuxCursor) {
           this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y).isWrapped = false;
         }
-        if (this._activeBuffer.x >= this._bufferService.cols) {
+        if (this._activeBuffer.x >= this._bufferService.cols && !this._tmuxCursor) {
           this._activeBuffer.x--;
         }
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
@@ -64389,6 +64121,15 @@ ${stackTraceFormattedLines.join("\n")}
        * with the cursor, thus at the home position (top-leftmost cell) this has no effect.
        */
       backspace() {
+        if (this._tmuxCursor) {
+          if (this._activeBuffer.x > 0) {
+            this._activeBuffer.x--;
+          } else if (this._activeBuffer.y > 0 && this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y)?.isWrapped) {
+            this._activeBuffer.y--;
+            this._activeBuffer.x = this._bufferService.cols - 1;
+          }
+          return true;
+        }
         if (!this._coreService.decPrivateModes.reverseWraparound) {
           this._restrictCursor();
           if (this._activeBuffer.x > 0) {
@@ -64453,11 +64194,44 @@ ${stackTraceFormattedLines.join("\n")}
         return true;
       }
       /**
+       * Switch screens. tmux has one scroll region for both, and ends the wrap from
+       * the history into the screen.
+       */
+      _switchTmuxScreen(change) {
+        const { scrollTop, scrollBottom } = this._activeBuffer;
+        change();
+        this._activeBuffer.scrollTop = scrollTop;
+        this._activeBuffer.scrollBottom = scrollBottom;
+        const { normal } = this._bufferService.buffers;
+        const first = normal.lines.get(normal.ybase);
+        if (first) first.isWrapped = false;
+      }
+      /** After the region moved down a row: tmux ends the wraps of its first line. */
+      _endWrapsMovedDown() {
+        if (!this._tmuxCursor) return;
+        const { ybase, scrollTop, scrollBottom, lines: lines2 } = this._activeBuffer;
+        for (const y of [scrollTop + 1, scrollTop + 2]) {
+          const line = y <= scrollBottom ? lines2.get(ybase + y) : void 0;
+          if (line) line.isWrapped = false;
+        }
+      }
+      get _tmuxCursor() {
+        return this._optionsService.rawOptions.tmuxCursor === true;
+      }
+      /** In tmux nothing but text is past the edge: inserting, deleting or erasing there does nothing. */
+      get _isPastTmuxEdge() {
+        return this._activeBuffer.x >= this._bufferService.cols && this._tmuxCursor;
+      }
+      /** The columns the cursor may stand in after a sequence that keeps its column. */
+      get _keptColumns() {
+        return this._bufferService.cols - (this._tmuxCursor ? 0 : 1);
+      }
+      /**
        * Restrict cursor to viewport size / scroll margin (origin mode).
        */
       _restrictCursor(maxCol = this._bufferService.cols - 1) {
         this._activeBuffer.x = Math.min(maxCol, Math.max(0, this._activeBuffer.x));
-        this._activeBuffer.y = this._coreService.decPrivateModes.origin ? Math.min(this._activeBuffer.scrollBottom, Math.max(this._activeBuffer.scrollTop, this._activeBuffer.y)) : Math.min(this._bufferService.rows - 1, Math.max(0, this._activeBuffer.y));
+        this._activeBuffer.y = this._coreService.decPrivateModes.origin && !this._tmuxCursor ? Math.min(this._activeBuffer.scrollBottom, Math.max(this._activeBuffer.scrollTop, this._activeBuffer.y)) : Math.min(this._bufferService.rows - 1, Math.max(0, this._activeBuffer.y));
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
       }
       /**
@@ -64468,6 +64242,7 @@ ${stackTraceFormattedLines.join("\n")}
         if (this._coreService.decPrivateModes.origin) {
           this._activeBuffer.x = x;
           this._activeBuffer.y = this._activeBuffer.scrollTop + y;
+          if (this._tmuxCursor) this._activeBuffer.y = Math.min(this._activeBuffer.y, this._activeBuffer.scrollBottom);
         } else {
           this._activeBuffer.x = x;
           this._activeBuffer.y = y;
@@ -64480,6 +64255,14 @@ ${stackTraceFormattedLines.join("\n")}
        */
       _moveCursor(x, y) {
         this._restrictCursor();
+        if (this._tmuxCursor) {
+          this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+          this._activeBuffer.x += x;
+          this._activeBuffer.y += y;
+          this._restrictCursor();
+          this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+          return;
+        }
         this._setCursor(this._activeBuffer.x + x, this._activeBuffer.y + y);
       }
       /**
@@ -64531,6 +64314,10 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI CUB   "Cursor Backward"   "CSI Ps D"  "Move cursor `Ps` times backward (default=1)."
        */
       cursorBackward(params) {
+        if (this._tmuxCursor) {
+          this._activeBuffer.x = Math.max(0, this._activeBuffer.x - (params.params[0] || 1));
+          return true;
+        }
         this._moveCursor(-(params.params[0] || 1), 0);
         return true;
       }
@@ -64567,6 +64354,10 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI CHA   "Cursor Horizontal Absolute" "CSI Ps G" "Move cursor to `Ps`-th column of the active row (default=1)."
        */
       cursorCharAbsolute(params) {
+        if (this._tmuxCursor) {
+          this._activeBuffer.x = Math.min(params.params[0] || 1, this._bufferService.cols) - 1;
+          return true;
+        }
         this._setCursor((params.params[0] || 1) - 1, this._activeBuffer.y);
         return true;
       }
@@ -64596,6 +64387,10 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI HPA   "Horizontal Position Absolute"  "CSI Ps ` " "Same as CHA."
        */
       charPosAbsolute(params) {
+        if (this._tmuxCursor) {
+          this._activeBuffer.x = Math.min(params.params[0] || 1, this._bufferService.cols) - 1;
+          return true;
+        }
         this._setCursor((params.params[0] || 1) - 1, this._activeBuffer.y);
         return true;
       }
@@ -64606,6 +64401,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI HPR   "Horizontal Position Relative"  "CSI Ps a"  "Same as CUF."
        */
       hPositionRelative(params) {
+        if (this._tmuxCursor) return true;
         this._moveCursor(params.params[0] || 1, 0);
         return true;
       }
@@ -64616,7 +64412,9 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI VPA   "Vertical Position Absolute"    "CSI Ps d"  "Move cursor to `Ps`-th row (default=1)."
        */
       linePosAbsolute(params) {
-        this._setCursor(this._activeBuffer.x, (params.params[0] || 1) - 1);
+        const x = this._activeBuffer.x;
+        this._setCursor(x, (params.params[0] || 1) - 1);
+        if (this._tmuxCursor) this._activeBuffer.x = x;
         return true;
       }
       /**
@@ -64627,6 +64425,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI VPR   "Vertical Position Relative"    "CSI Ps e"  "Move cursor `Ps` times down (default=1)."
        */
       vPositionRelative(params) {
+        if (this._tmuxCursor) return true;
         this._moveCursor(0, params.params[0] || 1);
         return true;
       }
@@ -64669,6 +64468,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI CHT   "Cursor Horizontal Tabulation" "CSI Ps I" "Move cursor `Ps` times tabs forward (default=1)."
        */
       cursorForwardTab(params) {
+        if (this._tmuxCursor) return true;
         if (this._activeBuffer.x >= this._bufferService.cols) {
           return true;
         }
@@ -64685,7 +64485,8 @@ ${stackTraceFormattedLines.join("\n")}
        */
       cursorBackwardTab(params) {
         if (this._activeBuffer.x >= this._bufferService.cols) {
-          return true;
+          if (!this._tmuxCursor) return true;
+          this._activeBuffer.x = this._bufferService.cols - 1;
         }
         let param = params.params[0] || 1;
         while (param--) {
@@ -64764,6 +64565,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI DECSED   "Selective Erase In Display"  "CSI ? Ps J"  "Same as ED with respecting protection flag."
        */
       eraseInDisplay(params, respectProtect = false) {
+        if (respectProtect && this._tmuxCursor) return true;
         this._restrictCursor(this._bufferService.cols);
         let j;
         let mode = params.params[0];
@@ -64884,6 +64686,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y CSI DECSEL   "Selective Erase In Line"  "CSI ? Ps K"  "Same as EL with respecting protecting flag."
        */
       eraseInLine(params, respectProtect = false) {
+        if (respectProtect && this._tmuxCursor) return true;
         this._restrictCursor(this._bufferService.cols);
         switch (params.params[0]) {
           case 0:
@@ -64895,6 +64698,15 @@ ${stackTraceFormattedLines.join("\n")}
           case 2:
             this._eraseInBufferLine(this._activeBuffer.y, 0, this._bufferService.cols, true, respectProtect);
             break;
+        }
+        if (this._tmuxCursor) {
+          const { x, y, ybase, lines: lines2 } = this._activeBuffer;
+          const mode = params.params[0];
+          if (mode === 2 || mode === 0 && x === 0 || mode === 1 && x >= this._bufferService.cols - 1) {
+            for (const line of [lines2.get(ybase + y), y + 1 < this._bufferService.rows ? lines2.get(ybase + y + 1) : void 0]) {
+              if (line) line.isWrapped = false;
+            }
+          }
         }
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
         return true;
@@ -64909,20 +64721,32 @@ ${stackTraceFormattedLines.join("\n")}
        * IL has no effect if the cursor is outside the scroll margins.
        */
       insertLines(params) {
-        this._restrictCursor();
+        this._restrictCursor(this._keptColumns);
         let param = params.params[0] || 1;
-        if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
-          return true;
+        let scrollBottom = this._activeBuffer.scrollBottom;
+        if (this._activeBuffer.y > scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
+          if (!this._tmuxCursor) return true;
+          scrollBottom = this._bufferService.rows - 1;
+          if (param > scrollBottom - this._activeBuffer.y) return true;
         }
+        param = Math.min(param, scrollBottom - this._activeBuffer.y + 1);
+        const inserted = param;
         const row = this._activeBuffer.ybase + this._activeBuffer.y;
-        const scrollBottomRowsOffset = this._bufferService.rows - 1 - this._activeBuffer.scrollBottom;
+        const scrollBottomRowsOffset = this._bufferService.rows - 1 - scrollBottom;
         const scrollBottomAbsolute = this._bufferService.rows - 1 + this._activeBuffer.ybase - scrollBottomRowsOffset + 1;
         while (param--) {
           this._activeBuffer.lines.splice(scrollBottomAbsolute - 1, 1);
           this._activeBuffer.lines.splice(row, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
         }
-        this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, this._activeBuffer.scrollBottom);
-        this._activeBuffer.x = 0;
+        if (this._tmuxCursor) {
+          const ended = [row + inserted, row + 2 * inserted];
+          if (scrollBottom === this._activeBuffer.scrollBottom) ended.push(scrollBottomAbsolute - inserted);
+          for (const moved of ended) {
+            if (moved > row && moved < scrollBottomAbsolute) this._activeBuffer.lines.get(moved).isWrapped = false;
+          }
+        }
+        this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, scrollBottom);
+        if (!this._tmuxCursor) this._activeBuffer.x = 0;
         return true;
       }
       /**
@@ -64935,21 +64759,26 @@ ${stackTraceFormattedLines.join("\n")}
        * DL has no effect if the cursor is outside the scroll margins.
        */
       deleteLines(params) {
-        this._restrictCursor();
+        this._restrictCursor(this._keptColumns);
         let param = params.params[0] || 1;
-        if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
-          return true;
+        let scrollBottom = this._activeBuffer.scrollBottom;
+        if (this._activeBuffer.y > scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
+          if (!this._tmuxCursor) return true;
+          scrollBottom = this._bufferService.rows - 1;
         }
+        param = Math.min(param, scrollBottom - this._activeBuffer.y + 1);
         const row = this._activeBuffer.ybase + this._activeBuffer.y;
         let j;
-        j = this._bufferService.rows - 1 - this._activeBuffer.scrollBottom;
+        j = this._bufferService.rows - 1 - scrollBottom;
         j = this._bufferService.rows - 1 + this._activeBuffer.ybase - j;
         while (param--) {
           this._activeBuffer.lines.splice(row, 1);
           this._activeBuffer.lines.splice(j, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
         }
-        this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, this._activeBuffer.scrollBottom);
-        this._activeBuffer.x = 0;
+        const first = this._tmuxCursor ? this._activeBuffer.lines.get(row) : void 0;
+        if (first) first.isWrapped = false;
+        this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, scrollBottom);
+        if (!this._tmuxCursor) this._activeBuffer.x = 0;
         return true;
       }
       /**
@@ -64965,7 +64794,10 @@ ${stackTraceFormattedLines.join("\n")}
        * FIXME: check against xterm - should not work outside of scroll margins (see VT520 manual)
        */
       insertChars(params) {
+        if (this._isPastTmuxEdge) return true;
         this._restrictCursor();
+        const left = this._bufferService.cols - this._activeBuffer.x;
+        if (this._tmuxCursor && left > 1 && (params.params[0] || 1) >= left) return true;
         const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         if (line) {
           line.insertCells(
@@ -64990,6 +64822,7 @@ ${stackTraceFormattedLines.join("\n")}
        * FIXME: check against xterm - should not work outside of scroll margins (see VT520 manual)
        */
       deleteChars(params) {
+        if (this._isPastTmuxEdge) return true;
         this._restrictCursor();
         const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         if (line) {
@@ -65024,6 +64857,8 @@ ${stackTraceFormattedLines.join("\n")}
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollTop, 1);
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollBottom, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
         }
+        const first = this._tmuxCursor ? this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.scrollTop) : void 0;
+        if (first) first.isWrapped = false;
         this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
         return true;
       }
@@ -65037,6 +64872,7 @@ ${stackTraceFormattedLines.join("\n")}
         while (param--) {
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollBottom, 1);
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollTop, 0, this._activeBuffer.getBlankLine(DEFAULT_ATTR_DATA));
+          this._endWrapsMovedDown();
         }
         this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
         return true;
@@ -65060,6 +64896,7 @@ ${stackTraceFormattedLines.join("\n")}
        * SL has no effect outside of the scroll margins.
        */
       scrollLeft(params) {
+        if (this._tmuxCursor) return true;
         if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
           return true;
         }
@@ -65092,6 +64929,7 @@ ${stackTraceFormattedLines.join("\n")}
        * SL has no effect outside of the scroll margins.
        */
       scrollRight(params) {
+        if (this._tmuxCursor) return true;
         if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
           return true;
         }
@@ -65114,6 +64952,7 @@ ${stackTraceFormattedLines.join("\n")}
        * outside the scrolling margins.
        */
       insertColumns(params) {
+        if (this._tmuxCursor) return true;
         if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
           return true;
         }
@@ -65136,6 +64975,7 @@ ${stackTraceFormattedLines.join("\n")}
        * DECDC has no effect outside the scrolling margins.
        */
       deleteColumns(params) {
+        if (this._tmuxCursor) return true;
         if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
           return true;
         }
@@ -65157,6 +64997,7 @@ ${stackTraceFormattedLines.join("\n")}
        * ED works inside or outside the scrolling margins.
        */
       eraseChars(params) {
+        if (this._isPastTmuxEdge) return true;
         this._restrictCursor();
         const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         if (line) {
@@ -65200,7 +65041,11 @@ ${stackTraceFormattedLines.join("\n")}
         if (!joinState) {
           return true;
         }
-        const length = params.params[0] || 1;
+        let length = params.params[0] || 1;
+        if (this._tmuxCursor) {
+          length = Math.min(length, this._bufferService.cols - this._activeBuffer.x);
+          if (length <= 0) return true;
+        }
         const chWidth = UnicodeService.extractWidth(joinState);
         const x = this._activeBuffer.x - chWidth;
         const bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
@@ -65459,6 +65304,11 @@ ${stackTraceFormattedLines.join("\n")}
               this._charsetService.setgCharset(3, DEFAULT_CHARSET);
               break;
             case 3:
+              if (this._tmuxCursor) {
+                this._setCursor(0, 0);
+                this.eraseInDisplay(Params.fromArray([2]));
+                break;
+              }
               if (this._optionsService.rawOptions.windowOptions.setWinLines) {
                 this._bufferService.resize(132, this._bufferService.rows);
                 this._onRequestReset.fire();
@@ -65514,15 +65364,23 @@ ${stackTraceFormattedLines.join("\n")}
               this._coreService.isCursorHidden = false;
               break;
             case 1048:
-              this.saveCursor();
+              if (!this._tmuxCursor) this.saveCursor();
               break;
             case 1049:
-              this.saveCursor();
+              if (!this._tmuxCursor) this.saveCursor();
+              else if (this._activeBuffer === this._bufferService.buffers.normal) {
+                this.tmuxSavedScreenCursor = { x: this._activeBuffer.x, y: this._activeBuffer.y };
+              }
             // FALL-THROUGH
             case 47:
             // alt screen buffer
             case 1047:
-              this._bufferService.buffers.activateAltBuffer(this._eraseAttrData());
+              if (this._tmuxCursor && this._activeBuffer === this._bufferService.buffers.normal) {
+                this._saveTmuxAttributes(this._bufferService.buffers.alt);
+              }
+              const enter = () => this._bufferService.buffers.activateAltBuffer(this._eraseAttrData());
+              if (this._tmuxCursor && this._activeBuffer === this._bufferService.buffers.normal) this._switchTmuxScreen(enter);
+              else enter();
               this._coreService.isCursorInitialized = true;
               this._onRequestRefreshRows.fire(void 0);
               this._onRequestSyncScrollBar.fire();
@@ -65687,6 +65545,11 @@ ${stackTraceFormattedLines.join("\n")}
               this._coreService.decPrivateModes.applicationCursorKeys = false;
               break;
             case 3:
+              if (this._tmuxCursor) {
+                this._setCursor(0, 0);
+                this.eraseInDisplay(Params.fromArray([2]));
+                break;
+              }
               if (this._optionsService.rawOptions.windowOptions.setWinLines) {
                 this._bufferService.resize(80, this._bufferService.rows);
                 this._onRequestReset.fire();
@@ -65738,7 +65601,7 @@ ${stackTraceFormattedLines.join("\n")}
               this._coreService.isCursorHidden = true;
               break;
             case 1048:
-              this.restoreCursor();
+              if (!this._tmuxCursor) this.restoreCursor();
               break;
             case 1049:
             // alt screen buffer cursor
@@ -65746,8 +65609,14 @@ ${stackTraceFormattedLines.join("\n")}
             case 47:
             // normal screen buffer
             case 1047:
-              this._bufferService.buffers.activateNormalBuffer();
-              if (params.params[i] === 1049) {
+              const leave = () => this._bufferService.buffers.activateNormalBuffer();
+              if (this._tmuxCursor && this._activeBuffer === this._bufferService.buffers.alt) this._switchTmuxScreen(leave);
+              else leave();
+              if (this._tmuxCursor) {
+                const saved = this.tmuxSavedScreenCursor;
+                if (params.params[i] === 1049 && saved) this._restoreTmuxCursor(saved, this._bufferService.buffers.alt);
+                this._activeBuffer.x = Math.min(this._activeBuffer.x, this._bufferService.cols - 1);
+              } else if (params.params[i] === 1049) {
                 this.restoreCursor();
               }
               this._coreService.isCursorInitialized = true;
@@ -66229,6 +66098,7 @@ ${stackTraceFormattedLines.join("\n")}
        * FIXME: there are several more attributes missing (see VT520 manual)
        */
       softReset(params) {
+        if (this._tmuxCursor) return true;
         this._coreService.isCursorHidden = false;
         this._onRequestSyncScrollBar.fire();
         this._activeBuffer.scrollTop = 0;
@@ -66306,6 +66176,7 @@ ${stackTraceFormattedLines.join("\n")}
           this._activeBuffer.scrollTop = top - 1;
           this._activeBuffer.scrollBottom = bottom - 1;
           this._setCursor(0, 0);
+          if (this._tmuxCursor) this._activeBuffer.y = 0;
         }
         return true;
       }
@@ -66393,6 +66264,18 @@ ${stackTraceFormattedLines.join("\n")}
         }
         return true;
       }
+      _saveTmuxAttributes(buffer) {
+        buffer.savedCurAttrData = this._curAttrData.clone();
+        buffer.savedCurAttrData.extended = this._curAttrData.extended.clone();
+      }
+      _restoreTmuxCursor(saved, from) {
+        this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+        this._activeBuffer.x = Math.min(saved.x, this._bufferService.cols - 1);
+        this._activeBuffer.y = Math.min(saved.y, this._bufferService.rows - 1);
+        this._curAttrData = from.savedCurAttrData.clone();
+        this._curAttrData.extended = from.savedCurAttrData.extended.clone();
+        this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+      }
       /**
        * CSI s
        * ESC 7
@@ -66402,6 +66285,16 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y ESC  SC   "Save Cursor"   "ESC 7"   "Save cursor position, charmap and text attributes."
        */
       saveCursor(params) {
+        if (this._tmuxCursor) {
+          this.tmuxSavedCursor = {
+            x: this._activeBuffer.x,
+            y: this._activeBuffer.y,
+            charset: this._charsetService.charset,
+            origin: this._coreService.decPrivateModes.origin
+          };
+          this._saveTmuxAttributes(this._bufferService.buffers.normal);
+          return true;
+        }
         this._activeBuffer.savedX = this._activeBuffer.x;
         this._activeBuffer.savedY = this._activeBuffer.ybase + this._activeBuffer.y;
         this._activeBuffer.savedCurAttrData.fg = this._curAttrData.fg;
@@ -66418,6 +66311,13 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y ESC  RC "Restore Cursor"  "ESC 8"   "Restore cursor position, charmap and text attributes."
        */
       restoreCursor(params) {
+        if (this._tmuxCursor) {
+          const saved = this.tmuxSavedCursor ?? { x: 0, y: 0 };
+          this._coreService.decPrivateModes.origin = saved.origin ?? false;
+          this._charsetService.charset = saved.charset;
+          this._restoreTmuxCursor(saved, this._bufferService.buffers.normal);
+          return true;
+        }
         this._activeBuffer.x = this._activeBuffer.savedX || 0;
         this._activeBuffer.y = Math.max(this._activeBuffer.savedY - this._activeBuffer.ybase, 0);
         this._curAttrData.fg = this._activeBuffer.savedCurAttrData.fg;
@@ -66755,7 +66655,7 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y   ESC   IND   "Index"   "ESC D"   "Move the cursor one line down scrolling if needed."
        */
       index() {
-        this._restrictCursor();
+        this._restrictCursor(this._keptColumns);
         this._activeBuffer.y++;
         if (this._activeBuffer.y === this._activeBuffer.scrollBottom + 1) {
           this._activeBuffer.y--;
@@ -66763,7 +66663,7 @@ ${stackTraceFormattedLines.join("\n")}
         } else if (this._activeBuffer.y >= this._bufferService.rows) {
           this._activeBuffer.y = this._bufferService.rows - 1;
         }
-        this._restrictCursor();
+        this._restrictCursor(this._keptColumns);
         return true;
       }
       /**
@@ -66790,15 +66690,16 @@ ${stackTraceFormattedLines.join("\n")}
        * @vt: #Y ESC  IR "Reverse Index" "ESC M"  "Move the cursor one line up scrolling if needed."
        */
       reverseIndex() {
-        this._restrictCursor();
+        this._restrictCursor(this._keptColumns);
         if (this._activeBuffer.y === this._activeBuffer.scrollTop) {
           const scrollRegionHeight = this._activeBuffer.scrollBottom - this._activeBuffer.scrollTop;
           this._activeBuffer.lines.shiftElements(this._activeBuffer.ybase + this._activeBuffer.y, scrollRegionHeight, 1);
           this._activeBuffer.lines.set(this._activeBuffer.ybase + this._activeBuffer.y, this._activeBuffer.getBlankLine(this._eraseAttrData()));
+          this._endWrapsMovedDown();
           this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
         } else {
           this._activeBuffer.y--;
-          this._restrictCursor();
+          this._restrictCursor(this._keptColumns);
         }
         return true;
       }
@@ -66813,6 +66714,7 @@ ${stackTraceFormattedLines.join("\n")}
         return true;
       }
       reset() {
+        this.tmuxSavedCursor = void 0;
         this._curAttrData = DEFAULT_ATTR_DATA.clone();
         this._eraseAttrDataInternal = DEFAULT_ATTR_DATA.clone();
       }
@@ -66851,13 +66753,17 @@ ${stackTraceFormattedLines.join("\n")}
         cell.content = 1 << 22 | "E".charCodeAt(0);
         cell.fg = this._curAttrData.fg;
         cell.bg = this._curAttrData.bg;
+        if (this._tmuxCursor) {
+          this._activeBuffer.scrollTop = 0;
+          this._activeBuffer.scrollBottom = this._bufferService.rows - 1;
+        }
         this._setCursor(0, 0);
         for (let yOffset = 0; yOffset < this._bufferService.rows; ++yOffset) {
           const row = this._activeBuffer.ybase + this._activeBuffer.y + yOffset;
           const line = this._activeBuffer.lines.get(row);
           if (line) {
             line.fill(cell);
-            line.isWrapped = false;
+            if (!this._tmuxCursor) line.isWrapped = false;
           }
         }
         this._dirtyRowTracker.markAllDirty();
@@ -67699,1859 +67605,6 @@ var init_xterm_unexpected_error = __esm({
   }
 });
 
-// node_modules/.pnpm/@xterm+addon-unicode11@0.9.0/node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js
-var require_addon_unicode11 = __commonJS({
-  "node_modules/.pnpm/@xterm+addon-unicode11@0.9.0/node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js"(exports, module) {
-    !(function(e, t) {
-      "object" == typeof exports && "object" == typeof module ? module.exports = t() : "function" == typeof define && define.amd ? define([], t) : "object" == typeof exports ? exports.Unicode11Addon = t() : e.Unicode11Addon = t();
-    })(globalThis, (() => (() => {
-      "use strict";
-      var e = { 384: (e2, t2, s2) => {
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.UnicodeV11 = void 0;
-        const r2 = s2(765), n = [[768, 879], [1155, 1161], [1425, 1469], [1471, 1471], [1473, 1474], [1476, 1477], [1479, 1479], [1536, 1541], [1552, 1562], [1564, 1564], [1611, 1631], [1648, 1648], [1750, 1757], [1759, 1764], [1767, 1768], [1770, 1773], [1807, 1807], [1809, 1809], [1840, 1866], [1958, 1968], [2027, 2035], [2045, 2045], [2070, 2073], [2075, 2083], [2085, 2087], [2089, 2093], [2137, 2139], [2259, 2306], [2362, 2362], [2364, 2364], [2369, 2376], [2381, 2381], [2385, 2391], [2402, 2403], [2433, 2433], [2492, 2492], [2497, 2500], [2509, 2509], [2530, 2531], [2558, 2558], [2561, 2562], [2620, 2620], [2625, 2626], [2631, 2632], [2635, 2637], [2641, 2641], [2672, 2673], [2677, 2677], [2689, 2690], [2748, 2748], [2753, 2757], [2759, 2760], [2765, 2765], [2786, 2787], [2810, 2815], [2817, 2817], [2876, 2876], [2879, 2879], [2881, 2884], [2893, 2893], [2902, 2902], [2914, 2915], [2946, 2946], [3008, 3008], [3021, 3021], [3072, 3072], [3076, 3076], [3134, 3136], [3142, 3144], [3146, 3149], [3157, 3158], [3170, 3171], [3201, 3201], [3260, 3260], [3263, 3263], [3270, 3270], [3276, 3277], [3298, 3299], [3328, 3329], [3387, 3388], [3393, 3396], [3405, 3405], [3426, 3427], [3530, 3530], [3538, 3540], [3542, 3542], [3633, 3633], [3636, 3642], [3655, 3662], [3761, 3761], [3764, 3772], [3784, 3789], [3864, 3865], [3893, 3893], [3895, 3895], [3897, 3897], [3953, 3966], [3968, 3972], [3974, 3975], [3981, 3991], [3993, 4028], [4038, 4038], [4141, 4144], [4146, 4151], [4153, 4154], [4157, 4158], [4184, 4185], [4190, 4192], [4209, 4212], [4226, 4226], [4229, 4230], [4237, 4237], [4253, 4253], [4448, 4607], [4957, 4959], [5906, 5908], [5938, 5940], [5970, 5971], [6002, 6003], [6068, 6069], [6071, 6077], [6086, 6086], [6089, 6099], [6109, 6109], [6155, 6158], [6277, 6278], [6313, 6313], [6432, 6434], [6439, 6440], [6450, 6450], [6457, 6459], [6679, 6680], [6683, 6683], [6742, 6742], [6744, 6750], [6752, 6752], [6754, 6754], [6757, 6764], [6771, 6780], [6783, 6783], [6832, 6846], [6912, 6915], [6964, 6964], [6966, 6970], [6972, 6972], [6978, 6978], [7019, 7027], [7040, 7041], [7074, 7077], [7080, 7081], [7083, 7085], [7142, 7142], [7144, 7145], [7149, 7149], [7151, 7153], [7212, 7219], [7222, 7223], [7376, 7378], [7380, 7392], [7394, 7400], [7405, 7405], [7412, 7412], [7416, 7417], [7616, 7673], [7675, 7679], [8203, 8207], [8234, 8238], [8288, 8292], [8294, 8303], [8400, 8432], [11503, 11505], [11647, 11647], [11744, 11775], [12330, 12333], [12441, 12442], [42607, 42610], [42612, 42621], [42654, 42655], [42736, 42737], [43010, 43010], [43014, 43014], [43019, 43019], [43045, 43046], [43204, 43205], [43232, 43249], [43263, 43263], [43302, 43309], [43335, 43345], [43392, 43394], [43443, 43443], [43446, 43449], [43452, 43453], [43493, 43493], [43561, 43566], [43569, 43570], [43573, 43574], [43587, 43587], [43596, 43596], [43644, 43644], [43696, 43696], [43698, 43700], [43703, 43704], [43710, 43711], [43713, 43713], [43756, 43757], [43766, 43766], [44005, 44005], [44008, 44008], [44013, 44013], [64286, 64286], [65024, 65039], [65056, 65071], [65279, 65279], [65529, 65531]], i = [[66045, 66045], [66272, 66272], [66422, 66426], [68097, 68099], [68101, 68102], [68108, 68111], [68152, 68154], [68159, 68159], [68325, 68326], [68900, 68903], [69446, 69456], [69633, 69633], [69688, 69702], [69759, 69761], [69811, 69814], [69817, 69818], [69821, 69821], [69837, 69837], [69888, 69890], [69927, 69931], [69933, 69940], [70003, 70003], [70016, 70017], [70070, 70078], [70089, 70092], [70191, 70193], [70196, 70196], [70198, 70199], [70206, 70206], [70367, 70367], [70371, 70378], [70400, 70401], [70459, 70460], [70464, 70464], [70502, 70508], [70512, 70516], [70712, 70719], [70722, 70724], [70726, 70726], [70750, 70750], [70835, 70840], [70842, 70842], [70847, 70848], [70850, 70851], [71090, 71093], [71100, 71101], [71103, 71104], [71132, 71133], [71219, 71226], [71229, 71229], [71231, 71232], [71339, 71339], [71341, 71341], [71344, 71349], [71351, 71351], [71453, 71455], [71458, 71461], [71463, 71467], [71727, 71735], [71737, 71738], [72148, 72151], [72154, 72155], [72160, 72160], [72193, 72202], [72243, 72248], [72251, 72254], [72263, 72263], [72273, 72278], [72281, 72283], [72330, 72342], [72344, 72345], [72752, 72758], [72760, 72765], [72767, 72767], [72850, 72871], [72874, 72880], [72882, 72883], [72885, 72886], [73009, 73014], [73018, 73018], [73020, 73021], [73023, 73029], [73031, 73031], [73104, 73105], [73109, 73109], [73111, 73111], [73459, 73460], [78896, 78904], [92912, 92916], [92976, 92982], [94031, 94031], [94095, 94098], [113821, 113822], [113824, 113827], [119143, 119145], [119155, 119170], [119173, 119179], [119210, 119213], [119362, 119364], [121344, 121398], [121403, 121452], [121461, 121461], [121476, 121476], [121499, 121503], [121505, 121519], [122880, 122886], [122888, 122904], [122907, 122913], [122915, 122916], [122918, 122922], [123184, 123190], [123628, 123631], [125136, 125142], [125252, 125258], [917505, 917505], [917536, 917631], [917760, 917999]], o = [[4352, 4447], [8986, 8987], [9001, 9002], [9193, 9196], [9200, 9200], [9203, 9203], [9725, 9726], [9748, 9749], [9800, 9811], [9855, 9855], [9875, 9875], [9889, 9889], [9898, 9899], [9917, 9918], [9924, 9925], [9934, 9934], [9940, 9940], [9962, 9962], [9970, 9971], [9973, 9973], [9978, 9978], [9981, 9981], [9989, 9989], [9994, 9995], [10024, 10024], [10060, 10060], [10062, 10062], [10067, 10069], [10071, 10071], [10133, 10135], [10160, 10160], [10175, 10175], [11035, 11036], [11088, 11088], [11093, 11093], [11904, 11929], [11931, 12019], [12032, 12245], [12272, 12283], [12288, 12329], [12334, 12350], [12353, 12438], [12443, 12543], [12549, 12591], [12593, 12686], [12688, 12730], [12736, 12771], [12784, 12830], [12832, 12871], [12880, 19903], [19968, 42124], [42128, 42182], [43360, 43388], [44032, 55203], [63744, 64255], [65040, 65049], [65072, 65106], [65108, 65126], [65128, 65131], [65281, 65376], [65504, 65510]], a = [[94176, 94179], [94208, 100343], [100352, 101106], [110592, 110878], [110928, 110930], [110948, 110951], [110960, 111355], [126980, 126980], [127183, 127183], [127374, 127374], [127377, 127386], [127488, 127490], [127504, 127547], [127552, 127560], [127568, 127569], [127584, 127589], [127744, 127776], [127789, 127797], [127799, 127868], [127870, 127891], [127904, 127946], [127951, 127955], [127968, 127984], [127988, 127988], [127992, 128062], [128064, 128064], [128066, 128252], [128255, 128317], [128331, 128334], [128336, 128359], [128378, 128378], [128405, 128406], [128420, 128420], [128507, 128591], [128640, 128709], [128716, 128716], [128720, 128722], [128725, 128725], [128747, 128748], [128756, 128762], [128992, 129003], [129293, 129393], [129395, 129398], [129402, 129442], [129445, 129450], [129454, 129482], [129485, 129535], [129648, 129651], [129656, 129658], [129664, 129666], [129680, 129685], [131072, 196605], [196608, 262141]];
-        let l;
-        function c(e3, t3) {
-          let s3, r3 = 0, n2 = t3.length - 1;
-          if (e3 < t3[0][0] || e3 > t3[n2][1]) return false;
-          for (; n2 >= r3; ) if (s3 = r3 + n2 >> 1, e3 > t3[s3][1]) r3 = s3 + 1;
-          else {
-            if (!(e3 < t3[s3][0])) return true;
-            n2 = s3 - 1;
-          }
-          return false;
-        }
-        t2.UnicodeV11 = class {
-          constructor() {
-            if (this.version = "11", !l) {
-              l = new Uint8Array(65536), l.fill(1), l[0] = 0, l.fill(0, 1, 32), l.fill(0, 127, 160);
-              for (let e3 = 0; e3 < n.length; ++e3) l.fill(0, n[e3][0], n[e3][1] + 1);
-              for (let e3 = 0; e3 < o.length; ++e3) l.fill(2, o[e3][0], o[e3][1] + 1);
-            }
-          }
-          wcwidth(e3) {
-            return e3 < 32 ? 0 : e3 < 127 ? 1 : e3 < 65536 ? l[e3] : c(e3, i) ? 0 : c(e3, a) ? 2 : 1;
-          }
-          charProperties(e3, t3) {
-            let s3 = this.wcwidth(e3), n2 = 0 === s3 && 0 !== t3;
-            if (n2) {
-              const e4 = r2.UnicodeService.extractWidth(t3);
-              0 === e4 ? n2 = false : e4 > s3 && (s3 = e4);
-            }
-            return r2.UnicodeService.createPropertyValue(0, s3, n2);
-          }
-        };
-      }, 546: (e2, t2, s2) => {
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.UnicodeV6 = void 0;
-        const r2 = s2(765), n = [[768, 879], [1155, 1158], [1160, 1161], [1425, 1469], [1471, 1471], [1473, 1474], [1476, 1477], [1479, 1479], [1536, 1539], [1552, 1557], [1611, 1630], [1648, 1648], [1750, 1764], [1767, 1768], [1770, 1773], [1807, 1807], [1809, 1809], [1840, 1866], [1958, 1968], [2027, 2035], [2305, 2306], [2364, 2364], [2369, 2376], [2381, 2381], [2385, 2388], [2402, 2403], [2433, 2433], [2492, 2492], [2497, 2500], [2509, 2509], [2530, 2531], [2561, 2562], [2620, 2620], [2625, 2626], [2631, 2632], [2635, 2637], [2672, 2673], [2689, 2690], [2748, 2748], [2753, 2757], [2759, 2760], [2765, 2765], [2786, 2787], [2817, 2817], [2876, 2876], [2879, 2879], [2881, 2883], [2893, 2893], [2902, 2902], [2946, 2946], [3008, 3008], [3021, 3021], [3134, 3136], [3142, 3144], [3146, 3149], [3157, 3158], [3260, 3260], [3263, 3263], [3270, 3270], [3276, 3277], [3298, 3299], [3393, 3395], [3405, 3405], [3530, 3530], [3538, 3540], [3542, 3542], [3633, 3633], [3636, 3642], [3655, 3662], [3761, 3761], [3764, 3769], [3771, 3772], [3784, 3789], [3864, 3865], [3893, 3893], [3895, 3895], [3897, 3897], [3953, 3966], [3968, 3972], [3974, 3975], [3984, 3991], [3993, 4028], [4038, 4038], [4141, 4144], [4146, 4146], [4150, 4151], [4153, 4153], [4184, 4185], [4448, 4607], [4959, 4959], [5906, 5908], [5938, 5940], [5970, 5971], [6002, 6003], [6068, 6069], [6071, 6077], [6086, 6086], [6089, 6099], [6109, 6109], [6155, 6157], [6313, 6313], [6432, 6434], [6439, 6440], [6450, 6450], [6457, 6459], [6679, 6680], [6912, 6915], [6964, 6964], [6966, 6970], [6972, 6972], [6978, 6978], [7019, 7027], [7616, 7626], [7678, 7679], [8203, 8207], [8234, 8238], [8288, 8291], [8298, 8303], [8400, 8431], [12330, 12335], [12441, 12442], [43014, 43014], [43019, 43019], [43045, 43046], [64286, 64286], [65024, 65039], [65056, 65059], [65279, 65279], [65529, 65531]], i = [[68097, 68099], [68101, 68102], [68108, 68111], [68152, 68154], [68159, 68159], [119143, 119145], [119155, 119170], [119173, 119179], [119210, 119213], [119362, 119364], [917505, 917505], [917536, 917631], [917760, 917999]];
-        let o;
-        t2.UnicodeV6 = class {
-          constructor() {
-            if (this.version = "6", !o) {
-              o = new Uint8Array(65536), o.fill(1), o[0] = 0, o.fill(0, 1, 32), o.fill(0, 127, 160), o.fill(2, 4352, 4448), o[9001] = 2, o[9002] = 2, o.fill(2, 11904, 42192), o[12351] = 1, o.fill(2, 44032, 55204), o.fill(2, 63744, 64256), o.fill(2, 65040, 65050), o.fill(2, 65072, 65136), o.fill(2, 65280, 65377), o.fill(2, 65504, 65511);
-              for (let e3 = 0; e3 < n.length; ++e3) o.fill(0, n[e3][0], n[e3][1] + 1);
-            }
-          }
-          wcwidth(e3) {
-            return e3 < 32 ? 0 : e3 < 127 ? 1 : e3 < 65536 ? o[e3] : (function(e4, t3) {
-              let s3, r3 = 0, n2 = t3.length - 1;
-              if (e4 < t3[0][0] || e4 > t3[n2][1]) return false;
-              for (; n2 >= r3; ) if (s3 = r3 + n2 >> 1, e4 > t3[s3][1]) r3 = s3 + 1;
-              else {
-                if (!(e4 < t3[s3][0])) return true;
-                n2 = s3 - 1;
-              }
-              return false;
-            })(e3, i) ? 0 : e3 >= 131072 && e3 <= 196605 || e3 >= 196608 && e3 <= 262141 ? 2 : 1;
-          }
-          charProperties(e3, t3) {
-            let s3 = this.wcwidth(e3), n2 = 0 === s3 && 0 !== t3;
-            if (n2) {
-              const e4 = r2.UnicodeService.extractWidth(t3);
-              0 === e4 ? n2 = false : e4 > s3 && (s3 = e4);
-            }
-            return r2.UnicodeService.createPropertyValue(0, s3, n2);
-          }
-        };
-      }, 765: (e2, t2, s2) => {
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.UnicodeService = void 0;
-        const r2 = s2(546), n = s2(276);
-        class i {
-          static extractShouldJoin(e3) {
-            return !!(1 & e3);
-          }
-          static extractWidth(e3) {
-            return e3 >> 1 & 3;
-          }
-          static extractCharKind(e3) {
-            return e3 >> 3;
-          }
-          static createPropertyValue(e3, t3, s3 = false) {
-            return (16777215 & e3) << 3 | (3 & t3) << 1 | (s3 ? 1 : 0);
-          }
-          constructor() {
-            this._providers = /* @__PURE__ */ Object.create(null), this._active = "", this._onChange = new n.Emitter(), this.onChange = this._onChange.event;
-            const e3 = new r2.UnicodeV6();
-            this.register(e3), this._active = e3.version, this._activeProvider = e3;
-          }
-          dispose() {
-            this._onChange.dispose();
-          }
-          get versions() {
-            return Object.keys(this._providers);
-          }
-          get activeVersion() {
-            return this._active;
-          }
-          set activeVersion(e3) {
-            if (!this._providers[e3]) throw new Error(`unknown Unicode version "${e3}"`);
-            this._active = e3, this._activeProvider = this._providers[e3], this._onChange.fire(e3);
-          }
-          register(e3) {
-            this._providers[e3.version] = e3;
-          }
-          wcwidth(e3) {
-            return this._activeProvider.wcwidth(e3);
-          }
-          getStringCellWidth(e3) {
-            let t3 = 0, s3 = 0;
-            const r3 = e3.length;
-            for (let n2 = 0; n2 < r3; ++n2) {
-              let o = e3.charCodeAt(n2);
-              if (55296 <= o && o <= 56319) {
-                if (++n2 >= r3) return t3 + this.wcwidth(o);
-                const s4 = e3.charCodeAt(n2);
-                56320 <= s4 && s4 <= 57343 ? o = 1024 * (o - 55296) + s4 - 56320 + 65536 : t3 += this.wcwidth(s4);
-              }
-              const a = this.charProperties(o, s3);
-              let l = i.extractWidth(a);
-              i.extractShouldJoin(a) && (l -= i.extractWidth(s3)), t3 += l, s3 = a;
-            }
-            return t3;
-          }
-          charProperties(e3, t3) {
-            return this._activeProvider.charProperties(e3, t3);
-          }
-        }
-        t2.UnicodeService = i;
-      }, 732: (e2, t2, s2) => {
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.Permutation = t2.CallbackIterable = t2.ArrayQueue = t2.booleanComparator = t2.numberComparator = t2.CompareResult = void 0, t2.tail = function(e3, t3 = 0) {
-          return e3[e3.length - (1 + t3)];
-        }, t2.tail2 = function(e3) {
-          if (0 === e3.length) throw new Error("Invalid tail call");
-          return [e3.slice(0, e3.length - 1), e3[e3.length - 1]];
-        }, t2.equals = function(e3, t3, s3 = (e4, t4) => e4 === t4) {
-          if (e3 === t3) return true;
-          if (!e3 || !t3) return false;
-          if (e3.length !== t3.length) return false;
-          for (let r3 = 0, n2 = e3.length; r3 < n2; r3++) if (!s3(e3[r3], t3[r3])) return false;
-          return true;
-        }, t2.removeFastWithoutKeepingOrder = function(e3, t3) {
-          const s3 = e3.length - 1;
-          t3 < s3 && (e3[t3] = e3[s3]), e3.pop();
-        }, t2.binarySearch = function(e3, t3, s3) {
-          return i(e3.length, ((r3) => s3(e3[r3], t3)));
-        }, t2.binarySearch2 = i, t2.quickSelect = function e3(t3, s3, r3) {
-          if ((t3 |= 0) >= s3.length) throw new TypeError("invalid index");
-          const n2 = s3[Math.floor(s3.length * Math.random())], i2 = [], o2 = [], a2 = [];
-          for (const e4 of s3) {
-            const t4 = r3(e4, n2);
-            t4 < 0 ? i2.push(e4) : t4 > 0 ? o2.push(e4) : a2.push(e4);
-          }
-          return t3 < i2.length ? e3(t3, i2, r3) : t3 < i2.length + a2.length ? a2[0] : e3(t3 - (i2.length + a2.length), o2, r3);
-        }, t2.groupBy = function(e3, t3) {
-          const s3 = [];
-          let r3;
-          for (const n2 of e3.slice(0).sort(t3)) r3 && 0 === t3(r3[0], n2) ? r3.push(n2) : (r3 = [n2], s3.push(r3));
-          return s3;
-        }, t2.groupAdjacentBy = function* (e3, t3) {
-          let s3, r3;
-          for (const n2 of e3) void 0 !== r3 && t3(r3, n2) ? s3.push(n2) : (s3 && (yield s3), s3 = [n2]), r3 = n2;
-          s3 && (yield s3);
-        }, t2.forEachAdjacent = function(e3, t3) {
-          for (let s3 = 0; s3 <= e3.length; s3++) t3(0 === s3 ? void 0 : e3[s3 - 1], s3 === e3.length ? void 0 : e3[s3]);
-        }, t2.forEachWithNeighbors = function(e3, t3) {
-          for (let s3 = 0; s3 < e3.length; s3++) t3(0 === s3 ? void 0 : e3[s3 - 1], e3[s3], s3 + 1 === e3.length ? void 0 : e3[s3 + 1]);
-        }, t2.sortedDiff = o, t2.delta = function(e3, t3, s3) {
-          const r3 = o(e3, t3, s3), n2 = [], i2 = [];
-          for (const t4 of r3) n2.push(...e3.slice(t4.start, t4.start + t4.deleteCount)), i2.push(...t4.toInsert);
-          return { removed: n2, added: i2 };
-        }, t2.top = function(e3, t3, s3) {
-          if (0 === s3) return [];
-          const r3 = e3.slice(0, s3).sort(t3);
-          return a(e3, t3, r3, s3, e3.length), r3;
-        }, t2.topAsync = function(e3, t3, s3, n2, i2) {
-          return 0 === s3 ? Promise.resolve([]) : new Promise(((o2, l2) => {
-            (async () => {
-              const o3 = e3.length, l3 = e3.slice(0, s3).sort(t3);
-              for (let c2 = s3, h2 = Math.min(s3 + n2, o3); c2 < o3; c2 = h2, h2 = Math.min(h2 + n2, o3)) {
-                if (c2 > s3 && await new Promise(((e4) => setTimeout(e4))), i2 && i2.isCancellationRequested) throw new r2.CancellationError();
-                a(e3, t3, l3, c2, h2);
-              }
-              return l3;
-            })().then(o2, l2);
-          }));
-        }, t2.coalesce = function(e3) {
-          return e3.filter(((e4) => !!e4));
-        }, t2.coalesceInPlace = function(e3) {
-          let t3 = 0;
-          for (let s3 = 0; s3 < e3.length; s3++) e3[s3] && (e3[t3] = e3[s3], t3 += 1);
-          e3.length = t3;
-        }, t2.move = function(e3, t3, s3) {
-          e3.splice(s3, 0, e3.splice(t3, 1)[0]);
-        }, t2.isFalsyOrEmpty = function(e3) {
-          return !Array.isArray(e3) || 0 === e3.length;
-        }, t2.isNonEmptyArray = function(e3) {
-          return Array.isArray(e3) && e3.length > 0;
-        }, t2.distinct = function(e3, t3 = (e4) => e4) {
-          const s3 = /* @__PURE__ */ new Set();
-          return e3.filter(((e4) => {
-            const r3 = t3(e4);
-            return !s3.has(r3) && (s3.add(r3), true);
-          }));
-        }, t2.uniqueFilter = function(e3) {
-          const t3 = /* @__PURE__ */ new Set();
-          return (s3) => {
-            const r3 = e3(s3);
-            return !t3.has(r3) && (t3.add(r3), true);
-          };
-        }, t2.firstOrDefault = function(e3, t3) {
-          return e3.length > 0 ? e3[0] : t3;
-        }, t2.lastOrDefault = function(e3, t3) {
-          return e3.length > 0 ? e3[e3.length - 1] : t3;
-        }, t2.commonPrefixLength = function(e3, t3, s3 = (e4, t4) => e4 === t4) {
-          let r3 = 0;
-          for (let n2 = 0, i2 = Math.min(e3.length, t3.length); n2 < i2 && s3(e3[n2], t3[n2]); n2++) r3++;
-          return r3;
-        }, t2.range = function(e3, t3) {
-          let s3 = "number" == typeof t3 ? e3 : 0;
-          "number" == typeof t3 ? s3 = e3 : (s3 = 0, t3 = e3);
-          const r3 = [];
-          if (s3 <= t3) for (let e4 = s3; e4 < t3; e4++) r3.push(e4);
-          else for (let e4 = s3; e4 > t3; e4--) r3.push(e4);
-          return r3;
-        }, t2.index = function(e3, t3, s3) {
-          return e3.reduce(((e4, r3) => (e4[t3(r3)] = s3 ? s3(r3) : r3, e4)), /* @__PURE__ */ Object.create(null));
-        }, t2.insert = function(e3, t3) {
-          return e3.push(t3), () => l(e3, t3);
-        }, t2.remove = l, t2.arrayInsert = function(e3, t3, s3) {
-          const r3 = e3.slice(0, t3), n2 = e3.slice(t3);
-          return r3.concat(s3, n2);
-        }, t2.shuffle = function(e3, t3) {
-          let s3;
-          if ("number" == typeof t3) {
-            let e4 = t3;
-            s3 = () => {
-              const t4 = 179426549 * Math.sin(e4++);
-              return t4 - Math.floor(t4);
-            };
-          } else s3 = Math.random;
-          for (let t4 = e3.length - 1; t4 > 0; t4 -= 1) {
-            const r3 = Math.floor(s3() * (t4 + 1)), n2 = e3[t4];
-            e3[t4] = e3[r3], e3[r3] = n2;
-          }
-        }, t2.pushToStart = function(e3, t3) {
-          const s3 = e3.indexOf(t3);
-          s3 > -1 && (e3.splice(s3, 1), e3.unshift(t3));
-        }, t2.pushToEnd = function(e3, t3) {
-          const s3 = e3.indexOf(t3);
-          s3 > -1 && (e3.splice(s3, 1), e3.push(t3));
-        }, t2.pushMany = function(e3, t3) {
-          for (const s3 of t3) e3.push(s3);
-        }, t2.mapArrayOrNot = function(e3, t3) {
-          return Array.isArray(e3) ? e3.map(t3) : t3(e3);
-        }, t2.asArray = function(e3) {
-          return Array.isArray(e3) ? e3 : [e3];
-        }, t2.getRandomElement = function(e3) {
-          return e3[Math.floor(Math.random() * e3.length)];
-        }, t2.insertInto = c, t2.splice = function(e3, t3, s3, r3) {
-          const n2 = h(e3, t3);
-          let i2 = e3.splice(n2, s3);
-          return void 0 === i2 && (i2 = []), c(e3, n2, r3), i2;
-        }, t2.compareBy = function(e3, t3) {
-          return (s3, r3) => t3(e3(s3), e3(r3));
-        }, t2.tieBreakComparators = function(...e3) {
-          return (t3, s3) => {
-            for (const r3 of e3) {
-              const e4 = r3(t3, s3);
-              if (!u.isNeitherLessOrGreaterThan(e4)) return e4;
-            }
-            return u.neitherLessOrGreaterThan;
-          };
-        }, t2.reverseOrder = function(e3) {
-          return (t3, s3) => -e3(t3, s3);
-        };
-        const r2 = s2(577), n = s2(411);
-        function i(e3, t3) {
-          let s3 = 0, r3 = e3 - 1;
-          for (; s3 <= r3; ) {
-            const e4 = (s3 + r3) / 2 | 0, n2 = t3(e4);
-            if (n2 < 0) s3 = e4 + 1;
-            else {
-              if (!(n2 > 0)) return e4;
-              r3 = e4 - 1;
-            }
-          }
-          return -(s3 + 1);
-        }
-        function o(e3, t3, s3) {
-          const r3 = [];
-          function n2(e4, t4, s4) {
-            if (0 === t4 && 0 === s4.length) return;
-            const n3 = r3[r3.length - 1];
-            n3 && n3.start + n3.deleteCount === e4 ? (n3.deleteCount += t4, n3.toInsert.push(...s4)) : r3.push({ start: e4, deleteCount: t4, toInsert: s4 });
-          }
-          let i2 = 0, o2 = 0;
-          for (; ; ) {
-            if (i2 === e3.length) {
-              n2(i2, 0, t3.slice(o2));
-              break;
-            }
-            if (o2 === t3.length) {
-              n2(i2, e3.length - i2, []);
-              break;
-            }
-            const r4 = e3[i2], a2 = t3[o2], l2 = s3(r4, a2);
-            0 === l2 ? (i2 += 1, o2 += 1) : l2 < 0 ? (n2(i2, 1, []), i2 += 1) : l2 > 0 && (n2(i2, 0, [a2]), o2 += 1);
-          }
-          return r3;
-        }
-        function a(e3, t3, s3, r3, i2) {
-          for (const o2 = s3.length; r3 < i2; r3++) {
-            const i3 = e3[r3];
-            if (t3(i3, s3[o2 - 1]) < 0) {
-              s3.pop();
-              const e4 = (0, n.findFirstIdxMonotonousOrArrLen)(s3, ((e5) => t3(i3, e5) < 0));
-              s3.splice(e4, 0, i3);
-            }
-          }
-        }
-        function l(e3, t3) {
-          const s3 = e3.indexOf(t3);
-          if (s3 > -1) return e3.splice(s3, 1), t3;
-        }
-        function c(e3, t3, s3) {
-          const r3 = h(e3, t3), n2 = e3.length, i2 = s3.length;
-          e3.length = n2 + i2;
-          for (let t4 = n2 - 1; t4 >= r3; t4--) e3[t4 + i2] = e3[t4];
-          for (let t4 = 0; t4 < i2; t4++) e3[t4 + r3] = s3[t4];
-        }
-        function h(e3, t3) {
-          return t3 < 0 ? Math.max(t3 + e3.length, 0) : Math.min(t3, e3.length);
-        }
-        var u;
-        !(function(e3) {
-          e3.isLessThan = function(e4) {
-            return e4 < 0;
-          }, e3.isLessThanOrEqual = function(e4) {
-            return e4 <= 0;
-          }, e3.isGreaterThan = function(e4) {
-            return e4 > 0;
-          }, e3.isNeitherLessOrGreaterThan = function(e4) {
-            return 0 === e4;
-          }, e3.greaterThan = 1, e3.lessThan = -1, e3.neitherLessOrGreaterThan = 0;
-        })(u || (t2.CompareResult = u = {})), t2.numberComparator = (e3, t3) => e3 - t3, t2.booleanComparator = (e3, s3) => (0, t2.numberComparator)(e3 ? 1 : 0, s3 ? 1 : 0), t2.ArrayQueue = class {
-          constructor(e3) {
-            this.items = e3, this.firstIdx = 0, this.lastIdx = this.items.length - 1;
-          }
-          get length() {
-            return this.lastIdx - this.firstIdx + 1;
-          }
-          takeWhile(e3) {
-            let t3 = this.firstIdx;
-            for (; t3 < this.items.length && e3(this.items[t3]); ) t3++;
-            const s3 = t3 === this.firstIdx ? null : this.items.slice(this.firstIdx, t3);
-            return this.firstIdx = t3, s3;
-          }
-          takeFromEndWhile(e3) {
-            let t3 = this.lastIdx;
-            for (; t3 >= 0 && e3(this.items[t3]); ) t3--;
-            const s3 = t3 === this.lastIdx ? null : this.items.slice(t3 + 1, this.lastIdx + 1);
-            return this.lastIdx = t3, s3;
-          }
-          peek() {
-            if (0 !== this.length) return this.items[this.firstIdx];
-          }
-          peekLast() {
-            if (0 !== this.length) return this.items[this.lastIdx];
-          }
-          dequeue() {
-            const e3 = this.items[this.firstIdx];
-            return this.firstIdx++, e3;
-          }
-          removeLast() {
-            const e3 = this.items[this.lastIdx];
-            return this.lastIdx--, e3;
-          }
-          takeCount(e3) {
-            const t3 = this.items.slice(this.firstIdx, this.firstIdx + e3);
-            return this.firstIdx += e3, t3;
-          }
-        };
-        class d {
-          static {
-            this.empty = new d(((e3) => {
-            }));
-          }
-          constructor(e3) {
-            this.iterate = e3;
-          }
-          forEach(e3) {
-            this.iterate(((t3) => (e3(t3), true)));
-          }
-          toArray() {
-            const e3 = [];
-            return this.iterate(((t3) => (e3.push(t3), true))), e3;
-          }
-          filter(e3) {
-            return new d(((t3) => this.iterate(((s3) => !e3(s3) || t3(s3)))));
-          }
-          map(e3) {
-            return new d(((t3) => this.iterate(((s3) => t3(e3(s3))))));
-          }
-          some(e3) {
-            let t3 = false;
-            return this.iterate(((s3) => (t3 = e3(s3), !t3))), t3;
-          }
-          findFirst(e3) {
-            let t3;
-            return this.iterate(((s3) => !e3(s3) || (t3 = s3, false))), t3;
-          }
-          findLast(e3) {
-            let t3;
-            return this.iterate(((s3) => (e3(s3) && (t3 = s3), true))), t3;
-          }
-          findLastMaxBy(e3) {
-            let t3, s3 = true;
-            return this.iterate(((r3) => ((s3 || u.isGreaterThan(e3(r3, t3))) && (s3 = false, t3 = r3), true))), t3;
-          }
-        }
-        t2.CallbackIterable = d;
-        class f {
-          constructor(e3) {
-            this._indexMap = e3;
-          }
-          static createSortPermutation(e3, t3) {
-            const s3 = Array.from(e3.keys()).sort(((s4, r3) => t3(e3[s4], e3[r3])));
-            return new f(s3);
-          }
-          apply(e3) {
-            return e3.map(((t3, s3) => e3[this._indexMap[s3]]));
-          }
-          inverse() {
-            const e3 = this._indexMap.slice();
-            for (let t3 = 0; t3 < this._indexMap.length; t3++) e3[this._indexMap[t3]] = t3;
-            return new f(e3);
-          }
-        }
-        t2.Permutation = f;
-      }, 411: (e2, t2) => {
-        function s2(e3, t3, s3 = e3.length - 1) {
-          for (let r3 = s3; r3 >= 0; r3--) if (t3(e3[r3])) return r3;
-          return -1;
-        }
-        function r2(e3, t3, s3 = 0, r3 = e3.length) {
-          let n2 = s3, i2 = r3;
-          for (; n2 < i2; ) {
-            const s4 = Math.floor((n2 + i2) / 2);
-            t3(e3[s4]) ? n2 = s4 + 1 : i2 = s4;
-          }
-          return n2 - 1;
-        }
-        function n(e3, t3, s3 = 0, r3 = e3.length) {
-          let n2 = s3, i2 = r3;
-          for (; n2 < i2; ) {
-            const s4 = Math.floor((n2 + i2) / 2);
-            t3(e3[s4]) ? i2 = s4 : n2 = s4 + 1;
-          }
-          return n2;
-        }
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.MonotonousArray = void 0, t2.findLast = function(e3, t3) {
-          const r3 = s2(e3, t3);
-          if (-1 !== r3) return e3[r3];
-        }, t2.findLastIdx = s2, t2.findLastMonotonous = function(e3, t3) {
-          const s3 = r2(e3, t3);
-          return -1 === s3 ? void 0 : e3[s3];
-        }, t2.findLastIdxMonotonous = r2, t2.findFirstMonotonous = function(e3, t3) {
-          const s3 = n(e3, t3);
-          return s3 === e3.length ? void 0 : e3[s3];
-        }, t2.findFirstIdxMonotonousOrArrLen = n, t2.findFirstIdxMonotonous = function(e3, t3, s3 = 0, r3 = e3.length) {
-          const i2 = n(e3, t3, s3, r3);
-          return i2 === e3.length ? -1 : i2;
-        }, t2.findFirstMax = o, t2.findLastMax = function(e3, t3) {
-          if (0 === e3.length) return;
-          let s3 = e3[0];
-          for (let r3 = 1; r3 < e3.length; r3++) {
-            const n2 = e3[r3];
-            t3(n2, s3) >= 0 && (s3 = n2);
-          }
-          return s3;
-        }, t2.findFirstMin = function(e3, t3) {
-          return o(e3, ((e4, s3) => -t3(e4, s3)));
-        }, t2.findMaxIdx = function(e3, t3) {
-          if (0 === e3.length) return -1;
-          let s3 = 0;
-          for (let r3 = 1; r3 < e3.length; r3++) t3(e3[r3], e3[s3]) > 0 && (s3 = r3);
-          return s3;
-        }, t2.mapFindFirst = function(e3, t3) {
-          for (const s3 of e3) {
-            const e4 = t3(s3);
-            if (void 0 !== e4) return e4;
-          }
-        };
-        class i {
-          static {
-            this.assertInvariants = false;
-          }
-          constructor(e3) {
-            this._array = e3, this._findLastMonotonousLastIdx = 0;
-          }
-          findLastMonotonous(e3) {
-            if (i.assertInvariants) {
-              if (this._prevFindLastPredicate) {
-                for (const t4 of this._array) if (this._prevFindLastPredicate(t4) && !e3(t4)) throw new Error("MonotonousArray: current predicate must be weaker than (or equal to) the previous predicate.");
-              }
-              this._prevFindLastPredicate = e3;
-            }
-            const t3 = r2(this._array, e3, this._findLastMonotonousLastIdx);
-            return this._findLastMonotonousLastIdx = t3 + 1, -1 === t3 ? void 0 : this._array[t3];
-          }
-        }
-        function o(e3, t3) {
-          if (0 === e3.length) return;
-          let s3 = e3[0];
-          for (let r3 = 1; r3 < e3.length; r3++) {
-            const n2 = e3[r3];
-            t3(n2, s3) > 0 && (s3 = n2);
-          }
-          return s3;
-        }
-        t2.MonotonousArray = i;
-      }, 33: (e2, t2) => {
-        var s2;
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.SetWithKey = void 0, t2.groupBy = function(e3, t3) {
-          const s3 = /* @__PURE__ */ Object.create(null);
-          for (const r3 of e3) {
-            const e4 = t3(r3);
-            let n = s3[e4];
-            n || (n = s3[e4] = []), n.push(r3);
-          }
-          return s3;
-        }, t2.diffSets = function(e3, t3) {
-          const s3 = [], r3 = [];
-          for (const r4 of e3) t3.has(r4) || s3.push(r4);
-          for (const s4 of t3) e3.has(s4) || r3.push(s4);
-          return { removed: s3, added: r3 };
-        }, t2.diffMaps = function(e3, t3) {
-          const s3 = [], r3 = [];
-          for (const [r4, n] of e3) t3.has(r4) || s3.push(n);
-          for (const [s4, n] of t3) e3.has(s4) || r3.push(n);
-          return { removed: s3, added: r3 };
-        }, t2.intersection = function(e3, t3) {
-          const s3 = /* @__PURE__ */ new Set();
-          for (const r3 of t3) e3.has(r3) && s3.add(r3);
-          return s3;
-        };
-        class r2 {
-          static {
-            s2 = Symbol.toStringTag;
-          }
-          constructor(e3, t3) {
-            this.toKey = t3, this._map = /* @__PURE__ */ new Map(), this[s2] = "SetWithKey";
-            for (const t4 of e3) this.add(t4);
-          }
-          get size() {
-            return this._map.size;
-          }
-          add(e3) {
-            const t3 = this.toKey(e3);
-            return this._map.set(t3, e3), this;
-          }
-          delete(e3) {
-            return this._map.delete(this.toKey(e3));
-          }
-          has(e3) {
-            return this._map.has(this.toKey(e3));
-          }
-          *entries() {
-            for (const e3 of this._map.values()) yield [e3, e3];
-          }
-          keys() {
-            return this.values();
-          }
-          *values() {
-            for (const e3 of this._map.values()) yield e3;
-          }
-          clear() {
-            this._map.clear();
-          }
-          forEach(e3, t3) {
-            this._map.forEach(((s3) => e3.call(t3, s3, s3, this)));
-          }
-          [Symbol.iterator]() {
-            return this.values();
-          }
-        }
-        t2.SetWithKey = r2;
-      }, 577: (e2, t2) => {
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.BugIndicatingError = t2.ErrorNoTelemetry = t2.ExpectedError = t2.NotSupportedError = t2.NotImplementedError = t2.ReadonlyError = t2.CancellationError = t2.errorHandler = t2.ErrorHandler = void 0, t2.setUnexpectedErrorHandler = function(e3) {
-          t2.errorHandler.setUnexpectedErrorHandler(e3);
-        }, t2.isSigPipeError = function(e3) {
-          if (!e3 || "object" != typeof e3) return false;
-          const t3 = e3;
-          return "EPIPE" === t3.code && "WRITE" === t3.syscall?.toUpperCase();
-        }, t2.onUnexpectedError = function(e3) {
-          n(e3) || t2.errorHandler.onUnexpectedError(e3);
-        }, t2.onUnexpectedExternalError = function(e3) {
-          n(e3) || t2.errorHandler.onUnexpectedExternalError(e3);
-        }, t2.transformErrorForSerialization = function(e3) {
-          if (e3 instanceof Error) {
-            const { name: t3, message: s3 } = e3;
-            return { $isError: true, name: t3, message: s3, stack: e3.stacktrace || e3.stack, noTelemetry: h.isErrorNoTelemetry(e3) };
-          }
-          return e3;
-        }, t2.transformErrorFromSerialization = function(e3) {
-          let t3;
-          return e3.noTelemetry ? t3 = new h() : (t3 = new Error(), t3.name = e3.name), t3.message = e3.message, t3.stack = e3.stack, t3;
-        }, t2.isCancellationError = n, t2.canceled = function() {
-          const e3 = new Error(r2);
-          return e3.name = e3.message, e3;
-        }, t2.illegalArgument = function(e3) {
-          return e3 ? new Error(`Illegal argument: ${e3}`) : new Error("Illegal argument");
-        }, t2.illegalState = function(e3) {
-          return e3 ? new Error(`Illegal state: ${e3}`) : new Error("Illegal state");
-        }, t2.getErrorMessage = function(e3) {
-          return e3 ? e3.message ? e3.message : e3.stack ? e3.stack.split("\n")[0] : String(e3) : "Error";
-        };
-        class s2 {
-          constructor() {
-            this.listeners = [], this.unexpectedErrorHandler = function(e3) {
-              setTimeout((() => {
-                if (e3.stack) {
-                  if (h.isErrorNoTelemetry(e3)) throw new h(e3.message + "\n\n" + e3.stack);
-                  throw new Error(e3.message + "\n\n" + e3.stack);
-                }
-                throw e3;
-              }), 0);
-            };
-          }
-          addListener(e3) {
-            return this.listeners.push(e3), () => {
-              this._removeListener(e3);
-            };
-          }
-          emit(e3) {
-            this.listeners.forEach(((t3) => {
-              t3(e3);
-            }));
-          }
-          _removeListener(e3) {
-            this.listeners.splice(this.listeners.indexOf(e3), 1);
-          }
-          setUnexpectedErrorHandler(e3) {
-            this.unexpectedErrorHandler = e3;
-          }
-          getUnexpectedErrorHandler() {
-            return this.unexpectedErrorHandler;
-          }
-          onUnexpectedError(e3) {
-            this.unexpectedErrorHandler(e3), this.emit(e3);
-          }
-          onUnexpectedExternalError(e3) {
-            this.unexpectedErrorHandler(e3);
-          }
-        }
-        t2.ErrorHandler = s2, t2.errorHandler = new s2();
-        const r2 = "Canceled";
-        function n(e3) {
-          return e3 instanceof i || e3 instanceof Error && e3.name === r2 && e3.message === r2;
-        }
-        class i extends Error {
-          constructor() {
-            super(r2), this.name = this.message;
-          }
-        }
-        t2.CancellationError = i;
-        class o extends TypeError {
-          constructor(e3) {
-            super(e3 ? `${e3} is read-only and cannot be changed` : "Cannot change read-only property");
-          }
-        }
-        t2.ReadonlyError = o;
-        class a extends Error {
-          constructor(e3) {
-            super("NotImplemented"), e3 && (this.message = e3);
-          }
-        }
-        t2.NotImplementedError = a;
-        class l extends Error {
-          constructor(e3) {
-            super("NotSupported"), e3 && (this.message = e3);
-          }
-        }
-        t2.NotSupportedError = l;
-        class c extends Error {
-          constructor() {
-            super(...arguments), this.isExpected = true;
-          }
-        }
-        t2.ExpectedError = c;
-        class h extends Error {
-          constructor(e3) {
-            super(e3), this.name = "CodeExpectedError";
-          }
-          static fromError(e3) {
-            if (e3 instanceof h) return e3;
-            const t3 = new h();
-            return t3.message = e3.message, t3.stack = e3.stack, t3;
-          }
-          static isErrorNoTelemetry(e3) {
-            return "CodeExpectedError" === e3.name;
-          }
-        }
-        t2.ErrorNoTelemetry = h;
-        class u extends Error {
-          constructor(e3) {
-            super(e3 || "An unexpected bug occurred."), Object.setPrototypeOf(this, u.prototype);
-          }
-        }
-        t2.BugIndicatingError = u;
-      }, 276: (e2, t2, s2) => {
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.ValueWithChangeEvent = t2.Relay = t2.EventBufferer = t2.DynamicListEventMultiplexer = t2.EventMultiplexer = t2.MicrotaskEmitter = t2.DebounceEmitter = t2.PauseableEmitter = t2.AsyncEmitter = t2.createEventDeliveryQueue = t2.Emitter = t2.ListenerRefusalError = t2.ListenerLeakError = t2.EventProfiling = t2.Event = void 0, t2.setGlobalLeakWarningThreshold = function(e3) {
-          const t3 = h;
-          return h = e3, { dispose() {
-            h = t3;
-          } };
-        };
-        const r2 = s2(577), n = s2(355), i = s2(540), o = s2(711), a = s2(79);
-        var l;
-        !(function(e3) {
-          function t3(e4) {
-            return (t4, s4 = null, r4) => {
-              let n3, i2 = false;
-              return n3 = e4(((e5) => {
-                if (!i2) return n3 ? n3.dispose() : i2 = true, t4.call(s4, e5);
-              }), null, r4), i2 && n3.dispose(), n3;
-            };
-          }
-          function s3(e4, t4, s4) {
-            return n2(((s5, r4 = null, n3) => e4(((e5) => s5.call(r4, t4(e5))), null, n3)), s4);
-          }
-          function r3(e4, t4, s4) {
-            return n2(((s5, r4 = null, n3) => e4(((e5) => t4(e5) && s5.call(r4, e5)), null, n3)), s4);
-          }
-          function n2(e4, t4) {
-            let s4;
-            const r4 = new m({ onWillAddFirstListener() {
-              s4 = e4(r4.fire, r4);
-            }, onDidRemoveLastListener() {
-              s4?.dispose();
-            } });
-            return t4?.add(r4), r4.event;
-          }
-          function o2(e4, t4, s4 = 100, r4 = false, n3 = false, i2, o3) {
-            let a3, l3, c3, h2, u2 = 0;
-            const d2 = new m({ leakWarningThreshold: i2, onWillAddFirstListener() {
-              a3 = e4(((e5) => {
-                u2++, l3 = t4(l3, e5), r4 && !c3 && (d2.fire(l3), l3 = void 0), h2 = () => {
-                  const e6 = l3;
-                  l3 = void 0, c3 = void 0, (!r4 || u2 > 1) && d2.fire(e6), u2 = 0;
-                }, "number" == typeof s4 ? (clearTimeout(c3), c3 = setTimeout(h2, s4)) : void 0 === c3 && (c3 = 0, queueMicrotask(h2));
-              }));
-            }, onWillRemoveListener() {
-              n3 && u2 > 0 && h2?.();
-            }, onDidRemoveLastListener() {
-              h2 = void 0, a3.dispose();
-            } });
-            return o3?.add(d2), d2.event;
-          }
-          e3.None = () => i.Disposable.None, e3.defer = function(e4, t4) {
-            return o2(e4, (() => {
-            }), 0, void 0, true, void 0, t4);
-          }, e3.once = t3, e3.map = s3, e3.forEach = function(e4, t4, s4) {
-            return n2(((s5, r4 = null, n3) => e4(((e5) => {
-              t4(e5), s5.call(r4, e5);
-            }), null, n3)), s4);
-          }, e3.filter = r3, e3.signal = function(e4) {
-            return e4;
-          }, e3.any = function(...e4) {
-            return (t4, s4 = null, r4) => {
-              return n3 = (0, i.combinedDisposable)(...e4.map(((e5) => e5(((e6) => t4.call(s4, e6)))))), (o3 = r4) instanceof Array ? o3.push(n3) : o3 && o3.add(n3), n3;
-              var n3, o3;
-            };
-          }, e3.reduce = function(e4, t4, r4, n3) {
-            let i2 = r4;
-            return s3(e4, ((e5) => (i2 = t4(i2, e5), i2)), n3);
-          }, e3.debounce = o2, e3.accumulate = function(t4, s4 = 0, r4) {
-            return e3.debounce(t4, ((e4, t5) => e4 ? (e4.push(t5), e4) : [t5]), s4, void 0, true, void 0, r4);
-          }, e3.latch = function(e4, t4 = (e5, t5) => e5 === t5, s4) {
-            let n3, i2 = true;
-            return r3(e4, ((e5) => {
-              const s5 = i2 || !t4(e5, n3);
-              return i2 = false, n3 = e5, s5;
-            }), s4);
-          }, e3.split = function(t4, s4, r4) {
-            return [e3.filter(t4, s4, r4), e3.filter(t4, ((e4) => !s4(e4)), r4)];
-          }, e3.buffer = function(e4, t4 = false, s4 = [], r4) {
-            let n3 = s4.slice(), i2 = e4(((e5) => {
-              n3 ? n3.push(e5) : a3.fire(e5);
-            }));
-            r4 && r4.add(i2);
-            const o3 = () => {
-              n3?.forEach(((e5) => a3.fire(e5))), n3 = null;
-            }, a3 = new m({ onWillAddFirstListener() {
-              i2 || (i2 = e4(((e5) => a3.fire(e5))), r4 && r4.add(i2));
-            }, onDidAddFirstListener() {
-              n3 && (t4 ? setTimeout(o3) : o3());
-            }, onDidRemoveLastListener() {
-              i2 && i2.dispose(), i2 = null;
-            } });
-            return r4 && r4.add(a3), a3.event;
-          }, e3.chain = function(e4, t4) {
-            return (s4, r4, n3) => {
-              const i2 = t4(new l2());
-              return e4((function(e5) {
-                const t5 = i2.evaluate(e5);
-                t5 !== a2 && s4.call(r4, t5);
-              }), void 0, n3);
-            };
-          };
-          const a2 = /* @__PURE__ */ Symbol("HaltChainable");
-          class l2 {
-            constructor() {
-              this.steps = [];
-            }
-            map(e4) {
-              return this.steps.push(e4), this;
-            }
-            forEach(e4) {
-              return this.steps.push(((t4) => (e4(t4), t4))), this;
-            }
-            filter(e4) {
-              return this.steps.push(((t4) => e4(t4) ? t4 : a2)), this;
-            }
-            reduce(e4, t4) {
-              let s4 = t4;
-              return this.steps.push(((t5) => (s4 = e4(s4, t5), s4))), this;
-            }
-            latch(e4 = (e5, t4) => e5 === t4) {
-              let t4, s4 = true;
-              return this.steps.push(((r4) => {
-                const n3 = s4 || !e4(r4, t4);
-                return s4 = false, t4 = r4, n3 ? r4 : a2;
-              })), this;
-            }
-            evaluate(e4) {
-              for (const t4 of this.steps) if ((e4 = t4(e4)) === a2) break;
-              return e4;
-            }
-          }
-          e3.fromNodeEventEmitter = function(e4, t4, s4 = (e5) => e5) {
-            const r4 = (...e5) => n3.fire(s4(...e5)), n3 = new m({ onWillAddFirstListener: () => e4.on(t4, r4), onDidRemoveLastListener: () => e4.removeListener(t4, r4) });
-            return n3.event;
-          }, e3.fromDOMEventEmitter = function(e4, t4, s4 = (e5) => e5) {
-            const r4 = (...e5) => n3.fire(s4(...e5)), n3 = new m({ onWillAddFirstListener: () => e4.addEventListener(t4, r4), onDidRemoveLastListener: () => e4.removeEventListener(t4, r4) });
-            return n3.event;
-          }, e3.toPromise = function(e4) {
-            return new Promise(((s4) => t3(e4)(s4)));
-          }, e3.fromPromise = function(e4) {
-            const t4 = new m();
-            return e4.then(((e5) => {
-              t4.fire(e5);
-            }), (() => {
-              t4.fire(void 0);
-            })).finally((() => {
-              t4.dispose();
-            })), t4.event;
-          }, e3.forward = function(e4, t4) {
-            return e4(((e5) => t4.fire(e5)));
-          }, e3.runAndSubscribe = function(e4, t4, s4) {
-            return t4(s4), e4(((e5) => t4(e5)));
-          };
-          class c2 {
-            constructor(e4, t4) {
-              this._observable = e4, this._counter = 0, this._hasChanged = false;
-              const s4 = { onWillAddFirstListener: () => {
-                e4.addObserver(this);
-              }, onDidRemoveLastListener: () => {
-                e4.removeObserver(this);
-              } };
-              this.emitter = new m(s4), t4 && t4.add(this.emitter);
-            }
-            beginUpdate(e4) {
-              this._counter++;
-            }
-            handlePossibleChange(e4) {
-            }
-            handleChange(e4, t4) {
-              this._hasChanged = true;
-            }
-            endUpdate(e4) {
-              this._counter--, 0 === this._counter && (this._observable.reportChanges(), this._hasChanged && (this._hasChanged = false, this.emitter.fire(this._observable.get())));
-            }
-          }
-          e3.fromObservable = function(e4, t4) {
-            return new c2(e4, t4).emitter.event;
-          }, e3.fromObservableLight = function(e4) {
-            return (t4, s4, r4) => {
-              let n3 = 0, o3 = false;
-              const a3 = { beginUpdate() {
-                n3++;
-              }, endUpdate() {
-                n3--, 0 === n3 && (e4.reportChanges(), o3 && (o3 = false, t4.call(s4)));
-              }, handlePossibleChange() {
-              }, handleChange() {
-                o3 = true;
-              } };
-              e4.addObserver(a3), e4.reportChanges();
-              const l3 = { dispose() {
-                e4.removeObserver(a3);
-              } };
-              return r4 instanceof i.DisposableStore ? r4.add(l3) : Array.isArray(r4) && r4.push(l3), l3;
-            };
-          };
-        })(l || (t2.Event = l = {}));
-        class c {
-          static {
-            this.all = /* @__PURE__ */ new Set();
-          }
-          static {
-            this._idPool = 0;
-          }
-          constructor(e3) {
-            this.listenerCount = 0, this.invocationCount = 0, this.elapsedOverall = 0, this.durations = [], this.name = `${e3}_${c._idPool++}`, c.all.add(this);
-          }
-          start(e3) {
-            this._stopWatch = new a.StopWatch(), this.listenerCount = e3;
-          }
-          stop() {
-            if (this._stopWatch) {
-              const e3 = this._stopWatch.elapsed();
-              this.durations.push(e3), this.elapsedOverall += e3, this.invocationCount += 1, this._stopWatch = void 0;
-            }
-          }
-        }
-        t2.EventProfiling = c;
-        let h = -1;
-        class u {
-          static {
-            this._idPool = 1;
-          }
-          constructor(e3, t3, s3 = (u._idPool++).toString(16).padStart(3, "0")) {
-            this._errorHandler = e3, this.threshold = t3, this.name = s3, this._warnCountdown = 0;
-          }
-          dispose() {
-            this._stacks?.clear();
-          }
-          check(e3, t3) {
-            const s3 = this.threshold;
-            if (s3 <= 0 || t3 < s3) return;
-            this._stacks || (this._stacks = /* @__PURE__ */ new Map());
-            const r3 = this._stacks.get(e3.value) || 0;
-            if (this._stacks.set(e3.value, r3 + 1), this._warnCountdown -= 1, this._warnCountdown <= 0) {
-              this._warnCountdown = 0.5 * s3;
-              const [e4, r4] = this.getMostFrequentStack(), n2 = `[${this.name}] potential listener LEAK detected, having ${t3} listeners already. MOST frequent listener (${r4}):`;
-              console.warn(n2), console.warn(e4);
-              const i2 = new f(n2, e4);
-              this._errorHandler(i2);
-            }
-            return () => {
-              const t4 = this._stacks.get(e3.value) || 0;
-              this._stacks.set(e3.value, t4 - 1);
-            };
-          }
-          getMostFrequentStack() {
-            if (!this._stacks) return;
-            let e3, t3 = 0;
-            for (const [s3, r3] of this._stacks) (!e3 || t3 < r3) && (e3 = [s3, r3], t3 = r3);
-            return e3;
-          }
-        }
-        class d {
-          static create() {
-            const e3 = new Error();
-            return new d(e3.stack ?? "");
-          }
-          constructor(e3) {
-            this.value = e3;
-          }
-          print() {
-            console.warn(this.value.split("\n").slice(2).join("\n"));
-          }
-        }
-        class f extends Error {
-          constructor(e3, t3) {
-            super(e3), this.name = "ListenerLeakError", this.stack = t3;
-          }
-        }
-        t2.ListenerLeakError = f;
-        class p extends Error {
-          constructor(e3, t3) {
-            super(e3), this.name = "ListenerRefusalError", this.stack = t3;
-          }
-        }
-        t2.ListenerRefusalError = p;
-        let _ = 0;
-        class v {
-          constructor(e3) {
-            this.value = e3, this.id = _++;
-          }
-        }
-        class m {
-          constructor(e3) {
-            this._size = 0, this._options = e3, this._leakageMon = h > 0 || this._options?.leakWarningThreshold ? new u(e3?.onListenerError ?? r2.onUnexpectedError, this._options?.leakWarningThreshold ?? h) : void 0, this._perfMon = this._options?._profName ? new c(this._options._profName) : void 0, this._deliveryQueue = this._options?.deliveryQueue;
-          }
-          dispose() {
-            this._disposed || (this._disposed = true, this._deliveryQueue?.current === this && this._deliveryQueue.reset(), this._listeners && (this._listeners = void 0, this._size = 0), this._options?.onDidRemoveLastListener?.(), this._leakageMon?.dispose());
-          }
-          get event() {
-            return this._event ??= (e3, t3, s3) => {
-              if (this._leakageMon && this._size > this._leakageMon.threshold ** 2) {
-                const e4 = `[${this._leakageMon.name}] REFUSES to accept new listeners because it exceeded its threshold by far (${this._size} vs ${this._leakageMon.threshold})`;
-                console.warn(e4);
-                const t4 = this._leakageMon.getMostFrequentStack() ?? ["UNKNOWN stack", -1], s4 = new p(`${e4}. HINT: Stack shows most frequent listener (${t4[1]}-times)`, t4[0]);
-                return (this._options?.onListenerError || r2.onUnexpectedError)(s4), i.Disposable.None;
-              }
-              if (this._disposed) return i.Disposable.None;
-              t3 && (e3 = e3.bind(t3));
-              const n2 = new v(e3);
-              let o2;
-              this._leakageMon && this._size >= Math.ceil(0.2 * this._leakageMon.threshold) && (n2.stack = d.create(), o2 = this._leakageMon.check(n2.stack, this._size + 1)), this._listeners ? this._listeners instanceof v ? (this._deliveryQueue ??= new g(), this._listeners = [this._listeners, n2]) : this._listeners.push(n2) : (this._options?.onWillAddFirstListener?.(this), this._listeners = n2, this._options?.onDidAddFirstListener?.(this)), this._size++;
-              const a2 = (0, i.toDisposable)((() => {
-                o2?.(), this._removeListener(n2);
-              }));
-              return s3 instanceof i.DisposableStore ? s3.add(a2) : Array.isArray(s3) && s3.push(a2), a2;
-            }, this._event;
-          }
-          _removeListener(e3) {
-            if (this._options?.onWillRemoveListener?.(this), !this._listeners) return;
-            if (1 === this._size) return this._listeners = void 0, this._options?.onDidRemoveLastListener?.(this), void (this._size = 0);
-            const t3 = this._listeners, s3 = t3.indexOf(e3);
-            if (-1 === s3) throw console.log("disposed?", this._disposed), console.log("size?", this._size), console.log("arr?", JSON.stringify(this._listeners)), new Error("Attempted to dispose unknown listener");
-            this._size--, t3[s3] = void 0;
-            const r3 = this._deliveryQueue.current === this;
-            if (2 * this._size <= t3.length) {
-              let e4 = 0;
-              for (let s4 = 0; s4 < t3.length; s4++) t3[s4] ? t3[e4++] = t3[s4] : r3 && (this._deliveryQueue.end--, e4 < this._deliveryQueue.i && this._deliveryQueue.i--);
-              t3.length = e4;
-            }
-          }
-          _deliver(e3, t3) {
-            if (!e3) return;
-            const s3 = this._options?.onListenerError || r2.onUnexpectedError;
-            if (s3) try {
-              e3.value(t3);
-            } catch (e4) {
-              s3(e4);
-            }
-            else e3.value(t3);
-          }
-          _deliverQueue(e3) {
-            const t3 = e3.current._listeners;
-            for (; e3.i < e3.end; ) this._deliver(t3[e3.i++], e3.value);
-            e3.reset();
-          }
-          fire(e3) {
-            if (this._deliveryQueue?.current && (this._deliverQueue(this._deliveryQueue), this._perfMon?.stop()), this._perfMon?.start(this._size), this._listeners) if (this._listeners instanceof v) this._deliver(this._listeners, e3);
-            else {
-              const t3 = this._deliveryQueue;
-              t3.enqueue(this, e3, this._listeners.length), this._deliverQueue(t3);
-            }
-            this._perfMon?.stop();
-          }
-          hasListeners() {
-            return this._size > 0;
-          }
-        }
-        t2.Emitter = m, t2.createEventDeliveryQueue = () => new g();
-        class g {
-          constructor() {
-            this.i = -1, this.end = 0;
-          }
-          enqueue(e3, t3, s3) {
-            this.i = 0, this.end = s3, this.current = e3, this.value = t3;
-          }
-          reset() {
-            this.i = this.end, this.current = void 0, this.value = void 0;
-          }
-        }
-        t2.AsyncEmitter = class extends m {
-          async fireAsync(e3, t3, s3) {
-            if (this._listeners) for (this._asyncDeliveryQueue || (this._asyncDeliveryQueue = new o.LinkedList()), ((e4, t4) => {
-              if (e4 instanceof v) t4(e4);
-              else for (let s4 = 0; s4 < e4.length; s4++) {
-                const r3 = e4[s4];
-                r3 && t4(r3);
-              }
-            })(this._listeners, ((t4) => this._asyncDeliveryQueue.push([t4.value, e3]))); this._asyncDeliveryQueue.size > 0 && !t3.isCancellationRequested; ) {
-              const [e4, n2] = this._asyncDeliveryQueue.shift(), i2 = [], o2 = { ...n2, token: t3, waitUntil: (t4) => {
-                if (Object.isFrozen(i2)) throw new Error("waitUntil can NOT be called asynchronous");
-                s3 && (t4 = s3(t4, e4)), i2.push(t4);
-              } };
-              try {
-                e4(o2);
-              } catch (e5) {
-                (0, r2.onUnexpectedError)(e5);
-                continue;
-              }
-              Object.freeze(i2), await Promise.allSettled(i2).then(((e5) => {
-                for (const t4 of e5) "rejected" === t4.status && (0, r2.onUnexpectedError)(t4.reason);
-              }));
-            }
-          }
-        };
-        class y extends m {
-          get isPaused() {
-            return 0 !== this._isPaused;
-          }
-          constructor(e3) {
-            super(e3), this._isPaused = 0, this._eventQueue = new o.LinkedList(), this._mergeFn = e3?.merge;
-          }
-          pause() {
-            this._isPaused++;
-          }
-          resume() {
-            if (0 !== this._isPaused && 0 == --this._isPaused) if (this._mergeFn) {
-              if (this._eventQueue.size > 0) {
-                const e3 = Array.from(this._eventQueue);
-                this._eventQueue.clear(), super.fire(this._mergeFn(e3));
-              }
-            } else for (; !this._isPaused && 0 !== this._eventQueue.size; ) super.fire(this._eventQueue.shift());
-          }
-          fire(e3) {
-            this._size && (0 !== this._isPaused ? this._eventQueue.push(e3) : super.fire(e3));
-          }
-        }
-        t2.PauseableEmitter = y, t2.DebounceEmitter = class extends y {
-          constructor(e3) {
-            super(e3), this._delay = e3.delay ?? 100;
-          }
-          fire(e3) {
-            this._handle || (this.pause(), this._handle = setTimeout((() => {
-              this._handle = void 0, this.resume();
-            }), this._delay)), super.fire(e3);
-          }
-        }, t2.MicrotaskEmitter = class extends m {
-          constructor(e3) {
-            super(e3), this._queuedEvents = [], this._mergeFn = e3?.merge;
-          }
-          fire(e3) {
-            this.hasListeners() && (this._queuedEvents.push(e3), 1 === this._queuedEvents.length && queueMicrotask((() => {
-              this._mergeFn ? super.fire(this._mergeFn(this._queuedEvents)) : this._queuedEvents.forEach(((e4) => super.fire(e4))), this._queuedEvents = [];
-            })));
-          }
-        };
-        class b {
-          constructor() {
-            this.hasListeners = false, this.events = [], this.emitter = new m({ onWillAddFirstListener: () => this.onFirstListenerAdd(), onDidRemoveLastListener: () => this.onLastListenerRemove() });
-          }
-          get event() {
-            return this.emitter.event;
-          }
-          add(e3) {
-            const t3 = { event: e3, listener: null };
-            return this.events.push(t3), this.hasListeners && this.hook(t3), (0, i.toDisposable)((0, n.createSingleCallFunction)((() => {
-              this.hasListeners && this.unhook(t3);
-              const e4 = this.events.indexOf(t3);
-              this.events.splice(e4, 1);
-            })));
-          }
-          onFirstListenerAdd() {
-            this.hasListeners = true, this.events.forEach(((e3) => this.hook(e3)));
-          }
-          onLastListenerRemove() {
-            this.hasListeners = false, this.events.forEach(((e3) => this.unhook(e3)));
-          }
-          hook(e3) {
-            e3.listener = e3.event(((e4) => this.emitter.fire(e4)));
-          }
-          unhook(e3) {
-            e3.listener?.dispose(), e3.listener = null;
-          }
-          dispose() {
-            this.emitter.dispose();
-            for (const e3 of this.events) e3.listener?.dispose();
-            this.events = [];
-          }
-        }
-        t2.EventMultiplexer = b, t2.DynamicListEventMultiplexer = class {
-          constructor(e3, t3, s3, r3) {
-            this._store = new i.DisposableStore();
-            const n2 = this._store.add(new b()), o2 = this._store.add(new i.DisposableMap());
-            function a2(e4) {
-              o2.set(e4, n2.add(r3(e4)));
-            }
-            for (const t4 of e3) a2(t4);
-            this._store.add(t3(((e4) => {
-              a2(e4);
-            }))), this._store.add(s3(((e4) => {
-              o2.deleteAndDispose(e4);
-            }))), this.event = n2.event;
-          }
-          dispose() {
-            this._store.dispose();
-          }
-        }, t2.EventBufferer = class {
-          constructor() {
-            this.data = [];
-          }
-          wrapEvent(e3, t3, s3) {
-            return (r3, n2, i2) => e3(((e4) => {
-              const i3 = this.data[this.data.length - 1];
-              if (!t3) return void (i3 ? i3.buffers.push((() => r3.call(n2, e4))) : r3.call(n2, e4));
-              const o2 = i3;
-              o2 ? (o2.items ??= [], o2.items.push(e4), 0 === o2.buffers.length && i3.buffers.push((() => {
-                o2.reducedResult ??= s3 ? o2.items.reduce(t3, s3) : o2.items.reduce(t3), r3.call(n2, o2.reducedResult);
-              }))) : r3.call(n2, t3(s3, e4));
-            }), void 0, i2);
-          }
-          bufferEvents(e3) {
-            const t3 = { buffers: new Array() };
-            this.data.push(t3);
-            const s3 = e3();
-            return this.data.pop(), t3.buffers.forEach(((e4) => e4())), s3;
-          }
-        }, t2.Relay = class {
-          constructor() {
-            this.listening = false, this.inputEvent = l.None, this.inputEventListener = i.Disposable.None, this.emitter = new m({ onDidAddFirstListener: () => {
-              this.listening = true, this.inputEventListener = this.inputEvent(this.emitter.fire, this.emitter);
-            }, onDidRemoveLastListener: () => {
-              this.listening = false, this.inputEventListener.dispose();
-            } }), this.event = this.emitter.event;
-          }
-          set input(e3) {
-            this.inputEvent = e3, this.listening && (this.inputEventListener.dispose(), this.inputEventListener = e3(this.emitter.fire, this.emitter));
-          }
-          dispose() {
-            this.inputEventListener.dispose(), this.emitter.dispose();
-          }
-        }, t2.ValueWithChangeEvent = class {
-          static const(e3) {
-            return new E(e3);
-          }
-          constructor(e3) {
-            this._value = e3, this._onDidChange = new m(), this.onDidChange = this._onDidChange.event;
-          }
-          get value() {
-            return this._value;
-          }
-          set value(e3) {
-            e3 !== this._value && (this._value = e3, this._onDidChange.fire(void 0));
-          }
-        };
-        class E {
-          constructor(e3) {
-            this.value = e3, this.onDidChange = l.None;
-          }
-        }
-      }, 355: (e2, t2) => {
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.createSingleCallFunction = function(e3, t3) {
-          const s2 = this;
-          let r2, n = false;
-          return function() {
-            if (n) return r2;
-            if (n = true, t3) try {
-              r2 = e3.apply(s2, arguments);
-            } finally {
-              t3();
-            }
-            else r2 = e3.apply(s2, arguments);
-            return r2;
-          };
-        };
-      }, 956: (e2, t2) => {
-        var s2;
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.Iterable = void 0, (function(e3) {
-          function t3(e4) {
-            return e4 && "object" == typeof e4 && "function" == typeof e4[Symbol.iterator];
-          }
-          e3.is = t3;
-          const s3 = Object.freeze([]);
-          function* r2(e4) {
-            yield e4;
-          }
-          e3.empty = function() {
-            return s3;
-          }, e3.single = r2, e3.wrap = function(e4) {
-            return t3(e4) ? e4 : r2(e4);
-          }, e3.from = function(e4) {
-            return e4 || s3;
-          }, e3.reverse = function* (e4) {
-            for (let t4 = e4.length - 1; t4 >= 0; t4--) yield e4[t4];
-          }, e3.isEmpty = function(e4) {
-            return !e4 || true === e4[Symbol.iterator]().next().done;
-          }, e3.first = function(e4) {
-            return e4[Symbol.iterator]().next().value;
-          }, e3.some = function(e4, t4) {
-            let s4 = 0;
-            for (const r3 of e4) if (t4(r3, s4++)) return true;
-            return false;
-          }, e3.find = function(e4, t4) {
-            for (const s4 of e4) if (t4(s4)) return s4;
-          }, e3.filter = function* (e4, t4) {
-            for (const s4 of e4) t4(s4) && (yield s4);
-          }, e3.map = function* (e4, t4) {
-            let s4 = 0;
-            for (const r3 of e4) yield t4(r3, s4++);
-          }, e3.flatMap = function* (e4, t4) {
-            let s4 = 0;
-            for (const r3 of e4) yield* t4(r3, s4++);
-          }, e3.concat = function* (...e4) {
-            for (const t4 of e4) yield* t4;
-          }, e3.reduce = function(e4, t4, s4) {
-            let r3 = s4;
-            for (const s5 of e4) r3 = t4(r3, s5);
-            return r3;
-          }, e3.slice = function* (e4, t4, s4 = e4.length) {
-            for (t4 < 0 && (t4 += e4.length), s4 < 0 ? s4 += e4.length : s4 > e4.length && (s4 = e4.length); t4 < s4; t4++) yield e4[t4];
-          }, e3.consume = function(t4, s4 = Number.POSITIVE_INFINITY) {
-            const r3 = [];
-            if (0 === s4) return [r3, t4];
-            const n = t4[Symbol.iterator]();
-            for (let t5 = 0; t5 < s4; t5++) {
-              const t6 = n.next();
-              if (t6.done) return [r3, e3.empty()];
-              r3.push(t6.value);
-            }
-            return [r3, { [Symbol.iterator]: () => n }];
-          }, e3.asyncToArray = async function(e4) {
-            const t4 = [];
-            for await (const s4 of e4) t4.push(s4);
-            return Promise.resolve(t4);
-          };
-        })(s2 || (t2.Iterable = s2 = {}));
-      }, 540: (e2, t2, s2) => {
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.DisposableMap = t2.ImmortalReference = t2.AsyncReferenceCollection = t2.ReferenceCollection = t2.SafeDisposable = t2.RefCountedDisposable = t2.MandatoryMutableDisposable = t2.MutableDisposable = t2.Disposable = t2.DisposableStore = t2.DisposableTracker = void 0, t2.setDisposableTracker = function(e3) {
-          l = e3;
-        }, t2.trackDisposable = h, t2.markAsDisposed = u, t2.markAsSingleton = function(e3) {
-          return l?.markAsSingleton(e3), e3;
-        }, t2.isDisposable = f, t2.dispose = p, t2.disposeIfDisposable = function(e3) {
-          for (const t3 of e3) f(t3) && t3.dispose();
-          return [];
-        }, t2.combinedDisposable = function(...e3) {
-          const t3 = _((() => p(e3)));
-          return (function(e4, t4) {
-            if (l) for (const s3 of e4) l.setParent(s3, t4);
-          })(e3, t3), t3;
-        }, t2.toDisposable = _, t2.disposeOnReturn = function(e3) {
-          const t3 = new v();
-          try {
-            e3(t3);
-          } finally {
-            t3.dispose();
-          }
-        };
-        const r2 = s2(732), n = s2(33), i = s2(714), o = s2(355), a = s2(956);
-        let l = null;
-        class c {
-          constructor() {
-            this.livingDisposables = /* @__PURE__ */ new Map();
-          }
-          static {
-            this.idx = 0;
-          }
-          getDisposableData(e3) {
-            let t3 = this.livingDisposables.get(e3);
-            return t3 || (t3 = { parent: null, source: null, isSingleton: false, value: e3, idx: c.idx++ }, this.livingDisposables.set(e3, t3)), t3;
-          }
-          trackDisposable(e3) {
-            const t3 = this.getDisposableData(e3);
-            t3.source || (t3.source = new Error().stack);
-          }
-          setParent(e3, t3) {
-            this.getDisposableData(e3).parent = t3;
-          }
-          markAsDisposed(e3) {
-            this.livingDisposables.delete(e3);
-          }
-          markAsSingleton(e3) {
-            this.getDisposableData(e3).isSingleton = true;
-          }
-          getRootParent(e3, t3) {
-            const s3 = t3.get(e3);
-            if (s3) return s3;
-            const r3 = e3.parent ? this.getRootParent(this.getDisposableData(e3.parent), t3) : e3;
-            return t3.set(e3, r3), r3;
-          }
-          getTrackedDisposables() {
-            const e3 = /* @__PURE__ */ new Map();
-            return [...this.livingDisposables.entries()].filter((([, t3]) => null !== t3.source && !this.getRootParent(t3, e3).isSingleton)).flatMap((([e4]) => e4));
-          }
-          computeLeakingDisposables(e3 = 10, t3) {
-            let s3;
-            if (t3) s3 = t3;
-            else {
-              const e4 = /* @__PURE__ */ new Map(), t4 = [...this.livingDisposables.values()].filter(((t5) => null !== t5.source && !this.getRootParent(t5, e4).isSingleton));
-              if (0 === t4.length) return;
-              const r3 = new Set(t4.map(((e5) => e5.value)));
-              if (s3 = t4.filter(((e5) => !(e5.parent && r3.has(e5.parent)))), 0 === s3.length) throw new Error("There are cyclic diposable chains!");
-            }
-            if (!s3) return;
-            function o2(e4) {
-              const t4 = e4.source.split("\n").map(((e5) => e5.trim().replace("at ", ""))).filter(((e5) => "" !== e5));
-              return (function(e5, t5) {
-                for (; e5.length > 0 && t5.some(((t6) => "string" == typeof t6 ? t6 === e5[0] : e5[0].match(t6))); ) e5.shift();
-              })(t4, ["Error", /^trackDisposable \(.*\)$/, /^DisposableTracker.trackDisposable \(.*\)$/]), t4.reverse();
-            }
-            const a2 = new i.SetMap();
-            for (const e4 of s3) {
-              const t4 = o2(e4);
-              for (let s4 = 0; s4 <= t4.length; s4++) a2.add(t4.slice(0, s4).join("\n"), e4);
-            }
-            s3.sort((0, r2.compareBy)(((e4) => e4.idx), r2.numberComparator));
-            let l2 = "", c2 = 0;
-            for (const t4 of s3.slice(0, e3)) {
-              c2++;
-              const e4 = o2(t4), r3 = [];
-              for (let t5 = 0; t5 < e4.length; t5++) {
-                let i2 = e4[t5];
-                i2 = `(shared with ${a2.get(e4.slice(0, t5 + 1).join("\n")).size}/${s3.length} leaks) at ${i2}`;
-                const l3 = a2.get(e4.slice(0, t5).join("\n")), c3 = (0, n.groupBy)([...l3].map(((e5) => o2(e5)[t5])), ((e5) => e5));
-                delete c3[e4[t5]];
-                for (const [e5, t6] of Object.entries(c3)) r3.unshift(`    - stacktraces of ${t6.length} other leaks continue with ${e5}`);
-                r3.unshift(i2);
-              }
-              l2 += `
-
-
-==================== Leaking disposable ${c2}/${s3.length}: ${t4.value.constructor.name} ====================
-${r3.join("\n")}
-============================================================
-
-`;
-            }
-            return s3.length > e3 && (l2 += `
-
-
-... and ${s3.length - e3} more leaking disposables
-
-`), { leaks: s3, details: l2 };
-          }
-        }
-        function h(e3) {
-          return l?.trackDisposable(e3), e3;
-        }
-        function u(e3) {
-          l?.markAsDisposed(e3);
-        }
-        function d(e3, t3) {
-          l?.setParent(e3, t3);
-        }
-        function f(e3) {
-          return "object" == typeof e3 && null !== e3 && "function" == typeof e3.dispose && 0 === e3.dispose.length;
-        }
-        function p(e3) {
-          if (a.Iterable.is(e3)) {
-            const t3 = [];
-            for (const s3 of e3) if (s3) try {
-              s3.dispose();
-            } catch (e4) {
-              t3.push(e4);
-            }
-            if (1 === t3.length) throw t3[0];
-            if (t3.length > 1) throw new AggregateError(t3, "Encountered errors while disposing of store");
-            return Array.isArray(e3) ? [] : e3;
-          }
-          if (e3) return e3.dispose(), e3;
-        }
-        function _(e3) {
-          const t3 = h({ dispose: (0, o.createSingleCallFunction)((() => {
-            u(t3), e3();
-          })) });
-          return t3;
-        }
-        t2.DisposableTracker = c;
-        class v {
-          static {
-            this.DISABLE_DISPOSED_WARNING = false;
-          }
-          constructor() {
-            this._toDispose = /* @__PURE__ */ new Set(), this._isDisposed = false, h(this);
-          }
-          dispose() {
-            this._isDisposed || (u(this), this._isDisposed = true, this.clear());
-          }
-          get isDisposed() {
-            return this._isDisposed;
-          }
-          clear() {
-            if (0 !== this._toDispose.size) try {
-              p(this._toDispose);
-            } finally {
-              this._toDispose.clear();
-            }
-          }
-          add(e3) {
-            if (!e3) return e3;
-            if (e3 === this) throw new Error("Cannot register a disposable on itself!");
-            return d(e3, this), this._isDisposed ? v.DISABLE_DISPOSED_WARNING || console.warn(new Error("Trying to add a disposable to a DisposableStore that has already been disposed of. The added object will be leaked!").stack) : this._toDispose.add(e3), e3;
-          }
-          delete(e3) {
-            if (e3) {
-              if (e3 === this) throw new Error("Cannot dispose a disposable on itself!");
-              this._toDispose.delete(e3), e3.dispose();
-            }
-          }
-          deleteAndLeak(e3) {
-            e3 && this._toDispose.has(e3) && (this._toDispose.delete(e3), d(e3, null));
-          }
-        }
-        t2.DisposableStore = v;
-        class m {
-          static {
-            this.None = Object.freeze({ dispose() {
-            } });
-          }
-          constructor() {
-            this._store = new v(), h(this), d(this._store, this);
-          }
-          dispose() {
-            u(this), this._store.dispose();
-          }
-          _register(e3) {
-            if (e3 === this) throw new Error("Cannot register a disposable on itself!");
-            return this._store.add(e3);
-          }
-        }
-        t2.Disposable = m;
-        class g {
-          constructor() {
-            this._isDisposed = false, h(this);
-          }
-          get value() {
-            return this._isDisposed ? void 0 : this._value;
-          }
-          set value(e3) {
-            this._isDisposed || e3 === this._value || (this._value?.dispose(), e3 && d(e3, this), this._value = e3);
-          }
-          clear() {
-            this.value = void 0;
-          }
-          dispose() {
-            this._isDisposed = true, u(this), this._value?.dispose(), this._value = void 0;
-          }
-          clearAndLeak() {
-            const e3 = this._value;
-            return this._value = void 0, e3 && d(e3, null), e3;
-          }
-        }
-        t2.MutableDisposable = g, t2.MandatoryMutableDisposable = class {
-          constructor(e3) {
-            this._disposable = new g(), this._isDisposed = false, this._disposable.value = e3;
-          }
-          get value() {
-            return this._disposable.value;
-          }
-          set value(e3) {
-            this._isDisposed || e3 === this._disposable.value || (this._disposable.value = e3);
-          }
-          dispose() {
-            this._isDisposed = true, this._disposable.dispose();
-          }
-        }, t2.RefCountedDisposable = class {
-          constructor(e3) {
-            this._disposable = e3, this._counter = 1;
-          }
-          acquire() {
-            return this._counter++, this;
-          }
-          release() {
-            return 0 == --this._counter && this._disposable.dispose(), this;
-          }
-        }, t2.SafeDisposable = class {
-          constructor() {
-            this.dispose = () => {
-            }, this.unset = () => {
-            }, this.isset = () => false, h(this);
-          }
-          set(e3) {
-            let t3 = e3;
-            return this.unset = () => t3 = void 0, this.isset = () => void 0 !== t3, this.dispose = () => {
-              t3 && (t3(), t3 = void 0, u(this));
-            }, this;
-          }
-        }, t2.ReferenceCollection = class {
-          constructor() {
-            this.references = /* @__PURE__ */ new Map();
-          }
-          acquire(e3, ...t3) {
-            let s3 = this.references.get(e3);
-            s3 || (s3 = { counter: 0, object: this.createReferencedObject(e3, ...t3) }, this.references.set(e3, s3));
-            const { object: r3 } = s3, n2 = (0, o.createSingleCallFunction)((() => {
-              0 == --s3.counter && (this.destroyReferencedObject(e3, s3.object), this.references.delete(e3));
-            }));
-            return s3.counter++, { object: r3, dispose: n2 };
-          }
-        }, t2.AsyncReferenceCollection = class {
-          constructor(e3) {
-            this.referenceCollection = e3;
-          }
-          async acquire(e3, ...t3) {
-            const s3 = this.referenceCollection.acquire(e3, ...t3);
-            try {
-              return { object: await s3.object, dispose: () => s3.dispose() };
-            } catch (e4) {
-              throw s3.dispose(), e4;
-            }
-          }
-        }, t2.ImmortalReference = class {
-          constructor(e3) {
-            this.object = e3;
-          }
-          dispose() {
-          }
-        };
-        class y {
-          constructor() {
-            this._store = /* @__PURE__ */ new Map(), this._isDisposed = false, h(this);
-          }
-          dispose() {
-            u(this), this._isDisposed = true, this.clearAndDisposeAll();
-          }
-          clearAndDisposeAll() {
-            if (this._store.size) try {
-              p(this._store.values());
-            } finally {
-              this._store.clear();
-            }
-          }
-          has(e3) {
-            return this._store.has(e3);
-          }
-          get size() {
-            return this._store.size;
-          }
-          get(e3) {
-            return this._store.get(e3);
-          }
-          set(e3, t3, s3 = false) {
-            this._isDisposed && console.warn(new Error("Trying to add a disposable to a DisposableMap that has already been disposed of. The added object will be leaked!").stack), s3 || this._store.get(e3)?.dispose(), this._store.set(e3, t3);
-          }
-          deleteAndDispose(e3) {
-            this._store.get(e3)?.dispose(), this._store.delete(e3);
-          }
-          deleteAndLeak(e3) {
-            const t3 = this._store.get(e3);
-            return this._store.delete(e3), t3;
-          }
-          keys() {
-            return this._store.keys();
-          }
-          values() {
-            return this._store.values();
-          }
-          [Symbol.iterator]() {
-            return this._store[Symbol.iterator]();
-          }
-        }
-        t2.DisposableMap = y;
-      }, 711: (e2, t2) => {
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.LinkedList = void 0;
-        class s2 {
-          static {
-            this.Undefined = new s2(void 0);
-          }
-          constructor(e3) {
-            this.element = e3, this.next = s2.Undefined, this.prev = s2.Undefined;
-          }
-        }
-        class r2 {
-          constructor() {
-            this._first = s2.Undefined, this._last = s2.Undefined, this._size = 0;
-          }
-          get size() {
-            return this._size;
-          }
-          isEmpty() {
-            return this._first === s2.Undefined;
-          }
-          clear() {
-            let e3 = this._first;
-            for (; e3 !== s2.Undefined; ) {
-              const t3 = e3.next;
-              e3.prev = s2.Undefined, e3.next = s2.Undefined, e3 = t3;
-            }
-            this._first = s2.Undefined, this._last = s2.Undefined, this._size = 0;
-          }
-          unshift(e3) {
-            return this._insert(e3, false);
-          }
-          push(e3) {
-            return this._insert(e3, true);
-          }
-          _insert(e3, t3) {
-            const r3 = new s2(e3);
-            if (this._first === s2.Undefined) this._first = r3, this._last = r3;
-            else if (t3) {
-              const e4 = this._last;
-              this._last = r3, r3.prev = e4, e4.next = r3;
-            } else {
-              const e4 = this._first;
-              this._first = r3, r3.next = e4, e4.prev = r3;
-            }
-            this._size += 1;
-            let n = false;
-            return () => {
-              n || (n = true, this._remove(r3));
-            };
-          }
-          shift() {
-            if (this._first !== s2.Undefined) {
-              const e3 = this._first.element;
-              return this._remove(this._first), e3;
-            }
-          }
-          pop() {
-            if (this._last !== s2.Undefined) {
-              const e3 = this._last.element;
-              return this._remove(this._last), e3;
-            }
-          }
-          _remove(e3) {
-            if (e3.prev !== s2.Undefined && e3.next !== s2.Undefined) {
-              const t3 = e3.prev;
-              t3.next = e3.next, e3.next.prev = t3;
-            } else e3.prev === s2.Undefined && e3.next === s2.Undefined ? (this._first = s2.Undefined, this._last = s2.Undefined) : e3.next === s2.Undefined ? (this._last = this._last.prev, this._last.next = s2.Undefined) : e3.prev === s2.Undefined && (this._first = this._first.next, this._first.prev = s2.Undefined);
-            this._size -= 1;
-          }
-          *[Symbol.iterator]() {
-            let e3 = this._first;
-            for (; e3 !== s2.Undefined; ) yield e3.element, e3 = e3.next;
-          }
-        }
-        t2.LinkedList = r2;
-      }, 714: (e2, t2) => {
-        var s2;
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.SetMap = t2.BidirectionalMap = t2.CounterSet = t2.Touch = void 0, t2.getOrSet = function(e3, t3, s3) {
-          let r2 = e3.get(t3);
-          return void 0 === r2 && (r2 = s3, e3.set(t3, r2)), r2;
-        }, t2.mapToString = function(e3) {
-          const t3 = [];
-          return e3.forEach(((e4, s3) => {
-            t3.push(`${s3} => ${e4}`);
-          })), `Map(${e3.size}) {${t3.join(", ")}}`;
-        }, t2.setToString = function(e3) {
-          const t3 = [];
-          return e3.forEach(((e4) => {
-            t3.push(e4);
-          })), `Set(${e3.size}) {${t3.join(", ")}}`;
-        }, t2.mapsStrictEqualIgnoreOrder = function(e3, t3) {
-          if (e3 === t3) return true;
-          if (e3.size !== t3.size) return false;
-          for (const [s3, r2] of e3) if (!t3.has(s3) || t3.get(s3) !== r2) return false;
-          for (const [s3] of t3) if (!e3.has(s3)) return false;
-          return true;
-        }, (function(e3) {
-          e3[e3.None = 0] = "None", e3[e3.AsOld = 1] = "AsOld", e3[e3.AsNew = 2] = "AsNew";
-        })(s2 || (t2.Touch = s2 = {})), t2.CounterSet = class {
-          constructor() {
-            this.map = /* @__PURE__ */ new Map();
-          }
-          add(e3) {
-            return this.map.set(e3, (this.map.get(e3) || 0) + 1), this;
-          }
-          delete(e3) {
-            let t3 = this.map.get(e3) || 0;
-            return 0 !== t3 && (t3--, 0 === t3 ? this.map.delete(e3) : this.map.set(e3, t3), true);
-          }
-          has(e3) {
-            return this.map.has(e3);
-          }
-        }, t2.BidirectionalMap = class {
-          constructor(e3) {
-            if (this._m1 = /* @__PURE__ */ new Map(), this._m2 = /* @__PURE__ */ new Map(), e3) for (const [t3, s3] of e3) this.set(t3, s3);
-          }
-          clear() {
-            this._m1.clear(), this._m2.clear();
-          }
-          set(e3, t3) {
-            this._m1.set(e3, t3), this._m2.set(t3, e3);
-          }
-          get(e3) {
-            return this._m1.get(e3);
-          }
-          getKey(e3) {
-            return this._m2.get(e3);
-          }
-          delete(e3) {
-            const t3 = this._m1.get(e3);
-            return void 0 !== t3 && (this._m1.delete(e3), this._m2.delete(t3), true);
-          }
-          forEach(e3, t3) {
-            this._m1.forEach(((s3, r2) => {
-              e3.call(t3, s3, r2, this);
-            }));
-          }
-          keys() {
-            return this._m1.keys();
-          }
-          values() {
-            return this._m1.values();
-          }
-        }, t2.SetMap = class {
-          constructor() {
-            this.map = /* @__PURE__ */ new Map();
-          }
-          add(e3, t3) {
-            let s3 = this.map.get(e3);
-            s3 || (s3 = /* @__PURE__ */ new Set(), this.map.set(e3, s3)), s3.add(t3);
-          }
-          delete(e3, t3) {
-            const s3 = this.map.get(e3);
-            s3 && (s3.delete(t3), 0 === s3.size && this.map.delete(e3));
-          }
-          forEach(e3, t3) {
-            const s3 = this.map.get(e3);
-            s3 && s3.forEach(t3);
-          }
-          get(e3) {
-            return this.map.get(e3) || /* @__PURE__ */ new Set();
-          }
-        };
-      }, 79: (e2, t2) => {
-        Object.defineProperty(t2, "__esModule", { value: true }), t2.StopWatch = void 0;
-        const s2 = globalThis.performance && "function" == typeof globalThis.performance.now;
-        class r2 {
-          static create(e3) {
-            return new r2(e3);
-          }
-          constructor(e3) {
-            this._now = s2 && false === e3 ? Date.now : globalThis.performance.now.bind(globalThis.performance), this._startTime = this._now(), this._stopTime = -1;
-          }
-          stop() {
-            this._stopTime = this._now();
-          }
-          reset() {
-            this._startTime = this._now(), this._stopTime = -1;
-          }
-          elapsed() {
-            return -1 !== this._stopTime ? this._stopTime - this._startTime : this._now() - this._startTime;
-          }
-        }
-        t2.StopWatch = r2;
-      } }, t = {};
-      function s(r2) {
-        var n = t[r2];
-        if (void 0 !== n) return n.exports;
-        var i = t[r2] = { exports: {} };
-        return e[r2](i, i.exports, s), i.exports;
-      }
-      var r = {};
-      return (() => {
-        var e2 = r;
-        Object.defineProperty(e2, "__esModule", { value: true }), e2.Unicode11Addon = void 0;
-        const t2 = s(384);
-        e2.Unicode11Addon = class {
-          activate(e3) {
-            e3.unicode.register(new t2.UnicodeV11());
-          }
-          dispose() {
-          }
-        };
-      })(), r;
-    })()));
-  }
-});
-
 // packages/daemon/src/terminal/session-runtime/prepared-history.ts
 function wholeHistory(previous, length) {
   return { trim: previous.history.length, retained: 0, nextLength: length };
@@ -69724,14 +67777,17 @@ function inheritParserState(from, to, state) {
   to._charsetService.glevel = from._charsetService.glevel;
   to._charsetService.charset = from._charsetService.charset;
   for (const name of ["normal", "alt"]) {
-    const old2 = from.buffers[name];
     const buffer = to.buffers[name];
-    buffer.savedCurAttrData = attributes(old2.savedCurAttrData);
-    buffer.savedCharset = old2.savedCharset;
-    const moved = state.savedCursorMoved && buffer === to.buffers.active;
-    buffer.savedX = moved ? buffer.x : old2.savedX;
-    buffer.savedY = buffer.ybase + (moved ? buffer.y : Math.max(0, old2.savedY - old2.ybase));
+    buffer.savedCurAttrData = attributes(from.buffers[name].savedCurAttrData);
     if (state.tabs) buffer.tabs = Object.fromEntries(state.tabs.map((stop3) => [stop3, true]));
+  }
+  const { x, y } = to.buffers.active;
+  for (const [name, moved] of [
+    ["tmuxSavedCursor", state.savedCursorMoved],
+    ["tmuxSavedScreenCursor", state.savedScreenCursorMoved]
+  ]) {
+    const saved = from._inputHandler[name];
+    to._inputHandler[name] = saved && { ...saved, ...moved ? { x, y } : {} };
   }
   to._inputHandler._curAttrData = attributes(from._inputHandler._curAttrData);
   const modes = to.coreService.decPrivateModes;
@@ -69766,15 +67822,15 @@ function nativeImportAttributes(cell) {
     color3(cell.background) | (a & 2 ? 134217728 : 0) | (a & 4 ? 67108864 : 0)
   ];
 }
-var import_addon_unicode11, PREPARE_HISTORY_MIN_ROWS, XtermTerminalInterpreterBackend;
+var PREPARE_HISTORY_MIN_ROWS, XtermTerminalInterpreterBackend;
 var init_xterm_terminal_interpreter_backend = __esm({
   "packages/daemon/src/terminal/session-runtime/xterm-terminal-interpreter-backend.ts"() {
     "use strict";
+    init_tmux_cell_widths();
     init_native_grid_capture();
     init_native_grid_projection();
     init_xterm_headless();
     init_xterm_unexpected_error();
-    import_addon_unicode11 = __toESM(require_addon_unicode11(), 1);
     init_src3();
     init_prepared_history();
     init_xterm_row_projection();
@@ -69822,12 +67878,12 @@ var init_xterm_terminal_interpreter_backend = __esm({
           scrollback: historyLimit > 0 ? Math.max(options.scrollback, historyLimit) + 1 : options.scrollback,
           tmuxHistoryLimit: historyLimit,
           tmuxScrollRegionHistory: true,
+          tmuxCursor: true,
           // It would print parser state to the daemon's log for every malformed byte.
           logLevel: "off",
-          allowProposedApi: true
+          allowProposedApi: true,
+          tmuxCellWidths: options.cellWidths ?? GUESSED_CELL_WIDTHS
         });
-        this.#terminal.loadAddon(new import_addon_unicode11.Unicode11Addon());
-        this.#terminal.unicode.activeVersion = "11";
         this.#terminal.buffer.onBufferChange((buffer) => {
           this.#bufferChangedSinceProjection = true;
           if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
@@ -70661,7 +68717,7 @@ var init_causal_cell_ledger = __esm({
 });
 
 // packages/daemon/src/terminal/graphics/kitty-graphics.ts
-import { createHash as createHash26 } from "node:crypto";
+import { createHash as createHash24 } from "node:crypto";
 import { deflateSync, inflateSync } from "node:zlib";
 function parseKittyCommand(body) {
   if (!body.startsWith("G")) return null;
@@ -71120,7 +69176,7 @@ var init_kitty_graphics = __esm({
           }
         } else return null;
         if (width < 1 || height < 1 || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE) return null;
-        const digest3 = createHash26("sha256").update(data).digest("hex").slice(0, 32);
+        const digest3 = createHash24("sha256").update(data).digest("hex").slice(0, 32);
         return { imageId, format, width, height, data, digest: digest3 };
       }
       /**
@@ -71170,7 +69226,7 @@ var init_kitty_graphics = __esm({
           ...image,
           format,
           data,
-          digest: createHash26("sha256").update(data).digest("hex").slice(0, 32)
+          digest: createHash24("sha256").update(data).digest("hex").slice(0, 32)
         });
         this.#bytes += data.byteLength;
         this.#used.set(imageId, this.#budget.nextTick());
@@ -71325,10 +69381,15 @@ var init_skipped_output = __esm({
       /** The unfinished sequence passed its limit; its bytes are dropped. */
       #overflow = null;
       #savedCursorMoved = false;
+      #savedScreenCursorMoved = false;
       #renditions = [];
       /** DECSC ran while the cursor's position was unknown. */
       get savedCursorMoved() {
         return this.#savedCursorMoved;
+      }
+      /** The alternate screen was entered while the cursor's position was unknown. */
+      get savedScreenCursorMoved() {
+        return this.#savedScreenCursorMoved;
       }
       /** The parser has taken these bytes; `ground` when it ended outside a sequence. */
       observe(chunk, ground) {
@@ -71402,6 +69463,7 @@ var init_skipped_output = __esm({
       replaced() {
         this.#fed = 0;
         this.#savedCursorMoved = false;
+        this.#savedScreenCursorMoved = false;
       }
       /** The bytes for the parser, with what it still lacks of an unfinished one. */
       resume(chunk) {
@@ -71457,9 +69519,9 @@ var init_skipped_output = __esm({
       }
       #noteSavedCursor(data, start3, sequence) {
         const body = Buffer.from(data.subarray(start3 + 1, sequence.end)).toString("latin1");
-        if (body === "7" || body === "[s" || /^\[\?[0-9;]*104[89][0-9;]*h$/u.test(body))
-          this.#savedCursorMoved = true;
-        else if (body === "c" || body === "[!p") this.#savedCursorMoved = false;
+        if (body === "7" || body === "[s") this.#savedCursorMoved = true;
+        else if (/^\[\?(?:[0-9]*;)*1049(?:;[0-9]*)*h$/u.test(body)) this.#savedScreenCursorMoved = true;
+        else if (body === "c") this.#savedCursorMoved = false;
       }
       #keepEffect(data, start3, sequence, kept) {
         const { kind, end: end2 } = sequence;
@@ -71479,7 +69541,7 @@ var init_skipped_output = __esm({
           keep = bytes2.length > 2 || "78cno|}~".includes(String.fromCharCode(final));
         else if (kind === "csi") {
           const body = Buffer.from(data.subarray(start3 + 2, end2)).toString("latin1");
-          keep = body === "s" || body === "u" || body === "!p" || body.endsWith(" q") || // Leaving the alternate screen restores the rendition saved on entry.
+          keep = body === "s" || body === "u" || body.endsWith(" q") || // Leaving the alternate screen restores the rendition saved on entry.
           /^\?[0-9;]*(?:47|104[789])[0-9;]*[hl]$/u.test(body);
         }
         if (!keep) return;
@@ -71586,6 +69648,7 @@ var init_terminal_replica_interpreter = __esm({
       #pendingWrites = null;
       #unfinishedGroups = /* @__PURE__ */ new Set();
       #backlog;
+      #cellWidths;
       #skippedOutput = new SkippedOutput();
       /** Output since the last capture was not drawn. */
       #undrawnOutput = false;
@@ -71641,12 +69704,14 @@ var init_terminal_replica_interpreter = __esm({
           options.backlogBudget
         );
         this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
+        this.#cellWidths = options.cellWidths;
         this.#backendFactory = options.backendFactory ?? createXtermTerminalInterpreterBackend;
         this.#backend = this.#backendFactory({
           cols: options.cols,
           rows: options.rows,
           scrollback: this.#scrollback,
-          historyRowCap: this.#historyRowCap
+          historyRowCap: this.#historyRowCap,
+          cellWidths: this.#cellWidths
         });
         this.#backend.startHistoryCollection?.();
         this.#kitty = new KittyImageStore(
@@ -71841,7 +69906,8 @@ var init_terminal_replica_interpreter = __esm({
             rows: nativeRows,
             scrollback,
             historyLimit: operation.historyLimit ?? scrollback,
-            historyRowCap: this.#historyRowCap
+            historyRowCap: this.#historyRowCap,
+            cellWidths: this.#cellWidths
           });
           try {
             if (operation.native && !replacement.importNativeGrid?.(operation.native))
@@ -71869,7 +69935,8 @@ var init_terminal_replica_interpreter = __esm({
             if (operation.cut) {
               replacement.inheritParserState?.(this.#backend, {
                 ...operation.cut,
-                savedCursorMoved: this.#skippedOutput.savedCursorMoved
+                savedCursorMoved: this.#skippedOutput.savedCursorMoved,
+                savedScreenCursorMoved: this.#skippedOutput.savedScreenCursorMoved
               });
               if (!operation.native && (operation.historySize ?? 0) > operation.cut.historyRows)
                 replacement.setHistorySize?.(operation.historySize);
@@ -72574,6 +70641,9 @@ var init_terminal_replica_owner = __esm({
         this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
         this.#takeOutputTrace = options.takeOutputTrace;
         this.#backlogBudget = options.backlogBudget ?? daemonOutputBacklog;
+        this.#cellWidths = mirror.cellWidths?.reader(() => {
+          if (!this.#disposed && !this.#parked) this.#upstream?.reseed("cell-widths");
+        });
         this.#interpreter = new TerminalReplicaInterpreter({
           generation,
           workspaceName: session,
@@ -72585,6 +70655,7 @@ var init_terminal_replica_owner = __esm({
           scheduler: options.scheduler,
           observability: options.observability,
           ...options.historyRowCap !== void 0 ? { historyRowCap: options.historyRowCap } : {},
+          ...this.#cellWidths ? { cellWidths: this.#cellWidths } : {},
           onFault: (error) => this.#supervise(Promise.reject(error), "output"),
           backlogBudget: this.#backlogBudget,
           onBehind: (action) => {
@@ -72717,6 +70788,7 @@ var init_terminal_replica_owner = __esm({
       #backlogBudget;
       #historyTimer = null;
       #historyChecking = false;
+      #cellWidths;
       #historyDirty = false;
       #reconstructedHistoryGap = null;
       // #873 backfill. A new seed, resize, park or disposal starts a new token;
@@ -72927,6 +70999,7 @@ var init_terminal_replica_owner = __esm({
         this.#noteLifecycle(`dispose-${reason3}`);
         this.#disposed = true;
         this.#historyAnchors.invalidate();
+        this.#cellWidths?.close();
         this.#historyTimer?.cancel();
         this.#historyTimer = null;
         this.#parkTimer?.cancel();
@@ -79138,7 +77211,7 @@ var init_transport_binding = __esm({
 });
 
 // packages/daemon/src/terminal/attachments/admission-util.ts
-import { createHash as createHash27, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { createHash as createHash25, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 function canonicalOriginOrNull(value) {
   if (typeof value !== "string" || value.length < 4 || value.length > 2048 || value === "null" || value === "*" || /[\0\r\n\t ]/u.test(value)) {
     return null;
@@ -79186,7 +77259,7 @@ function safeCloseSocket(socket, code2, reason3) {
   }
 }
 function digestSecret(secret) {
-  return createHash27("sha256").update(secret, "utf8").digest();
+  return createHash25("sha256").update(secret, "utf8").digest();
 }
 function digestsEqual(left, right) {
   return left.byteLength === right.byteLength && timingSafeEqual2(left, right);
@@ -80142,7 +78215,7 @@ var init_tmux_view_executor = __esm({
 });
 
 // packages/daemon/src/terminal/attachments/lease-manager.ts
-import { createHash as createHash28, randomBytes as randomBytes7, randomUUID as randomUUID34, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { createHash as createHash26, randomBytes as randomBytes7, randomUUID as randomUUID34, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { z as z125 } from "zod";
 function positiveDuration(value, fallback, label4) {
   const resolved2 = value ?? fallback;
@@ -80152,7 +78225,7 @@ function positiveDuration(value, fallback, label4) {
   return resolved2;
 }
 function hashTicket(ticket) {
-  return createHash28("sha256").update(ticket, "utf8").digest();
+  return createHash26("sha256").update(ticket, "utf8").digest();
 }
 function constantTimeDigestMatch(left, right) {
   return left.byteLength === right.byteLength && timingSafeEqual3(left, right);
@@ -82057,8 +80130,8 @@ var init_MonotonicPtyInput = __esm({
 });
 
 // packages/daemon/src/terminal/NodePtyAdapter.ts
-import { chmodSync as chmodSync6, existsSync as existsSync30, statSync as statSync17 } from "node:fs";
-import { dirname as dirname38, join as join43 } from "node:path";
+import { chmodSync as chmodSync6, existsSync as existsSync29, statSync as statSync17 } from "node:fs";
+import { dirname as dirname37, join as join43 } from "node:path";
 import { createRequire as createRequire2 } from "node:module";
 import * as pty from "node-pty";
 function candidateSpawnHelperPaths() {
@@ -82069,7 +80142,7 @@ function candidateSpawnHelperPaths() {
   } catch {
     return [];
   }
-  const pkgDir = dirname38(pkgJsonPath);
+  const pkgDir = dirname37(pkgJsonPath);
   return [
     join43(pkgDir, "build", "Release", "spawn-helper"),
     join43(pkgDir, "build", "Debug", "spawn-helper"),
@@ -82081,7 +80154,7 @@ function ensureNodePtySpawnHelperExecutable(options = {}) {
   if (!options.force && !options.explicitPath && helperEnsured) return;
   const candidates = options.explicitPath ? [options.explicitPath] : candidateSpawnHelperPaths();
   for (const candidate of candidates) {
-    if (!existsSync30(candidate)) continue;
+    if (!existsSync29(candidate)) continue;
     try {
       chmodSync6(candidate, 493);
     } catch {
@@ -84984,7 +83057,7 @@ var init_agent_status_probe = __esm({
 });
 
 // packages/daemon/src/terminal/pane-stream/lease-manager.ts
-import { createHash as createHash29, randomBytes as randomBytes8, randomUUID as randomUUID36, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
+import { createHash as createHash27, randomBytes as randomBytes8, randomUUID as randomUUID36, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
 import { z as z128 } from "zod";
 function positiveDuration2(value, fallback, label4) {
   const resolved2 = value ?? fallback;
@@ -84994,7 +83067,7 @@ function positiveDuration2(value, fallback, label4) {
   return resolved2;
 }
 function hashTicket2(ticket) {
-  return createHash29("sha256").update(ticket, "utf8").digest();
+  return createHash27("sha256").update(ticket, "utf8").digest();
 }
 function digestsMatch(left, right) {
   return left.byteLength === right.byteLength && timingSafeEqual4(left, right);
@@ -90548,14 +88621,14 @@ var init_tmux_interaction_observation_handler = __esm({
 
 // packages/daemon/src/lib/tmux-server-owner.ts
 import { execFileSync as execFileSync19 } from "node:child_process";
-import { createHash as createHash30, randomUUID as randomUUID40 } from "node:crypto";
+import { createHash as createHash28, randomUUID as randomUUID40 } from "node:crypto";
 import { mkdirSync as mkdirSync27 } from "node:fs";
 import { z as z130 } from "zod";
 function discoveredWorkspaceName(registry, sessionName) {
   if (WorkspaceIdSchemaZ.safeParse(sessionName).success && !registry.has(sessionName))
     return sessionName;
   for (let suffix = 0; suffix <= registry.list().length; suffix += 1) {
-    const digest3 = createHash30("sha256").update(`tmux-ide.discovered-workspace.v1\0${sessionName}\0${suffix}`).digest("hex");
+    const digest3 = createHash28("sha256").update(`tmux-ide.discovered-workspace.v1\0${sessionName}\0${suffix}`).digest("hex");
     const name = `session-${digest3}`;
     if (!registry.has(name)) return name;
   }
@@ -91532,7 +89605,7 @@ var init_browser_origin_policy = __esm({
 });
 
 // packages/daemon/src/command-center/device-access.ts
-import { createHash as createHash31 } from "node:crypto";
+import { createHash as createHash29 } from "node:crypto";
 function deviceMayUseClientId(grant, hostClientId) {
   return hostClientId === void 0 || hostClientId === null || hostClientId.startsWith(`device:${grant.deviceId}:`);
 }
@@ -91591,7 +89664,7 @@ var init_upgrade_routes = __esm({
 
 // packages/daemon/src/lib/tmux-socket-watch.ts
 import { statSync as statSync20, watch } from "node:fs";
-import { basename as basename18, dirname as dirname39 } from "node:path";
+import { basename as basename18, dirname as dirname38 } from "node:path";
 function socketFileMark(path2) {
   try {
     const file = statSync20(path2, { bigint: true });
@@ -91633,7 +89706,7 @@ function createTmuxSocketWatch(options) {
     update() {
       if (closed) return;
       const wanted = new Set(
-        options.paths().map((path2) => dirname39(path2)).filter((directory2) => basename18(directory2) === own2)
+        options.paths().map((path2) => dirname38(path2)).filter((directory2) => basename18(directory2) === own2)
       );
       for (const directory2 of watchers.keys()) if (!wanted.has(directory2)) drop(directory2);
       for (const directory2 of wanted) {
@@ -91643,7 +89716,7 @@ function createTmuxSocketWatch(options) {
         try {
           const watcher = watch(directory2, { persistent: false }, (_event, file) => {
             const name = file?.toString();
-            const ours = options.paths().some((path2) => dirname39(path2) === directory2 && basename18(path2) === name);
+            const ours = options.paths().some((path2) => dirname38(path2) === directory2 && basename18(path2) === name);
             if (name !== void 0 && !ours) {
               if (name === own2 && directoryId(directory2) !== id2) drop(directory2);
               return;
@@ -92875,7 +90948,7 @@ var init_runtime_trace_writer = __esm({
 // packages/daemon/src/lib/tmux-authority-replacement.ts
 import { execFile as execFile14 } from "node:child_process";
 import { lstatSync as lstatSync16 } from "node:fs";
-import { dirname as dirname40 } from "node:path";
+import { dirname as dirname39 } from "node:path";
 import { promisify as promisify4 } from "node:util";
 function serverBaseline(raw) {
   const match = /^(.+)\|([1-9][0-9]*)\|([1-9][0-9]*)$/su.exec(raw.trim());
@@ -92886,7 +90959,7 @@ function serverBaseline(raw) {
   return {
     identity: identity4,
     initial: lstatSync16(identity4.path),
-    parent: lstatSync16(dirname40(identity4.path)),
+    parent: lstatSync16(dirname39(identity4.path)),
     pid,
     startTime: match[3]
   };
@@ -92940,7 +91013,7 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
     try {
       const next = captureUnixSocketIdentity(identity4.path);
       const nextStat = lstatSync16(next.path);
-      const nextParent = lstatSync16(dirname40(next.path));
+      const nextParent = lstatSync16(dirname39(next.path));
       if (nextStat.uid !== initial.uid || nextParent.dev !== parent.dev || nextParent.ino !== parent.ino)
         return false;
       const { stdout } = await execFileAsync(
@@ -94200,7 +92273,7 @@ var init_directory_watcher = __esm({
 
 // packages/daemon/src/command-center/workspace-resource-observer.ts
 import { execFileSync as execFileSync21 } from "node:child_process";
-import { isAbsolute as isAbsolute25, resolve as resolve30 } from "node:path";
+import { isAbsolute as isAbsolute25, resolve as resolve25 } from "node:path";
 function slot() {
   return {
     epoch: 0,
@@ -94223,7 +92296,7 @@ function resolveGitDirectory(projectDir) {
       env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" }
     }).trim();
     if (!value) return null;
-    return isAbsolute25(value) ? value : resolve30(projectDir, value);
+    return isAbsolute25(value) ? value : resolve25(projectDir, value);
   } catch {
     return null;
   }
@@ -96171,7 +94244,7 @@ var init_tmux_servers = __esm({
 });
 
 // packages/daemon/src/command-center/fleet-push.ts
-import { createHash as createHash32 } from "node:crypto";
+import { createHash as createHash30 } from "node:crypto";
 function negotiatePush(requested, socket) {
   if (requested === null || socket.mode !== "semantic" || !socket.ownerAuthorized) return [];
   const asked = new Set(requested.split(",").map((token2) => token2.trim()));
@@ -96181,7 +94254,7 @@ function negotiatePush(requested, socket) {
   );
 }
 function faviconDigest(favicon) {
-  return createHash32("sha256").update(`${favicon.mime}\0${favicon.data}`).digest("hex").slice(0, 16);
+  return createHash30("sha256").update(`${favicon.mime}\0${favicon.data}`).digest("hex").slice(0, 16);
 }
 async function readFleetCatalogPush(source) {
   const servers = await source.owners.observe();
@@ -96385,11 +94458,14 @@ import {
   writeFileSync as writeFileSync23,
   watch as watch2
 } from "node:fs";
-import { basename as basename19, dirname as dirname41, join as join48 } from "node:path";
+import { basename as basename19, dirname as dirname40, join as join48 } from "node:path";
 function savedMachinesPath() {
   return runtimeOwnedPath(join48(resolveRuntimeNamespace().registryDir, "machines.json"));
 }
 function loadSavedMachines(path2 = savedMachinesPath()) {
+  return SavedMachineRegistryReadSchema.parse(readSavedMachines(path2));
+}
+function readSavedMachines(path2) {
   let fd;
   try {
     fd = openSync12(path2, "r");
@@ -96400,10 +94476,21 @@ function loadSavedMachines(path2 = savedMachinesPath()) {
   try {
     if (fstatSync10(fd).size > MAX_REGISTRY_BYTES)
       throw new Error("Saved machine registry exceeds size limit");
-    return SavedMachineRegistrySchema.parse(JSON.parse(readFileSync31(fd, "utf8")));
+    const saved = JSON.parse(readFileSync31(fd, "utf8"));
+    refuseNewer(saved);
+    return SavedMachineRegistryKeepSchema.parse(saved);
   } finally {
     closeSync12(fd);
   }
+}
+function readExportedMachines(contents) {
+  const saved = JSON.parse(contents);
+  refuseNewer(saved);
+  return SavedMachineRegistryReadSchema.parse(saved);
+}
+function refuseNewer(saved) {
+  if (typeof saved === "object" && saved !== null && "version" in saved && typeof saved.version === "number" && saved.version > 1)
+    throw new NewerSavedMachinesError();
 }
 function watchSavedMachines(onChange, onError, path2 = savedMachinesPath()) {
   let stopped = false;
@@ -96417,8 +94504,8 @@ function watchSavedMachines(onChange, onError, path2 = savedMachinesPath()) {
       onError();
     }
   };
-  mkdirSync28(dirname41(path2), { recursive: true, mode: 448 });
-  const watcher = watch2(dirname41(path2), (_event, file) => {
+  mkdirSync28(dirname40(path2), { recursive: true, mode: 448 });
+  const watcher = watch2(dirname40(path2), (_event, file) => {
     if (stopped || file !== null && file.toString() !== basename19(path2)) return;
     if (pending) clearTimeout(pending);
     pending = setTimeout(refresh, 50);
@@ -96435,14 +94522,14 @@ function watchSavedMachines(onChange, onError, path2 = savedMachinesPath()) {
   };
 }
 function updateSavedMachines(change, path2 = savedMachinesPath()) {
-  const registry = changeSavedMachines(loadSavedMachines(path2), change);
+  const registry = changeSavedMachines(readSavedMachines(path2), change);
   return persistSavedMachines(registry, path2);
 }
 function persistSavedMachines(registry, path2) {
   const contents = JSON.stringify(registry, null, 2) + "\n";
   if (Buffer.byteLength(contents) > MAX_REGISTRY_BYTES)
     throw new Error("Saved machine registry exceeds size limit");
-  mkdirSync28(dirname41(path2), { recursive: true });
+  mkdirSync28(dirname40(path2), { recursive: true });
   const temporary = `${path2}.${randomUUID42()}.tmp`;
   try {
     writeFileSync23(temporary, contents, { flag: "wx", mode: 384 });
@@ -96454,13 +94541,14 @@ function persistSavedMachines(registry, path2) {
     }
     throw error;
   }
-  return registry;
+  return SavedMachineRegistryReadSchema.parse(registry);
 }
 function planSavedMachineMerge(current, incoming) {
   const verified = SavedMachineRegistrySchema.parse(incoming);
-  let next = SavedMachineRegistrySchema.parse(current);
+  const known = SavedMachineRegistryReadSchema.parse(current);
+  let next = current;
   for (const machine of verified.machines) {
-    const existing = next.machines.find((entry) => entry.id === machine.id);
+    const existing = known.machines.find((entry) => entry.id === machine.id);
     if (existing) {
       if (JSON.stringify(existing) !== JSON.stringify(machine))
         throw new Error("Imported machine conflicts with an existing route");
@@ -96469,9 +94557,9 @@ function planSavedMachineMerge(current, incoming) {
   return next;
 }
 function mergeSavedMachines(incoming, path2 = savedMachinesPath()) {
-  return persistSavedMachines(planSavedMachineMerge(loadSavedMachines(path2), incoming), path2);
+  return persistSavedMachines(planSavedMachineMerge(readSavedMachines(path2), incoming), path2);
 }
-var MAX_REGISTRY_BYTES;
+var MAX_REGISTRY_BYTES, NewerSavedMachinesError;
 var init_saved_machines3 = __esm({
   "packages/daemon/src/lib/saved-machines.ts"() {
     "use strict";
@@ -96480,18 +94568,28 @@ var init_saved_machines3 = __esm({
     init_src3();
     init_runtime_namespace();
     MAX_REGISTRY_BYTES = 64 * 1024;
+    NewerSavedMachinesError = class extends Error {
+      constructor() {
+        super(
+          "A newer version of Tmux IDE saved this list of machines. Update Tmux IDE on this computer to use it. The list was left as it is."
+        );
+      }
+    };
   }
 });
 
 // packages/daemon/src/command-center/resources/saved-machine-watch.ts
-import { createHash as createHash33 } from "node:crypto";
+import { createHash as createHash31 } from "node:crypto";
 import { z as z135 } from "zod";
 function savedMachineSnapshot(value) {
   const registry = SavedMachineRegistrySchema.parse(value);
   return {
     registry,
-    revision: createHash33("sha256").update(JSON.stringify(registry)).digest("hex")
+    revision: createHash31("sha256").update(JSON.stringify(registry)).digest("hex")
   };
+}
+function newerSavedMachines(c, error) {
+  return error instanceof NewerSavedMachinesError ? c.json({ error: error.message }, 501) : null;
 }
 function mountSavedMachineWatch(app, options) {
   const authorize = ownerAuthorityGate(options.ownerToken, {
@@ -96575,8 +94673,8 @@ function mountSavedMachineWatch(app, options) {
         revision: result2.revision,
         registry: result2.registry
       });
-    } catch {
-      return c.json({ error: "Machine registry unavailable" }, 503);
+    } catch (error) {
+      return newerSavedMachines(c, error) ?? c.json({ error: "Machine registry unavailable" }, 503);
     } finally {
       active3--;
     }
@@ -97658,7 +95756,7 @@ var init_catalog_fleet_read = __esm({
 });
 
 // packages/daemon/src/lib/workspace-open.ts
-import { createHash as createHash34 } from "node:crypto";
+import { createHash as createHash32 } from "node:crypto";
 import { realpathSync as realpathSync23, statSync as statSync22 } from "node:fs";
 import { basename as basename20, isAbsolute as isAbsolute27 } from "node:path";
 function boundedAuthorityLimit3(value, fallback) {
@@ -97679,7 +95777,7 @@ function safeBaseName2(projectDir) {
   return value || "workspace";
 }
 function deriveWorkspaceOpenIdentity(canonicalProjectDir3) {
-  const projectKey = createHash34("sha256").update("tmux-ide.workspace.open.v1\0", "utf8").update(canonicalProjectDir3, "utf8").digest("hex").slice(0, 32);
+  const projectKey = createHash32("sha256").update("tmux-ide.workspace.open.v1\0", "utf8").update(canonicalProjectDir3, "utf8").digest("hex").slice(0, 32);
   const name = `${safeBaseName2(canonicalProjectDir3).slice(0, 64)}-${projectKey}`;
   return Object.freeze({
     workspaceName: name,
@@ -99482,18 +97580,18 @@ function removeDockWindow(node, windowId) {
       activeWindowId: node.activeWindowId === windowId ? windowIds[Math.min(index, windowIds.length - 1)] : node.activeWindowId
     };
   }
-  const pairs = node.children.map((child, index) => ({
+  const pairs2 = node.children.map((child, index) => ({
     child: removeDockWindow(child, windowId),
     weight: node.weights[index]
   })).filter(
     (pair) => pair.child !== null
   );
-  if (pairs.length === 0) return null;
-  if (pairs.length === 1) return pairs[0].child;
+  if (pairs2.length === 0) return null;
+  if (pairs2.length === 1) return pairs2[0].child;
   return {
     ...node,
-    children: pairs.map((pair) => pair.child),
-    weights: pairs.map((pair) => pair.weight)
+    children: pairs2.map((pair) => pair.child),
+    weights: pairs2.map((pair) => pair.weight)
   };
 }
 function insertDockWindow(node, stackId, windowId, index) {
@@ -101001,7 +99099,7 @@ var init_chat_model = __esm({
 import {
   chmodSync as chmodSync7,
   closeSync as closeSync13,
-  existsSync as existsSync31,
+  existsSync as existsSync30,
   fstatSync as fstatSync11,
   mkdirSync as mkdirSync29,
   openSync as openSync13,
@@ -101065,12 +99163,12 @@ function serializeSnapshot(snapshot2, byteCap) {
 function loadChatFromDisk(options) {
   const dir = join49(options.root, options.chatId);
   const snapshotPath2 = join49(dir, SNAPSHOT_FILE);
-  const snapshot2 = existsSync31(snapshotPath2) ? JSON.parse(readFileSync32(snapshotPath2, "utf8")) : null;
+  const snapshot2 = existsSync30(snapshotPath2) ? JSON.parse(readFileSync32(snapshotPath2, "utf8")) : null;
   const items = snapshot2 ? [...snapshot2.items] : [];
   let seq = snapshot2?.seq ?? 0;
   let status2 = snapshot2?.status ?? null;
   const eventsPath2 = join49(dir, EVENTS_FILE);
-  const lines2 = existsSync31(eventsPath2) ? readFileSync32(eventsPath2, "utf8").split("\n") : [];
+  const lines2 = existsSync30(eventsPath2) ? readFileSync32(eventsPath2, "utf8").split("\n") : [];
   for (const event of lastRun(lines2)) {
     if (event.seq <= seq) continue;
     if (event.seq !== seq + 1) break;
@@ -103146,7 +101244,7 @@ ${signedOut}` : `Agent error: ${message2}`
 // packages/daemon/src/chat/claude-agent-command.ts
 import { execFile as execFile16, spawn as spawn12 } from "node:child_process";
 import {
-  existsSync as existsSync32,
+  existsSync as existsSync31,
   mkdirSync as mkdirSync30,
   readdirSync as readdirSync8,
   readFileSync as readFileSync33,
@@ -103155,7 +101253,7 @@ import {
   rmSync as rmSync5,
   statSync as statSync24
 } from "node:fs";
-import { delimiter as delimiter4, dirname as dirname42, isAbsolute as isAbsolute28, join as join51, resolve as resolve31 } from "node:path";
+import { delimiter as delimiter4, dirname as dirname41, isAbsolute as isAbsolute28, join as join51, resolve as resolve26 } from "node:path";
 import { z as z141 } from "zod";
 function claudeAgentDir(env) {
   const xdg = env.XDG_DATA_HOME?.trim();
@@ -103168,8 +101266,8 @@ function installedScript(copy) {
     const manifest = manifestSchema.parse(JSON.parse(readFileSync33(manifestPath, "utf8")));
     const bin = typeof manifest.bin === "string" ? manifest.bin : manifest.bin[CLAUDE_AGENT_BIN];
     if (bin === void 0) return null;
-    const script = resolve31(dirname42(manifestPath), bin);
-    if (!existsSync32(script)) return null;
+    const script = resolve26(dirname41(manifestPath), bin);
+    if (!existsSync31(script)) return null;
     return { script, version: manifest.version };
   } catch {
     return null;
@@ -103240,7 +101338,7 @@ function onPath(name, env) {
   for (const dir of (env.PATH ?? "").split(delimiter4)) {
     if (dir === "") continue;
     const candidate = join51(dir, name);
-    if (existsSync32(candidate)) return candidate;
+    if (existsSync31(candidate)) return candidate;
   }
   return null;
 }
@@ -103248,7 +101346,7 @@ function claudeCandidates(env) {
   const own2 = env.CLAUDE_CODE_EXECUTABLE?.trim();
   if (own2) return [own2];
   return claudeCommands(env).flatMap((command4) => {
-    if (isAbsolute28(command4)) return existsSync32(command4) ? [command4] : [];
+    if (isAbsolute28(command4)) return existsSync31(command4) ? [command4] : [];
     const found = onPath(command4, env);
     return found === null ? [] : [found];
   });
@@ -103268,8 +101366,8 @@ async function findClaude(env, options = {}) {
   return { kind: "missing" };
 }
 function defaultNpm() {
-  const beside = join51(dirname42(process.execPath), "npm");
-  if (existsSync32(beside)) {
+  const beside = join51(dirname41(process.execPath), "npm");
+  if (existsSync31(beside)) {
     try {
       return [process.execPath, realpathSync24(beside)];
     } catch {
@@ -103336,7 +101434,7 @@ async function runInstall(options) {
   const [command4, ...head4] = options.npm ?? defaultNpm();
   const env = {
     ...options.env,
-    PATH: [dirname42(process.execPath), options.env.PATH].filter(Boolean).join(delimiter4),
+    PATH: [dirname41(process.execPath), options.env.PATH].filter(Boolean).join(delimiter4),
     npm_config_update_notifier: "false"
   };
   const timeoutMs = options.timeoutMs ?? 45e3;
@@ -103379,7 +101477,7 @@ async function runInstall(options) {
   }
   const old = `${target2}.old-${suffix}`;
   try {
-    if (existsSync32(target2)) renameSync20(target2, old);
+    if (existsSync31(target2)) renameSync20(target2, old);
     renameSync20(partial, target2);
   } catch (error) {
     return fail5(error instanceof Error ? error.message : String(error));
@@ -103705,7 +101803,7 @@ var init_active_projects = __esm({
 // packages/daemon/src/lib/environment-identity.ts
 import { randomUUID as randomUUID45 } from "node:crypto";
 import { linkSync as linkSync3, mkdirSync as mkdirSync31, readFileSync as readFileSync34, rmSync as rmSync6, writeFileSync as writeFileSync25 } from "node:fs";
-import { dirname as dirname43, join as join53 } from "node:path";
+import { dirname as dirname42, join as join53 } from "node:path";
 function environmentIdentityPath() {
   return runtimeOwnedPath(join53(stateHome(), "environment.json"));
 }
@@ -103722,7 +101820,7 @@ function readPersistedEnvironmentId(path2) {
 function persistEnvironmentId(path2, environmentId) {
   const temporary = `${path2}.${process.pid}.${randomUUID45()}.tmp`;
   try {
-    mkdirSync31(dirname43(path2), { recursive: true });
+    mkdirSync31(dirname42(path2), { recursive: true });
     writeFileSync25(
       temporary,
       `${JSON.stringify({ environmentId, mintedAt: (/* @__PURE__ */ new Date()).toISOString() }, null, 2)}
@@ -103788,7 +101886,7 @@ import {
   realpathSync as realpathSync25,
   statSync as statSync25
 } from "node:fs";
-import { join as join54, resolve as resolve32 } from "node:path";
+import { join as join54, resolve as resolve27 } from "node:path";
 function classifySupervisor(facts) {
   if (facts.launcher === "embedded")
     return { kind: "embedded", evidence: "startEmbeddedDaemon host" };
@@ -104193,7 +102291,7 @@ function discoverLogFiles(options) {
       consider(join54(dir, entry.name));
     }
   }
-  for (const path2 of options.extraPaths ?? []) consider(resolve32(path2));
+  for (const path2 of options.extraPaths ?? []) consider(resolve27(path2));
   if (files.length >= MAX_DISCOVERED_FILES)
     warnings.push(`log discovery capped at ${MAX_DISCOVERED_FILES} files`);
   return { files, warnings };
@@ -104877,7 +102975,7 @@ __export(chat_viewer_socket_exports, {
 import { randomBytes as randomBytes11, timingSafeEqual as timingSafeEqual7 } from "node:crypto";
 import {
   chmodSync as chmodSync8,
-  existsSync as existsSync33,
+  existsSync as existsSync32,
   lstatSync as lstatSync18,
   mkdirSync as mkdirSync32,
   readFileSync as readFileSync35,
@@ -104887,13 +102985,13 @@ import {
   writeFileSync as writeFileSync26
 } from "node:fs";
 import { connect as connect5, createServer as createServer2 } from "node:net";
-import { dirname as dirname44, join as join55 } from "node:path";
+import { dirname as dirname43, join as join55 } from "node:path";
 import { z as z142 } from "zod";
 function defaultChatSocketPath() {
   return runtimeOwnedPath(join55(resolveRuntimeNamespace().runtimeDir, "chat", "chat.sock"));
 }
 function chatKeyPath(socketPath) {
-  return join55(dirname44(socketPath), "chat.key");
+  return join55(dirname43(socketPath), "chat.key");
 }
 function assertPrivateChatDir(dir) {
   const stat3 = lstatSync18(dir);
@@ -104905,7 +103003,7 @@ function assertPrivateChatDir(dir) {
   }
 }
 function readChatKey(socketPath) {
-  assertPrivateChatDir(dirname44(socketPath));
+  assertPrivateChatDir(dirname43(socketPath));
   return readFileSync35(chatKeyPath(socketPath), "utf8").trim();
 }
 function sameKey(given, expected) {
@@ -104914,7 +103012,7 @@ function sameKey(given, expected) {
   return a.length === b.length && timingSafeEqual7(a, b);
 }
 async function claimSocketPath2(path2) {
-  if (!existsSync33(path2)) return;
+  if (!existsSync32(path2)) return;
   if (!statSync26(path2).isSocket()) {
     throw new IdeError(`${path2} exists and is not a socket; refusing to remove it.`, {
       code: "USAGE"
@@ -104948,8 +103046,8 @@ function isTurnRunning(session) {
 }
 async function startChatViewerSocket(options) {
   const path2 = options.path;
-  const dir = dirname44(path2);
-  if (!existsSync33(dir)) {
+  const dir = dirname43(path2);
+  if (!existsSync32(dir)) {
     mkdirSync32(dir, { recursive: true, mode: 448 });
     chmodSync8(dir, 448);
   }
@@ -105899,15 +103997,15 @@ var init_daemon_stop_progress = __esm({
 });
 
 // packages/daemon/src/plugins/plugin-log.ts
-import { appendFileSync as appendFileSync2, existsSync as existsSync34, mkdirSync as mkdirSync33, readFileSync as readFileSync36, renameSync as renameSync22, statSync as statSync27 } from "node:fs";
-import { dirname as dirname45, join as join56 } from "node:path";
+import { appendFileSync as appendFileSync2, existsSync as existsSync33, mkdirSync as mkdirSync33, readFileSync as readFileSync36, renameSync as renameSync22, statSync as statSync27 } from "node:fs";
+import { dirname as dirname44, join as join56 } from "node:path";
 function pluginLogPath(stateHome2) {
   return join56(stateHome2, "logs", "plugins.log");
 }
 function appendPluginLog(path2, entry) {
   try {
-    mkdirSync33(dirname45(path2), { recursive: true, mode: 448 });
-    if (existsSync34(path2) && statSync27(path2).size > PLUGIN_LOG_MAX_BYTES) {
+    mkdirSync33(dirname44(path2), { recursive: true, mode: 448 });
+    if (existsSync33(path2) && statSync27(path2).size > PLUGIN_LOG_MAX_BYTES) {
       renameSync22(path2, `${path2}.1`);
     }
     appendFileSync2(path2, `${JSON.stringify(entry)}
@@ -105950,8 +104048,8 @@ var init_plugin_log = __esm({
 });
 
 // packages/daemon/src/plugins/exec-sandbox.ts
-import { accessSync as accessSync10, constants as constants21, existsSync as existsSync35, readdirSync as readdirSync10, realpathSync as realpathSync26, statSync as statSync28 } from "node:fs";
-import { basename as basename22, delimiter as delimiter5, dirname as dirname46, isAbsolute as isAbsolute31, join as join57 } from "node:path";
+import { accessSync as accessSync10, constants as constants21, existsSync as existsSync34, readdirSync as readdirSync10, realpathSync as realpathSync26, statSync as statSync28 } from "node:fs";
+import { basename as basename22, delimiter as delimiter5, dirname as dirname45, isAbsolute as isAbsolute31, join as join57 } from "node:path";
 function isDirectory(path2) {
   try {
     return statSync28(path2).isDirectory();
@@ -105960,8 +104058,8 @@ function isDirectory(path2) {
   }
 }
 function realPath(path2) {
-  if (existsSync35(path2)) return realpathSync26(path2);
-  const parent = dirname46(path2);
+  if (existsSync34(path2)) return realpathSync26(path2);
+  const parent = dirname45(path2);
   return parent === path2 ? path2 : join57(realPath(parent), basename22(path2));
 }
 function sbplPrefixRegex(prefix) {
@@ -105971,13 +104069,13 @@ function sbplPrefixRegex(prefix) {
 function immovable(paths) {
   const out = /* @__PURE__ */ new Set();
   for (const path2 of paths) {
-    for (let current = path2; current !== dirname46(current); current = dirname46(current))
+    for (let current = path2; current !== dirname45(current); current = dirname45(current))
       out.add(current);
   }
   return [...out];
 }
 function existingWithPrefix(prefix) {
-  const dir = dirname46(prefix);
+  const dir = dirname45(prefix);
   const name = basename22(prefix);
   try {
     return readdirSync10(dir).filter((entry) => entry.startsWith(name)).map((entry) => join57(dir, entry));
@@ -105989,7 +104087,7 @@ function sbplString(value) {
   return `"${value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"')}"`;
 }
 function writablePath(paths, resolve48 = realPath) {
-  return join57(resolve48(dirname46(paths.writable)), basename22(paths.writable));
+  return join57(resolve48(dirname45(paths.writable)), basename22(paths.writable));
 }
 function darwinProfile(paths, resolve48 = realPath) {
   return [
@@ -106043,7 +104141,7 @@ function findOnPath(name, path2 = process.env.PATH ?? "") {
 function sandboxedArgv(command4, paths, options = {}) {
   const platform2 = options.platform ?? process.platform;
   const find = options.find ?? ((name) => findOnPath(name));
-  const exists = options.exists ?? existsSync35;
+  const exists = options.exists ?? existsSync34;
   const resolve48 = options.resolve ?? realPath;
   if (platform2 === "darwin") {
     const tool = "/usr/bin/sandbox-exec";
@@ -106116,7 +104214,7 @@ var init_exec_sandbox = __esm({
 
 // packages/daemon/src/plugins/plugin-exec.ts
 import { spawn as nodeSpawn } from "node:child_process";
-import { existsSync as existsSync36, statSync as statSync29 } from "node:fs";
+import { existsSync as existsSync35, statSync as statSync29 } from "node:fs";
 import { isAbsolute as isAbsolute32 } from "node:path";
 import { z as z143 } from "zod";
 function fail2(message2) {
@@ -106170,7 +104268,7 @@ async function prepareExec(raw, deps2) {
     if (!isAbsolute32(request3.cwd)) fail2("E_INVALID: ide.exec cwd must be an absolute path");
     cwd = request3.cwd;
   }
-  if (!existsSync36(cwd) || !statSync29(cwd).isDirectory())
+  if (!existsSync35(cwd) || !statSync29(cwd).isDirectory())
     fail2(`E_NOT_FOUND: ide.exec cwd ${cwd} is not a directory`);
   try {
     ensureRealDirectory(deps2.sandbox.writable);
@@ -106965,7 +105063,7 @@ var init_manifest2 = __esm({
 });
 
 // packages/daemon/src/plugins/discovery.ts
-import { existsSync as existsSync37, readFileSync as readFileSync37, readdirSync as readdirSync11, realpathSync as realpathSync27, statSync as statSync30 } from "node:fs";
+import { existsSync as existsSync36, readFileSync as readFileSync37, readdirSync as readdirSync11, realpathSync as realpathSync27, statSync as statSync30 } from "node:fs";
 import { isAbsolute as isAbsolute33, join as join60, relative as relative10 } from "node:path";
 function pluginPaths(stateHome2) {
   return {
@@ -107018,7 +105116,7 @@ function discoverPlugins(stateHome2) {
       raw = JSON.parse(readFileSync37(manifestPath, "utf8"));
     } catch (error) {
       problem(
-        existsSync37(manifestPath) ? `manifest.json is not valid JSON: ${error.message}` : "manifest.json is missing"
+        existsSync36(manifestPath) ? `manifest.json is not valid JSON: ${error.message}` : "manifest.json is missing"
       );
       continue;
     }
@@ -107080,7 +105178,7 @@ function discoverPlugins(stateHome2) {
       }
     });
   }
-  if (existsSync37(paths.init)) {
+  if (existsSync36(paths.init)) {
     specs.push({
       name: INIT_PLUGIN_NAME,
       kind: "init",
@@ -107813,8 +105911,8 @@ var init_supervisor = __esm({
 });
 
 // packages/daemon/src/plugins/daemon-plugins.ts
-import { basename as basename23, dirname as dirname47, extname as extname4, join as join61 } from "node:path";
-import { fileURLToPath as fileURLToPath11 } from "node:url";
+import { basename as basename23, dirname as dirname46, extname as extname4, join as join61 } from "node:path";
+import { fileURLToPath as fileURLToPath10 } from "node:url";
 async function notifyTmuxClients(tmux7, plugin, text2, level) {
   const prefix = level === "info" ? "" : `${level}: `;
   const message2 = `${plugin}: ${prefix}${text2}`.replace(/#/gu, "##");
@@ -107828,9 +105926,9 @@ async function notifyTmuxClients(tmux7, plugin, text2, level) {
 function pluginsEnabled(env = process.env) {
   return env.TMUX_IDE_PLUGINS !== "0";
 }
-function resolvePluginHostCommand(here = fileURLToPath11(import.meta.url), runtime = process) {
+function resolvePluginHostCommand(here = fileURLToPath10(import.meta.url), runtime = process) {
   if (basename23(here) === "cli.js") return [runtime.execPath, here, "__plugin-host"];
-  const entry = join61(dirname47(here), "host", `entry${extname4(here)}`);
+  const entry = join61(dirname46(here), "host", `entry${extname4(here)}`);
   return [runtime.execPath, ...runtime.execArgv, entry];
 }
 async function tmuxSocketDirs(tmux7, env = process.env, uid = process.getuid?.() ?? 0) {
@@ -107838,14 +105936,14 @@ async function tmuxSocketDirs(tmux7, env = process.env, uid = process.getuid?.()
   if (env.TMUX_TMPDIR) dirs.add(join61("/tmp", `tmux-${uid}`));
   try {
     const socket = (await tmux7(["list-sessions", "-F", "#{socket_path}"])).split("\n")[0]?.trim();
-    if (socket?.startsWith("/") && basename23(dirname47(socket)).startsWith("tmux"))
-      dirs.add(dirname47(socket));
+    if (socket?.startsWith("/") && basename23(dirname46(socket)).startsWith("tmux"))
+      dirs.add(dirname46(socket));
   } catch {
   }
   return [...dirs];
 }
 function daemonPrivateFiles(home, daemonInfoPath = getCanonicalDaemonInfoPath()) {
-  const infoDir = dirname47(daemonInfoPath);
+  const infoDir = dirname46(daemonInfoPath);
   return [
     daemonInfoPath,
     join61(infoDir, "daemon.claim"),
@@ -107910,7 +106008,7 @@ var init_daemon_plugins = __esm({
 });
 
 // packages/daemon/src/lib/automation-operation-registry.ts
-import { createHash as createHash35, randomUUID as randomUUID48 } from "node:crypto";
+import { createHash as createHash33, randomUUID as randomUUID48 } from "node:crypto";
 var AUTOMATION_PANE_CAPACITY, AUTOMATION_PANE_GUARANTEE, AutomationOperationUnavailableError, AutomationOperationBusyError, AutomationOperationRegistry;
 var init_automation_operation_registry = __esm({
   "packages/daemon/src/lib/automation-operation-registry.ts"() {
@@ -108033,7 +106131,7 @@ var init_automation_operation_registry = __esm({
         this.#finished.delete(oldest);
       }
       #fingerprint(intent) {
-        return createHash35("sha256").update(intent).digest("hex");
+        return createHash33("sha256").update(intent).digest("hex");
       }
     };
   }
@@ -108485,8 +106583,8 @@ function mountSavedMachineRoute(app, options) {
     c.header("Cache-Control", "no-store");
     try {
       return c.json({ daemon: options.daemon, registry: (options.read ?? loadSavedMachines)() });
-    } catch {
-      return c.json({ error: "Machine registry unavailable" }, 503);
+    } catch (error) {
+      return newerSavedMachines(c, error) ?? c.json({ error: "Machine registry unavailable" }, 503);
     }
   });
   app.post("/api/resources/saved-machines", bodyLimit2({ maxSize: 64 * 1024 }), async (c) => {
@@ -108502,7 +106600,9 @@ function mountSavedMachineRoute(app, options) {
         daemon: options.daemon,
         registry: (options.merge ?? mergeSavedMachines)(parsed.data.registry)
       });
-    } catch {
+    } catch (error) {
+      const refused3 = newerSavedMachines(c, error);
+      if (refused3) return refused3;
       return c.json(
         {
           error: "Import conflicts with existing machines or the registry is unavailable; nothing changed"
@@ -108535,7 +106635,9 @@ function mountSavedMachineRoute(app, options) {
         }
       );
       return c.json({ daemon: options.daemon, registry });
-    } catch {
+    } catch (error) {
+      const refused3 = newerSavedMachines(c, error);
+      if (refused3) return refused3;
       return c.json(
         {
           error: "Machine not found, edit conflicts with another profile, or registry unavailable; nothing changed"
@@ -108566,9 +106668,9 @@ var init_saved_machine_route = __esm({
 });
 
 // packages/daemon/src/command-center/upload-route.ts
-import { createHash as createHash36, randomBytes as randomBytes12 } from "node:crypto";
+import { createHash as createHash34, randomBytes as randomBytes12 } from "node:crypto";
 import { constants as constants22, promises as fs2 } from "node:fs";
-import { dirname as dirname48, join as join62 } from "node:path";
+import { dirname as dirname47, join as join62 } from "node:path";
 function sniffImage(head4) {
   if (head4.length >= 8 && head4.subarray(0, 8).equals(PNG_SIGNATURE))
     return { ext: "png", type: "image/png" };
@@ -108600,7 +106702,7 @@ function headerValues(c, name) {
   return value === void 0 ? [] : [value];
 }
 async function prepareUploadDir(dir) {
-  await fs2.mkdir(dirname48(dir), { recursive: true });
+  await fs2.mkdir(dirname47(dir), { recursive: true });
   try {
     await fs2.mkdir(dir, { mode: 448 });
   } catch (error) {
@@ -108660,7 +106762,7 @@ function mountUploadRoute(app, options) {
     const reader = body.getReader();
     try {
       await handle.chmod(384);
-      const hash = createHash36("sha256");
+      const hash = createHash34("sha256");
       let total = 0;
       let head4 = Buffer.alloc(0);
       for (; ; ) {
@@ -108734,7 +106836,7 @@ import {
   writeFileSync as writeFileSync27
 } from "node:fs";
 import { randomUUID as randomUUID49 } from "node:crypto";
-import { dirname as dirname49, join as join63 } from "node:path";
+import { dirname as dirname48, join as join63 } from "node:path";
 function fleetClientStatePath() {
   return runtimeOwnedPath(join63(resolveRuntimeNamespace().registryDir, "fleet-view.json"));
 }
@@ -108763,7 +106865,7 @@ function updateFleetClientState(change, path2 = fleetClientStatePath()) {
   const contents = JSON.stringify(state);
   if (Buffer.byteLength(contents) > MAX_BYTES3)
     throw new Error("Fleet view state exceeds its size limit");
-  mkdirSync34(dirname49(path2), { recursive: true });
+  mkdirSync34(dirname48(path2), { recursive: true });
   const temporary = `${path2}.${randomUUID49()}.tmp`;
   try {
     writeFileSync27(temporary, contents, { flag: "wx", mode: 384 });
@@ -108867,10 +106969,10 @@ var init_yaml_io = __esm({
 });
 
 // packages/daemon/src/lib/templates-dir.ts
-import { existsSync as existsSync38 } from "node:fs";
-import { dirname as dirname50, isAbsolute as isAbsolute34, join as join64 } from "node:path";
-import { fileURLToPath as fileURLToPath12 } from "node:url";
-function templatesDir(here = dirname50(fileURLToPath12(import.meta.url)), env = process.env) {
+import { existsSync as existsSync37 } from "node:fs";
+import { dirname as dirname49, isAbsolute as isAbsolute34, join as join64 } from "node:path";
+import { fileURLToPath as fileURLToPath11 } from "node:url";
+function templatesDir(here = dirname49(fileURLToPath11(import.meta.url)), env = process.env) {
   const configured = env.TMUX_IDE_TEMPLATES_DIR;
   if (configured && isAbsolute34(configured)) return configured;
   const candidates = [
@@ -108879,7 +106981,7 @@ function templatesDir(here = dirname50(fileURLToPath12(import.meta.url)), env = 
     join64(here, "../../../../templates")
     // source src/lib → repo root
   ];
-  return candidates.find((candidate) => existsSync38(candidate)) ?? candidates[0];
+  return candidates.find((candidate) => existsSync37(candidate)) ?? candidates[0];
 }
 var init_templates_dir = __esm({
   "packages/daemon/src/lib/templates-dir.ts"() {
@@ -108987,24 +107089,24 @@ var init_schemas = __esm({
 });
 
 // packages/daemon/src/lib/terminals-store.ts
-import { createHash as createHash37 } from "node:crypto";
+import { createHash as createHash35 } from "node:crypto";
 import { realpathSync as realpathSync28 } from "node:fs";
-import { existsSync as existsSync39, mkdirSync as mkdirSync35, readFileSync as readFileSync39, renameSync as renameSync24, writeFileSync as writeFileSync28 } from "node:fs";
-import { dirname as dirname51, join as join65 } from "node:path";
+import { existsSync as existsSync38, mkdirSync as mkdirSync35, readFileSync as readFileSync39, renameSync as renameSync24, writeFileSync as writeFileSync28 } from "node:fs";
+import { dirname as dirname50, join as join65 } from "node:path";
 function path(dir) {
   const namespace = resolveRuntimeNamespace();
   if (namespace.development) {
-    const identity4 = createHash37("sha256").update(realpathSync28(dir)).digest("hex");
+    const identity4 = createHash35("sha256").update(realpathSync28(dir)).digest("hex");
     return runtimeOwnedPath(join65(namespace.stateHome, "projects", identity4, "terminals.json"));
   }
   return join65(dir, TERMINALS_FILE);
 }
 function ensureDir(dir) {
-  mkdirSync35(dirname51(path(dir)), { recursive: true });
+  mkdirSync35(dirname50(path(dir)), { recursive: true });
 }
 function loadTerminals(dir) {
   const file = path(dir);
-  if (!existsSync39(file)) return [];
+  if (!existsSync38(file)) return [];
   try {
     const body = readFileSync39(file, "utf-8");
     const parsed = JSON.parse(body);
@@ -109082,7 +107184,7 @@ var init_terminals_store = __esm({
 });
 
 // packages/daemon/src/lib/workspace-config-lock.ts
-import { createHash as createHash38 } from "node:crypto";
+import { createHash as createHash36 } from "node:crypto";
 import { mkdirSync as mkdirSync36, realpathSync as realpathSync29 } from "node:fs";
 import { join as join66 } from "node:path";
 function configFolder(dir) {
@@ -109095,7 +107197,7 @@ function configFolder(dir) {
 async function withWorkspaceConfigLock(dir, change) {
   const locks = runtimeOwnedPath(join66(resolveRuntimeNamespace().registryDir, "config-locks"));
   mkdirSync36(locks, { recursive: true, mode: 448 });
-  const name = createHash38("sha256").update(configFolder(dir)).digest("hex");
+  const name = createHash36("sha256").update(configFolder(dir)).digest("hex");
   const release = await acquirePrivateOperationLock(join66(locks, name), WAIT_MS).catch((cause) => {
     const why = cause.message;
     throw new IdeError(
@@ -109126,7 +107228,7 @@ __export(auth_service_exports, {
   AuthService: () => AuthService
 });
 import * as crypto2 from "node:crypto";
-import { readFileSync as readFileSync40, existsSync as existsSync40 } from "node:fs";
+import { readFileSync as readFileSync40, existsSync as existsSync39 } from "node:fs";
 import { join as join67 } from "node:path";
 import { homedir as homedir8 } from "node:os";
 function base64url(buf) {
@@ -109274,7 +107376,7 @@ var init_auth_service = __esm({
         try {
           const home = userId === process.env.USER ? homedir8() : `/home/${userId}`;
           const authKeysPath = join67(home, ".ssh", "authorized_keys");
-          if (!existsSync40(authKeysPath)) return false;
+          if (!existsSync39(authKeysPath)) return false;
           const authorizedKeys = readFileSync40(authKeysPath, "utf-8");
           const parts = publicKey.trim().split(" ");
           const keyData = parts.length > 1 ? parts[1] : parts[0];
@@ -109410,11 +107512,11 @@ async function projectOpenTerminalHandler(input, deps2 = {}) {
     throw err;
   }
   const hasSession2 = deps2.hasSession ?? hasSession;
-  const launch2 = deps2.launch ?? launchProject;
+  const launch2 = deps2.launch ?? ((dir) => runProjectCommand(dir, "launch"));
   let launched = false;
   if (!hasSession2(project.sessionName)) {
     try {
-      await launch2(project.dir, { json: false, attach: false });
+      await launch2(project.dir);
       launched = true;
     } catch (err) {
       throw new ActionError({
@@ -109498,9 +107600,9 @@ async function projectLaunchHandler(input, deps2 = {}) {
     await ensureWorkspaceRegistered(project.name, project.sessionName, project.dir);
     return { sessionName: project.sessionName, started: false };
   }
-  const launch2 = deps2.launch ?? launchProject;
+  const launch2 = deps2.launch ?? ((dir) => runProjectCommand(dir, "launch"));
   try {
-    await launch2(project.dir, { json: false, attach: false });
+    await launch2(project.dir);
   } catch (err) {
     throw new ActionError({
       code: "launch_failed",
@@ -109565,9 +107667,9 @@ var init_project_stop = __esm({
 // packages/daemon/src/command-center/actions/handlers/project-restart.ts
 async function projectRestartHandler(input, deps2 = {}) {
   const project = resolveProject2(input.name, deps2);
-  const restart2 = deps2.restart ?? restartProject;
+  const restart2 = deps2.restart ?? ((dir) => runProjectCommand(dir, "restart"));
   try {
-    await restart2(project.dir, { json: false, attach: false });
+    await restart2(project.dir);
   } catch (err) {
     throw new ActionError({
       code: "launch_failed",
@@ -109717,7 +107819,7 @@ __export(config_exports, {
   configSetValue: () => configSetValue,
   mutateConfig: () => mutateConfig
 });
-import { resolve as resolve33 } from "node:path";
+import { resolve as resolve28 } from "node:path";
 function readConfigSafe(dir) {
   let cfg;
   try {
@@ -109845,7 +107947,7 @@ function configDisableTeam(dir) {
   }).config;
 }
 async function config(targetDir, { json: json3, action, args } = {}) {
-  const dir = resolve33(targetDir ?? ".");
+  const dir = resolve28(targetDir ?? ".");
   const configContext = await resolveProjectConfigContext(dir);
   if (!configContext.configExists) {
     outputError(
@@ -111437,7 +109539,7 @@ var init_inspect = __esm({
 // packages/daemon/src/lib/filesystem-browser.ts
 import { realpathSync as realpathSync30, readdirSync as readdirSync12, statSync as statSync31 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
-import { isAbsolute as isAbsolute35, join as join68, resolve as resolve34, sep as sep13 } from "node:path";
+import { isAbsolute as isAbsolute35, join as join68, resolve as resolve29, sep as sep13 } from "node:path";
 function isUnderRoot(canonical, root) {
   if (canonical === root) return true;
   const prefix = root.endsWith(sep13) ? root : root + sep13;
@@ -111472,14 +109574,14 @@ __export(detect_exports, {
   detectStack: () => detectStack,
   suggestConfig: () => suggestConfig
 });
-import { resolve as resolve35, basename as basename24 } from "node:path";
-import { readFileSync as readFileSync41, existsSync as existsSync41 } from "node:fs";
+import { resolve as resolve30, basename as basename24 } from "node:path";
+import { readFileSync as readFileSync41, existsSync as existsSync40 } from "node:fs";
 function fileExists(dir, name) {
-  return existsSync41(resolve35(dir, name));
+  return existsSync40(resolve30(dir, name));
 }
 function readJson(dir, name) {
   try {
-    return JSON.parse(readFileSync41(resolve35(dir, name), "utf-8"));
+    return JSON.parse(readFileSync41(resolve30(dir, name), "utf-8"));
   } catch {
     return null;
   }
@@ -111541,7 +109643,7 @@ function detectStack(dir) {
     detected2.language = detected2.language ?? "python";
     detected2.reasons.push('Detected Python from "pyproject.toml" or "requirements.txt".');
     try {
-      const pyproject = readFileSync41(resolve35(dir, "pyproject.toml"), "utf-8");
+      const pyproject = readFileSync41(resolve30(dir, "pyproject.toml"), "utf-8");
       if (pyproject.includes("fastapi"))
         pushFramework(detected2, "fastapi", 'Found "fastapi" in pyproject.toml.');
       else if (pyproject.includes("django"))
@@ -111629,7 +109731,7 @@ function suggestConfig(dir, detected2) {
   return config2;
 }
 async function detect(targetDir, { json: json3, write: write3 } = {}) {
-  const inputDir = resolve35(targetDir ?? ".");
+  const inputDir = resolve30(targetDir ?? ".");
   const context = write3 ? await resolveProjectConfigContext(inputDir) : null;
   const dir = context?.configWriteRoot ?? inputDir;
   const detected2 = detectStack(dir);
@@ -111680,8 +109782,8 @@ var init_detect = __esm({
 });
 
 // packages/daemon/src/lib/project-inspect.ts
-import { existsSync as existsSync42 } from "node:fs";
-import { isAbsolute as isAbsolute36, resolve as resolve36 } from "node:path";
+import { existsSync as existsSync41 } from "node:fs";
+import { isAbsolute as isAbsolute36, resolve as resolve31 } from "node:path";
 function narrowPackageManager(raw) {
   if (!raw) return null;
   return KNOWN_PACKAGE_MANAGERS.has(raw) ? raw : null;
@@ -111691,8 +109793,8 @@ function inferTestCommand(packageManager) {
   return packageManager === "npm" ? "npm test" : `${packageManager} test`;
 }
 async function inspectProject(dir, io = {}) {
-  const exists = io.exists ?? existsSync42;
-  const absoluteDir = isAbsolute36(dir) ? dir : resolve36(dir);
+  const exists = io.exists ?? existsSync41;
+  const absoluteDir = isAbsolute36(dir) ? dir : resolve31(dir);
   if (!exists(absoluteDir)) {
     throw new InspectDirNotFoundError(absoluteDir);
   }
@@ -111820,9 +109922,9 @@ var init_project_onboard = __esm({
 });
 
 // packages/daemon/src/command-center/resources/workspace-resource-ids.ts
-import { createHash as createHash39 } from "node:crypto";
+import { createHash as createHash37 } from "node:crypto";
 function opaqueDigest(...parts) {
-  const hash = createHash39("sha256");
+  const hash = createHash37("sha256");
   for (const part of parts) {
     hash.update(part, "utf8");
     hash.update("\0");
@@ -111878,7 +109980,7 @@ var init_workspace_resource_ids = __esm({
 
 // packages/daemon/src/command-center/resources/workspace-files-authority.ts
 import { lstatSync as lstatSync19, readdirSync as readdirSync13, readFileSync as readFileSync42, realpathSync as realpathSync31 } from "node:fs";
-import { basename as basename25, dirname as dirname52, resolve as resolvePath, sep as sep14 } from "node:path";
+import { basename as basename25, dirname as dirname51, resolve as resolvePath, sep as sep14 } from "node:path";
 import ignore from "ignore";
 function extensionOf(name) {
   const dot = name.lastIndexOf(".");
@@ -112226,7 +110328,7 @@ var init_workspace_files_authority = __esm({
         }
         let realParent;
         try {
-          realParent = realpathSync31(dirname52(abs));
+          realParent = realpathSync31(dirname51(abs));
         } catch {
           return this.previewUnavailable(
             fileId,
@@ -114392,7 +112494,7 @@ var init_fleet_resource_route = __esm({
 });
 
 // packages/daemon/src/command-center/resources/agent-graph-overlay.ts
-import { createHash as createHash40 } from "node:crypto";
+import { createHash as createHash38 } from "node:crypto";
 function pairKey(a, b) {
   return a < b ? `${a}\0${b}` : `${b}\0${a}`;
 }
@@ -114408,7 +112510,7 @@ function nodeLabel(value) {
   return normalized.length > 0 ? normalized : null;
 }
 function groupId(missionId) {
-  const token2 = createHash40("sha256").update(missionId).digest("hex").slice(0, 32);
+  const token2 = createHash38("sha256").update(missionId).digest("hex").slice(0, 32);
   return `group.${token2}`;
 }
 function projectApplicationShellAgentGraphOverlay(input) {
@@ -115004,10 +113106,10 @@ __export(widget_asset_store_exports, {
   publishWidgetAsset: () => publishWidgetAsset,
   readWidgetAsset: () => readWidgetAsset
 });
-import { createHash as createHash41, randomUUID as randomUUID51 } from "node:crypto";
+import { createHash as createHash39, randomUUID as randomUUID51 } from "node:crypto";
 import {
   chmodSync as chmodSync9,
-  existsSync as existsSync43,
+  existsSync as existsSync42,
   lstatSync as lstatSync21,
   mkdirSync as mkdirSync37,
   readFileSync as readFileSync44,
@@ -115094,7 +113196,7 @@ function publishWidgetAsset(bytes2, options) {
     throw new WidgetAssetStoreError("unsupported-media", "The widget asset media type is unsafe.");
   }
   const root = ensureAssetRoot();
-  const assetId = createHash41("sha256").update(bytes2).digest("hex");
+  const assetId = createHash39("sha256").update(bytes2).digest("hex");
   const paths = assetPaths(root, assetId);
   const metadata = {
     version: 1,
@@ -115104,7 +113206,7 @@ function publishWidgetAsset(bytes2, options) {
     byteLength: bytes2.byteLength,
     createdAt: (/* @__PURE__ */ new Date()).toISOString()
   };
-  if (!existsSync43(paths.data)) {
+  if (!existsSync42(paths.data)) {
     const temporary = join69(root, `.${assetId}.${randomUUID51()}.bin`);
     writeFileSync29(temporary, bytes2, { mode: 384, flag: "wx" });
     renameSync25(temporary, paths.data);
@@ -115132,7 +113234,7 @@ function readWidgetAsset(assetIdInput) {
       return null;
     }
     const bytes2 = readFileSync44(paths.data);
-    if (createHash41("sha256").update(bytes2).digest("hex") !== parsedId.data) return null;
+    if (createHash39("sha256").update(bytes2).digest("hex") !== parsedId.data) return null;
     return { ...metadata, bytes: bytes2 };
   } catch {
     return null;
@@ -115157,6 +113259,88 @@ var init_widget_asset_store = __esm({
       }
       code;
     };
+  }
+});
+
+// packages/daemon/src/widgets/resolve.ts
+var resolve_exports = {};
+__export(resolve_exports, {
+  WIDGET_TYPES: () => WIDGET_TYPES,
+  resolveWidgetCommand: () => resolveWidgetCommand,
+  resolveWidgetSpawn: () => resolveWidgetSpawn
+});
+import { resolve as resolve32, dirname as dirname52 } from "node:path";
+import { existsSync as existsSync43 } from "node:fs";
+import { fileURLToPath as fileURLToPath12 } from "node:url";
+function widgetEntryPath(entry) {
+  const sibling = resolve32(__dirname3, entry);
+  if (existsSync43(sibling)) return sibling;
+  return resolve32(__dirname3, "../packages/daemon/src/widgets", entry);
+}
+function widgetArgs(opts) {
+  const args = [`--session=${opts.session}`, `--dir=${opts.dir}`];
+  if (opts.target) args.push(`--target=${opts.target}`);
+  if (opts.theme) args.push(`--theme=${JSON.stringify(opts.theme)}`);
+  return args;
+}
+function resolveWidgetCommand(type, opts) {
+  const entry = WIDGET_ENTRY_POINTS[type];
+  if (!entry) throw new Error(`Unknown widget type: ${type}`);
+  const scriptPath = widgetEntryPath(entry);
+  const launch2 = resolveTuiLaunch({
+    surface: type,
+    scriptPath,
+    args: widgetArgs(opts),
+    checkoutExists: hasDevelopmentTuiSource(scriptPath),
+    bunAvailable: isBunAvailable(),
+    compiledBinary: findCompiledTui(),
+    preferSource: process.env.TMUX_IDE_TUI_SOURCE === "1"
+  });
+  if (launch2.mode === "unavailable") {
+    throw new Error(`Cannot launch ${type} widget: ${launch2.reasons.join("; ")}`);
+  }
+  const escapedArgs = launch2.argv.map(shellEscape).join(" ");
+  if (launch2.mode === "bun") {
+    return `cd ${shellEscape(REPO_ROOT)} && bun ${escapedArgs}`;
+  }
+  return `cd ${shellEscape(ensureCompiledTuiRuntimeDir())} && ${shellEscape(launch2.bin)} ${escapedArgs}`;
+}
+function resolveWidgetSpawn(type, opts) {
+  const entry = WIDGET_ENTRY_POINTS[type];
+  if (!entry) throw new Error(`Unknown widget type: ${type}`);
+  const scriptPath = widgetEntryPath(entry);
+  const launch2 = resolveTuiLaunch({
+    surface: type,
+    scriptPath,
+    args: widgetArgs(opts),
+    checkoutExists: hasDevelopmentTuiSource(scriptPath),
+    bunAvailable: isBunAvailable(),
+    compiledBinary: findCompiledTui(),
+    preferSource: process.env.TMUX_IDE_TUI_SOURCE === "1"
+  });
+  if (launch2.mode === "unavailable") {
+    throw new Error(`Cannot launch ${type} widget: ${launch2.reasons.join("; ")}`);
+  }
+  const cwd = launch2.mode === "bun" ? REPO_ROOT : ensureCompiledTuiRuntimeDir();
+  return { cwd, cmd: [launch2.bin, ...launch2.argv] };
+}
+var __dirname3, WIDGET_ENTRY_POINTS, REPO_ROOT, WIDGET_TYPES;
+var init_resolve = __esm({
+  "packages/daemon/src/widgets/resolve.ts"() {
+    "use strict";
+    init_shell();
+    init_compiled();
+    __dirname3 = dirname52(fileURLToPath12(import.meta.url));
+    WIDGET_ENTRY_POINTS = {
+      explorer: "explorer/index.tsx",
+      changes: "changes/index.tsx",
+      preview: "preview/index.tsx",
+      setup: "setup/index.tsx",
+      config: "config/index.tsx",
+      sidebar: "sidebar/index.tsx"
+    };
+    REPO_ROOT = existsSync43(resolve32(__dirname3, "explorer/index.tsx")) ? resolve32(__dirname3, "../../../..") : resolve32(__dirname3, "..");
+    WIDGET_TYPES = Object.keys(WIDGET_ENTRY_POINTS);
   }
 });
 
@@ -119741,6 +117925,710 @@ var init_development_owner = __esm({
   }
 });
 
+// packages/daemon/src/lib/sizes.ts
+function computeSizes(items) {
+  let claimed = 0;
+  let unclaimed = 0;
+  for (const item of items) {
+    if (item.size) {
+      claimed += parseFloat(item.size);
+    } else {
+      unclaimed++;
+    }
+  }
+  const remaining = Math.max(0, 100 - claimed);
+  const defaultSize = unclaimed > 0 ? remaining / unclaimed : 0;
+  return items.map((item) => item.size ? parseFloat(item.size) : defaultSize);
+}
+function toSplitPercents(sizes) {
+  const percents = [];
+  for (let i = 1; i < sizes.length; i++) {
+    const remaining = sizes.slice(i - 1).reduce((a, b) => a + b, 0);
+    const topShare = sizes[i - 1];
+    percents.push(Math.round((remaining - topShare) / remaining * 100));
+  }
+  return percents;
+}
+var init_sizes = __esm({
+  "packages/daemon/src/lib/sizes.ts"() {
+    "use strict";
+  }
+});
+
+// packages/daemon/src/lib/launch-plan.ts
+import { resolve as resolve33 } from "node:path";
+import { createHash as createHash40 } from "node:crypto";
+function semanticWindowIdForSession(session) {
+  const digest3 = createHash40("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
+  return `window.launch.${digest3}`;
+}
+function semanticPaneIdForPane(pane) {
+  if (pane.id) return pane.id;
+  const metadata = JSON.stringify({
+    title: pane.title ?? null,
+    command: pane.command ?? null,
+    type: pane.type ?? null,
+    target: pane.target ?? null,
+    dir: pane.dir ?? null,
+    role: pane.role ?? null,
+    env: Object.entries(pane.env ?? {}).sort(
+      ([left], [right]) => left < right ? -1 : left > right ? 1 : 0
+    )
+  });
+  const digest3 = createHash40("sha256").update(metadata).digest("hex").slice(0, 16);
+  const label4 = paneIdentityLabel(pane);
+  return `pane-${label4}-${digest3}`;
+}
+function paneIdentityOptions(action) {
+  return [
+    [WORKSPACE_SEMANTIC_PANE_OPTION, action.semanticPaneId],
+    ["@ide_role", action.paneRole ?? "shell"],
+    ["@ide_name", action.title ?? ""],
+    ["@ide_type", action.paneType ?? "shell"],
+    ["@agent_hint", agentHintForCommand(action.command) ?? ""]
+  ];
+}
+function buildPaneCommand(pane) {
+  if (!pane.command) return null;
+  return pane.command;
+}
+function collectPaneStartupPlan(rows, paneMap, firstPanesOfRows, dir) {
+  let focusPane = paneMap[0][0];
+  const paneActions = [];
+  const diagnostics = [];
+  const paneIdentities3 = assignPaneIdentities(rows, diagnostics);
+  for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+    const row = rows[rowIdx];
+    const panes = row.panes ?? [];
+    for (let paneIdx = 0; paneIdx < panes.length; paneIdx++) {
+      const pane = panes[paneIdx];
+      const tmuxPane = paneMap[rowIdx][paneIdx];
+      let paneRole;
+      if (pane.role === "lead") {
+        paneRole = "lead";
+      } else if (pane.role === "teammate" || pane.role === "planner") {
+        paneRole = "teammate";
+      } else if (pane.type) {
+        paneRole = "widget";
+      } else {
+        paneRole = "shell";
+      }
+      let paneType;
+      if (pane.type) {
+        paneType = pane.type;
+      } else if (pane.command && /claude|codex/i.test(pane.command)) {
+        paneType = "agent";
+      } else {
+        paneType = "shell";
+      }
+      const action = {
+        targetPane: tmuxPane,
+        semanticPaneId: paneIdentities3[rowIdx][paneIdx],
+        title: pane.title ?? null,
+        chdir: null,
+        exports: [],
+        command: null,
+        widgetType: pane.type ?? null,
+        widgetTarget: pane.target ?? null,
+        paneRole,
+        paneType
+      };
+      if (pane.dir && firstPanesOfRows.has(tmuxPane)) {
+        action.chdir = resolve33(dir, pane.dir);
+      }
+      if (pane.env && typeof pane.env === "object") {
+        action.exports = Object.entries(pane.env).map(
+          ([key2, value]) => `export ${shellEscape(key2)}=${shellEscape(String(value))}`
+        );
+      }
+      let command4 = buildPaneCommand(pane);
+      if (command4 && pane.title && /claude|codex/i.test(command4) && !command4.includes("--name")) {
+        command4 = `${command4} --name ${shellEscape(pane.title)}`;
+      }
+      if (command4) {
+        action.command = command4;
+      }
+      if (pane.focus) {
+        focusPane = tmuxPane;
+      }
+      paneActions.push(action);
+    }
+  }
+  return { focusPane, paneActions, diagnostics };
+}
+function assignPaneIdentities(rows, diagnostics) {
+  const bases = rows.map((row) => row.panes.map(semanticPaneIdForPane));
+  const implicitCounts = /* @__PURE__ */ new Map();
+  const explicitIds = /* @__PURE__ */ new Set();
+  for (const [rowIndex, row] of rows.entries()) {
+    for (const [paneIndex, pane] of row.panes.entries()) {
+      const base2 = bases[rowIndex][paneIndex];
+      if (pane.id) {
+        if (explicitIds.has(base2)) throw new Error(`duplicate explicit pane id "${base2}"`);
+        explicitIds.add(base2);
+      } else {
+        implicitCounts.set(base2, (implicitCounts.get(base2) ?? 0) + 1);
+      }
+    }
+  }
+  const occurrences = /* @__PURE__ */ new Map();
+  const assigned = new Set(explicitIds);
+  return rows.map(
+    (row, rowIndex) => row.panes.map((pane, paneIndex) => {
+      const base2 = bases[rowIndex][paneIndex];
+      if (pane.id) return base2;
+      const total = implicitCounts.get(base2) ?? 1;
+      const occurrence = (occurrences.get(base2) ?? 0) + 1;
+      occurrences.set(base2, occurrence);
+      const candidate = total === 1 ? base2 : `${base2}-${occurrence}`;
+      if (assigned.has(candidate)) {
+        throw new Error(
+          `explicit pane id "${candidate}" collides with a derived pane identity; choose another explicit id`
+        );
+      }
+      assigned.add(candidate);
+      if (total > 1 && occurrence === 1) {
+        diagnostics.push({
+          code: "AMBIGUOUS_IMPLICIT_PANE_ID",
+          message: `${total} panes produce the same implicit identity fingerprint. Assigned occurrence suffixes for compatibility; add explicit pane ids to preserve their individual identity across insert/delete.`
+        });
+      }
+      return candidate;
+    })
+  );
+}
+function paneIdentityLabel(pane) {
+  const raw = pane.title ?? pane.type ?? pane.role ?? pane.command?.trim().split(/\s+/u)[0] ?? "shell";
+  const slug = raw.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 32);
+  return slug || "pane";
+}
+var init_launch_plan = __esm({
+  "packages/daemon/src/lib/launch-plan.ts"() {
+    "use strict";
+    init_src2();
+    init_agent_kind();
+    init_shell();
+  }
+});
+
+// packages/daemon/src/lib/session-options.ts
+function buildSessionOptions(target2, session, { theme = {} } = {}) {
+  return [
+    ...themeOptions(target2, theme),
+    ...borderOptions(target2, theme),
+    ...behaviorOptions(target2),
+    ...statusBarOptions(target2, session, theme),
+    ...keyBindings()
+  ];
+}
+function themeOptions(target2, theme) {
+  const accent = theme.accent ?? "colour75";
+  const border = theme.border ?? "colour238";
+  const bg = theme.bg ?? "colour235";
+  const fg = theme.fg ?? "colour248";
+  return [
+    ["set-option", "-t", target2, "status-style", `bg=${bg},fg=${fg}`],
+    ["set-option", "-t", target2, "pane-border-style", `fg=${border}`],
+    ["set-option", "-t", target2, "pane-active-border-style", `fg=${accent}`]
+  ];
+}
+function borderOptions(target2, theme) {
+  void theme;
+  return [
+    ["set-option", "-t", target2, "pane-border-status", "top"],
+    ["set-option", "-t", target2, "pane-border-format", PANE_CHROME_BORDER_FORMAT]
+  ];
+}
+function behaviorOptions(target2) {
+  return [
+    ["set-option", "-t", target2, "mouse", "on"],
+    ["set-option", "-t", target2, "escape-time", "0"],
+    ["set-option", "-t", target2, "status-interval", "1"]
+  ];
+}
+function statusBarOptions(target2, session, theme) {
+  const accent = theme.accent ?? "colour75";
+  const border = theme.border ?? "colour238";
+  const fg = theme.fg ?? "colour248";
+  const agentIndicator = [
+    `#{?#{==:#{@agent_busy},1},#[fg=${accent}]\u23FA ,`,
+    `#{?#{==:#{@agent_idle},1},#[fg=${border}]\u25CF ,}}`
+  ].join("");
+  const portIndicator = `#{?#{==:#{@has_port},1},#[fg=green]\u23FA ,}`;
+  const paneStyle = `#{?pane_active,#[fg=${accent}],#[fg=${border}]}`;
+  const paneTab = `${agentIndicator}${portIndicator}${paneStyle}#[range=pane|#{pane_id}] #T #[norange]#[default]`;
+  const separator = `#{?loop_last_flag,,#[fg=${border}]\u2502}`;
+  return [
+    [
+      "set-option",
+      "-t",
+      target2,
+      "status-left",
+      `#[fg=colour0,bg=${accent},bold]  ${session.toUpperCase()} IDE #[default] `
+    ],
+    ["set-option", "-t", target2, "status-left-length", "30"],
+    [
+      "set-option",
+      "-t",
+      target2,
+      "status-right",
+      `#[fg=colour243]%H:%M #[fg=${accent}]\u2502 #[fg=${fg}]%b %d `
+    ],
+    ["set-option", "-t", target2, "status-justify", "centre"],
+    ["set-option", "-t", target2, "window-status-current-format", `#[fg=${accent},bold]\u25CF`],
+    ["set-option", "-t", target2, "window-status-format", `#[fg=${border}]\u25CB`],
+    ["set-option", "-t", target2, "status", "2"],
+    ["set-option", "-t", target2, "status-format[1]", `  #{P:${paneTab}${separator}}`]
+  ];
+}
+function keyBindings() {
+  return [["bind-key", "-n", "MouseDown1StatusDefault", "select-pane", "-t", "="]];
+}
+var init_session_options = __esm({
+  "packages/daemon/src/lib/session-options.ts"() {
+    "use strict";
+    init_pane_chrome();
+  }
+});
+
+// packages/daemon/src/validate.ts
+var validate_exports = {};
+__export(validate_exports, {
+  validate: () => validate,
+  validateConfig: () => validateConfig
+});
+import { resolve as resolve34 } from "node:path";
+function validateConfig(config2) {
+  if (config2 == null || typeof config2 !== "object" || Array.isArray(config2)) {
+    return ["config must be an object"];
+  }
+  const result2 = IdeConfigSchema.safeParse(config2);
+  if (!result2.success) {
+    return result2.error.issues.map((issue) => mapZodIssue(issue, config2));
+  }
+  const errors = [];
+  const cfg = result2.data;
+  const rowSizes = cfg.rows.filter((r) => r.size !== void 0).map((r) => parseInt(r.size, 10));
+  const rowSum = rowSizes.reduce((a, b) => a + b, 0);
+  if (rowSum > 100) {
+    errors.push(`Row sizes sum to ${rowSum}%, which exceeds 100%`);
+  }
+  for (let i = 0; i < cfg.rows.length; i++) {
+    const row = cfg.rows[i];
+    const paneSizes = row.panes.filter((p) => p.size !== void 0).map((p) => parseInt(p.size, 10));
+    const paneSum = paneSizes.reduce((a, b) => a + b, 0);
+    if (paneSum > 100) {
+      errors.push(`Row ${i} pane sizes sum to ${paneSum}%, which exceeds 100%`);
+    }
+    const focusCount = row.panes.filter((p) => p.focus === true).length;
+    if (focusCount > 1) {
+      errors.push(`Row ${i} has ${focusCount} panes with focus: true (max 1)`);
+    }
+    for (let j = 0; j < row.panes.length; j++) {
+      const pane = row.panes[j];
+      if (pane.type !== void 0 && pane.command !== void 0) {
+        errors.push(`rows[${i}].panes[${j}] cannot have both 'type' and 'command'`);
+      }
+    }
+  }
+  return errors;
+}
+function formatPath(path2) {
+  let result2 = "";
+  for (let i = 0; i < path2.length; i++) {
+    const seg = path2[i];
+    if (typeof seg === "number") {
+      result2 += `[${seg}]`;
+    } else if (i === 0) {
+      result2 += seg;
+    } else {
+      result2 += `.${seg}`;
+    }
+  }
+  return result2;
+}
+function shouldQuote(path2) {
+  if (path2.length === 1 && typeof path2[0] === "string") return true;
+  if (path2[0] === "team") return true;
+  return false;
+}
+function isSizePath(path2) {
+  return path2[path2.length - 1] === "size";
+}
+function isEnvValuePath(path2) {
+  const envIdx = path2.indexOf("env");
+  return envIdx >= 0 && envIdx < path2.length - 1;
+}
+function getValueAtPath(obj, path2) {
+  let current = obj;
+  for (const seg of path2) {
+    if (current == null || typeof current !== "object") return void 0;
+    current = current[String(seg)];
+  }
+  return current;
+}
+function typeDesc(path2, expected) {
+  const base2 = expected.replace(/\s*\|\s*undefined/g, "").trim();
+  let desc;
+  if (base2 === "string") desc = "a string";
+  else if (base2 === "boolean") desc = "a boolean";
+  else if (base2 === "number") desc = "a number";
+  else if (base2 === "array") desc = "an array";
+  else if (base2 === "object" || base2 === "record") desc = "an object";
+  else desc = base2;
+  const field = path2[path2.length - 1];
+  if (path2[0] === "orchestrator" && typeof field === "string" && MS_FIELDS.has(field)) {
+    return `${desc} (ms)`;
+  }
+  return desc;
+}
+function mapZodIssue(issue, config2) {
+  const path2 = issue.path ?? [];
+  const code2 = issue.code ?? "";
+  const rawPath = formatPath(path2);
+  const display = shouldQuote(path2) ? `'${rawPath}'` : rawPath;
+  const lastSeg = path2[path2.length - 1];
+  if (isEnvValuePath(path2)) {
+    return `${formatPath(path2)} must be a string or number`;
+  }
+  if (isSizePath(path2) && code2 !== "invalid_type") {
+    if (code2 === "custom") {
+      return `${rawPath} must not exceed 100%`;
+    }
+    const val = getValueAtPath(config2, path2);
+    return `${rawPath} "${val}" must be a percentage (e.g. "50%")`;
+  }
+  if (code2 === "too_small") {
+    return `${display} must not be empty`;
+  }
+  if (code2 === "invalid_value" && lastSeg === "type" && path2.includes("panes")) {
+    return `${rawPath} must be one of: explorer, changes, preview, tasks, costs, config, mission-control`;
+  }
+  if (code2 === "invalid_value" && lastSeg === "role") {
+    return `${rawPath} must be "lead", "teammate", or "planner"`;
+  }
+  if (code2 === "invalid_value" && lastSeg === "dispatch_mode") {
+    return `${rawPath} must be "tasks" or "goals"`;
+  }
+  if (path2.length === 2 && path2[0] === "team" && path2[1] === "name") {
+    if (issue.received === "undefined") {
+      return "'team.name' is required when team is specified";
+    }
+  }
+  if (code2 === "invalid_type") {
+    return `${display} must be ${typeDesc(path2, issue.expected ?? "")}`;
+  }
+  return `${display}: ${issue.message ?? "invalid value"}`;
+}
+async function validate(targetDir, { json: json3 } = {}) {
+  const dir = resolve34(targetDir ?? ".");
+  const resolved2 = await resolveConfig(dir);
+  const config2 = resolved2.launchConfig;
+  if (!config2) {
+    outputError("Cannot read workspace config: no config found", "READ_ERROR");
+    return;
+  }
+  const errors = validateConfig(config2);
+  const valid = errors.length === 0;
+  if (json3) {
+    console.log(
+      JSON.stringify(
+        {
+          valid,
+          errors,
+          configKind: resolved2.kind,
+          configPath: resolved2.path,
+          legacyDiagnostics: resolved2.diagnostics
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
+  if (valid) {
+    console.log(`\u2713 ${resolved2.kind === "legacy" ? "legacy ide.yml" : "workspace config"} is valid`);
+    if (resolved2.migrationHint) console.log(resolved2.migrationHint);
+  } else {
+    console.log("\u2717 workspace config has errors:");
+    for (const e of errors) {
+      console.log(`  - ${e}`);
+    }
+    process.exitCode = 1;
+  }
+}
+var MS_FIELDS;
+var init_validate = __esm({
+  "packages/daemon/src/validate.ts"() {
+    "use strict";
+    init_output();
+    init_ide_config2();
+    init_resolved_config();
+    MS_FIELDS = /* @__PURE__ */ new Set(["stall_timeout", "poll_interval"]);
+  }
+});
+
+// packages/daemon/src/launch.ts
+var launch_exports = {};
+__export(launch_exports, {
+  buildPaneMap: () => buildPaneMap,
+  launch: () => launch,
+  launchRuntimeDir: () => launchRuntimeDir,
+  waitForPaneCommand: () => waitForPaneCommand
+});
+import { resolve as resolve35 } from "node:path";
+import { execSync } from "node:child_process";
+import { createHash as createHash41 } from "node:crypto";
+function stripWidgetPanes(rows) {
+  return rows.map((row) => ({
+    ...row,
+    panes: row.panes.filter((p) => !p.type)
+  })).filter((row) => row.panes.length > 0);
+}
+function sleepMs3(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function configHash(config2) {
+  return createHash41("sha256").update(JSON.stringify(config2)).digest("hex").slice(0, 12);
+}
+function waitForPaneCommand(targetPane, expectedCommands, {
+  attempts = 20,
+  delayMs = 100,
+  getCurrentCommand = getPaneCurrentCommand,
+  sleep: sleep3 = sleepMs3
+} = {}) {
+  const allowed = new Set(expectedCommands.map((command4) => command4.toLowerCase()));
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      const current = getCurrentCommand(targetPane)?.trim().toLowerCase();
+      if (current && allowed.has(current)) return true;
+    } catch {
+    }
+    if (attempt < attempts - 1) {
+      sleep3(delayMs);
+    }
+  }
+  return false;
+}
+function buildPaneMap(rows, dir, rootPaneId, splitPaneFn) {
+  const rowSizes = computeSizes(rows);
+  const rowSplitPercents = toSplitPercents(rowSizes);
+  const rowPaneIds = [rootPaneId];
+  for (let rowIdx = 1; rowIdx < rows.length; rowIdx++) {
+    const splitFrom = rowPaneIds[rowIdx - 1];
+    const newPaneId = splitPaneFn({
+      targetPane: splitFrom,
+      direction: "vertical",
+      cwd: dir,
+      percent: rowSplitPercents[rowIdx - 1]
+    });
+    rowPaneIds.push(newPaneId);
+  }
+  const paneMap = [];
+  const firstPanesOfRows = new Set(rowPaneIds);
+  for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+    const row = rows[rowIdx];
+    const panes = row.panes ?? [];
+    const rowPaneId = rowPaneIds[rowIdx];
+    const rowPanes = [rowPaneId];
+    const paneSizes = computeSizes(panes);
+    const paneSplitPercents = toSplitPercents(paneSizes);
+    for (let paneIdx = 1; paneIdx < panes.length; paneIdx++) {
+      const pane = panes[paneIdx];
+      const targetPane = rowPanes[paneIdx - 1];
+      const paneDir = pane.dir ? resolve35(dir, pane.dir) : dir;
+      const newPaneId = splitPaneFn({
+        targetPane,
+        direction: "horizontal",
+        cwd: paneDir,
+        percent: paneSplitPercents[paneIdx - 1]
+      });
+      rowPanes.push(newPaneId);
+    }
+    paneMap.push(rowPanes);
+  }
+  return { paneMap, firstPanesOfRows };
+}
+async function loadLaunchConfig(context, json3) {
+  const config2 = context.resolved?.launchConfig ?? null;
+  if (!config2) {
+    outputError(
+      `No workspace config found in ${context.inputDir}. Run "tmux-ide init" or "tmux-ide detect --write" to create one.`,
+      "CONFIG_NOT_FOUND"
+    );
+  }
+  const errors = validateConfig(config2);
+  if (errors.length > 0) {
+    const configLocation = context.configPath ?? context.inputDir ?? context.projectRoot;
+    outputError(
+      `Invalid workspace config in ${configLocation}. Run "tmux-ide validate" for details.`,
+      "INVALID_CONFIG"
+    );
+  }
+  if (context.resolved?.migrationHint && !json3 && !process.env.TMUX_IDE_SUPPRESS_MIGRATION_HINT) {
+    console.log(context.resolved.migrationHint);
+  }
+  return config2;
+}
+async function bestEffortAdopt(session) {
+  try {
+    const { adoptSession: adoptSession2 } = await Promise.resolve().then(() => (init_statusline(), statusline_exports));
+    adoptSession2(session);
+  } catch {
+  }
+}
+function runBeforeHook(command4, dir) {
+  console.log(`Running: ${command4}`);
+  try {
+    execSync(command4, { cwd: dir, stdio: "inherit", timeout: 6e4 });
+  } catch (error) {
+    const { status: status2, signal } = error;
+    const reason3 = signal ? `ended by ${signal}` : `exit code ${status2}`;
+    outputError(`The before hook failed: ${command4} (${reason3})`, "BEFORE_HOOK_FAILED");
+  }
+}
+function launchRuntimeDir(context) {
+  return context.configWriteRoot;
+}
+async function launch(targetDir, {
+  json: json3 = false,
+  attach: attach2 = true,
+  sessionName
+} = {}) {
+  const inputDir = resolve35(targetDir ?? ".");
+  const context = await resolveProjectConfigContext(inputDir);
+  const dir = launchRuntimeDir(context);
+  const config2 = await loadLaunchConfig(context, json3);
+  const session = sessionName ?? config2.name ?? context.sessionName;
+  const headless = config2.orchestrator?.widgets === false;
+  const rows = headless ? stripWidgetPanes(config2.rows) : config2.rows;
+  const theme = config2.theme ?? {};
+  const team = config2.team ?? null;
+  if (config2.before) runBeforeHook(config2.before, dir);
+  if (hasSession(session)) {
+    const currentHash = configHash(config2);
+    const storedHash = getSessionVariable(session, "@config_hash");
+    const configChanged = Boolean(storedHash && currentHash !== storedHash);
+    if (json3) {
+      console.log(JSON.stringify({ session, running: true, configChanged }));
+    } else if (configChanged) {
+      console.log(`Session "${session}" is running but workspace config has changed.`);
+      console.log(`Run "tmux-ide restart" to apply changes.`);
+    } else {
+      console.log(`Session "${session}" is already running. Attaching...`);
+    }
+    await bestEffortAdopt(session);
+    if (attach2) {
+      attachSession(session);
+    }
+    return;
+  }
+  const cols = process.stdout.columns ?? 200;
+  const lines2 = process.stdout.rows ?? 50;
+  const rootPaneId = createDetachedSession(session, dir, { cols, lines: lines2 });
+  if (team) {
+    setSessionEnvironment(session, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "1");
+  }
+  const { paneMap, firstPanesOfRows } = buildPaneMap(
+    rows,
+    dir,
+    rootPaneId,
+    ({ targetPane, direction, cwd, percent }) => splitPane(targetPane, direction, cwd, percent)
+  );
+  const {
+    focusPane,
+    paneActions,
+    diagnostics: launchDiagnostics
+  } = collectPaneStartupPlan(rows, paneMap, firstPanesOfRows, dir);
+  for (const diagnostic4 of launchDiagnostics) {
+    console.error(`tmux-ide: warning: ${diagnostic4.message}`);
+  }
+  setWindowOption(
+    rootPaneId,
+    WORKSPACE_SEMANTIC_WINDOW_OPTION,
+    semanticWindowIdForSession(session)
+  );
+  for (const action of paneActions) {
+    const settings = [];
+    const setOption = (option, value) => settings.push(["set-option", "-pqt", action.targetPane, option, value]);
+    if (action.title) {
+      settings.push(["select-pane", "-t", action.targetPane, "-T", action.title]);
+    }
+    for (const [option, value] of paneIdentityOptions(action)) {
+      setOption(option, value);
+    }
+    if (action.paneRole === "lead" || action.paneRole === "teammate") {
+      setOption("allow-rename", "off");
+    }
+    runTmuxJoined(settings);
+    if (action.chdir) {
+      sendLiteral(action.targetPane, `cd ${shellEscape(action.chdir)}`);
+    }
+    for (const exportCommand of action.exports) {
+      sendLiteral(action.targetPane, exportCommand);
+    }
+    if (action.widgetType) {
+      const widgetCmd = resolveWidgetCommand(action.widgetType, {
+        session,
+        dir,
+        target: action.widgetTarget ?? null,
+        theme: config2.theme ?? null
+      });
+      sendLiteral(action.targetPane, widgetCmd);
+    } else if (action.command) {
+      sendLiteral(action.targetPane, action.command);
+    }
+  }
+  const target2 = exactTarget(runTmux, session);
+  runTmuxJoined([
+    ...buildSessionOptions(target2, session, { theme }),
+    // Store config hash for drift detection on re-launch
+    ["set-option", "-t", target2, "@config_hash", configHash(config2)]
+  ]);
+  const sidebar = resolveSidebarConfig(config2.sidebar);
+  if (sidebar.enabled) {
+    try {
+      const { openSidebarPane: openSidebarPane2 } = await Promise.resolve().then(() => (init_sidebar(), sidebar_exports));
+      openSidebarPane2(session, dir, sidebar.width, config2.theme ?? null);
+    } catch {
+    }
+  }
+  selectPane(focusPane);
+  const totalPanes = rows.reduce((sum, r) => sum + (r.panes?.length ?? 0), 0);
+  console.log(
+    `Starting "${session}" (${rows.length} row${rows.length === 1 ? "" : "s"}, ${totalPanes} pane${totalPanes === 1 ? "" : "s"})...`
+  );
+  try {
+    const { canonicalDaemonUrl: canonicalDaemonUrl2, readCanonicalDaemonInfo: readCanonicalDaemonInfo2 } = await Promise.resolve().then(() => (init_canonical_daemon(), canonical_daemon_exports));
+    const info = readCanonicalDaemonInfo2();
+    if (info) {
+      console.log(`Command center: ${canonicalDaemonUrl2("http", info.bindHostname, info.port)}/`);
+    }
+  } catch {
+  }
+  await bestEffortAdopt(session);
+  if (attach2) {
+    attachSession(session);
+  }
+}
+var init_launch = __esm({
+  "packages/daemon/src/launch.ts"() {
+    "use strict";
+    init_config_context();
+    init_sizes();
+    init_output();
+    init_launch_plan();
+    init_src2();
+    init_session_options();
+    init_src();
+    init_session_target();
+    init_validate();
+    init_sidebar();
+    init_resolve();
+    init_shell();
+  }
+});
+
 // packages/daemon/src/init.ts
 var init_exports = {};
 __export(init_exports, {
@@ -119941,9 +118829,9 @@ var stop_exports = {};
 __export(stop_exports, {
   stop: () => stop
 });
-import { resolve as resolve37 } from "node:path";
+import { resolve as resolve36 } from "node:path";
 async function stop(targetDir, { json: json3 } = {}) {
-  const dir = resolve37(targetDir ?? ".");
+  const dir = resolve36(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
   stopSessionMonitor(session);
   const result2 = killSession(session);
@@ -119979,7 +118867,7 @@ __export(open_browser_exports, {
   validateBrowserOpen: () => validateBrowserOpen
 });
 import { accessSync as accessSync11, constants as constants24, realpathSync as realpathSync35, statSync as statSync32 } from "node:fs";
-import { delimiter as delimiter6, isAbsolute as isAbsolute39, join as join73, resolve as resolve38 } from "node:path";
+import { delimiter as delimiter6, isAbsolute as isAbsolute39, join as join73, resolve as resolve37 } from "node:path";
 import { homedir as homedir11 } from "node:os";
 function resolveTerminalBrowser(environment = process.env, platform2 = process.platform) {
   const configured = environment.TMUX_IDE_TERMINAL_BROWSER_BIN;
@@ -120123,7 +119011,7 @@ function openPaneArgs(target2, options, environment, cwd, namespace, command4, f
     "-l",
     `${options.size ?? "50"}%`
   ];
-  args.push("-c", resolve38(cwd), "-P", "-F", format);
+  args.push("-c", resolve37(cwd), "-P", "-F", format);
   const childEnvironment = { ...namespace };
   for (const key2 of [
     "PATH",
@@ -120222,14 +119110,14 @@ __export(open_reader_exports, {
   openReader: () => openReader
 });
 import { realpathSync as realpathSync36, statSync as statSync33 } from "node:fs";
-import { relative as relative12, resolve as resolve39 } from "node:path";
+import { relative as relative12, resolve as resolve38 } from "node:path";
 function classifyOpenTarget(arg, cwd, fs3 = {
   realpath: (path2) => realpathSync36(path2),
   isFile: (path2) => statSync33(path2).isFile()
 }) {
   if (arg === void 0 || SCHEME_URL.test(arg) || !MARKDOWN_ARGUMENT.test(arg))
     return { kind: "browser" };
-  const named = resolve39(cwd, arg);
+  const named = resolve38(cwd, arg);
   const display = relative12(cwd, named) || named;
   let path2;
   try {
@@ -120320,9 +119208,9 @@ var attach_exports = {};
 __export(attach_exports, {
   attach: () => attach
 });
-import { resolve as resolve40 } from "node:path";
+import { resolve as resolve39 } from "node:path";
 async function attach(targetDir, { json: _json } = {}) {
-  const dir = resolve40(targetDir ?? ".");
+  const dir = resolve39(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
   const state = getSessionState(session);
   if (!state.running) {
@@ -120970,6 +119858,31 @@ var init_restart_canonical_daemon = __esm({
       })
     };
     failure2 = (code2, message2) => new IdeError(message2, { code: code2 });
+  }
+});
+
+// packages/daemon/src/restart.ts
+var restart_exports = {};
+__export(restart_exports, {
+  restart: () => restart
+});
+import { resolve as resolve40 } from "node:path";
+async function restart(targetDir, { json: json3, attach: attach2 } = {}) {
+  const dir = resolve40(targetDir ?? ".");
+  const { sessionName: session } = await resolveProjectConfigContext(dir);
+  stopSessionMonitor(session);
+  const result2 = killSession(session);
+  if (result2.stopped) {
+    console.log(`Stopped session "${session}"`);
+  }
+  await launch(dir, { json: json3, attach: attach2 });
+}
+var init_restart = __esm({
+  "packages/daemon/src/restart.ts"() {
+    "use strict";
+    init_config_context();
+    init_launch();
+    init_src();
   }
 });
 
@@ -121807,7 +120720,7 @@ async function restoreFleet({
     await checkpoint?.();
     if (action.kind === "skip") continue;
     if (action.kind === "launch") {
-      const ok2 = await launchProject2(action.dir, json3);
+      const ok2 = await launchProject(action.dir, json3);
       if (ok2) {
         const snap = snapshot2.sessions.find((s) => s.name === action.session);
         if (snap?.app) safeWatchForApp(snap.name);
@@ -121832,7 +120745,7 @@ function safeAdopt(session) {
   } catch {
   }
 }
-async function launchProject2(dir, json3) {
+async function launchProject(dir, json3) {
   const restoreLog = console.log;
   if (json3) console.log = () => {
   };
@@ -124039,6 +122952,7 @@ var init_ssh_daemon_relay = __esm({
 var ssh_daemon_transport_exports = {};
 __export(ssh_daemon_transport_exports, {
   RemoteDaemonHandshakeFailureSchema: () => RemoteDaemonHandshakeFailureSchema,
+  RemoteDaemonHandshakeReadSchema: () => RemoteDaemonHandshakeReadSchema,
   RemoteDaemonHandshakeSchema: () => RemoteDaemonHandshakeSchema,
   SshConnectionError: () => SshConnectionError,
   openSshDaemonTransport: () => openSshDaemonTransport,
@@ -124180,12 +123094,12 @@ function discover(child, signal) {
         const payload = JSON.parse(
           new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))
         );
-        const failed = RemoteDaemonHandshakeFailureSchema.safeParse(payload);
+        const failed = RemoteDaemonHandshakeFailureReadSchema.safeParse(payload);
         if (failed.success) {
           finish(failure3("remote daemon preflight failed", failed.data.error.code));
           return;
         }
-        const parsed = RemoteDaemonHandshakeSchema.parse(payload);
+        const parsed = RemoteDaemonHandshakeReadSchema.parse(payload);
         if (parsed.daemon.protocolVersion !== DAEMON_WIRE_PROTOCOL_VERSION) {
           finish(failure3("invalid or incompatible remote daemon descriptor", "incompatible"));
           return;
@@ -124320,23 +123234,39 @@ async function openSshDaemonTransport(options, dependencies = defaults3) {
     throw failure3("could not establish transport");
   }
 }
-var RemoteDaemonHandshakeSchema, RemoteDaemonHandshakeFailureSchema, SshConnectionError, stoppedChildren, defaults3;
+var remoteDaemon, RemoteDaemonHandshakeSchema, RemoteDaemonHandshakeReadSchema, RemoteDaemonHandshakeFailureSchema, RemoteDaemonHandshakeFailureReadSchema, SshConnectionError, stoppedChildren, defaults3;
 var init_ssh_daemon_transport = __esm({
   "packages/daemon/src/lib/ssh-daemon-transport.ts"() {
     "use strict";
     init_remote_tmux_command();
     init_ssh_daemon_relay();
     init_src2();
+    remoteDaemon = {
+      bindHostname: z158.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
+      authToken: z158.string().min(1).max(4096)
+    };
     RemoteDaemonHandshakeSchema = z158.object({
       version: z158.literal(1),
-      daemon: CanonicalDaemonInfoSchema.strict().extend({
-        bindHostname: z158.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
-        authToken: z158.string().min(1).max(4096)
-      })
+      daemon: CanonicalDaemonInfoSchema.strict().extend(remoteDaemon)
     }).strict();
+    RemoteDaemonHandshakeReadSchema = z158.object({
+      version: z158.literal(1),
+      daemon: CanonicalDaemonInfoSchema.extend({
+        ...remoteDaemon,
+        provenance: CanonicalDaemonInfoSchema.shape.provenance.catch(void 0)
+      })
+    });
     RemoteDaemonHandshakeFailureSchema = z158.strictObject({
       version: z158.literal(1),
       error: z158.strictObject({ code: z158.enum(["daemon-missing", "incompatible", "unavailable"]) })
+    });
+    RemoteDaemonHandshakeFailureReadSchema = z158.object({
+      version: z158.literal(1),
+      error: z158.object({
+        code: RemoteDaemonHandshakeFailureSchema.shape.error.shape.code.or(
+          z158.string().transform(() => "unavailable")
+        )
+      })
     });
     SshConnectionError = class extends Error {
       constructor(message2, code2 = "unavailable") {
@@ -124923,7 +123853,10 @@ async function request2(options, path2, body, headers2, method, signal, response
   return result2;
 }
 async function listTmuxServers(options) {
-  return TmuxServersResourceSchemaZ.parse(await request2(options, TMUX_SERVERS_API_PATH));
+  return parseIgnoringLaterFields(
+    TmuxServersResourceSchemaZ,
+    await request2(options, TMUX_SERVERS_API_PATH)
+  );
 }
 async function registerTmuxServer(options, registration) {
   return TmuxServerDescriptorSchemaZ.parse(
@@ -124981,7 +123914,10 @@ function createTmuxServerClient(optionsInput, scopeInput) {
       return tmuxServerScopedResourceKey(scope2, kind, resourceId);
     },
     async sessions() {
-      const response3 = TmuxServerSessionsResourceSchemaZ.parse(await scopedRequest("sessions"));
+      const response3 = parseIgnoringLaterFields(
+        TmuxServerSessionsResourceSchemaZ,
+        await scopedRequest("sessions")
+      );
       assertScope(response3.server);
       return response3;
     },
@@ -125355,7 +124291,7 @@ async function writeLocalMachineRegistry(method, payload) {
     const body = await response3.json();
     if (body.daemon?.instanceId !== daemon.instanceId || body.daemon.startedAt !== daemon.startedAt)
       throw new Error();
-    return SavedMachineRegistrySchema.parse(body.registry);
+    return SavedMachineRegistryReadSchema.parse(body.registry);
   } catch {
     throw new Error(
       "Machine profiles could not be saved. Update the local daemon and check for conflicting profiles."
@@ -125524,7 +124460,7 @@ async function machines(command4, argument, options) {
   let incoming;
   if (command4 === "import" && argument) {
     if (statSync35(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
-    incoming = SavedMachineRegistrySchema.parse(JSON.parse(readFileSync50(argument, "utf8")));
+    incoming = readExportedMachines(readFileSync50(argument, "utf8"));
   } else if (command4 === "add" && argument) {
     const existing = current.machines.find((machine) => machine.sshTarget === argument);
     incoming = {
@@ -127829,7 +126765,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
       } catch {
         return;
       }
-      const parsed = DaemonEventServerFrameSchemaZ.safeParse(raw);
+      const parsed = readIgnoringLaterFields(DaemonEventServerFrameSchemaZ, raw);
       if (!parsed.success) {
         if (!ready) settle(null);
         return;

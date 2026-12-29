@@ -14,6 +14,7 @@ pub enum ViewerMode {
 }
 
 /// Issued by the authenticated broker. Contains no reusable owner credential.
+/// Exact, also for a later daemon (#1190): it says which panes, with which rights.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IssuedDescriptor {
@@ -125,7 +126,7 @@ pub(crate) fn valid_identity(pane: &str) -> bool {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Ready {
     #[serde(rename = "type")]
     kind: String,
@@ -150,7 +151,7 @@ pub struct Ready {
 /// `layout-snapshot` of the same epoch follows, then each added pane's
 /// `terminal-delivery-ready` and seed, as when a stream opens.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Topology {
     #[serde(rename = "type")]
     kind: String,
@@ -226,6 +227,9 @@ pub enum PaneFaultReason {
     Held,
     Backlog,
     SinkFailed,
+    /// One a later daemon added.
+    #[serde(other)]
+    Unknown,
 }
 /// The hold's reason for a held pane (#872).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -233,6 +237,9 @@ pub enum PaneFaultReason {
 pub enum PaneHoldWhy {
     TooLarge,
     Failed,
+    /// One a later daemon added.
+    #[serde(other)]
+    Unknown,
 }
 /// Capability 126, `pane-fault`: the pane has no delivery until the daemon
 /// opens it again after `retry_in_ms` and sends a new
@@ -247,7 +254,7 @@ pub struct PaneFault {
 /// The longest retry time a fault may name (the daemon's own cap is 30 s).
 const PANE_FAULT_MAX_RETRY_MS: u64 = 600_000;
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct PaneFaultFrame {
     #[serde(rename = "type")]
     _kind: String,
@@ -260,7 +267,8 @@ impl PaneFault {
     fn parse(text: &str, live: &Live) -> Result<Self, Error> {
         let frame: PaneFaultFrame = serde_json::from_str(text).map_err(Error::Json)?;
         if frame.retry_in_ms > PANE_FAULT_MAX_RETRY_MS
-            || frame.why.is_some() != (frame.reason == PaneFaultReason::Held)
+            || (frame.reason != PaneFaultReason::Unknown
+                && frame.why.is_some() != (frame.reason == PaneFaultReason::Held))
         {
             return Err(Error::Frame);
         }
@@ -325,6 +333,8 @@ pub enum Event {
     GraphicsBinary(Vec<u8>),
     /// Capability 126: one pane's delivery stopped; the stream goes on.
     PaneFault(PaneFault),
+    /// A type a later daemon added: nothing to do.
+    Later,
 }
 impl Event {
     /// The pane a delivery frame belongs to, and its payload size: what a
@@ -344,7 +354,8 @@ impl Event {
             | Self::Control(_)
             | Self::Topology { .. }
             | Self::GraphicsBinary(_)
-            | Self::PaneFault(_) => None,
+            | Self::PaneFault(_)
+            | Self::Later => None,
         }
     }
 }
@@ -355,6 +366,8 @@ struct Kind<'a> {
     kind: &'a str,
 }
 
+// The frames of a pane's contents stay exact (#1190): a skipped field could
+// show a wrong screen. New things here are agreed by capability numbers.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeliveryReady {
@@ -391,6 +404,20 @@ struct Chunk {
     data: String,
 }
 
+/// Types of today that this app never asks for, or only sends itself: a daemon
+/// that sends one is not speaking this stream.
+const UNASKED: [&str; 10] = [
+    "ready",
+    "seed-batch",
+    "output",
+    "cursor",
+    "flow",
+    "closed",
+    "clock-probe-ack",
+    "causal-cell-proof",
+    "causal-cell-failure",
+    "terminal-surface-retired",
+];
 /// One frame of a stream whose pane set never changes (and the tests' entry).
 #[cfg(test)]
 pub(super) fn parse(text: &str, options: &ConnectOptions, verified: bool) -> Result<Event, Error> {
@@ -534,7 +561,10 @@ pub(super) fn parse_live(
             | "semantic-intent-ack"
             | "error"
     ) {
-        return Err(Error::Frame);
+        return match UNASKED.contains(&kind.kind) {
+            true => Err(Error::Frame),
+            false => Ok(Event::Later),
+        };
     }
     Ok(Event::Control(
         serde_json::from_str(text).map_err(Error::Json)?,
