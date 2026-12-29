@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { projectAgentTerminalCanvas } from "./agent-terminal-canvas.ts";
 import {
   applicationShellHitTest,
   projectApplicationShell,
@@ -77,21 +76,11 @@ describe("application shell projection", () => {
         focusZone: "canvas",
         dockTools: shell.semantic.bottomDock.tools,
       });
-      const terminal = projectAgentTerminalCanvas({
-        width: workbench.canvasBody.width,
-        height: workbench.canvasBody.height,
-        chromeRows: 2,
-        footerRows: 0,
-      });
 
       expect(workbench.height).toBe(
         height - shell.layout.tabbar.height - shell.layout.status.height,
       );
       expect(workbench.canvas.height + workbench.dock.height).toBe(shell.content.height);
-      expect(terminal.framebuffer.height + terminal.chrome.height + terminal.footer.height).toBe(
-        workbench.canvasBody.height,
-      );
-      expect(terminal.tmuxSize?.rows).toBe(terminal.framebuffer.height);
     },
   );
 

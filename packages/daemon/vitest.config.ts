@@ -52,7 +52,6 @@ export default defineConfig({
       "src/tui/mirror/testing/styled-frame-oracle.test.tsx",
       "src/tui/mirror/runtime/terminal-fast-lane-renderer-adapter.test.ts",
       "src/tui/mirror/testing/renderer-harness.test.ts",
-      "src/tui/mirror/workspace/terminal-pane-chrome-view.test.tsx",
     ],
     coverage: {
       provider: "v8",
