@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.9.38
+
+Security:
+
+- A program that can reach the daemon's port can no longer stop the daemon with a broken WebSocket message. No login was needed for this. The port is open only to the same computer, and through an SSH connection from the app also to accounts on the computer you connect from. Seen in 2.9.34 to 2.9.37; older versions, at least from 2.9.30, have the same code. Only the broken connection ends now.
+- A malformed terminal id in the address of a terminal connection no longer stops the daemon. This needed a valid login.
+
+Mac app 0.1.30 comes with this version of the daemon and has no other changes.
+
 ## 2.9.37
 
 Mac app 0.1.29:
