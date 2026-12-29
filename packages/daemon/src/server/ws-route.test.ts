@@ -403,14 +403,16 @@ describe("handlePtyWebSocket", () => {
     let bridge: PtyBridge | null = null;
     handlePtyWebSocket(ws, "default", {
       createBridge: () => {
-        bridge = makeBridge(["-c", "trap 'exit 42' TERM; while true; do sleep 1; done"]);
+        bridge = makeBridge({
+          args: ["-c", "trap 'exit 42' TERM; echo ready; while true; do sleep 1; done"],
+        });
         return bridge;
       },
       idleMs: 0,
     });
 
     ws.receive(JSON.stringify({ type: "init", cols: 80, rows: 24 }));
-    await waitFor(() => bridge?.running === true, "PTY spawn");
+    await waitFor(() => bridge?.getReplayBuffer().includes("ready") === true, "the shell's trap");
     ws.clientClose();
 
     await waitFor(() => bridge?.running === false, "PTY SIGTERM exit");
