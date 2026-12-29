@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createNativeTmuxServerCatalog } from "./tmux-server-owner.ts";
-import { WorkspaceRegistry } from "./workspace-registry.ts";
+import { readWorkspaceRegistrySessionInventory, WorkspaceRegistry } from "./workspace-registry.ts";
 
 let dir = "";
 let registry: WorkspaceRegistry;
@@ -85,36 +85,39 @@ it("takes the session that starts again under its name", async () => {
 it.each([
   ["in tmux", () => {}],
   ["by the daemon", () => void registry.renameSession("work-2", "work")],
-])("drops the workspace of an ended session when another gets its name %s", async (_, rename) => {
+])("gives the name of an ended session to one workspace only, renamed %s", async (_, rename) => {
   registry.add({ name: "work-2", projectDir: dir });
   sessions = { 0: "work", 1: "work-2" };
   await list();
   sessions = { 1: "work-2" };
   await list();
-  expect(workspaces()).toEqual({ work: "work", "work-2": "work-2" });
   sessions = { 1: "work" };
   rename();
   await list();
-  expect(workspaces()).toEqual({ "work-2": "work" });
+  await list();
+  expect(workspaces()).toEqual({ work: "work-2", "work-2": "work" });
   const onDisk = JSON.parse(readFileSync(join(dir, "workspaces.json"), "utf8"));
-  expect(onDisk.workspaces).toMatchObject([{ name: "work-2", sessionName: "work" }]);
+  expect(onDisk.workspaces).toMatchObject([{ sessionName: "work-2" }, { sessionName: "work" }]);
 });
 
-it("drops it too when the session ended and the name went over between two lists", async () => {
+it("does so when the session ended and the name went over between two lists", async () => {
   registry.add({ name: "work-2", projectDir: dir });
   sessions = { 0: "work", 1: "work-2" };
   await list();
   sessions = { 1: "work" };
   await list();
-  expect(workspaces()).toEqual({ "work-2": "work" });
+  expect(workspaces()).toEqual({ work: "work-2", "work-2": "work" });
 });
 
-it("drops a workspace that never had a session when another session gets its name", async () => {
-  registry.add({ name: "planned", projectDir: dir });
+it("finds a living session again that lost its name before the daemon knew", async () => {
+  registry.add({ name: "work-2", projectDir: dir });
+  sessions = { 0: "work", 1: "work-2" };
   await list();
-  sessions = { 0: "planned" };
+  sessions = { 0: "elsewhere", 1: "work" };
+  registry.renameSession("work-2", "work");
+  expect(new Set(Object.values(workspaces())).size).toBe(2);
   await list();
-  expect(workspaces()).toEqual({ work: "planned" });
+  expect(workspaces()).toEqual({ work: "elsewhere", "work-2": "work" });
 });
 
 it("moves on in a row when each session gets the name of the next", async () => {
@@ -122,9 +125,12 @@ it("moves on in a row when each session gets the name of the next", async () => 
   registry.add({ name: "c", projectDir: dir });
   sessions = { 0: "work", 1: "b", 2: "c" };
   await list();
-  sessions = { 0: "b", 1: "c" };
+  sessions = { 0: "b", 1: "c", 2: "d" };
   await list();
-  expect(workspaces()).toEqual({ work: "b", b: "c" });
+  expect(workspaces()).toEqual({ work: "b", b: "c", c: "d" });
+  sessions = { 0: "c", 1: "d", 2: "b" };
+  await list();
+  expect(workspaces()).toEqual({ work: "c", b: "d", c: "b" });
 });
 
 it("keeps two workspaces that were made for the same session", async () => {
@@ -135,4 +141,19 @@ it("keeps two workspaces that were made for the same session", async () => {
   await list();
   await list();
   expect(workspaces()).toEqual({ work: "later", second: "later" });
+});
+
+it("heals two workspaces with one session at the next start, by the mark on the session", async () => {
+  const start = async (raw: string) => {
+    const next = new WorkspaceRegistry({ dir });
+    await next.load(() => readWorkspaceRegistrySessionInventory(() => raw));
+    return next.list().map(({ name }) => name);
+  };
+  registry.add({ name: "work-2", sessionName: "work", projectDir: dir });
+  // Nothing says which one is right, or the plain name is: both stay.
+  expect(await start("\twork")).toEqual(["work", "work-2"]);
+  expect(await start("work\twork")).toEqual(["work", "work-2"]);
+  expect(await start("gone\twork")).toEqual(["work", "work-2"]);
+  expect(await start("work-2\twork")).toEqual(["work-2"]);
+  expect(await start("\twork")).toEqual(["work-2"]);
 });

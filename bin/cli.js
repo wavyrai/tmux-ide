@@ -23871,6 +23871,21 @@ import { EventEmitter as EventEmitter2 } from "node:events";
 import { existsSync as existsSync24, mkdirSync as mkdirSync19, readFileSync as readFileSync24, renameSync as renameSync12, writeFileSync as writeFileSync16 } from "node:fs";
 import { dirname as dirname28, join as join30 } from "node:path";
 import { z as z101 } from "zod";
+function sessionInventory(raw) {
+  const sessions = [];
+  const owners = /* @__PURE__ */ new Map();
+  for (const line of raw.split("\n").filter(Boolean)) {
+    const fields = line.split("	");
+    const session = fields.pop();
+    sessions.push(session);
+    if (fields[0]) owners.set(session, fields.join("	"));
+  }
+  return { status: "authoritative", sessions, ...owners.size > 0 ? { owners } : {} };
+}
+function isLeftBehind({ name, sessionName }, all2, owners) {
+  const owner = owners?.get(sessionName);
+  return name === sessionName && owner !== name && all2.some((w) => w.name === owner && w.sessionName === sessionName);
+}
 function isSessionInventory(value) {
   return !Array.isArray(value);
 }
@@ -23910,27 +23925,20 @@ function workspaceRegistryInventoryFailure(error) {
 }
 function readWorkspaceRegistrySessionInventory(runTmux2) {
   try {
-    const raw = runTmux2(["list-sessions", "-F", "#{session_name}"]);
-    return {
-      status: "authoritative",
-      sessions: raw.split("\n").filter(Boolean)
-    };
+    return sessionInventory(runTmux2(["list-sessions", "-F", INVENTORY_FORMAT]));
   } catch (error) {
     return workspaceRegistryInventoryFailure(error);
   }
 }
 function listTmuxSessionsForWorkspaceRegistry(run) {
   try {
-    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", "#{session_name}"]), {
+    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", INVENTORY_FORMAT]), {
       env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS
     });
-    return {
-      status: "authoritative",
-      sessions: raw.split("\n").filter(Boolean)
-    };
+    return sessionInventory(raw);
   } catch (error) {
     return workspaceRegistryInventoryFailure(error);
   }
@@ -23939,7 +23947,7 @@ function defaultListSessions() {
   const { execFileSync: execFileSync37 } = __require("node:child_process");
   return listTmuxSessionsForWorkspaceRegistry(execFileSync37);
 }
-var RegistryFileSchemaZ2, WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS, WorkspaceAlreadyExistsError, WorkspaceNotFoundError, WorkspaceRegistry, _default, _defaultNamespaceKey;
+var RegistryFileSchemaZ2, WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS, INVENTORY_FORMAT, WorkspaceAlreadyExistsError, WorkspaceNotFoundError, WorkspaceRegistry, _default, _defaultNamespaceKey;
 var init_workspace_registry = __esm({
   "packages/daemon/src/lib/workspace-registry.ts"() {
     "use strict";
@@ -23951,6 +23959,7 @@ var init_workspace_registry = __esm({
       workspaces: z101.array(WorkspaceSchemaZ)
     });
     WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS = 2e3;
+    INVENTORY_FORMAT = "#{@tmux_ide_workspace_name}	#{session_name}";
     WorkspaceAlreadyExistsError = class extends Error {
       code = "ALREADY_EXISTS";
       constructor(name) {
@@ -24001,8 +24010,11 @@ var init_workspace_registry = __esm({
           return { status: "preserved", reason: inventory.status };
         }
         const live = new Set(inventory.sessions);
-        const reconciled = fromDisk.filter((w) => live.has(w.sessionName));
-        const removed = fromDisk.filter((workspace) => !live.has(workspace.sessionName)).map((workspace) => workspace.name);
+        const { owners } = inventory;
+        const reconciled = fromDisk.filter(
+          (w) => live.has(w.sessionName) && !isLeftBehind(w, fromDisk, owners)
+        );
+        const removed = fromDisk.filter((workspace) => !reconciled.includes(workspace)).map((workspace) => workspace.name);
         this.workspaces = reconciled;
         this.loaded = true;
         if (reconciled.length !== fromDisk.length) {
@@ -24080,10 +24092,12 @@ var init_workspace_registry = __esm({
         if (existing.sessionName === sessionName) return existing;
         const renamed = { ...existing, sessionName };
         const previous = this.workspaces;
-        const discovered = previous.filter(
-          (w) => w.name !== name && w.sessionName === sessionName && this.isVolatile(w.name)
-        );
-        this.workspaces = previous.filter((w) => !discovered.includes(w)).map((w) => w.name === name ? renamed : w);
+        const others = previous.filter((w) => w.name !== name && w.sessionName === sessionName);
+        const discovered = others.filter((w) => this.isVolatile(w.name));
+        const live = this.liveSessions.get(name);
+        const displaced = others.filter((w) => !this.isVolatile(w.name)).filter((w) => live === void 0 || this.liveSessions.get(w.name) !== live).map((w) => ({ ...w, sessionName: existing.sessionName }));
+        const changed = new Map([renamed, ...displaced].map((w) => [w.name, w]));
+        this.workspaces = previous.filter((w) => !discovered.includes(w)).map((w) => changed.get(w.name) ?? w);
         try {
           this.writeDisk();
         } catch (error) {
@@ -24094,7 +24108,7 @@ var init_workspace_registry = __esm({
           this.volatileNames.delete(w.name);
           this.liveSessions.delete(w.name);
         }
-        this.emitter.emit("workspace.renamed", renamed);
+        for (const w of changed.values()) this.emitter.emit("workspace.renamed", w);
         for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
         return renamed;
       }
@@ -24103,38 +24117,21 @@ var init_workspace_registry = __esm({
        * itself, or by a rename that tmux finished after we stopped waiting. An id
        * stays with its session, so another session with the old name isn't taken.
        *
-       * When a session gets the name of one that ended, the workspace of the ended
-       * one goes. With two workspaces the session can't be opened, and the next
-       * start of the daemon would drop that workspace anyway.
-       *
        * `before` is `sessionNames()` from before tmux was asked: a workspace that
        * was renamed since then is newer than the list.
        */
       followSessions(listed, before) {
         const names = new Map(listed.map((session) => [session.liveSessionId, session.sessionName]));
         const settled = this.workspaces.filter((w) => before.get(w.name) === w.sessionName);
-        const moved = /* @__PURE__ */ new Set();
-        for (const { name, sessionName } of settled) {
+        for (const { name } of settled) {
           if (this.volatileNames.has(name)) continue;
           const now = names.get(this.liveSessions.get(name) ?? "");
-          if (now === void 0 || now === sessionName) continue;
-          this.renameSession(name, now);
-          moved.add(name);
+          if (now !== void 0) this.renameSession(name, now);
         }
         const ids = new Map(listed.map((session) => [session.sessionName, session.liveSessionId]));
-        const known = new Map(this.liveSessions);
         for (const { name } of settled) {
-          const sessionName = this.get(name)?.sessionName;
-          if (sessionName === void 0) continue;
-          const id2 = ids.get(sessionName);
-          if (id2 === void 0) continue;
-          const own2 = known.get(name);
-          const ended = own2 !== id2 && this.workspaces.some(
-            (w) => w.sessionName === sessionName && known.get(w.name) === id2 && // Without an id of its own it may be a second workspace for this session.
-            (own2 !== void 0 || moved.has(w.name))
-          );
-          if (ended) this.remove(name);
-          else this.liveSessions.set(name, id2);
+          const id2 = ids.get(this.get(name)?.sessionName ?? "");
+          if (id2 !== void 0) this.liveSessions.set(name, id2);
         }
       }
       /** The session name of every workspace now, for `followSessions`. */

@@ -252,4 +252,76 @@ describe.skipIf(!executable)("a session renamed while it is open", { timeout: 30
     );
     await holdsInput(await vi.waitFor(() => open("new"), { timeout: 10_000, interval: 100 }));
   });
+
+  /** Another session beside `old`, both saved and seen by the daemon. */
+  const beside = async ({ tmux, owner }: Rig, name: string) => {
+    tmux("new-session", "-d", "-s", name, "-n", "one", "cat");
+    tmux("set-option", "-p", "-t", `=${name}:`, "@tmux_ide_pane_id", "pane.one");
+    for (const { liveSessionId } of await owner.catalog()) await owner.openSession(liveSessionId);
+    tmux("set-option", "-p", "-t", "=old:", "@tmux_ide_pane_id", "pane.one");
+    tmux("set-option", "-p", "-t", `=${name}:`, "@tmux_ide_pane_id", "pane.one");
+    await owner.catalog();
+  };
+  const showsOwnText = async ({ tmux, open }: Rig, name: string, other: string) => {
+    const stream = await vi.waitFor(() => open(name), { timeout: 10_000, interval: 100 });
+    await holdsInput(stream);
+    const data = `typed in ${name}`;
+    stream.ws.send(JSON.stringify({ type: "input", kind: "text", pane: "pane.one", seq: 1, data }));
+    const text = (session: string) => tmux("capture-pane", "-p", "-t", `=${session}:`);
+    await vi.waitFor(() => expect(text(name)).toContain(data));
+    if (other) expect(text(other)).not.toContain(data);
+  };
+
+  it.each(["tmux", "the daemon"])(
+    "opens a session that %s gave the name of an ended one, and has that name once",
+    async (by) => {
+      const rig = await setup();
+      const { tmux, open, owner } = rig;
+      await beside(rig, "old-2");
+      await open("old");
+      const window = await open("old-2");
+      tmux("kill-session", "-t", "=old");
+      await owner.catalog();
+      if (by === "tmux") tmux("rename-session", "-t", "=old-2", "old");
+      else
+        await owner.multiplexerBackend.mutate(
+          {
+            operationId: randomUUID(),
+            expectedDaemonInstanceId: owner.generation,
+            intent: {
+              verb: "workspace.rename",
+              workspaceName: "old-2",
+              scope: "session",
+              name: "old",
+            },
+          },
+          undefined,
+          undefined,
+          true,
+        );
+      // By the daemon it holds right away, not only after the next list.
+      const [live] = by === "tmux" ? await owner.catalog() : [];
+      const names = () => owner.workspaceRegistry.list().map((w) => [w.name, w.sessionName]);
+      expect(names().filter(([, session]) => session === "old")).toEqual([["old-2", "old"]]);
+      expect(names()).toHaveLength(2);
+      const { liveSessionId } = live ?? (await owner.catalog())[0]!;
+      expect(await owner.openSession(liveSessionId)).toMatchObject({ workspaceName: "old-2" });
+      await vi.waitFor(() => expect(window.closed()).toMatchObject({ code: 1011 }));
+      await showsOwnText(rig, "old", "");
+    },
+  );
+
+  it("shows each its own session after two sessions swapped their names", async () => {
+    const rig = await setup();
+    const { tmux, open, owner } = rig;
+    await beside(rig, "two");
+    await open("old");
+    await open("two");
+    tmux("rename-session", "-t", "=old", "between");
+    tmux("rename-session", "-t", "=two", "old");
+    tmux("rename-session", "-t", "=between", "two");
+    await owner.catalog();
+    await showsOwnText(rig, "two", "old");
+    await showsOwnText(rig, "old", "two");
+  });
 });

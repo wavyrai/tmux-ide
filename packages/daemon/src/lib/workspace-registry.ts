@@ -33,7 +33,12 @@ const RegistryFileSchemaZ = z.object({
 type RegistryFile = z.infer<typeof RegistryFileSchemaZ>;
 
 export type WorkspaceRegistrySessionInventory =
-  | { readonly status: "authoritative"; readonly sessions: readonly string[] }
+  | {
+      readonly status: "authoritative";
+      readonly sessions: readonly string[];
+      /** The workspace that a session is marked with, by session name. */
+      readonly owners?: ReadonlyMap<string, string>;
+    }
   | { readonly status: "unavailable"; readonly detail: string }
   | { readonly status: "ambiguous"; readonly detail: string };
 
@@ -65,6 +70,40 @@ export interface WorkspaceRegistryOptions {
   dir?: string;
   /** Inject a tmux list-sessions implementation (defaults to bridge). */
   listSessions?: ListSessionsFn;
+}
+
+/** The name last: tmux allows no tab in it. */
+const INVENTORY_FORMAT = "#{@tmux_ide_workspace_name}\t#{session_name}";
+
+function sessionInventory(raw: string): WorkspaceRegistrySessionInventory {
+  const sessions: string[] = [];
+  const owners = new Map<string, string>();
+  for (const line of raw.split("\n").filter(Boolean)) {
+    const fields = line.split("\t");
+    const session = fields.pop()!;
+    sessions.push(session);
+    if (fields[0]) owners.set(session, fields.join("\t"));
+  }
+  return { status: "authoritative", sessions, ...(owners.size > 0 ? { owners } : {}) };
+}
+
+/**
+ * Up to 2.9.37 a session could be renamed to the name of one that had ended, and
+ * then both workspaces had it and neither opened. The session's own mark says
+ * which one is right. The other has the plain name of the session, so it isn't
+ * a second workspace that someone made for it.
+ */
+function isLeftBehind(
+  { name, sessionName }: Workspace,
+  all: readonly Workspace[],
+  owners: ReadonlyMap<string, string> | undefined,
+): boolean {
+  const owner = owners?.get(sessionName);
+  return (
+    name === sessionName &&
+    owner !== name &&
+    all.some((w) => w.name === owner && w.sessionName === sessionName)
+  );
 }
 
 function isSessionInventory(
@@ -158,9 +197,12 @@ export class WorkspaceRegistry {
       return { status: "preserved", reason: inventory.status };
     }
     const live = new Set(inventory.sessions);
-    const reconciled = fromDisk.filter((w) => live.has(w.sessionName));
+    const { owners } = inventory;
+    const reconciled = fromDisk.filter(
+      (w) => live.has(w.sessionName) && !isLeftBehind(w, fromDisk, owners),
+    );
     const removed = fromDisk
-      .filter((workspace) => !live.has(workspace.sessionName))
+      .filter((workspace) => !reconciled.includes(workspace))
       .map((workspace) => workspace.name);
     this.workspaces = reconciled;
     this.loaded = true;
@@ -248,12 +290,20 @@ export class WorkspaceRegistry {
     const previous = this.workspaces;
     // tmux has the new name first. A listing in between discovers it as a
     // session of its own, and with two workspaces the session can't be opened.
-    const discovered = previous.filter(
-      (w) => w.name !== name && w.sessionName === sessionName && this.isVolatile(w.name),
-    );
+    const others = previous.filter((w) => w.name !== name && w.sessionName === sessionName);
+    const discovered = others.filter((w) => this.isVolatile(w.name));
+    // A saved one lost its session: that ended, or has another name by now. It
+    // gets the name that just became free, and the next list finds a living
+    // session by its id. Two workspaces made for one session stay together.
+    const live = this.liveSessions.get(name);
+    const displaced = others
+      .filter((w) => !this.isVolatile(w.name))
+      .filter((w) => live === undefined || this.liveSessions.get(w.name) !== live)
+      .map((w) => ({ ...w, sessionName: existing.sessionName }));
+    const changed = new Map([renamed, ...displaced].map((w) => [w.name, w]));
     this.workspaces = previous
       .filter((w) => !discovered.includes(w))
-      .map((w) => (w.name === name ? renamed : w));
+      .map((w) => changed.get(w.name) ?? w);
     try {
       this.writeDisk();
     } catch (error) {
@@ -265,7 +315,7 @@ export class WorkspaceRegistry {
       this.liveSessions.delete(w.name);
     }
     // Renamed first: the session keeps a workspace all the time.
-    this.emitter.emit("workspace.renamed", renamed);
+    for (const w of changed.values()) this.emitter.emit("workspace.renamed", w);
     for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
     return renamed;
   }
@@ -274,10 +324,6 @@ export class WorkspaceRegistry {
    * Follow the sessions that got another name without this registry: in tmux
    * itself, or by a rename that tmux finished after we stopped waiting. An id
    * stays with its session, so another session with the old name isn't taken.
-   *
-   * When a session gets the name of one that ended, the workspace of the ended
-   * one goes. With two workspaces the session can't be opened, and the next
-   * start of the daemon would drop that workspace anyway.
    *
    * `before` is `sessionNames()` from before tmux was asked: a workspace that
    * was renamed since then is newer than the list.
@@ -288,35 +334,17 @@ export class WorkspaceRegistry {
   ): void {
     const names = new Map(listed.map((session) => [session.liveSessionId, session.sessionName]));
     const settled = this.workspaces.filter((w) => before.get(w.name) === w.sessionName);
-    const moved = new Set<string>();
-    for (const { name, sessionName } of settled) {
+    for (const { name } of settled) {
       // A discovered workspace isn't kept: the list makes one for the new name.
       if (this.volatileNames.has(name)) continue;
       const now = names.get(this.liveSessions.get(name) ?? "");
-      if (now === undefined || now === sessionName) continue;
-      this.renameSession(name, now);
-      moved.add(name);
+      if (now !== undefined) this.renameSession(name, now);
     }
     const ids = new Map(listed.map((session) => [session.sessionName, session.liveSessionId]));
-    const known = new Map(this.liveSessions);
     for (const { name } of settled) {
-      const sessionName = this.get(name)?.sessionName;
-      if (sessionName === undefined) continue;
-      const id = ids.get(sessionName);
-      // Its session ended. The id stays: it tells this session from a later one.
-      if (id === undefined) continue;
-      const own = known.get(name);
-      const ended =
-        own !== id &&
-        this.workspaces.some(
-          (w) =>
-            w.sessionName === sessionName &&
-            known.get(w.name) === id &&
-            // Without an id of its own it may be a second workspace for this session.
-            (own !== undefined || moved.has(w.name)),
-        );
-      if (ended) this.remove(name);
-      else this.liveSessions.set(name, id);
+      const id = ids.get(this.get(name)?.sessionName ?? "");
+      // Without one its session ended. The id stays: another session is not that one.
+      if (id !== undefined) this.liveSessions.set(name, id);
     }
   }
 
@@ -454,11 +482,7 @@ export function readWorkspaceRegistrySessionInventory(
   runTmux: (args: readonly string[]) => string,
 ): WorkspaceRegistrySessionInventory {
   try {
-    const raw = runTmux(["list-sessions", "-F", "#{session_name}"]);
-    return {
-      status: "authoritative",
-      sessions: raw.split("\n").filter(Boolean),
-    };
+    return sessionInventory(runTmux(["list-sessions", "-F", INVENTORY_FORMAT]));
   } catch (error) {
     return workspaceRegistryInventoryFailure(error);
   }
@@ -468,16 +492,13 @@ export function listTmuxSessionsForWorkspaceRegistry(
   run: WorkspaceRegistryExecFileSync,
 ): WorkspaceRegistrySessionInventory {
   try {
-    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", "#{session_name}"]), {
+    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", INVENTORY_FORMAT]), {
       env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS,
     });
-    return {
-      status: "authoritative",
-      sessions: raw.split("\n").filter(Boolean),
-    };
+    return sessionInventory(raw);
   } catch (error) {
     return workspaceRegistryInventoryFailure(error);
   }
