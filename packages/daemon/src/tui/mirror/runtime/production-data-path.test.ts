@@ -547,6 +547,26 @@ describe("production OpenTUI v2 data path", () => {
     expect(productionGraph.sourceByFile.get(terminalLossPath)).not.toMatch(
       /\b(?:createWorkspaceClient|createTerminalFastLane|createOpenTuiSessionOwner|openSshDaemonTransport|requestAuthority|sendInput|setInterval|fetch)\s*\(|WebSocket|^import /mu,
     );
+    // runtime-namespace takes tmux's text rules from tmux-command-line, which
+    // brings its word quoting along. Text in, text out: from the package that
+    // starts tmux they take two pure helpers, and nothing else.
+    const tmuxTextRules = ["tmux-command-line", "tmux-word"].map(
+      (name) => `packages/daemon/src/lib/${name}.ts`,
+    );
+    for (const path of tmuxTextRules) {
+      expect(authorityDataPathFiles).toContain(path);
+      expect(productionGraph.sourceByFile.get(path)).not.toMatch(
+        /node:|\b(?:process|fetch|spawn|execFile|execFileSync|runTmux|setInterval|setTimeout|createWorkspaceClient|createTerminalFastLane)\b/u,
+      );
+    }
+    expect(
+      tmuxTextRules.flatMap(
+        (path) => productionGraph.sourceByFile.get(path)?.match(/^import .*$/gmu) ?? [],
+      ),
+    ).toEqual([
+      'import { separatesCommands, tmuxArguments } from "@tmux-ide/tmux-bridge";',
+      'import { quotedTmuxWord } from "./tmux-word.ts";',
+    ]);
     expect(authorityDataPathFiles.length).toBeLessThanOrEqual(
       154 +
         1 + // terminalLossPath
@@ -558,7 +578,8 @@ describe("production OpenTUI v2 data path", () => {
         teamPresentationHelpers.length +
         remoteCommandHelpers.length +
         selectionRecoveryHelpers.length +
-        rendererProbeHelpers.length,
+        rendererProbeHelpers.length +
+        tmuxTextRules.length,
     );
   });
 });
