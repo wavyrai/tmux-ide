@@ -103,7 +103,7 @@ impl SnapshotView {
     ) -> bool {
         if self.browser_state.surface != browser::Surface::Home
             || self.picker.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
             || event.keystroke.modifiers.platform
             || event.keystroke.modifiers.control

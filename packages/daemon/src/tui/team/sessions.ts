@@ -1,4 +1,4 @@
-import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
+import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../../lib/runtime-namespace.ts";
 /**
  * Data layer for the team TUI.
  *
@@ -20,6 +20,8 @@ import { readPaneSnapshot } from "../detect/snapshot.ts";
 
 export interface TeamSession {
   name: string;
+  /** `session_id`, for example `$3`. {@link listTeamSessions} always has it. */
+  id?: string;
   attached: boolean;
   windows: number;
   panes: number;
@@ -238,6 +240,7 @@ export function isListableSession(name: string): boolean {
 function tmux(args: string[]): string {
   try {
     return execFileSync("tmux", runtimeTmuxArgs(args), {
+      env: runtimeTmuxEnvironment(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
@@ -282,7 +285,7 @@ export function listTeamSessions(
   const raw = tmux([
     "list-sessions",
     "-F",
-    "#{session_name}\t#{session_attached}\t#{session_windows}",
+    "#{session_name}\t#{session_attached}\t#{session_windows}\t#{session_id}",
   ]);
   if (!raw) return [];
 
@@ -297,7 +300,7 @@ export function listTeamSessions(
     .filter(Boolean)
     .filter((line) => isListableSession(line.split("\t")[0] ?? ""))
     .map((line) => {
-      const [name = "", attached = "", windows = "0"] = line.split("\t");
+      const [name = "", attached = "", windows = "0", id] = line.split("\t");
       // Sidebar panes are chrome, not agents — drop them before any rollup so
       // they never pollute the session status, pane count, or window list.
       const panes = excludeSidebarPanes(panesBySession.get(name) ?? []);
@@ -375,6 +378,7 @@ export function listTeamSessions(
 
       return {
         name,
+        id,
         attached: attached === "1",
         windows: Number(windows) || 0,
         panes: panes.length,

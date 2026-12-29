@@ -36,7 +36,7 @@ import {
   readFileSync,
   writeSync,
 } from "node:fs";
-import { runTmux } from "@tmux-ide/tmux-bridge";
+import { runTmux, tmuxTextArgument } from "@tmux-ide/tmux-bridge";
 import { appConfigPath, parseAppConfig, type NotificationSound } from "../../lib/app-config.ts";
 import { APP_HOST_SESSION } from "../mirror/hosted.ts";
 import { tmuxPassthrough } from "../mirror/selection.ts";
@@ -578,13 +578,13 @@ export const APP_JUMP_OPTION = "@tmux_ide_app_jump";
  * {@link ../mirror/hosted.ts hostSetupArgvs}), so the stamp uses the plain name.
  */
 export function notifierExecuteCommand(session: string): string {
-  const target = shellSingleQuote(session);
+  const target = shellSingleQuote(tmuxTextArgument(session));
   const host = shellSingleQuote(`=${APP_HOST_SESSION}`);
   return (
     `if tmux has-session -t ${host} 2>/dev/null; then ` +
     `tmux set-option -t ${shellSingleQuote(APP_HOST_SESSION)} ${APP_JUMP_OPTION} ${target}; ` +
     `tmux switch-client -t ${host}; ` +
-    `else tmux switch-client -t ${target}; fi`
+    `else tmux switch-client -t ${shellSingleQuote(`=${session}:`)}; fi`
   );
 }
 

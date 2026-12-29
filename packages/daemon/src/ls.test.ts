@@ -1,10 +1,13 @@
-import { describe, it, beforeEach, afterEach, expect } from "bun:test";
+import { describe, it, beforeEach, afterEach, expect } from "vitest";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { useOwnStateHome } from "../test-support/own-state-home.ts";
+
+useOwnStateHome();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const cli = join(__dirname, "..", "bin", "cli.js");
+const cli = join(__dirname, "..", "..", "..", "bin", "cli.js");
 
 // ls.js uses execSync directly (not our tmux.js layer), so we test via CLI
 // to avoid needing to mock execSync at the module level.

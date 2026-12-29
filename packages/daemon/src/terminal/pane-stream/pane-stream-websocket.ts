@@ -47,6 +47,7 @@ import type {
   TerminalDeliveryResumeCursor,
 } from "../session-runtime/terminal-delivery-hub.ts";
 import { z } from "zod";
+import type { DeviceGrant } from "../../command-center/device-access.ts";
 import { logger } from "../../lib/log.ts";
 import type { TmuxServerOwnerRetirement } from "../../lib/tmux-server-owners.ts";
 import {
@@ -121,6 +122,7 @@ import {
 import type { DirectTerminalSocket } from "../attachments/direct-websocket.ts";
 import type { SessionRuntimeObservability } from "../session-runtime/runtime-observability.ts";
 import {
+  type SessionDropCause,
   SessionRuntimeControllerLeaseError,
   SessionRuntimeInputLifetimeEndedError,
 } from "../session-runtime/registry.ts";
@@ -196,6 +198,7 @@ export function paneStreamCloseForRetirement(
 export const PANE_STREAM_MAX_REDEMPTION_MS = 1_000;
 
 const WS_OPEN = 1;
+const SESSION_DROPPED_GRACE_MS = 100;
 const CANONICAL_KEY_INPUT_FRAME_PREFIX = Buffer.from('{"kind":"key",', "utf8");
 const CANONICAL_TEXT_INPUT_FRAME_PREFIX = Buffer.from('{"kind":"text",', "utf8");
 const SEMANTIC_BACKEND_REFUSALS = new Set([
@@ -357,6 +360,8 @@ export interface PaneStreamIssueContext {
   readonly rendererOrigin: string;
   /** Stable identity injected by the trusted host boundary, never renderer JSON. */
   readonly hostClientId?: string;
+  /** The device this stream is for. The issue route has checked its rights. */
+  readonly device?: DeviceGrant;
 }
 
 export interface PaneStreamDescriptor {
@@ -465,6 +470,7 @@ export interface SessionRuntimePaneStreamTransportBinding {
   authoritySnapshot?(): SessionRuntimeAuthoritySnapshot;
   activateLegacyAuthority?(geometry: boolean): SessionRuntimeAuthoritySnapshot;
   onAuthoritySnapshot?(listener: (snapshot: SessionRuntimeAuthoritySnapshot) => void): () => void;
+  onSessionDropped?(listener: (cause: SessionDropCause) => void): () => void;
   updatePresence?(state: SessionRuntimePresenceState): SessionRuntimeAuthoritySnapshot;
   noteActivity?(activity: SessionRuntimeActivityKind): SessionRuntimeAuthoritySnapshot;
   requestAuthority?(authority: SessionRuntimeAuthorityKind): SessionRuntimeAuthorityLease | null;
@@ -534,6 +540,9 @@ interface PendingTicket {
   readonly origin: string;
   readonly ticketDigest: Buffer;
   readonly descriptor: PaneStreamLeaseDescriptor;
+  /** The device that asked, or null for the owner. Only the same grant may redeem. */
+  readonly device: DeviceGrant | null;
+  releaseDevice: (() => void) | null;
   cancelExpiry: (() => void) | null;
 }
 
@@ -647,6 +656,7 @@ export class PaneStreamAdmissionCoordinator {
   readonly #preAuth = new Set<PreAuthAdmission>();
   readonly #live = new Set<PaneStreamLiveConnection>();
   readonly #retiringReleases = new Set<Promise<void>>();
+  readonly #deviceHolds = new WeakMap<PaneStreamLiveConnection, () => void>();
   #clientCounter = 0;
   #operationTail: Promise<void> = Promise.resolve();
   #shuttingDown = false;
@@ -728,6 +738,7 @@ export class PaneStreamAdmissionCoordinator {
       if (origin === null) {
         throw new PaneStreamAdmissionError("invalid-origin", "Renderer Origin is invalid.");
       }
+      const device = context.device ?? null;
       const requestId = z.uuid().parse(context.requestId);
       const projectIdentity = BindingIdSchemaZ.parse(context.projectIdentity);
       if (this.#pending.size >= this.#maxPending) {
@@ -826,6 +837,7 @@ export class PaneStreamAdmissionCoordinator {
         TicketPattern.test(ticket) &&
         z.uuid().safeParse(descriptor.leaseId).success &&
         descriptor.requestId === requestId &&
+        device?.ended !== true &&
         (this.#mirror.describeSessionAuthority === undefined ||
           descriptor.runtimeSessionId === runtimeSessionId) &&
         descriptor.status === "awaiting-redemption" &&
@@ -857,6 +869,8 @@ export class PaneStreamAdmissionCoordinator {
         origin,
         ticketDigest,
         descriptor: structuredClone(descriptor),
+        device,
+        releaseDevice: null,
         cancelExpiry: null,
       };
       pending.cancelExpiry = this.#schedule(
@@ -866,6 +880,10 @@ export class PaneStreamAdmissionCoordinator {
         Math.max(1, descriptor.expiresAt - this.#now()),
       );
       this.#pending.set(pending.leaseId, pending);
+      if (device)
+        pending.releaseDevice = device.hold(() => {
+          void this.#exclusive(() => this.#retirePending(pending));
+        });
       if (trace)
         this.#observability!.recordSpan(
           "transport",
@@ -892,6 +910,7 @@ export class PaneStreamAdmissionCoordinator {
     readonly protocols: readonly string[];
     readonly origin: string | null | undefined;
     readonly hostClientId?: string | undefined;
+    readonly device?: DeviceGrant | null;
     readonly requestId?: string | undefined;
   }): PaneStreamUpgradeDecision {
     if (this.#shuttingDown) {
@@ -907,6 +926,7 @@ export class PaneStreamAdmissionCoordinator {
     if (origin === null) {
       return { accepted: false, code: "invalid-origin", httpStatus: 403 };
     }
+    const device = input.device ?? null;
     const hostClientId = input.hostClientId
       ? BindingIdSchemaZ.safeParse(input.hostClientId).data
       : undefined;
@@ -921,6 +941,7 @@ export class PaneStreamAdmissionCoordinator {
       ![...this.#pending.values()].some(
         (pending) =>
           pending.origin === origin &&
+          pending.device === device &&
           (!requestId || pending.requestId === requestId) &&
           (!hostClientId || pending.descriptor.hostClientId === hostClientId),
       )
@@ -948,6 +969,7 @@ export class PaneStreamAdmissionCoordinator {
     const admission = new PreAuthAdmission({
       origin,
       hostClientId: hostClientId ?? null,
+      device,
       timeoutMs: this.#redemptionTimeoutMs,
       schedule: this.#schedule,
       onRelease: (released) => this.#preAuth.delete(released),
@@ -1027,6 +1049,8 @@ export class PaneStreamAdmissionCoordinator {
       if (
         !pending ||
         pending.origin !== admission.origin ||
+        pending.device !== admission.device ||
+        pending.device?.ended === true ||
         (admission.hostClientId !== null &&
           pending.descriptor.hostClientId !== admission.hostClientId) ||
         pending.requestId !== frame.requestId
@@ -1089,8 +1113,9 @@ export class PaneStreamAdmissionCoordinator {
         let live: PaneStreamLiveConnection;
         try {
           live = new PaneStreamLiveConnection({
-            nativeSurfaces: this.#nativeSurfaces,
-            localImages: this.#localImages,
+            // Shared memory and image files of this Mac: nothing a device can use.
+            nativeSurfaces: pending.device ? undefined : this.#nativeSurfaces,
+            localImages: pending.device ? undefined : this.#localImages,
             clientId: `psc-${this.#clientCounter}`,
             socket,
             descriptor: structuredClone(descriptor),
@@ -1128,6 +1153,12 @@ export class PaneStreamAdmissionCoordinator {
         }
         this.#live.add(live);
         admission.promote();
+        // Closes when the device's rights end. Kept until the connection retires.
+        if (pending.device)
+          this.#deviceHolds.set(
+            live,
+            pending.device.hold(() => live.close(1008, "device-access-ended")),
+          );
         live.start();
         return live;
       } catch (error) {
@@ -1142,6 +1173,8 @@ export class PaneStreamAdmissionCoordinator {
     this.#pending.delete(pending.leaseId);
     pending.cancelExpiry?.();
     pending.cancelExpiry = null;
+    pending.releaseDevice?.();
+    pending.releaseDevice = null;
     pending.ticketDigest.fill(0);
   }
 
@@ -1166,6 +1199,7 @@ export class PaneStreamAdmissionCoordinator {
 
   #trackRetiringRelease(connection: PaneStreamLiveConnection): void {
     this.#live.delete(connection);
+    this.#deviceHolds.get(connection)?.();
     const release = connection.waitForRelease();
     this.#retiringReleases.add(release);
     void release.then(
@@ -1187,6 +1221,7 @@ export class PaneStreamAdmissionCoordinator {
 interface PreAuthAdmissionOptions {
   readonly origin: string;
   readonly hostClientId: string | null;
+  readonly device: DeviceGrant | null;
   readonly timeoutMs: number;
   readonly schedule: (callback: () => void, delayMs: number) => () => void;
   readonly onRelease: (admission: PreAuthAdmission) => void;
@@ -1200,6 +1235,7 @@ interface PreAuthAdmissionOptions {
 class PreAuthAdmission implements PaneStreamPreAuthAdmission {
   readonly origin: string;
   readonly hostClientId: string | null;
+  readonly device: DeviceGrant | null;
   readonly #onRelease: PreAuthAdmissionOptions["onRelease"];
   readonly #onRedeem: PreAuthAdmissionOptions["onRedeem"];
   readonly #cancelDeadline: () => void;
@@ -1211,6 +1247,7 @@ class PreAuthAdmission implements PaneStreamPreAuthAdmission {
   constructor(options: PreAuthAdmissionOptions) {
     this.origin = options.origin;
     this.hostClientId = options.hostClientId;
+    this.device = options.device;
     this.#onRelease = options.onRelease;
     this.#onRedeem = options.onRedeem;
     this.#cancelDeadline = options.schedule(
@@ -1220,7 +1257,7 @@ class PreAuthAdmission implements PaneStreamPreAuthAdmission {
   }
 
   isOpen(): boolean {
-    return this.#open && !this.#promoted;
+    return this.#open && !this.#promoted && this.device?.ended !== true;
   }
 
   bind(socket: DirectTerminalSocket): void {
@@ -1573,6 +1610,9 @@ export class PaneStreamLiveConnection {
   #heldInput: boolean | null = null;
   #releasePromise: Promise<unknown> | null = null;
   #stopAuthoritySnapshots: (() => void) | null = null;
+  #stopSessionDropped: (() => void) | null = null;
+  #sessionRenamed = false;
+  #unansweredIntents = 0;
   #sharedClockOriginMicros: number | null = null;
   #diagnosticFirstSeedObserved = false;
   readonly #diagnosticLifecycleStages: Set<string> | null;
@@ -1759,8 +1799,26 @@ export class PaneStreamLiveConnection {
       this.#sessionRuntimeBinding?.onAuthoritySnapshot?.((snapshot) =>
         this.#usesExplicitAuthority ? this.#sendAuthoritySnapshot(snapshot) : undefined,
       ) ?? null;
+    // Also a quiet stream must let go of a dropped session (#1170). On a plain
+    // stream the panes of a closed session end it first, and say why.
+    this.#stopSessionDropped =
+      this.#sessionRuntimeBinding?.onSessionDropped?.((cause) => {
+        if (cause === "renamed") {
+          this.#sessionRenamed = true;
+          return this.#endRenamedSession();
+        }
+        this.#stopSessionDropped = this.#schedule(
+          () => this.#fail("session-dropped"),
+          SESSION_DROPPED_GRACE_MS,
+        );
+      }) ?? null;
     if (!this.#descriptor.terminalDelivery) this.#observeSurfaceDemand(this.#descriptor.panes);
-    void this.#subscribeAll();
+    this.#inBackground(this.#subscribeAll());
+  }
+
+  /** The rename itself may have come over this stream: answer first, then close. */
+  #endRenamedSession(): void {
+    if (this.#sessionRenamed && this.#unansweredIntents === 0) this.#fail("session-renamed");
   }
 
   /**
@@ -1835,6 +1893,8 @@ export class PaneStreamLiveConnection {
     this.#socket.off("error", this.#onSocketClose);
     this.#stopAuthoritySnapshots?.();
     this.#stopAuthoritySnapshots = null;
+    this.#stopSessionDropped?.();
+    this.#stopSessionDropped = null;
     const closures: Promise<unknown>[] = [];
     this.#localLeases.clear();
     if (this.#localImages)
@@ -2209,11 +2269,11 @@ export class PaneStreamLiveConnection {
         const fault = this.#openFault(error, 0);
         if (!fault) continue;
         this.#sendPaneFault(channel, fault);
-        void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+        this.#inBackground(this.#reopenPane(binding, offer, channel, fault.retryInMs));
       }
     else if (deferrable)
       for (const { channel, error } of deferred)
-        void this.#deferPane(binding, offer, channel, error);
+        this.#inBackground(this.#deferPane(binding, offer, channel, error));
     this.#closeIfAllPanesGone();
   }
 
@@ -2393,7 +2453,8 @@ export class PaneStreamLiveConnection {
       channel.reopening = false;
       const again = channel.reopenAgainInMs;
       channel.reopenAgainInMs = undefined;
-      if (again !== undefined && !gone()) void this.#reopenPane(binding, offer, channel, again);
+      if (again !== undefined && !gone())
+        this.#inBackground(this.#reopenPane(binding, offer, channel, again));
     }
   }
 
@@ -2432,7 +2493,7 @@ export class PaneStreamLiveConnection {
     this.#sendPaneFault(channel, { reason, retryInMs });
     const binding = this.#sessionRuntimeBinding;
     const offer = this.#descriptor.terminalDelivery;
-    if (binding && offer) void this.#reopenPane(binding, offer, channel, retryInMs);
+    if (binding && offer) this.#inBackground(this.#reopenPane(binding, offer, channel, retryInMs));
   }
 
   /** Open one pane's delivery; its messages wait until the pane is announced. */
@@ -2886,7 +2947,7 @@ export class PaneStreamLiveConnection {
         channel.graphicsQueue.length < GRAPHICS_MAX_QUEUED_DIGESTS
       )
         channel.graphicsQueue.push(digest);
-    if (!channel.graphicsSending) void this.#drainGraphics(channel);
+    if (!channel.graphicsSending) this.#inBackground(this.#drainGraphics(channel));
   }
 
   /**
@@ -3217,7 +3278,7 @@ export class PaneStreamLiveConnection {
     if ((!frames || windowChanged) && this.#topologyInPlace) {
       // The layout does not fit the pane set this stream knows. With
       // capability 119 that is a change to follow, not a reason to close.
-      void this.#reconcileTopology(snapshot);
+      this.#inBackground(this.#reconcileTopology(snapshot));
       return;
     }
     const frame =
@@ -3499,7 +3560,7 @@ export class PaneStreamLiveConnection {
         const fault = this.#openFault(error, 0);
         if (!fault) continue;
         this.#sendPaneFault(channel, fault);
-        void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+        this.#inBackground(this.#reopenPane(binding, offer, channel, fault.retryInMs));
       }
     return "applied";
   }
@@ -3788,10 +3849,24 @@ export class PaneStreamLiveConnection {
 
   // ── Client frames ─────────────────────────────────────────────────────────
 
+  /** Thrown further, an error here would end the daemon with everyone's streams (#1170). */
   readonly #onMessage = (
     data: string | Buffer | ArrayBuffer | readonly Buffer[],
     isBinary: boolean,
   ): void => {
+    try {
+      this.#acceptMessage(data, isBinary);
+    } catch (error) {
+      this.#fail("message-failed", error);
+    }
+  };
+
+  /** Work nobody waits for: its failure ends this stream and nothing else. */
+  #inBackground(work: Promise<void>): void {
+    work.catch((error: unknown) => this.#fail("background-work-failed", error));
+  }
+
+  #acceptMessage(data: string | Buffer | ArrayBuffer | readonly Buffer[], isBinary: boolean): void {
     if (this.#closed) return;
     let callbackAtSharedMicros: number | null = null;
     let ingressAtSharedMicros: number | null = null;
@@ -4252,7 +4327,7 @@ export class PaneStreamLiveConnection {
       ingressAtSharedMicros,
       frame.expectedLifetime,
     );
-  };
+  }
 
   #acceptAuthorityGeneration(generation: string): boolean {
     if (!this.#sessionRuntimeBinding || generation !== this.#sessionRuntimeBinding.generation) {
@@ -4348,6 +4423,7 @@ export class PaneStreamLiveConnection {
     }
     if (!this.#prepareInputAuthority(false)) return;
     // Normalize synchronous admission refusals into the same rejected ACK path.
+    this.#unansweredIntents += 1;
     void (async () => this.#sessionRuntimeBinding!.submitIntent(operationId, intent))()
       .then((result) => {
         this.#sendFrame(null, {
@@ -4388,6 +4464,10 @@ export class PaneStreamLiveConnection {
                   "Semantic intent failed",
           },
         });
+      })
+      .finally(() => {
+        this.#unansweredIntents -= 1;
+        this.#endRenamedSession();
       });
   }
 
@@ -4687,7 +4767,7 @@ export class PaneStreamLiveConnection {
     )
       return false;
     this.#ownershipHeld.unshift(run);
-    if (!this.#ownershipDraining) void this.#drainWindowOwnership();
+    if (!this.#ownershipDraining) this.#inBackground(this.#drainWindowOwnership());
     return true;
   }
 
@@ -4698,7 +4778,7 @@ export class PaneStreamLiveConnection {
       return;
     }
     this.#ownershipHeld.push(run);
-    if (!this.#ownershipDraining) void this.#drainWindowOwnership();
+    if (!this.#ownershipDraining) this.#inBackground(this.#drainWindowOwnership());
   }
 
   async #drainWindowOwnership(): Promise<void> {

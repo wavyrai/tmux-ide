@@ -24,6 +24,7 @@ pub(crate) mod permission;
 #[cfg(feature = "chat-playground")]
 pub(crate) mod playground;
 mod rows;
+mod saving;
 mod steps;
 mod style;
 #[cfg(test)]

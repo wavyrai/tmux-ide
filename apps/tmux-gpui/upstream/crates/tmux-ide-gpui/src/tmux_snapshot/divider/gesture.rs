@@ -320,7 +320,7 @@ impl SnapshotView {
             && self.browser_request == self.browser_state.request
             && self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.selection.is_none();
         if self
             .resize_gesture

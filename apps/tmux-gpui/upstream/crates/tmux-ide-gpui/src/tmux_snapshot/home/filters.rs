@@ -3,6 +3,7 @@
 //! table's selection (#684, #705). Home has no agent list of its own any more
 //! (#705, Option A): agents show on their sessions' rows.
 use super::*;
+use crate::tmux_snapshot::session_edit::Place;
 
 pub(in crate::tmux_snapshot) struct Controls {
     pub(super) actions: [FocusHandle; 5],
@@ -80,7 +81,7 @@ impl SnapshotView {
         if self.browser_state.surface != browser::Surface::Home
             || self.browser_state.home_agents.is_none()
             || self.picker.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
             || key.modifiers.platform
             || key.modifiers.control
@@ -104,6 +105,32 @@ impl SnapshotView {
         window.prevent_default();
         true
     }
+    /// Shift-F10, the context-menu key: the menu of the table's row (#1156).
+    fn home_session_menu_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(controls) =
+            (self.home_filter.as_ref()).filter(|c| c.fleet_table.is_focused(window))
+        else {
+            return false;
+        };
+        let waiting = waiting_sessions(&self.browser_state, controls.waiting_only);
+        let fleet = self.browser_state.fleet.as_ref();
+        let current = fleet_nav::reconcile(&controls.fleet_view, fleet);
+        let cursor = controls.table_cursor.as_ref();
+        let row = fleet_nav::step_row(&current, waiting.as_ref(), fleet, cursor, "");
+        if !event.is_held
+            && let Some((_, session)) = row
+        {
+            self.open_session_menu(&session, Place::Home, None, cx);
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+        true
+    }
     /// `[` and `]` anywhere on Home move the left list's selection, as do the
     /// arrows, Home and End while the list has focus; there → or Enter moves
     /// into the session table and Esc leaves the list. In the table the same
@@ -119,14 +146,16 @@ impl SnapshotView {
         if self.browser_state.surface != browser::Surface::Home
             || self.browser_state.fleet.is_none()
             || self.picker.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
             || key.modifiers.platform
             || key.modifiers.control
             || key.modifiers.alt
-            || key.modifiers.shift
         {
             return false;
+        }
+        if key.modifiers.shift {
+            return key.key == "f10" && self.home_session_menu_key(event, window, cx);
         }
         self.prepare_home_filter(cx);
         let Some(controls) = &mut self.home_filter else {

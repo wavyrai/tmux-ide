@@ -297,6 +297,28 @@ export async function resolveCanonicalDaemonEndpoint(
   });
 }
 
+/**
+ * Tell a running daemon that a project's config changed, so that open apps look
+ * again. It never starts a daemon, and a failure doesn't matter: the change is
+ * already in the file.
+ */
+export async function reportConfigChanged(sessionName: string): Promise<void> {
+  try {
+    const daemon = await resolveCanonicalDaemonEndpoint({ autostart: false });
+    if (!daemon) return;
+    await deps.fetch(
+      `${daemon.baseUrl}/api/project/${encodeURIComponent(sessionName)}/config-changed`,
+      {
+        method: "POST",
+        headers: daemon.ownerToken ? { Authorization: `Bearer ${daemon.ownerToken}` } : {},
+        signal: timeoutSignal(2_000),
+      },
+    );
+  } catch {
+    // An app that is open shows the change when it reads the config again.
+  }
+}
+
 /** `fetch`, replaceable in tests through {@link __setCliActionBridgeDepsForTests}. */
 export function cliBridgeFetch(): typeof fetch {
   return deps.fetch;

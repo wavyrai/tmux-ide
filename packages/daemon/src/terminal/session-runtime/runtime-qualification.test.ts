@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -58,6 +59,7 @@ function rig(
       : {}),
     semanticMutations: {
       captureInteractionContext: testInteractionContext,
+      ...testSessionKeys,
       resolveSession: () => "zz-sim",
       execute: (operationId, intent) => {
         const base = {

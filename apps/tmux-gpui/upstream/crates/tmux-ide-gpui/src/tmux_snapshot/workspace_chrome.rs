@@ -83,7 +83,7 @@ impl SnapshotView {
             .on_click(cx.listener(move |view, _, _, cx| {
                 if view.browser_request == request
                     && view.picker.is_none()
-                    && view.new_session.is_none()
+                    && view.session_edit.is_none()
                     && view.pane_actions.is_none()
                     && view.marked.is_empty()
                 {
@@ -121,7 +121,7 @@ impl SnapshotView {
             .on_click(cx.listener(move |view, _, window, cx| {
                 if view.browser_request == request
                     && view.picker.is_none()
-                    && view.new_session.is_none()
+                    && view.session_edit.is_none()
                     && view.pane_actions.is_none()
                 {
                     view.open_picker(window, cx);
@@ -146,8 +146,10 @@ impl SnapshotView {
             )
             .debug_selector(|| "application-new-session".into())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.open_local_session(request, window, cx);
+            .on_click(cx.listener(move |view, click, window, cx| {
+                if super::new_session::first_press(click) {
+                    view.open_local_session(request, window, cx);
+                }
             }));
         let cluster = div()
             .debug_selector(|| "sidebar-top-row".into())

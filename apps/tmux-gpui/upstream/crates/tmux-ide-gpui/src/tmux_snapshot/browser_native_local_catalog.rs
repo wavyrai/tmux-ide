@@ -1,6 +1,6 @@
-//! Native Home catalog and one-shot creation. Only catalog tokens select scopes.
+//! Native Home catalog. Only catalog tokens select scopes.
 use super::*;
-use herdr_client::tmux_daemon::{CreatedSession, Session};
+use herdr_client::tmux_daemon::Session;
 impl Local {
     pub(super) fn receive_catalog(
         &mut self,
@@ -38,6 +38,8 @@ impl Local {
         }
         self.local_creation.server_online();
         self.created_listed(&snapshot.sessions);
+        self.new_session_listed(&snapshot.sessions);
+        self.sessions.tmux_names.clear();
         self.state.local_session_create = None;
         for group in snapshot.sessions {
             for session in group.sessions {
@@ -49,6 +51,7 @@ impl Local {
                     .map(|(id, _)| id.clone())
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                 self.catalog_session(&id, &group.scope, &session)?;
+                let label = session.plain_name().to_owned();
                 self.targets.insert(
                     id.clone(),
                     Target {
@@ -58,7 +61,7 @@ impl Local {
                 );
                 self.state.sessions.push(Choice {
                     id,
-                    label: session.session_name,
+                    label,
                     pane_count: Some(u64::from(session.pane_count)),
                     largest_window: session.largest_window_pane_count.map(u64::from),
                     window_id: None,
@@ -169,6 +172,10 @@ impl Local {
         scope: &ServerScope,
         session: &Session,
     ) -> Result<(), Error> {
+        self.sessions.tmux_names.insert(
+            session.live_session_id.clone(),
+            session.session_name.clone(),
+        );
         let identity = self
             .catalog_identity
             .as_ref()
@@ -193,7 +200,7 @@ impl Local {
             favorite_action: None,
             active: false,
             id: stable_key,
-            name: session.session_name.clone(),
+            name: session.plain_name().to_owned(),
             pane_count: u64::from(session.pane_count),
             window_count: session.window_count.map(u64::from),
             largest_window: session.largest_window_pane_count.map(u64::from),
@@ -208,14 +215,6 @@ impl Local {
         Ok(())
     }
     pub(super) fn select_server(&mut self, request: u64, selection: String) -> Result<(), Error> {
-        if !self.background_fleet.allows_current()
-            || request <= self.state.request
-            || !self.foreground
-            || (self.state.surface == Surface::Home && self.state.home_phase != HomePhase::Live)
-            || self.stage.is_some()
-        {
-            return Ok(());
-        }
         let Some(server) = self
             .state
             .fleet
@@ -223,7 +222,7 @@ impl Local {
             .and_then(|fleet| fleet.server(&selection))
             .cloned()
         else {
-            return Ok(());
+            return self.selection_refused(request);
         };
         if self.state.surface == Surface::Workspace {
             // The top-bar creation action uses the already published server capability.
@@ -254,115 +253,6 @@ impl Local {
         });
         self.creation_status();
         self.publish()
-    }
-    pub(super) fn creation_status(&mut self) {
-        let revision = self
-            .state
-            .create_session
-            .as_ref()
-            .map_or(0, |s| s.revision + 1);
-        self.state.create_session = self.state.selected_server.as_ref().map(|_| CreateSession {
-            phase: if self.uncertain_create.is_some() {
-                CreatePhase::Failed
-            } else {
-                CreatePhase::Idle
-            },
-            error: self.uncertain_create.map(|id| {
-                format!(
-                    "Creation outcome unconfirmed ({id}); inspect sessions before creating another."
-                )
-            }),
-            revision,
-        });
-        if let Some(id) = self.uncertain_create {
-            self.state.status = format!(
-                "Creation outcome unconfirmed ({id}); inspect sessions before creating another."
-            );
-        }
-    }
-    pub(super) fn create(&mut self, request: u64, name: String) -> Result<(), Error> {
-        if !self.background_fleet.allows_current()
-            || request != self.state.request
-            || self.state.surface != Surface::Home
-            || self.state.home_phase != HomePhase::Live
-            || self.stage.is_some()
-            || self.uncertain_create.is_some()
-            || !self.foreground
-        {
-            return Ok(());
-        }
-        let Some(selected) = self.state.selected_server.as_ref().filter(|selected| {
-            self.state
-                .fleet
-                .as_ref()
-                .is_some_and(|fleet| selected.valid(fleet))
-        }) else {
-            return Ok(());
-        };
-        let scope = ServerScope {
-            server_id: selected.server_id.clone(),
-            generation: selected.generation.clone(),
-        };
-        let revision = self
-            .state
-            .create_session
-            .as_ref()
-            .map_or(0, |s| s.revision + 1);
-        self.state.create_session = Some(CreateSession {
-            phase: CreatePhase::Pending,
-            error: None,
-            revision,
-        });
-        self.state.status = "Creating session".into();
-        self.stage = Some(Stage::Create {
-            scope,
-            operation_id: uuid::Uuid::new_v4(),
-            name,
-        });
-        self.publish()
-    }
-    pub(super) fn creation_failed(
-        &mut self,
-        operation_id: uuid::Uuid,
-        error: herdr_client::tmux_daemon::Error,
-    ) -> Result<(), Error> {
-        if matches!(
-            error,
-            herdr_client::tmux_daemon::Error::ActionUncertain { .. }
-        ) {
-            self.uncertain_create = Some(operation_id);
-        }
-        self.creation_status();
-        if self.uncertain_create.is_none() {
-            self.state.status =
-                "Session creation failed before submission — refresh the catalog".into();
-        }
-        self.publish()
-    }
-    pub(super) fn creation_completed(
-        &mut self,
-        scope: ServerScope,
-        receipt: CreatedSession,
-    ) -> Result<(), Error> {
-        let Some(live) = receipt.live_session_id else {
-            self.uncertain_create = uuid::Uuid::parse_str(&receipt.operation_id).ok();
-            self.creation_status();
-            return self.publish();
-        };
-        self.creation_status();
-        let key = uuid::Uuid::new_v4().to_string();
-        self.targets.insert(key.clone(), Target { scope, live });
-        self.state.sessions.push(Choice {
-            id: key.clone(),
-            label: receipt.display_name,
-            pane_count: Some(1),
-            window_id: None,
-            browser_icon: None,
-            display_name_source: None,
-            window_label: None,
-            largest_window: None,
-        });
-        self.open(self.state.request, key, None)
     }
 }
 

@@ -1,0 +1,67 @@
+---
+title: tmux-ide 2.9.35
+metaTitle: "What's new in 2.9.35"
+description: "Text with several lines reaches a pane exactly as it was sent, and a send to a scrolled-up pane no longer says it worked."
+---
+
+`2.9.35` is a small release for text that tmux-ide sends to a pane: with
+`tmux-ide send`, automation, MCP or a plugin. Typing and pasting were not affected.
+There is no new Mac app; 0.1.28 works with this version.
+
+## Text with several lines
+
+Text with several lines now arrives exactly as it was sent. Until now, indentation after the
+first line was lost, lines that start with `#` disappeared, and a line that ends in a
+backslash was joined to the next one. The answer still said that it worked.
+
+A new pane also gets its command, folder and environment values unchanged when they contain
+line breaks.
+
+## Panes that are scrolled up
+
+A pane that is scrolled up in tmux's copy mode takes no text. Until now, Enter or the whole
+text got lost while the answer was "ok". Now tmux-ide sends nothing and refuses, and the pane
+stays where you were reading. This also covers tmux's other modes and panes with input
+switched off.
+
+`tmux-ide send` says why it refused. Automation, MCP and plugins get the code
+`invalid-target`. Send the text again after the pane has left copy mode.
+
+## Known limits
+
+- Restarting an agent and the explorer and changes widgets also type into panes, and don't
+  check for copy mode yet.
+- Two tmux servers with the same session name: stopping, restarting or typing into a project
+  through the HTTP API, or with the `project.stop` and `project.restart` actions, can reach the
+  wrong tmux server. The session there can then be ended, or get your text. This happens only
+  if the daemon was started with `TMUX_TMPDIR`, `TMUX_IDE_TMUX_SOCKET_PATH` or
+  `TMUX_IDE_TMUX_SOCKET_NAME` set, or from inside a tmux with its own socket
+  (`tmux -L work`). To avoid it, run the daemon as a service, or start it outside tmux without
+  `TMUX_TMPDIR`. If your tmux needs its own socket, don't give sessions on two servers the same
+  name. Earlier versions have this too.
+- If the daemon started before tmux, `tmux-ide action run workspace.open` is refused. Run
+  `tmux-ide daemon restart` once while tmux runs; your sessions keep running.
+- While a pane is scrolled up in the Mac app, choosing another pane doesn't work until you
+  press **Back to live**.
+- Relaunching a pane while it prints a lot can end the whole tmux server, and with it every
+  session on that server. This is a fault in tmux 3.7c, which tmux-ide ships. Stop a program
+  that prints a lot before you relaunch its pane.
+- In a narrow chat pane, the small menu under the agent's name can lie over a new permission
+  request, and Cmd+Return can still allow that request. Close the menu before you answer.
+- Don't run `tmux-ide servers upgrade` on a server that runs tmux 3.8 or newer. It ends that
+  server and then brings back only the first window of each session. A complete snapshot stays
+  in `~/.tmux-ide/upgrades`. On any version, a tmux setting such as `destroy-unattached on`
+  can make it lose every session.
+- `tmux-ide servers upgrade` and `tmux-ide restore` bring back at most four panes of a window
+  that had more.
+
+Fixes for these are planned for a later version.
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer, on each machine that runs
+tmux. A running older daemon restarts on 2.9.35 by itself; your tmux sessions
+keep running.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).

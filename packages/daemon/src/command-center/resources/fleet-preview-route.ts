@@ -1,3 +1,4 @@
+import { exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 import type { BackgroundNativeCaptureRequest } from "../../lib/background-native-capture.ts";
 import { nativePaneIdentity } from "../../lib/native-pane-identity.ts";
 import { liveSessionIdForNativeIdentity } from "../../terminal/protocol/live-session-identity.ts";
@@ -66,6 +67,7 @@ export function createFleetPreviewCapture(
     };
     const session = (await readSessions()).find((s) => s.liveSessionId === liveSessionId);
     if (!session) return null;
+    const target = await exactTargetAsync(async (args) => run(args, signal), session.sessionName);
     const readPanes = async () =>
       (
         await run(
@@ -73,7 +75,7 @@ export function createFleetPreviewCapture(
             "list-panes",
             "-s",
             "-t",
-            `=${session.sessionName}`,
+            target,
             "-F",
             "#{pane_id}\t#{window_active}\t#{pane_active}\t#{window_id}\t#{window_index}\t#{pane_birth_id}",
           ],
@@ -90,10 +92,7 @@ export function createFleetPreviewCapture(
     // bounded lanes. Incarnation checks still surround the actual capture.
     const [rows, windowNames] = await Promise.all([
       readPanes(),
-      run(
-        ["list-windows", "-t", `=${session.sessionName}`, "-F", "#{window_id}\t#{window_name}"],
-        signal,
-      ),
+      run(["list-windows", "-t", target, "-F", "#{window_id}\t#{window_name}"], signal),
     ]);
     for (const line of windowNames.split("\n")) {
       const tab = line.indexOf("\t");

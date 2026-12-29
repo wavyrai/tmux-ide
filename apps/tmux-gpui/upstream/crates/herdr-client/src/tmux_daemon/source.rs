@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use super::route::Route;
 use super::{Error, LocalDaemon, owner::Owner};
 use std::{
     path::PathBuf,
@@ -8,6 +10,17 @@ use std::{
     sync::{TryLockError, atomic::Ordering},
     time::{Duration, Instant},
 };
+/// What a machine's daemon lets this app do there. It comes with the machine,
+/// not with the way to it: one kind of way may lead to either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grant {
+    /// Everything this app offers, as on this Mac.
+    Full,
+    /// Look, and change nothing.
+    ReadOnly,
+    /// The daemon hasn't said. Treated as [`Self::ReadOnly`].
+    Unknown,
+}
 #[derive(Clone)]
 pub enum CatalogSource {
     Local(PathBuf),
@@ -103,7 +116,9 @@ struct Used {
 }
 #[cfg(unix)]
 pub struct RemoteSource {
-    target: crate::tmux_ssh::SshTarget,
+    /// The way to the machine. What it is, only `route.rs` knows.
+    way: Route,
+    grant: Grant,
     expected_environment: Option<String>,
     /// Its machine's route; another one once the name leads elsewhere.
     route: std::sync::Mutex<SharedRoute>,
@@ -113,27 +128,71 @@ pub struct RemoteSource {
 }
 impl CatalogSource {
     #[cfg(unix)]
-    pub fn remote(
-        target: crate::tmux_ssh::SshTarget,
+    pub fn remote(way: impl Into<Route>, expected_environment: Option<String>) -> Self {
+        let way = way.into();
+        let grant = way.unasked_grant();
+        Self::granted(way, expected_environment, grant)
+    }
+    /// A saved machine, by the address its record holds. An address this app
+    /// doesn't know is an error, never SSH by default and never this Mac.
+    #[cfg(unix)]
+    pub fn saved(
+        address: &str,
         expected_environment: Option<String>,
+    ) -> Result<Self, crate::tmux_ssh::Error> {
+        Ok(Self::remote(Route::parse(address)?, expected_environment))
+    }
+    /// A machine whose daemon grants this app `grant`.
+    #[cfg(unix)]
+    pub fn granted(
+        way: impl Into<Route>,
+        expected_environment: Option<String>,
+        grant: Grant,
     ) -> Self {
-        let name = target.as_str();
+        let way = way.into();
+        let key = way.key();
         let used = Used {
-            proof: proof::Proof::last(name),
+            proof: proof::Proof::last(&key),
             ..Used::default()
         };
-        let route = shared_route(
-            MachineName::Written(name.to_owned()),
-            expected_environment.as_deref(),
-        );
+        let route = shared_route(MachineName::Written(key), expected_environment.as_deref());
         Self::Remote(Arc::new(RemoteSource {
-            target,
+            way,
+            grant,
             expected_environment,
             route: std::sync::Mutex::new(route),
             used: std::sync::Mutex::new(used),
             opening: std::sync::Mutex::new(None),
             stopped: AtomicBool::new(false),
         }))
+    }
+    /// Whether this is another machine than this Mac. A feature that acts on
+    /// files, ports or windows of "the machine" asks this, never how it is
+    /// reached.
+    pub fn is_remote(&self) -> bool {
+        match self {
+            Self::Local(_) => false,
+            #[cfg(unix)]
+            Self::Remote(_) => true,
+        }
+    }
+    /// Whether this app may change things there. The daemon enforces it; this
+    /// keeps the app from offering what would be refused.
+    pub fn may_change(&self) -> bool {
+        match self {
+            Self::Local(_) => true,
+            #[cfg(unix)]
+            Self::Remote(source) => source.grant == Grant::Full,
+        }
+    }
+    /// The machine as it was written, without the environment it must prove;
+    /// `None` for this Mac. For comparing only: it is no address.
+    pub fn written_machine(&self) -> Option<String> {
+        match self {
+            Self::Local(_) => None,
+            #[cfg(unix)]
+            Self::Remote(source) => Some(source.way.key()),
+        }
     }
     /// Names the machine this source reaches, as it was written: two sources
     /// with the same key share one route. Never contains credentials.
@@ -142,18 +201,21 @@ impl CatalogSource {
             Self::Local(record) => format!("local:{}", record.display()),
             #[cfg(unix)]
             Self::Remote(source) => format!(
-                "ssh:{}|{}",
-                source.target.as_str(),
+                "{}|{}",
+                source.way.key(),
                 source.expected_environment.as_deref().unwrap_or_default()
             ),
         }
     }
-    /// The SSH destination a remote source reaches; `None` for a local record.
+    /// The SSH destination a remote source reaches, for the SSH tests. No app
+    /// build has it: ask [`Self::is_remote`].
+    #[cfg(any(test, feature = "test-route"))]
+    #[doc(hidden)]
     pub fn ssh_target(&self) -> Option<&str> {
         match self {
             Self::Local(_) => None,
             #[cfg(unix)]
-            Self::Remote(source) => Some(source.target.as_str()),
+            Self::Remote(source) => source.way.ssh_target(),
         }
     }
     pub(super) fn discover(&self, cancelled: &Arc<AtomicBool>) -> Result<Owner, Error> {
@@ -172,7 +234,7 @@ impl CatalogSource {
             // Going Home or refreshing also reads ~/.ssh/config again (#1016).
             // The route itself stays: only a name that moved leaves it.
             source.used().asked += 1;
-            crate::tmux_ssh::ask_again(Some(&source.target));
+            source.way.ask_again();
         }
         #[cfg(unix)]
         if let (Self::Remote(source), Some(Owner::Remote(current))) = (self, current)
@@ -217,9 +279,7 @@ impl CatalogSource {
         match self {
             Self::Local(_) => false,
             #[cfg(unix)]
-            Self::Remote(source) => {
-                (source.used().proof).accept(source.target.as_str(), environment)
-            }
+            Self::Remote(source) => (source.used().proof).accept(&source.way.key(), environment),
         }
     }
     /// The machine this source takes, once one answered; for tests.
@@ -239,7 +299,7 @@ impl CatalogSource {
             Self::Local(_) => false,
             #[cfg(unix)]
             Self::Remote(source) => {
-                (source.used().proof).holds(source.target.as_str(), Some(environment))
+                (source.used().proof).holds(&source.way.key(), Some(environment))
             }
         }
     }
@@ -272,7 +332,7 @@ impl CatalogSource {
 }
 #[cfg(unix)]
 impl RemoteSource {
-    fn route(&self) -> SharedRoute {
+    pub(super) fn route(&self) -> SharedRoute {
         self.route
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -323,9 +383,7 @@ impl RemoteSource {
             }
         }
         // Not again by itself: each attempt opens this many tunnels for nothing.
-        let unsettled = Err(crate::tmux_ssh::DiscoveryError::Unsettled.into());
-        super::parked::PARKED.note(self.target.as_str(), &unsettled);
-        unsettled.map_err(super::owner::remote_error)
+        Err(super::owner::remote_error(self.way.unsettled()))
     }
     /// Joins or opens the route of the machine ssh names right now. `None`
     /// when the name moved while the route opened: that one is gone again.
@@ -336,13 +394,13 @@ impl RemoteSource {
         deadline: Instant,
     ) -> Result<Option<Owner>, Error> {
         let asked = self.used().asked;
-        let machine = crate::tmux_ssh::machine(&self.target, cancelled);
+        let machine = self.way.machine(cancelled);
         let route = match &machine {
             Some(machine) => self.settle(MachineName::Resolved(machine.clone())),
             // ssh doesn't say. Its own live route is still the right one;
             // another machine's may not be.
             None if keep => self.route(),
-            None => self.settle(MachineName::Written(self.target.as_str().to_owned())),
+            None => self.settle(MachineName::Written(self.way.key())),
         };
         let mut cached = loop {
             self.live(cancelled)?;
@@ -360,8 +418,7 @@ impl RemoteSource {
         drop_exited(&mut cached)?;
         if cached.is_none() {
             let opened = self.open(cancelled, deadline)?;
-            let moved =
-                machine.is_some() && crate::tmux_ssh::machine(&self.target, cancelled) != machine;
+            let moved = machine.is_some() && self.way.machine(cancelled) != machine;
             if moved || self.live(cancelled).is_err() {
                 opened
                     .shutdown_owned()
@@ -373,10 +430,7 @@ impl RemoteSource {
         self.live(cancelled)?;
         let route = cached.as_ref().ok_or(Error::Retired)?;
         let mut used = self.used();
-        if !used
-            .proof
-            .holds(self.target.as_str(), route.environment_id())
-        {
+        if !used.proof.holds(&self.way.key(), route.environment_id()) {
             used.generation = None;
             let other = route.environment_id().map(str::to_owned);
             return Err(super::owner::remote_error(
@@ -399,17 +453,9 @@ impl RemoteSource {
             }
             *opening = Some(cancelled.clone());
         }
-        let target = self.target.as_str();
-        let result = super::parked::PARKED.check(target).and_then(|()| {
-            let result = crate::tmux_ssh::RemoteTransport::connect(
-                &self.target,
-                self.expected_environment.as_deref(),
-                cancelled,
-                deadline,
-            );
-            super::parked::PARKED.note(target, &result);
-            result
-        });
+        let result = self
+            .way
+            .open(self.expected_environment.as_deref(), cancelled, deadline);
         self.opening.lock().map_err(|_| Error::Retired)?.take();
         result.map_err(super::owner::remote_error)
     }

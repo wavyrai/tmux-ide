@@ -188,21 +188,24 @@ class FakeTmux {
           windowPaneCount: number,
           paneOptions: Map<string, string>,
           windowOptions: Map<string, string>,
-        ): string =>
-          [
-            this.session!.name,
-            this.session!.id,
-            windowId,
-            title,
-            String(windowPaneCount),
-            String(windowCount),
-            paneId,
-            paneOptions.get("@tmux_ide_pane_id") ?? "",
-            windowOptions.get("@tmux_ide_window_id") ?? "",
-            paneOptions.get("@ide_type") ?? "",
-            paneOptions.get("@ide_role") ?? "",
-            paneOptions.get("@ide_name") ?? "",
-          ].join("\t");
+        ): string => {
+          const facts: Record<string, string> = {
+            session_name: this.session!.name,
+            session_id: this.session!.id,
+            window_id: windowId,
+            window_name: title,
+            window_panes: String(windowPaneCount),
+            session_windows: String(windowCount),
+            pane_id: paneId,
+          };
+          return args
+            .at(-1)!
+            .replace(
+              /#\{([^}]+)\}/gu,
+              (_match, fact: string) =>
+                facts[fact] ?? paneOptions.get(fact) ?? windowOptions.get(fact) ?? "",
+            );
+        };
         const lines = [
           row(
             this.session.paneId,
@@ -259,6 +262,7 @@ function rig(
     registry?: MemoryRegistry;
     tmux?: FakeTmux;
     server?: () => Promise<WorkspaceOpenIo["runTmux"]>;
+    stampPanes?: (sessionName: string) => Promise<void>;
   } = {},
 ) {
   const canonicalRoot = options.canonicalRoot ?? CANONICAL_ROOT;
@@ -277,6 +281,7 @@ function rig(
     io,
     maxOperations: options.maxOperations,
     server: options.server,
+    stampPanes: options.stampPanes,
   });
   return { authority, registry, tmux, identity: deriveWorkspaceOpenIdentity(canonicalRoot) };
 }
@@ -329,13 +334,13 @@ describe("WorkspaceOpenAuthority", () => {
       "set-environment",
       "-r",
       "-t",
-      `=${identity.sessionName}`,
+      `=${identity.sessionName}:`,
       "NO_COLOR",
     ]);
     expect(tmux.calls).toContainEqual([
       "set-environment",
       "-t",
-      `=${identity.sessionName}`,
+      `=${identity.sessionName}:`,
       "COLORTERM",
       "truecolor",
     ]);
@@ -476,19 +481,91 @@ describe("WorkspaceOpenAuthority", () => {
     );
   });
 
-  it("rejects a moved initial pane or a split initial window", async () => {
+  it("opens after its first window was split, once every pane has an id", async () => {
+    const tmux = new FakeTmux();
+    const registry = new MemoryRegistry();
+    const stamped: string[] = [];
+    const { authority, identity } = rig({
+      tmux,
+      registry,
+      stampPanes: async (sessionName) => {
+        // A promotion finds the session by its registration.
+        expect(registry.workspaces.map((known) => known.sessionName)).toEqual([sessionName]);
+        stamped.push(sessionName);
+      },
+    });
+    await authority.open(request());
+    expect(stamped).toEqual([]);
+    tmux.session!.paneCount = 2;
+    registry.workspaces.splice(0);
+    const again = { operationId: "30000000-0000-4000-8000-000000000003" };
+    await expect(authority.open(request(again))).resolves.toMatchObject({
+      outcome: "reopened",
+      resource: { initialPaneId: identity.initialPaneId },
+    });
+    await expect(authority.open(request())).resolves.toMatchObject({ outcome: "replayed" });
+    expect(stamped).toEqual([identity.sessionName, identity.sessionName]);
+  });
+
+  it("has a window without an id given one, also when each of its panes has one", async () => {
+    // What `break-pane` leaves of a pane that had its id already.
+    const stamped: string[] = [];
+    const { authority, tmux, identity } = rig({
+      stampPanes: async (sessionName) => void stamped.push(sessionName),
+    });
+    await authority.open(request());
+    tmux.session!.extraPanes.push({
+      paneId: "%88",
+      windowId: "@88",
+      title: "Terminal",
+      paneOptions: new Map([["@tmux_ide_pane_id", "pane.30000000000040008000000000000003"]]),
+      windowOptions: new Map(),
+    });
+    await expect(authority.open(request())).resolves.toMatchObject({ outcome: "replayed" });
+    expect(stamped).toEqual([identity.sessionName]);
+  });
+
+  it("refuses when the later panes get no id, or when nothing can give them one", async () => {
+    const failing = rig({ stampPanes: () => Promise.reject(new Error("changed")) });
+    await failing.authority.open(request());
+    failing.tmux.session!.paneCount = 2;
+    await expect(failing.authority.open(request())).rejects.toMatchObject({
+      code: "workspace_resource_changed",
+      context: { reason: "later_panes_not_stamped" },
+    });
+    const none = rig();
+    await none.authority.open(request());
+    none.tmux.session!.paneCount = 2;
+    await expect(none.authority.open(request())).rejects.toMatchObject({
+      context: { reason: "live_workspace_proof_changed" },
+    });
+  });
+
+  it.each([
+    ["has another id", (pane: Map<string, string>) => pane.set("@tmux_ide_pane_id", "pane.other")],
+    ["lost its id", (pane: Map<string, string>) => pane.delete("@tmux_ide_pane_id")],
+    ["is of another type", (pane: Map<string, string>) => pane.set("@ide_type", "agent")],
+    ["has another role", (pane: Map<string, string>) => pane.set("@ide_role", "agent")],
+  ])("refuses, and stamps nothing, when the first pane %s", async (_what, change) => {
+    const stamped: string[] = [];
+    const { authority, tmux } = rig({
+      stampPanes: async (sessionName) => void stamped.push(sessionName),
+    });
+    await authority.open(request());
+    tmux.session!.paneCount = 2;
+    change(tmux.session!.paneOptions);
+    await expect(
+      authority.open(request({ operationId: "30000000-0000-4000-8000-000000000003" })),
+    ).rejects.toMatchObject({ context: { reason: "initial_pane_metadata_changed" } });
+    expect(stamped).toEqual([]);
+  });
+
+  it("rejects a moved initial pane", async () => {
     const moved = rig();
     await moved.authority.open(request());
     moved.tmux.session!.windowId = "@77";
     moved.tmux.session!.windowOptions.clear();
     await expect(moved.authority.open(request())).rejects.toSatisfy(
-      (error: unknown) => errorCode(error) === "workspace_resource_changed",
-    );
-
-    const split = rig();
-    await split.authority.open(request());
-    split.tmux.session!.paneCount = 2;
-    await expect(split.authority.open(request())).rejects.toSatisfy(
       (error: unknown) => errorCode(error) === "workspace_resource_changed",
     );
   });
@@ -557,6 +634,57 @@ describe("WorkspaceOpenAuthority", () => {
     await expect(
       authority.open(request({ operationId: "30000000-0000-4000-8000-000000000003" })),
     ).resolves.toMatchObject({ outcome: "reopened" });
+  });
+
+  it("reopens after its window and its pane got other names", async () => {
+    const { authority, tmux } = rig();
+    await authority.open(request());
+    tmux.session!.title = "api server";
+    tmux.session!.paneOptions.set("@ide_name", "api server");
+    await expect(
+      authority.open(request({ operationId: "30000000-0000-4000-8000-000000000003" })),
+    ).resolves.toMatchObject({ outcome: "reopened" });
+    // The answer to the first request holds too.
+    await expect(authority.open(request())).resolves.toMatchObject({ outcome: "replayed" });
+  });
+
+  it.each([
+    ["the window gets another name", (session: FakeSession) => (session.title = "vim"), true],
+    ["the windows change places", (session: FakeSession) => session.extraPanes.reverse(), true],
+    ["the pane is another one", (session: FakeSession) => (session.paneId = "%77"), false],
+    ["the window is another one", (session: FakeSession) => (session.windowId = "@77"), false],
+  ])("reads twice, and %s between the two", async (_what, change, opens) => {
+    const tmux = new FakeTmux();
+    // The opening that creates it reads twice as well: that one stays as it is.
+    let reads = Number.NaN;
+    const run = tmux.run;
+    tmux.run = (args) => {
+      const reading = args[0] === "list-panes" && args.at(-1)!.includes("@ide_role");
+      if (reading && ++reads === 2) change(tmux.session!);
+      return run(args);
+    };
+    const { authority } = rig({ tmux });
+    await authority.open(request());
+    for (const [index, name] of ["one", "two"].entries())
+      tmux.session!.extraPanes.push({
+        paneId: `%8${index}`,
+        windowId: `@8${index}`,
+        title: name,
+        paneOptions: new Map([
+          ["@tmux_ide_pane_id", `pane.3000000000004000800000000000000${index}`],
+        ]),
+        windowOptions: new Map(),
+      });
+    reads = 0;
+    const reopened = authority.open(
+      request({ operationId: "30000000-0000-4000-8000-000000000003" }),
+    );
+    if (opens) await expect(reopened).resolves.toMatchObject({ outcome: "reopened" });
+    else
+      await expect(reopened).rejects.toMatchObject({
+        context: { reason: "tmux_pane_inventory_changed_during_proof" },
+      });
+    expect(reads).toBe(2);
   });
 
   it("refuses a canonical project already registered under another identity", async () => {

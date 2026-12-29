@@ -97,7 +97,7 @@ impl PaneUploads {
             return Some(fake.clone());
         }
         let source = self.owner.as_ref()?.observation_source().ok()?;
-        let remote = source.ssh_target().is_some();
+        let remote = source.is_remote();
         let upload: UploadFn = Arc::new(move |bytes: &[u8], extension: Option<&str>| {
             herdr_client::tmux_daemon::upload_bytes(&source, bytes, extension)
         });

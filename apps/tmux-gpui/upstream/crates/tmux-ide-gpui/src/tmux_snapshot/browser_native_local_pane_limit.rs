@@ -47,6 +47,38 @@ impl Local {
         self.publish()?;
         Ok(true)
     }
+    /// Refuses to open a session with a name that no released daemon can write
+    /// in a tmux command. It would look like a connection that never comes.
+    pub(super) fn name_refused(&mut self, request: u64, target: &Target) -> Result<bool, Error> {
+        use herdr_client::tmux_daemon::{NameFault, plain_session_name, session_cannot_open};
+        let Some((name, fault)) = (self.sessions.tmux_names.get(&target.live))
+            .and_then(|name| Some((name.clone(), session_cannot_open(name)?)))
+        else {
+            return Ok(false);
+        };
+        let why = match fault {
+            NameFault::StartsWith(c) => format!("starts with “{c}”"),
+            NameFault::Has(c) => format!("has “{c}” in it"),
+            _ => return Ok(false),
+        };
+        // A daemon finds the session to rename by its name, and not that one.
+        let place = match name.starts_with('$') {
+            true => format!(" with tmux {}", self.attach_place()),
+            false => String::new(),
+        };
+        let name = plain_session_name(&name);
+        let notice = format!(
+            "“{name}” can't be opened here, because its name {why}. Rename it{place}, then open it."
+        );
+        self.state.request = request;
+        if self.state.surface == Surface::Home {
+            self.state.home_notice = Some(notice);
+            self.publish()?;
+        } else {
+            self.home_with_notice(notice)?;
+        }
+        Ok(true)
+    }
     /// Checks the panes an open returned. `None` lets the open continue. Over
     /// the limit, it goes back to a freshly loaded Home with the notice, the
     /// same as Refresh, so every other session stays usable.

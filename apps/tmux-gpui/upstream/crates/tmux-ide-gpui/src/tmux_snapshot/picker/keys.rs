@@ -26,8 +26,8 @@ impl SnapshotView {
         if self.session_history_key(event, window, cx) {
             return;
         }
-        if self.new_session.is_some() {
-            self.new_session_key(event, window, cx);
+        if self.session_edit.is_some() {
+            self.session_edit_key(event, window, cx);
             return;
         }
         if self.pane_actions.is_some() {

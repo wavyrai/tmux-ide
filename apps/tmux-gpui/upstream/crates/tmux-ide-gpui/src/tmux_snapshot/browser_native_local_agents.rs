@@ -4,6 +4,7 @@ use super::*;
 use herdr_client::tmux_daemon::{
     AgentObservation, AgentObservationPool, AgentObservationRequest, AgentSelection,
     CatalogIdentity, FleetCatalog, MAX_AGENT_OBSERVATION_SESSIONS, ObservedAgent,
+    plain_session_name,
 };
 #[path = "browser_native_local_agent_picker.rs"]
 mod picker;
@@ -249,6 +250,15 @@ impl Gate {
             MAX_AGENT_OBSERVATION_SESSIONS,
         );
     }
+    pub(super) fn renamed(&mut self, machine: &str, target: &Target, name: &str) {
+        for context in (self.catalog.iter_mut())
+            .chain(&mut self.contexts)
+            .chain(self.slots.iter_mut().map(|slot| &mut slot.context))
+            .filter(|c| c.machine == machine && c.scope == target.scope && c.live == target.live)
+        {
+            name.clone_into(&mut context.session_label);
+        }
+    }
     fn configure(
         &mut self,
         contexts: Vec<Context>,
@@ -482,7 +492,7 @@ fn contexts(
                 scope: group.scope.clone(),
                 live: session.live_session_id.clone(),
                 workspace: session.workspace_name.clone(),
-                session_label: session.session_name.clone(),
+                session_label: session.plain_name().to_owned(),
                 server_label: catalog.servers.iter().find_map(|server| match server {
                     ServerRegistration::Online { scope, label } if scope == &group.scope => {
                         Some(label.clone())
@@ -630,7 +640,10 @@ impl Local {
                     .catalog
                     .iter()
                     .find(|c| c.scope == route.target.scope && c.live == route.target.live)
-                    .map_or_else(|| route.workspace.clone(), |c| c.session_label.clone()),
+                    .map_or_else(
+                        || plain_session_name(&route.workspace).to_owned(),
+                        |c| c.session_label.clone(),
+                    ),
                 server_label: self
                     .agents
                     .catalog

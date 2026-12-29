@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.9.36
+
+Daemon and CLI:
+
+- `tmux-ide stop`, `restart`, `attach`, `send` and the other commands that take a session name reach only the session with exactly that name (#1176). Until now, `app` could reach `app2` when `app` wasn't running. `--session` of the worktree and sidebar commands no longer accepts a tmux id or a window.
+- A pane that prints more than tmux-ide can read no longer stops for good when tmux pauses it without saying so (#1158). Seen with tmux 3.7c from other sources.
+- Text that ends with `;` arrives complete through `tmux-ide send` without a daemon and through the older HTTP routes; a text of only `;` is no longer refused (#1162). A pane `command` that ends in `\;` arrives as written.
+- `tmux-ide config set` and the commands that add or remove panes, rows and teams change the project they run in, also when the daemon was started in another folder; changes made at the same moment are all kept (#1175).
+- The terminal interface ends when its terminal is gone (#1164).
+
+There is no new Mac app with this release.
+
+## 2.9.35
+
+Daemon and CLI:
+
+- Text with several lines that is sent to a pane arrives byte for byte (#1145). After a line break, tmux dropped indentation and lines that start with `#`, and joined a line that ends in a backslash to the next one, while the send answered "ok". The command, folder and environment values of a new pane are kept in the same way.
+- A send to a pane in copy mode, in another tmux mode or with input switched off is refused, and nothing is sent (#1148). Until now it answered "ok" while Enter or the whole text was lost. `tmux-ide send` and the HTTP routes say why; automation, MCP and plugins get `invalid-target`. If someone enters copy mode in the moment between the check and the send, the old behavior can still happen.
+
+There is no new Mac app with this release.
+
 ## 2.9.34
 
 Mac app 0.1.28:

@@ -1,8 +1,9 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { CausalCellProbeV1 } from "@tmux-ide/contracts";
 import type { SessionRuntimeConsumer } from "./registry.ts";
-import { SessionRuntimeRegistry } from "./registry.ts";
+import { SessionRuntimeControllerLeaseError, SessionRuntimeRegistry } from "./registry.ts";
 import { SessionRuntimeTransportBinder } from "./transport-binding.ts";
 
 const GENERATION = "11111111-1111-4111-8111-111111111111";
@@ -58,6 +59,65 @@ function sendResult(operationId: string, intent: ReturnType<typeof sendIntent>) 
 }
 
 describe("SessionRuntimeTransportBinder", () => {
+  describe("giving back a controller the session took away (#1170)", () => {
+    const setup = (failure: Error) => {
+      const consumer = {
+        generation: GENERATION,
+        session: "alpha",
+        surface: "pane-stream",
+        clientId: "electron:renderer-a",
+        acquireController: vi.fn(() => LEASE),
+        controllerSnapshot: vi.fn(() => ({ controllerClientId: null, revision: 0 })),
+        acquireAuthority: vi.fn(() => null),
+        releaseAuthority: vi.fn(),
+        authoritySnapshot: vi.fn(() => ({ revision: 3 })),
+        releaseController: vi.fn(() => {
+          throw failure;
+        }),
+        close: vi.fn(async () => undefined),
+      };
+      const binding = new SessionRuntimeTransportBinder({
+        generation: GENERATION,
+        connect: vi.fn(() => consumer as unknown as SessionRuntimeConsumer),
+        createExecutionHandle: vi.fn(),
+        bindExecutionSource: vi.fn(),
+        assertExecutionHandle: vi.fn(),
+        submitAuthenticatedIntent: vi.fn(),
+      }).bind({
+        transport: "pane-stream",
+        transportLeaseId: "00000000-0000-4000-8000-000000000081",
+        session: "alpha",
+        hostClientId: "electron:renderer-a",
+        allowedSourcePaneIds: ["pane.a"],
+        interactive: true,
+        explicitAuthority: true,
+      });
+      binding.requestAuthority("input");
+      return { consumer, binding };
+    };
+    const stale = new SessionRuntimeControllerLeaseError("stale-controller-lease", "gone");
+
+    it("counts as given back, also when the transport closes", async () => {
+      const released = setup(stale);
+      expect(released.binding.releaseAuthority("input")).toEqual({ revision: 3 });
+      expect(released.consumer.releaseController).toHaveBeenCalledExactlyOnceWith(LEASE);
+      expect(released.consumer.releaseAuthority).toHaveBeenCalledWith("input");
+      await released.binding.close();
+      expect(released.consumer.releaseController).toHaveBeenCalledTimes(1);
+
+      const closed = setup(stale);
+      await closed.binding.close();
+      expect(closed.consumer.releaseController).toHaveBeenCalledExactlyOnceWith(LEASE);
+      expect(closed.consumer.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("still reports any other failure, and closes the client all the same", async () => {
+      const { binding, consumer } = setup(new Error("closed"));
+      await expect(binding.close()).rejects.toThrow("closed");
+      expect(consumer.close).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("fits with exact geometry authority before input and promotes only the requesting same-host transport", async () => {
     const consumer = {
       generation: GENERATION,
@@ -450,6 +510,52 @@ describe("SessionRuntimeTransportBinder", () => {
     await webB.close();
     await webA.close();
     await registry.dispose();
+  });
+
+  it("a read-only stream takes no focus, no size and nothing its client holds elsewhere", async () => {
+    const registry = new SessionRuntimeRegistry({
+      generation: GENERATION,
+      createControllerToken: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    });
+    const connect = vi.spyOn(registry, "connect");
+    const binder = new SessionRuntimeTransportBinder(registry);
+    const bind = (hostClientId: string, lease: string, interactive: boolean) =>
+      binder.bind({
+        transport: "pane-stream",
+        transportLeaseId: `00000000-0000-4000-8000-00000000000${lease}`,
+        session: "alpha",
+        hostClientId,
+        allowedSourcePaneIds: ["pane.a"],
+        interactive,
+        explicitAuthority: true,
+      });
+    const typing = bind("host:shared", "1", true);
+    const watching = bind("host:shared", "2", false);
+    const stranger = bind("host:other", "3", false);
+    typing.updatePresence("foreground");
+    typing.requestAuthority("focus");
+    typing.requestAuthority("geometry");
+    const owners = registry.authoritySnapshot("alpha").owners;
+    expect(owners).toMatchObject({ focus: "host:shared", geometry: "host:shared" });
+
+    for (const stream of [watching, stranger]) {
+      stream.updatePresence("foreground");
+      for (const authority of ["input", "focus", "geometry"] as const) {
+        expect(stream.requestAuthority(authority)).toBeNull();
+        stream.releaseAuthority(authority);
+      }
+      stream.noteActivity("focus");
+      stream.noteActivity("geometry");
+      expect(registry.authoritySnapshot("alpha").owners).toEqual(owners);
+    }
+
+    const cells = connect.mock.results.map(({ value }) => vi.spyOn(value, "setCellPixels"));
+    watching.setCellPixels(8, 16);
+    stranger.setCellPixels(8, 16);
+    for (const cell of cells) expect(cell).not.toHaveBeenCalled();
+    typing.setCellPixels(9, 18);
+    expect(cells.flatMap((cell) => cell.mock.calls)).toEqual([[9, 18, undefined]]);
+    await Promise.all([watching.close(), stranger.close(), typing.close()]);
   });
 
   it("never promotes a passive cross-transport pane into an authorship grant", async () => {
@@ -863,6 +969,7 @@ describe("SessionRuntimeTransportBinder", () => {
         .mockReturnValueOnce("cccccccc-cccc-4ccc-8ccc-cccccccccccc"),
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: (workspaceName) => `${workspaceName}-session`,
         execute: (operationId, intent) => {
           if (intent.verb !== "workspace.pane.send") throw new Error("unexpected intent");
@@ -965,6 +1072,7 @@ describe("SessionRuntimeTransportBinder", () => {
       createControllerToken: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: (workspaceName) => `${workspaceName}-session`,
         execute: (operationId, intent) => {
           if (intent.verb !== "workspace.pane.send") throw new Error("unexpected intent");

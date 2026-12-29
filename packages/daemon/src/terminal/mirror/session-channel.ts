@@ -51,6 +51,7 @@ import {
  *    discipline — leaving fire-and-forget via the channel.
  */
 import { randomBytes } from "node:crypto";
+import { needsId } from "@tmux-ide/tmux-bridge/session-target";
 import { hostname } from "node:os";
 import {
   WINDOW_LINK_MAX_LINKS,
@@ -352,6 +353,8 @@ export interface SessionChannelOptions {
   hasSharedWindowConflict?: () => boolean;
   beforeIdentityRepair?: () => Promise<void>;
   onWindowTopologyChanged?: () => void;
+  /** tmux gave the attached session another name: `session` is not its name now. */
+  onSessionRenamed?: () => void;
   ownedViewer?: Pick<OwnedViewerAdapter, "bindIo" | "tryDispatch" | "dispose"> &
     Partial<Pick<OwnedViewerAdapter, "atomicSnapshotEpoch">>;
   executeWindowLinkGuard?: (args: string[]) => Promise<{ status: number | null; stdout: string }>;
@@ -863,9 +866,9 @@ export class SessionChannel {
       opts.scheduleUnviewedPause,
     );
     this.discovery = new SessionDescriptorDiscovery({
-      query: () =>
+      query: async () =>
         this.io.request(
-          `list-panes -s -t "${this.opts.session}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`,
+          `list-panes -s -t "${this.ownSessionId()}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`,
         ),
       onDescriptors: (descriptors, listed) => {
         void this.reconcileIdentity(descriptors, listed).catch(() => {});
@@ -1013,6 +1016,28 @@ export class SessionChannel {
     return this.attachedIdentity;
   }
 
+  /**
+   * The session as commands on this connection name it. By its id: tmux reads
+   * `$`, `"`, `=` and others in a name as something else, and a rename or a
+   * new session with the old name changes nothing.
+   */
+  private ownSessionId(): string {
+    if (!this.attachedIdentity)
+      throw new Error(`mirror session ${this.opts.session} identity is absent`);
+    return this.attachedIdentity.runtimeSessionId;
+  }
+
+  /** The session this client is attached to now, or null when that isn't sure. */
+  liveSessionId(): ReturnType<typeof liveSessionIdForNativeIdentity> | null {
+    if (this.disposed || !this.attachedIdentity || !this.attachedServerGeneration) return null;
+    const { serverPid, sessionCreated } = this.attachedServerGeneration;
+    return liveSessionIdForNativeIdentity(
+      serverPid,
+      this.attachedIdentity.runtimeSessionId,
+      sessionCreated,
+    );
+  }
+
   private async captureAttachedSessionIdentity(): Promise<void> {
     const lines = await this.io.request(
       `display-message -p "#{qa:session_name}\t#{session_id}\t#{pid}\t#{session_created}"`,
@@ -1035,6 +1060,9 @@ export class SessionChannel {
     ) {
       throw new Error(`mirror session ${this.opts.session} identity is malformed`);
     }
+    // Attached by an id that was looked up before: the name can have gone to another one since.
+    if (needsId(this.opts.session) && sessionName !== this.opts.session)
+      throw new Error(`mirror session ${this.opts.session} has another name now`);
     this.attachedIdentity = Object.freeze({ sessionName, runtimeSessionId });
     this.attachedServerGeneration = { serverPid, sessionCreated };
     if (this.disposed) return;
@@ -1074,7 +1102,7 @@ export class SessionChannel {
         args[0] === "list-panes" &&
         args[1] === "-s" &&
         args[2] === "-t" &&
-        args[3] === `=${identity!.sessionName}` &&
+        args[3] === `=${identity!.sessionName}:` &&
         args[4] === "-F";
       const resize =
         args.length === 11 &&
@@ -3481,6 +3509,15 @@ export class SessionChannel {
       this.opts.onWindowTopologyChanged?.();
       requestFleetFactsRead("next-poll");
     }
+    if (
+      name === "session-renamed" &&
+      this.attachedIdentity !== null &&
+      rest.startsWith(`${this.attachedIdentity.runtimeSessionId} `) &&
+      rest !== `${this.attachedIdentity.runtimeSessionId} ${this.opts.session}`
+    ) {
+      this.opts.onSessionRenamed?.();
+      return;
+    }
     if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
       // tmux reports an empty value for every new pane, before its semantic
       // stamp: that waits like the window notice (#1034). A state reads at once.
@@ -3792,11 +3829,13 @@ export class SessionChannel {
       this.nativeClientProbeDirty ||= this.opts.onNativeClientPresence !== undefined;
       return;
     }
+    // Too early to ask: the session's id isn't read yet. The start asks after it.
+    if (!this.attachedIdentity) return;
     this.nativeClientProbePending = true;
     this.nativeClientProbeDirty = false;
     void this.io
       .request(
-        `list-clients -t "${this.opts.session}" -F "#{client_control_mode}\t#{client_activity}"`,
+        `list-clients -t "${this.ownSessionId()}" -F "#{client_control_mode}\t#{client_activity}"`,
       )
       .then((lines) => {
         if (this.disposed || this.nativeClientProbeClosed || this.nativeClientProbeDirty) return;
@@ -3997,7 +4036,7 @@ export class SessionChannel {
     if (this.disposed) return;
     const syncOrdinal = ++this.syncOrdinal;
     const lines = await this.io.request(
-      `list-panes -s -t "${this.opts.session}" -F "#{pane_id}\t#{pane_active}\t#{window_id}\t#{?window_active,1,0}"`,
+      `list-panes -s -t "${this.ownSessionId()}" -F "#{pane_id}\t#{pane_active}\t#{window_id}\t#{?window_active,1,0}"`,
     );
     const truth: Array<{
       runtimePaneId: string;
@@ -4018,7 +4057,7 @@ export class SessionChannel {
     const previousCurrentWindow = this.currentWindow;
     const { listed, movedWindowRuntimeIds } = this.applyPaneTruth(truth);
     await this.syncWindows(
-      this.opts.session,
+      this.ownSessionId(),
       movedWindowRuntimeIds,
       previousCurrentWindow,
       syncOrdinal,
@@ -4357,7 +4396,7 @@ export class SessionChannel {
   }
 
   private async syncWindows(
-    target = this.opts.session,
+    target = this.ownSessionId(),
     requiredLayoutEmits: ReadonlySet<string> = new Set(),
     previousCurrentWindow = this.currentWindow,
     syncOrdinal?: number,
@@ -4502,7 +4541,7 @@ export class SessionChannel {
     return true;
   }
 
-  private async stageWindows(target = this.opts.session): Promise<WindowSyncStage> {
+  private async stageWindows(target = this.ownSessionId()): Promise<WindowSyncStage> {
     const observedAuthorityOrdinal = this.windowAuthorityOrdinal;
     const lines = await this.io.request(
       `list-windows -t "${target}" -F "#{window_id}\t#{qa:@tmux_ide_window_id}\t#{qa:window_name}\t#{window_active}\t#{window_visible_layout}\t#{?window_zoomed_flag,1,0}\t#{pane-border-status}\t#{window_layout}\t#{mode-keys}\t#{window_index}"`,

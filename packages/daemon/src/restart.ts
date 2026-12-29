@@ -1,11 +1,11 @@
 import { resolve } from "node:path";
 import { resolveProjectConfigContext } from "./lib/config-context.ts";
-import { launch } from "./launch.ts";
+import { launch, type LaunchOptions } from "./launch.ts";
 import { killSession, stopSessionMonitor } from "@tmux-ide/tmux-bridge";
 
 export async function restart(
   targetDir: string | undefined,
-  { json, attach }: { json?: boolean; attach?: boolean } = {},
+  { json, attach, runBefore }: Omit<LaunchOptions, "sessionName"> = {},
 ): Promise<void> {
   const dir = resolve(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
@@ -20,5 +20,5 @@ export async function restart(
     console.log(`Stopped session "${session}"`);
   }
 
-  await launch(dir, { json, attach });
+  await launch(dir, { json, attach, runBefore });
 }

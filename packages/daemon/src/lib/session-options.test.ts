@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import {
   buildSessionOptions,
   themeOptions,
@@ -10,7 +10,7 @@ import {
 
 describe("buildSessionOptions", () => {
   it("returns an array of command arrays", () => {
-    const options = buildSessionOptions("my-session");
+    const options = buildSessionOptions("=my-session:", "my-session");
 
     expect(Array.isArray(options)).toBeTruthy();
     expect(options.length > 0).toBeTruthy();
@@ -23,12 +23,12 @@ describe("buildSessionOptions", () => {
   it("composes all sub-builders", () => {
     const session = "test";
     const theme = {};
-    const all = buildSessionOptions(session, { theme });
+    const all = buildSessionOptions("=x:", session, { theme });
     const expected = [
-      ...themeOptions(session, theme),
-      ...borderOptions(session, theme),
-      ...behaviorOptions(session),
-      ...statusBarOptions(session, theme),
+      ...themeOptions("=x:", theme),
+      ...borderOptions("=x:", theme),
+      ...behaviorOptions("=x:"),
+      ...statusBarOptions("=x:", session, theme),
       ...keyBindings(),
     ];
 
@@ -95,13 +95,13 @@ describe("behaviorOptions", () => {
 
 describe("statusBarOptions", () => {
   it("includes two-line status mode", () => {
-    const opts = statusBarOptions("my-session", {});
+    const opts = statusBarOptions("my-session", "my-session", {});
     const statusOpt = opts.find((o) => o[3] === "status");
     expect(statusOpt).toEqual(["set-option", "-t", "my-session", "status", "2"]);
   });
 
   it("includes status-format[1] with pane tabs", () => {
-    const opts = statusBarOptions("my-session", {});
+    const opts = statusBarOptions("my-session", "my-session", {});
     const formatOpt = opts.find((o) => o[3] === "status-format[1]");
     expect(formatOpt).toBeTruthy();
     expect(formatOpt[4].includes("#{P:")).toBeTruthy();
@@ -109,13 +109,13 @@ describe("statusBarOptions", () => {
   });
 
   it("includes status-left with session name", () => {
-    const opts = statusBarOptions("my-session", {});
+    const opts = statusBarOptions("my-session", "my-session", {});
     const leftOpt = opts.find((o) => o[3] === "status-left");
     expect(leftOpt[4].includes("MY-SESSION IDE")).toBeTruthy();
   });
 
   it("includes all expected status bar settings", () => {
-    const opts = statusBarOptions("s", {});
+    const opts = statusBarOptions("s", "s", {});
     const names = opts.map((o) => o[3]);
 
     expect(names.includes("status-left")).toBeTruthy();

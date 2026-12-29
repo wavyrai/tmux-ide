@@ -1,13 +1,21 @@
 //! Dev-only: the mockup's six states, drawn by the kit offscreen and saved as
 //! `<dir>/state-<n>.png`, plus `state-1-narrow.png` with the meta row folded
-//! into the compact menu. Built only with the `visual-capture` feature; run
+//! into the compact menu, and `unsaved-*.png` with the line about a history
+//! that isn't saved. Built only with the `visual-capture` feature; run
 //! through `examples/chat_gallery.rs` on the main thread.
-use super::{fixtures, mark, model::Agent, pane::ChatPane, style};
+use super::{
+    fixtures, mark,
+    model::{Agent, Machine, ViewModel},
+    pane::ChatPane,
+    style,
+};
 use crate::fonts::StyledFont;
+use crate::tmux_snapshot::visual_capture::picker;
 use crate::typography::{self, Typeset as _};
 use anyhow::Context as _;
 use bezel_theme::Theme;
 use gpui::{prelude::*, *};
+use herdr_client::tmux_daemon::SavingProblem;
 use std::{path::Path, sync::Arc};
 
 /// The chat pane's size in the captures: the mockup's pane height, wide
@@ -33,16 +41,53 @@ pub fn capture_chat_gallery(dir: &Path) -> Result<()> {
     });
     for n in 1..=6 {
         let path = dir.join(format!("state-{n}.png"));
-        capture(&mut cx, n, PANE.0, &path)?;
+        capture(&mut cx, gallery_body(n), PANE.0, &path)?;
         eprintln!("captured {} ({})", path.display(), fixtures::STATES[n - 1]);
     }
     let path = dir.join("state-1-narrow.png");
-    capture(&mut cx, 1, NARROW, &path)?;
+    capture(&mut cx, gallery_body(1), NARROW, &path)?;
     eprintln!("captured {}", path.display());
+    for (id, theme) in [("neutral-dark", "dark"), ("neutral", "light")] {
+        let look = picker::catalog_palette(id)?;
+        cx.update(|cx| {
+            bezel_theme::set_current_appearance(look.appearance);
+            cx.set_global(look);
+        });
+        let mut remote = fixtures::unsaved(SavingProblem::DiskFull);
+        remote.machine = Machine {
+            name: "build-server-amsterdam-03.example".into(),
+            local: false,
+        };
+        for (name, vm, width) in [
+            ("disk", fixtures::unsaved(SavingProblem::DiskFull), PANE.0),
+            ("disk-narrow", remote, 400.),
+            (
+                "not-allowed",
+                fixtures::unsaved(SavingProblem::NotAllowed),
+                PANE.0,
+            ),
+        ] {
+            let path = dir.join(format!("unsaved-{name}-{theme}.png"));
+            capture(&mut cx, Shown::Pane(Box::new(vm)), width, &path)?;
+            eprintln!("captured {}", path.display());
+        }
+    }
     Ok(())
 }
 
-fn capture(cx: &mut VisualTestAppContext, n: usize, width: f32, path: &Path) -> Result<()> {
+enum Shown {
+    Pane(Box<ViewModel>),
+    Marks,
+}
+
+fn gallery_body(n: usize) -> Shown {
+    match n {
+        6 => Shown::Marks,
+        n => Shown::Pane(Box::new(fixtures::state(n))),
+    }
+}
+
+fn capture(cx: &mut VisualTestAppContext, shown: Shown, width: f32, path: &Path) -> Result<()> {
     let height = PANE.1;
     let bounds = Bounds {
         origin: point(px(-10000.), px(-10000.)),
@@ -57,9 +102,9 @@ fn capture(cx: &mut VisualTestAppContext, n: usize, width: f32, path: &Path) -> 
                 ..Default::default()
             },
             |_, cx| {
-                let body = match n {
-                    6 => Body::Marks,
-                    n => Body::Pane(cx.new(|cx| ChatPane::new(fixtures::state(n), cx))),
+                let body = match shown {
+                    Shown::Marks => Body::Marks,
+                    Shown::Pane(vm) => Body::Pane(cx.new(|cx| ChatPane::new(*vm, cx))),
                 };
                 cx.new(|_| Gallery { body })
             },

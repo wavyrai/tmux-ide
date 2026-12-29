@@ -168,20 +168,25 @@ Shows the session's status.
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide restore [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]">
+<CommandEntry signature="tmux-ide restore [--from FILE] [--socket-path PATH|--socket-name NAME] [--dry-run] [--run-commands] [--resume-agents] [--json]">
 Rebuilds the fleet from the last snapshot after a tmux crash. It does not run
 the recorded pane commands again unless you ask. tmux-ide records each agent's
 conversation ID for Codex and Cursor while a session is adopted, and for Claude
 Code and opencode once their integration is installed; Copilot resumes only
 when it recorded its own ID. See [Restore and resume](/docs/restore-resume#support-per-agent).
 
-| Flag              | Description                                                       |
-| ----------------- | ----------------------------------------------------------------- |
-| `--from FILE`     | Restore from this snapshot instead of the last one                |
-| `--dry-run`       | Print the plan without touching tmux                              |
-| `--run-commands`  | Run each pane's recorded command again                            |
-| `--resume-agents` | Reopen each agent's conversation with that agent's resume command |
-| `--json`          | Print the plan or the result as JSON                              |
+With a socket flag it also compares the server with the snapshot at the end, and
+exits 1 when a session is missing, incomplete or not the saved one.
+
+| Flag                 | Description                                                       |
+| -------------------- | ----------------------------------------------------------------- |
+| `--from FILE`        | Restore from this snapshot instead of the last one                |
+| `--socket-path PATH` | Rebuild on the server on this socket, from the snapshot only      |
+| `--socket-name NAME` | The same, for the server of `tmux -L NAME`                        |
+| `--dry-run`          | Print the plan without touching tmux                              |
+| `--run-commands`     | Run each pane's recorded command again                            |
+| `--resume-agents`    | Reopen each agent's conversation with that agent's resume command |
+| `--json`             | Print the plan or the result as JSON                              |
 
 </CommandEntry>
 
@@ -943,15 +948,15 @@ writes a new token to `~/.tmux-ide/server-token` (mode 0600), and every
 
 ## Version history
 
-This page describes `2.9.34`. Version `2.9.21` added the `plugin`, `action`
+This page describes `2.9.36`. Version `2.9.21` added the `plugin`, `action`
 and `lua` commands and `worktree create --plain`. Version `2.9.22` added
 `servers upgrade`, `restore --from` and Markdown files in `tmux-ide open`.
 Versions `2.9.23` to `2.9.29` add no commands you run yourself; `2.9.30` adds
 `--allow-deprecated` to `tmux-ide server` and `--host` to
 `tmux-ide command-center`. Version `2.9.31` adds `tmux-ide doctor --agents [--fix]`.
 Version `2.9.32` adds no commands, and `2.9.33` limits
-`tmux-ide command-center --host` to addresses of this machine. Version `2.9.34`
-adds no commands.
+`tmux-ide command-center --host` to addresses of this machine. Versions
+`2.9.34` to `2.9.36` add no commands.
 See the [release notes](/changelog).
 
 ## See also

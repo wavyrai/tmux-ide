@@ -1,5 +1,6 @@
 //! A permission answered through the whole window, and Increase Contrast.
 use super::*;
+use crate::tmux_snapshot::session_edit::Place;
 use core::prelude::v1::test;
 
 fn asks(id: u64, key: &str) -> ChatItem {
@@ -328,7 +329,7 @@ enum Over {
     PaneActions,
     PaneClose,
     Address,
-    NewSession,
+    SessionEdit,
     About,
 }
 
@@ -369,16 +370,10 @@ fn lay(over: Over, view: &mut SnapshotView, window: &mut Window, cx: &mut Contex
             view.open_browser_address("pane-b".into(), window, cx);
             view.browser_state.browser_controls.clear();
         }
-        Over::NewSession => {
+        Over::SessionEdit => {
             let state = view.browser_state.clone();
-            view.browser_state.surface = browser::Surface::Home;
-            view.browser_state.home_phase = browser::HomePhase::Live;
-            view.browser_state.create_session = Some(browser::CreateSession {
-                phase: browser::CreatePhase::Idle,
-                error: None,
-                revision: 0,
-            });
-            view.open_new_session(view.browser_request, window, cx);
+            view.browser_state.fleet = Some(crate::tmux_snapshot::session_edit::fleet_for_test());
+            view.begin_session_rename("fleet-a", Place::Home, window, cx);
             view.browser_state = state;
         }
         Over::About => view.open_about(window, cx),
@@ -392,7 +387,7 @@ fn lying(view: &SnapshotView) -> usize {
         view.pane_actions.is_some(),
         view.pane_close.is_some(),
         view.browser_address.is_some(),
-        view.new_session.is_some(),
+        view.session_edit.is_some(),
         view.about.is_some(),
     ]
     .into_iter()
@@ -403,7 +398,7 @@ fn lying(view: &SnapshotView) -> usize {
 /// Closes them all, and gives the keyboard back to the selected pane.
 fn lift(view: &mut SnapshotView, window: &mut Window, cx: &mut Context<SnapshotView>) {
     (view.picker, view.pane_actions, view.pane_close) = (None, None, None);
-    (view.browser_address, view.new_session, view.about) = (None, None, None);
+    (view.browser_address, view.session_edit, view.about) = (None, None, None);
     let focus = view.terminal_focus.clone();
     window.focus(&focus, cx);
     cx.notify();
@@ -421,7 +416,7 @@ fn time_under_an_overlay_does_not_count(cx: &mut TestAppContext) {
         (4, Over::PaneActions),
         (5, Over::PaneClose),
         (6, Over::Address),
-        (7, Over::NewSession),
+        (7, Over::SessionEdit),
         (8, Over::About),
     ] {
         ask(&view, &lane, cx, id);

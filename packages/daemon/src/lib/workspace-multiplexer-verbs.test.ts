@@ -15,6 +15,7 @@ import {
   WorkspaceMultiplexerError,
   type WorkspaceMultiplexerErrorCode,
 } from "./workspace-multiplexer-verbs.ts";
+import { exactName } from "@tmux-ide/tmux-bridge/session-target";
 import { PaneCommandRefused, type PaneCommand, type PaneTmux } from "./pane-tmux.ts";
 import { WindowLinkResolutionError } from "../terminal/mirror/window-link-authority.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
@@ -23,8 +24,9 @@ import { INTERNAL_SEND_OPERATION_OPTION } from "./tmux-external-interaction-obse
 /** Sends and reads as plain argv; the checks that tmux itself makes have their own live tests. */
 function paneTmuxFor(run: (args: readonly string[]) => string): PaneTmux {
   return {
+    sessionTarget: async (session) => exactName(session),
     listPanes: async (session, format) =>
-      run(["list-panes", "-s", "-t", `=${session}`, "-F", format]),
+      run(["list-panes", "-s", "-t", `=${session}:`, "-F", format]),
     run: async ({ authorize, commands, ordered, buffer }) => {
       authorize?.();
       if (!ordered) return runEach(run, commands);
@@ -202,7 +204,7 @@ class FakeTmux {
     const [command] = args;
     switch (command) {
       case "has-session": {
-        if (!this.alive || args[2] !== `=${this.sessionName}`) throw new Error("no such session");
+        if (!this.alive || args[2] !== `=${this.sessionName}:`) throw new Error("no such session");
         return "";
       }
       case "kill-session": {
@@ -222,7 +224,7 @@ class FakeTmux {
         return "";
       }
       case "list-panes": {
-        if (args[1] !== "-s" || args[2] !== "-t" || args[3] !== `=${this.sessionName}`) {
+        if (args[1] !== "-s" || args[2] !== "-t" || args[3] !== `=${this.sessionName}:`) {
           throw new Error("unsupported list-panes");
         }
         const fields = args[5]!.split("\t");
@@ -751,11 +753,11 @@ describe("the multiplexer authority", () => {
         "-c",
         dir,
       ]);
-      expect(tmux.calls).toContainEqual(["set-environment", "-r", "-t", "=work", "NO_COLOR"]);
+      expect(tmux.calls).toContainEqual(["set-environment", "-r", "-t", "=work:", "NO_COLOR"]);
       expect(tmux.calls).toContainEqual([
         "set-environment",
         "-t",
-        "=work",
+        "=work:",
         "COLORTERM",
         "truecolor",
       ]);
@@ -1389,6 +1391,37 @@ describe("the multiplexer authority", () => {
       ).toMatchObject({ outcome: "applied" });
       expect(tmux.calls).toHaveLength(1);
     });
+
+    it.each(["opened", "only discovered"])(
+      "leaves one workspace when the sessions are listed during the rename (%s)",
+      async (kind) => {
+        if (kind === "only discovered") {
+          registry.remove("work");
+          registry.add({ name: "work", projectDir: dir, persistence: "volatile" });
+        }
+        const removed: string[] = [];
+        registry.on("workspace.removed", (name) => removed.push(name));
+        // tmux has the new name and the registry not yet: what a listing does then.
+        const push = tmux.calls.push.bind(tmux.calls);
+        let listed = false;
+        tmux.calls.push = (...calls) => {
+          if (!listed && tmux.sessionName === "rebuilt") {
+            listed = true;
+            if (registry.isVolatile("work")) registry.remove("work");
+            registry.add({ name: "rebuilt", projectDir: dir, persistence: "volatile" });
+          }
+          return push(...calls);
+        };
+        const result = await authority.mutate(
+          request({ verb: "workspace.rename", scope: "session", name: "rebuilt" }),
+        );
+        expect(listed).toBe(true);
+        expect(result).toMatchObject({ outcome: "applied", name: "rebuilt" });
+        const left = registry.list().filter(({ sessionName }) => sessionName === "rebuilt");
+        expect(left.map(({ name }) => name)).toEqual([kind === "opened" ? "work" : "rebuilt"]);
+        expect(removed).toEqual([kind === "opened" ? "rebuilt" : "work"]);
+      },
+    );
 
     it("renames a window and follows the display title of its only pane", async () => {
       await authority.mutate(

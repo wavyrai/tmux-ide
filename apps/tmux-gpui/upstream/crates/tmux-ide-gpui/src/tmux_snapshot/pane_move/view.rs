@@ -22,7 +22,7 @@ impl SnapshotView {
             reconnecting: s.reconnect_attempt.is_some(),
             dialog: self.picker.is_some()
                 || self.pane_actions.is_some()
-                || self.new_session.is_some()
+                || self.session_edit.is_some()
                 || self.browser_address.is_some(),
             pending: (!dragging && Target::capture(s).is_none())
                 || self.divider.is_some()

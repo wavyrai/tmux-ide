@@ -403,32 +403,26 @@ fn owned_session_journey_from(bridge: Bridge, initial: Option<State>) {
     bridge
         .commands
         .send(Command::CreateSession {
-            request: epoch + 5,
-            name: "Native GUI created session".into(),
+            request: epoch + 6,
+            from: NewSessionFrom::Selected,
         })
         .unwrap();
     let created = until(&bridge, |s| {
-        s.request == epoch + 5 && s.frame.is_some() && s.input_ready && s.pane_actions.is_some()
+        s.request == epoch + 6 && s.frame.is_some() && s.input_ready && s.pane_actions.is_some()
     });
-    assert!(
-        created
-            .sessions
-            .iter()
-            .any(|s| s.label == "Native GUI created session")
-    );
     assert_ne!(created.selected_session, restored.selected_session);
     let action = created.pane_actions.as_ref().unwrap();
     bridge
         .commands
         .send(Command::PaneAction {
-            request: epoch + 5,
+            request: epoch + 6,
             id: action.id.clone(),
             token: action.token.clone(),
             action: crate::tmux_snapshot::pane_actions::Action::NewWindow,
         })
         .unwrap();
     let expanded = until(&bridge, |s| {
-        s.request == epoch + 5
+        s.request == epoch + 6
             && s.frame.is_some()
             && s.input_ready
             && s.selected_pane != created.selected_pane
@@ -438,7 +432,7 @@ fn owned_session_journey_from(bridge: Bridge, initial: Option<State>) {
 
     exercise_navigation(
         &bridge,
-        epoch + 5,
+        epoch + 6,
         restored.selected_session.as_deref().unwrap(),
         created.selected_session.as_deref().unwrap(),
     );

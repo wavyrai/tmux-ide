@@ -108,7 +108,8 @@ async function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
 export interface SessionRuntimeRegistryOptions {
   readonly generation: string;
   readonly mirror?: MirrorServiceOptions;
-  readonly semanticMutations?: SessionSemanticMutationExecutorOptions;
+  readonly semanticMutations?: Omit<SessionSemanticMutationExecutorOptions, "knownSessionKey"> &
+    Partial<Pick<SessionSemanticMutationExecutorOptions, "knownSessionKey">>;
   /** Deterministic seam for lease tests. Production uses cryptographic UUIDs. */
   readonly createControllerToken?: () => string;
   /** Native terminal activity quiet period before tmux-ide may size again. */
@@ -307,6 +308,8 @@ export interface SessionRuntimeConsumer {
     deliveryWorkspaceName?: string,
     options?: TerminalDeliveryOpenOptions,
   ): Promise<TerminalDeliveryConnection>;
+  /** Told once when this client ends, also when the daemon drops its session. */
+  onClosed?(listener: (cause: SessionDropCause) => void): () => void;
   close(): Promise<void>;
 }
 
@@ -317,6 +320,9 @@ export interface SessionRuntimeConsumer {
  * the live registry generation and consumer.
  */
 export type SessionRuntimeExecutionHandle = object;
+
+/** A renamed session is still there, under another name. */
+export type SessionDropCause = "renamed" | "gone";
 
 interface ExecutionHandleState {
   readonly runtime: SessionRuntime;
@@ -365,6 +371,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
   >();
   readonly #executionHandles = new WeakMap<object, ExecutionHandleState>();
   readonly #stopExitObserver: () => void;
+  readonly #stopRenameObserver: () => void;
   #disposed = false;
   #disposePromise: Promise<void> | null = null;
 
@@ -521,6 +528,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     });
     this.#semanticMutations = options.semanticMutations
       ? new SessionSemanticMutationExecutor({
+          knownSessionKey: (session) => this.#mirror.liveSessionId(session),
           ...options.semanticMutations,
           scheduler: options.semanticMutations.scheduler ?? this.#scheduler,
           observability: options.semanticMutations.observability ?? this.#observability,
@@ -531,6 +539,10 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     this.#nativeGeometryHysteresisMs = options.nativeGeometryHysteresisMs;
     this.#stopExitObserver = this.#mirror.onSessionExit((session) => {
       this.#sessions.get(session)?.noteControlExit();
+    });
+    // At once: another session may take the old name before anyone lists them (#1170).
+    this.#stopRenameObserver = this.#mirror.onSessionRenamed((session) => {
+      void this.retireSession(session, "renamed").catch(() => undefined);
     });
   }
 
@@ -725,9 +737,10 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
   }
 
   /** Retire one no-longer-registered session without disturbing siblings. */
-  async retireSession(session: string): Promise<void> {
+  async retireSession(session: string, cause: SessionDropCause = "gone"): Promise<void> {
     const runtime = this.#sessions.get(session);
     if (!runtime) return;
+    runtime.dropCause = cause;
     this.#sessions.delete(session);
     await runtime.dispose();
   }
@@ -811,6 +824,32 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
         authorizeBeforeEffect: authority.authorizeBeforeEffect,
       },
     );
+  }
+
+  /**
+   * Rename a session for its owner while another window controls it. A name is
+   * nobody's input: that window is told to open the session again, and goes on.
+   */
+  submitOwnerSessionRename(
+    session: string,
+    operationId: string,
+    rawIntent: SessionRuntimeSemanticIntent,
+  ): Promise<SessionRuntimeIntentResult> {
+    const intent = SessionRuntimeSemanticIntentSchemaZ.parse(rawIntent);
+    if (intent.verb !== "workspace.rename" || intent.scope !== "session")
+      return Promise.reject(new Error("Only a session rename goes past its controller"));
+    if ((this.#resolveSession?.(intent.workspaceName) ?? null) !== session)
+      return Promise.reject(
+        new SessionRuntimeControllerLeaseError(
+          "intent-session-mismatch",
+          "The rename does not belong to its session.",
+        ),
+      );
+    if (!this.#semanticMutations)
+      return Promise.reject(new Error("Session semantic mutations are unavailable"));
+    return this.#semanticMutations.submit(operationId, intent, {
+      origin: authoredOriginForSurface("command-center"),
+    });
   }
 
   /** Execute one send as a separately authenticated local tmux-pane principal. */
@@ -1153,6 +1192,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     if (!this.#disposePromise) {
       this.#disposed = true;
       this.#stopExitObserver();
+      this.#stopRenameObserver();
       this.#disposePromise = (async () => {
         await this.#semanticMutations?.dispose();
         const runtimes = [...this.#sessions.values()];
@@ -1313,6 +1353,8 @@ class SessionRuntime {
     authorizeBeforeEffect: () => void,
   ) => Promise<SessionRuntimeIntentResult>;
   #retention: Awaited<ReturnType<MirrorService["retainSession"]>> | null = null;
+  /** Why this runtime's clients end, should the daemon drop it now. */
+  dropCause: SessionDropCause = "gone";
   #startPromise: Promise<void> | null = null;
   #restartBarrier: Promise<void> = Promise.resolve();
   #controllerClientId: string | null = null;
@@ -2315,6 +2357,7 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
   readonly #subscriptions = new Set<MirrorSubscription>();
   readonly #replicaSubscriptions = new Set<TerminalReplicaSubscription>();
   readonly #deliveryConnections = new Set<TerminalDeliveryConnection>();
+  readonly #closedListeners = new Set<(cause: SessionDropCause) => void>();
   #closed = false;
 
   constructor(
@@ -2572,9 +2615,17 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
     });
   }
 
+  onClosed(listener: (cause: SessionDropCause) => void): () => void {
+    this.#assertOpen();
+    this.#closedListeners.add(listener);
+    return () => this.#closedListeners.delete(listener);
+  }
+
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    const closedListeners = [...this.#closedListeners];
+    this.#closedListeners.clear();
     const subscriptions = [...this.#subscriptions];
     const replicaSubscriptions = [...this.#replicaSubscriptions];
     const deliveryConnections = [...this.#deliveryConnections];
@@ -2584,6 +2635,7 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
     // Authority retirement is synchronous. A slow/frozen mirror subscription
     // must never keep controller leases or previously issued handles alive.
     this.#runtime.release(this);
+    for (const listener of closedListeners) listener(this.#runtime.dropCause);
     const mirrorResults = await Promise.allSettled(
       subscriptions.map((subscription) => subscription.close()),
     );

@@ -1,6 +1,7 @@
 //! Local native catalog owner. No helper process, pipe codec or owner token enters
 //! the terminal/UI loop. Development entry until remaining actions are migrated.
 use super::*;
+use crate::tmux_snapshot::session_let_go;
 use herdr_client::{
     tmux_daemon::{
         CatalogAction, CatalogResult, CatalogSource, CatalogWorker, ServerRegistration,
@@ -73,6 +74,8 @@ pub(in crate::tmux_snapshot) use routes::Owner as NativeOwner;
 mod drop_link;
 #[path = "browser_native_local_home_recovery.rs"]
 mod home_recovery;
+#[path = "browser_native_local_new_session.rs"]
+mod new_session;
 #[path = "browser_native_local_open_retry.rs"]
 mod open_retry;
 #[path = "browser_native_local_pane_limit.rs"]
@@ -81,6 +84,8 @@ mod pane_limit;
 mod park;
 #[path = "browser_native_local_home_quiet.rs"]
 mod quiet;
+#[path = "browser_native_local_rename.rs"]
+mod rename;
 #[path = "browser_native_local_resume.rs"]
 mod resume;
 #[path = "browser_native_local_split.rs"]
@@ -117,6 +122,7 @@ struct Local {
     owner: owner::Gate,
     uncertain_create: Option<uuid::Uuid>,
     local_creation: local_creation::Gate,
+    sessions: new_session::Sessions,
     agents: agents::Gate,
     appearance: Option<crate::tmux_snapshot::appearance::native::Owner>,
     recovery: Option<reconnect::Recovery>,
@@ -143,20 +149,15 @@ struct Local {
     listed_panes: BTreeMap<String, Choice>,
 }
 /// What a remote copy must come from: this machine, and the tmux session of
-/// the open route as the catalog names it by the route's live id. The daemon
-/// names a copy by that tmux session; the route's workspace name is another
-/// name for it. A route the catalog does not list takes no copy.
+/// the open route, by its live id. The daemon names a copy by that session's
+/// name in tmux; the name the window shows and the route's workspace name are
+/// other names for it. A route the catalog does not list takes no copy.
 fn remote_copy_scope(
     machine: &str,
     active: Option<&Route>,
-    state: &State,
+    tmux_names: &BTreeMap<String, String>,
 ) -> crate::tmux_snapshot::remote_copy::Scope {
-    let session = active.and_then(|route| {
-        (state.fleet.as_ref()?.groups.iter())
-            .flat_map(|group| &group.sessions)
-            .find(|session| session.session_id.as_deref() == Some(route.target.live.as_str()))
-            .map(|session| session.name.clone())
-    });
+    let session = active.and_then(|route| tmux_names.get(&route.target.live).cloned());
     crate::tmux_snapshot::remote_copy::Scope {
         machine: machine.to_owned(),
         session,
@@ -179,13 +180,14 @@ pub(in crate::tmux_snapshot) fn start(
 }
 #[cfg(unix)]
 pub(in crate::tmux_snapshot) fn start_remote(
-    target: herdr_client::tmux_ssh::SshTarget,
+    way: impl Into<herdr_client::tmux_daemon::Route>,
     expected_environment: Option<String>,
     local_record: Option<PathBuf>,
     kitty: crate::tmux_snapshot::kitty_graphics::Store,
 ) -> Result<(Bridge, NativeOwner), Error> {
-    let label = target.as_str().chars().take(160).collect();
-    let source = CatalogSource::remote(target, expected_environment);
+    let way = way.into();
+    let label = way.address().chars().take(160).collect();
+    let source = CatalogSource::remote(way, expected_environment);
     start_source(source, local_record, "native-ssh".into(), label, kitty)
 }
 fn start_source(
@@ -283,6 +285,7 @@ fn generation(
         owner: Default::default(),
         uncertain_create: None,
         local_creation: Default::default(),
+        sessions: Default::default(),
         agents: Default::default(),
         appearance: None,
         recovery: None,
@@ -364,7 +367,13 @@ impl Local {
         state.pane_held = self.recovery.as_ref().and_then(reconnect::Recovery::held);
         state.home_fault = state.surface == Surface::Home && self.home.fault().is_some();
         state.window_stream = (self.active.as_ref()).is_some_and(|route| route.window.is_some());
-        state.remote_copy = remote_copy_scope(&self.machine_label, self.active.as_ref(), &state);
+        state.remote_copy = remote_copy_scope(
+            &self.machine_label,
+            self.active.as_ref(),
+            &self.sessions.tmux_names,
+        );
+        state.session_rename = self.sessions.renames.publication();
+        state.session_notice = self.sessions.start.notice();
         state.act = home_recovery::act(self.home.fault(), &state);
         // Shown on Home only, and only while the list that reported it is
         // live: a terminal names its own service, which may be another
@@ -427,11 +436,7 @@ impl Local {
         self.fleet_cancel_control();
         self.cancel_preferences()?;
         self.cancel_registry();
-        if self.submitted
-            && let Some(Stage::Create { operation_id, .. }) = &self.stage
-        {
-            self.uncertain_create = Some(*operation_id);
-        }
+        self.cancel_new_session();
         self.worker.cancel();
         self.stage = None;
         self.submitted = false;
@@ -453,6 +458,8 @@ impl Local {
     }
     fn home(&mut self, request: u64) -> Result<(), Error> {
         self.background_fleet.refresh();
+        self.sessions.start.forget_failure();
+        self.local_creation_asked_again();
         self.begin_home(request, false)?;
         self.remote_session_refresh();
         Ok(())
@@ -502,7 +509,10 @@ impl Local {
         let Some(target) = self.targets.get(&key).cloned() else {
             return Ok(());
         };
-        if self.home_open_blocked()? || self.pane_limit_refused(request, &key)? {
+        if self.home_open_blocked()?
+            || self.pane_limit_refused(request, &key)?
+            || self.name_refused(request, &target)?
+        {
             return Ok(());
         }
         // #978: Back to the route Home parked resumes it; taken first, so
@@ -560,6 +570,7 @@ impl Local {
         self.state.appearance = self.appearance.as_ref().map(|owner| owner.publication());
         self.sources.start_watch(self.local_record.clone())?;
         self.publish()?;
+        let _listening = session_let_go::listen();
         let mut failures = 0u32;
         loop {
             match self.turn(&input) {
@@ -635,6 +646,7 @@ impl Local {
         self.sign_in_tick()?;
         self.reconnect_tick()?;
         self.empty_open_tick()?;
+        self.let_go_tick()?;
         self.home_recovery_tick()?;
         self.quiet_tick()?;
         if !self.submitted
@@ -642,7 +654,8 @@ impl Local {
         {
             // No new interactive lease for an inactive window, except to put
             // back the stream it already had (the daemon is told its presence).
-            if self.lease_allowed() || !matches!(stage, Stage::Issue { .. }) {
+            let renaming = (stage.session()).is_some_and(Self::renaming);
+            if !renaming && (self.lease_allowed() || !matches!(stage, Stage::Issue { .. })) {
                 let action = stage.action();
                 let worker = if stage.local_owner() {
                     self.registry_worker.as_mut()
@@ -734,10 +747,8 @@ impl Local {
                             )))?;
                         }
                     }
-                    Err(error) if matches!(stage, Stage::Create { .. }) => {
-                        if let Stage::Create { operation_id, .. } = stage {
-                            self.creation_failed(operation_id, error)?;
-                        }
+                    Err(error) if matches!(stage, Stage::PlanSession(_) | Stage::Create { .. }) => {
+                        self.session_failed(stage, error)?
                     }
                     Err(error) if self.home.quiet.probing() && matches!(stage, Stage::Servers) => {
                         self.quiet_failed(&error)?
@@ -750,6 +761,9 @@ impl Local {
             }
         }
         self.start_waiting_history();
+        self.rename_tick()?;
+        self.start_waiting_session();
+        self.first_click_tick()?;
         if let Some(response) = self.split.poll(self.active.as_ref())? {
             self.emit(Incoming::Split(response))?;
         }
@@ -766,6 +780,7 @@ impl Local {
             && !self.background_fleet.busy()
             && !self.split.busy()
             && !self.agents.busy()
+            && !self.sessions.renames.busy()
             && (self.stage.is_none()
                 || (!self.lease_allowed()
                     && !self.submitted
@@ -848,8 +863,11 @@ impl Local {
             (Stage::Editor { request, .. }, CatalogResult::EditorOpened) => {
                 self.editor_completed(request, Ok(()))?
             }
-            (Stage::Create { scope, .. }, CatalogResult::Created(receipt)) => {
-                self.creation_completed(scope, receipt)?;
+            (Stage::PlanSession(start), CatalogResult::SessionPlanned(plan)) => {
+                self.session_planned(start, plan)
+            }
+            (Stage::Create { start, plan, again }, CatalogResult::Created(receipt)) => {
+                self.session_created(start, plan, again, receipt)?
             }
             (
                 Stage::History {

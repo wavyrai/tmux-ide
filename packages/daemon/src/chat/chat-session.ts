@@ -25,6 +25,7 @@ import {
   type ChatItem,
   type ChatLiveEvent,
   type ChatLoggedEvent,
+  type ChatSavingProblem,
   type ChatSnapshot,
   type ChatStatus,
   type HarnessId,
@@ -41,7 +42,8 @@ import {
   type RequestOutcome,
   type RpcId,
 } from "./json-rpc.js";
-import type { LoginReport } from "./claude-login.js";
+import { unknownLogin, type LoginReport } from "./claude-login.js";
+import { logger } from "../lib/log.ts";
 
 /**
  * One chat the daemon owns: an ACP agent child, its session, our items, the
@@ -76,6 +78,8 @@ export interface CreateChatSessionOptions {
   /** Names the agent and its install command when it doesn't start (#933). */
   readonly startHelp?: StartHelp;
   readonly timings?: Partial<ChatTimings>;
+  /** How long until saving the history is tried again after it failed. */
+  readonly savingRetryMs?: number;
   /** How many recent events a re-attaching viewer can catch up from before it gets a snapshot. */
   readonly eventRing?: number;
   /** The longest ACP message accepted from the agent; a longer one fails the chat. */
@@ -142,8 +146,16 @@ export type ViewerCatchUp =
   | { readonly kind: "snapshot"; readonly snapshot: ChatSnapshot }
   | { readonly kind: "events"; readonly events: readonly ChatLoggedEvent[] };
 
+interface Viewer {
+  readonly viewer: ViewerId;
+  readonly onEvent: (event: ChatLiveEvent) => void;
+  readonly onSaving?: (problem: ChatSavingProblem | null) => void;
+}
+
 export interface ViewerAttachment {
   readonly initial: ViewerCatchUp;
+  /** Why the history can't be saved now; null while it is saved. */
+  readonly saving: ChatSavingProblem | null;
   readonly detach: () => void;
 }
 
@@ -175,10 +187,7 @@ export class ChatSession {
   private readonly log: ChatEventLog;
   private readonly ring: ChatLoggedEvent[] = [];
   private readonly ringSize: number;
-  private readonly viewers = new Map<
-    symbol,
-    { viewer: ViewerId; onEvent: (event: ChatLiveEvent) => void }
-  >();
+  private readonly viewers = new Map<symbol, Viewer>();
   private readonly permissions = new Map<PermissionKey, PendingPermission>();
   private agent: AgentProcess | null = null;
   private rpc: JsonRpcConnection | null = null;
@@ -210,7 +219,12 @@ export class ChatSession {
     this.cwd = options.cwd;
     this.timings = { ...DEFAULT_TIMINGS, ...options.timings };
     this.ringSize = options.eventRing ?? DEFAULT_EVENT_RING;
-    this.log = new ChatEventLog(options.root, this.chatId);
+    this.log = new ChatEventLog(options.root, this.chatId, {
+      snapshot: () => this.snapshot(),
+      onSaving: (problem) => this.tellViewers((viewer) => viewer.onSaving?.(problem)),
+      ...(options.savingRetryMs !== undefined && { retryMs: options.savingRetryMs }),
+      ...(options.restore !== undefined && { meta: options.restore.meta }),
+    });
     const status: ChatStatus = {
       phase: "starting",
       harness: options.harness,
@@ -298,7 +312,15 @@ export class ChatSession {
     this.rpc = rpc;
     this.exitHandled = agent.exited.then((exit) => this.onAgentExit(exit));
     const login = this.options.probeLogin
-      ? this.options.probeLogin().then((report) => this.transcript.setStatus({ login: report }))
+      ? this.options
+          .probeLogin()
+          .catch((error: unknown) => {
+            logger.warn("chat", "the login check failed", {
+              error: error instanceof Error ? error.message : String(error),
+            });
+            return unknownLogin("the login check failed");
+          })
+          .then((report) => this.transcript.setStatus({ login: report }))
       : Promise.resolve();
     try {
       const initialized = initializeResultSchema.parse(
@@ -375,14 +397,18 @@ export class ChatSession {
     viewer: ViewerId;
     afterSeq: number | null;
     onEvent: (event: ChatLiveEvent) => void;
+    /** Called when saving the history starts to fail, and when it works again. */
+    onSaving?: (problem: ChatSavingProblem | null) => void;
   }): ViewerAttachment {
     const key = Symbol(options.viewer);
     const initial = this.catchUp(options.afterSeq);
-    this.viewers.set(key, { viewer: options.viewer, onEvent: options.onEvent });
+    const { viewer, onEvent, onSaving } = options;
+    this.viewers.set(key, { viewer, onEvent, ...(onSaving && { onSaving }) });
     if (isAppViewer(options.viewer)) this.unviewedTurnEnd = false;
     this.broadcastViewerCount();
     return {
       initial,
+      saving: this.log.saving,
       detach: () => {
         if (this.viewers.delete(key)) this.broadcastViewerCount();
       },
@@ -393,24 +419,29 @@ export class ChatSession {
     if (options.text.trim().length === 0) return Promise.resolve({ ok: false, reason: "empty" });
     const refused = this.promptRefusal();
     if (refused !== null) return Promise.resolve({ ok: false, reason: refused });
-    return new Promise((resolve) => {
-      this.chain = this.chain.then(async () => {
-        if (this.isDormant() && !(await this.wake())) {
-          resolve({ ok: false, reason: "agent_gone" });
-          return;
-        }
-        if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
-        const late = this.promptRefusal();
-        if (late !== null) {
-          resolve({ ok: false, reason: late });
-          return;
-        }
-        resolve({
-          ok: true,
-          turn: this.beginTurn(options.viewer, options.text, options.clientMsgId ?? null),
-        });
-      });
+    return this.inOrder<PromptResult>(async () => {
+      if (this.isDormant() && !(await this.wake())) return { ok: false, reason: "agent_gone" };
+      if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
+      const late = this.promptRefusal();
+      if (late !== null) return { ok: false, reason: late };
+      return {
+        ok: true,
+        turn: this.beginTurn(options.viewer, options.text, options.clientMsgId ?? null),
+      };
     });
+  }
+
+  /** Runs after everything asked before. A failure is this caller's answer, not the queue's end. */
+  private inOrder<T>(work: () => Promise<T>): Promise<T | { ok: false; reason: "agent_gone" }> {
+    const run = this.chain.then(work).catch((error: unknown) => {
+      logger.warn("chat", "a chat request failed", {
+        chatId: this.chatId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { ok: false as const, reason: "agent_gone" as const };
+    });
+    this.chain = run.then(() => undefined);
+    return run;
   }
 
   answer(options: { viewer: ViewerId; key: PermissionKey; optionId: string }): AnswerResult {
@@ -485,15 +516,11 @@ export class ChatSession {
    * answers ok. Queued behind any prompt, like one.
    */
   resume(): Promise<ResumeResult> {
-    return new Promise((resolve) => {
-      this.chain = this.chain.then(async () => {
-        if (this.isDormant()) {
-          resolve((await this.wake()) ? { ok: true } : { ok: false, reason: "agent_gone" });
-          return;
-        }
-        const refused = this.promptRefusal();
-        resolve(refused === null ? { ok: true } : { ok: false, reason: refused });
-      });
+    return this.inOrder<ResumeResult>(async () => {
+      if (this.isDormant())
+        return (await this.wake()) ? { ok: true } : { ok: false, reason: "agent_gone" };
+      const refused = this.promptRefusal();
+      return refused === null ? { ok: true } : { ok: false, reason: refused };
     });
   }
 
@@ -598,7 +625,18 @@ export class ChatSession {
   private async wake(): Promise<boolean> {
     const from = this.resumeFrom!;
     this.transcript.setStatus({ phase: "starting" });
-    const started = await this.launch(from);
+    const started = await this.launch(from).catch(async (error: unknown) => {
+      this.agent?.signalGroup("SIGKILL");
+      await this.exitHandled;
+      const reason = error instanceof Error ? error.message : String(error);
+      this.transcript.add(this.turnCounter, {
+        type: "error",
+        text: `Agent start failed: ${reason}`,
+      });
+      this.transcript.setStatus({ phase: "stopped" });
+      this.log.writeSnapshot(this.snapshot());
+      return { ok: false as const, reason };
+    });
     if (started.ok) {
       this.resumeFrom = null;
       return true;
@@ -825,14 +863,18 @@ export class ChatSession {
     this.log.append(event);
     this.ring.push(event);
     if (this.ring.length > this.ringSize) this.ring.shift();
+    this.tellViewers((viewer) => viewer.onEvent(event));
+    this.notifyChange();
+  }
+
+  private tellViewers(tell: (viewer: Viewer) => void): void {
     for (const viewer of [...this.viewers.values()]) {
       try {
-        viewer.onEvent(event);
+        tell(viewer);
       } catch {
         // A broken viewer must not stop the chat.
       }
     }
-    this.notifyChange();
   }
 
   private notifyChange(): void {
@@ -847,13 +889,7 @@ export class ChatSession {
 
   private broadcastViewerCount(): void {
     const event: ChatLiveEvent = { type: "viewer.count", count: this.viewers.size };
-    for (const viewer of [...this.viewers.values()]) {
-      try {
-        viewer.onEvent(event);
-      } catch {
-        // A broken viewer must not stop the chat.
-      }
-    }
+    this.tellViewers((viewer) => viewer.onEvent(event));
     this.notifyChange();
   }
 }

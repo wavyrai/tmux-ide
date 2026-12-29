@@ -254,7 +254,7 @@ impl SnapshotView {
             self.refuse_typing(cx);
             return;
         }
-        if self.picker.is_some() || self.pane_actions.is_some() || self.new_session.is_some() {
+        if self.picker.is_some() || self.pane_actions.is_some() || self.session_edit.is_some() {
             self.cancel_pointer();
             return;
         }

@@ -604,6 +604,9 @@ impl Active {
         // An inactive window never gets input authority, so there a live frame
         // alone says the stream is back (it ends a reconnect, not a visit).
         let input_ready = self.controller.input_ready();
+        let others_before = state.open_elsewhere;
+        state.open_elsewhere =
+            crate::tmux_snapshot::session_let_go::others(self.controller.clients());
         let reveal_before = state.reveal_hold;
         state.reveal_hold = self.controller.reveal_hold();
         let probe_before = state.link_probe;
@@ -664,6 +667,7 @@ impl Active {
             || graphics_changed
             || surfaces_changed
             || ready != state.input_ready
+            || others_before != state.open_elsewhere
             || reveal_before != state.reveal_hold
             || probe_before != state.link_probe
             || presence != state.presence_revision

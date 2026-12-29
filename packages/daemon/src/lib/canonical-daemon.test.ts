@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   chmodSync,
   mkdtempSync,
@@ -9,6 +9,7 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  unlinkSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -310,7 +311,7 @@ describe("canonical daemon info", () => {
       expect(statSync(target).mode & 0o777).toBe(0o755);
       expect(() => statSync(join(target, "daemon.json"))).toThrow();
     } finally {
-      rmSync(tempDir, { force: true });
+      unlinkSync(tempDir);
       renameSync(target, tempDir);
       chmodSync(tempDir, 0o700);
     }
@@ -447,7 +448,7 @@ describe("canonical daemon info", () => {
       expect(statSync(target).mode & 0o777).toBe(0o755);
       expect(() => statSync(join(target, "daemon.claim"))).toThrow();
     } finally {
-      rmSync(tempDir, { force: true });
+      unlinkSync(tempDir);
       renameSync(target, tempDir);
       chmodSync(tempDir, 0o700);
     }

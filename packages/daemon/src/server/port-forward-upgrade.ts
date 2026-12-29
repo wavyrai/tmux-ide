@@ -10,7 +10,9 @@ import {
   PORT_FORWARD_SUBPROTOCOL,
   parseForwardPort,
 } from "@tmux-ide/contracts";
+import type { DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { onUpgrade } from "./upgrade-routes.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
 
 /** The only hosts this route ever dials, in order. Never a name: no DNS, nothing to rebind. */
@@ -194,13 +196,17 @@ export function attachPortForward(
     ws.on("error", finish);
   };
 
-  const upgrade = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
+  const upgrade = (
+    request: IncomingMessage,
+    socket: Socket,
+    head: Buffer,
+    device: DeviceGrant | null,
+  ): void => {
     const url = request.url ?? "";
-    const path = url.split("?", 1)[0];
-    if (path !== PORT_FORWARD_PATH) return;
     const authorized =
-      headerCount(request, "authorization") === 1 &&
-      ownerBearerMatches(request.headers.authorization, options.ownerToken);
+      device !== null ||
+      (headerCount(request, "authorization") === 1 &&
+        ownerBearerMatches(request.headers.authorization, options.ownerToken));
     if (!authorized) return reject(socket, 403);
     if (closed || !options.enabled()) return reject(socket, 410);
     const port = requestedPort(url);
@@ -267,11 +273,16 @@ export function attachPortForward(
     })();
   };
 
-  server.on("upgrade", upgrade);
+  const stopListening = onUpgrade(
+    server,
+    "port-forward",
+    (pathname) => pathname === PORT_FORWARD_PATH,
+    upgrade,
+  );
   return {
     close: () => {
       closed = true;
-      server.off("upgrade", upgrade);
+      stopListening();
       for (const entry of [...live]) {
         entry.ws?.close(GOING_AWAY, "daemon-shutdown");
         entry.target?.destroy();

@@ -146,7 +146,7 @@ impl RemoteTransport {
             }
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-route"))]
     pub(crate) fn fixture(port: u16, descriptor: RemoteDescriptor) -> Result<Self, TransportError> {
         let mut command = std::process::Command::new("/bin/sleep");
         command.arg("60");

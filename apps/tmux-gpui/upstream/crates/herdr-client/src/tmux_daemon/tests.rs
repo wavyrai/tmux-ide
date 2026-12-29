@@ -422,7 +422,11 @@ fn retired_selection_cannot_accept_delayed_sessions_or_send_new_requests() {
     assert!(matches!(read.join().unwrap(), Err(Error::Retired)));
     assert!(matches!(client.sessions(), Err(Error::Retired)));
     assert!(matches!(
-        client.create_session(uuid::Uuid::new_v4(), "not sent"),
+        client.create_session(&SessionPlan {
+            operation_id: uuid::Uuid::new_v4(),
+            name: "not sent".into(),
+            cwd: None,
+        }),
         Err(Error::Retired)
     ));
     let requests = worker.join().unwrap();
@@ -451,8 +455,11 @@ fn creates_session_in_explicit_owned_fixture() {
     worker
         .submit(CatalogAction::Create {
             scope: scope.clone(),
-            operation_id: uuid::Uuid::new_v4(),
-            display_name: "Rust owner fixture".into(),
+            plan: SessionPlan {
+                operation_id: uuid::Uuid::new_v4(),
+                name: "Rust owner fixture".into(),
+                cwd: None,
+            },
         })
         .unwrap();
     let CatalogResult::Created(receipt) = worker_tests::await_result(&mut worker).unwrap() else {
@@ -677,7 +684,7 @@ fn creation_is_sent_once_and_bad_receipt_stays_uncertain() {
     let daemon = std::sync::Arc::new(LocalDaemon::discover(&path).unwrap());
     let client = daemon.select_server(&server_scope()).unwrap();
     assert!(
-        matches!(client.create_session(operation," fixture "),Err(Error::ActionUncertain {operation_id,source}) if operation_id==operation && matches!(*source,Error::ServerChanged))
+        matches!(client.create_session(&SessionPlan{operation_id:operation,name:" fixture ".into(),cwd:None}),Err(Error::ActionUncertain {operation_id,source}) if operation_id==operation && matches!(*source,Error::ServerChanged))
     );
     let requests = worker.join().unwrap();
     assert_eq!(requests.matches("POST ").count(), 1);
@@ -690,6 +697,8 @@ fn creation_is_sent_once_and_bad_receipt_stays_uncertain() {
     assert_eq!(body["intent"]["includeLiveSessionId"], true);
 }
 
+#[path = "session_start_tests.rs"]
+mod session_start_tests;
 #[path = "worker_tests.rs"]
 mod worker_tests;
 
