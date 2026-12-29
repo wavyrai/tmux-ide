@@ -26,7 +26,6 @@ import {
   type ResolvedThemeMode,
   type ThemeModeSource,
 } from "./theme.ts";
-import { THEME_PRESETS } from "./settings-model.ts";
 import { parseAppConfig } from "../../lib/app-config.ts";
 import { XTERM_PALETTE } from "./ansi-palette.ts";
 
@@ -544,8 +543,8 @@ describe("semantic theme snapshots", () => {
   });
 
   it("keeps focus collision-safe for every curated accent against resolved status colors", () => {
-    for (const preset of THEME_PRESETS) {
-      const snapshot = createSemanticThemeSnapshot({ mode: "dark", accent: preset.accent });
+    for (const color of [75, 114, 80, 111, 183, 216, 221, 203]) {
+      const snapshot = createSemanticThemeSnapshot({ mode: "dark", accent: `colour${color}` });
       const statusColors = Object.values(snapshot.colors.status).map(rgbaKey);
       expect(snapshot.colors.accent).toBeDefined();
       expect(statusColors).not.toContain(rgbaKey(snapshot.colors.focus));
