@@ -51,8 +51,8 @@ and lone surrogates rejected. U+FEFF is preserved as text. Width pairs must be
 complete within rows. No binary byte length may truncate modulo 256.
 
 Full records cover all row indices in ascending order. Delta indices are sorted,
-unique and less than rows. Preserve epoch/sequence/full metadata semantics from
-compact-delta.ts; this codec does not commit or advance a baseline. Total declared
+unique and less than rows. Epoch, sequence and full metadata keep their meaning;
+this codec does not commit or advance a baseline. Total declared
 viewport/history cells <=262144; expanded grapheme bytes <=8 MiB. Counts and all
 lengths are checked before allocation/iteration; trailing bytes are rejected.
 

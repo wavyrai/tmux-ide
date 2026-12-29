@@ -10,7 +10,7 @@ removed in the Mac app cleanup, and git history keeps them.
 |---|---|
 | `crates/tmux-ide-gpui` | The app: `src/tmux_main.rs` and `src/tmux_snapshot/` |
 | `crates/herdr-client` | tmux control, delivery and daemon transport |
-| `crates/herdr-protocol` | Wire types shared with the daemon |
+| `crates/herdr-protocol` | Cell, cursor, pane and image types the app draws |
 | `crates/tmux-native-surface-sdk` | Native surface contract for producers |
 
 Build, run, test and packaging instructions are in `../README.md`. The gates CI

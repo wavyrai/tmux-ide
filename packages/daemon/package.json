@@ -57,8 +57,7 @@
   "scripts": {
     "build": "pnpm run build:tsc",
     "build:tsc": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit && pnpm run typecheck:workbench-dock-opentui",
-    "typecheck:workbench-dock-opentui": "tsc --noEmit -p tsconfig.workbench-dock-opentui.json",
+    "typecheck": "tsc --noEmit",
     "prepack": "pnpm run build",
     "dev": "tsx --watch src/lib/daemon.ts",
     "start": "node dist/lib/daemon.js",

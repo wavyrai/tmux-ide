@@ -21,6 +21,14 @@ const source = productionGraph.files
 const applicationRootSource =
   productionGraph.sourceByFile.get(OPENTUI_PRODUCTION_APPLICATION_ROOT) ??
   readFileSync(join(repoRoot, OPENTUI_PRODUCTION_APPLICATION_ROOT), "utf8");
+const sourceText = (path: string) =>
+  readFileSync(join(repoRoot, "packages/daemon/src/tui/mirror", path), "utf8");
+const rootOwnerSource = () =>
+  [
+    ...OPENTUI_PRODUCTION_ROOT_SOURCES.map((path) => readFileSync(join(repoRoot, path), "utf8")),
+    sourceText("runtime/application-terminal-interaction-controller.ts"),
+    sourceText("runtime/application-shell-view.tsx"),
+  ].join("\n");
 const terminalRendererSourcesPath =
   "packages/daemon/src/tui/mirror/runtime/application-terminal-renderer-sources.ts";
 const terminalLossPath = "packages/daemon/src/tui/mirror/runtime/application-terminal-loss.ts";
@@ -268,6 +276,44 @@ describe("production OpenTUI v2 data path", () => {
       "surface: activeSurface,",
     ])
       expect(applicationRootSource).toContain(wiring);
+  });
+
+  it("keeps one pane surface per frame in the terminal workspace", () => {
+    const appSource = rootOwnerSource();
+    const workspaceSource = sourceText("runtime/application-terminal-workspace.tsx");
+    expect(appSource).not.toMatch(/<(?:Shared)?TerminalPaneChromeLayer\b/u);
+    expect(appSource).toContain("<ApplicationTerminalWorkspace");
+    expect(workspaceSource.match(/<PaneScopedTerminalSurface\b/gu)).toHaveLength(1);
+    expect(workspaceSource).toContain("top={topOffset()}");
+    expect(workspaceSource).toContain("top={topOffset() - 1}");
+    expect(workspaceSource).toContain("onSelectIntent={() => props.onSelectPane(frame().paneId)}");
+    expect(workspaceSource).not.toMatch(/\b(?:useKeyboard|usePaste|process\.exit)\b/u);
+    expect(appSource).not.toContain("resize-pane -Z");
+    expect(appSource).toContain('verb: "workspace.pane.resize"');
+  });
+
+  it("keeps resize preview local and commits through one semantic v2 callback", () => {
+    const app = rootOwnerSource();
+    const controller = sourceText("runtime/application-terminal-interaction-controller.ts");
+    const root = applicationRootSource;
+    const resizeAction = sourceText("runtime/resize-terminal-pane.ts");
+    const preview = controller.indexOf("previewPaneResize(preview)");
+    const commit = controller.indexOf("resizePane(preview)");
+    const release = controller.indexOf("resizeTransaction.release()", commit);
+    const actionCall = controller.indexOf("resizeTerminalPane(");
+    const verb = resizeAction.indexOf('verb: "workspace.pane.resize"');
+    expect(preview).toBeGreaterThan(-1);
+    expect(commit).toBeGreaterThan(preview);
+    expect(release).toBeGreaterThan(commit);
+    expect(actionCall).toBeGreaterThan(-1);
+    expect(verb).toBeGreaterThan(-1);
+    expect(root).toContain("onResizePreview={recoverHostFocus(interaction.previewPaneResize)}");
+    expect(root).toContain("onResizePane={recoverHostFocus(interaction.resizePane)}");
+    expect(root).toContain(
+      "const resizeIngress = tuiPerfStream ? interaction.beginResizePointerIngress : undefined",
+    );
+    expect(root).toContain("onResizePointerIngress={recoverHostFocus.optional(resizeIngress)}");
+    expect(app).not.toContain("routeSidebarResizePointer");
   });
 
   it("keeps the production root reviewable as a small renderer client", () => {

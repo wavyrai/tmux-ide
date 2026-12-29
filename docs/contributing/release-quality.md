@@ -26,7 +26,7 @@ The performance qualification gate uses the canonical SessionRuntime and dedicat
 OpenTUI and web suites. It proves one control connection, 2/4/8-client convergence,
 bounded slow/hidden-client delivery, NACK reseeding, generation rollover, terminal
 mutation outcomes, authenticated-versus-external interaction identity, resize/drag
-coalescing, terminal color fidelity, and demand-only HUD lifecycle. CI writes the
+coalescing, and terminal color fidelity. CI writes the
 machine-readable `artifacts/performance-qualification.json`, publishes
 `artifacts/performance-qualification-summary.md`, and uploads both as build evidence.
 

@@ -48,7 +48,7 @@ Under Bun, `node-pty`'s `onData` callback never fires — the PTY spawns, the
 child exits, and zero bytes flow back. The fix had to live in two places:
 
 1. **Runtime pinning**: every daemon spawn site uses
-   `node`/`tsx`, never `bun`. See `daemon-watchdog.ts`,
+   `node`/`tsx`, never `bun`. See
    `tmux-bridge/src/monitor.ts`, `src/lib/tmux.ts`. The
    `packages/daemon/package.json` `dev`/`start` scripts mirror t3's
    `apps/server/package.json` (`tsx --watch` in dev, `node dist/...` in

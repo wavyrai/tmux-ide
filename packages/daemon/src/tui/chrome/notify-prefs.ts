@@ -2,7 +2,7 @@
  * Notification PREFERENCES — the pure shapes and parsing, hoisted out of
  * {@link ./notify.ts} (which is io: node:child_process, node:fs, tmux).
  *
- * Why the split: `settings-model.ts` is pure and only needs `NotificationPrefs`
+ * Why the split: a pure module may only need `NotificationPrefs`
  * + `parseHHMM`, but importing them from notify.ts dragged the whole io graph in
  * behind them. That's invisible in the daemon (node has `process`), and it broke
  * the moment a pure surface was imported anywhere else — the web host loads

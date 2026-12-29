@@ -220,8 +220,7 @@ suite durations, or invented samples. Without that trace, the result is honestly
 `incomplete`; `pnpm test:performance-reference` requires all three measurements to
 pass.
 
-Reference collection intentionally owns the single diagnostics sink, so the F12 HUD
-must remain closed during a reference run. Pending input probes use a 256-entry FIFO
+Reference collection intentionally owns the single diagnostics sink. Pending input probes use a 256-entry FIFO
 and five-second lazy expiry (no timer); a failed send cancels immediately. Missing
 terminal output can therefore never turn qualification instrumentation into a leak.
 

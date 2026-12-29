@@ -8,10 +8,6 @@ palette or own global input.
 
 - `recipes.ts` is pure state, geometry, text, scrollbar, gallery, and hit-test
   logic. It is safe to unit-test without OpenTUI rendering.
-- `recipe-components.tsx` is presentational Solid/OpenTUI composition over ordinary
-  `<box>`, `<text>`, and recipe props.
-- `recipes-gallery.tsx` is a deterministic renderer harness for dark/light
-  snapshots and interaction coverage.
 
 ## State precedence
 
@@ -27,9 +23,8 @@ navigation state and must remain visually distinct through the theme layer.
 
 tmux-ide keeps one root keyboard owner and one central pointer router. Recipes
 are presentational: they can display selected/focused/hovered/pressed state, but
-they do not install global `useKeyboard` handlers or route pane/editor/dialog
-events. The gallery uses a root container and pure hit testing to exercise the
-same architecture without implying that recipes own app behavior.
+they do not install global `useKeyboard` handlers or route pane or dialog
+events.
 
 ## TUIparts spike decisions
 
@@ -50,10 +45,3 @@ same architecture without implying that recipes own app behavior.
 No `@tuiparts/solid` dependency is added. The small reusable ideas are the
 primitive-versus-recipe boundary and state render callback shape, not runtime
 code.
-
-## Card 03 migration path
-
-Migrate shell surfaces one strip at a time: tab bar chips, dialog rows, palette
-rows, Files/Diff rows, and Missions chrome. Each migration should preserve the
-existing pure geometry first, then replace repeated JSX with recipes that
-consume those geometry projections.

@@ -36,7 +36,6 @@ const PRESENTATION_SOURCES = [
   "ui/surface.tsx",
   "ui/tabs.tsx",
   "workspace/application-shell-view.tsx",
-  "workspace/pane-frame.tsx",
   "workspace/terminal-pane-header.tsx",
   "workspace/terminal-window-strip.tsx",
 ] as const;

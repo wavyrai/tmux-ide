@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { reflowNativeRowsWithHistory, type NativeReflowRow } from "./terminal-native-reflow.ts";
+import {
+  reflowNativeRowsWithHistory,
+  type NativeReflowRow,
+} from "../../terminal/mirror/native-grid-reflow.ts";
 const row = (text: string): NativeReflowRow => ({
   cells: [...text].map((text) => ({ text, width: 1, padding: false })),
   continues: false,

@@ -5,7 +5,6 @@ pub mod backoff;
 mod error;
 #[cfg(test)]
 mod from_the_future;
-mod options;
 mod surface_images;
 pub mod tmux_control;
 pub mod tmux_controller;
@@ -24,7 +23,6 @@ pub use crossbeam_channel::Receiver;
 pub use herdr_protocol as protocol;
 
 pub use error::{Error, Result};
-pub use options::ConnectOptions;
 pub use surface_images::{
     MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_PLACEMENTS, SurfaceImage, SurfaceImages,
     valid_asset,
