@@ -1388,7 +1388,9 @@ export class WorkspaceMultiplexerAuthority {
       }
       const name = await this.#renameSession(sessionName, intent.name, envelope, control);
       // The registry must follow or the workspace is orphaned on next load.
-      this.#registry.renameSession(workspace.name, name);
+      // One that was only discovered may be gone: a listing in between has
+      // replaced it with the new name's.
+      if (this.#registry.has(workspace.name)) this.#registry.renameSession(workspace.name, name);
       const cached = this.#paneIdentityCache.get(sessionName);
       this.#paneIdentityCache.delete(sessionName);
       if (cached) this.#paneIdentityCache.set(name, cached);

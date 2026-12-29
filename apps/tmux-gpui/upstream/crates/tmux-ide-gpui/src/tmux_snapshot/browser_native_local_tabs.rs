@@ -50,6 +50,15 @@ impl Tabs {
             self.publication = None;
         }
     }
+    /// `key` is the session's in the fleet.
+    pub(in crate::tmux_snapshot) fn renamed(&mut self, key: &str, name: &str) {
+        for target in (self.current.iter_mut())
+            .chain(self.rows.iter_mut().map(|row| &mut row.target))
+            .filter(|target| target.key == key)
+        {
+            name.clone_into(&mut target.label);
+        }
+    }
     pub(super) fn cancel(&mut self) {
         self.active = None;
         for tab in &mut self.rows {
@@ -251,7 +260,7 @@ impl Local {
                             identity: catalog.identity.clone(),
                             scope: sessions.scope.clone(),
                             live: session.live_session_id.clone(),
-                            label: session.session_name.clone(),
+                            label: session.plain_name().to_owned(),
                             host: host.into(),
                             server: catalog
                                 .servers
@@ -291,7 +300,7 @@ impl Local {
                         identity: catalog.identity.clone(),
                         scope: sessions.scope.clone(),
                         live: session.live_session_id.clone(),
-                        label: session.session_name.clone(),
+                        label: session.plain_name().to_owned(),
                         host: self.machine_label.clone(),
                         server: catalog
                             .servers

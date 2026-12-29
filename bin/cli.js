@@ -24027,14 +24027,19 @@ var init_workspace_registry = __esm({
         if (existing.sessionName === sessionName) return existing;
         const renamed = { ...existing, sessionName };
         const previous = this.workspaces;
-        this.workspaces = previous.map((w) => w.name === name ? renamed : w);
+        const discovered = previous.filter(
+          (w) => w.name !== name && w.sessionName === sessionName && this.isVolatile(w.name)
+        );
+        this.workspaces = previous.filter((w) => !discovered.includes(w)).map((w) => w.name === name ? renamed : w);
         try {
           this.writeDisk();
         } catch (error) {
           this.workspaces = previous;
           throw error;
         }
+        for (const w of discovered) this.volatileNames.delete(w.name);
         this.emitter.emit("workspace.renamed", renamed);
+        for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
         return renamed;
       }
       remove(name) {
@@ -34362,7 +34367,7 @@ var init_workspace_multiplexer_verbs = __esm({
             };
           }
           const name = await this.#renameSession(sessionName, intent.name, envelope, control);
-          this.#registry.renameSession(workspace.name, name);
+          if (this.#registry.has(workspace.name)) this.#registry.renameSession(workspace.name, name);
           const cached2 = this.#paneIdentityCache.get(sessionName);
           this.#paneIdentityCache.delete(sessionName);
           if (cached2) this.#paneIdentityCache.set(name, cached2);
@@ -77032,6 +77037,27 @@ var init_registry2 = __esm({
           }
         );
       }
+      /**
+       * Rename a session for its owner while another window controls it. A name is
+       * nobody's input: that window is told to open the session again, and goes on.
+       */
+      submitOwnerSessionRename(session, operationId, rawIntent) {
+        const intent = SessionRuntimeSemanticIntentSchemaZ.parse(rawIntent);
+        if (intent.verb !== "workspace.rename" || intent.scope !== "session")
+          return Promise.reject(new Error("Only a session rename goes past its controller"));
+        if ((this.#resolveSession?.(intent.workspaceName) ?? null) !== session)
+          return Promise.reject(
+            new SessionRuntimeControllerLeaseError(
+              "intent-session-mismatch",
+              "The rename does not belong to its session."
+            )
+          );
+        if (!this.#semanticMutations)
+          return Promise.reject(new Error("Session semantic mutations are unavailable"));
+        return this.#semanticMutations.submit(operationId, intent, {
+          origin: authoredOriginForSurface("command-center")
+        });
+      }
       /** Execute one send as a separately authenticated local tmux-pane principal. */
       submitPaneCredentialIntent(session, operationId, rawIntent, semanticPaneId3, authorizeBeforeEffect, sourceBinding) {
         const intent = SessionRuntimeSemanticIntentSchemaZ.parse(rawIntent);
@@ -89191,24 +89217,21 @@ function createSessionRuntimeMultiplexerBackend(options) {
       await options.registry.verifyWindowOwnership();
       const owner = acquireOwner(session);
       try {
-        let lease;
+        const intent = request3.intent;
+        let lease = null;
         try {
           lease = owner.consumer.acquireController();
         } catch (error) {
           if (error instanceof SessionRuntimeControllerLeaseError && error.code === "controller-conflict") {
-            throw new WorkspaceMultiplexerError("operation_conflict", {
-              operationId: request3.operationId,
-              reason: "controller_conflict"
-            });
-          }
-          throw error;
+            if (intent.verb !== "workspace.rename" || intent.scope !== "session")
+              throw new WorkspaceMultiplexerError("operation_conflict", {
+                operationId: request3.operationId,
+                reason: "controller_conflict"
+              });
+          } else throw error;
         }
         const result2 = await submit(
-          () => owner.consumer.submitIntent(
-            lease,
-            request3.operationId,
-            request3.intent
-          )
+          () => lease ? owner.consumer.submitIntent(lease, request3.operationId, intent) : options.registry.submitOwnerSessionRename(session, request3.operationId, intent)
         );
         if (!result2 || result2.verb === "workspace.pane.read")
           throw new Error("Session mutation completed without a mutation result");
@@ -115427,6 +115450,8 @@ function createApp(options = {}) {
           } : {},
           // Feature detection for dev-server port forwarding (#899); older apps never ask.
           ...c.req.query("portForward") === "1" && options.portForwardAvailable?.() === true ? { portForward: { version: PORT_FORWARD_VERSION, path: PORT_FORWARD_PATH } } : {},
+          // An older daemon refuses a session rename while another window works in it.
+          ...c.req.query("sessionRename") === "1" ? { sessionRename: { version: 1, whileOpen: true } } : {},
           // Feature detection for uploads (#900); older apps never ask.
           ...c.req.query("uploads") === "1" && uploads?.available() === true ? {
             uploads: {

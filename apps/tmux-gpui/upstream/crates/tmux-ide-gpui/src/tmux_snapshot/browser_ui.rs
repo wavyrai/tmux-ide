@@ -34,6 +34,8 @@ pub(super) enum Selection {
     UseMachine(super::other_machine::OtherMachine),
     Session(String),
     FleetServer(String),
+    /// Starts a session there and opens it.
+    NewSession(browser::NewSessionFrom),
     FleetSession {
         selection: String,
         session_id: String,
@@ -51,7 +53,7 @@ impl SnapshotView {
             self.wheel = Default::default();
             return;
         }
-        if self.pane_actions.is_some() || self.new_session.is_some() {
+        if self.pane_actions.is_some() || self.session_edit.is_some() {
             return;
         }
         self.divider = None;
@@ -131,7 +133,7 @@ impl SnapshotView {
     ) {
         if self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.about.is_some()
         {
             return;
@@ -464,7 +466,7 @@ impl SnapshotView {
         if window.focused(cx).is_none()
             && self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.about.is_none()
         {
             self.terminal_focus.focus(window, cx);

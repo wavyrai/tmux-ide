@@ -79,7 +79,7 @@ impl SnapshotView {
             || self.browser_state.request != self.browser_request
             || self.pane_close.is_some()
             || self.picker.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
         {
             return;

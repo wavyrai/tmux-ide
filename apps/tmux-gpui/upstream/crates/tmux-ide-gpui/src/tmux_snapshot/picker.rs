@@ -431,7 +431,7 @@ impl SnapshotView {
         }
     }
     pub(super) fn copy_diagnostics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.marked.is_empty() || self.new_session.is_some() || self.pane_actions.is_some() {
+        if !self.marked.is_empty() || self.session_edit.is_some() || self.pane_actions.is_some() {
             return;
         }
         let mut state = self.browser_state.clone();
@@ -501,7 +501,7 @@ impl SnapshotView {
         self.header_controls = Default::default();
         self.pending_session_open = None;
         self.pane_actions = None;
-        self.new_session = None;
+        self.session_edit = None;
         self.divider = None;
         self.discard_composition(cx);
         self.clear_selection(cx);

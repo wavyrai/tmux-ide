@@ -226,4 +226,30 @@ describe.skipIf(!executable)("a session renamed while it is open", { timeout: 30
     ]);
     await holdsInput(await vi.waitFor(() => open("new"), { timeout: 10_000, interval: 100 }));
   });
+
+  it("renames for the owner while a window elsewhere types in it, and only that", async () => {
+    const { tmux, open, owner } = await setup();
+    const window = await open("old");
+    await holdsInput(window);
+    const asOwner = (intent: Parameters<typeof owner.multiplexerBackend.mutate>[0]["intent"]) =>
+      owner.multiplexerBackend.mutate(
+        { operationId: randomUUID(), expectedDaemonInstanceId: owner.generation, intent },
+        undefined,
+        undefined,
+        true,
+      );
+    await expect(
+      asOwner({ verb: "workspace.pane.kill", workspaceName: "old", semanticPaneId: "pane.one" }),
+    ).rejects.toMatchObject({ code: "operation_conflict" });
+    expect(window.closed()).toBeNull();
+    await expect(
+      asOwner({ verb: "workspace.rename", workspaceName: "old", scope: "session", name: "new" }),
+    ).resolves.toMatchObject({ outcome: "applied", name: "new" });
+    expect(tmux("list-sessions", "-F", "#{session_name}").split("\n")).toContain("new");
+    // It is told to open the session again, and gets its input back.
+    await vi.waitFor(() =>
+      expect(window.closed()).toEqual({ code: 1011, reason: "stream-unavailable" }),
+    );
+    await holdsInput(await vi.waitFor(() => open("new"), { timeout: 10_000, interval: 100 }));
+  });
 });

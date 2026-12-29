@@ -326,7 +326,7 @@ impl SnapshotView {
     pub(in crate::tmux_snapshot) fn agent_motion(&self) -> bool {
         self.presence.active()
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
     }
     /// Starts or stops the spinner overlay's tick; never repaints this view.

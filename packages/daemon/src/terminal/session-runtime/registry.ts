@@ -826,6 +826,32 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     );
   }
 
+  /**
+   * Rename a session for its owner while another window controls it. A name is
+   * nobody's input: that window is told to open the session again, and goes on.
+   */
+  submitOwnerSessionRename(
+    session: string,
+    operationId: string,
+    rawIntent: SessionRuntimeSemanticIntent,
+  ): Promise<SessionRuntimeIntentResult> {
+    const intent = SessionRuntimeSemanticIntentSchemaZ.parse(rawIntent);
+    if (intent.verb !== "workspace.rename" || intent.scope !== "session")
+      return Promise.reject(new Error("Only a session rename goes past its controller"));
+    if ((this.#resolveSession?.(intent.workspaceName) ?? null) !== session)
+      return Promise.reject(
+        new SessionRuntimeControllerLeaseError(
+          "intent-session-mismatch",
+          "The rename does not belong to its session.",
+        ),
+      );
+    if (!this.#semanticMutations)
+      return Promise.reject(new Error("Session semantic mutations are unavailable"));
+    return this.#semanticMutations.submit(operationId, intent, {
+      origin: authoredOriginForSurface("command-center"),
+    });
+  }
+
   /** Execute one send as a separately authenticated local tmux-pane principal. */
   submitPaneCredentialIntent(
     session: string,

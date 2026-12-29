@@ -1390,6 +1390,37 @@ describe("the multiplexer authority", () => {
       expect(tmux.calls).toHaveLength(1);
     });
 
+    it.each(["opened", "only discovered"])(
+      "leaves one workspace when the sessions are listed during the rename (%s)",
+      async (kind) => {
+        if (kind === "only discovered") {
+          registry.remove("work");
+          registry.add({ name: "work", projectDir: dir, persistence: "volatile" });
+        }
+        const removed: string[] = [];
+        registry.on("workspace.removed", (name) => removed.push(name));
+        // tmux has the new name and the registry not yet: what a listing does then.
+        const push = tmux.calls.push.bind(tmux.calls);
+        let listed = false;
+        tmux.calls.push = (...calls) => {
+          if (!listed && tmux.sessionName === "rebuilt") {
+            listed = true;
+            if (registry.isVolatile("work")) registry.remove("work");
+            registry.add({ name: "rebuilt", projectDir: dir, persistence: "volatile" });
+          }
+          return push(...calls);
+        };
+        const result = await authority.mutate(
+          request({ verb: "workspace.rename", scope: "session", name: "rebuilt" }),
+        );
+        expect(listed).toBe(true);
+        expect(result).toMatchObject({ outcome: "applied", name: "rebuilt" });
+        const left = registry.list().filter(({ sessionName }) => sessionName === "rebuilt");
+        expect(left.map(({ name }) => name)).toEqual([kind === "opened" ? "work" : "rebuilt"]);
+        expect(removed).toEqual([kind === "opened" ? "rebuilt" : "work"]);
+      },
+    );
+
     it("renames a window and follows the display title of its only pane", async () => {
       await authority.mutate(
         request({

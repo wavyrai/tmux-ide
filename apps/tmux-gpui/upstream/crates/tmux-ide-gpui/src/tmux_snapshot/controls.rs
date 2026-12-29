@@ -157,6 +157,47 @@ pub(super) fn worded_button(
     ))
 }
 
+/// [`worded_button`] after its click, until the answer: it says `waiting` in
+/// the same place and at the same width, so nothing beside it moves.
+pub(super) fn waiting_button(
+    id: &'static str,
+    label: SharedString,
+    waiting: &'static str,
+    icon: Icon,
+    style: ButtonStyle,
+    bezel: &bezel_theme::Theme,
+) -> Stateful<Div> {
+    let main = matches!(style, ButtonStyle::Primary);
+    let size = worded_button(
+        "waiting-size",
+        Some(label),
+        waiting.into(),
+        icon,
+        style,
+        bezel,
+    );
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .role(Role::Button)
+        .aria_label(waiting)
+        .child(size.invisible())
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(crate::lattice::size::PILL))
+                .typeset(typography::LABEL.medium())
+                .text_color(bezel.text_muted)
+                .when(main, |over| over.bg(bezel.solid).text_color(bezel.on_solid))
+                .child(waiting),
+        )
+}
+
 /// A dialog's button: its words and no icon (#1028).
 pub(super) fn text_button(
     id: &'static str,

@@ -323,17 +323,13 @@ fn a_flapping_stream_continues_the_backoff_and_a_settled_one_starts_over() {
 #[test]
 fn a_drop_during_an_action_reconnects_without_replaying_it() {
     let (mut local, _events) = attached();
-    let operation_id = uuid::Uuid::new_v4();
-    local.stage = Some(Stage::Create {
-        scope: local.active.as_ref().unwrap().target.scope.clone(),
-        operation_id,
-        name: "never replay".into(),
-    });
+    let scope = local.active.as_ref().unwrap().target.scope.clone();
+    local.stage = Some(new_session::sent_for_test(scope));
     local.submitted = true;
     local.reconnect_start().unwrap();
     assert!(local.recovery.is_some());
     assert!(local.stage.is_none());
-    assert_eq!(local.uncertain_create, Some(operation_id));
+    assert!(local.sessions.start.may_have_made_one());
     assert_eq!(local.state.status, RECONNECTING);
     local.reconnect_tick().unwrap();
     assert!(matches!(local.stage, Some(Stage::Issue { .. })));

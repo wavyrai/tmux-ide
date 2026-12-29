@@ -151,6 +151,7 @@ impl Local {
         self.state.panes = panes.iter().map(|id| self.listed_pane(id)).collect();
         self.state.status = "Connecting terminal".into();
         self.publish()?;
+        crate::tmux_snapshot::session_let_go::own_stream(&capability.host_client_id);
         // #978: Home may park this route only when its stream offered 126.
         self.park.parkable = capability.many_pane.then(|| id.clone());
         self.emit(Incoming::Handoff(Event::Open {

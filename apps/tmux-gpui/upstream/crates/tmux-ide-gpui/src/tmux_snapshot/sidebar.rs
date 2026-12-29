@@ -106,6 +106,15 @@ pub(in crate::tmux_snapshot) struct Row {
     /// The keyboard is on it, so a pane row's … button shows.
     pub keyboard: bool,
 }
+impl Row {
+    /// The session a heading stands for, by its key in the fleet.
+    pub(in crate::tmux_snapshot) fn session(&self) -> Option<&str> {
+        match &self.target {
+            Some(Target::FleetSession { id, .. }) => Some(id),
+            _ => None,
+        }
+    }
+}
 pub(in crate::tmux_snapshot) fn rows(state: &browser::State) -> Vec<Row> {
     rows_at(state, std::time::Instant::now())
 }
@@ -396,6 +405,25 @@ pub(super) fn render_row(
         }
         false => element,
     }
+}
+
+/// A session's row while its name is typed (#1156): the field stands where the
+/// name does.
+pub(super) fn name_row(index: usize, row: &Row, theme: &Theme, field: AnyElement) -> Stateful<Div> {
+    let (_, muted) = crate::tmux_snapshot::design::row_ink(theme);
+    div()
+        .id(("sidebar-row", index))
+        .debug_selector(move || format!("tmux-sidebar-row-{index}"))
+        .flex()
+        .items_center()
+        .gap(px(lattice::GAP))
+        .pl(px(lattice::GAP))
+        .h(px(lattice::size::SIDEBAR_ROW))
+        .when(row.spaced, |r| r.mt(px(lattice::GAP)))
+        .min_w_0()
+        .flex_shrink_0()
+        .children(mark(index, row, muted))
+        .child(field)
 }
 
 /// The mark at a row's left edge: a project's favicon, or the row's icon.

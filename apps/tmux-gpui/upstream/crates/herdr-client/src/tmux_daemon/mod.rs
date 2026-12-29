@@ -76,6 +76,8 @@ pub use upload::{MAX_UPLOAD_BYTES, UploadError, Uploaded, upload_bytes};
 mod create_pane;
 mod create_session;
 mod local_session;
+mod session_names;
+mod session_start;
 pub use capability::{
     IssueCode, TerminalSelection, enable_chat_preview, enable_chat_preview_from, withhold_many_pane,
 };
@@ -152,6 +154,10 @@ mod worker;
 pub use create_session::{CreateOutcome, CreatedSession};
 use serde::Deserialize;
 pub use servers::{ServerRegistration, forget_known_servers, starts_over_on_this_thread};
+pub use session_names::{memorable_session_name, plain_name as plain_session_name};
+pub use session_start::{
+    NameFault, SessionPlan, cannot_open as session_cannot_open, name_fault as session_name_fault,
+};
 pub use sessions::{Favicon, ServerClient, Session};
 use std::{
     path::{Path, PathBuf},
@@ -218,6 +224,9 @@ pub enum Error {
     ResourceFormat,
     #[error("Daemon owner request failed with HTTP {0}")]
     RequestStatus(u16),
+    /// A daemon that renames no session while something else works in it.
+    #[error("The session is open in another window or on another device")]
+    OpenElsewhere,
     #[error("The session shares windows with another tmux session")]
     SharesWindows,
     #[error("Selected tmux server generation is no longer current")]

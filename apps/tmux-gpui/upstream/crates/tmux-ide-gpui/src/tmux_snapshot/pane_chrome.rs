@@ -228,7 +228,7 @@ fn current_header(
         && view.browser_commands.is_some()
         && view.picker.is_none()
         && view.pane_actions.is_none()
-        && view.new_session.is_none()
+        && view.session_edit.is_none()
         && view.selection.is_none()
         && view.divider.is_none()
         && !view.resize_gesture.busy()
@@ -383,7 +383,7 @@ impl SnapshotView {
             || self.browser_commands.is_none()
             || self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
         {
             self.header_controls = Default::default();
             return;
@@ -522,7 +522,7 @@ impl SnapshotView {
         if self.selection.is_some()
             || self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.divider.is_some()
             || self.resize_gesture.busy()
         {

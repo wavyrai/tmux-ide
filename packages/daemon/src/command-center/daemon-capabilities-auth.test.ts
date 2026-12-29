@@ -221,6 +221,22 @@ describe("daemon capability negotiation", () => {
     ).json();
     expect(answer.capabilities).not.toHaveProperty("portForward");
   });
+  it("says that a session can be renamed while it is open, when asked", async () => {
+    const app = createApp({ remoteAccess: { ownerToken: OWNER } });
+    const read = async (query: string) =>
+      (
+        await app.request(`/api/v2/capabilities${query}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+          body: "{}",
+        })
+      ).json();
+    expect((await read("")).capabilities).not.toHaveProperty("sessionRename");
+    expect((await read("?sessionRename=1")).capabilities.sessionRename).toEqual({
+      version: 1,
+      whileOpen: true,
+    });
+  });
   it("advertises the chat lane only on opt-in and only while it is attached", async () => {
     let attached = true;
     const app = createApp({

@@ -365,14 +365,12 @@ fn each_input_the_table_reads_moves_its_field_and_the_key(cx: &mut TestAppContex
         }),
         case!(picker_closed, |view, window, cx| view
             .open_picker(window, cx)),
-        case!(new_session_closed, |view, window, cx| {
-            view.browser_state.home_phase = browser::HomePhase::Live;
-            view.browser_state.create_session = Some(browser::CreateSession {
-                phase: browser::CreatePhase::Idle,
-                error: None,
-                revision: 0,
-            });
-            view.open_new_session(view.browser_request, window, cx)
+        case!(session_edit, |view, _, cx| {
+            let place = crate::tmux_snapshot::session_edit::Place::Home;
+            let fleet = view.browser_state.fleet.as_ref().unwrap();
+            let mut ids = fleet.groups.iter().flat_map(|group| &group.sessions);
+            let id = ids.find(|s| s.selection.is_some()).unwrap().id.clone();
+            view.open_session_menu(&id, place, None, cx);
         }),
         case!(pane_actions_closed, |view, window, cx| {
             // The pane menu opens over a workspace (the fixture's pane-a).

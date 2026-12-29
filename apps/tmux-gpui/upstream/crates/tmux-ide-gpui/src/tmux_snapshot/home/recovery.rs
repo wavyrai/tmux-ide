@@ -25,7 +25,7 @@ impl SnapshotView {
             && self.browser_commands.is_some()
             && self.presence.ready()
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
             && self
                 .home_filter

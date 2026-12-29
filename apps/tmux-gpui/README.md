@@ -108,7 +108,7 @@ sidebar, Commands and terminals keep working while it is open.
   (`gpui-opaque.json`), which turns the frosted chrome off.
 - **Keys** lists eight keys from the app's one key table (`keymap.rs`), the
   table the menu bar and Keyboard shortcuts use. Pressing one ticks it.
-  **Start using Tmux IDE** opens the most recent session, or New session….
+  **Start using Tmux IDE** opens the most recent session, or New session.
 
 Each choice is saved when it is made; Esc or **Skip setup** closes the guide at
 any step, and it doesn't come back by itself. Open it again from **Commands →
@@ -447,10 +447,17 @@ the terminal canvas. Refresh
 repeats local discovery (or rereads the explicit private host file) and
 reloads the scoped catalog on Home. Returning Home retires this browser’s pane
 connection and resize claim without stopping the tmux session. Home currently
-shows sessions and a **New session…** name editor. Creation uses the daemon API,
-refreshes Home on success, and leaves the new session unopened. The daemon chooses
-the canonical tmux name. An unconfirmed creation requires Refresh before another
-attempt; creation is never automatically retried. Home also observes agent rows
+shows sessions and a **New session** button. One click starts a session through the
+daemon API and opens it. Beside an open session it starts in that pane's folder and
+takes the folder's name (`site`, then `site-2`); elsewhere it gets a readable name
+such as `calm-falcon`. The daemon adds a code to the name in tmux, which the app
+doesn't show. A failure says why on Home and offers **Try again**; a request whose
+answer was lost is sent again as it was, so it never makes a second session. A
+session's row has a menu (right click, or **Shift-F10**) with **Rename**: the name is
+typed where it stands. Every window of the app closes its stream of the session for
+the rename and opens it again after, because a daemon keeps the old name while one
+is open; a session that is also open in a terminal or on another device is refused.
+Home also observes agent rows
 from already registered sessions using the shared TUI projection and status ordering.
 It reads at most 32 sessions, displays at most 256 rows, and reports partial or
 unavailable coverage. Observations refresh five seconds after each completed round

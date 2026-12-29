@@ -498,7 +498,7 @@ impl SnapshotView {
     fn key_refused(&self) -> bool {
         self.input_interrupted
             && (self.browser_state.reconnect_attempt.is_some()
-                || (self.connection.keys_refused && self.browser_state.link_probe))
+                || (self.connection.keys_refused && self.stream_in_doubt()))
     }
 
     /// How long the open session's stream has been reconnecting, by the
