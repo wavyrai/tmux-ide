@@ -12,7 +12,10 @@ import { tmuxAtLeast } from "../../../../test-support/live-tmux.ts";
 import { TerminalFastLaneRendererAdapter } from "./terminal-fast-lane-renderer-adapter.ts";
 import { applyTerminalReplicaPatch } from "@tmux-ide/core";
 import { createTerminalScrollback } from "../workspace/terminal-scrollback.ts";
-import { reflowNativeRows, type NativeReflowRow } from "../terminal-native-reflow.ts";
+import {
+  reflowNativeRows,
+  type NativeReflowRow,
+} from "../../../terminal/mirror/native-grid-reflow.ts";
 import {
   clampTerminalViewportOrigin,
   terminalLiveViewportOrigin,
