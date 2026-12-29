@@ -13,7 +13,12 @@ import { createBoundedControlWriter } from "./bounded-control-writer.ts";
  */
 
 import type { RawData, WebSocket } from "ws";
-import { discoverSessions, buildOverviews, buildProjectDetail } from "./discovery.ts";
+import {
+  discoverSessions,
+  buildOverviews,
+  buildProjectDetail,
+  setTmuxServerRunning,
+} from "./discovery.ts";
 import type { AgentTurnCompletion } from "./agent-status-watch.ts";
 import {
   DaemonFleetFactsObserver,
@@ -25,7 +30,7 @@ import {
 import {
   createTmuxServerPresence,
   type TmuxServerPresenceOptions,
-} from "./tmux-server-presence.ts";
+} from "../lib/tmux-server-presence.ts";
 import { agentIdForPaneStamp } from "./resources/application-shell.ts";
 import { EVENT_FRAME_ACCESS, decisionAllows } from "./access-decisions.ts";
 import type { DeviceGrant } from "./device-access.ts";
@@ -608,6 +613,7 @@ export function setFleetFactsTmuxRunner(
   const readers = runTmux
     ? createSharedFleetFactsReaders(presence.observe(runTmux), presence.absent)
     : null;
+  setTmuxServerRunning(runTmux ? presence.running : null);
   sessionCompositionReaderOverride = readers?.readSessions ?? null;
   agentStateReaderOverride = readers?.readAgents ?? null;
 }

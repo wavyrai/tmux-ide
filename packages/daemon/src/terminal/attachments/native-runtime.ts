@@ -289,7 +289,9 @@ function defaultReadCommandExecutor(
         env: options.env,
         encoding: "utf8",
         maxBuffer: options.maxBuffer,
+        // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
         timeout: options.timeoutMs,
+        killSignal: "SIGKILL",
         signal: options.signal,
         windowsHide: true,
       },

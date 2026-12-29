@@ -1,3 +1,4 @@
+import { writeSlowTmux } from "../../../test-support/slow-tmux.ts";
 import { paneReadOf } from "../../../test-support/tmux-shared-pane-read.ts";
 import { EventEmitter } from "node:events";
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -870,6 +871,26 @@ describe("async terminal inventory reads", () => {
     const argv = rawArgv.slice(2);
     return argv[0] === "list-sessions" ? "" : "";
   };
+
+  it("never takes a tmux that answers too late for one without sessions", async () => {
+    const { registry, root } = createRegistry("workspace.alpha", "runtime:session");
+    const adopted = vi.fn();
+    const runtime = new WorkspaceTerminalInventoryRuntime({
+      registry,
+      tmuxAuthority: { ...authority(root), executablePath: writeSlowTmux(root) },
+      commandExecutor: syncStartup,
+      onInventory: adopted,
+    });
+    try {
+      await runtime.whenReady();
+      await expect(runtime.discoverTerminalInventory()).rejects.toMatchObject({
+        code: "discovery-failed",
+      });
+      expect(adopted).not.toHaveBeenCalled();
+    } finally {
+      runtime.dispose();
+    }
+  }, 20_000);
 
   it("retries one transient pre-publication orphan enumeration and remains fail closed", async () => {
     const { registry, root } = createRegistry("workspace.alpha", "runtime:session");

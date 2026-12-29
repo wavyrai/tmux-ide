@@ -28,6 +28,7 @@ import { dirname, join } from "node:path";
 import { LocalImageOwner, cleanupLocalImageOwner } from "../terminal/graphics/local-image-owner.ts";
 import { createClaudeTeamMembershipReader } from "../terminal/attachments/claude-team-names.ts";
 import { PaneSourceDiscovery } from "./pane-source-discovery.ts";
+import { createTmuxServerPresence } from "./tmux-server-presence.ts";
 import { createBackgroundNativeCapture } from "./background-native-capture.ts";
 import { createOwnedViewerAdapterFactory } from "./owned-viewer-factory.ts";
 import { publishOwnerInteractionReceipt } from "./interaction-receipt-publication.ts";
@@ -157,7 +158,7 @@ import {
   WorkspacePaneCreationAuthority,
 } from "./workspace-pane-creation.ts";
 import {
-  readLiveSessionSummaries,
+  readLiveSessionSummariesOf,
   readAdoptedFleet,
   type FleetSessionFacts,
 } from "../command-center/discovery.ts";
@@ -1003,13 +1004,7 @@ async function startHttpServer({
   getTerminalAttachmentRuntime: () => NativeTerminalAttachmentRuntime;
   peekTerminalAttachmentRuntime: () => NativeTerminalAttachmentRuntime | null;
   paneStreamRuntime: PaneStreamRuntime;
-  catalogLiveSessions: () =>
-    | readonly {
-        readonly liveSessionId: `live-session.${string}`;
-        readonly sessionName: string;
-        readonly paneCount: number;
-      }[]
-    | null;
+  catalogLiveSessions: () => ReturnType<typeof readLiveSessionSummariesOf>;
   catalogFleet: () =>
     | ReturnType<typeof readAdoptedFleet>
     | Promise<ReturnType<typeof readAdoptedFleet>>;
@@ -1387,6 +1382,7 @@ async function startEmbeddedDaemonGeneration(
     let eventsServer: Pick<BuiltTmuxServerOwner["tmux"], "runAsync"> & {
       readonly identity: BuiltTmuxServerOwner["tmux"]["identity"] | undefined;
     } = { identity: initialNativeServerIdentity, runAsync: fleetFactsTmuxRunner };
+    const serverPresence = createTmuxServerPresence({ server: () => eventsServer.identity });
     // The daemon's own server: a predecessor killed without a stop may have
     // left control clients attached to it.
     const defaultServerOrphanWatch = createOrphanedControlClientWatch({
@@ -2551,7 +2547,8 @@ async function startEmbeddedDaemonGeneration(
         getTerminalAttachmentRuntime,
         peekTerminalAttachmentRuntime,
         paneStreamRuntime,
-        catalogLiveSessions: () => readLiveSessionSummaries(catalogTmuxRunner),
+        catalogLiveSessions: () =>
+          readLiveSessionSummariesOf(catalogTmuxRunner, serverPresence.absent),
         catalogFleet: async () => {
           const endpoint = (sessionName: string, pane: FleetSessionFacts["panes"][number]) =>
             pane.semanticPaneId
@@ -2829,7 +2826,7 @@ async function startEmbeddedDaemonGeneration(
                 return "yes";
               } catch (error) {
                 if (signal.aborted) return "unknown";
-                return classifySessionInspectionError(error);
+                return classifySessionInspectionError(error, serverPresence.absent);
               }
             },
             listCredentialSessions: () =>

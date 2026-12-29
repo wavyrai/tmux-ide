@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createSharedFleetFactsReaders,
   DaemonFleetFactsObserver,
-} from "./daemon-fleet-facts-observer.ts";
+} from "../command-center/daemon-fleet-facts-observer.ts";
 import { createTmuxServerPresence } from "./tmux-server-presence.ts";
 
 const refused = "no server running on /tmp/tmux-501/default";
@@ -62,6 +62,24 @@ describe("tmux server presence (#1085)", () => {
     expect(isOther).not.toHaveBeenCalled();
     expect(await presence.absent(failed(refused))).toBe(absent);
     expect(isOther).toHaveBeenCalledExactlyOnceWith(server);
+  });
+
+  it("says at once whether a known server runs, and learns of a reused number", async () => {
+    const server = { pid: "41", startTime: "1" };
+    const state = { alive: true, other: false };
+    const presence = createTmuxServerPresence({
+      server: () => ({ ...server }),
+      alive: () => state.alive,
+      isOther: async () => state.other,
+    });
+    expect(createTmuxServerPresence().running()).toBe(false);
+    expect(presence.running()).toBe(true);
+    state.alive = false;
+    expect(presence.running()).toBe(false);
+    Object.assign(state, { alive: true, other: true });
+    expect(presence.running()).toBe(true);
+    await Promise.resolve();
+    expect(presence.running()).toBe(false);
   });
 
   it.each(["readSessions", "readAgents"] as const)(

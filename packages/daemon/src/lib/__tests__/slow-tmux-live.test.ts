@@ -1,0 +1,161 @@
+/**
+ * A tmux server that doesn't answer still has its sessions. The daemon must not
+ * call them gone: not after a time limit, and not when the server's queue is
+ * full and the system refuses with the words of a server that doesn't run.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createConnection, type Socket } from "node:net";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
+import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+
+const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
+
+describe
+  .skipIf(!executable)
+  .sequential("a daemon whose tmux is frozen", { timeout: 60_000 }, () => {
+    const root = mkdtempSync("/tmp/tmux-slow-");
+    const socket = join(root, "s");
+    const ownerToken = `fixture-${randomUUID()}`;
+    const saved = new Map<string, string | undefined>();
+    const waiting: Socket[] = [];
+    let handle: EmbeddedDaemonHandle | null = null;
+    let serverPid = 0;
+
+    const tmux = (...args: string[]) =>
+      execFileSync(executable, ["-S", socket, "-f", "/dev/null", ...args], {
+        cwd: root,
+        env: { ...process.env, TMUX: "" },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trimEnd();
+    const get = (path: string) =>
+      fetch(`${handle!.apiBaseUrl}${path}`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+    const catalog = () => get("/api/resources/workspace-catalog?version=3");
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    /** Whether the daemon still listens. */
+    const runs = () =>
+      new Promise<boolean>((resolve) => {
+        const client = createConnection({ host: "127.0.0.1", port: handle!.port });
+        client.once("connect", () => resolve(true));
+        client.once("error", () => resolve(false));
+        client.once("close", () => resolve(false));
+        client.once("connect", () => client.destroy());
+      });
+    /** Connects until the system refuses. */
+    const fillQueue = async () => {
+      for (let count = 0; count < 1_000; count += 1) {
+        const client = createConnection({ path: socket });
+        waiting.push(client);
+        const connected = await new Promise<boolean>((resolve) => {
+          client.once("connect", () => resolve(true));
+          client.on("error", () => resolve(false));
+        });
+        if (!connected) return;
+      }
+      throw new Error("the server's queue has no end");
+    };
+
+    beforeAll(async () => {
+      const env: Record<string, string | undefined> = {
+        TMUX: undefined,
+        TMUX_IDE_HOME: join(root, "home"),
+        TMUX_IDE_REGISTRY_DIR: join(root, "registry"),
+        TMUX_IDE_DAEMON_INFO_DIR: join(root, "daemon"),
+        TMUX_IDE_SETTINGS_DIR: join(root, "settings"),
+        TMUX_IDE_CONFIG: join(root, "config.json"),
+        TMUX_IDE_TMUX_SOCKET_PATH: socket,
+        TMUX_IDE_TMUX_SOCKET_NAME: undefined,
+        TMUX_IDE_SESSION: undefined,
+      };
+      for (const [key, value] of Object.entries(env)) {
+        saved.set(key, process.env[key]);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      _setDefaultWorkspaceRegistryForTests(
+        new WorkspaceRegistry({ dir: join(root, "registry"), listSessions: () => [] }),
+      );
+      tmux("new-session", "-d", "-s", "work", "-c", root, "exec sleep 300");
+      serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+      handle = await startEmbeddedDaemon({
+        sessionName: "work",
+        localBypassToken: ownerToken,
+        silent: true,
+      });
+    }, 30_000);
+
+    afterAll(async () => {
+      if (serverPid) process.kill(serverPid, "SIGCONT");
+      for (const client of waiting) client.destroy();
+      await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
+      spawnSync(executable, ["-S", socket, "kill-server"], { stdio: "ignore" });
+      _setDefaultWorkspaceRegistryForTests(null);
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it("keeps running and never lists no sessions", async () => {
+      expect((await catalog()).status).toBe(200);
+      process.kill(serverPid, "SIGSTOP");
+      try {
+        // The check of the session may start late, and gives tmux 5 s.
+        await pause(14_000);
+        await fillQueue();
+        const refused = await catalog();
+        expect([refused.status, await refused.json()]).toMatchObject([
+          503,
+          { code: "tmux-unavailable" },
+        ]);
+        // Linux doesn't refuse. These calls have no time limit, so they would wait for ever.
+        if (process.platform === "darwin")
+          for (const path of ["/api/sessions", "/api/project/work"])
+            expect([path, (await get(path)).status]).toEqual([path, 503]);
+        // Long enough for a whole check of the session that is refused, too.
+        await pause(8_000);
+      } finally {
+        process.kill(serverPid, "SIGCONT");
+        for (const client of waiting) client.destroy();
+      }
+      await vi.waitFor(
+        async () => {
+          const { liveSessions } = (await (await catalog()).json()) as {
+            liveSessions: { sessionName: string }[];
+          };
+          expect(liveSessions.map(({ sessionName }) => sessionName)).toEqual(["work"]);
+        },
+        { timeout: 15_000, interval: 200 },
+      );
+      // A daemon that began to stop needs tmux for it, so it ends only now.
+      await pause(6_000);
+      expect(await runs()).toBe(true);
+    });
+
+    it("still stops once the session has really ended", async () => {
+      tmux("kill-server");
+      serverPid = 0;
+      await vi.waitFor(async () => expect(await runs()).toBe(false), { timeout: 10_000 });
+    });
+
+    it("never lists no sessions while another server has the socket", async () => {
+      tmux("new-session", "-d", "-s", "one", "-c", root, "exec sleep 300");
+      await handle!.stop({ gracefulMs: 100 });
+      handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
+      expect((await catalog()).status).toBe(200);
+      tmux("kill-server");
+      await vi.waitFor(() => tmux("new-session", "-d", "-s", "two", "exec sleep 300"));
+      for (const until = Date.now() + 4_000; Date.now() < until; await pause(100)) {
+        const answer = await catalog();
+        const body = (await answer.json()) as { liveSessions?: unknown[] };
+        expect([answer.status, body.liveSessions?.length ?? null]).not.toEqual([200, 0]);
+      }
+    });
+  });
