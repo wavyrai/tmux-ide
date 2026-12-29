@@ -1,0 +1,44 @@
+---
+title: tmux-ide 2.9.38
+metaTitle: "What's new in 2.9.38"
+description: "A security fix: another program on the same computer can no longer stop the tmux-ide daemon."
+---
+
+`2.9.38` is a small release with a security fix. We recommend it to everyone, first of all on
+computers that several people use. Mac app 0.1.30 comes with it and has no other changes.
+
+## Another program could stop the daemon
+
+A program that can reach the port of the tmux-ide daemon could stop the daemon with a broken
+message, without logging in. Now only that one connection ends, and the daemon keeps running.
+
+- **Who could do this:** from 2.9.33 on, programs and accounts on the same computer, because the
+  daemon doesn't listen on the network. While the Mac app or the terminal app is connected to
+  another machine over SSH, accounts on the computer you connect from can reach the daemon of the
+  other machine too. If you opened the port further
+  yourself, for example with a tunnel or a proxy, it reaches as far as you chose.
+- **What could happen:** the daemon stopped, and apps lost their connection until it ran again. Your
+  tmux sessions run separately from it. We found no way to read data or use a terminal with this.
+- **Which versions:** the fault is in every version from 2.5.0 to 2.9.37. Up to 2.9.32 the daemon
+  could listen on the network, if remote access was set up. Then others on that network can do
+  this too, so update those machines first.
+
+A second fault is fixed as well: a malformed terminal id in the address of a terminal connection
+stopped the daemon. From 2.9.30 on, that needed a valid login; before that, a program on the same
+computer needed none.
+
+The old `tmux-ide server` could be stopped by a malformed request or a dropped connection, without
+a login, and is fixed too. Since 2.9.30 it only starts with `--allow-deprecated`.
+
+## Known limits
+
+The [known limits of 2.9.37](/docs/release-2-9-37#known-limits) still apply.
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer, on each machine that runs
+tmux. A running older daemon restarts on 2.9.38 by itself; your tmux sessions
+keep running.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).
