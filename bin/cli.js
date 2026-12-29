@@ -91381,7 +91381,19 @@ function readPositiveIntEnv(name, fallback) {
   const parsed = Number.parseInt(process.env[name] ?? "", 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
-var DEFAULT_RING_BUFFER_BYTES, TerminalCwdError, PtyBridge;
+function endProcess(child) {
+  const send2 = (signal) => {
+    try {
+      child.kill(signal);
+    } catch {
+    }
+  };
+  const timer = setTimeout(() => send2("SIGKILL"), HANGUP_GRACE_MS);
+  timer.unref();
+  child.onExit(() => clearTimeout(timer));
+  send2("SIGHUP");
+}
+var DEFAULT_RING_BUFFER_BYTES, TerminalCwdError, HANGUP_GRACE_MS, EXIT_REPORT_POLLS, PtyBridge;
 var init_pty_bridge = __esm({
   "packages/daemon/src/server/pty-bridge.ts"() {
     "use strict";
@@ -91408,6 +91420,8 @@ var init_pty_bridge = __esm({
         }
       }
     };
+    HANGUP_GRACE_MS = 2e3;
+    EXIT_REPORT_POLLS = 10;
     PtyBridge = class extends EventEmitter3 {
       ptyProcess = null;
       dataDispose = null;
@@ -91529,17 +91543,14 @@ var init_pty_bridge = __esm({
        * Used by {@link restartWith} to swap out a sticky bridge whose cwd no
        * longer matches the client request.
        */
-      stopProcess(signal = "SIGTERM") {
+      stopProcess() {
         if (!this.ptyProcess) return;
         const child = this.ptyProcess;
         this.disposeListeners();
         this.ptyProcess = null;
         this.lastCwd = null;
         this.flushReplayBuffer();
-        try {
-          child.kill(signal);
-        } catch {
-        }
+        endProcess(child);
       }
       /**
        * Stop the running process (if any) and spawn a new one with the
@@ -91549,7 +91560,7 @@ var init_pty_bridge = __esm({
        * cwd; modeled on t3code's `stopProcess + spawn` pattern.
        */
       restartWith(cols, rows, spawnOptions = {}) {
-        this.stopProcess("SIGTERM");
+        this.stopProcess();
         this.spawn(cols, rows, spawnOptions);
       }
       pause() {
@@ -91584,9 +91595,13 @@ var init_pty_bridge = __esm({
         } catch {
         }
       }
+      /** Close the terminal for good: its process ends, whatever it ignores. */
+      end() {
+        if (this.ptyProcess) endProcess(this.ptyProcess);
+      }
       dispose() {
         this.disposeListeners();
-        this.kill("SIGTERM");
+        this.end();
         this.flushReplayBuffer();
       }
       disposeListeners() {
@@ -91676,6 +91691,7 @@ var init_pty_bridge = __esm({
         }
       }
       startExitPoll(child) {
+        let gone = 0;
         this.exitPoll = setInterval(() => {
           if (this.ptyProcess !== child) {
             this.disposeListeners();
@@ -91684,7 +91700,7 @@ var init_pty_bridge = __esm({
           try {
             process.kill(child.pid, 0);
           } catch (err) {
-            if (err.code === "ESRCH") {
+            if (err.code === "ESRCH" && ++gone > EXIT_REPORT_POLLS) {
               this.emitExit({ code: 0, signal: null });
             }
           }
@@ -91999,7 +92015,7 @@ var init_ws_route = __esm({
           current.idleTimer = setTimeout(() => {
             const latest = this.entries.get(id2);
             if (latest !== held || latest.clients > 0) return;
-            latest.bridge.kill("SIGTERM");
+            latest.bridge.end();
             this.entries.delete(id2);
           }, idleMs);
           current.idleTimer.unref?.();
@@ -92031,7 +92047,7 @@ var init_ws_route = __esm({
           entry.idleTimer = null;
         }
         try {
-          entry.bridge.kill("SIGTERM");
+          entry.bridge.end();
         } catch {
         }
         this.entries.delete(id2);
@@ -92040,7 +92056,7 @@ var init_ws_route = __esm({
       shutdown() {
         for (const entry of this.entries.values()) {
           if (entry.idleTimer) clearTimeout(entry.idleTimer);
-          entry.bridge.kill("SIGTERM");
+          entry.bridge.end();
         }
         this.entries.clear();
       }

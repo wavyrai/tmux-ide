@@ -55,7 +55,7 @@ class FakeBridge extends EventEmitter implements PtyBridgeLike {
   resume(): void {
     /* unused */
   }
-  kill(): void {
+  end(): void {
     this.running = false;
   }
 }
