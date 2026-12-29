@@ -790,6 +790,37 @@ var init_development_instance = __esm({
   }
 });
 
+// packages/daemon/src/lib/tmux-word.ts
+function quotedTmuxWord(value) {
+  if (/\\\n|\n[ \t#]/u.test(value))
+    return `"${value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r")}"`;
+  return value.split(/('+)/u).map((part) => {
+    if (part === "" || part === "'") return part && "\\'";
+    return part.startsWith("'") ? `"${part}"` : `'${part}'`;
+  }).join("") || "''";
+}
+function tmuxWord(value) {
+  return PLAIN_WORD.test(value) ? value : quotedTmuxWord(value);
+}
+var PLAIN_WORD;
+var init_tmux_word = __esm({
+  "packages/daemon/src/lib/tmux-word.ts"() {
+    "use strict";
+    PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@-][A-Za-z0-9_@.:/-]*)$/u;
+  }
+});
+
+// packages/daemon/src/lib/tmux-command-line.ts
+var tmuxCommandLine;
+var init_tmux_command_line = __esm({
+  "packages/daemon/src/lib/tmux-command-line.ts"() {
+    "use strict";
+    init_src();
+    init_tmux_word();
+    tmuxCommandLine = (args) => args.map((arg, index) => separatesCommands(args, index) ? arg : quotedTmuxWord(arg)).join(" ");
+  }
+});
+
 // packages/daemon/src/lib/unix-socket-authority.ts
 import { lstatSync as lstatSync2, realpathSync as realpathSync2 } from "node:fs";
 import { basename, dirname as dirname2, isAbsolute as isAbsolute2, join as join2, resolve as resolve2 } from "node:path";
@@ -1149,8 +1180,8 @@ var RUNTIME_MODE_ENV, STATE_HOME_ENV, REGISTRY_DIR_ENV, DAEMON_INFO_DIR_ENV, TMU
 var init_runtime_namespace = __esm({
   "packages/daemon/src/lib/runtime-namespace.ts"() {
     "use strict";
-    init_src();
     init_development_instance();
+    init_tmux_command_line();
     init_unix_socket_authority();
     RUNTIME_MODE_ENV = "TMUX_IDE_RUNTIME_MODE";
     STATE_HOME_ENV = "TMUX_IDE_HOME";
@@ -23209,7 +23240,7 @@ var BOUNDED_TMUX_KILL_GRACE_MS, FAILURE_STDOUT_CHARS, FAILURE_STDERR_CHARS;
 var init_bounded_tmux_read = __esm({
   "packages/daemon/src/lib/bounded-tmux-read.ts"() {
     "use strict";
-    init_src();
+    init_tmux_command_line();
     init_bundled_tmux();
     BOUNDED_TMUX_KILL_GRACE_MS = 250;
     FAILURE_STDOUT_CHARS = 2100;
@@ -27943,26 +27974,6 @@ var init_canonical_daemon_bootstrap = __esm({
       })
     };
     DAEMON_PROOF_PENDING = /* @__PURE__ */ Symbol("daemon-server-proof-pending");
-  }
-});
-
-// packages/daemon/src/lib/tmux-word.ts
-function quotedTmuxWord(value) {
-  if (/\\\n|\n[ \t#]/u.test(value))
-    return `"${value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r")}"`;
-  return value.split(/('+)/u).map((part) => {
-    if (part === "" || part === "'") return part && "\\'";
-    return part.startsWith("'") ? `"${part}"` : `'${part}'`;
-  }).join("") || "''";
-}
-function tmuxWord(value) {
-  return PLAIN_WORD.test(value) ? value : quotedTmuxWord(value);
-}
-var PLAIN_WORD;
-var init_tmux_word = __esm({
-  "packages/daemon/src/lib/tmux-word.ts"() {
-    "use strict";
-    PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@-][A-Za-z0-9_@.:/-]*)$/u;
   }
 });
 
@@ -43066,17 +43077,6 @@ var init_owned_native_interaction_bindings = __esm({
   }
 });
 
-// packages/daemon/src/lib/tmux-command-line.ts
-var tmuxCommandLine;
-var init_tmux_command_line = __esm({
-  "packages/daemon/src/lib/tmux-command-line.ts"() {
-    "use strict";
-    init_src();
-    init_tmux_word();
-    tmuxCommandLine = (args) => args.map((arg, index) => separatesCommands(args, index) ? arg : quotedTmuxWord(arg)).join(" ");
-  }
-});
-
 // packages/daemon/src/lib/tmux-server-generation-runner.ts
 import { randomUUID as randomUUID23 } from "node:crypto";
 function fenceNativeTmuxCommand(args, expected) {
@@ -48090,7 +48090,7 @@ var init_control_channel = __esm({
     "use strict";
     init_session_target();
     init_text_reply_end();
-    init_src();
+    init_tmux_command_line();
     init_bounded_tmux_read();
     init_bundled_tmux();
     init_shell();

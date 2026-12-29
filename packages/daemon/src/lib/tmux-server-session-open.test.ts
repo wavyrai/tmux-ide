@@ -8,11 +8,10 @@ import { tmuxCommandLine } from "./tmux-command-line.ts";
 import { SESSION_FORMAT } from "./workspace-promotion.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
 
-vi.mock("./tmux-command-line.ts", async (original) => ({
-  tmuxCommandLine: vi.fn(
-    (await original<typeof import("./tmux-command-line.ts")>()).tmuxCommandLine,
-  ),
-}));
+vi.mock("./tmux-command-line.ts", async (original) => {
+  const real = await original<typeof import("./tmux-command-line.ts")>();
+  return { ...real, tmuxCommandLine: vi.fn(real.tmuxCommandLine) };
+});
 
 const roots: string[] = [];
 afterEach(() => {
