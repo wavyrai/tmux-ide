@@ -305,7 +305,14 @@ export function createApplicationTerminalInputIngress(
       const recoveryInput = terminalInputForOpenTuiKey(event);
       if (!recoveryInput) return;
       if (recover([recoveryInput], Buffer.from(recoveryInput.data, "utf8"), "input")) return;
-      const copy = { name: event.name, ctrl: event.ctrl, meta: event.meta, shift: event.shift };
+      const copy: OpenTuiKeyEvent = {
+        name: event.name,
+        ctrl: event.ctrl,
+        meta: event.meta,
+        shift: event.shift,
+        ...(event.sequence !== undefined ? { sequence: event.sequence } : {}),
+        ...(event.super !== undefined ? { super: event.super } : {}),
+      };
       noteAdmission(
         pending.enqueue(
           () => sendApplicationTerminalKey(interaction, copy, captureOrigin()),

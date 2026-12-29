@@ -9,6 +9,8 @@ export interface OpenTuiKeyEvent {
   readonly ctrl: boolean;
   readonly meta: boolean;
   readonly shift: boolean;
+  readonly sequence?: string;
+  readonly super?: boolean;
 }
 
 const NAMED_KEY: Readonly<Record<string, string>> = Object.freeze({
@@ -30,19 +32,92 @@ const NAMED_KEY: Readonly<Record<string, string>> = Object.freeze({
   space: "Space",
 });
 
+const CTRL_CONTROL_BYTE: Readonly<Record<string, string>> = Object.freeze({
+  "@": "00",
+  "`": "00",
+  "[": "1b",
+  "\\": "1c",
+  "]": "1d",
+  "^": "1e",
+  _: "1f",
+  "?": "7f",
+});
+
+function hasControlChar(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function terminalInputForOpenTuiKey(
   event: OpenTuiKeyEvent,
 ): SessionRuntimeTerminalInput | null {
-  if (event.meta) return null;
+  if (event.super) return null;
+  const lower = event.name.toLowerCase();
+  if (lower === "linefeed") {
+    return SessionRuntimeTerminalInputSchemaZ.parse({
+      kind: "bytes",
+      data: event.meta ? "1b0a" : "0a",
+    });
+  }
   const bare =
-    NAMED_KEY[event.name] ??
+    NAMED_KEY[lower] ??
     (/^f(?:[1-9]|1[0-2])$/iu.test(event.name) ? event.name.toUpperCase() : null);
-  const key = event.ctrl ? `C-${bare ?? event.name}` : bare;
-  if (key !== null) {
+  if (bare !== null) {
+    // Shift+Tab must use tmux's BTab so it works in both plain (\e[Z) and
+    // extended-keys CSI-u (\e[9;2u) modes; plain tmux collapses S-Tab to \t.
+    const isBackTab = bare === "Tab" && event.shift;
+    const prefix = `${event.ctrl ? "C-" : ""}${event.meta ? "M-" : ""}${
+      event.shift && !isBackTab ? "S-" : ""
+    }`;
+    const key = `${prefix}${isBackTab ? "BTab" : bare}`;
     const parsed = SessionRuntimeTerminalInputSchemaZ.safeParse({ kind: "key", data: key });
     return parsed.success ? parsed.data : null;
   }
-  if (event.name.length !== 1) return null;
+  if (event.ctrl) {
+    const controlByte = CTRL_CONTROL_BYTE[event.name];
+    if (controlByte !== undefined) {
+      return SessionRuntimeTerminalInputSchemaZ.parse({
+        kind: "bytes",
+        data: `${event.meta ? "1b" : ""}${controlByte}`,
+      });
+    }
+  }
+  if (event.ctrl || event.meta) {
+    if (/^[A-Za-z0-9]$/u.test(event.name)) {
+      const prefix = `${event.ctrl ? "C-" : ""}${event.meta ? "M-" : ""}${event.shift ? "S-" : ""}`;
+      const parsed = SessionRuntimeTerminalInputSchemaZ.safeParse({
+        kind: "key",
+        data: `${prefix}${lower}`,
+      });
+      return parsed.success ? parsed.data : null;
+    }
+    if (
+      !event.ctrl &&
+      event.meta &&
+      Array.from(event.name).length === 1 &&
+      !hasControlChar(event.name)
+    ) {
+      const hex = Buffer.from(`\u001b${event.name}`, "utf8").toString("hex");
+      const parsed = SessionRuntimeTerminalInputSchemaZ.safeParse({ kind: "bytes", data: hex });
+      return parsed.success ? parsed.data : null;
+    }
+    return null;
+  }
+  if (
+    typeof event.sequence === "string" &&
+    event.sequence.length > 0 &&
+    !hasControlChar(event.sequence)
+  ) {
+    const parsed = SessionRuntimeTerminalInputSchemaZ.safeParse({
+      kind: "text",
+      data: event.sequence,
+    });
+    return parsed.success ? parsed.data : null;
+  }
+  if (Array.from(event.name).length !== 1 || hasControlChar(event.name)) return null;
   const data = event.shift ? event.name.toUpperCase() : event.name;
   return SessionRuntimeTerminalInputSchemaZ.parse({ kind: "text", data });
 }
