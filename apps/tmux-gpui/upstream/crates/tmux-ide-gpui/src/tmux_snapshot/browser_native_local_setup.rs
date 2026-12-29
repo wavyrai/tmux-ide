@@ -190,9 +190,21 @@ impl Local {
         &mut self,
         request: u64,
     ) -> Result<(), Error> {
-        if request != self.state.request
-            || !self.foreground
-            || self.stage.is_some()
+        if request != self.state.request {
+            return Ok(());
+        }
+        // Setup has its own thread, so a read may go on beside it: Home looks
+        // for the daemon the whole time the offer shows (#1220).
+        let reading = matches!(
+            self.stage,
+            None | Some(
+                Stage::Servers
+                    | Stage::Preferences { change: None }
+                    | Stage::Machines { change: None }
+            )
+        );
+        if !self.foreground
+            || !reading
             || self.machine_id != "local"
             || self.state.surface != Surface::Home
             || self
@@ -201,7 +213,8 @@ impl Local {
                 .as_ref()
                 .is_none_or(|s| !s.phase.actionable())
         {
-            return Ok(());
+            // The window already says "Setting up…": tell it what is true.
+            return self.publish();
         }
         if let Some(record) = &self.local_record
             && self.sources.setup_start(request, record, true)?
@@ -209,9 +222,8 @@ impl Local {
             self.state.local_setup = Some(Setup {
                 phase: Phase::Running,
             });
-            self.publish()?;
         }
-        Ok(())
+        self.publish()
     }
     pub(in crate::tmux_snapshot) fn setup_presence(&mut self, active: bool) -> Result<(), Error> {
         if !active {

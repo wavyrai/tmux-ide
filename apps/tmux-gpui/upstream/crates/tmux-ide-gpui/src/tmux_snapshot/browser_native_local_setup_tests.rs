@@ -202,3 +202,106 @@ fn a_running_check_of_the_installation_is_published() {
         Shown::Setup(Phase::Available)
     );
 }
+/// A stopped Home that offers setup of the tool in `home`.
+fn offered(home: &tempfile::TempDir) -> (Local, mpsc::Receiver<Incoming>) {
+    let (mut local, events) = reconnect::tests::fixture();
+    local.active = None;
+    local.state.selected_session = None;
+    local.state.selected_pane = None;
+    local.sources.0.lock().unwrap().setup.home = Some(home.path().into());
+    local
+        .stage_failed(
+            Stage::Servers,
+            &herdr_client::tmux_daemon::Error::OwnerExited,
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while local.state.local_setup.is_none() {
+        assert!(Instant::now() < deadline);
+        local.setup_tick().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(phase(&events), Some(Phase::Available));
+    (local, events)
+}
+/// What the last publication says of setup; there must be one.
+fn phase(events: &mpsc::Receiver<Incoming>) -> Option<Phase> {
+    reconnect::tests::last_catalog(events)
+        .local_setup
+        .map(|setup| setup.phase)
+}
+fn click(local: &mut Local) {
+    let request = local.state.request;
+    local.command(Command::LocalSetup { request }).unwrap();
+}
+/// #1220: the click was dropped without a word while Home looked for the
+/// daemon, and the button stayed on "Setting up…".
+#[test]
+fn a_click_during_homes_quiet_search_starts_setup() {
+    let home = fixture();
+    let (mut local, events) = offered(&home);
+    assert!(local.home.quiet.due_now());
+    local.quiet_tick().unwrap();
+    assert!(local.home.quiet.probing() && matches!(local.stage, Some(Stage::Servers)));
+    click(&mut local);
+    assert_eq!(phase(&events), Some(Phase::Running));
+    // The search ends as it does without a daemon, and setup goes on.
+    local.stage = None;
+    local
+        .quiet_failed(&herdr_client::tmux_daemon::Error::OwnerExited)
+        .unwrap();
+    assert_eq!(
+        local.state.local_setup.as_ref().map(|s| s.phase),
+        Some(Phase::Running)
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while local.state.home_phase != HomePhase::Loading {
+        assert!(Instant::now() < deadline);
+        local.setup_tick().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(fs::read(home.path().join("ran")).unwrap(), b"ran");
+}
+#[test]
+fn a_click_during_the_first_reads_starts_setup() {
+    for stage in [
+        Stage::Preferences { change: None },
+        Stage::Machines { change: None },
+    ] {
+        let home = fixture();
+        let (mut local, events) = offered(&home);
+        local.stage = Some(stage);
+        click(&mut local);
+        assert_eq!(phase(&events), Some(Phase::Running));
+    }
+}
+/// The window shows "Setting up…" once it has sent the click, so a refused one
+/// is answered with the offer again.
+#[test]
+fn a_refused_click_brings_the_offer_back() {
+    let home = fixture();
+    let (mut local, events) = offered(&home);
+    local.stage = Some(Stage::AddMachine {
+        target: "box".into(),
+    });
+    click(&mut local);
+    assert_eq!(phase(&events), Some(Phase::Available));
+    assert!(!local.sources.setup_running().unwrap());
+    // A check of the installation still runs: the click can't start setup.
+    local.stage = None;
+    local.offer_local_setup().unwrap();
+    while events.try_recv().is_ok() {}
+    click(&mut local);
+    assert_eq!(phase(&events), Some(Phase::Available));
+    assert!(!home.path().join("ran").exists());
+}
+/// A click of an earlier view says nothing about this one.
+#[test]
+fn a_click_for_an_earlier_request_changes_nothing() {
+    let home = fixture();
+    let (mut local, events) = offered(&home);
+    let request = local.state.request - 1;
+    local.command(Command::LocalSetup { request }).unwrap();
+    assert!(events.try_recv().is_err());
+    assert!(!local.sources.setup_running().unwrap());
+}
