@@ -99,6 +99,9 @@ it asks.
 - You can choose another pane while the current one is scrolled up.
 - The sidebar lists each session once on a fresh start.
 - After a window moved to another session and back, the app takes your keys again by itself.
+- Typing just as a window gets linked to another session no longer throws you to Home. The app
+  keeps the last picture, says which keys it didn't send, and comes back by itself when the link
+  ends within about 30 seconds. After that, Home says why.
 - In a narrow chat pane, a key no longer answers a permission request that lies under a menu.
 - A pane you come back to during heavy output no longer shows an old picture first.
 - A long machine name no longer pushes the usage meter out of a chat's header.
@@ -110,6 +113,11 @@ it asks.
   Joined emoji, skin tones and flags show as one character.
 - When you type until a line is exactly full and then press Backspace, the right character is
   replaced. This went wrong with plain text too.
+
+### Different versions side by side
+
+From this version on, the app and tmux-ide ignore most of what a later version adds. Before, one
+unknown detail could stop a whole list, a chat message or a connection.
 
 ### Names, text and the terminal interface
 

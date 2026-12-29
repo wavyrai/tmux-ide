@@ -11,7 +11,7 @@ Mac app 0.1.29:
 - One spacing, one set of text sizes, thin lines between panes, a cursor you can see, and a sidebar you can make wider (#1028, #1132).
 - The first session on another machine can be started from the app, and a machine without a tmux server shows as connected (#1095).
 - A chat says when its history can't be saved (#1183). A long machine name no longer pushes the usage meter out of its header (#1188).
-- Another pane can be chosen while the current one is scrolled up. The sidebar lists each session once on a fresh start (#1154). Typing works again by itself after a window moved to another session and back (#1155). A pane that is cut off during heavy output no longer ends the connection of its session (#1113).
+- Another pane can be chosen while the current one is scrolled up. The sidebar lists each session once on a fresh start (#1154). Typing works again by itself after a window moved to another session and back (#1155). Typing just as a window gets linked to another session keeps you in the terminal: the app comes back by itself within about 30 seconds, and after that Home says why (#1173). A pane that is cut off during heavy output no longer ends the connection of its session (#1113).
 - A key no longer answers a permission request under the chat's compact menu, and Return cancels "Remove saved machine" until you move to Remove.
 
 Daemon and CLI:
@@ -24,6 +24,7 @@ Daemon and CLI:
 - Sending, reading, splitting, closing, zooming, swapping, renaming and chat no longer stop the whole daemon while tmux is slow (#1110, #1119, #1140). A send can answer `busy` or `outcome-unknown`.
 - Starting or restarting a project no longer holds up typing in other panes (#1181). That could take up to about three seconds.
 - Changing a project's configuration is no longer sometimes refused while another change is just finishing (#1209).
+- The app, the terminal interface and the daemon ignore most of what a later version adds, instead of refusing the whole list, message or connection (#1190).
 - The bundled tmux is checked in full once per install, not at every start (#1123). In a test on one Mac, a start took 458 ms instead of 761 ms. `tmux-ide doctor` still reads every file.
 - The daemon says when its last tmux server ended and when one starts again (#1085, #1089, #1109, #1126).
 - `workspace.open` works when the daemon started before tmux, after a rename and after a split (#1149, #1179, #1206).
