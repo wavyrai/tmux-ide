@@ -1,5 +1,5 @@
 import { exactTarget, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { realpath, stat } from "node:fs/promises";

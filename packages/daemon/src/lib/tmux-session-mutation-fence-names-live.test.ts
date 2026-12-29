@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import {
   PANE_SOURCE_CREDENTIAL_OPTION,
   PaneSourceCredentialAuthority,

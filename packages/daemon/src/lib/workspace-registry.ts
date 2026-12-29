@@ -24,10 +24,24 @@ import {
   runtimeTmuxArgs,
   runtimeTmuxEnvironment,
 } from "./runtime-namespace.ts";
+import {
+  leftBehind,
+  movesWhileAway,
+  parseSessionInventory,
+  SESSION_INVENTORY_FORMAT,
+  standAsideName,
+  type ListedSession,
+} from "./workspace-session-names.ts";
 
 const RegistryFileSchemaZ = z.object({
   version: z.literal(1),
   workspaces: z.array(WorkspaceSchemaZ),
+  /**
+   * The live id of each workspace's session, by workspace name. It finds a
+   * session that got another name while no daemon was running. Older versions
+   * ignore it.
+   */
+  liveSessions: z.record(z.string(), z.string()).optional().catch(undefined),
 });
 
 type RegistryFile = z.infer<typeof RegistryFileSchemaZ>;
@@ -36,8 +50,8 @@ export type WorkspaceRegistrySessionInventory =
   | {
       readonly status: "authoritative";
       readonly sessions: readonly string[];
-      /** The workspace that a session is marked with, by session name. */
-      readonly owners?: ReadonlyMap<string, string>;
+      /** The same sessions with their ids, when the source has them. */
+      readonly listed?: readonly ListedSession[];
     }
   | { readonly status: "unavailable"; readonly detail: string }
   | { readonly status: "ambiguous"; readonly detail: string };
@@ -72,38 +86,13 @@ export interface WorkspaceRegistryOptions {
   listSessions?: ListSessionsFn;
 }
 
-/** The name last: tmux allows no tab in it. */
-const INVENTORY_FORMAT = "#{@tmux_ide_workspace_name}\t#{session_name}";
-
 function sessionInventory(raw: string): WorkspaceRegistrySessionInventory {
-  const sessions: string[] = [];
-  const owners = new Map<string, string>();
-  for (const line of raw.split("\n").filter(Boolean)) {
-    const fields = line.split("\t");
-    const session = fields.pop()!;
-    sessions.push(session);
-    if (fields[0]) owners.set(session, fields.join("\t"));
-  }
-  return { status: "authoritative", sessions, ...(owners.size > 0 ? { owners } : {}) };
-}
-
-/**
- * Up to 2.9.37 a session could be renamed to the name of one that had ended, and
- * then both workspaces had it and neither opened. The session's own mark says
- * which one is right. The other has the plain name of the session, so it isn't
- * a second workspace that someone made for it.
- */
-function isLeftBehind(
-  { name, sessionName }: Workspace,
-  all: readonly Workspace[],
-  owners: ReadonlyMap<string, string> | undefined,
-): boolean {
-  const owner = owners?.get(sessionName);
-  return (
-    name === sessionName &&
-    owner !== name &&
-    all.some((w) => w.name === owner && w.sessionName === sessionName)
-  );
+  const listed = parseSessionInventory(raw);
+  return {
+    status: "authoritative",
+    sessions: listed.map(({ sessionName }) => sessionName),
+    ...(listed.length > 0 && { listed }),
+  };
 }
 
 function isSessionInventory(
@@ -160,6 +149,11 @@ export class WorkspaceRegistry {
   private readonly volatileNames = new Set<string>();
   /** The last live session of a workspace by its name, also after it ended. */
   private readonly liveSessions = new Map<string, string>();
+  /**
+   * The own session name of a workspace that stands aside: its session ended,
+   * and another one has the name now. It gets the name back once that is free.
+   */
+  private readonly aside = new Map<string, string>();
   private loaded = false;
 
   constructor(options: WorkspaceRegistryOptions = {}) {
@@ -172,13 +166,17 @@ export class WorkspaceRegistry {
    * Load workspaces from disk and reconcile against live tmux sessions.
    * Drops entries whose tmux session is gone (silently — they were
    * persisted by a prior daemon invocation that may have crashed).
+   * A session that only has another name by now is not gone.
    *
    * Safe to call repeatedly; subsequent calls re-reconcile.
    */
   async load(
     listSessions: ListSessionsFn = this.listSessions,
   ): Promise<WorkspaceRegistryLoadResult> {
-    const fromDisk = this.readDisk();
+    const { workspaces: fromDisk, liveSessions: savedIds = {} } = this.readDisk();
+    this.liveSessions.clear();
+    this.aside.clear();
+    for (const [name, id] of Object.entries(savedIds)) this.liveSessions.set(name, id);
     let inventory: WorkspaceRegistrySessionInventory;
     try {
       const observed = listSessions();
@@ -196,17 +194,23 @@ export class WorkspaceRegistry {
       this.loaded = true;
       return { status: "preserved", reason: inventory.status };
     }
+    const { listed = [] } = inventory;
     const live = new Set(inventory.sessions);
-    const { owners } = inventory;
-    const reconciled = fromDisk.filter(
-      (w) => live.has(w.sessionName) && !isLeftBehind(w, fromDisk, owners),
+    this.workspaces = fromDisk;
+    const { next } = this.plan(
+      movesWhileAway(fromDisk, this.liveSessions, listed),
+      live,
+      leftBehind(fromDisk, this.liveSessions, listed),
     );
-    const removed = fromDisk
-      .filter((workspace) => !reconciled.includes(workspace))
-      .map((workspace) => workspace.name);
+    const reconciled = next.filter((w) => live.has(w.sessionName) || this.aside.has(w.name));
+    const kept = new Set(reconciled.map(({ name }) => name));
+    const removed = fromDisk.map(({ name }) => name).filter((name) => !kept.has(name));
+    for (const name of removed) this.liveSessions.delete(name);
     this.workspaces = reconciled;
     this.loaded = true;
-    if (reconciled.length !== fromDisk.length) {
+    // Commands load too, beside the daemon, so only write what has to change. The
+    // daemon saves the ids with its first list.
+    if (removed.length > 0 || reconciled.some((w) => !fromDisk.includes(w))) {
       this.writeDisk();
     }
     return { status: "authoritative", sessions: [...inventory.sessions], removed };
@@ -286,38 +290,110 @@ export class WorkspaceRegistry {
     const existing = this.get(name);
     if (!existing) throw new WorkspaceNotFoundError(name);
     if (existing.sessionName === sessionName) return existing;
-    const renamed: Workspace = { ...existing, sessionName };
+    this.move(new Map([[name, sessionName]]));
+    return this.get(name)!;
+  }
+
+  /**
+   * What the workspaces look like after `moves` (session names by workspace).
+   *
+   * A session has one workspace, or it can't be opened. So a saved workspace
+   * that still has the name of a moved session stands aside: its own session
+   * ended, or has another name and is found by its id. It is never removed.
+   * Two workspaces that were made for the same session stay together.
+   */
+  private plan(
+    moves: ReadonlyMap<string, string>,
+    listed: ReadonlySet<string>,
+    behind: ReadonlySet<string> = new Set(),
+  ): { next: Workspace[]; discovered: Workspace[] } {
+    const movedTo = new Map<string, string[]>();
+    const discovered: Workspace[] = [];
+    for (const w of this.workspaces) {
+      const now = moves.get(w.name);
+      if (now === undefined || now === w.sessionName) continue;
+      movedTo.set(now, [...(movedTo.get(now) ?? []), w.name]);
+    }
+    const taken = new Set([...listed, ...this.workspaces.map((w) => w.sessionName)]);
+    const next: Workspace[] = [];
+    for (const w of this.workspaces) {
+      const sessionName = moves.get(w.name);
+      if (sessionName !== undefined) {
+        this.aside.delete(w.name);
+        next.push(sessionName === w.sessionName ? w : { ...w, sessionName });
+        continue;
+      }
+      const newcomers = movedTo.get(w.sessionName) ?? [];
+      if (newcomers.length > 0 && this.isVolatile(w.name)) {
+        // tmux has the new name first. A listing in between discovers it as a
+        // session of its own.
+        discovered.push(w);
+        continue;
+      }
+      const own = this.liveSessions.get(w.name);
+      const loses = newcomers.some((n) => !own || this.liveSessions.get(n) !== own);
+      if (!loses && !behind.has(w.name)) {
+        next.push(w);
+        continue;
+      }
+      const name = standAsideName(w.sessionName, taken);
+      taken.add(name);
+      this.aside.set(w.name, w.sessionName);
+      next.push({ ...w, sessionName: name });
+    }
+    const used = new Set(next.map((w) => w.sessionName));
+    return {
+      discovered,
+      next: next.map((w) => {
+        const sessionName = this.aside.get(w.name);
+        if (sessionName === undefined || used.has(sessionName)) return w;
+        this.aside.delete(w.name);
+        used.add(sessionName);
+        return { ...w, sessionName };
+      }),
+    };
+  }
+
+  private move(moves: ReadonlyMap<string, string>, listed: ReadonlySet<string> = new Set()): void {
     const previous = this.workspaces;
-    // tmux has the new name first. A listing in between discovers it as a
-    // session of its own, and with two workspaces the session can't be opened.
-    const others = previous.filter((w) => w.name !== name && w.sessionName === sessionName);
-    const discovered = others.filter((w) => this.isVolatile(w.name));
-    // A saved one lost its session: that ended, or has another name by now. It
-    // gets the name that just became free, and the next list finds a living
-    // session by its id. Two workspaces made for one session stay together.
-    const live = this.liveSessions.get(name);
-    const displaced = others
-      .filter((w) => !this.isVolatile(w.name))
-      .filter((w) => live === undefined || this.liveSessions.get(w.name) !== live)
-      .map((w) => ({ ...w, sessionName: existing.sessionName }));
-    const changed = new Map([renamed, ...displaced].map((w) => [w.name, w]));
-    this.workspaces = previous
-      .filter((w) => !discovered.includes(w))
-      .map((w) => changed.get(w.name) ?? w);
+    const aside = new Map(this.aside);
+    const { next, discovered } = this.plan(moves, listed);
+    const changed = next.filter((w) => !previous.includes(w));
+    if (changed.length === 0 && discovered.length === 0) return;
+    this.workspaces = next;
     try {
       this.writeDisk();
     } catch (error) {
       this.workspaces = previous;
+      this.aside.clear();
+      for (const [name, sessionName] of aside) this.aside.set(name, sessionName);
       throw error;
     }
     for (const w of discovered) {
       this.volatileNames.delete(w.name);
       this.liveSessions.delete(w.name);
     }
-    // Renamed first: the session keeps a workspace all the time.
-    for (const w of changed.values()) this.emitter.emit("workspace.renamed", w);
+    // Moved first: a session keeps a workspace all the time.
+    changed.sort((a, b) => Number(moves.has(b.name)) - Number(moves.has(a.name)));
+    for (const w of changed) this.emitter.emit("workspace.renamed", w);
     for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
-    return renamed;
+  }
+
+  /** True when a saved workspace has another session than before. */
+  private rememberSessions(
+    workspaces: readonly Workspace[],
+    listed: readonly ListedSession[],
+  ): boolean {
+    const ids = new Map(listed.map((session) => [session.sessionName, session.liveSessionId]));
+    let learned = false;
+    for (const { name, sessionName } of workspaces) {
+      const id = ids.get(sessionName);
+      // Without one its session ended. The id stays: another session is not that one.
+      if (id === undefined || this.liveSessions.get(name) === id) continue;
+      this.liveSessions.set(name, id);
+      learned ||= !this.volatileNames.has(name);
+    }
+    return learned;
   }
 
   /**
@@ -328,23 +404,32 @@ export class WorkspaceRegistry {
    * `before` is `sessionNames()` from before tmux was asked: a workspace that
    * was renamed since then is newer than the list.
    */
-  followSessions(
-    listed: readonly { readonly liveSessionId: string; readonly sessionName: string }[],
-    before: ReadonlyMap<string, string>,
-  ): void {
+  followSessions(listed: readonly ListedSession[], before: ReadonlyMap<string, string>): void {
     const names = new Map(listed.map((session) => [session.liveSessionId, session.sessionName]));
-    const settled = this.workspaces.filter((w) => before.get(w.name) === w.sessionName);
-    for (const { name } of settled) {
+    const isSettled = (w: Workspace) => before.get(w.name) === w.sessionName;
+    const newer = new Set(
+      this.workspaces
+        .filter((w) => !isSettled(w) && !this.isVolatile(w.name))
+        .map((w) => w.sessionName),
+    );
+    const moves = new Map<string, string>();
+    for (const w of this.workspaces.filter(isSettled)) {
       // A discovered workspace isn't kept: the list makes one for the new name.
-      if (this.volatileNames.has(name)) continue;
-      const now = names.get(this.liveSessions.get(name) ?? "");
-      if (now !== undefined) this.renameSession(name, now);
+      if (this.isVolatile(w.name)) continue;
+      const now = names.get(this.liveSessions.get(w.name) ?? "");
+      if (now !== undefined && !newer.has(now)) moves.set(w.name, now);
     }
-    const ids = new Map(listed.map((session) => [session.sessionName, session.liveSessionId]));
-    for (const { name } of settled) {
-      const id = ids.get(this.get(name)?.sessionName ?? "");
-      // Without one its session ended. The id stays: another session is not that one.
-      if (id !== undefined) this.liveSessions.set(name, id);
+    const settled = new Set(this.workspaces.filter(isSettled).map((w) => w.name));
+    this.move(moves, new Set(names.values()));
+    const learned = this.rememberSessions(
+      this.workspaces.filter((w) => settled.has(w.name)),
+      listed,
+    );
+    if (!learned) return;
+    try {
+      this.writeDisk();
+    } catch {
+      // The list itself is good. The ids go to disk with the next change.
     }
   }
 
@@ -360,6 +445,7 @@ export class WorkspaceRegistry {
     this.workspaces = this.workspaces.filter((w) => w.name !== name);
     this.volatileNames.delete(name);
     this.liveSessions.delete(name);
+    this.aside.delete(name);
     this.writeDisk();
     this.emitter.emit("workspace.removed", name);
   }
@@ -383,26 +469,32 @@ export class WorkspaceRegistry {
     return runtimeOwnedPath(join(this.dir, "workspaces.json"));
   }
 
-  private readDisk(): Workspace[] {
+  private readDisk(): RegistryFile {
+    const empty: RegistryFile = { version: 1, workspaces: [] };
     const path = this.filePath();
-    if (!existsSync(path)) return [];
+    if (!existsSync(path)) return empty;
     let parsed: unknown;
     try {
       parsed = JSON.parse(readFileSync(path, "utf-8"));
     } catch {
-      return [];
+      return empty;
     }
     const result = RegistryFileSchemaZ.safeParse(parsed);
-    if (!result.success) return [];
-    return result.data.workspaces;
+    return result.success ? result.data : empty;
   }
 
   private writeDisk(): void {
     const path = this.filePath();
     mkdirSync(dirname(path), { recursive: true });
+    const workspaces = this.workspaces.filter(({ name }) => !this.volatileNames.has(name));
+    const ids = workspaces.flatMap(({ name }) => {
+      const id = this.liveSessions.get(name);
+      return id === undefined ? [] : [[name, id] as const];
+    });
     const file: RegistryFile = {
       version: 1,
-      workspaces: this.workspaces.filter(({ name }) => !this.volatileNames.has(name)),
+      workspaces,
+      ...(ids.length > 0 && { liveSessions: Object.fromEntries(ids) }),
     };
     const tmp = `${path}.tmp`;
     writeFileSync(tmp, JSON.stringify(file, null, 2) + "\n");
@@ -482,7 +574,7 @@ export function readWorkspaceRegistrySessionInventory(
   runTmux: (args: readonly string[]) => string,
 ): WorkspaceRegistrySessionInventory {
   try {
-    return sessionInventory(runTmux(["list-sessions", "-F", INVENTORY_FORMAT]));
+    return sessionInventory(runTmux(["list-sessions", "-F", SESSION_INVENTORY_FORMAT]));
   } catch (error) {
     return workspaceRegistryInventoryFailure(error);
   }
@@ -492,7 +584,7 @@ export function listTmuxSessionsForWorkspaceRegistry(
   run: WorkspaceRegistryExecFileSync,
 ): WorkspaceRegistrySessionInventory {
   try {
-    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", INVENTORY_FORMAT]), {
+    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", SESSION_INVENTORY_FORMAT]), {
       env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"],

@@ -23950,25 +23950,89 @@ var init_agent_kind = __esm({
   }
 });
 
+// packages/daemon/src/lib/live-session-identity.ts
+import { createHash as createHash10 } from "node:crypto";
+function liveSessionIdForNativeIdentity(serverPid, sessionId, sessionCreated) {
+  const digest3 = createHash10("sha256").update(`${serverPid}\0${sessionId}\0${sessionCreated}`).digest("hex").slice(0, 20);
+  return `live-session.${digest3}`;
+}
+var init_live_session_identity = __esm({
+  "packages/daemon/src/lib/live-session-identity.ts"() {
+    "use strict";
+  }
+});
+
+// packages/daemon/src/lib/workspace-session-names.ts
+function parseSessionInventory(raw) {
+  return raw.split("\n").filter(Boolean).map((line) => {
+    const [pid = "", id2 = "", created = "", ...rest] = line.split("	");
+    const sessionName = rest.pop();
+    const openedAs = rest.join("	");
+    if (!/^\d+$/u.test(pid) || !/^\$\d+$/u.test(id2) || !/^\d+$/u.test(created) || !sessionName)
+      throw new Error("Unreadable tmux session list");
+    return {
+      liveSessionId: liveSessionIdForNativeIdentity(pid, id2, created),
+      sessionName,
+      ...openedAs && { openedAs }
+    };
+  });
+}
+function movesWhileAway(workspaces, savedIds, listed) {
+  const byId = new Map(listed.map((session) => [session.liveSessionId, session]));
+  const names = new Set(listed.map((session) => session.sessionName));
+  const taken = new Set(savedIds.values());
+  const moves = /* @__PURE__ */ new Map();
+  for (const { name, sessionName } of workspaces) {
+    const savedId = savedIds.get(name);
+    if (savedId !== void 0) {
+      const now = byId.get(savedId);
+      if (now) moves.set(name, now.sessionName);
+      continue;
+    }
+    if (names.has(sessionName)) continue;
+    const marked = listed.filter((session) => session.openedAs === name);
+    if (marked.length === 1 && !taken.has(marked[0].liveSessionId))
+      moves.set(name, marked[0].sessionName);
+  }
+  return moves;
+}
+function leftBehind(workspaces, savedIds, listed) {
+  const openedAs = new Map(listed.map((session) => [session.sessionName, session.openedAs]));
+  return new Set(
+    workspaces.filter(
+      ({ name, sessionName }) => name === sessionName && !savedIds.has(name) && openedAs.get(sessionName) !== name && workspaces.some(
+        (w) => w.sessionName === sessionName && w.name === openedAs.get(sessionName) && !savedIds.has(w.name)
+      )
+    ).map(({ name }) => name)
+  );
+}
+function standAsideName(sessionName, taken) {
+  for (let count = 1; ; count += 1) {
+    const name = `${sessionName} (ended${count === 1 ? "" : ` ${count}`})`;
+    if (!taken.has(name)) return name;
+  }
+}
+var SESSION_INVENTORY_FORMAT;
+var init_workspace_session_names = __esm({
+  "packages/daemon/src/lib/workspace-session-names.ts"() {
+    "use strict";
+    init_live_session_identity();
+    SESSION_INVENTORY_FORMAT = "#{pid}	#{session_id}	#{session_created}	#{@tmux_ide_workspace_name}	#{session_name}";
+  }
+});
+
 // packages/daemon/src/lib/workspace-registry.ts
 import { EventEmitter as EventEmitter2 } from "node:events";
 import { existsSync as existsSync24, mkdirSync as mkdirSync19, readFileSync as readFileSync24, renameSync as renameSync12, writeFileSync as writeFileSync16 } from "node:fs";
 import { dirname as dirname28, join as join30 } from "node:path";
 import { z as z101 } from "zod";
 function sessionInventory(raw) {
-  const sessions = [];
-  const owners = /* @__PURE__ */ new Map();
-  for (const line of raw.split("\n").filter(Boolean)) {
-    const fields = line.split("	");
-    const session = fields.pop();
-    sessions.push(session);
-    if (fields[0]) owners.set(session, fields.join("	"));
-  }
-  return { status: "authoritative", sessions, ...owners.size > 0 ? { owners } : {} };
-}
-function isLeftBehind({ name, sessionName }, all2, owners) {
-  const owner = owners?.get(sessionName);
-  return name === sessionName && owner !== name && all2.some((w) => w.name === owner && w.sessionName === sessionName);
+  const listed = parseSessionInventory(raw);
+  return {
+    status: "authoritative",
+    sessions: listed.map(({ sessionName }) => sessionName),
+    ...listed.length > 0 && { listed }
+  };
 }
 function isSessionInventory(value) {
   return !Array.isArray(value);
@@ -24009,14 +24073,14 @@ function workspaceRegistryInventoryFailure(error) {
 }
 function readWorkspaceRegistrySessionInventory(runTmux2) {
   try {
-    return sessionInventory(runTmux2(["list-sessions", "-F", INVENTORY_FORMAT]));
+    return sessionInventory(runTmux2(["list-sessions", "-F", SESSION_INVENTORY_FORMAT]));
   } catch (error) {
     return workspaceRegistryInventoryFailure(error);
   }
 }
 function listTmuxSessionsForWorkspaceRegistry(run) {
   try {
-    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", INVENTORY_FORMAT]), {
+    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", SESSION_INVENTORY_FORMAT]), {
       env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -24031,19 +24095,25 @@ function defaultListSessions() {
   const { execFileSync: execFileSync37 } = __require("node:child_process");
   return listTmuxSessionsForWorkspaceRegistry(execFileSync37);
 }
-var RegistryFileSchemaZ2, WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS, INVENTORY_FORMAT, WorkspaceAlreadyExistsError, WorkspaceNotFoundError, WorkspaceRegistry, _default, _defaultNamespaceKey;
+var RegistryFileSchemaZ2, WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS, WorkspaceAlreadyExistsError, WorkspaceNotFoundError, WorkspaceRegistry, _default, _defaultNamespaceKey;
 var init_workspace_registry = __esm({
   "packages/daemon/src/lib/workspace-registry.ts"() {
     "use strict";
     init_runtime_namespace();
     init_src2();
     init_runtime_namespace();
+    init_workspace_session_names();
     RegistryFileSchemaZ2 = z101.object({
       version: z101.literal(1),
-      workspaces: z101.array(WorkspaceSchemaZ)
+      workspaces: z101.array(WorkspaceSchemaZ),
+      /**
+       * The live id of each workspace's session, by workspace name. It finds a
+       * session that got another name while no daemon was running. Older versions
+       * ignore it.
+       */
+      liveSessions: z101.record(z101.string(), z101.string()).optional().catch(void 0)
     });
     WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS = 2e3;
-    INVENTORY_FORMAT = "#{@tmux_ide_workspace_name}	#{session_name}";
     WorkspaceAlreadyExistsError = class extends Error {
       code = "ALREADY_EXISTS";
       constructor(name) {
@@ -24066,6 +24136,11 @@ var init_workspace_registry = __esm({
       volatileNames = /* @__PURE__ */ new Set();
       /** The last live session of a workspace by its name, also after it ended. */
       liveSessions = /* @__PURE__ */ new Map();
+      /**
+       * The own session name of a workspace that stands aside: its session ended,
+       * and another one has the name now. It gets the name back once that is free.
+       */
+      aside = /* @__PURE__ */ new Map();
       loaded = false;
       constructor(options = {}) {
         this.dir = options.dir ?? resolveRuntimeNamespace().registryDir;
@@ -24076,11 +24151,15 @@ var init_workspace_registry = __esm({
        * Load workspaces from disk and reconcile against live tmux sessions.
        * Drops entries whose tmux session is gone (silently — they were
        * persisted by a prior daemon invocation that may have crashed).
+       * A session that only has another name by now is not gone.
        *
        * Safe to call repeatedly; subsequent calls re-reconcile.
        */
       async load(listSessions = this.listSessions) {
-        const fromDisk = this.readDisk();
+        const { workspaces: fromDisk, liveSessions: savedIds = {} } = this.readDisk();
+        this.liveSessions.clear();
+        this.aside.clear();
+        for (const [name, id2] of Object.entries(savedIds)) this.liveSessions.set(name, id2);
         let inventory;
         try {
           const observed = listSessions();
@@ -24093,15 +24172,21 @@ var init_workspace_registry = __esm({
           this.loaded = true;
           return { status: "preserved", reason: inventory.status };
         }
+        const { listed = [] } = inventory;
         const live = new Set(inventory.sessions);
-        const { owners } = inventory;
-        const reconciled = fromDisk.filter(
-          (w) => live.has(w.sessionName) && !isLeftBehind(w, fromDisk, owners)
+        this.workspaces = fromDisk;
+        const { next } = this.plan(
+          movesWhileAway(fromDisk, this.liveSessions, listed),
+          live,
+          leftBehind(fromDisk, this.liveSessions, listed)
         );
-        const removed = fromDisk.filter((workspace) => !reconciled.includes(workspace)).map((workspace) => workspace.name);
+        const reconciled = next.filter((w) => live.has(w.sessionName) || this.aside.has(w.name));
+        const kept = new Set(reconciled.map(({ name }) => name));
+        const removed = fromDisk.map(({ name }) => name).filter((name) => !kept.has(name));
+        for (const name of removed) this.liveSessions.delete(name);
         this.workspaces = reconciled;
         this.loaded = true;
-        if (reconciled.length !== fromDisk.length) {
+        if (removed.length > 0 || reconciled.some((w) => !fromDisk.includes(w))) {
           this.writeDisk();
         }
         return { status: "authoritative", sessions: [...inventory.sessions], removed };
@@ -24174,27 +24259,96 @@ var init_workspace_registry = __esm({
         const existing = this.get(name);
         if (!existing) throw new WorkspaceNotFoundError(name);
         if (existing.sessionName === sessionName) return existing;
-        const renamed = { ...existing, sessionName };
+        this.move(/* @__PURE__ */ new Map([[name, sessionName]]));
+        return this.get(name);
+      }
+      /**
+       * What the workspaces look like after `moves` (session names by workspace).
+       *
+       * A session has one workspace, or it can't be opened. So a saved workspace
+       * that still has the name of a moved session stands aside: its own session
+       * ended, or has another name and is found by its id. It is never removed.
+       * Two workspaces that were made for the same session stay together.
+       */
+      plan(moves, listed, behind = /* @__PURE__ */ new Set()) {
+        const movedTo = /* @__PURE__ */ new Map();
+        const discovered = [];
+        for (const w of this.workspaces) {
+          const now = moves.get(w.name);
+          if (now === void 0 || now === w.sessionName) continue;
+          movedTo.set(now, [...movedTo.get(now) ?? [], w.name]);
+        }
+        const taken = /* @__PURE__ */ new Set([...listed, ...this.workspaces.map((w) => w.sessionName)]);
+        const next = [];
+        for (const w of this.workspaces) {
+          const sessionName = moves.get(w.name);
+          if (sessionName !== void 0) {
+            this.aside.delete(w.name);
+            next.push(sessionName === w.sessionName ? w : { ...w, sessionName });
+            continue;
+          }
+          const newcomers = movedTo.get(w.sessionName) ?? [];
+          if (newcomers.length > 0 && this.isVolatile(w.name)) {
+            discovered.push(w);
+            continue;
+          }
+          const own2 = this.liveSessions.get(w.name);
+          const loses = newcomers.some((n) => !own2 || this.liveSessions.get(n) !== own2);
+          if (!loses && !behind.has(w.name)) {
+            next.push(w);
+            continue;
+          }
+          const name = standAsideName(w.sessionName, taken);
+          taken.add(name);
+          this.aside.set(w.name, w.sessionName);
+          next.push({ ...w, sessionName: name });
+        }
+        const used = new Set(next.map((w) => w.sessionName));
+        return {
+          discovered,
+          next: next.map((w) => {
+            const sessionName = this.aside.get(w.name);
+            if (sessionName === void 0 || used.has(sessionName)) return w;
+            this.aside.delete(w.name);
+            used.add(sessionName);
+            return { ...w, sessionName };
+          })
+        };
+      }
+      move(moves, listed = /* @__PURE__ */ new Set()) {
         const previous = this.workspaces;
-        const others = previous.filter((w) => w.name !== name && w.sessionName === sessionName);
-        const discovered = others.filter((w) => this.isVolatile(w.name));
-        const live = this.liveSessions.get(name);
-        const displaced = others.filter((w) => !this.isVolatile(w.name)).filter((w) => live === void 0 || this.liveSessions.get(w.name) !== live).map((w) => ({ ...w, sessionName: existing.sessionName }));
-        const changed = new Map([renamed, ...displaced].map((w) => [w.name, w]));
-        this.workspaces = previous.filter((w) => !discovered.includes(w)).map((w) => changed.get(w.name) ?? w);
+        const aside = new Map(this.aside);
+        const { next, discovered } = this.plan(moves, listed);
+        const changed = next.filter((w) => !previous.includes(w));
+        if (changed.length === 0 && discovered.length === 0) return;
+        this.workspaces = next;
         try {
           this.writeDisk();
         } catch (error) {
           this.workspaces = previous;
+          this.aside.clear();
+          for (const [name, sessionName] of aside) this.aside.set(name, sessionName);
           throw error;
         }
         for (const w of discovered) {
           this.volatileNames.delete(w.name);
           this.liveSessions.delete(w.name);
         }
-        for (const w of changed.values()) this.emitter.emit("workspace.renamed", w);
+        changed.sort((a, b) => Number(moves.has(b.name)) - Number(moves.has(a.name)));
+        for (const w of changed) this.emitter.emit("workspace.renamed", w);
         for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
-        return renamed;
+      }
+      /** True when a saved workspace has another session than before. */
+      rememberSessions(workspaces, listed) {
+        const ids = new Map(listed.map((session) => [session.sessionName, session.liveSessionId]));
+        let learned = false;
+        for (const { name, sessionName } of workspaces) {
+          const id2 = ids.get(sessionName);
+          if (id2 === void 0 || this.liveSessions.get(name) === id2) continue;
+          this.liveSessions.set(name, id2);
+          learned ||= !this.volatileNames.has(name);
+        }
+        return learned;
       }
       /**
        * Follow the sessions that got another name without this registry: in tmux
@@ -24206,16 +24360,26 @@ var init_workspace_registry = __esm({
        */
       followSessions(listed, before) {
         const names = new Map(listed.map((session) => [session.liveSessionId, session.sessionName]));
-        const settled = this.workspaces.filter((w) => before.get(w.name) === w.sessionName);
-        for (const { name } of settled) {
-          if (this.volatileNames.has(name)) continue;
-          const now = names.get(this.liveSessions.get(name) ?? "");
-          if (now !== void 0) this.renameSession(name, now);
+        const isSettled = (w) => before.get(w.name) === w.sessionName;
+        const newer = new Set(
+          this.workspaces.filter((w) => !isSettled(w) && !this.isVolatile(w.name)).map((w) => w.sessionName)
+        );
+        const moves = /* @__PURE__ */ new Map();
+        for (const w of this.workspaces.filter(isSettled)) {
+          if (this.isVolatile(w.name)) continue;
+          const now = names.get(this.liveSessions.get(w.name) ?? "");
+          if (now !== void 0 && !newer.has(now)) moves.set(w.name, now);
         }
-        const ids = new Map(listed.map((session) => [session.sessionName, session.liveSessionId]));
-        for (const { name } of settled) {
-          const id2 = ids.get(this.get(name)?.sessionName ?? "");
-          if (id2 !== void 0) this.liveSessions.set(name, id2);
+        const settled = new Set(this.workspaces.filter(isSettled).map((w) => w.name));
+        this.move(moves, new Set(names.values()));
+        const learned = this.rememberSessions(
+          this.workspaces.filter((w) => settled.has(w.name)),
+          listed
+        );
+        if (!learned) return;
+        try {
+          this.writeDisk();
+        } catch {
         }
       }
       /** The session name of every workspace now, for `followSessions`. */
@@ -24229,6 +24393,7 @@ var init_workspace_registry = __esm({
         this.workspaces = this.workspaces.filter((w) => w.name !== name);
         this.volatileNames.delete(name);
         this.liveSessions.delete(name);
+        this.aside.delete(name);
         this.writeDisk();
         this.emitter.emit("workspace.removed", name);
       }
@@ -24242,24 +24407,30 @@ var init_workspace_registry = __esm({
         return runtimeOwnedPath(join30(this.dir, "workspaces.json"));
       }
       readDisk() {
+        const empty2 = { version: 1, workspaces: [] };
         const path2 = this.filePath();
-        if (!existsSync24(path2)) return [];
+        if (!existsSync24(path2)) return empty2;
         let parsed;
         try {
           parsed = JSON.parse(readFileSync24(path2, "utf-8"));
         } catch {
-          return [];
+          return empty2;
         }
         const result2 = RegistryFileSchemaZ2.safeParse(parsed);
-        if (!result2.success) return [];
-        return result2.data.workspaces;
+        return result2.success ? result2.data : empty2;
       }
       writeDisk() {
         const path2 = this.filePath();
         mkdirSync19(dirname28(path2), { recursive: true });
+        const workspaces = this.workspaces.filter(({ name }) => !this.volatileNames.has(name));
+        const ids = workspaces.flatMap(({ name }) => {
+          const id2 = this.liveSessions.get(name);
+          return id2 === void 0 ? [] : [[name, id2]];
+        });
         const file = {
           version: 1,
-          workspaces: this.workspaces.filter(({ name }) => !this.volatileNames.has(name))
+          workspaces,
+          ...ids.length > 0 && { liveSessions: Object.fromEntries(ids) }
         };
         const tmp = `${path2}.tmp`;
         writeFileSync16(tmp, JSON.stringify(file, null, 2) + "\n");
@@ -24474,7 +24645,7 @@ var init_project_runtime_errors = __esm({
 });
 
 // packages/daemon/src/lib/project-runtime-repository.ts
-import { createHash as createHash10, randomUUID as randomUUID6 } from "node:crypto";
+import { createHash as createHash11, randomUUID as randomUUID6 } from "node:crypto";
 import {
   closeSync as closeSync7,
   fsyncSync,
@@ -24524,7 +24695,7 @@ function parseDocumentEnvelope(path2, raw) {
   };
 }
 function sha2563(value) {
-  return createHash10("sha256").update(value).digest("hex");
+  return createHash11("sha256").update(value).digest("hex");
 }
 function encodeUtf8(value) {
   return Buffer.from(value, "utf-8");
@@ -30099,7 +30270,7 @@ var init_development_state = __esm({
 });
 
 // packages/daemon/src/lib/development-suspension.ts
-import { createHash as createHash11 } from "node:crypto";
+import { createHash as createHash12 } from "node:crypto";
 import { readFileSync as readFileSync29, readlinkSync as readlinkSync4, lstatSync as lstatSync14, opendirSync as opendirSync2 } from "node:fs";
 import { join as join36, dirname as dirname33 } from "node:path";
 function suspensionRefusal(message2) {
@@ -30705,7 +30876,7 @@ var init_session_descriptor_discovery = __esm({
 });
 
 // packages/daemon/src/lib/pane-reader-files.ts
-import { createHash as createHash12 } from "node:crypto";
+import { createHash as createHash13 } from "node:crypto";
 import {
   closeSync as closeSync10,
   constants as constants13,
@@ -30718,7 +30889,7 @@ import {
 } from "node:fs";
 import { dirname as dirname34, extname as extname2, isAbsolute as isAbsolute15, join as join37, relative as relative8, resolve as resolve21, sep as sep10 } from "node:path";
 function revisionOf(stat3) {
-  return createHash12("sha256").update(`${stat3.dev}:${stat3.ino}:${stat3.size}:${stat3.mtimeNs}:${stat3.ctimeNs}`).digest("hex").slice(0, 32);
+  return createHash13("sha256").update(`${stat3.dev}:${stat3.ino}:${stat3.size}:${stat3.mtimeNs}:${stat3.ctimeNs}`).digest("hex").slice(0, 32);
 }
 function missingError(error) {
   const code2 = error?.code;
@@ -31979,11 +32150,11 @@ var init_native_split_capability = __esm({
 });
 
 // packages/daemon/src/terminal/attachments/manual-pane-team.ts
-import { createHash as createHash13 } from "node:crypto";
+import { createHash as createHash14 } from "node:crypto";
 function manualPaneTeamStamp(name, pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Invalid pane process");
   const team = PaneTeamMembershipSchemaZ.parse({
-    id: `team.${createHash13("sha256").update(name).digest("hex").slice(0, 32)}`,
+    id: `team.${createHash14("sha256").update(name).digest("hex").slice(0, 32)}`,
     name,
     source: "manual"
   });
@@ -32021,18 +32192,6 @@ var init_native_pane_identity = __esm({
   "packages/daemon/src/lib/native-pane-identity.ts"() {
     "use strict";
     init_src2();
-  }
-});
-
-// packages/daemon/src/terminal/protocol/live-session-identity.ts
-import { createHash as createHash14 } from "node:crypto";
-function liveSessionIdForNativeIdentity(serverPid, sessionId, sessionCreated) {
-  const digest3 = createHash14("sha256").update(`${serverPid}\0${sessionId}\0${sessionCreated}`).digest("hex").slice(0, 20);
-  return `live-session.${digest3}`;
-}
-var init_live_session_identity = __esm({
-  "packages/daemon/src/terminal/protocol/live-session-identity.ts"() {
-    "use strict";
   }
 });
 
@@ -101891,6 +102050,46 @@ var init_chat_service = __esm({
   }
 });
 
+// packages/daemon/src/lib/renamed-session-actions.ts
+function withSessionNames(mutate, readSessions2) {
+  let renames = 0;
+  let uncertain = null;
+  return async (request3, ...rest) => {
+    if (!hasOwnTarget(request3) && (isRename(request3) || isClose(request3) || uncertain !== null)) {
+      const seen = uncertain;
+      try {
+        await readSessions2();
+      } catch (cause) {
+        throw new WorkspaceMultiplexerError(
+          "workspace_unavailable",
+          { operationId: request3.operationId, reason: "session_unreachable" },
+          cause
+        );
+      }
+      if (uncertain === seen) uncertain = null;
+    }
+    try {
+      return await mutate(request3, ...rest);
+    } catch (error) {
+      const refused3 = error instanceof WorkspaceMultiplexerError && error.code !== "mutation_unverified" && error.code !== "outcome_unknown";
+      if (isRename(request3) && !refused3 && !(error instanceof PaneCommandRefused))
+        uncertain = renames += 1;
+      throw error;
+    }
+  };
+}
+var isRename, isClose, hasOwnTarget;
+var init_renamed_session_actions = __esm({
+  "packages/daemon/src/lib/renamed-session-actions.ts"() {
+    "use strict";
+    init_pane_tmux();
+    init_workspace_multiplexer_verbs();
+    isRename = ({ intent }) => intent.verb === "workspace.rename" && intent.scope === "session";
+    isClose = ({ intent }) => intent.verb === "workspace.session.kill";
+    hasOwnTarget = ({ intent }) => intent.verb === "workspace.session.kill" && intent.fleetTarget !== void 0;
+  }
+});
+
 // packages/daemon/src/lib/active-projects.ts
 function setActivationBackend(next) {
   backend = next;
@@ -116432,6 +116631,17 @@ async function startEmbeddedDaemonGeneration(opts) {
         },
         resolvePaneSourceCredential: (credential, resolvedSession, claimedSource) => paneSourceCredentials.resolve(credential, resolvedSession, claimedSource)
       });
+      const actionBackend = {
+        mutate: withSessionNames(
+          orderedMultiplexerBackend.mutate,
+          createNativeTmuxServerCatalog(
+            workspaceRegistry,
+            fleetFactsTmuxRunner,
+            void 0,
+            defaultServerOrphanWatch.onTrouble
+          )
+        )
+      };
       await externalInteractionObserver.start();
       serverOwners = await createEmbeddedTmuxServerOwners({
         trackTeardown: stopProgress.track,
@@ -116660,7 +116870,7 @@ async function startEmbeddedDaemonGeneration(opts) {
             return result2;
           },
           workspaceRegistry,
-          multiplexerBackend: orderedMultiplexerBackend,
+          multiplexerBackend: actionBackend,
           createSession: defaultSessionCreator.createSession,
           createSessionPane: async (liveSessionId, request3) => {
             const selectedSession = workspaceRegistry.get(
@@ -116781,7 +116991,7 @@ async function startEmbeddedDaemonGeneration(opts) {
         fleetLifecycleBackend: fleetLifecycle,
         workspacePromotionBackend: workspacePromotion,
         appWindowMutationBackend: appWindowMutation,
-        workspaceMultiplexerBackend: orderedMultiplexerBackend,
+        workspaceMultiplexerBackend: actionBackend,
         workspaceRegistry,
         terminalInventoryRuntime,
         getTerminalAttachmentRuntime,
@@ -117344,6 +117554,7 @@ var init_daemon_embed = __esm({
     init_runtime_observability();
     init_multiplexer_backend();
     init_pane_source_credentials();
+    init_renamed_session_actions();
     init_active_projects();
     init_environment_identity();
     init_daemon_provenance();

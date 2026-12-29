@@ -69,7 +69,6 @@ lib/embedded-tmux-server-owners.ts -> terminal/graphics/local-image-owner.ts
 lib/embedded-tmux-server-owners.ts -> terminal/pane-stream/pane-stream-websocket.ts
 lib/fleet-lifecycle-authority.ts -> command-center/discovery.ts
 lib/fleet-lifecycle-authority.ts -> command-center/resources/fleet-catalog.ts
-lib/fleet-lifecycle-authority.ts -> terminal/protocol/live-session-identity.ts
 lib/guarded-native-split-resize.ts -> terminal/protocol/layout-parse.ts
 lib/guarded-native-split-resize.ts -> terminal/protocol/native-split-resize.ts
 lib/launch-plan.ts -> types.ts
@@ -107,15 +106,12 @@ lib/tmux-server-owner.ts -> terminal/attachments/native-runtime.ts
 lib/tmux-server-owner.ts -> terminal/graphics/local-image-owner.ts
 lib/tmux-server-owner.ts -> terminal/mirror/window-split-authority.ts
 lib/tmux-server-owner.ts -> terminal/pane-stream/runtime.ts
-lib/tmux-server-owner.ts -> terminal/protocol/live-session-identity.ts
 lib/tmux-server-owner.ts -> terminal/session-runtime/multiplexer-backend.ts
 lib/tmux-server-owner.ts -> terminal/session-runtime/registry.ts
 lib/tmux-server-owner.ts -> terminal/session-runtime/semantic-mutation-executor.ts
 lib/tmux-server-owner.ts -> terminal/session-runtime/session-key.ts
 lib/tmux-server-session-open.ts -> command-center/discovery.ts
 lib/tmux-server-session-open.ts -> command-center/resources/fleet-catalog.ts
-lib/tmux-server-session-open.ts -> terminal/protocol/live-session-identity.ts
-lib/tmux-session-mutation-fence.ts -> terminal/protocol/live-session-identity.ts
 lib/workspace-config-loader.ts -> js-yaml.d.ts
 lib/workspace-multiplexer-verbs.ts -> command-center/discovery.ts
 lib/workspace-multiplexer-verbs.ts -> terminal/mirror/window-link-authority.ts

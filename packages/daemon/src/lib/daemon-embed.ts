@@ -212,6 +212,7 @@ import {
   PaneSourceCredentialAuthority,
   reconcilePaneSourceCredentialsAtStartup,
 } from "./pane-source-credentials.ts";
+import { withSessionNames } from "./renamed-session-actions.ts";
 import { setActivationBackend, type ProjectActivationOptions } from "./active-projects.ts";
 import { readOrMintEnvironmentId } from "./environment-identity.ts";
 import { captureDaemonProvenance } from "./daemon-provenance.ts";
@@ -2181,6 +2182,17 @@ async function startEmbeddedDaemonGeneration(
         resolvePaneSourceCredential: (credential, resolvedSession, claimedSource) =>
           paneSourceCredentials.resolve(credential, resolvedSession, claimedSource),
       });
+      const actionBackend = {
+        mutate: withSessionNames(
+          orderedMultiplexerBackend.mutate,
+          createNativeTmuxServerCatalog(
+            workspaceRegistry,
+            fleetFactsTmuxRunner,
+            undefined,
+            defaultServerOrphanWatch.onTrouble,
+          ),
+        ),
+      };
       await externalInteractionObserver.start();
       serverOwners = await createEmbeddedTmuxServerOwners({
         trackTeardown: stopProgress.track,
@@ -2440,7 +2452,7 @@ async function startEmbeddedDaemonGeneration(
             return result;
           },
           workspaceRegistry,
-          multiplexerBackend: orderedMultiplexerBackend,
+          multiplexerBackend: actionBackend,
           createSession: defaultSessionCreator.createSession,
           createSessionPane: async (liveSessionId, request) => {
             const selectedSession = workspaceRegistry.get(
@@ -2572,7 +2584,7 @@ async function startEmbeddedDaemonGeneration(
         fleetLifecycleBackend: fleetLifecycle,
         workspacePromotionBackend: workspacePromotion,
         appWindowMutationBackend: appWindowMutation,
-        workspaceMultiplexerBackend: orderedMultiplexerBackend,
+        workspaceMultiplexerBackend: actionBackend,
         workspaceRegistry,
         terminalInventoryRuntime,
         getTerminalAttachmentRuntime,

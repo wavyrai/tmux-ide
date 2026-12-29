@@ -1,6 +1,6 @@
 import type { NativeOperationSessionGuard } from "./native-operation-command.ts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { expect, it, vi } from "vitest";
 import type { PaneCommand } from "./pane-tmux.ts";
 import type { OwnerInteractionObservation } from "./owner-interaction-observation.ts";

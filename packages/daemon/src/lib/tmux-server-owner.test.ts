@@ -24,7 +24,8 @@ it("refreshes only volatile membership and preserves durable aliases and missing
   registry.add({ name: "project-alias", sessionName: "native", projectDir: dir });
   registry.add({ name: "offline-project", sessionName: "offline", projectDir: dir });
   registry.add({ name: "expired", projectDir: dir, persistence: "volatile" });
-  const durableBefore = readFileSync(join(dir, "workspaces.json"), "utf8");
+  const saved = () => JSON.parse(readFileSync(join(dir, "workspaces.json"), "utf8")).workspaces;
+  const durableBefore = saved();
   const catalog = createNativeTmuxServerCatalog(
     registry,
     async () =>
@@ -40,7 +41,7 @@ it("refreshes only volatile membership and preserves durable aliases and missing
     "new",
   ]);
   expect(registry.isVolatile("new")).toBe(true);
-  expect(readFileSync(join(dir, "workspaces.json"), "utf8")).toBe(durableBefore);
+  expect(saved()).toEqual(durableBefore);
   expect(registry.has("native")).toBe(false);
 });
 it("fails before reconciliation on unavailable or malformed inventory", async () => {

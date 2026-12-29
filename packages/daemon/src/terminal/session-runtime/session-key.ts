@@ -1,4 +1,4 @@
-import { liveSessionIdForNativeIdentity } from "../protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "../../lib/live-session-identity.ts";
 
 /**
  * One tmux session for as long as it lives, whatever its name is. A restarted

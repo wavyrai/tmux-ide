@@ -1,0 +1,125 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPaneTmux } from "./pane-tmux.ts";
+import { withSessionNames } from "./renamed-session-actions.ts";
+import { createNativeTmuxServerCatalog } from "./tmux-server-owner.ts";
+import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
+import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.ts";
+import { readWorkspaceRegistrySessionInventory, WorkspaceRegistry } from "./workspace-registry.ts";
+
+/** Sessions that got another name without the daemon, on a private tmux (#1151). */
+
+const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()!();
+});
+
+describe.skipIf(!executable).sequential("a session with another name, live tmux", () => {
+  vi.setConfig({ testTimeout: 40_000 });
+
+  async function rig() {
+    const dir = realpathSync(mkdtempSync("/tmp/zz-late-"));
+    const socket = join(dir, "t");
+    const tmux = (...args: string[]) => {
+      const result = spawnSync(executable, ["-S", socket, "-f", "/dev/null", ...args], {
+        encoding: "utf8",
+        timeout: 5_000,
+      });
+      if (result.status !== 0) throw new Error(result.stderr || `tmux ${args[0]} failed`);
+      return result.stdout.replace(/\n$/u, "");
+    };
+    const [pane, pid, startTime] = tmux(
+      ...["new-session", "-d", "-s", "work", "-P", "-F"],
+      ...["#{pane_id}\t#{pid}\t#{start_time}", "cat"],
+    ).split("\t") as [string, string, string];
+    tmux("split-window", "-d", "-t", pane, "cat");
+    tmux("new-session", "-d", "-s", "other", "cat");
+    tmux("set-option", "-p", "-t", pane, "@tmux_ide_pane_id", "pane.a");
+    const freeze = () => process.kill(Number(pid), "SIGSTOP");
+    const thaw = () => process.kill(Number(pid), "SIGCONT");
+    const registry = new WorkspaceRegistry({ dir: join(dir, "registry"), listSessions: () => [] });
+    registry.add({ name: "work", projectDir: dir });
+    const run = createPinnedWorkspaceTmuxAsyncRunner(
+      { executablePath: executable, socketSelector: { kind: "path", path: socket } },
+      { timeoutMs: 1_500 },
+    );
+    let beforeRename: (() => void) | null = null;
+    const generation = randomUUID();
+    const multiplexer = new WorkspaceMultiplexerAuthority({
+      ...{ daemonInstanceId: generation, registry },
+      io: {
+        paneTmux: createPaneTmux({
+          run: (args, signal, options) => {
+            if (args.some((arg) => arg.includes("rename-session"))) {
+              beforeRename?.();
+              beforeRename = null;
+            }
+            return run(args, signal, options);
+          },
+          server: { pid, startTime },
+        }),
+      },
+    });
+    cleanups.push(async () => {
+      thaw();
+      await multiplexer.dispose();
+      spawnSync(executable, ["-S", socket, "kill-server"], { stdio: "ignore", timeout: 5_000 });
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const list = createNativeTmuxServerCatalog(registry, run);
+    await list();
+    const mutate = withSessionNames((request) => multiplexer.mutate(request), list);
+    const act = (intent: object) =>
+      mutate({
+        ...{ operationId: randomUUID(), expectedDaemonInstanceId: generation },
+        intent: { workspaceName: "work", ...intent },
+      } as never);
+    const names = () => tmux("list-sessions", "-F", "#{session_name}").split("\n").sort();
+    return {
+      ...{ dir, tmux, thaw, registry, act, names, list },
+      freezeAtRename: () => void (beforeRename = freeze),
+    };
+  }
+
+  const RENAME = { verb: "workspace.rename", scope: "session", name: "later" };
+  it.each([
+    [
+      "zoom",
+      { verb: "workspace.pane.zoom.toggle", semanticPaneId: "pane.a", desired: "zoomed" },
+      ["later", "other"],
+    ],
+    ["second rename", { ...RENAME, name: "last" }, ["last", "other"]],
+    ["close", { verb: "workspace.session.kill" }, ["other"]],
+  ])("does a %s after a rename that tmux finished late", async (_, intent, left) => {
+    const r = await rig();
+    r.freezeAtRename();
+    await expect(r.act(RENAME)).rejects.toMatchObject({ code: "mutation_unverified" });
+    r.thaw();
+    await vi.waitFor(() => expect(r.names()).toEqual(["later", "other"]), 5_000);
+    // No list in between: the action itself has to find the session.
+    expect(r.registry.get("work")?.sessionName).toBe("work");
+    expect(await r.act(intent)).toMatchObject({ outcome: "applied" });
+    expect(r.names()).toEqual(left);
+  });
+
+  it("closes its own session, not the one that has its old name now", async () => {
+    const r = await rig();
+    r.tmux("rename-session", "-t", "=work", "later");
+    r.tmux("rename-session", "-t", "=other", "work");
+    expect(await r.act({ verb: "workspace.session.kill" })).toMatchObject({ outcome: "applied" });
+    expect(r.names()).toEqual(["work"]);
+  });
+
+  it("finds a session that was renamed while no daemon ran", async () => {
+    const r = await rig();
+    r.tmux("rename-session", "-t", "=work", "later");
+    r.tmux("rename-session", "-t", "=other", "work");
+    const next = new WorkspaceRegistry({ dir: join(r.dir, "registry") });
+    await next.load(() => readWorkspaceRegistrySessionInventory((args) => r.tmux(...args)));
+    expect(next.list().map((w) => [w.name, w.sessionName])).toEqual([["work", "later"]]);
+  });
+});

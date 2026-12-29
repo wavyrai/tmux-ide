@@ -111,7 +111,7 @@ import type {
   MirrorPaneHoldWhy,
   MirrorSessionDescription,
 } from "./events.ts";
-import { liveSessionIdForNativeIdentity } from "../protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "../../lib/live-session-identity.ts";
 import { WindowLinkAuthority, WindowLinkResolutionError } from "./window-link-authority.ts";
 import {
   buildNativeWindowLinkGuard,

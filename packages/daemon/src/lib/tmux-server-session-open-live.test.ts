@@ -148,12 +148,14 @@ describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => 
       expect(await owner.openSession(id)).toEqual(opened);
       expect(owner.workspaceRegistry.get(opened.workspaceName)?.sessionName).toBe(first);
       // The ended one stays, as before, but not with this session.
-      expect(owner.workspaceRegistry.get(ended.workspaceName)?.sessionName).toBe(second);
+      expect(owner.workspaceRegistry.get(ended.workspaceName)?.sessionName).toBe(
+        `${first} (ended)`,
+      );
       run(["kill-session", "-t", `=${first}`]);
     },
     20000,
   );
-  it("opens a session again that 2.9.37 left with two workspaces, after a start", async () => {
+  it("opens a session again that an older version left with two workspaces, after a start", async () => {
     run(["new-session", "-d", "-s", "twice-2", "exec sleep 300"]);
     const { liveSessionId } = (await owner.catalog()).find((s) => s.sessionName === "twice-2")!;
     // Opening it marks the session with its workspace.
@@ -174,7 +176,11 @@ describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => 
     await expect(opener(before).openSession(liveSessionId)).rejects.toThrow();
     const after = new WorkspaceRegistry({ dir });
     await after.load(() => readWorkspaceRegistrySessionInventory((args) => run([...args])));
-    expect(after.list().map(({ name }) => name)).toEqual([workspaceName, "ordinary"]);
+    expect(after.list().map((w) => [w.name, w.sessionName])).toEqual([
+      ["twice", "twice (ended)"],
+      [workspaceName, "twice"],
+      ["ordinary", "ordinary"],
+    ]);
     expect(await opener(after).openSession(liveSessionId)).toMatchObject({ workspaceName });
     run(["kill-session", "-t", "=twice"]);
   }, 20000);
@@ -533,8 +539,7 @@ describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => 
       { executablePath, socketSelector: { kind: "path", path: socketB } },
       { pid: pid!, startTime: startTime! },
     );
-    const { liveSessionIdForNativeIdentity } =
-      await import("../terminal/protocol/live-session-identity.ts");
+    const { liveSessionIdForNativeIdentity } = await import("./live-session-identity.ts");
     const created = runB(["display-message", "-p", "-t", session!, "#{session_created}"]);
     let again: string[] = [];
     const opener = createNativeTmuxSessionOpener({

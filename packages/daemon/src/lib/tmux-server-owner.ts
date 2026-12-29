@@ -53,7 +53,7 @@ import { createPaneStreamRuntime } from "../terminal/pane-stream/runtime.ts";
 import { createNativeOwnerTeardown } from "./tmux-server-owner-teardown.ts";
 import type { TrackTeardownStep } from "./daemon-stop-progress.ts";
 import { readSessionKeys } from "../terminal/session-runtime/session-key.ts";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { SessionRuntimeRegistry } from "../terminal/session-runtime/registry.ts";
 import { createSessionRuntimeMultiplexerBackend } from "../terminal/session-runtime/multiplexer-backend.ts";
 import { TmuxExternalInteractionObserver } from "./tmux-external-interaction-observer.ts";
