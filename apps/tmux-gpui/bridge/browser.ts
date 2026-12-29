@@ -20,7 +20,12 @@ import {
   acceptsNativeInterrupted,
 } from "./direct-terminal-ready.ts";
 import { encodeBinaryFrame } from "./binary-framing.ts";
-import { resolveLocalSetup, runLocalSetup, unavailablePhase } from "./local-setup.ts";
+import {
+  resolveLocalSetup,
+  runLocalSetup,
+  unavailablePhase,
+  unfinishedPhase,
+} from "./local-setup.ts";
 import { createTerminalRecovery } from "./terminal-recovery.ts";
 import { createSessionTabs, sessionTabCommandSchema } from "./session-tabs.ts";
 import {
@@ -703,7 +708,7 @@ function startLocalSetup() {
     const result = await runLocalSetup(resolution.installation, { signal: controller.signal });
     if (!current()) return;
     if (result.kind !== "ready") {
-      localSetup = { phase: result.kind === "stopped-waiting" ? "stopped-waiting" : "failed" };
+      localSetup = { phase: unfinishedPhase(result.kind) };
       return;
     }
     await discoverPreviewDaemon();

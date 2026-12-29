@@ -122,7 +122,7 @@ fn an_unrecognized_installation_is_reported_apart_from_an_unsupported_version() 
         owner.shutdown().unwrap();
         phase
     };
-    assert!(offer(&fixture_at("2.10.0")) == Some(Phase::Unsupported));
+    assert!(offer(&fixture_at("3.0.0")) == Some(Phase::Unsupported));
     let broken = fixture();
     fs::write(
         broken.path().join(".local/share/tmux-ide/installer-v1"),
@@ -139,6 +139,37 @@ fn an_unrecognized_installation_is_reported_apart_from_an_unsupported_version() 
     .unwrap();
     assert!(offer(&dangling) == Some(Phase::Unrecognized));
     assert!(!broken.path().join("ran").exists());
+}
+
+/// Pressing "Set up" with a tool of a later release that answers in another
+/// way says that the two don't match, not that the service didn't start.
+#[test]
+fn a_tool_that_answers_differently_does_not_match_the_app() {
+    let run = |script: &str| {
+        let home = fixture_at("2.10.0");
+        let release = home
+            .path()
+            .join(".local/share/tmux-ide/releases/install-Test1");
+        fs::write(release.join("node/bin/node"), script).unwrap();
+        let owner = Owner::new(CatalogSource::Local(home.path().join("record")));
+        let mut owned = owner.0.lock().unwrap();
+        owned.setup.start_home(1, home.path().into(), true).unwrap();
+        drop(owned);
+        let phase = poll(&owner).1;
+        owner.shutdown().unwrap();
+        phase
+    };
+    let reply = |reply: &str| {
+        run(&format!(
+            "#!/bin/sh\nif [ \"$2\" = --version ]; then echo 'tmux-ide v2.10.0'; else echo '{reply}'; fi\n"
+        ))
+    };
+    let ready = r#"{"ok":true,"status":"ready","productVersion":"2.10.0","instanceId":"test"}"#;
+    assert!(reply(ready).is_none());
+    assert!(reply("Ready.") == Some(Phase::Unsupported));
+    assert!(reply(&ready.replace("ready", "later")) == Some(Phase::Unsupported));
+    assert!(run("#!/bin/sh\nexit 2\n") == Some(Phase::Unsupported));
+    assert!(run("#!/bin/sh\nexit 1\n") == Some(Phase::Failed));
 }
 
 /// #1081: the setup guide says "Checking…" while the installation is
