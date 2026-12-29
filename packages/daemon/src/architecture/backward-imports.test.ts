@@ -1,0 +1,108 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import {
+  backwardImports,
+  folderImports,
+  listProblems,
+  productFiles,
+  readFrom,
+  ROOT_FOLDER,
+} from "../../test-support/folder-imports.ts";
+
+/**
+ * The folders of the daemon package, from low to high. A file may import from its
+ * own folder and from lower ones. The other way is backward: it ties two folders
+ * together, so that neither can be read, tested or moved alone.
+ *
+ * The backward imports that there are stand in backward-imports.txt. That list
+ * may only get shorter: a new one fails here, and so does a line that is gone.
+ */
+const FOLDERS = [
+  "schemas",
+  "lib",
+  "terminal",
+  "plugins",
+  "command-center",
+  "chat",
+  "server",
+  "widgets",
+  "tui",
+  "ui",
+  ROOT_FOLDER, // Mostly the commands.
+  "control",
+  "tmux-upgrade",
+];
+
+const SOURCE = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/u, "");
+const LIST = fileURLToPath(new URL("./backward-imports.txt", import.meta.url));
+
+describe("imports between the daemon's folders", () => {
+  it("go down, apart from the ones on the list", () => {
+    const listed = readFileSync(LIST, "utf8").split("\n").filter(Boolean);
+    const actual = backwardImports(folderImports(productFiles(SOURCE), readFrom(SOURCE)), FOLDERS);
+    expect(listProblems(listed, actual).join("\n")).toBe("");
+  });
+});
+
+describe("the check itself", () => {
+  const scan = (sources: Record<string, string>) =>
+    backwardImports(
+      folderImports(Object.keys(sources), (file) => sources[file]!),
+      ["low", "high", ROOT_FOLDER],
+    );
+
+  it.each([
+    ["a static import", `import { a } from "../high/a.ts";`],
+    ["an import over several lines", `import {\n  a,\n} from "../high/a.ts";`],
+    ["a type", `import type { A } from "../high/a.ts";`],
+    ["a type in place", `type A = import("../high/a.ts").A;`],
+    ["a dynamic import", `const load = () => import("../high/a.ts");`],
+    ["a re-export", `export * from "../high/a.ts";`],
+    ["an import for its effect", `import "../high/a.ts";`],
+    ["no extension", `import { a } from "../high/a";`],
+    [".js for .ts", `import { a } from "../high/a.js";`],
+  ])("sees %s", (_, source) => {
+    expect(scan({ "low/b.ts": source, "high/a.ts": "" })).toEqual(["low/b.ts -> high/a.ts"]);
+  });
+
+  it("takes the files at the top for a folder, and an index file for its folder", () => {
+    expect(
+      scan({
+        "low/b.ts": `import "../top.ts"; import "../high";`,
+        "high/index.ts": "",
+        "top.ts": "",
+      }),
+    ).toEqual(["low/b.ts -> high/index.ts", "low/b.ts -> top.ts"]);
+  });
+
+  it("leaves out imports that go down, stay in the folder or are only text", () => {
+    expect(
+      scan({
+        "high/a.ts": `import "../low/b.ts"; import "./c.ts";`,
+        "high/c.ts": `import "node:fs"; import data from "./data.json"; import "../../outside.ts";`,
+        "low/b.ts": `// import "../high/a.ts";\nconst text = 'import "../high/a.ts"';`,
+      }),
+    ).toEqual([]);
+  });
+
+  it("stops at an import it can't follow and at a folder without a place", () => {
+    expect(() => scan({ "low/b.ts": `import "../high/gone.ts";` })).toThrow(
+      "low/b.ts imports ../high/gone.ts",
+    );
+    expect(() => scan({ "new/a.ts": `import "../low/b.ts";`, "low/b.ts": "" })).toThrow(
+      "new/ has no place in FOLDERS yet",
+    );
+  });
+
+  it("says what to do about a new import, one that is gone and a line in the wrong place", () => {
+    const [a, b, c] = ["low/a.ts -> high/a.ts", "low/b.ts -> high/b.ts", "low/c.ts -> high/c.ts"];
+    expect(listProblems([a, b], [a, b])).toEqual([]);
+    const [added, gone, ...rest] = listProblems([a, b], [a, c]);
+    expect(added).toContain(`New backward import: ${c}\n  low is lower than high.`);
+    expect(gone).toBe(`Gone, so delete this line from the list: ${b}`);
+    expect(rest).toEqual([]);
+    expect(listProblems([b, a], [a, b])).toEqual([`Not in order, or twice in the list: ${a}`]);
+    expect(listProblems([a, a], [a])).toEqual([`Not in order, or twice in the list: ${a}`]);
+  });
+});
