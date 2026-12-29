@@ -47491,7 +47491,14 @@ function createDiagnosedTmuxServerProbe(executable) {
     const read = async (selection) => (await exec2(
       executablePath,
       [...selection, "-N", "display-message", "-p", "#{socket_path}|#{pid}|#{start_time}"],
-      { env, encoding: "utf8", timeout: TMUX_SERVER_PROBE_TIMEOUT_MS, maxBuffer: 8192 }
+      {
+        env,
+        encoding: "utf8",
+        // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
+        timeout: TMUX_SERVER_PROBE_TIMEOUT_MS,
+        killSignal: "SIGKILL",
+        maxBuffer: 8192
+      }
     )).stdout.trimEnd();
     try {
       let pinned2 = null;
@@ -50056,7 +50063,14 @@ var init_mirror_service = __esm({
                   execFile11(
                     executable,
                     ["-N", "-u", "-S", socket, ...args],
-                    { timeout: 5e3, maxBuffer: 65536, encoding: "utf8", env: environment },
+                    {
+                      // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
+                      timeout: 5e3,
+                      killSignal: "SIGKILL",
+                      maxBuffer: 65536,
+                      encoding: "utf8",
+                      env: environment
+                    },
                     (error, stdout) => {
                       const status2 = !error ? 0 : typeof error.code === "number" && !error.killed ? error.code : null;
                       resolve48({ status: status2, stdout });
@@ -80989,7 +81003,9 @@ function defaultReadCommandExecutor(executable, argv, options) {
         env: options.env,
         encoding: "utf8",
         maxBuffer: options.maxBuffer,
+        // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
         timeout: options.timeoutMs,
+        killSignal: "SIGKILL",
         signal: options.signal,
         windowsHide: true
       },
@@ -90988,7 +91004,14 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
   const readServer = async (args) => (await execFileAsync(
     authority2.executablePath,
     [...args, "-N", "display-message", "-p", SERVER_FORMAT],
-    { encoding: "utf8", timeout: 1e3, maxBuffer: 8192, env: { TERM: "xterm-256color" } }
+    {
+      encoding: "utf8",
+      // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
+      timeout: 1e3,
+      killSignal: "SIGKILL",
+      maxBuffer: 8192,
+      env: { TERM: "xterm-256color" }
+    }
   )).stdout.trimEnd();
   let baseline = null;
   try {
@@ -91037,7 +91060,13 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
       const { stdout } = await execFileAsync(
         authority2.executablePath,
         ["-S", next.path, "display-message", "-p", "#{pid}"],
-        { encoding: "utf8", timeout: 1e3, maxBuffer: 1024, env: { TERM: "xterm-256color" } }
+        {
+          encoding: "utf8",
+          timeout: 1e3,
+          killSignal: "SIGKILL",
+          maxBuffer: 1024,
+          env: { TERM: "xterm-256color" }
+        }
       );
       revalidateUnixSocketIdentity(next);
       const nextPid = Number(stdout.trim());

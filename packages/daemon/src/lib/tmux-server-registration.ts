@@ -227,7 +227,13 @@ export function createDiagnosedTmuxServerProbe(
         await exec(
           executablePath,
           [...selection, "-N", "display-message", "-p", "#{socket_path}|#{pid}|#{start_time}"],
-          { env, encoding: "utf8", timeout: TMUX_SERVER_PROBE_TIMEOUT_MS, maxBuffer: 8192 },
+          {
+            env,
+            encoding: "utf8", // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
+            timeout: TMUX_SERVER_PROBE_TIMEOUT_MS,
+            killSignal: "SIGKILL",
+            maxBuffer: 8192,
+          },
         )
       ).stdout.trimEnd();
     try {

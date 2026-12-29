@@ -970,7 +970,14 @@ export class MirrorService {
               execFile(
                 executable,
                 ["-N", "-u", "-S", socket, ...args],
-                { timeout: 5000, maxBuffer: 65536, encoding: "utf8", env: environment },
+                {
+                  // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
+                  timeout: 5000,
+                  killSignal: "SIGKILL",
+                  maxBuffer: 65536,
+                  encoding: "utf8",
+                  env: environment,
+                },
                 (error, stdout) => {
                   const status = !error
                     ? 0
