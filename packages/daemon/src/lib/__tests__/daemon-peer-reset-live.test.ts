@@ -53,7 +53,16 @@ describe.sequential("embedded daemon peer reset containment", () => {
   });
 
   it("survives a reset after HTTP hands an unmatched upgrade socket to the daemon", async () => {
-    handle = await startEmbeddedDaemon({ silent: true });
+    // The daemon's own error listener, counted before any route adds one. A port
+    // forward has no other while it waits for its target.
+    const listeners: number[] = [];
+    handle = await startEmbeddedDaemon({
+      silent: true,
+      inspectHttp: ({ server }) =>
+        server.prependListener("upgrade", (_request, socket) =>
+          listeners.push(socket.listenerCount("error")),
+        ),
+    });
     expect(handle.compatibilityTerminalAttachmentRuntimeConstructed()).toBe(false);
 
     const peer = connect({ host: "127.0.0.1", port: handle.port });
@@ -68,6 +77,7 @@ describe.sequential("embedded daemon peer reset containment", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 10));
     peer.resetAndDestroy();
+    expect(listeners).toEqual([1]);
 
     await new Promise((resolve) => setTimeout(resolve, 25));
     const response = await fetch(`${handle.apiBaseUrl}/health`);
