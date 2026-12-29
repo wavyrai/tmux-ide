@@ -212,7 +212,7 @@ import {
   PaneSourceCredentialAuthority,
   reconcilePaneSourceCredentialsAtStartup,
 } from "./pane-source-credentials.ts";
-import { withSessionNames } from "./renamed-session-actions.ts";
+import { createSessionNameReader, withSessionNames } from "./renamed-session-actions.ts";
 import { setActivationBackend, type ProjectActivationOptions } from "./active-projects.ts";
 import { readOrMintEnvironmentId } from "./environment-identity.ts";
 import { captureDaemonProvenance } from "./daemon-provenance.ts";
@@ -2185,10 +2185,9 @@ async function startEmbeddedDaemonGeneration(
       const actionBackend = {
         mutate: withSessionNames(
           orderedMultiplexerBackend.mutate,
-          createNativeTmuxServerCatalog(
+          createSessionNameReader(
             workspaceRegistry,
             fleetFactsTmuxRunner,
-            undefined,
             defaultServerOrphanWatch.onTrouble,
           ),
         ),

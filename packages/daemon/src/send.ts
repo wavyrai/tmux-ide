@@ -271,7 +271,7 @@ async function deliverMessageThroughDaemon(opts: {
   if (!paneStamp) return null;
 
   const registry = getDefaultWorkspaceRegistry();
-  await registry.load();
+  await registry.load(undefined, { readOnly: true });
   const workspace = registry.list().find((candidate) => candidate.sessionName === opts.session);
   if (!workspace) return null;
 

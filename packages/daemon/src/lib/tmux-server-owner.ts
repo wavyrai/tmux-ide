@@ -131,6 +131,7 @@ export function createNativeTmuxServerCatalog(
   assertOpen: () => void = () => undefined,
   /** Told when the server has no sessions or does not answer; never awaited. */
   onTrouble?: (kind: "no-sessions" | "unanswered") => unknown,
+  timeoutMs = 2_000,
 ): () => Promise<NativeLiveSessionSummary[]> {
   return async (): Promise<NativeLiveSessionSummary[]> => {
     assertOpen();
@@ -159,7 +160,7 @@ export function createNativeTmuxServerCatalog(
           .map(shellEscape)
           .join(" "),
       ],
-      AbortSignal.timeout(2_000),
+      AbortSignal.timeout(timeoutMs),
       { inventory: true },
     ).catch((error: unknown) => {
       tell("unanswered");

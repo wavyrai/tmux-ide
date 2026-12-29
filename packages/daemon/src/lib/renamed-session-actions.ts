@@ -2,8 +2,25 @@ import type {
   WorkspaceMultiplexerMutationRequest,
   WorkspaceMultiplexerMutationResult,
 } from "@tmux-ide/contracts";
+import { TmuxReadStopped } from "./bounded-tmux-read.ts";
 import { PaneCommandRefused } from "./pane-tmux.ts";
+import { createNativeTmuxServerCatalog } from "./tmux-server-owner.ts";
 import { WorkspaceMultiplexerError } from "./workspace-multiplexer-verbs.ts";
+import { PINNED_SYNC_TMUX_TIMEOUT_MS } from "./workspace-pane-creation.ts";
+import type { WorkspaceRegistry } from "./workspace-registry.ts";
+
+/**
+ * The names of the sessions for `withSessionNames`. An action waits for a slow
+ * tmux this long, so the list before it does too.
+ */
+export const createSessionNameReader = (
+  registry: WorkspaceRegistry,
+  run: Parameters<typeof createNativeTmuxServerCatalog>[1],
+  onTrouble?: Parameters<typeof createNativeTmuxServerCatalog>[3],
+) =>
+  createNativeTmuxServerCatalog(
+    ...([registry, run, undefined, onTrouble, PINNED_SYNC_TMUX_TIMEOUT_MS] as const),
+  );
 
 type Mutate<Rest extends unknown[]> = (
   request: WorkspaceMultiplexerMutationRequest,
@@ -41,7 +58,7 @@ export function withSessionNames<Rest extends unknown[]>(
         await readSessions();
       } catch (cause) {
         throw new WorkspaceMultiplexerError(
-          "workspace_unavailable",
+          cause instanceof TmuxReadStopped ? "busy" : "workspace_unavailable",
           { operationId: request.operationId, reason: "session_unreachable" },
           cause,
         );

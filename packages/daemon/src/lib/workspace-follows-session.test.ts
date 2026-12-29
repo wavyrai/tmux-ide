@@ -29,12 +29,16 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-it("keeps its session when that gets another name in tmux, also on disk", async () => {
+it("keeps its session when that gets another name in tmux, and its own name on disk", async () => {
   await list();
   sessions = { 0: "later" };
   await list();
   expect(workspaces()).toEqual({ work: "later" });
-  expect(readFileSync(join(dir, "workspaces.json"), "utf8")).toContain('"sessionName": "later"');
+  expect(onDisk().workspaces).toMatchObject([{ sessionName: "work" }]);
+  // The session ended, and a project starts again under its own name.
+  sessions = { 1: "x" };
+  await list();
+  expect(workspaces()).toMatchObject({ work: "work" });
 });
 
 it("follows its own session, not another one that took the name", async () => {
@@ -86,7 +90,7 @@ it("takes the session that starts again under its name", async () => {
 it.each([
   ["in tmux", () => {}],
   ["by the daemon", () => void registry.renameSession("work-2", "work")],
-])("gives the name of an ended session to one workspace only, renamed %s", async (_, rename) => {
+])("gives the name of an ended session to one workspace only, renamed %s", async (by, rename) => {
   registry.add({ name: "work-2", projectDir: dir });
   sessions = { 0: "work", 1: "work-2" };
   await list();
@@ -98,8 +102,8 @@ it.each([
   await list();
   expect(workspaces()).toEqual({ work: "work (ended)", "work-2": "work" });
   expect(onDisk().workspaces).toMatchObject([
-    { sessionName: "work (ended)" },
     { sessionName: "work" },
+    { sessionName: by === "in tmux" ? "work-2" : "work" },
   ]);
 });
 
@@ -212,22 +216,108 @@ it("finds a session that was renamed while the daemon was down", async () => {
   sessions = { 0: "later", 1: "work" };
   expect(await start()).toMatchObject({ removed: [] });
   expect(workspaces()).toEqual({ work: "later" });
-  expect(onDisk().workspaces).toMatchObject([{ name: "work", sessionName: "later" }]);
+  expect(onDisk().workspaces).toMatchObject([{ name: "work", sessionName: "work" }]);
   await list();
   expect(workspaces()).toMatchObject({ work: "later" });
   expect(registry.list().filter((w) => w.sessionName === "work")).toHaveLength(1);
 });
 
-it("follows a swap, and a name that went over, while the daemon was down", async () => {
+it("follows a swap while the daemon was down", async () => {
   registry.add({ name: "other", projectDir: dir });
   sessions = { 0: "work", 1: "other" };
   await list();
   sessions = { 0: "other", 1: "work" };
   await start();
   expect(workspaces()).toEqual({ work: "other", other: "work" });
-  sessions = { 0: "work" };
+});
+
+/** `work` ended, and `work-2` has its name. */
+const nameWentOver = async (by: string) => {
+  registry.add({ name: "work-2", projectDir: dir });
+  sessions = { 0: "work", 1: "work-2" };
+  await list();
+  sessions = { 1: "work" };
+  if (by === "daemon") registry.renameSession("work-2", "work");
+  await list();
+  expect(workspaces()).toEqual({ work: "work (ended)", "work-2": "work" });
+};
+
+it("lets the ended one stand aside again at the next start", async () => {
+  await nameWentOver("daemon");
   expect(await start()).toMatchObject({ removed: [] });
-  expect(workspaces()).toEqual({ work: "work", other: "work (ended)" });
+  expect(workspaces()).toEqual({ work: "work (ended)", "work-2": "work" });
+  await list();
+  expect(workspaces()).toEqual({ work: "work (ended)", "work-2": "work" });
+});
+
+it("starts with the own names after a restart of the machine", async () => {
+  await nameWentOver("tmux");
+  registry = new WorkspaceRegistry({ dir });
+  await registry.load(() => ({ status: "unavailable", detail: "" }));
+  expect(workspaces()).toEqual({ work: "work", "work-2": "work-2" });
+  sessions = { 7: "work", 8: "work-2" };
+  await list();
+  sessions = { 7: "a", 8: "b" };
+  await list();
+  expect(workspaces()).toEqual({ work: "a", "work-2": "b" });
+});
+
+it("gives the name to one of them after a restart when the daemon renamed it", async () => {
+  await nameWentOver("daemon");
+  registry = new WorkspaceRegistry({ dir });
+  await registry.load(() => ({ status: "unavailable", detail: "" }));
+  expect(workspaces()).toEqual({ work: "work", "work-2": "work (ended)" });
+  sessions = { 7: "work" };
+  expect(await start()).toMatchObject({ removed: [] });
+  expect(workspaces()).toEqual({ work: "work", "work-2": "work (ended)" });
+});
+
+it("leaves a session alone that is really called like a workspace that stands aside", async () => {
+  await nameWentOver("tmux");
+  sessions = { 1: "work", 2: "work (ended)" };
+  await list();
+  expect(workspaces()).toEqual({
+    ...{ work: "work (ended 2)", "work-2": "work" },
+    [registry.list().find((w) => w.sessionName === "work (ended)")!.name]: "work (ended)",
+  });
+  // The own workspace of that one ended too, and another gets the name.
+  sessions = { 1: "work (ended)" };
+  await list();
+  expect(workspaces()).toEqual({ work: "work", "work-2": "work (ended)" });
+});
+
+it("keeps the real name when the name goes over twice", async () => {
+  registry.add({ name: "x (ended)", projectDir: dir });
+  registry.add({ name: "y", projectDir: dir });
+  sessions = { 0: "work", 1: "x (ended)", 2: "y" };
+  await list();
+  sessions = { 0: "work", 2: "x (ended)" };
+  await list();
+  expect(workspaces()).toMatchObject({ "x (ended)": "x (ended) (ended)", y: "x (ended)" });
+  sessions = { 0: "x (ended) (ended)", 2: "x (ended)" };
+  await list();
+  sessions = { 0: "x (ended) (ended)", 2: "y" };
+  await list();
+  expect(workspaces()).toEqual({ work: "x (ended) (ended)", "x (ended)": "x (ended)", y: "y" });
+});
+
+it("writes nothing for a command, also when a session ended", async () => {
+  registry.add({ name: "gone", projectDir: dir });
+  await list();
+  const file = join(dir, "workspaces.json");
+  const before = readFileSync(file, "utf8");
+  // The daemon saves something between the command's read and its answer.
+  const newer = before.replace('"gone"', '"newer"');
+  const command = new WorkspaceRegistry({ dir });
+  await command.load(
+    () => {
+      writeFileSync(file, newer);
+      return ["work"];
+    },
+    { readOnly: true },
+  );
+  expect(command.list().map((w) => w.name)).toEqual(["work"]);
+  expect(readFileSync(file, "utf8")).toBe(newer);
 });
 
 it("follows it at the first list when tmux did not answer at the start", async () => {

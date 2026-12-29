@@ -1,5 +1,6 @@
 import type { WorkspaceMultiplexerMutationRequest } from "@tmux-ide/contracts";
 import { expect, it, vi } from "vitest";
+import { TmuxReadStopped } from "./bounded-tmux-read.ts";
 import { withSessionNames } from "./renamed-session-actions.ts";
 import { WorkspaceMultiplexerError } from "./workspace-multiplexer-verbs.ts";
 
@@ -37,6 +38,8 @@ it("does nothing when tmux doesn't say the names", async () => {
   const { read, mutate, act } = rig();
   read.mockRejectedValueOnce(new Error("timed out"));
   await expect(act(CLOSE)).rejects.toMatchObject({ code: "workspace_unavailable" });
+  read.mockRejectedValueOnce(new TmuxReadStopped());
+  await expect(act(CLOSE)).rejects.toMatchObject({ code: "busy" });
   expect(mutate).not.toHaveBeenCalled();
 });
 

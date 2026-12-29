@@ -25,11 +25,12 @@ import {
   runtimeTmuxEnvironment,
 } from "./runtime-namespace.ts";
 import {
+  arrangeWorkspaces,
+  idsByName,
   leftBehind,
   movesWhileAway,
   parseSessionInventory,
   SESSION_INVENTORY_FORMAT,
-  standAsideName,
   type ListedSession,
 } from "./workspace-session-names.ts";
 
@@ -150,10 +151,16 @@ export class WorkspaceRegistry {
   /** The last live session of a workspace by its name, also after it ended. */
   private readonly liveSessions = new Map<string, string>();
   /**
-   * The own session name of a workspace that stands aside: its session ended,
-   * and another one has the name now. It gets the name back once that is free.
+   * The real session name of a workspace that stands aside: its session ended,
+   * and another one has the name now. `sessionName` is only a label then.
    */
-  private readonly aside = new Map<string, string>();
+  private aside = new Map<string, string>();
+  /**
+   * The name on disk of a workspace whose session got another one outside the
+   * daemon. That name holds for as long as the session lives; the project
+   * starts again under its own.
+   */
+  private readonly ownNames = new Map<string, string>();
   private loaded = false;
 
   constructor(options: WorkspaceRegistryOptions = {}) {
@@ -169,13 +176,19 @@ export class WorkspaceRegistry {
    * A session that only has another name by now is not gone.
    *
    * Safe to call repeatedly; subsequent calls re-reconcile.
+   *
+   * A command that runs beside the daemon passes `readOnly`: the file is the
+   * daemon's, and a write here could undo a newer one.
    */
   async load(
     listSessions: ListSessionsFn = this.listSessions,
+    { readOnly = false }: { readonly readOnly?: boolean } = {},
   ): Promise<WorkspaceRegistryLoadResult> {
     const { workspaces: fromDisk, liveSessions: savedIds = {} } = this.readDisk();
     this.liveSessions.clear();
-    this.aside.clear();
+    this.aside = new Map();
+    this.ownNames.clear();
+    this.workspaces = fromDisk;
     for (const [name, id] of Object.entries(savedIds)) this.liveSessions.set(name, id);
     let inventory: WorkspaceRegistrySessionInventory;
     try {
@@ -190,29 +203,23 @@ export class WorkspaceRegistry {
       // Absence of an authoritative inventory is not proof that a session
       // died. Preserve the durable rows byte-for-byte until the same tmux
       // authority can answer successfully.
-      this.workspaces = fromDisk;
+      this.arrange(new Map(), new Set(), new Map(), { starting: true });
       this.loaded = true;
       return { status: "preserved", reason: inventory.status };
     }
     const { listed = [] } = inventory;
     const live = new Set(inventory.sessions);
-    this.workspaces = fromDisk;
-    const { next } = this.plan(
-      movesWhileAway(fromDisk, this.liveSessions, listed),
-      live,
-      leftBehind(fromDisk, this.liveSessions, listed),
-    );
-    const reconciled = next.filter((w) => live.has(w.sessionName) || this.aside.has(w.name));
-    const kept = new Set(reconciled.map(({ name }) => name));
-    const removed = fromDisk.map(({ name }) => name).filter((name) => !kept.has(name));
-    for (const name of removed) this.liveSessions.delete(name);
-    this.workspaces = reconciled;
+    const moves = movesWhileAway(fromDisk, this.liveSessions, listed);
+    const behind = leftBehind(fromDisk, this.liveSessions, listed);
+    this.keepOwnNames(moves);
+    this.arrange(moves, new Set(moves.keys()), idsByName(listed), { starting: true, behind });
+    const removed = this.workspaces
+      .filter((w) => !live.has(this.aside.get(w.name) ?? w.sessionName))
+      .map((w) => w.name);
+    this.workspaces = this.workspaces.filter((w) => !removed.includes(w.name));
+    for (const name of removed) this.forget(name);
     this.loaded = true;
-    // Commands load too, beside the daemon, so only write what has to change. The
-    // daemon saves the ids with its first list.
-    if (removed.length > 0 || reconciled.some((w) => !fromDisk.includes(w))) {
-      this.writeDisk();
-    }
+    if (removed.length > 0 && !readOnly) this.writeDisk();
     return { status: "authoritative", sessions: [...inventory.sessions], removed };
   }
 
@@ -289,94 +296,65 @@ export class WorkspaceRegistry {
   renameSession(name: string, sessionName: string): Workspace {
     const existing = this.get(name);
     if (!existing) throw new WorkspaceNotFoundError(name);
-    if (existing.sessionName === sessionName) return existing;
-    this.move(new Map([[name, sessionName]]));
-    return this.get(name)!;
-  }
-
-  /**
-   * What the workspaces look like after `moves` (session names by workspace).
-   *
-   * A session has one workspace, or it can't be opened. So a saved workspace
-   * that still has the name of a moved session stands aside: its own session
-   * ended, or has another name and is found by its id. It is never removed.
-   * Two workspaces that were made for the same session stay together.
-   */
-  private plan(
-    moves: ReadonlyMap<string, string>,
-    listed: ReadonlySet<string>,
-    behind: ReadonlySet<string> = new Set(),
-  ): { next: Workspace[]; discovered: Workspace[] } {
-    const movedTo = new Map<string, string[]>();
-    const discovered: Workspace[] = [];
-    for (const w of this.workspaces) {
-      const now = moves.get(w.name);
-      if (now === undefined || now === w.sessionName) continue;
-      movedTo.set(now, [...(movedTo.get(now) ?? []), w.name]);
-    }
-    const taken = new Set([...listed, ...this.workspaces.map((w) => w.sessionName)]);
-    const next: Workspace[] = [];
-    for (const w of this.workspaces) {
-      const sessionName = moves.get(w.name);
-      if (sessionName !== undefined) {
-        this.aside.delete(w.name);
-        next.push(sessionName === w.sessionName ? w : { ...w, sessionName });
-        continue;
-      }
-      const newcomers = movedTo.get(w.sessionName) ?? [];
-      if (newcomers.length > 0 && this.isVolatile(w.name)) {
-        // tmux has the new name first. A listing in between discovers it as a
-        // session of its own.
-        discovered.push(w);
-        continue;
-      }
-      const own = this.liveSessions.get(w.name);
-      const loses = newcomers.some((n) => !own || this.liveSessions.get(n) !== own);
-      if (!loses && !behind.has(w.name)) {
-        next.push(w);
-        continue;
-      }
-      const name = standAsideName(w.sessionName, taken);
-      taken.add(name);
-      this.aside.set(w.name, w.sessionName);
-      next.push({ ...w, sessionName: name });
-    }
-    const used = new Set(next.map((w) => w.sessionName));
-    return {
-      discovered,
-      next: next.map((w) => {
-        const sessionName = this.aside.get(w.name);
-        if (sessionName === undefined || used.has(sessionName)) return w;
-        this.aside.delete(w.name);
-        used.add(sessionName);
-        return { ...w, sessionName };
-      }),
-    };
-  }
-
-  private move(moves: ReadonlyMap<string, string>, listed: ReadonlySet<string> = new Set()): void {
-    const previous = this.workspaces;
-    const aside = new Map(this.aside);
-    const { next, discovered } = this.plan(moves, listed);
-    const changed = next.filter((w) => !previous.includes(w));
-    if (changed.length === 0 && discovered.length === 0) return;
-    this.workspaces = next;
+    const ownName = this.ownNames.get(name);
+    if (existing.sessionName === sessionName && ownName === undefined) return existing;
+    const { workspaces, aside } = this;
+    this.ownNames.delete(name);
+    const publish = this.arrange(new Map([[name, sessionName]]), new Set([name]), new Map());
     try {
       this.writeDisk();
     } catch (error) {
-      this.workspaces = previous;
-      this.aside.clear();
-      for (const [name, sessionName] of aside) this.aside.set(name, sessionName);
+      this.workspaces = workspaces;
+      this.aside = aside;
+      if (ownName !== undefined) this.ownNames.set(name, ownName);
       throw error;
     }
-    for (const w of discovered) {
-      this.volatileNames.delete(w.name);
-      this.liveSessions.delete(w.name);
+    publish();
+    return this.get(name)!;
+  }
+
+  /** Apply `arrangeWorkspaces`. The result tells the listeners, once it is settled. */
+  private arrange(
+    moves: ReadonlyMap<string, string>,
+    arrived: ReadonlySet<string>,
+    live: ReadonlyMap<string, string>,
+    start: { readonly starting?: boolean; readonly behind?: ReadonlySet<string> } = {},
+  ): () => void {
+    const previous = this.workspaces;
+    const { next, aside, discovered } = arrangeWorkspaces({
+      ...{ workspaces: previous, aside: this.aside, ids: this.liveSessions },
+      ...{ isVolatile: (name) => this.isVolatile(name), moves, arrived, live, ...start },
+    });
+    this.workspaces = next;
+    this.aside = aside;
+    return () => {
+      for (const w of discovered) this.forget(w.name);
+      // Moved first: a session keeps a workspace all the time.
+      const changed = next.filter((w) => !previous.includes(w));
+      changed.sort((a, b) => Number(arrived.has(b.name)) - Number(arrived.has(a.name)));
+      for (const w of changed) this.emitter.emit("workspace.renamed", w);
+      for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
+    };
+  }
+
+  /** The names on disk stay as they are when sessions move by themselves. */
+  private keepOwnNames(moves: ReadonlyMap<string, string>): void {
+    for (const [name, sessionName] of moves) {
+      const own = this.nameOnDisk(this.get(name)!);
+      if (own === sessionName) this.ownNames.delete(name);
+      else this.ownNames.set(name, own);
     }
-    // Moved first: a session keeps a workspace all the time.
-    changed.sort((a, b) => Number(moves.has(b.name)) - Number(moves.has(a.name)));
-    for (const w of changed) this.emitter.emit("workspace.renamed", w);
-    for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
+  }
+
+  private nameOnDisk({ name, sessionName }: Workspace): string {
+    return this.ownNames.get(name) ?? this.aside.get(name) ?? sessionName;
+  }
+
+  private forget(name: string): void {
+    this.volatileNames.delete(name);
+    this.liveSessions.delete(name);
+    this.aside.delete(name);
+    this.ownNames.delete(name);
   }
 
   /** True when a saved workspace has another session than before. */
@@ -384,9 +362,11 @@ export class WorkspaceRegistry {
     workspaces: readonly Workspace[],
     listed: readonly ListedSession[],
   ): boolean {
-    const ids = new Map(listed.map((session) => [session.sessionName, session.liveSessionId]));
+    const ids = idsByName(listed);
     let learned = false;
     for (const { name, sessionName } of workspaces) {
+      // Its session name is only a label, whoever has a session called that.
+      if (this.aside.has(name)) continue;
       const id = ids.get(sessionName);
       // Without one its session ended. The id stays: another session is not that one.
       if (id === undefined || this.liveSessions.get(name) === id) continue;
@@ -413,14 +393,23 @@ export class WorkspaceRegistry {
         .map((w) => w.sessionName),
     );
     const moves = new Map<string, string>();
+    const arrived = new Set<string>();
     for (const w of this.workspaces.filter(isSettled)) {
       // A discovered workspace isn't kept: the list makes one for the new name.
       if (this.isVolatile(w.name)) continue;
       const now = names.get(this.liveSessions.get(w.name) ?? "");
-      if (now !== undefined && !newer.has(now)) moves.set(w.name, now);
+      const own = this.ownNames.get(w.name);
+      if (now === undefined) {
+        // The session ended, and the name that it got ends with it.
+        if (own !== undefined && !newer.has(own)) moves.set(w.name, own);
+      } else if (!newer.has(now)) {
+        moves.set(w.name, now);
+        arrived.add(w.name);
+      }
     }
     const settled = new Set(this.workspaces.filter(isSettled).map((w) => w.name));
-    this.move(moves, new Set(names.values()));
+    this.keepOwnNames(moves);
+    this.arrange(moves, arrived, idsByName(listed))();
     const learned = this.rememberSessions(
       this.workspaces.filter((w) => settled.has(w.name)),
       listed,
@@ -443,9 +432,7 @@ export class WorkspaceRegistry {
       throw new WorkspaceNotFoundError(name);
     }
     this.workspaces = this.workspaces.filter((w) => w.name !== name);
-    this.volatileNames.delete(name);
-    this.liveSessions.delete(name);
-    this.aside.delete(name);
+    this.forget(name);
     this.writeDisk();
     this.emitter.emit("workspace.removed", name);
   }
@@ -486,7 +473,9 @@ export class WorkspaceRegistry {
   private writeDisk(): void {
     const path = this.filePath();
     mkdirSync(dirname(path), { recursive: true });
-    const workspaces = this.workspaces.filter(({ name }) => !this.volatileNames.has(name));
+    const workspaces = this.workspaces
+      .filter(({ name }) => !this.volatileNames.has(name))
+      .map((w) => ({ ...w, sessionName: this.nameOnDisk(w) }));
     const ids = workspaces.flatMap(({ name }) => {
       const id = this.liveSessions.get(name);
       return id === undefined ? [] : [[name, id] as const];
@@ -584,12 +573,17 @@ export function listTmuxSessionsForWorkspaceRegistry(
   run: WorkspaceRegistryExecFileSync,
 ): WorkspaceRegistrySessionInventory {
   try {
-    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", SESSION_INVENTORY_FORMAT]), {
-      env: runtimeTmuxEnvironment(),
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS,
-    });
+    // Without -u tmux prints a tab as "_" when the locale isn't UTF-8.
+    const raw = run(
+      "tmux",
+      ["-u", ...runtimeTmuxArgs(["list-sessions", "-F", SESSION_INVENTORY_FORMAT])],
+      {
+        env: runtimeTmuxEnvironment(),
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS,
+      },
+    );
     return sessionInventory(raw);
   } catch (error) {
     return workspaceRegistryInventoryFailure(error);
