@@ -11,9 +11,9 @@ use proc_macro2::{TokenStream, TokenTree};
 use std::{collections::BTreeMap, path::Path};
 
 /// Who may, how often exactly, and why. A smaller count is fixed here too.
-const ALLOWED: [(&str, usize, &str); 17] = [
+const ALLOWED: [(&str, usize, &str); 18] = [
     // The way itself.
-    ("client/tmux_daemon/route.rs", 10, "the route module"),
+    ("client/tmux_daemon/route.rs", 11, "the route module"),
     (
         "client/tmux_daemon/source.rs",
         2,
@@ -67,9 +67,14 @@ const ALLOWED: [(&str, usize, &str); 17] = [
         6,
         "shows and edits it",
     ),
+    (
+        "app/tmux_snapshot/picker/capture.rs",
+        1,
+        "a machine for a capture",
+    ),
     ("app/tmux_snapshot/picker/machine_remove.rs", 3, "shows it"),
     ("app/tmux_snapshot/picker/saved_machines.rs", 4, "shows it"),
-    ("app/tmux_snapshot/welcome/guide_machines.rs", 8, "shows it"),
+    ("app/tmux_snapshot/welcome/guide_machines.rs", 9, "shows it"),
     // The words for what ssh said.
     (
         "app/tmux_snapshot/browser_fleet/diagnostic.rs",
@@ -77,6 +82,24 @@ const ALLOWED: [(&str, usize, &str); 17] = [
         "chooses words for an error",
     ),
 ];
+
+/// What of `tmux_ssh` reaches a machine. Its errors and identity checks don't.
+const REACHES: [&str; 6] = [
+    "machine",
+    "ask_again",
+    "discover",
+    "discovery_command",
+    "tunnel_command",
+    "Tunnel",
+];
+/// Whether a literal names the SSH way: the kind before an address, the kind
+/// itself, or the saved address as JSON names it.
+fn names_ssh(literal: &str) -> bool {
+    let text = literal.replace('\\', "");
+    ["ssh:", "\"ssh\"", "sshTarget"]
+        .iter()
+        .any(|part| text.contains(part))
+}
 
 /// The lines of each file that name the SSH way.
 fn uses(files: &[(String, TokenStream)]) -> BTreeMap<String, Vec<usize>> {
@@ -99,6 +122,11 @@ fn read(app: bool, tokens: TokenStream, lines: &mut Vec<usize>) {
             && matches!(&trees[at - 1], TokenTree::Punct(mark) if mark.as_char() == ':')
             && matches!(&trees[at - 3], TokenTree::Ident(word) if word == owner)
     };
+    let word = |at: usize, name: &str| matches!(trees.get(at), Some(TokenTree::Ident(word)) if word == name);
+    // A new name would hide every later use.
+    let renamed = |at: usize| word(at + 1, "as");
+    // `tmux_ssh::` right before `at`.
+    let of_ssh = |at: usize| at >= 3 && path_mark(&trees, at) && word(at - 3, "tmux_ssh");
     let mut at = 0;
     while at < trees.len() {
         if let Some(end) = test_item_end(&trees, at) {
@@ -107,6 +135,9 @@ fn read(app: bool, tokens: TokenStream, lines: &mut Vec<usize>) {
         }
         let names = match &trees[at] {
             TokenTree::Group(group) => {
+                if of_ssh(at) {
+                    imported(group.stream(), lines);
+                }
                 read(app, group.stream(), lines);
                 false
             }
@@ -117,17 +148,48 @@ fn read(app: bool, tokens: TokenStream, lines: &mut Vec<usize>) {
                     // and sockets do run through its transport.
                     || (app && word == "tmux_ssh")
                     || path(at, "CatalogSource", "Remote")
-                    || path(at, "tmux_ssh", "machine")
-                    || path(at, "tmux_ssh", "ask_again")
+                    || (of_ssh(at) && REACHES.iter().any(|name| word == name))
                     || path(at, "RemoteTransport", "connect")
+                    || ((word == "tmux_ssh" || word == "RemoteTransport") && renamed(at))
             }
-            TokenTree::Literal(text) => text.to_string().starts_with("\"ssh:"),
-            TokenTree::Punct(_) => false,
+            // `/// text` reads as `#[doc = "text"]`.
+            TokenTree::Literal(text) => {
+                !(at == 2 && word(0, "doc")) && names_ssh(&text.to_string())
+            }
+            TokenTree::Punct(mark) => mark.as_char() == '*' && of_ssh(at),
         };
         if names {
             lines.push(trees[at].span().start().line);
         }
         at += 1;
+    }
+}
+
+fn path_mark(trees: &[TokenTree], at: usize) -> bool {
+    [at - 1, at - 2]
+        .iter()
+        .all(|at| matches!(&trees[*at], TokenTree::Punct(mark) if mark.as_char() == ':'))
+}
+/// What `tmux_ssh::{…}` brings in that reaches a machine, or hides that it does.
+fn imported(tokens: TokenStream, lines: &mut Vec<usize>) {
+    let trees: Vec<_> = tokens.into_iter().collect();
+    let is_as = |at: Option<usize>| {
+        let tree = at.and_then(|at| trees.get(at));
+        matches!(tree, Some(TokenTree::Ident(word)) if word == "as")
+    };
+    for (at, tree) in trees.iter().enumerate() {
+        let reaches = match tree {
+            TokenTree::Ident(word) => {
+                // After `as` it is only a local name.
+                (REACHES.iter().any(|name| word == name) && !is_as(at.checked_sub(1)))
+                    || (word == "self" && is_as(Some(at + 1)))
+            }
+            TokenTree::Punct(mark) => mark.as_char() == '*',
+            _ => false,
+        };
+        if reaches {
+            lines.push(tree.span().start().line);
+        }
     }
 }
 
@@ -189,6 +251,12 @@ fn the_scan_finds_each_way_to_break_the_rule() {
         "fn a() {\n format!(\"ssh:{}\", name) }",
         "fn a() {\n herdr_client::tmux_ssh::other() }",
         "fn a(\n target: SshTarget) {}",
+        "fn a() {\n key.contains(\"|ssh:\") }",
+        "fn a() {\n key.starts_with(r#\"ssh:\"#) }",
+        "fn a() {\n kind == \"ssh\" }",
+        "fn a() {\n text == \"{\\\"kind\\\":\\\"ssh\\\"}\" }",
+        "fn a() {\n machine[\"sshTarget\"].as_str() }",
+        "fn a() {\n text.contains(r#\"\"sshTarget\":\"#) }",
     ] {
         assert_eq!(seen("app", code), Some(vec![2]), "{code}");
     }
@@ -196,6 +264,15 @@ fn the_scan_finds_each_way_to_break_the_rule() {
         "fn a() {\n tmux_ssh::machine(t, c) }",
         "fn a() {\n crate::tmux_ssh::ask_again(None) }",
         "fn a() {\n RemoteTransport::connect(t) }",
+        "fn a() {\n tmux_ssh::discovery_command(t) }",
+        "fn a() {\n tmux_ssh::Tunnel::open(t) }",
+        "use crate::tmux_ssh::{\nmachine, DiscoveryError};",
+        "use crate::tmux_ssh::{DiscoveryError,\nask_again as again};",
+        "use crate::tmux_ssh::{\nself as other};",
+        "use crate::tmux_ssh::{\n*};",
+        "use crate::tmux_ssh::\n*;",
+        "use crate::\ntmux_ssh as other;",
+        "use crate::tmux_ssh::{\nRemoteTransport as Way};",
     ] {
         assert_eq!(seen("client", code), Some(vec![2]), "{code}");
     }
@@ -203,8 +280,15 @@ fn the_scan_finds_each_way_to_break_the_rule() {
         "// source.ssh_target()\nfn a() { source.is_remote() }",
         "#[cfg(test)]\nmod tests { fn a() { source.ssh_target() } }",
         "fn a() { matches!(s, CatalogSource::Local(_)) }",
+        "/// Reads `ssh:` and \"ssh\" and sshTarget.\nfn a() { \"SSH refused the sign-in\" }",
     ] {
         assert_eq!(seen("app", code), None, "{code}");
+    }
+    for code in [
+        "use crate::tmux_ssh::{self, DiscoveryError, TunnelError as Tunnel};",
+        "fn a(machine: u8) { way.machine(c); way.ask_again() }",
+    ] {
+        assert_eq!(seen("client", code), None, "{code}");
     }
 }
 
