@@ -374,7 +374,10 @@ fn a_reconnect_resubscribes_from_the_last_seq() {
         drop(peer);
     });
     let (resubscribed_tx, resubscribed) = mpsc::channel();
+    let (checked_tx, checked) = mpsc::channel::<()>();
     let second: Script = Box::new(move |mut peer| {
+        // The lane is not live again before the test looked at it.
+        checked.recv().unwrap();
         peer.greet();
         let subscribe = peer.recv();
         resubscribed_tx.send(subscribe.clone()).unwrap();
@@ -395,12 +398,7 @@ fn a_reconnect_resubscribes_from_the_last_seq() {
         peer.hold();
     });
     daemon(&fixture, offer(), vec![first, second]);
-    // Slow enough to see the lane down between the two connections.
-    let timings = Timings {
-        first_retry: Duration::from_millis(300),
-        ..fast()
-    };
-    let lane = ChatLane::spawn_with(fixture.source, timings, || {}).unwrap();
+    let lane = lane(fixture.source);
     lane.follow(chat_id());
     until(|| (seq_and_items(&lane).0 == Some(17)).then_some(()));
     let request = until(|| lane.send(&chat_id(), ChatCommand::Cancel).ok());
@@ -416,7 +414,9 @@ fn a_reconnect_resubscribes_from_the_last_seq() {
         }]
     );
     // While the link is down the chat keeps what it had and says it is away.
-    assert_eq!(lane.state(), LaneState::Down { failures: 1 });
+    // It may be connecting again by now, so its own log says that it was down.
+    let down = LaneState::Down { failures: 1 };
+    assert!(lane.shared.state().transitions.contains(&down));
     assert_eq!(
         lane.read(&chat_id(), |s| (s.link(), s.seq())).unwrap(),
         (ChatLink::Away, Some(17))
@@ -425,6 +425,7 @@ fn a_reconnect_resubscribes_from_the_last_seq() {
         lane.send(&chat_id(), ChatCommand::Cancel),
         Err(SendError::NotLive)
     );
+    checked_tx.send(()).unwrap();
     assert_eq!(
         resubscribed.recv_timeout(Duration::from_secs(10)).unwrap(),
         json!({"type":"subscribe","chatId":"chat_recorded","afterSeq":17})
@@ -670,10 +671,18 @@ fn unfollow_unsubscribes_and_a_refused_chat_says_why() {
     assert_eq!(lane.state(), LaneState::Live);
 }
 
+/// What ended a lane whose daemon ran `script`. The lane never tries again
+/// here: a second try finds no script left, and its error would take the place
+/// of the first one before the test reads it.
 fn failed_by(script: Script) -> ChatLaneError {
     let fixture = fixture();
     daemon(&fixture, offer(), vec![script]);
-    let lane = lane(fixture.source);
+    let once = Timings {
+        first_retry: Duration::from_secs(3600),
+        max_retry: Duration::from_secs(3600),
+        ..fast()
+    };
+    let lane = ChatLane::spawn_with(fixture.source, once, || {}).unwrap();
     until(|| matches!(lane.state(), LaneState::Down { .. }).then_some(()));
     lane.take_error().unwrap()
 }
@@ -837,4 +846,32 @@ fn a_changed_identity_on_the_lane_socket_receives_no_credential() {
             "a credential went out: {seen:?}"
         );
     }
+}
+
+#[test]
+fn a_chats_saving_problem_reaches_its_store_and_goes() {
+    let fixture = fixture();
+    let (go, wait) = mpsc::channel::<()>();
+    let script: Script = Box::new(move |mut peer| {
+        peer.greet();
+        peer.recv();
+        for frame in follow_until(33) {
+            peer.send(&frame);
+        }
+        for chat in ["chat_other", "chat_recorded"] {
+            peer.send(&json!({"type":"history.saving","chatId":chat,
+                "problem":"disk_full"}));
+        }
+        wait.recv().unwrap();
+        peer.send(&json!({"type":"history.saving","chatId":"chat_recorded","problem":null}));
+        peer.hold();
+    });
+    daemon(&fixture, offer(), vec![script]);
+    let lane = ChatLane::spawn_with(fixture.source, fast(), || {}).unwrap();
+    lane.follow(chat_id());
+    let failing = |store: &ChatStore| store.saving_problem().is_some();
+    until(|| lane.read(&chat_id(), failing).filter(|failing| *failing));
+    assert!(matches_final(&lane), "the chat itself is unchanged");
+    go.send(()).unwrap();
+    until(|| lane.read(&chat_id(), failing).filter(|failing| !failing));
 }

@@ -6,7 +6,7 @@ description: "Change the tmux-ide app's theme: follow your terminal, force dark 
 ---
 
 Change how the tmux-ide app looks: follow your terminal, force dark or light, or
-pick one of 24 theme presets. To see the presets rendered in the app first,
+pick one of 26 theme presets. To see the presets rendered in the app first,
 [browse all tmux themes](/themes). One setting colors every part of the app, from
 Home and the sidebar to pane headers, dialogs and terminal panes.
 
@@ -35,8 +35,9 @@ colors, so a partial palette reply does not decide whether the canvas is light
 or dark. If color queries are unavailable, terminal mode notifications still
 update the app using built-in defaults.
 
-In the Mac app, System follows macOS and paints **Linen** in light mode and
-**Linen Dark** in dark mode. Pick **Light** or **Dark** for the neutral grey look.
+In the Mac app, System follows macOS and paints **Neutral** in light mode and
+**Neutral Dark** in dark mode. Up to app version 0.1.28 it painted **Linen** and
+**Linen Dark**; pick those to get them back. A theme you picked stays.
 
 ## Theme presets
 
@@ -54,6 +55,8 @@ each one rendered in the app, with the line that selects it.
 | `pink`            | Hot Pink         | dark       |
 | `white`           | White Phosphor   | dark       |
 | `paper`           | Paper            | light      |
+| `neutral`         | Neutral          | light      |
+| `neutral-dark`    | Neutral Dark     | dark       |
 | `linen`           | Linen            | light      |
 | `linen-dark`      | Linen Dark       | dark       |
 | `github-light`    | GitHub Light     | light      |

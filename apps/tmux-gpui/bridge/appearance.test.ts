@@ -84,9 +84,12 @@ test("system follows native appearance without persisting a host event; explicit
   });
   owner.setSystem("light");
   assert.equal(owner.publication().selected, "system");
-  assert.deepEqual(owner.publication().theme, resolveNativeAppearance("linen", "light").theme);
+  assert.deepEqual(owner.publication().theme, resolveNativeAppearance("neutral", "light").theme);
   owner.setSystem("dark");
-  assert.deepEqual(owner.publication().theme, resolveNativeAppearance("linen-dark", "dark").theme);
+  assert.deepEqual(
+    owner.publication().theme,
+    resolveNativeAppearance("neutral-dark", "dark").theme,
+  );
   assert.deepEqual(
     resolveNativeAppearance("nord", "light").theme,
     resolveNativeAppearance("nord", "dark").theme,
@@ -136,7 +139,7 @@ test("Light and Dark keep neutral chrome without changing canonical terminal col
       assert.equal(a.active, light ? 0xe8e8e8 : 0x303030);
       assert.equal(a.background, pack(t.surfaces.terminal));
       assert.equal(a.foreground, pack(t.text.primary));
-      assert.equal(a.cursor, pack(t.selection.hover));
+      assert.equal(a.cursor, a.foreground);
       assert.equal(a.muted, pack(t.text.muted));
       assert.deepEqual(
         a.palette,
@@ -165,9 +168,9 @@ test("Light and Dark keep neutral chrome without changing canonical terminal col
   }
 });
 
-test("System, the default, paints Linen in light and Linen Dark in dark (#746)", () => {
+test("System, the default, paints Neutral in light and Neutral Dark in dark (#1076)", () => {
   assert.equal(parseAppConfig({}).theme.mode, "system");
-  assert.deepEqual(SYSTEM_PRESETS, { light: "linen", dark: "linen-dark" });
+  assert.deepEqual(SYSTEM_PRESETS, { light: "neutral", dark: "neutral-dark" });
   for (const system of ["light", "dark"] as const) {
     const preset = VISUAL_THEME_PRESETS.find((p) => p.id === SYSTEM_PRESETS[system]);
     assert.equal(preset?.appearance, system);
@@ -189,12 +192,32 @@ test("Linen's one accent is also its needs-input colour (ANSI yellow)", () => {
   }
 });
 
-test("only Linen names its own pane card border; every other preset keeps the app's", () => {
+test("only Linen and Neutral name their own pane card border; other presets keep the app's", () => {
   assert.equal(resolveNativeAppearance("linen", "dark").theme.cardBorder, 0xe1dbcf);
   assert.equal(resolveNativeAppearance("linen-dark", "light").theme.cardBorder, 0x3a362f);
-  assert.equal(resolveNativeAppearance("system", "light").theme.cardBorder, 0xe1dbcf);
-  assert.equal(resolveNativeAppearance("system", "dark").theme.cardBorder, 0x3a362f);
+  assert.equal(resolveNativeAppearance("system", "light").theme.cardBorder, 0xe4e4e3);
+  assert.equal(resolveNativeAppearance("system", "dark").theme.cardBorder, 0x2f2f30);
   for (const { id } of appearanceOptions)
-    if (!id.startsWith("linen") && id !== "system")
+    if (!id.startsWith("linen") && !id.startsWith("neutral") && id !== "system")
       assert.equal("cardBorder" in resolveNativeAppearance(id, "dark").theme, false, id);
+});
+
+test("Neutral keeps the built-in terminal colours on its own background", () => {
+  for (const [id, base, background] of [
+    ["neutral", "light", 0xfdfdfc],
+    ["neutral-dark", "dark", 0x1a1a1b],
+  ] as const) {
+    const { palette } = resolveNativeAppearance(id, base).theme;
+    assert.equal(palette[0], background, id);
+    assert.deepEqual(palette.slice(1), resolveNativeAppearance(base, base).theme.palette.slice(1));
+  }
+});
+
+test("only Neutral names the app's own greys", () => {
+  for (const { id } of appearanceOptions)
+    assert.equal(
+      "app" in resolveNativeAppearance(id, "dark").theme,
+      id.startsWith("neutral") || id === "system",
+      id,
+    );
 });

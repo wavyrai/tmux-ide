@@ -1,4 +1,4 @@
-import { runtimeTmuxArgs } from "./lib/runtime-namespace.ts";
+import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "./lib/runtime-namespace.ts";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
@@ -181,7 +181,7 @@ function semanticPaneId(paneId: string): string | null {
     const value = execFileSync(
       "tmux",
       runtimeTmuxArgs(["display-message", "-p", "-t", paneId, "#{@tmux_ide_pane_id}"]),
-      { encoding: "utf8" },
+      { encoding: "utf8", env: runtimeTmuxEnvironment() },
     ).trim();
     return value || null;
   } catch {
@@ -208,7 +208,7 @@ export function cliSourceSemanticPaneId(
         paneId,
         `#{session_name}\t#{${"@tmux_ide_pane_id"}}`,
       ]),
-      { encoding: "utf8" },
+      { encoding: "utf8", env: runtimeTmuxEnvironment() },
     ),
 ): string | null {
   if (!runtimePaneId) return null;
@@ -228,7 +228,7 @@ export function cliPaneSourceCredential(
     execFileSync(
       "tmux",
       runtimeTmuxArgs(["display-message", "-p", "-t", paneId, "#{@tmux_ide_source_credential_v1}"]),
-      { encoding: "utf8" },
+      { encoding: "utf8", env: runtimeTmuxEnvironment() },
     ),
 ): string | null {
   if (!runtimePaneId) return null;

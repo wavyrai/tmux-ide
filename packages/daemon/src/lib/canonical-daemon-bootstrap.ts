@@ -307,12 +307,16 @@ async function assertServerIntent(
 ): Promise<void> {
   if (!intent) return;
   // Cold election contenders can briefly exhaust the daemon's proof deadline.
-  // Retry only unavailable evidence, always against this exact daemon. Never
-  // reuse a cached proof or retry a positive server/daemon mismatch.
+  // The first session can also come between the two reads: one side then says
+  // "no server yet" and the other names it (#1089). Retry only that and
+  // unavailable evidence, always against this exact daemon. Never reuse a
+  // cached proof or retry two different live servers.
   let proof = deps.serverProof(intent);
   for (
     let attempt = 0;
-    attempt < 2 && info.tmuxServerProofVersion === 1 && (!identity.tmuxServerProof || !proof);
+    attempt < 2 &&
+    info.tmuxServerProofVersion === 1 &&
+    (!identity.tmuxServerProof || !proof || identity.tmuxServerProof.kind !== proof.kind);
     attempt += 1
   ) {
     await deps.sleep(100);

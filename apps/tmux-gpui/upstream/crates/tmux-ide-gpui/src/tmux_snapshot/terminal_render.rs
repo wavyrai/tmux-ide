@@ -58,6 +58,7 @@ impl SnapshotView {
             .children(self.pane_close_card(window, cx))
             .children(self.divider_handles(width))
             .children(self.lower_pane_header_controls(width, cx))
+            .children(self.pane_hover(width, cx))
             .children(self.not_sent_toast(width, cx))
             .children(self.upload_toast(width, cx))
             .children(self.pane_move_layers(window, cx))
@@ -162,6 +163,7 @@ impl SnapshotView {
                     view.resize_gesture
                         .record_painted_gutters(painted_gutters.clone());
                     view.record_painted_focus();
+                    view.record_painted_layout();
                     if let Some((cols, rows)) = geometry::cell_grid(
                         f32::from(
                             bounds.size.width
@@ -189,9 +191,10 @@ impl SnapshotView {
                             && !view.browser_state.retained_preview
                             && view.selection.is_none()
                             && view.divider.is_none()
+                            && !view.sidebar_resize.dragging()
                             && view.picker.is_none()
                             && view.pane_actions.is_none()
-                            && view.new_session.is_none()
+                            && view.session_edit.is_none()
                             && view.fit_settle.ready(
                                 geometry::Fit {
                                     request: desired.0,
@@ -361,7 +364,7 @@ impl SnapshotView {
                     if view.selection.is_none()
                         && view.picker.is_none()
                         && view.pane_actions.is_none()
-                        && view.new_session.is_none()
+                        && view.session_edit.is_none()
                         && view.divider.is_none()
                     {
                         renderer_probe::runtime::after_paint(

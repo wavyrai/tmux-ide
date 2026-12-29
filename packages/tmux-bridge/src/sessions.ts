@@ -1,12 +1,12 @@
 import type { SessionState } from "@tmux-ide/contracts";
 import { TmuxError } from "./errors.ts";
 import { runTmux } from "./runner.ts";
-import { exactTarget } from "./session-target.ts";
+import { exactTarget, type ExactTarget, type SessionName } from "./session-target.ts";
 
 /** The target of the session named exactly `session`. */
-const exact = (session: string): string => exactTarget(runTmux, session);
+const exact = (session: SessionName): ExactTarget => exactTarget(runTmux, session);
 
-export function getSessionState(session: string): SessionState {
+export function getSessionState(session: SessionName): SessionState {
   try {
     runTmux(["has-session", "-t", exact(session)]);
     return { running: true, reason: null };
@@ -23,11 +23,11 @@ export function getSessionState(session: string): SessionState {
   }
 }
 
-export function attachSession(session: string): void {
+export function attachSession(session: SessionName): void {
   runTmux(["attach", "-t", exact(session)], { stdio: "inherit" });
 }
 
-export function hasSession(session: string): boolean {
+export function hasSession(session: SessionName): boolean {
   try {
     runTmux(["has-session", "-t", exact(session)]);
     return true;
@@ -50,7 +50,7 @@ export function hasSession(session: string): boolean {
  * other means. Returns null if the session has no panes or tmux can't
  * resolve the path.
  */
-export function getSessionCwd(session: string): string | null {
+export function getSessionCwd(session: SessionName): string | null {
   try {
     const raw = runTmux(["display-message", "-p", "-t", exact(session), "#{pane_current_path}"], {
       encoding: "utf-8",
@@ -62,7 +62,7 @@ export function getSessionCwd(session: string): string | null {
   }
 }
 
-export function killSession(session: string): { stopped: boolean; reason: string | null } {
+export function killSession(session: SessionName): { stopped: boolean; reason: string | null } {
   try {
     runTmux(["kill-session", "-t", exact(session)]);
     return { stopped: true, reason: null };
@@ -80,7 +80,7 @@ export function killSession(session: string): { stopped: boolean; reason: string
 }
 
 export function createDetachedSession(
-  session: string,
+  session: SessionName,
   cwd: string,
   { cols, lines }: { cols?: number; lines?: number } = {},
 ): string {
@@ -114,11 +114,15 @@ export function createDetachedSession(
   return paneId;
 }
 
-export function setSessionEnvironment(session: string, key: string, value: string | number): void {
+export function setSessionEnvironment(
+  session: SessionName,
+  key: string,
+  value: string | number,
+): void {
   runTmux(["set-environment", "-t", exact(session), key, String(value)]);
 }
 
-export function getSessionVariable(session: string, name: string): string | null {
+export function getSessionVariable(session: SessionName, name: string): string | null {
   try {
     const raw = runTmux(["show-option", "-qvt", exact(session), name], {
       encoding: "utf-8",
@@ -129,7 +133,7 @@ export function getSessionVariable(session: string, name: string): string | null
   }
 }
 
-export function setSessionVariable(session: string, name: string, value: string): void {
+export function setSessionVariable(session: SessionName, name: string, value: string): void {
   runTmux(["set-option", "-t", exact(session), name, value]);
 }
 

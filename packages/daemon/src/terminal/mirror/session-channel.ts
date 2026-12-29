@@ -51,6 +51,7 @@ import {
  *    discipline — leaving fire-and-forget via the channel.
  */
 import { randomBytes } from "node:crypto";
+import { needsId } from "@tmux-ide/tmux-bridge/session-target";
 import { hostname } from "node:os";
 import {
   WINDOW_LINK_MAX_LINKS,
@@ -64,6 +65,7 @@ import {
 import { textToHexKeys } from "../protocol/control.ts";
 import { InputCoalescer } from "../protocol/input-coalescer.ts";
 import { NativeGridCaptureReader, type NativeGridReadResult } from "./native-grid-reader.ts";
+import { SELECTOR_OPTION, type TmuxCellWidths } from "../cells/tmux-cell-widths.ts";
 import type { InputAction } from "../protocol/input-coalescer.ts";
 import type { OwnedViewerAdapter } from "./owned-viewer-adapter.ts";
 import {
@@ -142,6 +144,7 @@ import type {
   TrustedMirrorSessionInventory,
 } from "./trusted-inventory.ts";
 import {
+  HOOKLESS_CAPTURE_OPERATION_OPTION,
   INTERNAL_READ_OPERATION_OPTION,
   registerInternalReadOperation,
   retireInternalReadOperation,
@@ -304,6 +307,8 @@ export type MirrorReseedReason =
   | "geometry"
   /** The parser met output it can only rebuild from a native capture. */
   | "native-recapture"
+  /** tmux gives a character the pane printed another width than was used. */
+  | "cell-widths"
   /** A capture failed its geometry qualification and is asked once more. */
   | "capture-retry"
   /** tmux paused the pane's output (pause-after). */
@@ -345,12 +350,16 @@ export interface MirrorFlowRecoveryObservation {
 }
 
 export interface SessionChannelOptions {
+  /** #1157: what tmux says about the width of characters, for the whole server. */
+  cellWidths?: TmuxCellWidths;
   /** What the channels of one session, one after the other, remember. */
   textReads?: TextReads;
   onWindowMembership?: (windows: readonly string[]) => void;
   hasSharedWindowConflict?: () => boolean;
   beforeIdentityRepair?: () => Promise<void>;
   onWindowTopologyChanged?: () => void;
+  /** tmux gave the attached session another name: `session` is not its name now. */
+  onSessionRenamed?: () => void;
   ownedViewer?: Pick<OwnedViewerAdapter, "bindIo" | "tryDispatch" | "dispose"> &
     Partial<Pick<OwnedViewerAdapter, "atomicSnapshotEpoch">>;
   executeWindowLinkGuard?: (args: string[]) => Promise<{ status: number | null; stdout: string }>;
@@ -632,6 +641,7 @@ export class SessionChannel {
   private currentWindow = "";
   private windowLinkAuthority: WindowLinkAuthority | null = null;
   private latestWindowStage: WindowSyncStage | null = null;
+  private cellWidthConnection: { disconnected(): void } | undefined;
   private attachedServerGeneration: { serverPid: string; sessionCreated: string } | null = null;
   private diagnostics: MirrorDiagnostic[] = [];
   private degraded = false;
@@ -862,9 +872,9 @@ export class SessionChannel {
       opts.scheduleUnviewedPause,
     );
     this.discovery = new SessionDescriptorDiscovery({
-      query: () =>
+      query: async () =>
         this.io.request(
-          `list-panes -s -t "${this.opts.session}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`,
+          `list-panes -s -t "${this.ownSessionId()}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`,
         ),
       onDescriptors: (descriptors, listed) => {
         void this.reconcileIdentity(descriptors, listed).catch(() => {});
@@ -1012,16 +1022,38 @@ export class SessionChannel {
     return this.attachedIdentity;
   }
 
+  /**
+   * The session as commands on this connection name it. By its id: tmux reads
+   * `$`, `"`, `=` and others in a name as something else, and a rename or a
+   * new session with the old name changes nothing.
+   */
+  private ownSessionId(): string {
+    if (!this.attachedIdentity)
+      throw new Error(`mirror session ${this.opts.session} identity is absent`);
+    return this.attachedIdentity.runtimeSessionId;
+  }
+
+  /** The session this client is attached to now, or null when that isn't sure. */
+  liveSessionId(): ReturnType<typeof liveSessionIdForNativeIdentity> | null {
+    if (this.disposed || !this.attachedIdentity || !this.attachedServerGeneration) return null;
+    const { serverPid, sessionCreated } = this.attachedServerGeneration;
+    return liveSessionIdForNativeIdentity(
+      serverPid,
+      this.attachedIdentity.runtimeSessionId,
+      sessionCreated,
+    );
+  }
+
   private async captureAttachedSessionIdentity(): Promise<void> {
     const lines = await this.io.request(
-      `display-message -p "#{qa:session_name}\t#{session_id}\t#{pid}\t#{session_created}"`,
+      `display-message -p "#{qa:session_name}\t#{session_id}\t#{pid}\t#{session_created}\t${SELECTOR_OPTION}"`,
     );
     if (lines.length !== 1)
       throw new Error(`mirror session ${this.opts.session} identity is absent`);
     const decodedLine = decodeControlReplyUtf8(lines[0]!);
     if (decodedLine === null)
       throw new Error(`mirror session ${this.opts.session} identity is malformed`);
-    const [encodedName = "", runtimeSessionId = "", serverPid = "", sessionCreated = ""] =
+    const [encodedName = "", runtimeSessionId = "", serverPid = "", sessionCreated = "", selector] =
       decodedLine.split("\t");
     const sessionName = decodeTmuxArgument(encodedName);
     if (
@@ -1034,8 +1066,14 @@ export class SessionChannel {
     ) {
       throw new Error(`mirror session ${this.opts.session} identity is malformed`);
     }
+    // Attached by an id that was looked up before: the name can have gone to another one since.
+    if (needsId(this.opts.session) && sessionName !== this.opts.session)
+      throw new Error(`mirror session ${this.opts.session} has another name now`);
     this.attachedIdentity = Object.freeze({ sessionName, runtimeSessionId });
     this.attachedServerGeneration = { serverPid, sessionCreated };
+    this.cellWidthConnection = this.opts.cellWidths?.connected(serverPid, selector, (command) =>
+      this.io.request(command),
+    );
     if (this.disposed) return;
     this.bindWindowLinkAuthority(
       liveSessionIdForNativeIdentity(serverPid, runtimeSessionId, sessionCreated),
@@ -1727,6 +1765,7 @@ export class SessionChannel {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    this.cellWidthConnection?.disconnected();
     this.opts.onNativeClientPresence?.(null);
     this.snapshotActive?.cleanup?.();
     this.snapshotActive?.cancelFence?.();
@@ -1838,14 +1877,22 @@ export class SessionChannel {
     this.beginRecovery(sub.pane, "requested", reseedReason);
   }
 
-  private retireInternalReadMarker(runtime: string, marker: string): void {
+  private retireInternalReadMarker(
+    runtime: string,
+    marker: string,
+    option = INTERNAL_READ_OPERATION_OPTION,
+  ): void {
     if (!/^%(?:0|[1-9][0-9]*)$/u.test(runtime))
       throw new TypeError("internal read cleanup requires a runtime pane id");
     retireInternalReadOperation(marker, runtime);
-    this.clearInternalReadMarkerOption(runtime, marker);
+    this.clearInternalReadMarkerOption(runtime, marker, option);
   }
 
-  private clearInternalReadMarkerOption(runtime: string, marker: string): void {
+  private clearInternalReadMarkerOption(
+    runtime: string,
+    marker: string,
+    option = INTERNAL_READ_OPERATION_OPTION,
+  ): void {
     if (!/^%(?:0|[1-9][0-9]*)$/u.test(runtime))
       throw new TypeError("internal read cleanup requires a runtime pane id");
     // Success must keep the in-memory proof redeemable by a delayed observer.
@@ -1856,8 +1903,8 @@ export class SessionChannel {
     // own reply. An empty false branch emits none and shifts the control FIFO
     // whenever the true branch runs during capture cancellation.
     this.io.commandListInline(
-      `if-shell -t ${runtime} -F "#{==:#{${INTERNAL_READ_OPERATION_OPTION}},${marker}}" ` +
-        `"set-option -pu -t ${runtime} ${INTERNAL_READ_OPERATION_OPTION}" ` +
+      `if-shell -t ${runtime} -F "#{==:#{${option}},${marker}}" ` +
+        `"set-option -pu -t ${runtime} ${option}" ` +
         `"display-message -p -t ${runtime} ''"`,
       2,
       1,
@@ -2967,7 +3014,11 @@ export class SessionChannel {
       if (recovery.atomicCollectorNonce === nonce) recovery.atomicCollectorNonce = null;
       cleanupHook();
       if (!statusObserved && !observerEmitted)
-        this.retireInternalReadMarker(pane.runtimeId, internalReadMarker);
+        this.retireInternalReadMarker(
+          pane.runtimeId,
+          internalReadMarker,
+          HOOKLESS_CAPTURE_OPERATION_OPTION,
+        );
       for (const { sub } of participants) sub.feed.abortCurrent();
       done(FAILED_RESEED_RESULT);
     };
@@ -3003,7 +3054,7 @@ export class SessionChannel {
     // of the session would freeze until the drain watch closes the channel,
     // 15 to 60 s later.
     const body =
-      `set-option -p -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker}` +
+      `set-option -p -t ${pane.runtimeId} ${HOOKLESS_CAPTURE_OPERATION_OPTION} ${internalReadMarker}` +
       ` ; ${sentinel("start")}` +
       ` ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : (this.captureHistoryRowsFor(pane) ?? "")} -t ${pane.runtimeId}` +
       ` ; ${sentinel("capture-end")}` +
@@ -3015,8 +3066,8 @@ export class SessionChannel {
       ` ; refresh-client -A ${tmuxSingleQuote(`${pane.runtimeId}:continue`)}` +
       observerCommands +
       ` ; if-shell -t ${pane.runtimeId} -F ` +
-      `"#{==:#{${INTERNAL_READ_OPERATION_OPTION}},${internalReadMarker}}" ` +
-      tmuxSingleQuote(`set-option -pu -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION}`) +
+      `"#{==:#{${HOOKLESS_CAPTURE_OPERATION_OPTION}},${internalReadMarker}}" ` +
+      tmuxSingleQuote(`set-option -pu -t ${pane.runtimeId} ${HOOKLESS_CAPTURE_OPERATION_OPTION}`) +
       ` ${tmuxSingleQuote(`${sentinel("marker-rejected")}`)}` +
       ` ; ${sentinel("status-ok")}` +
       ` ; set-option -pu -t ${pane.runtimeId} ${hookName}` +
@@ -3468,6 +3519,15 @@ export class SessionChannel {
       this.opts.onWindowTopologyChanged?.();
       requestFleetFactsRead("next-poll");
     }
+    if (
+      name === "session-renamed" &&
+      this.attachedIdentity !== null &&
+      rest.startsWith(`${this.attachedIdentity.runtimeSessionId} `) &&
+      rest !== `${this.attachedIdentity.runtimeSessionId} ${this.opts.session}`
+    ) {
+      this.opts.onSessionRenamed?.();
+      return;
+    }
     if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
       // tmux reports an empty value for every new pane, before its semantic
       // stamp: that waits like the window notice (#1034). A state reads at once.
@@ -3680,7 +3740,7 @@ export class SessionChannel {
           !floatingIds.has(pane.runtimeId),
       );
       if (
-        membership.leaves.some((leaf) => !this.panesByRuntime.has(leaf.id)) ||
+        [...leafIds, ...floatingIds].some((id) => !this.panesByRuntime.has(id)) ||
         knownPaneVanished
       ) {
         this.scheduleSync();
@@ -3735,6 +3795,13 @@ export class SessionChannel {
       }
       this.emitLayout(change.windowId);
       this.emitLayoutAuthority();
+      // A floating pane that opens takes the focus, and tmux 3.8 leaves it out
+      // of the layout: this is the only notice that names it. Without a read
+      // it stayed unknown until tmux's next sampled subscription, up to a
+      // second later. tmux also names panes of other sessions' windows here;
+      // those are never read into this mirror, so they would ask every time.
+      if (this.windowsByRuntime.has(change.windowId) && !this.panesByRuntime.has(change.paneId))
+        this.scheduleSync();
       return;
     }
     if (name === "session-window-changed") {
@@ -3772,11 +3839,13 @@ export class SessionChannel {
       this.nativeClientProbeDirty ||= this.opts.onNativeClientPresence !== undefined;
       return;
     }
+    // Too early to ask: the session's id isn't read yet. The start asks after it.
+    if (!this.attachedIdentity) return;
     this.nativeClientProbePending = true;
     this.nativeClientProbeDirty = false;
     void this.io
       .request(
-        `list-clients -t "${this.opts.session}" -F "#{client_control_mode}\t#{client_activity}"`,
+        `list-clients -t "${this.ownSessionId()}" -F "#{client_control_mode}\t#{client_activity}"`,
       )
       .then((lines) => {
         if (this.disposed || this.nativeClientProbeClosed || this.nativeClientProbeDirty) return;
@@ -3977,7 +4046,7 @@ export class SessionChannel {
     if (this.disposed) return;
     const syncOrdinal = ++this.syncOrdinal;
     const lines = await this.io.request(
-      `list-panes -s -t "${this.opts.session}" -F "#{pane_id}\t#{pane_active}\t#{window_id}\t#{?window_active,1,0}"`,
+      `list-panes -s -t "${this.ownSessionId()}" -F "#{pane_id}\t#{pane_active}\t#{window_id}\t#{?window_active,1,0}"`,
     );
     const truth: Array<{
       runtimePaneId: string;
@@ -3998,7 +4067,7 @@ export class SessionChannel {
     const previousCurrentWindow = this.currentWindow;
     const { listed, movedWindowRuntimeIds } = this.applyPaneTruth(truth);
     await this.syncWindows(
-      this.opts.session,
+      this.ownSessionId(),
       movedWindowRuntimeIds,
       previousCurrentWindow,
       syncOrdinal,
@@ -4337,7 +4406,7 @@ export class SessionChannel {
   }
 
   private async syncWindows(
-    target = this.opts.session,
+    target = this.ownSessionId(),
     requiredLayoutEmits: ReadonlySet<string> = new Set(),
     previousCurrentWindow = this.currentWindow,
     syncOrdinal?: number,
@@ -4482,7 +4551,7 @@ export class SessionChannel {
     return true;
   }
 
-  private async stageWindows(target = this.opts.session): Promise<WindowSyncStage> {
+  private async stageWindows(target = this.ownSessionId()): Promise<WindowSyncStage> {
     const observedAuthorityOrdinal = this.windowAuthorityOrdinal;
     const lines = await this.io.request(
       `list-windows -t "${target}" -F "#{window_id}\t#{qa:@tmux_ide_window_id}\t#{qa:window_name}\t#{window_active}\t#{window_visible_layout}\t#{?window_zoomed_flag,1,0}\t#{pane-border-status}\t#{window_layout}\t#{mode-keys}\t#{window_index}"`,

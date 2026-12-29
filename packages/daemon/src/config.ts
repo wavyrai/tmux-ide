@@ -75,19 +75,14 @@ export function mutateConfig<T>(
   return { config: cfg, result };
 }
 
-function assertDotPath(path: string): void {
-  const parts = path.split(".");
-  if (
-    !path.trim() ||
-    parts.some((part) => !part) ||
-    parts.some((part) => part === "__proto__" || part === "prototype" || part === "constructor")
-  ) {
-    throw new Error(`Invalid config path "${path}"`);
-  }
-}
+/** Names that every object has: a path through them leaves the config. */
+const NOT_A_KEY = new Set(["__proto__", "prototype", "constructor"]);
+
+const isDotPath = (path: string): boolean =>
+  path.split(".").every((part) => part.trim() && !NOT_A_KEY.has(part));
 
 export function configSetValue(dir: string, path: string, value: unknown): IdeConfig {
-  assertDotPath(path);
+  if (!isDotPath(path)) throw new Error(`Invalid config path "${path}"`);
   return mutateConfig(dir, (cfg) => {
     setByPath(cfg as unknown as Record<string, unknown>, path, value);
   }).config;
@@ -241,6 +236,8 @@ function setConfig(dir: string, args: string[], { json }: { json?: boolean }): v
     outputError("Usage: tmux-ide config set <dotpath> <value>", "USAGE");
     return;
   }
+
+  if (!isDotPath(dotpath)) outputError(`Invalid config path "${dotpath}"`, "USAGE");
 
   const value = coerceConfigValue(rest.join(" "));
 

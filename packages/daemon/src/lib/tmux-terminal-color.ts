@@ -1,4 +1,4 @@
-import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTarget, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
 
 /** tmux `-e` options that advertise RGB and the stable pane colour contract. */
 export const TMUX_TRUECOLOR_ENVIRONMENT_ARGS = [
@@ -17,7 +17,7 @@ export const TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND =
   "exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' \"${SHELL:-/bin/sh}\" -l";
 
 /** Session mutations required before tmux creates another child. `target` is an exact one. */
-export function tmuxTruecolorEnvironmentCommands(target: string): readonly string[][] {
+export function tmuxTruecolorEnvironmentCommands(target: ExactTarget): readonly string[][] {
   return [
     ["set-environment", "-r", "-t", target, "NO_COLOR"],
     ["set-environment", "-t", target, "COLORTERM", "truecolor"],

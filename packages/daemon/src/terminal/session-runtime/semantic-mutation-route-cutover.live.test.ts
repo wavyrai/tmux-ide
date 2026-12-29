@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -118,16 +119,23 @@ describe.skipIf(!hasTmux).sequential("semantic mutation production cutover, live
       generation,
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: (workspace) =>
           workspace === workspaceName
             ? (workspaceRegistry.get(workspace)?.sessionName ?? null)
             : null,
-        execute: (operationId, intent) => {
+        execute: async (operationId, intent) => {
           executionOrder.push(intent.verb);
           if (intent.verb === "workspace.pane.read") {
-            authority.readPane(operationId, intent);
+            await authority.readPane(operationId, intent);
             return;
           }
+          if (intent.verb === "workspace.pane.send")
+            return authority.sendToPane({
+              operationId,
+              expectedDaemonInstanceId: generation,
+              intent,
+            });
           return authority.mutate({
             operationId,
             expectedDaemonInstanceId: generation,

@@ -22,6 +22,8 @@ enum CatalogTarget {
     },
     Session(String),
     Server(ServerScope),
+    /// A new session on this server (#1156).
+    NewSession(ServerScope),
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Control {
@@ -161,6 +163,11 @@ impl Gate {
         Ok(())
     }
     #[cfg(test)]
+    pub(super) fn lists_machine(&mut self, id: &str, catalog: FleetCatalog) {
+        (self.labels).insert(id.into(), (id.into(), uuid::Uuid::new_v4()));
+        self.catalogs.insert(id.into(), catalog);
+    }
+    #[cfg(test)]
     pub(super) fn refresh_requested(&self) -> bool {
         self.refresh_requested
     }
@@ -195,6 +202,54 @@ impl Gate {
                 .invalidate()?;
         }
         Ok(())
+    }
+    /// The machine and the server behind a published token.
+    pub(super) fn server(&self, token: &str) -> Option<(String, ServerScope)> {
+        let selection = self.selections.get(token)?;
+        match &selection.target {
+            CatalogTarget::Server(scope) => Some((selection.machine.clone(), scope.clone())),
+            _ => None,
+        }
+    }
+    /// The machine, the session and the way to ask its daemon, by the
+    /// session's key in the published fleet.
+    pub(super) fn session_source(&self, id: &str) -> Option<(String, Target, CatalogSource)> {
+        self.tab_catalogs().find_map(|(machine, _, catalog)| {
+            let target = (catalog.sessions.iter())
+                .flat_map(|group| (group.sessions.iter()).map(move |s| (&group.scope, s)))
+                .find(|(scope, session)| {
+                    (catalog.identity)
+                        .session_key(machine, scope, &session.live_session_id, false)
+                        .is_ok_and(|key| key == id)
+                })
+                .map(|(scope, session)| Target {
+                    scope: scope.clone(),
+                    live: session.live_session_id.clone(),
+                })?;
+            #[cfg(unix)]
+            {
+                let registry = self.registry.as_ref()?.lock().ok()?;
+                let (_, incarnation) = self.labels.get(machine)?;
+                let source =
+                    registry.agent_observation_source(machine, *incarnation, &catalog.identity)?;
+                Some((machine.to_owned(), target, source))
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = target;
+                None
+            }
+        })
+    }
+    pub(super) fn renamed(&mut self, machine: &str, target: &Target, name: &str) {
+        for session in (self.catalogs.get_mut(machine).into_iter())
+            .flat_map(|catalog| &mut catalog.sessions)
+            .filter(|group| group.scope == target.scope)
+            .flat_map(|group| &mut group.sessions)
+            .filter(|session| session.live_session_id == target.live)
+        {
+            name.clone_into(&mut session.session_name);
+        }
     }
     fn poll(&mut self) -> Result<bool, Error> {
         #[cfg(unix)]
@@ -520,7 +575,7 @@ fn group(
                     &session.live_session_id,
                     false,
                 )?,
-                name: session.session_name.clone(),
+                name: session.plain_name().to_owned(),
                 pane_count: session.pane_count.into(),
                 window_count: session.window_count.map(u64::from),
                 largest_window: session.largest_window_pane_count.map(u64::from),
@@ -686,19 +741,52 @@ impl Local {
         self.select_fleet_route(request, selection)
     }
     pub(super) fn fleet_server(&mut self, request: u64, token: String) -> Result<(), Error> {
-        if request <= self.state.request
-            || !self.foreground
+        if request <= self.state.request {
+            return Ok(());
+        }
+        if !self.foreground
             || (self.state.surface == Surface::Home && self.state.home_phase != HomePhase::Live)
             || self.stage.is_some()
         {
-            return Ok(());
+            return self.selection_refused(request);
         }
         let Some(selection) = self.background_fleet.selections.get(&token).cloned() else {
+            if !self.background_fleet.allows_current() {
+                return self.selection_refused(request);
+            }
             return self.select_server(request, token);
         };
-        if !matches!(selection.target, CatalogTarget::Server(_)) {
-            return Ok(());
+        if matches!(selection.target, CatalogTarget::Server(_)) {
+            self.select_fleet_route(request, selection)?;
         }
+        if self.state.request != request {
+            return self.selection_refused(request);
+        }
+        Ok(())
+    }
+    /// The window already shows the click, and its rows wait for this
+    /// request: without an answer they would say "Unavailable" until the next
+    /// one (#1156).
+    pub(super) fn selection_refused(&mut self, request: u64) -> Result<(), Error> {
+        if self.state.surface == Surface::Workspace {
+            return self.home(request);
+        }
+        self.state.request = request;
+        self.publish()
+    }
+    /// Reads the machine's list, and starts a session there when it is in. A
+    /// machine that can't be read now leaves the request as it was.
+    pub(super) fn start_after_catalog(
+        &mut self,
+        request: u64,
+        machine: String,
+        scope: ServerScope,
+    ) -> Result<(), Error> {
+        let selection = Selection {
+            machine,
+            incarnation: uuid::Uuid::nil(),
+            target: CatalogTarget::NewSession(scope),
+        };
         self.select_fleet_route(request, selection)
     }
     fn select_fleet_route(&mut self, request: u64, selection: Selection) -> Result<(), Error> {
@@ -739,6 +827,10 @@ impl Local {
                 return Ok(true);
             }
             CatalogTarget::Session(key) => key,
+            CatalogTarget::NewSession(scope) => {
+                self.start_on_catalog(scope)?;
+                return Ok(true);
+            }
             CatalogTarget::Server(scope) => {
                 let server = self
                     .state

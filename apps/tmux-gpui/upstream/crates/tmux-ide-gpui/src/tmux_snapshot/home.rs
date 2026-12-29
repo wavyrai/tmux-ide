@@ -1,10 +1,12 @@
 //! Catalog-backed Home. No daemon queries or invented activity in the render path.
 use super::{SnapshotView, browser, browser_ui::Selection, controls as native_controls, design};
-use bezel_theme::{TextStyle, Typeset};
-use bezel_ui::widgets::{Content as _, Scaffolding, Status as _};
+use crate::tmux_snapshot::design::Notes as _;
+use crate::typography::{self, Typeset as _};
+use bezel_ui::widgets::Scaffolding;
 use gpui::{prelude::*, *};
 mod action_focus;
 mod aside_link;
+mod chip_fit;
 pub(super) mod filters;
 pub(super) mod fleet;
 pub(super) mod fleet_nav;
@@ -15,14 +17,12 @@ mod preferences;
 pub(super) mod recovery;
 mod row_root;
 pub(super) mod rows_window;
+mod tracks;
+use crate::lattice;
 
-const SPACE: f32 = bezel_theme::Theme::SPACE;
-/// The page column's width: the table's (#746), with the filter row over
-/// it, so the table's values sit near its names, plus the page column's own
-/// 24 pt sides, so the table itself gets the whole width.
-const PAGE_MAX: f32 = fleet::TABLE_MAX + 2. * PAGE_SIDE;
-/// Bezel's `page_column` side padding.
-const PAGE_SIDE: f32 = 24.;
+/// The page column's width: the table's (#746) and its sides, so the
+/// table's values sit near its names.
+const PAGE_MAX: f32 = tracks::TABLE_MAX + 2. * tracks::PAGE_SIDE;
 /// The Browse sessions field's width in the header (#746 v3).
 const BROWSE_WIDTH: f32 = 260.;
 /// Home's own words for its states (onboarding A0: plain words).
@@ -52,15 +52,16 @@ pub(super) fn field(bezel: &bezel_theme::Theme, canvas: u32) -> Hsla {
 /// What Home's text sits on: the opaque canvas, the field over it, the hover
 /// wash over each, the selected wash over the canvas (a hovered row takes
 /// the hover fill in place of its own), and a key cap over the canvas.
-fn plates(bezel: &bezel_theme::Theme, canvas: u32) -> [u32; 6] {
+fn plates(theme: &crate::config::Theme, bezel: &bezel_theme::Theme, canvas: u32) -> [u32; 6] {
+    let (hover, selected) = design::pane_rows(theme);
     let canvas_color: Hsla = rgb(canvas).into();
     let field = field(bezel, canvas);
     [
         canvas,
         pack(field),
-        pack(bezel_theme::flatten(bezel.element_hover, canvas_color)),
+        pack(bezel_theme::flatten(hover, canvas_color)),
         pack(bezel_theme::flatten(bezel.element_hover, field)),
-        pack(bezel_theme::flatten(bezel.card_selected_bg(), canvas_color)),
+        pack(bezel_theme::flatten(selected, canvas_color)),
         pack(bezel_theme::flatten(bezel.ink(KEY_CAP_FILL), canvas_color)),
     ]
 }
@@ -104,8 +105,17 @@ pub(super) fn palette(theme: &crate::config::Theme, canvas: u32) -> bezel_theme:
 }
 
 fn ink_home(theme: &crate::config::Theme, canvas: u32) -> bezel_theme::Theme {
-    /// Foreground, muted, surface, background, high contrast, canvas.
-    type Key = (u32, u32, u32, u32, bool, u32);
+    /// Foreground, muted, surface, background, the app's greys, high
+    /// contrast, canvas.
+    type Key = (
+        u32,
+        u32,
+        u32,
+        u32,
+        Option<crate::config::AppColors>,
+        bool,
+        u32,
+    );
     thread_local! {
         static CACHE: std::cell::RefCell<std::collections::HashMap<Key, [u32; 4]>> =
             Default::default();
@@ -116,6 +126,7 @@ fn ink_home(theme: &crate::config::Theme, canvas: u32) -> bezel_theme::Theme {
         theme.muted,
         theme.surface,
         theme.background,
+        theme.app,
         theme.contrast == crate::contrast::Contrast::High,
         canvas,
     );
@@ -123,7 +134,7 @@ fn ink_home(theme: &crate::config::Theme, canvas: u32) -> bezel_theme::Theme {
         if let Some(&inked) = cache.borrow().get(&key) {
             return inked;
         }
-        let plates = plates(&bezel, canvas);
+        let plates = plates(theme, &bezel, canvas);
         let opaque = |color: Hsla| pack(Hsla { a: 1.0, ..color });
         let inked = [
             crate::contrast::ink(theme.foreground, &plates, 4.6),
@@ -236,7 +247,7 @@ impl SnapshotView {
             && self.browser_commands.is_some()
             && self.browser_request == request
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
     }
     pub(super) fn home_refresh(
@@ -284,7 +295,7 @@ impl SnapshotView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.refresh_new_session(cx);
+        self.refresh_new_session();
         self.prepare_home_filter(cx);
         // First run: the welcome takes Home's place (onboarding A1).
         self.observe_welcome(cx);
@@ -327,19 +338,19 @@ impl SnapshotView {
                         .any(|g| g.state == browser::fleet::Phase::Ready)
                 }));
         let canvas = self.canvas();
-        // One line over the table: Home's title, Browse as a field, the
+        // One line over the page: Home's title, Browse as a field, the
         // agents that need input, then Refresh with its words, and New
         // session as the one primary button, in the accent (#705, #746).
         // Theme is in the sidebar's footer, the menu bar and F5.
+        let header = tracks::header(self.home_width(window));
+        let whole = header == tracks::Header::Whole;
         let mut actions = div()
             .tab_group()
             .flex_1()
             .min_w_0()
-            .max_w(px(fleet::TABLE_MAX))
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap(px(SPACE));
+            .gap(px(lattice::SNUG));
         if connected {
             let action_focus = self
                 .home_filter
@@ -356,38 +367,71 @@ impl SnapshotView {
                         .role(Role::Button)
                         .aria_label("Browse sessions")
                         .aria_keyshortcuts("Meta+K")
-                        .w(px(BROWSE_WIDTH))
-                        .min_w_0()
-                        .h(px(28.))
-                        .px(px(8.))
+                        .map(|field| {
+                            if whole {
+                                field
+                                    .w(px(BROWSE_WIDTH))
+                                    .min_w_0()
+                                    .h(px(lattice::size::BUTTON))
+                                    .px(px(lattice::INSET))
+                            } else {
+                                field
+                                    .size(px(lattice::size::ICON_BUTTON))
+                                    .flex_none()
+                                    .justify_center()
+                            }
+                        })
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .rounded(px(8.))
+                        .gap(px(lattice::SNUG))
+                        .overflow_hidden()
+                        .rounded(px(lattice::size::PILL))
                         .bg(fill)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .child(
                             bezel_ui::icons::icon(bezel_ui::icons::Icon::asset("icons/search.svg"))
-                                .size(px(14.))
+                                .size(px(lattice::size::ICON))
                                 .flex_none()
                                 .text_color(bezel.text_muted),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_style(TextStyle::Body)
-                                .text_color(bezel.text_muted)
-                                .children(design::ink_probe(|| "home-browse".into()))
-                                .child("Browse sessions…"),
-                        )
-                        .child(
-                            bezel_ui::popover::kbd_hint(&bezel, "⌘K")
-                                .text_color(bezel.text_muted)
-                                .children(design::ink_probe(|| "home-browse-key".into())),
-                        )
+                        .when(whole, |field| {
+                            field
+                                // One line high: a key without room beside
+                                // the words goes under it, out of sight.
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h(px(typography::LABEL.line()))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_x(px(lattice::SNUG))
+                                        .gap_y(px(lattice::GAP))
+                                        .typeset(typography::LABEL)
+                                        .text_color(bezel.text_muted)
+                                        .children(design::ink_probe(|| "home-browse".into()))
+                                        .child(
+                                            div()
+                                                .debug_selector(|| "home-browse-words".into())
+                                                .max_w_full()
+                                                .truncate()
+                                                .child("Browse sessions…"),
+                                        )
+                                        .child(
+                                            design::key(&bezel, "⌘K")
+                                                .debug_selector(|| "home-browse-key".into())
+                                                .flex_none()
+                                                .text_color(bezel.text_muted)
+                                                .children(design::ink_probe(|| {
+                                                    "home-browse-key".into()
+                                                })),
+                                        ),
+                                )
+                        })
                         .when_some(action_focus.as_ref(), |control, focus| {
                             action_focus::focus_control(
                                 control,
@@ -397,6 +441,7 @@ impl SnapshotView {
                                 canvas,
                             )
                         })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if view.home_action_current(request) {
                                 view.open_picker(window, cx);
@@ -408,7 +453,7 @@ impl SnapshotView {
                 .child(
                     native_controls::action_button_on(
                         "tmux-home-refresh",
-                        Some(setup_phase.map_or("Refresh", |phase| phase.label())),
+                        whole.then(|| setup_phase.map_or("Refresh", |phase| phase.label())),
                         refresh_label,
                         native_controls::Icon::Refresh,
                         if setup_running {
@@ -419,14 +464,9 @@ impl SnapshotView {
                         &bezel,
                     )
                     .when_some(action_focus.as_ref(), |control, focus| {
-                        action_focus::focus_control(
-                            control,
-                            &focus[2],
-                            2,
-                            theme.ink(theme.primary()),
-                            canvas,
-                        )
+                        action_focus::focus_control(control, &focus[2], 2, pack(bezel.ring), canvas)
                     })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.home_refresh(request, window, cx);
@@ -436,49 +476,91 @@ impl SnapshotView {
         if !connected {
             actions = actions.child(div().flex_1());
         }
-        actions = actions.child(self.local_session_action(cx).when(
-            self.local_session_available(),
-            |control| {
-                control.when_some(self.home_filter.as_ref(), |control, filters| {
-                    action_focus::focus_control(
-                        control,
-                        &filters.actions[3],
-                        3,
-                        theme.foreground,
-                        canvas,
-                    )
-                })
-            },
-        ));
-        let mut body = bezel
-            .page_column()
-            .id("tmux-home-content")
-            .min_w_0()
+        actions = actions.child(
+            self.local_session_action(header != tracks::Header::Icons, cx)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .when(self.local_session_available(), |control| {
+                    control.when_some(self.home_filter.as_ref(), |control, filters| {
+                        action_focus::focus_control(
+                            control,
+                            &filters.actions[3],
+                            3,
+                            theme.foreground,
+                            canvas,
+                        )
+                    })
+                }),
+        );
+        // The header's line shows only over a scrolled page (#1028), laid over
+        // it so nothing moves when it comes.
+        let scrolled = self
+            .home_filter
+            .as_ref()
+            .is_some_and(|controls| controls.page_scroll.offset().y < px(0.));
+        let line = scrolled.then(|| {
+            div()
+                .debug_selector(|| "home-header-line".into())
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(px(1.))
+                .bg(bezel.border)
+        });
+        let bar = div()
+            .debug_selector(|| "home-header".into())
+            .relative()
+            .children(line)
+            .flex_none()
             .w_full()
-            .max_w(px(PAGE_MAX))
-            .bg(rgb(canvas))
+            .h(px(lattice::size::TOP_ROW))
+            .flex()
+            .justify_center()
             .text_color(bezel.text)
-            .text_style(TextStyle::Body)
-            .children(design::ink_probe(|| "home-text".into()))
             .child(
+                // The page's column, so the title stands over the rows' text.
                 div()
-                    .debug_selector(|| "home-header".into())
                     .w_full()
+                    .max_w(px(PAGE_MAX))
                     .min_w_0()
+                    .h_full()
+                    .pl(px(lattice::MARGIN))
+                    .pr(px(lattice::GAP))
                     .flex()
                     .items_center()
-                    .gap(px(SPACE * 2.))
+                    .gap(px(lattice::BLOCK))
                     .child(
                         div()
                             .debug_selector(|| "home-title".into())
                             .flex_none()
-                            .text_style(TextStyle::Title2)
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .typeset(typography::HEADING)
                             .children(design::ink_probe(|| "home-title".into()))
                             .child("Home"),
                     )
                     .child(actions),
             );
+        // Its empty parts move the window (#1028); its controls keep their
+        // own presses.
+        let bar = crate::titlebar::movable(bar, window);
+        let mut body = div()
+            .id("tmux-home-content")
+            .min_w_0()
+            .w_full()
+            .max_w(px(PAGE_MAX))
+            .px(px(tracks::PAGE_SIDE))
+            .py(px(lattice::MARGIN))
+            .flex()
+            .flex_col()
+            .gap(px(lattice::BLOCK))
+            .bg(rgb(canvas))
+            .text_color(bezel.text)
+            .typeset(typography::LABEL)
+            .capture_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, _, cx| {
+                if event.click_count > 1 && view.creating_session() {
+                    cx.stop_propagation();
+                }
+            }))
+            .children(design::ink_probe(|| "home-text".into()));
         // The status slot (#746): under the toolbar, over the filter row,
         // left-aligned with Home's title and spanning the column. A quiet
         // status line (Home's reconnecting line and its Retry) or a warning
@@ -493,7 +575,9 @@ impl SnapshotView {
             body = body.child(self.act_card(card, cx));
         }
         // The pane-limit notice is always loud: it shows beside a card too.
-        let notice = self.browser_state.home_notice.as_ref().filter(|_| is_live);
+        let said = self.said_of_session().map(String::from);
+        let notice =
+            (said.as_ref()).or(self.browser_state.home_notice.as_ref().filter(|_| is_live));
         let status_shown = (act.is_some() && notice.is_some())
             || (act.is_none()
                 && ((connected && setup_phase.is_some())
@@ -513,26 +597,33 @@ impl SnapshotView {
             && self.browser_state.fleet.is_none()
             && notice.is_none();
         if status_shown && !lost_said {
-            let status = match notice.filter(|_| act.is_some()) {
+            let status = match notice.filter(|_| act.is_some() || said.is_some()) {
                 Some(notice) => crate::notifications::safe_text(notice, 480),
                 None => status_message(&self.browser_state, connected),
             };
-            let line = match status_tone(&self.browser_state, connected) {
+            let tone = match said {
+                Some(_) => StatusTone::Warning,
+                None => status_tone(&self.browser_state, connected),
+            };
+            let line = match tone {
                 StatusTone::Normal => bezel
                     .page_subtitle(status)
+                    .typeset(typography::SMALL)
                     .debug_selector(|| "home-status-subtitle".into()),
                 StatusTone::Warning => bezel
-                    .warning_strip(status)
+                    .warning_note(status)
                     .text_color(bezel.warning_muted)
                     .debug_selector(|| "home-status-warning".into()),
                 StatusTone::Error => bezel
-                    .error_strip(status)
+                    .error_note(status)
                     .text_color(bezel.danger_muted)
                     .debug_selector(|| "home-status-error".into()),
             };
             let line = line
                 .w_full()
-                .children(design::ink_probe(|| "home-status".into()));
+                .children(design::ink_probe(|| "home-status".into()))
+                .id("home-status-line")
+                .when_some(said, |line, said| line.role(Role::Alert).aria_label(said));
             // The slot fades in over FADE_QUICK and leaves at once (#761).
             body = body.child(bezel_motion::fade_quick("home-status-in", line));
         }
@@ -567,21 +658,24 @@ impl SnapshotView {
                 div()
                     .w_full()
                     .debug_selector(|| "home-local-guidance".into())
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(|| "home-local-guidance".into()))
                     .child(LOCAL_GUIDANCE),
             );
         }
-        body = body.child(div().w_full().child(self.new_session_controls(cx)));
+        body = body.children(
+            self.new_session_controls(cx)
+                .map(|controls| div().w_full().child(controls)),
+        );
         let mut detail = div()
             .debug_selector(|| "home-fleet-column".into())
             .min_w_0()
             .flex_1()
-            .max_w(px(fleet::TABLE_MAX))
+            .max_w(px(tracks::TABLE_MAX))
             .flex()
             .flex_col()
-            .gap(px(SPACE * 1.5));
+            .gap(px(lattice::INSET));
         let nav = self.fleet_nav(cx);
         if let Some(cards) = self.fleet_element(settling, window, cx) {
             // The left list names the view; the table needs no heading.
@@ -594,12 +688,12 @@ impl SnapshotView {
                 .enumerate()
                 .map(|(index, session)| {
                     let id = session.id.clone();
-                    let (hover, muted) = (bezel.element_hover, bezel.text_muted);
+                    let (hover, muted) = (design::pane_rows(&theme).0, bezel.text_muted);
                     let entered = self.home_entered(&session.id, now, reduced);
                     super::motion::enter(bezel.card_row(index == 0), entered)
                         .id(("tmux-home-session", index))
                         .debug_selector(move || format!("tmux-home-session-{index}"))
-                        .py(px(6.))
+                        .py(px(lattice::SNUG))
                         .min_w_0()
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
@@ -622,7 +716,7 @@ impl SnapshotView {
                             div()
                                 .debug_selector(move || format!("tmux-home-count-{index}"))
                                 .flex_none()
-                                .text_style(TextStyle::Callout)
+                                .typeset(typography::SMALL)
                                 .text_color(muted)
                                 .children(design::ink_probe(move || {
                                     format!("tmux-home-count-{index}")
@@ -635,7 +729,7 @@ impl SnapshotView {
                         }))
                 });
             detail = detail
-                .child(div().text_style(TextStyle::Title3).child("Sessions"))
+                .child(div().typeset(typography::LABEL.medium()).child("Sessions"))
                 .child(bezel.group_box().min_w_0().children(rows));
         } else if (!connected || setup_phase.is_none())
             && !waiting
@@ -644,25 +738,20 @@ impl SnapshotView {
         {
             let guidance = if !connected {
                 bezel
-                    .error_strip(CONNECTION_LOST)
+                    .error_note(CONNECTION_LOST)
                     .text_color(bezel.danger_muted)
                     .debug_selector(|| "home-guidance-error".into())
                     .children(design::ink_probe(|| "home-guidance-error".into()))
             } else if self.browser_state.home_phase == browser::HomePhase::Unavailable {
                 bezel
-                    .warning_strip(LIST_FAILED)
+                    .warning_note(LIST_FAILED)
                     .text_color(bezel.warning_muted)
                     .debug_selector(|| "home-guidance-warning".into())
                     .children(design::ink_probe(|| "home-guidance-warning".into()))
             } else {
                 // Loading is the footer slot's (r5): this is only ever an empty list.
                 let (title, hint) = (EMPTY_TITLE, EMPTY_HINT);
-                bezel
-                    .empty_state(
-                        bezel_ui::icons::Icon::asset("icons/terminal.svg"),
-                        title,
-                        hint,
-                    )
+                design::empty_state(&bezel, "icons/terminal.svg", title, hint)
                     .debug_selector(|| "home-empty".into())
             };
             detail = detail.child(guidance.w_full());
@@ -676,12 +765,11 @@ impl SnapshotView {
         );
         body = body.child(
             div()
-                .mt(px(SPACE))
                 .w_full()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(SPACE * 2.))
+                .gap(px(lattice::BLOCK))
                 .children(nav)
                 .child(detail),
         );
@@ -711,6 +799,7 @@ impl SnapshotView {
             .flex_col()
             .bg(rgb(canvas))
             .relative()
+            .child(bar)
             .child(page.fill())
             .children(whats_new)
             .when(self.home_takes_typing(), |home| {

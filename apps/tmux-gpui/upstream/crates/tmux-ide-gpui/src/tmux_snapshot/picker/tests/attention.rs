@@ -42,6 +42,11 @@ fn f7_preserves_workspace_and_dispatches_exact_scope_revision_key(cx: &mut TestA
         assert_eq!(v.input_geometry, geometry);
         assert!(v.input_interrupted);
         assert_eq!(v.picker.as_ref().unwrap().rows.len(), 1);
+        assert!(
+            v.picker.as_ref().unwrap().rows[0]
+                .label
+                .ends_with(" · Idle")
+        );
     });
     cx.simulate_keystrokes("enter");
     assert!(
@@ -473,4 +478,41 @@ fn dismissed_attention_rejection_clears_pending_without_changing_current_view(
             assert!(!v.presence.ready());
         })
     });
+}
+
+/// People read the statuses as words; the daemon sends them in capitals.
+#[test]
+fn every_status_reads_as_words() {
+    for (sent, read) in [
+        ("BLOCKED", "Needs input"),
+        ("WORKING", "Working"),
+        ("DONE", "Done"),
+        ("FAILED", "Failed"),
+        ("DISCONNECTED", "Disconnected"),
+        ("IDLE", "Idle"),
+    ] {
+        let status: browser::home_agents::Status = serde_json::from_value(sent.into()).unwrap();
+        assert_eq!(status.label(), read);
+    }
+}
+
+/// F7's heading is the palette's own, named as the menus name it.
+#[gpui::test]
+fn f7_is_headed_needs_attention(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::design::InkProbes;
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
+    cx.update(|window, cx| {
+        cx.set_global(InkProbes::default());
+        view.update(cx, |v, _| {
+            v.browser_state.request = 7;
+            v.browser_state.attention_supported = true;
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("f7");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let probes = cx.update(|_, cx| cx.global::<InkProbes>().0.clone());
+    assert!(probes.contains_key("palette-heading-Needs attention"));
+    assert!(probes.contains_key("palette-keycap-F7"));
 }

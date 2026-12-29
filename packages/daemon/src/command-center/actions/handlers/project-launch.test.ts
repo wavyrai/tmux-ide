@@ -1,6 +1,9 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { projectLaunchHandler } from "./project-launch.ts";
 import type { RegisteredProject } from "../../../schemas/registry.ts";
+import { useOwnStateHome } from "../../../../test-support/own-state-home.ts";
+
+useOwnStateHome();
 
 const fakeProject = (): RegisteredProject =>
   ({
@@ -12,18 +15,18 @@ const fakeProject = (): RegisteredProject =>
 
 describe("projectLaunchHandler", () => {
   it("launches when no session is running", async () => {
-    const calls: Array<{ dir: string; attach: boolean }> = [];
+    const calls: string[] = [];
     const result = await projectLaunchHandler(
       { name: "demo" },
       {
         getProject: fakeProject,
         hasSession: () => false,
-        launch: async (dir, opts) => {
-          calls.push({ dir, attach: opts.attach });
+        launch: async (dir) => {
+          calls.push(dir);
         },
       },
     );
-    expect(calls).toEqual([{ dir: "/tmp/demo", attach: false }]);
+    expect(calls).toEqual(["/tmp/demo"]);
     expect(result).toEqual({ sessionName: "demo", started: true });
   });
 

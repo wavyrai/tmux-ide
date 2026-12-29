@@ -43,7 +43,8 @@ function fixture(mode = "normal") {
   };
   writeFileSync(
     binary,
-    `#!/usr/bin/env node
+    // By its full path: like tmux, it gets no PATH.
+    `#!${process.execPath}
 const {createInterface}=require('node:readline');
 require('node:fs').writeFileSync(${JSON.stringify(pidPath)},String(process.pid));
 const mode=${JSON.stringify(mode)};

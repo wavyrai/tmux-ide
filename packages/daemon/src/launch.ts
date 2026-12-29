@@ -17,14 +17,11 @@ import {
   getPaneCurrentCommand,
   getSessionVariable,
   hasSession,
-  runSessionCommand,
+  runTmuxJoined,
   selectPane,
   sendLiteral,
-  setPaneOption,
-  setPaneTitle,
   setWindowOption,
   setSessionEnvironment,
-  setSessionVariable,
   splitPane,
   runTmux,
 } from "@tmux-ide/tmux-bridge";
@@ -185,15 +182,15 @@ async function bestEffortAdopt(session: string): Promise<void> {
   }
 }
 
-function runBeforeHook(command: string | undefined, dir: string): void {
-  if (!command) return;
-
+function runBeforeHook(command: string, dir: string): void {
   console.log(`Running: ${command}`);
 
   try {
     execSync(command, { cwd: dir, stdio: "inherit", timeout: 60_000 });
-  } catch {
-    outputError(`The before hook failed: ${command}`, "BEFORE_HOOK_FAILED");
+  } catch (error) {
+    const { status, signal } = error as { status?: number | null; signal?: string | null };
+    const reason = signal ? `ended by ${signal}` : `exit code ${status}`;
+    outputError(`The before hook failed: ${command} (${reason})`, "BEFORE_HOOK_FAILED");
   }
 }
 
@@ -224,7 +221,7 @@ export async function launch(
   const theme = config.theme ?? {};
   const team = config.team ?? null;
 
-  runBeforeHook(config.before, dir);
+  if (config.before) runBeforeHook(config.before, dir);
 
   // If session already exists, check for config drift and attach
   if (hasSession(session)) {
@@ -287,21 +284,25 @@ export async function launch(
   );
 
   for (const action of paneActions) {
+    const settings: string[][] = [];
+    const setOption = (option: string, value: string) =>
+      settings.push(["set-option", "-pqt", action.targetPane, option, value]);
     if (action.title) {
-      setPaneTitle(action.targetPane, action.title);
+      settings.push(["select-pane", "-t", action.targetPane, "-T", action.title]);
     }
 
     // Stamp semantic identity before compatibility metadata. `%pane_id` remains
     // a live tmux address only; this durable option is what workspace restore
     // correlates across app and tmux-server restarts.
     for (const [option, value] of paneIdentityOptions(action)) {
-      setPaneOption(action.targetPane, option, value);
+      setOption(option, value);
     }
 
     // Lock agent pane titles so Claude Code can't overwrite them
     if (action.paneRole === "lead" || action.paneRole === "teammate") {
-      setPaneOption(action.targetPane, "allow-rename", "off");
+      setOption("allow-rename", "off");
     }
+    runTmuxJoined(settings);
 
     if (action.chdir) {
       sendLiteral(action.targetPane, `cd ${shellEscape(action.chdir)}`);
@@ -324,12 +325,12 @@ export async function launch(
     }
   }
 
-  for (const command of buildSessionOptions(exactTarget(runTmux, session), session, { theme })) {
-    runSessionCommand(command);
-  }
-
-  // Store config hash for drift detection on re-launch
-  setSessionVariable(session, "@config_hash", configHash(config));
+  const target = exactTarget(runTmux, session);
+  runTmuxJoined([
+    ...buildSessionOptions(target, session, { theme }),
+    // Store config hash for drift detection on re-launch
+    ["set-option", "-t", target, "@config_hash", configHash(config)],
+  ]);
 
   // Sidebar sugar: `sidebar: true` (or `{ width }`) injects the app nav column
   // as a full-height left split of the whole window (`-h -b -f`), built AFTER

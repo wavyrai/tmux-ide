@@ -13,7 +13,6 @@ fn descriptor_is_bounded_strict_and_never_echoes_secrets() {
         ("pid", serde_json::json!(0)),
         ("bindHostname", serde_json::json!("remote.example")),
         ("environmentId", serde_json::json!(null)),
-        ("kind", serde_json::json!("remote-forward")),
     ] {
         let mut bad = value();
         bad["daemon"][key] = bad_value;
@@ -67,6 +66,33 @@ fn provenance_is_optional_but_validated_when_present() {
     v["daemon"]["supervisionId"] = "native.manual-1".into();
     v["daemon"]["provenance"] = serde_json::json!({"launcher":"headless","supervisor":"manual","parentPid":0,"stdout":{"kind":"pipe"},"stderr":{"kind":"file","path":"/tmp/log"}});
     assert!(RemoteDescriptor::parse(&serde_json::to_vec(&v).unwrap(), None).is_ok());
-    v["daemon"]["provenance"]["stdout"]["kind"] = "arbitrary".into();
+    v["daemon"]["provenance"]["stdout"]["path"] = "x".repeat(4097).into();
     assert!(RemoteDescriptor::parse(&serde_json::to_vec(&v).unwrap(), None).is_err());
+}
+#[test]
+fn a_later_daemon_is_reached_and_its_new_reasons_read_as_unavailable() {
+    use crate::from_the_future::{examples, with_extra_fields};
+    let mut reached = 0;
+    for (adds, frame) in examples("remote-daemon-info") {
+        for frame in [with_extra_fields(&frame), frame] {
+            let read = RemoteDescriptor::parse(&serde_json::to_vec(&frame).unwrap(), None);
+            if frame.get("error").is_some() {
+                assert!(matches!(
+                    read,
+                    Err(Error::Remote(RemoteFailure::Unavailable))
+                ));
+                continue;
+            }
+            let read = read.unwrap_or_else(|error| panic!("{adds}: {error}"));
+            assert_eq!(read.product_version(), "9.0.0");
+            #[cfg(unix)]
+            assert!(
+                read.log_files()
+                    .unwrap()
+                    .contains(&"/tmp/daemon.log".into())
+            );
+            reached += 1;
+        }
+    }
+    assert_eq!(reached, 6);
 }

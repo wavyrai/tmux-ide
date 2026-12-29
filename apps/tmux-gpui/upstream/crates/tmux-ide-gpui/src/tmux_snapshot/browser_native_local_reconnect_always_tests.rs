@@ -323,17 +323,13 @@ fn a_flapping_stream_continues_the_backoff_and_a_settled_one_starts_over() {
 #[test]
 fn a_drop_during_an_action_reconnects_without_replaying_it() {
     let (mut local, _events) = attached();
-    let operation_id = uuid::Uuid::new_v4();
-    local.stage = Some(Stage::Create {
-        scope: local.active.as_ref().unwrap().target.scope.clone(),
-        operation_id,
-        name: "never replay".into(),
-    });
+    let scope = local.active.as_ref().unwrap().target.scope.clone();
+    local.stage = Some(new_session::sent_for_test(scope));
     local.submitted = true;
     local.reconnect_start().unwrap();
     assert!(local.recovery.is_some());
     assert!(local.stage.is_none());
-    assert_eq!(local.uncertain_create, Some(operation_id));
+    assert!(local.sessions.start.may_have_made_one());
     assert_eq!(local.state.status, RECONNECTING);
     local.reconnect_tick().unwrap();
     assert!(matches!(local.stage, Some(Stage::Issue { .. })));
@@ -536,6 +532,7 @@ fn the_actor_keeps_a_saved_machine_whose_quiet_verification_failed() {
     let (mut local, _events) = stopped_saved_machine();
     assert!(local.home.quiet.due_now());
     let (_commands, input) = mpsc::sync_channel(1);
+    let before = Instant::now();
     // The registry read may fail within the turn that starts it, so only
     // where the turns end is checked, not whether a try is still running.
     local.turn(&input).unwrap();
@@ -544,11 +541,12 @@ fn the_actor_keeps_a_saved_machine_whose_quiet_verification_failed() {
         local.turn(&input).unwrap();
     }
     assert!(!local.home.quiet.probing(), "the registry read never ended");
-    // A try ran and failed: the next one waits its backoff (2 s after the
-    // first try). Had no try run, it would still be due now.
-    let next = local.home.quiet.wait(Instant::now());
+    // A try ran and failed: the next one is due a random 1 to 2 s later.
+    // Counted from before the try, that is 1 s or more however long the turns
+    // took. Had no try run, it would have been due already.
+    let next = local.home.quiet.wait(before);
     assert!(
-        next.is_some_and(|wait| wait > Duration::from_secs(1)),
+        next.is_some_and(|wait| wait >= Duration::from_secs(1)),
         "no quiet try ran: {next:?}"
     );
     // No catalog read of the unverified machine (other owners' reads, such
@@ -715,6 +713,84 @@ fn the_away_limit_starts_over_after_any_other_failure() {
     assert!(local.recovery.as_ref().unwrap().away_since.is_some());
     local.reconnect_retry(Failure::Unreachable).unwrap();
     assert!(local.recovery.as_ref().unwrap().away_since.is_none());
+}
+
+fn shares(local: &mut Local) {
+    let target = local.recovery.as_ref().unwrap().target.clone();
+    let stage = Stage::Open {
+        target,
+        preferred: Some("%2".into()),
+    };
+    local
+        .stage_failed(stage, &herdr_client::tmux_daemon::Error::SharesWindows)
+        .unwrap();
+}
+
+/// #1173: a window of the open session is linked into another session for a
+/// while. The daemon opens no such session meanwhile, and the app went Home
+/// on the first refusal. It keeps the session and tries again.
+#[test]
+fn an_open_session_that_shares_a_window_is_waited_for() {
+    let (mut local, _events) = rediscovering();
+    for _ in 0..3 {
+        shares(&mut local);
+        assert_eq!(local.state.surface, Surface::Workspace);
+        assert_eq!(local.state.home_notice, None);
+        assert!(local.recovery.as_ref().unwrap().waiting());
+    }
+    let recovery = local.recovery.as_mut().unwrap();
+    recovery.shared_since = Some(Instant::now() - Duration::from_secs(29));
+    shares(&mut local);
+    assert_eq!(local.state.surface, Surface::Workspace);
+    // Linked for good, or grouped: Home, which says why.
+    let recovery = local.recovery.as_mut().unwrap();
+    recovery.shared_since = Some(Instant::now() - Duration::from_secs(30));
+    shares(&mut local);
+    assert_eq!(local.state.surface, Surface::Home);
+    assert!(local.recovery.is_none());
+    let notice = local.state.home_notice.as_deref().unwrap();
+    assert!(
+        notice.contains("“work” shares windows with another tmux session"),
+        "{notice}"
+    );
+}
+
+#[test]
+fn the_shared_limit_starts_over_after_any_other_failure() {
+    let (mut local, _events) = rediscovering();
+    shares(&mut local);
+    let since = local.recovery.as_ref().unwrap().shared_since;
+    assert!(since.is_some());
+    shares(&mut local);
+    assert_eq!(local.recovery.as_ref().unwrap().shared_since, since);
+    local.reconnect_retry(Failure::Unreachable).unwrap();
+    assert_eq!(local.recovery.as_ref().unwrap().shared_since, None);
+}
+
+/// A stream had a lease, so the sharing had ended by then. When that stream
+/// drops before it is ready, a later refusal is a new one with its own 30 s.
+#[test]
+fn the_shared_limit_starts_over_after_a_stream_that_never_got_ready() {
+    let (mut local, _events) = rediscovering();
+    let target = local.recovery.as_ref().unwrap().target.clone();
+    shares(&mut local);
+    let recovery = local.recovery.as_mut().unwrap();
+    recovery.shared_since = Some(Instant::now() - Duration::from_secs(30));
+    local.stage = None;
+    local.active = Some(Route {
+        id: "reopened".into(),
+        request: 7,
+        target,
+        workspace: "fixture".into(),
+        window: None,
+        notice: None,
+        window_panes: Vec::new(),
+    });
+    local.reconnect_after(Cause::Closed).unwrap();
+    shares(&mut local);
+    assert_eq!(local.state.surface, Surface::Workspace);
+    assert_eq!(local.state.home_notice, None);
+    assert!(local.recovery.as_ref().unwrap().waiting());
 }
 
 /// Soak, inactive window: a pane split by another client left the window on

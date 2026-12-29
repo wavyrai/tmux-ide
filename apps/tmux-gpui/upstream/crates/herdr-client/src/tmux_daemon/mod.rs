@@ -52,8 +52,8 @@ pub use chat_wire::{
     ChatCommand, ChatHarness, ChatId, ChatItem, ChatPhase, ChatSnapshot, ChatStatus, ChatTitle,
     ChatWireError, ItemHead, ItemId, LoginReport, MAX_PROMPT_UTF16 as CHAT_PROMPT_MAX_UTF16,
     PermissionItem, PermissionKey, PermissionOption, PermissionOptionKind, PermissionState,
-    PlanEntry, PlanItem, RequestId, StopReason, TextItem, TitleSource, ToolDiff, ToolItem,
-    ToolKind, ToolStatus, Usage, UserItem,
+    PlanEntry, PlanItem, RequestId, SavingProblem, StopReason, TextItem, TitleSource, ToolDiff,
+    ToolItem, ToolKind, ToolStatus, Usage, UserItem,
 };
 mod remote_bridge;
 mod remote_bridge_wire;
@@ -76,6 +76,8 @@ pub use upload::{MAX_UPLOAD_BYTES, UploadError, Uploaded, upload_bytes};
 mod create_pane;
 mod create_session;
 mod local_session;
+mod session_names;
+mod session_start;
 pub use capability::{
     IssueCode, TerminalSelection, enable_chat_preview, enable_chat_preview_from, withhold_many_pane,
 };
@@ -97,6 +99,7 @@ mod editor_launch;
 mod history;
 pub use editor::{EditorContext, EditorTarget};
 mod inventory;
+mod later_rows;
 mod machine_watch;
 mod machine_watch_worker;
 pub use machine_watch_worker::{MachineWatchNotice, MachineWatchWorker};
@@ -135,10 +138,16 @@ mod ssh_recovery_live_tests;
 pub use parked::{
     SshRefusal, machine_parked, park_machine_fixture, retry_parked_machines, retry_sign_ins_once,
 };
+#[cfg(unix)]
+mod route;
+#[cfg(unix)]
+pub use route::Route;
 mod source;
 pub use machines::{MachineChange, MachinePatch, SavedMachine, SavedMachineRegistry};
-pub use source::{CatalogSource, probe_routes, route_probe_rounds};
+pub use source::{CatalogSource, Grant, probe_routes, route_probe_rounds};
 mod record;
+mod remote_session;
+pub use remote_session::RemoteSessionRequest;
 mod servers;
 mod sessions;
 mod split_layout;
@@ -146,6 +155,10 @@ mod worker;
 pub use create_session::{CreateOutcome, CreatedSession};
 use serde::Deserialize;
 pub use servers::{ServerRegistration, forget_known_servers, starts_over_on_this_thread};
+pub use session_names::{memorable_session_name, plain_name as plain_session_name};
+pub use session_start::{
+    NameFault, SessionPlan, cannot_open as session_cannot_open, name_fault as session_name_fault,
+};
 pub use sessions::{Favicon, ServerClient, Session};
 use std::{
     path::{Path, PathBuf},
@@ -165,10 +178,18 @@ pub enum Error {
     FleetMutationUncertain(#[source] Box<Error>),
     #[error("Saved machines changed; refresh before trying again")]
     MachineRegistryChanged,
+    #[error("A newer version saved the list of machines")]
+    NewerMachines,
     #[error("Machine change outcome is unconfirmed; refresh before trying again")]
     MachineMutationUncertain(#[source] Box<Error>),
     #[error("This operation requires trusted local daemon provenance")]
     LocalAuthorityRequired,
+    #[error("This operation is for another machine")]
+    RemoteRouteRequired,
+    #[error("The daemon refused the action")]
+    ActionRefused(String),
+    #[error("The daemon does not know this action")]
+    ActionUnknown,
     #[cfg(unix)]
     #[error("Remote daemon operation failed")]
     Remote(#[source] Box<crate::tmux_ssh::TransportError>),
@@ -206,6 +227,9 @@ pub enum Error {
     ResourceFormat,
     #[error("Daemon owner request failed with HTTP {0}")]
     RequestStatus(u16),
+    /// A daemon that renames no session while something else works in it.
+    #[error("The session is open in another window or on another device")]
+    OpenElsewhere,
     #[error("The session shares windows with another tmux session")]
     SharesWindows,
     #[error("Selected tmux server generation is no longer current")]
@@ -263,6 +287,22 @@ impl Error {
             },
             _ => None,
         }
+    }
+    /// Whether another machine answered than the saved one, or than the one
+    /// before, and said which it is. Trying again reaches the same one.
+    pub fn answered_as_another_machine(&self) -> bool {
+        #[cfg(unix)]
+        if let Error::Remote(error) = self {
+            use crate::tmux_ssh::{DiscoveryError, Error as Ssh, TransportError};
+            return matches!(
+                error.cause(),
+                TransportError::Discovery(
+                    DiscoveryError::Descriptor(Ssh::Environment)
+                        | DiscoveryError::OtherMachine(Some(_))
+                )
+            );
+        }
+        false
     }
     /// The last lines ssh wrote before the connection failed, and the end of
     /// the remote daemon's log when it was asked for (#936): bounded and
@@ -675,3 +715,5 @@ mod tests;
 
 mod config_namespace;
 pub use config_namespace::LocalConfigNamespace;
+#[cfg(test)]
+mod future_tests;

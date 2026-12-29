@@ -4,6 +4,9 @@ use std::{
     process::{Child, Command, Stdio},
     thread,
 };
+/// How the tool ends when it refuses its arguments. An unknown command ends
+/// with 1, and an unknown option is ignored.
+const USAGE: i32 = 2;
 struct Owned(Child);
 impl Drop for Owned {
     fn drop(&mut self) {
@@ -76,6 +79,9 @@ pub(super) fn run(
             status = child.0.try_wait()?;
         }
         if let Some(status) = status {
+            if status.code() == Some(USAGE) {
+                return Err(LocalSetupError::Response);
+            }
             if !status.success() {
                 return Err(LocalSetupError::Process);
             }

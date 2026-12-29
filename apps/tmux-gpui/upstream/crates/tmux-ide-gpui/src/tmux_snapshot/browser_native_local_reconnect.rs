@@ -5,8 +5,8 @@
 //! meanwhile. A daemon that no longer knows the generation or session sends
 //! recovery through rediscovery, which also keeps the window as it was. Recovery
 //! ends only when the stream is ready, when the session ended (its server is
-//! online without it, or stayed away for [`AWAY_LIMIT`]), or on a stop no
-//! retry can pass
+//! online without it, or stayed away for [`AWAY_LIMIT`]), when it has shared a
+//! window with another session for [`SHARED_LIMIT`], or on a stop no retry can pass
 //! ([`UPDATE_APP`], [`SSH_IDENTITY`]). A machine that refuses the SSH sign-in
 //! or whose host key ssh can't confirm parks it (`blocked`, #935): the session
 //! stays on screen and only a person's Retry tries again. A new daemon authorizes an old server generation only for
@@ -50,6 +50,11 @@ pub(super) struct Recovery {
     record: Option<Stamp>,
     /// Since when every catalog has listed the server online without the session.
     missing_since: Option<Instant>,
+    /// #1173: the session was on screen when its stream dropped, so windows
+    /// it shares with another session are first waited out.
+    was_shown: bool,
+    /// Since when every open was refused because the session shares windows.
+    shared_since: Option<Instant>,
     /// The daemon said the session's last pane exited: one catalog that
     /// lacks the session is then enough.
     ended: bool,
@@ -141,6 +146,8 @@ impl Recovery {
             away_since: None,
             record: None,
             missing_since: None,
+            was_shown: false,
+            shared_since: None,
             ended: false,
             identity_retried: false,
             fleet_refreshed: false,
@@ -220,6 +227,11 @@ const AWAY_LIMIT: Duration = Duration::from_secs(30);
 /// it counts as ended. Never one read: a second catalog, at least this much
 /// later, must agree.
 const MISSING_LIMIT: Duration = Duration::from_secs(2);
+/// How long an open session may share a window with another session of its
+/// tmux server before Home says so. tmux has a window in both sessions for a
+/// moment when it is moved, and a script may link one for a while. A person
+/// who links one for good, or groups the sessions, gets Home's notice.
+const SHARED_LIMIT: Duration = Duration::from_secs(30);
 /// Over SSH a different identity may be a different machine: stop at once.
 pub(super) const SSH_IDENTITY: &str =
     "A different machine answered at this address. Check the machine, then refresh sessions.";
@@ -248,6 +260,9 @@ pub(super) enum Failure {
     /// The catalog was read and the server is online without the session.
     /// Tried again until [`MISSING_LIMIT`] or [`AWAY_LIMIT`] confirms it.
     Missing,
+    /// The session shares windows with another one, and the daemon opens no
+    /// such session. Tried again until [`SHARED_LIMIT`] when it was open.
+    Shared,
 }
 impl Failure {
     pub(super) fn of(error: &herdr_client::tmux_daemon::Error) -> Self {
@@ -257,22 +272,12 @@ impl Failure {
             E::RecordIo(error) if error.kind() == std::io::ErrorKind::NotFound => Self::Unreachable,
             E::IdentityFormat | E::IdentityChanged => Self::Identity,
             // Another machine than the saved one, or than the one before.
-            #[cfg(unix)]
-            E::Remote(remote) if remote_environment_mismatch(remote) => Self::Identity,
+            error if error.answered_as_another_machine() => Self::Identity,
             E::Incompatible(_) => Self::Incompatible,
+            E::SharesWindows => Self::Shared,
             _ => Self::Other,
         }
     }
-}
-#[cfg(unix)]
-fn remote_environment_mismatch(remote: &herdr_client::tmux_ssh::TransportError) -> bool {
-    use herdr_client::tmux_ssh::{DiscoveryError, Error, TransportError};
-    matches!(
-        remote.cause(),
-        TransportError::Discovery(
-            DiscoveryError::Descriptor(Error::Environment) | DiscoveryError::OtherMachine(Some(_))
-        )
-    )
 }
 impl Local {
     pub(super) fn reconnect_start(&mut self) -> Result<(), Error> {
@@ -326,6 +331,8 @@ impl Local {
             // The record as it is now: only a later rewrite hurries a try.
             record: record_stamp(self.current_local_record().as_ref()),
             missing_since: None,
+            was_shown: true,
+            shared_since: None,
             ended: false,
             identity_retried: false,
             fleet_refreshed: false,
@@ -334,6 +341,8 @@ impl Local {
             asked_by_person: false,
             parked: None,
         });
+        // This stream had a lease, so the session had stopped sharing windows.
+        recovery.shared_since = None;
         if fresh {
             // A new episode: the backoff and the one fleet retry start over.
             recovery.attempts = 0;
@@ -409,6 +418,8 @@ impl Local {
             away_since: None,
             record: record_stamp(self.current_local_record().as_ref()),
             missing_since: None,
+            was_shown: false,
+            shared_since: None,
             ended: false,
             identity_retried: false,
             fleet_refreshed: false,
@@ -468,9 +479,20 @@ impl Local {
         if failure != Failure::Missing {
             recovery.missing_since = None;
         }
+        if failure != Failure::Shared {
+            recovery.shared_since = None;
+        }
         // The record may name a new port or token by now.
         recovery.rediscover_owner = true;
         self.reconnect_schedule()
+    }
+    /// Whether the session being recovered may still stop sharing its windows:
+    /// it was on screen, and has shared them for less than [`SHARED_LIMIT`].
+    pub(super) fn reconnect_waits_for_shared(&mut self) -> bool {
+        self.recovery.as_mut().is_some_and(|recovery| {
+            let since = *recovery.shared_since.get_or_insert_with(Instant::now);
+            recovery.was_shown && since.elapsed() < SHARED_LIMIT
+        })
     }
     fn reconnect_schedule(&mut self) -> Result<(), Error> {
         let Some(recovery) = self.recovery.as_mut() else {
@@ -550,6 +572,9 @@ impl Local {
         let Some(waiting) = self.recovery.as_ref().filter(|r| r.due.is_some()) else {
             return Ok(());
         };
+        if Self::renaming(&waiting.target) {
+            return Ok(());
+        }
         // A rewritten daemon record is a restarted daemon: try it now.
         let stamp = record_stamp(waiting.local_record.as_ref());
         let rewritten = stamp.is_some() && stamp != waiting.record;
@@ -642,7 +667,7 @@ impl Local {
         }
     }
     /// The saved machine and remote environment the catalog came from, when
-    /// both are known: an SSH profile, and a daemon that reports its
+    /// both are known: a saved profile, and a daemon that reports its
     /// environment id (minted once per state home, kept across restarts).
     /// A window started for one SSH destination (`--tmux-native-ssh`) has no
     /// saved machine: the destination it was started for stands in for one,
@@ -651,10 +676,7 @@ impl Local {
     fn current_remote(&self) -> Option<(String, String)> {
         let machine = match &self.selected_profile {
             Some(profile) => profile.id.clone(),
-            None => format!(
-                "ssh:{}",
-                self.sources.observation_source().ok()?.ssh_target()?
-            ),
+            None => self.sources.observation_source().ok()?.written_machine()?,
         };
         let environment = self.catalog_identity.as_ref()?.environment_id.clone()?;
         Some((machine, environment))

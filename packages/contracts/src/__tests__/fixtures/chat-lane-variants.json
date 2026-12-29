@@ -796,6 +796,36 @@
       "reason": "unknown_option"
     },
     {
+      "type": "refused",
+      "requestId": "x12",
+      "reason": "not_allowed"
+    },
+    {
+      "type": "history.saving",
+      "chatId": "chat_variants",
+      "problem": "disk_full"
+    },
+    {
+      "type": "history.saving",
+      "chatId": "chat_variants",
+      "problem": "not_allowed"
+    },
+    {
+      "type": "history.saving",
+      "chatId": "chat_variants",
+      "problem": "folder_gone"
+    },
+    {
+      "type": "history.saving",
+      "chatId": "chat_variants",
+      "problem": "other"
+    },
+    {
+      "type": "history.saving",
+      "chatId": "chat_variants",
+      "problem": null
+    },
+    {
       "type": "subscribe.refused",
       "chatId": "chat_nosuch",
       "reason": "unknown_chat"

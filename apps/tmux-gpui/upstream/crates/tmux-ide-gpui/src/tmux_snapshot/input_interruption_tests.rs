@@ -137,6 +137,7 @@ fn native_window_navigation_keeps_cards_but_cannot_send_text(cx: &mut TestAppCon
                     skip: false,
                     hyperlink: None,
                 }])],
+                resting: Vec::new(),
             };
             view.frame = Some(crate::tmux_snapshot::display_frame::DisplayFrame::Native(
                 Arc::new(native),
@@ -300,8 +301,12 @@ mod chosen_pane_typing;
 mod reconnect_hold;
 #[path = "input_interruption_tests/reconnect_hold_bounds.rs"]
 mod reconnect_hold_bounds;
+#[path = "input_interruption_tests/rename_hold.rs"]
+mod rename_hold;
 #[path = "input_interruption_tests/reveal_hold.rs"]
 mod reveal_hold;
+#[path = "input_interruption_tests/scrolled_switch.rs"]
+mod scrolled_switch;
 #[path = "input_interruption_tests/split_hold.rs"]
 mod split_hold;
 #[path = "input_interruption_tests/uncertain_pointer.rs"]

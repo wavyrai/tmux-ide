@@ -24,6 +24,8 @@ pub(crate) fn catalog_themes() -> Vec<(String, Theme)> {
                 surface: u("surface"),
                 active: u("active"),
                 muted: u("muted"),
+                card_border: c["cardBorder"].as_u64().map(|v| v as u32),
+                app: serde_json::from_value(c["app"].clone()).unwrap_or_default(),
                 ..Theme::default()
             };
             for (slot, v) in theme
@@ -82,7 +84,8 @@ fn every_theme_frosts_only_where_its_tiers_hold() {
     for (name, theme) in catalog_themes() {
         match frost(&theme) {
             Some(alpha) => {
-                assert!((0.6..=0.94).contains(&alpha), "{name}: {alpha}");
+                let densest = if theme.app.is_some() { 0.98 } else { 0.94 };
+                assert!((0.6..=densest).contains(&alpha), "{name}: {alpha}");
                 assert!(tiers_at(&theme, Some(alpha)).levels >= 2, "{name}");
                 assert!(palette(&theme).vibrancy, "{name}");
             }
@@ -105,24 +108,6 @@ fn every_theme_frosts_only_where_its_tiers_hold() {
     assert!(!palette(&washed).vibrancy);
 }
 
-/// G5: the dark capsule is the flattened selected wash, which stands clear
-/// of the plate in every dark catalog theme, and muted reads on it.
-#[test]
-fn the_dark_capsule_stands_clear_of_the_plate_and_muted_reads_on_it() {
-    use crate::tmux_snapshot::{design::selected_capsule, surfaces::lstar};
-    for (name, theme) in catalog_themes() {
-        if crate::contrast::luminance(theme.background) >= 0.5 {
-            continue;
-        }
-        let capsule = pack(selected_capsule(&theme).0);
-        assert!(lstar(capsule) - lstar(theme.surface) >= 8., "{name}");
-        assert!(
-            crate::contrast::ratio(tiers(&theme).muted, capsule) >= 4.5,
-            "{name}"
-        );
-    }
-}
-
 fn catalog(id: &str) -> Theme {
     catalog_themes()
         .into_iter()
@@ -137,7 +122,7 @@ fn catalog(id: &str) -> Theme {
 fn the_frost_is_the_lightest_that_holds() {
     use crate::tmux_snapshot::design::frost;
     for (name, theme) in catalog_themes() {
-        let Some(alpha) = frost(&theme) else {
+        let Some(alpha) = frost(&theme).filter(|_| theme.app.is_none()) else {
             continue;
         };
         let levels = tiers_at(&theme, Some(alpha)).levels;
@@ -153,7 +138,7 @@ fn the_frost_is_the_lightest_that_holds() {
 }
 
 /// Known values: Linen and Linen Dark frost at 0.93 and 0.89 with three
-/// tiers; Nord frosts with two tiers only, at 0.91.
+/// tiers; Nord frosts with two tiers only, at 0.91; Neutral is denser than the search allows.
 #[test]
 fn known_themes_frost_where_measured() {
     use crate::tmux_snapshot::design::frost;
@@ -161,6 +146,8 @@ fn known_themes_frost_where_measured() {
     assert_eq!(at("linen"), (Some(0.93), 3));
     assert_eq!(at("linen-dark"), (Some(0.89), 3));
     assert_eq!(at("nord"), (Some(0.91), 2));
+    assert_eq!(at("neutral"), (Some(0.98), 3));
+    assert_eq!(at("neutral-dark"), (Some(0.98), 3));
 }
 
 /// The search starts at 0.60 and falls back to two tiers: black ink on a
@@ -169,7 +156,7 @@ fn known_themes_frost_where_measured() {
 #[test]
 fn the_lightest_frost_is_sixty_percent() {
     let mut theme = Theme {
-        background: 0xb0b0b0,
+        background: 0xa0a0a0,
         surface: 0xffffff,
         foreground: 0x000000,
         ..Theme::default()

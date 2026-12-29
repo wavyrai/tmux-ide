@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { slugify } from "./slugify.ts";
 
 describe("slugify", () => {

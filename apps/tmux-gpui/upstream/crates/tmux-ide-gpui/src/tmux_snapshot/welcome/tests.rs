@@ -444,7 +444,7 @@ fn an_existing_user_never_sees_it_but_commands_open_it(cx: &mut TestAppContext) 
     let (view, cx, _rx) = home(cx, None, &[("api", "api"), ("notes", "notes")], fresh(&dir));
     assert!(!shown(cx));
     assert!(cx.debug_bounds("home-header").is_some());
-    // Commands → Welcome to Tmux IDE… opens it at Set up, ticked, with
+    // Commands → Welcome to Tmux IDE opens it at Set up, ticked, with
     // Continue and every step open.
     cx.update(|window, cx| view.update(cx, |v, cx| v.open_welcome(window, cx)));
     assert!(shown(cx));
@@ -622,14 +622,12 @@ fn the_keyboard_moves_between_and_presses_the_buttons(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("tab");
     assert!(focused(cx, guide::slot::SKIP), "then Continue without it");
     cx.simulate_keystrokes("tab");
-    assert!(focused(cx, guide::slot::RAIL), "then round to the rail");
-    cx.simulate_keystrokes("tab");
     assert!(
         focused(cx, guide::slot::SECONDARY),
-        "then Copy install command"
+        "then round to Copy install command: no step can be clicked yet"
     );
     cx.simulate_keystrokes("shift-tab");
-    assert!(focused(cx, guide::slot::RAIL));
+    assert!(focused(cx, guide::slot::SKIP));
     cx.simulate_keystrokes("tab tab enter");
     assert!(focused(cx, guide::slot::PRIMARY));
     assert!(

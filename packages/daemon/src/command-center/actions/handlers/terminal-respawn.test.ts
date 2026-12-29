@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { EventEmitter } from "node:events";
 import type { Stats } from "node:fs";
 import { terminalRespawnHandler } from "./terminal-respawn.ts";

@@ -354,7 +354,8 @@ describe("a program that prints the end of an ordinary reply", () => {
   it("closes the channel once for a hook that never returns, and does not try again", async () => {
     BlindChannel.blind = true;
     const first = await open();
-    tmux("set-hook", "-g", "after-capture-pane", "run-shell 'sleep 1000'");
+    // Longer than this test may take. The server ends only when the hook has.
+    tmux("set-hook", "-g", "after-capture-pane", "run-shell 'sleep 70'");
     const from = performance.now();
     expect(first.subscription.requestStreamCut!(1_000)).toBe(true);
     await vi.waitFor(() => expect(exits).toHaveLength(1), { timeout: 10_000, interval: 10 });
@@ -390,14 +391,19 @@ describe("a program that prints the end of an ordinary reply", () => {
     expect(leftMarker()).not.toBe("");
     await retention.close();
     retention = await service.retainSession("work");
+    const left = leftMarker();
     await open();
-    expect(leftMarker()).toBe("");
+    // The capture can't know that nobody waits with this mark any more.
+    expect(leftMarker()).toBe(left);
   }, 30_000);
 
   it("shows the pane while another reader waits for a hook, and leaves its text alone", async () => {
     tmux("send-keys", "-t", "work", "%end", "Enter");
     await vi.waitFor(() => expect(tmux("capture-pane", "-p", "-t", "work")).toContain("LASTend"));
     tmux("set-hook", "-g", "after-capture-pane", "run-shell 'sleep 2'");
+    // Where the observer's hook reads whose capture it was.
+    const seen = "set-option -gF @seen_mark '#{@tmux_ide_read_operation}'";
+    tmux("set-hook", "-ga", "after-capture-pane", seen);
     const reader = spawn(
       binary,
       args(
@@ -415,6 +421,7 @@ describe("a program that prints the end of an ordinary reply", () => {
     expect(performance.now() - from).toBeLessThan(1_500);
     expect(reader.exitCode).toBeNull();
     expect(await ended).toBe(0);
+    expect(tmux("show-options", "-gqv", "@seen_mark")).toBe("of-another-reader");
     expect(text).toMatch(/%exit\n%output %8 no\nLASTend\s*$/u);
   }, 30_000);
 });

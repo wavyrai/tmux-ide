@@ -188,3 +188,136 @@ fn worker_imports_native_delivery_and_gpu_lease_wakes_original_socket() {
     done_tx.send(()).unwrap();
     server.join().unwrap();
 }
+
+#[test]
+#[allow(clippy::result_large_err)] // tungstenite's handshake callback owns Response.
+fn an_offer_before_a_reopened_pane_shows_falls_back_and_keeps_the_session() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let options = ConnectOptions {
+        remote_peer: None,
+        descriptor: IssuedDescriptor {
+            protocol_version: 2,
+            web_socket_url: format!(
+                "ws://127.0.0.1:{}/v2/terminal/pane-streams/redeem",
+                listener.local_addr().unwrap().port()
+            ),
+            subprotocol: SUBPROTOCOL.into(),
+            redemption_ticket: format!("ps2_{}", "a".repeat(43)),
+            daemon_instance_id: GENERATION.into(),
+            request_id: REQUEST.into(),
+            expires_at: (SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+                + 30000) as u64,
+            panes: vec!["pane.test".into()],
+            effective_viewer_mode: ViewerMode::ReadOnly,
+        },
+        origin: "http://127.0.0.1:4000".into(),
+        host_client_id: "native.test".into(),
+        upgrade: Default::default(),
+    };
+    let (retired_tx, retired_rx) = sync_channel(1);
+    let (done_tx, done_rx) = sync_channel(1);
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        let mut socket = tungstenite::accept_hdr(stream, |_: &Request, mut response: Response| {
+            response
+                .headers_mut()
+                .insert("Sec-WebSocket-Protocol", SUBPROTOCOL.parse().unwrap());
+            Ok(response)
+        })
+        .unwrap();
+        assert_eq!(read(&mut socket)["type"], "redeem");
+        send(
+            &mut socket,
+            json!({"type":"ready","protocolVersion":2,"daemonInstanceId":GENERATION,"requestId":REQUEST,"panes":["pane.test"],"effectiveViewerMode":"read-only"}),
+        );
+        send(
+            &mut socket,
+            json!({"type":"terminal-delivery-ready","pane":"pane.test","negotiation":{"accepted":true,"negotiated":{"protocolVersion":1,"encoding":"semantic-compact-v1","richPlacements":true,"generation":GENERATION,"deliveryNonce":NONCE}}}),
+        );
+        assert_eq!(read(&mut socket)["type"], "terminal-surface-watch");
+        send(
+            &mut socket,
+            json!({"type":"terminal-surface-available","version":1,"generation":GENERATION,"connectionNonce":Uuid::new_v4()}),
+        );
+        let receiver = read(&mut socket);
+        assert_eq!(receiver["type"], "terminal-surface-receiver");
+        let peer = SenderIdentity::current().unwrap();
+        send(
+            &mut socket,
+            json!({"type":"terminal-surface-peer","version":1,"generation":GENERATION,"connectionNonce":receiver["connectionNonce"],"auditToken":peer.token()}),
+        );
+        let now = Instant::now();
+        let mut sender = Sender::new(
+            std::process::id(),
+            receiver["slot"].as_u64().unwrap() as u8,
+            peer,
+            *Uuid::parse_str(receiver["challenge"].as_str().unwrap())
+                .unwrap()
+                .as_bytes(),
+            now + WAIT,
+        )
+        .unwrap();
+        while !sender.poll(Instant::now()).unwrap() {
+            assert!(now.elapsed() < WAIT);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../herdr-client/src/tmux_delivery/tests/vectors.json"
+        ))
+        .unwrap();
+        let vector = &vectors[0];
+        let wire = vector["wire"].as_str().unwrap();
+        send(
+            &mut socket,
+            json!({"type":"terminal-delivery-envelope","pane":"pane.test","envelope":{
+            "type":"terminal.delivery","workspaceName":"workspace","semanticPaneId":"pane.test","generation":GENERATION,"incarnation":"pane:1","deliveryNonce":NONCE,"transactionId":TRANSACTION,
+            "protocolVersion":1,"encoding":"semantic-compact-v1","frame":"seed","baseRevision":null,"canonicalRevision":1,"canonicalStateHash":vector["canonicalHash"],
+            "representationHash":vector["representationHash"],"representationBytes":wire.len(),"chunkCount":1,"canonicalEquivalent":true,"history":"complete","richPlacements":true}}),
+        );
+        send(
+            &mut socket,
+            json!({"type":"terminal-delivery-chunk","pane":"pane.test","transactionId":TRANSACTION,"index":0,"data":STANDARD.encode(wire)}),
+        );
+        assert_eq!(read(&mut socket)["type"], "terminal-delivery-ack");
+        send(
+            &mut socket,
+            json!({"type":"pane-fault","pane":"pane.test","reason":"backlog","retryInMs":0}),
+        );
+        send(
+            &mut socket,
+            json!({"type":"terminal-delivery-ready","pane":"pane.test","negotiation":{"accepted":true,"negotiated":{"protocolVersion":1,"encoding":"semantic-compact-v1","richPlacements":true,"generation":GENERATION,"deliveryNonce":"20000000-0000-4000-8000-000000000009"}}}),
+        );
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/native-surface-offers.json"
+        ))
+        .unwrap();
+        let mut offer = vectors["cases"][0]["offer"].clone();
+        offer["pane"] = json!("pane.test");
+        offer["generation"] = json!(GENERATION);
+        offer["incarnation"] = json!("pane:1");
+        offer["deliveryNonce"] = json!("20000000-0000-4000-8000-000000000009");
+        offer["canonicalRevision"] = json!(1);
+        offer["canonicalStateHash"] = vector["canonicalHash"].clone();
+        send(&mut socket, offer);
+        assert_eq!(read(&mut socket)["type"], "terminal-surface-fallback");
+        retired_tx.send(()).unwrap();
+        done_rx.recv_timeout(WAIT).unwrap();
+    });
+    let (driver, _inbox) = driver::Driver::new(Uuid::parse_str(GENERATION).unwrap());
+    let session =
+        NativeSession::spawn_with_surfaces(options, "workspace".into(), Box::new(driver)).unwrap();
+    retired_rx.recv_timeout(WAIT).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let status = session.drain().unwrap().status;
+    session.cancel();
+    done_tx.send(()).unwrap();
+    server.join().unwrap();
+    assert!(
+        !matches!(status, herdr_client::tmux_native_session::Status::Failed(_)),
+        "{status:?}"
+    );
+}

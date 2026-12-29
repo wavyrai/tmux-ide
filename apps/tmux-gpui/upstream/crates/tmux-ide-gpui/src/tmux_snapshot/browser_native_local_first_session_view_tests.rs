@@ -14,8 +14,8 @@ struct Shown<'a> {
 }
 impl Shown<'_> {
     /// Passes on what was published and what the view sent, and draws.
-    /// Returns the first sessions the view asked for: the action and the name.
-    fn turn(&mut self) -> Vec<(String, String)> {
+    /// Returns the offers of a first session that the view took.
+    fn turn(&mut self) -> Vec<String> {
         let state = self.bridge.mailbox.lock().unwrap().take();
         if let Some(state) = state {
             self.view
@@ -24,13 +24,8 @@ impl Shown<'_> {
         self.cx.update(|window, cx| window.draw(cx).clear(cx));
         let mut created = Vec::new();
         for command in self.clicks.try_iter() {
-            if let Command::CreateLocalSession {
-                request: 0,
-                action,
-                name,
-            } = &command
-            {
-                created.push((action.clone(), name.clone()));
+            if let Command::CreateLocalSession { request: 0, action } = &command {
+                created.push(action.clone());
             }
             self.bridge.commands.send(command).unwrap();
         }
@@ -117,20 +112,8 @@ fn every_way_in_creates_the_first_session_with_the_offered_action(cx: &mut TestA
         } else {
             shown.click(way);
         }
-        shown.turn();
-        shown.cx.simulate_input("first");
-        // The loop publishes again while the name is typed: the form stays.
-        shown
-            .bridge
-            .commands
-            .send(Command::Presence {
-                active: true,
-                revision: 1,
-            })
-            .unwrap();
-        shown.turn();
-        shown.cx.simulate_keystrokes("enter");
-        assert_eq!(shown.turn(), [(action, "first".to_owned())], "{way}");
+        // The click itself, and nothing to fill in first.
+        assert_eq!(shown.turn(), [action], "{way}");
         // This daemon refuses it. Nothing else can be created meanwhile, nor
         // after, until the list is read again.
         assert!(!shown.available());
@@ -148,11 +131,6 @@ fn every_way_in_creates_the_first_session_with_the_offered_action(cx: &mut TestA
         for name in ["home-new-local-session", "application-new-session"] {
             shown.click(name);
             shown.turn();
-            assert!(
-                shown
-                    .view
-                    .read_with(shown.cx, |v, _| v.new_session.is_none())
-            );
         }
         assert_eq!(daemon.writes.load(Ordering::SeqCst), 1, "{way}");
         owner.shutdown().unwrap();
@@ -256,10 +234,8 @@ fn the_button_is_back_after_the_first_session(cx: &mut TestAppContext) {
     let submit = |shown: &mut Shown| {
         shown.click("home-new-local-session");
         // This test plays the loop from here. What the real one still
-        // publishes has the first offer, which would close the second form.
+        // publishes has the first offer.
         shown.cx.update(|window, cx| window.draw(cx).clear(cx));
-        shown.cx.simulate_input("first");
-        shown.cx.simulate_keystrokes("enter");
         assert_eq!(shown.clicks.try_iter().count(), 1);
         assert!(!shown.available());
     };
@@ -270,6 +246,8 @@ fn the_button_is_back_after_the_first_session(cx: &mut TestAppContext) {
             .update(shown.cx, |view, cx| view.apply_browser_state(state, cx));
         shown.cx.update(|window, cx| window.draw(cx).clear(cx));
     };
+    let says = |shown: &mut Shown| shown.cx.debug_bounds("new-session-creating").is_some();
+    assert!(!says(&mut shown), "nothing to say yet");
     submit(&mut shown);
     // The same publication again, and the creation under way, settle nothing.
     apply(&mut shown, &state);
@@ -283,6 +261,7 @@ fn the_button_is_back_after_the_first_session(cx: &mut TestAppContext) {
             .view
             .read_with(shown.cx, |v, _| v.new_session_queued.is_some())
     );
+    assert!(says(&mut shown), "Home says it creates the session");
     // A new offer: the button works again.
     let mut again = state.clone();
     again.local_session_create.as_mut().unwrap().action = uuid::Uuid::new_v4().to_string();
@@ -298,8 +277,9 @@ fn the_button_is_back_after_the_first_session(cx: &mut TestAppContext) {
             .view
             .read_with(shown.cx, |v, _| v.new_session_queued.is_none())
     );
-    // A creation that failed or runs blocks, whatever is offered.
-    for phase in [CreatePhase::Pending, CreatePhase::Failed] {
+    // One that runs blocks, whatever is offered. After one that failed, the
+    // new offer can be taken.
+    for (phase, free) in [(CreatePhase::Pending, false), (CreatePhase::Failed, true)] {
         let mut blocked = state.clone();
         blocked.create_session = Some(CreateSession {
             phase,
@@ -307,7 +287,8 @@ fn the_button_is_back_after_the_first_session(cx: &mut TestAppContext) {
             revision: 1,
         });
         apply(&mut shown, &blocked);
-        assert!(!shown.available());
+        assert_eq!(shown.available(), free);
+        assert_eq!(shown.cx.debug_bounds("new-session-again").is_some(), free);
     }
     owner.shutdown().unwrap();
 }

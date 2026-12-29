@@ -153,9 +153,10 @@ fn parse(
         return Err(Error::ServerChanged);
     }
     let resource = envelope.resource;
-    resource.validate(scope, workspace)?;
-    let agents = resource.workspace.sidebar.agents.into_iter().map(|agent| {
-        let pane = agent.pane_id.as_ref().and_then(|id| resource.terminal_inventory.resources.iter()
+    let project_name = resource.project.name.clone();
+    let rows = resource.rows(scope, workspace)?;
+    let agents = rows.agents.into_iter().map(|agent| {
+        let pane = agent.pane_id.as_ref().and_then(|id| rows.terminals.iter()
             .find(|r| &r.id == id && matches!(&r.attachability,wire::Attachability::Available {semantic_pane_id} if semantic_pane_id==id)));
         ObservedAgent {
             id:agent.id, name:agent.name, harness:agent.harness, activity:agent.activity,
@@ -169,7 +170,7 @@ fn parse(
         scope: scope.clone(),
         live_session_id: live.into(),
         workspace_name: workspace.into(),
-        project_name: resource.project.name,
+        project_name,
         agents,
     })
 }

@@ -1,3 +1,4 @@
+import { saveBundledTmuxChecks } from "./bundled-tmux-check.ts";
 import { exactTarget, exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 import { createPaneReaderResolver } from "./tmux-pane-reader.ts";
 import { createNativeBrowserResolver } from "./tmux-native-browser.ts";
@@ -31,6 +32,8 @@ import { createBackgroundNativeCapture } from "./background-native-capture.ts";
 import { createOwnedViewerAdapterFactory } from "./owned-viewer-factory.ts";
 import { publishOwnerInteractionReceipt } from "./interaction-receipt-publication.ts";
 import { createAuthoredNativeCommandRunner } from "./authored-native-command-runner.ts";
+import { createPaneTmux } from "./pane-tmux.ts";
+import type { AuthoredExecutionContext } from "../terminal/session-runtime/semantic-mutation-executor.ts";
 import { AuthoredNativeReceiptEnricher } from "./authored-native-receipt-staging.ts";
 import {
   OwnerInteractionObservation,
@@ -42,13 +45,16 @@ import { oncePerTurn } from "./once-per-turn.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
+import { acceptProjectStarts, stopProjectStarts } from "./project-start.ts";
+import { requireDaemonTmuxServer, useDaemonTmuxServer } from "./daemon-tmux-server.ts";
 import {
   createServerGenerationFencedTmuxRunner,
   createServerGenerationFencedTmuxAsyncRunner,
 } from "./tmux-server-generation-runner.ts";
-import { createNativeTmuxServerCatalog } from "./tmux-server-owner.ts";
+import { createNativeTmuxServerCatalog, type BuiltTmuxServerOwner } from "./tmux-server-owner.ts";
+import { readSessionKeys } from "../terminal/session-runtime/session-key.ts";
 import { createEmbeddedTmuxServerOwners } from "./embedded-tmux-server-owners.ts";
-import type { TmuxServerOwnerRetirement } from "./tmux-server-owners.ts";
+import { retirementKeepsGeneration, type TmuxServerOwnerRetirement } from "./tmux-server-owners.ts";
 import {
   PANE_STREAM_DAEMON_RESTARTING_CLOSE,
   paneStreamCloseForRetirement,
@@ -61,11 +67,7 @@ import {
   type TmuxServerProof,
 } from "./tmux-server-proof.ts";
 import { assertCanonicalDaemonServerIntent } from "./canonical-daemon-bootstrap.ts";
-import {
-  runtimeTmuxArgs,
-  resolveTmuxServerIntent,
-  resolveRuntimeNamespace,
-} from "./runtime-namespace.ts";
+import { resolveTmuxServerIntent, resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import { createFleetPreviewCapture } from "../command-center/resources/fleet-preview-route.ts";
 import { mountTerminalNativeBackingRoute } from "../command-center/resources/terminal-native-backing-route.ts";
 import { startOwnedEmbeddedDaemon } from "./embedded-daemon-lifecycle.ts";
@@ -85,7 +87,9 @@ import { createRequire } from "node:module";
 import type { Socket } from "node:net";
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
+import type { DeviceAccess, DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { admitDeviceUpgrades, onUpgrade } from "../server/upgrade-routes.ts";
 import {
   classifyIncomingBrowserRequest,
   rawHeaderValues,
@@ -127,6 +131,7 @@ import {
 import { negotiatePush } from "../command-center/fleet-push.ts";
 import { createSessionFaviconResolver } from "./session-favicon.ts";
 import { FLEET_FACTS_TMUX_ARGS } from "../command-center/daemon-fleet-facts-observer.ts";
+import { requestFleetFactsRead } from "../command-center/fleet-facts-trigger.ts";
 import type { DaemonRestartRequest } from "./daemon-restart-request.ts";
 import {
   setDaemonShutdownBackend,
@@ -153,10 +158,11 @@ import {
   type FleetSessionFacts,
 } from "../command-center/discovery.ts";
 import { readCatalogFleet } from "./catalog-fleet-read.ts";
-import { WorkspaceOpenAuthority } from "./workspace-open.ts";
-import { WorkspacePromotionAuthority } from "./workspace-promotion.ts";
+import { WorkspaceOpenAuthority, WorkspaceOpenError } from "./workspace-open.ts";
+import { WorkspacePromotionAuthority, WorkspacePromotionError } from "./workspace-promotion.ts";
 import { WorkspaceOpenHandoffCoordinator } from "./workspace-open-handoff.ts";
 import { FleetLifecycleAuthority } from "./fleet-lifecycle-authority.ts";
+import { createSessionCreationServer } from "./session-creation-server.ts";
 import { AppWindowMutationAuthority } from "./app-window-mutation.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { replaceOtherUpdater } from "./chrome-updater-owner.ts";
@@ -313,6 +319,13 @@ export interface EmbeddedDaemonOptions {
    * with tmux-ide; live tests pass a scripted one.
    */
   chatHarnesses?: readonly ChatHarness[];
+  /**
+   * @internal Paired devices this daemon admits. Nothing in the product passes
+   * it yet, so a daemon answers its owner only; tests inject one.
+   */
+  devices?: DeviceAccess;
+  /** @internal The composed HTTP app and server, for the test that walks every route. */
+  inspectHttp?: (http: { readonly app: import("hono").Hono; readonly server: Server }) => void;
   /** @deprecated Use bindHostname. */
   hostname?: string;
 }
@@ -320,6 +333,8 @@ export interface EmbeddedDaemonOptions {
 export interface EmbeddedDaemonHandle {
   /** Evidence that this generation must retire before accepting a new tmux server. */
   tmuxAuthorityReplaced?(): Promise<boolean>;
+  /** The process of this generation's own tmux server is gone; false while it is only slow. */
+  ownTmuxServerGone?(): boolean;
   readonly instanceId: string;
   readonly pid: number;
   readonly port: number;
@@ -343,22 +358,9 @@ export interface EmbeddedDaemonHandle {
   abandon?(): void;
 }
 
-function tmux(...args: string[]): string {
-  return execFileSync("tmux", runtimeTmuxArgs(args), {
-    encoding: "utf-8",
-    // Pipe stdio explicitly. Inheriting (the default) inherits the parent's
-    // file descriptors; when the daemon is launched detached (nohup, disown,
-    // launchd, etc.) the controlling terminal's fds can be invalid, and the
-    // child spawn fails with EBADF. The visible symptom is sessionExists()
-    // returning false → stopSelf → ghost daemon.
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 2_000,
-  }).trim();
-}
-
 function assertTmuxSession(
   sessionName: string,
-  runTmux: (args: readonly string[]) => string = (args) => tmux(...args),
+  runTmux: (args: readonly string[]) => string,
 ): void {
   try {
     runTmux(["has-session", "-t", exactTarget((args) => runTmux(args), sessionName)]);
@@ -563,14 +565,18 @@ export function attachWebSockets(
   const eventsWss = new WebSocketServer({ noServer: true });
   const heartbeat = daemonWebSocketHeartbeat();
   // #979: one answer per upgrade, used for both the 101 header and the socket.
+  const eventDevices = new WeakMap<import("node:http").IncomingMessage, DeviceGrant>();
   const eventsSocket = (req: import("node:http").IncomingMessage) => {
     const url = new URL(req.url ?? "/ws/events", "http://daemon.local");
     const mode = url.searchParams.get("mode") === "semantic" ? "semantic" : "legacy";
-    const ownerAuthorized = ownerBearerMatches(req.headers.authorization, opts.ownerToken ?? null);
+    const device = eventDevices.get(req) ?? null;
+    const ownerAuthorized =
+      device !== null || ownerBearerMatches(req.headers.authorization, opts.ownerToken ?? null);
     return {
       mode,
       ownerAuthorized,
-      push: negotiatePush(url.searchParams.get("push"), { mode, ownerAuthorized }),
+      device,
+      push: negotiatePush(url.searchParams.get("push"), { mode, ownerAuthorized, device }),
     } as const;
   };
   eventsWss.on("headers", (headers, req) => {
@@ -587,25 +593,33 @@ export function attachWebSockets(
     ws.on("error", () => clients.delete(ws));
   };
 
-  const upgradeListener = (
+  /** Answers a refused upgrade; true when the caller may go on. */
+  const admitted = (
+    wss: WebSocketServer,
     req: import("node:http").IncomingMessage,
     socket: import("node:net").Socket,
     head: Buffer,
-  ): void => {
-    const pathname = (req.url ?? "/").split("?")[0] ?? "/";
-    if (pathname === "/ws/events" || pathname.startsWith("/ws/pty/")) {
-      const decision = decideLegacyUpgrade(req, opts);
-      if (decision === "forbidden") {
-        rejectUpgradeForbidden(socket);
-        return;
-      }
-      if (decision === "credential-required") {
-        rejectUpgradeWithPolicy(pathname === "/ws/events" ? eventsWss : ptyWss, req, socket, head);
-        return;
-      }
+    device: DeviceGrant | null,
+  ): boolean => {
+    const decision = decideLegacyUpgrade(req, opts);
+    if (decision === "forbidden") {
+      rejectUpgradeForbidden(socket);
+      return false;
     }
+    if (decision === "credential-required" && !device) {
+      rejectUpgradeWithPolicy(wss, req, socket, head);
+      return false;
+    }
+    return true;
+  };
 
-    if (pathname === "/ws/events") {
+  const stopEvents = onUpgrade(
+    server,
+    "daemon-events",
+    (pathname) => pathname === "/ws/events",
+    (req, socket, head, device) => {
+      if (!admitted(eventsWss, req, socket, head, device)) return;
+      if (device) eventDevices.set(req, device);
       eventsWss.handleUpgrade(req, socket, head, (ws) => {
         track(ws);
         heartbeat.watch(ws, "ws-events");
@@ -614,23 +628,26 @@ export function attachWebSockets(
           mode,
           ownerAuthorized,
           ...(push.length > 0 ? { push } : {}),
+          ...(device && { device }),
         });
       });
-      return;
-    }
-
-    const ptyMatch = pathname.match(/^\/ws\/pty\/([^/]+)$/);
-    if (ptyMatch) {
+    },
+  );
+  const stopPty = onUpgrade(
+    server,
+    "pty",
+    (pathname) => pathname.startsWith("/ws/pty/"),
+    (req, socket, head, device) => {
+      if (!admitted(ptyWss, req, socket, head, device)) return;
+      const ptyMatch = (req.url ?? "/").split("?")[0]!.match(/^\/ws\/pty\/([^/]+)$/);
+      if (!ptyMatch) return;
       const id = decodeURIComponent(ptyMatch[1]!);
       ptyWss.handleUpgrade(req, socket, head, (ws) => {
         track(ws);
         handlePtyWebSocket(ws, id);
       });
-      return;
-    }
-  };
-
-  server.on("upgrade", upgradeListener);
+    },
+  );
 
   return {
     closeClients: () => {
@@ -641,7 +658,8 @@ export function attachWebSockets(
       }
     },
     closeServers: async () => {
-      server.off("upgrade", upgradeListener);
+      stopEvents();
+      stopPty();
       for (const ws of clients) {
         if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) {
           ws.terminate();
@@ -969,7 +987,11 @@ async function startHttpServer({
   sessionRuntimeRegistry,
   serverOwners,
   pluginBackend,
+  devices,
+  inspectHttp,
 }: {
+  devices?: DeviceAccess;
+  inspectHttp?: EmbeddedDaemonOptions["inspectHttp"];
   serverOwners: Awaited<ReturnType<typeof createEmbeddedTmuxServerOwners>>;
   pluginBackend: PluginSupervisor | null;
   sessionName: string;
@@ -1091,6 +1113,7 @@ async function startHttpServer({
     catalogFleet,
     fleetPreviewCapture,
     pluginBackend,
+    ...(devices && { devices }),
   });
   mountTerminalNativeBackingRoute(app, {
     ownerToken: localBypassToken ?? null,
@@ -1108,6 +1131,7 @@ async function startHttpServer({
   });
 
   const server = createServer(getRequestListener(app.fetch));
+  if (devices) admitDeviceUpgrades(server, devices);
   const sockets = new Set<Socket>();
   server.on("connection", (socket) => {
     sockets.add(socket);
@@ -1223,6 +1247,7 @@ async function startHttpServer({
     throw error;
   }
 
+  inspectHttp?.({ app, server });
   return {
     server,
     sockets,
@@ -1250,6 +1275,7 @@ async function startEmbeddedDaemonGeneration(
   opts: EmbeddedDaemonOptions,
 ): Promise<EmbeddedDaemonHandle> {
   const tmuxServerIntent = resolveTmuxServerIntent();
+  requireDaemonTmuxServer();
   const sessionName = opts.sessionName ?? EMBEDDED_SESSION_NAME;
   const sessionless = opts.sessionName == null;
   const requestedBind = opts.bindHostname ?? opts.hostname ?? DEFAULT_HOSTNAME;
@@ -1298,6 +1324,7 @@ async function startEmbeddedDaemonGeneration(
   } else {
     claim = acquireCanonicalDaemonClaim(claimIntent);
   }
+  let startedChats: { dispose(): Promise<void> } | null = null;
   try {
     // After the claim, so only the one owner rewrites the settings.
     retireRemoteAccessSetting();
@@ -1345,7 +1372,12 @@ async function startEmbeddedDaemonGeneration(
     // explicit-session validation, catalog reads and later mutations must all
     // observe one daemon-generation authority rather than whichever server a
     // caller's ambient TMUX/PATH happens to select.
+    // Before that, so a bundled tmux that passed its check is not checked again.
+    const productVersion = resolveDaemonProductVersion(opts.productVersion);
+    saveBundledTmuxChecks(resolveRuntimeNamespace().daemonInfoDir, productVersion);
     const tmuxAuthority = resolveWorkspacePaneTmuxAuthority();
+    useDaemonTmuxServer(tmuxAuthority);
+    acceptProjectStarts();
     requireSupportedTmuxVersion(
       execFileSync(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3000 }),
     );
@@ -1371,6 +1403,10 @@ async function startEmbeddedDaemonGeneration(
     const fleetFactsTmuxRunner = initialNativeServerIdentity
       ? createServerGenerationFencedTmuxAsyncRunner(tmuxAuthority, initialNativeServerIdentity)
       : createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority);
+    // Where the event reader reads. It follows the daemon's own server (#1125).
+    let eventsServer: Pick<BuiltTmuxServerOwner["tmux"], "runAsync"> & {
+      readonly identity: BuiltTmuxServerOwner["tmux"]["identity"] | undefined;
+    } = { identity: initialNativeServerIdentity, runAsync: fleetFactsTmuxRunner };
     // The daemon's own server: a predecessor killed without a stop may have
     // left control clients attached to it.
     const defaultServerOrphanWatch = createOrphanedControlClientWatch({
@@ -1389,7 +1425,6 @@ async function startEmbeddedDaemonGeneration(
     const port = opts.port ?? (await pickFreePort(bindHostname));
     validatePort(port);
     const dir = process.cwd();
-    const productVersion = resolveDaemonProductVersion(opts.productVersion);
     const instanceId = randomUUID();
     const startedAt = new Date().toISOString();
     // Stable across restarts, unlike the per-process nonce above; minted once
@@ -1473,31 +1508,68 @@ async function startEmbeddedDaemonGeneration(
             serverIdentity: chatServerIdentity(initialNativeServerIdentity),
           }
         : { run: null }),
-      // Reads only, on the same server: `here`'s busy check never blocks.
-      runAsync: (args) => fleetFactsTmuxRunner(args),
+      // The same server, without blocking.
+      runAsync: (args, signal) => fleetFactsTmuxRunner(args, signal),
       workspaces: workspaceRegistry,
       ...(opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli }),
       log: (message) => logger.warn("chat", message),
     });
+    startedChats = chatRuntime;
+    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
+    if (initialNativeServerIdentity)
+      sessionCreationServer.use({
+        identity: initialNativeServerIdentity,
+        run: nativeGenerationTmuxRunner,
+      });
+    let ownServerRemoved = (): boolean => false;
+    // Both follow the daemon's own server; each operation stays on one (#1149).
+    // Neither goes on with a server that someone took off the server list.
     const workspaceOpen = new WorkspaceOpenAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: nativeGenerationTmuxRunner },
+      server: async () => {
+        if (ownServerRemoved())
+          throw new WorkspaceOpenError("workspace_unavailable", { reason: "tmux_server_removed" });
+        return sessionCreationServer.runner();
+      },
+      // For a registered session a promotion only adds the ids that are missing.
+      stampPanes: async (sessionName) => {
+        await workspacePromotion.promote({
+          expectedDaemonInstanceId: instanceId,
+          operationId: randomUUID(),
+          intent: { sessionId: fleetSessionIdForName(sessionName) },
+        });
+      },
     });
     const workspacePromotion = new WorkspacePromotionAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: (args, options) => fleetFactsTmuxRunner(args, undefined, options) },
+      server: () => {
+        if (ownServerRemoved())
+          throw new WorkspacePromotionError("promotion_verification_failed", {
+            reason: "authority_disposed",
+          });
+        const { identity, runAsync } = eventsServer;
+        return { identity, runTmux: (args, options) => runAsync(args, undefined, options) };
+      },
     });
     if (opts.restoreTmuxWorkspaces) {
       for (const workspace of workspaceRegistry.list()) {
-        await workspacePromotion.promote({
-          expectedDaemonInstanceId: instanceId,
-          operationId: randomUUID(),
-          intent: { sessionId: fleetSessionIdForName(workspace.sessionName) },
-        });
+        try {
+          await workspacePromotion.promote({
+            expectedDaemonInstanceId: instanceId,
+            operationId: randomUUID(),
+            intent: { sessionId: fleetSessionIdForName(workspace.sessionName) },
+          });
+        } catch (error) {
+          // It can close while the daemon starts. Opening one admits it again.
+          logger.warn("daemon-lifecycle", "a session could not be restored at startup", {
+            workspace: workspace.name,
+            error: error instanceof Error ? error.message.slice(0, 200) : String(error),
+          });
+        }
       }
     }
     const fleetLifecycle = new FleetLifecycleAuthority({
@@ -1506,11 +1578,17 @@ async function startEmbeddedDaemonGeneration(
       startedAt,
       registry: workspaceRegistry,
       runTmux: nativeGenerationTmuxRunner,
+      sessionServer: () => sessionCreationServer.runner(),
       readFleet: () => readAdoptedFleet(workspaceRegistry, catalogTmuxRunner),
     });
     const appWindowMutation = new AppWindowMutationAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
+    });
+    const paneTmux = createPaneTmux({
+      run: createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority),
+      server: initialNativeServerIdentity ?? null,
+      session: () => sessionMutationFence.snapshot(),
     });
     let authoredNativeRunner: ReturnType<typeof createAuthoredNativeCommandRunner> | null = null;
     const workspaceMultiplexer = new WorkspaceMultiplexerAuthority({
@@ -1521,8 +1599,8 @@ async function startEmbeddedDaemonGeneration(
         ? {
             io: {
               runTmux: nativeGenerationTmuxRunner,
-              runAuthoredNative: (request, options) =>
-                authoredNativeRunner?.(request, options) ?? null,
+              paneTmux,
+              runAuthoredNative: async (request) => authoredNativeRunner?.(request) ?? null,
             },
           }
         : {}),
@@ -1635,6 +1713,8 @@ async function startEmbeddedDaemonGeneration(
     const stopProgress = createStopProgress();
     let localImages: LocalImageOwner | undefined;
     let serverOwners: Awaited<ReturnType<typeof createEmbeddedTmuxServerOwners>> | null = null;
+    /** An embedder that never asks whether tmux was replaced restarts nothing. */
+    let replacementWatched = false;
     let defaultFleetScope: TmuxServerScope | null = null;
     let defaultEditorContextRetired = false;
     const defaultDiagnosticsLifetime = new AbortController();
@@ -1686,8 +1766,9 @@ async function startEmbeddedDaemonGeneration(
         operationId: string,
         intent: SessionRuntimeSemanticIntent,
         timing?: Parameters<typeof workspaceMultiplexer.mutate>[1],
-        execution?: Parameters<typeof workspaceMultiplexer.mutate>[2],
+        execution?: AuthoredExecutionContext,
         authorizeBeforeEffect?: () => void,
+        signal?: AbortSignal,
       ) => {
         if (intent.verb === "workspace.window.split.resize") {
           if (!sessionRuntimeRegistry) throw new Error("Session runtime unavailable");
@@ -1707,7 +1788,17 @@ async function startEmbeddedDaemonGeneration(
           );
         }
         if (intent.verb === "workspace.pane.read") {
-          return workspaceMultiplexer.readPane(operationId, intent, execution);
+          return workspaceMultiplexer.readPane(operationId, intent, execution, {
+            authorize: authorizeBeforeEffect,
+            signal,
+          });
+        }
+        if (intent.verb === "workspace.pane.send") {
+          return workspaceMultiplexer.sendToPane(
+            { operationId, expectedDaemonInstanceId: instanceId, intent },
+            execution,
+            { authorize: authorizeBeforeEffect, signal },
+          );
         }
         if (
           intent.verb === "workspace.window.link.select" ||
@@ -1735,7 +1826,7 @@ async function startEmbeddedDaemonGeneration(
         return workspaceMultiplexer.mutate(
           { operationId, expectedDaemonInstanceId: instanceId, intent },
           timing,
-          execution,
+          { authorize: authorizeBeforeEffect, signal },
         );
       };
       const runtimeTracePath = process.env.TMUX_IDE_SESSION_RUNTIME_TRACE_LOG;
@@ -1818,6 +1909,7 @@ async function startEmbeddedDaemonGeneration(
           },
           resolveSession: (workspaceName) =>
             workspaceRegistry.get(workspaceName)?.sessionName ?? null,
+          findSessionKeys: (signal) => readSessionKeys(fleetFactsTmuxRunner, signal),
           execute: executeRuntimeIntent,
           traceAuthority: { generation: instanceId, incarnation: null },
           publishReceipt: (receipt) =>
@@ -2095,13 +2187,22 @@ async function startEmbeddedDaemonGeneration(
             instanceId,
           );
         },
-        onDefaultServerOwner: ({ tmux, workspaceRegistry: discovered }) =>
+        replacementWatched: () => replacementWatched,
+        onSweep: () => {
+          if (sessionCreationServer.ownGone()) chatRuntime?.serverEnded();
+        },
+        onDefaultServerOwner: ({ tmux, workspaceRegistry: discovered }) => {
+          eventsServer = tmux;
+          // A client can be waiting for its answer.
+          requestFleetFactsRead();
+          sessionCreationServer.use(tmux);
           chatRuntime?.useServer({
             identity: chatServerIdentity(tmux.identity),
             run: tmux.run,
-            runAsync: (args) => tmux.runAsync(args),
+            runAsync: (args, signal) => tmux.runAsync(args, signal),
             workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) },
-          }),
+          });
+        },
         localImages,
         environmentId,
         onDefaultScope: async (scope) => {
@@ -2140,7 +2241,7 @@ async function startEmbeddedDaemonGeneration(
             serverScope: scope,
             sessionGuard: () => sessionMutationFence.snapshot(),
             observation: () => observationSelector,
-            runPinnedTmux: createPinnedWorkspaceTmuxRunner(tmuxAuthority, { timeoutMs: 5_000 }),
+            tmux: paneTmux,
           });
           observationSelector.stockAvailable(externalInteractionObserver.available);
           if (nativeObservationRequested) interactionObservation.noteGap("uncertain-consume");
@@ -2383,14 +2484,16 @@ async function startEmbeddedDaemonGeneration(
                 paneStreamRuntime!.dispose(paneStreamCloseForRetirement(retirement)),
               ),
             ]);
+            // Opening and promoting go on with the daemon's next server.
+            const daemonStays = retirementKeepsGeneration(retirement);
             const authorityResults = await Promise.allSettled([
               step("terminal-inventory", () => terminalInventoryRuntime!.dispose()),
               step("pane-creation", () => workspacePaneCreation.dispose()),
-              step("workspace-open", () => workspaceOpen.dispose()),
+              step("workspace-open", () => (daemonStays ? undefined : workspaceOpen.dispose())),
               step("workspace-open-handoff", () => workspaceOpenHandoff?.dispose()),
               step("session-backends", () =>
                 Promise.all([
-                  workspacePromotion.dispose(),
+                  daemonStays ? undefined : workspacePromotion.dispose(),
                   defaultSessionOpener.dispose(),
                   defaultSessionCreator.dispose(),
                 ]).then(() => {}),
@@ -2416,9 +2519,12 @@ async function startEmbeddedDaemonGeneration(
           },
         },
       });
-      setFleetFactsTmuxRunner(fleetFactsTmuxRunner);
+      setFleetFactsTmuxRunner((args, signal) => eventsServer.runAsync(args, signal), {
+        server: () => eventsServer.identity,
+      });
       const pushOwners = serverOwners.owners;
       const pushServerOwners = serverOwners;
+      ownServerRemoved = () => pushServerOwners.defaultRemoved;
       setFleetPushSource({
         owners: pushOwners,
         resolveSessionFavicon: createSessionFaviconResolver(),
@@ -2432,6 +2538,8 @@ async function startEmbeddedDaemonGeneration(
       startedServer = await startHttpServer({
         serverOwners,
         pluginBackend: pluginSupervisor,
+        devices: opts.devices,
+        inspectHttp: opts.inspectHttp,
         sessionName,
         requestedPort: port,
         bindHostname,
@@ -2816,16 +2924,16 @@ async function startEmbeddedDaemonGeneration(
     const wsUrl = canonicalDaemonUrl("ws", bindHostname, port, "/ws/events");
 
     const handle: EmbeddedDaemonHandle = {
+      ownTmuxServerGone: () => sessionCreationServer.ownGone(),
       tmuxAuthorityReplaced: async () => {
-        if (serverOwners?.defaultRetired) return false;
+        replacementWatched = true;
+        // Retired for good, unless its server only ended: then the next one restarts.
+        const retired = () => serverOwners?.defaultRetired && !serverOwners.newServerRestarts();
+        if (retired()) return false;
         const replaced = await tmuxAuthorityReplaced();
         // A native server replacement cannot restart unrelated server owners.
         // Legacy default-only callers retain the established restart adapter.
-        if (
-          replaced &&
-          serverOwners &&
-          (serverOwners.owners.list().length > 1 || serverOwners.defaultRetired)
-        ) {
+        if (replaced && serverOwners && (serverOwners.owners.list().length > 1 || retired())) {
           await serverOwners.owners.refresh();
           return false;
         }
@@ -2858,6 +2966,7 @@ async function startEmbeddedDaemonGeneration(
           try {
             stopped = true;
             stopProgress.begin();
+            await capture("project-starts", stopProjectStarts);
             await capture("plugins", () => pluginSupervisor?.stop());
             await capture("activation-backend", () => setActivationBackend(null));
             await capture("session-monitor", () => sessionMonitor?.stop());
@@ -2980,6 +3089,8 @@ async function startEmbeddedDaemonGeneration(
 
     return handle;
   } catch (error) {
+    // Its socket would keep the next start in this process without chats.
+    await startedChats?.dispose().catch(() => undefined);
     releaseCanonicalDaemonClaim(claim);
     throw error;
   }

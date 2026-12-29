@@ -3,7 +3,10 @@
 //! say something; agents' state as one quiet line, not a list.
 use super::*;
 use crate::tmux_snapshot::browser::fleet::{FAVICON_MAX, favicon};
-use crate::tmux_snapshot::home::fleet_rows::{last_active, layout};
+use crate::tmux_snapshot::home::{
+    fleet_rows::{last_active, layout},
+    tracks::Layout,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 /// A 16×16 PNG header: the smallest bytes #719's header check accepts as a PNG.
@@ -67,18 +70,18 @@ fn a_favicon_decodes_from_its_type_and_bounded_base64_or_not_at_all() {
 fn last_active_reads_like_a_person_says_it() {
     let now = 1_000_000;
     for (ago, said) in [
-        (-5, "now"),
-        (0, "now"),
-        (59, "now"),
+        (-5, "Now"),
+        (0, "Now"),
+        (59, "Now"),
         (60, "1 min ago"),
         (3599, "59 min ago"),
         (3600, "1 h ago"),
         (86_399, "23 h ago"),
-        (86_400, "yesterday"),
-        (172_799, "yesterday"),
+        (86_400, "Yesterday"),
+        (172_799, "Yesterday"),
         (172_800, "2 days ago"),
         (7 * 86_400 - 1, "6 days ago"),
-        (7 * 86_400, "last week"),
+        (7 * 86_400, "Last week"),
         (14 * 86_400, "2 weeks ago"),
     ] {
         assert_eq!(last_active(now, now - ago), said, "{ago} s ago");
@@ -109,8 +112,14 @@ fn fleet(machines: &[&str]) -> browser::fleet::Fleet {
 #[test]
 fn a_row_says_windows_and_panes_or_panes_alone() {
     let fleet = fleet(&["local"]);
-    assert_eq!(layout(&fleet.groups[0].sessions[0]), "2 windows · 3 panes");
-    assert_eq!(layout(&fleet.groups[0].sessions[1]), "1 pane");
+    assert_eq!(
+        layout(&fleet.groups[0].sessions[0], Layout::Whole),
+        "2 windows · 3 panes"
+    );
+    assert_eq!(
+        layout(&fleet.groups[0].sessions[1], Layout::Whole),
+        "1 pane"
+    );
 }
 
 fn home(
@@ -238,7 +247,7 @@ fn connected_machines_without_sessions_get_one_invitation(cx: &mut TestAppContex
     empty.groups[0].sessions.clear();
     let (view, cx) = home(cx, empty);
     assert!(painted(cx, "home-fleet-no-sessions"));
-    assert!(!painted(cx, "fleet-columns"));
+    assert!(!painted(cx, "fleet-session-0-0"));
     // A machine still connecting is not "no sessions": it keeps its line.
     cx.update(|_, cx| {
         view.update(cx, |v, cx| {
@@ -257,5 +266,5 @@ fn connected_machines_without_sessions_get_one_invitation(cx: &mut TestAppContex
         })
     });
     assert!(!painted(cx, "home-fleet-no-sessions"));
-    assert!(painted(cx, "fleet-columns"));
+    assert!(painted(cx, "fleet-session-0-0"));
 }

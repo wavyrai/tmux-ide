@@ -214,6 +214,7 @@ impl Local {
                 | Command::FleetUseMachine { .. }
                 | Command::CreateSession { .. }
                 | Command::CreateLocalSession { .. }
+                | Command::CreateRemoteSession { .. }
                 | Command::NativeOwnerAction { .. }
                 | Command::NativeEditorOpen { .. }
                 | Command::NativeHistory { .. }

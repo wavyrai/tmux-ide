@@ -1,5 +1,5 @@
 // Based on VibeTunnel (MIT) — github.com/amantus-ai/vibetunnel
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
 import { AuthService } from "./auth-service.ts";
 import { authMiddleware, validateWsToken } from "./middleware.ts";

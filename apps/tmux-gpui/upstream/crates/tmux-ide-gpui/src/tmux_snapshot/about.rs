@@ -2,8 +2,9 @@
 //! channel, the background service it is connected to, three links and Copy
 //! diagnostics. A placeholder for the designed About, kept to Bezel parts.
 use super::SnapshotView;
-use super::controls::{self, ButtonStyle, Icon};
+use super::controls::{self, ButtonStyle};
 use super::menu_bar::APP_NAME;
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 use std::sync::{Arc, LazyLock};
 
@@ -126,7 +127,7 @@ impl SnapshotView {
     pub(super) fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.about.is_some()
             || self.pane_close.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
             || !self.marked.is_empty()
         {
@@ -220,7 +221,6 @@ impl SnapshotView {
     }
 
     pub(super) fn about_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use bezel_theme::{TextStyle, Typeset as _};
         use bezel_ui::widgets::{Buttons as _, Content as _};
         let about = self.about.as_ref()?;
         let theme = self.theme();
@@ -248,14 +248,17 @@ impl SnapshotView {
         let link = |id: &'static str, label: &'static str, control: Control| {
             bezel
                 .ghost(id)
+                .rounded(px(crate::lattice::size::PILL))
                 .border_1()
                 .border_color(ring(control))
                 .debug_selector(move || id.into())
                 .role(Role::Link)
                 .aria_label(label)
-                .h(px(28.))
-                .px(px(10.))
-                .text_style(TextStyle::Callout)
+                .h(px(crate::lattice::size::BUTTON))
+                .flex()
+                .items_center()
+                .px(px(crate::lattice::INSET))
+                .typeset(typography::LABEL.medium())
                 .text_color(bezel.accent)
                 .child(label)
         };
@@ -267,17 +270,17 @@ impl SnapshotView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_0p5()
+                .gap(px(crate::lattice::NUDGE))
                 .text_center()
                 .child(
                     div()
-                        .text_style(TextStyle::Caption)
+                        .typeset(typography::SMALL)
                         .text_color(muted)
                         .child(label),
                 )
-                .child(div().text_style(TextStyle::Callout).child(value))
+                .child(div().typeset(typography::LABEL).child(value))
         };
-        let card = bezel_ui::popover::dialog_card(&bezel)
+        let card = super::design::dialog_card(&bezel)
             .id("about-card")
             .debug_selector(|| "about-card".into())
             .track_focus(&about.focus)
@@ -287,16 +290,16 @@ impl SnapshotView {
             .w(px(360.))
             .max_w_full()
             .items_center()
-            .gap_3()
+            .gap(px(crate::lattice::INSET))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(img(ICON.clone()).size(px(64.)))
-            .child(bezel_ui::popover::dialog_title(&bezel, APP_NAME).text_style(TextStyle::Title2))
+            .child(crate::tmux_snapshot::design::dialog_title(&bezel, APP_NAME))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .text_style(TextStyle::Callout)
+                    .gap(px(crate::lattice::GAP))
+                    .typeset(typography::SMALL)
                     .text_color(muted)
                     .child(
                         div()
@@ -309,6 +312,7 @@ impl SnapshotView {
                     .children(native.channel.map(|channel| {
                         bezel
                             .badge(channel)
+                            .typeset(typography::SMALL)
                             .text_color(muted)
                             .debug_selector(|| "about-channel".into())
                     })),
@@ -320,7 +324,7 @@ impl SnapshotView {
                     .child(row(CONNECTION_LABEL, self.about_connection())),
             )
             .child(
-                div().flex().gap_1().children(
+                div().flex().gap(px(crate::lattice::TIGHT)).children(
                     [
                         ("about-website", "Website", Control::Website),
                         ("about-docs", "Docs", Control::Docs),
@@ -334,11 +338,10 @@ impl SnapshotView {
                 ),
             )
             .child(
-                controls::action_button(
+                controls::text_button(
                     "about-copy-diagnostics",
-                    Some("Copy diagnostics"),
+                    "Copy diagnostics",
                     "Copy safe error details",
-                    Icon::Copy,
                     ButtonStyle::Quiet,
                     &theme,
                 )

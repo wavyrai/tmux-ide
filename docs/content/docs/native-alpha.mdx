@@ -35,6 +35,10 @@ discovers it from the standard native installation. The pane header provides
 back/forward, reload/stop and a Cmd-L address editor. The optional upstream
 `action` automation helper is not bundled.
 
+In 0.1.29 (not released yet), **New session** starts a session with one click, you rename a session
+where its name stands, and the app has a calmer look with two new themes, Neutral and Neutral
+Dark. Update CLI/daemon to 2.9.37 with it. See the [2.9.37 release notes](/docs/release-2-9-37).
+
 In 0.1.28, you can create your first session when tmux isn't running yet, Home stays
 calm without tmux, and a key you hold down never answers a permission request. Chat after login
 needs CLI/daemon 2.9.34 as well. See the [2.9.34 release notes](/docs/release-2-9-34).
@@ -94,7 +98,7 @@ measurement at a 150 ms round trip, the first screen was ready after about 0.5 s
 2.0 s. With 2.9.27 there, typed keys also echo sooner on a slow link (at 150 ms, from about
 250 ms to about 170 ms), and a pane gets its screen and its newest 200 lines when it opens and
 loads older lines as you scroll up, on this Mac too. A setup guide for the window's look and
-the keys you'll use opens on first run, and again from Commands, Welcome to Tmux IDE….
+the keys you'll use opens on first run, and again from Commands, Welcome to Tmux IDE.
 
 In 0.1.20, a machine you reach over SSH gets the version-gated features of its CLI/daemon
 version. With 2.9.26 or later on that machine, a session there with more than 24
@@ -143,7 +147,7 @@ is lost, and a browser pane's address, title and history stay current while typi
 In 0.1.17, a Mac that isn't set up yet opens on a welcome instead of Home. It shows what
 is ready and sets Tmux IDE up with one button, Set up Tmux IDE. If setup fails, it says what
 happened and offers Try again and Copy details. Someone already set up never sees it; open it
-again from Commands → Welcome to Tmux IDE…. Setup, Home and connection problems now say what
+again from Commands → Welcome to Tmux IDE. Setup, Home and connection problems now say what
 happened in plain words. After each update, a short What's new card shows once on Home, and
 Commands → What's new lists every version's notes. The app menu's first item, About Tmux IDE,
 shows the app's version and build, the versions of the background service and tmux it is
@@ -207,8 +211,7 @@ changed — refresh to reconnect" and "The daemon could not list sessions" until
 This corrects the 2.9.16 notes: their claim that the session catalog reconnects after a single
 error was true only for the terminal stream, not for Home.
 
-In 0.1.15, the app has a new look. The default theme, System · follow macOS, paints Linen in
-light mode and Linen Dark in dark mode. Panes are cards with a one-line header (split right, split down, zoom
+In 0.1.15, the app has a new look. Panes are cards with a one-line header (split right, split down, zoom
 and close), the sidebar groups panes by project with one row per pane, and Home lists your
 agents with a chip for each one that needs input. With CLI 2.9.21, the palette also lists
 [plugin](/docs/plugins) commands under "Plugin commands…".
@@ -220,19 +223,21 @@ With CLI 2.9.18 or newer, this build also shows pane dividers on a tmux server s
 Homebrew's or another stock tmux, and from 2.9.20 on one started by an older tmux-ide tmux.
 See [What's new in 2.9.20](/docs/release-2-9-20).
 
-The default theme, System · follow macOS, shows Linen, a warm light theme, in light mode
-and Linen Dark in dark mode. Light, Dark and every other preset stay in Commands → Appearance….
-"Working" is shown in a muted colour, so the theme's one accent marks only an agent
-that needs input. Each pane header is one line: the title on the left, and split
-right, split down, expand and close on the right. Right-click (or Control-click) a
-pane's title for the pane menu. From the keyboard or with VoiceOver, F5 lists every pane
-action, including Open folder in VS Code.
+The default theme, System · follow macOS, shows Neutral in light mode and Neutral Dark in
+dark mode; up to 0.1.28 it showed Linen and Linen Dark. A theme you picked stays, also one
+you picked for a side of Match macOS. Every other preset is in Commands → Appearance….
+Colour says what an agent is doing, in the same four colours in every theme: blue is
+working, amber needs input, green is done and red has failed. Buttons, outlines and your
+own chat messages are grey or the theme's text colour. Each pane header is one line: the
+title on the left, and split right, split down, expand and close on the right. Right-click
+(or Control-click) a pane's title for the pane menu. From the keyboard or with VoiceOver,
+F5 lists every pane action, including Open folder in VS Code.
 
 The sidebar lists sessions by project. The open project lists one row per pane, under a
 heading for each window when it has more than one, with an icon for what runs there
 (Claude, Codex and other agents, Neovim, a shell) and the agent's task title or name. A
-working agent shows a spinner and one that needs input a "Needs input" pill. Other
-projects list their agents. Hover a pane row for its … menu, or right-click it; from the
+working agent shows a spinner and "Working", and the others a dot with "Needs input",
+"Done" or "Failed". Other projects list their agents. Hover a pane row for its … menu, or right-click it; from the
 keyboard, Ctrl-G to the row, then Shift-F10. VoiceOver can press the row's … button, and
 F5 lists every pane action. Windows moved from the title bar into the sidebar. The row
 beside the traffic lights holds the sidebar's controls: show or hide the sidebar, browse
@@ -241,11 +246,9 @@ the sidebar is hidden. New Window is in the menu bar (Cmd-T). Machines, servers 
 their actions are on Home.
 
 Home keeps the sidebar beside its table when the window is wide enough. Its toolbar holds
-the title, Browse sessions, the needs-input pill, Refresh, and New session in the theme's
-accent; Choose Theme… is in the menu bar, F5 and the sidebar footer. One row of filters
-over the table picks all sessions, favourites, or one machine, and Add machine…. Agents
-have their own column: each is a chip with its mark and state, and one that needs input
-wears the accent. A status line or a fault's banner shows under the toolbar, above the
+the title, Browse sessions, the needs-input pill, Refresh, and New session;
+Choose Theme… is in the menu bar, F5 and the sidebar footer. One row of filters over the table picks all sessions, favourites, or one machine, and Add machine…. Agents
+have their own column: each is a chip with its mark and state, and one that needs input is amber. A status line or a fault's banner shows under the toolbar, above the
 filters.
 
 In 0.1.13, the app has a new icon, with light and dark versions on macOS 26, and its UI
@@ -262,7 +265,7 @@ whose agent waits. The app no longer bundles Node.js; the browser runs on its
 own engine. `tmux-ide open` now says when the browser it starts has no tmux-ide
 controls. See [What's new in 2.9.16](/docs/release-2-9-16).
 
-Pane gutters share the surrounding app background. Native browser
+Panes meet at a thin line. Native browser
 controls remain in the pane header while the app is in the background, disabled
 until input authority returns. The terminal toolbar no longer reappears
 because native control polling pauses.
@@ -343,16 +346,32 @@ make an unexpected download run.
 
 ## First session
 
-If you have no sessions yet, select **Local** and its **Default** server on
-Home, choose **New session…**, enter a name and select **Create**. Open that
-session to get a shell.
+Select **New session** on Home, or the **+** at the top of the window. The app
+starts a session on this Mac, opens it and gives you a shell. Beside an open
+session on this Mac the new one starts in the folder of the selected pane and
+takes that folder's name; from Home it starts in your home folder with a name
+such as `calm-falcon`. If the folder is gone, the session starts in your home
+folder and the app says so.
+
+For a session on another machine, choose that machine on Home and use the **New session** button
+there. This also starts the first session, when tmux isn't running on that machine yet. The
+**New session** button in Home's header and the **+** always start on this Mac.
+
+To give a session another name, right-click it on Home or in the sidebar and
+choose **Rename**. Type the name where the old one stands and press Return. A
+`.` and a `:` become a `-` as you type. A name can't have `$`, `\` or `"` in it, or start with `-`, `=`, `@`,
+`%` or `~`.
+
+You can also rename a session that is open in another window or on another device; it
+reconnects there under the new name. With a daemon of 2.9.36 or older the app refuses that:
+close the session on the other device first.
 
 On **Home**, browse your machines and sessions, or select an available agent.
 **Terminals** shows the selected session's windows and panes. Names can repeat,
 so check the machine and server context before selecting a destination.
 
 Open **Commands** with `F5` to search sessions, agents and actions. Its
-**Keyboard shortcuts** and **Using tmux-ide** pages describe the native app's
+**Keyboard shortcuts** and **Using Tmux IDE** pages describe the native app's
 controls. Depending on your macOS keyboard settings, use `Fn` with function keys.
 
 `F8` goes back through accepted session visits; `Shift+F8` goes forward. Open two

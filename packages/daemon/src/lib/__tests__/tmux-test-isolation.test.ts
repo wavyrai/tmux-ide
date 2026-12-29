@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   TMUX_GUARD_REFUSAL_EXIT_CODE,
@@ -593,4 +594,41 @@ describe("the tmux guard in front of every test", () => {
     expect(readFileSync(join(report, saved[1]!), "utf8")).toContain("REDIRECTED name");
     saveTmuxGuardReport(installed, undefined); // no destination: nothing to do
   });
+});
+
+describe("the guard around an end-to-end script", () => {
+  const script = fileURLToPath(
+    new URL("../../../test-support/with-tmux-guard.ts", import.meta.url),
+  );
+  /** Runs `sh -c <text>` behind a guard of its own, in front of a tmux that only reports. */
+  const run = (text: string) => {
+    const directory = mkdtempSync("/tmp/tmux-ide-scriptspec-");
+    directories.push(directory);
+    writeFileSync(join(directory, "tmux"), '#!/bin/sh\necho "RAN $* TMUX=${TMUX:-unset}"\n');
+    chmodSync(join(directory, "tmux"), 0o755);
+    const env = { ...process.env };
+    delete env.TMUX_IDE_TEST_TMUX_GUARD;
+    return spawnSync(process.execPath, [script, "/bin/sh", "-c", text], {
+      encoding: "utf8",
+      env: { ...env, TMUX: "/tmp/tmux-501/default,1,0", PATH: `${directory}:/usr/bin:/bin` },
+    });
+  };
+
+  it("lets calls to a private server through and keeps the script's exit code", () => {
+    expect(run("tmux -S /tmp/tmux-ide-scriptspec-x/a.sock ls")).toMatchObject({
+      status: 0,
+      stdout: "RAN -S /tmp/tmux-ide-scriptspec-x/a.sock ls TMUX=unset\n",
+    });
+    expect(run("exit 7").status).toBe(7);
+  });
+
+  it.each(["tmux list-sessions", "tmux -L default ls", "tmux -S /tmp/tmux-501/default ls"])(
+    "fails a script that runs `%s`, though the script itself succeeds",
+    (call) => {
+      const result = run(`${call}; exit 0`);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("named no private tmux server");
+      expect(result.stdout).not.toContain("TMUX=/tmp");
+    },
+  );
 });

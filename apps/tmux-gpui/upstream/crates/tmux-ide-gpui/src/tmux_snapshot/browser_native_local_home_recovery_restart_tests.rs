@@ -114,7 +114,7 @@ fn a_retry_waits_for_a_step_in_flight() {
         local.submitted = true;
         local.home_recovery_tick().unwrap();
         assert!(
-            local.sources.test_held(),
+            local.sources.test_held() && local.sources.test_releases() == 0,
             "released beside a step: {session}"
         );
         assert!(
@@ -124,6 +124,10 @@ fn a_retry_waits_for_a_step_in_flight() {
         local.stage = None;
         local.submitted = false;
         local.home_recovery_tick().unwrap();
-        assert!(!local.sources.test_held(), "never released: {session}");
+        assert_eq!(
+            local.sources.test_releases(),
+            1,
+            "never released: {session}"
+        );
     }
 }

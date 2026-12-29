@@ -68,6 +68,17 @@ pub(super) enum Found {
     Unreadable,
 }
 
+/// The guide's page as last drawn.
+#[derive(Default)]
+pub(super) struct GuidePage {
+    /// Where the step's content is scrolled to; the footer stays put.
+    pub scroll: ScrollHandle,
+    /// The keyboard moved: the page scrolls to where it went.
+    pub reveal: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The theme tiles whose name is cut off, which show it in a tooltip.
+    pub cut_names: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<usize>>>,
+}
+
 /// What the app remembers, and the welcome's state for this run.
 #[derive(Default)]
 pub(super) struct State {
@@ -452,7 +463,7 @@ pub(super) const LEDE: &str =
     "Your terminals and coding agents, side by side. They keep running when you close the window.";
 /// Where to find the guide again, until a Help menu exists.
 pub(super) const SKIP_HINT: &str =
-    "You can open this guide again from Commands: Welcome to Tmux IDE…";
+    "You can open this guide again from Commands: Welcome to Tmux IDE.";
 pub(super) const STUCK: &str = "Still stuck? Run tmux-ide doctor in Terminal, or get help.";
 
 fn path() -> Option<PathBuf> {
@@ -698,7 +709,7 @@ impl SnapshotView {
                 .saturating_duration_since(started),
         )
     }
-    /// Commands → "Welcome to Tmux IDE…": opens it whatever first run said,
+    /// Commands → "Welcome to Tmux IDE": opens it whatever first run said,
     /// at its first step.
     pub(super) fn open_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.welcome.decided = true;

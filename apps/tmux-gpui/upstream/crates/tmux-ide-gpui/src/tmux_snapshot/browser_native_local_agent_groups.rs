@@ -23,6 +23,7 @@ impl Gate {
                         match t.source {
                             ObservedTeamSource::Manual => 0,
                             ObservedTeamSource::ClaudeCode => 1,
+                            ObservedTeamSource::Unknown => 2,
                         },
                         t.id.clone(),
                     )

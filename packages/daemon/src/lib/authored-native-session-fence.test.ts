@@ -2,6 +2,7 @@ import type { NativeOperationSessionGuard } from "./native-operation-command.ts"
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
 import { expect, it, vi } from "vitest";
+import type { PaneCommand } from "./pane-tmux.ts";
 import type { OwnerInteractionObservation } from "./owner-interaction-observation.ts";
 import type { AuthoredNativeCommandRequest } from "./workspace-multiplexer-verbs.ts";
 import { createAuthoredNativeCommandRunner } from "./authored-native-command-runner.ts";
@@ -29,15 +30,17 @@ function rig(canDispatch?: () => boolean, sessionGuard?: () => NativeOperationSe
     acknowledgeOwnedOperation: vi.fn(),
     closeOwnedConnection: vi.fn(),
     noteOwnedOperationUncertainty: vi.fn(),
+    cancelUndispatchedOwnedOperation: vi.fn(),
+    abandonUnacknowledgedOwnedOperation: vi.fn(),
   };
-  const runTmux = vi.fn(() => prefix + "terminal\n\n");
+  const runTmux = vi.fn(async (_command: PaneCommand) => prefix + "terminal\n\n");
   const run = createAuthoredNativeCommandRunner({
     canDispatch,
     sessionGuard,
     environmentId: id,
     serverScope: scope,
     observation: () => observer as unknown as OwnerInteractionObservation,
-    runPinnedTmux: runTmux,
+    tmux: { run: runTmux, listPanes: vi.fn() },
   });
   const request: AuthoredNativeCommandRequest = {
     operationId: id,
@@ -90,7 +93,7 @@ it.each([false, true])(
       },
       mutate: async () => {
         expect(fence.active).toBe(true);
-        expect(r.run(r.request)).toBeNull();
+        await expect(r.run(r.request)).resolves.toBeNull();
         expect(r.observer.admitOwnedOperation).not.toHaveBeenCalled();
         expect(r.runTmux).not.toHaveBeenCalled();
         entered();
@@ -99,7 +102,7 @@ it.each([false, true])(
         expect(fence.active).toBe(true);
         const admitted = r.observer.admitOwnedOperation.mock.calls.length,
           dispatched = r.runTmux.mock.calls.length;
-        expect(r.run(r.request)).toBeNull();
+        await expect(r.run(r.request)).resolves.toBeNull();
         expect(r.observer.admitOwnedOperation).toHaveBeenCalledTimes(admitted);
         expect(r.runTmux).toHaveBeenCalledTimes(dispatched);
         if (throws) throw failure;
@@ -113,7 +116,7 @@ it.each([false, true])(
     );
     await enteredPromise;
     expect(fence.active).toBe(false);
-    expect(r.run(r.request)).toEqual({ output: "terminal\n\n" });
+    await expect(r.run(r.request)).resolves.toEqual({ output: "terminal\n\n" });
     expect(r.runTmux).toHaveBeenCalledTimes(1);
     resume();
     const outcome = await settled;
@@ -121,7 +124,7 @@ it.each([false, true])(
       throws ? { value: null, error: failure } : { value: "finished", error: null },
     );
     expect(fence.active).toBe(false);
-    expect(r.run(r.request)).toEqual({ output: "terminal\n\n" });
+    await expect(r.run(r.request)).resolves.toEqual({ output: "terminal\n\n" });
     expect(r.runTmux).toHaveBeenCalledTimes(2);
   },
 );
@@ -138,11 +141,11 @@ it("carries an immutable actual session fence into guarded dispatch only when su
       const captured = fence.snapshot()!;
       expect(Object.isFrozen(captured)).toBe(true);
       expect(captured).toEqual({ id: "$4", created: "567", name: "w" });
-      expect(r.run(r.request)).toBeNull();
+      await expect(r.run(r.request)).resolves.toBeNull();
       expect(r.observer.admitOwnedOperation).not.toHaveBeenCalled();
       r.observer.ownedOperationSessionGuard = true;
-      expect(r.run(r.request)).toEqual({ output: "terminal\n\n" });
-      expect(r.runTmux.mock.calls[0]![0]).toEqual(
+      await expect(r.run(r.request)).resolves.toEqual({ output: "terminal\n\n" });
+      expect(r.runTmux.mock.calls[0]![0].commands[1]).toEqual(
         expect.arrayContaining(["-s", "w", "-S", "$4", "-C", "567"]),
       );
     },

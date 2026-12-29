@@ -90,11 +90,14 @@ impl SnapshotView {
         let (layout, full) = (text.layout().clone(), status.clone());
         div()
             .id("connection-status")
+            .when_some(self.said_of_session(), |text, said| {
+                text.role(Role::Alert).aria_label(said)
+            })
             .debug_selector(|| "tmux-status-viewport".into())
             .flex_1()
             .min_w_0()
-            .px_2()
-            .py_1()
+            .px(px(crate::lattice::GAP))
+            .py(px(crate::lattice::TIGHT))
             .children(super::design::ink_probe(|| "status-text".into()))
             .child(
                 div()

@@ -880,6 +880,54 @@ describe("canonical server intent admission", () => {
       expect(deps.shutdownOlderOwner).not.toHaveBeenCalled();
     },
   );
+  // The first session comes between the two reads.
+  it.each(["daemon", "client"] as const)(
+    "looks again when only the %s still says that there is no server",
+    async (side) => {
+      const deps = dependencies();
+      const none = { version: 1 as const, kind: "unbound-name" as const, digest: "c".repeat(64) };
+      const identity = await deps.identity();
+      const identityProbe = vi.fn().mockResolvedValue(identity);
+      if (side === "daemon")
+        identityProbe.mockResolvedValueOnce({ ...identity, tmuxServerProof: none });
+      const serverProof = vi.fn().mockReturnValue({ version: 1, kind: "live", digest });
+      if (side === "client") serverProof.mockReturnValueOnce(none);
+      const sleep = vi.fn(async () => undefined);
+      await expect(
+        ensureCanonicalDaemon(
+          { entryPath: "/tmp/cli.js", tmuxServerIntent: intent },
+          { ...deps, identity: identityProbe, serverProof, sleep },
+        ),
+      ).resolves.toMatchObject({ source: "existing" });
+      expect(sleep).toHaveBeenCalledTimes(1);
+      expect(deps.spawnOwner).not.toHaveBeenCalled();
+      expect(deps.shutdownOlderOwner).not.toHaveBeenCalled();
+    },
+  );
+  it("refuses another live server that shows up on the second look", async () => {
+    const deps = dependencies({ digest: "b".repeat(64) });
+    const none = { version: 1 as const, kind: "unbound-name" as const, digest: "c".repeat(64) };
+    const serverProof = vi.fn().mockReturnValue({ version: 1, kind: "live", digest });
+    serverProof.mockReturnValueOnce(none);
+    await expect(
+      ensureCanonicalDaemon(
+        { entryPath: "/tmp/cli.js", tmuxServerIntent: intent },
+        { ...deps, serverProof, sleep: async () => undefined },
+      ),
+    ).rejects.toMatchObject({ reason: "tmux-server-mismatch" });
+    expect(deps.shutdownOlderOwner).not.toHaveBeenCalled();
+  });
+  it("does not look again at two different live servers", async () => {
+    const deps = dependencies({ digest: "b".repeat(64) });
+    const sleep = vi.fn(async () => undefined);
+    await expect(
+      ensureCanonicalDaemon(
+        { entryPath: "/tmp/cli.js", tmuxServerIntent: intent },
+        { ...deps, sleep },
+      ),
+    ).rejects.toMatchObject({ reason: "tmux-server-mismatch" });
+    expect(sleep).not.toHaveBeenCalled();
+  });
   it("refuses daemon replacement during a proof retry", async () => {
     const deps = dependencies();
     const identity = await deps.identity();

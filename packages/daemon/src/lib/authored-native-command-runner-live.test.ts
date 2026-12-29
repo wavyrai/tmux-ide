@@ -6,8 +6,9 @@ import { expect, it, vi } from "vitest";
 import type { NativeJournalIdentity, NativeOperationIdentity } from "@tmux-ide/contracts";
 import type { OwnerInteractionObservation } from "./owner-interaction-observation.ts";
 import type { AuthoredNativeCommandRequest } from "./workspace-multiplexer-verbs.ts";
+import { createPaneTmux } from "./pane-tmux.ts";
 import { createAuthoredNativeCommandRunner } from "./authored-native-command-runner.ts";
-import { createPinnedWorkspaceTmuxRunner } from "./workspace-pane-creation.ts";
+import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.ts";
 import { shellEscape } from "./shell.ts";
 
 const binary = process.env.TMUX_IDE_NATIVE_JOURNAL_TEST_BINARY;
@@ -64,9 +65,11 @@ it.skipIf(!binary)(
         ),
         closeOwnedConnection: vi.fn(),
         noteOwnedOperationUncertainty: vi.fn(),
+        cancelUndispatchedOwnedOperation: vi.fn(),
+        abandonUnacknowledgedOwnedOperation: vi.fn(),
       };
       const runTmux = vi.fn(
-        createPinnedWorkspaceTmuxRunner({
+        createPinnedWorkspaceTmuxAsyncRunner({
           executablePath: binary!,
           socketSelector: { kind: "path", path: socket },
         }),
@@ -76,7 +79,7 @@ it.skipIf(!binary)(
         serverScope: scope,
         observation: () => observer as unknown as OwnerInteractionObservation,
         sessionGuard: () => selectedSession,
-        runPinnedTmux: runTmux,
+        tmux: createPaneTmux({ run: runTmux, server: null, session: () => selectedSession }),
       });
       const request: AuthoredNativeCommandRequest = {
         operationId: id,
@@ -102,7 +105,7 @@ it.skipIf(!binary)(
         },
       };
       const expected = native(...request.commands[0]!);
-      expect(runner(request)).toEqual({ output: expected });
+      await expect(runner(request)).resolves.toEqual({ output: expected });
       expect(runTmux).toHaveBeenCalledTimes(1);
       const identity = observer.registerOwnedConnection.mock.calls[0]![0];
       const ack = observer.acknowledgeOwnedOperation.mock.calls[0]![2];
@@ -115,7 +118,7 @@ it.skipIf(!binary)(
       // must preserve its original failure while retaining the private prefix proof.
       runTmux.mockClear();
       observer.acknowledgeOwnedOperation.mockClear();
-      expect(() =>
+      await expect(
         runner({
           ...request,
           expectedKinds: ["send-keys"],
@@ -124,7 +127,7 @@ it.skipIf(!binary)(
             ["send-keys", "-t", "%4294967295", "Enter"],
           ],
         }),
-      ).toThrow();
+      ).rejects.toThrow();
       expect(runTmux).toHaveBeenCalledTimes(1);
       expect(native("save-buffer", "-b", "once", "-")).toBe(";");
       expect(observer.acknowledgeOwnedOperation).toHaveBeenCalledTimes(1);
@@ -135,14 +138,14 @@ it.skipIf(!binary)(
         runTmux.mockClear();
         observer.acknowledgeOwnedOperation.mockClear();
         observer.nativeServerEpoch = mismatch === "epoch" ? randomUUID() : capability.serverEpoch;
-        expect(() =>
+        await expect(
           runner({
             ...request,
             targetBirthId: mismatch === "birth" ? String(BigInt(birth!) + 1n) : birth!,
             commands: [["set-buffer", "-b", "must-not-exist", "--", "guarded-body"]],
             expectedKinds: ["send-keys"],
           }),
-        ).toThrow();
+        ).rejects.toThrow();
         expect(runTmux).toHaveBeenCalledTimes(1);
         expect(observer.acknowledgeOwnedOperation).not.toHaveBeenCalled();
         expect(() => native("save-buffer", "-b", "must-not-exist", "-")).toThrow();
@@ -156,11 +159,11 @@ it.skipIf(!binary)(
         .trimEnd()
         .split("\t");
       selectedSession = { id: sessionId!, created: created!, name: name! };
-      expect(runner(request)).toEqual({ output: expected });
+      await expect(runner(request)).resolves.toEqual({ output: expected });
       runTmux.mockClear();
       observer.acknowledgeOwnedOperation.mockClear();
       selectedSession = { ...selectedSession, created: "0" };
-      expect(() => runner(request)).toThrow();
+      await expect(runner(request)).rejects.toThrow();
       expect(runTmux).toHaveBeenCalledOnce();
       expect(observer.acknowledgeOwnedOperation).not.toHaveBeenCalled();
     } finally {

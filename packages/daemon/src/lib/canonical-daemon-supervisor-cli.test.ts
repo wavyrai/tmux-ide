@@ -39,35 +39,43 @@ function cli(args: string[]) {
     },
   );
 }
-it("service status is read-only and service mutations require complete arguments", () => {
+// Each start of the command loads all of it from source, up to a second on a
+// busy machine: one or two starts per test.
+it("service status is read-only", () => {
   const status = cli(["daemon", "service", "status"]);
   expect(status.status).toBe(0);
   expect(JSON.parse(status.stdout)).toEqual({ status: "not-installed" });
   expect(existsSync(join(root, "service.json"))).toBe(false);
   expect(existsSync(join(root, "daemon.json"))).toBe(false);
-  for (const args of [
-    ["daemon", "service", "install"],
-    ["daemon", "service", "remove"],
-    ["daemon", "service", "restart", "extra"],
-    ["daemon", "service", "unknown"],
-  ]) {
-    expect(cli(args).status).toBe(2);
-    expect(existsSync(join(root, "daemon.json"))).toBe(false);
-  }
 });
-it("explicit reserve is idempotent and release requires confirmation and exact ID", () => {
+it.each([[["install"]], [["remove"]], [["restart", "extra"]], [["unknown"]]])(
+  "service mutations require complete arguments: %j",
+  (args) => {
+    expect(cli(["daemon", "service", ...args]).status).toBe(2);
+    expect(existsSync(join(root, "daemon.json"))).toBe(false);
+  },
+);
+it("explicit reserve is idempotent", () => {
   expect(cli(["daemon", "reserve-supervisor", "fixture"]).status).toBe(0);
   const path = join(root, "daemon.json"),
     before = readFileSync(path, "utf8");
   expect(cli(["daemon", "reserve-supervisor", "fixture"]).status).toBe(0);
   expect(readFileSync(path, "utf8")).toBe(before);
-  for (const args of [
-    ["daemon", "release-supervisor", "fixture"],
-    ["daemon", "release-supervisor", "wrong", "--yes"],
-  ]) {
-    expect(cli(args).status).not.toBe(0);
+});
+it.each([[["fixture"]], [["wrong", "--yes"]]])(
+  "release requires confirmation and exact ID: %j",
+  (args) => {
+    expect(cli(["daemon", "reserve-supervisor", "fixture"]).status).toBe(0);
+    const path = join(root, "daemon.json"),
+      before = readFileSync(path, "utf8");
+    expect(cli(["daemon", "release-supervisor", ...args]).status).not.toBe(0);
     expect(readFileSync(path, "utf8")).toBe(before);
-  }
+  },
+);
+it("a confirmed release with the exact ID removes the reservation", () => {
+  expect(cli(["daemon", "reserve-supervisor", "fixture"]).status).toBe(0);
+  const path = join(root, "daemon.json");
+  expect(existsSync(path)).toBe(true);
   const release = cli(["daemon", "release-supervisor", "fixture", "--yes"]);
   expect(release.status).toBe(0);
   expect(JSON.parse(release.stdout)).toEqual({

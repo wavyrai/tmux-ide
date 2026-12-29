@@ -1,15 +1,13 @@
-//! #925: a chat pane, and a reader, rest on their card's fill like a
-//! terminal, and the fill moves without drawing rows or the chat on a
-//! terminal frame. In the window of [`super`]'s tests, with its fake lane.
+//! #925: a chat pane, and a reader, have the terminals' own background, one
+//! shade for every pane (#1028), and no row or chat is drawn on a terminal
+//! frame. In the window of [`super`]'s tests, with its fake lane.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
 
-/// #925: the chat's background is its card's, as the terminal's card layer
-/// paints it: the focused fill while its pane is selected, the resting fill
-/// when the terminal beside it is. Moving the focus draws the chat pane
-/// again, but none of its rows.
+/// The chat's background is the page's, selected or not (#1028). Moving the
+/// focus draws none of its rows.
 #[gpui::test]
-fn the_chat_background_follows_the_pane_focus_like_a_terminal(cx: &mut TestAppContext) {
+fn the_chat_background_is_the_pages_whichever_pane_is_selected(cx: &mut TestAppContext) {
     let mut open = open(cx, true);
     live(&mut open);
     // A waiting permission: its card's body shows the pane's background.
@@ -20,13 +18,7 @@ fn the_chat_background_follows_the_pane_focus_like_a_terminal(cx: &mut TestAppCo
     tick(&open.view, open.cx);
     draw(open.cx);
     let Open { view, cx, .. } = open;
-    let fills = view.read_with(cx, |view, _| {
-        crate::tmux_snapshot::pane_cards::render::CardFills::of(&view.theme())
-    });
-    assert_ne!(
-        fills.focused, fills.rest,
-        "the default theme has a resting fill"
-    );
+    let page = view.read_with(cx, |view, _| rgb(view.theme().background).into());
     let chat = pane(&view, cx);
     let fill = |cx: &mut VisualTestContext| cx.update(|_, cx| chat.read(cx).fill());
     let rows = |cx: &mut VisualTestContext| -> Vec<usize> {
@@ -35,53 +27,25 @@ fn the_chat_background_follows_the_pane_focus_like_a_terminal(cx: &mut TestAppCo
             rows.iter().map(|row| row.read(cx).renders).collect()
         })
     };
-    // pane-a, the chat, is selected: the focused fill, as the terminal's
-    // card would have.
-    assert_eq!(fill(cx), Some(fills.focused));
-    let terminal_fill = |pane: &str, cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, _| {
-            pane_panel::card_fill(pane, &view.browser_state, &view.theme())
-        })
-    };
-    assert_eq!(terminal_fill("pane-a", cx), fills.focused);
-    for (selected, chat_fill) in [("pane-b", fills.rest), ("pane-a", fills.focused)] {
-        let (before, pane_before) = (rows(cx), cx.update(|_, cx| chat.read(cx).renders));
+    assert_eq!(fill(cx), Some(page));
+    for selected in ["pane-b", "pane-a"] {
+        let before = rows(cx);
         view.update(cx, |view, cx| {
             view.browser_state.selected_pane = Some(selected.into());
             cx.notify();
         });
         draw(cx);
-        assert_eq!(fill(cx), Some(chat_fill), "{selected} selected");
+        assert_eq!(fill(cx), Some(page), "{selected} selected");
         let painted = cx.update(|_, cx| chat.read(cx).painted);
         assert_eq!(
             painted,
-            Some(chat_fill),
+            Some(page),
             "{selected} selected: the painted background"
-        );
-        assert_eq!(
-            terminal_fill("pane-a", cx),
-            chat_fill,
-            "{selected} selected"
         );
         // The permission card's body (review item 1).
         let body = crate::chat_kit::permission::BODY_FILL.with(std::cell::Cell::get);
-        assert_eq!(
-            body,
-            Some(chat_fill),
-            "{selected} selected: the card's body"
-        );
-        // The fill the terminal's card layer itself painted for pane-a (N1).
-        let card = crate::tmux_snapshot::pane_cards::render::painted::fills()
-            .into_iter()
-            .find(|(pane, _)| pane == "pane-a")
-            .map(|(_, fill)| fill);
-        assert_eq!(card, Some(chat_fill), "{selected} selected: the card layer");
+        assert_eq!(body, Some(page), "{selected} selected: the card's body");
         assert_eq!(rows(cx), before, "a row drew for the focus change");
-        let drawn = cx.update(|_, cx| chat.read(cx).renders) - pane_before;
-        assert_eq!(
-            drawn, 1,
-            "the chat pane drew {drawn} times for the focus change"
-        );
     }
 }
 
@@ -107,11 +71,9 @@ fn terminal_frames_do_not_draw_the_chat(cx: &mut TestAppContext) {
 }
 
 /// #925 for the reader (review item 2): the reader paints no background of
-/// its own, so its panel's shell is its background. It rests while another
-/// pane is selected and takes the focused fill when selected, as the card
-/// layer paints that pane.
+/// its own, so its panel's shell is its background, the page's shade.
 #[gpui::test]
-fn a_reader_rests_on_its_card_fill(cx: &mut TestAppContext) {
+fn a_reader_has_the_pages_shade(cx: &mut TestAppContext) {
     let Open { view, cx, .. } = open(cx, false);
     view.update(cx, |view, cx| {
         view.browser_state
@@ -131,21 +93,37 @@ fn a_reader_rests_on_its_card_fill(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx);
-    let fills = view.read_with(cx, |view, _| {
-        crate::tmux_snapshot::pane_cards::render::CardFills::of(&view.theme())
-    });
-    for (selected, fill) in [("pane-a", fills.rest), ("pane-b", fills.focused)] {
+    let page = view.read_with(cx, |view, _| rgb(view.theme().background).into());
+    for selected in ["pane-a", "pane-b"] {
         view.update(cx, |view, cx| {
             view.browser_state.selected_pane = Some(selected.into());
             cx.notify();
         });
         draw(cx);
         let shell = pane_panel::SHELL_FILLS.with(|fills| fills.borrow().get("pane-b").copied());
-        assert_eq!(shell, Some(fill), "{selected} selected: the reader's shell");
-        let card = crate::tmux_snapshot::pane_cards::render::painted::fills()
-            .into_iter()
-            .find(|(pane, _)| pane == "pane-b")
-            .map(|(_, fill)| fill);
-        assert_eq!(card, Some(fill), "{selected} selected: the card layer");
+        assert_eq!(shell, Some(page), "{selected} selected: the reader's shell");
+    }
+}
+
+/// Text for the last item alone goes to its row; with word that the history
+/// isn't saved in the same change, the pane gets both.
+#[gpui::test]
+fn an_unsaved_history_shows_also_when_it_comes_with_more_text(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    for (text, problem) in [("Hello", true), ("Hello wor", false)] {
+        open.lane.edit(|chat| {
+            chat.items[1] = said(2, 2, text);
+            chat.saving = problem.then_some(SavingProblem::DiskFull);
+        });
+        tick(&open.view, open.cx);
+        draw(open.cx);
+        let line = open.cx.debug_bounds("chat-unsaved").is_some();
+        assert_eq!(line, problem, "{text}");
+        let vm = pane(&open.view, open.cx);
+        let vm = open.cx.update(|_, cx| vm.read(cx).view_model().clone());
+        assert!(
+            matches!(vm.items.last(), Some(Item::Assistant { markdown, .. }) if markdown == text)
+        );
     }
 }

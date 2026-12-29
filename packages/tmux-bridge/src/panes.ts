@@ -1,6 +1,5 @@
-import { literalArgument } from "./literal-argument.ts";
 import { runTmux } from "./runner.ts";
-import { exactTarget } from "./session-target.ts";
+import { exactTarget, type SessionName } from "./session-target.ts";
 
 export interface TmuxPaneInfo {
   index: number;
@@ -10,7 +9,7 @@ export interface TmuxPaneInfo {
   active: boolean;
 }
 
-export function listPanes(session: string): TmuxPaneInfo[] {
+export function listPanes(session: SessionName): TmuxPaneInfo[] {
   const raw = (
     runTmux(
       [
@@ -65,7 +64,7 @@ export function splitPane(
 }
 
 export function sendLiteral(targetPane: string, text: string): void {
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", literalArgument(text)], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text], { stdio: "inherit" });
   runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
 }
 
@@ -80,7 +79,7 @@ export interface SendKeysOptions {
  */
 export function sendKeys(targetPane: string, text: string, options: SendKeysOptions = {}): void {
   const { enter = true } = options;
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", literalArgument(text)], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text], { stdio: "inherit" });
   if (enter) {
     runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
   }

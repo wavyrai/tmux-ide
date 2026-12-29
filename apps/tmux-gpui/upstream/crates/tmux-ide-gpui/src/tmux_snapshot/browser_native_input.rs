@@ -369,7 +369,12 @@ impl InputOwner {
         let result = (|| {
             let target = controller.selectable(pane).ok_or(Error::Scope)?;
             let source = controller.selected().to_owned();
-            let lifetime = presentation.resolve(&source, None).ok_or(Error::Scope)?;
+            // The stream's own record, not the targets for typing: a pane that is
+            // scrolled up has none, and can still be left.
+            let lifetime = controller
+                .selectable(&source)
+                .filter(|_| controller.input_ready())
+                .ok_or(Error::Scope)?;
             self.queued_selection = Some(SelectionNotice {
                 pane: pane.into(),
                 request,

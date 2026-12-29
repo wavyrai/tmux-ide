@@ -1,7 +1,10 @@
 //! The drag in the window: the press on a header, the pointer while the
 //! button is held, the layers that show it, the result and Cmd-Z.
 use super::*;
-use crate::tmux_snapshot::{browser_ui::Selection, design, pane_actions::Target};
+use crate::{
+    tmux_snapshot::{design, pane_actions::Target},
+    typography::{self, Typeset as _},
+};
 
 impl SnapshotView {
     /// What rules a drag out: at the press, and on every draw while one
@@ -19,7 +22,7 @@ impl SnapshotView {
             reconnecting: s.reconnect_attempt.is_some(),
             dialog: self.picker.is_some()
                 || self.pane_actions.is_some()
-                || self.new_session.is_some()
+                || self.session_edit.is_some()
                 || self.browser_address.is_some(),
             pending: (!dragging && Target::capture(s).is_none())
                 || self.divider.is_some()
@@ -44,7 +47,7 @@ impl SnapshotView {
             .collect()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "visual-capture"))]
     pub(in crate::tmux_snapshot) fn pane_move_cards_for_test(
         &self,
     ) -> Vec<(String, Bounds<Pixels>)> {
@@ -101,7 +104,7 @@ impl SnapshotView {
         }
     }
 
-    fn pane_move_pointer(
+    pub(in crate::tmux_snapshot) fn pane_move_pointer(
         &mut self,
         at: Point<Pixels>,
         window: &mut Window,
@@ -125,7 +128,7 @@ impl SnapshotView {
                 && self.browser_state.selected_pane.as_ref() != Some(&source)
             {
                 let before = self.browser_state.selected_pane.clone();
-                self.select(Selection::Pane(source), window, cx);
+                self.select_unasked(source, window, cx);
                 // The selection is a new request on the same session; the
                 // drag goes on under it.
                 if let Some(gesture) = self.pointer.moving.gesture.as_mut() {
@@ -331,7 +334,7 @@ impl SnapshotView {
             moving.cancel(now);
         }
         if moving.relayout(&self.browser_state.regions, now) {
-            self.pane_move_toast("A pane closed, so the drag was cancelled.", false, cx);
+            self.pane_move_toast("A pane closed, so the drag was canceled.", false, cx);
         }
         let pending = self
             .pointer
@@ -369,7 +372,7 @@ impl SnapshotView {
             && self.browser_state.panes.iter().any(|p| p.id == before)
             && self.browser_state.selected_pane.as_ref() != Some(&before)
         {
-            self.select(Selection::Pane(before), window, cx);
+            self.select_unasked(before, window, cx);
         }
         if self
             .pointer
@@ -498,11 +501,21 @@ fn placed(bounds: Bounds<Pixels>) -> Div {
         .top(bounds.origin.y)
         .w(bounds.size.width)
         .h(bounds.size.height)
-        .rounded(px(bezel_theme::Theme::panel_radius()))
 }
 
+/// Bezel's `ghost_label`, whose words can't be given one of our styles.
 fn chip(text: String, palette: &bezel_theme::Theme) -> AnyElement {
-    bezel_ui::drag::ghost_label(text, palette).into_any_element()
+    use bezel_ui::drag::Carried as _;
+    div()
+        .rounded(px(bezel_theme::Theme::control_radius()))
+        .px(px(crate::lattice::GAP))
+        .py(px(crate::lattice::TIGHT))
+        .typeset(typography::SMALL)
+        .text_color(palette.text)
+        .truncate()
+        .child(text)
+        .ghost(palette)
+        .into_any_element()
 }
 
 /// The source in place: faded, with a dashed outline.
@@ -567,9 +580,9 @@ fn carried_card(
         .debug_selector(|| "pane-move-carried".into())
         .flex()
         .items_center()
-        .gap_2()
-        .px_2()
-        .py_1()
+        .gap(px(crate::lattice::GAP))
+        .px(px(crate::lattice::GAP))
+        .py(px(crate::lattice::TIGHT))
         .rounded(px(bezel_theme::Theme::control_radius()))
         .text_color(palette.text)
         .child(
@@ -615,14 +628,27 @@ fn toast_card(toast: &Toast, palette: &bezel_theme::Theme) -> AnyElement {
                     .aria_label(text.clone())
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
+                    .gap(px(crate::lattice::INSET))
+                    .px(px(crate::lattice::INSET))
+                    .py(px(crate::lattice::GAP))
                     .rounded(px(bezel_theme::Theme::control_radius()))
                     .text_color(palette.text)
                     .child(text)
                     .when(toast.undo, |t| {
-                        t.child(div().text_color(palette.text_muted).child("Undo ⌘Z"))
+                        t.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(crate::lattice::SNUG))
+                                .text_color(palette.text_muted)
+                                .child("Undo")
+                                .child(
+                                    design::key(palette, crate::tmux_snapshot::kbd::UNDO)
+                                        .text_color(palette.text_muted)
+                                        .children(design::ink_probe(|| "pane-move-undo-key".into()))
+                                        .debug_selector(|| "pane-move-undo-key".into()),
+                                ),
+                        )
                     })
                     .ghost(palette),
             ),

@@ -16,6 +16,7 @@ import {
   type WorkspaceChangesCatalogEnvelopeV1,
   type WorkspaceFilesCatalogEnvelopeV1,
   type WorkspaceMissionsEnvelopeV1,
+  readIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 import {
   createPushResourceSession,
@@ -488,7 +489,7 @@ export function createTuiToolResourceAdapter(
               failClosed("Daemon event frame was malformed.");
               return;
             }
-            const parsed = DaemonEventServerFrameSchemaZ.safeParse(raw);
+            const parsed = readIgnoringLaterFields(DaemonEventServerFrameSchemaZ, raw);
             if (!parsed.success) {
               failClosed("Daemon event frame failed validation.");
               return;

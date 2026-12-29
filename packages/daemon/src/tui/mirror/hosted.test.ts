@@ -168,7 +168,7 @@ describe("tmux argv builders", () => {
       "if-shell",
       "-F",
       `#{==:#{session_name},${APP_HOST_SESSION}}`,
-      "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'",
+      "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'",
       `send-keys ${HOSTED_PUT_AWAY_KEY}`,
     ]);
   });
@@ -183,9 +183,17 @@ describe("tmux argv builders", () => {
     );
     expect(
       hostedPutAwayBindingState(
-        `bind-key  -T root C-q  if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'" "send-keys C-q"\n`,
+        `bind-key  -T root C-q  if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'" "send-keys C-q"\n`,
       ),
     ).toBe("owned");
+  });
+
+  it("recognizes the binding of an older release, to replace it", () => {
+    expect(
+      hostedPutAwayBindingState(
+        `bind-key  -T root C-q  if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'" "send-keys C-q"\n`,
+      ),
+    ).toBe("outdated");
   });
 
   it("fails closed for user, duplicate, and malformed Ctrl-Q bindings", () => {
@@ -199,10 +207,44 @@ describe("tmux argv builders", () => {
     ).toBe("conflict");
     expect(
       hostedPutAwayBindingState(
-        `bind-key -T root C-q if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'" "send-keys C-q ; display-message augmented"\n`,
+        `bind-key -T root C-q if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'" "send-keys C-q ; display-message augmented"\n`,
       ),
     ).toBe("conflict");
     expect(hostedPutAwayBindingState("\0")).toBe("conflict");
+  });
+
+  // Copied from `list-keys -T root` of tmux 3.7c and 3.8a, which print the same.
+  // Neither prints the note of `bind-key -N`.
+  const OURS = `if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'" "send-keys C-q"`;
+  it.each([
+    ["plain, or with a note", "bind-key  -T root C-q                       "],
+    ["-r, or -r with a note", "bind-key -r -T root C-q                       "],
+    ["plain, while another key repeats", "bind-key    -T root C-q                       "],
+  ])("sees a person's Ctrl-Q binding as tmux 3.7c and 3.8a list it: %s", (_, listed) => {
+    const others = "bind-key -r -T root F5                        next-window\n";
+    expect(hostedPutAwayBindingState(`${others}${listed}display-message mine\n`)).toBe("conflict");
+    // Ours has no -r, so the same command with it is a person's.
+    expect(hostedPutAwayBindingState(`${others}${listed}${OURS}\n`)).toBe(
+      listed.includes("-r") ? "conflict" : "owned",
+    );
+  });
+
+  // No measured tmux lists these; a later one could.
+  it.each(['-N "my \\"own\\" -T note"', "-N 'my note'", "-N note", '-r -N "my note"', "-x"])(
+    "takes a Ctrl-Q binding listed with %s for a person's",
+    (flags) => {
+      expect(hostedPutAwayBindingState(`bind-key ${flags} -T root C-q ${OURS}\n`)).toBe("conflict");
+    },
+  );
+
+  it("doesn't take another key or table for Ctrl-Q", () => {
+    for (const line of [
+      "bind-key -r -T prefix C-q display-message mine",
+      "bind-key -r -T root C-S-q display-message mine",
+      "bind-key -r -T root F5 bind-key -T root C-q display-message mine",
+      'bind-key -N "-T root C-q x" -T root F5 next-window',
+    ])
+      expect(hostedPutAwayBindingState(`${line}\n`), line).toBe("absent");
   });
 });
 

@@ -1,5 +1,6 @@
 //! Native chrome primitives. Terminal geometry and routing stay with their owners.
 use crate::config::Theme;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::{ControlSize, Sizing};
 use bezel_ui::widgets::Buttons;
 use gpui::{prelude::*, *};
@@ -16,8 +17,8 @@ pub(super) fn separator(theme: &Theme) -> Hsla {
     }
 }
 
-pub(super) const CONTROL_HEIGHT: f32 = 32.;
-const CONTENT_GAP: f32 = 6.;
+pub(super) const CONTROL_HEIGHT: f32 = crate::lattice::size::BUTTON;
+const CONTENT_GAP: f32 = crate::lattice::SNUG;
 
 #[cfg(test)]
 #[path = "controls_tests.rs"]
@@ -28,10 +29,7 @@ pub(super) enum Icon {
     Copy,
     Sidebar,
     Plus,
-    Trash,
-    Close,
     Home,
-    Terminal,
     Sessions,
     Machines,
     Theme,
@@ -44,12 +42,9 @@ impl Icon {
     fn path(self) -> &'static str {
         match self {
             Self::Copy => "icons/copy.svg",
-            Self::Trash => "icons/trash.svg",
-            Self::Close => "icons/close.svg",
             Self::Sidebar => "icons/panel-left.svg",
             Self::Plus => "icons/plus.svg",
             Self::Home => "icons/tmux-home.svg",
-            Self::Terminal => "icons/terminal.svg",
             Self::Sessions => "icons/sessions.svg",
             Self::Machines => "icons/devices.svg",
             Self::Theme => "icons/theme.svg",
@@ -113,10 +108,27 @@ pub(super) fn action_button_on(
     style: ButtonStyle,
     bezel: &bezel_theme::Theme,
 ) -> Stateful<Div> {
+    worded_button(id, label.map(Into::into), hint.into(), icon, style, bezel)
+}
+
+/// [`action_button_on`] with words made at run time, such as a machine's name.
+pub(super) fn worded_button(
+    id: &'static str,
+    label: Option<SharedString>,
+    hint: SharedString,
+    icon: Icon,
+    style: ButtonStyle,
+    bezel: &bezel_theme::Theme,
+) -> Stateful<Div> {
     use bezel_ui::widgets::ButtonStyle as BezelStyle;
     let asset = bezel_ui::icons::Icon::asset(icon.path());
     let base = match style {
-        ButtonStyle::Primary => bezel.icon_button(asset, BezelStyle::Prominent, None).id(id),
+        ButtonStyle::Primary => {
+            // Bezel fills its prominent button with the text's colour.
+            let mut main = bezel.clone();
+            main.text = bezel.solid;
+            main.icon_button(asset, BezelStyle::Prominent, None).id(id)
+        }
         ButtonStyle::Destructive => bezel
             .icon_button(asset, BezelStyle::Destructive, None)
             .id(id),
@@ -139,15 +151,103 @@ pub(super) fn action_button_on(
                 })),
         ),
     };
+    framed(base, id, label, hint, style).children(super::design::text_probe(
+        move || format!("control-glyph-{id}"),
+        icon.path(),
+    ))
+}
+
+/// [`worded_button`] after its click, until the answer: it says `waiting` in
+/// the same place and at the same width, so nothing beside it moves.
+pub(super) fn waiting_button(
+    id: &'static str,
+    label: SharedString,
+    waiting: &'static str,
+    icon: Icon,
+    style: ButtonStyle,
+    bezel: &bezel_theme::Theme,
+) -> Stateful<Div> {
+    let main = matches!(style, ButtonStyle::Primary);
+    let size = worded_button(
+        "waiting-size",
+        Some(label),
+        waiting.into(),
+        icon,
+        style,
+        bezel,
+    );
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .role(Role::Button)
+        .aria_label(waiting)
+        .child(size.invisible())
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(crate::lattice::size::PILL))
+                .typeset(typography::LABEL.medium())
+                .text_color(bezel.text_muted)
+                .when(main, |over| over.bg(bezel.solid).text_color(bezel.on_solid))
+                .child(waiting),
+        )
+}
+
+/// A dialog's button: its words and no icon (#1028).
+pub(super) fn text_button(
+    id: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    style: ButtonStyle,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let bezel = super::design::palette(theme);
+    // Bezel's own fills; its button would add the label a second time.
+    let solid = |fill: Hsla, ink: Hsla| {
+        div()
+            .id(id)
+            .bg(fill)
+            .text_color(ink)
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.9))
+    };
+    let base = match style {
+        ButtonStyle::Primary => solid(bezel.solid, bezel.on_solid),
+        ButtonStyle::Destructive => solid(bezel.danger_strong, white()),
+        _ => bezel.ghost(id),
+    };
+    framed(base, id, Some(label.into()), hint.into(), style)
+}
+
+/// The size, corners, label and tooltip every button shares.
+fn framed(
+    base: Stateful<Div>,
+    id: &'static str,
+    label: Option<SharedString>,
+    hint: SharedString,
+    style: ButtonStyle,
+) -> Stateful<Div> {
+    let height = if label.is_some() {
+        CONTROL_HEIGHT
+    } else {
+        crate::lattice::size::ICON_BUTTON
+    };
     base.control_size(ControlSize::Regular)
+        .typeset(typography::LABEL.medium())
         .role(Role::Button)
         .border_1()
         .border_color(transparent_black())
         .accessibility_id(id)
-        .aria_label(label.unwrap_or(hint))
+        .aria_label(label.clone().unwrap_or_else(|| hint.clone()))
         .debug_selector(move || id.to_owned())
-        .h(px(CONTROL_HEIGHT))
-        .min_w(px(CONTROL_HEIGHT))
+        .h(px(height))
+        .min_w(px(height))
+        .rounded(px(crate::lattice::size::PILL))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -155,9 +255,9 @@ pub(super) fn action_button_on(
         .gap(px(CONTENT_GAP))
         .map(|control| {
             if label.is_some() {
-                control.w_auto().px(px(10.))
+                control.w_auto().px(px(crate::lattice::INSET))
             } else {
-                control.w(px(CONTROL_HEIGHT)).px_0()
+                control.w(px(height)).px_0()
             }
         })
         .when(matches!(style, ButtonStyle::Unavailable), |control| {
@@ -170,5 +270,24 @@ pub(super) fn action_button_on(
                 .child(label)
                 .children(super::design::ink_probe(move || format!("control-{id}")))
         }))
-        .tooltip(move |_, cx| super::glass_ink::tooltip(hint, None, cx))
+        .tooltip(move |_, cx| {
+            let (words, key) = split_key(&hint);
+            let (words, key) = (words.to_owned(), key.map(|key| key.to_owned().into()));
+            super::glass_ink::tooltip(words, key, cx)
+        })
+}
+
+/// "Home · F1" as a tooltip shows it, the key apart from the words. A screen
+/// reader gets both as they are written.
+fn split_key(hint: &str) -> (&str, Option<&str>) {
+    match hint.rsplit_once(" · ") {
+        Some((words, key))
+            if key
+                .strip_prefix('F')
+                .is_some_and(|n| n.parse::<u8>().is_ok()) =>
+        {
+            (words, Some(key))
+        }
+        _ => (hint, None),
+    }
 }

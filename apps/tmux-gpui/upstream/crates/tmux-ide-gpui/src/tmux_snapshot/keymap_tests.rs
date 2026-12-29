@@ -1,5 +1,5 @@
 //! The key table is the one the window answers: the menus, the hand-matched
-//! key paths, the keyboard hints and Keyboard shortcuts… all agree with it.
+//! key paths, the keyboard hints and Keyboard shortcuts all agree with it.
 #![allow(clippy::unwrap_used)]
 use super::*;
 use crate::tmux_snapshot::{menu_bar, pane_shortcuts::Shortcut};
@@ -94,7 +94,7 @@ fn the_keyboard_hints_read_the_table() {
     assert_eq!(symbols("cmd-k"), "⌘K");
 }
 
-/// Keyboard shortcuts… lists every key the guide teaches, spelled as it
+/// Keyboard shortcuts lists every key the guide teaches, spelled as it
 /// spells the rest.
 #[test]
 fn keyboard_shortcuts_lists_every_key_the_guide_teaches() {

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { computeSizes, toSplitPercents } from "./sizes.ts";
 
 describe("computeSizes", () => {

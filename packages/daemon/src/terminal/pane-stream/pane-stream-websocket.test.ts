@@ -1,3 +1,4 @@
+import { DeviceAccess, type DeviceGrant } from "../../command-center/device-access.ts";
 import * as compression from "../graphics/compress-chunk.ts";
 import { NativeSurfaceProviderRegistry } from "../graphics/native-surface-provider.ts";
 import { LocalImageOwner } from "../graphics/local-image-owner.ts";
@@ -13,6 +14,7 @@ import {
   decodeTerminalGraphicsBinary,
   decodeTerminalGraphicsCompressed,
   decodeTerminalDeliveryBinaryChunk,
+  PaneStreamSemanticIntentAckFrameSchemaZ,
   PANE_STREAM_PROTOCOL_VERSION,
   PANE_STREAM_READER_CAPABILITY_VERSION,
   PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
@@ -46,8 +48,14 @@ import {
   daemonToClientOneWayBounds,
   type PaneStreamClockCalibration,
 } from "@tmux-ide/daemon-client/pane-stream-clock-calibration";
-import { WorkspaceMultiplexerError } from "../../lib/workspace-multiplexer-verbs.ts";
-import { SessionRuntimeIntentError } from "../session-runtime/semantic-mutation-executor.ts";
+import {
+  WorkspaceMultiplexerError,
+  type WorkspaceMultiplexerErrorCode,
+} from "../../lib/workspace-multiplexer-verbs.ts";
+import {
+  SessionRuntimeIntentError,
+  type SessionRuntimeIntentOutcome,
+} from "../session-runtime/semantic-mutation-executor.ts";
 import { registerTerminalDeliveryObservationOrdinal } from "../session-runtime/terminal-delivery-observation-identity.ts";
 import {
   SessionRuntimeControllerLeaseError,
@@ -498,6 +506,10 @@ function harness(
     diagnosticAfterFrameParse?: () => void;
     explicitAuthorityReplay?: boolean;
     ownershipWaitMs?: number;
+    /** What the session runtime does with a presence frame. */
+    onPresence?: () => void;
+    /** Receives what the daemon calls when it drops the session. */
+    onSessionDropped?: (drop: (cause: "renamed" | "gone") => void) => void;
   } = {},
 ) {
   const mirror = new FakeMirror(options.panes ?? ["pane.editor", "pane.shell"]);
@@ -597,7 +609,12 @@ function harness(
         deliveryRequestId: descriptor.requestId,
         authoritySnapshot,
         activateLegacyAuthority,
+        onSessionDropped: (drop) => {
+          options.onSessionDropped?.(drop);
+          return () => undefined;
+        },
         updatePresence: () => {
+          options.onPresence?.();
           authorityRevision += 1;
           return authoritySnapshot();
         },
@@ -690,6 +707,7 @@ async function connect(
     diagnosticCapabilities?: readonly ("causal-cell-v1" | "clock-bounds-v1")[];
     semanticWindowId?: string;
     retryAskedByPerson?: boolean;
+    device?: DeviceGrant;
     manyPane?: {
       visible?: string[];
       warm: string[];
@@ -729,12 +747,14 @@ async function connect(
       sessionName: SESSION,
       rendererOrigin: ORIGIN,
       hostClientId: options.hostClientId ?? `test-host:${requestId}`,
+      ...(options.device && { device: options.device }),
     },
   );
   const decision = h.coordinator.reserveUpgrade({
     path: PANE_STREAM_REDEEM_PATH,
     protocols: [PANE_STREAM_WEBSOCKET_SUBPROTOCOL],
     origin: ORIGIN,
+    ...(options.device && { device: options.device }),
   });
   if (!decision.accepted) throw new Error(`upgrade rejected: ${decision.code}`);
   const socket = new FakeSocket();
@@ -2306,6 +2326,7 @@ describe("PaneStreamAdmissionCoordinator", () => {
     });
     expect(socket.closed).toBeNull();
 
+    const unverifiedLog = vi.spyOn(logger, "info").mockImplementation(() => {});
     h.submitIntent.mockRejectedValueOnce(
       new SessionRuntimeIntentError("rejected", "internal detail", {
         cause: new WorkspaceMultiplexerError("mutation_unverified"),
@@ -2326,10 +2347,131 @@ describe("PaneStreamAdmissionCoordinator", () => {
     expect(socket.framesOfType("semantic-intent-ack")[4]).toMatchObject({
       outcome: {
         status: "rejected",
-        code: "mutation_unverified",
+        code: "intent-timed-out",
         message: "Mutation outcome is uncertain; do not retry with a new operation ID.",
       },
     });
+    expect(unverifiedLog.mock.calls.filter(([, message]) => message === "intent rejected")).toEqual(
+      [
+        [
+          "pane-stream",
+          "intent rejected",
+          expect.objectContaining({ code: "intent-timed-out", reason: "mutation_unverified" }),
+        ],
+      ],
+    );
+    unverifiedLog.mockRestore();
+
+    // A selection that is known not to have worked keeps its own code.
+    for (const [index, reason] of [
+      "pane_identity_changed_before_select",
+      "pane_not_active",
+    ].entries()) {
+      h.submitIntent.mockRejectedValueOnce(
+        new SessionRuntimeIntentError("rejected", "", {
+          cause: new WorkspaceMultiplexerError("mutation_unverified", { reason }),
+        }),
+      );
+      socket.message({
+        type: "semantic-intent",
+        operationId: `00000000-0000-4000-8000-00000000007${index}`,
+        intent: {
+          verb: "workspace.pane.select",
+          workspaceName: "workspace.alpha",
+          semanticPaneId: "pane.editor",
+        },
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("semantic-intent-ack")).toHaveLength(6 + index),
+      );
+      expect(socket.framesOfType("semantic-intent-ack")[5 + index]).toMatchObject({
+        outcome: { status: "rejected", code: reason },
+      });
+    }
+
+    // A code that apps don't know goes out as one that they do.
+    h.submitIntent.mockRejectedValueOnce(new WorkspaceMultiplexerError("mutation_failed"));
+    socket.message({
+      type: "semantic-intent",
+      operationId: "00000000-0000-4000-8000-000000000072",
+      intent: {
+        verb: "workspace.pane.select",
+        workspaceName: "workspace.alpha",
+        semanticPaneId: "pane.editor",
+      },
+    });
+    await vi.waitFor(() => expect(socket.framesOfType("semantic-intent-ack")).toHaveLength(8));
+    expect(socket.framesOfType("semantic-intent-ack")[7]).toMatchObject({
+      outcome: { status: "rejected", code: "stream-unavailable" },
+    });
+
+    // Apps close the whole connection on an answer that the contract doesn't allow.
+    for (const frame of socket.framesOfType("semantic-intent-ack"))
+      expect(PaneStreamServerFrameSchemaZ.safeParse(frame).error).toBeUndefined();
+
+    // Every outcome of an action, as an app gets it.
+    const failed = (code: WorkspaceMultiplexerErrorCode, reason?: string) =>
+      new WorkspaceMultiplexerError(code, reason ? { reason } : {});
+    const wrapped = (outcome: SessionRuntimeIntentOutcome, cause?: Error): Error =>
+      new SessionRuntimeIntentError(outcome, "what to do", { cause });
+    const own = (code: string): [string, unknown, string] => [
+      code,
+      Object.assign(new Error("no"), { code }),
+      code,
+    ];
+    const outcomes: [name: string, error: unknown, code: string][] = [
+      ["rejected", wrapped("rejected"), "intent-rejected"],
+      ["timed-out", wrapped("timed-out"), "intent-timed-out"],
+      ["busy", wrapped("busy"), "intent-rejected"],
+      ["unknown", wrapped("unknown", failed("outcome_unknown")), "intent-timed-out"],
+      ["unverified", wrapped("rejected", failed("mutation_unverified")), "intent-timed-out"],
+      ["bare unverified", failed("mutation_unverified"), "intent-timed-out"],
+      [
+        "in a mode",
+        wrapped("rejected", failed("mutation_failed", "pane_in_mode")),
+        "intent-rejected",
+      ],
+      ...["pane_inventory_not_ready", "pane_identity_changed_before_select", "pane_not_active"].map(
+        (reason): [string, unknown, string] => [
+          reason,
+          wrapped("rejected", failed("workspace_unavailable", reason)),
+          reason,
+        ],
+      ),
+      ...[
+        "controller-conflict",
+        "controller-target-unavailable",
+        "stale-controller-lease",
+        "invalid-client-capability",
+        "invalid-source-pane-binding",
+        "intent-session-mismatch",
+      ].map(own),
+      ["a code apps don't know", failed("pane_not_found"), "stream-unavailable"],
+      ["an outcome apps don't know", { outcome: "new" }, "stream-unavailable"],
+      ["no code at all", new Error("no"), "stream-unavailable"],
+    ];
+    for (const [index, [name, error, code]] of outcomes.entries()) {
+      const before = socket.framesOfType("semantic-intent-ack").length;
+      h.submitIntent.mockRejectedValueOnce(error);
+      socket.message({
+        type: "semantic-intent",
+        operationId: `00000000-0000-4000-8000-0000000002${String(index).padStart(2, "0")}`,
+        intent: {
+          verb: "workspace.pane.select",
+          workspaceName: "workspace.alpha",
+          semanticPaneId: "pane.editor",
+        },
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("semantic-intent-ack")).toHaveLength(before + 1),
+      );
+      const frame = socket.framesOfType("semantic-intent-ack")[before];
+      expect(PaneStreamSemanticIntentAckFrameSchemaZ.safeParse(frame).error, name).toBeUndefined();
+      expect(frame, name).toMatchObject({ outcome: { status: "rejected", code } });
+      // The two outcomes that share a code with another one differ in their message.
+      if (name === "busy" || name === "unknown")
+        expect(frame, name).toMatchObject({ outcome: { message: "what to do" } });
+    }
 
     // Terminal input stays FIFO and byte-exact across named keys and bracketed
     // paste while both daemon transport edges retain the originating trace.
@@ -4988,6 +5130,74 @@ describe("PaneStreamAdmissionCoordinator", () => {
   });
 });
 
+describe("a paired device's stream", () => {
+  const devices = () => {
+    const access = new DeviceAccess();
+    const admit = (deviceId: string) =>
+      access.admit({ deviceId, rights: "full", credential: `${deviceId}-${"x".repeat(40)}` });
+    return { access, phone: admit("phone"), tablet: admit("tablet") };
+  };
+  const issueFor = (h: ReturnType<typeof harness>, device?: DeviceGrant) => {
+    const requestId = freshRequestId();
+    return h.coordinator.issue(
+      {
+        protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+        workspaceName: "workspace.alpha",
+        panes: ["pane.editor"],
+        viewerMode: "read-only",
+      },
+      {
+        requestId,
+        projectIdentity: "workspace.alpha",
+        sessionName: SESSION,
+        rendererOrigin: ORIGIN,
+        hostClientId: `test-host:${requestId}`,
+        ...(device && { device }),
+      },
+    );
+  };
+  const mayRedeem = (h: ReturnType<typeof harness>, device: DeviceGrant | null) => {
+    const decision = h.coordinator.reserveUpgrade({
+      path: PANE_STREAM_REDEEM_PATH,
+      protocols: [PANE_STREAM_WEBSOCKET_SUBPROTOCOL],
+      origin: ORIGIN,
+      device,
+    });
+    if (decision.accepted) decision.admission.cancelBeforeBind();
+    return decision.accepted;
+  };
+
+  it("has a ticket nobody else can redeem, and can't redeem the owner's", async () => {
+    const { phone, tablet } = devices();
+    const own = harness();
+    await issueFor(own, phone);
+    expect([null, tablet, phone].map((device) => mayRedeem(own, device))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    const owners = harness();
+    await issueFor(owners);
+    expect([null, phone].map((device) => mayRedeem(owners, device))).toEqual([true, false]);
+  });
+
+  it("closes, and loses its ticket, when the device's rights end", async () => {
+    const { access, phone, tablet } = devices();
+    const h = harness();
+    const mine = await connect(h, { device: phone });
+    const other = await connect(h, { device: tablet });
+    const owner = await connect(h);
+    await issueFor(h, phone);
+    expect(h.coordinator.snapshot().pendingTickets).toBe(1);
+
+    access.setRights("phone", "read-only");
+    expect(mine.socket.closed).toEqual({ code: 1008, reason: "device-access-ended" });
+    expect([other.socket.closed, owner.socket.closed]).toEqual([null, null]);
+    await vi.waitFor(() => expect(h.coordinator.snapshot().pendingTickets).toBe(0));
+    await expect(issueFor(h, phone)).rejects.toThrow();
+  });
+});
+
 describe("legacy graphics decompression bounds", () => {
   it.each([
     { name: "matching pixels", width: 1, height: 1, length: 4, accepted: true },
@@ -7286,6 +7496,89 @@ describe("input while registered-window ownership is read again", () => {
       ]),
     );
     expect(socket.closed).toBeNull();
+  });
+
+  it.each(["at once", "after the ownership read"])(
+    "ends only this stream when a message fails %s (#1170)",
+    async (when) => {
+      let broken = true;
+      const h = harness({
+        onPresence: () => {
+          if (broken) throw new Error("the runtime is gone");
+        },
+      });
+      const { socket } = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+      const other = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+      const presence = { type: "presence", generation: INSTANCE, state: "foreground" };
+      const state = ownership(h, when !== "at once");
+      // Input waits for the read, and the presence after it for the input.
+      if (state.pending)
+        socket.message({ type: "input", kind: "text", pane: "pane.editor", seq: 1, data: "a" });
+      socket.message(presence);
+      if (state.pending) {
+        expect(socket.closed).toBeNull();
+        state.settle();
+      }
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+      );
+      broken = false;
+      other.socket.message(presence);
+      await settled();
+      expect(other.socket.closed).toBeNull();
+    },
+  );
+
+  it("ends a quiet stream when the daemon drops its session (#1170)", async () => {
+    const drops: ((cause: "renamed" | "gone") => void)[] = [];
+    const h = harness({ onSessionDropped: (drop) => drops.push(drop) });
+    const { socket } = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+    const gone = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+    for (const drop of drops) drop("gone");
+    // The panes of a closed session end its stream first, and say why.
+    expect(socket.closed).toBeNull();
+    gone.socket.close(1000, "panes-closed");
+    h.scheduler.runDue();
+    expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" });
+    expect(gone.socket.closed).toEqual({ code: 1000, reason: "panes-closed" });
+
+    // Renamed: at once, before its panes could say they closed.
+    const renamed = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+    drops.at(-1)!("renamed");
+    expect(renamed.socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" });
+  });
+
+  it("answers a rename sent over the stream before it closes that stream (#1170)", async () => {
+    const drops: ((cause: "renamed" | "gone") => void)[] = [];
+    const h = harness({ onSessionDropped: (drop) => drops.push(drop) });
+    const { socket } = await connect(h, {
+      viewerMode: "interactive",
+      semanticDelivery: true,
+    });
+    let applied!: () => void;
+    h.submitIntent.mockReturnValueOnce(new Promise<void>((resolve) => (applied = resolve)));
+    socket.message({
+      type: "semantic-intent",
+      operationId: "00000000-0000-4000-8000-000000001170",
+      intent: {
+        verb: "workspace.rename",
+        workspaceName: "workspace.alpha",
+        scope: "session",
+        name: "new",
+      },
+    });
+    await vi.waitFor(() => expect(h.submitIntent).toHaveBeenCalledOnce());
+    // tmux tells the daemon before the command has returned.
+    drops[0]!("renamed");
+    h.scheduler.runDue();
+    expect(socket.closed).toBeNull();
+    applied();
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+    );
+    expect(socket.framesOfType("semantic-intent-ack")).toMatchObject([
+      { outcome: { status: "applied" } },
+    ]);
   });
 
   it("does not let a release overtake a held request (review of #394, P1)", async () => {

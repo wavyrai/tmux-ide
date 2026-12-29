@@ -239,6 +239,21 @@ describe("semantic pane-stream runtime client", () => {
       expect(base.onNegotiated).toHaveBeenCalledWith("pane.new", NEGOTIATION);
     });
 
+    it("ignores fields a later daemon added to what is there, never to terminal contents (#1190)", async () => {
+      const { socket, faults, topologies, base } = await open(true);
+      socket.message({ ...added, later: 1 });
+      expect(topologies).toEqual([added]);
+      expect(faults).toEqual([]);
+      socket.message({
+        type: "terminal-delivery-ready",
+        pane: "pane.new",
+        negotiation: NEGOTIATION,
+        later: 1,
+      });
+      expect(faults.map((error) => error.message)).toEqual(["Pane-stream frame failed validation"]);
+      expect(base.onNegotiated).not.toHaveBeenCalled();
+    });
+
     it("drops a removed pane: later frames for it are refused", async () => {
       const { socket, faults, topologies } = await open(true);
       socket.message(added);

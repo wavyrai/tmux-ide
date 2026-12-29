@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -214,14 +214,26 @@ describe("native controls notice", () => {
   });
 
   it("bounds the wait by wall-clock time when tmux answers slowly", async () => {
-    // Each read blocks for 400 ms, as on a loaded machine; the real clock and sleep.
-    const slow = () => {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
-      return "\n";
-    };
-    const started = Date.now();
-    expect(await nativeControlsNotice(slow, "%9", standalone)).toBe(NO_NATIVE_CONTROLS_NOTICE);
-    expect(Date.now() - started).toBeLessThan(3000);
+    // Each read takes 400 ms, as on a loaded machine, on the same clock as the wait.
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    try {
+      const slow = () => {
+        vi.setSystemTime(Date.now() + 400);
+        return "\n";
+      };
+      const started = Date.now();
+      const notice = nativeControlsNotice(slow, "%9", standalone).then((text) => ({
+        text,
+        after: Date.now() - started,
+      }));
+      await vi.advanceTimersByTimeAsync(10_000);
+      const { text, after } = await notice;
+      expect(text).toBe(NO_NATIVE_CONTROLS_NOTICE);
+      // Four reads and three pauses reach the two seconds; pauses alone would take eight.
+      expect(after).toBe(4 * 400 + 3 * 250);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("names the native app in one line", () => {

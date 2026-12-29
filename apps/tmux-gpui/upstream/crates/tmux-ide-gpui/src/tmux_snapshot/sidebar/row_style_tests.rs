@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! The sidebar row on Bezel's nav-row recipe: `Selection` decides the fill.
+//! The sidebar row's fills, corners and inks.
 use super::*;
 use core::prelude::v1::test;
 use gpui::{Hsla, Modifiers, TestAppContext};
@@ -21,22 +21,20 @@ fn fill(element: &mut Stateful<Div>) -> Option<Hsla> {
 }
 
 #[gpui::test]
-fn a_selected_row_is_the_opaque_capsule_with_bezels_ring(cx: &mut TestAppContext) {
+fn a_selected_row_is_a_soft_fill_without_a_ring(cx: &mut TestAppContext) {
     let theme = Theme::default();
     cx.update(|cx| {
         crate::tmux_snapshot::design::prepare(&theme, false, cx);
         let bezel = bezel_theme::Theme::of(cx).clone();
         let painter = bezel_motion::Painter::from(cx.new(|_| ()).entity_id());
-        let mut focused = render_row(0, &row(true), &theme, &bezel, painter, true);
-        let mut unfocused = render_row(1, &row(true), &theme, &bezel, painter, false);
-        let mut resting = render_row(2, &row(false), &theme, &bezel, painter, true);
-        // #746 v3: the selected row is the opaque capsule with Bezel's ring,
-        // whether or not the sidebar holds the keyboard.
-        let (capsule, ring) = crate::tmux_snapshot::design::selected_capsule(&theme);
-        for row in [&mut focused, &mut unfocused] {
-            assert_eq!(fill(row), Some(capsule));
-            assert_eq!(row.style().box_shadow.clone().unwrap_or_default(), ring);
-        }
+        let mut selected = render_row(0, &row(true), &theme, &bezel, painter);
+        let mut resting = render_row(1, &row(false), &theme, &bezel, painter);
+        // #1028: a soft fill, with no ring or shadow round it.
+        assert_eq!(
+            fill(&mut selected),
+            Some(crate::tmux_snapshot::design::selected_fill(&theme))
+        );
+        assert!(selected.style().box_shadow.is_none());
         // At rest the hover fade has not started: the row shows the chrome.
         assert_eq!(fill(&mut resting), Some(bezel.ink(0.0)));
     });
@@ -57,7 +55,7 @@ impl Render for Rows {
             self.rows
                 .iter()
                 .enumerate()
-                .map(|(index, row)| render_row(index, row, &theme, &bezel, painter, false)),
+                .map(|(index, row)| render_row(index, row, &theme, &bezel, painter)),
         )
     }
 }
@@ -102,7 +100,7 @@ fn hovering_a_row_fades_in_its_own_wash(cx: &mut TestAppContext) {
         let theme = Theme::default();
         let bezel = bezel_theme::Theme::of(cx).clone();
         let painter = bezel_motion::Painter::from(view.entity_id());
-        let mut hovered = render_row(0, &row(false), &theme, &bezel, painter, false);
+        let mut hovered = render_row(0, &row(false), &theme, &bezel, painter);
         assert_eq!(fill(&mut hovered), Some(bezel.element_hover));
     });
 }
@@ -124,12 +122,12 @@ fn blue() -> Theme {
 #[gpui::test]
 fn rows_paint_the_row_ink_and_a_filled_badge(cx: &mut TestAppContext) {
     let theme = blue();
-    let (label, _) = crate::tmux_snapshot::design::row_ink(&theme);
+    let (label, _) = crate::tmux_snapshot::ink::selected(&theme);
     cx.update(|cx| {
         crate::tmux_snapshot::design::prepare(&theme, false, cx);
         let bezel = bezel_theme::Theme::of(cx).clone();
         let painter = bezel_motion::Painter::from(cx.new(|_| ()).entity_id());
-        let mut element = render_row(0, &row(true), &theme, &bezel, painter, true);
+        let mut element = render_row(0, &row(true), &theme, &bezel, painter);
         let painted = element.style().text.color;
         assert_eq!(painted, Some(rgb(label).into()));
         let mut badge = attention_badge(&theme, 2, 0, false);
@@ -159,7 +157,7 @@ impl Render for BlueRows {
             [row(true), loud]
                 .iter()
                 .enumerate()
-                .map(|(index, row)| render_row(index, row, &theme, &bezel, painter, true))
+                .map(|(index, row)| render_row(index, row, &theme, &bezel, painter))
                 .collect::<Vec<_>>(),
         )
     }
@@ -167,11 +165,9 @@ impl Render for BlueRows {
 
 #[gpui::test]
 fn rows_paint_their_text_in_the_row_ink(cx: &mut TestAppContext) {
-    use crate::tmux_snapshot::design::{InkProbes, palette, row_ink};
+    use crate::tmux_snapshot::design::InkProbes;
     let theme = blue();
-    let (label, caption) = row_ink(&theme);
-    // The row ink is the palette's text tier (#746 v3).
-    assert_eq!(Hsla::from(rgb(label)), palette(&theme).text);
+    let (label, caption) = crate::tmux_snapshot::ink::selected(&theme);
     cx.update(|cx| cx.set_global(InkProbes::default()));
     let (_, cx) = cx.add_window_view(|_, _| BlueRows);
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -196,15 +192,15 @@ fn rows_paint_their_text_in_the_row_ink(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_selected_row_is_a_full_capsule(cx: &mut TestAppContext) {
+fn a_selected_row_has_the_rows_corners(cx: &mut TestAppContext) {
     let theme = blue();
     cx.update(|cx| {
         crate::tmux_snapshot::design::prepare(&theme, false, cx);
         let bezel = bezel_theme::Theme::of(cx).clone();
         let painter = bezel_motion::Painter::from(cx.new(|_| ()).entity_id());
-        // #746 v3: the selection is a capsule, not a rounded rectangle.
-        let mut capsule = div().rounded_full();
-        let mut element = render_row(0, &row(true), &theme, &bezel, painter, false);
+        // #1028, option A: a row that takes a fill has 10 pt corners.
+        let mut capsule = div().rounded(px(10.));
+        let mut element = render_row(0, &row(true), &theme, &bezel, painter);
         assert_eq!(
             element.style().corner_radii.top_left,
             capsule.style().corner_radii.top_left
@@ -226,7 +222,7 @@ fn an_away_row_is_muted_and_keeps_its_needs_input_badge(cx: &mut TestAppContext)
         let mut away = row(false);
         away.away = true;
         away.attention = 1;
-        let mut element = render_row(0, &away, &theme, &bezel, painter, true);
+        let mut element = render_row(0, &away, &theme, &bezel, painter);
         assert_eq!(element.style().text.color, Some(rgb(muted).into()));
         let mut badge = attention_badge(&theme, 1, 0, false);
         let fill = match badge.style().background.clone() {
@@ -239,4 +235,26 @@ fn an_away_row_is_muted_and_keeps_its_needs_input_badge(cx: &mut TestAppContext)
         );
         assert_eq!(fill, Some(wash));
     });
+}
+
+/// "Needs input" on a pane's row and in its header is plain amber text
+/// (#1028): it reads on every plate either is drawn on, in every theme.
+#[test]
+fn needs_input_words_read_without_a_fill() {
+    use crate::tmux_snapshot::agent_indicator::{Plate, attention_ink, words_ink};
+    use crate::tmux_snapshot::{ink, pane_chrome::header_plates};
+    for (name, theme) in ink::tests::catalog_themes() {
+        let mut row = ink::surfaces(&theme);
+        row.extend(crate::tmux_snapshot::design::selected_plates(&theme));
+        for (on, plates) in [
+            (Plate::Sidebar, row),
+            (Plate::Header, header_plates(&theme).to_vec()),
+        ] {
+            let ink = words_ink(&theme, on, attention_ink(&theme));
+            for plate in plates {
+                let ratio = crate::contrast::ratio(ink, plate);
+                assert!(ratio >= 4.5, "{name} {on:?} on #{plate:06x}: {ratio:.2}");
+            }
+        }
+    }
 }

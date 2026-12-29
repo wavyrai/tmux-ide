@@ -35,6 +35,7 @@ impl Policy {
         self.grants
             .retain(|authority, _| next.owners.get(*authority) == Some(self.client.as_str()));
         self.snapshot = Some(next);
+        self.note_input_owner(lost, false);
         Ok(if lost {
             self.cancel_paste();
             let keys = self.inputs.keys().cloned().collect();
@@ -127,6 +128,9 @@ impl Policy {
                     }
                 } else {
                     self.grants.remove(&authority);
+                }
+                if authority == Authority::Input && status == ReceiptStatus::Rejected {
+                    self.note_input_owner(false, true);
                 }
                 Ok(Outcome {
                     inputs,

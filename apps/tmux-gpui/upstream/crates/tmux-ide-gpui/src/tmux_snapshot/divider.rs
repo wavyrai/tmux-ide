@@ -34,6 +34,35 @@ fn handle(palette: &bezel_theme::Theme, axis: Axis, dragging: bool) -> Div {
     )
 }
 
+/// The divider over the line two panes meet at (#1028): that line in a
+/// stronger ink under the pointer and while `held`.
+fn card_handle(palette: &bezel_theme::Theme, line: Hsla, axis: Axis, held: bool) -> Div {
+    const GROUP: &str = "pane-card-divider";
+    let stroke = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let line_at = super::pane_cards::render::snapped(bounds, window.scale_factor());
+            window.paint_quad(fill(line_at, line));
+        },
+    );
+    let thick = px(crate::lattice::size::PANE_LINE);
+    handle(palette, axis, false).group(GROUP).child(
+        div()
+            .debug_selector(move || {
+                format!("pane-card-line-{}", if held { "held" } else { "rest" })
+            })
+            .flex_none()
+            .map(|line| match axis {
+                Axis::Cols => line.w(thick).h_full(),
+                Axis::Rows => line.h(thick).w_full(),
+            })
+            .when(!held, |line| {
+                line.invisible().group_hover(GROUP, |line| line.visible())
+            })
+            .child(stroke.size_full()),
+    )
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Split {
     canonical: Option<canonical::Target>,
@@ -373,7 +402,7 @@ impl SnapshotView {
         if !self.presence.ready()
             || self.selection.is_some()
             || self.pointer.moving.dragging()
-            || (self.picker.is_some() || self.pane_actions.is_some() || self.new_session.is_some())
+            || (self.picker.is_some() || self.pane_actions.is_some() || self.session_edit.is_some())
             || !width.is_finite()
             || width <= 0.
             || !hit_regions::is_painted(self.frame.as_ref(), self.browser_state.frame.as_ref())
@@ -388,17 +417,20 @@ impl SnapshotView {
             if let Some(p) = &preview {
                 layout = layout.reflow(&p.regions);
             }
+            let palette = super::design::palette(&self.theme());
+            let line = super::pane_cards::render::Lines::of(&self.theme(), &palette).strong;
             return splits(&self.browser_state)
                 .iter()
                 .enumerate()
                 .map(|(i, s)| {
-                    let edge = if self.divider.as_ref().is_some_and(|d| d.split == *s) {
+                    let held = self.divider.as_ref().is_some_and(|d| d.split == *s);
+                    let edge = if held {
                         preview.as_ref().map_or(s.edge, |p| p.edge)
                     } else {
                         s.edge
                     };
-                    let rect = layout.gutter(s.axis, edge, s.start, s.span);
-                    handle(&super::design::palette(&self.theme()), s.axis, false)
+                    let rect = layout.grab(s.axis, edge, s.start, s.span);
+                    card_handle(&palette, line, s.axis, held)
                         .id(("pane-card-divider", i))
                         .debug_selector(|| "pane-card-divider".into())
                         .absolute()
@@ -531,7 +563,7 @@ impl SnapshotView {
         self.divider = None;
         if self.browser_state.retained_preview
             || self.selection.is_some()
-            || (self.picker.is_some() || self.pane_actions.is_some() || self.new_session.is_some())
+            || (self.picker.is_some() || self.pane_actions.is_some() || self.session_edit.is_some())
             || !self.presence.ready()
             || self.browser_request != self.browser_state.request
             || (!hit_regions::is_painted(self.frame.as_ref(), self.painted_frame.as_ref())
@@ -550,9 +582,10 @@ impl SnapshotView {
             return false;
         }
         let logical = if let Some(layout) = self.card_layout(width) {
-            let Some(split) = splits(&self.browser_state).into_iter().find(|s| {
+            // Where two dividers meet the last is on top, as they are drawn.
+            let Some(split) = splits(&self.browser_state).into_iter().rfind(|s| {
                 layout
-                    .gutter(s.axis, s.edge, s.start, s.span)
+                    .grab(s.axis, s.edge, s.start, s.span)
                     .contains(&(position - bounds.origin))
             }) else {
                 return false;
@@ -615,7 +648,7 @@ impl SnapshotView {
         if !self.presence.ready()
             || self.selection.is_some()
             || self.pointer.moving.dragging()
-            || (self.picker.is_some() || self.pane_actions.is_some() || self.new_session.is_some())
+            || (self.picker.is_some() || self.pane_actions.is_some() || self.session_edit.is_some())
             || self.browser_request != drag.request
             || !drag.compatible(&self.browser_state)
             || self.input_geometry.map(|g| g.0) != Some(drag.bounds)

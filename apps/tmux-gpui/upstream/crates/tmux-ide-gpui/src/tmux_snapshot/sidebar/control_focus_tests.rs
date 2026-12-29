@@ -53,14 +53,15 @@ fn chrome_focus_wraps_and_hiding_sidebar_retires_it(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
     receiver.try_iter().for_each(drop);
-    // No local session can start: reverse traversal reaches search, not +.
-    cx.simulate_keystrokes("ctrl-g shift-tab");
+    // The width handle is the last stop (#1028). No local session can start:
+    // before it comes search, not +.
+    cx.simulate_keystrokes("ctrl-g shift-tab shift-tab");
     cx.update(|window, cx| {
         view.read_with(cx, |view, _| {
             assert!(view.sidebar_keyboard.controls.as_ref().unwrap()[6].is_focused(window));
         });
     });
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("tab tab");
     cx.update(|window, cx| {
         view.read_with(cx, |view, _| {
             assert!(
@@ -73,8 +74,8 @@ fn chrome_focus_wraps_and_hiding_sidebar_retires_it(cx: &mut TestAppContext) {
         });
     });
     let width_before = view.read_with(cx, |view, _| view.input_geometry.unwrap().0.size.width);
-    // Search, Home, then the show/hide toggle.
-    cx.simulate_keystrokes("shift-tab shift-tab shift-tab space");
+    // The width handle, search, Home, then the show/hide toggle.
+    cx.simulate_keystrokes("shift-tab shift-tab shift-tab shift-tab space");
     cx.simulate_event(KeyUpEvent {
         layout: None,
         keystroke: Keystroke::parse("space").unwrap(),
@@ -85,8 +86,7 @@ fn chrome_focus_wraps_and_hiding_sidebar_retires_it(cx: &mut TestAppContext) {
             assert!(view.sidebar_hidden);
             assert_eq!(
                 view.input_geometry.unwrap().0.size.width,
-                width_before + px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH)
-                    - px(crate::tmux_snapshot::shell::CONTENT_INSET)
+                width_before + px(lattice::size::SIDEBAR)
             );
             assert!(!view.sidebar_keyboard.active);
             assert!(view.terminal_focus.is_focused(window));
@@ -175,8 +175,8 @@ fn home_and_search_are_tab_stops_after_the_toggle(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
     receiver.try_iter().for_each(drop);
-    // Rows, then search: Enter opens the session browser.
-    cx.simulate_keystrokes("ctrl-g shift-tab enter");
+    // Rows, the width handle, then search: Enter opens the session browser.
+    cx.simulate_keystrokes("ctrl-g shift-tab shift-tab enter");
     cx.simulate_event(KeyUpEvent {
         layout: None,
         keystroke: Keystroke::parse("enter").unwrap(),
@@ -187,7 +187,7 @@ fn home_and_search_are_tab_stops_after_the_toggle(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(view.read_with(cx, |view, _| view.picker.is_none()));
     // Home is the stop before search: Enter goes home.
-    cx.simulate_keystrokes("ctrl-g shift-tab shift-tab");
+    cx.simulate_keystrokes("ctrl-g shift-tab shift-tab shift-tab");
     cx.update(|window, cx| {
         view.read_with(cx, |view, _| {
             assert!(view.sidebar_keyboard.controls.as_ref().unwrap()[5].is_focused(window));
@@ -352,4 +352,58 @@ fn enter_on_switch_machine_sends_exactly_one_command(cx: &mut TestAppContext) {
     let commands: Vec<_> = receiver.try_iter().collect();
     assert_eq!(commands.len(), 1, "{:?}", commands.len());
     assert!(matches!(commands[0], browser::Command::Machines { .. }));
+}
+
+/// The keyboard's outline in the sidebar shows over the frost, whatever the
+/// desktop: moved from the panes' grey where that is too faint (#1076).
+#[gpui::test]
+fn the_keyboards_outline_shows_on_the_frosted_sidebar(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::{appearance::Appearance, design};
+    #[derive(serde::Deserialize)]
+    struct Preset {
+        id: String,
+        dark: crate::tmux_snapshot::appearance::Colors,
+    }
+    let presets: Vec<Preset> =
+        serde_json::from_str(include_str!("../appearance/catalog.json")).unwrap();
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
+    let mut moved = 0;
+    for Preset { id, dark } in presets {
+        let appearance = Appearance {
+            selected: "preset".into(),
+            system: crate::tmux_snapshot::appearance::System::Dark,
+            theme: dark,
+            options: Vec::new(),
+            error: None,
+            light: crate::tmux_snapshot::appearance::native::DEFAULT_LIGHT.into(),
+            dark: crate::tmux_snapshot::appearance::native::DEFAULT_DARK.into(),
+        };
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.browser_state.appearance = Some(appearance);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("ctrl-g tab");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let theme = view.read_with(cx, |view, _| view.theme());
+        let panes = design::palette(&theme).ring;
+        let want: Hsla = rgb(design::row_mark(&theme, u32::from(Rgba::from(panes)) >> 8)).into();
+        moved += usize::from(want != panes);
+        let left = cx.debug_bounds("tmux-sidebar-footer-left").unwrap();
+        let drawn = cx.update(|window, _| {
+            let left = left.scale(window.scale_factor());
+            let quads = window.painted_quads().into_iter();
+            quads
+                .filter(|quad| left.intersects(&quad.bounds) && quad.border_widths.top.0 > 0.)
+                .map(|quad| quad.border_color)
+                .filter(|color| !color.is_transparent())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(drawn, [want], "{id}");
+        cx.simulate_keystrokes("escape");
+    }
+    assert!(moved > 0, "in some theme the panes' grey is too faint here");
 }

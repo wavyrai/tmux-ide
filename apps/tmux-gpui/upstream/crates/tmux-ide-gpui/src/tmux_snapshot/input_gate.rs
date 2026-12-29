@@ -9,11 +9,11 @@ impl SnapshotView {
             && !self.browser_state.retained_preview
             && self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.presence.ready()
             && self.session_tabs.pending.is_none()
             && self.browser_state.input_ready
-            && !self.browser_state.link_probe
+            && !self.stream_in_doubt()
             && self.frame.is_some()
             && self.browser_state.selected_pane.is_some()
     }
@@ -30,7 +30,7 @@ impl SnapshotView {
             && !self.resize_gesture.busy()
             && self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.about.is_none()
     }
     pub(super) fn historical_selection_ready(&self) -> bool {
@@ -39,7 +39,7 @@ impl SnapshotView {
             && !self.resize_gesture.busy()
             && self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.presence.ready()
             && self.browser_commands.is_some()
             && self.browser_state.request == self.browser_request
@@ -78,7 +78,7 @@ impl SnapshotView {
             self.connection.keys_refused = false;
             self.connection.keys_not_sent = 0;
         } else if state.reconnect_attempt.is_none()
-            && !state.link_probe
+            && !self.stream_in_doubt()
             && state.input_ready
             && !state.retained_preview
         {
@@ -97,7 +97,7 @@ impl SnapshotView {
         // Only a latch that every cause was a reconnect hold lifts by itself.
         // A key refused while a probe hold's notice shows is such a cause:
         // a key on repeat goes on after the hold was dropped.
-        let probing = self.connection.keys_refused && self.browser_state.link_probe;
+        let probing = self.connection.keys_refused && self.stream_in_doubt();
         let hold = self.reconnect_hold() || held.is_some() || probing;
         self.connection.keys_refused =
             hold && (self.connection.keys_refused || !self.input_interrupted);
@@ -113,6 +113,9 @@ impl SnapshotView {
         if typed && self.counts_refused_keys() {
             self.connection.keys_not_sent += 1;
         }
+        if typed {
+            self.typing.note_unsent_key();
+        }
         self.refuse_typing(cx);
     }
     /// Whether a key may go to the terminal now (or wait in a hold). A key
@@ -121,6 +124,7 @@ impl SnapshotView {
         self.observe_typing(cx);
         let offered = self.offer_terminal(cx);
         if !offered {
+            self.typing.note_unsent_key();
             self.refuse_rest_of_burst(cx);
         }
         if !offered && self.counts_refused_keys() {
@@ -136,7 +140,7 @@ impl SnapshotView {
     fn offer_terminal(&mut self, cx: &mut Context<Self>) -> bool {
         if self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.about.is_some()
         {
             return false;

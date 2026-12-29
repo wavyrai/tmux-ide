@@ -10,7 +10,8 @@
  *     event loop. A Lua slice that never returns (for example one that keeps
  *     catching E_TIMEOUT) stops the heartbeats; after `heartbeatTimeoutMs`
  *     this kills the host with SIGKILL and disables the plugin that the
- *     host's last "busy" marker named.
+ *     host's last "busy" marker named. Time in which the daemon itself stood
+ *     still (a busy event loop, a computer asleep) does not count.
  *  3. Restarts with exponential backoff when the host exits on its own.
  */
 import { spawn, type ChildProcess } from "node:child_process";
@@ -868,10 +869,18 @@ export class PluginSupervisor {
 
   #startWatchdog(): void {
     if (this.#watchdog) return;
+    let lastLook = this.#options.now();
     this.#watchdog = setInterval(() => {
+      const now = this.#options.now();
+      const stoodStill = now - lastLook - this.#options.watchdogIntervalMs;
+      lastLook = now;
       const host = this.#host;
       if (!host || !host.ready || host.killedBy) return;
-      const silentFor = this.#options.now() - host.lastHeartbeat;
+      // This look came late: the daemon was busy or the computer slept.
+      // Heartbeats sent meanwhile are still unread, so that time is not the
+      // host's silence.
+      if (stoodStill > 0) host.lastHeartbeat = Math.min(now, host.lastHeartbeat + stoodStill);
+      const silentFor = now - host.lastHeartbeat;
       if (silentFor <= this.#options.heartbeatTimeoutMs) return;
       const culprit = host.busy;
       host.killedBy = culprit
@@ -935,7 +944,11 @@ export class PluginSupervisor {
     if (pending.length === 0) return;
     if (!host.killedBy)
       this.#log("host", "error", `plugin host exited (${signal ?? `code ${code}`}); restarting`);
-    for (const entry of pending) entry.state = "loading";
+    for (const entry of pending) {
+      entry.state = "loading";
+      // What went wrong before says nothing about the load that comes.
+      entry.error = undefined;
+    }
     const delay = this.#options.restartDelayMs(this.#backoffAttempt);
     this.#backoffAttempt += 1;
     this.#restarts += 1;

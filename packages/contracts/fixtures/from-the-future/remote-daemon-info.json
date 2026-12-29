@@ -1,0 +1,107 @@
+{
+  "about": "What `tmux-ide remote-daemon-info --json` answers over SSH on a machine that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is one of today. Every reader must still find the daemon, or read that there is none to use (#1190).",
+  "examples": [
+    {
+      "adds": "launcher",
+      "now": "headless",
+      "frame": {
+        "version": 1,
+        "daemon": {
+          "pid": 4242,
+          "port": 7331,
+          "protocolVersion": 4,
+          "productVersion": "9.0.0",
+          "instanceId": "12345678-1234-4234-8234-123456789abc",
+          "startedAt": "2026-12-28T10:00:00.000Z",
+          "environmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc",
+          "bindHostname": "127.0.0.1",
+          "authToken": "example-token",
+          "provenance": {
+            "launcher": "from_the_future",
+            "supervisor": "launchd",
+            "parentPid": 1,
+            "stdout": {
+              "kind": "file",
+              "path": "/tmp/daemon.log"
+            },
+            "stderr": {
+              "kind": "file",
+              "path": "/tmp/daemon.log"
+            }
+          }
+        }
+      }
+    },
+    {
+      "adds": "supervisor",
+      "now": "launchd",
+      "frame": {
+        "version": 1,
+        "daemon": {
+          "pid": 4242,
+          "port": 7331,
+          "protocolVersion": 4,
+          "productVersion": "9.0.0",
+          "instanceId": "12345678-1234-4234-8234-123456789abc",
+          "startedAt": "2026-12-28T10:00:00.000Z",
+          "environmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc",
+          "bindHostname": "127.0.0.1",
+          "authToken": "example-token",
+          "provenance": {
+            "launcher": "headless",
+            "supervisor": "from_the_future",
+            "parentPid": 1,
+            "stdout": {
+              "kind": "file",
+              "path": "/tmp/daemon.log"
+            },
+            "stderr": {
+              "kind": "file",
+              "path": "/tmp/daemon.log"
+            }
+          }
+        }
+      }
+    },
+    {
+      "adds": "log stream",
+      "now": "pipe",
+      "frame": {
+        "version": 1,
+        "daemon": {
+          "pid": 4242,
+          "port": 7331,
+          "protocolVersion": 4,
+          "productVersion": "9.0.0",
+          "instanceId": "12345678-1234-4234-8234-123456789abc",
+          "startedAt": "2026-12-28T10:00:00.000Z",
+          "environmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc",
+          "bindHostname": "127.0.0.1",
+          "authToken": "example-token",
+          "provenance": {
+            "launcher": "headless",
+            "supervisor": "launchd",
+            "parentPid": 1,
+            "stdout": {
+              "kind": "from_the_future"
+            },
+            "stderr": {
+              "kind": "file",
+              "path": "/tmp/daemon.log"
+            }
+          }
+        }
+      }
+    },
+    {
+      "adds": "failure",
+      "now": "unavailable",
+      "frame": {
+        "version": 1,
+        "error": {
+          "code": "from_the_future"
+        }
+      }
+    }
+  ]
+}

@@ -335,7 +335,7 @@ impl SnapshotView {
             .is_some_and(|tx| tx.try_send(command).is_ok());
         self.welcome.guide.note = (!sent).then_some("Theme change unavailable — try again");
     }
-    /// The guide's last button: the most recent session, or New session…
+    /// The guide's last button: the most recent session, or New session
     /// when there is none; just Home while setup isn't done.
     fn start_using(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.welcome.guide.finished = true;
@@ -396,6 +396,7 @@ impl SnapshotView {
                     (Some(i), true) => (i + order.len() - 1) % order.len(),
                 };
                 self.welcome.focus[order[to].0].clone().focus(window, cx);
+                self.guide_page.reveal.set(true);
             }
             "escape" => self.close_welcome(cx),
             "enter" | "space" => {
@@ -430,6 +431,7 @@ impl SnapshotView {
                     return;
                 };
                 self.guide_act(act, window, cx);
+                self.guide_page.reveal.set(true);
             }
             _ => return,
         }

@@ -17,3 +17,13 @@ export const PANE_NO_INPUT_FORMAT =
 
 export const noInputMessage = (state: string | undefined): string | null =>
   MESSAGES.get(state?.trim() ?? "") ?? null;
+
+/** Why a send was refused, with certainty, because of the state of its pane. */
+export function noInputRefusal(error: unknown): string | null {
+  for (let at = error; at instanceof Error; at = at.cause) {
+    const context = "context" in at ? (at.context as { reason?: unknown } | undefined) : undefined;
+    const message = typeof context?.reason === "string" ? noInputMessage(context.reason) : null;
+    if (message) return message;
+  }
+  return null;
+}

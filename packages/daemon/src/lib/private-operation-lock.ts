@@ -24,9 +24,12 @@ function trusted(path: string, directory: boolean) {
     (directory ? !value.isDirectory() : !value.isFile()) ||
     value.uid !== process.getuid?.() ||
     (value.mode & 0o777) !== (directory ? 0o700 : 0o600) ||
-    (!directory && value.nlink !== 1)
+    (!directory && value.nlink > 1)
   )
     throw new Error("unsafe private operation lock");
+  // Its owner is deleting it: macOS can still show a file with no link left.
+  if (!directory && value.nlink === 0)
+    throw Object.assign(new Error("private operation lock is gone"), { code: "ENOENT" });
   return value;
 }
 function readOwner(path: string): { pid: number; ino: number; dev: number } {

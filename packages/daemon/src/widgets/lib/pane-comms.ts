@@ -1,8 +1,7 @@
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { noInputMessage, PANE_NO_INPUT_FORMAT } from "../../lib/pane-no-input.ts";
-import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
+import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
-import { literalArgument } from "@tmux-ide/tmux-bridge";
 import type { PaneInfo } from "@tmux-ide/contracts";
 
 export type { PaneInfo };
@@ -23,6 +22,7 @@ export function _setExecutor(fn: TmuxExecutor): () => void {
 function tmux(...args: string[]): string {
   try {
     return _executor("tmux", ["-u", ...runtimeTmuxArgs(args)], {
+      env: runtimeTmuxEnvironment(),
       stdio: ["pipe", "pipe", "pipe"],
     }).trim();
   } catch (error) {
@@ -139,11 +139,14 @@ export function getPaneBusyStatus(session: string, paneId: string): PaneBusyStat
 
 /** Why the pane takes no input now, or null. tmux drops it then, and reports success. */
 export function paneNoInputMessage(paneId: string): string | null {
-  return noInputMessage(tmux("display-message", "-p", "-t", paneId, PANE_NO_INPUT_FORMAT));
+  // Not display-message: a user's hook on that can fail or print by itself.
+  const panes = tmux("list-panes", "-t", paneId, "-F", `#{pane_id} ${PANE_NO_INPUT_FORMAT}`);
+  const own = panes.split("\n").find((line) => line.startsWith(`${paneId} `));
+  return noInputMessage(own?.slice(paneId.length + 1));
 }
 
 export function sendText(session: string, paneId: string, text: string): void {
-  tmux("send-keys", "-t", paneId, "-l", "--", literalArgument(text));
+  tmux("send-keys", "-t", paneId, "-l", "--", text);
 }
 
 // tmux pane ids (e.g. %10) are GLOBAL — they don't take a session prefix.
@@ -151,7 +154,7 @@ export function sendText(session: string, paneId: string, text: string): void {
 // session prefix and then look up `%paneId` as a window inside that
 // session, which fails ("can't find window: %10"). Pass the bare pane id.
 export function sendLiteralToPane(_session: string, paneId: string, text: string): void {
-  tmux("send-keys", "-t", paneId, "-l", "--", literalArgument(text));
+  tmux("send-keys", "-t", paneId, "-l", "--", text);
 }
 
 export function sendEnterToPane(_session: string, paneId: string): void {
@@ -165,7 +168,7 @@ function sleepMs(ms: number): void {
 export function sendCommand(session: string, paneId: string, command: string): boolean {
   const status = getPaneBusyStatus(session, paneId);
   try {
-    tmux("send-keys", "-t", paneId, "-l", "--", literalArgument(command));
+    tmux("send-keys", "-t", paneId, "-l", "--", command);
   } catch {
     return false;
   }
@@ -215,6 +218,7 @@ export function resolveTarget(session: string, opts: TargetOptions): string | nu
 export function captureLastLine(paneId: string): string {
   try {
     return _executor("tmux", runtimeTmuxArgs(["capture-pane", "-t", paneId, "-p", "-S", "-1"]), {
+      env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();

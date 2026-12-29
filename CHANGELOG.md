@@ -2,6 +2,44 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.9.37
+
+Mac app 0.1.29:
+
+- "New session" starts and opens a session with one click, without a form (#1156). It takes the folder's name beside an open session, and a readable name elsewhere. A session is renamed where its name stands, also while it is open in another window or on another device. The code tmux-ide adds to a name in tmux is no longer shown (#1130).
+- New themes Neutral and Neutral Dark, and they are the default for everyone who never chose a theme (#1076). The colours of an agent's state are the same in every theme.
+- One spacing, one set of text sizes, thin lines between panes, a cursor you can see, and a sidebar you can make wider (#1028, #1132).
+- The first session on another machine can be started from the app, and a machine without a tmux server shows as connected (#1095).
+- A chat says when its history can't be saved, for as long as that lasts (#1183). A long machine name no longer pushes the usage meter out of its header (#1188).
+- Another pane can be chosen while the current one is scrolled up. The sidebar lists each session once on a fresh start (#1154). Typing works again by itself after a window moved to another session and back (#1155). Typing just as a window gets linked to another session keeps you in the terminal: the app comes back by itself within about 30 seconds, and after that Home says why (#1173). A pane that is cut off during heavy output no longer ends the connection of its session (#1113).
+- A key no longer answers a permission request under the chat's compact menu, and Return cancels "Remove saved machine" until you move to Remove.
+
+Daemon and CLI:
+
+- `tmux-ide servers upgrade` rebuilds everything on a separate server before it ends the old one, and stops if anything would be missing (#1138). Moving from tmux 3.8 works. `--yes` refuses when a script or command runs in a pane, or when that can't be read. `restore` brings back windows of more than four panes, and takes `--socket-path` and `--socket-name`.
+- Relaunching a pane that prints a lot no longer ends the tmux server (#1136). The bundled tmux has the fix, and a relaunch is safe on a server that still runs the older one.
+- The daemon and its chats keep running when a chat can't be saved or an agent can't be started (#1178).
+- An action with an uncertain result no longer costs an app its connection (#1139).
+- Stopping, restarting and typing stay on the daemon's own tmux server, also when another one has a session of the same name (#1150).
+- Sending, reading, splitting, closing, zooming, swapping, renaming and chat no longer stop the whole daemon while tmux is slow (#1110, #1119, #1140). A send can answer `busy` or `outcome-unknown`.
+- Starting or restarting a project no longer holds up typing in other panes (#1181). That could take up to about three seconds.
+- Changing a project's configuration is no longer sometimes refused while another change is just finishing (#1209).
+- The app, the terminal interface and the daemon ignore most of what a later version adds, instead of refusing the whole list, message or connection (#1190).
+- The 2,900 terminal descriptions of the bundled tmux are read once per install, not at every start; tmux and its libraries are still checked each time (#1123). In a test on one Mac, a start after the first one took 458 ms instead of 761 ms. `tmux-ide doctor` has a new row that reads every file.
+- The daemon says when its last tmux server ended and when one starts again (#1085, #1089, #1109, #1126).
+- Stopping a project works while it is still starting (#1150). A floating pane shows as soon as it opens, no longer up to a second later.
+- `workspace.open` works when the daemon started before tmux, after a rename and after a split (#1149, #1179, #1206).
+- Emoji and joined characters take the same cells as in tmux, and the cursor is right after a full line (#1157, #1159).
+- A `;` at the end of a name or folder reaches tmux (#1189). The terminal interface opens sessions whose name has a `:`, a quote or a backslash, or starts with `$` or `=` (#1191).
+- A click on a long session name in the status bar opens the right session (#1182). Ctrl-Q goes back to a session whose name starts with `0` (#1144). `tmux-ide app <session>` keeps looking for a session just after tmux started (#1152).
+- Renaming a session while a window has it open no longer ends the daemon, also when it is renamed in tmux itself (#1170). The Mac app reconnects under the new name.
+- Waiting sends keep their order, and are not repeated, when a session is renamed (#1172).
+- A pane you come back to during heavy output shows its current picture first (#1167). A link is underlined only when the program asks for it (#1142).
+- The changes view shows the target of an untracked link, not the contents of the file behind it.
+- Attaching a terminal over HTTP works on tmux 3.8 (#1141).
+
+Going back to 2.9.36 or older: if it says that Ctrl-Q "is already user-bound", run `tmux unbind-key -n C-q` and start it again.
+
 ## 2.9.36
 
 Daemon and CLI:

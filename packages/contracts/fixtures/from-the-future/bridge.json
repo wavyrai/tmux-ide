@@ -1,0 +1,38 @@
+{
+  "about": "Bridge frames of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is a frame of today. Every reader must keep its connection on all of them (#1190).",
+  "examples": [
+    {
+      "adds": "frame type",
+      "now": "clipboard.write",
+      "frame": {
+        "type": "from_the_future",
+        "session": "s",
+        "paneId": "pane.a",
+        "incarnation": "g:0",
+        "bytes": 2,
+        "text": "hi"
+      }
+    },
+    {
+      "adds": "feature",
+      "now": "clipboard-write",
+      "frame": {
+        "type": "ready",
+        "version": 1,
+        "features": ["clipboard-write", "from_the_future"]
+      }
+    },
+    {
+      "adds": "refusal reason",
+      "now": "too-large",
+      "frame": {
+        "type": "clipboard.refused",
+        "session": "s",
+        "paneId": "pane.a",
+        "incarnation": "g:0",
+        "bytes": 5000000,
+        "reason": "from_the_future"
+      }
+    }
+  ]
+}

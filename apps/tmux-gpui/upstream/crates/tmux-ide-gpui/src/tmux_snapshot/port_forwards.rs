@@ -102,6 +102,12 @@ pub(super) struct PortForwards {
     checked: Option<Instant>,
 }
 
+/// A port of this Mac needs no forward, and one is opened only where the app
+/// may do things.
+fn forwards_to(source: &herdr_client::tmux_daemon::CatalogSource) -> bool {
+    source.is_remote() && source.may_change()
+}
+
 impl PortForwards {
     pub(super) fn new(owner: Option<NativeOwner>) -> Self {
         Self {
@@ -120,7 +126,7 @@ impl PortForwards {
     pub(super) fn available(&self) -> bool {
         (self.owner.as_ref())
             .and_then(|owner| owner.observation_source().ok())
-            .is_some_and(|source| source.ssh_target().is_some())
+            .is_some_and(|source| forwards_to(&source))
     }
 
     /// The forwards' header labels in `pane` of `session`.
@@ -138,6 +144,13 @@ impl PortForwards {
     pub(super) fn list(&self) -> Vec<(u16, String)> {
         (self.forwards.iter())
             .map(|entry| (entry.forward.remote_port(), entry.label()))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn local_ports(&self) -> Vec<u16> {
+        (self.forwards.iter())
+            .map(|entry| entry.forward.local_port())
             .collect()
     }
 
@@ -357,7 +370,7 @@ impl SnapshotView {
         {
             let Some(source) = (self.port_forwards.owner.as_ref())
                 .and_then(|owner| owner.observation_source().ok())
-                .filter(|source| source.ssh_target().is_some())
+                .filter(forwards_to)
             else {
                 return;
             };
@@ -417,7 +430,7 @@ impl SnapshotView {
         let mut row = div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(crate::lattice::TIGHT))
             .flex_1()
             .min_w_0()
             .child(
@@ -442,10 +455,11 @@ impl SnapshotView {
                 .child(
                     palette
                         .ghost(SharedString::from(format!("port-forward-stop-{remote}")))
+                        .rounded(px(crate::lattice::size::PILL))
                         .role(Role::Button)
                         .aria_label(format!("Stop forward {text}"))
                         .debug_selector(move || format!("port-forward-stop:{remote}"))
-                        .px(px(bezel_theme::Theme::SPACE / 2.))
+                        .px(px(crate::lattice::TIGHT))
                         .text_color(ink.muted)
                         .child("×")
                         .on_click(cx.listener(move |view, _, _, cx| {

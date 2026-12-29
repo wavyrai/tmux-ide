@@ -11,7 +11,7 @@
 //!   window's UI task, never through a render of the window.
 //! - Keys typed in the composer stay in it: the host gives a panel's own
 //!   field its keys, and nothing reaches the placeholder program below.
-use super::{SnapshotView, browser, pane_panel};
+use super::{SnapshotView, agent_indicator, browser, pane_panel};
 use crate::{
     chat_kit::{
         keys::PermissionKey,
@@ -77,7 +77,8 @@ impl PanelKind for Kind {
 pub(super) fn harness(harness: herdr_client::tmux_daemon::ChatHarness) -> &'static str {
     match harness {
         herdr_client::tmux_daemon::ChatHarness::ClaudeCode => "claude-code",
-        herdr_client::tmux_daemon::ChatHarness::Custom => "custom",
+        herdr_client::tmux_daemon::ChatHarness::Custom
+        | herdr_client::tmux_daemon::ChatHarness::Unknown => "custom",
     }
 }
 
@@ -97,6 +98,7 @@ fn opening() -> ViewModel {
         login: None,
         usage: None,
         mode: None,
+        unsaved: None,
         link: Link::Opening,
         turn: Turn::Idle,
         items: Vec::new(),
@@ -154,15 +156,22 @@ impl Panel for ChatPanel {
             }));
             self.chat = Some(chat);
         }
-        // The pane's background follows its card's: the focused fill while
-        // its pane is selected, the resting one otherwise (#925).
-        let fill = pane_panel::card_fill(&self.pane, state, theme);
+        // The pane's background is the page's (#925).
+        let fill = pane_panel::card_fill(theme);
         let refilled = self.body.update(cx, |pane, _| pane.set_fill(fill));
         if self.theme.as_ref() == Some(theme) {
             return refilled;
         }
         self.theme = Some(theme.clone());
         true
+    }
+
+    fn outline(&mut self, on: bool, cx: &mut App) -> bool {
+        self.body.update(cx, |pane, cx| pane.set_outlined(on, cx))
+    }
+
+    fn cover(&mut self, covered: bool, cx: &mut App) -> bool {
+        self.body.update(cx, |pane, _| pane.set_covered(covered))
     }
 
     fn body(&self) -> AnyView {
@@ -177,12 +186,17 @@ impl Panel for ChatPanel {
         let ink = super::pane_chrome::header_ink(host.theme);
         let title = vm.title();
         let state = vm.state_label();
+        let (waits, away) = (state == Some("Needs input"), vm.away());
+        let mark = |words: String| {
+            let plate = agent_indicator::Plate::Header;
+            agent_indicator::attention_words(host.theme, plate, words).into_any_element()
+        };
         Some(
             div()
                 .debug_selector(|| "chat-header".into())
                 .flex()
                 .items_center()
-                .gap(px(bezel_theme::Theme::SPACE))
+                .gap(px(crate::lattice::GAP))
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
@@ -200,7 +214,12 @@ impl Panel for ChatPanel {
                         .debug_selector(move || format!("chat-header-state:{state}"))
                         .flex_none()
                         .text_color(ink.muted)
-                        .child(format!("· {state}"))
+                        // Waiting looks as it does on a terminal's header.
+                        .child(match (waits, away) {
+                            (true, true) => mark(agent_indicator::last_known_words()),
+                            (true, false) => mark(state.to_owned()),
+                            (false, _) => format!("· {state}").into_any_element(),
+                        })
                 }))
                 .into_any_element(),
         )

@@ -101,7 +101,8 @@ impl SnapshotView {
         // With an assistive client connected the vendored GPUI renders an
         // isolated view on every frame (a replayed one adds no accessibility
         // nodes), so that case needs nothing here.
-        let fresh = cache.key.replace(key) != Some(key);
+        // A name being typed changes outside the key: its field draws it.
+        let fresh = cache.key.replace(key) != Some(key) || self.session_edit.is_some();
         // Tests read probes that only a fresh paint records.
         #[cfg(test)]
         let fresh = fresh
@@ -175,6 +176,7 @@ impl SnapshotView {
         let controls = self.home_filter.as_ref();
         let slots = &self.agent_animation;
         Inputs {
+            width: self.home_width(window).to_bits(),
             catalog: digest(&|hash| {
                 if let Some(fleet) = &state.fleet {
                     fleet_hash(fleet, hash);
@@ -250,7 +252,7 @@ impl SnapshotView {
             connected: self.browser_commands.is_some(),
             presence_ready: self.presence.ready(),
             picker_closed: self.picker.is_none(),
-            new_session_closed: self.new_session.is_none(),
+            session_edit: self.session_edit_key_part(),
             pane_actions_closed: self.pane_actions.is_none(),
             composing: !self.marked.is_empty(),
             view: controls.map(|controls| format!("{:?}", controls.fleet_view)),
@@ -276,6 +278,8 @@ impl SnapshotView {
 /// What the session table's render reads. Its hash is the key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::tmux_snapshot) struct Inputs {
+    /// Home's width, which decides the columns shown (`tracks`).
+    pub width: u32,
     /// The fleet catalog: machines, servers, sessions and preferences.
     pub catalog: u64,
     /// The words each session's "last active" shows now.
@@ -303,11 +307,12 @@ pub(in crate::tmux_snapshot) struct Inputs {
     pub connected: bool,
     pub presence_ready: bool,
     pub picker_closed: bool,
-    pub new_session_closed: bool,
+    /// A row's menu, or its name being typed.
+    pub session_edit: Option<u64>,
     pub pane_actions_closed: bool,
     /// An input method is composing.
     pub composing: bool,
-    /// All sessions, Favourites or a machine.
+    /// All sessions, Favorites or a machine.
     pub view: Option<String>,
     pub waiting_only: bool,
     /// The keyboard's row.

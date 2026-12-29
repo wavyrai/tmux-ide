@@ -222,6 +222,7 @@ fn render(
         width: COLS as u16,
         height: LINES.len() as u16,
         cursor: None,
+        resting: Vec::new(),
     });
     let frame = Arc::new(NativeFrame {
         rows,
@@ -233,6 +234,7 @@ fn render(
             visible: true,
             shape: 2,
         }),
+        resting: Vec::new(),
     });
     let (below, above) = (image_key(1), image_key(2));
     let images: Arc<SurfaceImages> = Arc::new(

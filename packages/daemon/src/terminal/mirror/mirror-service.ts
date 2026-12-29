@@ -55,6 +55,7 @@ import {
   type SessionChannelOptions,
 } from "./session-channel.ts";
 import type { TextReads } from "./capture-hook.ts";
+import { TmuxCellWidths } from "../cells/tmux-cell-widths.ts";
 import type { TrustedMirrorSessionInventory } from "./trusted-inventory.ts";
 import type { InputAction } from "../protocol/input-coalescer.ts";
 import type { NativeGridReadResult } from "./native-grid-reader.ts";
@@ -204,6 +205,8 @@ const OWNERSHIP_RETRY_MS = [100, 250, 500, 1_000] as const;
 export class MirrorService {
   private readonly opts: MirrorServiceOptions;
   private readonly channels = new Map<string, ChannelEntry>();
+  /** #1157: the width of characters as this service's tmux server counts them. */
+  readonly cellWidths = new TmuxCellWidths();
   private readonly textReads = new Map<string, TextReads>();
   private readonly sharedWindows = new SharedWindowIndex<SessionChannel>();
   private readonly channelSessions = new Map<SessionChannel, string>();
@@ -318,6 +321,7 @@ export class MirrorService {
   private readonly pendingDisposals = new Set<Promise<void>>();
   private readonly drainingChannels = new Map<string, Promise<void>>();
   private readonly sessionExitListeners = new Set<(session: string) => void>();
+  private readonly sessionRenamedListeners = new Set<(session: string) => void>();
   private readonly owner = Symbol("MirrorService control-mode owner");
   private disposed = false;
 
@@ -386,6 +390,12 @@ export class MirrorService {
   hasRetainedSession(session: string): boolean {
     const entry = this.channels.get(session);
     return entry !== undefined && !entry.retired;
+  }
+
+  /** At once, from the channel that is open for this name; null without one. */
+  liveSessionId(session: string): ReturnType<SessionChannel["liveSessionId"]> {
+    const entry = this.channels.get(session);
+    return entry && !entry.retired ? entry.channel.liveSessionId() : null;
   }
 
   async retainedSessionIdentity(
@@ -781,6 +791,13 @@ export class MirrorService {
     return () => this.sessionExitListeners.delete(listener);
   }
 
+  /** Told the old name of a session that tmux renamed while a channel holds it. */
+  onSessionRenamed(listener: (session: string) => void): () => void {
+    if (this.disposed) throw new Error("MirrorService is disposed");
+    this.sessionRenamedListeners.add(listener);
+    return () => this.sessionRenamedListeners.delete(listener);
+  }
+
   /** Fall-behind telemetry for an ACTIVE session channel; null when no
    *  channel is running for the session. */
   ageTelemetry(session: string): { maxAgeMs: number; byPane: Record<string, number> } | null {
@@ -843,6 +860,7 @@ export class MirrorService {
     this.ownershipRetry = null;
     this.registeredWindows?.dispose();
     this.sessionExitListeners.clear();
+    this.sessionRenamedListeners.clear();
     const entries = [...this.channels.values()];
     this.channels.clear();
     await Promise.allSettled(
@@ -911,6 +929,14 @@ export class MirrorService {
             });
             if (this.channelSessions.has(channel)) this.invalidateRegisteredWindows();
           },
+          onSessionRenamed: () => {
+            const active = this.channels.get(session);
+            if (active?.channel !== channel) return;
+            for (const listener of this.sessionRenamedListeners) listener(session);
+            // Not when its last reader goes: whoever opens the old name now
+            // would join this channel, and keep it on the renamed session.
+            this.retire(session, active);
+          },
           ownedViewer,
           createIo: (handlers) =>
             this.opts.createIo?.(session, handlers) ??
@@ -958,6 +984,7 @@ export class MirrorService {
           },
           historyLines: this.opts.historyLines,
           textReads: this.textReadsOf(session),
+          cellWidths: this.cellWidths,
           internalReadHookEmission: this.opts.internalReadHookEmission,
           generatePaneId: this.opts.generatePaneId,
           generateWindowId: this.opts.generateWindowId,

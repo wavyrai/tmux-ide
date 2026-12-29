@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, expect } from "bun:test";
+import { describe, it, beforeEach, afterEach, expect } from "vitest";
 import {
   _setExecutor,
   listSessionPanes,
@@ -35,13 +35,13 @@ function setMockPanes(output: string) {
 describe("paneNoInputMessage", () => {
   it("says why a pane takes no input, and nothing otherwise", () => {
     for (const [state, message] of [
-      ["pane_in_mode\n", "copy mode"],
-      ["pane_input_off\n", "switched off"],
+      ["%0 pane_input_off\n%1 pane_in_mode\n", "copy mode"],
+      ["%0 \n%1 pane_input_off\n", "switched off"],
     ] as const) {
       setMockPanes(state);
       expect(paneNoInputMessage("%1")).toContain(message);
     }
-    setMockPanes("\n");
+    setMockPanes("%0 pane_in_mode\n%1 \n%10 pane_in_mode\n");
     expect(paneNoInputMessage("%1")).toBeNull();
     expect(tmuxCalls[0]).toContain("%1");
   });

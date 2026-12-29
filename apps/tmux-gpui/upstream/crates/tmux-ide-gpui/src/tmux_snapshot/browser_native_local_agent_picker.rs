@@ -107,6 +107,7 @@ fn matches_query(
         ObservedHarness::Codex => "codex",
         ObservedHarness::ClaudeCode => "claude-code",
         ObservedHarness::Custom => "custom",
+        ObservedHarness::Unknown => "agent",
     };
     let fields: Vec<_> = [
         Some("jump to agent workspace"),
@@ -114,7 +115,7 @@ fn matches_query(
         Some(context.session_label.as_str()),
         Some(context.machine_label.as_str()),
         context.server_label.as_deref(),
-        Some(result.project_name.as_str()),
+        Some(plain_session_name(&result.project_name)),
         Some(harness),
         agent.team.as_ref().map(|t| t.name.as_str()),
     ]

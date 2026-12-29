@@ -22,12 +22,14 @@ import {
 } from "@tmux-ide/contracts";
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import type { SessionFavicon } from "../lib/session-favicon.ts";
-import { isTmuxServerUnavailableError } from "../lib/workspace-registry.ts";
 import {
   DaemonFleetFactsObserver,
   createSharedFleetFactsReaders,
   type DaemonFleetFactsObserverOptions,
 } from "./daemon-fleet-facts-observer.ts";
+import { EVENT_FRAME_ACCESS, decisionAllows } from "./access-decisions.ts";
+import type { DeviceGrant } from "./device-access.ts";
+import { createTmuxServerPresence } from "./tmux-server-presence.ts";
 import {
   projectTmuxServerSessionRows,
   readTmuxServerApplicationShell,
@@ -48,11 +50,23 @@ export const MAX_SERVER_FLEET_OBSERVERS = 16;
  */
 export function negotiatePush(
   requested: string | null,
-  socket: { readonly mode: "legacy" | "semantic"; readonly ownerAuthorized: boolean },
+  socket: {
+    readonly mode: "legacy" | "semantic";
+    /** The owner, or a device that may read events. */
+    readonly ownerAuthorized: boolean;
+    readonly device?: DeviceGrant | null;
+  },
 ): DaemonEventPushGrant[] {
   if (requested === null || socket.mode !== "semantic" || !socket.ownerAuthorized) return [];
   const asked = new Set(requested.split(",").map((token) => token.trim()));
-  return DaemonEventPushGrantSchemaZ.options.filter((grant) => asked.has(grant));
+  const { device } = socket;
+  return DaemonEventPushGrantSchemaZ.options.filter(
+    (grant) =>
+      asked.has(grant) &&
+      (!device ||
+        grant !== "machines" ||
+        decisionAllows(EVENT_FRAME_ACCESS["machines.registry"], device.rights)),
+  );
 }
 
 /** 16 lowercase hex of sha256 over `mime + "\0" + data`. */
@@ -62,7 +76,11 @@ export function faviconDigest(favicon: { readonly mime: string; readonly data: s
 
 export type FleetPushOwner = Pick<
   NativeTmuxServerOwner,
-  "catalog" | "workspaceRegistry" | "terminalInventoryRuntime" | "readFleetFacts"
+  | "catalog"
+  | "workspaceRegistry"
+  | "terminalInventoryRuntime"
+  | "readFleetFacts"
+  | "nativeServerIdentity"
 >;
 
 export interface FleetPushOwners {
@@ -275,9 +293,16 @@ export class ServerFleetObserverPool {
   }
 
   #create(source: FleetPushSource, scope: TmuxServerScope): DaemonFleetFactsObserver {
+    let server: FleetPushOwner["nativeServerIdentity"];
+    try {
+      server = source.owners.current(scope).nativeServerIdentity;
+    } catch {
+      // It ended meanwhile; its observer stops at the next reconcile.
+    }
+    const presence = createTmuxServerPresence({ server: () => server });
     const readers = createSharedFleetFactsReaders(
-      (_args, signal) => source.owners.current(scope).readFleetFacts(signal),
-      isTmuxServerUnavailableError,
+      presence.observe((_args, signal) => source.owners.current(scope).readFleetFacts(signal)),
+      presence.absent,
     );
     // Sessions, topology and adoption can all change in one read: one change.
     let queued = false;

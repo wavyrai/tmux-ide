@@ -6,16 +6,16 @@
 use super::guide::{Act as GuideAct, Filter, Kind, filter_of, preset, slot, themes};
 use super::render::Stop;
 use super::*;
+use crate::tmux_snapshot::design::Notes as _;
 use crate::tmux_snapshot::{
     appearance::{Colors, System},
     terminal_font::Choice,
 };
-use bezel_theme::{TextStyle, Typeset as _};
-use bezel_ui::widgets::{ButtonStyle, Controls as _, Status as _};
+use crate::typography::{self, Typeset as _};
+use bezel_ui::widgets::{ButtonStyle, Controls as _};
 
-/// Tiles per row under Light or Dark.
-const COLUMNS: usize = 6;
-const TILE: f32 = 84.;
+/// Tiles per row under Light or Dark: every theme's name fits under its tile.
+const COLUMNS: u16 = 4;
 pub(super) const UNAVAILABLE: &str = "Appearance loads with the background service.";
 pub(super) const MATCH_NOTE: &str =
     "Match macOS switches between these two themes when macOS changes between light and dark.";
@@ -71,7 +71,7 @@ impl SnapshotView {
                     current: at(&ids, &appearance.selected),
                     ids,
                     act: GuideAct::Theme,
-                    columns: COLUMNS,
+                    columns: usize::from(COLUMNS),
                 }
             }
             _ => return None,
@@ -111,7 +111,11 @@ impl SnapshotView {
         // The size buttons need the installed families listed.
         self.list_terminal_fonts(cx);
         let mut stops: Vec<Stop> = Vec::new();
-        let mut body = div().w_full().flex().flex_col().gap(px(14.));
+        let mut body = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(crate::lattice::BLOCK));
         let mut start = None;
         if let (Some(appearance), Some(filter)) =
             (self.browser_state.appearance.clone(), self.look_filter())
@@ -173,7 +177,7 @@ impl SnapshotView {
             .aria_label(format!("Terminal text size, {size} points"))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(crate::lattice::SNUG))
             .child(
                 self.guide_button(
                     slot::FONT_DOWN,
@@ -265,6 +269,7 @@ impl SnapshotView {
         let ring = bezel.ring;
         bezel
             .toggle_group()
+            .rounded(px(crate::lattice::size::PILL))
             .id("welcome-filter")
             .debug_selector(|| "welcome-filter".into())
             .role(Role::RadioGroup)
@@ -274,6 +279,11 @@ impl SnapshotView {
                 let selected = f == filter;
                 bezel
                     .toggle_group_item(f.label(), selected)
+                    .typeset(match selected {
+                        true => typography::LABEL.medium(),
+                        false => typography::LABEL,
+                    })
+                    .rounded(px(crate::lattice::size::PILL))
                     .id(("welcome-filter", index))
                     .debug_selector(move || format!("welcome-filter-{index}"))
                     .role(Role::RadioButton)
@@ -285,6 +295,7 @@ impl SnapshotView {
                     })
                     .when(selected, |s| {
                         s.track_focus(&self.welcome.focus[slot::SEGMENT].clone().tab_stop(true))
+                            .children(self.revealed(slot::SEGMENT, cx))
                     })
                     .border_1()
                     .border_color(transparent_black())
@@ -298,7 +309,7 @@ impl SnapshotView {
             .into_any_element()
     }
 
-    /// Light or Dark: the themes as tiles, six to a row.
+    /// Light or Dark: the themes as tiles, five to a row over the full width.
     fn look_grid(
         &self,
         filter: Filter,
@@ -309,6 +320,8 @@ impl SnapshotView {
             return div().into_any_element();
         };
         let ring = bezel.ring;
+        let owner = cx.entity_id();
+        let cut_names = self.guide_page.cut_names.clone();
         let tiles = group.ids.iter().enumerate().filter_map(|(index, id)| {
             let p = preset(id)?;
             let colors = if filter == Filter::Light {
@@ -319,9 +332,28 @@ impl SnapshotView {
             let selected = group.current == Some(index);
             let focus_here = selected || (group.current.is_none() && index == 0);
             let act = (group.act)(id.clone());
+            let name = SharedString::from(p.name.clone());
+            let text = StyledText::new(name.clone());
+            let (layout, full, cut) = (text.layout().clone(), name.clone(), cut_names.clone());
+            let measure = move |_: Vec<Bounds<Pixels>>, window: &mut Window, _: &mut App| {
+                let is_cut = layout.text() != full.as_ref();
+                let changed = if is_cut {
+                    cut.borrow_mut().insert(index)
+                } else {
+                    cut.borrow_mut().remove(&index)
+                };
+                if changed {
+                    window.on_next_frame(move |_, cx| cx.notify(owner));
+                }
+            };
             Some(
                 div()
                     .id(("welcome-theme", index))
+                    .when(cut_names.borrow().contains(&index), |tile| {
+                        tile.tooltip(move |_, cx| {
+                            crate::tmux_snapshot::glass_ink::tooltip(name.clone(), None, cx)
+                        })
+                    })
                     .debug_selector(move || format!("welcome-theme-{index}"))
                     .role(Role::RadioButton)
                     .aria_label(format!("{}, {}", p.name, filter.label().to_lowercase()))
@@ -332,11 +364,12 @@ impl SnapshotView {
                     })
                     .when(focus_here, |t| {
                         t.track_focus(&self.welcome.focus[slot::GRID].clone().tab_stop(true))
+                            .children(self.revealed(slot::GRID, cx))
                     })
-                    .w(px(TILE))
+                    .min_w_0()
                     .flex()
                     .flex_col()
-                    .rounded(px(8.))
+                    .rounded(px(crate::lattice::size::ROW_RADIUS))
                     .overflow_hidden()
                     .border_2()
                     .border_color(if selected {
@@ -349,12 +382,13 @@ impl SnapshotView {
                     .child(mini(colors))
                     .child(
                         div()
-                            .px(px(6.))
-                            .py(px(3.))
-                            .text_style(TextStyle::Caption)
+                            .px(px(crate::lattice::SNUG))
+                            .py(px(crate::lattice::TIGHT))
+                            .typeset(typography::SMALL)
                             .text_color(bezel.text)
                             .truncate()
-                            .child(p.name.clone()),
+                            .on_children_prepainted(measure)
+                            .child(text),
                     )
                     .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
@@ -368,9 +402,9 @@ impl SnapshotView {
             .role(Role::RadioGroup)
             .aria_label("Theme")
             .w_full()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
+            .grid()
+            .grid_cols(COLUMNS)
+            .gap(px(crate::lattice::GAP))
             .children(tiles)
             .into_any_element()
     }
@@ -427,6 +461,7 @@ impl SnapshotView {
                     })
                     .when(focus_here, |t| {
                         t.track_focus(&self.welcome.focus[slot].clone().tab_stop(true))
+                            .children(self.revealed(slot, cx))
                     })
                     .size(px(26.))
                     .rounded(px(6.))
@@ -453,13 +488,18 @@ impl SnapshotView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(crate::lattice::SNUG))
             .child(
                 div()
                     .flex()
                     .justify_between()
-                    .text_style(TextStyle::Callout)
-                    .child(div().text_color(bezel.text).child(label))
+                    .typeset(typography::LABEL)
+                    .child(
+                        div()
+                            .weight(typography::MEDIUM)
+                            .text_color(bezel.text)
+                            .child(label),
+                    )
                     .child(div().text_color(bezel.text_muted).child(chosen)),
             )
             .child(
@@ -469,7 +509,7 @@ impl SnapshotView {
                     .aria_label(label)
                     .flex()
                     .flex_wrap()
-                    .gap(px(5.))
+                    .gap(px(crate::lattice::SNUG))
                     .children(swatches),
             )
             .into_any_element()
@@ -498,6 +538,7 @@ impl SnapshotView {
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .track_focus(&self.welcome.focus[slot].clone().tab_stop(enabled))
             .focus_visible(move |s| s.border_color(ring))
+            .children(self.revealed(slot, cx))
             .when(!enabled, |s| s.opacity(0.6))
             .when(enabled, |s| {
                 s.cursor_pointer()
@@ -517,17 +558,17 @@ fn mini(colors: &Colors) -> Div {
         .h(px(40.))
         .w_full()
         .bg(rgb(colors.background))
-        .px(px(7.))
-        .py(px(7.))
+        .px(px(crate::lattice::GAP))
+        .py(px(crate::lattice::GAP))
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap(px(crate::lattice::TIGHT))
         .child(bar(46., colors.foreground))
         .child(bar(30., colors.accent))
         .child(
             div()
                 .flex()
-                .gap(px(3.))
+                .gap(px(crate::lattice::TIGHT))
                 .child(bar(14., colors.palette[1]))
                 .child(bar(14., colors.palette[2]))
                 .child(bar(14., colors.palette[4])),
@@ -559,28 +600,28 @@ fn preview(
         .role(Role::Image)
         .aria_label(spoken)
         .w_full()
-        .rounded(px(8.))
+        .rounded(px(crate::lattice::size::ROW_RADIUS))
         .overflow_hidden()
         .border_1()
         .border_color(bezel.border_faint)
         .bg(rgb(c.background))
         .font_family(mono)
-        .text_style(TextStyle::Caption)
+        .typeset(typography::CODE)
         .child(
             div()
-                .px(px(10.))
-                .py(px(4.))
+                .px(px(crate::lattice::INSET))
+                .py(px(crate::lattice::TIGHT))
                 .bg(rgb(c.surface))
                 .text_color(rgb(c.muted))
                 .child("api · claude"),
         )
         .child(
             div()
-                .px(px(10.))
-                .py(px(6.))
+                .px(px(crate::lattice::INSET))
+                .py(px(crate::lattice::SNUG))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(crate::lattice::NUDGE))
                 .child(line(c.foreground, "~/api $ npm test"))
                 .child(line(c.palette[2], "✓ 41 passed"))
                 .child(line(c.palette[1], "✗ 1 failed: parses an empty body"))
@@ -592,7 +633,7 @@ fn preview(
 fn note(bezel: &bezel_theme::Theme, selector: &'static str, text: &'static str) -> AnyElement {
     div()
         .debug_selector(move || selector.into())
-        .text_style(TextStyle::Callout)
+        .typeset(typography::SMALL)
         .text_color(bezel.text_muted)
         .children(crate::tmux_snapshot::design::ink_probe(move || {
             selector.into()
@@ -603,7 +644,7 @@ fn note(bezel: &bezel_theme::Theme, selector: &'static str, text: &'static str) 
 
 fn warning(bezel: &bezel_theme::Theme, message: &str) -> AnyElement {
     bezel
-        .warning_strip(crate::notifications::safe_text(message, 240))
+        .warning_note(crate::notifications::safe_text(message, 240))
         .text_color(bezel.warning_muted)
         .debug_selector(|| "welcome-look-warning".into())
         .w_full()
@@ -618,22 +659,27 @@ fn setting_row(
 ) -> AnyElement {
     div()
         .w_full()
-        .pt(px(10.))
+        .pt(px(crate::lattice::INSET))
         .border_t_1()
         .border_color(bezel.border_faint)
         .flex()
         .items_center()
-        .gap(px(16.))
+        .gap(px(crate::lattice::BLOCK))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_color(bezel.text).child(title.to_string()))
                 .child(
                     div()
-                        .text_style(TextStyle::Callout)
+                        .weight(typography::MEDIUM)
+                        .text_color(bezel.text)
+                        .child(title.to_string()),
+                )
+                .child(
+                    div()
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .child(detail.to_string()),
                 ),

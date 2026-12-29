@@ -73,10 +73,6 @@ fn ready_must_be_version_one_with_both_features() {
         Err(ChatWireError::Version)
     );
     assert_eq!(ready(1, json!(["subscribe"])), Err(ChatWireError::Version));
-    assert_eq!(
-        parse(&json!({"type":"ready","version":1,"features":["subscribe","commands"],"x":1})),
-        Err(ChatWireError::Malformed)
-    );
 }
 
 #[test]
@@ -131,20 +127,15 @@ fn agent_text(fields: Value) -> Value {
 }
 
 #[test]
-fn frames_are_strict_and_items_ignore_unknown_fields() {
+fn unknown_fields_are_ignored_and_known_ones_are_checked() {
     assert!(parse(&agent_text(json!({}))).is_ok());
     // zod strips unknown keys inside items; a later daemon may add one.
     assert!(parse(&agent_text(json!({"future":true}))).is_ok());
-    // Frames are .strict() in the contract.
-    let mut extra = agent_text(json!({}));
-    extra["future"] = json!(true);
-    assert_eq!(parse(&extra), Err(ChatWireError::Malformed));
     for (key, value) in [
         ("revision", json!(0)),
         ("seq", json!(9_007_199_254_740_992_u64)),
         ("seq", json!(-1)),
         ("id", json!("i0")),
-        ("type", json!("image")),
         ("text", Value::Null),
     ] {
         assert_eq!(
@@ -509,4 +500,30 @@ fn the_wire_constants_are_the_contracts() {
     assert_eq!(MAX_CLIENT_FRAME_BYTES, 256 * 1024);
     assert_eq!(MAX_PROMPT_UTF16, 100_000);
     assert_eq!(MAX_MESSAGE_BYTES, 16 * 1024 * 1024);
+}
+
+#[test]
+fn a_history_that_is_not_saved_says_why() {
+    let frame = |problem: Value| {
+        parse(&json!({"type":"history.saving","chatId":"chat_a","problem":problem})).unwrap()
+    };
+    let problem = |frame: ServerFrame| match frame {
+        ServerFrame::Saving(frame) => frame.problem,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(problem(frame(Value::Null)), None);
+    for (word, reason) in [
+        ("disk_full", SavingProblem::DiskFull),
+        ("not_allowed", SavingProblem::NotAllowed),
+        ("folder_gone", SavingProblem::FolderGone),
+        ("other", SavingProblem::Other),
+        // A later daemon's reason must not end the lane.
+        ("on_fire", SavingProblem::Other),
+    ] {
+        assert_eq!(problem(frame(json!(word))), Some(reason));
+    }
+    // Nor must a field it adds.
+    let later = json!({"type":"history.saving","chatId":"chat_a","problem":"on_fire",
+        "since":5,"detail":{"left":0}});
+    assert_eq!(problem(parse(&later).unwrap()), Some(SavingProblem::Other));
 }

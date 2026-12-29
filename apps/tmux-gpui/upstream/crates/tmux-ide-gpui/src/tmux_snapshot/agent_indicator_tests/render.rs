@@ -150,7 +150,7 @@ fn a_published_theme_change_repaints_the_cached_view_and_the_spinner(cx: &mut Te
     let before = cx.update(|_, cx| slot_colors(snapshot.read(cx)));
     let appearance: crate::tmux_snapshot::appearance::Appearance = serde_json::from_value(serde_json::json!({
         "selected":"custom","system":"dark","options":[],"error":null,
-        "theme":{"canvas":1,"background":2,"foreground":3,"cursor":4,"surface":5,"active":6,"muted":7,"accent":8,"palette":vec![0x00c853u32;256]}
+        "theme":{"canvas":1,"background":0xfafafa,"foreground":3,"cursor":4,"surface":0xf0f0f0,"active":6,"muted":7,"accent":8,"palette":vec![0x00c853u32;256]}
     })).unwrap();
     assert!(
         rendered_after(&snapshot, cx, |view, cx| {
@@ -164,7 +164,13 @@ fn a_published_theme_change_repaints_the_cached_view_and_the_spinner(cx: &mut Te
         let view = snapshot.read(cx);
         (view.theme(), slot_colors(view))
     });
-    let working: Hsla = rgb(theme.ink(theme.muted)).into();
+    use super::super::{Plate, status::Status, words_ink};
+    let working: Hsla = rgb(words_ink(
+        &theme,
+        Plate::Header,
+        Status::Working.color(&theme),
+    ))
+    .into();
     assert_eq!(after, vec![working]);
     assert_ne!(before, after, "the spinner kept the old theme's colour");
 }
@@ -280,7 +286,7 @@ fn hiding_the_sidebar_drops_its_spinners(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1200.), px(700.)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let slots = cx.update(|_, cx| slot_bounds(snapshot.read(cx)));
-    let width = px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH);
+    let width = px(crate::lattice::size::SIDEBAR);
     let in_sidebar = slots.iter().filter(|slot| slot.left() < width).count();
     assert!(in_sidebar >= 1, "control: the sidebar row spins: {slots:?}");
     cx.update(|window, cx| {

@@ -1,11 +1,14 @@
 // Contains code adapted from crates/gui/src/view/component/composer.rs (MIT, Copyright (c) 2026 clearloop). See apps/tmux-gpui/THIRD_PARTY_NOTICES.md.
 //! The composer: the field, the pictures waiting to go with the message, and
 //! the main button, which is Send, Stop or Resume (#895 decisions 7 and 9).
+use super::style::Look;
 use super::{
     model::Primary,
     permission::OnClick,
     style::{self, Button},
 };
+use crate::tmux_snapshot::design::ink_probe;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use bezel_ui::{icons::glyph, input::TextField};
 use gpui::{prelude::*, *};
@@ -69,6 +72,9 @@ pub(crate) struct Handlers {
 
 pub(crate) struct Composer<'a> {
     pub field: &'a Entity<TextField>,
+    /// What an empty field says. Drawn here in the quiet text: the field's
+    /// own is in the icons' grey, too faint for words.
+    pub placeholder: Option<String>,
     pub attachments: &'a [Attachment],
     pub primary: Primary,
     pub hint: String,
@@ -77,19 +83,23 @@ pub(crate) struct Composer<'a> {
     pub notice: bool,
     /// The machine is away: the field is dimmed and nothing sends.
     pub off: bool,
+    /// The field holds the keyboard: a ring under Increase Contrast.
+    pub focused: bool,
     /// The pane is under 440 px: the buttons keep only their icon and the
     /// hint goes (#929 C2).
     pub narrow: bool,
 }
 
-pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
+pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
     let Composer {
         field,
+        placeholder,
         attachments,
         primary,
         hint,
         notice,
         off,
+        focused,
         narrow,
     } = composer;
     let Handlers {
@@ -97,19 +107,18 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
         attach,
         remove,
     } = on;
-    let row = div().flex().items_center().gap(px(4.));
+    let row = div().flex().items_center().gap(px(crate::lattice::TIGHT));
     let row = match IMAGE_INPUT {
         false => row,
         true => row.child(
             div()
                 .id("chat-attach")
                 .debug_selector(|| "chat-attach".into())
-                .w(px(26.))
-                .h(px(24.))
+                .size(px(crate::lattice::size::ICON_BUTTON))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(crate::lattice::size::PILL))
                 .cursor_pointer()
                 .hover(|b| b.bg(theme.element_hover))
                 .on_click(move |_, window, cx| attach(window, cx))
@@ -128,44 +137,98 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
                 div()
                     .id("chat-hint")
                     .debug_selector(|| "chat-hint".into())
-                    .ml(px(4.))
+                    .when(IMAGE_INPUT, |hint| hint.ml(px(crate::lattice::TIGHT)))
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(11.))
+                    .typeset(typography::SMALL)
                     .text_color(if notice {
                         theme.warning
                     } else {
-                        theme.text_faint
+                        theme.text_muted
                     })
                     .tooltip(move |_, cx| style::tooltip(tip.clone(), cx))
+                    .children(ink_probe(|| "chat-hint".into()))
                     .child(full)
                     .into_any_element()
             }
         })
         .child(primary_button(primary, press, narrow, theme));
-    div().flex_none().px(px(12.)).pb(px(12.)).child(
-        div()
-            .debug_selector(|| "chat-composer".into())
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .pl(px(12.))
-            .pr(px(8.))
-            .py(px(8.))
-            .rounded(px(10.))
-            .bg(theme.surface)
-            .border_1()
-            .border_color(theme.border_strong)
-            .when(off, |c| c.opacity(0.55))
-            .children(tray(attachments, remove, theme))
-            .child(div().text_size(px(13.)).child(field.clone()))
-            .child(row),
-    )
+    div()
+        .flex_none()
+        .px(px(crate::lattice::BLOCK))
+        .pb(px(crate::lattice::BLOCK))
+        .child(
+            div()
+                .debug_selector(|| "chat-composer".into())
+                .flex()
+                .flex_col()
+                .gap(px(crate::lattice::GAP))
+                .pl(px(crate::lattice::INSET))
+                .pr(px(crate::lattice::GAP))
+                .py(px(crate::lattice::GAP))
+                .rounded(px(crate::lattice::size::CARD_RADIUS))
+                .bg(theme.surface)
+                // As in the dialogs, the caret alone shows focus; Increase
+                // Contrast adds an outline, and the ring on focus. The width
+                // is always there, so neither moves the text.
+                .border_1()
+                .border_color(edge(focused, theme))
+                .when(off, |c| c.opacity(0.55))
+                .children(tray(attachments, remove, theme))
+                .child(words(field, placeholder, theme))
+                .child(row),
+        )
+}
+
+/// The field, over what it says while it is empty. Those words are in the
+/// flow then, so they wrap as the field's own would. Both are in the same
+/// style, so the box keeps its height at the first letter.
+fn words(field: &Entity<TextField>, placeholder: Option<String>, theme: &Look) -> Div {
+    let words = div().relative().typeset(typography::TEXT);
+    match placeholder {
+        None => words.child(field.clone()),
+        Some(placeholder) => words
+            // The empty field is one line high; the words can wrap to more,
+            // and a click on any of them types in the field.
+            .cursor_text()
+            .on_mouse_down(MouseButton::Left, {
+                let field = field.clone();
+                move |_, window, cx| {
+                    field.focus_handle(cx).focus(window, cx);
+                    // Or the pane under it takes the focus.
+                    window.prevent_default();
+                }
+            })
+            .child(
+                div()
+                    .debug_selector(|| "chat-placeholder".into())
+                    .text_color(theme.text_muted)
+                    .children(ink_probe(|| "chat-placeholder".into()))
+                    .child(placeholder),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(field.clone()),
+            ),
+    }
+}
+
+/// The message box's edge.
+pub(crate) fn edge(focused: bool, theme: &Look) -> Hsla {
+    match (theme.high, focused) {
+        (false, _) => transparent_black(),
+        (true, false) => theme.border_strong,
+        (true, true) => theme.ring,
+    }
 }
 
 /// The main button, as #895 decisions 7 and 9 pick it.
-fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Theme) -> AnyElement {
+fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Look) -> AnyElement {
     match primary {
         Primary::Stop if narrow => style::icon_only(
             "chat-stop",
@@ -177,11 +240,12 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Theme)
                     .bg(ink)
                     .into_any_element()
             },
-            "Stop (esc)",
+            "Stop (Esc)",
             theme,
         )
         .debug_selector(|| "chat-primary-stop".into())
-        .h(px(26.))
+        .size(px(crate::lattice::size::ICON_BUTTON))
+        .bg(theme.surface_raised)
         .on_click(move |_, window, cx| press(window, cx))
         .into_any_element(),
         Primary::Resume if narrow => style::icon_only(
@@ -192,30 +256,28 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Theme)
             theme,
         )
         .debug_selector(|| "chat-primary-resume".into())
-        .h(px(26.))
+        .size(px(crate::lattice::size::ICON_BUTTON))
         .on_click(move |_, window, cx| press(window, cx))
         .into_any_element(),
-        Primary::Stop => div()
+        Primary::Stop => theme
+            .outlined(div())
             .id("chat-stop")
             .debug_selector(|| "chat-primary-stop".into())
             .flex_none()
-            .h(px(26.))
-            .pl(px(7.))
-            .pr(px(9.))
+            .h(px(crate::lattice::size::ICON_BUTTON))
+            .px(px(crate::lattice::INSET))
             .flex()
             .items_center()
-            .gap(px(6.))
-            .rounded(px(7.))
+            .gap(px(crate::lattice::SNUG))
+            .rounded(px(crate::lattice::size::PILL))
             .bg(theme.surface_raised)
-            .border_1()
-            .border_color(theme.border_strong)
-            .text_size(px(12.))
+            .typeset(typography::LABEL.medium())
             .text_color(theme.text)
             .cursor_pointer()
             .on_click(move |_, window, cx| press(window, cx))
             .child(div().size(px(9.)).rounded(px(2.)).bg(theme.text))
             .child("Stop")
-            .child(style::kbd("esc", theme.text_muted))
+            .child(style::kbd("Esc", theme.text_muted))
             .into_any_element(),
         Primary::Resume => style::icon_button(
             "chat-resume",
@@ -225,7 +287,7 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Theme)
             theme,
         )
         .debug_selector(|| "chat-primary-resume".into())
-        .h(px(26.))
+        .h(px(crate::lattice::size::ICON_BUTTON))
         .on_click(move |_, window, cx| press(window, cx))
         .into_any_element(),
         Primary::Send { ready } => div()
@@ -237,14 +299,14 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Theme)
                 }
                 .into()
             })
-            .size(px(26.))
+            .size(px(crate::lattice::size::ICON_BUTTON))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(7.))
+            .rounded(px(crate::lattice::size::PILL))
             .bg(if ready {
-                theme.text
+                theme.solid
             } else {
                 theme.surface_raised
             })
@@ -311,7 +373,7 @@ fn tray(attachments: &[Attachment], remove: OnRemove, theme: &Theme) -> Option<D
             .pr(px(REMOVE / 2.))
             .flex()
             .flex_wrap()
-            .gap(px(8.))
+            .gap(px(crate::lattice::GAP))
             .children(thumbs),
     )
 }

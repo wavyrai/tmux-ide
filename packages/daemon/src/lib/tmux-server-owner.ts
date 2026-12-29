@@ -16,6 +16,7 @@ import { PaneSourceDiscovery } from "./pane-source-discovery.ts";
 import { createBackgroundNativeCapture } from "./background-native-capture.ts";
 import { createOwnedViewerAdapterFactory } from "./owned-viewer-factory.ts";
 import { createAuthoredNativeCommandRunner } from "./authored-native-command-runner.ts";
+import { createPaneTmux } from "./pane-tmux.ts";
 import { AuthoredNativeReceiptEnricher } from "./authored-native-receipt-staging.ts";
 import {
   OwnerInteractionObservation,
@@ -51,6 +52,7 @@ import { createTmuxAgentStatusProbe } from "../terminal/attachments/agent-status
 import { createPaneStreamRuntime } from "../terminal/pane-stream/runtime.ts";
 import { createNativeOwnerTeardown } from "./tmux-server-owner-teardown.ts";
 import type { TrackTeardownStep } from "./daemon-stop-progress.ts";
+import { readSessionKeys } from "../terminal/session-runtime/session-key.ts";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
 import { SessionRuntimeRegistry } from "../terminal/session-runtime/registry.ts";
 import { createSessionRuntimeMultiplexerBackend } from "../terminal/session-runtime/multiplexer-backend.ts";
@@ -67,7 +69,7 @@ import {
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import {
   WorkspacePaneCreationAuthority,
-  createPinnedWorkspaceTmuxRunner,
+  createPinnedWorkspaceTmuxAsyncRunner,
   type WorkspacePaneTmuxAuthority,
 } from "./workspace-pane-creation.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
@@ -271,18 +273,24 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     serverId: options.serverId,
   });
   void orphanWatch.onOwnership();
+  const paneTmux = createPaneTmux({
+    run: createPinnedWorkspaceTmuxAsyncRunner(authority),
+    server: nativeServerIdentity,
+    session: () => sessionMutationFence.snapshot(),
+  });
   const multiplexer = new WorkspaceMultiplexerAuthority({
     daemonInstanceId: generation,
     registry: workspaceRegistry,
     tmuxAuthority: authority,
     io: {
       runTmux: generationRun,
+      paneTmux,
       runAuthoredNative: createAuthoredNativeCommandRunner({
         environmentId: options.environmentId,
         serverScope: { serverId: options.serverId, generation },
         sessionGuard: () => sessionMutationFence.snapshot(),
         observation: () => observationSelector,
-        runPinnedTmux: createPinnedWorkspaceTmuxRunner(authority, { timeoutMs: 5_000 }),
+        tmux: paneTmux,
       }),
     },
   });
@@ -368,7 +376,8 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
           throw new Error("Interaction target lifetime is no longer current");
       },
       resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
-      execute: (operationId, intent, timing, execution, authorizeBeforeEffect) => {
+      findSessionKeys: (signal) => readSessionKeys(generationRunAsync, signal),
+      execute: (operationId, intent, timing, execution, authorizeBeforeEffect, signal) => {
         assertOpen();
         if (intent.verb === "workspace.window.split.resize")
           return executeCanonicalSplitMutation(
@@ -390,7 +399,16 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
             },
           );
         if (intent.verb === "workspace.pane.read")
-          return multiplexer.readPane(operationId, intent, execution);
+          return multiplexer.readPane(operationId, intent, execution, {
+            authorize: authorizeBeforeEffect,
+            signal,
+          });
+        if (intent.verb === "workspace.pane.send")
+          return multiplexer.sendToPane(
+            { operationId, expectedDaemonInstanceId: generation, intent },
+            execution,
+            { authorize: authorizeBeforeEffect, signal },
+          );
         if (
           intent.verb === "workspace.window.link.select" ||
           intent.verb === "workspace.window.link.unlink" ||
@@ -414,7 +432,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
         return multiplexer.mutate(
           { operationId, expectedDaemonInstanceId: generation, intent },
           timing,
-          execution,
+          { authorize: authorizeBeforeEffect, signal },
         );
       },
       publishReceipt: (receipt) => interactionReceipts.publish(receipt),
@@ -785,6 +803,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       return sessionRuntimeRegistry.submitAutomationIntent(operationId, intent, authority);
     },
     workspaceRegistry,
+    nativeServerIdentity,
     /** This server process and the runners fenced to it, for the daemon's chat panes. */
     tmux: { identity: nativeServerIdentity, run: generationRun, runAsync: generationRunAsync },
     interactionReceipts,
@@ -815,4 +834,5 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
 
 export type BuiltTmuxServerOwner = Awaited<ReturnType<typeof createNativeTmuxServerOwner>>;
 /** An owner as the routes see it: without the raw runners. */
-export type NativeTmuxServerOwner = Omit<BuiltTmuxServerOwner, "tmux">;
+export type NativeTmuxServerOwner = Omit<BuiltTmuxServerOwner, "tmux" | "nativeServerIdentity"> &
+  Partial<Pick<BuiltTmuxServerOwner, "nativeServerIdentity">>;

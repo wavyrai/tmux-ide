@@ -120,8 +120,8 @@ fn dark_light_dark_returns_to_your_theme(cx: &mut TestAppContext) {
     click(cx, "welcome-filter-2");
     assert!(themes(&rx).is_empty(), "already under Dark");
     click(cx, "welcome-filter-1");
-    assert_eq!(themes(&rx), [theme("linen")], "Match macOS's light side");
-    select(&view, cx, "linen");
+    assert_eq!(themes(&rx), [theme("neutral")], "Match macOS's light side");
+    select(&view, cx, "neutral");
     click(cx, "welcome-filter-2");
     assert_eq!(themes(&rx), [theme("tokyo")]);
 }
@@ -184,6 +184,23 @@ fn opaque_window_is_saved_and_turns_the_glass_off(cx: &mut TestAppContext) {
     });
     draw(cx);
     assert!(cx.update(|_, cx| view.update(cx, |v, _| v.chrome.refresh())));
+    // It starts under the footer; Tab brings it into view.
+    let switch: &'static str =
+        Box::leak(format!("welcome-switch-{}", slot::OPAQUE).into_boxed_str());
+    let hidden = |cx: &mut VisualTestContext| {
+        cx.debug_bounds(switch).unwrap().bottom() > cx.debug_bounds("welcome-footer").unwrap().top()
+    };
+    assert!(hidden(cx));
+    for _ in 0..12 {
+        if focused(&view, cx, slot::OPAQUE) {
+            break;
+        }
+        cx.simulate_keystrokes("tab");
+        draw(cx);
+    }
+    assert!(focused(&view, cx, slot::OPAQUE));
+    draw(cx);
+    assert!(!hidden(cx));
     click(cx, &format!("welcome-switch-{}", slot::OPAQUE));
     cx.run_until_parked();
     assert!(view.read_with(cx, |v, _| v.chrome.opaque.enabled));
@@ -325,7 +342,7 @@ fn start_using_without_setup_closes_to_home(cx: &mut TestAppContext) {
     act(&view, cx, G::Next);
     click(cx, "welcome-next");
     assert!(!shown(cx));
-    assert!(view.read_with(cx, |v, _| v.new_session.is_none()));
+    assert!(view.read_with(cx, |v, _| v.session_edit.is_none()));
     assert!(
         rx.try_iter()
             .all(|c| !matches!(c, browser::Command::Session { .. }))
@@ -363,8 +380,8 @@ fn voiceover_reads_the_guide(cx: &mut TestAppContext) {
         ("List", "Setup steps"),
         ("Button", "Step 1 of 4, Set up, visited"),
         ("Button", "Step 2 of 4, Machines, visited"),
-        ("Button", "Step 3 of 4, Look, current"),
-        ("Button", "Step 4 of 4, Keys, not reached yet"),
+        ("ListItem", "Step 3 of 4, Look, current"),
+        ("ListItem", "Step 4 of 4, Keys, not reached yet"),
         ("RadioGroup", "Appearance"),
         ("RadioButton", "Match macOS"),
         ("RadioGroup", "Theme"),
@@ -383,7 +400,7 @@ fn voiceover_reads_the_guide(cx: &mut TestAppContext) {
     }
 }
 
-/// Commands → Welcome to Tmux IDE… starts at Set up with every step open,
+/// Commands → Welcome to Tmux IDE starts at Set up with every step open,
 /// whether the guide was closed further on or is still open at a later step.
 #[gpui::test]
 fn reopening_from_commands_starts_at_set_up_with_every_step_open(cx: &mut TestAppContext) {
@@ -415,4 +432,85 @@ fn reopening_from_commands_starts_at_set_up_with_every_step_open(cx: &mut TestAp
         focused(&view, cx, slot::NEXT),
         "set up: Continue has the keyboard"
     );
+}
+
+/// Skip, Back and Continue stay at the page's bottom while the step scrolls
+/// behind them, with a line only while there is more of it below; a new step
+/// starts at its top.
+#[gpui::test]
+fn the_footer_stays_while_the_step_scrolls_behind_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx, _rx) = at_look(cx, &dir, "tokyo");
+    cx.simulate_resize(size(px(1000.), px(500.)));
+    draw(cx);
+    let page = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let scroll = &v.guide_page.scroll;
+            (render::more_below(scroll), scroll.clone())
+        })
+    };
+    let footer = cx.debug_bounds("welcome-footer").unwrap();
+    assert!(footer.bottom() <= px(500.), "{footer:?}");
+    let skip = cx.debug_bounds("welcome-skip").unwrap();
+    assert_eq!(skip.left() + px(crate::lattice::INSET), footer.left());
+    let (more, scroll) = page(cx);
+    assert!(more, "Look is longer than this window");
+    let tile = cx.debug_bounds("welcome-theme-0").unwrap();
+    assert!(tile.size.height > px(50.), "not squeezed: {tile:?}");
+    scroll.set_offset(point(px(0.), -scroll.max_offset().y));
+    draw(cx);
+    assert!(!page(cx).0, "scrolled to its end");
+    assert_eq!(cx.debug_bounds("welcome-footer").unwrap(), footer);
+    // Short enough that the next step scrolls too: it starts at its top.
+    cx.simulate_resize(size(px(1000.), px(300.)));
+    draw(cx);
+    scroll.set_offset(point(px(0.), px(-60.)));
+    act(&view, cx, G::Next);
+    let next = page(cx).1;
+    assert!(next.max_offset().y > px(60.), "Keys scrolls here");
+    assert_eq!(next.offset().y, px(0.));
+}
+
+/// No theme's name ends in dots, light or dark, down to the smallest window.
+/// Measured as the Mac draws them: a test window's own fonts are made up.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn every_themes_name_fits_under_its_tile(cx: &mut TestAppContext) {
+    use crate::{lattice, typography, typography::check::drawn_width};
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx, _rx) = at_look(cx, &dir, "tokyo");
+    for filter in [Filter::Light, Filter::Dark] {
+        act(&view, cx, G::Filter(filter));
+        for width in [640., 1400.] {
+            cx.simulate_resize(size(px(width), px(400.)));
+            draw(cx);
+            let themes = guide::themes(filter);
+            assert!(themes.len() > 4);
+            for (at, theme) in themes.iter().enumerate() {
+                let tile: &'static str = format!("welcome-theme-{at}").leak();
+                let tile = f32::from(cx.debug_bounds(tile).unwrap().size.width);
+                let room = tile - 2. * (2. + lattice::SNUG);
+                let name = drawn_width(&theme.name, typography::SMALL);
+                assert!(name <= room, "{}: {name} in {room} at {width}", theme.name);
+            }
+        }
+    }
+}
+
+/// Four tiles fill the row, however wide it is.
+#[gpui::test]
+fn the_theme_tiles_fill_the_row(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_view, cx, _rx) = at_look(cx, &dir, "tokyo");
+    for width in [1400., 700.] {
+        cx.simulate_resize(size(px(width), px(900.)));
+        draw(cx);
+        let row = cx.debug_bounds("welcome-themes").unwrap();
+        let first = cx.debug_bounds("welcome-theme-0").unwrap();
+        let last = cx.debug_bounds("welcome-theme-3").unwrap();
+        let next = cx.debug_bounds("welcome-theme-4").unwrap();
+        assert_eq!(first.left(), row.left());
+        assert!((last.right() - row.right()).abs() < px(1.), "{width}");
+        assert!(next.top() > first.top() && next.left() == first.left());
+    }
 }

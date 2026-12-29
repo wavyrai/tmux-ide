@@ -1,5 +1,6 @@
 //! Theme picker presentation; selection and persistence remain bridge-owned.
 use super::*;
+use crate::typography::{self, Typeset as _};
 
 pub(super) fn heading(view: &SnapshotView) -> AnyElement {
     let theme = view.theme();
@@ -17,42 +18,48 @@ pub(super) fn heading(view: &SnapshotView) -> AnyElement {
         .flex()
         .items_center()
         .justify_between()
-        .gap_3()
-        .pb_2()
+        .gap(px(crate::lattice::INSET))
+        .px(px(crate::lattice::GAP))
+        .pt(px(crate::lattice::SNUG))
+        .pb(px(crate::lattice::GAP))
         .child(
             div()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Appearance"))
+                .gap(px(crate::lattice::TIGHT))
+                .child(div().weight(typography::MEDIUM).child("Appearance"))
                 .child(
                     div()
-                        .text_sm()
+                        .typeset(typography::SMALL)
                         .text_color(super::super::design::popover_ink(&theme).muted)
                         .truncate()
                         .child(format!("Applied · {name}{mode}")),
                 ),
         )
         .child(
-            div().flex().gap_1().flex_shrink_0().children(
-                [
-                    theme.background,
-                    theme.foreground,
-                    theme.palette[1],
-                    theme.palette[2],
-                    theme.palette[4],
-                ]
-                .into_iter()
-                .map(|color| {
-                    div()
-                        .size(px(12.))
-                        .rounded(px(3.))
-                        .border_1()
-                        .border_color(rgb(theme.muted))
-                        .bg(rgb(color))
-                }),
-            ),
+            div()
+                .flex()
+                .gap(px(crate::lattice::TIGHT))
+                .flex_shrink_0()
+                .children(
+                    [
+                        theme.background,
+                        theme.foreground,
+                        theme.palette[1],
+                        theme.palette[2],
+                        theme.palette[4],
+                    ]
+                    .into_iter()
+                    .map(|color| {
+                        div()
+                            .size(px(12.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rgb(theme.muted))
+                            .bg(rgb(color))
+                    }),
+                ),
         )
         .into_any_element()
 }
@@ -71,17 +78,17 @@ pub(super) fn row(
         if view.browser_state.appearance.as_ref().is_some_and(|a| &a.selected == id));
     let focused = view.picker.as_ref().is_some_and(|p| p.selected == index);
     let bezel = super::super::design::palette(&theme);
-    bezel_ui::popover::menu_row(&bezel, focused, None)
+    super::super::design::menu_row(&bezel, focused, view.outlines())
         .id(("picker-row", index))
         .role(if enabled { Role::Button } else { Role::Label })
         .when(!enabled, |row| row.aria_description("Unavailable"))
         .aria_label(row.label.clone())
         .debug_selector(move || format!("picker-row-{index}"))
         .h(px(32.))
-        .px_2()
+        .px(px(crate::lattice::GAP))
         .flex()
         .items_center()
-        .gap_2()
+        .gap(px(crate::lattice::GAP))
         .text_color(if enabled { ink.text } else { ink.muted })
         .when(enabled, |item| {
             item.cursor_pointer()
@@ -96,7 +103,9 @@ pub(super) fn row(
             )
         }))
         .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
-        .when(applied, |item| item.child(div().text_xs().child("Applied")))
+        .when(applied, |item| {
+            item.child(div().typeset(typography::SMALL).child("Applied"))
+        })
         .when(enabled, |item| {
             item.on_click(cx.listener(move |view, _, window, cx| {
                 view.choose_picker(target.clone(), window, cx)

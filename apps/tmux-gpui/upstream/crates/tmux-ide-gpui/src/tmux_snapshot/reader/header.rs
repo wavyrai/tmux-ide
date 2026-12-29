@@ -2,6 +2,7 @@
 //! just now" after a reload, and the find field while it is open.
 use super::{Status, find, view::ReaderPane};
 use crate::tmux_snapshot::pane_panel::Host;
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 
 pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Option<AnyElement> {
@@ -23,7 +24,7 @@ pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Op
     let mut row = div()
         .flex()
         .items_center()
-        .gap(px(bezel_theme::Theme::SPACE))
+        .gap(px(crate::lattice::GAP))
         .flex_1()
         .min_w_0()
         .child(
@@ -40,7 +41,7 @@ pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Op
                         div()
                             .flex_none()
                             .text_color(ink.muted)
-                            .font_weight(FontWeight::NORMAL)
+                            .weight(typography::REGULAR)
                             .child(format!(" · {}", published.folder)),
                     )
                 }),
@@ -49,7 +50,7 @@ pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Op
             div()
                 .flex_none()
                 .text_color(palette.text_faint)
-                .font_weight(FontWeight::NORMAL)
+                .weight(typography::REGULAR)
                 .child(s)
         }));
     if let Some(find) = &reader.find {
@@ -64,7 +65,7 @@ pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Op
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_sm()
+                .rounded_full()
                 .cursor_pointer()
                 .hover(|d| d.bg(palette.element_hover))
                 .child(svg().path(icon).size(px(12.)).text_color(ink.muted))
@@ -80,15 +81,15 @@ pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Op
                 .min_w(px(140.))
                 .w(px(300.))
                 .h(px(24.))
-                .px_2()
-                .gap_1()
+                .px(px(crate::lattice::GAP))
+                .gap(px(crate::lattice::TIGHT))
                 .flex()
                 .items_center()
-                .rounded_md()
+                .rounded_full()
                 .border_1()
                 .border_color(palette.accent)
                 .bg(palette.input_bg)
-                .font_weight(FontWeight::NORMAL)
+                .weight(typography::REGULAR)
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     let key = event.keystroke.key.as_str();
                     let composing = keys
@@ -120,7 +121,7 @@ pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Op
                 .child(
                     div()
                         .flex_none()
-                        .text_xs()
+                        .typeset(typography::SMALL)
                         .text_color(palette.text_faint)
                         .child(count),
                 )

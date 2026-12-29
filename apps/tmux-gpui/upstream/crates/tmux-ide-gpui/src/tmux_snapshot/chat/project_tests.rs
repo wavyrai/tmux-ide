@@ -49,6 +49,7 @@ fn project(items: &[ChatItem], status: Option<&ChatStatus>, link: ChatLink) -> V
         status,
         omitted: 0,
         link,
+        saving: None,
         lane: LaneState::Live,
         harness: ChatHarness::ClaudeCode,
         machine: Machine::this_mac(),
@@ -188,6 +189,7 @@ fn a_waiting_permission_shows_its_answers_only_while_live() {
             status: Some(&s),
             omitted: 0,
             link: chat,
+            saving: None,
             lane,
             harness: ChatHarness::ClaudeCode,
             machine: Machine::this_mac(),
@@ -213,7 +215,8 @@ fn a_waiting_permission_is_the_card_and_a_settled_one_a_line() {
         card.more,
         vec![KitOption {
             id: "never".into(),
-            label: "Never".into()
+            label: "Never".into(),
+            lasting: false,
         }]
     );
     assert!(vm.items.is_empty(), "the card is not a row");
@@ -224,7 +227,7 @@ fn a_waiting_permission_is_the_card_and_a_settled_one_a_line() {
         ),
         (
             json!({"status": "cancelled"}),
-            "Run rm -rf build · cancelled",
+            "Run rm -rf build · canceled",
         ),
         (
             json!({"status": "agent_gone"}),
@@ -427,6 +430,7 @@ fn a_chat_the_daemon_lost_or_left_out_says_so() {
         status: None,
         omitted: 3,
         link: ChatLink::Live,
+        saving: None,
         lane: LaneState::Live,
         harness: ChatHarness::ClaudeCode,
         machine: Machine::this_mac(),
@@ -437,4 +441,83 @@ fn a_chat_the_daemon_lost_or_left_out_says_so() {
             "3 earlier items not shown".into()
         ))]
     );
+}
+
+/// An answer under More always says something, and one that lasts says so.
+#[test]
+fn more_never_offers_a_blank_or_an_unmarked_lasting_answer() {
+    let ChatItem::Permission(mut request) = permission(1, json!({"status": "pending"})) else {
+        unreachable!()
+    };
+    let extra = |id: &str, name: &str, kind| PermissionOption {
+        option_id: id.into(),
+        name: name.into(),
+        kind,
+    };
+    request.options.pop();
+    request.options.extend([
+        extra("a", "OK", PermissionOptionKind::AllowAlways),
+        extra("b", " ", PermissionOptionKind::AllowAlways),
+        extra("c", "", PermissionOptionKind::RejectAlways),
+    ]);
+    let vm = project(
+        &[ChatItem::Permission(request)],
+        Some(&status("waiting")),
+        ChatLink::Live,
+    );
+    let more: Vec<_> = vm.permission.unwrap().more;
+    let labels: Vec<_> = more.iter().map(|o| (o.label.as_str(), o.lasting)).collect();
+    assert_eq!(
+        labels,
+        [
+            ("OK", true),
+            ("Allow", true),
+            ("Deny, and remember it", false)
+        ]
+    );
+}
+
+/// What a later daemon adds shows as something true, and never as an answer
+/// the user can give (#1190).
+#[test]
+fn what_a_later_daemon_adds_is_left_out_or_said() {
+    let later = with(head(1, "from_the_future"), json!({"picture": "x"}));
+    let vm = project(&[later], Some(&status("idle")), ChatLink::Live);
+    assert_eq!(
+        vm.items,
+        [Item::Notice(Notice::Text(
+            "This version can't show this item".into()
+        ))]
+    );
+
+    let ChatItem::Permission(mut asked) = permission(1, json!({"status": "pending"})) else {
+        unreachable!()
+    };
+    for option in &mut asked.options[1..] {
+        option.kind = serde_json::from_value(json!("from_the_future")).unwrap();
+    }
+    let vm = project(
+        &[ChatItem::Permission(asked.clone())],
+        Some(&status("waiting")),
+        ChatLink::Live,
+    );
+    let card = vm.permission.unwrap();
+    assert!(card.more.is_empty() && card.always.is_none());
+    assert_eq!(option_for(&asked, &Answer::Allow).as_deref(), Some("allow"));
+    for answer in [
+        Answer::AllowAlways,
+        Answer::Deny,
+        Answer::Option("always".into()),
+        Answer::Option("never".into()),
+    ] {
+        assert_eq!(option_for(&asked, &answer), None, "{answer:?}");
+    }
+
+    let settled = permission(1, json!({"status": "from_the_future"}));
+    let vm = project(&[settled], Some(&status("waiting")), ChatLink::Live);
+    assert!(vm.permission.is_none());
+
+    let vm = project(&[], Some(&status("from_the_future")), ChatLink::Refused);
+    assert_eq!(vm.link, Link::Gone(Gone::Refused));
+    assert_eq!(vm.turn, Turn::Idle);
 }

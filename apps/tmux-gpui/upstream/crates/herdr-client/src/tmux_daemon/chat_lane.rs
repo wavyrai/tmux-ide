@@ -550,10 +550,17 @@ fn dispatch(state: &mut State, frame: wire::ServerFrame) -> Result<bool, ChatLan
                 resync(state, frame.chat_id);
             }
         }
+        F::Saving(frame) => {
+            return Ok(state
+                .chats
+                .get_mut(&frame.chat_id)
+                .is_some_and(|store| store.set_saving(frame.problem)));
+        }
         F::SubscribeRefused(frame) => {
             let link = match frame.reason {
                 wire::SubscribeRefusal::UnknownChat => ChatLink::UnknownChat,
                 wire::SubscribeRefusal::TooManySubscriptions => ChatLink::TooMany,
+                wire::SubscribeRefusal::Unknown => ChatLink::Refused,
             };
             if let Some(store) = state.chats.get_mut(&frame.chat_id) {
                 store.set_link(link);

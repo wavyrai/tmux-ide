@@ -6,7 +6,15 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:net";
 import { once } from "node:events";
 import { dirname, join } from "node:path";
@@ -256,6 +264,43 @@ describe
     let first: Awaited<ReturnType<typeof openOnlySession>>;
     let earlyBridge: Awaited<ReturnType<typeof greeted>>;
     let lastPane = "";
+    let lastGeneration = "";
+    const agentPids = () => readFileSync(agents, "utf8").split("\n").filter(Boolean).map(Number);
+    const alive = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    const createSession = async (displayName: string) =>
+      (await (
+        await request(
+          "/api/v2/action/workspace.session.create",
+          { displayName, cwd: root },
+          {
+            "X-Tmux-Ide-Operation-Id": randomUUID(),
+            "X-Tmux-Ide-Expected-Daemon-Instance-Id": handle!.instanceId,
+            "X-Tmux-Ide-Host-Client-Id": "embedded:first-session",
+          },
+        )
+      ).json()) as { ok: boolean; error?: unknown };
+    /** A turn that never ends, so the agent is busy when its server goes. */
+    const hangs = async (
+      lane: Awaited<ReturnType<typeof greeted>>,
+      chat: { chatId: string; pane: string },
+    ) => {
+      lane.ws.send(
+        JSON.stringify({
+          type: "command",
+          requestId: randomUUID(),
+          chatId: chat.chatId,
+          command: { type: "prompt", clientMsgId: randomUUID(), text: "hang please" },
+        }),
+      );
+      lastPane = chat.pane;
+      await until("the pane to say working", () => agentState(lastPane).startsWith("working:"));
+    };
     const agentState = (pane: string) =>
       tmux("display-message", "-p", "-t", pane, "#{@agent_state}");
     let oldChat: { chatId: string; pane: string };
@@ -265,6 +310,8 @@ describe
         await (await request("/api/v1/tmux-servers")).json(),
       ).servers;
       expect(server?.state).toBe("offline");
+      // The daemon's loop asks this every second, from the start.
+      expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
       expect(await offered()).toEqual(["chatLane", "remoteBridge", "portForward"]);
       earlyBridge = await greeted(REMOTE_BRIDGE_PATH, REMOTE_BRIDGE_SUBPROTOCOL);
 
@@ -352,6 +399,23 @@ describe
       await says(await greeted(CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL), oldChat, "hello");
     });
 
+    it("goes on with the chat while tmux's socket file is made again (#1125)", async () => {
+      const lane = await greeted(CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL);
+      const path = tmux("display-message", "-p", "#{socket_path}");
+      const pid = Number(tmux("display-message", "-p", "#{pid}"));
+      rmSync(path);
+      await says(lane, oldChat, "without a file");
+      process.kill(pid, "SIGUSR1");
+      await until("the file", () => existsSync(path));
+      await says(lane, oldChat, "right after");
+      first = await openOnlySession(first.generation);
+      await says(lane, oldChat, "with the new owner");
+      expect(tmux("display-message", "-p", "-t", oldChat.pane, "#{session_name}")).toBe("work");
+      const second = await createChat(first);
+      expect(second.error).toBeUndefined();
+      await says(lane, second.result, "a new chat");
+    });
+
     it("never touches a pane of another server that has the chat pane's id", async () => {
       tmux("kill-server");
       await until("the old server to end", () => {
@@ -381,30 +445,47 @@ describe
       const created = await createChat(second);
       expect(created.error).toBeUndefined();
       await says(lane, created.result, "again");
-      lane.ws.send(
-        JSON.stringify({
-          type: "command",
-          requestId: randomUUID(),
-          chatId: created.result.chatId,
-          command: { type: "prompt", clientMsgId: randomUUID(), text: "hang please" },
-        }),
-      );
-      lastPane = created.result.pane;
-      await until("the pane to say working", () => agentState(lastPane).startsWith("working:"));
+      await hangs(lane, created.result);
+      lastGeneration = second.generation;
+    });
+
+    it("starts no second server while its own lives without a socket file", async () => {
+      const path = socketPathOf.value(socketName);
+      const pid = Number(tmux("display-message", "-p", "#{pid}"));
+      rmSync(path);
+      try {
+        expect((await createSession("Second")).ok).toBe(false);
+        expect(existsSync(path)).toBe(false);
+      } finally {
+        process.kill(pid, "SIGUSR1"); // tmux makes its socket again
+      }
+      await until("the socket", () => existsSync(path));
+      expect(Number(tmux("display-message", "-p", "#{pid}"))).toBe(pid);
+      expect(agentPids().some(alive)).toBe(true);
+    });
+
+    it("ends a busy chat with its server, and follows the next session without a restart", async () => {
+      const lost = agentPids();
+      tmux("kill-session", "-t", "work");
+      await until("the agents to end", () => !lost.some(alive), 10_000);
+      expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
+
+      const session = await createSession("Third");
+      expect(session.error).toBeUndefined();
+      const third = await openOnlySession(lastGeneration);
+      expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
+      const created = await createChat(third);
+      expect(created.error).toBeUndefined();
+      const lane = await greeted(CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL);
+      await says(lane, created.result, "third");
+      await hangs(lane, created.result);
     });
 
     it("ends the chats' agents when the daemon stops, and their panes say idle", async () => {
-      const pids = readFileSync(agents, "utf8").split("\n").filter(Boolean).map(Number);
-      expect(pids.length).toBeGreaterThan(0);
+      const pids = agentPids();
+      expect(pids.some(alive)).toBe(true);
       await handle!.stop({ gracefulMs: 100 });
       expect(agentState(lastPane)).toMatch(/^idle:/u);
-      const alive = (pid: number) => {
-        try {
-          return process.kill(pid, 0);
-        } catch {
-          return false;
-        }
-      };
       await until("the agents to end", () => !pids.some(alive), 5_000);
     });
   });

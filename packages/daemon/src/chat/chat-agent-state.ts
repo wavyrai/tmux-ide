@@ -1,5 +1,7 @@
 import { DEFAULT_TITLE, type ChatPhase } from "./chat-model.js";
-import type { TmuxRun } from "./chat-panes.js";
+import type { TmuxRunAsync } from "./chat-panes.js";
+import { shellEscape } from "../lib/shell.ts";
+import { nextRisingNumber, risingNumberFormat } from "../lib/tmux-rising-number.ts";
 
 /**
  * S6 (#896): a chat's pane carries the standard agent options, so Home, the
@@ -39,12 +41,13 @@ export const AGENT_EXITED = "Agent exited";
  */
 export const RESTAMP_INTERVAL_MS = 60_000;
 
+/** How soon a pane is asked again what became of a failed write. */
+export const RETRY_MS = 1_000;
+
 const TEXT_MAX = 160;
 
 /**
- * One line, as tmux stores it: control characters become spaces, and a
- * trailing ";" is escaped, because tmux reads an argument ending in ";" as a
- * command separator and drops it.
+ * One line: control characters become spaces. It is quoted when it is sent.
  */
 function optionText(text: string): string {
   const line = text
@@ -52,8 +55,7 @@ function optionText(text: string): string {
     .replace(/[\x00-\x1f\x7f]/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
-  const clamped = line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}…` : line;
-  return clamped.endsWith(";") ? `${clamped.slice(0, -1)}\\;` : clamped;
+  return line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}…` : line;
 }
 
 /** PURE: the stamp a chat shows for its facts. */
@@ -81,7 +83,7 @@ export function chatAgentStamp(facts: ChatAgentFacts): ChatAgentStamp {
 }
 
 export interface ChatAgentStamperOptions {
-  readonly run: TmuxRun;
+  readonly run: TmuxRunAsync;
   readonly pane: string;
   readonly facts: () => ChatAgentFacts;
   /** Calls the listener after each change of the chat; returns the unsubscribe. */
@@ -99,16 +101,68 @@ function defaultEvery(ms: number, fn: () => void): () => void {
 }
 
 /**
- * Keeps one chat pane's agent options in step with its chat. It writes only
- * the options that changed, the state last; a burst of chat events in one
- * tick writes once. A failed write is logged, and the next change writes the
- * whole stamp again.
+ * Why a write failed, without the command: that holds the chat's title and
+ * its permission's text, which do not belong in a log.
+ */
+function reason(error: unknown): string {
+  const [first = "", ...rest] = String(error instanceof Error ? error.message : error).split("\n");
+  if (!first.startsWith("Command failed")) return first;
+  return rest.join(" ").trim() || "tmux refused it";
+}
+
+/** The number of the newest stamp a pane has; tmux refuses one that is not newer. */
+const STAMP_NUMBER_OPTION = "@tmux_ide_chat_stamp";
+const REFUSED = "newer stamp:";
+
+/**
+ * Runs `commands` on `pane` only when `number` is newer than the pane's, in one
+ * tmux command. So a write that we gave up on, and that a slow tmux carries out
+ * late, can never land over a newer one, not even one of a later daemon.
+ */
+function numbered(pane: string, number: number, commands: readonly string[][]): string[] {
+  const all = [...commands, ["set-option", "-p", "-t", pane, STAMP_NUMBER_OPTION, String(number)]];
+  return [
+    ...["if-shell", "-F", "-t", pane, risingNumberFormat(STAMP_NUMBER_OPTION, number)],
+    all.map((command) => command.map(shellEscape).join(" ")).join(" ; "),
+    `display-message -p -t ${pane} '${REFUSED}#{${STAMP_NUMBER_OPTION}}'`,
+  ];
+}
+
+/**
+ * Keeps one chat pane's agent options in step with its chat, without blocking
+ * the daemon. One write runs at a time, also when the pane changes. What
+ * changes meanwhile waits as one mark, and the next write reads the chat
+ * again, so a tmux that does not answer never builds up a queue. A write sends
+ * only the options that changed, the state last.
+ *
+ * After a failed write, the pane is asked until it answers whether tmux carried
+ * it out after all, and only then written to: sending it again blindly could
+ * undo what the user did since, such as viewing a chat that was done.
+ *
+ * Only the last "idle" of a stopping daemon does not wait for a write that
+ * still runs: its number is higher, so tmux keeps it whichever comes first.
  */
 export class ChatAgentStamper {
   private pane: string;
+  /** What this stamper last left on the pane; null when that is not known. */
   private written: ChatAgentStamp | null = null;
+  /** A write that failed, or that nobody answered. */
+  private doubtful: { readonly stamp: ChatAgentStamp; readonly number: number } | null = null;
+  private lastNumber = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  /** The failure is in the log already, and nothing has worked since. */
+  private reported = false;
+  private busy = false;
+  private changed = false;
+  /** The pane refused the last write: its number was not the newest. */
+  private refused = false;
+  private renewing = false;
+  /** The chat moved while a write ran, maybe to a new process in the same pane. */
+  private moved = false;
   private scheduled = false;
+  private releasing = false;
   private stopped = false;
+  private readonly cancel = new AbortController();
   private readonly unsubscribe: () => void;
   private readonly cancelTimer: () => void;
 
@@ -121,29 +175,31 @@ export class ChatAgentStamper {
 
   /** The chat's pane changed: stamp all of it there. */
   moveTo(pane: string): void {
-    if (this.stopped) return;
+    if (this.stopped || this.releasing) return;
     this.pane = pane;
     this.written = null;
+    this.doubtful = null;
+    this.refused = false;
+    this.moved = this.busy;
     this.update();
   }
 
-  /** Stops writing; the pane is gone or the chat closed. */
+  /** Stops writing, also the write that runs; the pane is gone or the chat closed. */
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
     this.unsubscribe();
     this.cancelTimer();
+    clearTimeout(this.retry);
+    this.cancel.abort();
   }
 
-  /** The daemon is stopping and the agent goes with it: stamp idle, then stop. */
-  release(): void {
+  /** The daemon is stopping and the agent goes with it: stamp idle as the last write, then stop. */
+  async release(): Promise<void> {
     if (this.stopped) return;
-    const current = this.options.facts();
-    this.write({
-      state: "idle",
-      displayName: chatAgentStamp(current).displayName,
-      statusText: null,
-    });
+    this.releasing = true;
+    clearTimeout(this.retry);
+    await this.writeLast();
     this.stop();
   }
 
@@ -156,21 +212,97 @@ export class ChatAgentStamper {
     });
   }
 
-  private update(): void {
-    this.write(chatAgentStamp(this.options.facts()));
-  }
-
   private renew(): void {
-    if (this.stopped) return;
-    // A write that failed is retried here when no chat event comes to retry it.
-    if (this.written === null) return this.update();
-    const { state } = this.written;
-    if (state !== "working" && state !== "blocked") return;
-    this.tryRun(this.stateArgs(state));
+    if (this.stopped || this.busy) return;
+    this.renewing = true;
+    this.update();
   }
 
-  private write(next: ChatAgentStamp): void {
+  /** Stamps idle, and once more when the pane has a higher number than this stamper knew. */
+  private async writeLast(): Promise<void> {
+    const stamp = this.wanted();
+    const commands = this.commands(stamp);
+    if (commands.length === 0) return;
+    if ((await this.send(commands)).result === "refused") await this.send(commands);
+  }
+
+  /** Brings the pane up to date now, or right after the write that runs. */
+  private update(): void {
+    this.changed = true;
+    if (!this.busy && !this.releasing) void this.writeChanges();
+  }
+
+  private async writeChanges(): Promise<void> {
+    this.busy = true;
+    clearTimeout(this.retry);
+    try {
+      while (this.changed && !this.stopped && !this.releasing) {
+        this.changed = false;
+        this.moved = false;
+        if (this.doubtful && !(await this.settleDoubt(this.doubtful))) continue;
+        await this.writeOnce();
+      }
+    } finally {
+      this.busy = false;
+    }
+    if (this.stopped || this.releasing || !(this.doubtful || this.refused)) return;
+    this.retry = setTimeout(() => this.update(), RETRY_MS);
+    this.retry.unref?.();
+  }
+
+  /** Whether the pane says what became of a failed write; `written` then holds what it has. */
+  private async settleDoubt(doubtful: { stamp: ChatAgentStamp; number: number }): Promise<boolean> {
+    const format = `#{${STAMP_NUMBER_OPTION}}`;
+    const number = await this.tryRun(["display-message", "-p", "-t", this.pane, format]);
+    if (this.releasing) return false;
+    if (this.moved) return true;
+    if (number === null) return false;
+    this.written = number.trim() === String(doubtful.number) ? doubtful.stamp : null;
+    this.doubtful = null;
+    return true;
+  }
+
+  private async writeOnce(): Promise<void> {
+    this.moved = false;
+    const stamp = this.wanted();
+    const commands = this.commands(stamp);
+    if (commands.length === 0) return;
+    this.written = null;
+    const refusedBefore = this.refused;
+    this.refused = false;
+    const { result, number } = await this.send(commands);
+    if (this.moved) return;
+    if (result === "unknown") this.doubtful = { stamp, number };
+    else if (result === "written") this.written = stamp;
+    else {
+      // The clock went back since the pane's last stamp. Go on from there at
+      // once; if that is refused too, someone else writes here, so wait first.
+      this.refused = true;
+      this.changed = !refusedBefore;
+    }
+  }
+
+  private async send(
+    commands: readonly string[][],
+  ): Promise<{ readonly result: "written" | "refused" | "unknown"; readonly number: number }> {
+    const number = nextRisingNumber(this.lastNumber);
+    this.lastNumber = number;
+    const answer = await this.tryRun(numbered(this.pane, number, commands));
+    if (answer === null) return { result: "unknown", number };
+    if (!answer.startsWith(REFUSED)) return { result: "written", number };
+    this.lastNumber = Math.max(this.lastNumber, Number(answer.slice(REFUSED.length)) || 0);
+    return { result: "refused", number };
+  }
+
+  private wanted(): ChatAgentStamp {
+    const stamp = chatAgentStamp(this.options.facts());
+    return this.releasing ? { ...stamp, state: "idle", statusText: null } : stamp;
+  }
+
+  private commands(next: ChatAgentStamp): string[][] {
     const before = this.written;
+    const renewing = this.renewing && (next.state === "working" || next.state === "blocked");
+    this.renewing = false;
     const commands: string[][] = [];
     if (before === null || before.displayName !== next.displayName) {
       commands.push(this.setArgs("@agent_display_name", next.displayName));
@@ -182,31 +314,28 @@ export class ChatAgentStamper {
           : this.setArgs("@agent_status_text", next.statusText),
       );
     }
-    if (before === null || before.state !== next.state) commands.push(this.stateArgs(next.state));
-    if (commands.length === 0) return;
-    this.written = null;
-    for (const command of commands) if (!this.tryRun(command)) return;
-    this.written = next;
-  }
-
-  private stateArgs(state: ChatAgentState): string[] {
-    const now = Math.floor(this.options.nowSec?.() ?? Date.now() / 1000);
-    return this.setArgs("@agent_state", `${state}:${now}`);
+    if (before === null || before.state !== next.state || renewing) {
+      const now = Math.floor(this.options.nowSec?.() ?? Date.now() / 1000);
+      commands.push(this.setArgs("@agent_state", `${next.state}:${now}`));
+    }
+    return commands;
   }
 
   private setArgs(option: string, value: string): string[] {
     return ["set-option", "-p", "-t", this.pane, option, value];
   }
 
-  private tryRun(args: readonly string[]): boolean {
+  /** The answer, or null when tmux refused it or did not answer. */
+  private async tryRun(args: readonly string[]): Promise<string | null> {
     try {
-      this.options.run(args);
-      return true;
+      const answer = await this.options.run(args, this.cancel.signal);
+      this.reported = false;
+      return answer;
     } catch (error) {
-      this.options.log?.(
-        `chat pane ${this.pane}: could not set ${args.find((arg) => arg.startsWith("@")) ?? args[0]}: ${String(error)}`,
-      );
-      return false;
+      if (!this.stopped && !this.reported)
+        this.options.log?.(`chat pane ${this.pane}: could not set its status: ${reason(error)}`);
+      this.reported = true;
+      return null;
     }
   }
 }

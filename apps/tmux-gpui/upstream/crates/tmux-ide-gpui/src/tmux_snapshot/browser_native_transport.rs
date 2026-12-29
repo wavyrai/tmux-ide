@@ -149,6 +149,7 @@ fn navigates(command: &Command) -> bool {
             | Command::SessionHistory { .. }
             | Command::FleetSession { .. }
             | Command::FleetServer { .. }
+            | Command::CreateSession { .. }
             | Command::MachineProfile { .. }
             | Command::OpenWorkspaceFleetAgent { .. }
             | Command::OpenWorkspaceAgent { .. }

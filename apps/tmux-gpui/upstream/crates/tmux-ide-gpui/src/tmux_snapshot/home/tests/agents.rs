@@ -147,6 +147,38 @@ fn table_keys_act_on_the_row_the_needs_input_filter_shows(cx: &mut TestAppContex
     ));
     assert!(receiver.try_recv().is_err());
 }
+/// Where Home's header is tight, the field drops its key before it cuts its
+/// words.
+#[gpui::test]
+fn browse_sessions_keeps_its_words_before_its_key(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (_view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = catalog_view(window, cx, sender);
+        view.sidebar_hidden = true;
+        view.browser_state.request = 7;
+        view.browser_state.home_agents = Some(roster());
+        view.browser_state.fleet = Some(fleet());
+        view
+    });
+    let mut whole = None;
+    let mut dropped = false;
+    for width in (640..=1400).rev().step_by(20) {
+        cx.simulate_resize(size(px(width as f32), px(600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let field = cx.debug_bounds("home-browse").unwrap();
+        let words = cx.debug_bounds("home-browse-words").unwrap();
+        let key = cx.debug_bounds("home-browse-key").unwrap();
+        let whole = *whole.get_or_insert(words.size);
+        // Beside the words and whole, or on a line that isn't shown.
+        let beside = key.left() >= words.right() && key.right() < field.right();
+        assert!(beside || key.top() >= field.bottom(), "{width}: {key:?}");
+        dropped |= !beside;
+        if beside {
+            assert_eq!(words.size, whole, "{width}");
+        }
+    }
+    assert!(dropped, "the smallest window has no room for both");
+}
 #[gpui::test]
 fn the_list_keys_clear_the_needs_input_filter(cx: &mut TestAppContext) {
     let (sender, _receiver) = mpsc::sync_channel(64);
@@ -210,7 +242,7 @@ fn agent_dispatch_rejects_changed_revision_unavailable_and_disconnected(cx: &mut
 }
 /// Three agents on one session: two chips side by side, then "+1" (#746).
 #[gpui::test]
-fn a_session_shows_two_agent_chips_on_a_forty_point_row(cx: &mut TestAppContext) {
+fn a_session_shows_two_agent_chips_on_one_row(cx: &mut TestAppContext) {
     let agent = |n: u32, status: &str| {
         serde_json::json!({"key": format!("session-two\u{0}agent-{n}"), "sessionId": "session-two",
             "paneId": format!("pane-{n}"), "name": format!("Agent {n}"), "sessionLabel": "Same name",
@@ -233,7 +265,7 @@ fn a_session_shows_two_agent_chips_on_a_forty_point_row(cx: &mut TestAppContext)
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let row = cx.debug_bounds("fleet-session-0-1").unwrap();
-    assert_eq!(row.size.height, px(40.));
+    assert_eq!(row.size.height, px(36.));
     let first = cx.debug_bounds("fleet-session-agent-0-1").unwrap();
     let second = cx.debug_bounds("fleet-session-agent-0-1-1").unwrap();
     assert!(cx.debug_bounds("fleet-session-agent-0-1-2").is_none());
@@ -255,4 +287,60 @@ fn the_table_is_the_mockups_width(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let column = cx.debug_bounds("home-fleet-column").unwrap();
     assert_eq!(column.size.width, px(1024.));
+}
+
+/// #1028: the header's empty parts move the window; its controls only act.
+#[gpui::test]
+fn homes_header_moves_the_window_but_its_controls_do_not(cx: &mut TestAppContext) {
+    use crate::titlebar::{PRESSES, Press};
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = catalog_view(window, cx, sender);
+        view.browser_state.request = 7;
+        view.browser_state.home_agents = Some(roster());
+        view.browser_state.fleet = Some(fleet());
+        view
+    });
+    let press = |cx: &mut VisualTestContext, at: Point<Pixels>, clicks: usize| {
+        PRESSES.with(|p| p.borrow_mut().clear());
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: clicks,
+            first_mouse: false,
+        });
+        PRESSES.with(|p| p.borrow_mut().drain(..).collect::<Vec<_>>())
+    };
+    for hidden in [false, true] {
+        cx.simulate_resize(size(px(1200.), px(700.)));
+        cx.update(|window, cx| {
+            view.update(cx, |view, _| view.sidebar_hidden = hidden);
+            window.draw(cx).clear(cx);
+        });
+        let header = cx.debug_bounds("home-header").unwrap();
+        let title = cx.debug_bounds("home-title").unwrap();
+        let pill = cx.debug_bounds("home-agents-attention-off").unwrap();
+        let refresh = cx.debug_bounds("tmux-home-refresh").unwrap();
+        let y = header.center().y;
+        for (name, at) in [
+            // Past the sidebar's resize handle.
+            ("left", point(header.left() + px(12.), y)),
+            ("title", title.center()),
+            ("middle", point((pill.right() + refresh.left()) / 2., y)),
+            ("bottom", point(title.right(), header.bottom() - px(2.))),
+        ] {
+            assert_eq!(press(cx, at, 1), [Press::Move], "{name}, hidden {hidden}");
+            assert_eq!(press(cx, at, 2), [Press::DoubleClick], "{name}");
+        }
+        for control in [
+            "home-browse",
+            "home-agents-attention-off",
+            "tmux-home-refresh",
+            "home-new-local-session",
+        ] {
+            let at = cx.debug_bounds(control).unwrap().center();
+            assert!(press(cx, at, 1).is_empty(), "{control} moved the window");
+        }
+    }
 }

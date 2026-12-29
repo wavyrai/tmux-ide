@@ -46,6 +46,7 @@ pub(in super::super) fn fixture() -> (Local, mpsc::Receiver<Incoming>) {
             owner: Default::default(),
             uncertain_create: None,
             local_creation: Default::default(),
+            sessions: Default::default(),
             agents: Default::default(),
             appearance: None,
             recovery: None,
@@ -247,19 +248,15 @@ fn a_pane_action_in_flight_across_a_restart_is_not_replayed() {
 #[test]
 fn a_mutation_in_flight_across_a_restart_is_not_replayed() {
     let (mut local, _events) = fixture();
-    let operation_id = uuid::Uuid::new_v4();
-    local.stage = Some(Stage::Create {
-        scope: local.active.as_ref().unwrap().target.scope.clone(),
-        operation_id,
-        name: "never replay".into(),
-    });
+    let scope = local.active.as_ref().unwrap().target.scope.clone();
+    local.stage = Some(new_session::sent_for_test(scope));
     local.submitted = true;
     let target = local.active.as_ref().unwrap().target.clone();
     local.reconnect_start().unwrap();
     restarted(&mut local, target, "server", "$1");
     assert!(local.reconnect_catalog().unwrap());
     assert!(matches!(local.stage, Some(Stage::Open { .. })));
-    assert_eq!(local.uncertain_create, Some(operation_id));
+    assert!(local.sessions.start.may_have_made_one());
 }
 #[test]
 fn background_does_not_defer_reconnect_and_user_navigation_cancels_it() {
@@ -331,15 +328,11 @@ fn daemon_errors_are_classified_for_recovery() {
 #[test]
 fn mutation_interruption_retains_uncertain_id_without_retry() {
     let (mut local, _events) = fixture();
-    let operation_id = uuid::Uuid::new_v4();
-    local.stage = Some(Stage::Create {
-        scope: local.active.as_ref().unwrap().target.scope.clone(),
-        operation_id,
-        name: "never replay".into(),
-    });
+    let scope = local.active.as_ref().unwrap().target.scope.clone();
+    local.stage = Some(new_session::sent_for_test(scope));
     local.submitted = true;
     local.reconnect_start().unwrap();
-    assert_eq!(local.uncertain_create, Some(operation_id));
+    assert!(local.sessions.start.may_have_made_one());
     assert!(local.recovery.is_some());
     assert!(local.stage.is_none());
 }
@@ -408,6 +401,8 @@ fn stale_ready_does_not_clear_recovery() {
         away_since: None,
         record: None,
         missing_since: None,
+        was_shown: false,
+        shared_since: None,
         ended: false,
         identity_retried: false,
         fleet_refreshed: false,

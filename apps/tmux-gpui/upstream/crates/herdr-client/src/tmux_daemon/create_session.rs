@@ -1,4 +1,4 @@
-use super::{Error, ServerClient};
+use super::{Error, ServerClient, SessionPlan, session_start::ANSWER_WITHIN};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -22,33 +22,42 @@ pub struct CreatedSession {
     pub display_name: String,
 }
 impl ServerClient {
-    /// Send once with a caller-retained operation ID. An uncertain outcome must
-    /// be reconciled; do not create a fresh ID or automatically replay the action.
-    pub fn create_session(
-        &self,
-        operation_id: Uuid,
-        display_name: &str,
-    ) -> Result<CreatedSession, Error> {
+    /// Sends the plan once. After an uncertain outcome only the same plan may
+    /// go again: the daemon answers it with the session it made, if it did.
+    pub fn create_session(&self, plan: &SessionPlan) -> Result<CreatedSession, Error> {
         self.assert_current()?;
-        let display_name = display_name.trim();
+        let operation_id = plan.operation_id;
+        let display_name = plan.name.trim();
         if !valid_display(display_name) {
             return Err(Error::ActionInput);
         }
         let scope = self.scope();
-        let body=serde_json::json!({"operationId":operation_id.to_string(),"expectedDaemonInstanceId":scope.generation,
-            "intent":{"displayName":display_name,"includeLiveSessionId":true,"expectedDaemonInstanceId":scope.generation}}).to_string();
+        let mut intent = serde_json::json!({
+            "displayName": display_name,
+            "includeLiveSessionId": true,
+            "expectedDaemonInstanceId": scope.generation,
+        });
+        if let Some(cwd) = &plan.cwd {
+            intent["cwd"] = cwd.as_str().into();
+        }
+        let body = serde_json::json!({
+            "operationId": operation_id.to_string(),
+            "expectedDaemonInstanceId": scope.generation,
+            "intent": intent,
+        })
+        .to_string();
         let path = format!(
             "api/v1/tmux-servers/{}/{}/sessions/create",
             scope.server_id, scope.generation
         );
         let result = self
             .daemon
-            .post_resource(&path, body.as_bytes())
+            .post_resource_with_options(&path, body.as_bytes(), &[], ANSWER_WITHIN)
             .and_then(|bytes| {
                 self.assert_current()?;
                 let parsed = parse(&bytes, operation_id, &scope.generation);
                 self.assert_current()?;
-                parsed
+                parsed.map(|created| self.created_live(created))
             });
         result.map_err(|source| Error::ActionUncertain {
             operation_id,

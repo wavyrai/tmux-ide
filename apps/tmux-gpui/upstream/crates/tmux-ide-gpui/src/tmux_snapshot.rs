@@ -29,6 +29,7 @@ mod connection;
 mod controls;
 mod copy;
 mod cursor_motion;
+mod cut;
 mod decode;
 pub(crate) mod design;
 mod developer_mode;
@@ -36,12 +37,13 @@ mod diagnostics;
 mod direct_projection;
 mod display_frame;
 mod divider;
+mod faded;
 mod geometry;
 mod glass_ink;
 mod hit_regions;
 mod home;
 mod images_lost_notice;
-mod ink;
+pub(crate) mod ink;
 mod input_gate;
 mod kbd;
 mod keymap;
@@ -57,6 +59,7 @@ mod opaque_window;
 mod other_machine;
 mod pane_actions;
 mod pane_cards;
+mod pane_choice;
 mod pane_chrome;
 mod pane_close;
 mod pane_move;
@@ -74,10 +77,14 @@ mod remote_copy;
 mod renderer_probe;
 mod roster_counts;
 mod selection;
+mod session_edit;
 mod session_history;
+mod session_let_go;
 mod session_open;
+mod session_renaming;
 mod session_tabs;
 mod shell;
+mod status;
 mod status_notice;
 mod status_presentation;
 mod stream;
@@ -210,7 +217,7 @@ pub(crate) fn browse_native_remote(
     let target = target
         .to_str()
         .ok_or(Error::Invalid("invalid SSH destination"))?;
-    let target = herdr_client::tmux_ssh::SshTarget::parse(target)
+    let target = herdr_client::tmux_daemon::Route::parse(target)
         .map_err(|_| Error::Invalid("invalid SSH destination"))?;
     let environment = environment
         .map(|value| {
@@ -337,7 +344,7 @@ fn show_owned(
                                             view.frame = update.map(DisplayFrame::from);
                                             view.refresh_picker(cx);
                                             view.refresh_pane_actions(cx);
-                                            view.refresh_new_session(cx);
+                                            view.refresh_new_session();
                                             cx.notify();
                                         })
                                         .is_err()
@@ -390,16 +397,20 @@ fn show_owned(
                         pane_actions: None,
                         pane_close: None,
                         welcome: Default::default(),
+                        guide_page: Default::default(),
                         browser_address: None,
                         about: None,
-                        new_session: None,
+                        session_edit: None,
                         new_session_queued: None,
+                        new_session_asked: Default::default(),
+                        renaming: Default::default(),
                         agent_animation: Default::default(),
                         idle_tick: Default::default(),
                         sidebar_view: Default::default(),
                         home_fleet: Default::default(),
                         sidebar_hidden: false,
                         sidebar_keyboard: Default::default(),
+                        sidebar_resize: Default::default(),
                         developer_mode: Default::default(),
                         cursor_motion: Default::default(),
                         new_pane: Default::default(),
@@ -418,6 +429,7 @@ fn show_owned(
                         input_geometry: None,
                         input_cell_width: None,
                         painted_focus: None,
+                        painted_layout: None,
                         painted_frame: None,
                         pointer: Default::default(),
                         selection: None,
@@ -429,6 +441,7 @@ fn show_owned(
                         browser_commands: browser.map(|b| b.commands),
                     };
                     view.launch_terminal_fonts(window, cx);
+                    view.load_sidebar_width();
                     view.load_developer_mode(cx);
                     view.load_welcome(cx);
                     view.follow_system(cx);
@@ -497,10 +510,14 @@ struct SnapshotView {
     pane_close: Option<pane_close::Card>,
     /// First run and What's new (onboarding A1, A5).
     welcome: welcome::State,
+    guide_page: welcome::GuidePage,
     browser_address: Option<browser_toolbar::Address>,
     about: Option<about::About>,
-    new_session: Option<new_session::Dialog>,
+    /// A session's menu, or its name being typed where it stands.
+    session_edit: Option<session_edit::SessionEdit>,
     new_session_queued: Option<new_session::Queued>,
+    new_session_asked: new_session::Asked,
+    renaming: session_renaming::Renaming,
     agent_animation: agent_spinner::Slots,
     idle_tick: browser_tick::IdleTick,
     sidebar_view: browser_ui::sidebar_view::Cache,
@@ -508,6 +525,7 @@ struct SnapshotView {
     home_fleet: home::fleet_view::Cache,
     sidebar_hidden: bool,
     sidebar_keyboard: browser_ui::SidebarKeyboard,
+    sidebar_resize: browser_ui::sidebar::resize::Resize,
     developer_mode: developer_mode::Settings,
     cursor_motion: cursor_motion::Setting,
     new_pane: new_pane::NewPanes,
@@ -527,6 +545,7 @@ struct SnapshotView {
     marked_selection: Option<std::ops::Range<usize>>,
     input_cell_width: Option<f32>,
     painted_focus: Option<pending_input::PaintedFocus>,
+    painted_layout: Option<pane_choice::Layout>,
     painted_frame: Option<DisplayFrame>,
     pointer: pointer::Owner,
     selection: Option<selection::Capture>,
@@ -557,6 +576,10 @@ impl SnapshotView {
             self.cancel_palette();
             if self.attention_picker_open() {
                 self.picker = None;
+            }
+            // The mouse-up may go to another window.
+            if self.sidebar_resize.dragging() {
+                self.release_sidebar_edge(cx);
             }
         }
         self.divider = None;
@@ -604,6 +627,12 @@ pub(crate) use remote_copy::probe as remote_copy_probe;
 #[cfg(test)]
 #[path = "tmux_snapshot/preview_window_tests.rs"]
 mod preview_window_tests;
+#[cfg(all(test, unix))]
+#[path = "tmux_snapshot/route_rule_tests.rs"]
+mod route_rule_tests;
+#[cfg(all(test, unix))]
+#[path = "tmux_snapshot/second_route_tests.rs"]
+mod second_route_tests;
 
 #[cfg(test)]
 #[path = "tmux_snapshot/reader_frame_time.rs"]

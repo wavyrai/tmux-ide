@@ -131,12 +131,13 @@ impl Gate {
                         machine_label: Some(display(&slot.context.machine_label, 160)),
                         machine: Some(slot.context.machine.clone()),
                         server_label: slot.context.server_label.as_ref().map(|s| display(s, 160)),
-                        project_name: Some(display(&result.project_name, 160)),
+                        project_name: Some(display(plain_session_name(&result.project_name), 160)),
                         harness: Some(
                             match agent.harness {
                                 ObservedHarness::Codex => "codex",
                                 ObservedHarness::ClaudeCode => "claude-code",
                                 ObservedHarness::Custom => "custom",
+                                ObservedHarness::Unknown => "agent",
                             }
                             .into(),
                         ),
@@ -148,6 +149,11 @@ impl Gate {
                             AgentActivity::Complete => home_agents::Status::Done,
                             AgentActivity::Failed => home_agents::Status::Failed,
                             AgentActivity::Disconnected => home_agents::Status::Disconnected,
+                            // Unknown (#1190), but whether it waits for you is said apart.
+                            AgentActivity::Unknown if agent.attention => {
+                                home_agents::Status::Blocked
+                            }
+                            AgentActivity::Unknown => home_agents::Status::Disconnected,
                         },
                         attention: agent.attention,
                         chat: agent.chat.as_ref().map(|chat| home_agents::Chat {

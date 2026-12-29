@@ -19,7 +19,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { WorkspaceSchemaZ, type Workspace } from "@tmux-ide/contracts";
-import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
+import {
+  resolveRuntimeNamespace,
+  runtimeTmuxArgs,
+  runtimeTmuxEnvironment,
+} from "./runtime-namespace.ts";
 
 const RegistryFileSchemaZ = z.object({
   version: z.literal(1),
@@ -52,6 +56,7 @@ type WorkspaceRegistryExecFileSync = (
     readonly encoding: "utf-8";
     readonly stdio: readonly ["ignore", "pipe", "pipe"];
     readonly timeout: number;
+    readonly env: NodeJS.ProcessEnv;
   },
 ) => string;
 
@@ -104,6 +109,8 @@ export class WorkspaceNotFoundError extends Error {
  */
 export type WorkspaceEvent =
   | { type: "workspace.added"; workspace: Workspace }
+  /** Its tmux session has another name (see `renameSession`). */
+  | { type: "workspace.renamed"; workspace: Workspace }
   | { type: "workspace.removed"; name: string };
 
 export class WorkspaceRegistry {
@@ -237,13 +244,24 @@ export class WorkspaceRegistry {
     if (existing.sessionName === sessionName) return existing;
     const renamed: Workspace = { ...existing, sessionName };
     const previous = this.workspaces;
-    this.workspaces = previous.map((w) => (w.name === name ? renamed : w));
+    // tmux has the new name first. A listing in between discovers it as a
+    // session of its own, and with two workspaces the session can't be opened.
+    const discovered = previous.filter(
+      (w) => w.name !== name && w.sessionName === sessionName && this.isVolatile(w.name),
+    );
+    this.workspaces = previous
+      .filter((w) => !discovered.includes(w))
+      .map((w) => (w.name === name ? renamed : w));
     try {
       this.writeDisk();
     } catch (error) {
       this.workspaces = previous;
       throw error;
     }
+    for (const w of discovered) this.volatileNames.delete(w.name);
+    // Renamed first: the session keeps a workspace all the time.
+    this.emitter.emit("workspace.renamed", renamed);
+    for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
     return renamed;
   }
 
@@ -257,7 +275,7 @@ export class WorkspaceRegistry {
     this.emitter.emit("workspace.removed", name);
   }
 
-  /** Subscribe to workspace.added | workspace.removed events. */
+  /** Subscribe to workspace.added | workspace.renamed | workspace.removed events. */
   on<E extends WorkspaceEvent["type"]>(
     event: E,
     handler: (
@@ -370,11 +388,6 @@ function workspaceRegistryInventoryFailure(error: unknown): WorkspaceRegistrySes
   return { status: "ambiguous", detail };
 }
 
-/** True only when tmux itself (or its pinned socket) is currently absent. */
-export function isTmuxServerUnavailableError(error: unknown): boolean {
-  return workspaceRegistryInventoryFailure(error).status === "unavailable";
-}
-
 /** Read an inventory through a daemon-generation-pinned tmux runner. */
 export function readWorkspaceRegistrySessionInventory(
   runTmux: (args: readonly string[]) => string,
@@ -394,7 +407,8 @@ export function listTmuxSessionsForWorkspaceRegistry(
   run: WorkspaceRegistryExecFileSync,
 ): WorkspaceRegistrySessionInventory {
   try {
-    const raw = run("tmux", ["list-sessions", "-F", "#{session_name}"], {
+    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", "#{session_name}"]), {
+      env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS,

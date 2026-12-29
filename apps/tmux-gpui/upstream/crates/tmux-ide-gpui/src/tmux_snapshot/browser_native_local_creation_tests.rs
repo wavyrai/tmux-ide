@@ -1,6 +1,8 @@
 use super::*;
+use crate::tmux_snapshot::browser::NewSessionFrom;
 use herdr_client::tmux_daemon::{
-    CatalogAction, CatalogIdentity, CreateOutcome, FleetCatalog, FleetCatalogSessions,
+    CatalogAction, CatalogIdentity, CreateOutcome, CreatedSession, FleetCatalog,
+    FleetCatalogSessions,
 };
 
 fn created() -> (CreatedSession, FleetCatalog) {
@@ -201,13 +203,10 @@ fn local_creation_preempts_background_preferences() {
         .preempt_background_preference(&Command::CreateLocalSession {
             request: 0,
             action: uuid::Uuid::new_v4().to_string(),
-            name: "Fixture".into(),
         })
         .unwrap();
     assert!(local.stage.is_none());
-    local
-        .create_local_session(0, "unproven".into(), "Fixture".into())
-        .unwrap();
+    local.create_local_session(0, "unproven".into()).unwrap();
     assert!(local.stage.is_none());
 }
 
@@ -253,16 +252,34 @@ fn workspace_server_selection_retires_terminal_view_and_admits_creation() {
             assert!(local.state.selected_session.is_none());
             assert!(!local.state.input_ready);
             assert!(local.state.selected_server.is_some());
-            local.create(1, "New session".into()).unwrap();
-            assert!(matches!(local.stage, Some(Stage::Create { .. })));
+            local.new_session(2, NewSessionFrom::Selected).unwrap();
+            assert_eq!(local.state.request, 2);
+            assert!(local.stage.is_some(), "the click was dropped");
         } else {
-            assert_eq!(local.state.surface, Surface::Workspace);
-            assert_eq!(local.state.request, 0);
-            assert_eq!(
-                local.state.selected_session.as_deref(),
-                Some("existing-session")
-            );
+            // The click is answered with a list to choose from.
+            assert_eq!(local.state.surface, Surface::Home);
+            assert_eq!(local.state.request, 1);
+            assert!(local.state.selected_server.is_none());
         }
+    }
+}
+
+/// The answer to a first session was lost, so nothing says whether it is
+/// there. A person who asks for the list may create one again; a session that
+/// was made and isn't listed yet still stops that.
+#[test]
+fn asking_for_the_list_ends_the_doubt_about_a_first_session() {
+    for unlisted in [false, true] {
+        let (mut local, _events) = fixture();
+        if unlisted {
+            let (receipt, mut early) = created();
+            early.sessions.clear();
+            local.local_creation_catalog(receipt, early).unwrap();
+        } else {
+            local.uncertain_create = Some(uuid::Uuid::new_v4());
+        }
+        local.home(1).unwrap();
+        assert_eq!(local.uncertain_create.is_some(), unlisted);
     }
 }
 

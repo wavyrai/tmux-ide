@@ -419,12 +419,13 @@ impl SnapshotView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .gap(px(crate::lattice::TIGHT))
                     .flex_1()
                     .min_w_0()
                     .child(
                         palette
                             .ghost("remote-copy-accept")
+                            .rounded(px(crate::lattice::size::PILL))
                             .role(Role::Button)
                             .aria_label(label.clone())
                             .debug_selector({
@@ -432,7 +433,7 @@ impl SnapshotView {
                                 move || format!("remote-copy-accept:{pane}")
                             })
                             .min_w_0()
-                            .px(px(bezel_theme::Theme::SPACE / 2.))
+                            .px(px(crate::lattice::TIGHT))
                             .text_color(ink.text)
                             .child(div().min_w_0().truncate().child(label))
                             .on_click(cx.listener(move |view, _, _, cx| {
@@ -448,13 +449,14 @@ impl SnapshotView {
                     .child(
                         palette
                             .ghost("remote-copy-dismiss")
+                            .rounded(px(crate::lattice::size::PILL))
                             .role(Role::Button)
                             .aria_label("Dismiss copy")
                             .debug_selector({
                                 let pane = pane.to_owned();
                                 move || format!("remote-copy-dismiss:{pane}")
                             })
-                            .px(px(bezel_theme::Theme::SPACE / 2.))
+                            .px(px(crate::lattice::TIGHT))
                             .text_color(ink.muted)
                             .child("×")
                             .on_click(cx.listener(move |view, _, _, cx| {

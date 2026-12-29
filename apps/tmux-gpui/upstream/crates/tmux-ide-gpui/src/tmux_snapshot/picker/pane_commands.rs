@@ -50,7 +50,7 @@ pub(super) fn rows(state: &browser::State, query: &str) -> Vec<Row> {
         (Action::Close, "Close pane…"),
         (
             Action::Zoom(!zoomed),
-            if zoomed { "Unzoom pane" } else { "Zoom pane" },
+            if zoomed { "Restore pane" } else { "Zoom pane" },
         ),
         (Action::SplitRight, "Split right"),
         (Action::SplitDown, "Split down"),
@@ -98,7 +98,7 @@ impl SnapshotView {
             .picker
             .as_ref()
             .is_none_or(|picker| picker.mode != Mode::Commands || picker.agent.is_some())
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
         {
             return;

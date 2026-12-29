@@ -97,6 +97,7 @@ fn local(turn: Turn, usage: u8, items: Vec<Item>) -> ViewModel {
         usage: Some(usage),
         mode: Some("Default".into()),
         link: Link::Live,
+        unsaved: None,
         turn,
         items,
         permission: None,
@@ -159,15 +160,17 @@ fn waiting() -> ViewModel {
             title: "Claude Code wants to run a command".into(),
             body: "npm test -- reconnect --repeat 20".into(),
             context: Some("in ~/Developer/tmux-ide".into()),
-            always: Some("npm test".into()),
+            always: Some("Yes, and don't ask again for npm test commands".into()),
             more: vec![
                 PermissionOption {
                     id: "allow_session".into(),
                     label: "Allow for this session".into(),
+                    lasting: false,
                 },
                 PermissionOption {
                     id: "reject_always".into(),
                     label: "Always deny npm test".into(),
+                    lasting: false,
                 },
             ],
             waiting: Some("waiting · 2 min".into()),
@@ -305,6 +308,7 @@ fn reconnecting() -> ViewModel {
             attempt: 3,
             next_in: Duration::from_secs(4),
         },
+        unsaved: None,
         turn: Turn::Running,
         items,
         permission: Some(Permission {
@@ -312,7 +316,7 @@ fn reconnecting() -> ViewModel {
             title: "Claude Code wants to run a command".into(),
             body: "pnpm test uploads".into(),
             context: None,
-            always: Some("pnpm test".into()),
+            always: Some("Yes, and don't ask again for pnpm test commands".into()),
             more: Vec::new(),
             waiting: None,
         }),
@@ -333,6 +337,7 @@ fn not_installed() -> ViewModel {
         usage: None,
         mode: None,
         link: Link::Live,
+        unsaved: None,
         turn: Turn::Idle,
         items: Vec::new(),
         permission: None,
@@ -346,5 +351,14 @@ fn not_installed() -> ViewModel {
             ],
             command: "tmux-ide doctor --agents".into(),
         }),
+    }
+}
+
+/// State 1 while its history can't be saved.
+#[cfg(any(test, feature = "visual-capture"))]
+pub(crate) fn unsaved(problem: herdr_client::tmux_daemon::SavingProblem) -> ViewModel {
+    ViewModel {
+        unsaved: Some(problem),
+        ..state(1)
     }
 }

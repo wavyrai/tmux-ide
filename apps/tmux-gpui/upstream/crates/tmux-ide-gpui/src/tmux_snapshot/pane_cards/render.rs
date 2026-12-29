@@ -18,7 +18,7 @@ impl Layout {
         cx: &mut App,
     ) -> bool {
         let mut ok = true;
-        // The cards' fills show under the cells' default background.
+        // The page's shade shows under the cells' default background.
         painter.set_card_backed(true);
         for source in sources {
             let Some(target) = self.regions.iter().find(|r| r.id == source.id) else {
@@ -65,53 +65,63 @@ impl Layout {
         ok
     }
 }
-/// The cards one terminal canvas paints: the layout, reflowed to a divider
-/// preview while one is active, with Bezel's card fills and the border.
+/// The lines one terminal canvas paints between its panes: the layout,
+/// reflowed to a divider preview while one is active.
 pub(in crate::tmux_snapshot) struct CardSurfaces {
     layout: Layout,
-    fills: CardFills,
-    focused: Option<String>,
-    border: Hsla,
-}
-/// A card's fill (#746 v3, focus by fill): the focused pane's card on the
-/// terminal's own background, the others a step toward the ink
-/// (`surfaces::card_fills`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::tmux_snapshot) struct CardFills {
-    pub rest: Hsla,
-    pub focused: Hsla,
-}
-impl CardFills {
-    pub fn of(theme: &crate::config::Theme) -> Self {
-        let (focused, rest) = crate::tmux_snapshot::surfaces::card_fills(theme);
-        Self { rest, focused }
-    }
+    line: Hsla,
+    outline: bool,
 }
 impl CardSurfaces {
     pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
-        self.layout.paint_cards(
-            bounds,
-            self.fills,
-            self.focused.as_deref(),
-            self.border,
-            window,
-        );
+        self.layout
+            .paint_lines(bounds, self.line, self.outline, window);
     }
 }
+/// The line where two panes, or the content and the sidebar, meet (#1028):
+/// `strong` under the pointer and during a drag. Opaque over the panes'
+/// shade, so two that cross don't darken each other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::tmux_snapshot) struct Lines {
+    pub rest: Hsla,
+    pub strong: Hsla,
+}
+impl Lines {
+    /// The preset's own line when it names one (#746: Linen), else Bezel's
+    /// hairline, its strong one at high contrast.
+    pub fn of(theme: &crate::config::Theme, palette: &bezel_theme::Theme) -> Self {
+        let own = match theme.contrast {
+            crate::contrast::Contrast::High => palette.border_strong,
+            _ => palette.border,
+        };
+        let on = |line| bezel_theme::flatten(line, palette.terminal_bg);
+        Self {
+            rest: on(theme.card_border.map_or(own, |value| rgb(value).into())),
+            strong: on(palette.ink(STRONG)),
+        }
+    }
+}
+/// How much of the text's ink the stronger line has.
+const STRONG: f32 = 0.28;
 impl SnapshotView {
     pub(in crate::tmux_snapshot) fn card_surfaces(&self, width: f32) -> Option<CardSurfaces> {
         let mut layout = self.card_layout(width)?;
         if let Some(preview) = self.divider_content_preview() {
             layout = layout.reflow(&preview.regions);
         }
-        let palette = super::super::design::palette(&self.theme());
         let theme = self.theme();
+        let lines = Lines::of(&theme, &super::super::design::palette(&theme));
+        let outline = self.outlines();
         Some(CardSurfaces {
             layout,
-            fills: CardFills::of(&theme),
-            focused: self.browser_state.selected_pane.clone(),
-            border: card_border(&theme, &palette),
+            line: if outline { lines.strong } else { lines.rest },
+            outline,
         })
+    }
+    /// Whether every pane and the page have an outline: with macOS "Increase
+    /// contrast" on, or the app's own high contrast.
+    pub(in crate::tmux_snapshot) fn outlines(&self) -> bool {
+        self.chrome.contrast_increased() || self.theme().contrast == crate::contrast::Contrast::High
     }
     /// Records the terminal canvas a paint used. Headers span their cards as
     /// painted in it, so a new canvas size renders them again.
@@ -127,25 +137,14 @@ impl SnapshotView {
         self.input_geometry = Some((bounds, cursor));
     }
 }
-/// A card's 1 px border: the preset's own when it names one (#746: Linen),
-/// else Bezel's `border`.
-pub(in crate::tmux_snapshot) fn card_border(
-    theme: &crate::config::Theme,
-    palette: &bezel_theme::Theme,
-) -> Hsla {
-    theme
-        .card_border
-        .map_or(palette.border, |value| rgb(value).into())
-}
 impl Layout {
-    /// Each pane's opaque card under its cells, on Bezel's panel radius and
-    /// hairline border, sized to the canvas `bounds` it paints in.
-    pub fn paint_cards(
+    /// The lines between panes, or round each pane (`outline`). The page
+    /// under the canvas has the panes' shade, so nothing else is painted.
+    pub fn paint_lines(
         &self,
         bounds: Bounds<Pixels>,
-        fills: CardFills,
-        focused: Option<&str>,
-        border: Hsla,
+        line: Hsla,
+        outline: bool,
         window: &mut Window,
     ) {
         #[cfg(test)]
@@ -153,23 +152,47 @@ impl Layout {
         for r in &self.regions {
             let mut card = self.card_in(r, bounds.size);
             card.origin += bounds.origin;
-            let fill = if focused == Some(r.id.as_str()) {
-                fills.focused
-            } else {
-                fills.rest
-            };
             #[cfg(test)]
-            painted::record(&r.id, card, fill);
-            window.paint_quad(quad(
-                card,
-                px(bezel_theme::Theme::panel_radius()),
-                fill,
-                px(1.),
-                border,
-                BorderStyle::Solid,
-            ));
+            painted::record(&r.id, card);
+            if outline {
+                window.paint_quad(quad(
+                    card,
+                    px(0.),
+                    transparent_black(),
+                    px(GAP),
+                    line,
+                    BorderStyle::Solid,
+                ));
+                continue;
+            }
+            for edge in edges(card, bounds.origin).into_iter().flatten() {
+                #[cfg(test)]
+                painted::record_line(edge);
+                window.paint_quad(fill(snapped(edge, window.scale_factor()), line));
+            }
         }
     }
+}
+/// The lines at a pane's left and top, where another pane is there. Each
+/// starts in the corner between them, so lines that meet leave no gap.
+fn edges(card: Bounds<Pixels>, canvas: Point<Pixels>) -> [Option<Bounds<Pixels>>; 2] {
+    let gap = px(GAP);
+    let left = card.left() > canvas.x + gap / 2.;
+    let top = card.top() > canvas.y + gap / 2.;
+    let from = point(
+        card.left() - if left { gap } else { px(0.) },
+        card.top() - if top { gap } else { px(0.) },
+    );
+    [
+        left.then(|| Bounds::from_corners(from, point(card.left(), card.bottom()))),
+        top.then(|| Bounds::from_corners(from, point(card.right(), card.top()))),
+    ]
+}
+/// `line` on whole device pixels: a pane starts at a multiple of the cell,
+/// where a 1 pt line would be blurred over three.
+pub(in crate::tmux_snapshot) fn snapped(line: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    let snap = |at: Pixels| px((f32::from(at) * scale).round() / scale);
+    Bounds::new(line.origin.map(snap), line.size.map(snap))
 }
 /// The card rects the last `paint_cards` on this thread painted, in window
 /// coordinates, for tests.
@@ -177,40 +200,33 @@ impl Layout {
 pub(in crate::tmux_snapshot) mod painted {
     use super::*;
     use std::cell::RefCell;
-    /// Whether the next card starts a new paint, then each card by pane id,
-    /// with its fill.
-    type Cards = (bool, Vec<(String, Bounds<Pixels>, Hsla)>);
+    /// Whether the next card starts a new paint, then each card by pane id.
+    type Cards = (bool, Vec<(String, Bounds<Pixels>)>);
     thread_local! {
         static CARDS: RefCell<Cards> = Default::default();
+        static LINES: RefCell<Vec<Bounds<Pixels>>> = Default::default();
     }
     pub(super) fn begin() {
         CARDS.with(|c| c.borrow_mut().0 = true);
+        LINES.with(|l| l.borrow_mut().clear());
     }
-    pub(super) fn record(id: &str, card: Bounds<Pixels>, fill: Hsla) {
+    pub(super) fn record(id: &str, card: Bounds<Pixels>) {
         CARDS.with(|c| {
             let mut c = c.borrow_mut();
             if std::mem::take(&mut c.0) {
                 c.1.clear();
             }
-            c.1.push((id.to_owned(), card, fill));
+            c.1.push((id.to_owned(), card));
         });
     }
-    pub fn cards() -> Vec<(String, Bounds<Pixels>)> {
-        CARDS.with(|c| {
-            c.borrow()
-                .1
-                .iter()
-                .map(|(id, b, _)| (id.clone(), *b))
-                .collect()
-        })
+    pub(super) fn record_line(line: Bounds<Pixels>) {
+        LINES.with(|l| l.borrow_mut().push(line));
     }
-    pub fn fills() -> Vec<(String, Hsla)> {
-        CARDS.with(|c| {
-            c.borrow()
-                .1
-                .iter()
-                .map(|(id, _, f)| (id.clone(), *f))
-                .collect()
-        })
+    pub fn cards() -> Vec<(String, Bounds<Pixels>)> {
+        CARDS.with(|c| c.borrow().1.clone())
+    }
+    /// The lines between the panes, as last painted.
+    pub fn lines() -> Vec<Bounds<Pixels>> {
+        LINES.with(|l| l.borrow().clone())
     }
 }

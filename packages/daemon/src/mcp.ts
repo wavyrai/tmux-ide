@@ -20,6 +20,13 @@ import {
 const result = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
 });
+function recovery(code: string): string {
+  if (code === "busy")
+    return "Nothing was done. Wait a moment, then execute this exact handle again.";
+  if (code === "outcome-unknown")
+    return "The text may have arrived, or may still arrive until a later read or send of this pane succeeds. Never send it again. Read the pane before the next send: a part of the text can still be on the line, and a next send would join it.";
+  return "Check status or retry this exact handle. Never prepare a new operation to retry an uncertain effect.";
+}
 async function call(work: () => Promise<unknown>) {
   try {
     return result(await work());
@@ -30,8 +37,7 @@ async function call(work: () => Promise<unknown>) {
           ? {
               error: error.code,
               handle: error.handle,
-              recovery:
-                "Check status or retry this exact handle. Never prepare a new operation to retry an uncertain effect.",
+              recovery: recovery(error.code),
             }
           : { error: "automation-unavailable" },
       ),

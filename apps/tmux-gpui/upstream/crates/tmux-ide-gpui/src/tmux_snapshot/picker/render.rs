@@ -1,5 +1,6 @@
 //! Shared native picker overlay chrome.
 use super::*;
+use crate::typography::{self, Typeset as _};
 impl SnapshotView {
     /// Herdr menu chrome supplies occlusion, themed borders and shadow; like the
     /// TUI palette this floats above the unchanged workspace near its top sixth.
@@ -35,9 +36,9 @@ impl SnapshotView {
             .as_ref()
             .filter(|_| pane_scope)
             .map_or(400., |p| {
-                let line = crate::config::Config::default().ui.line_height();
-                let feedback = if p.error.is_some() { line + 8. } else { 0. };
-                (112. + feedback + p.rows.len() as f32 * (line + 8.)).min(340.)
+                let line = typography::LABEL.line();
+                let feedback = if p.error.is_some() { line + 12. } else { 0. };
+                (112. + feedback + p.rows.len() as f32 * (line + 12.)).min(340.)
             });
         Some(
             div()
@@ -71,6 +72,7 @@ impl SnapshotView {
                         // glass: it floats over live terminal output (PM, #671
                         // round 2). Glass stays on the sidebar and titlebar.
                         bezel_ui::popover::popover_card(&super::super::design::palette(&theme))
+                            .typeset(typography::LABEL)
                             .bg(ink.plate)
                             .border_1()
                             .border_color(super::super::design::palette(&theme).border)
@@ -81,11 +83,18 @@ impl SnapshotView {
                             .w((viewport.width - px(24.))
                                 .max(px(0.))
                                 .min(px(if pane_scope { 360. } else { 560. })))
-                            .h(
-                                (viewport.height - (viewport.height / 6.).min(px(80.)) - px(48.))
-                                    .max(px(0.))
-                                    .min(px(content_height)),
-                            )
+                            .map(|card| {
+                                let room = (viewport.height
+                                    - (viewport.height / 6.).min(px(80.))
+                                    - px(48.))
+                                .max(px(0.));
+                                // A form is as tall as it is; a list keeps its height.
+                                if self.picker.as_ref().is_some_and(|p| p.agent.is_some()) {
+                                    card.self_start().max_h(room)
+                                } else {
+                                    card.h(room.min(px(content_height)))
+                                }
+                            })
                             .occlude()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -112,39 +121,56 @@ impl SnapshotView {
             .size_full()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(crate::lattice::TIGHT))
             .when(picker.mode == Mode::Commands, |panel| {
                 panel
-                    .children(
-                        self.developer_mode
-                            .note
-                            .map(|note| div().id("developer-mode-note").px_2().py_1().child(note)),
-                    )
-                    .children(
-                        self.cursor_motion
-                            .note
-                            .map(|note| div().id("cursor-motion-note").px_2().py_1().child(note)),
-                    )
+                    .children(self.developer_mode.note.map(|note| {
+                        div()
+                            .id("developer-mode-note")
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
+                            .child(note)
+                    }))
+                    .children(self.cursor_motion.note.map(|note| {
+                        div()
+                            .id("cursor-motion-note")
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
+                            .child(note)
+                    }))
             })
             .when(picker.mode == Mode::Theme, |panel| {
                 panel.child(theme_style::heading(self))
             })
             .when(picker.mode == Mode::Font, |panel| {
                 panel
-                    .child(div().px_2().py_1().child(format!(
-                        "Terminal font · {} · size {}",
-                        self.terminal_font.config.family, self.terminal_font.config.size
-                    )))
                     .child(
-                        div().text_color(ink.muted).child(
-                            self.terminal_font
-                                .note
-                                .unwrap_or("Automatic installed symbol fallbacks"),
-                        ),
+                        div()
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
+                            .child(format!(
+                                "Terminal font · {} · size {}",
+                                self.terminal_font.config.family, self.terminal_font.config.size
+                            )),
+                    )
+                    .child(
+                        div()
+                            .px(px(crate::lattice::GAP))
+                            .text_color(ink.muted)
+                            .child(
+                                self.terminal_font
+                                    .note
+                                    .unwrap_or("Automatic installed symbol fallbacks"),
+                            ),
                     )
             })
             .when(picker.mode.is_reference(), |panel| {
-                panel.child(div().px_2().py_1().child(reference::heading(picker.mode)))
+                panel.child(
+                    div()
+                        .px(px(crate::lattice::GAP))
+                        .py(px(crate::lattice::TIGHT))
+                        .child(reference::heading(picker.mode)),
+                )
             })
             .when(picker.mode == Mode::Commands, |panel| {
                 panel.child(section_heading(
@@ -162,7 +188,14 @@ impl SnapshotView {
                 picker.mode == Mode::Commands
                     && picker.pane_scope.is_none()
                     && self.browser_state.fleet.is_some(),
-                |panel| panel.child(div().px_2().py_1().child(self.palette_status())),
+                |panel| {
+                    panel.child(
+                        div()
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
+                            .child(self.palette_status()),
+                    )
+                },
             )
             .when(picker.mode == Mode::Navigation, |panel| {
                 panel.child(section_heading(
@@ -173,20 +206,37 @@ impl SnapshotView {
                 ))
             })
             .when(picker.mode == Mode::Attention, |panel| {
-                panel.child(self.attention_heading())
+                panel
+                    .child(section_heading(&bezel, ink, "Needs attention", Some("F7")))
+                    .child(self.attention_heading())
             })
             .child(picker.search.clone());
         if picker.mode == Mode::Theme
             && let Some(a) = &self.browser_state.appearance
             && let Some(error) = &a.error
         {
-            panel = panel.child(div().id("theme-picker-error").child(error.clone()));
+            panel = panel.child(
+                div()
+                    .id("theme-picker-error")
+                    .px(px(crate::lattice::GAP))
+                    .child(error.clone()),
+            );
         }
         if let Some(note) = picker.note {
-            panel = panel.child(div().id("command-picker-note").child(note));
+            panel = panel.child(
+                div()
+                    .id("command-picker-note")
+                    .px(px(crate::lattice::GAP))
+                    .child(note),
+            );
         }
         if let Some(error) = picker.error {
-            panel = panel.child(div().id("theme-command-error").child(error));
+            panel = panel.child(
+                div()
+                    .id("theme-command-error")
+                    .px(px(crate::lattice::GAP))
+                    .child(error),
+            );
         }
         let mut list = div()
             .id("picker-results")
@@ -264,7 +314,7 @@ impl SnapshotView {
                 _ => label,
             };
             list = list.child(
-                bezel_ui::popover::menu_row(&bezel, index == picker.selected, None)
+                super::super::design::menu_row(&bezel, index == picker.selected, self.outlines())
                     .id(("picker-row", index))
         .role(if enabled && !picker.mode.is_reference() { Role::Button } else { Role::Label })
                     .when(!enabled && !picker.mode.is_reference() && picker.mode != Mode::Plugins, |row| row.aria_description("Unavailable"))
@@ -282,7 +332,7 @@ impl SnapshotView {
                     })
                     .when(picker.mode == Mode::Font, |row| {
                         row.min_h(px(super::super::controls::CONTROL_HEIGHT))
-                            .flex().items_center().gap_2()
+                            .flex().items_center().gap(px(crate::lattice::GAP))
                             .child(div().size(px(16.)).flex_shrink_0().when(
                                 matches!(&target, Target::Font(super::super::terminal_font::Choice::Family(name)) if *name == self.terminal_font.config.family),
                                 |slot| slot.child(svg().path("icons/check.svg").size_full().text_color(rgb(theme.foreground))),
@@ -303,11 +353,13 @@ impl SnapshotView {
             panel.child(
                 div()
                     .debug_selector(|| "picker-key-hints".into())
-                    .pt_2()
+                    .px(px(crate::lattice::GAP))
+                    .pt(px(crate::lattice::GAP))
+                    .pb(px(crate::lattice::TIGHT))
                     .flex()
-                    .gap(px(14.))
+                    .gap(px(crate::lattice::INSET))
                     .children(
-                        [("↑↓", "Browse"), ("↩", "Apply"), ("esc", "Close")]
+                        [("↑↓", "Browse"), ("↩", "Apply"), ("Esc", "Close")]
                             .map(|(cap, label)| key_hint(&bezel, ink, cap, label)),
                     ),
             )
@@ -316,16 +368,20 @@ impl SnapshotView {
     }
 }
 
-/// A palette section heading: Bezel's menu heading, with the mode's key as a
-/// keycap rather than glued into the text.
+/// A palette section heading, with the mode's key as a keycap rather than
+/// glued into the text.
 fn section_heading(
     bezel: &bezel_theme::Theme,
     ink: super::super::design::PopoverInk,
     label: &'static str,
     key: Option<&'static str>,
 ) -> Div {
-    bezel_ui::popover::menu_heading(bezel, label)
+    div()
+        .px(px(crate::lattice::GAP))
+        .py(px(crate::lattice::TIGHT))
+        .typeset(typography::LABEL.medium())
         .text_color(ink.muted)
+        .child(label)
         .children(super::super::design::ink_probe(move || {
             format!("palette-heading-{label}")
         }))
@@ -360,10 +416,10 @@ fn key_hint(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(5.))
+        .gap(px(crate::lattice::SNUG))
         .child(
             bezel_ui::popover::key_cap(bezel)
-                .font_family(bezel.font_mono.clone())
+                .typeset(typography::BADGE)
                 .text_color(ink.muted)
                 .child(cap),
         )

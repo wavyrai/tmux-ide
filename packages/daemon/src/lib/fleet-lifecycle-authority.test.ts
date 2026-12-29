@@ -319,6 +319,49 @@ describe("FleetLifecycleAuthority", () => {
     expect(panes).toHaveLength(2);
   });
 
+  // #1089: closing the last session ends the server, and a click can fall right in between.
+  describe("a server that ends while a session is created", () => {
+    const creation = (servers: ((args: readonly string[]) => string)[]) => {
+      let asked = 0;
+      const authority = new FleetLifecycleAuthority({
+        daemonInstanceId: GENERATION,
+        productVersion: "2.8.0",
+        startedAt: "2026-08-13T00:00:00.000Z",
+        registry: { list: () => [], add: (input) => input as Workspace },
+        runTmux: () => {
+          throw new Error("not the server for sessions");
+        },
+        sessionServer: async () => servers[Math.min(asked++, servers.length - 1)]!,
+      });
+      return authority.createSession(OPERATION, GENERATION, { displayName: "New", cwd: root() });
+    };
+    const ending = (args: readonly string[]) => {
+      if (args[0] === "new-session") throw new Error("server exited unexpectedly");
+      return "";
+    };
+
+    it("creates it on the next server, with every later command", async () => {
+      const commands: string[] = [];
+      const next = (args: readonly string[]) => {
+        commands.push(args[0]!);
+        return args[0] === "new-session" ? "901\t$0\t1234567890\n" : "";
+      };
+      await expect(creation([ending, next])).resolves.toMatchObject({ outcome: "created" });
+      expect(commands[0]).toBe("new-session");
+      expect(commands).toContain("set-environment");
+    });
+
+    it("does not ask the same server twice", async () => {
+      let tries = 0;
+      const refusing = (args: readonly string[]) => {
+        if (args[0] === "new-session") tries += 1;
+        return ending(args);
+      };
+      await expect(creation([refusing])).rejects.toThrow("server exited unexpectedly");
+      expect(tries).toBe(1);
+    });
+  });
+
   it("rolls back a fresh session without persisting registry intent when decoration fails", async () => {
     const cwd = root();
     const workspaces: Workspace[] = [];

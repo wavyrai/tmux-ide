@@ -1,17 +1,54 @@
 //! The kit's shared pieces: the palette it draws with, icons, chips and buttons.
 //! Colours come from the window's Bezel palette (`design::palette`), so a chat
 //! pane follows the tmux theme as the reader does.
+use crate::tmux_snapshot::design::{self, ink_probe};
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use gpui::{prelude::*, *};
 
 pub(crate) const MONO: &str = "Menlo";
 
-/// The palette installed for the window, or the default theme's.
-pub(crate) fn theme(cx: &App) -> Theme {
-    match cx.try_global::<Theme>() {
-        Some(theme) => theme.clone(),
-        None => crate::tmux_snapshot::design::palette(&crate::config::Theme::default()),
+/// The window's palette, and whether the pane outlines its surfaces. They are
+/// fills alone; their outlines come back with Increase Contrast (#1028), which
+/// the pane is told (`ChatPane::set_outlined`).
+#[derive(Clone)]
+pub(crate) struct Look {
+    pub theme: Theme,
+    pub high: bool,
+}
+
+impl std::ops::Deref for Look {
+    type Target = Theme;
+    fn deref(&self) -> &Theme {
+        &self.theme
     }
+}
+
+impl Look {
+    /// `surface`, outlined only under Increase Contrast.
+    pub(crate) fn outlined<E: Styled>(&self, surface: E) -> E {
+        match self.high {
+            true => surface.border_1().border_color(self.theme.border_strong),
+            false => surface,
+        }
+    }
+
+    /// The same look for what is drawn on `fill`.
+    pub(crate) fn on(&self, fill: Hsla) -> Self {
+        Self {
+            theme: design::inked_on(&self.theme, fill),
+            high: self.high,
+        }
+    }
+}
+
+/// The palette installed for the window, or the default theme's.
+pub(crate) fn theme(cx: &App) -> Look {
+    let theme = match cx.try_global::<Theme>() {
+        Some(theme) => theme.clone(),
+        None => design::palette(&crate::config::Theme::default()),
+    };
+    Look { theme, high: false }
 }
 
 /// Installs the default theme's palette, as the app's window does before it
@@ -19,8 +56,9 @@ pub(crate) fn theme(cx: &App) -> Theme {
 #[cfg(any(test, feature = "visual-capture", feature = "chat-playground"))]
 pub(crate) fn install_theme(cx: &mut App) {
     if !cx.has_global::<Theme>() {
-        let theme = theme(cx);
+        let theme = theme(cx).theme;
         cx.set_global(theme);
+        typography::install(cx);
     }
 }
 
@@ -28,35 +66,37 @@ pub(crate) fn icon(glyph: impl Into<bezel_ui::icons::Icon>, size: f32, ink: Hsla
     bezel_ui::icons::icon(glyph).size(px(size)).text_color(ink)
 }
 
-/// A small rounded chip: agent, machine, login.
+/// A small rounded chip: agent, machine, login. Its icons take [`on_chip`]'s inks.
 pub(crate) fn chip(theme: &Theme) -> Div {
     div()
         .h(px(20.))
-        .px(px(7.))
+        .px(px(crate::lattice::GAP))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(5.))
-        .rounded(px(6.))
-        .bg(theme.surface_raised)
-        .text_color(theme.text_muted)
+        .gap(px(crate::lattice::SNUG))
+        .rounded(px(crate::lattice::size::PILL))
+        .bg(design::chip(theme))
+        .text_color(on_chip(theme).text_muted)
         .whitespace_nowrap()
 }
 
-/// The attention pill: "Needs input".
+/// `theme` with inks that read on a chip.
+pub(crate) fn on_chip(theme: &Theme) -> Theme {
+    design::inked_on(theme, design::chip(theme))
+}
+
+/// "Needs input": a dot and words with no fill, as a terminal pane's header
+/// says it.
 pub(crate) fn pill(label: impl Into<SharedString>, theme: &Theme) -> Div {
     div()
         .h(px(18.))
-        .px(px(7.))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(4.))
-        .rounded_full()
-        .bg(theme.warning.opacity(0.16))
+        .gap(px(crate::lattice::TIGHT))
         .text_color(theme.warning)
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .typeset(typography::SMALL)
         .whitespace_nowrap()
         .child(div().size(px(5.)).rounded_full().bg(theme.warning))
         .child(label.into())
@@ -73,7 +113,7 @@ pub(crate) fn button(
     id: impl Into<ElementId>,
     kind: Button,
     label: impl Into<SharedString>,
-    theme: &Theme,
+    theme: &Look,
 ) -> Stateful<Div> {
     frame(id, kind, theme).child(label.into())
 }
@@ -84,7 +124,7 @@ pub(crate) fn icon_button(
     kind: Button,
     glyph: impl Into<bezel_ui::icons::Icon>,
     label: impl Into<SharedString>,
-    theme: &Theme,
+    theme: &Look,
 ) -> Stateful<Div> {
     let ink = ink(kind, theme);
     frame(id, kind, theme)
@@ -99,11 +139,13 @@ pub(crate) fn icon_only(
     kind: Button,
     mark: impl FnOnce(Hsla) -> AnyElement,
     label: &'static str,
-    theme: &Theme,
+    theme: &Look,
 ) -> Stateful<Div> {
     let ink = ink(kind, theme);
     frame(id, kind, theme)
-        .px(px(6.))
+        .w(px(crate::lattice::size::BUTTON))
+        .px_0()
+        .justify_center()
         .child(mark(ink))
         .tooltip(move |_, cx| tooltip(label, cx))
 }
@@ -114,7 +156,7 @@ pub(crate) fn tooltip(text: impl Into<SharedString>, cx: &mut App) -> AnyView {
     cx.new(|_| Tip(text)).into()
 }
 
-/// A plain tooltip: one line of text.
+/// A plain tooltip.
 struct Tip(SharedString);
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -122,13 +164,15 @@ impl Render for Tip {
         let text = self.0.clone();
         div()
             .debug_selector(move || format!("chat-tooltip:{text}"))
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(5.))
+            // A long one wraps instead of running off the screen.
+            .max_w(px(420.))
+            .px(px(crate::lattice::INSET))
+            .py(px(crate::lattice::SNUG))
+            .rounded(px(Theme::surface_radius()))
             .bg(theme.surface_overlay)
             .border_1()
             .border_color(theme.border_strong)
-            .text_size(px(12.))
+            .typeset(typography::SMALL)
             .text_color(theme.text)
             .child(self.0.clone())
     }
@@ -142,39 +186,39 @@ fn ink(kind: Button, theme: &Theme) -> Hsla {
     }
 }
 
-fn frame(id: impl Into<ElementId>, kind: Button, theme: &Theme) -> Stateful<Div> {
+fn frame(id: impl Into<ElementId>, kind: Button, theme: &Look) -> Stateful<Div> {
     let (bg, ink) = match kind {
-        Button::Primary => (theme.text, theme.on_solid),
-        Button::Plain => (theme.surface_raised, theme.text),
+        Button::Primary => (theme.solid, theme.on_solid),
+        Button::Plain => (transparent_black(), theme.text),
         Button::Ghost => (transparent_black(), theme.text_muted),
     };
     div()
         .id(id)
-        .h(px(24.))
-        .px(px(11.))
+        .h(px(crate::lattice::size::BUTTON))
+        .px(px(crate::lattice::INSET))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(6.))
-        .rounded(px(6.))
+        .gap(px(crate::lattice::SNUG))
+        .rounded(px(crate::lattice::size::PILL))
         .bg(bg)
-        .when(kind == Button::Plain, |b| {
-            b.border_1().border_color(theme.border)
-        })
+        .when(kind == Button::Plain, |b| theme.outlined(b))
         .text_color(ink)
-        .text_size(px(12.))
-        .font_weight(FontWeight::MEDIUM)
+        .typeset(typography::LABEL.medium())
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(|b| b.opacity(0.9))
+        .hover(|b| match kind {
+            Button::Primary => b.opacity(0.9),
+            Button::Plain | Button::Ghost => b.bg(theme.element_hover),
+        })
 }
 
 /// A key hint inside a button: "⌘↩".
 pub(crate) fn kbd(text: &'static str, ink: Hsla) -> Div {
     div()
-        .font_family(MONO)
-        .text_size(px(10.))
-        .text_color(ink.opacity(0.75))
+        .typeset(typography::BADGE)
+        .text_color(ink)
+        .children(ink_probe(move || format!("chat-key-{text}")))
         .child(text)
 }
 
@@ -183,7 +227,8 @@ pub(crate) fn kbd(text: &'static str, ink: Hsla) -> Div {
 pub(crate) fn spinner(theme: &Theme) -> Div {
     div()
         .font_family(MONO)
-        .text_size(px(12.))
-        .text_color(theme.text_muted)
+        .typeset(typography::CODE)
+        .text_color(theme.busy)
+        .children(ink_probe(|| "chat-spinner".into()))
         .child("⠋")
 }

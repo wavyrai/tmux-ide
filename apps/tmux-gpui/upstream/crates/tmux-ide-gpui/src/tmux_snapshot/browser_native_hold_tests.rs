@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::tmux_snapshot::browser::{RenamePhase, SessionRename};
 
 fn live(request: u64) -> State {
     State {
@@ -13,6 +14,7 @@ fn live(request: u64) -> State {
             width: 80,
             height: 24,
             cursor: None,
+            resting: Vec::new(),
         }))),
         ..State::default()
     }
@@ -45,6 +47,25 @@ fn a_dropped_stream_keeps_its_last_frame_read_only_with_the_attempt() {
         panic!("expected the held native frame");
     };
     assert!(frame.cursor.is_none());
+}
+
+/// A rename lets go of the session, so its answer comes while the last frame
+/// is held: the name field must not wait for the stream.
+#[test]
+fn the_answer_to_a_rename_reaches_a_held_window() {
+    let mut hold = Hold::default();
+    hold.begin(&live(7), false);
+    let answer = SessionRename {
+        id: "one".into(),
+        name: "release".into(),
+        phase: RenamePhase::Done,
+    };
+    let shown = hold.publication(&State {
+        session_rename: Some(answer.clone()),
+        ..reconnecting(7, 1)
+    });
+    assert!(shown.retained_preview);
+    assert_eq!(shown.session_rename, Some(answer));
 }
 
 #[test]

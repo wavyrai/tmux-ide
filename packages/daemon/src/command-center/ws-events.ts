@@ -22,12 +22,15 @@ import {
   type DaemonFleetFactsObserverOptions,
   type DaemonFleetFactsObserverDiagnostic,
 } from "./daemon-fleet-facts-observer.ts";
-import { agentIdForPaneStamp } from "./resources/application-shell.ts";
-import { projectRegistryEmitter } from "../lib/project-registry.ts";
 import {
-  getDefaultWorkspaceRegistry,
-  isTmuxServerUnavailableError,
-} from "../lib/workspace-registry.ts";
+  createTmuxServerPresence,
+  type TmuxServerPresenceOptions,
+} from "./tmux-server-presence.ts";
+import { agentIdForPaneStamp } from "./resources/application-shell.ts";
+import { EVENT_FRAME_ACCESS, decisionAllows } from "./access-decisions.ts";
+import type { DeviceGrant } from "./device-access.ts";
+import { projectRegistryEmitter } from "../lib/project-registry.ts";
+import { getDefaultWorkspaceRegistry } from "../lib/workspace-registry.ts";
 import {
   DaemonEventClientFrameSchemaZ,
   DaemonEventResourceChangedFrameSchemaZ,
@@ -598,10 +601,12 @@ export function setFleetFactsObserverDiagnostics(
 /** Pin fleet invalidations to the same tmux authority as catalog HTTP reads. */
 export function setFleetFactsTmuxRunner(
   runTmux: ((args: readonly string[], signal?: AbortSignal) => string | Promise<string>) | null,
+  server?: TmuxServerPresenceOptions,
 ): void {
   stopFleetFactsObserver();
+  const presence = createTmuxServerPresence(server);
   const readers = runTmux
-    ? createSharedFleetFactsReaders(runTmux, isTmuxServerUnavailableError)
+    ? createSharedFleetFactsReaders(presence.observe(runTmux), presence.absent)
     : null;
   sessionCompositionReaderOverride = readers?.readSessions ?? null;
   agentStateReaderOverride = readers?.readAgents ?? null;
@@ -781,10 +786,13 @@ function rawDataToText(data: RawData | string): string {
  * Build the snapshot payload pushed to a client when they subscribe to a
  * session — the live project + pane state.
  */
-export function buildSessionSnapshot(sessionName: string): DaemonSessionSnapshot | null {
+export function buildSessionSnapshot(
+  sessionName: string,
+  device: DeviceGrant | null,
+): DaemonSessionSnapshot | null {
   const session = discoverSessions().find((s) => s.name === sessionName);
   if (!session) return null;
-  return { project: buildProjectDetail(session) };
+  return { project: buildProjectDetail(session, device) };
 }
 
 /**
@@ -799,10 +807,13 @@ export function handleWsEventsConnection(
     readonly ownerAuthorized?: boolean;
     /** #979: grants from `negotiatePush`, the same list the 101 header announced. */
     readonly push?: readonly DaemonEventPushGrant[];
+    /** The paired device behind this socket; it gets only the frames it may read. */
+    readonly device?: DeviceGrant | null;
   } = {},
 ): void {
   useResourceEventGeneration(daemonIdentity.instanceId);
   const ws = socket as WsLike;
+  const device = options.device ?? null;
   const subscriptions = new Set<string>();
   const interestHandles = new Map<
     string,
@@ -841,6 +852,7 @@ export function handleWsEventsConnection(
   });
   const send = (frame: DaemonEventServerFrame): void => {
     if (closed || ws.readyState !== WS_OPEN) return;
+    if (device && !decisionAllows(EVENT_FRAME_ACCESS[frame.type], device.rights)) return;
     try {
       writer.send(JSON.stringify(frame));
     } catch {
@@ -984,7 +996,7 @@ export function handleWsEventsConnection(
       // Avoid a synchronous full-fleet scan for every subscribed session.
       const session = discoverSessions().find((s) => s.name === sessionName);
       if (!session) return;
-      const data = buildSessionSnapshot(sessionName);
+      const data = buildSessionSnapshot(sessionName, device);
       if (data) {
         send({ type: "snapshot", sessionName, data });
       }
@@ -1203,7 +1215,7 @@ export function handleWsEventsConnection(
     send({
       type: "hello",
       daemon: daemonIdentity,
-      sessions: options.mode === "semantic" ? [] : buildOverviews(sessions),
+      sessions: options.mode === "semantic" ? [] : buildOverviews(sessions, device),
       eventSequence: resourceEventSequence,
     });
   } catch {

@@ -1,5 +1,6 @@
-//! A permission answered by keys, through the whole window.
+//! A permission answered through the whole window, and Increase Contrast.
 use super::*;
+use crate::tmux_snapshot::session_edit::Place;
 use core::prelude::v1::test;
 
 fn asks(id: u64, key: &str) -> ChatItem {
@@ -319,4 +320,180 @@ fn a_request_in_another_chat_is_another_request(cx: &mut TestAppContext) {
         matches!(&sent, Some((chat, ChatCommand::Answer { .. })) if *chat == other),
         "{sent:?}"
     );
+}
+
+/// What can lie over a chat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Over {
+    Picker,
+    PaneActions,
+    PaneClose,
+    Address,
+    SessionEdit,
+    About,
+}
+
+fn web_page() -> herdr_client::tmux_daemon::BrowserState {
+    herdr_client::tmux_daemon::BrowserState {
+        version: 1,
+        instance: "12345678-1234-4234-8234-123456789abc".into(),
+        pane: "%3".into(),
+        tab: 1,
+        revision: 1,
+        enabled: true,
+        url: "https://example.com".into(),
+        title: "Example".into(),
+        loading: false,
+        can_go_back: false,
+        can_go_forward: false,
+    }
+}
+
+fn lay(over: Over, view: &mut SnapshotView, window: &mut Window, cx: &mut Context<SnapshotView>) {
+    view.browser_state.pane_actions = Some(browser::PaneActions {
+        token: "312b2c16-a13d-4411-82e5-1fdb58adab92".into(),
+        id: "pane-a".into(),
+        zoomed: false,
+    });
+    match over {
+        Over::Picker => view.open_picker(window, cx),
+        Over::PaneActions => view.open_pane_actions(window, cx),
+        Over::PaneClose => {
+            let target =
+                crate::tmux_snapshot::pane_actions::Target::capture(&view.browser_state).unwrap();
+            view.begin_pane_close(target, window, cx);
+        }
+        Over::Address => {
+            view.browser_state
+                .browser_controls
+                .insert("pane-b".into(), web_page());
+            view.open_browser_address("pane-b".into(), window, cx);
+            view.browser_state.browser_controls.clear();
+        }
+        Over::SessionEdit => {
+            let state = view.browser_state.clone();
+            view.browser_state.fleet = Some(crate::tmux_snapshot::session_edit::fleet_for_test());
+            view.begin_session_rename("fleet-a", Place::Home, window, cx);
+            view.browser_state = state;
+        }
+        Over::About => view.open_about(window, cx),
+    }
+}
+
+/// How many overlays are open.
+fn lying(view: &SnapshotView) -> usize {
+    [
+        view.picker.is_some(),
+        view.pane_actions.is_some(),
+        view.pane_close.is_some(),
+        view.browser_address.is_some(),
+        view.session_edit.is_some(),
+        view.about.is_some(),
+    ]
+    .into_iter()
+    .filter(|open| *open)
+    .count()
+}
+
+/// Closes them all, and gives the keyboard back to the selected pane.
+fn lift(view: &mut SnapshotView, window: &mut Window, cx: &mut Context<SnapshotView>) {
+    (view.picker, view.pane_actions, view.pane_close) = (None, None, None);
+    (view.browser_address, view.session_edit, view.about) = (None, None, None);
+    let focus = view.terminal_focus.clone();
+    window.focus(&focus, cx);
+    cx.notify();
+}
+
+/// A card under something the user opened is not read: its wait starts when
+/// that has closed.
+#[gpui::test]
+fn time_under_an_overlay_does_not_count(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    for (id, over) in [
+        (3, Over::Picker),
+        (4, Over::PaneActions),
+        (5, Over::PaneClose),
+        (6, Over::Address),
+        (7, Over::SessionEdit),
+        (8, Over::About),
+    ] {
+        ask(&view, &lane, cx, id);
+        cx.update(|window, cx| view.update(cx, |view, cx| lay(over, view, window, cx)));
+        draw(cx);
+        assert_eq!(view.read_with(cx, |view, _| lying(view)), 1, "{over:?}");
+        read(cx);
+        cx.update(|window, cx| view.update(cx, |view, cx| lift(view, window, cx)));
+        draw(cx);
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(answers(&lane).is_empty(), "{over:?} was open until now");
+        read(cx);
+        cx.simulate_keystrokes("cmd-enter");
+        assert_eq!(answers(&lane), ["yes"], "after {over:?}");
+    }
+}
+
+/// What's new is due until someone closes it on Home; a request in a chat
+/// is answered by key all the same.
+#[gpui::test]
+fn whats_new_on_home_never_stops_an_answer(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::welcome::whats_new;
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    view.update(cx, |view, _| {
+        (view.welcome.ready, view.welcome.welcomed) = (true, true);
+        (view.welcome.open, view.welcome.whats_new_seen) = (false, None);
+        view.welcome.version = Some(whats_new::RELEASES[0].0.into());
+        assert!(whats_new::due(&view.welcome).is_some());
+    });
+    ask(&view, &lane, cx, 3);
+    assert!(cx.debug_bounds("whats-new").is_none(), "it is on Home only");
+    read(cx);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(answers(&lane), ["yes"]);
+}
+
+/// Ticking the lasting answer and then denying allows nothing, by key and by
+/// button, and the next request starts unticked.
+#[gpui::test]
+fn a_ticked_box_then_deny_allows_nothing(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
+        let at = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(at, Modifiers::none());
+        draw(cx);
+    };
+    ask(&view, &lane, cx, 3);
+    click(cx, "chat-permission-always");
+    click(cx, "chat-permission-deny");
+    assert_eq!(answers(&lane), ["no"]);
+    ask(&view, &lane, cx, 4);
+    click(cx, "chat-permission-always");
+    read(cx);
+    cx.simulate_keystrokes("cmd-backspace");
+    assert_eq!(answers(&lane), ["no"]);
+    ask(&view, &lane, cx, 5);
+    click(cx, "chat-permission-allow");
+    assert_eq!(answers(&lane), ["yes"], "not for good");
+}
+
+/// macOS's Increase Contrast reaches the chat, both ways.
+#[gpui::test]
+fn increase_contrast_reaches_the_chat(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, cx, .. } = open;
+    for on in [true, false] {
+        view.update(cx, |view, cx| {
+            view.chrome.force_contrast(on);
+            cx.notify();
+        });
+        draw(cx);
+        let outlined = cx.update(|_, cx| chat_of(&view, cx).read(cx).outlined());
+        assert_eq!(outlined, on);
+    }
 }

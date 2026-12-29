@@ -234,6 +234,14 @@ export function hostRootBindingsArgv(): string[] {
 }
 
 /**
+ * Not the bare `#{client_last_session}`: `if-shell -F` takes every text that
+ * starts with 0 for false, and tmux names a first session "0".
+ */
+const PUT_AWAY = "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'";
+/** What releases up to 2.9.36 bound. It detaches a client of such a session. */
+const OUTDATED_PUT_AWAY = "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'";
+
+/**
  * Install Ctrl-Q at tmux's input boundary. A bound `detach-client` and
  * `switch-client` execute with the key's exact client as their current client;
  * a command launched by the shared renderer pane does not have that identity.
@@ -251,18 +259,27 @@ export function hostPutAwayBindingArgv(): string[] {
     "if-shell",
     "-F",
     `#{==:#{session_name},${APP_HOST_SESSION}}`,
-    "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'",
+    PUT_AWAY,
     `send-keys ${HOSTED_PUT_AWAY_KEY}`,
   ];
 }
 
-export type HostedPutAwayBindingState = "absent" | "owned" | "conflict";
+/** `outdated` is ours as well, from an older release: bind the key again. */
+export type HostedPutAwayBindingState = "absent" | "owned" | "outdated" | "conflict";
 
-const HOSTED_PUT_AWAY_LISTING_COMMAND =
+const listingCommand = (putAway: string): string =>
   `if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" ` +
-  `"if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'" ` +
-  `"send-keys ${HOSTED_PUT_AWAY_KEY}"`;
+  `"${putAway}" "send-keys ${HOSTED_PUT_AWAY_KEY}"`;
 
+/**
+ * One root Ctrl-Q line of `list-keys`. tmux prints `-r` (the key repeats) before
+ * the table. It never prints the note of `-N`; that and any other flag are read
+ * too, so that a binding with a flag is never taken for no binding.
+ */
+const ROOT_CTRL_Q_LINE =
+  /^\s*bind-key\s+(?<flags>(?:-[A-Za-z]+\s+(?:(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"'-]\S*)\s+)?)*)-T\s+root\s+C-q\s+(?<command>.+?)\s*$/u;
+
+/** The commands bound to root Ctrl-Q, each after its flags: we bind with none, so those aren't ours. */
 function rootCtrlQBindingCommands(rootBindings: string): readonly string[] {
   if (
     typeof rootBindings !== "string" ||
@@ -273,21 +290,20 @@ function rootCtrlQBindingCommands(rootBindings: string): readonly string[] {
   }
   return rootBindings
     .split(/\r?\n/u)
-    .map(
-      (line) =>
-        line.match(/^\s*bind-key\s+-T\s+root\s+C-q\s+(?<command>.+?)\s*$/u)?.groups?.command,
-    )
-    .filter((command): command is string => command !== undefined);
+    .map((line) => line.match(ROOT_CTRL_Q_LINE)?.groups)
+    .filter((groups) => groups !== undefined)
+    .map(({ flags, command }) => `${flags}${command}`);
 }
 
 /**
  * Classify the existing root Ctrl-Q binding without evaluating or embedding a
- * user-authored tmux command. Anything other than our exact canonical shape is
- * a conflict and must remain untouched.
+ * user-authored tmux command. Anything other than one of our exact canonical
+ * shapes is a conflict and must remain untouched.
  */
 export function hostedPutAwayBindingState(rootBindings: string): HostedPutAwayBindingState {
   const matches = rootCtrlQBindingCommands(rootBindings);
   if (matches.length === 0) return "absent";
   if (matches.length !== 1) return "conflict";
-  return matches[0] === HOSTED_PUT_AWAY_LISTING_COMMAND ? "owned" : "conflict";
+  if (matches[0] === listingCommand(PUT_AWAY)) return "owned";
+  return matches[0] === listingCommand(OUTDATED_PUT_AWAY) ? "outdated" : "conflict";
 }

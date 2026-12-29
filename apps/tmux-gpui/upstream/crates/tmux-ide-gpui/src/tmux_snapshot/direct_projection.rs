@@ -184,16 +184,21 @@ impl RowProjection {
             .iter()
             .find(|p| p.region.id == selected)
             .ok_or(Error::Invalid("selected pane outside direct layout"))?;
-        let cursor = selected
-            .cursor
-            .as_ref()
-            .filter(|c| c.visible)
-            .map(|c| CursorState {
-                x: selected.region.left + c.x,
-                y: selected.region.top + c.y,
+        let placed = |pane: &RowSurface<'_>| {
+            let cursor = pane.cursor.as_ref().filter(|c| c.visible)?;
+            Some(CursorState {
+                x: pane.region.left + cursor.x,
+                y: pane.region.top + cursor.y,
                 visible: true,
-                shape: c.shape,
-            });
+                shape: cursor.shape,
+            })
+        };
+        let cursor = placed(selected);
+        let resting: Vec<_> = panes
+            .iter()
+            .filter(|pane| pane.region.id != selected.region.id)
+            .filter_map(placed)
+            .collect();
         let regions: Vec<_> = panes.iter().map(|p| p.region.clone()).collect();
         let resized = self
             .frame
@@ -281,10 +286,11 @@ impl RowProjection {
             .enumerate()
             .filter_map(|(i, dirty)| dirty.then_some(i))
             .collect();
-        let reusable = self
-            .frame
-            .as_ref()
-            .filter(|frame| !dirty.iter().any(|changed| *changed) && frame.cursor == cursor);
+        let reusable = self.frame.as_ref().filter(|frame| {
+            !dirty.iter().any(|changed| *changed)
+                && frame.cursor == cursor
+                && frame.resting == resting
+        });
         let frame = if let Some(frame) = reusable {
             Arc::clone(frame)
         } else {
@@ -345,6 +351,7 @@ impl RowProjection {
                 width,
                 height,
                 cursor,
+                resting,
             })
         };
         self.panes = next;

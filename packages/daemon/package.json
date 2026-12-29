@@ -1,6 +1,6 @@
 {
   "name": "@tmux-ide/daemon",
-  "version": "2.9.36",
+  "version": "2.9.37",
   "private": true,
   "description": "Singleton background daemon for tmux-ide — embeddable workspace registry, command-center API, and chat/codex orchestration.",
   "type": "module",
@@ -64,7 +64,8 @@
     "start": "node dist/lib/daemon.js",
     "lint": "eslint src",
     "test": "vitest run && vitest run --config vitest.live.config.ts",
-    "test:vitest": "vitest run && vitest run --config vitest.live.config.ts"
+    "test:vitest": "vitest run && vitest run --config vitest.live.config.ts",
+    "test:live-stock": "vitest run --config vitest.live-stock.config.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.0",
@@ -78,7 +79,7 @@
     "@tmux-ide/daemon-client": "workspace:*",
     "@tmux-ide/presentation": "workspace:*",
     "@tmux-ide/tmux-bridge": "workspace:*",
-    "@tmux-ide/xterm-headless": "file:native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.7.tgz",
+    "@tmux-ide/xterm-headless": "file:native/xterm/tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.19.tgz",
     "@xterm/addon-unicode11": "0.9.0",
     "hono": "^4.12.34",
     "ignore": "^7.0.5",

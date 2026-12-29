@@ -49,9 +49,13 @@ resource bounds and evidence requirements.
 ## Testing notes
 
 - `pnpm test` runs the selected workspace package test suites, including daemon unit/live tests.
-- `pnpm test:daemon-bun` and `pnpm test:tui-renderer` select their separate Bun suites.
+- `pnpm test:tui-renderer` and `pnpm test:tmux-bridge` run the Bun suites; `pnpm test:scripts` runs the tests beside the packages.
+- `pnpm check:test-gates` fails when no gate runs a test file.
 - `pnpm typecheck:workspace` checks package types; `pnpm build` bundles the CLI.
 - Live tests require their declared tmux/native prerequisites; a skipped platform case is not a qualification pass.
+- The daemon's live tests run on the tmux we ship: this checkout's own build in `packages/daemon/dist/native/tmux`. The first and the last line of a run name the version. `TMUX_IDE_LIVE_TMUX=/path/to/tmux` or `=stock` chooses another one.
+- `pnpm --dir packages/daemon run test:live-stock` runs the live tests that depend on tmux's own behavior on an upstream tmux. CI does this with 3.8a.
+- The live tests of `servers upgrade` need both: ours, and an upstream one to move from (`TMUX_IDE_TEST_STOCK_TMUX`, else the first on PATH). Without both they are skipped; in CI they fail.
 - `pnpm docs:build` builds the docs preview app.
 
 Run a focused Vitest test from its owning package so that its configuration and
@@ -74,6 +78,14 @@ and installed-product fixture helpers live in `scripts/lib`. Renderer tests must
 not replace real-process ownership or installed-tarball qualification. Preserve the
 package-specific Vitest include/exclude lists when adding a suite; Bun renderer
 tests and real-process live tests have different runtime requirements.
+
+An end-to-end script that is not a Vitest or Bun test must run behind the same tmux
+guard as the tests. It keeps every tmux call away from your own server, and fails when
+a call names no private one:
+
+```sh
+node packages/daemon/test-support/with-tmux-guard.ts <command> [arguments]
+```
 
 For a manual smoke test, prepare the patched native bundle and pinned Bun using
 the worktree guide, then create a named development instance:

@@ -8,6 +8,8 @@ use super::{
     model::{Install, Turn, ViewModel},
     style,
 };
+use crate::tmux_snapshot::design::ink_probe;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use bezel_ui::icons::{Icon, glyph};
 use gpui::{prelude::*, *};
@@ -16,21 +18,20 @@ use gpui::{prelude::*, *};
 pub(crate) fn title_row(vm: &ViewModel, theme: &Theme) -> Div {
     div()
         .debug_selector(|| "chat-title-row".into())
-        .h(px(34.))
+        .h(px(crate::lattice::size::PANE_HEADER))
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .px(px(10.))
+        .gap(px(crate::lattice::GAP))
+        .px(px(crate::lattice::INSET))
         .text_color(theme.text)
         .child(mark::chat_mark(&vm.agent, 11., theme))
         .child(
             div()
-                .ml(px(4.))
+                .ml(px(crate::lattice::TIGHT))
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
+                .typeset(typography::LABEL.medium())
                 .child(vm.title()),
         )
         .children(state_mark(vm, theme))
@@ -41,7 +42,7 @@ pub(crate) fn state_mark(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
     let quiet = |text: &'static str| {
         div()
             .flex_none()
-            .text_size(px(12.))
+            .typeset(typography::SMALL)
             .text_color(theme.text_muted)
             .child(text)
             .into_any_element()
@@ -62,9 +63,10 @@ pub(crate) fn state_mark(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(5.))
-                .text_size(px(12.))
-                .text_color(theme.text_muted)
+                .gap(px(crate::lattice::SNUG))
+                .typeset(typography::SMALL)
+                .text_color(theme.busy)
+                .children(ink_probe(|| "chat-working".into()))
                 .child(style::spinner(theme))
                 .child("Working")
                 .into_any_element(),
@@ -88,14 +90,14 @@ pub(crate) fn meta_row(
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .px(px(10.))
-        .border_t_1()
-        .border_b_1()
-        .border_color(theme.border)
+        .gap(px(crate::lattice::SNUG))
+        // Space keeps it apart, not lines; its chips stand on the edge the
+        // text and the message box share (#1028).
+        .px(px(crate::lattice::BLOCK))
         .overflow_hidden()
-        .text_size(px(11.5))
+        .typeset(typography::SMALL)
         .text_color(theme.text_muted);
+    let inked = style::on_chip(theme);
     let row = match compact {
         false => row
             .debug_selector(|| "chat-meta-full".into())
@@ -108,9 +110,9 @@ pub(crate) fn meta_row(
                     style::chip(theme)
                         .id("chat-meta-menu")
                         .cursor_pointer()
-                        .child(mark::agent_mark(&vm.agent, 11., theme.text_muted))
+                        .child(mark::agent_mark(&vm.agent, 11., inked.text_muted))
                         .child(vm.agent.name.clone())
-                        .child(style::icon(glyph::ChevronDown, 11., theme.text_muted)),
+                        .child(style::icon(glyph::ChevronDown, 11., inked.text_muted)),
                 ))
                 .children(open.then(|| menu(vm, theme))),
         ),
@@ -118,20 +120,47 @@ pub(crate) fn meta_row(
     row.children(meter(vm, theme))
 }
 
+/// A machine, as in the sidebar.
+const MACHINE_ICON: &str = "icons/devices.svg";
+/// The machine chip with its icon and no name: narrower than any name needs,
+/// so a short one gets no empty room behind it.
+const MACHINE_MIN: f32 = 34.;
+
 /// The agent, machine and login chips, in that order. The machine shows only
 /// for a remote chat or with more than one machine connected.
 fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
+    let inked = style::on_chip(theme);
     let mut chips = vec![
         style::chip(theme)
-            .child(mark::agent_mark(&vm.agent, 11., theme.text_muted))
+            .debug_selector(|| "chat-agent".into())
+            .child(mark::agent_mark(&vm.agent, 11., inked.text_muted))
             .child(vm.agent.name.clone())
+            .children(ink_probe(|| "chat-chip".into()))
             .into_any_element(),
     ];
     if vm.shows_machine() {
+        let name = vm.machine.name.clone();
         chips.push(
             style::chip(theme)
-                .child(style::icon(machine_icon(vm), 12., theme.text_muted))
-                .child(vm.machine.name.clone())
+                .id("chat-machine")
+                .debug_selector(|| "chat-machine".into())
+                // The one part of the row that gives way: its name can have
+                // any length, and the tooltip has it whole.
+                .flex_shrink_1()
+                .min_w(px(MACHINE_MIN))
+                .child(style::icon(
+                    Icon::asset(MACHINE_ICON),
+                    12.,
+                    inked.text_muted,
+                ))
+                .child(
+                    div()
+                        .debug_selector(|| "chat-machine-name".into())
+                        .min_w_0()
+                        .truncate()
+                        .child(name.clone()),
+                )
+                .tooltip(move |_, cx| style::tooltip(name.clone(), cx))
                 .into_any_element(),
         );
     }
@@ -142,7 +171,7 @@ fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
                 .child(style::icon(
                     Icon::asset("icons/lock.svg"),
                     12.,
-                    theme.text_muted,
+                    inked.text_muted,
                 ))
                 .child(login.clone())
                 .into_any_element(),
@@ -151,24 +180,20 @@ fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
     chips
 }
 
-fn machine_icon(vm: &ViewModel) -> Icon {
-    match vm.machine.local {
-        true => Icon::asset("icons/devices.svg"),
-        false => Icon::asset("icons/sessions.svg"),
-    }
-}
-
 /// The compact menu: the same three facts, one per line.
 fn menu(vm: &ViewModel, theme: &Theme) -> AnyElement {
     let line = |icon: AnyElement, label: String| {
         div()
-            .h(px(26.))
-            .px(px(8.))
+            .h(px(crate::lattice::size::SIDEBAR_ROW))
+            .px(px(crate::lattice::GAP))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .rounded(px(5.))
-            .text_size(px(12.))
+            .gap(px(crate::lattice::GAP))
+            .rounded(px(Theme::inset_radius(
+                Theme::surface_radius(),
+                crate::lattice::TIGHT,
+            )))
+            .typeset(typography::LABEL)
             .text_color(theme.text)
             .child(icon)
             .child(label)
@@ -176,7 +201,7 @@ fn menu(vm: &ViewModel, theme: &Theme) -> AnyElement {
     let mut body = div()
         .debug_selector(|| "chat-meta-menu-open".into())
         .min_w(px(220.))
-        .p(px(4.))
+        .p(px(crate::lattice::TIGHT))
         .flex()
         .flex_col()
         .rounded(px(Theme::surface_radius()))
@@ -190,7 +215,7 @@ fn menu(vm: &ViewModel, theme: &Theme) -> AnyElement {
         ));
     if vm.shows_machine() {
         body = body.child(line(
-            style::icon(machine_icon(vm), 13., theme.text_muted).into_any_element(),
+            style::icon(Icon::asset(MACHINE_ICON), 13., theme.text_muted).into_any_element(),
             vm.machine.name.clone(),
         ));
     }
@@ -202,8 +227,8 @@ fn menu(vm: &ViewModel, theme: &Theme) -> AnyElement {
     }
     deferred(
         anchored()
-            .snap_to_window_with_margin(px(8.))
-            .child(div().mt(px(24.)).occlude().child(body)),
+            .snap_to_window_with_margin(px(crate::lattice::GAP))
+            .child(div().mt(px(crate::lattice::MARGIN)).occlude().child(body)),
     )
     .with_priority(1)
     .into_any_element()
@@ -228,7 +253,7 @@ fn meter(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.))
+            .gap(px(crate::lattice::SNUG))
             .whitespace_nowrap()
             .child(
                 div()
@@ -252,10 +277,10 @@ fn meter(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
             .children(vm.mode.clone().map(|mode| {
                 div()
                     .h(px(20.))
-                    .px(px(6.))
+                    .px(px(crate::lattice::SNUG))
                     .flex()
                     .items_center()
-                    .gap(px(3.))
+                    .gap(px(crate::lattice::TIGHT))
                     .text_color(theme.text_muted)
                     .child(mode)
                     .child(style::icon(glyph::ChevronDown, 11., theme.text_muted))

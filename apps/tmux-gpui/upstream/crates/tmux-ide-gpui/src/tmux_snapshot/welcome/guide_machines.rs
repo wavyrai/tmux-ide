@@ -9,8 +9,9 @@ use super::guide::{Act as GuideAct, Kind, slot};
 use super::render::Stop;
 use super::*;
 use crate::search_input::SearchInput;
-use bezel_theme::{TextStyle, Typeset as _};
-use bezel_ui::widgets::{ButtonStyle, Scaffolding as _, Status as _};
+use crate::tmux_snapshot::design::Notes as _;
+use crate::typography::{self, Typeset as _};
+use bezel_ui::widgets::{ButtonStyle, Scaffolding as _};
 use std::path::PathBuf;
 
 pub(super) const MACHINES_TITLE: &str = "Your machines";
@@ -317,7 +318,6 @@ impl SnapshotView {
     pub(super) fn machines_body(
         &mut self,
         bezel: &bezel_theme::Theme,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Vec<Stop>, Option<usize>) {
         self.machines_prepare(cx);
@@ -335,11 +335,11 @@ impl SnapshotView {
                 .aria_label(format!("{}: {}", row.label, row.status))
                 .aria_description(row.detail.clone())
                 .w_full()
-                .px(px(16.))
-                .py(px(10.))
+                .px(px(crate::lattice::BLOCK))
+                .py(px(crate::lattice::GAP))
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(crate::lattice::INSET))
                 .when(index > 0, |r| {
                     r.border_t_1().border_color(bezel.border_faint)
                 })
@@ -352,6 +352,7 @@ impl SnapshotView {
                         .flex_col()
                         .child(
                             div()
+                                .weight(typography::MEDIUM)
                                 .text_color(bezel.text)
                                 .truncate()
                                 .child(row.label.clone()),
@@ -359,7 +360,7 @@ impl SnapshotView {
                         .when(row.detail != row.label, |d| {
                             d.child(
                                 div()
-                                    .text_style(TextStyle::Callout)
+                                    .typeset(typography::SMALL)
                                     .text_color(bezel.text_muted)
                                     .truncate()
                                     .child(row.detail.clone()),
@@ -369,7 +370,7 @@ impl SnapshotView {
                 .child(
                     div()
                         .flex_none()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .child(row.status.clone()),
                 )
@@ -385,7 +386,6 @@ impl SnapshotView {
             .gap_0()
             .children(list);
         let field = self.machines_field(cx);
-        let field_ring = bezel.ring;
         if ready {
             stops.push((slot::FIELD, Act::Guide(GuideAct::Add), Kind::Field));
             stops.push((slot::ADD, Act::Guide(GuideAct::Add), Kind::Press));
@@ -405,7 +405,7 @@ impl SnapshotView {
             .w_full()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(crate::lattice::GAP))
             .child(
                 div()
                     .id("welcome-machine-field")
@@ -414,13 +414,8 @@ impl SnapshotView {
                     .aria_label("Machine to add")
                     .flex_1()
                     .min_w_0()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(transparent_black())
-                    .when(field.read(cx).focus.is_focused(window), |d| {
-                        d.border_color(field_ring)
-                    })
                     .when(!ready, |d| d.opacity(0.6))
+                    .children(self.revealed(slot::FIELD, cx))
                     .child(field),
             )
             .child(add);
@@ -442,10 +437,10 @@ impl SnapshotView {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(crate::lattice::SNUG))
                 .child(
                     div()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .child(SUGGESTED),
                 );
@@ -510,10 +505,10 @@ impl SnapshotView {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(px(crate::lattice::SNUG))
                     .child(
                         bezel
-                            .warning_strip(crate::notifications::safe_text(&problem, 480))
+                            .warning_note(crate::notifications::safe_text(&problem, 480))
                             .text_color(bezel.warning_muted)
                             .w_full(),
                     )
@@ -521,7 +516,7 @@ impl SnapshotView {
                         div()
                             .flex()
                             .justify_end()
-                            .gap(px(8.))
+                            .gap(px(crate::lattice::GAP))
                             .child(copy)
                             .children(retry),
                     )
@@ -542,19 +537,19 @@ impl SnapshotView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(crate::lattice::INSET))
             .child(list)
             .child(form)
             .children(message.map(|m| {
                 div()
                     .debug_selector(|| "welcome-machine-message".into())
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .child(m)
             }))
             .children(registry_note.map(|m| {
                 bezel
-                    .warning_strip(crate::notifications::safe_text(&m, 240))
+                    .warning_note(crate::notifications::safe_text(&m, 240))
                     .text_color(bezel.warning_muted)
                     .w_full()
             }))
@@ -562,7 +557,7 @@ impl SnapshotView {
             .children(problems)
             .child(
                 div()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .child(FOOTNOTE),
             )

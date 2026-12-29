@@ -1,7 +1,7 @@
 //! Quiet reconnect (r1, r2, r5): the app reconnects by itself and says nothing
 //! until a drop has lasted long enough to matter, or until only the user can
 //! fix it. Connection state shows in one slot in the middle of the sidebar
-//! footer, between its two glass capsules:
+//! footer, between its two pairs of buttons:
 //!
 //! - under 2 s (1 s at startup): nothing changes on screen;
 //! - to 8 s: a spinner in the slot, no words;
@@ -18,6 +18,7 @@
 //! The thresholds read [`Watch`]'s clock, which tests replace.
 use super::other_machine::{USE, Use, words};
 use super::{SnapshotView, agent_indicator::FRAMES, browser};
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 use std::{
     rc::Rc,
@@ -417,7 +418,7 @@ fn failure_log(log: &str, bezel: &bezel_theme::Theme) -> Div {
         .flex()
         .flex_col()
         .font_family(bezel.font_mono.clone())
-        .text_size(px(bezel_theme::TextStyle::Caption.size()))
+        .typeset(typography::CODE)
         .text_color(bezel.warning_muted)
         .children(
             log.lines()
@@ -497,7 +498,7 @@ impl SnapshotView {
     fn key_refused(&self) -> bool {
         self.input_interrupted
             && (self.browser_state.reconnect_attempt.is_some()
-                || (self.connection.keys_refused && self.browser_state.link_probe))
+                || (self.connection.keys_refused && self.stream_in_doubt()))
     }
 
     /// How long the open session's stream has been reconnecting, by the
@@ -569,7 +570,7 @@ impl SnapshotView {
         self.connection_stage() >= Stage::Words
     }
 
-    /// The slot between the footer's capsules. It always takes the same room,
+    /// The slot between the footer's buttons. It always takes the same room,
     /// so nothing beside it moves when it fills.
     pub(super) fn connection_slot(&self, cx: &mut Context<Self>) -> AnyElement {
         let stage = self.connection_stage();
@@ -585,13 +586,17 @@ impl SnapshotView {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(4.))
-            .text_size(px(bezel_theme::TextStyle::Caption.size()))
+            .gap(px(crate::lattice::TIGHT))
+            .typeset(typography::SMALL)
             .text_color(muted)
             .children(super::design::ink_probe(|| "connection-slot".into()));
         // What fills the slot fades in over Bezel's quick fade (#761); the
         // slot's own box never changes.
-        let fill = div().flex().items_center().gap(px(4.)).min_w_0();
+        let fill = div()
+            .flex()
+            .items_center()
+            .gap(px(crate::lattice::TIGHT))
+            .min_w_0();
         if let Some(act) = act {
             // What only the user can fix shows at once, whatever the clock says.
             return slot
@@ -619,7 +624,7 @@ impl SnapshotView {
                     div()
                         .id("connection-retry")
                         .debug_selector(|| "tmux-connection-retry".into())
-                        .px_2()
+                        .px(px(crate::lattice::GAP))
                         .rounded_full()
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
@@ -705,19 +710,19 @@ impl SnapshotView {
         div()
             .debug_selector(|| "home-act-card".into())
             .w_full()
-            .p(px(bezel_theme::Theme::SPACE * 2.))
+            .p(px(crate::lattice::BLOCK))
             .flex()
             .flex_col()
-            .gap(px(bezel_theme::Theme::SPACE))
-            .rounded(px(bezel_theme::Theme::control_radius() * 2.))
+            .gap(px(crate::lattice::GAP))
+            .rounded(px(crate::lattice::size::CARD_RADIUS))
             // The warning strip's wash, so its inked text reads 4.5:1 on it.
             .bg(rgb(super::home::strip_plate(bezel.warning, self.canvas())))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .gap(px(crate::lattice::SNUG))
+                    .weight(typography::MEDIUM)
                     .text_color(bezel.warning_muted)
                     .child(div().size(px(6.)).rounded_full().bg(bezel.warning))
                     .children(super::design::ink_probe(|| "home-act-title".into()))
@@ -733,7 +738,7 @@ impl SnapshotView {
             .child(
                 div()
                     .flex()
-                    .gap(px(bezel_theme::Theme::SPACE))
+                    .gap(px(crate::lattice::GAP))
                     .children(action)
                     .children(use_other)
                     .child(copy),
@@ -792,7 +797,7 @@ impl SnapshotView {
                 .left(px(bezel_theme::Theme::SPACE * 2.))
                 .bottom(px(bezel_theme::Theme::SPACE * 2.))
                 .w(px(180.))
-                .px_1()
+                .px(px(crate::lattice::TIGHT))
                 .rounded_full()
                 .child(self.connection_slot(cx))
                 .surface(
@@ -840,6 +845,8 @@ impl SnapshotView {
     pub(super) fn pane_notice(&self) -> Option<String> {
         if self.key_refused() {
             Some(not_sent_words(self.connection.keys_not_sent))
+        } else if self.refused_scrolled_up() {
+            Some(super::pane_choice::NOT_SENT_SCROLLED_UP.into())
         } else {
             self.reconnect_card()
         }
@@ -866,9 +873,10 @@ impl SnapshotView {
 
     /// In the pane the keys were typed in, on glass: "N keys not sent…" from
     /// the first key a reconnect could not deliver until the stream is back;
+    /// how to go on, when the pane is scrolled up and refused a key;
     /// otherwise, from 2 s into a drop, "Reconnecting…" with "Retry now".
     pub(super) fn not_sent_toast(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let refused = self.key_refused();
+        let refused = self.key_refused() || self.refused_scrolled_up();
         let words = self.pane_notice()?;
         use bezel_ui::surface::Surfaced as _;
         let bezel = bezel_theme::Theme::of(cx).clone();
@@ -878,7 +886,7 @@ impl SnapshotView {
                 .flex()
                 .items_end()
                 .justify_center()
-                .pb(px(bezel_theme::Theme::SPACE * 3.))
+                .pb(px(crate::lattice::MARGIN))
                 .child(
                     div()
                         .debug_selector(move || {
@@ -888,15 +896,15 @@ impl SnapshotView {
                                 "tmux-reconnect-card".into()
                             }
                         })
-                        .mx(px(16.))
-                        .px_3()
-                        .py_2()
+                        .mx(px(crate::lattice::BLOCK))
+                        .px(px(crate::lattice::INSET))
+                        .py(px(crate::lattice::GAP))
                         .rounded_full()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(crate::lattice::GAP))
                         .text_color(ink)
-                        .text_size(px(bezel_theme::TextStyle::Callout.size()))
+                        .typeset(typography::SMALL)
                         .children(super::design::ink_probe(|| "not-sent".into()))
                         .child(words)
                         .when(
@@ -923,10 +931,10 @@ impl SnapshotView {
         div()
             .id("reconnect-retry-now")
             .debug_selector(|| "tmux-reconnect-retry".into())
-            .px_2()
+            .px(px(crate::lattice::GAP))
             .rounded_full()
             .cursor_pointer()
-            .font_weight(FontWeight::SEMIBOLD)
+            .weight(typography::MEDIUM)
             .hover(move |s| s.bg(hover))
             .aria_label(label)
             .child(label)

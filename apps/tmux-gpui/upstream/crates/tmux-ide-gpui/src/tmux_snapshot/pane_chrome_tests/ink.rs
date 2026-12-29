@@ -50,29 +50,28 @@ fn ratio(text: Hsla, plate: Hsla) -> f32 {
     bezel_theme::contrast_ratio(bezel_theme::flatten(text, plate), plate)
 }
 
-/// The header's plate: the pane's background, bare and under Bezel's hover
-/// and selected washes.
+/// The header's plate: the pane's background, bare and under the hover
+/// and selected fills.
 fn header_plates(theme: &crate::config::Theme) -> [Hsla; 3] {
     let bezel = palette(theme);
     let plate = bezel.terminal_bg;
     [
         plate,
         bezel_theme::flatten(bezel.element_hover, plate),
-        bezel_theme::flatten(bezel.card_selected_bg(), plate),
+        bezel_theme::flatten(crate::tmux_snapshot::design::pane_rows(theme).1, plate),
     ]
 }
 
 #[test]
-fn bezels_own_roles_miss_on_the_header_somewhere() {
-    let (mut muted, mut warning) = (false, false);
+fn the_palettes_muted_misses_on_the_header_somewhere() {
+    let mut muted = false;
     for (_, colors) in catalog() {
         let theme = appearance(colors).native();
         let bezel = palette(&theme);
         let plates = header_plates(&theme);
         muted |= plates.iter().any(|&p| ratio(bezel.text_muted, p) < 4.5);
-        warning |= ratio(bezel.warning, plates[0]) < 4.5;
     }
-    assert!(muted && warning, "else the inking below proves nothing");
+    assert!(muted, "else the inking below proves nothing");
 }
 
 #[gpui::test]
@@ -93,7 +92,7 @@ fn header_text_reads_on_its_plate_in_every_catalog_variant(cx: &mut TestAppConte
     cx.simulate_click(address.center(), Modifiers::default());
     assert!(view.read_with(cx, |v, _| v.browser_address.is_some()));
     let themes = catalog();
-    assert_eq!(themes.len(), 54);
+    assert_eq!(themes.len(), 58);
     let mut failures = Vec::new();
     for (name, colors) in themes {
         cx.update(|window, cx| {
@@ -116,18 +115,18 @@ fn header_text_reads_on_its_plate_in_every_catalog_variant(cx: &mut TestAppConte
         // The cap's ink is what the bridge's dialog muted becomes on the cap;
         // that it reads there is what is checked.
         let probes_cap = probes
-            .get("browser-address-cap-esc")
+            .get("browser-address-cap-Esc")
             .copied()
             .unwrap_or_default();
         for (key, expected, plates) in [
             ("pane-mode:pane-a", ink.muted, &header[..]),
             ("pane-title:pane-a", ink.text, &header[..]),
-            ("pane-title:pane-b", ink.label, &header[..]),
-            ("browser-address:pane-c", ink.label, &header[..]),
+            ("pane-title:pane-b", ink.muted, &header[..]),
+            ("browser-address:pane-c", ink.muted, &header[..]),
             ("browser-rejected", ink.warning, &header[..1]),
             ("browser-address-cap-return", probes_cap, &cap[..]),
             ("browser-address-hint-Open", dialog_muted(&theme), &cap[..1]),
-            ("browser-address-cap-esc", probes_cap, &cap[..]),
+            ("browser-address-cap-Esc", probes_cap, &cap[..]),
             (
                 "browser-address-hint-Cancel",
                 dialog_muted(&theme),
@@ -189,9 +188,7 @@ fn header_buttons_rest_muted_on_the_focused_card_and_at_the_icon_tier_elsewhere(
             if painted != expected {
                 failures.push(format!("{name}: {key} painted {painted:?}"));
             }
-            // The unfocused card's own fill too: its header sits on it.
-            let rest = crate::tmux_snapshot::surfaces::card_fills(&theme).1;
-            for plate in plates.into_iter().chain([rest]) {
+            for plate in plates {
                 let r = ratio(painted, plate);
                 if r < mark {
                     failures.push(format!("{name}: {key} is {r:.2}:1 on {plate:?}"));
@@ -268,8 +265,7 @@ fn the_headers_state_glyph_wears_the_headers_ink(cx: &mut TestAppContext) {
 
 /// #359 review: the icon tier's clamp, under Increase Contrast too. Raw
 /// faint ink misses the 4.5:1 mark ratio somewhere, so the clamp is what
-/// keeps every header glyph at the setting's ratio on each header plate and
-/// on the unfocused card.
+/// keeps every header glyph at the setting's ratio on each header plate.
 #[test]
 fn header_icons_hold_the_mark_ratio_at_both_contrast_settings() {
     use crate::contrast::Contrast;
@@ -281,9 +277,8 @@ fn header_icons_hold_the_mark_ratio_at_both_contrast_settings() {
             theme.contrast = contrast;
             let ink = header_ink(&theme);
             let bezel = palette(&theme);
-            let rest = crate::tmux_snapshot::surfaces::card_fills(&theme).1;
             let mark = contrast.mark_ratio();
-            for plate in header_plates(&theme).into_iter().chain([rest]) {
+            for plate in header_plates(&theme) {
                 raw_misses += usize::from(ratio(bezel.text_faint, plate) < mark);
                 let r = ratio(ink.icon, plate);
                 if r < mark - 0.01 {

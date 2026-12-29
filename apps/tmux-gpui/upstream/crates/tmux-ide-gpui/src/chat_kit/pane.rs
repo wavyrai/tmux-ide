@@ -11,8 +11,10 @@ use super::{
     model::{self, Answer, Asked, Install, Item, Primary, SendKind, ViewModel},
     not_installed, permission,
     rows::Row,
+    saving,
     style::{self, Button},
 };
+use crate::typography::{self, Typeset as _};
 use bezel_ui::input::{self, FieldEvent, Shape, TextField};
 use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc};
@@ -48,6 +50,14 @@ pub(crate) struct ChatPane {
     /// "Always allow" ticked on the waiting permission.
     always: bool,
     more_open: bool,
+    /// The transcript's height when it last painted.
+    room: Rc<Cell<Option<Pixels>>>,
+    /// The waiting card's height when it last painted; the list does not say
+    /// while it follows its end.
+    card_height: Rc<Cell<Pixels>>,
+    /// The waiting card was too tall for the transcript, so it was shown from
+    /// its top once: the command before the buttons.
+    from_top: Rc<Cell<bool>>,
     /// Whether the waiting card has been in view long enough for a key.
     in_view: InView,
     menu_open: bool,
@@ -66,6 +76,8 @@ pub(crate) struct ChatPane {
     /// pane's (#925). Every surface that shows the pane's own background
     /// draws with it. `None` in the gallery: the theme's terminal background.
     fill: Option<Hsla>,
+    /// Whether its surfaces have outlines: with Increase Contrast.
+    outlined: bool,
     /// The background the pane's last render painted, for the tests.
     #[cfg(test)]
     pub(crate) painted: Option<Hsla>,
@@ -81,11 +93,10 @@ impl EventEmitter<Event> for ChatPane {}
 impl ChatPane {
     pub(crate) fn new(vm: ViewModel, cx: &mut Context<Self>) -> Self {
         keys::init(cx);
-        let placeholder = vm.placeholder();
         let field = cx.new(|cx| {
             TextField::new(cx)
-                .with_placeholder(placeholder)
                 .with_frame(false)
+                .with_metrics(typography::TEXT.metrics())
                 .with_shape(Shape::Grow { min: 1, max: 8 })
         });
         let subscription = cx.subscribe(&field, |_, _, event: &FieldEvent, cx| {
@@ -97,7 +108,7 @@ impl ChatPane {
         let rows: Vec<_> = vm
             .items
             .iter()
-            .map(|item| cx.new(|_| Row::new(item.clone(), pane)))
+            .map(|item| cx.new(|_| Row::new(item.clone(), pane, false)))
             .collect();
         let list = ListState::new(
             rows.len() + usize::from(vm.permission.is_some()),
@@ -113,6 +124,9 @@ impl ChatPane {
             attachments: Vec::new(),
             always: false,
             more_open: false,
+            room: Rc::default(),
+            card_height: Rc::default(),
+            from_top: Rc::default(),
             in_view: InView::default(),
             menu_open: false,
             compact: Rc::default(),
@@ -122,6 +136,7 @@ impl ChatPane {
             _field: subscription,
             unsent: None,
             fill: None,
+            outlined: false,
             #[cfg(test)]
             painted: None,
             renders: 0,
@@ -146,12 +161,14 @@ impl ChatPane {
     /// not rendered again.
     pub(crate) fn set_view_model(&mut self, vm: ViewModel, cx: &mut Context<Self>) {
         let pane = cx.entity_id();
-        let before = self.list_len();
+        let (rows, card) = (self.rows.len(), self.vm.permission.is_some());
         for (at, item) in vm.items.iter().enumerate() {
             match self.rows.get(at) {
                 Some(row) => row.update(cx, |row, cx| row.set_item(item.clone(), cx)),
                 None => {
-                    self.rows.push(cx.new(|_| Row::new(item.clone(), pane)));
+                    let outlined = self.outlined;
+                    self.rows
+                        .push(cx.new(|_| Row::new(item.clone(), pane, outlined)));
                     self.listed.push(None);
                 }
             }
@@ -161,21 +178,26 @@ impl ChatPane {
         if self.vm.permission != vm.permission {
             self.always = false;
             self.more_open = false;
-        }
-        if self.vm.placeholder() != vm.placeholder() {
-            let placeholder = vm.placeholder();
-            self.field.update(cx, |field, cx| {
-                field.set_placeholder(placeholder, cx);
-            });
+            if self.from_top.take() {
+                self.list.set_follow_mode(FollowMode::Tail);
+            }
         }
         self.vm = vm;
         #[cfg(test)]
         {
             self.view_models += 1;
         }
-        let after = self.list_len();
-        if after != before {
-            self.list.splice(0..before, after);
+        // Only what came or went, so the list keeps its place: a reader's, or
+        // that of a card shown from its top.
+        let after = self.rows.len();
+        let same = rows.min(after);
+        if after != rows {
+            self.list.splice(same..rows, after - same);
+        }
+        let now = self.vm.permission.is_some();
+        if now != card {
+            self.list
+                .splice(after..after + usize::from(card), usize::from(now));
         }
         cx.notify();
     }
@@ -189,10 +211,6 @@ impl ChatPane {
         if let Some(Item::Assistant { markdown, .. }) = self.vm.items.get_mut(item) {
             markdown.push_str(text);
         }
-    }
-
-    fn list_len(&self) -> usize {
-        self.rows.len() + usize::from(self.vm.permission.is_some())
     }
 
     fn draft_empty(&self, cx: &App) -> bool {
@@ -219,15 +237,41 @@ impl ChatPane {
         changed
     }
 
+    /// Whether surfaces have outlines. Returns whether that changed.
+    pub(crate) fn set_outlined(&mut self, outlined: bool, cx: &mut Context<Self>) -> bool {
+        for row in &self.rows {
+            row.update(cx, |row, cx| row.set_outlined(outlined, cx));
+        }
+        std::mem::replace(&mut self.outlined, outlined) != outlined
+    }
+
+    /// What the transcript shows of the window.
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> Bounds<Pixels> {
+        self.list.viewport_bounds()
+    }
+
+    /// The first thing the transcript shows, for the tests.
+    #[cfg(test)]
+    pub(crate) fn list_top(&self) -> ListOffset {
+        self.list.logical_scroll_top()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn outlined(&self) -> bool {
+        self.outlined
+    }
+
     pub(crate) fn fill(&self) -> Option<Hsla> {
         self.fill
     }
 
     /// The window's palette, with the pane's background as its card fill.
-    fn theme(&self, cx: &App) -> bezel_theme::Theme {
+    fn theme(&self, cx: &App) -> style::Look {
         let mut theme = style::theme(cx);
+        theme.high = self.outlined;
         if let Some(fill) = self.fill {
-            theme.terminal_bg = fill;
+            theme.theme.terminal_bg = fill;
         }
         theme
     }
@@ -285,6 +329,12 @@ impl ChatPane {
         cx.notify();
     }
 
+    /// Whether something lies over the pane: a card under it is not read.
+    /// True when that changed.
+    pub(crate) fn set_covered(&mut self, covered: bool) -> bool {
+        self.in_view.cover(covered)
+    }
+
     fn waiting(&self) -> Option<Asked> {
         self.vm.permission.as_ref().map(|p| p.key.clone())
     }
@@ -295,6 +345,7 @@ impl ChatPane {
     fn answerable(&mut self, held: bool, cx: &mut Context<Self>) -> Option<Asked> {
         let request = self.waiting().filter(|_| !held)?;
         if !self.in_view.shows(&request) {
+            self.from_top.set(false);
             self.list.set_follow_mode(FollowMode::Tail);
             cx.notify();
         }
@@ -369,6 +420,7 @@ impl ChatPane {
         let theme = self.theme(cx);
         let away = self.vm.away().then_some(self.vm.machine.name.as_str());
         let held = self.vm.answers_held();
+        let height = self.card_height.clone();
         let key = request.key.clone();
         let this = cx.entity();
         let handlers = permission::Handlers {
@@ -396,12 +448,24 @@ impl ChatPane {
             }),
         };
         div()
-            .pb(px(12.))
+            .px(px(crate::lattice::BLOCK))
+            .pb(px(crate::lattice::INSET))
             .relative()
+            .child(
+                canvas(
+                    move |bounds, _, _| height.set(bounds.size.height),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .child(self.in_view.card(request.key.clone()))
             .child(permission::card(
                 permission::Card {
                     permission: &request,
+                    room: self.room.get(),
                     away,
                     held,
                     always: self.always,
@@ -439,8 +503,9 @@ impl ChatPane {
             .id("chat-transcript")
             .flex_1()
             .min_h_0()
-            .px(px(16.))
-            .pt(px(14.))
+            // Each row keeps its own sides, so a step's hover fill can stand
+            // out past the text.
+            .pt(px(crate::lattice::BLOCK))
             .when(self.vm.away(), |t| t.opacity(0.55))
             // Upward input releases following; reaching the end takes it up again.
             .on_scroll_wheel(move |event, _, _| {
@@ -461,33 +526,32 @@ impl ChatPane {
             .into_any_element()
     }
 
-    fn banner(&self, theme: &bezel_theme::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn banner(&self, theme: &style::Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model::Link::Away { attempt, next_in } = self.vm.link else {
             return None;
         };
         let machine = self.vm.machine.name.clone();
         Some(
-            div()
+            theme
+                .outlined(div())
                 .debug_selector(|| "chat-away-banner".into())
                 .flex_none()
-                .mx(px(12.))
-                .mt(px(10.))
-                .px(px(10.))
-                .py(px(8.))
+                .mx(px(crate::lattice::BLOCK))
+                .mt(px(crate::lattice::GAP))
+                .px(px(crate::lattice::INSET))
+                .py(px(crate::lattice::GAP))
                 .flex()
                 .items_center()
-                .gap(px(9.))
-                .rounded(px(8.))
+                .gap(px(crate::lattice::GAP))
+                .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .bg(theme.surface_raised)
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(12.))
+                .typeset(typography::SMALL)
                 .text_color(theme.text_muted)
                 .child(style::spinner(theme))
                 .child(
                     div()
                         .text_color(theme.text)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .weight(typography::MEDIUM)
                         .child(format!("{machine} is reconnecting")),
                 )
                 .child(format!(
@@ -503,7 +567,15 @@ impl ChatPane {
         )
     }
 
-    fn composer(&self, theme: &bezel_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The line that says the chat's history isn't being saved, where the
+    /// one about reconnecting is.
+    fn unsaved(&self, theme: &style::Look) -> Option<AnyElement> {
+        self.vm.unsaved_now()?;
+        let reason = self.vm.unsaved_reason();
+        Some(saving::line(reason, theme).into_any_element())
+    }
+
+    fn composer(&self, theme: &style::Look, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         let handlers = composer::Handlers {
             primary: Rc::new({
@@ -526,6 +598,12 @@ impl ChatPane {
         composer::view(
             composer::Composer {
                 field: &self.field,
+                placeholder: self
+                    .field
+                    .read(cx)
+                    .content()
+                    .is_empty()
+                    .then(|| self.vm.placeholder()),
                 attachments: &self.attachments,
                 primary: self.primary(cx),
                 hint: match self.shows_unsent(cx) {
@@ -536,6 +614,7 @@ impl ChatPane {
                 },
                 notice: self.shows_unsent(cx),
                 off: self.vm.away(),
+                focused: self.field.focus_handle(cx).is_focused(window),
                 narrow: self.narrow.get(),
             },
             handlers,
@@ -581,6 +660,13 @@ impl Render for ChatPane {
         let menu_open = self.menu_open && compact;
         let measured = self.compact.clone();
         let measured_narrow = self.narrow.clone();
+        let (list, room, card_height, from_top) = (
+            self.list.clone(),
+            self.room.clone(),
+            self.card_height.clone(),
+            self.from_top.clone(),
+        );
+        let card = self.vm.permission.is_some().then_some(self.rows.len());
         let pane = cx.entity_id();
         let meta = header::meta_row(
             &self.vm,
@@ -598,9 +684,10 @@ impl Render for ChatPane {
             Install::Missing(missing) => self.not_installed(&missing.clone(), cx),
             Install::Found => self.transcript(cx),
         };
-        let composer = matches!(self.vm.install, Install::Found).then(|| self.composer(&theme, cx));
+        let composer =
+            matches!(self.vm.install, Install::Found).then(|| self.composer(&theme, window, cx));
         let banner = self.banner(&theme, cx);
-        let _ = window;
+        let unsaved = self.unsaved(&theme);
         div()
             .key_context(keys::CONTEXT)
             .relative()
@@ -651,9 +738,10 @@ impl Render for ChatPane {
             })
             .child(meta)
             .children(banner)
+            .children(unsaved)
             .child(body)
             .children(composer)
-            .child(self.in_view.frame())
+            .child(self.in_view.frame(menu_open))
             .child(
                 canvas(
                     move |bounds, _, cx| {
@@ -662,6 +750,24 @@ impl Render for ChatPane {
                         if measured.get() != compact || measured_narrow.get() != narrow {
                             measured.set(compact);
                             measured_narrow.set(narrow);
+                            cx.notify(pane);
+                        }
+                        let Some(card) = card else {
+                            return;
+                        };
+                        let shown = list.viewport_bounds().size.height;
+                        if room.replace(Some(shown)) != Some(shown) {
+                            list.remeasure_items(card..card + 1);
+                            cx.notify(pane);
+                        } else if !from_top.get()
+                            && list.is_following_tail()
+                            && card_height.get() > shown
+                        {
+                            from_top.set(true);
+                            list.scroll_to(ListOffset {
+                                item_ix: card,
+                                offset_in_item: px(0.),
+                            });
                             cx.notify(pane);
                         }
                     },

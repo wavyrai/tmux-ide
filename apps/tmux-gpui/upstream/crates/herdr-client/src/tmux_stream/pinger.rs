@@ -20,6 +20,10 @@ pub(super) fn pong_limit() -> Duration {
 thread_local! {
     /// Tests shorten the limit for streams spawned on their thread.
     pub(super) static PONG_LIMIT_MS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// Moves the clock of streams spawned on this thread on by this much with
+    /// each read that brought bytes, so a test of what arrives when does not
+    /// depend on when its peer gets to run.
+    pub(super) static STEP_PER_READ: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
 }
 /// A command sent after this long without hearing anything is followed by a
 /// ping, so keys typed into a dead link are found [`pong_limit`] later, not at

@@ -6,6 +6,8 @@ use super::{
     model::{ImageRef, Item},
     steps, style,
 };
+use crate::tmux_snapshot::design::ink_probe;
+use crate::typography::{self, Typeset as _};
 use bezel_markdown::{
     Affinity, BlockLayouts, Cursor, Doc, Editing, Part, Selection,
     render::selectable::{self, Pointer},
@@ -23,6 +25,8 @@ pub(crate) struct Row {
     item: Item,
     /// The pane that lists this row, told when the row's height changes.
     pane: EntityId,
+    /// Whether surfaces have outlines: with Increase Contrast.
+    outlined: bool,
     /// The height this row laid out at, last paint. The pane gives the row
     /// this definite height in its list, which a cached view needs.
     height: Rc<Cell<Option<Pixels>>>,
@@ -40,10 +44,11 @@ pub(crate) struct Row {
 }
 
 impl Row {
-    pub(crate) fn new(item: Item, pane: EntityId) -> Self {
+    pub(crate) fn new(item: Item, pane: EntityId, outlined: bool) -> Self {
         let mut row = Self {
             item,
             pane,
+            outlined,
             height: Rc::default(),
             doc: None,
             layouts: BlockLayouts::default(),
@@ -63,6 +68,13 @@ impl Row {
 
     pub(crate) fn height(&self) -> Rc<Cell<Option<Pixels>>> {
         self.height.clone()
+    }
+
+    /// Whether its surfaces have outlines; renders only when that changed.
+    pub(crate) fn set_outlined(&mut self, outlined: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.outlined, outlined) != outlined {
+            cx.notify();
+        }
     }
 
     /// Takes the store's item for this row; renders only when it changed.
@@ -256,29 +268,34 @@ pub(crate) fn caret_lit(since: Duration, period: Duration) -> bool {
 impl Render for Row {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let theme = style::theme(cx);
+        let mut theme = style::theme(cx);
+        theme.high = self.outlined;
         let body = match self.item.clone() {
-            Item::User { text, images } => bubble(&theme)
-                .when(!images.is_empty(), |b| b.child(thumbs(&images, &theme)))
-                .child(text)
-                .into_any_element(),
+            Item::User { text, images } => {
+                let fill = crate::tmux_snapshot::design::bubble(&theme);
+                bubble(fill, &theme.on(fill))
+                    .when(!images.is_empty(), |b| b.child(thumbs(&images, &theme)))
+                    .child(text)
+                    .into_any_element()
+            }
             Item::Assistant { streaming, .. } => self.assistant(streaming, &theme, window, cx),
             Item::Steps { steps } => {
                 let open = self.open;
-                steps::fold(&steps, open, &theme)
-                    .id(SharedString::from(format!("chat-fold:{}", cx.entity_id())))
-                    .on_click(cx.listener(|row, _, _, cx| {
-                        row.open = !row.open;
-                        cx.notify();
-                    }))
-                    .into_any_element()
+                steps::fold(&steps, open, &theme, |head| {
+                    head.id(SharedString::from(format!("chat-fold:{}", cx.entity_id())))
+                        .on_click(cx.listener(|row, _, _, cx| {
+                            row.open = !row.open;
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                })
+                .into_any_element()
             }
             Item::Tools { steps } => {
                 let entity = cx.entity_id();
                 steps::tools(&steps, &theme, |at, row| match steps[at].diff.is_some() {
                     true => row
                         .id(SharedString::from(format!("chat-edit:{entity}:{at}")))
-                        .cursor_pointer()
                         .on_click(cx.listener(move |row, _, _, cx| row.toggle_diff(at, cx)))
                         .into_any_element(),
                     false => row.into_any_element(),
@@ -287,6 +304,7 @@ impl Render for Row {
             }
             Item::Notice(notice) => notice_line(notice.text(), &theme).into_any_element(),
         };
+        let step = matches!(self.item, Item::Steps { .. } | Item::Tools { .. });
         let (height, pane) = (self.height.clone(), self.pane);
         // The list gives a cached row the height it last measured, and the
         // root fills it. The content sits in its own box, which keeps its
@@ -297,7 +315,13 @@ impl Render for Row {
             .flex_none()
             .flex()
             .flex_col()
-            .pb(px(12.))
+            // A step's row has the other half of `BLOCK` inside it, so its
+            // words start on the text's edge and its hover fill stands out.
+            .map(|content| match step {
+                true => content.px(px(crate::lattice::GAP)),
+                false => content.px(px(crate::lattice::BLOCK)),
+            })
+            .pb(px(crate::lattice::INSET))
             .child(body)
             .child(
                 canvas(
@@ -318,18 +342,20 @@ impl Render for Row {
     }
 }
 
-/// The bubble a person's words sit in, on the right of the column.
-pub(crate) fn bubble(theme: &Theme) -> Div {
-    div()
+/// The bubble a person's words sit in, on the right of the column. Its fill
+/// alone sets it apart; Increase Contrast adds an outline.
+pub(crate) fn bubble(fill: Hsla, look: &style::Look) -> Div {
+    look.outlined(div())
+        .debug_selector(|| "chat-bubble".into())
+        .children(ink_probe(|| "chat-bubble".into()))
         .self_end()
         .max_w(px(BUBBLE_MAX))
-        .px(px(11.))
-        .py(px(8.))
+        .px(px(crate::lattice::INSET))
+        .py(px(crate::lattice::GAP))
         .rounded(px(Theme::bubble_radius()))
-        .bg(theme.surface_raised)
-        .text_size(px(13.))
-        .line_height(px(18.))
-        .text_color(theme.text)
+        .bg(fill)
+        .typeset(typography::TEXT)
+        .text_color(look.text)
 }
 
 /// The pictures sent with a message, as small tiles. A picture the store
@@ -337,8 +363,8 @@ pub(crate) fn bubble(theme: &Theme) -> Div {
 pub(crate) fn thumbs(images: &[ImageRef], theme: &Theme) -> Div {
     div()
         .flex()
-        .gap(px(6.))
-        .mb(px(7.))
+        .gap(px(crate::lattice::SNUG))
+        .mb(px(crate::lattice::GAP))
         .children(images.iter().map(|image| thumb(image, theme)))
 }
 
@@ -361,9 +387,10 @@ pub(crate) fn thumb(image: &ImageRef, theme: &Theme) -> AnyElement {
                 div()
                     .absolute()
                     .left(px(4.))
+                    .right(px(4.))
                     .bottom(px(3.))
-                    .font_family(style::MONO)
-                    .text_size(px(9.))
+                    .truncate()
+                    .typeset(typography::SMALL)
                     .text_color(theme.text_muted)
                     .child(image.name.clone()),
             )
@@ -379,15 +406,15 @@ pub(crate) fn notice_line(text: &str, theme: &Theme) -> Div {
         .w_full()
         .flex()
         .items_center()
-        .gap(px(10.))
-        .text_size(px(11.5))
+        .gap(px(crate::lattice::GAP))
+        .typeset(typography::SMALL)
         .text_color(theme.text_muted)
         .child(rule())
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(crate::lattice::SNUG))
                 .child(style::icon(
                     bezel_ui::icons::glyph::RefreshCw,
                     12.,

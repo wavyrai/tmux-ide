@@ -154,11 +154,10 @@ fn show(
 
 /// How many lines `text` takes at the notice's width.
 fn lines(cx: &mut VisualTestContext, text: &str, width: Pixels) -> usize {
-    use bezel_theme::TextStyle as Role;
     let text = SharedString::from(text.to_owned());
     cx.update(|window, _| {
         let run = window.text_style().to_run(text.len());
-        let size = px(Role::Caption.size());
+        let size = px(crate::typography::SMALL.size());
         let shaped = window
             .text_system()
             .shape_text(text, size, &[run], Some(width), None)
@@ -202,6 +201,7 @@ fn the_sidebars_notice_shows_every_line_with(cx: &mut TestAppContext, glass: boo
     show(&view, cx, "Loading", false);
     let one = cx.debug_bounds("tmux-status-viewport").unwrap();
     let line = one.size.height - px(8.);
+    assert_eq!(line, px(crate::typography::SMALL.line()));
     let width = one.size.width - px(16.);
     let mut most = 0;
     for (status, interrupted) in LONGEST {
@@ -225,6 +225,17 @@ fn the_sidebars_notice_shows_every_line_with(cx: &mut TestAppContext, glass: boo
         assert!(card.top() >= home.bottom(), "{said}: covers Home");
     }
     assert!(most >= 4, "the longest notice wraps: {most}");
+    // Nothing inside the card has an edge of its own.
+    let card = cx.debug_bounds("sidebar-status-notice").unwrap();
+    let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+    let card = card.scale(scale);
+    let edged = quads.iter().filter(|quad| {
+        let (edge, inside) = (quad.border_widths, quad.bounds);
+        (edge.top.0 > 0. || edge.bottom.0 > 0.)
+            && card.contains(&inside.center())
+            && inside.size.width < card.size.width - ScaledPixels(4.)
+    });
+    assert_eq!(edged.count(), 0);
 }
 
 /// A text past the card's most lines ends in an ellipsis, and its tooltip
@@ -326,11 +337,11 @@ fn the_rows_stay_put_when_a_notice_goes_at_the_lists_end_with(
     glass: bool,
 ) {
     // Many sessions, and so few that the list scrolls only for the notice.
-    for sessions in [30, 6] {
+    for sessions in [30, 7] {
         let (view, _receiver, cx) = notice_fixture(cx, sessions, glass);
         show(&view, cx, "Connected", false);
         let full = cx.debug_bounds("session-list").unwrap().bottom();
-        if sessions == 6 {
+        if sessions == 7 {
             let first = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
             wheel(cx, -5000.);
             show(&view, cx, "Connected", false);

@@ -2,9 +2,9 @@
 use super::*;
 use crate::tmux_snapshot::SnapshotView;
 /// The sidebar's Tab stops after its rows: the footer's four buttons
-/// (sessions, machines, theme, settings), the show/hide toggle, Home, search
-/// and New session (#746).
-pub(in crate::tmux_snapshot) const CONTROLS: usize = 8;
+/// (sessions, machines, theme, settings), the show/hide toggle, Home, search,
+/// New session (#746) and the width handle (#1028).
+pub(in crate::tmux_snapshot) const CONTROLS: usize = 9;
 
 impl SnapshotView {
     pub(in crate::tmux_snapshot) fn sidebar_footer_current(&self, request: u64) -> bool {
@@ -14,7 +14,7 @@ impl SnapshotView {
             && self.browser_commands.is_some()
             && self.browser_request == request
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
             && self.marked.is_empty()
             && self.divider.is_none()
@@ -63,27 +63,35 @@ impl SnapshotView {
         }
     }
 
+    /// Tab stop `index`'s handle, while the keyboard may reach it.
+    pub(super) fn sidebar_focus_handle(&self, index: usize) -> Option<&FocusHandle> {
+        if !self.sidebar_keyboard.active
+            || !self.sidebar_keyboard_allowed()
+            || self.sidebar_keyboard.request != self.browser_request
+            || !self.sidebar_control_available(index)
+        {
+            return None;
+        }
+        self.sidebar_keyboard.controls.as_ref()?.get(index)
+    }
+
     pub(in crate::tmux_snapshot) fn sidebar_focus_control(
         &self,
         control: Stateful<Div>,
         index: usize,
         theme: &Theme,
     ) -> Stateful<Div> {
-        if !self.sidebar_keyboard.active
-            || !self.sidebar_keyboard_allowed()
-            || self.sidebar_keyboard.request != self.browser_request
-            || !self.sidebar_control_available(index)
-        {
-            return control;
-        }
-        let Some(handles) = &self.sidebar_keyboard.controls else {
+        let Some(handle) = self.sidebar_focus_handle(index) else {
             return control;
         };
-        let ring = crate::tmux_snapshot::design::palette(theme).ring;
+        use crate::tmux_snapshot::design;
+        // On the frost, whatever the desktop behind it.
+        let ring = u32::from(Rgba::from(design::palette(theme).ring)) >> 8;
+        let ring = rgb(design::row_mark(theme, ring));
         control
             .border_1()
             .border_color(transparent_black())
-            .track_focus(&handles[index])
+            .track_focus(handle)
             .tab_index(index as isize)
             .focus_visible(move |style| style.border_color(ring))
     }
@@ -135,6 +143,8 @@ impl SnapshotView {
             } else if let Some(focus) = &self.sidebar_keyboard.focus {
                 focus.focus(window, cx);
             }
+        } else if focused == Some(resize::STOP) && matches!(key.key.as_str(), "left" | "right") {
+            self.nudge_sidebar_edge(key.key == "right", window, cx);
         } else if focused.is_some() && key.key == "escape" {
             self.sidebar_keyboard.active = false;
             self.terminal_focus.focus(window, cx);

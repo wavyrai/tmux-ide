@@ -2,12 +2,21 @@
 //! first time a version runs, from the same per-version list Commands →
 //! What's new shows in full.
 use super::*;
-use bezel_theme::{TextStyle, Typeset as _};
+use crate::typography::{self, Typeset as _};
 use bezel_ui::widgets::{ButtonStyle, Buttons as _};
 
 /// The changes, newest first. A version's own entry is what its card shows;
 /// "Earlier" collects what came before versions were listed.
 pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
+    (
+        "0.1.29",
+        &[
+            "New session starts a session with one click. Right-click a session to rename it.",
+            "A calmer look, with the new themes Neutral and Neutral Dark. A theme you picked stays.",
+            "Colour says what an agent is doing: blue is working, amber needs you, green is done.",
+            "Drag the sidebar's edge to make it wider. Update tmux-ide to 2.9.37 with this version.",
+        ],
+    ),
     (
         "0.1.28",
         &[
@@ -74,7 +83,7 @@ pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
     (
         "0.1.21",
         &[
-            "A setup guide for the window's look and the keys you'll use: Commands, Welcome to Tmux IDE…",
+            "A setup guide for the window's look and the keys you'll use: Commands, Welcome to Tmux IDE.",
             "Sessions on other machines open faster over SSH and no longer fail to open after a pause.",
             "Typed keys show sooner over slow SSH links.",
             "Panes load their older lines as you scroll up to them, instead of all at once.",
@@ -188,32 +197,33 @@ impl SnapshotView {
         let ring = bezel.ring;
         Some(
             bezel_ui::popover::popover_card(&bezel)
+                .typeset(typography::TEXT)
                 .id("whats-new")
                 .debug_selector(|| "whats-new".into())
                 .role(Role::Dialog)
                 .aria_label(title.clone())
                 .absolute()
-                .right(px(24.))
-                .bottom(px(24.))
+                .right(px(crate::lattice::MARGIN))
+                .bottom(px(crate::lattice::MARGIN))
                 .w(px(340.))
-                .p(px(14.))
+                .p(px(crate::lattice::BLOCK))
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(px(crate::lattice::GAP))
                 .occlude()
                 .text_color(bezel.text)
                 .child(
                     div()
                         .debug_selector(|| "whats-new-title".into())
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .typeset(typography::HEADING)
                         .child(title),
                 )
                 .children(notes.iter().enumerate().map(|(index, note)| {
                     div()
                         .debug_selector(move || format!("whats-new-note-{index}"))
                         .flex()
-                        .gap(px(6.))
-                        .text_style(TextStyle::Callout)
+                        .gap(px(crate::lattice::SNUG))
+                        .typeset(typography::TEXT)
                         .child("•")
                         .child(div().flex_1().min_w_0().child(*note))
                 }))
@@ -221,10 +231,14 @@ impl SnapshotView {
                     div()
                         .flex()
                         .justify_end()
-                        .gap(px(8.))
+                        .gap(px(crate::lattice::GAP))
                         .child(
                             bezel
                                 .button("See everything", ButtonStyle::Ghost, None)
+                                .typeset(typography::LABEL.medium())
+                                .h(px(crate::lattice::size::BUTTON))
+                                .px(px(crate::lattice::INSET))
+                                .rounded(px(crate::lattice::size::PILL))
                                 .id("whats-new-all")
                                 .debug_selector(|| "whats-new-all".into())
                                 .role(Role::Button)
@@ -243,6 +257,10 @@ impl SnapshotView {
                         .child(
                             bezel
                                 .button("Close", ButtonStyle::Ghost, None)
+                                .typeset(typography::LABEL.medium())
+                                .h(px(crate::lattice::size::BUTTON))
+                                .px(px(crate::lattice::INSET))
+                                .rounded(px(crate::lattice::size::PILL))
                                 .id("whats-new-close")
                                 .debug_selector(|| "whats-new-close".into())
                                 .role(Role::Button)

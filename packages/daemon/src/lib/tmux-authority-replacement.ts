@@ -8,22 +8,24 @@ import {
 } from "./unix-socket-authority.ts";
 import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
 import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
+import { tmuxServerProcessReplaced } from "./tmux-server-registration.ts";
 
 const execFileAsync = promisify(execFile);
 // tmux replaces a tab in display-message output under a minimal C locale.
-const SERVER_FORMAT = "#{socket_path}|#{pid}";
+const SERVER_FORMAT = "#{socket_path}|#{pid}|#{start_time}";
 
 function serverBaseline(raw: string) {
-  const separator = raw.lastIndexOf("|");
-  const path = raw.slice(0, separator);
-  const pid = Number(raw.slice(separator + 1).trim());
-  if (separator < 1 || !Number.isSafeInteger(pid) || pid < 1) return null;
-  const identity = captureUnixSocketIdentity(path);
+  const match = /^(.+)\|([1-9][0-9]*)\|([1-9][0-9]*)$/su.exec(raw.trim());
+  if (!match) return null;
+  const pid = Number(match[2]);
+  if (!Number.isSafeInteger(pid)) return null;
+  const identity = captureUnixSocketIdentity(match[1]!);
   return {
     identity,
     initial: lstatSync(identity.path),
     parent: lstatSync(dirname(identity.path)),
     pid,
+    startTime: match[3]!,
   };
 }
 
@@ -77,7 +79,7 @@ export function createTmuxAuthorityReplacementProbe(
       }
       return false;
     }
-    const { identity, initial, parent, pid: originalPid } = baseline;
+    const { identity, initial, parent, pid: originalPid, startTime } = baseline;
     let originalAlive = true;
     try {
       revalidateUnixSocketIdentity(identity);
@@ -111,7 +113,11 @@ export function createTmuxAuthorityReplacementProbe(
       // SIGUSR1 recreates the listening socket while tmux and all its panes
       // survive. Accept that same server, but never substitute a different
       // server while the original is still alive.
-      return originalAlive ? nextPid === originalPid : nextPid !== originalPid;
+      if (nextPid === originalPid) return originalAlive;
+      // Another process can have the number of a server that ended (#1126).
+      return (
+        !originalAlive || (await tmuxServerProcessReplaced({ pid: String(originalPid), startTime }))
+      );
     } catch {
       return false;
     }

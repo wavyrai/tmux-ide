@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { buildPaneMap, launchRuntimeDir, waitForPaneCommand } from "./launch.ts";
 import type { ProjectConfigContext } from "./lib/config-context.ts";
 

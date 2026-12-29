@@ -169,16 +169,21 @@ describe("config changes at the same moment", () => {
     const owner = `owner-${crypto.randomUUID()}`;
     writeFileSync(join(LOCKS(), name, owner), `${pid}\n`, { mode: 0o600 });
   };
+  /** True, or why it was refused. */
   const command = (cwd: string, title: string) =>
-    new Promise<boolean>((done, fail) => {
+    new Promise<true | string>((done, fail) => {
       const args = [CLI, "config", "add-pane", "--row", "0", "--title", title, "--json"];
-      spawn(process.execPath, args, { cwd: at(cwd), env, stdio: "ignore" })
-        .once("error", fail)
-        .once("exit", (code) => done(code === 0));
+      const stdio: ["ignore", "ignore", "pipe"] = ["ignore", "ignore", "pipe"];
+      const run = spawn(process.execPath, args, { cwd: at(cwd), env, stdio });
+      let error = "";
+      run.stderr.on("data", (text) => (error += text));
+      run.once("error", fail).once("close", (code) => done(code === 0 || `${code}: ${error}`));
     });
   /** As the command up to 2.9.35 did it: by the daemon, in the daemon's folder. */
-  const action = async (title: string) =>
-    (await post("/api/v2/action/config.addPane", { rowIndex: 0, title })).status === 200;
+  const action = async (title: string) => {
+    const { status, text } = await post("/api/v2/action/config.addPane", { rowIndex: 0, title });
+    return status === 200 || `${status}: ${text}`;
+  };
   const post = async (path: string, body: object) => {
     const { port, authToken } = daemonInfo();
     const answer = await fetch(`http://127.0.0.1:${port}${path}`, {
@@ -259,4 +264,11 @@ describe("config changes at the same moment", () => {
     },
     60_000,
   );
+});
+
+it.each(["__proto__.x", "a..b"])("refuses config set %s with a clear message", (path) => {
+  const { status, err } = config(at("mine"), "set", path, "1");
+  expect(status).toBe(1);
+  expect(JSON.parse(err)).toMatchObject({ code: "USAGE", error: `Invalid config path "${path}"` });
+  expect(readFileSync(file("mine"), "utf8")).toBe(CONFIG("mine"));
 });

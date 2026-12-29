@@ -25,7 +25,7 @@ impl SnapshotView {
         if self.browser_state.retained_preview
             || self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.divider.is_some()
             || !self.marked.is_empty()
             || !self.presence.ready()

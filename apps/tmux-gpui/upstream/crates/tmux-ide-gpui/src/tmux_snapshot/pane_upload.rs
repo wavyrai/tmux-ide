@@ -7,6 +7,7 @@
 //! already here. Text paste is unchanged. Every failure says so in the pane;
 //! nothing is dropped silently.
 use super::{SnapshotView, browser::NativeOwner, keys};
+use crate::typography::{self, Typeset as _};
 use gpui::{
     AnyElement, ClipboardEntry, ClipboardItem, Context, Image, ImageFormat, Pixels, Point, div,
     prelude::*, px,
@@ -96,7 +97,7 @@ impl PaneUploads {
             return Some(fake.clone());
         }
         let source = self.owner.as_ref()?.observation_source().ok()?;
-        let remote = source.ssh_target().is_some();
+        let remote = source.is_remote();
         let upload: UploadFn = Arc::new(move |bytes: &[u8], extension: Option<&str>| {
             herdr_client::tmux_daemon::upload_bytes(&source, bytes, extension)
         });
@@ -425,16 +426,16 @@ impl SnapshotView {
                 .flex()
                 .items_end()
                 .justify_center()
-                .pb(px(bezel_theme::Theme::SPACE * 3.))
+                .pb(px(crate::lattice::MARGIN))
                 .child(
                     div()
                         .debug_selector(|| "tmux-upload-notice".into())
-                        .mx(px(16.))
-                        .px_3()
-                        .py_2()
+                        .mx(px(crate::lattice::BLOCK))
+                        .px(px(crate::lattice::INSET))
+                        .py(px(crate::lattice::GAP))
                         .rounded_full()
                         .text_color(ink)
-                        .text_size(px(bezel_theme::TextStyle::Callout.size()))
+                        .typeset(typography::SMALL)
                         .children(super::design::ink_probe(|| "upload-notice".into()))
                         .child(words)
                         .surface(

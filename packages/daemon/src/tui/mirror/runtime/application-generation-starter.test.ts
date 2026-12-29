@@ -77,6 +77,24 @@ describe("application generation starter", () => {
     expect(focusOwner.request).not.toHaveBeenCalled();
   });
 
+  it("changes its revision with every open and every cancel", async () => {
+    const start = createApplicationGenerationStarter({
+      binding: { openSession: async () => ({ opened: false, activated: false }) },
+      sessionOwner: () => sessionOwner({ sessionName: null, snapshot: null }),
+      focusOwner: () => null,
+      setNote: vi.fn(),
+      setSurface: vi.fn(),
+    });
+    const seen = [start.revision()];
+    const opening = start("work");
+    seen.push(start.revision());
+    await opening;
+    expect(start.revision()).toBe(seen[1]);
+    start.cancel();
+    seen.push(start.revision());
+    expect(new Set(seen).size).toBe(3);
+  });
+
   it("does not focus a generation superseded by a newer ordinary session open", async () => {
     const staleOpen = deferred<{ readonly opened: boolean; readonly activated: boolean }>();
     const secondGeneration = generation("daemon-second", 2);

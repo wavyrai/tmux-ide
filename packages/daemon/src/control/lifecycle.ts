@@ -1,4 +1,4 @@
-import { runtimeTmuxArgs } from "../lib/runtime-namespace.ts";
+import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespace.ts";
 /**
  * Agent lifecycle io for the control socket — spawn / restart / stop.
  *
@@ -25,6 +25,7 @@ import {
 } from "../tui/mirror/agent-lifecycle.ts";
 import { getManifests } from "../tui/detect/manifest-loader.ts";
 import { ControlVerbError } from "./dispatch.ts";
+import { respawnPaneHeld } from "../lib/respawn-pane-held.ts";
 import { tmuxTruecolorEnvironmentCommands } from "../lib/tmux-terminal-color.ts";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -35,7 +36,7 @@ function tmuxRun(args: string[]): Promise<string> {
     execFile(
       "tmux",
       runtimeTmuxArgs(args),
-      { env: sanitizeTmuxClientEnvironment() },
+      { env: sanitizeTmuxClientEnvironment(runtimeTmuxEnvironment()) },
       (err, stdout) => (err ? reject(err) : resolve(stdout.trimEnd())),
     );
   });
@@ -165,6 +166,10 @@ export async function restartAgent(
     return { paneId, command, strategy: "relaunch" };
   }
   await clearAgentAuthority(paneId);
-  await tmuxTry(respawnArgs(paneId, command, live.path || null));
+  await respawnPaneHeld(
+    (args) => tmuxRun([...args]),
+    paneId,
+    respawnArgs(paneId, command, live.path || null),
+  ).catch(() => {});
   return { paneId, command, strategy: "respawn" };
 }

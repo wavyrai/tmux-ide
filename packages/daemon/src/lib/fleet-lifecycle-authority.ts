@@ -1,4 +1,4 @@
-import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTarget, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
@@ -33,6 +33,7 @@ import {
   relaunchArgs,
   respawnArgs,
 } from "./fleet-agent-lifecycle.ts";
+import { respawnPaneHeld } from "./respawn-pane-held.ts";
 import {
   prepareTmuxTruecolorEnvironment,
   TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
@@ -59,6 +60,7 @@ export class FleetLifecycleAuthority {
   readonly #startedAt: string;
   readonly #registry: Pick<WorkspaceRegistry, "list" | "add">;
   readonly #runTmux: (args: readonly string[]) => string;
+  readonly #sessionServer: () => Promise<(args: readonly string[]) => string>;
   readonly #ensureChromeUpdater: boolean;
   readonly #readFleet: () => FleetSessionFacts[] | null;
   readonly #operations = new Map<string, { fingerprint: string; result: unknown }>();
@@ -70,6 +72,8 @@ export class FleetLifecycleAuthority {
     startedAt: string;
     registry: Pick<WorkspaceRegistry, "list" | "add">;
     runTmux: (args: readonly string[]) => string;
+    /** The server a new session goes to; by default the one of `runTmux`. */
+    sessionServer?: () => Promise<(args: readonly string[]) => string>;
     readFleet?: () => FleetSessionFacts[] | null;
     /** Independent visual owners do not need an additional chrome updater process. */
     ensureChromeUpdater?: boolean;
@@ -80,6 +84,7 @@ export class FleetLifecycleAuthority {
     this.#registry = options.registry;
     this.#ensureChromeUpdater = options.ensureChromeUpdater ?? true;
     this.#runTmux = options.runTmux;
+    this.#sessionServer = options.sessionServer ?? (async () => options.runTmux);
     this.#readFleet = options.readFleet ?? (() => readAdoptedFleet(this.#registry));
   }
 
@@ -109,6 +114,7 @@ export class FleetLifecycleAuthority {
           workspace.name === identity.workspaceName ||
           workspace.sessionName === identity.sessionName,
       );
+    let run = await this.#sessionServer();
     if (existing) {
       let existingCwd: string;
       try {
@@ -125,8 +131,8 @@ export class FleetLifecycleAuthority {
           "The requested session identity is already registered for another directory.",
         );
       try {
-        this.#runTmux(["has-session", "-t", this.#target(existing.sessionName)]);
-        prepareTmuxTruecolorEnvironment(this.#runTmux, existing.sessionName);
+        run(["has-session", "-t", this.#target(existing.sessionName, run)]);
+        prepareTmuxTruecolorEnvironment(run, existing.sessionName);
         const result: WorkspaceSessionCreateResult = {
           operationId,
           daemonInstanceId: this.#daemonInstanceId,
@@ -144,7 +150,7 @@ export class FleetLifecycleAuthority {
     let created = false;
     let liveSessionId: string | undefined;
     try {
-      const createdId = this.#runTmux([
+      const newSession = [
         "new-session",
         "-d",
         "-P",
@@ -158,7 +164,19 @@ export class FleetLifecycleAuthority {
         "-c",
         cwd,
         TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND,
-      ]);
+      ];
+      let createdId: string;
+      try {
+        createdId = run(newSession);
+      } catch (error) {
+        // The server can end between the answer above and this command, and
+        // nothing was created on it then. The daemon's own server is never
+        // asked twice; without one, whatever the socket has is asked once more.
+        const next = await this.#sessionServer().catch(() => run);
+        if (next === run) throw error;
+        run = next;
+        createdId = run(newSession);
+      }
       const [serverPid, sessionId, sessionCreated] = createdId.trim().split("\t");
       if (
         serverPid &&
@@ -170,11 +188,12 @@ export class FleetLifecycleAuthority {
       )
         liveSessionId = liveSessionIdForNativeIdentity(serverPid, sessionId, sessionCreated);
       created = true;
-      prepareTmuxTruecolorEnvironment(this.#runTmux, identity.sessionName);
-      this.#runTmux(["set-environment", "-t", this.#target(identity.sessionName), "TMUX_IDE", "1"]);
-      this.#runTmux(adoptMarkArgv(this.#target(identity.sessionName)));
+      prepareTmuxTruecolorEnvironment(run, identity.sessionName);
+      const target = this.#target(identity.sessionName, run);
+      run(["set-environment", "-t", target, "TMUX_IDE", "1"]);
+      run(adoptMarkArgv(target));
       if (this.#ensureChromeUpdater) {
-        this.#runTmux(startUpdaterArgv());
+        run(startUpdaterArgv());
       }
       if (!existing)
         this.#registry.add({
@@ -189,7 +208,7 @@ export class FleetLifecycleAuthority {
     } catch (error) {
       if (created)
         try {
-          this.#runTmux(["kill-session", "-t", this.#target(identity.sessionName)]);
+          run(["kill-session", "-t", this.#target(identity.sessionName, run)]);
         } catch {
           /* best effort rollback */
         }
@@ -527,11 +546,17 @@ export class FleetLifecycleAuthority {
       return;
     }
     for (const args of clearAuthorityArgs(paneId)) this.#tryTmux(args);
-    this.#tryTmux(respawnArgs(paneId, command, live.path || null));
+    await respawnPaneHeld(
+      this.#runTmux,
+      paneId,
+      respawnArgs(paneId, command, live.path || null),
+    ).catch(() => {
+      /* pane disappearance is an ordinary race */
+    });
   }
   /** The session named exactly this: a bare name can reach another one. */
-  #target(sessionName: string): string {
-    return exactTarget((args) => this.#runTmux(args), sessionName);
+  #target(sessionName: string, run = this.#runTmux): ExactTarget {
+    return exactTarget((args) => run(args), sessionName);
   }
   #tryKillSession(sessionName: string): void {
     try {

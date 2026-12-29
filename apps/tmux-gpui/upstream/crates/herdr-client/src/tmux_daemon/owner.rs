@@ -48,6 +48,14 @@ impl Owner {
         match self {
             Self::Local(daemon) => daemon.list_servers(),
             #[cfg(unix)]
+            Self::Remote(_) => self.read_servers().map(|list| list.servers),
+        }
+    }
+    /// The same, with whether this app could read every server.
+    pub(super) fn read_servers(&self) -> Result<super::servers::ServerList, Error> {
+        match self {
+            Self::Local(daemon) => daemon.read_servers(),
+            #[cfg(unix)]
             Self::Remote(_) => super::servers::parse(&self.get_resource("api/v1/tmux-servers")?),
         }
     }

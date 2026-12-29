@@ -1,6 +1,7 @@
 //! Native browser chrome. All IO belongs to the scoped background broker.
 use super::{SnapshotView, browser};
 use crate::search_input::SearchInput;
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 use herdr_client::tmux_daemon::{BrowserAction, BrowserCommand, BrowserState};
 use std::time::{Duration, Instant};
@@ -81,7 +82,7 @@ impl SnapshotView {
             || !matches!(event.keystroke.key.as_str(), "l" | "r")
             || self.browser_address.is_some()
             || self.picker.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
             || !self.marked.is_empty()
             || !self.terminal_focus.is_focused(window)
@@ -168,7 +169,12 @@ impl SnapshotView {
         }
         cx.notify();
     }
-    fn open_browser_address(&mut self, pane: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_browser_address(
+        &mut self,
+        pane: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(state) = self.current_browser(&pane).cloned() else {
             return;
         };
@@ -230,7 +236,12 @@ impl SnapshotView {
         let palette = super::design::palette(&theme);
         let ink = super::pane_chrome::header_ink(&theme);
         let hover = palette.element_hover;
-        let mut row = div().flex().items_center().gap_1().flex_1().min_w_0();
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(crate::lattice::TIGHT))
+            .flex_1()
+            .min_w_0();
         for (name, label, action, available) in [
             (
                 "browser-back",
@@ -274,6 +285,7 @@ impl SnapshotView {
                         None,
                     )
                     .id(name)
+                    .rounded(px(crate::lattice::size::PILL))
                     .role(Role::Button)
                     .aria_label(label)
                     .debug_selector(move || name.into())
@@ -301,6 +313,7 @@ impl SnapshotView {
                 use bezel_ui::widgets::Buttons as _;
                 palette
                     .ghost("browser-address")
+                    .rounded(px(crate::lattice::size::PILL))
                     .role(Role::Button)
                     .aria_label("Edit browser address")
                     .tooltip(|_, cx| {
@@ -309,7 +322,8 @@ impl SnapshotView {
                     .debug_selector(|| "browser-address".into())
                     .flex_1()
                     .min_w_0()
-                    .px(px(bezel_theme::Theme::SPACE / 2.))
+                    .px(px(crate::lattice::TIGHT))
+                    .typeset(typography::LABEL)
                     .when(mark == Some(Mark::Stale), |address| {
                         address.text_color(ink.muted)
                     })
@@ -332,11 +346,10 @@ impl SnapshotView {
                     })
             })
             .when(matches!(mark, Some(Mark::Rejected(_))), |row| {
-                use bezel_theme::Typeset as _;
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .text_style(bezel_theme::TextStyle::Caption)
+                        .typeset(typography::SMALL)
                         .text_color(ink.warning)
                         .child(REJECTED)
                         .children(super::design::ink_probe(|| "browser-rejected".into())),
@@ -364,7 +377,6 @@ impl SnapshotView {
             4.6,
         ))
         .into();
-        let space = px(bezel_theme::Theme::SPACE);
         Some(
             // The wrapper holds the place above the footer; the card inside
             // it rises over DIALOG_IN, which positions it relatively (#761).
@@ -379,8 +391,8 @@ impl SnapshotView {
                         .role(Role::Dialog)
                         .aria_label("Browser address")
                         .w(px(480.))
-                        .p(space)
-                        .gap(space)
+                        .p(px(crate::lattice::BLOCK))
+                        .gap(px(crate::lattice::INSET))
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
@@ -401,15 +413,18 @@ impl SnapshotView {
                             cx.stop_propagation();
                             window.prevent_default();
                         }))
-                        .child(bezel_ui::popover::dialog_title(&palette, "URL or search"))
+                        .child(crate::tmux_snapshot::design::dialog_title(
+                            &palette,
+                            "URL or search",
+                        ))
                         .child(address.input.clone())
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(space)
+                                .gap(px(crate::lattice::INSET))
                                 .child(key_hint(&palette, (cap, muted), "return", "Open"))
-                                .child(key_hint(&palette, (cap, muted), "esc", "Cancel")),
+                                .child(key_hint(&palette, (cap, muted), "Esc", "Cancel")),
                         ),
                 ))
                 .into_any_element(),
@@ -424,15 +439,13 @@ fn key_hint(
     cap: &'static str,
     label: &'static str,
 ) -> Div {
-    use bezel_theme::Typeset as _;
     div()
         .flex()
         .items_center()
-        .gap(px(bezel_theme::Theme::SPACE / 2.))
+        .gap(px(crate::lattice::TIGHT))
         .child(
             bezel_ui::popover::key_cap(palette)
-                .text_style(bezel_theme::TextStyle::Subheadline)
-                .font_family(palette.font_mono.clone())
+                .typeset(typography::BADGE)
                 .text_color(cap_ink)
                 .child(cap)
                 .children(super::design::ink_probe(move || {
@@ -441,7 +454,7 @@ fn key_hint(
         )
         .child(
             div()
-                .text_style(bezel_theme::TextStyle::Caption)
+                .typeset(typography::SMALL)
                 .text_color(muted)
                 .child(label)
                 .children(super::design::ink_probe(move || {

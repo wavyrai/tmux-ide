@@ -11,6 +11,7 @@ import {
   type TmuxServerDescriptor,
   type CanonicalDaemonInfo,
   type WorkspaceCatalogResourceV3,
+  parseIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 import {
   createPushResourceSession,
@@ -166,12 +167,16 @@ function createHomeCatalogAdapter(_onTransportRetired: () => void): HomeCatalogA
         return response.json();
       };
       try {
-        const inventory = TmuxServersResourceSchemaZ.parse(await read("/api/v1/tmux-servers"));
+        const inventory = parseIgnoringLaterFields(
+          TmuxServersResourceSchemaZ,
+          await read("/api/v1/tmux-servers"),
+        );
         const sessions = await Promise.allSettled(
           inventory.servers.map(async (descriptor) => {
             if (descriptor.state !== "online") return [];
             const server = { serverId: descriptor.serverId, generation: descriptor.generation };
-            const result = TmuxServerSessionsResourceSchemaZ.parse(
+            const result = parseIgnoringLaterFields(
+              TmuxServerSessionsResourceSchemaZ,
               await read(`/api/v1/tmux-servers/${server.serverId}/${server.generation}/sessions`),
             );
             if (

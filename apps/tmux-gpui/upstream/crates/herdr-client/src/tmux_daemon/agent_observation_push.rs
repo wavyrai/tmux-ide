@@ -1,6 +1,7 @@
 //! A pushed `agents.changed` observation (card #979): one session's agent
 //! rows with each pane's proofs already resolved by the daemon. Checked by
 //! the same rules as a read's; anything else retires the lane.
+use super::super::later_rows::readable;
 use super::wire::{self, AgentActivity, ObservedHarness};
 use super::{
     AgentObservation, ObservedAgent, ObservedChat, ObservedNativePane, ObservedPaneEndpoint,
@@ -11,13 +12,13 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Observation {
     project_name: String,
-    agents: Vec<Agent>,
+    agents: Vec<serde_json::Value>,
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Agent {
     id: String,
     name: String,
@@ -28,9 +29,9 @@ struct Agent {
     attention: bool,
     #[serde(deserialize_with = "wire::required_option")]
     window_resource_id: Option<String>,
-    #[serde(deserialize_with = "wire::required_option")]
+    #[serde(deserialize_with = "wire::proof")]
     native_identity: Option<ObservedNativePane>,
-    #[serde(deserialize_with = "wire::required_option")]
+    #[serde(deserialize_with = "wire::proof")]
     interaction_endpoint: Option<ObservedPaneEndpoint>,
     #[serde(default, deserialize_with = "wire::present")]
     team: Option<ObservedTeam>,
@@ -38,7 +39,8 @@ struct Agent {
     chat: Option<ObservedChat>,
 }
 /// The observation of `live` in `workspace` on `scope`, or `None` for a
-/// `null` one (the daemon could not build it: read that session).
+/// `null` one (the daemon could not build it: read that session), or one
+/// with agents of which this app can read none (#1190).
 pub(in crate::tmux_daemon) fn pushed_observation(
     value: serde_json::Value,
     scope: &ServerScope,
@@ -56,13 +58,14 @@ pub(in crate::tmux_daemon) fn pushed_observation(
     if !wire::display(&observation.project_name, 160) || observation.agents.len() > 64 {
         return Err(fail());
     }
+    let valid = |a: &Agent| wire::valid_agent(&a.id, &a.name, a.team.as_ref());
+    let Some(agents) = readable("agents", observation.agents, valid) else {
+        return Ok(None);
+    };
     let mut ids = BTreeSet::new();
     let mut panes = BTreeSet::new();
-    for a in &observation.agents {
-        if !wire::semantic(&a.id) || !ids.insert(&a.id) || !wire::display(&a.name, 160) {
-            return Err(fail());
-        }
-        if a.team.as_ref().is_some_and(|t| !wire::team(t)) {
+    for a in &agents {
+        if !ids.insert(&a.id) {
             return Err(fail());
         }
         let Some(pane) = &a.pane_id else {
@@ -102,8 +105,7 @@ pub(in crate::tmux_daemon) fn pushed_observation(
         live_session_id: live.into(),
         workspace_name: workspace.into(),
         project_name: observation.project_name,
-        agents: observation
-            .agents
+        agents: agents
             .into_iter()
             .map(|a| ObservedAgent {
                 id: a.id,

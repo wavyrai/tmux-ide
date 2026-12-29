@@ -93,7 +93,7 @@ impl SnapshotView {
     ) {
         if self.browser_state.surface != browser::Surface::Workspace
             || !self.presence.ready()
-            || !self.browser_state.input_ready
+            || !(self.browser_state.input_ready || self.pane_choice_ready())
             || self.browser_state.retained_preview
         {
             return;
@@ -130,7 +130,7 @@ impl SnapshotView {
             return true;
         }
         if self.picker.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || !self.terminal_focus.is_focused(window)
             || event.is_held
             || self.divider.is_some()

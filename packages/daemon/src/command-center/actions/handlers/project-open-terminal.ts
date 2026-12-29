@@ -13,7 +13,7 @@
  */
 
 import { hasSession as hasSessionDefault } from "@tmux-ide/tmux-bridge";
-import { launch as launchDefault } from "../../../launch.ts";
+import { runProjectCommand } from "../../../lib/project-start.ts";
 import { activateProject as activateProjectDefault } from "../../../lib/active-projects.ts";
 import { assertValidCwd, TerminalCwdError } from "../../../server/pty-bridge.ts";
 import type { Stats } from "node:fs";
@@ -35,7 +35,7 @@ export function defaultTerminalTabId(sessionName: string): string {
 
 export interface ProjectOpenTerminalDeps extends ProjectResolverDeps {
   hasSession?: (session: string) => boolean;
-  launch?: (dir: string, options: { json: boolean; attach: boolean }) => Promise<void>;
+  launch?: (dir: string) => Promise<void>;
   statCwd?: (cwd: string) => Stats;
   activateProject?: (name: string) => Promise<void>;
 }
@@ -60,13 +60,12 @@ export async function projectOpenTerminalHandler(
   }
 
   const hasSession = deps.hasSession ?? hasSessionDefault;
-  const launch = deps.launch ?? launchDefault;
+  const launch = deps.launch ?? ((dir) => runProjectCommand(dir, "launch"));
 
   let launched = false;
   if (!hasSession(project.sessionName)) {
     try {
-      // attach: false — we run inside the daemon HTTP server, not a TTY.
-      await launch(project.dir, { json: false, attach: false });
+      await launch(project.dir);
       launched = true;
     } catch (err) {
       throw new ActionError({

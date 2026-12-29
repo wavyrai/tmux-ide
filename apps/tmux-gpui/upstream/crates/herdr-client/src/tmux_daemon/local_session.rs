@@ -1,8 +1,5 @@
 //! Single-use local default-server creation. A remote owner cannot mint this proof.
-use super::{
-    CreatedSession, Error, FleetCatalog, LocalDaemon, LocalOwnerStamp, ServerRegistration,
-    owner::Owner,
-};
+use super::{CreatedSession, Error, FleetCatalog, LocalDaemon, LocalOwnerStamp, owner::Owner};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -40,13 +37,7 @@ impl LocalDaemon {
     fn no_online_servers(&self, cancelled: &AtomicBool) -> Result<(), Error> {
         current(cancelled)?;
         self.verify_current()?;
-        if self
-            .list_servers()?
-            .iter()
-            .any(|s| matches!(s, ServerRegistration::Online { .. }))
-        {
-            return Err(Error::ServerChanged);
-        }
+        self.read_servers()?.none_online()?;
         current(cancelled)?;
         self.verify_current()
     }
@@ -125,9 +116,21 @@ impl Owner {
         cancelled: &Arc<AtomicBool>,
     ) -> Result<FleetCatalog, Error> {
         let local = self.local()?;
+        self.catalog_listing(live_session_id, cancelled, || {
+            local.verify_local_session_owner(proof)
+        })
+    }
+    /// Reads until the list has the session, for a few seconds at most, and
+    /// checks before and after each read that the owner is still the same.
+    pub(super) fn catalog_listing(
+        &self,
+        live_session_id: Option<&str>,
+        cancelled: &Arc<AtomicBool>,
+        verify: impl Fn() -> Result<(), Error>,
+    ) -> Result<FleetCatalog, Error> {
         let deadline = Instant::now() + LISTED_WITHIN;
         loop {
-            local.verify_local_session_owner(proof)?;
+            verify()?;
             let result = self.fleet_catalog(cancelled);
             let early = match (&result, live_session_id) {
                 (Ok(catalog), Some(live)) => !lists(catalog, live),
@@ -135,7 +138,7 @@ impl Owner {
                 _ => false,
             };
             if !early || Instant::now() >= deadline {
-                local.verify_local_session_owner(proof)?;
+                verify()?;
                 return result;
             }
             // The next read finds out first whether it was cancelled.
@@ -150,7 +153,11 @@ fn lists(catalog: &FleetCatalog, live: &str) -> bool {
         .flat_map(|group| &group.sessions)
         .any(|session| session.live_session_id == live)
 }
-fn parse(bytes: &[u8], operation_id: Uuid, generation: &str) -> Result<CreatedSession, Error> {
+pub(super) fn parse(
+    bytes: &[u8],
+    operation_id: Uuid,
+    generation: &str,
+) -> Result<CreatedSession, Error> {
     if bytes.len() > 256 * 1024 {
         return Err(Error::ResourceFormat);
     }

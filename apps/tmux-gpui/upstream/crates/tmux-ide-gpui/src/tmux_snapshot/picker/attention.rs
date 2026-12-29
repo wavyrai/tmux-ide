@@ -1,5 +1,6 @@
 //! One foreground attention subscription; it never changes the terminal selection.
 use super::*;
+use crate::typography::{self, Typeset as _};
 use browser::home_agents::{Phase, Roster};
 use serde::Deserialize;
 
@@ -220,7 +221,7 @@ impl SnapshotView {
         let error = if self.attention.pending.is_some() {
             Some("Attention navigation pending — wait or choose another destination")
         } else if !self.browser_state.attention_supported {
-            Some("Attention overview is unavailable with this helper")
+            Some("Attention isn't available right now. Try again in a moment.")
         } else if !self.presence.ready() {
             Some("Activate the window and reopen attention")
         } else if self.attention.pending_close.is_some() {
@@ -257,7 +258,7 @@ impl SnapshotView {
                 .as_ref()
                 .filter(|p| request == self.browser_request && p.scope == scope)
         });
-        let mut heading = div().flex().flex_col().child("Agent attention · F7");
+        let mut heading = div().flex().flex_col().px(px(crate::lattice::GAP));
         if let Some(p) = publication {
             let phase = match p.roster.phase {
                 Phase::Loading => "Loading observations…",
@@ -280,6 +281,6 @@ impl SnapshotView {
         } else if self.attention.active.is_some() {
             heading = heading.child("Loading attention observations…");
         }
-        heading.text_sm().into_any_element()
+        heading.typeset(typography::SMALL).into_any_element()
     }
 }

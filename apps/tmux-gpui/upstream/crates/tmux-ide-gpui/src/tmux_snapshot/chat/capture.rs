@@ -3,7 +3,7 @@
 //! the terminal, so the chat shows on a resting card. Dev-only, behind the
 //! `visual-capture` feature.
 use super::conn::{Hub, Lane, Spawn, Store};
-use crate::tmux_snapshot::browser;
+use crate::tmux_snapshot::{SnapshotView, browser};
 use gpui::App;
 use herdr_client::{
     tmux_daemon::{
@@ -20,15 +20,25 @@ fn chat_id() -> Option<ChatId> {
     ChatId::try_from(CHAT.to_owned()).ok()
 }
 
-/// The machine the capture window shows: nothing is opened there.
-pub(in crate::tmux_snapshot) fn source() -> CatalogSource {
-    CatalogSource::Local("/nonexistent/capture/daemon.json".into())
+/// The machine the chat runs on: this Mac, or with `+remote` one with a long
+/// name. Its lane is the fixed one, so nothing is opened there.
+pub(in crate::tmux_snapshot) fn place(view: &mut SnapshotView, extras: &[&str]) {
+    const REMOTE: &str = "build-server-amsterdam-03.example";
+    view.chat.test_source = if extras.contains(&"remote") {
+        view.browser_state.remote_copy.machine = REMOTE.into();
+        CatalogSource::saved(REMOTE, None).ok()
+    } else {
+        Some(CatalogSource::Local(
+            "/nonexistent/capture/daemon.json".into(),
+        ))
+    };
 }
 
 /// pane-b is the chat; `focused` selects it, otherwise pane-a.
 pub(in crate::tmux_snapshot) fn with_chat(
     mut state: browser::State,
     focused: bool,
+    scene: Scene,
 ) -> browser::State {
     if let Some(chat_id) = chat_id() {
         state.chat_panes.insert(
@@ -39,6 +49,21 @@ pub(in crate::tmux_snapshot) fn with_chat(
             },
         );
     }
+    // The daemon lists a chat as an agent, so the sidebar shows its title.
+    let (status, waits) = match scene {
+        Scene::Streaming => ("WORKING", false),
+        Scene::Permission => ("BLOCKED", true),
+        Scene::Interrupted | Scene::Idle => ("IDLE", false),
+    };
+    state.workspace_agents = serde_json::from_value(serde_json::json!({
+        "sessionId": state.selected_session, "revision": 1, "phase": "live",
+        "rows": [{"key": "chat", "sessionId": state.selected_session, "paneId": "pane-b",
+            "name": "Reconnect flake", "sessionLabel": "tmux-ide",
+            "harness": "claude-code", "status": status, "attention": waits,
+            "available": true, "chat": {"statusText": null}}],
+        "observedSessions": 1, "totalSessions": 1, "truncatedSessions": 0,
+        "truncatedRows": 0, "note": null}))
+    .ok();
     state.selected_pane = Some(if focused { "pane-b" } else { "pane-a" }.into());
     state
 }
@@ -122,7 +147,7 @@ impl Fixed {
                 "detail": "cargo test -p herdr-client chat_lane -- --test-threads 1",
                 "options": [
                     {"optionId": "yes", "name": "Allow once", "kind": "allow_once"},
-                    {"optionId": "always", "name": "Always allow cargo test", "kind": "allow_always"},
+                    {"optionId": "always", "name": "Yes, and don't ask again for cargo test commands", "kind": "allow_always"},
                     {"optionId": "no", "name": "Reject", "kind": "reject_once"}],
                 "state": {"status": "pending"}}))),
             Scene::Interrupted => items.push(item(serde_json::json!({"id": "i4",
@@ -153,6 +178,7 @@ impl Lane for Fixed {
             items: &self.items,
             status: self.status.as_ref(),
             link: ChatLink::Live,
+            saving: None,
             omitted: 0,
             version: 1,
         });

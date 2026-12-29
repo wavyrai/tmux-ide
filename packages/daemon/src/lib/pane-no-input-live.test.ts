@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { paneNoInputMessage } from "../widgets/lib/pane-comms.ts";
 import { recordedInput, recordInput } from "./__tests__/send-texts.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
-import { createPinnedWorkspaceTmuxRunner } from "./workspace-pane-creation.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
 
 const stock = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
@@ -34,17 +34,13 @@ it.skipIf(!stock)(
         listSessions: () => ["work"],
       });
       registry.add({ name: "work", sessionName: "work", projectDir: dir });
-      const runTmux = createPinnedWorkspaceTmuxRunner({
-        executablePath,
-        socketSelector: { kind: "path", path: socket },
-      });
       const multiplexer = new WorkspaceMultiplexerAuthority({
         daemonInstanceId: generation,
         registry,
-        io: { runTmux, canonicalProjectDir: (path) => path },
+        tmuxAuthority: { executablePath, socketSelector: { kind: "path", path: socket } },
       });
       const send = (text: string, submit: boolean) =>
-        multiplexer.mutate({
+        multiplexer.sendToPane({
           operationId: randomUUID(),
           expectedDaemonInstanceId: generation,
           intent: {
@@ -69,21 +65,38 @@ it.skipIf(!stock)(
         tmux(...enter);
         const before = state();
         for (const submit of [true, false])
-          expect(() => send("q", submit), enter[0]).toThrow(
-            expect.objectContaining({
-              code: "mutation_failed",
-              message: expect.stringContaining("Nothing was sent"),
-              context: expect.objectContaining({ reason }),
-            }),
-          );
+          await expect(send("q", submit), enter[0]).rejects.toMatchObject({
+            code: "mutation_failed",
+            message: expect.stringContaining("Nothing was sent"),
+            context: expect.objectContaining({ reason }),
+          });
         expect(state(), enter[0]).toBe(before);
         expect(readFileSync(file, "utf8")).not.toContain("q");
         tmux(...leave);
         const from = readFileSync(file).length;
-        send("after", true);
+        await send("after", true);
         expect(await recordedInput(file, from, "after\r"), enter[0]).toBe("after\r");
       }
+      // A user's own hook that fails or prints says nothing about the pane.
+      vi.stubEnv("TMUX", `${socket},1,0`);
+      for (const hook of ["select-pane -t no-such-pane", "display-message -p noise"]) {
+        tmux("set-hook", "-g", "after-display-message", hook);
+        expect(paneNoInputMessage(pane), hook).toBeNull();
+        for (const submit of [true, false]) {
+          const from = readFileSync(file).length;
+          await send("hooked", submit);
+          const wanted = submit ? "hooked\r" : "hooked";
+          expect(await recordedInput(file, from, wanted), hook).toBe(wanted);
+        }
+        tmux("copy-mode", "-u", "-t", pane);
+        expect(paneNoInputMessage(pane), hook).toContain("copy mode");
+        await expect(send("q", true), hook).rejects.toMatchObject({
+          context: expect.objectContaining({ reason: "pane_in_mode" }),
+        });
+        tmux("copy-mode", "-q", "-t", pane);
+      }
     } finally {
+      vi.unstubAllEnvs();
       tmux("kill-server");
       rmSync(dir, { recursive: true, force: true });
     }

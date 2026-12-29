@@ -4,9 +4,19 @@
  */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { _setExecutor as setBridgeExecutor, sendKeys, sendLiteral } from "@tmux-ide/tmux-bridge";
+import {
+  _setExecutor as setBridgeExecutor,
+  createDetachedSession,
+  killSession,
+  sendKeys,
+  sendLiteral,
+  setPaneOption,
+  setPaneTitle,
+  setSessionEnvironment,
+  splitPane,
+} from "@tmux-ide/tmux-bridge";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   _setExecutor as setPaneExecutor,
@@ -106,8 +116,37 @@ describe("a sent text", () => {
     );
   });
 
+  it("so do a session, folder, title and values given to the bridge", () => {
+    const folder = join(root, "work;");
+    mkdirSync(folder);
+    const run = (_: string, args: string[]) => tmux(...args);
+    const undo = setBridgeExecutor(run as never);
+    try {
+      createDetachedSession("api", root);
+      const first = createDetachedSession("api;", folder);
+      const second = splitPane(first, "vertical", folder, 50);
+      const read = (target: string, format: string) =>
+        tmux("display-message", "-p", "-t", target, format);
+      for (const id of [first, second])
+        expect(read(id, "#{session_name} #{pane_start_path}")).toBe(`api; ${folder}`);
+      setPaneTitle(first, "title;");
+      setPaneOption(first, "@value", "value;");
+      setSessionEnvironment("api;", "KEY", "secret;");
+      expect(read(first, "#{pane_title} #{@value}")).toBe("title; value;");
+      expect(tmux("show-environment", "-t", first, "KEY")).toBe("KEY=secret;");
+      // Not the session that has the same name without it.
+      expect(killSession("api;")).toEqual({ stopped: true, reason: null });
+      const names = () => tmux("list-sessions", "-F", "#{session_name}").split("\n");
+      expect(names()).toContain("api");
+      expect(names()).not.toContain("api;");
+      killSession("api");
+    } finally {
+      undo();
+    }
+  });
+
   // Without `io`: what a daemon uses that started before tmux.
-  it("arrives as written through the plain runner too, and so does a name", async () => {
+  it("arrives as written through the daemon's own send too, and so does a name", async () => {
     restore();
     const session = tmux("display-message", "-p", "-t", pane, "#{session_name}");
     tmux("set-option", "-p", "-t", pane, "@tmux_ide_pane_id", "pane.target");
@@ -129,33 +168,36 @@ describe("a sent text", () => {
     authority.adoptPaneInventory([
       { sessionName: session, runtimePaneId: pane, windowId, semanticPaneId: "pane.target" },
     ]);
-    const mutate = (intent: Record<string, unknown>) =>
-      authority.mutate({
-        operationId: randomUUID(),
-        expectedDaemonInstanceId: daemon,
-        intent: { workspaceName: "live", ...intent } as never,
-      });
+    const request = (intent: Record<string, unknown>) => ({
+      operationId: randomUUID(),
+      expectedDaemonInstanceId: daemon,
+      intent: { workspaceName: "live", ...intent } as never,
+    });
     for (const text of TEXTS)
       for (const submit of [true, false]) {
         writeFileSync(input, "");
-        await mutate({
-          verb: "workspace.pane.send",
-          semanticPaneId: "pane.target",
-          origin: "cli",
-          text,
-          submit,
-        });
+        await authority.sendToPane(
+          request({
+            verb: "workspace.pane.send",
+            semanticPaneId: "pane.target",
+            origin: "cli",
+            text,
+            submit,
+          }),
+        );
         tmux("send-keys", "-t", pane, "-l", "<end>");
         await vi.waitFor(() => expect(readFileSync(input, "utf8")).toContain("<end>"), 5_000);
         const wanted = submit ? `${text.replaceAll("\n", "\r")}\r` : text;
         expect(readFileSync(input, "utf8")).toBe(`${wanted}<end>`);
       }
-    await mutate({
-      verb: "workspace.rename",
-      scope: "window",
-      target: { by: "pane", semanticPaneId: "pane.target" },
-      name: "build;",
-    });
+    await authority.mutate(
+      request({
+        verb: "workspace.rename",
+        scope: "window",
+        target: { by: "pane", semanticPaneId: "pane.target" },
+        name: "build;",
+      }),
+    );
     expect(tmux("display-message", "-p", "-t", pane, "#{window_name}")).toBe("build;");
   });
 });

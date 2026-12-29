@@ -72,6 +72,23 @@ fn a_dropped_lane_waits_for_the_retry_then_resumes() {
         "the retry connects again"
     );
 }
+/// #1095: a lane whose daemon runs no tmux server is not acknowledged, but the
+/// connection is back: Home stops saying that it reconnects.
+#[test]
+fn a_lane_without_an_acknowledgement_ends_a_reconnect() {
+    let source = CatalogSource::Local(PathBuf::from("/nonexistent-selected-watch-fixture"));
+    let mut gate = Gate::default();
+    gate.seed(&snapshot());
+    gate.recovering = true;
+    let lane = CatalogWatchWorker::detached(0);
+    lane.unacknowledged_detached();
+    gate.watch = Some(lane);
+    assert!(matches!(
+        gate.poll(&source, true, true).unwrap(),
+        Some(Notice::Resumed)
+    ));
+    assert!(!gate.recovering && gate.watch.is_some());
+}
 /// With no kept catalog there is nothing to resume: Home reads from scratch.
 #[test]
 fn a_reset_lane_cannot_resume() {
@@ -166,12 +183,17 @@ fn registered(online: bool) -> ServerRegistration {
 /// Soak, 12 Nov 2026: the tmux server was killed and started again. The
 /// 2.9.22 daemon listed it offline, the app showed "Create a local session to
 /// begin", and nothing read the catalog again until someone refreshed.
+/// Without any server online the wait ends at 30 s (#1095): this read may be
+/// the only thing that finds a machine's next first session.
 #[test]
 fn a_catalog_with_a_server_away_reads_itself_again_with_a_growing_wait() {
-    for servers in [
-        vec![registered(false)],
-        vec![registered(true), registered(false)],
-        vec![],
+    for (servers, expected) in [
+        (vec![registered(false)], [5, 10, 20, 30, 30, 30]),
+        (
+            vec![registered(true), registered(false)],
+            [5, 10, 20, 40, 60, 60],
+        ),
+        (vec![], [5, 10, 20, 30, 30, 30]),
     ] {
         let mut gate = Gate::default();
         gate.seed(&away(servers));
@@ -186,7 +208,7 @@ fn a_catalog_with_a_server_away_reads_itself_again_with_a_growing_wait() {
             now += wait;
             assert!(gate.recheck_due(now));
         }
-        assert_eq!(waits, [5, 10, 20, 40, 60, 60]);
+        assert_eq!(waits, expected);
     }
 }
 

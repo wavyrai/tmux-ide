@@ -1,5 +1,5 @@
 import { acquireHostShiftCapture } from "./host-shift-capture.ts";
-import { CliRenderEvents, createCliRenderer } from "@opentui/core";
+import { CliRenderEvents, createCliRenderer, type CliRenderer } from "@opentui/core";
 
 import { tuiPerfMark, tuiPerfStream } from "./application-performance-log.ts";
 import { createRendererOutputTransport } from "./renderer-output-transport.ts";
@@ -169,4 +169,29 @@ export function createApplicationRootReadiness() {
     rejectReady = reject;
   });
   return { ready, resolveReady, rejectReady } as const;
+}
+
+/**
+ * Report what the person does: every key and paste, before the application acts
+ * on it, every click, and a wheel step no list keeps to itself. Moving the
+ * pointer, releasing a key and answers from the terminal are not reported.
+ *
+ * Buttons and rows keep a mouse press to themselves, but none of them keeps the
+ * release, so the release reports their clicks.
+ */
+export function observePersonInput(
+  renderer: Pick<CliRenderer, "keyInput" | "root">,
+  onInput: () => void,
+): () => void {
+  const report = () => onInput();
+  renderer.keyInput.prependListener("keypress", report);
+  renderer.keyInput.prependListener("paste", report);
+  renderer.root.onMouseUp = report;
+  renderer.root.onMouseScroll = report;
+  return () => {
+    renderer.keyInput.off("keypress", report);
+    renderer.keyInput.off("paste", report);
+    renderer.root.onMouseUp = undefined;
+    renderer.root.onMouseScroll = undefined;
+  };
 }

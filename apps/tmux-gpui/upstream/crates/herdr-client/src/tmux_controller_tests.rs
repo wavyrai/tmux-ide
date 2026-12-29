@@ -162,6 +162,31 @@ fn same_window_selection_uses_existing_socket_and_no_geometry() {
     drop(response);
     peer.join().unwrap();
 }
+/// While a selection is on its way another pane of the window can wait for it;
+/// a pane of another window is never reached that way.
+#[test]
+fn only_a_pane_of_this_window_waits_for_the_selection_on_its_way() {
+    let (mut c, observed, response, peer) = fixture();
+    let far = c.current["right"].clone();
+    c.current.insert("far".into(), far);
+    c.topology.apply_control(&serde_json::value::to_raw_value(&json!({"type":"layout","semanticWindowId":"window.two","windowName":"Other","currentWindow":false,"cols":4,"rows":2,"zoomed":false,"paneBorderStatus":"off","modeKeys":null,"panes":[{"pane":"far","left":0,"top":0,"width":4,"height":2,"active":true}]})).unwrap()).unwrap();
+    assert!(
+        c.topology
+            .layouts()
+            .values()
+            .any(|l| l.semantic_window_id.as_deref() == Some("window.two"))
+    );
+    let lifetime = c.selectable("right").unwrap();
+    assert!(!c.selectable_later("right"), "nothing is on its way");
+    c.select_pane("right", &lifetime, OP, 0).unwrap();
+    observed.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(c.selectable_later("right") && c.selectable_later("left"));
+    assert!(!c.selectable_later("far"));
+    c.retire();
+    assert!(!c.selectable_later("left"));
+    drop(response);
+    peer.join().unwrap();
+}
 #[test]
 fn selection_ack_cannot_commit_after_target_lifetime_changes() {
     let (mut c, observed, response, peer) = fixture();
@@ -538,6 +563,37 @@ fn a_faulted_selected_pane_refuses_input_and_a_sibling_fault_does_not() {
             .is_err()
     );
     assert!(observed.try_recv().is_err());
+    c.retire();
+    drop(response);
+    peer.join().unwrap();
+}
+
+/// Card #1155: the stream itself asks for input again once the daemon took it
+/// back and no other client holds it.
+#[test]
+fn a_stream_whose_input_was_taken_back_asks_for_it_again() {
+    let (mut c, observed, response, peer) = fixture();
+    let lifetime = c.selectable("right").unwrap();
+    c.select_pane("right", &lifetime, OP, 0).unwrap();
+    observed.recv_timeout(Duration::from_secs(3)).unwrap();
+    let mut free = authority();
+    free["revision"] = json!(2);
+    free["owners"]["input"] = Value::Null;
+    response
+        .send(json!({"type":"authority-snapshot","snapshot":free}))
+        .unwrap();
+    let started = Instant::now();
+    let asked = loop {
+        c.poll(started.elapsed().as_millis() as u64).unwrap();
+        if let Ok(wire) = observed.try_recv() {
+            break wire;
+        }
+        assert!(started.elapsed() < Duration::from_millis(1500));
+        thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(asked["type"], "authority-request");
+    assert_eq!(asked["authority"], "input");
+    assert!(started.elapsed() >= Duration::from_millis(250));
     c.retire();
     drop(response);
     peer.join().unwrap();

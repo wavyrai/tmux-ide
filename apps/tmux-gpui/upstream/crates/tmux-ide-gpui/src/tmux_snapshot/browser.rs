@@ -10,6 +10,8 @@ pub(super) mod local_session;
 pub(super) mod local_setup;
 #[path = "browser_machines.rs"]
 pub(super) mod machines;
+#[path = "browser_remote_session.rs"]
+pub(super) mod remote_session;
 use super::display_frame::DisplayFrame;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -196,6 +198,7 @@ pub(super) struct State {
     /// guide.
     pub service: local_setup::ServiceSeen,
     pub local_session_create: Option<local_session::Capability>,
+    pub remote_session: Option<remote_session::RemoteSession>,
     pub machines: Option<machines::Registry>,
     pub fleet: Option<fleet::Fleet>,
     pub selected_server: Option<fleet::SelectedServer>,
@@ -220,6 +223,10 @@ pub(super) struct State {
     pub attention_selection_rejected: Option<super::picker::attention::Rejected>,
     pub attention_agents: Option<super::picker::attention::Publication>,
     pub create_session: Option<CreateSession>,
+    pub session_rename: Option<SessionRename>,
+    pub session_notice: Option<SessionNotice>,
+    /// Something that isn't this app has the shown session open too.
+    pub open_elsewhere: bool,
     pub pane_actions: Option<PaneActions>,
     pub resize_token: Option<String>,
     pub surface: Surface,
@@ -412,7 +419,9 @@ struct Publication {
 }
 #[path = "browser_commands.rs"]
 mod commands;
-pub(super) use commands::{Cause, Command, PaneHeld};
+pub(super) use commands::{
+    Cause, Command, NewSessionFrom, PaneHeld, RenamePhase, SessionNotice, SessionRename,
+};
 #[path = "browser_mailbox.rs"]
 mod mailbox;
 pub(super) use mailbox::{MailboxSlot, tick_or_publication};
@@ -706,9 +715,13 @@ impl Reader {
             local_setup: p.local_setup,
             service: Default::default(),
             local_session_create: p.local_session_create,
+            remote_session: None,
             machines: p.machines,
             fleet: p.fleet,
             selected_server: p.selected_server,
+            session_rename: None,
+            session_notice: None,
+            open_elsewhere: false,
             split_layout: p.split_layout,
             split_gesture: p.split_gesture,
             resize_gesture_supported: p.resize_gesture_supported,

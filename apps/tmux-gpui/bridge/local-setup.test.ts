@@ -11,6 +11,7 @@ import {
   SETUP_CLI_BELOW,
   SETUP_CLI_FROM,
   unavailablePhase,
+  unfinishedPhase,
 } from "./local-setup.ts";
 
 async function fixture(version = "2.9.7") {
@@ -58,6 +59,8 @@ test("fixed managed lookup and explicit supported update use pinned paths and bo
     "2.9.100",
     "2.9.987654321",
     "2.9.18446744073709551615",
+    "2.10.0",
+    "2.99.3",
   ]) {
     const f = await fixture(version);
     try {
@@ -92,8 +95,8 @@ test("unsupported versions never execute, including newer installs and prereleas
   for (const version of [
     "2.9.5",
     "2.8.40",
-    "2.10.0",
     "3.0.0",
+    "2.10.0-beta.1",
     "2.9.21.1",
     "2.9.+21",
     "2.9.07",
@@ -194,13 +197,9 @@ test("only bounded exact successful receipts count; errors expose no private dia
       "{}",
       ready("2.9.6"),
       "x".repeat(4097),
-      JSON.stringify({
-        ok: true,
-        status: "ready",
-        productVersion: "2.9.7",
-        instanceId: "id",
-        authToken: "secret",
-      }),
+      ready("2.9.7").replace("ready", "kept-newer"),
+      ready("2.9.7").replace("true", "false"),
+      ready("2.9.7").replace("instanceId", "instance"),
     ]) {
       assert.deepEqual(
         await runLocalSetup(result.installation, {
@@ -209,6 +208,13 @@ test("only bounded exact successful receipts count; errors expose no private dia
         { kind: "invalid-response" },
       );
     }
+    const more = JSON.stringify({ ...JSON.parse(ready("2.9.7")), later: "private" });
+    assert.deepEqual(
+      await runLocalSetup(result.installation, {
+        run: async (_exe, args) => (args[1] === "--version" ? "tmux-ide v2.9.7" : more),
+      }),
+      { kind: "ready" },
+    );
     assert.deepEqual(
       await runLocalSetup(result.installation, {
         run: async () => {
@@ -318,6 +324,30 @@ test("the CLI version this repository releases can be set up by the bridge", () 
   const { name, version } = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
   assert.equal(name, "tmux-ide");
   assert.ok(setupCli(version), `CLI ${version} is outside SETUP_CLI_FROM..SETUP_CLI_BELOW`);
+});
+
+test("a tool that refuses the arguments is told from one that fails", async () => {
+  for (const [code, kind] of [
+    [2, "invalid-response"],
+    [1, "failed"],
+  ] as const) {
+    const f = await fixture();
+    try {
+      await writeFile(f.node, `#!/bin/sh\nexit ${code}\n`);
+      const result = await resolveLocalSetup({ home: f.home });
+      if (result.kind !== "available") throw new Error("Unavailable fixture");
+      assert.deepEqual(await runLocalSetup(result.installation), { kind });
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("an answer the app doesn't know means that the tool doesn't match", () => {
+  assert.equal(unfinishedPhase("invalid-response"), "unsupported");
+  assert.equal(unfinishedPhase("stopped-waiting"), "stopped-waiting");
+  assert.equal(unfinishedPhase("failed"), "failed");
+  assert.equal(unfinishedPhase("installation-changed"), "failed");
 });
 
 test("a broken installation is unrecognized, not an unsupported version", () => {

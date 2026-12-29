@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { connect, type Socket } from "node:net";
 import { createInterface } from "node:readline";
+import { ChatSavingProblemSchemaZ, type ChatSavingProblem } from "@tmux-ide/contracts";
 import { z } from "zod";
 import { createFrameSplitter, encodeFrame } from "../control/frames.js";
 import {
@@ -50,13 +51,22 @@ export interface ChatViewerOptions {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** A later daemon may have a reason this viewer does not know. */
+const savingProblemSchema = ChatSavingProblemSchemaZ.catch("other").nullable();
+
 // The daemon is trusted; the frame envelope is checked and the payloads are the daemon's own types.
 const daemonFrameSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("welcome"), initial: z.custom<ViewerCatchUp>(isRecord) }),
+  z.object({
+    type: z.literal("welcome"),
+    initial: z.custom<ViewerCatchUp>(isRecord),
+    // An older daemon doesn't say.
+    saving: savingProblemSchema.default(null),
+  }),
   z.object({
     type: z.literal("refused"),
     code: z.custom<RefusalCode>((value) => typeof value === "string"),
   }),
+  z.object({ type: z.literal("saving"), problem: savingProblemSchema }),
   z.object({ type: z.literal("event"), event: z.custom<ChatLiveEvent>(isRecord) }),
   z.object({
     type: z.literal("prompt.result"),
@@ -85,6 +95,17 @@ const ANSWER_REFUSALS: Record<string, string> = {
   not_pending: "the request is no longer waiting",
   unknown_option: "no such option",
 };
+
+/** The same words as the Mac app's line. The viewer runs where the chat does. */
+export function unsavedLine(problem: ChatSavingProblem): string {
+  const why = {
+    disk_full: " The disk is full. Free some space and saving continues by itself.",
+    not_allowed: " tmux-ide isn't allowed to write to its folder.",
+    folder_gone: " Its folder is gone and can't be made again.",
+    other: "",
+  }[problem];
+  return `-- This chat's history isn't being saved.${why}`;
+}
 
 function statusLine(status: ChatStatus): string {
   return `== ${status.title.text} [${status.phase}] ==`;
@@ -313,6 +334,13 @@ export async function runChatViewer(options: ChatViewerOptions): Promise<number>
   if (options.signal?.aborted) stop();
 
   let welcomedBefore = false;
+  /** The line about saving printed last, while it is still so. */
+  let unsaved: string | null = null;
+  const sayUnsaved = (problem: ChatSavingProblem): void => {
+    const line = unsavedLine(problem);
+    if (line !== unsaved) printer.line(line);
+    unsaved = line;
+  };
   let announced: "none" | "unavailable" | "unknown" = "none";
 
   const onFrame = (frame: DaemonFrame): void => {
@@ -320,11 +348,23 @@ export async function runChatViewer(options: ChatViewerOptions): Promise<number>
       case "welcome":
         welcomed = true;
         printer.catchUp(frame.initial, welcomedBefore);
+        // When it is over here, that is not said: another daemon may have
+        // taken over, and what the last one still held was never saved.
+        if (frame.saving === null) unsaved = null;
+        else sayUnsaved(frame.saving);
         welcomedBefore = true;
         announced = "none";
         return;
       case "refused":
         return;
+      case "saving": {
+        if (frame.problem !== null) sayUnsaved(frame.problem);
+        else if (unsaved !== null) {
+          unsaved = null;
+          printer.line("-- This chat's history is being saved again.");
+        }
+        return;
+      }
       case "event":
         if (frame.event.type === "viewer.count") out.setViewerCount(frame.event.count);
         printer.event(frame.event);

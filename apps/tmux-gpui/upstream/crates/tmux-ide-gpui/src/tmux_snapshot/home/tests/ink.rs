@@ -9,21 +9,16 @@ pub(super) fn plates_under_text(
     let bezel = design::palette(theme);
     let canvas: Hsla = rgb(canvas).into();
     let field = bezel_theme::flatten(bezel.code_wash, canvas);
+    let (hover, selected) = design::pane_rows(theme);
     vec![
         (canvas, "canvas"),
         (field, "browse field"),
-        (
-            bezel_theme::flatten(bezel.element_hover, canvas),
-            "hovered row",
-        ),
+        (bezel_theme::flatten(hover, canvas), "hovered row"),
         (
             bezel_theme::flatten(bezel.element_hover, field),
             "hovered browse field",
         ),
-        (
-            bezel_theme::flatten(bezel.card_selected_bg(), canvas),
-            "selected row",
-        ),
+        (bezel_theme::flatten(selected, canvas), "selected row"),
         (bezel_theme::flatten(bezel.ink(0.05), canvas), "key cap"),
     ]
 }
@@ -43,6 +38,7 @@ pub(super) fn theme_of(colors: &crate::tmux_snapshot::appearance::Colors) -> cra
         surface: colors.surface,
         active: colors.active,
         muted: colors.muted,
+        app: colors.app,
         ..Default::default()
     };
     for (slot, value) in theme.palette.iter_mut().zip(&colors.palette) {
@@ -181,7 +177,9 @@ fn home_text_reads_where_bezels_muted_does_not(cx: &mut TestAppContext) {
         for key in [
             "home-text",
             "home-agents-attention",
-            "fleet-session-agent-0-0",
+            // The working agent's: the waiting one's chip comes first and
+            // has its own wash.
+            "fleet-session-agent-0-0-1",
             "fleet-session-status-0-0",
             "fleet-session-active-0-0",
             "fleet-machine-label-0",
@@ -192,7 +190,6 @@ fn home_text_reads_where_bezels_muted_does_not(cx: &mut TestAppContext) {
             "home-title",
             "home-browse-key",
             "home-nav-count-0",
-            "fleet-columns",
             "fleet-session-attached-0-0",
             "fleet-session-enter-0-0",
             "fleet-server-default-0-0",

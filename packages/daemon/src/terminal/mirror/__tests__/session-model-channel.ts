@@ -202,8 +202,8 @@ export class SessionModelChannel implements MirrorChannelIo {
       else {
         const discovery =
           text.startsWith('display-message -p "#{qa:session_name}') ||
-          text.startsWith('list-panes -s -t "zz-sim" -F ') ||
-          text.startsWith('list-windows -t "zz-sim" -F ');
+          text.startsWith('list-panes -s -t "$1" -F ') ||
+          text.startsWith('list-windows -t "$1" -F ');
         const subscription =
           text === "refresh-client -B 'tmux-ide-browser-icon:%*:#{@tmux_ide_browser_icon}'" ||
           text === "refresh-client -B 'tmux-ide-reader:%*:#{@tmux_ide_reader}'" ||
@@ -218,7 +218,7 @@ export class SessionModelChannel implements MirrorChannelIo {
         const cleanup =
           text.startsWith("if-shell -t %") &&
           text.includes("set-option -pu -t ") &&
-          /@tmux_ide_(?:pause_|atomic_|read_operation)/u.test(text) &&
+          /@tmux_ide_(?:pause_|atomic_|read_operation|capture_operation)/u.test(text) &&
           !text.includes("set-hook") &&
           (!/capture-pane|run-shell|send-keys|refresh-client|wait-for/u.test(text) ||
             text.endsWith("'display-message -p -l pause-cleanup-skipped'"));

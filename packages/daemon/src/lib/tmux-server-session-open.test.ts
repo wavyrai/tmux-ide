@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
-import { tmuxArgument } from "./tmux-argument.ts";
+import { tmuxCommandLine } from "./tmux-command-line.ts";
 import { SESSION_FORMAT } from "./workspace-promotion.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
 
-vi.mock("./tmux-argument.ts", async (original) => ({
-  tmuxArgument: vi.fn((await original<typeof import("./tmux-argument.ts")>()).tmuxArgument),
-}));
+vi.mock("./tmux-command-line.ts", async (original) => {
+  const real = await original<typeof import("./tmux-command-line.ts")>();
+  return { ...real, tmuxCommandLine: vi.fn(real.tmuxCommandLine) };
+});
 
 const roots: string[] = [];
 afterEach(() => {
@@ -80,11 +81,11 @@ describe("re-opening an already adopted session", () => {
   });
 
   it("quotes every argument of a checked command with the rule that keeps line breaks", async () => {
-    const quote = vi.mocked(tmuxArgument).mockImplementation((value) => `<${value}>`);
+    const quote = vi.mocked(tmuxCommandLine).mockImplementation((args) => `<${args.join(" ")}>`);
     const { opener, commands } = fixture(row({ pane: "" }));
     await expect(opener.openSession(live)).rejects.toThrow();
     quote.mockReset();
-    expect(commands[1]![5]).toMatch(/^<[^<>]+>( (;|<[^<>]*>))*$/u);
+    expect(commands[1]![5]).toMatch(/^<[^<>]+>$/u);
   });
 
   it("promotes when a stamp holds a tab, whatever the field after the tab says", async () => {

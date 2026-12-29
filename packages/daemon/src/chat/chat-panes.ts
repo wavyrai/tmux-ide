@@ -12,7 +12,7 @@ export const CHAT_PANE_OPTION = "@tmux_ide_chat";
  * pid tie is S2's `parseChatOption`; the daemon's own binding is
  * `ChatRuntime.isBoundChatPane`.
  */
-function stampedChat(value: string): { chatId: ChatId; harness: HarnessId } | null {
+function stampedChat(value: string): { chatId: ChatId; harness: HarnessId; pid: number } | null {
   let pid: unknown;
   try {
     pid = (JSON.parse(value) as { pid?: unknown } | null)?.pid;
@@ -20,16 +20,19 @@ function stampedChat(value: string): { chatId: ChatId; harness: HarnessId } | nu
     return null;
   }
   if (typeof pid !== "number") return null;
-  return parseChatOption(
+  const badge = parseChatOption(
     value,
     String(pid),
     () => true,
     () => true,
   );
+  return badge && { ...badge, pid };
 }
 
 /** One synchronous tmux call on the daemon's pinned server; throws on failure. */
 export type TmuxRun = (args: readonly string[]) => string;
+/** The same, without blocking. It must reject after a time limit of its own, and on abort. */
+export type TmuxRunAsync = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
 
 export type ChatPaneTarget =
   | { session: string; window: string; sourcePane: string }
@@ -104,13 +107,8 @@ function launchArgs(
  * so even a placeholder that exits at once has its pid read (a dead pane
  * reports none).
  */
-function respawnAndReadPid(
-  run: TmuxRun,
-  pane: string,
-  launch: readonly string[],
-  kill: boolean,
-): string {
-  return run([
+function respawnArgs(pane: string, launch: readonly string[], kill: boolean): string[] {
+  return [
     "respawn-pane",
     ...(kill ? ["-k"] : []),
     "-t",
@@ -122,18 +120,35 @@ function respawnAndReadPid(
     "-t",
     pane,
     "#{pane_pid}",
-  ]).trim();
+  ];
 }
 
-function stamp(run: TmuxRun, pane: string, pid: number, chatId: ChatId, harness: HarnessId) {
-  run([
+/**
+ * `respawnArgs` that also stamps the new pid, so that a placeholder tmux
+ * starts late, after the caller stopped waiting, is stamped all the same.
+ */
+function respawnAndStampArgs(
+  pane: string,
+  launch: readonly string[],
+  chatId: ChatId,
+  harness: HarnessId,
+): string[] {
+  const [set, ...stamp] = stampArgs(pane, 0, chatId, harness);
+  const value = stamp.pop()!.replace('"pid":0', '"pid":#{pane_pid}');
+  const respawn = respawnArgs(pane, launch, false);
+  const read = respawn.lastIndexOf(";");
+  return [...respawn.slice(0, read), ";", set!, "-F", ...stamp, value, ...respawn.slice(read)];
+}
+
+function stampArgs(pane: string, pid: number, chatId: ChatId, harness: HarnessId): string[] {
+  return [
     "set-option",
     "-p",
     "-t",
     pane,
     CHAT_PANE_OPTION,
     formatChatOption({ pid, chatId, harness }),
-  ]);
+  ];
 }
 
 /**
@@ -173,14 +188,14 @@ export function createChatPane(options: CreateChatPaneOptions): ChatPaneResult {
       code: "CHAT_PANE_CREATE_FAILED",
     });
   run(["set-option", "-p", "-t", pane!, "remain-on-exit", "on"]);
-  const pid = respawnAndReadPid(run, pane!, launch, true);
+  const pid = run(respawnArgs(pane!, launch, true)).trim();
   if (!PID.test(pid)) {
     run(["kill-pane", "-t", pane!]);
     throw new IdeError("tmux did not start the chat placeholder.", {
       code: "CHAT_PANE_CREATE_FAILED",
     });
   }
-  stamp(run, pane!, Number(pid), chatId, harness);
+  run(stampArgs(pane!, Number(pid), chatId, harness));
   return { pane: pane!, session: session!, window: window!, pid: Number(pid) };
 }
 
@@ -198,7 +213,7 @@ function takeOverPane(
   run(["set-option", "-p", "-t", target.pane, "remain-on-exit", "on"]);
   let pid: string;
   try {
-    pid = respawnAndReadPid(run, target.pane, launch, true);
+    pid = run(respawnArgs(target.pane, launch, true)).trim();
   } catch {
     pid = "";
   }
@@ -208,7 +223,7 @@ function takeOverPane(
       code: "CHAT_PANE_CREATE_FAILED",
     });
   }
-  stamp(run, target.pane, Number(pid), chatId, harness);
+  run(stampArgs(target.pane, Number(pid), chatId, harness));
   return { pane: target.pane, session: target.session, window: target.window, pid: Number(pid) };
 }
 
@@ -247,9 +262,11 @@ interface ListedPane {
 
 const LIST_FORMAT = `#{pane_id}\t#{pane_dead}\t#{pane_pid}\t#{${CHAT_PANE_OPTION}}`;
 
-function listPanes(run: TmuxRun): Map<string, ListedPane> {
+const LIST_ARGS = ["list-panes", "-a", "-F", LIST_FORMAT] as const;
+
+function parsePanes(listing: string): Map<string, ListedPane> {
   const panes = new Map<string, ListedPane>();
-  for (const line of run(["list-panes", "-a", "-F", LIST_FORMAT]).split("\n")) {
+  for (const line of listing.split("\n")) {
     const [pane = "", dead = "", pid = "", ...rest] = line.split("\t");
     if (!PANE_ID.test(pane)) continue;
     // The option is JSON and carries no tab, but a hand-set value might:
@@ -276,7 +293,10 @@ export interface ChatPaneTickReport {
 }
 
 export interface ChatPaneWatcherOptions {
+  /** For `discover`, and for the passes without a `runAsync`. */
   run: TmuxRun;
+  /** What the passes use, so that they never block the daemon's thread. */
+  runAsync?: TmuxRunAsync;
   command(chatId: ChatId): readonly string[];
   env(chatId: ChatId): Readonly<Record<string, string>>;
   cwd(chatId: ChatId): string;
@@ -296,6 +316,13 @@ export interface ChatPaneWatcherOptions {
  */
 export const RESPAWN_LIMIT = { count: 5, windowMs: 30_000 } as const;
 
+interface TrackedPane {
+  harness: HarnessId;
+  pane: string;
+  /** A respawn was sent, and no answer with its pid came. */
+  unanswered?: boolean;
+}
+
 /**
  * Keeps each tracked chat's placeholder pane alive and reports a pane that is
  * gone as the user closing the chat. A dead pane (kept by `remain-on-exit`)
@@ -305,10 +332,12 @@ export const RESPAWN_LIMIT = { count: 5, windowMs: 30_000 } as const;
  * closes nothing.
  */
 export class ChatPaneWatcher {
-  private readonly tracked = new Map<ChatId, { harness: HarnessId; pane: string }>();
+  private readonly tracked = new Map<ChatId, TrackedPane>();
   private readonly respawns = new Map<ChatId, number[]>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private errorCount = 0;
+  private passing = false;
+  private stopped = false;
 
   constructor(private readonly options: ChatPaneWatcherOptions) {}
 
@@ -336,14 +365,21 @@ export class ChatPaneWatcher {
     return this.tracked.get(chatId)?.pane;
   }
 
-  /** One pass. Throws, and changes nothing, when tmux cannot be listed. */
-  tick(): ChatPaneTickReport {
-    const { run } = this.options;
+  /**
+   * One pass. Rejects, and changes nothing, when tmux cannot be listed or does
+   * not answer in time. While it waits, chats can open or end and the server
+   * can change, so it judges only what was tracked when it asked and still is.
+   */
+  async tick(): Promise<ChatPaneTickReport> {
+    const run = this.options.runAsync ?? (async (args) => this.options.run(args));
     const report: ChatPaneTickReport = { respawned: [], closed: [], failed: [] };
-    // Every tmux call blocks the daemon's thread: with no chat panes, make none.
     if (this.tracked.size === 0) return report;
-    const panes = listPanes(run);
-    for (const [chatId, { harness, pane }] of [...this.tracked]) {
+    const asked = [...this.tracked];
+    const panes = parsePanes(await run(LIST_ARGS));
+    for (const [chatId, entry] of asked) {
+      if (this.stopped) break;
+      if (this.tracked.get(chatId) !== entry) continue;
+      const { harness, pane } = entry;
       const listed = panes.get(pane);
       const owner = listed === undefined ? null : stampedChat(listed.option);
       if (listed === undefined || owner?.chatId !== chatId) {
@@ -357,7 +393,12 @@ export class ChatPaneWatcher {
         }
         continue;
       }
-      if (!listed.dead) continue;
+      if (!listed.dead) {
+        // tmux carried out a respawn after all, and stamped it.
+        if (entry.unanswered && String(owner.pid) === listed.pid)
+          this.respawned(report, chatId, entry, owner.pid);
+        continue;
+      }
       const now = (this.options.now ?? Date.now)();
       const recent = (this.respawns.get(chatId) ?? []).filter(
         (at) => now - at < RESPAWN_LIMIT.windowMs,
@@ -372,26 +413,33 @@ export class ChatPaneWatcher {
       }
       recent.push(now);
       try {
-        const pid = respawnAndReadPid(
-          run,
-          pane,
-          launchArgs(
-            this.options.cwd(chatId),
-            this.options.env(chatId),
-            this.options.command(chatId),
-          ),
-          false,
+        const launch = launchArgs(
+          this.options.cwd(chatId),
+          this.options.env(chatId),
+          this.options.command(chatId),
         );
+        entry.unanswered = true;
+        const pid = (await run(respawnAndStampArgs(pane, launch, chatId, harness))).trim();
+        if (this.stopped || this.tracked.get(chatId) !== entry) continue;
         if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
-        stamp(run, pane, Number(pid), chatId, harness);
-        report.respawned.push({ chatId, pane, pid: Number(pid) });
-        this.options.onRespawned?.(chatId, pane, Number(pid));
+        this.respawned(report, chatId, entry, Number(pid));
       } catch (error) {
         // Stays tracked: the next tick tries again.
         report.failed.push({ chatId, error: String(error) });
       }
     }
     return report;
+  }
+
+  private respawned(
+    report: ChatPaneTickReport,
+    chatId: ChatId,
+    entry: TrackedPane,
+    pid: number,
+  ): void {
+    entry.unanswered = false;
+    report.respawned.push({ chatId, pane: entry.pane, pid });
+    this.options.onRespawned?.(chatId, entry.pane, pid);
   }
 
   /**
@@ -401,7 +449,7 @@ export class ChatPaneWatcher {
    */
   discover(): DiscoveredChatPane[] {
     const found: DiscoveredChatPane[] = [];
-    for (const listed of listPanes(this.options.run).values()) {
+    for (const listed of parsePanes(this.options.run(LIST_ARGS)).values()) {
       const stamp = stampedChat(listed.option);
       if (stamp === null) continue;
       found.push({
@@ -417,17 +465,23 @@ export class ChatPaneWatcher {
 
   start(): void {
     if (this.timer !== null) return;
+    this.stopped = false;
     this.timer = setInterval(() => {
-      try {
-        this.tick();
-      } catch {
-        this.errorCount += 1;
-      }
+      if (this.passing) return;
+      this.passing = true;
+      void this.tick()
+        .catch(() => {
+          this.errorCount += 1;
+        })
+        .finally(() => {
+          this.passing = false;
+        });
     }, this.options.intervalMs ?? 1000);
     this.timer.unref?.();
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer === null) return;
     clearInterval(this.timer);
     this.timer = null;

@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import type {
   SessionRuntimeSemanticIntent,
@@ -246,6 +247,7 @@ describe("createSessionRuntimeMultiplexerBackend", () => {
       generation: GENERATION,
       semanticMutations: {
         captureInteractionContext: testInteractionContext,
+        ...testSessionKeys,
         resolveSession: () => "alpha-session",
         execute: (operationId, intent) => {
           if (intent.verb !== "workspace.pane.resize") throw new Error("unexpected intent");
@@ -293,6 +295,7 @@ describe("createSessionRuntimeMultiplexerBackend", () => {
         generation: GENERATION,
         semanticMutations: {
           captureInteractionContext: testInteractionContext,
+          ...testSessionKeys,
           resolveSession: () => "alpha-session",
           execute: () => {
             throw failure;
@@ -324,6 +327,35 @@ describe("createSessionRuntimeMultiplexerBackend", () => {
       ),
     ).rejects.toBe(refusal);
     await typed.registry.dispose();
+
+    // The executor's own two outcomes get their action codes here.
+    for (const [outcome, code] of [
+      ["busy", "busy"],
+      ["unknown", "outcome_unknown"],
+    ] as const) {
+      const built = build(refusal);
+      vi.spyOn(built.registry, "connect").mockReturnValue({
+        acquireController: () => ({}),
+        submitIntent: () => Promise.reject(new SessionRuntimeIntentError(outcome, "detail")),
+        close: async () => undefined,
+      } as never);
+      await expect(
+        built.backend.mutate(
+          request({
+            verb: "workspace.pane.send",
+            workspaceName: "alpha",
+            semanticPaneId: "pane.alpha",
+            text: "x",
+            submit: true,
+            origin: "cli",
+          }),
+          undefined,
+          undefined,
+          true,
+        ),
+      ).rejects.toMatchObject({ code });
+      await built.registry.dispose();
+    }
 
     const generic = build(new Error("generic effect failure"));
     await expect(
@@ -588,6 +620,7 @@ it("routes fenced ordinary close through the real registry and semantic ledger w
     generation: GENERATION,
     semanticMutations: {
       captureInteractionContext: testInteractionContext,
+      ...testSessionKeys,
       resolveSession: () => null,
       execute: (operationId, intent) => {
         if (intent.verb !== "workspace.session.kill") throw new Error("unexpected intent");

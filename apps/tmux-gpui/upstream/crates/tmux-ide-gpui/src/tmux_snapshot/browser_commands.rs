@@ -52,6 +52,37 @@ impl Cause {
         )
     }
 }
+/// Where a new session starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+pub(in crate::tmux_snapshot) enum NewSessionFrom {
+    /// The server with this published selection. In the folder of the pane in
+    /// front of the person, when that pane is on it.
+    Server(String),
+    /// The server that was chosen on Home.
+    Selected,
+    /// Where the last one failed.
+    Again,
+}
+/// The last rename a person asked for, by the session's key in the fleet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tmux_snapshot) struct SessionRename {
+    pub id: String,
+    pub name: String,
+    pub phase: RenamePhase,
+}
+/// What a person has to know about the session that `request` made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tmux_snapshot) struct SessionNotice {
+    pub request: u64,
+    pub text: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tmux_snapshot) enum RenamePhase {
+    Pending,
+    Done,
+    Failed(String),
+}
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub(in crate::tmux_snapshot) enum Command {
@@ -272,12 +303,28 @@ pub(in crate::tmux_snapshot) enum Command {
     CreateLocalSession {
         request: u64,
         action: String,
-        name: String,
     },
+    /// The first session on the machine that Home shows, or the last such
+    /// request once more.
+    #[serde(rename = "create-remote-session")]
+    CreateRemoteSession {
+        request: u64,
+        action: String,
+        again: bool,
+    },
+    /// Starts a session and opens it: a navigation, with a request of its own.
     #[serde(rename = "create-session")]
     CreateSession {
         request: u64,
+        from: NewSessionFrom,
+    },
+    /// The session with this key in the fleet gets this name.
+    #[serde(rename = "rename-session")]
+    RenameSession {
+        id: String,
         name: String,
+        /// Something that isn't this app has it open too.
+        elsewhere: bool,
     },
     #[serde(rename = "open-editor")]
     OpenEditor {

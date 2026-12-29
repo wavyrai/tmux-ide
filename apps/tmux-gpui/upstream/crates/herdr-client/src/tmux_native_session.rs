@@ -677,6 +677,7 @@ fn run(
                     }
                 }
                 let failure = tmux_terminal::Failure::of(&event);
+                let changed = failure.pane.clone();
                 let outcome = state.apply(event).map_err(|error| Error::Terminal(error, failure))?;
                 // ACK follows validated retained state, and is queued before publication.
                 if let Outcome::Updated { ack, .. } = &outcome {
@@ -692,6 +693,16 @@ fn run(
                     stream.send_feedback(Command::from_json(json)?)?;
                 }
                 match &outcome {
+                    // Before the pane's new delivery: that can be a new incarnation.
+                    Outcome::Faults(_) => if let (Some(pane), Some(graphics)) = (&changed, graphics.as_mut()) {
+                        committed.remove(pane);
+                        let invalidated = graphics.cut_off(pane);
+                        if !invalidated.is_empty() {
+                            publish_graphics(shared, stream, GraphicsUpdate { invalidated, ..Default::default() })?;
+                            refresh_graphics(graphics, &committed, stream, shared, None)?;
+                        }
+                    }
+                    Outcome::Negotiated { pane, .. } => if let Some(graphics) = graphics.as_mut() { graphics.reopened(pane); },
                     Outcome::Ready(_) => {
                         if let Some(surfaces) = &mut surfaces { surfaces.start(stream)?; }
                     }

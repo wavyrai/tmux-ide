@@ -538,6 +538,32 @@ pub(super) enum Answer {
     /// The first request answers `{}` after this long; every later one
     /// answers this status at once.
     SlowOnce(Duration, u16),
+    /// `{}`, once every route of the meeting was asked.
+    Together(&'static Meeting),
+}
+/// Routes that answer only when each of them was asked. A route is counted
+/// once, however often it is asked.
+pub(super) struct Meeting {
+    routes: usize,
+    asked: Mutex<std::collections::BTreeSet<u16>>,
+    all: std::sync::Condvar,
+}
+impl Meeting {
+    pub(super) fn of(routes: usize) -> &'static Self {
+        Box::leak(Box::new(Self {
+            routes,
+            asked: Mutex::default(),
+            all: std::sync::Condvar::new(),
+        }))
+    }
+    fn wait(&self, route: u16) {
+        let mut asked = self.asked.lock().unwrap();
+        asked.insert(route);
+        self.all.notify_all();
+        while asked.len() < self.routes {
+            asked = self.all.wait(asked).unwrap();
+        }
+    }
 }
 /// A route whose daemon stays up and answers each identity read at once and
 /// every other request it would serve as `answer` says. Its ssh (a fixture
@@ -566,6 +592,10 @@ pub(super) fn answering_fixture(answer: Answer) -> RemoteTransport {
                                 (200, serde_json::json!({}))
                             }
                             Answer::Status(code) => (code, serde_json::json!({"error":"busy"})),
+                            Answer::Together(meeting) => {
+                                meeting.wait(port);
+                                (200, serde_json::json!({}))
+                            }
                             Answer::Close => return,
                             Answer::Garbage => {
                                 let _ = stream.write_all(b"HTTP/1.1 2");

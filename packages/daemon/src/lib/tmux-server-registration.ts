@@ -13,6 +13,7 @@ import {
 import { dirname, join } from "node:path";
 import { createConnection } from "node:net";
 import { z } from "zod";
+import { tmuxServerProcesses } from "./tmux-server-process.ts";
 import { tmuxClientEnvironment } from "./tmux-client-execution.ts";
 import {
   captureUnixSocketIdentity,
@@ -114,12 +115,18 @@ export function processIsNotTmuxServer(
   if (!Number.isSafeInteger(reported) || reported <= 0) return false;
   return Math.abs(nowSeconds - elapsed - reported) > SERVER_START_TOLERANCE_SECONDS;
 }
-/** One `ps`, and only when a probe missed while the server's pid is alive. */
-export async function tmuxServerProcessReplaced(identity: {
-  readonly pid: string;
-  readonly startTime: string;
-}): Promise<boolean> {
+/**
+ * Asked only when a probe missed while the server's pid is alive. The start
+ * mark from when the server was first seen decides. Without one, what `ps`
+ * says now is compared with the server's own words.
+ */
+export async function tmuxServerProcessReplaced(
+  identity: { readonly pid: string; readonly startTime: string },
+  processes: Pick<typeof tmuxServerProcesses, "isOther"> = tmuxServerProcesses,
+): Promise<boolean> {
   if (!/^[1-9][0-9]*$/u.test(identity.pid)) return false;
+  const other = await processes.isOther(identity);
+  if (other !== null) return other;
   try {
     const { stdout } = await exec("/bin/ps", ["-o", "etime=,comm=", "-p", identity.pid], {
       env: { LC_ALL: "C" },
@@ -249,8 +256,10 @@ export function createDiagnosedTmuxServerProbe(
       } else if ((await read(["-S", socket.path])) !== first)
         return failed("socket-mismatch", "the explicit-path proof differed");
       revalidateUnixSocketIdentity(socket);
+      const nativeServerIdentity = { pid: match[2]!, startTime: match[3]! };
+      tmuxServerProcesses.remember(nativeServerIdentity);
       return {
-        nativeServerIdentity: { pid: match[2]!, startTime: match[3]! },
+        nativeServerIdentity,
         fingerprint: createHash("sha256")
           .update(JSON.stringify([socket.path, match[2], match[3]]))
           .digest("hex"),

@@ -3,12 +3,23 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 const SAFE: u64 = (1_u64 << 53) - 1;
 
+/// A value a later daemon added reads as none, as when it is absent (#1190).
+fn known<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    use serde::de::{IntoDeserializer, value::Error};
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value
+        .and_then(|value| T::deserialize(IntoDeserializer::<Error>::into_deserializer(value)).ok()))
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum BorderStatus {
     Top,
     Bottom,
     #[default]
+    #[serde(other)]
     Off,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -28,7 +39,7 @@ pub enum DisplayNameSource {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct LayoutPane {
     pub pane: Option<String>,
     pub display_name: Option<String>,
@@ -60,6 +71,7 @@ pub struct LayoutPane {
         skip_serializing_if = "Option::is_none"
     )]
     pub chat: Option<ChatBadge>,
+    #[serde(default, deserialize_with = "known")]
     pub display_name_source: Option<DisplayNameSource>,
     pub left: usize,
     pub top: usize,
@@ -85,7 +97,7 @@ impl BrowserKind {
 }
 /// A chat pane's badge (contracts `ChatPaneBadgeSchemaZ`).
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatBadge {
     pub chat_id: crate::tmux_daemon::ChatId,
     pub harness: crate::tmux_daemon::ChatHarness,
@@ -97,11 +109,12 @@ impl ChatBadge {
         deserializer: D,
     ) -> Result<Option<Self>, D::Error> {
         let value = Option::<serde_json::Value>::deserialize(deserializer)?;
-        Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+        Ok(value
+            .and_then(|value| serde_json::from_value::<Self>(value).ok())
+            .filter(|badge| badge.harness != crate::tmux_daemon::ChatHarness::Unknown))
     }
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct ReaderBadge {
     pub name: String,
 }
@@ -123,7 +136,7 @@ impl ReaderBadge {
     }
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Layout {
     #[serde(rename = "type")]
     kind: String,
@@ -135,19 +148,23 @@ pub struct Layout {
     pub zoomed: bool,
     #[serde(default)]
     pub pane_border_status: BorderStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub mode_keys: Option<ModeKeys>,
     pub panes: Vec<LayoutPane>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct WindowLink {
     pub link_id: String,
     pub semantic_window_id: String,
     pub display_index: u64,
 }
 #[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct WindowLinks {
     pub live_session_id: String,
     pub link_revision: u64,
@@ -155,7 +172,7 @@ pub struct WindowLinks {
     pub links: Vec<WindowLink>,
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct LayoutSnapshot {
     #[serde(rename = "type")]
     kind: String,

@@ -1,8 +1,8 @@
 //! The chrome's three inks (#746 v3), per theme: text, label and muted, each
 //! the theme's own ink laid on the plate at an alpha, so they keep its hue.
 //! Every tier reads at 4.6:1 on every surface it can be drawn on: the plate
-//! (frosted over each desktop it is checked on), a hovered row, the selected
-//! capsule, and the focused and unfocused cards.
+//! (frosted over each desktop it is checked on), a hovered row
+//! and the page. A selected row has its own two ([`selected`]).
 use crate::config::Theme;
 use gpui::{Hsla, Rgba, rgb};
 
@@ -33,20 +33,23 @@ fn pack(c: Hsla) -> u32 {
 
 /// What the chrome's frost and inks depend on, and nothing else: the
 /// background, ink and surface, the sidebar override, the contrast setting
-/// and the 16 ANSI colours (the unfocused card's check). Twenty-one words,
+/// the 16 ANSI colours and the greys a preset names. Twenty-four words,
 /// copied and compared instead of a whole Theme with its 256-colour palette
 /// on every palette() call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ChromeKey([u32; 21]);
+pub(crate) struct ChromeKey([u32; 24]);
 impl ChromeKey {
     pub(crate) fn of(theme: &Theme) -> Self {
-        let mut key = [0; 21];
+        let mut key = [0; 24];
         key[0] = theme.background;
         key[1] = theme.foreground;
         key[2] = theme.surface;
         key[3] = theme.sidebar.unwrap_or(u32::MAX);
         key[4] = u32::from(theme.contrast == crate::contrast::Contrast::High);
-        key[5..].copy_from_slice(&theme.palette[..16]);
+        key[5..21].copy_from_slice(&theme.palette[..16]);
+        if let Some(app) = theme.app {
+            key[21..].copy_from_slice(&[theme.muted, app.second, app.hover]);
+        }
         Self(key)
     }
 }
@@ -78,9 +81,8 @@ pub(crate) fn surfaces(theme: &Theme) -> Vec<u32> {
 
 /// [`surfaces`] at a given frost (`None`: opaque).
 fn surfaces_at(theme: &Theme, frost: Option<f32>) -> Vec<u32> {
-    let (focused, rest) = super::surfaces::card_fills(theme);
     let mut all = super::design::row_plates_at(theme, frost);
-    all.extend([pack(focused), pack(rest)]);
+    all.push(theme.background);
     all
 }
 
@@ -126,12 +128,24 @@ pub(crate) fn tiers_at(theme: &Theme, frost: Option<f32>) -> Tiers {
             let three = text - muted >= SPREAD - 0.001;
             let label = if three { (text + muted) / 2. } else { text };
             let icon = least_alpha(theme, &all, icon_target(theme)).unwrap_or(muted);
+            let levels = if three { 3 } else { 2 };
+            // A preset's own three (#1076), moved only as far as the frost
+            // needs; else the theme's ink at three strengths.
+            let read = |ink| crate::contrast::ink(ink, &all, TARGET);
+            let (text, label, muted) = match theme.app {
+                Some(app) => (read(theme.foreground), read(app.second), read(theme.muted)),
+                None => (
+                    ink_at(theme, text),
+                    ink_at(theme, label),
+                    ink_at(theme, muted),
+                ),
+            };
             Tiers {
-                text: ink_at(theme, text),
-                label: ink_at(theme, label),
-                muted: ink_at(theme, muted),
+                text,
+                label,
+                muted,
                 icon: ink_at(theme, icon),
-                levels: if three { 3 } else { 2 },
+                levels,
             }
         }
     };
@@ -143,6 +157,16 @@ pub(crate) fn tiers_at(theme: &Theme, frost: Option<f32>) -> Tiers {
         c.push((key, tiers));
     });
     tiers
+}
+
+/// A selected row's text and its small text, on the selected fill: the text
+/// and label tiers (muted is too quiet for the wash), moved only as far as a
+/// theme with fewer tiers needs to read there.
+pub(crate) fn selected(theme: &Theme) -> (u32, u32) {
+    let tiers = tiers(theme);
+    let plates = super::design::selected_plates(theme);
+    let read = |ink| crate::contrast::ink(ink, &plates, TARGET);
+    (read(tiers.text), read(tiers.label))
 }
 
 #[cfg(test)]

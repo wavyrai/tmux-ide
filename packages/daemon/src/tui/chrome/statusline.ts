@@ -12,7 +12,7 @@
  *
  * `buildStatusline` is pure (tested); the io wrappers are thin.
  */
-import { runTmux } from "@tmux-ide/tmux-bridge";
+import { runTmux, runTmuxJoined } from "@tmux-ide/tmux-bridge";
 import { DEFAULT_THEME, getAppConfig, type AppKeys, type AppTheme } from "../../lib/app-config.ts";
 import type { AgentStatus } from "../detect/classify.ts";
 import type { TeamProject } from "../team/projects.ts";
@@ -96,12 +96,13 @@ export function adoptableSessionNames(names: string[]): string[] {
  * keeps the useful part visible).
  *
  * Interactivity (tmux status-line mouse ranges — see {@link statusClickBindCommand}):
- *   - Each RUNNING project is wrapped in a `#[range=user|sw<session>]…#[norange]`
- *     range keyed by its first live session, so a click switches to it. The
- *     prefix is a bare `sw` (NO colon): a `:` inside the `#{s/^sw//:…}` used to
- *     extract the session name is swallowed by tmux's modifier parser (verified
- *     live — the extraction yields ""). Stopped projects stay un-ranged (they'd
- *     need a launch flow to click — out of scope).
+ *   - Each RUNNING project is wrapped in a `#[range=user|sw<session id>]…#[norange]`
+ *     range keyed by its first live session, so a click switches to it. The id
+ *     (`$3`), not the name: tmux keeps 15 characters of a range, and takes a cut
+ *     name as the start of any other. The prefix is a bare `sw` (NO colon): a `:`
+ *     inside the `#{s/^sw//:…}` used to extract the id is swallowed by tmux's
+ *     modifier parser (verified live — the extraction yields ""). Stopped projects
+ *     stay un-ranged (they'd need a launch flow to click — out of scope).
  *   - A right-aligned `switcher` TRIGGER button ends the row so the popup is
  *     discoverable from the footer, not just via the M-p key.
  */
@@ -128,7 +129,7 @@ export function buildStatusline(
         : `#[fg=${theme.muted}]${project.name}#[default]`;
     const label = `${glyph} ${name}`;
     // Only running projects are clickable — wrap them in a session-keyed range.
-    const session = project.sessions[0]?.name;
+    const session = project.sessions[0]?.id;
     segments.push(
       project.running && session ? `#[range=user|sw${session}]${label}#[norange]` : label,
     );
@@ -287,6 +288,9 @@ export function updatePopupCommand(updateCmd = "tmux-ide update --dry-run"): str
  */
 export const STATUS_CLICK_KEY = "MouseDown1Status";
 
+/** What a click on a session that has ended says, until the bar is drawn again. */
+export const SESSION_GONE = "This session has ended. The bar updates in a moment.";
+
 /**
  * Wrap a tmux command string as a double-quoted argument for embedding ONE
  * level deeper: escape backslashes first, then double quotes. Composable — the
@@ -306,16 +310,16 @@ function dq(cmd: string): string {
  *   - `switcher`      → the SAME `display-popup` the M-p key runs.
  *   - `home`          → the home-cockpit `display-popup` the M-h key runs.
  *   - `keys`          → the cheat-sheet `display-popup` the M-k key runs.
- *   - `sw<session>`   → switch the clicking client to `<session>`.
+ *   - `sw<id>`        → switch the clicking client to the session with that id.
  *   - anything else   → tmux's default `select-window -t =` (window-list clicks
  *                       on the primary status line keep working).
  *
  * WHY run-shell for the switch (verified live on tmux 3.6):
  *   - A `switch-client -t <target>` target is NOT format-expanded — passing
- *     `-t "#{…}"` fails with `can't find session: #{…}`. So the session name
+ *     `-t "#{…}"` fails with `can't find session: #{…}`. So the session
  *     can't be handed to `switch-client` as a format directly.
  *   - `run-shell` DOES expand `#{…}` in its command, so it re-invokes
- *     `tmux switch-client` with the name already extracted via
+ *     `tmux switch-client` with the id already extracted via
  *     `#{s/^sw//:mouse_status_range}` and the clicking client from
  *     `#{client_name}`.
  *
@@ -336,8 +340,12 @@ export function statusClickBindCommand(
   const cheatsheet = cheatsheetPopupCommand(cheatsheetCmd);
   const home = homePopupCommand();
   const update = updatePopupCommand();
-  // run-shell re-enters tmux with the name/client already format-expanded.
-  const switchClient = `run-shell "tmux switch-client -c '#{client_name}' -t '#{s/^sw//:mouse_status_range}'"`;
+  // run-shell re-enters tmux with the id/client already format-expanded.
+  // The bar can be up to a tick old. An error that run-shell sees would cover the
+  // person's pane and take their keys, so a session that is gone gets a message.
+  const switchTo = `tmux switch-client -c '#{client_name}' -t '#{s/^sw//:mouse_status_range}' 2>/dev/null`;
+  const gone = `tmux display-message -c '#{client_name}' '${SESSION_GONE}' 2>/dev/null`;
+  const switchClient = `run-shell "${switchTo} || ${gone} || true"`;
   // `sw*` → switch, else window-list default. Its args are one level deep here.
   const swBranch = `if-shell -F "#{m:sw*,#{mouse_status_range}}" ${dq(switchClient)} "select-window -t ="`;
   // `keys` → cheat sheet, else the sw branch. Both args nest one level deeper,
@@ -487,7 +495,7 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
   startUpdaterIfNeeded();
   runTmux(watchForAdoptArgv(target));
   saveSessionOptions(runTmux, target);
-  for (const argv of adoptOptionCommands(target)) runTmux(argv);
+  runTmuxJoined(adoptOptionCommands(target));
   // The current window always gets the pane title row, with the agent chip in
   // it. tmux draws it only once a window has been split.
   const current = runTmux(["display-message", "-p", "-t", target, "#{window_id}"])
@@ -511,25 +519,30 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
   const keys = getAppConfig().keys;
   // The mouse binds: the status-click router and the two right-click menu
   // openers (chrome row + any pane body). Not Alt keys → no kitty fallback.
-  runTmux(statusClickBindCommand(switcherCmd));
-  runTmux(menuStatusBindCommand());
-  runTmux(menuPaneBindCommand());
+  const binds = [
+    statusClickBindCommand(switcherCmd),
+    menuStatusBindCommand(),
+    menuPaneBindCommand(),
+  ];
   // Every root-table Alt-key bind, PLUS a kitty-protocol User-key fallback so the
   // shortcut still fires when a focused Claude Code pane has the Kitty keyboard
   // protocol on (tmux 3.6 doesn't normalize the `ESC[<code>;3:1u` full form back
   // to `M-…`). The UserN twin runs the identical action argv (`bind.slice(3)` —
   // everything after `bind-key -n <key>`). See {@link ./kitty-keys.ts}.
   altKeyBinds(keys, switcherCmd).forEach(({ key, bind }, i) => {
-    runTmux(bind);
+    binds.push(bind);
     const escape = kittyEscapeFor(key);
     if (escape === null) return; // not an `M-<c>` key → no fallback
     const idx = kittyUserKeyIndex(i);
-    runTmux(["set-option", "-s", `user-keys[${idx}]`, escape]);
-    runTmux(["bind-key", "-n", kittyUserKeyName(i), ...bind.slice(3)]);
+    binds.push(
+      ["set-option", "-s", `user-keys[${idx}]`, escape],
+      ["bind-key", "-n", kittyUserKeyName(i), ...bind.slice(3)],
+    );
   });
   // The RELIABLE twins: prefix + letter for every action (the prefix survives
   // kitty/CSI-u keyboard protocols; Alt keys don't always).
-  for (const { bind } of prefixKeyBinds(keys, switcherCmd)) runTmux(bind);
+  for (const { bind } of prefixKeyBinds(keys, switcherCmd)) binds.push(bind);
+  runTmuxJoined(binds);
   // Seed the bar now so it's never blank, then make sure the loop that keeps it
   // fresh is up.
   seedSessionStatus(session);

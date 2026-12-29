@@ -7,10 +7,12 @@ import type { NativePaneIdentity } from "@tmux-ide/contracts";
 import { nativePaneIdentity } from "../lib/native-pane-identity.ts";
 import type { InteractionPaneEndpoint } from "@tmux-ide/contracts";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
-import { runtimeTmuxArgs } from "../lib/runtime-namespace.ts";
+import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
+import { basename } from "node:path";
 import { listSessionPanes } from "../widgets/lib/pane-comms.ts";
 import type { PaneInfo } from "@tmux-ide/contracts";
+import type { DeviceGrant } from "./device-access.ts";
 import { getDefaultWorkspaceRegistry } from "../lib/workspace-registry.ts";
 import { ADOPTED_OPTION } from "../lib/chrome-front-door.ts";
 
@@ -40,6 +42,7 @@ type TmuxRunner = (args: string[]) => string;
 
 let _tmuxRunner: TmuxRunner = (args) =>
   execFileSync("tmux", ["-u", ...runtimeTmuxArgs(args)], {
+    env: runtimeTmuxEnvironment(),
     encoding: "utf-8",
     maxBuffer: 1024 * 1024,
     // Keep stderr on the error: it is how a caller tells "no server running"
@@ -130,15 +133,22 @@ export function discoverLiveSessionSummaries(
  * "no server running" for a refused connection and names ENOENT for a missing
  * socket; a socket path that is gone before the client starts fails in `lstat`.
  */
-function serverNotRunning(error: unknown): boolean {
-  type Failure = { stderr?: unknown; code?: unknown; syscall?: unknown; cause?: unknown };
+export function serverNotRunning(error: unknown): boolean {
+  type Failure = {
+    stderr?: unknown;
+    message?: unknown;
+    code?: unknown;
+    syscall?: unknown;
+    cause?: unknown;
+  };
   // The tmux runners wrap the child-process failure as the `cause` of a TmuxError.
   for (const failure of [error as Failure | null, (error as Failure | null)?.cause as Failure]) {
     if (!failure) continue;
     if (failure.code === "ENOENT" && failure.syscall === "lstat") return true;
     if (
       /^(?:no server running on |error connecting to .* \(No such file or directory\)$)/mu.test(
-        String(failure.stderr ?? ""),
+        // An asynchronous client has what tmux printed only in the message.
+        String(failure.stderr ?? failure.message ?? ""),
       )
     )
       return true;
@@ -554,14 +564,24 @@ export function readSessions(): SessionInfo[] | null {
   return results;
 }
 
-export function buildOverviews(sessions: SessionInfo[]): SessionOverview[] {
-  return sessions.map((s) => ({ name: s.name, dir: s.dir }));
+/** A Read-only device learns what a folder is called, not where it is on this host. */
+function folderShownTo(device: DeviceGrant | null, dir: string): string {
+  return device?.rights === "read-only" ? basename(dir) : dir;
 }
 
-export function buildProjectDetail(info: SessionInfo): ProjectDetail {
+/** `device` is who gets the answer; null is the owner. */
+export function buildOverviews(
+  sessions: SessionInfo[],
+  device: DeviceGrant | null,
+): SessionOverview[] {
+  return sessions.map((s) => ({ name: s.name, dir: folderShownTo(device, s.dir) }));
+}
+
+/** `device` is who gets the answer; null is the owner. */
+export function buildProjectDetail(info: SessionInfo, device: DeviceGrant | null): ProjectDetail {
   return {
     session: info.name,
-    dir: info.dir,
+    dir: folderShownTo(device, info.dir),
     // Keep the historical project-detail response stable. The semantic stamp
     // is consumed by typed resources such as application-shell, not leaked by
     // adding an incidental field to this older endpoint.

@@ -12,6 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Loaded with the file: the whole server takes seconds to load on a busy
+// machine, and a test that imports it spends its own time on that.
+import { createApp } from "../command-center/server.ts";
 import { notifyTmuxClients } from "./daemon-plugins.ts";
 import { sandboxedArgv } from "./exec-sandbox.ts";
 import {
@@ -105,7 +108,7 @@ function handler(overrides: Partial<HostCallDependencies> = {}) {
     notify,
     ...overrides,
   });
-  return { calls, requests, notify };
+  return { calls, requests, notify, fetch };
 }
 
 describe("host calls to the daemon", () => {
@@ -134,6 +137,27 @@ describe("host calls to the daemon", () => {
       origin: "sdk",
       intent: { kind: "send", target: endpoint, source: null, text: "ls", enter: true },
     });
+  });
+
+  it.each([
+    ["reserve", "capacity", 429, "E_BUSY"],
+    ["execute", "busy", 429, "E_BUSY"],
+    ["execute", "outcome-unknown", 409, "E_UNKNOWN"],
+    ["execute", "operation-unavailable", 409, "E_FAILED"],
+  ])("tells a plugin what a refused %s with %s means", async (step, code, status, expected) => {
+    const { calls, requests, fetch } = handler();
+    const normal = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (...args) => {
+      const response = await normal(...args);
+      return requests.at(-1)!.path.endsWith(step)
+        ? Response.json({ error: { code } }, { status })
+        : response;
+    });
+    await expect(calls.handle(typist, "_pane_send", [endpoint, "ls", true])).rejects.toThrow(
+      new RegExp(`^${expected}: `, "u"),
+    );
+    // The daemon sends the two codes only to a caller that says it knows them.
+    expect(requests.at(-1)!.headers.get("x-tmux-ide-automation-errors")).toBe("2");
   });
 
   it("dispatches allowed workspace actions with an operation id, and nothing else", async () => {
@@ -472,7 +496,6 @@ describe("host call wiring", () => {
   });
 
   it("reaches the daemon's real action route, through its owner gate", async () => {
-    const { createApp } = await import("../command-center/server.ts");
     const app = createApp({
       remoteAccess: { ownerToken: "owner-token", localBypassToken: "owner-token" },
     });

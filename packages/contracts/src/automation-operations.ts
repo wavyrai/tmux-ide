@@ -3,6 +3,13 @@ import { InteractionPaneEndpointSchemaZ } from "./interaction-evidence.ts";
 
 /** Intentionally separate from the legacy caller-UUID mutation endpoint. */
 export const AUTOMATION_API_PATH = "/api/v1/automation" as const;
+/**
+ * A client that sends this header with the value below knows the codes `busy`
+ * and `outcome-unknown`. Others get `operation-unavailable` in their place,
+ * because they refuse an answer with a code they don't know.
+ */
+export const AUTOMATION_ERRORS_HEADER = "X-Tmux-Ide-Automation-Errors" as const;
+export const AUTOMATION_ERRORS_VERSION = "2" as const;
 export const AUTOMATION_INPUT_MAX_BYTES = 16 * 1024;
 
 export const AutomationOperationHandleSchemaZ = z
@@ -163,6 +170,10 @@ export const AutomationErrorResponseSchemaZ = z
           "capacity",
           "server-unavailable",
           "operation-unavailable",
+          // Nothing was done: the same handle can be executed again later.
+          "busy",
+          // A send may have arrived or may still arrive: do not send it again.
+          "outcome-unknown",
         ]),
       })
       .strict(),

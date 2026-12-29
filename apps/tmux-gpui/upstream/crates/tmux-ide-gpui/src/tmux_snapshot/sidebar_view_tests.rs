@@ -3,6 +3,7 @@
 //! publication alone must not render it again, and an assistive client must
 //! read the tree it reads on main.
 #![allow(clippy::unwrap_used)]
+use super::{digest, row_hash, sidebar};
 use crate::tmux_snapshot::{SnapshotView, agent_spinner, browser, fit_test_support};
 use core::prelude::v1::test;
 use gpui::*;
@@ -76,7 +77,7 @@ fn painted(cx: &mut VisualTestContext) -> String {
         let height = window.viewport_size().height;
         let slot = Bounds::new(
             point(px(0.), px(0.)),
-            size(px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH), height),
+            size(px(crate::lattice::size::SIDEBAR), height),
         )
         .scale(scale);
         let inside = |b: &Bounds<ScaledPixels>| slot.contains(&b.origin);
@@ -149,6 +150,12 @@ fn the_cached_sidebar_paints_what_a_fresh_one_would(cx: &mut TestAppContext) {
     same_as_fresh(&snapshot, cx, "back to the workspace", |view, _| {
         view.browser_state.surface = browser::Surface::Workspace;
     });
+    same_as_fresh(&snapshot, cx, "the sidebar's width", |view, _| {
+        view.sidebar_resize.set_width(320.);
+    });
+    same_as_fresh(&snapshot, cx, "the width it starts at", |view, _| {
+        view.sidebar_resize.set_width(crate::lattice::size::SIDEBAR);
+    });
     same_as_fresh(&snapshot, cx, "the sidebar hidden", |view, _| {
         view.sidebar_hidden = true;
     });
@@ -197,7 +204,8 @@ fn a_terminal_frame_does_not_render_the_sidebar(cx: &mut TestAppContext) {
 #[gpui::test]
 fn each_sidebar_input_changes_the_key(cx: &mut TestAppContext) {
     type Change = fn(&mut SnapshotView);
-    let changes: [(&str, Change); 6] = [
+    let changes: [(&str, Change); 7] = [
+        ("width", |view| view.sidebar_resize.set_width(300.)),
         ("keyboard", |view| {
             view.sidebar_keyboard.active = !view.sidebar_keyboard.active
         }),
@@ -221,6 +229,23 @@ fn each_sidebar_input_changes_the_key(cx: &mut TestAppContext) {
         cx.update(|_, cx| snapshot.update(cx, |view, _| change(view)));
         assert_ne!(key(cx), before, "{name} does not change the sidebar key");
     }
+}
+
+/// A row's indent is part of what the sidebar's paint is kept under.
+#[test]
+fn a_rows_indent_changes_the_key() {
+    let key = |row: &sidebar::Row| digest(|hash| row_hash(row, hash));
+    let row = sidebar::Row::default();
+    let nested = sidebar::Row {
+        nested: !row.nested,
+        ..sidebar::Row::default()
+    };
+    let spaced = sidebar::Row {
+        spaced: !row.spaced,
+        ..sidebar::Row::default()
+    };
+    assert_ne!(key(&row), key(&nested));
+    assert_ne!(key(&row), key(&spaced));
 }
 
 /// The window's accessibility tree as an outline, in the order an assistive
@@ -265,9 +290,10 @@ fn home() -> browser::State {
 /// The tree main builds for [`home`], where the sidebar's elements are part
 /// of `SnapshotView`'s own render (850b150d; the same outline function, run
 /// there). The sidebar's nodes come after the title controls and before
-/// Home's, each row a heading with its favourite button.
+/// Home's, each row a heading with its favourite button. Last is the handle
+/// on the sidebar's edge (#1028).
 const MAIN_OUTLINE: &str = r#"Window
-  Button label="Show / hide sidebar · F10"
+  Button label="Show or hide sidebar · F10"
   Button label="Browse sessions…"
   Button label="New session on this Mac"
   Button label="Home" selected=true
@@ -283,16 +309,17 @@ const MAIN_OUTLINE: &str = r#"Window
   Button label="Settings and commands"
   Button label="Browse sessions"
   Button label="Refresh"
-  Button label="New session…" description="Connect to a local tmux server from Your fleet, then create a session."
+  Button label="New session" description="Connect to a local tmux server from Your fleet, then create a session."
   TabList label="Fleet"
     Tab label="All sessions" selected=true
-    Tab label="Favourites" selected=false
+    Tab label="Favorites" selected=false
     Tab label="Local" selected=false
     Button label="Add machine…"
   Grid label="Sessions"
     Button label="Add favorite"
     Button label="Add favorite"
-    Button label="Add favorite""#;
+    Button label="Add favorite"
+  Splitter label="Sidebar width""#;
 
 /// GPUI builds the accessibility tree from the elements a frame prepaints, and
 /// a replayed view prepaints none. So while an assistive client is connected

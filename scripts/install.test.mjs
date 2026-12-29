@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -6,6 +6,19 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+
+// "2/4" runs the second, sixth, tenth... test. Unset, every test runs. The
+// daemon gate runs the suite in parts, each with a time limit of its own.
+const [part, parts] = (process.env.TMUX_IDE_INSTALLER_TEST_PART || "1/1").split("/").map(Number);
+assert.ok(part >= 1 && part <= parts, "TMUX_IDE_INSTALLER_TEST_PART must be like 2/4");
+let declared = 0;
+const inPart =
+  (run) =>
+  (...args) => {
+    if (declared++ % parts === part - 1) run(...args);
+  };
+const test = inPart(nodeTest);
+test.skip = inPart(nodeTest.skip);
 
 const installer = path.resolve("docs/public/install.sh");
 // Linux runs the installer under dash and macOS under bash; either can be chosen here.
@@ -43,7 +56,16 @@ function fixture(t) {
   );
   // A probe for releases in use that cannot read anything: lsof fails, and so
   // does sed when it is asked for a process's mapped files.
-  script("lsof", '[ -z "${MOCK_PROBE_FAIL:-}" ] || exit 1; exec /usr/sbin/lsof "$@"\n');
+  // Otherwise lsof is the real one, but names only files of this suite's own
+  // installations: the installer reads its list line by line, and on a Mac with
+  // hundreds of processes that took a third of each installation. A test that
+  // needs the whole list sets MOCK_PROBE_ALL.
+  script(
+    "lsof",
+    `[ -z "\${MOCK_PROBE_FAIL:-}" ] || exit 1
+[ -z "\${MOCK_PROBE_ALL:-}" ] || exec /usr/sbin/lsof "$@"
+/usr/sbin/lsof "$@" | /usr/bin/grep -e '^p' -e /tmux-installer-\n`,
+  );
   script(
     "sed",
     'if [ -n "${MOCK_PROBE_FAIL:-}" ]; then for arg in "$@"; do case "$arg" in /proc/*/maps) exit 2 ;; esac; done; fi; exec /usr/bin/sed "$@"\n',
@@ -919,7 +941,7 @@ test("pruning keeps an older release that a running process uses", async (t) => 
   assert.equal(run().status, 0);
   assert.equal(run().status, 0);
   const holder = await runFromRelease(t, home, used);
-  const pruned = run({}, ["--prune", "--yes"]);
+  const pruned = run({ MOCK_PROBE_ALL: "1" }, ["--prune", "--yes"]);
   assert.equal(pruned.status, 0, pruned.stderr);
   assert.ok(fs.existsSync(path.join(used, "bin", "held-node")), "the release in use is kept");
   assert.match(pruned.stdout, /Removed 1 retired release/);

@@ -4,9 +4,10 @@
 
 /// The hit box's height: easy to hit on purpose, hard to hit by accident.
 pub(super) const HEIGHT: f32 = 24.;
-/// The room between two aside actions.
-pub(super) const GAP: f32 = 20.;
-use bezel_theme::{TextStyle, Typeset as _};
+/// The room between two aside actions: no less than 20, so Disconnect is hard
+/// to hit by accident.
+pub(super) const GAP: f32 = crate::lattice::MARGIN;
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 use std::rc::Rc;
 
@@ -108,15 +109,15 @@ impl RenderOnce for AsideLink {
             .track_focus(&focus.tab_stop(enabled))
             .flex_none()
             .h(px(HEIGHT))
-            .px(px(6.))
+            .px(px(crate::lattice::SNUG))
             .flex()
             .items_center()
-            .rounded(px(6.))
+            .rounded(px(crate::lattice::size::PILL))
             // The ring's slot: transparent until keyboard focus shows it.
             .border_1()
             .border_color(transparent_black())
             .focus_visible(move |s| s.border_color(ring))
-            .text_style(TextStyle::Subheadline)
+            .typeset(typography::SMALL)
             .text_color(if focused && enabled {
                 lit
             } else {

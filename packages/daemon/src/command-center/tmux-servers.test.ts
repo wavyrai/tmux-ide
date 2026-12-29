@@ -11,7 +11,9 @@ import {
   REFUSAL_HEADER,
 } from "./resources/terminal-runtime-inventory.ts";
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
+import { standInRequest } from "../../test-support/stand-in-request.ts";
 import { logger } from "../lib/log.ts";
+import { WorkspacePromotionError } from "../lib/workspace-promotion-inventory.ts";
 
 const base = "/api/v1/tmux-servers";
 const token = "private-owner-token";
@@ -326,43 +328,51 @@ describe("owner-only scoped tmux server routes", () => {
     finish();
     expect((await reply).status).toBe(404);
   });
-  it("delegates scoped stream admission with exact host and renderer metadata", async () => {
-    const f = await fixture();
-    const requestId = randomUUID();
-    const response = await f.app.request(base + f.scope(f.a) + "/pane-streams/issue", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        Origin: "tmux-ide://opentui",
-        "X-Tmux-Ide-Request-Id": requestId,
-        "X-Tmux-Ide-Expected-Daemon-Instance-Id": f.a.generation!,
-        "X-Tmux-Ide-Host-Client-Id": "host.a",
-      },
-      body: JSON.stringify({
+  it.each([
+    ["", ""],
+    [" of one live session", `?liveSessionId=live-session.${"a".repeat(20)}`],
+  ])(
+    "delegates scoped stream admission%s with exact host and renderer metadata",
+    async (_, query) => {
+      const f = await fixture();
+      const requestId = randomUUID();
+      const response = await f.app.request(
+        standInRequest(`http://127.0.0.1${base}${f.scope(f.a)}/pane-streams/issue${query}`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Origin: "tmux-ide://opentui",
+            "X-Tmux-Ide-Request-Id": requestId,
+            "X-Tmux-Ide-Expected-Daemon-Instance-Id": f.a.generation!,
+            "X-Tmux-Ide-Host-Client-Id": "host.a",
+          },
+          body: JSON.stringify({
+            requestId,
+            expectedDaemonInstanceId: f.a.generation,
+            stream: {
+              protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+              workspaceName: "same",
+              panes: ["pane.same"],
+              viewerMode: "read-only",
+            },
+          }),
+        }),
+      );
+      expect(await response.json()).toMatchObject({
+        status: "issued",
+        descriptor: { daemonInstanceId: f.a.generation },
+      });
+      expect(f.ownersCreated[0]!.issue).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         requestId,
-        expectedDaemonInstanceId: f.a.generation,
-        stream: {
-          protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
-          workspaceName: "same",
-          panes: ["pane.same"],
-          viewerMode: "read-only",
-        },
-      }),
-    });
-    expect(await response.json()).toMatchObject({
-      status: "issued",
-      descriptor: { daemonInstanceId: f.a.generation },
-    });
-    expect(f.ownersCreated[0]!.issue).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-      requestId,
-      projectIdentity: "same",
-      sessionName: "same",
-      rendererOrigin: "tmux-ide://opentui",
-      hostClientId: "host.a",
-    });
-    expect(f.ownersCreated[1]!.issue).not.toHaveBeenCalled();
-  });
+        projectIdentity: "same",
+        sessionName: "same",
+        rendererOrigin: "tmux-ide://opentui",
+        hostClientId: "host.a",
+      });
+      expect(f.ownersCreated[1]!.issue).not.toHaveBeenCalled();
+    },
+  );
   it("does not open stale inventory or stream admission", async () => {
     const f = await fixture();
     const stale = `/${f.a.serverId}/${randomUUID()}`;
@@ -684,6 +694,24 @@ it("logs why a scoped route answered server-unavailable, and nothing for an expe
         error: expect.stringMatching(/^inventory stale x{180,286}$/u),
       },
     );
+    // Many refusals of an opening share one code: only the reason tells them apart.
+    warn.mockClear();
+    f.ownersCreated[0]!.nativeBrowser.mockRejectedValue(
+      new WorkspacePromotionError("promotion_verification_failed", {
+        operationId: "not-logged",
+        reason: "inventory_changed_during_proof",
+      }),
+    );
+    expect((await f.request(f.scope(f.a) + "/native-browser", "POST", body)).status).toBe(503);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]![2]).toEqual({
+      method: "POST",
+      route: expect.any(String),
+      errorName: "WorkspacePromotionError",
+      errorCode: "promotion_verification_failed",
+      error: "The promoted session did not pass admission verification.",
+      reason: "inventory_changed_during_proof",
+    });
   } finally {
     warn.mockRestore();
   }

@@ -1044,7 +1044,7 @@ async function runPackedGoldenJourney(installedCli, initialOwner) {
         "if-shell",
         "-F",
         "#{==:#{session_name},_tmux-ide-app}",
-        "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'",
+        "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'",
         "send-keys C-q",
       ]);
       if (binding.status !== 0)
@@ -2567,6 +2567,7 @@ try {
       stdio: "inherit",
       env: {
         TMPDIR: resolutionRoot,
+        TMUX_IDE_LIVE_TMUX: selectedNative.realpath,
         TMUX_IDE_TEST_CLI_EXECUTABLE: selectedCli.realpath,
         ...(nativeMode === "bundled"
           ? { TMUX_IDE_TEST_BUNDLED_CLI_ANCHOR: selectedCli.realpath }

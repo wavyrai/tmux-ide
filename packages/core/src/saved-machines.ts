@@ -1,7 +1,7 @@
 import {
   LOCAL_MACHINE_ID,
   SavedMachineIdSchema,
-  SavedMachineRegistrySchema,
+  SavedMachineRegistryKeepSchema,
   type SavedMachine,
   type SavedMachineRegistry,
 } from "@tmux-ide/contracts";
@@ -15,14 +15,17 @@ export type SavedMachineChange =
     }
   | { type: "remove"; id: string };
 
-/** Pure reducer: IDs survive renames/endpoint edits and are never derived from labels. */
+/**
+ * Pure reducer: IDs survive renames/endpoint edits and are never derived from
+ * labels. Fields a later version saved stay as they are.
+ */
 export function changeSavedMachines(
   value: SavedMachineRegistry,
   change: SavedMachineChange,
 ): SavedMachineRegistry {
-  const registry = SavedMachineRegistrySchema.parse(value);
+  const registry = SavedMachineRegistryKeepSchema.parse(value);
   if (change.type === "add") {
-    return SavedMachineRegistrySchema.parse({
+    return SavedMachineRegistryKeepSchema.parse({
       ...registry,
       machines: [...registry.machines, change.machine],
     });
@@ -30,7 +33,7 @@ export function changeSavedMachines(
   const id = SavedMachineIdSchema.parse(change.id);
   if (!registry.machines.some((machine) => machine.id === id))
     throw new Error("Saved machine not found");
-  return SavedMachineRegistrySchema.parse({
+  return SavedMachineRegistryKeepSchema.parse({
     ...registry,
     machines:
       change.type === "remove"

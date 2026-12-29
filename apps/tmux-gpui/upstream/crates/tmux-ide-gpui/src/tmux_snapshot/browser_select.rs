@@ -5,17 +5,46 @@ use super::*;
 use crate::tmux_snapshot::{geometry, pending_input, session_open};
 impl SnapshotView {
     /// The user chose `selection`.
+    ///
+    /// The user's own choice of another pane ends the block of a key refused
+    /// because the pane left is scrolled up: the next keys are for that pane.
     pub(in crate::tmux_snapshot) fn select(
         &mut self,
         selection: Selection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let unblocks = self.refused_scrolled_up()
+            && matches!(&selection, Selection::Pane(id)
+                if self.browser_state.selected_pane.as_ref() != Some(id));
         self.cancel_pending_input(cx);
+        if unblocks {
+            self.clear_input_latch();
+        }
         self.typing_starts_over(match &selection {
             Selection::Pane(id) => Some(id),
             _ => None,
         });
+        self.go_or_interrupt(selection, window, cx);
+    }
+    /// A pane the user did not point at: the app goes there as part of
+    /// something else. A refused key's block stays.
+    pub(in crate::tmux_snapshot) fn select_unasked(
+        &mut self,
+        pane: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_pending_input(cx);
+        self.typing_goes_to(&pane);
+        self.go_or_interrupt(Selection::Pane(pane), window, cx);
+    }
+    fn go_or_interrupt(
+        &mut self,
+        selection: Selection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let request = self.browser_request;
         self.go_to(selection, window, cx);
         if self.browser_request == request {
@@ -55,7 +84,8 @@ impl SnapshotView {
         self.picker = None;
         self.pane_actions = None;
         self.browser_address = None;
-        self.new_session = None;
+        self.session_edit = None;
+        self.end_session_notice();
         self.pending_session_open = None;
         self.header_controls = Default::default();
         let opening_session = match &selection {
@@ -91,6 +121,9 @@ impl SnapshotView {
                 | Selection::FleetServer(_)
         );
         let selecting_pane = matches!(selection, Selection::Pane(_));
+        let starting = matches!(selection, Selection::NewSession(_));
+        // Home stays as it is until the new session opens.
+        let starting_on_home = starting && self.browser_state.surface == browser::Surface::Home;
         // Another pane of the painted window: the bridge retargets its existing
         // attachment, so the window's frame stays valid while input is re-gated.
         let same_window_pane = match &selection {
@@ -149,6 +182,7 @@ impl SnapshotView {
             Selection::FleetServer(selection) => {
                 browser::Command::FleetServer { request, selection }
             }
+            Selection::NewSession(from) => browser::Command::CreateSession { request, from },
             Selection::FleetSession { selection, .. } => {
                 browser::Command::FleetSession { request, selection }
             }
@@ -224,13 +258,13 @@ impl SnapshotView {
                 && self.browser_state.status == "Switching window…")
             {
                 // Another pane of the window that is up: nothing to say.
-                self.browser_state.status = if selected_in_place {
-                    String::new()
-                } else {
-                    "Loading selection".into()
+                self.browser_state.status = match (selected_in_place, starting) {
+                    (true, _) => String::new(),
+                    (false, true) => "Creating session…".into(),
+                    (false, false) => "Loading selection".into(),
                 };
             }
-            self.browser_state.surface = if going_home {
+            self.browser_state.surface = if going_home || starting_on_home {
                 browser::Surface::Home
             } else {
                 browser::Surface::Workspace
@@ -251,6 +285,20 @@ impl SnapshotView {
                 self.browser_state.frame = None;
                 self.browser_state.regions.clear();
                 self.browser_state.copy_region = None;
+            }
+            if starting_on_home {
+                // Its rows still open: the answer comes under this request.
+                self.browser_state.request = request;
+            } else if starting {
+                self.browser_state.selected_session = None;
+                self.browser_state.selected_pane = None;
+            }
+            if starting {
+                self.browser_state.create_session = Some(browser::CreateSession {
+                    phase: browser::CreatePhase::Pending,
+                    error: None,
+                    revision: 0,
+                });
             }
             if changing_machine {
                 self.browser_state.selected_server = None;
@@ -281,7 +329,7 @@ impl SnapshotView {
             || self.browser_state.request != request
             || !self.presence.ready()
             || self.picker.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
             || !self.marked.is_empty()
             || self.browser_commands.is_none()

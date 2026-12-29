@@ -2,7 +2,9 @@
 use super::{
     SnapshotView,
     browser::home_agents::{Row, Status},
+    status,
 };
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 pub(super) const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 fn animated(row: &Row, unavailable: bool) -> bool {
@@ -66,10 +68,51 @@ fn chip_words(row: &Row, unavailable: bool) -> String {
         _ => words.to_owned(),
     }
 }
+/// All a Home chip has to say after the agent's name, for a tooltip and a
+/// screen reader: a waiting chat's permission and "last known" included.
+pub(super) fn said_state(row: &Row, unavailable: bool, last_known: bool) -> String {
+    let mut words = chip_words(row, unavailable);
+    if let Some(text) = waits_on(row, unavailable) {
+        words = format!("{words}: {text}");
+    }
+    if last_known {
+        words = format!("{words} · {LAST_KNOWN}");
+    }
+    words
+}
+/// A Home chip's state as drawn, for an agent that isn't waiting: its words,
+/// after a dot or (`true`) after the spinner.
+pub(super) fn drawn_state(row: &Row, unavailable: bool, last_known: bool) -> (String, bool) {
+    let words = chip_words(row, unavailable);
+    match animated(row, unavailable) && !last_known {
+        true => (words, true),
+        false => (format!("· {words}"), false),
+    }
+}
+/// The spinner as wide as its dots are drawn: a wider slot would show as a
+/// gap before "Working".
+pub(super) const SPINNER: f32 = 7.;
+/// The room between a state's mark, dot or spinner, and its word.
+pub(super) const MARK_GAP: f32 = crate::lattice::TIGHT;
+/// The permission a waiting chat names (#896).
+pub(super) fn waits_on(row: &Row, unavailable: bool) -> Option<&str> {
+    let text = row.chat.as_ref()?.status_text.as_deref()?;
+    (label(row, unavailable) == "Needs input").then_some(text)
+}
+/// The order agents take a session row's few chips in (#1028): the ones that
+/// need you, then working, then done, then the rest.
+pub(super) fn urgency(row: &Row, unavailable: bool) -> u8 {
+    match label(row, unavailable) {
+        "Needs input" => 0,
+        "Working" => 1,
+        "Done" => 2,
+        _ => 3,
+    }
+}
 /// The one colour "needs input" wears everywhere, in every theme: the agent's
-/// badge and Home's pill (#705).
+/// badge and Home's pill (#705). Before inking.
 pub(super) fn attention_ink(theme: &crate::config::Theme) -> u32 {
-    theme.ink(theme.palette[3])
+    status::Status::NeedsInput.color(theme)
 }
 /// Where a state mark is drawn, which decides the plates it is inked on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,6 +138,28 @@ pub(super) fn attention_pill(
     let (wash, ink) = attention_pill_colors(theme, on);
     pill(wash, ink, words)
 }
+/// "Needs input" on a sidebar row and in a pane's header (#1028): a dot and
+/// the words in the attention colour, with no fill, moved only as far as they
+/// must to read on every plate they are drawn on.
+pub(super) fn attention_words(
+    theme: &crate::config::Theme,
+    on: Plate,
+    words: impl Into<SharedString>,
+) -> Div {
+    let ink = words_ink(theme, on, attention_ink(theme));
+    marked(ink, words).children(super::design::ink_probe(move || {
+        format!("agent-state-{on:?}")
+    }))
+}
+/// `color` as small words on `on`: 4.6:1 on every plate they are drawn on.
+pub(super) fn words_ink(theme: &crate::config::Theme, on: Plate, color: u32) -> u32 {
+    let ink = |plates: &[u32]| crate::contrast::tint(color, plates, super::ink::TARGET);
+    match on {
+        Plate::Chrome => ink(&super::design::solid_plates(theme)),
+        Plate::Sidebar => super::design::row_text(theme, color),
+        Plate::Header => ink(&super::pane_chrome::header_plates(theme)),
+    }
+}
 /// What a last-known pill and chip add after their words (#362).
 pub(super) const LAST_KNOWN: &str = "last known";
 /// A last-known "needs input" mark's words.
@@ -102,22 +167,36 @@ pub(super) fn last_known_words() -> String {
     format!("Needs input · {LAST_KNOWN}")
 }
 fn pill(wash: Hsla, ink: u32, words: impl Into<SharedString>) -> Div {
-    div()
+    marked(ink, words)
         .debug_selector(|| "attention-pill".into())
-        .flex_none()
-        .h(px(18.))
-        .px(px(7.))
-        .flex()
-        .items_center()
-        .gap(px(4.))
+        .px(px(crate::lattice::GAP))
         .rounded_full()
         .bg(wash)
+}
+/// A 5 pt dot and words, both in `ink`.
+fn marked(ink: u32, words: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .h(px(18.))
+        .flex()
+        .items_center()
+        .gap(px(MARK_GAP))
         .text_color(rgb(ink))
-        .text_size(px(bezel_theme::TextStyle::Caption.size()))
-        .font_weight(FontWeight::SEMIBOLD)
+        .typeset(typography::SMALL)
         .whitespace_nowrap()
-        .child(div().flex_none().size(px(5.)).rounded_full().bg(rgb(ink)))
-        .child(words.into())
+        .child(
+            div()
+                .debug_selector(|| "state-mark".into())
+                .flex_none()
+                .size(px(5.))
+                .rounded_full()
+                .bg(rgb(ink)),
+        )
+        .child(
+            div()
+                .debug_selector(|| "state-word".into())
+                .child(words.into()),
+        )
 }
 /// The pill's opaque wash and the ink of its dot and words.
 pub(super) fn attention_pill_colors(theme: &crate::config::Theme, on: Plate) -> (Hsla, u32) {
@@ -135,34 +214,28 @@ pub(super) fn attention_pill_colors(theme: &crate::config::Theme, on: Plate) -> 
         plate,
     );
     let packed = u32::from(Rgba::from(wash)) >> 8;
-    (wash, crate::contrast::ink(accent, &[packed], 4.6))
+    (wash, crate::contrast::tint(accent, &[packed], 4.6))
 }
-/// The state's colour before inking.
+/// The state's colour before inking: one of the four status colours, or the
+/// muted ink for an agent that has none.
 fn hue(row: &Row, unavailable: bool, theme: &crate::config::Theme) -> u32 {
     if unavailable || matches!(row.status, Status::Disconnected) {
         theme.muted
     } else if matches!(row.status, Status::Failed) {
-        theme.palette[1]
+        status::Status::Failed.color(theme)
     } else if row.attention || matches!(row.status, Status::Blocked) {
-        theme.palette[3]
+        status::Status::NeedsInput.color(theme)
     } else if matches!(row.status, Status::Done) {
-        theme.palette[2]
+        status::Status::Done.color(theme)
+    } else if matches!(row.status, Status::Working) {
+        status::Status::Working.color(theme)
     } else {
-        // Idle and Working are muted: the spinner's motion says Working, and
-        // the theme's one accent is left to "needs input" (#746).
         theme.muted
     }
 }
-/// The state's mark, inked to the contrast setting's mark ratio on the
-/// plates it is drawn on: with the pill's words gone, the glyph is the only
-/// sign of the state (#746).
+/// The state's colour for its mark and its words, on `on`'s plates.
 pub(super) fn color(row: &Row, unavailable: bool, theme: &crate::config::Theme, on: Plate) -> u32 {
-    let hue = hue(row, unavailable, theme);
-    match on {
-        Plate::Chrome => theme.ink(hue),
-        Plate::Sidebar => super::design::row_mark(theme, hue),
-        Plate::Header => super::pane_chrome::header_mark(theme, hue),
-    }
+    words_ink(theme, on, hue(row, unavailable, theme))
 }
 impl SnapshotView {
     /// Agent marks show their last known state, not a current one: the agent
@@ -253,7 +326,7 @@ impl SnapshotView {
     pub(in crate::tmux_snapshot) fn agent_motion(&self) -> bool {
         self.presence.active()
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
     }
     /// Starts or stops the spinner overlay's tick; never repaints this view.
@@ -261,8 +334,8 @@ impl SnapshotView {
         self.agent_animation.sync(self.agent_motion(), cx);
     }
     /// A Home chip's state after the agent's name (#746): the spinner and
-    /// "Working", or "· Done", "· Idle" and the like, in the muted ink; a
-    /// failed agent's words in its own colour.
+    /// "Working", or "· Done", "· Idle" and the like, in the state's colour
+    /// (#1076); one that may be old, or that has no colour, is muted.
     pub(super) fn agent_chip_state(
         &self,
         row: &Row,
@@ -271,19 +344,8 @@ impl SnapshotView {
         probe: String,
     ) -> AnyElement {
         let theme = self.theme();
-        let words = chip_words(row, unavailable);
-        let ink: Hsla = if !last_known && !unavailable && matches!(row.status, Status::Failed) {
-            rgb(color(row, unavailable, &theme, Plate::Chrome)).into()
-        } else {
-            rgb(theme.ink(theme.muted)).into()
-        };
-        let spinning = animated(row, unavailable) && !last_known;
-        // The words as drawn: after the spinner, or after a dot.
-        let words = if spinning {
-            words
-        } else {
-            format!("· {words}")
-        };
+        let (words, spinning) = drawn_state(row, unavailable, last_known);
+        let ink = rgb(color(row, unavailable || last_known, &theme, Plate::Chrome));
         let state = div()
             .debug_selector(|| "agent-badge".into())
             .flex_none()
@@ -297,17 +359,22 @@ impl SnapshotView {
             ));
         if spinning {
             state
-                .gap(px(2.))
                 .child(self.agent_glyph(row, unavailable, last_known))
-                .child(words)
+                // Not a flex gap: the tests' probes would each add one.
+                .child(
+                    div()
+                        .debug_selector(|| "state-word".into())
+                        .ml(px(MARK_GAP))
+                        .child(words),
+                )
                 .into_any_element()
         } else {
             state.child(words).into_any_element()
         }
     }
-    /// A sidebar pane row's state (#746): the full pill only when the agent
-    /// needs input; otherwise its bare glyph (the spinner, a check, a cross),
-    /// and nothing for an idle agent.
+    /// A sidebar pane row's and a pane header's state (#746): a dot and its
+    /// word, or the spinner and "Working" (#1076). Nothing for an idle agent,
+    /// and a bare "·" for one whose state isn't known.
     /// `last_known`: this agent's state may be old (`agents_shown_last_known`,
     /// or its machine is away).
     pub(super) fn agent_state(
@@ -324,7 +391,7 @@ impl SnapshotView {
                 "Needs input".into()
             };
             return Some(
-                attention_pill(&self.theme(), on, words.clone())
+                attention_words(&self.theme(), on, words.clone())
                     .debug_selector(|| "agent-badge".into())
                     .children(super::design::text_probe(
                         move || format!("agent-state-{on:?}"),
@@ -337,16 +404,44 @@ impl SnapshotView {
             return None;
         }
         let theme = self.theme();
+        let ink = color(row, unavailable || last_known, &theme, on);
+        let known = !unavailable && !matches!(row.status, Status::Disconnected);
+        let word = known.then(|| label(row, unavailable));
+        let probes = move |word: &'static str| {
+            super::design::text_probe(move || format!("agent-word-{on:?}"), word)
+        };
+        if let Some(word) = word.filter(|_| !animated(row, unavailable)) {
+            return Some(
+                marked(ink, word)
+                    .debug_selector(|| "agent-glyph".into())
+                    .children(super::design::ink_probe(move || {
+                        format!("agent-glyph-{on:?}")
+                    }))
+                    .children(probes(word))
+                    .into_any_element(),
+            );
+        }
         Some(
             div()
                 .debug_selector(|| "agent-glyph".into())
                 .flex_none()
-                .text_color(rgb(color(row, unavailable || last_known, &theme, on)))
+                .flex()
+                .items_center()
+                .text_color(rgb(ink))
                 // Keyed by where it's drawn, so a test reads each call site's ink.
                 .children(super::design::ink_probe(move || {
                     format!("agent-glyph-{on:?}")
                 }))
                 .child(self.agent_glyph(row, unavailable, last_known))
+                .children(word.map(|word| {
+                    div()
+                        .debug_selector(|| "state-word".into())
+                        .ml(px(MARK_GAP))
+                        .typeset(typography::SMALL)
+                        .whitespace_nowrap()
+                        .child(word)
+                        .children(probes(word))
+                }))
                 .into_any_element(),
         )
     }
@@ -357,9 +452,11 @@ impl SnapshotView {
         let running =
             animated(row, unavailable) && slots.attached() && self.agent_motion() && !still;
         div()
+            .debug_selector(|| "state-mark".into())
             .relative()
-            .w(px(16.))
+            .w(px(SPINNER))
             .flex_shrink_0()
+            .whitespace_nowrap()
             .child(
                 div()
                     .when(running, |glyph| glyph.text_color(transparent_black()))

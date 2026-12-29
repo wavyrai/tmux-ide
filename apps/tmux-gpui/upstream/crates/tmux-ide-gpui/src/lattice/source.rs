@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) const NAMES: [&str; 7] = ["NUDGE", "TIGHT", "GAP", "INSET", "BLOCK", "MARGIN", "PAGE"];
+pub(super) const NAMES: [&str; 7] = ["NUDGE", "TIGHT", "SNUG", "GAP", "INSET", "BLOCK", "MARGIN"];
 
 /// GPUI's methods that take a padding, margin or gap.
 const METHODS: [&str; 18] = [
@@ -62,11 +62,16 @@ struct Scan {
 }
 
 /// The crate's source files outside its tests, found through its `mod` lines.
-pub(super) fn app_files() -> Vec<(String, TokenStream)> {
+pub(crate) fn app_files() -> Vec<(String, TokenStream)> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    crate_files(&src, &["lib.rs", "tmux_main.rs"])
+}
+
+/// The same for the crate whose `src` holds these roots.
+pub(crate) fn crate_files(src: &Path, roots: &[&str]) -> Vec<(String, TokenStream)> {
     let mut files = BTreeMap::new();
-    for root in ["lib.rs", "tmux_main.rs"] {
-        load(&src, src.join(root), true, &mut files);
+    for root in roots {
+        load(src, src.join(root), true, &mut files);
     }
     files.into_iter().collect()
 }
@@ -139,7 +144,7 @@ fn path_attribute(before: &[TokenTree]) -> Option<String> {
 }
 
 /// Where the item after a `#[cfg(test)]` at `at` ends.
-fn test_item_end(trees: &[TokenTree], at: usize) -> Option<usize> {
+pub(crate) fn test_item_end(trees: &[TokenTree], at: usize) -> Option<usize> {
     let attribute = |at: usize| match (trees.get(at), trees.get(at + 1)) {
         (Some(TokenTree::Punct(hash)), Some(TokenTree::Group(group)))
             if hash.as_char() == '#' && group.delimiter() == Delimiter::Bracket =>

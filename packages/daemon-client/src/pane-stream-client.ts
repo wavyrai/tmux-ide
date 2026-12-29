@@ -46,6 +46,7 @@ import {
   TERMINAL_GRAPHICS_MAX_REQUEST_DIGESTS,
   type TerminalGraphicsBlob,
   type TerminalGraphicsState,
+  readIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 import {
   calibratePaneStreamClocks,
@@ -63,6 +64,24 @@ type SocketListener = (event: {
   readonly reason?: string | Uint8Array;
 }) => void;
 const MAX_PENDING_TERMINAL_INPUTS = 256;
+
+/**
+ * Frames that say what there is. The others carry terminal contents, images,
+ * input rights or the answer to a command: a field left out there could show a
+ * wrong screen or send input to the wrong place, so they stay exact (#1190).
+ */
+const MAY_HOLD_LATER_FIELDS: ReadonlySet<unknown> = new Set([
+  "ready",
+  "layout",
+  "layout-snapshot",
+  "topology",
+  "pane-fault",
+]);
+function mayHoldLaterFields(raw: unknown): boolean {
+  return (
+    typeof raw === "object" && raw !== null && "type" in raw && MAY_HOLD_LATER_FIELDS.has(raw.type)
+  );
+}
 
 function sameAuthorityLease(
   left: SessionRuntimeAuthorityLease,
@@ -1356,7 +1375,9 @@ export async function connectIssuedPaneStreamRuntimeClient(
     } catch {
       return fail("Pane-stream frame was not JSON");
     }
-    const parsed = PaneStreamServerFrameSchemaZ.safeParse(raw);
+    const parsed = mayHoldLaterFields(raw)
+      ? readIgnoringLaterFields(PaneStreamServerFrameSchemaZ, raw)
+      : PaneStreamServerFrameSchemaZ.safeParse(raw);
     if (!parsed.success) return fail("Pane-stream frame failed validation");
     const frame = parsed.data;
     if (

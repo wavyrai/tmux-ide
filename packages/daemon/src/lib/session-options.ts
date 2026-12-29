@@ -3,12 +3,13 @@
  * Each returns an array of tmux command arrays.
  */
 
+import type { ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import type { ThemeConfig, TmuxCommand } from "../types.ts";
 import { PANE_CHROME_BORDER_FORMAT } from "./pane-chrome.ts";
 
 /** `target` is the session as tmux finds it, `session` the name its bar shows. */
 export function buildSessionOptions(
-  target: string,
+  target: ExactTarget,
   session: string,
   { theme = {} }: { theme?: ThemeConfig } = {},
 ): TmuxCommand[] {

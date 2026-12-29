@@ -1,5 +1,7 @@
 //! Bounded catalog switcher. Labels are searchable display text, never command targets.
 pub(super) mod attention;
+#[cfg(feature = "visual-capture")]
+mod capture;
 pub(super) mod commands;
 mod fleet_servers;
 mod fonts;
@@ -429,7 +431,7 @@ impl SnapshotView {
         }
     }
     pub(super) fn copy_diagnostics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.marked.is_empty() || self.new_session.is_some() || self.pane_actions.is_some() {
+        if !self.marked.is_empty() || self.session_edit.is_some() || self.pane_actions.is_some() {
             return;
         }
         let mut state = self.browser_state.clone();
@@ -499,7 +501,7 @@ impl SnapshotView {
         self.header_controls = Default::default();
         self.pending_session_open = None;
         self.pane_actions = None;
-        self.new_session = None;
+        self.session_edit = None;
         self.divider = None;
         self.discard_composition(cx);
         self.clear_selection(cx);
@@ -670,7 +672,7 @@ impl SnapshotView {
         }
         picker.selected = picker.selected.min(picker.rows.len().saturating_sub(1));
     }
-    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_attention();
         self.cancel_palette();
         self.picker = None;

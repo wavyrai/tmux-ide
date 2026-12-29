@@ -14,7 +14,8 @@ const SOURCE_COMMANDS =
 const ID_NAME = /(?:(?:pane|window|session|runtime)Id|pane)$/iu;
 /** The fixed names of our own sessions. */
 const CONSTANT = /^[A-Z][A-Z_]+$/u;
-const EXACT_CALL = /^(?:exactName|exactTarget|exactTargetAsync|sessionTarget|#target|exact)$/u;
+const EXACT_CALL =
+  /^(?:exactName|exactTarget|exactTargetAsync|sessionTarget|#target|exact|nameTarget)$/u;
 
 /**
  * Targets the rule below cannot see are exact. The first group is by hand:
@@ -32,10 +33,18 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
   "packages/daemon/src/lib/chrome-updater-owner.ts": ["target"],
   "packages/daemon/src/lib/daemon-embed.ts": ["await monitorTarget(candidate, signal)"],
   "packages/daemon/src/lib/development-container.ts": ['"ed25519"'],
+  "packages/daemon/src/lib/fleet-lifecycle-authority.ts": ["target"],
+  "packages/daemon/src/lib/pane-split-command.ts": ["placeholder", "source", "target"],
+  "packages/daemon/src/lib/pane-tmux.ts": ["target", "tmuxWord(target)"],
+  "packages/daemon/src/lib/respawn-pane-held.ts": ["client"],
   "packages/daemon/src/lib/session-options.ts": ["target"],
   "packages/daemon/src/lib/tmux-server-agent-admission.ts": ["session.id"],
+  "packages/daemon/src/lib/tmux-session-mutation-fence.ts": [
+    "needsId(selected.name) ? `${selected.id}:` : `=${selected.name}:`",
+  ],
   "packages/daemon/src/lib/tmux-setting-batches.ts": ["tmuxWord(target)"],
   "packages/daemon/src/lib/tmux-terminal-color.ts": ["target"],
+  "packages/daemon/src/lib/workspace-multiplexer-verbs.ts": ["sessionTarget", "target"],
   "packages/daemon/src/lib/workspace-pane-creation.ts": [
     "this.#resolveSemanticPane(workspace.sessionName, placement.targetSemanticPaneId)",
   ],
@@ -44,8 +53,23 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
     "`${target.session}:`",
     "target",
   ],
+  "packages/daemon/src/restore-marks.ts": [
+    "`${id}:`",
+    "`${session.id}:`",
+    "id",
+    "literal(id)",
+    // In a printed `kill-session` line, which reads `=name` as that one session.
+    "target(name)",
+  ],
+  "packages/daemon/src/restore.ts": ["`${target}${active}`", "activeId", "target"],
   "packages/daemon/src/terminal/attachments/native-runtime.ts": ["id"],
-  "packages/daemon/src/terminal/mirror/session-channel.ts": ["quoted", "runtime", "target"],
+  "packages/daemon/src/terminal/mirror/control-channel.ts": ["target"],
+  "packages/daemon/src/terminal/mirror/session-channel.ts": [
+    "quoted",
+    "runtime",
+    "target",
+    "this.ownSessionId()",
+  ],
   "packages/daemon/src/tui/chrome/menu.ts": ["menuQuoteName(`=${session.name}:`)"],
   "packages/daemon/src/tui/chrome/notify.ts": [
     "host",
@@ -67,13 +91,15 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
 /**
  * `agent-explain` passes on any target a person types, and only reads. The
  * attachment views have generated names (a UUID and a count) and most calls
- * check an id first. A session channel attaches exactly, then asks by name.
+ * check an id first.
  */
 const NOT_EXACT_YET: Readonly<Record<string, readonly string[]>> = {
   "packages/daemon/src/agent-explain.ts": ["target"],
   "packages/daemon/src/terminal/attachments/grouped-tmux.ts": [
+    "=viewSessionName",
     "`${viewSessionName}:`",
     "args.viewSessionName",
+    "current",
     "exactViewTarget",
     "target",
     "viewSessionName",
@@ -93,8 +119,34 @@ const NOT_EXACT_YET: Readonly<Record<string, readonly string[]>> = {
     "viewGuard!.target",
     "viewGuard.target",
   ],
-  "packages/daemon/src/terminal/mirror/session-channel.ts": ["this.opts.session"],
 };
+
+/** The bridge's functions that make the target themselves: they take the plain name. */
+const TAKES_NAME =
+  /^(?:exactName|exactTarget|exactTargetAsync|sessionTarget|getSessionState|attachSession|hasSession|getSessionCwd|killSession|setSessionEnvironment|getSessionVariable|setSessionVariable|startSessionMonitor|stopSessionMonitor|listPanes)$/u;
+
+/** Calls that give one of those a target made by hand, which then gets its `=` twice. */
+export function targetsMadeTwice(fileName: string, source: string): string[] {
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : callee.getText();
+      if (TAKES_NAME.test(name))
+        for (const arg of node.arguments) {
+          const text = ts.isTemplateExpression(arg)
+            ? arg.head.text
+            : ts.isStringLiteralLike(arg)
+              ? arg.text
+              : "";
+          if (text.startsWith("=")) found.push(node.getText().replace(/\s+/gu, " "));
+        }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true));
+  return found;
+}
 
 function isExact(node: ts.Expression): boolean {
   if (ts.isIdentifier(node) && isExactConstant(node)) return true;
@@ -208,11 +260,67 @@ describe("tmux targets name one session exactly", () => {
       expect(seen(exact), exact).toEqual([]);
   });
 
+  it("sees a target that would get its `=` twice", () => {
+    const seen = (source: string) => targetsMadeTwice("x.ts", source);
+    for (const call of ["hasSession(`=${name}`)", "bridge.killSession(`=${name}:`)"])
+      expect(seen(call), call).toEqual([call]);
+    expect(seen("exactTarget(run, `=${name}`)")).toHaveLength(1);
+    expect(seen('hasSession("=twin")')).toHaveLength(1);
+    expect(seen('hasSession(name); setSessionVariable(name, "@x", value)')).toEqual([]);
+  });
+
+  it("has a type that refuses a finished target where a name belongs", () => {
+    const path = join(REPO, "packages/tmux-bridge/src/__type-check__.ts");
+    const head = [
+      'import { hasSession, killSession } from "./sessions.ts";',
+      'import { exactName, exactTarget } from "./session-target.ts";',
+      "declare const name: string;",
+    ];
+    const refused = [
+      "exactName(exactName(name));",
+      'exactTarget(() => "", exactName(name));',
+      "hasSession(exactName(name));",
+      "killSession(exactName(name));",
+    ];
+    const allowed = ['exactTarget(() => "", name);', "hasSession(name);", 'killSession("twin");'];
+    const options: ts.CompilerOptions = {
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      allowImportingTsExtensions: true,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      types: ["node"],
+      typeRoots: [join(REPO, "node_modules/@types")],
+    };
+    const host = ts.createCompilerHost(options);
+    const [exists, read, parse] = [host.fileExists, host.readFile, host.getSourceFile];
+    const text = [...head, ...refused, ...allowed].join("\n");
+    host.fileExists = (file) => file === path || exists(file);
+    host.readFile = (file) => (file === path ? text : read(file));
+    host.getSourceFile = (file, version, ...rest) =>
+      file === path
+        ? ts.createSourceFile(file, text, version, true)
+        : parse(file, version, ...rest);
+    const program = ts.createProgram([path], options, host);
+    const source = program.getSourceFile(path)!;
+    const wrong = program
+      .getSemanticDiagnostics(source)
+      .map(({ start }) => text.split("\n")[source.getLineAndCharacterOfPosition(start!).line]);
+    expect(wrong).toEqual(refused);
+  }, 60_000);
+
   it("holds for every call in the product", async () => {
     const roots = ["packages", "bin", "src"].map((root) => join(REPO, root));
     const found: Record<string, string[]> = {};
+    const twice: string[] = [];
     for (const path of (await Promise.all(roots.map(sourceFiles))).flat()) {
-      const targets = inexactTargets(path, await readFile(path, "utf8"));
+      const source = await readFile(path, "utf8");
+      twice.push(
+        ...targetsMadeTwice(path, source).map((call) => `${relative(REPO, path)}: ${call}`),
+      );
+      const targets = inexactTargets(path, source);
       if (targets.length) found[relative(REPO, path)] = [...new Set(targets)].sort();
     }
     const known: Record<string, string[]> = {};
@@ -220,5 +328,6 @@ describe("tmux targets name one session exactly", () => {
       for (const [path, targets] of Object.entries(list))
         known[path] = [...(known[path] ?? []), ...targets].sort();
     expect(found).toEqual(known);
+    expect(twice).toEqual([]);
   }, 60_000);
 });

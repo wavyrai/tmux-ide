@@ -254,23 +254,20 @@ fn one_tab_moves_about_one_step(cx: &mut TestAppContext) {
 fn about_does_not_open_over_the_new_session_dialog(cx: &mut TestAppContext) {
     let (sender, _receiver) = mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
-    let request = view.update(cx, |v, _| {
+    view.update(cx, |v, _| {
         v.browser_state.request = v.browser_request;
-        v.browser_state.surface = browser::Surface::Home;
-        v.browser_state.home_phase = browser::HomePhase::Live;
-        v.browser_state.create_session = Some(browser::CreateSession {
-            phase: browser::CreatePhase::Idle,
-            error: None,
-            revision: 0,
-        });
-        v.browser_request
+        v.browser_state.fleet = Some(crate::tmux_snapshot::session_edit::fleet_for_test());
     });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, cx| view.update(cx, |v, cx| v.open_new_session(request, window, cx)));
-    assert!(view.read_with(cx, |v, _| v.new_session.is_some()));
+    cx.update(|window, cx| {
+        let place = crate::tmux_snapshot::session_edit::Place::Sidebar;
+        view.update(cx, |v, cx| {
+            v.begin_session_rename("fleet-a", place, window, cx)
+        });
+    });
+    assert!(view.read_with(cx, |v, _| v.session_edit.is_some()));
     open(cx);
     view.read_with(cx, |v, _| {
         assert!(v.about.is_none());
-        assert!(v.new_session.is_some());
+        assert!(v.session_edit.is_some());
     });
 }

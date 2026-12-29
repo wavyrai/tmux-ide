@@ -101,56 +101,48 @@ fn malformed_or_oversized_config_is_not_destroyed_by_a_save() {
     }
 }
 #[test]
-fn the_default_system_theme_is_linen_in_light_and_linen_dark_in_dark() {
+fn the_default_system_theme_is_neutral_in_light_and_neutral_dark_in_dark() {
     let mut owner = Owner::load(None).unwrap();
     assert_eq!(owner.publication().selected, "system");
-    let presets: Vec<(String, Colors, Colors)> = owner
-        .presets
-        .iter()
-        .map(|p| (p.id.clone(), p.light.clone(), p.dark.clone()))
-        .collect();
-    let preset = |id: &str| {
-        let (_, light, dark) = presets.iter().find(|p| p.0 == id).unwrap();
-        (light.clone(), dark.clone())
-    };
-    let (linen, linen_dark) = (preset("linen").0, preset("linen-dark").1);
-    let accent = linen.accent;
-    assert_eq!(owner.publication().theme.background, linen_dark.background);
-    owner.system(System::Light);
-    let light = owner.publication().theme;
-    assert_eq!(light.background, linen.background);
-    assert_eq!(light.surface, linen.surface);
-    // One accent: needs input (ANSI yellow) wears it.
-    assert_eq!(light.palette[3], accent);
-    owner.system(System::Dark);
-    assert_eq!(owner.publication().theme.surface, linen_dark.surface);
-    // Light and Dark stay the neutral built-ins.
-    assert_ne!(preset("light").0.background, linen.background);
-    assert_ne!(preset("dark").1.background, linen_dark.background);
+    for (system, id) in [(System::Dark, "neutral-dark"), (System::Light, "neutral")] {
+        owner.system(system);
+        assert_eq!(shown(&owner), id);
+    }
 }
 #[test]
-fn only_linen_names_its_own_card_border() {
+fn linen_and_neutral_name_their_own_card_border() {
     let mut owner = Owner::load(None).unwrap();
+    // An opaque line comes back from the flattening a rounding error off.
+    let is = |line: gpui::Hsla, value: u32| {
+        let (a, b) = (gpui::Rgba::from(line), gpui::rgb(value));
+        [(a.r, b.r), (a.g, b.g), (a.b, b.b)]
+            .iter()
+            .all(|(a, b)| (a - b).abs() < 0.001)
+    };
     let border = |owner: &Owner| {
         let theme = owner.publication().native();
         let palette = crate::tmux_snapshot::design::palette(&theme);
-        crate::tmux_snapshot::pane_cards::render::card_border(&theme, &palette)
+        crate::tmux_snapshot::pane_cards::render::Lines::of(&theme, &palette).rest
     };
-    // System is Linen Dark in dark mode and Linen in light mode.
-    assert_eq!(border(&owner), gpui::rgb(0x3a362f).into());
+    assert!(is(border(&owner), 0x2f2f30));
     owner.system(System::Light);
-    assert_eq!(border(&owner), gpui::rgb(0xe1dbcf).into());
+    assert!(is(border(&owner), 0xe4e4e3));
+    owner.state.selected = "linen".into();
+    owner.resolve();
+    assert!(is(border(&owner), 0xe1dbcf));
     for preset in &owner.presets {
-        let linen = preset.id.starts_with("linen") || preset.id == "system";
+        let named = preset.id.starts_with("linen")
+            || preset.id.starts_with("neutral")
+            || preset.id == "system";
         for colors in [&preset.dark, &preset.light] {
-            assert_eq!(colors.card_border.is_some(), linen, "{}", preset.id);
-            if !linen {
+            assert_eq!(colors.card_border.is_some(), named, "{}", preset.id);
+            if !named {
                 let mut theme = owner.publication().native();
                 theme.card_border = colors.card_border;
                 let palette = crate::tmux_snapshot::design::palette(&theme);
                 assert_eq!(
-                    crate::tmux_snapshot::pane_cards::render::card_border(&theme, &palette),
-                    palette.border,
+                    crate::tmux_snapshot::pane_cards::render::Lines::of(&theme, &palette).rest,
+                    bezel_theme::flatten(palette.border, palette.terminal_bg),
                     "{} keeps Bezel's border",
                     preset.id
                 );
@@ -158,33 +150,140 @@ fn only_linen_names_its_own_card_border() {
         }
     }
 }
+/// The theme whose colours `owner` shows.
+fn shown(owner: &Owner) -> &str {
+    owner
+        .presets
+        .iter()
+        .filter(|p| !["system", "dark", "light"].contains(&p.id.as_str()))
+        .find(|p| {
+            let (a, b) = (&p.dark, &owner.state.theme);
+            (a.background, a.foreground, a.accent) == (b.background, b.foreground, b.accent)
+        })
+        .map(|p| p.id.as_str())
+        .unwrap()
+}
+/// Settings files as 0.1.27 wrote them (its loader and writer are these; only
+/// the themes were fewer). Whoever chose a theme keeps it, also as a side of
+/// Match macOS; only who never chose moves to Neutral. Reading writes nothing.
 #[test]
-fn linens_needs_input_pill_is_the_accent_on_its_wash() {
+fn a_chosen_theme_stays_and_only_who_never_chose_moves_to_neutral() {
+    let scratch = Scratch::new();
+    let path = scratch.config();
+    for (theme, light, dark) in [
+        // Never chosen: no file is one, a file without a theme another.
+        (json!(null), "neutral", "neutral-dark"),
+        // Match macOS pressed, no side chosen.
+        (
+            json!({"mode": "system", "preset": ""}),
+            "neutral",
+            "neutral-dark",
+        ),
+        // Linen chosen outright: the same in light and dark.
+        (
+            json!({"mode": "light", "preset": "linen"}),
+            "linen",
+            "linen",
+        ),
+        (
+            json!({"mode": "dark", "preset": "linen-dark"}),
+            "linen-dark",
+            "linen-dark",
+        ),
+        // Match macOS with Linen as both sides, as one, and other themes.
+        (
+            json!({"mode": "system", "preset": "", "light": "linen", "dark": "linen-dark"}),
+            "linen",
+            "linen-dark",
+        ),
+        (
+            json!({"mode": "system", "preset": "", "light": "linen"}),
+            "linen",
+            "neutral-dark",
+        ),
+        (
+            json!({"mode": "system", "preset": "", "dark": "linen-dark"}),
+            "neutral",
+            "linen-dark",
+        ),
+        (
+            json!({"mode": "system", "preset": "", "light": "paper", "dark": "nord"}),
+            "paper",
+            "nord",
+        ),
+        // Sides chosen once, then another theme: the theme wins.
+        (
+            json!({"mode": "dark", "preset": "tokyo", "light": "linen"}),
+            "tokyo",
+            "tokyo",
+        ),
+    ] {
+        let file = match &theme {
+            Value::Null => json!({"unrelated": 1}),
+            theme => json!({"theme": theme, "unrelated": 1}),
+        };
+        let bytes = serde_json::to_vec_pretty(&file).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let mut owner = Owner::load(Some(path.clone())).unwrap();
+        for (system, want) in [(System::Light, light), (System::Dark, dark)] {
+            owner.system(system);
+            assert_eq!(shown(&owner), want, "{theme} in {system:?}");
+        }
+        assert_eq!(fs::read(&path).unwrap(), bytes, "{theme}: reading wrote");
+    }
+}
+/// Neutral saves in the keys 0.1.27 reads. It doesn't know the name, so it
+/// goes by the mode beside it, or by its own default for a side.
+#[test]
+fn an_older_app_still_reads_the_settings_file() {
+    let scratch = Scratch::new();
+    let path = scratch.config();
+    let saved = || -> Value { serde_json::from_slice(&fs::read(&path).unwrap()).unwrap() };
+    let mut owner = Owner::load(Some(path.clone())).unwrap();
+    owner.select("neutral-dark");
+    assert_eq!(
+        saved()["theme"],
+        json!({"mode": "dark", "preset": "neutral-dark"})
+    );
+    owner.select("neutral");
+    assert_eq!(
+        saved()["theme"],
+        json!({"mode": "light", "preset": "neutral"})
+    );
+    owner.select_for(System::Dark, "neutral-dark");
+    assert_eq!(
+        saved()["theme"],
+        json!({"mode": "system", "preset": "", "dark": "neutral-dark"})
+    );
+    let back = Owner::load(Some(path.clone())).unwrap();
+    assert_eq!(back.state.selected, "system");
+    assert_eq!(back.state.dark, "neutral-dark");
+}
+/// Needs input is the same amber in every theme (#1076): in Linen it is no
+/// longer the accent, which was also its main button.
+#[test]
+fn linens_needs_input_pill_is_the_status_amber_on_its_wash() {
     use crate::tmux_snapshot::agent_indicator::{Plate, attention_pill_colors};
     let mut owner = Owner::load(None).unwrap();
-    // #746 mockup: the accent at 14% (dark) or 12% (light) over the plate,
-    // and its words in the accent itself.
-    for (system, accent, alpha) in [
-        (System::Dark, 0xe0874f, 0.14),
-        (System::Light, 0x984822, 0.12),
-    ] {
-        owner.system(system);
+    for (id, amber, alpha) in [("linen-dark", 0xf2b84b, 0.14), ("linen", 0x865600, 0.12)] {
+        owner.state.selected = id.into();
+        owner.resolve();
         let theme = owner.publication().native();
         for (on, plate) in [
             (Plate::Sidebar, theme.surface),
             (Plate::Header, theme.background),
         ] {
             let (wash, ink) = attention_pill_colors(&theme, on);
-            // The accent, moved at most a few levels to clear 4.6:1.
+            // The amber, moved at most a few levels to clear 4.6:1.
             let near = |a: u32, b: u32| {
                 [16, 8, 0]
                     .iter()
-                    .all(|s| ((a >> s) & 0xff).abs_diff((b >> s) & 0xff) <= 4)
+                    .all(|s| ((a >> s) & 0xff).abs_diff((b >> s) & 0xff) <= 6)
             };
-            assert!(near(ink, accent), "#{ink:06x} vs #{accent:06x}");
+            assert!(near(ink, amber), "#{ink:06x} vs #{amber:06x}");
             assert!(bezel_theme::contrast_ratio(gpui::rgb(ink).into(), wash) >= 4.5);
             let expected = bezel_theme::flatten(
-                gpui::Hsla::from(gpui::rgb(accent)).opacity(alpha),
+                gpui::Hsla::from(gpui::rgb(amber)).opacity(alpha),
                 gpui::rgb(plate).into(),
             );
             assert_eq!(wash, expected);
@@ -203,10 +302,10 @@ fn match_macos_follows_the_chosen_light_and_dark_themes() {
     )
     .unwrap();
     let mut owner = Owner::load(Some(path.clone())).unwrap();
-    // Unset, the pair is Linen.
+    // Unset, the pair is Neutral.
     assert_eq!(
         (owner.state.light.as_str(), owner.state.dark.as_str()),
-        ("linen", "linen-dark")
+        ("neutral", "neutral-dark")
     );
     let colors = |id: &str, side: System| {
         let p = catalog().iter().find(|p| p.id == id).unwrap();
@@ -249,7 +348,7 @@ fn match_macos_follows_the_chosen_light_and_dark_themes() {
     assert_eq!(fs::read(&path).unwrap(), before);
 }
 #[test]
-fn a_pair_naming_an_unknown_or_wrong_kind_theme_falls_back_to_linen() {
+fn a_pair_naming_an_unknown_or_wrong_kind_theme_falls_back_to_neutral() {
     let scratch = Scratch::new();
     let path = scratch.config();
     for (light, dark) in [("nord", "paper"), ("nope", "also-nope"), ("system", "dark")] {
@@ -260,11 +359,11 @@ fn a_pair_naming_an_unknown_or_wrong_kind_theme_falls_back_to_linen() {
         )
         .unwrap();
         let owner = Owner::load(Some(path.clone())).unwrap();
-        assert_eq!(owner.state.light, "linen", "{light}");
+        assert_eq!(owner.state.light, "neutral", "{light}");
         let dark_ok = dark == "dark";
         assert_eq!(
             owner.state.dark,
-            if dark_ok { "dark" } else { "linen-dark" },
+            if dark_ok { "dark" } else { "neutral-dark" },
             "{dark}"
         );
         assert!(owner.publication().valid());

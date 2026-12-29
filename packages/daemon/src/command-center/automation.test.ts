@@ -5,9 +5,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { AutomationOperationIntent } from "@tmux-ide/contracts";
 import { mountAutomationRoutes } from "./automation.ts";
 import { InteractionEvidenceAuthority } from "../lib/interaction-evidence-authority.ts";
-import { AutomationOperationRegistry } from "../lib/automation-operation-registry.ts";
+import {
+  AUTOMATION_PANE_GUARANTEE,
+  AutomationOperationRegistry,
+} from "../lib/automation-operation-registry.ts";
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import type { TmuxServerOwners } from "../lib/tmux-server-owners.ts";
+import { SessionRuntimeIntentError } from "../terminal/session-runtime/semantic-mutation-executor.ts";
 import { PANE_SOURCE_CREDENTIAL_HEADER } from "../lib/pane-source-credentials.ts";
 const base = "/api/v1/automation";
 function fixture(options: { capacity?: number; retentionMs?: number } = {}) {
@@ -126,11 +130,18 @@ function fixture(options: { capacity?: number; retentionMs?: number } = {}) {
   } as unknown as TmuxServerOwners<NativeTmuxServerOwner>;
   const app = new Hono();
   mountAutomationRoutes(app, { ownerToken: "owner", owners, operations });
-  const request = (path: string, body?: unknown, token = "owner", credential?: string) =>
+  const request = (
+    path: string,
+    body?: unknown,
+    token = "owner",
+    credential?: string,
+    headers: Record<string, string> = {},
+  ) =>
     app.request(base + path, {
       method: body === undefined ? "GET" : "POST",
       headers: {
         Authorization: `Bearer ${token}`,
+        ...headers,
         ...(credential ? { [PANE_SOURCE_CREDENTIAL_HEADER]: credential } : {}),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -356,7 +367,7 @@ describe("daemon automation routes", () => {
   });
   it("bounds request bytes/input and reservation count before effects", async () => {
     const f = fixture({ capacity: 1 });
-    await f.reserve();
+    for (let i = 0; i < AUTOMATION_PANE_GUARANTEE; i += 1) await f.reserve();
     expect((await f.request("/reserve", { version: 1, intent: f.intent })).status).toBe(429);
     expect(
       (await f.request("/reserve", { version: 1, intent: { ...f.intent, text: "é".repeat(9000) } }))
@@ -364,6 +375,55 @@ describe("daemon automation routes", () => {
     ).toBe(400);
     expect((await f.request("/reserve", { padding: "x".repeat(128 * 1024) })).status).toBe(400);
     expect(f.records[0]!.submit).not.toHaveBeenCalled();
+  });
+});
+
+describe("a send that is refused as busy or has no known outcome", () => {
+  const errors = { "X-Tmux-Ide-Automation-Errors": "2" };
+  const failing = async (outcome: "busy" | "unknown" | "rejected") => {
+    const f = fixture();
+    const { submit } = f.records[0]!;
+    submit.mockRejectedValueOnce(new SessionRuntimeIntentError(outcome, "private detail"));
+    const handle = await f.reserve();
+    const execute = async (headers: Record<string, string> = errors) => {
+      const response = await f.request(
+        "/execute",
+        { version: 1, handle, intent: f.intent },
+        "owner",
+        undefined,
+        headers,
+      );
+      return [response.status, await response.json()];
+    };
+    const status = async () =>
+      (await (await f.request(`/operations/${handle.generation}/${handle.operationId}`)).json())
+        .status;
+    return { submit, execute, status };
+  };
+
+  it("lets the same handle send after busy", async () => {
+    const f = await failing("busy");
+    expect(await f.execute()).toEqual([429, { error: { code: "busy" } }]);
+    expect(await f.status()).toBe("reserved");
+    expect(await f.execute()).toMatchObject([200, { result: { kind: "send" } }]);
+    expect(f.submit).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers a repeated unknown send the same, without sending", async () => {
+    const f = await failing("unknown");
+    for (let i = 0; i < 2; i += 1)
+      expect(await f.execute()).toEqual([409, { error: { code: "outcome-unknown" } }]);
+    expect(await f.status()).toBe("outcome-unknown");
+    expect(f.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the code that released clients know for clients that don't ask", async () => {
+    const old = [409, { error: { code: "operation-unavailable" } }];
+    expect(await (await failing("unknown")).execute({})).toEqual(old);
+    const busy = await failing("busy");
+    expect(await busy.execute({})).toEqual(old);
+    expect(await busy.execute({})).toMatchObject([200, {}]);
+    expect(await (await failing("rejected")).execute()).toEqual(old);
   });
 });
 

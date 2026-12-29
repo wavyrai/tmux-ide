@@ -2,6 +2,7 @@
 //! pure decisions the view makes from it (#895 owner decisions, 30 Nov 2026).
 //! Nothing here knows GPUI beyond `Pixels`, so tests read it without a window.
 use gpui::Pixels;
+use herdr_client::tmux_daemon::SavingProblem;
 use std::time::Duration;
 
 /// Below this pane width the agent, machine and login row folds into one
@@ -36,6 +37,8 @@ pub(crate) struct ViewModel {
     /// The agent's current mode, when it advertises modes.
     pub mode: Option<String>,
     pub link: Link,
+    /// Why the chat's history can't be saved now; `None` while it is saved.
+    pub unsaved: Option<SavingProblem>,
     pub turn: Turn,
     pub items: Vec<Item>,
     pub permission: Option<Permission>,
@@ -123,6 +126,8 @@ pub(crate) enum Gone {
     UnknownChat,
     /// The machine follows too many chats for this window already.
     TooMany,
+    /// The machine refused it for a reason this app does not know.
+    Refused,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,7 +262,8 @@ pub(crate) struct Permission {
     pub body: String,
     /// A dimmed line under the body: where it runs.
     pub context: Option<String>,
-    /// What "Always allow" covers ("npm test"), when the agent offers it.
+    /// The lasting answer in the agent's own words ("Yes, and don't ask again
+    /// for npm commands"), when it offers one.
     pub always: Option<String>,
     /// The agent's other options, for More.
     pub more: Vec<PermissionOption>,
@@ -269,6 +275,8 @@ pub(crate) struct Permission {
 pub(crate) struct PermissionOption {
     pub id: String,
     pub label: String,
+    /// It allows for good, which the menu says after the label.
+    pub lasting: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -348,6 +356,33 @@ impl ViewModel {
         matches!(self.link, Link::Away { .. })
     }
 
+    /// Whether the line about an unsaved history shows, and why. While the
+    /// machine is away its last word on this may be old, so there is no line.
+    pub(crate) fn unsaved_now(&self) -> Option<SavingProblem> {
+        self.unsaved.filter(|_| !self.away())
+    }
+
+    /// What that line says after its first words: why, and what the person
+    /// can do. Nothing for a reason nobody can name.
+    pub(crate) fn unsaved_reason(&self) -> Option<String> {
+        let on = match self.machine.local {
+            true => String::new(),
+            false => format!(" on {}", self.machine.name),
+        };
+        Some(match self.unsaved_now()? {
+            SavingProblem::DiskFull => {
+                format!("The disk{on} is full. Free some space and saving continues by itself.")
+            }
+            SavingProblem::NotAllowed => {
+                format!("tmux-ide isn't allowed to write to its folder{on}.")
+            }
+            SavingProblem::FolderGone => {
+                format!("Its folder{on} is gone and can't be made again.")
+            }
+            SavingProblem::Other => return None,
+        })
+    }
+
     /// Whether a message or a Stop can go out now: the link is up. While
     /// it connects, is away, or the chat was refused, nothing is sent.
     pub(crate) fn can_send(&self) -> bool {
@@ -393,6 +428,12 @@ impl ViewModel {
             }
             Link::Gone(Gone::TooMany) => {
                 return "Too many chats are open on this machine to follow this one.".into();
+            }
+            Link::Gone(Gone::Refused) => {
+                return format!(
+                    "{} doesn't let this app follow this chat.",
+                    self.machine.name
+                );
             }
             Link::Live | Link::Opening | Link::Away { .. } => {}
         }

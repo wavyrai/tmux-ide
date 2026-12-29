@@ -50,8 +50,8 @@ for (const packaged of [false, true])
       const publications = [];
       let stderr = "",
         buffer = "";
-      const wait = async (predicate) => {
-        const end = Date.now() + 4000;
+      const wait = async (predicate, limit = 4000) => {
+        const end = Date.now() + limit;
         while (true) {
           if (fatal) throw fatal;
           if (predicate()) return;
@@ -127,6 +127,10 @@ for (const packaged of [false, true])
             fatal ??= error;
           }
         });
+        // Starting Node, and tsx for the source run, is not the helper's answer: on
+        // a busy runner it took the whole limit. The limit starts once the helper
+        // asks the daemon who it is; a helper that never does fails the test's own.
+        await wait(() => requests.length > 0, Infinity);
         await wait(() => publications.some((p) => /incompatible/i.test(p.status)));
         assert.match(publications.at(-1).status, /incompatible/i);
         assert.equal(publications.at(-1).inputReady, false);

@@ -6,6 +6,7 @@ import {
   type ExecFileSyncOptions,
 } from "node:child_process";
 import { TmuxError } from "./errors.ts";
+import { tmuxArguments } from "./literal-argument.ts";
 
 const DEBUG = process.env.TMUX_IDE_DEBUG === "1";
 
@@ -92,6 +93,40 @@ export function runTmux(args: string[], options: ExecFileSyncOptions = {}): stri
   );
 }
 
+/** tmux refuses a message of 16 KB; this leaves room for what it adds. */
+const JOINED_BYTES = 8_000;
+
+/**
+ * Run commands that only set something, many in one tmux call: a call of its
+ * own takes about 20 ms each. After a failure tmux drops the rest of a call, so
+ * then they run one by one, and the one that fails throws as it always did.
+ * Only for commands that may run twice.
+ */
+export function runTmuxJoined(commands: readonly string[][], options?: ExecFileSyncOptions): void {
+  const calls: string[][][] = [];
+  let bytes = Infinity;
+  for (const command of commands) {
+    const size = command.reduce((sum, arg) => sum + Buffer.byteLength(arg) + 1, 2);
+    if (bytes + size > JOINED_BYTES) {
+      calls.push([]);
+      bytes = 0;
+    }
+    calls.at(-1)!.push(command);
+    bytes += size;
+  }
+  for (const call of calls) {
+    try {
+      runTmux(
+        call.flatMap((command, index) => (index ? [";", ...command] : command)),
+        options,
+      );
+    } catch (error) {
+      if (call.length === 1) throw error;
+      for (const command of call) runTmux(command, options);
+    }
+  }
+}
+
 /**
  * A tmux client may implicitly create the server. Keep the caller's ordinary
  * execution context, but never let a headless parent's color opt-out become
@@ -126,7 +161,7 @@ export function runTmuxBinary(
   };
 
   try {
-    return _executor(executable, args, execOptions);
+    return _executor(executable, tmuxArguments(args), execOptions);
   } catch (error) {
     throw classifyTmuxError(error);
   }
@@ -149,7 +184,7 @@ export function runTmuxBinaryAsync(
   return new Promise<string>((resolve, reject) => {
     execFile(
       executable,
-      args,
+      tmuxArguments(args),
       {
         windowsHide: true,
         ...options,

@@ -682,13 +682,15 @@ describe("one fleet observer per registered server (#979)", () => {
   it("emits a fleet-catalog change and agents.changed for a second server", async () => {
     let secondSessions: FakeSession[] = [{ sessionName: "same", liveSessionId: liveId("b") }];
     let agentState = "idle:1";
-    const facts = () =>
-      secondSessions
+    let slow = false;
+    const facts = () => {
+      if (slow) throw Object.assign(new Error("ETIMEDOUT"), { code: "ETIMEDOUT" });
+      return secondSessions
         .map((session) =>
           [
             session.sessionName,
             "0",
-            "41",
+            String(process.pid),
             "$0",
             "100",
             "@1",
@@ -702,6 +704,7 @@ describe("one fleet observer per registered server (#979)", () => {
           ].join("\t"),
         )
         .join("\n");
+    };
     const servers = () => [online(DEFAULT, "Default"), online(SECOND, "Second")];
     _setFleetFactsReadersForTests({
       readSessions: async () => ({ sessions: [], adopted: [] }),
@@ -750,6 +753,12 @@ describe("one fleet observer per registered server (#979)", () => {
     // No catalog read for an agent flip on a socket that also gets agents.
     await wait(30);
     expect(ofType(socket, "fleet.catalog")).toHaveLength(0);
+    // A slow server has not lost its sessions (#1085).
+    socket.sent.length = 0;
+    slow = true;
+    await _pollServerFleetObserversForTests();
+    await settle(20);
+    expect(ofType(socket, "resource.changed")).toHaveLength(0);
     socket.disconnect();
   });
 
