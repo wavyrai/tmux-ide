@@ -1864,8 +1864,10 @@ function code(error) {
 }
 function trusted(path2, directory2) {
   const value = lstatSync8(path2);
-  if ((directory2 ? !value.isDirectory() : !value.isFile()) || value.uid !== process.getuid?.() || (value.mode & 511) !== (directory2 ? 448 : 384) || !directory2 && value.nlink !== 1)
+  if ((directory2 ? !value.isDirectory() : !value.isFile()) || value.uid !== process.getuid?.() || (value.mode & 511) !== (directory2 ? 448 : 384) || !directory2 && value.nlink > 1)
     throw new Error("unsafe private operation lock");
+  if (!directory2 && value.nlink === 0)
+    throw Object.assign(new Error("private operation lock is gone"), { code: "ENOENT" });
   return value;
 }
 function readOwner(path2) {
