@@ -41,6 +41,8 @@ describe("the parser joins characters as tmux does (#1157)", () => {
     ],
     // The cursor stays inside 漢, so `a` takes its second half and 漢 goes.
     ["half of a wide character at the edge", ["\u001b[?7l\u001b[11G漢漢a"], "a/1 @12"],
+    // One cell is left in the row, so 漢 goes to the next one.
+    ["chinese with one cell left", [`${"a".repeat(11)}漢`], `${"a/1 ".repeat(11)}@2`],
     ["a skin tone", ["👍", "🏽"], "👍🏽/2 @2"],
     ["a skin tone that comes first", ["🏽👍"], "🏽👍/2 @2"],
     ["a tone does not join a letter", ["a🏽"], "a/1 🏽/2 @3"],
@@ -116,6 +118,26 @@ describe("the parser joins characters as tmux does (#1157)", () => {
         .getChars(),
     );
     expect(cells).toEqual(texts);
+    terminal.dispose();
+  });
+
+  // Such a cell keeps its two columns but has no text, so its row looked empty.
+  it.each([
+    ["after a full row", "x".repeat(39)],
+    ["after a wide character", `${"x".repeat(37)}漢`],
+  ])("a pane gets narrower with a cell of exactly 32 bytes %s", async (_name, before) => {
+    const terminal = new Terminal({
+      ...{ cols: 40, rows: 8, allowProposedApi: true, tmuxCellWidths: GUESSED_CELL_WIDTHS },
+    } as ConstructorParameters<typeof Terminal>[0]);
+    const text = `${before}${"👩\u200d".repeat(4)}👩\r\nsecond\r\n`;
+    await new Promise<void>((done) => terminal.write(text, done));
+    terminal.resize(39, 8);
+    const buffer = terminal.buffer.active;
+    const rows = [0, 1, 2].map((y) => buffer.getLine(y)!.translateToString(true).trimEnd());
+    expect(rows).toEqual([before, "", "second"]);
+    expect(buffer.getLine(1)!.isWrapped).toBe(true);
+    expect(buffer.getLine(1)!.getCell(0)!.getWidth()).toBe(2);
+    expect(buffer.cursorY).toBe(3);
     terminal.dispose();
   });
 

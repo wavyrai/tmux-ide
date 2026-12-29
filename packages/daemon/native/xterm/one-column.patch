@@ -1297,7 +1297,7 @@ index 81ab156..8c1a16f 100644
              this.ydisp++;
            }
 diff --git a/src/common/buffer/BufferLine.ts b/src/common/buffer/BufferLine.ts
-index ee3481a..7384e8c 100644
+index ee3481a..3d56119 100644
 --- a/src/common/buffer/BufferLine.ts
 +++ b/src/common/buffer/BufferLine.ts
 @@ -43,6 +43,30 @@ let $startIndex = 0;
@@ -1455,7 +1455,7 @@ index ee3481a..7384e8c 100644
    }
  
    /** create a new clone */
-@@ -455,6 +509,7 @@ export class BufferLine implements IBufferLine {
+@@ -455,12 +509,16 @@ export class BufferLine implements IBufferLine {
        newLine._extendedAttrs[el] = this._extendedAttrs[el];
      }
      newLine.isWrapped = this.isWrapped;
@@ -1463,7 +1463,17 @@ index ee3481a..7384e8c 100644
      return newLine;
    }
  
-@@ -477,6 +532,8 @@ export class BufferLine implements IBufferLine {
+   public getTrimmedLength(): number {
++    // A wide cell counts without text too: tmux drops the text of a 32-byte
++    // cell and keeps its two columns, and reflow relies on them.
++    const used = Content.HAS_CONTENT_MASK | (2 << Content.WIDTH_SHIFT);
+     for (let i = this.length - 1; i >= 0; --i) {
+-      if ((this._data[i * CELL_SIZE + Cell.CONTENT] & Content.HAS_CONTENT_MASK)) {
++      if (this._data[i * CELL_SIZE + Cell.CONTENT] & used) {
+         return i + (this._data[i * CELL_SIZE + Cell.CONTENT] >> Content.WIDTH_SHIFT);
+       }
+     }
+@@ -477,6 +535,8 @@ export class BufferLine implements IBufferLine {
    }
  
    public copyCellsFrom(src: BufferLine, srcCol: number, destCol: number, length: number, applyInReverse: boolean): void {

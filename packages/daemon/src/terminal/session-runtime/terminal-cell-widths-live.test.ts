@@ -51,6 +51,7 @@ const SAMPLES: Record<string, string> = {
   "too many joined": "👩‍👩‍👩‍👩‍👩‍👩",
   "too long with tones": "👩🏽‍👩🏽‍👩🏽‍👩🏽",
   "selector in the last column": `\u001b[${COLS}G⚠️`,
+  "chinese with one cell left": `${"a".repeat(COLS - 1)}漢`,
   "wide in the last column": `\u001b[${COLS}G👩‍💻`,
   "selector one before the last": `\u001b[${COLS - 1}G⚠️`,
 };
