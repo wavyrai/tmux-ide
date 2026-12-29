@@ -204,7 +204,7 @@ fn a_running_check_of_the_installation_is_published() {
 }
 /// A stopped Home that offers setup of the tool in `home`.
 fn offered(home: &tempfile::TempDir) -> (Local, mpsc::Receiver<Incoming>) {
-    let (mut local, events) = super::super::reconnect::tests::fixture();
+    let (mut local, events) = reconnect::tests::fixture();
     local.active = None;
     local.state.selected_session = None;
     local.state.selected_pane = None;
@@ -226,7 +226,7 @@ fn offered(home: &tempfile::TempDir) -> (Local, mpsc::Receiver<Incoming>) {
 }
 /// What the last publication says of setup; there must be one.
 fn phase(events: &mpsc::Receiver<Incoming>) -> Option<Phase> {
-    super::super::reconnect::tests::last_catalog(events)
+    reconnect::tests::last_catalog(events)
         .local_setup
         .map(|setup| setup.phase)
 }
