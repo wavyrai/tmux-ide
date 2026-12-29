@@ -5,17 +5,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { DAEMON_WIRE_PROTOCOL_VERSION } from "@tmux-ide/contracts";
 import { attachWebSockets } from "../daemon-embed.ts";
-import { shutdownPtyBridges } from "../../server/ws-route.ts";
 
 /**
- * The legacy `/ws/events` and `/ws/pty/:id` upgrades: a browser connects only
- * from the daemon's own origin, and every caller presents a credential.
+ * The legacy `/ws/events` upgrade: a browser connects only from the daemon's own origin, and every caller presents a credential.
  * Loopback alone admits nobody.
  */
 
 const BYPASS = "local-bypass-credential-0123456789";
 const REMOTE = "remote-access-credential-0123456789";
-const ROUTES = ["/ws/events", "/ws/pty/legacy-auth-test"] as const;
+const ROUTES = ["/ws/events"] as const;
 
 type Outcome = "open" | "refused-by-policy" | `http-${number}`;
 
@@ -27,7 +25,6 @@ interface Harness {
 const open: Harness[] = [];
 
 afterEach(async () => {
-  shutdownPtyBridges();
   await Promise.all(open.splice(0).map((harness) => harness.close()));
 });
 

@@ -121,7 +121,6 @@ import {
   readPortProcessFactsAsync,
 } from "./daemon-session-monitor.ts";
 import { DaemonShutdownError, DaemonStartupError } from "./errors.ts";
-import { handlePtyWebSocket, shutdownPtyBridges } from "../server/ws-route.ts";
 import {
   broadcastInteractionReceipt,
   broadcastResourceChanged,
@@ -503,7 +502,7 @@ function canonicalDaemonPort(): number | null {
 }
 
 /**
- * The gate for the legacy `/ws/events` and `/ws/pty/:id` upgrades.
+ * The gate for the legacy `/ws/events` upgrade.
  *
  * A browser may connect only from the daemon's own served origin; any other
  * page is refused before the upgrade. Every caller, browser or not, must
@@ -581,7 +580,6 @@ export function attachWebSockets(
     const { push } = eventsSocket(req);
     if (push.length > 0) headers.push(`${DAEMON_EVENTS_PUSH_HEADER}: ${push.join(",")}`);
   });
-  const ptyWss = new WebSocketServer({ noServer: true });
   const clients = new Set<WebSocket>();
 
   const track = (ws: WebSocket): void => {
@@ -630,22 +628,6 @@ export function attachWebSockets(
       });
     },
   );
-  const stopPty = onUpgrade(
-    server,
-    "pty",
-    (pathname) => /^\/ws\/pty\/[^/]+$/u.test(pathname),
-    (req, socket, head, device) => {
-      if (!admitted(ptyWss, req, socket, head, device)) return;
-      const ptyMatch = (req.url ?? "/").split("?")[0]!.match(/^\/ws\/pty\/([^/]+)$/);
-      if (!ptyMatch) return;
-      const id = decodeURIComponent(ptyMatch[1]!);
-      ptyWss.handleUpgrade(req, socket, head, (ws) => {
-        track(ws);
-        handlePtyWebSocket(ws, id);
-      });
-    },
-  );
-
   return {
     closeClients: () => {
       for (const ws of clients) {
@@ -656,7 +638,6 @@ export function attachWebSockets(
     },
     closeServers: async () => {
       stopEvents();
-      stopPty();
       for (const ws of clients) {
         if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) {
           ws.terminate();
@@ -664,7 +645,7 @@ export function attachWebSockets(
       }
       const closeWss = (wss: WebSocketServer) =>
         Promise.race([new Promise<void>((resolve) => wss.close(() => resolve())), delay(100)]);
-      await Promise.all([closeWss(eventsWss), closeWss(ptyWss)]);
+      await closeWss(eventsWss);
     },
   };
 }
@@ -3023,7 +3004,6 @@ async function startEmbeddedDaemonGeneration(
               await capture("active-projects", () => stop.stop());
             }
             activeProjectStops.clear();
-            await capture("pty-bridges", () => shutdownPtyBridges());
             await capture("http-close-grace", () =>
               Promise.race([closePromise, delay(gracefulMs)]),
             );

@@ -45,22 +45,22 @@ describe("onUpgrade", () => {
   it("hands over the device where it may be, and null for everyone else", () => {
     const { server, devices, grant, ask } = setup();
     const chat = vi.fn();
-    const pty = vi.fn();
+    const port = vi.fn();
     onUpgrade(server, "chat", (path) => path === "/chat", chat);
-    const stop = onUpgrade(server, "pty", (path) => path === "/pty", pty);
+    const stop = onUpgrade(server, "port-forward", (path) => path === "/port", port);
 
     const open = ask("/chat?x=1", [AS_DEVICE]);
     expect(chat.mock.lastCall?.[3]).toBe(grant);
     ask("/chat", [["Authorization", "Bearer owner"]]);
     expect(chat.mock.lastCall?.[3]).toBeNull();
 
-    expect(ask("/pty", [AS_DEVICE]).end).toHaveBeenCalledWith(expect.stringContaining("403"));
-    expect(pty).not.toHaveBeenCalled();
-    ask("/pty");
-    expect(pty).toHaveBeenCalledOnce();
+    expect(ask("/port", [AS_DEVICE]).end).toHaveBeenCalledWith(expect.stringContaining("403"));
+    expect(port).not.toHaveBeenCalled();
+    ask("/port");
+    expect(port).toHaveBeenCalledOnce();
     stop();
-    ask("/pty");
-    expect(pty).toHaveBeenCalledOnce();
+    ask("/port");
+    expect(port).toHaveBeenCalledOnce();
 
     devices.setRights("phone", null);
     expect(open.destroy).toHaveBeenCalledOnce();
@@ -89,15 +89,15 @@ describe("onUpgrade", () => {
     const { server, ask } = setup();
     answerUnclaimedUpgrades(server);
     // Also for routes that come and go after it.
-    const stop = onUpgrade(server, "pty", (path) => path === "/pty", vi.fn());
+    const stop = onUpgrade(server, "port-forward", (path) => path === "/port", vi.fn());
     onUnservedUpgrade(server, (path) => path === "/gone", 410);
 
-    expect(ask("/pty").end).not.toHaveBeenCalled();
+    expect(ask("/port").end).not.toHaveBeenCalled();
     expect(ask("/gone").end.mock.calls).toEqual([[expect.stringContaining("410")]]);
     expect(ask("/none").end.mock.calls).toEqual([[expect.stringContaining("404")]]);
     expect(ask("/none", [AS_DEVICE]).end.mock.calls).toEqual([[expect.stringContaining("403")]]);
     stop();
-    expect(ask("/pty").end.mock.calls).toEqual([[expect.stringContaining("404")]]);
+    expect(ask("/port").end.mock.calls).toEqual([[expect.stringContaining("404")]]);
     expect(undeclaredUpgradeListeners(server)).toBe(0);
   });
 

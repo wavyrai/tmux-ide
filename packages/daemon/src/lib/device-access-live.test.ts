@@ -336,7 +336,6 @@ describe.skipIf(!executable).sequential("a paired device on the real daemon", ()
       protocol: PANE_STREAM_WEBSOCKET_SUBPROTOCOL,
     },
     chat: { path: CHAT_LANE_PATH, protocol: CHAT_LANE_SUBPROTOCOL },
-    pty: { path: "/ws/pty/none", protocol: null },
     "terminal-attachment": {
       path: TERMINAL_ATTACHMENT_REDEEM_PATH,
       protocol: TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL,
@@ -367,7 +366,7 @@ describe.skipIf(!executable).sequential("a paired device on the real daemon", ()
   });
 
   it("answers a socket path that no route serves", async () => {
-    for (const path of ["/ws/none", "/ws/pty/none/none"])
+    for (const path of ["/ws/none", "/ws/pty/none"])
       for (const [caller, status] of [
         [owner(), 404],
         [device("full"), 403],

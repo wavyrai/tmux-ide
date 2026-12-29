@@ -925,18 +925,6 @@ The API is then at `http://127.0.0.1:4000` on that computer, with the same token
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide server --allow-deprecated [--port N]">
-The deprecated loopback PTY server; use `--headless` instead. Each start
-writes a new token to `~/.tmux-ide/server-token` (mode 0600), and every
-`/ws/pty` upgrade must send it as `Authorization: Bearer <token>`.
-
-| Flag                 | Description                      |
-| -------------------- | -------------------------------- |
-| `--allow-deprecated` | Required: it starts only with it |
-| `--port N`           | The port to listen on            |
-
-</CommandEntry>
-
 ## Global flags
 
 | Flag              | Description                                                    |

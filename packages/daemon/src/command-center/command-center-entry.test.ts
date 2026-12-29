@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdtempSync,
@@ -14,7 +13,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getRequestListener } from "@hono/node-server";
-import { deprecatedServerArgv, deprecatedServerOptions } from "../server/deprecated-server-args.ts";
 import {
   COMMAND_CENTER_TOKEN_ENV,
   CommandCenterHostError,
@@ -290,38 +288,5 @@ describe("tmux-ide command-center access", () => {
       403,
     );
     expect((await mintToken(address.port, auth)).status).toBe(200);
-  });
-});
-
-describe("tmux-ide server arguments", () => {
-  it("starts the deprecated server only with the explicit flag", () => {
-    expect(deprecatedServerOptions({})).toEqual({ allowDeprecated: false });
-    expect(deprecatedServerOptions({ "allow-deprecated": false, port: "6071" })).toEqual({
-      allowDeprecated: false,
-      port: 6071,
-    });
-    expect(deprecatedServerOptions({ "allow-deprecated": true })).toEqual({
-      allowDeprecated: true,
-    });
-    expect(deprecatedServerArgv({})).toEqual([]);
-    expect(deprecatedServerArgv({ port: "6071" })).toEqual(["--port", "6071"]);
-    expect(deprecatedServerArgv({ "allow-deprecated": true, port: "6071" })).toEqual([
-      "--allow-deprecated",
-      "--port",
-      "6071",
-    ]);
-  });
-
-  it("exits 2 from standalone.ts without the flag and writes nothing", () => {
-    const home = tempDir();
-    const script = join(import.meta.dirname, "..", "server", "standalone.ts");
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", script], {
-      env: { ...process.env, TMUX_IDE_HOME: home },
-      encoding: "utf8",
-      timeout: 30_000,
-    });
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("starts only with --allow-deprecated");
-    expect(() => statSync(join(home, "server-token"))).toThrow();
   });
 });

@@ -15,7 +15,7 @@
 import { hasSession as hasSessionDefault } from "@tmux-ide/tmux-bridge";
 import { runProjectCommand } from "../../../lib/project-start.ts";
 import { activateProject as activateProjectDefault } from "../../../lib/active-projects.ts";
-import { assertValidCwd, TerminalCwdError } from "../../../server/pty-bridge.ts";
+import { assertValidCwd, TerminalCwdError } from "../../../lib/terminal-cwd.ts";
 import type { Stats } from "node:fs";
 import { ActionError, actionErrorFromCwdError } from "../errors.ts";
 import { type ActionInput, type ActionResult } from "../contract.ts";

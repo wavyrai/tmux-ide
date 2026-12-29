@@ -20,7 +20,7 @@
  *     Async because some adapters do real setup (e.g. NodePtyAdapter chmods
  *     node-pty's `spawn-helper` binary the first time, t3 does the same).
  *   - `spawnSync(input): PtyProcess` is a sibling for legacy synchronous
- *     callers (today: `PtyBridge.spawn` in `server/pty-bridge.ts`). It MUST
+ *     callers (today: the tmux attachment launcher). It MUST
  *     have the same observable semantics as `spawn` once any one-shot setup
  *     has been done. Adapters that genuinely need async work should throw
  *     `PtySpawnError` ("sync_unsupported") from `spawnSync` so the caller
@@ -233,7 +233,7 @@ export class PtySpawnError extends Error {
 /**
  * The adapter contract every PTY backend must satisfy. Async is the
  * canonical surface; `spawnSync` is provided for the synchronous callers
- * that exist today (PtyBridge / ws-route). New code should prefer `spawn`.
+ * that exist today (the tmux attachment launcher). New code should prefer `spawn`.
  */
 export interface PtyAdapter {
   /** Human-readable adapter id, surfaced in `PtySpawnError.adapter`. */

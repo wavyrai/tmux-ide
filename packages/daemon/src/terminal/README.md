@@ -8,10 +8,10 @@ a remote transport.
 
 ```
 +------------------+      +------------------------+      +-------------+
-| server/pty-bridge | ---> |   PtyAdapter (iface)    | ---> | node-pty    |
-|  (ring buffer,    |      |                         |      | (NodePty-   |
-|   replay, WS      |      |  spawn  spawnSync       |      |  Adapter)   |
-|   bridge)         |      |  PtyProcess primitives  |      +-------------+
+| attachments/      | ---> |   PtyAdapter (iface)    | ---> | node-pty    |
+|  (one tmux client |      |                         |      | (NodePty-   |
+|   per attached    |      |  spawn  spawnSync       |      |  Adapter)   |
+|   viewer)         |      |  PtyProcess primitives  |      +-------------+
 +------------------+      +-------------+-----------+
                                         |
                                         v
@@ -64,7 +64,7 @@ Anything that produces PTY-shaped bytes is fair game. Concrete examples
 we've considered:
 
 - A **remote PTY** adapter that proxies over WebSocket to a daemon
-  running on another host. Drops in here without touching `pty-bridge`.
+  running on another host. Drops in here without touching its callers.
 - A **mock SSH** adapter for integration tests that need a deterministic
   remote shell. Built on `MockPtyAdapter` semantics.
 - An **xterm replay** adapter that pipes a captured `.cast` file back
@@ -77,7 +77,7 @@ we register there.
 ## Constraints we honour
 
 - `spawn` is async; `spawnSync` exists for legacy callers (today:
-  `server/pty-bridge.ts`). Adapters that can't satisfy `spawnSync` throw
+  `attachments/pty-tmux-attachment-launcher.ts`). Adapters that can't satisfy `spawnSync` throw
   `PtySpawnError({ code: "sync_unsupported" })`.
 - Errors are typed (`PtySpawnError` with a discriminator) so the WS
   bridge can surface a structured error frame instead of grepping native
@@ -86,7 +86,6 @@ we register there.
   one terminal `onExit` event — subsequent `onExit(...)` subscribers
   receive an inert disposer.
 - No production code outside `NodePtyAdapter.ts` imports `node-pty`.
-  This is enforced by `pty-bridge.ts` consuming `PtyAdapter`.
 - Native PTY input reaches the terminal only through
   `PtyProcess.boundedInput`, a monotonic fail-closed primitive: it snapshots
   and accounts a fixed lifetime byte+frame budget before each opaque node-pty
