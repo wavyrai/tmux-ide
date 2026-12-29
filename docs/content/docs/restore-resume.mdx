@@ -51,6 +51,8 @@ it from that config instead of rebuilding it from the snapshot.
 Restore never clobbers work in progress:
 
 - An **already-live session** with the same name is skipped, never overwritten.
+  The exception is an empty session that your tmux config starts when restore starts the
+  server: see [When your tmux config starts a session](/docs/tmux-upgrade#when-your-tmux-config-starts-a-session).
 - Recorded pane **commands are not auto-run**. By default a rebuilt agent pane is
   a plain shell in the right directory with its title restored — you decide what
   to relaunch. Pass `--run-commands` to replay the recorded commands.

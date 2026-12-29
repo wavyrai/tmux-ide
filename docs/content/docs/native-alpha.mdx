@@ -220,7 +220,7 @@ Homebrew's or another stock tmux, and from 2.9.20 on one started by an older tmu
 See [What's new in 2.9.20](/docs/release-2-9-20).
 
 The default theme, System · follow macOS, shows Neutral in light mode and Neutral Dark in
-dark mode; up to 0.1.27 it showed Linen and Linen Dark. A theme you picked stays, also one
+dark mode; up to 0.1.28 it showed Linen and Linen Dark. A theme you picked stays, also one
 you picked for a side of Match macOS. Every other preset is in Commands → Appearance….
 Colour says what an agent is doing, in the same four colours in every theme: blue is
 working, amber needs input, green is done and red has failed. Buttons, outlines and your
@@ -261,7 +261,7 @@ whose agent waits. The app no longer bundles Node.js; the browser runs on its
 own engine. `tmux-ide open` now says when the browser it starts has no tmux-ide
 controls. See [What's new in 2.9.16](/docs/release-2-9-16).
 
-Pane gutters share the surrounding app background. Native browser
+Panes meet at a thin line. Native browser
 controls remain in the pane header while the app is in the background, disabled
 until input authority returns. The terminal toolbar no longer reappears
 because native control polling pauses.
@@ -349,10 +349,18 @@ takes that folder's name; from Home it starts in your home folder with a name
 such as `calm-falcon`. If the folder is gone, the session starts in your home
 folder and the app says so.
 
+For a session on another machine, choose that machine on Home and use the **New session** button
+there. This also starts the first session, when tmux isn't running on that machine yet. The
+**New session** button in Home's header and the **+** always start on this Mac.
+
 To give a session another name, right-click it on Home or in the sidebar and
 choose **Rename**. Type the name where the old one stands and press Return. A
 `.` and a `:` become a `-` as you type. A name can't have `$`, `\` or `"` in it, or start with `-`, `=`, `@`,
 `%` or `~`.
+
+You can also rename a session that is open in another window or on another device; it
+reconnects there under the new name. With a daemon of 2.9.36 or older the app refuses that:
+close the session on the other device first.
 
 On **Home**, browse your machines and sessions, or select an available agent.
 **Terminals** shows the selected session's windows and panes. Names can repeat,
