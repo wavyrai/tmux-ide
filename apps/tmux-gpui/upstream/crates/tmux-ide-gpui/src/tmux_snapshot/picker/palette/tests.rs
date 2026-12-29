@@ -313,3 +313,27 @@ fn older_fleet_helper_preserves_context_agents_without_global_claim() {
         1
     );
 }
+
+/// Before the app is connected, Commands and attention say so in plain words.
+#[gpui::test]
+fn what_is_not_available_yet_is_said_plainly(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|w, cx| make_view(w, cx, sender));
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            enable(v);
+            v.browser_state.palette_supported = false;
+            v.browser_state.attention_supported = false;
+            v.open_commands(w, cx);
+            assert_eq!(
+                v.palette_status(),
+                "Searching all agents isn't available right now"
+            );
+            v.open_attention(w, cx);
+            assert_eq!(
+                v.picker.as_ref().unwrap().error,
+                Some("Attention isn't available right now. Try again in a moment.")
+            );
+        })
+    });
+}

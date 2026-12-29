@@ -169,7 +169,7 @@ impl SnapshotView {
             return "Fleet search close queue unavailable — reopen Commands to retry".into();
         }
         if !self.browser_state.palette_supported {
-            return "Context agents only — global fleet search unavailable with this helper".into();
+            return "Searching all agents isn't available right now".into();
         }
         let publication = self.palette.active.and_then(|(request, scope)| {
             self.browser_state
