@@ -1,8 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { TerminalReplicaSnapshot } from "@tmux-ide/contracts";
 import { applyTerminalReplicaPatch } from "@tmux-ide/core";
@@ -21,6 +22,18 @@ const tmux = (...args: string[]) =>
     encoding: "utf8",
     env: { ...process.env, TMUX: "" },
   }).trimEnd();
+/**
+ * The same without blocking. The daemon code runs in this process: a check that
+ * blocks it on every poll keeps it from reading tmux's captures in time.
+ */
+const askTmux = async (...args: string[]) => {
+  const { stdout } = await promisify(execFile)(
+    "tmux",
+    ["-L", socketName, "-f", configFile, ...args],
+    { encoding: "utf8", env: { ...process.env, TMUX: "" }, maxBuffer: 64 * 1024 * 1024 },
+  );
+  return stdout.trimEnd();
+};
 afterAll(() => {
   spawnSync("tmux", ["-L", socketName, "kill-server"], { stdio: "ignore" });
   rmSync(directory, { recursive: true, force: true });
@@ -166,23 +179,17 @@ describe.skipIf(!available)("native concurrent runtime opening", () => {
         );
         let stage = "opening";
         const heldRows = new Map<number, number>();
-        const verifyNative = () => {
+        const verifyNative = async () => {
           // Check every pane's cheap convergence signals before walking any
           // full history. Repeatedly comparing already-ready 20k-line siblings
           // would block the control reader that the remaining pane needs.
           for (const [index, pane] of panes.entries()) {
-            const [cols, rows] = tmux(
-              "display-message",
-              "-p",
-              "-t",
-              pane,
-              "#{pane_width} #{pane_height}",
+            const facts = "#{pane_width} #{pane_height} #{history_size}";
+            const [cols, rows, historySize] = (
+              await askTmux("display-message", "-p", "-t", pane, facts)
             )
               .split(" ")
-              .map(Number);
-            const historySize = Number(
-              tmux("display-message", "-p", "-t", pane, "#{history_size}"),
-            );
+              .map(Number) as [number, number, number];
             if (historyLines > 0) expect(historySize).toBeGreaterThan(historyLines - 100);
             // #873: the daemon holds at most its cap of tmux's newest rows.
             const held = Math.min(historySize, DAEMON_HISTORY_ROW_CAP);
@@ -193,7 +200,7 @@ describe.skipIf(!available)("native concurrent runtime opening", () => {
             }
           }
           for (const [index, pane] of panes.entries()) {
-            const nativeHistory = tmux(
+            const nativeHistory = await askTmux(
               "capture-pane",
               "-p",
               "-S",
@@ -201,7 +208,7 @@ describe.skipIf(!available)("native concurrent runtime opening", () => {
               "-t",
               pane,
             );
-            const nativeVisible = tmux("capture-pane", "-p", "-t", pane);
+            const nativeVisible = await askTmux("capture-pane", "-p", "-t", pane);
             for (const snapshot of snapshots) {
               expect(text(snapshot.get(index)!)).toBe(nativeVisible);
               expect(text(snapshot.get(index)!, true)).toBe(nativeHistory);
@@ -232,9 +239,9 @@ describe.skipIf(!available)("native concurrent runtime opening", () => {
         tmux("send-keys", "-t", panes[0]!, "-l", "--", "-LIVE");
         const reconnected = await pendingReconnect;
         await vi.waitFor(
-          () => {
+          async () => {
             expect(text(snapshots[0]!.get(0)!)).toContain("ALPHA-LIVE");
-            verifyNative();
+            await verifyNative();
           },
           { timeout: 3000 },
         );
