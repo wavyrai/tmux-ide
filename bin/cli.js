@@ -68032,7 +68032,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
         this.#prioritizeNextWrite = false;
         this.#writesWaiting += 1;
         return new Promise((resolve48, reject4) => {
-          const parse3 = () => {
+          const parse2 = () => {
             this.#writesWaiting -= 1;
             let parsed = false;
             try {
@@ -68046,8 +68046,8 @@ var init_xterm_terminal_interpreter_backend = __esm({
               reject4(error);
             }
           };
-          if (now) parse3();
-          else setTimeout(parse3);
+          if (now) parse2();
+          else setTimeout(parse2);
         });
       }
       canImportNativeGrid() {
@@ -121085,8 +121085,8 @@ function newSince(agreed, now, selfPane) {
   ];
 }
 function isOlderTmux(a, b) {
-  const parse3 = (version) => /^(\d+)\.(\d+)([a-z]?)/u.exec(version);
-  const [left, right] = [parse3(a), parse3(b)];
+  const parse2 = (version) => /^(\d+)\.(\d+)([a-z]?)/u.exec(version);
+  const [left, right] = [parse2(a), parse2(b)];
   if (!left || !right) return false;
   const byNumber = Number(left[1]) - Number(right[1]) || Number(left[2]) - Number(right[2]);
   return byNumber ? byNumber < 0 : left[3] < right[3];
@@ -128329,7 +128329,6 @@ __export(server_exports3, {
   startDeprecatedServer: () => startDeprecatedServer
 });
 import { createServer as createServer7 } from "node:http";
-import { parse as parse2 } from "node:url";
 import { Hono as Hono4 } from "hono";
 import { getRequestListener as getRequestListener2 } from "@hono/node-server";
 import { WebSocketServer as WebSocketServer8 } from "ws";
@@ -128371,8 +128370,7 @@ async function start2(port, options) {
   const ptyWss = new WebSocketServer8({ noServer: true });
   server.on("upgrade", (req, socket, head4) => {
     socket.on("error", () => socket.destroy());
-    const { pathname } = parse2(req.url ?? "/", true);
-    const match = pathname?.match(/^\/ws\/pty\/([^/]+)$/);
+    const match = (req.url ?? "").split("?", 1)[0].match(/^\/ws\/pty\/([^/]+)$/);
     if (!match) {
       socket.destroy();
       return;

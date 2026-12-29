@@ -1,5 +1,4 @@
 import { createServer, type Server } from "node:http";
-import { parse } from "node:url";
 import { Hono } from "hono";
 import { getRequestListener } from "@hono/node-server";
 import { WebSocketServer } from "ws";
@@ -105,8 +104,8 @@ export async function start(
   server.on("upgrade", (req, socket, head) => {
     // Node leaves the raw socket to us; without a listener a reset ends the process.
     socket.on("error", () => socket.destroy());
-    const { pathname } = parse(req.url ?? "/", true);
-    const match = pathname?.match(/^\/ws\/pty\/([^/]+)$/);
+    // Not a URL parser: it throws on a target such as `http://[::1`.
+    const match = (req.url ?? "").split("?", 1)[0]!.match(/^\/ws\/pty\/([^/]+)$/);
 
     if (!match) {
       socket.destroy();

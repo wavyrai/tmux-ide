@@ -11,6 +11,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { attachWebSockets } from "../lib/daemon-embed.ts";
 import type { PaneStreamAdmissionCoordinator } from "../terminal/pane-stream/pane-stream-websocket.ts";
 import { acceptUpgrade } from "./accept-upgrade.ts";
+import { start } from "./index.ts";
 import { attachPaneStreamWebSocket } from "./pane-stream-upgrade.ts";
 
 const OWNER = "owner-credential-0123456789-0123456789";
@@ -154,6 +155,53 @@ it("refuses a terminal id that is no valid URL text", async () => {
   ]);
   expect(answer).toBe("400");
   expect(errors).toEqual([]);
+});
+
+describe("the deprecated server", () => {
+  async function startServer() {
+    const quiet = [vi.spyOn(console, "log"), vi.spyOn(console, "warn")];
+    for (const spy of quiet) spy.mockImplementation(() => undefined);
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const { port } = probe.address() as AddressInfo;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    const started = await start(port, { token: OWNER });
+    const sockets: Socket[] = [];
+    started.server.on("upgrade", (_request, socket) => sockets.push(socket as Socket));
+    cleanups.push(async () => {
+      for (const socket of sockets) socket.destroy();
+      await started.close();
+      for (const spy of quiet) spy.mockRestore();
+    });
+    return { port, sockets };
+  }
+
+  it("keeps running after a target no URL parser takes", async () => {
+    const errors = uncaught();
+    const { port } = await startServer();
+    expect(await breakProtocol(port, "http://[::1")).toBe("");
+    expect(errors).toEqual([]);
+  });
+
+  it("refuses a terminal id that is no valid URL text", async () => {
+    const errors = uncaught();
+    const { port } = await startServer();
+    const answer = await breakProtocol(port, "/ws/pty/%E0%A4%A", [
+      `Authorization: Bearer ${OWNER}`,
+    ]);
+    expect(answer).toBe("400");
+    expect(errors).toEqual([]);
+  });
+
+  it("keeps running when a refused client resets the connection", async () => {
+    const errors = uncaught();
+    const { port, sockets } = await startServer();
+    expect(await breakProtocol(port, "/ws/pty/any")).toBe("401");
+    // The same event a reset gives, at a moment we choose.
+    sockets[0]!.destroy(new Error("read ECONNRESET"));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(errors).toEqual([]);
+  });
 });
 
 it("is the only place that accepts an upgrade", () => {
