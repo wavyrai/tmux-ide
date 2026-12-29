@@ -19,20 +19,21 @@ import {
  * may only get shorter: a new one fails here, and so does a line that is gone.
  *
  * The core (terminal, command-center, lib, server) stays below the interface
- * (widgets, tui): only the core touches tmux, and the interface shows it.
+ * (widgets, tui). The aim is that only the core touches tmux; a few files of the
+ * interface still start it themselves.
  */
 const FOLDERS = [
   "schemas", // Shapes of configuration and messages. They need nothing else.
   "lib", // What every other folder uses: settings, workspaces, tmux servers.
   "terminal", // Panes as streams and pictures, built on the servers in lib.
-  "plugins", // Runs plugins. The HTTP API offers them, so it is above.
+  "plugins", // Runs plugins. The HTTP API offers them, so the API is above.
   "command-center", // The HTTP API: routes and actions over everything below.
   "chat", // Conversations with agents. They use panes and the API's parts.
   "server", // WebSocket routes. They open terminals and chats for a client.
   "widgets", // Panels in a pane. The interface opens them.
   "tui", // The terminal interface and the status line, on top of the core.
   "ui", // Shared parts for screens. It takes from tui; nothing here needs it.
-  ROOT_FOLDER, // The commands. They start all of the above.
+  ROOT_FOLDER, // Mostly the commands, which start all of the above. Also types.ts and canonical.ts.
   "control", // The local socket for agents. It runs commands and reads the fleet.
   "tmux-upgrade", // One command that uses other commands, such as restore.
 ];
