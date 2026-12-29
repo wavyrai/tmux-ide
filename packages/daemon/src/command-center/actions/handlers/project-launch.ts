@@ -8,7 +8,7 @@
  */
 
 import { hasSession as hasSessionDefault } from "@tmux-ide/tmux-bridge";
-import { launch as launchDefault } from "../../../launch.ts";
+import { launchProject as launchDefault } from "../../../lib/project-start.ts";
 import { ActionError } from "../errors.ts";
 import { type ActionInput, type ActionResult } from "../contract.ts";
 import { resolveProject, type ProjectResolverDeps } from "./_resolve-project.ts";

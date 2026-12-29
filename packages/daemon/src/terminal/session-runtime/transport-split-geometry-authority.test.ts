@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { SessionRuntimeRegistry } from "./registry.ts";
@@ -26,6 +27,7 @@ function setup() {
   const registry = new SessionRuntimeRegistry({
     generation,
     semanticMutations: {
+      ...testSessionKeys,
       resolveSession: () => "alpha",
       execute: (_id, _intent, _timing, _execution, fence) => {
         authorize = fence;

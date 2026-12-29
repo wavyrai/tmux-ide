@@ -46,7 +46,7 @@ impl SnapshotView {
         if !self.presence.ready()
             || self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.about.is_some()
             || !self.marked.is_empty()
         {

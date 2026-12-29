@@ -8,8 +8,8 @@ use crate::chat_kit::model::{
 use crate::chat_kit::permission;
 use herdr_client::tmux_daemon::{
     ChatHarness, ChatId, ChatItem, ChatLink, ChatPhase, ChatStatus, LaneState, PermissionItem,
-    PermissionOption, PermissionOptionKind, PermissionState, TitleSource, ToolItem, ToolKind,
-    ToolStatus,
+    PermissionOption, PermissionOptionKind, PermissionState, SavingProblem, TitleSource, ToolItem,
+    ToolKind, ToolStatus,
 };
 use std::time::Duration;
 
@@ -29,6 +29,7 @@ pub(super) struct Inputs<'a> {
     pub status: Option<&'a ChatStatus>,
     pub omitted: u64,
     pub link: ChatLink,
+    pub saving: Option<SavingProblem>,
     pub lane: LaneState,
     /// The agent the pane's badge names, until the status says.
     pub harness: ChatHarness,
@@ -57,6 +58,7 @@ pub(super) fn view_model(inputs: &Inputs) -> ViewModel {
         }),
         mode: inputs.status.and_then(|s| s.mode.clone()),
         link: link(inputs.lane, inputs.link),
+        unsaved: inputs.saving,
         install: install(inputs, &agent),
         agent,
         turn,
@@ -341,7 +343,7 @@ fn settled(request: &PermissionItem, state: &PermissionState) -> String {
                 .map_or(option_id.as_str(), |o| o.name.as_str());
             format!("{title} · {answer}")
         }
-        PermissionState::Cancelled => format!("{title} · cancelled"),
+        PermissionState::Cancelled => format!("{title} · canceled"),
         PermissionState::AgentGone => format!("{title} · the agent exited"),
         PermissionState::Pending => title.to_owned(),
     }

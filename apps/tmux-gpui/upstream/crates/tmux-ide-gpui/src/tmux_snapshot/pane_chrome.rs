@@ -1,5 +1,6 @@
 //! Display labels never become routing identities.
 use super::browser::State;
+use crate::typography::{self, Typeset as _};
 #[path = "agent_icon.rs"]
 mod agent_icon;
 #[path = "browser_icon.rs"]
@@ -90,7 +91,10 @@ fn action_width(header: &Header, width: f32) -> f32 {
         0.
     }
 }
-const MODE_WIDTH: f32 = 56.;
+/// The room for a header's one word button. Its longest label, in Small, takes
+/// five and a half times the text's size.
+const MODE_WIDTH: f32 = 6. * typography::SMALL.size();
+const BACK_TO_LIVE: &str = "Back to live";
 fn has_mode(header: &Header, width: f32) -> bool {
     width.is_finite()
         && width > 0.
@@ -224,7 +228,7 @@ fn current_header(
         && view.browser_commands.is_some()
         && view.picker.is_none()
         && view.pane_actions.is_none()
-        && view.new_session.is_none()
+        && view.session_edit.is_none()
         && view.selection.is_none()
         && view.divider.is_none()
         && !view.resize_gesture.busy()
@@ -259,9 +263,9 @@ pub(super) struct HeaderInk {
     pub icon: Hsla,
     pub warning: Hsla,
 }
-/// Every pane's title has this weight (#1028): the selected one's stands out
+/// Every pane's title has this style (#1028): the selected one's stands out
 /// by its ink alone, so no title changes width when the selection moves.
-pub(super) const TITLE_WEIGHT: FontWeight = FontWeight::MEDIUM;
+pub(super) const TITLE: typography::Style = typography::LABEL.medium();
 /// A pane header's plates: the page, bare and under the hover and selected
 /// washes.
 pub(super) fn header_plates(theme: &crate::config::Theme) -> [u32; 3] {
@@ -271,7 +275,10 @@ pub(super) fn header_plates(theme: &crate::config::Theme) -> [u32; 3] {
     [
         pack(plate),
         pack(bezel_theme::flatten(bezel.element_hover, plate)),
-        pack(bezel_theme::flatten(bezel.card_selected_bg(), plate)),
+        pack(bezel_theme::flatten(
+            super::design::pane_rows(theme).1,
+            plate,
+        )),
     ]
 }
 /// `color` as a mark in a pane header, such as an agent's state glyph: the
@@ -376,7 +383,7 @@ impl SnapshotView {
             || self.browser_commands.is_none()
             || self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
         {
             self.header_controls = Default::default();
             return;
@@ -428,9 +435,9 @@ impl SnapshotView {
         let ink = header_ink(&theme);
         let rect = self.header_rect(header, width);
         let (label, hint) = if history > 0 {
-            ("Back to live", "Return to the live terminal")
+            (BACK_TO_LIVE, "Return to the live terminal")
         } else {
-            ("Restore", "Restore pane layout")
+            ("Restore", "Restore pane")
         };
         let hover = palette.element_hover;
         Some(
@@ -462,13 +469,13 @@ impl SnapshotView {
                 // Bezel's small ghost button, without its side padding so the
                 // label fits the width the header reserves for it.
                 .child({
-                    use bezel_theme::{Sizing as _, Typeset as _};
+                    use bezel_theme::Sizing as _;
                     use bezel_ui::widgets::Buttons as _;
                     palette
                         .button(label, bezel_ui::widgets::ButtonStyle::Ghost, None)
                         .control_size(bezel_theme::ControlSize::Small)
                         .rounded(px(lattice::size::PILL))
-                        .text_style(bezel_theme::TextStyle::Caption)
+                        .typeset(typography::SMALL)
                         .w_full()
                         .min_h_0()
                         .h(px(bezel_theme::ControlSize::Small.height()).min(rect.size.height))
@@ -515,7 +522,7 @@ impl SnapshotView {
         if self.selection.is_some()
             || self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.divider.is_some()
             || self.resize_gesture.busy()
         {
@@ -672,7 +679,7 @@ impl SnapshotView {
         } else {
             ink.muted
         };
-        let size = (self.terminal_height() - 2.).min(bezel_theme::TextStyle::Body.size());
+        let title = TITLE.at_most(self.terminal_height() - 2.);
         // Herdr sidebar/row.rs label budgeting and selection styling, rendered
         // with native elements. Never insert title glyphs into terminal cells.
         div()
@@ -698,8 +705,7 @@ impl SnapshotView {
                 label.bg(super::design::palette(&theme).terminal_bg)
             })
             .text_color(tint)
-            .text_size(px(size))
-            .font_weight(TITLE_WEIGHT)
+            .typeset(title)
             .flex()
             .items_center()
             .gap(px(lattice::GAP))
@@ -720,7 +726,6 @@ impl SnapshotView {
                     .min_w_0()
                     .flex_shrink(1.)
                     .truncate()
-                    .text_size(px(size))
                     .text_color(tint)
                     .children(super::design::ink_probe({
                         let id = header.id.clone();
@@ -739,7 +744,7 @@ impl SnapshotView {
                         .min_w_0()
                         .flex_shrink(2.)
                         .truncate()
-                        .font_weight(FontWeight::NORMAL)
+                        .weight(typography::REGULAR)
                         .text_color(ink.muted)
                         .child(PLAIN_BROWSER),
                 )

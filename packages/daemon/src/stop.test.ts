@@ -1,16 +1,19 @@
-import { describe, it, beforeEach, afterEach, mock, expect } from "bun:test";
+import { describe, it, beforeEach, afterEach, vi, expect } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _setExecutor } from "@tmux-ide/tmux-bridge";
 import { stop } from "./stop.ts";
+import { useOwnStateHome } from "../test-support/own-state-home.ts";
+
+useOwnStateHome();
 
 let mockExec;
 let restoreExec;
 let tmpDir;
 
 beforeEach(() => {
-  mockExec = mock();
+  mockExec = vi.fn();
   restoreExec = _setExecutor(mockExec);
   tmpDir = mkdtempSync(join(tmpdir(), "tmux-ide-stop-test-"));
 });
@@ -21,7 +24,10 @@ afterEach(() => {
 });
 
 function writeIdeYml(name) {
-  writeFileSync(join(tmpDir, "ide.yml"), `name: ${name}\n`);
+  writeFileSync(
+    join(tmpDir, "ide.yml"),
+    `name: ${name}\nrows:\n  - panes:\n      - title: Shell\n`,
+  );
 }
 
 function makeExecError(stderr) {

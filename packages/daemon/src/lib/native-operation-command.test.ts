@@ -20,7 +20,7 @@ describe("strict native operation command serialization", () => {
     expect(() => nativeOperationWrapperArgs(id, [["send-keys", "a\0b"]])).toThrow();
     expect(() => nativeOperationWrapperArgs("not-an-id", [["capture-pane"]])).toThrow();
     expect(() => nativeOperationWrapperArgs(id, [])).toThrow();
-    expect(() => nativeOperationWrapperArgs(id, [["send-keys", "'".repeat(70_000)]])).toThrow();
+    expect(() => nativeOperationWrapperArgs(id, [["send-keys", "'a".repeat(70_000)]])).toThrow();
   });
 });
 it("carries a validated expected epoch into the native wrapper before its body", () => {

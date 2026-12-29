@@ -48,13 +48,14 @@ import {
   WorkspaceAlreadyExistsError,
   type AddWorkspaceInput,
 } from "./workspace-registry.ts";
+import type { NativeTmuxServerIdentity } from "./tmux-server-generation-runner.ts";
 import { resumeUpdaterArgv, watchForAppArgv } from "./chrome-updater-owner.ts";
 import { analyzeTrustedSemanticPaneCatalog } from "../terminal/attachments/semantic-pane-catalog.ts";
 import {
   ADOPTED_OPTION,
-  boundedTmuxOutput,
   PANE_SCAN_FORMAT,
   PANE_VERIFY_FORMAT,
+  paneIdentities,
   parseScanPanes,
   parseSessionRecords,
   parseVerifyPanes,
@@ -232,6 +233,11 @@ function classifiedAsyncRunner(
     });
 }
 
+export interface WorkspacePromotionServer {
+  readonly identity: NativeTmuxServerIdentity | undefined;
+  readonly runTmux: WorkspacePromotionIo["runTmux"];
+}
+
 const DEFAULT_IO: Omit<WorkspacePromotionIo, "runTmux"> = {
   canonicalProjectDir: async (path) => {
     const canonical = await realpath(path);
@@ -261,7 +267,10 @@ const DEFAULT_IO: Omit<WorkspacePromotionIo, "runTmux"> = {
 export class WorkspacePromotionAuthority {
   readonly #daemonInstanceId: string;
   readonly #registry: WorkspacePromotionRegistry;
-  readonly #io: WorkspacePromotionIo;
+  readonly #io: Omit<WorkspacePromotionIo, "runTmux">;
+  readonly #currentServer: () => WorkspacePromotionServer;
+  /** Of the operation that runs now: operations run one at a time. */
+  #server: WorkspacePromotionServer;
   readonly #knownSession: SessionRecord | null;
   readonly #completedOperations = new Map<string, SuccessfulOperation>();
   readonly #failures = new Map<string, FailedOperation>();
@@ -280,17 +289,21 @@ export class WorkspacePromotionAuthority {
     maxOperations?: number;
     maxPendingOperations?: number;
     tmuxAuthority?: WorkspacePaneTmuxAuthority;
+    /** The tmux server to promote on, asked once for each operation. Without it, always `runTmux`. */
+    server?: () => WorkspacePromotionServer;
     /** The one session this authority promotes, just read by a caller that guards its identity. */
     knownSession?: SessionRecord;
   }) {
     this.#knownSession = options.knownSession ?? null;
     this.#daemonInstanceId = options.daemonInstanceId;
     this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
-    this.#io = {
-      ...DEFAULT_IO,
-      ...options.io,
+    this.#io = { ...DEFAULT_IO, ...options.io };
+    const only: WorkspacePromotionServer = {
+      identity: undefined,
       runTmux: options.io?.runTmux ?? classifiedAsyncRunner(options.tmuxAuthority),
     };
+    this.#currentServer = options.server ?? (() => only);
+    this.#server = this.#currentServer();
     this.#maxReplayOperations = boundedAuthorityLimit(options.maxOperations, MAX_OPERATIONS);
     this.#maxPendingOperations = boundedAuthorityLimit(
       options.maxPendingOperations,
@@ -349,6 +362,7 @@ export class WorkspacePromotionAuthority {
         operationId: request.operationId,
       });
     }
+    this.#useCurrentServer();
     const fingerprint = requestFingerprint(request);
     const existing =
       this.#completedOperations.get(request.operationId) ?? this.#failures.get(request.operationId);
@@ -372,9 +386,7 @@ export class WorkspacePromotionAuthority {
           workspaceName: alreadyRegistered.name,
           sessionName: session.sessionName,
         };
-        const { stamped } = await this.#stampPaneInventory(request, session, registeredIdentity);
-        this.#assertActive(request.operationId);
-        await this.#verifyPromotedInventory(session.sessionId, registeredIdentity, stamped);
+        await this.#stampAndProve(request, session, registeredIdentity);
         await this.#publishFleetEnrollment(request, session, registeredIdentity);
         return this.#succeed(request, fingerprint, alreadyRegistered.name, session.sessionName, {
           replayed: true,
@@ -388,27 +400,13 @@ export class WorkspacePromotionAuthority {
         : derivePromotionIdentity(session.sessionName);
       this.#assertConflictFreeIdentity(identity);
 
-      // Another tmux client may split or close a pane while the session is
-      // being proved (an agent does it all day). The proof then cannot hold:
-      // stamp what is there now and prove again, a bounded number of times.
-      let canonicalRoot!: string;
-      for (let attempt = 1; ; attempt += 1) {
-        const stamp = await this.#stampSession(request, session, identity);
-        canonicalRoot = stamp.canonicalRoot;
-        this.#assertActive(request.operationId);
-        try {
-          await this.#verifyPromotedInventory(session.sessionId, identity, stamp.stamped);
-          break;
-        } catch (error) {
-          if (
-            attempt >= PROMOTION_PROOF_ATTEMPTS ||
-            !(error instanceof WorkspacePromotionError) ||
-            error.context.reason !== "inventory_changed_during_proof"
-          )
-            throw error;
-          this.#assertActive(request.operationId);
-        }
-      }
+      const scanned = await this.#stampAndProve(request, session, identity, [
+        [SESSION_OPERATION_OPTION, request.operationId],
+        [SESSION_WORKSPACE_OPTION, identity.workspaceName],
+        [SESSION_PROMOTED_MARKER_OPTION, "1"],
+      ]);
+      const canonicalRoot = await this.#resolveProjectDir(session, scanned);
+      this.#assertActive(request.operationId);
       await this.#publishFleetEnrollment(request, session, identity);
 
       // Catalog discovery can admit this session while the native stamping
@@ -418,7 +416,7 @@ export class WorkspacePromotionAuthority {
       if (discovered) {
         if (discovered.name !== identity.workspaceName) {
           try {
-            await this.#io.runTmux([
+            await this.#server.runTmux([
               "set-option",
               "-t",
               session.sessionId,
@@ -486,6 +484,16 @@ export class WorkspacePromotionAuthority {
     }
   }
 
+  /** What was done on another server says nothing about a session on this one. */
+  #useCurrentServer(): void {
+    const { identity: before } = this.#server;
+    this.#server = this.#currentServer();
+    const { identity: now } = this.#server;
+    if (before?.pid === now?.pid && before?.startTime === now?.startTime) return;
+    this.#completedOperations.clear();
+    this.#failures.clear();
+  }
+
   async #resolveSession(sessionId: string): Promise<SessionRecord> {
     const records = this.#knownSession ? [this.#knownSession] : await this.#listSessions();
     const matches = records.filter(
@@ -504,7 +512,7 @@ export class WorkspacePromotionAuthority {
   async #listSessions(): Promise<SessionRecord[]> {
     try {
       return parseSessionRecords(
-        await this.#io.runTmux(["list-sessions", "-F", SESSION_FORMAT], { inventory: true }),
+        await this.#server.runTmux(["list-sessions", "-F", SESSION_FORMAT], { inventory: true }),
       );
     } catch (error) {
       if (this.#io.isTmuxUnavailable(error)) return [];
@@ -549,7 +557,7 @@ export class WorkspacePromotionAuthority {
     if (session.adopted) {
       // Adopted from a terminal, perhaps, and perhaps being unadopted by now.
       try {
-        await this.#io.runTmux([
+        await this.#server.runTmux([
           ...watchForAppArgv(session.sessionId),
           ";",
           ...resumeUpdaterArgv(),
@@ -561,13 +569,13 @@ export class WorkspacePromotionAuthority {
     }
     const enroll = ["set-option", "-t", session.sessionId, ADOPTED_OPTION, "1"];
     try {
-      await this.#io.runTmux([...enroll, ";", ...resumeUpdaterArgv()]);
+      await this.#server.runTmux([...enroll, ";", ...resumeUpdaterArgv()]);
       return;
     } catch {
       // Perhaps only the updater: the session opens without it all the same.
     }
     try {
-      await this.#io.runTmux(enroll);
+      await this.#server.runTmux(enroll);
     } catch (error) {
       throw new WorkspacePromotionError(
         "stamp_failed",
@@ -578,23 +586,39 @@ export class WorkspacePromotionAuthority {
   }
 
   /**
-   * Stamp the session in place — additive, never overwriting a valid pane stamp
-   * — and return the canonical project dir captured from its active pane, with
-   * the inventory as it stood right after the last stamp. Every `set-option`
-   * failure maps to `stamp_failed`; the caller has not yet touched the
+   * Stamp the session in place and prove that every pane carries its stamp.
+   * Another tmux client may split or close a pane meanwhile (an agent does it
+   * all day). The proof then cannot hold: stamp what is there now and prove
+   * again, a bounded number of times. The caller has not yet touched the
    * registry, so a failure here leaves the session harmless.
    */
-  async #stampSession(
+  async #stampAndProve(
     request: WorkspacePromoteMutationRequest,
     session: SessionRecord,
     identity: PromotionIdentity,
-  ): Promise<{ readonly canonicalRoot: string; readonly stamped: string }> {
-    const { scanned, stamped } = await this.#stampPaneInventory(request, session, identity, [
-      [SESSION_OPERATION_OPTION, request.operationId],
-      [SESSION_WORKSPACE_OPTION, identity.workspaceName],
-      [SESSION_PROMOTED_MARKER_OPTION, "1"],
-    ]);
-    return { canonicalRoot: await this.#resolveProjectDir(session, scanned), stamped };
+    sessionOptions: readonly (readonly [option: string, value: string])[] = [],
+  ): Promise<readonly ScanPane[]> {
+    for (let attempt = 1; ; attempt += 1) {
+      const { scanned, stamped } = await this.#stampPaneInventory(
+        request,
+        session,
+        identity,
+        sessionOptions,
+      );
+      this.#assertActive(request.operationId);
+      try {
+        await this.#verifyPromotedInventory(session.sessionId, identity, stamped);
+        return scanned;
+      } catch (error) {
+        if (
+          attempt >= PROMOTION_PROOF_ATTEMPTS ||
+          !(error instanceof WorkspacePromotionError) ||
+          error.context.reason !== "inventory_changed_during_proof"
+        )
+          throw error;
+        this.#assertActive(request.operationId);
+      }
+    }
   }
 
   /**
@@ -613,7 +637,7 @@ export class WorkspacePromotionAuthority {
     let scanned: ScanPane[];
     try {
       scanned = parseScanPanes(
-        await this.#io.runTmux(
+        await this.#server.runTmux(
           ["list-panes", "-s", "-t", session.sessionId, "-F", PANE_SCAN_FORMAT],
           { inventory: true },
         ),
@@ -638,7 +662,12 @@ export class WorkspacePromotionAuthority {
     const uniqueScan = new Map<string, ScanPane>();
     for (const pane of scanned) {
       const previous = uniqueScan.get(pane.paneId);
-      if (previous && JSON.stringify(previous) !== JSON.stringify(pane)) {
+      if (
+        previous &&
+        (previous.windowId !== pane.windowId ||
+          previous.semanticPaneId !== pane.semanticPaneId ||
+          previous.semanticWindowId !== pane.semanticWindowId)
+      ) {
         throw new WorkspacePromotionError("promotion_verification_failed", {
           reason: "inconsistent_tmux_topology",
         });
@@ -679,7 +708,7 @@ export class WorkspacePromotionAuthority {
     let stamped = "";
     try {
       for (const command of tmuxSettingBatches(groups, verifyInventoryArgs(session.sessionId)))
-        stamped = await this.#io.runTmux(command, { inventory: true });
+        stamped = await this.#server.runTmux(command, { inventory: true });
     } catch (error) {
       throw new WorkspacePromotionError(
         "stamp_failed",
@@ -771,16 +800,15 @@ export class WorkspacePromotionAuthority {
   ): Promise<void> {
     let panes: VerifyPane[];
     try {
-      const before = boundedTmuxOutput(stamped);
-      const after = boundedTmuxOutput(
-        await this.#io.runTmux(verifyInventoryArgs(sessionId), { inventory: true }),
+      const before = parseVerifyPanes(stamped);
+      panes = parseVerifyPanes(
+        await this.#server.runTmux(verifyInventoryArgs(sessionId), { inventory: true }),
       );
-      if (before !== after) {
+      if (paneIdentities(before) !== paneIdentities(panes)) {
         throw new WorkspacePromotionError("promotion_verification_failed", {
           reason: "inventory_changed_during_proof",
         });
       }
-      panes = parseVerifyPanes(after);
     } catch (error) {
       if (error instanceof WorkspacePromotionError) throw error;
       if (this.#io.isMissingTmuxTarget(error)) {
@@ -864,7 +892,6 @@ export class WorkspacePromotionAuthority {
           rows.some(
             (row) =>
               row.windowPaneCount !== rows.length ||
-              row.windowName !== rows[0]!.windowName ||
               row.semanticWindowId !== rows[0]!.semanticWindowId,
           ),
       )

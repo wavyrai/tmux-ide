@@ -1,9 +1,10 @@
 import { acquireHostShiftCapture } from "./host-shift-capture.ts";
-import { CliRenderEvents, createCliRenderer } from "@opentui/core";
+import { CliRenderEvents, createCliRenderer, type CliRenderer } from "@opentui/core";
 
 import { tuiPerfMark, tuiPerfStream } from "./application-performance-log.ts";
 import { createRendererOutputTransport } from "./renderer-output-transport.ts";
 import { TUI_RENDERER_CADENCE } from "./renderer-cadence.ts";
+import { watchTerminalLoss } from "./application-terminal-loss.ts";
 
 /** Renderer construction boundary kept outside the application composition root. */
 export async function createApplicationRootRenderer(
@@ -32,6 +33,7 @@ export async function createApplicationRootRenderer(
     }
   };
   transport?.stdout.on("error", failOutput);
+  const terminal = watchTerminalLoss({ shutdown: onDestroyed });
   let resizeTimer: ReturnType<typeof setTimeout> | undefined;
   let resize = () => {};
   let removeCapabilityObserver: (() => void) | undefined;
@@ -60,7 +62,7 @@ export async function createApplicationRootRenderer(
         if (!preserveCaptureDump) renderer?.console?.clear();
         // OpenTUI can destroy itself after a process signal. The application
         // still owns sockets and pending work after terminal output is gone.
-        void onDestroyed?.()?.catch(() => undefined);
+        terminal.rendererDestroyed();
       },
       exitOnCtrlC: false,
       autoFocus: false,
@@ -167,4 +169,29 @@ export function createApplicationRootReadiness() {
     rejectReady = reject;
   });
   return { ready, resolveReady, rejectReady } as const;
+}
+
+/**
+ * Report what the person does: every key and paste, before the application acts
+ * on it, every click, and a wheel step no list keeps to itself. Moving the
+ * pointer, releasing a key and answers from the terminal are not reported.
+ *
+ * Buttons and rows keep a mouse press to themselves, but none of them keeps the
+ * release, so the release reports their clicks.
+ */
+export function observePersonInput(
+  renderer: Pick<CliRenderer, "keyInput" | "root">,
+  onInput: () => void,
+): () => void {
+  const report = () => onInput();
+  renderer.keyInput.prependListener("keypress", report);
+  renderer.keyInput.prependListener("paste", report);
+  renderer.root.onMouseUp = report;
+  renderer.root.onMouseScroll = report;
+  return () => {
+    renderer.keyInput.off("keypress", report);
+    renderer.keyInput.off("paste", report);
+    renderer.root.onMouseUp = undefined;
+    renderer.root.onMouseScroll = undefined;
+  };
 }

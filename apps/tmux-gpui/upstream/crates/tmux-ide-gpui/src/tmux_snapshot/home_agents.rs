@@ -21,12 +21,12 @@ pub(in crate::tmux_snapshot) enum Status {
 impl Status {
     pub(in crate::tmux_snapshot) fn label(&self) -> &'static str {
         match self {
-            Self::Working => "WORKING",
-            Self::Blocked => "BLOCKED",
-            Self::Done => "DONE",
-            Self::Failed => "FAILED",
-            Self::Disconnected => "DISCONNECTED",
-            Self::Idle => "IDLE",
+            Self::Working => "Working",
+            Self::Blocked => "Needs input",
+            Self::Done => "Done",
+            Self::Failed => "Failed",
+            Self::Disconnected => "Disconnected",
+            Self::Idle => "Idle",
         }
     }
 }

@@ -32,8 +32,11 @@ fn cancelled_catalog_cannot_restore_a_selection_or_replay_a_busy_mutation() {
     assert!(matches!(
         worker.submit(CatalogAction::Create {
             scope: server_scope(),
-            operation_id: uuid::Uuid::new_v4(),
-            display_name: "must not run".into()
+            plan: SessionPlan {
+                operation_id: uuid::Uuid::new_v4(),
+                name: "must not run".into(),
+                cwd: None,
+            },
         }),
         Err(WorkerError::Busy)
     ));

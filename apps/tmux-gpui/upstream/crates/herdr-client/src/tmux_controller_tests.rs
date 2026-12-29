@@ -567,3 +567,34 @@ fn a_faulted_selected_pane_refuses_input_and_a_sibling_fault_does_not() {
     drop(response);
     peer.join().unwrap();
 }
+
+/// Card #1155: the stream itself asks for input again once the daemon took it
+/// back and no other client holds it.
+#[test]
+fn a_stream_whose_input_was_taken_back_asks_for_it_again() {
+    let (mut c, observed, response, peer) = fixture();
+    let lifetime = c.selectable("right").unwrap();
+    c.select_pane("right", &lifetime, OP, 0).unwrap();
+    observed.recv_timeout(Duration::from_secs(3)).unwrap();
+    let mut free = authority();
+    free["revision"] = json!(2);
+    free["owners"]["input"] = Value::Null;
+    response
+        .send(json!({"type":"authority-snapshot","snapshot":free}))
+        .unwrap();
+    let started = Instant::now();
+    let asked = loop {
+        c.poll(started.elapsed().as_millis() as u64).unwrap();
+        if let Ok(wire) = observed.try_recv() {
+            break wire;
+        }
+        assert!(started.elapsed() < Duration::from_millis(1500));
+        thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(asked["type"], "authority-request");
+    assert_eq!(asked["authority"], "input");
+    assert!(started.elapsed() >= Duration::from_millis(250));
+    c.retire();
+    drop(response);
+    peer.join().unwrap();
+}

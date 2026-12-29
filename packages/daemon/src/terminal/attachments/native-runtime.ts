@@ -111,6 +111,9 @@ const ERROR_MESSAGES: Readonly<Record<NativeTerminalAttachmentRuntimeErrorCode, 
   "runtime-disposed": "The native terminal attachment runtime was disposed during startup.",
 };
 
+/** The code tells the daemon's log which refusal it was. */
+const refusal = (code: string, message: string) => Object.assign(new Error(message), { code });
+
 export class NativeTerminalAttachmentRuntimeError extends Error {
   readonly code: NativeTerminalAttachmentRuntimeErrorCode;
   /**
@@ -1491,6 +1494,7 @@ export class WorkspaceTerminalInventoryRuntime {
     | null;
   readonly #observeWorkspaceSession: ((workspaceName: string, sessionName: string) => void) | null;
   readonly #stopWorkspaceAddedObserver: (() => void) | null;
+  readonly #stopWorkspaceRenamedObserver: (() => void) | null;
   readonly #stopWorkspaceRemovedObserver: (() => void) | null;
   readonly #orphanBarrier: Promise<void>;
   #inventoryEpoch = 0;
@@ -1645,7 +1649,9 @@ export class WorkspaceTerminalInventoryRuntime {
           previousSessionName !== sessionName &&
           ![...sessionsByWorkspace.values()].some((candidate) => candidate === previousSessionName)
         ) {
-          void sessionRuntimeRegistry.retireSession(previousSessionName).catch(() => undefined);
+          void sessionRuntimeRegistry
+            .retireSession(previousSessionName, "renamed")
+            .catch(() => undefined);
         }
       };
     } else {
@@ -1655,6 +1661,12 @@ export class WorkspaceTerminalInventoryRuntime {
       this.#observeWorkspaceSession = null;
     }
     this.#stopWorkspaceAddedObserver = options.registry.on("workspace.added", (workspace) => {
+      this.#registeredWindows?.invalidate();
+      this.invalidate();
+      this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+    });
+    // The old name would keep the session's windows, and refuse the new one (#1170).
+    this.#stopWorkspaceRenamedObserver = options.registry.on("workspace.renamed", (workspace) => {
       this.#registeredWindows?.invalidate();
       this.invalidate();
       this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
@@ -2218,6 +2230,7 @@ export class WorkspaceTerminalInventoryRuntime {
     this.#registeredWindows?.dispose();
     this.invalidate();
     this.#stopWorkspaceAddedObserver?.();
+    this.#stopWorkspaceRenamedObserver?.();
     this.#stopWorkspaceRemovedObserver?.();
   }
 }
@@ -2271,6 +2284,7 @@ export class NativeTerminalAttachmentRuntime {
   readonly #prewarmSessionRuntime: ((sessionName: string) => void) | null;
   readonly #observeWorkspaceSession: ((workspaceName: string, sessionName: string) => void) | null;
   readonly #stopWorkspaceAddedObserver: (() => void) | null;
+  readonly #stopWorkspaceRenamedObserver: (() => void) | null;
   readonly #stopWorkspaceRemovedObserver: (() => void) | null;
   #inventoryEpoch = 0;
   #inventoryRead: {
@@ -2399,9 +2413,16 @@ export class NativeTerminalAttachmentRuntime {
         ? {
             bindSessionRuntime: async (descriptor: AttachmentLeaseDescriptor) => {
               const workspace = options.registry.get(descriptor.target.workspaceName);
-              if (!workspace) throw new Error("Terminal attachment workspace is unavailable");
+              if (!workspace)
+                throw refusal(
+                  "workspace-unavailable",
+                  "Terminal attachment workspace is unavailable",
+                );
               if (!descriptor.hostClientId) {
-                throw new Error("Interactive terminal attachment lacks trusted host identity");
+                throw refusal(
+                  "host-identity-missing",
+                  "Interactive terminal attachment lacks trusted host identity",
+                );
               }
               await options.sessionRuntimeRegistry!.verifyWindowOwnership();
               return new SessionRuntimeTransportBinder(options.sessionRuntimeRegistry!).bind({
@@ -2452,7 +2473,9 @@ export class NativeTerminalAttachmentRuntime {
           previousSessionName !== sessionName &&
           ![...sessionsByWorkspace.values()].some((candidate) => candidate === previousSessionName)
         ) {
-          void sessionRuntimeRegistry.retireSession(previousSessionName).catch(() => undefined);
+          void sessionRuntimeRegistry
+            .retireSession(previousSessionName, "renamed")
+            .catch(() => undefined);
         }
       };
     } else {
@@ -2461,6 +2484,10 @@ export class NativeTerminalAttachmentRuntime {
     }
     if (!options.inventoryRuntime) {
       this.#stopWorkspaceAddedObserver = options.registry.on("workspace.added", (workspace) => {
+        this.#invalidateReads();
+        this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+      });
+      this.#stopWorkspaceRenamedObserver = options.registry.on("workspace.renamed", (workspace) => {
         this.#invalidateReads();
         this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
       });
@@ -2478,6 +2505,7 @@ export class NativeTerminalAttachmentRuntime {
       });
     } else {
       this.#stopWorkspaceAddedObserver = null;
+      this.#stopWorkspaceRenamedObserver = null;
       this.#stopWorkspaceRemovedObserver = null;
     }
   }
@@ -2737,6 +2765,7 @@ export class NativeTerminalAttachmentRuntime {
   async #finishDispose(readBarriers: readonly Promise<unknown>[]): Promise<void> {
     try {
       this.#stopWorkspaceAddedObserver?.();
+      this.#stopWorkspaceRenamedObserver?.();
       this.#stopWorkspaceRemovedObserver?.();
       const admissionBarrier = this.admission.shutdown();
       // Cancel an attach readiness wait immediately; the coordinator barrier

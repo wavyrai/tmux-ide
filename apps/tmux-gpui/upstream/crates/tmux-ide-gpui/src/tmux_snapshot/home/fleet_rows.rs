@@ -8,6 +8,8 @@ use super::fleet::{
 use super::tracks::{Layout, NAME_MIN, Tracks};
 use super::*;
 use crate::tmux_snapshot::agent_indicator;
+use crate::tmux_snapshot::session_edit::{Place, session_menu};
+use crate::typography;
 
 impl SnapshotView {
     /// One session row with no rule (#705, Option A): the star (shown
@@ -26,7 +28,7 @@ impl SnapshotView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bezel = self.home_palette();
-        let hover = bezel.element_hover;
+        let (hover, chosen) = design::pane_rows(&self.theme());
         let request = self.browser_request;
         let token = session.selection.clone();
         let enabled = token.is_some()
@@ -80,6 +82,7 @@ impl SnapshotView {
         // Where the columns are tight a name with agents beside it has no
         // room to share with "attached".
         let attached = session.active && (!has_agents || tracks.layout == Some(Layout::Whole));
+        let renamed = self.renaming_to(&session.id);
         let name = name_column()
             .debug_selector(move || format!("fleet-session-name-{index}-{row}"))
             .flex()
@@ -90,12 +93,14 @@ impl SnapshotView {
                     .debug_selector(move || format!("fleet-session-label-{index}-{row}"))
                     .min_w_0()
                     .truncate()
-                    .text_style(TextStyle::Body)
+                    .typeset(typography::LABEL.medium())
                     .when(away, |label| label.text_color(bezel.text_muted))
+                    // The new name, dimmed until the daemon has it.
+                    .when(renamed.is_some(), |label| label.opacity(0.6))
                     .children(design::ink_probe(move || {
                         format!("fleet-session-label-{index}-{row}")
                     }))
-                    .child(crate::sidebar::label_text(&session.name)),
+                    .child(crate::sidebar::label_text(renamed.unwrap_or(&session.name))),
             )
             .children(
                 too_large(session)
@@ -107,7 +112,7 @@ impl SnapshotView {
                     div()
                         .debug_selector(move || format!("fleet-session-away-{index}-{row}"))
                         .flex_none()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .child("away"),
                 )
@@ -117,7 +122,7 @@ impl SnapshotView {
                 line.child(
                     div()
                         .flex_none()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .debug_selector(move || format!("fleet-session-attached-{index}-{row}"))
                         .children(design::ink_probe(move || {
@@ -149,6 +154,11 @@ impl SnapshotView {
                     .size_full(),
                 )
         });
+        let field = self.session_name_field(&session.id, Place::Home, &bezel, cx);
+        let editing = field.is_some();
+        // Only the name gives way to the field; the agents stay in sight.
+        let name = field.map_or(name, |field| name_column().child(field));
+        let id = session.id.clone();
         let layout = tracks
             .layout
             .map(|shown| (shown.width(), layout(session, shown)));
@@ -164,7 +174,7 @@ impl SnapshotView {
             .gap(px(ROW_GAP))
             .min_w_0()
             .rounded(px(lattice::size::ROW_RADIUS))
-            .when(cursor, |d| d.bg(bezel.card_selected_bg()))
+            .when(cursor, |d| d.bg(chosen))
             .when(enabled && !cursor, |d| d.hover(move |d| d.bg(hover)))
             .when(enabled, |d| d.cursor_pointer())
             .child(star)
@@ -175,7 +185,7 @@ impl SnapshotView {
                     .debug_selector(move || format!("fleet-session-status-{index}-{row}"))
                     .flex_none()
                     .w(px(width))
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::LABEL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(move || {
                         format!("fleet-session-status-{index}-{row}")
@@ -193,7 +203,7 @@ impl SnapshotView {
                     .w(px(ACTIVE_WIDTH))
                     .flex()
                     .justify_end()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::LABEL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(move || {
                         format!("fleet-session-active-{index}-{row}")
@@ -209,7 +219,7 @@ impl SnapshotView {
                     .justify_end()
                     .when(cursor, |cell| {
                         cell.child(
-                            bezel_ui::popover::kbd_hint(&bezel, "↵")
+                            design::key(&bezel, "↵")
                                 .debug_selector(move || {
                                     format!("fleet-session-enter-{index}-{row}")
                                 })
@@ -219,13 +229,23 @@ impl SnapshotView {
                                 })),
                         )
                     })
+                    .when(enabled && !cursor && !editing, |cell| {
+                        cell.child(self.session_more((index, row), &id, &bezel, cx))
+                    })
             }))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                cx.stop_propagation();
-                if let Some(token) = &token {
-                    view.open_fleet_session(request, token, window, cx);
-                }
-            }))
+            .children(self.session_menu_layer(&session.id, Place::Home, cx))
+            .when(enabled && !editing, |row| {
+                let id = session.id.clone();
+                row.on_mouse_down(MouseButton::Right, session_menu(id, Place::Home, cx))
+            })
+            .when(!editing, |row| {
+                row.on_click(cx.listener(move |view, _, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(token) = &token {
+                        view.open_fleet_session(request, token, window, cx);
+                    }
+                }))
+            })
             .into_any_element()
     }
 
@@ -289,11 +309,7 @@ impl SnapshotView {
         let bezel = self.home_palette();
         let more = (!hidden.is_empty()).then(|| format!("+{}", hidden.len()));
         let room = more.as_ref().map_or(room, |more| {
-            let style = gpui::TextStyle {
-                font_size: px(TextStyle::Callout.painted()).into(),
-                font_weight: TextStyle::Callout.weight(),
-                ..window.text_style()
-            };
+            let style = typography::SMALL.measured(window.text_style());
             let more = crate::tmux_snapshot::cut::width(more, &style, window);
             room - more - px(chip_fit::BETWEEN)
         });
@@ -329,7 +345,7 @@ impl SnapshotView {
                         crate::tmux_snapshot::glass_ink::wrapped_tooltip(names.clone(), cx)
                     })
                     .flex_none()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .child(more)
             }))
@@ -409,7 +425,7 @@ impl SnapshotView {
             .flex()
             .items_center()
             .gap(px(chip_fit::PARTS))
-            .text_style(TextStyle::Callout)
+            .typeset(typography::SMALL)
             .h(px(CHIP_HEIGHT))
             .when(asks, |chip| chip.text_color(rgb(ink)))
             .child(mark)
@@ -439,7 +455,6 @@ impl SnapshotView {
                             div()
                                 .debug_selector(move || asks_id.clone())
                                 .flex_none()
-                                .font_weight(FontWeight::MEDIUM)
                                 .children(design::ink_probe({
                                     let asks_id = format!("fleet-session-asks-{suffix}");
                                     move || asks_id.clone()
@@ -465,7 +480,6 @@ impl SnapshotView {
                                 .when(!fit.after.starts_with(':'), |after| {
                                     after.ml(px(chip_fit::PARTS))
                                 })
-                                .font_weight(FontWeight::MEDIUM)
                                 .child(fit.after)
                         })),
                 ),
@@ -487,19 +501,54 @@ impl SnapshotView {
     }
 }
 
+impl SnapshotView {
+    /// The row's … button, under the pointer: what a right click opens.
+    fn session_more(
+        &self,
+        (index, row): (usize, usize),
+        id: &str,
+        bezel: &bezel_theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        use bezel_ui::widgets::Buttons as _;
+        let hover = bezel.element_hover;
+        let group: SharedString = format!("fleet-row-{index}-{row}").into();
+        div()
+            .id(("fleet-session-menu", index * 128 + row))
+            .debug_selector(move || format!("fleet-session-menu-{index}-{row}"))
+            .role(Role::Button)
+            .aria_label("Session actions")
+            .flex_none()
+            .invisible()
+            .group_hover(group, |s| s.visible())
+            .child(
+                bezel
+                    .tinted_icon_button(
+                        bezel_ui::icons::Icon::asset("icons/more.svg"),
+                        bezel.text_muted,
+                    )
+                    .rounded(px(lattice::size::PILL))
+                    .min_h_0()
+                    .size(px(HINT_WIDTH))
+                    .hover(move |s| s.bg(hover)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                session_menu(id.to_owned(), Place::Home, cx),
+            )
+            .on_click(|_, _, cx| cx.stop_propagation())
+    }
+}
+
 const CHIP_HEIGHT: f32 = 22.;
 
 /// The ink of a needs-input chip's words: the attention colour, moved only
 /// as far as it must to read at 4.6:1 on the page and on a row's fills.
 pub(super) fn needs_input_ink(theme: &crate::config::Theme, canvas: u32) -> u32 {
-    let bezel = design::palette(theme);
+    let (hover, selected) = design::pane_rows(theme);
     let on = |fill| pack(bezel_theme::flatten(fill, rgb(canvas).into()));
-    let plates = [
-        canvas,
-        on(bezel.element_hover),
-        on(bezel.card_selected_bg()),
-    ];
-    crate::contrast::ink(agent_indicator::attention_ink(theme), &plates, 4.6)
+    let plates = [canvas, on(hover), on(selected)];
+    crate::contrast::tint(agent_indicator::attention_ink(theme), &plates, 4.6)
 }
 
 /// The name and agents columns' shared box (#746): the width the fixed
@@ -578,8 +627,7 @@ fn too_large_mark(
         .flex()
         .items_center()
         .justify_center()
-        .text_style(TextStyle::Callout)
-        .font_weight(FontWeight::BOLD)
+        .typeset(typography::BADGE)
         .text_color(bezel.warning_muted)
         .child("!")
         .into_any_element()
@@ -621,12 +669,12 @@ pub(super) fn last_active_step(now: i64, then: i64) -> (u8, i64) {
 pub(super) fn last_active(now: i64, then: i64) -> String {
     let ago = (now - then).max(0);
     match ago {
-        0..60 => "now".into(),
+        0..60 => "Now".into(),
         60..3600 => format!("{} min ago", ago / 60),
         3600..86_400 => format!("{} h ago", ago / 3600),
-        86_400..172_800 => "yesterday".into(),
+        86_400..172_800 => "Yesterday".into(),
         _ if ago < 7 * 86_400 => format!("{} days ago", ago / 86_400),
-        _ if ago < 14 * 86_400 => "last week".into(),
+        _ if ago < 14 * 86_400 => "Last week".into(),
         _ => format!("{} weeks ago", ago / (7 * 86_400)),
     }
 }

@@ -11,7 +11,8 @@ import {
 import { applicationClipboardReadiness } from "./application-terminal-selection-owner.ts";
 
 // Never allow clipboard fixtures to launch a real host process, even on regression.
-vi.mock("node:child_process", () => ({
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
   execFile: vi.fn(() => {
     throw new Error("Unexpected real subprocess in clipboard test");
   }),

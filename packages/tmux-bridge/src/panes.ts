@@ -1,4 +1,5 @@
 import { runTmux } from "./runner.ts";
+import { exactTarget, type SessionName } from "./session-target.ts";
 
 export interface TmuxPaneInfo {
   index: number;
@@ -8,13 +9,13 @@ export interface TmuxPaneInfo {
   active: boolean;
 }
 
-export function listPanes(session: string): TmuxPaneInfo[] {
+export function listPanes(session: SessionName): TmuxPaneInfo[] {
   const raw = (
     runTmux(
       [
         "list-panes",
         "-t",
-        session,
+        exactTarget(runTmux, session),
         "-F",
         "#{pane_index}|#{pane_title}|#{pane_width}|#{pane_height}|#{pane_active}",
       ],

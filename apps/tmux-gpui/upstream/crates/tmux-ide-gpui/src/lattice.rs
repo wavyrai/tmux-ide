@@ -25,4 +25,4 @@ pub(crate) mod size;
 #[cfg(test)]
 mod check;
 #[cfg(test)]
-mod source;
+pub(crate) mod source;

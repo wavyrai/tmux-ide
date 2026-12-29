@@ -1,4 +1,6 @@
-import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { noInputMessage, PANE_NO_INPUT_FORMAT } from "../../lib/pane-no-input.ts";
+import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
 import type { PaneInfo } from "@tmux-ide/contracts";
 
@@ -20,6 +22,7 @@ export function _setExecutor(fn: TmuxExecutor): () => void {
 function tmux(...args: string[]): string {
   try {
     return _executor("tmux", ["-u", ...runtimeTmuxArgs(args)], {
+      env: runtimeTmuxEnvironment(),
       stdio: ["pipe", "pipe", "pipe"],
     }).trim();
   } catch (error) {
@@ -45,7 +48,13 @@ export function listSessionPanes(session: string): PaneInfo[] {
     "#{@ide_type}",
   ].join("\t");
 
-  const output = tmux("list-panes", "-t", session, "-F", format);
+  let target: string;
+  try {
+    target = exactTarget((args) => tmux(...args), session);
+  } catch {
+    return []; // no session has exactly this name
+  }
+  const output = tmux("list-panes", "-t", target, "-F", format);
   if (!output) return [];
 
   return output
@@ -128,6 +137,14 @@ export function getPaneBusyStatus(session: string, paneId: string): PaneBusyStat
   return "busy";
 }
 
+/** Why the pane takes no input now, or null. tmux drops it then, and reports success. */
+export function paneNoInputMessage(paneId: string): string | null {
+  // Not display-message: a user's hook on that can fail or print by itself.
+  const panes = tmux("list-panes", "-t", paneId, "-F", `#{pane_id} ${PANE_NO_INPUT_FORMAT}`);
+  const own = panes.split("\n").find((line) => line.startsWith(`${paneId} `));
+  return noInputMessage(own?.slice(paneId.length + 1));
+}
+
 export function sendText(session: string, paneId: string, text: string): void {
   tmux("send-keys", "-t", paneId, "-l", "--", text);
 }
@@ -201,6 +218,7 @@ export function resolveTarget(session: string, opts: TargetOptions): string | nu
 export function captureLastLine(paneId: string): string {
   try {
     return _executor("tmux", runtimeTmuxArgs(["capture-pane", "-t", paneId, "-p", "-S", "-1"]), {
+      env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();

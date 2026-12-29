@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +14,8 @@ import {
 
 let dir: string;
 let broadcasts: string[];
+let registry: string;
+const REGISTRY = process.env.TMUX_IDE_REGISTRY_DIR;
 
 function writeIdeYml(config: unknown): void {
   writeFileSync(join(dir, "ide.yml"), yaml.dump(config, { lineWidth: -1, noRefs: true }));
@@ -32,12 +34,18 @@ function readWorkspaceYml(): { name?: string; terminal?: { rows?: { panes?: unkn
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "tmux-ide-config-actions-"));
+  // The lock on the config is in the state folder: not in that of the person.
+  registry = mkdtempSync(join(tmpdir(), "tmux-ide-config-actions-state-"));
+  process.env.TMUX_IDE_REGISTRY_DIR = registry;
   broadcasts = [];
   writeIdeYml({ name: "demo", rows: [{ panes: [{ title: "Claude", command: "claude" }] }] });
 });
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
+  rmSync(registry, { recursive: true, force: true });
+  if (REGISTRY === undefined) delete process.env.TMUX_IDE_REGISTRY_DIR;
+  else process.env.TMUX_IDE_REGISTRY_DIR = REGISTRY;
 });
 
 describe("config actions", () => {

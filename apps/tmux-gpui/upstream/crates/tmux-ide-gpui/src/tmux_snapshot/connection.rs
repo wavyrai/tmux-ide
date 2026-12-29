@@ -18,6 +18,7 @@
 //! The thresholds read [`Watch`]'s clock, which tests replace.
 use super::other_machine::{USE, Use, words};
 use super::{SnapshotView, agent_indicator::FRAMES, browser};
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 use std::{
     rc::Rc,
@@ -417,7 +418,7 @@ fn failure_log(log: &str, bezel: &bezel_theme::Theme) -> Div {
         .flex()
         .flex_col()
         .font_family(bezel.font_mono.clone())
-        .text_size(px(bezel_theme::TextStyle::Caption.size()))
+        .typeset(typography::CODE)
         .text_color(bezel.warning_muted)
         .children(
             log.lines()
@@ -497,7 +498,7 @@ impl SnapshotView {
     fn key_refused(&self) -> bool {
         self.input_interrupted
             && (self.browser_state.reconnect_attempt.is_some()
-                || (self.connection.keys_refused && self.browser_state.link_probe))
+                || (self.connection.keys_refused && self.stream_in_doubt()))
     }
 
     /// How long the open session's stream has been reconnecting, by the
@@ -586,7 +587,7 @@ impl SnapshotView {
             .items_center()
             .justify_center()
             .gap(px(crate::lattice::TIGHT))
-            .text_size(px(bezel_theme::TextStyle::Caption.size()))
+            .typeset(typography::SMALL)
             .text_color(muted)
             .children(super::design::ink_probe(|| "connection-slot".into()));
         // What fills the slot fades in over Bezel's quick fade (#761); the
@@ -721,7 +722,7 @@ impl SnapshotView {
                     .flex()
                     .items_center()
                     .gap(px(crate::lattice::SNUG))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .weight(typography::MEDIUM)
                     .text_color(bezel.warning_muted)
                     .child(div().size(px(6.)).rounded_full().bg(bezel.warning))
                     .children(super::design::ink_probe(|| "home-act-title".into()))
@@ -903,7 +904,7 @@ impl SnapshotView {
                         .items_center()
                         .gap(px(crate::lattice::GAP))
                         .text_color(ink)
-                        .text_size(px(bezel_theme::TextStyle::Callout.size()))
+                        .typeset(typography::SMALL)
                         .children(super::design::ink_probe(|| "not-sent".into()))
                         .child(words)
                         .when(
@@ -933,7 +934,7 @@ impl SnapshotView {
             .px(px(crate::lattice::GAP))
             .rounded_full()
             .cursor_pointer()
-            .font_weight(FontWeight::SEMIBOLD)
+            .weight(typography::MEDIUM)
             .hover(move |s| s.bg(hover))
             .aria_label(label)
             .child(label)

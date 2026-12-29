@@ -12,6 +12,7 @@ import {
   UPLOAD_MAX_BYTES,
   UPLOADS_PATH,
   UPLOADS_VERSION,
+  type ActionName,
 } from "@tmux-ide/contracts";
 import { mountAutomationRoutes } from "./automation.ts";
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
@@ -21,8 +22,6 @@ import { mountFleetPreviewRoute } from "./resources/fleet-preview-route.ts";
 import { mountSavedMachineRoute } from "./resources/saved-machine-route.ts";
 import { mountUploadRoute } from "./upload-route.ts";
 import { mountFleetClientStateRoute } from "./resources/fleet-client-state-route.ts";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { existsSync, readdirSync } from "node:fs";
 import { basename } from "node:path";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
@@ -44,9 +43,17 @@ import {
   sendLiteralToPane,
   sendText,
   getPaneBusyStatus,
+  paneNoInputMessage,
 } from "../widgets/lib/pane-comms.ts";
 import { resolvePane } from "../send.ts";
 import { getSessionState, killSession, stopSessionMonitor } from "@tmux-ide/tmux-bridge";
+import { IdeError } from "../lib/errors.ts";
+import {
+  alreadyStarting,
+  projectIsStarting,
+  runProjectCommand,
+  stopProjectStart,
+} from "../lib/project-start.ts";
 import { writeConfig } from "../lib/yaml-io.ts";
 import { resolveConfig } from "../lib/resolved-config.ts";
 import { resolveProjectConfigContext } from "../lib/config-context.ts";
@@ -107,7 +114,8 @@ import {
   upsertTerminal as upsertTerminalRecord,
 } from "../lib/terminals-store.ts";
 import { defaultPtyBridgeRegistry } from "../server/ws-route.ts";
-import { broadcastTerminalsChanged } from "./ws-events.ts";
+import { broadcastConfigChanged, broadcastTerminalsChanged } from "./ws-events.ts";
+import { withWorkspaceConfigLock } from "../lib/workspace-config-lock.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import { authMiddleware } from "../lib/auth/middleware.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
@@ -179,7 +187,14 @@ import { mountPaneStreamIssueRoute, type PaneStreamIssueBackend } from "./pane-s
 import { mountWorkspaceResourceRoutes } from "./resources/workspace-resource-routes.ts";
 import { mountFleetResourceRoute } from "./resources/fleet-resource-route.ts";
 import { mountWorkspaceMissionsRoute } from "./resources/workspace-missions-route.ts";
-import { ownerAuthorityGate, requireOwnerAuthority } from "./owner-authority.ts";
+import { actionRefusedForDevice, admitDeviceRequests, refuseDevice } from "./admit-devices.ts";
+import type { DeviceGrant } from "./device-access.ts";
+import {
+  deviceOf,
+  ownerAuthorityGate,
+  principalOf,
+  requireOwnerAuthority,
+} from "./owner-authority.ts";
 import { ownerKeepAlive } from "./owner-keep-alive.ts";
 import { mountDiagnosticsRoute } from "./diagnostics.ts";
 import {
@@ -203,6 +218,8 @@ export interface CreateAppOptions {
     /** Owner capability: opens `/api/*` and the owner-only routes. */
     ownerToken?: string | null;
   };
+  /** Paired devices this daemon admits; without it, only its owner. */
+  devices?: import("./device-access.ts").DeviceAccess;
   daemonIdentity?: {
     productVersion: string;
     instanceId: string;
@@ -396,7 +413,7 @@ function requireAuth(credentials: readonly string[]): MiddlewareHandler {
   return async (c, next) => {
     // Only an app built with no credential at all (unit tests, embedders) is
     // open; both shipped entry points always configure one.
-    if (credentials.length === 0) return next();
+    if (credentials.length === 0 || principalOf(c)) return next();
     // Only the Authorization header: a token in the URL leaks into logs,
     // history and Referer, so `?token=` is never read.
     const suppliedToken = bearerToken(c.req.header("Authorization"));
@@ -425,9 +442,11 @@ function requireAuth(credentials: readonly string[]): MiddlewareHandler {
  * it: same effect, owner-gated, idempotent, and it answers with a verified
  * result instead of a boolean.
  *
- * Anything absent from this table is a read or a query and passes through.
+ * The `terminal.*`, `config.*` and `app.setRemoteAccess` actions and the two
+ * window-link ones sit under `owner` for the same reason: the CLI and plugins
+ * send no id. No action is a read, so every one is here.
  */
-const GATED_ACTIONS: Readonly<Record<string, "owner" | "owner-and-operation-id">> = {
+const GATED_ACTIONS: Readonly<Record<ActionName, "owner" | "owner-and-operation-id">> = {
   "workspace.pane.create": "owner-and-operation-id",
   "workspace.session.create": "owner-and-operation-id",
   "workspace.chat.create": "owner-and-operation-id",
@@ -454,6 +473,17 @@ const GATED_ACTIONS: Readonly<Record<string, "owner" | "owner-and-operation-id">
   "project.restart": "owner",
   "project.activate": "owner",
   "project.openTerminal": "owner",
+  "terminal.respawn": "owner",
+  "terminal.stop": "owner",
+  "config.set": "owner",
+  "config.addPane": "owner",
+  "config.removePane": "owner",
+  "config.addRow": "owner",
+  "config.enableTeam": "owner",
+  "config.disableTeam": "owner",
+  "app.setRemoteAccess": "owner",
+  "workspace.window.link.select": "owner",
+  "workspace.window.link.unlink": "owner",
   "daemon.shutdown": "owner",
   "daemon.restart": "owner",
 };
@@ -466,7 +496,12 @@ function requireHostCapability(ownerToken: string | null): MiddlewareHandler {
   });
   return async (c, next) => {
     const actionName = c.req.param("name");
-    const requirement = actionName ? GATED_ACTIONS[actionName] : undefined;
+    if (actionRefusedForDevice(c, actionName)) return refuseDevice();
+    // An unknown name goes on to the dispatcher, which says it doesn't know it.
+    const requirement =
+      actionName && Object.hasOwn(GATED_ACTIONS, actionName)
+        ? GATED_ACTIONS[actionName as ActionName]
+        : undefined;
     if (!requirement) return next();
     const semanticPrincipal =
       isSemanticMultiplexerActionName(actionName ?? "") &&
@@ -556,9 +591,9 @@ function freezePayload<T>(payload: T): T {
 
 type DiscoveredSession = ReturnType<typeof discoverSessions>[number];
 
-function buildProjectStreamSnapshot(session: DiscoveredSession) {
+function buildProjectStreamSnapshot(session: DiscoveredSession, device: DeviceGrant | null) {
   return {
-    project: buildProjectDetail(session),
+    project: buildProjectDetail(session, device),
   };
 }
 
@@ -662,6 +697,12 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       origin: (origin, c) => (browserVerdict(c, corsBindHostname) === "own-origin" ? origin : null),
     }),
   );
+  // Who sent this, before anything that asks. A device stops here if its
+  // rights don't name the route.
+  app.use(
+    "/*",
+    admitDeviceRequests(options.remoteAccess?.ownerToken ?? null, options.devices ?? null),
+  );
   // An owner connection stays open while idle for longer than Node's 5 s.
   app.use("/*", ownerKeepAlive(options.remoteAccess?.ownerToken ?? null));
   // A page in the user's browser can reach a loopback daemon: every /api
@@ -710,11 +751,14 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   app.use("/api/*", requireAuth(apiCredentials(options)));
 
   // Auth middleware — passes through when method is "none"
-  app.use("/*", authMiddleware(authService, authConfig));
+  const projectAuth = authMiddleware(authService, authConfig);
+  app.use("/*", (c, next) => (deviceOf(c) ? next() : projectAuth(c, next)));
 
   // Global error handler
   app.onError((err, c) => {
     console.error("[command-center]", err.message);
+    // The message can hold a path or a command line.
+    if (deviceOf(c)?.rights === "read-only") return c.json({ error: "The request failed" }, 500);
     return c.json({ error: err.message }, 500);
   });
 
@@ -865,6 +909,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
           ...(c.req.query("portForward") === "1" && options.portForwardAvailable?.() === true
             ? { portForward: { version: PORT_FORWARD_VERSION, path: PORT_FORWARD_PATH } }
             : {}),
+          // An older daemon refuses a session rename while another window works in it.
+          ...(c.req.query("sessionRename") === "1"
+            ? { sessionRename: { version: 1 as const, whileOpen: true as const } }
+            : {}),
           // Feature detection for uploads (#900); older apps never ask.
           ...(c.req.query("uploads") === "1" && uploads?.available() === true
             ? {
@@ -1004,7 +1052,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
         503,
       );
-    const overviews = buildOverviews(sessions);
+    const overviews = buildOverviews(sessions, deviceOf(c));
     return c.json({ sessions: overviews } satisfies DaemonSessionsResponse);
   });
 
@@ -1161,7 +1209,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const name = c.req.param("name");
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
-    const detail = buildProjectDetail(session);
+    const detail = buildProjectDetail(session, deviceOf(c));
     return c.json({ ...detail } satisfies DaemonProjectResponse);
   });
 
@@ -1542,6 +1590,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
+    const device = deviceOf(c);
     return streamSSE(c, async (stream) => {
       projectStreamConnections += 1;
       sseMetrics.connections = projectStreamConnections;
@@ -1555,7 +1604,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       }
 
       function writeChanges(currentSession: DiscoveredSession): void {
-        const snapshot = buildProjectStreamSnapshot(currentSession);
+        const snapshot = buildProjectStreamSnapshot(currentSession, device);
         const snapshotHash = JSON.stringify(snapshot);
         if (snapshotHash !== previousSnapshotHash) {
           writeSse("snapshot", snapshot);
@@ -1625,6 +1674,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "Pane not found" }, 404);
     }
 
+    const noInput = paneNoInputMessage(pane.id);
+    if (noInput) return c.json({ error: noInput }, 409);
     sendLiteralToPane(name, pane.id, text);
     if (sendEnter) sendEnterToPane(name, pane.id);
 
@@ -1651,6 +1702,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "Pane not found", target, available }, 404);
     }
 
+    const noInput = paneNoInputMessage(pane.id);
+    if (noInput) return c.json({ error: noInput }, 409);
     const busyStatus = getPaneBusyStatus(name, pane.id);
 
     // Collapse multiline for agent panes
@@ -1720,7 +1773,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
     try {
       const context = await resolveProjectConfigContext(session.dir);
-      const configPath = writeConfig(context.configWriteRoot, parsed.data);
+      const dir = context.configWriteRoot;
+      const configPath = await withWorkspaceConfigLock(dir, () => writeConfig(dir, parsed.data));
       const resolved = await resolveConfig(session.dir);
       return c.json({
         ok: true,
@@ -1737,31 +1791,32 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
   });
 
-  // Launch a tmux-ide session (shells out to CLI since launch has complex side effects)
-  const execFileAsync = promisify(execFile);
+  // `tmux-ide config` changed the file itself; this only tells the open apps.
+  app.post("/api/project/:name/config-changed", (c) => {
+    broadcastConfigChanged(c.req.param("name"));
+    return c.json({ ok: true });
+  });
 
-  // POST /api/project/:name/restart — fire `tmux-ide restart` async. The CLI
-  // handles stop+launch; this endpoint is fire-and-forget aside from a short
-  // 30s timeout so the client can retry on its own.
+  const startStatus = (error: unknown) =>
+    error instanceof IdeError && error.code === "PROJECT_STARTING" ? 409 : 500;
+
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
+    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     try {
-      await execFileAsync("tmux-ide", ["restart", "--json"], {
-        cwd: session.dir,
-        timeout: 30000,
-        env: { ...process.env, TMUX: "" },
-      });
+      await runProjectCommand(session.dir, "restart");
       return c.json({ ok: true, session: name, status: "restarted" });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return c.json({ error: "Restart failed", detail: message }, 500);
+      return c.json({ error: "Restart failed", detail: message }, startStatus(err));
     }
   });
 
   app.post("/api/project/:name/launch", async (c) => {
     const name = c.req.param("name");
+    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
@@ -1772,21 +1827,20 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
 
     try {
-      await execFileAsync("tmux-ide", ["--json"], {
-        cwd: session.dir,
-        timeout: 30000,
-        env: { ...process.env, TMUX: "" }, // Clear TMUX to avoid nesting
-      });
+      await runProjectCommand(session.dir, "launch");
       return c.json({ ok: true, session: name, status: "launched" });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      return c.json({ error: "Launch failed", detail: message }, 500);
+      return c.json({ error: "Launch failed", detail: message }, startStatus(err));
     }
   });
 
   // Stop a tmux-ide session
   app.post("/api/project/:name/stop", async (c) => {
     const name = c.req.param("name");
+    const prevented = await stopProjectStart(name);
+    if (prevented && !getSessionState(name).running)
+      return c.json({ ok: true, session: name, status: "stopped" });
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
@@ -1805,6 +1859,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   // SSE endpoint — cursor-based event streaming with orchestrator state
   app.get("/api/events", (c) => {
+    const device = deviceOf(c);
     return streamSSE(c, async (stream) => {
       let prevOverviews: SessionOverview[] = [];
 
@@ -1814,7 +1869,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         // empty list would announce every one as removed, then added (#753).
         // Keep the last answer and wait for the next poll.
         if (sessions === null) return;
-        const overviews = buildOverviews(sessions);
+        const overviews = buildOverviews(sessions, device);
 
         const prevNames = new Set(prevOverviews.map((s) => s.name));
         const currNames = new Set(overviews.map((s) => s.name));

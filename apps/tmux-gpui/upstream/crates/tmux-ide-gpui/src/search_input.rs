@@ -1,4 +1,5 @@
 //! A single-line, native-IME-aware input for searchable pickers.
+use crate::typography::{self, Typeset as _};
 use std::ops::Range;
 
 use gpui::{
@@ -28,6 +29,7 @@ pub struct SearchInput {
     /// clipboard: for secrets typed into settings.
     masked: bool,
     max_bytes: Option<usize>,
+    tmux_name: bool,
 }
 
 // Internal offsets are UTF-8 boundaries; only the platform input API uses UTF-16.
@@ -134,6 +136,17 @@ impl Editing {
     }
 }
 
+impl Editing {
+    /// tmux has no "." and ":" in a name. Each becomes a "-" as it is typed,
+    /// and none stands in front, where a name can't have a "-" either.
+    fn settle_tmux_name(&mut self) {
+        let front = self.text.len() - self.text.trim_start_matches(['.', ':']).len();
+        self.text = self.text[front..].replace(['.', ':'], "-");
+        self.anchor = self.anchor.saturating_sub(front);
+        self.cursor = self.cursor.saturating_sub(front);
+    }
+}
+
 impl SearchInput {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
@@ -148,6 +161,7 @@ impl SearchInput {
             selecting: false,
             masked: false,
             max_bytes: None,
+            tmux_name: false,
         }
     }
 
@@ -158,6 +172,18 @@ impl SearchInput {
             self.edit = Editing::default();
         }
         self
+    }
+    /// What is typed becomes a name that tmux can have. The text it starts
+    /// with stays as it is until someone edits it.
+    pub(crate) fn for_tmux_name(mut self) -> Self {
+        self.tmux_name = true;
+        self
+    }
+    /// After an edit, and never while letters are being composed.
+    fn settle(&mut self) {
+        if self.tmux_name {
+            self.edit.settle_tmux_name();
+        }
     }
     fn accepts_replacement(&self, range: Option<Range<usize>>, text: &str) -> bool {
         let Some(limit) = self.max_bytes else {
@@ -381,6 +407,8 @@ impl EntityInputHandler for SearchInput {
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.edit.marked = None;
+        self.settle();
+        self.layout = None;
         cx.notify();
     }
 
@@ -395,6 +423,7 @@ impl EntityInputHandler for SearchInput {
             return;
         }
         let changed = self.edit.replace(range, text, false, None);
+        self.settle();
         self.did_edit(changed, cx);
     }
 
@@ -453,7 +482,7 @@ impl Render for SearchInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = cx.entity();
         let painter = input.clone();
-        let height = px(self.font.line_height());
+        let height = px(typography::LABEL.line());
         let palette = crate::tmux_snapshot::design::palette(&self.theme);
         let content = canvas(
             move |_, window, cx| {
@@ -512,7 +541,7 @@ impl Render for SearchInput {
                 };
                 window
                     .text_system()
-                    .shape_line(text, px(input.font.size), &runs, None)
+                    .shape_line(text, px(typography::LABEL.size()), &runs, None)
             },
             move |bounds, line, window, cx| {
                 painter.update(cx, |input, cx| {
@@ -595,8 +624,7 @@ impl Render for SearchInput {
             .w_full()
             .text_color(rgb(self.theme.foreground))
             .text_font(&self.font)
-            .text_size(px(self.font.size))
-            .line_height(height)
+            .typeset(typography::LABEL)
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
             .on_key_down(cx.listener(Self::key_down))

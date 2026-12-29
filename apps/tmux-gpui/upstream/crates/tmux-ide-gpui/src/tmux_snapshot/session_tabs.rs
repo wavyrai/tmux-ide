@@ -134,7 +134,7 @@ impl SnapshotView {
             && self.browser_state.request == self.browser_request
             && self.marked.is_empty()
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
             && self.divider.is_none()
             && self.session_tabs.pending.is_none()
@@ -262,7 +262,7 @@ impl SnapshotView {
             self.cancel_attention();
             self.cancel_palette();
             self.picker = None;
-            self.new_session = None;
+            self.session_edit = None;
             self.pane_actions = None;
             self.divider = None;
             let restore_selection = self.session_tabs.selections.restore;

@@ -61,10 +61,13 @@ pub(super) enum Stage {
         operation_id: u64,
         body: herdr_client::tmux_history::AnchorRequest,
     },
+    /// Finds a free name, and the folder, for a new session.
+    PlanSession(new_session::Start),
     Create {
-        scope: ServerScope,
-        operation_id: uuid::Uuid,
-        name: String,
+        start: new_session::Start,
+        plan: herdr_client::tmux_daemon::SessionPlan,
+        /// The same request once more, after an answer that never came.
+        again: bool,
     },
     Servers,
     Open {
@@ -83,6 +86,15 @@ pub(super) enum Stage {
     },
 }
 impl Stage {
+    /// The session this stage opens, or asks a stream of.
+    pub(super) fn session(&self) -> Option<&Target> {
+        match self {
+            Self::AgentOpen { target, .. }
+            | Self::Open { target, .. }
+            | Self::Issue { target, .. } => Some(target),
+            _ => None,
+        }
+    }
     pub(super) fn local_owner(&self) -> bool {
         self.registry()
             || matches!(
@@ -156,14 +168,10 @@ impl Stage {
                 target: target.clone(),
             },
             Self::Servers => CatalogAction::FleetCatalog,
-            Self::Create {
-                scope,
-                operation_id,
-                name,
-            } => CatalogAction::Create {
-                scope: scope.clone(),
-                operation_id: *operation_id,
-                display_name: name.clone(),
+            Self::PlanSession(start) => start.plan(),
+            Self::Create { start, plan, .. } => CatalogAction::Create {
+                scope: start.scope().clone(),
+                plan: plan.clone(),
             },
             Self::History { scope, body, .. } => CatalogAction::History {
                 scope: scope.clone(),

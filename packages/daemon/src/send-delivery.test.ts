@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   busy: vi.fn(),
   command: vi.fn(),
   text: vi.fn(),
+  noInput: vi.fn(),
   daemon: vi.fn(),
   alive: vi.fn(),
   dispatch: vi.fn(),
@@ -16,13 +17,17 @@ const mocks = vi.hoisted(() => ({
   workspaces: vi.fn(),
   tmuxArgs: vi.fn(),
 }));
-vi.mock("./lib/runtime-namespace.ts", () => ({ runtimeTmuxArgs: mocks.tmuxArgs }));
+vi.mock("./lib/runtime-namespace.ts", () => ({
+  runtimeTmuxArgs: mocks.tmuxArgs,
+  runtimeTmuxEnvironment: () => process.env,
+}));
 vi.mock("@tmux-ide/tmux-bridge", () => ({ getSessionState: mocks.state }));
 vi.mock("./widgets/lib/pane-comms.ts", () => ({
   listSessionPanes: mocks.panes,
   getPaneBusyStatus: mocks.busy,
   sendCommand: mocks.command,
   sendText: mocks.text,
+  paneNoInputMessage: mocks.noInput,
 }));
 vi.mock("node:child_process", () => ({ execFileSync: mocks.identity }));
 vi.mock("./lib/config-context.ts", () => ({
@@ -165,6 +170,19 @@ describe("send delivery authority", () => {
     if (daemon)
       expect(mocks.dispatch.mock.calls[0]![1]).toMatchObject({ text: message, submit: false });
     else expect(mocks.text).toHaveBeenCalledExactlyOnceWith("work", "%2", message);
+  });
+  it.each([true, false])("sends nothing to a pane without input (daemon=%s)", async (daemon) => {
+    if (!daemon) mocks.daemon.mockReturnValue(null);
+    mocks.noInput.mockReturnValue("Nothing was sent");
+    for (const noEnter of [true, false])
+      await expect(run("long ".repeat(60), noEnter)).rejects.toMatchObject({
+        code: "PANE_INPUT_FAILED",
+        message: "Nothing was sent",
+      });
+    expect(mocks.noInput).toHaveBeenCalledWith("%2");
+    expect(readdirSync(dir)).toEqual([]);
+    for (const effect of [mocks.command, mocks.text, mocks.dispatch])
+      expect(effect).not.toHaveBeenCalled();
   });
   it.each([true, false])(
     "retains busy-agent multiline/file behavior (daemon=%s)",

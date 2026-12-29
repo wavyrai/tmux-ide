@@ -3,8 +3,9 @@
 //! checklist the app fills in and what the user must act on.
 use super::guide::{Act as GuideAct, Kind, Step, slot};
 use super::*;
-use bezel_theme::{TextStyle, Typeset as _};
-use bezel_ui::widgets::{ButtonStyle, Buttons as _, Scaffolding as _, Status as _};
+use crate::tmux_snapshot::design::Notes as _;
+use crate::typography::{self, Typeset as _};
+use bezel_ui::widgets::{ButtonStyle, Buttons as _, Scaffolding as _};
 use std::sync::Arc;
 
 /// The app icon, drawn from the bundle's 1024 pt source.
@@ -27,7 +28,7 @@ pub(super) const LOOK_TITLE: &str = "Make it yours";
 pub(super) const LOOK_LEDE: &str = "Each choice is saved and applied as you make it.";
 pub(super) const KEYS_TITLE: &str = "Keys you'll use";
 pub(super) const KEYS_LEDE: &str =
-    "Press one to try it here. Every shortcut is listed in Commands: Keyboard shortcuts…";
+    "Press one to try it here. Every shortcut is listed in Commands: Keyboard shortcuts.";
 pub(super) const HINT: &str = "Esc closes · everything is saved as you go";
 pub(super) const START_USING: &str = "Start using Tmux IDE";
 
@@ -68,22 +69,6 @@ fn edge(scroll: ScrollHandle, color: Hsla) -> impl IntoElement {
     .h(px(1.))
 }
 
-/// The primary palette with the theme's one accent, as Home's New session…
-/// is (#746).
-pub(super) fn accented(
-    bezel: &bezel_theme::Theme,
-    theme: &crate::config::Theme,
-) -> bezel_theme::Theme {
-    let mut accent = bezel.clone();
-    accent.text = rgb(theme.primary()).into();
-    accent.on_solid = rgb(super::super::new_session::on_accent(
-        theme.primary(),
-        theme.background,
-    ))
-    .into();
-    accent
-}
-
 impl SnapshotView {
     pub(in crate::tmux_snapshot) fn welcome_render(
         &mut self,
@@ -98,15 +83,14 @@ impl SnapshotView {
             self.welcome.focus.push(cx.focus_handle());
         }
         let step = self.welcome.guide.step;
-        let accent = accented(&bezel, &self.theme());
         let (body, body_stops, start) = match step {
-            Step::SetUp => self.setup_body(stage, &bezel, &accent, cx),
+            Step::SetUp => self.setup_body(stage, &bezel, cx),
             Step::Machines => self.machines_body(&bezel, cx),
             Step::Look => self.look_body(&bezel, window, cx),
             Step::Keys => self.keys_body(&bezel, cx),
         };
         let (rail, rail_stops) = self.guide_rail(&bezel, cx);
-        let (footer, footer_stops) = self.guide_footer(stage, &bezel, &accent, cx);
+        let (footer, footer_stops) = self.guide_footer(stage, &bezel, cx);
         let order: Vec<Stop> = rail_stops
             .into_iter()
             .chain(body_stops)
@@ -151,7 +135,7 @@ impl SnapshotView {
             .map(|card| self.act_card(card, cx));
         let notice = self.browser_state.home_notice.as_ref().map(|notice| {
             bezel
-                .warning_strip(crate::notifications::safe_text(notice, 480))
+                .warning_note(crate::notifications::safe_text(notice, 480))
                 .text_color(bezel.warning_muted)
                 .debug_selector(|| "welcome-notice".into())
                 .w_full()
@@ -182,8 +166,7 @@ impl SnapshotView {
                     .id("welcome-title")
                     .debug_selector(|| "welcome-title".into())
                     .role(Role::Heading)
-                    .text_style(TextStyle::LargeTitle)
-                    .font_weight(FontWeight::BOLD)
+                    .typeset(typography::TITLE)
                     .text_color(bezel.text)
                     .child(title),
             )
@@ -220,7 +203,7 @@ impl SnapshotView {
             .flex()
             .flex_col()
             .bg(rgb(canvas))
-            .text_style(TextStyle::Body)
+            .typeset(typography::TEXT)
             .child(
                 div()
                     .id("welcome")
@@ -308,6 +291,7 @@ impl SnapshotView {
         let label = label.to_string();
         palette
             .button(label.clone(), style, None)
+            .typeset(typography::LABEL.medium())
             .h(px(crate::lattice::size::BUTTON))
             .px(px(crate::lattice::INSET))
             .rounded(px(crate::lattice::size::PILL))
@@ -343,7 +327,6 @@ impl SnapshotView {
         let guide = &self.welcome.guide;
         let mut stops = Vec::new();
         let total = Step::ALL.len();
-        let theme = self.theme();
         let items = Step::ALL.iter().enumerate().map(|(index, step)| {
             let step = *step;
             let current = step == guide.step;
@@ -372,14 +355,11 @@ impl SnapshotView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_style(TextStyle::Caption)
+                .typeset(typography::BADGE)
                 .map(|n| {
                     if current {
-                        n.bg(rgb(theme.primary()))
-                            .text_color(rgb(super::super::new_session::on_accent(
-                                theme.primary(),
-                                theme.background,
-                            )))
+                        n.bg(bezel.solid)
+                            .text_color(bezel.on_solid)
                             .child(format!("{}", index + 1))
                     } else if visited {
                         n.child(
@@ -415,13 +395,13 @@ impl SnapshotView {
                 .border_1()
                 .border_color(transparent_black())
                 .focus_visible(move |s| s.border_color(ring))
-                .text_style(TextStyle::Callout)
+                .typeset(typography::LABEL)
                 .text_color(if current {
                     bezel.text
                 } else {
                     bezel.text_muted
                 })
-                .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .when(current, |d| d.weight(typography::MEDIUM))
                 .when(!guide.enabled(step), |d| d.opacity(0.6))
                 .children(enabled.then(|| self.revealed(slot, cx)).flatten())
                 .child(number)
@@ -455,7 +435,6 @@ impl SnapshotView {
         &self,
         stage: Stage,
         bezel: &bezel_theme::Theme,
-        accent: &bezel_theme::Theme,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Vec<Stop>) {
         let step = self.welcome.guide.step;
@@ -505,7 +484,7 @@ impl SnapshotView {
             Act::Guide(GuideAct::Next),
             ButtonStyle::Prominent,
             next_enabled,
-            if next_enabled { accent } else { bezel },
+            bezel,
             cx,
         );
         let footer = div()
@@ -527,7 +506,7 @@ impl SnapshotView {
                     .debug_selector(|| "welcome-hint".into())
                     .flex_1()
                     .min_w(px(120.))
-                    .text_style(TextStyle::Caption)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(super::super::design::ink_probe(|| "welcome-hint".into()))
                     .child(HINT),
@@ -543,7 +522,6 @@ impl SnapshotView {
         &self,
         stage: Stage,
         bezel: &bezel_theme::Theme,
-        accent: &bezel_theme::Theme,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Vec<Stop>, Option<usize>) {
         let elapsed = self.welcome_elapsed(cx);
@@ -575,7 +553,7 @@ impl SnapshotView {
                 primary.act,
                 ButtonStyle::Prominent,
                 primary.enabled,
-                if primary.enabled { accent } else { bezel },
+                bezel,
                 cx,
             );
             div()
@@ -615,10 +593,15 @@ impl SnapshotView {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_color(bezel.text).child(line.title.clone()))
+                        .child(
+                            div()
+                                .weight(typography::MEDIUM)
+                                .text_color(bezel.text)
+                                .child(line.title.clone()),
+                        )
                         .children(line.detail.clone().map(|detail| {
                             div()
-                                .text_style(TextStyle::Callout)
+                                .typeset(typography::SMALL)
                                 .text_color(bezel.text_muted)
                                 .children(super::super::design::ink_probe(move || {
                                     format!("welcome-detail-{index}")
@@ -629,7 +612,7 @@ impl SnapshotView {
                 .child(
                     div()
                         .flex_none()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .child(line.status.clone()),
                 )
@@ -644,7 +627,7 @@ impl SnapshotView {
                 .justify_center()
                 .items_center()
                 .gap(px(crate::lattice::TIGHT))
-                .text_style(TextStyle::Callout)
+                .typeset(typography::SMALL)
                 .text_color(bezel.text_muted)
                 .children(super::super::design::ink_probe(|| "welcome-stuck".into()))
                 .aria_label(STUCK)
@@ -698,7 +681,7 @@ impl SnapshotView {
     fn welcome_may_take_focus(&self, window: &Window, cx: &App) -> bool {
         self.picker.is_none()
             && self.about.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_close.is_none()
             && self.pane_actions.is_none()
             && self.browser_address.is_none()
@@ -751,9 +734,8 @@ pub(super) fn mark(mark: Mark, bezel: &bezel_theme::Theme) -> AnyElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_style(TextStyle::Caption)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(white())
+                    .typeset(typography::BADGE)
+                    .text_color(bezel.bg)
                     .child("!"),
             )
             .into_any_element(),

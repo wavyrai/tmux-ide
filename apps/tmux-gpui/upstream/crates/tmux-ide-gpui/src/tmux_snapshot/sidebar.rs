@@ -21,6 +21,7 @@ pub(in crate::tmux_snapshot) mod resize;
 mod reveal;
 #[path = "sidebar/window.rs"]
 pub(in crate::tmux_snapshot) mod window;
+use crate::typography::{self, Typeset as _};
 use crate::{config::Theme, lattice, tmux_snapshot::browser};
 pub(in crate::tmux_snapshot) use footer::height as footer_height;
 use gpui::{prelude::*, *};
@@ -100,8 +101,19 @@ pub(in crate::tmux_snapshot) struct Row {
     pub tip: Option<String>,
     /// More room above it: a project after another one (#1028).
     pub spaced: bool,
+    /// A pane under its window's own row: it starts a step further in.
+    pub nested: bool,
     /// The keyboard is on it, so a pane row's … button shows.
     pub keyboard: bool,
+}
+impl Row {
+    /// The session a heading stands for, by its key in the fleet.
+    pub(in crate::tmux_snapshot) fn session(&self) -> Option<&str> {
+        match &self.target {
+            Some(Target::FleetSession { id, .. }) => Some(id),
+            _ => None,
+        }
+    }
 }
 pub(in crate::tmux_snapshot) fn rows(state: &browser::State) -> Vec<Row> {
     rows_at(state, std::time::Instant::now())
@@ -194,9 +206,18 @@ fn attention_badge(theme: &Theme, count: usize, index: usize, last_known: bool) 
     ))
 }
 
+/// One size for every row (#1132): what stands above what shows by its ink, its
+/// weight and its place, and the selection by its fill.
+fn style(kind: Kind) -> typography::Style {
+    match kind {
+        Kind::Heading | Kind::Machine => typography::TEXT.medium(),
+        _ => typography::TEXT,
+    }
+}
+
 /// One sidebar row on Bezel's nav-row recipe (`widgets::Layout::nav_row`):
 /// the selected row takes a soft fill, an unselected row fades in
-/// `element_hover` under the pointer. Bezel's `nav_row`
+/// `row_hover` under the pointer. Bezel's `nav_row`
 /// itself draws a single truncated label; these rows also carry the painted
 /// label probe, a count line and badges, so they are composed from the same
 /// parts. Visual selection describes the catalog only and never grants input
@@ -209,7 +230,6 @@ pub(super) fn render_row(
     painter: bezel_motion::Painter,
 ) -> Stateful<Div> {
     use crate::tmux_snapshot::faded::{Cover, faded};
-    use bezel_theme::{TextStyle, Typeset as _};
     // Text on the frosted chrome keeps 4.5:1 whatever the desktop behind it.
     // Ink that reads on the row's own fill (selected or hovered) as well as
     // on the frosted chrome, whatever the desktop behind it.
@@ -234,16 +254,6 @@ pub(super) fn render_row(
         !heading && !machine && !window && !session && (row.pane.is_some() || row.agent.is_some());
     // Only a one-line row is held to the row's height.
     let one_line = row.pane_count.is_none() && (heading || machine || row.summary.is_none());
-    let role = if window {
-        TextStyle::Subheadline
-    } else if pane || heading || machine {
-        // As in the mockups (#746, #1028).
-        TextStyle::Body
-    } else if session {
-        TextStyle::Callout
-    } else {
-        TextStyle::Subheadline
-    };
     // A pane row's … button shows over its end.
     let cover = row
         .pane
@@ -305,20 +315,16 @@ pub(super) fn render_row(
         } else {
             crate::tmux_snapshot::design::row_label(theme)
         }))
-        // The ladder's sizes at gpui's own leading, which the rows' heights
-        // are laid out on.
-        .text_style(role)
-        .when(window, |w| w.text_style(TextStyle::Caption))
-        .line_height(phi())
-        .font_weight(if heading || machine || row.selected {
-            FontWeight::MEDIUM
-        } else {
-            FontWeight::NORMAL
-        })
+        .typeset(style(row.kind))
         .children(cover.as_ref().map(Cover::track))
         .children(
-            mark(index, row, bezel, if row.selected { label } else { muted }).or_else(|| {
-                (pane || window).then(|| div().flex_none().size(px(lattice::size::ICON)))
+            mark(index, row, if row.selected { label } else { muted }).or_else(|| {
+                (pane || window).then(|| {
+                    div()
+                        .flex_none()
+                        .size(px(lattice::size::ICON))
+                        .when(row.nested, |slot| slot.mr(px(lattice::BLOCK)))
+                })
             }),
         )
         .child(
@@ -342,7 +348,7 @@ pub(super) fn render_row(
                             .children(row.aside.as_ref().map(|aside| {
                                 div()
                                     .flex_none()
-                                    .font_weight(FontWeight::NORMAL)
+                                    .weight(typography::REGULAR)
                                     .child(format!(" · {aside}"))
                             }))
                             .when(row.aside.is_some(), |l| l.flex().flex_row())
@@ -357,8 +363,7 @@ pub(super) fn render_row(
                         .min_w_0()
                         .max_h(px(32.))
                         .overflow_hidden()
-                        .text_style(TextStyle::Subheadline)
-                        .line_height(px(16.))
+                        .typeset(typography::SMALL)
                         .text_color(rgb(muted))
                         .child(summary.clone())
                         .children(crate::tmux_snapshot::design::ink_probe(move || {
@@ -370,8 +375,7 @@ pub(super) fn render_row(
                         .debug_selector(move || format!("tmux-sidebar-count-{index}"))
                         .min_w_0()
                         .truncate()
-                        .text_style(TextStyle::Caption)
-                        .line_height(phi())
+                        .typeset(typography::SMALL)
                         .mt(px(lattice::NUDGE))
                         .text_color(rgb(muted))
                         .child(count.clone())
@@ -392,7 +396,7 @@ pub(super) fn render_row(
             element = element.cursor_pointer().bg(bezel_motion::hover_blend(
                 &fade,
                 bezel.ink(0.0),
-                bezel.element_hover,
+                crate::tmux_snapshot::design::row_hover(theme),
             ));
             element
                 .interactivity()
@@ -403,9 +407,27 @@ pub(super) fn render_row(
     }
 }
 
+/// A session's row while its name is typed (#1156): the field stands where the
+/// name does.
+pub(super) fn name_row(index: usize, row: &Row, theme: &Theme, field: AnyElement) -> Stateful<Div> {
+    let (_, muted) = crate::tmux_snapshot::design::row_ink(theme);
+    div()
+        .id(("sidebar-row", index))
+        .debug_selector(move || format!("tmux-sidebar-row-{index}"))
+        .flex()
+        .items_center()
+        .gap(px(lattice::GAP))
+        .pl(px(lattice::GAP))
+        .h(px(lattice::size::SIDEBAR_ROW))
+        .when(row.spaced, |r| r.mt(px(lattice::GAP)))
+        .min_w_0()
+        .flex_shrink_0()
+        .children(mark(index, row, muted))
+        .child(field)
+}
+
 /// The mark at a row's left edge: a project's favicon, or the row's icon.
-fn mark(index: usize, row: &Row, bezel: &bezel_theme::Theme, ink: u32) -> Option<Div> {
-    use bezel_ui::widgets::Icons as _;
+fn mark(index: usize, row: &Row, ink: u32) -> Option<Div> {
     let size = px(lattice::size::ICON);
     let slot = div().flex_none().size(size);
     if let Some(image) = row.favicon.clone() {
@@ -417,12 +439,7 @@ fn mark(index: usize, row: &Row, bezel: &bezel_theme::Theme, ink: u32) -> Option
     let icon = bezel_ui::icons::Icon::asset(row.icon?);
     Some(
         slot.debug_selector(move || format!("tmux-sidebar-glyph-{index}"))
-            .child(
-                bezel
-                    .icon_at(bezel_theme::TextStyle::Body, icon)
-                    .size(size)
-                    .text_color(rgb(ink)),
-            ),
+            .child(bezel_ui::icons::icon(icon).size(size).text_color(rgb(ink))),
     )
 }
 const FAVICON_RADIUS: f32 = 4.;

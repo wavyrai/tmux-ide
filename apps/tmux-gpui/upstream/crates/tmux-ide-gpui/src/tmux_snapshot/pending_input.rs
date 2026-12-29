@@ -170,7 +170,7 @@ impl Pending {
             }
             && view.picker.is_none()
             && view.pane_actions.is_none()
-            && view.new_session.is_none()
+            && view.session_edit.is_none()
             && view.selection.is_none()
             && view.divider.is_none()
             && view.browser_commands.is_some()

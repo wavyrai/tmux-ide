@@ -5,7 +5,10 @@ import { NativeTmuxInteractionObserver } from "./native-tmux-interaction-observe
 import { NativeJournalControlConnection } from "./native-journal-control-connection.ts";
 
 const mocked = vi.hoisted(() => ({ spawn: vi.fn(), run: vi.fn() }));
-vi.mock("node:child_process", () => ({ spawn: mocked.spawn }));
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  spawn: mocked.spawn,
+}));
 vi.mock("./tmux-server-generation-runner.ts", () => ({
   createServerGenerationFencedTmuxAsyncRunner: () => mocked.run,
 }));

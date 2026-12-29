@@ -301,6 +301,8 @@ mod chosen_pane_typing;
 mod reconnect_hold;
 #[path = "input_interruption_tests/reconnect_hold_bounds.rs"]
 mod reconnect_hold_bounds;
+#[path = "input_interruption_tests/rename_hold.rs"]
+mod rename_hold;
 #[path = "input_interruption_tests/reveal_hold.rs"]
 mod reveal_hold;
 #[path = "input_interruption_tests/scrolled_switch.rs"]

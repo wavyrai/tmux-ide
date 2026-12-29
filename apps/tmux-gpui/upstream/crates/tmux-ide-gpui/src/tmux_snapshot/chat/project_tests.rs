@@ -49,6 +49,7 @@ fn project(items: &[ChatItem], status: Option<&ChatStatus>, link: ChatLink) -> V
         status,
         omitted: 0,
         link,
+        saving: None,
         lane: LaneState::Live,
         harness: ChatHarness::ClaudeCode,
         machine: Machine::this_mac(),
@@ -188,6 +189,7 @@ fn a_waiting_permission_shows_its_answers_only_while_live() {
             status: Some(&s),
             omitted: 0,
             link: chat,
+            saving: None,
             lane,
             harness: ChatHarness::ClaudeCode,
             machine: Machine::this_mac(),
@@ -225,7 +227,7 @@ fn a_waiting_permission_is_the_card_and_a_settled_one_a_line() {
         ),
         (
             json!({"status": "cancelled"}),
-            "Run rm -rf build · cancelled",
+            "Run rm -rf build · canceled",
         ),
         (
             json!({"status": "agent_gone"}),
@@ -428,6 +430,7 @@ fn a_chat_the_daemon_lost_or_left_out_says_so() {
         status: None,
         omitted: 3,
         link: ChatLink::Live,
+        saving: None,
         lane: LaneState::Live,
         harness: ChatHarness::ClaudeCode,
         machine: Machine::this_mac(),

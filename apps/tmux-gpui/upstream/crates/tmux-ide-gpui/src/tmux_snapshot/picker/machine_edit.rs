@@ -1,7 +1,7 @@
 //! Local-registry form. Identity and environment pin are never editable fields.
 use super::super::controls::{self, ButtonStyle};
 use super::*;
-use bezel_ui::widgets::Status;
+use crate::tmux_snapshot::design::Notes as _;
 pub(super) struct Form {
     pub(super) identity: std::rc::Rc<()>,
     request: u64,
@@ -270,7 +270,7 @@ impl SnapshotView {
                     .flex()
                     .flex_col()
                     .gap(px(crate::lattice::BLOCK))
-                    .child(bezel_ui::popover::dialog_title(
+                    .child(crate::tmux_snapshot::design::dialog_title(
                         &super::super::design::palette(&theme),
                         "Edit saved machine",
                     ))
@@ -297,7 +297,7 @@ impl SnapshotView {
                     )
                     .children(picker.error.map(|error| {
                         super::super::design::dialog_strip(
-                            super::super::design::palette(&theme).error_strip(error),
+                            super::super::design::palette(&theme).error_note(error),
                         )
                     }))
                     .children(registry.and_then(|r| {
@@ -310,7 +310,7 @@ impl SnapshotView {
                                 r.error.as_ref().map(|error| {
                                     super::super::design::dialog_strip(
                                         super::super::design::palette(&theme)
-                                            .error_strip(error.clone()),
+                                            .error_note(error.clone()),
                                     )
                                 })
                             })

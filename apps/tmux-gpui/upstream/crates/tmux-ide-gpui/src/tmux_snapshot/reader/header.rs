@@ -2,6 +2,7 @@
 //! just now" after a reload, and the find field while it is open.
 use super::{Status, find, view::ReaderPane};
 use crate::tmux_snapshot::pane_panel::Host;
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 
 pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Option<AnyElement> {
@@ -40,7 +41,7 @@ pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Op
                         div()
                             .flex_none()
                             .text_color(ink.muted)
-                            .font_weight(FontWeight::NORMAL)
+                            .weight(typography::REGULAR)
                             .child(format!(" · {}", published.folder)),
                     )
                 }),
@@ -49,7 +50,7 @@ pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Op
             div()
                 .flex_none()
                 .text_color(palette.text_faint)
-                .font_weight(FontWeight::NORMAL)
+                .weight(typography::REGULAR)
                 .child(s)
         }));
     if let Some(find) = &reader.find {
@@ -88,7 +89,7 @@ pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Op
                 .border_1()
                 .border_color(palette.accent)
                 .bg(palette.input_bg)
-                .font_weight(FontWeight::NORMAL)
+                .weight(typography::REGULAR)
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     let key = event.keystroke.key.as_str();
                     let composing = keys
@@ -120,7 +121,7 @@ pub(super) fn header(body: &Entity<ReaderPane>, host: &Host, cx: &mut App) -> Op
                 .child(
                     div()
                         .flex_none()
-                        .text_xs()
+                        .typeset(typography::SMALL)
                         .text_color(palette.text_faint)
                         .child(count),
                 )

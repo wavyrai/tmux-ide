@@ -59,7 +59,7 @@ impl SnapshotView {
         cx: &mut Context<Self>,
     ) {
         if !self.agent_identity_current(identity)
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
         {
             return;
@@ -208,7 +208,7 @@ impl SnapshotView {
             .flex()
             .flex_col()
             .gap(px(crate::lattice::BLOCK))
-            .child(bezel_ui::popover::dialog_title(
+            .child(crate::tmux_snapshot::design::dialog_title(
                 &crate::tmux_snapshot::design::palette(&theme),
                 "New agent",
             ))

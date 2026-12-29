@@ -3,13 +3,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 
-fn fleet() -> fleet::Fleet {
-    let fixture: serde_json::Value =
-        serde_json::from_slice(include_bytes!("../../../../../fixtures/browser-fleet.json"))
-            .unwrap();
-    serde_json::from_value(fixture["fleet"].clone()).unwrap()
-}
-
 fn route(live: &str) -> Route {
     Route {
         id: "route".into(),
@@ -31,22 +24,16 @@ fn route(live: &str) -> Route {
 
 #[test]
 fn a_remote_copy_is_scoped_to_the_tmux_session_of_the_open_route() {
-    let mut fleet = fleet();
-    let session = &mut fleet.groups[0].sessions[0];
-    session.session_id = Some("live-session.a".into());
-    session.name = "work".into();
-    let state = State {
-        fleet: Some(fleet),
-        ..State::default()
-    };
-    let scope = remote_copy_scope("spark", Some(&route("live-session.a")), &state);
+    // The window shows "work"; the daemon marks the copy with tmux's name.
+    let coded = "work-5442c426de1d225af07a";
+    let names = BTreeMap::from([("live-session.a".to_owned(), coded.to_owned())]);
+    let scope = remote_copy_scope("spark", Some(&route("live-session.a")), &names);
     assert_eq!(scope.machine, "spark");
-    assert_eq!(scope.session.as_deref(), Some("work"));
+    assert_eq!(scope.session.as_deref(), Some(coded));
     // A route the catalog does not list, no route, or no catalog: no copy.
-    let other = remote_copy_scope("spark", Some(&route("live-session.other")), &state);
+    let other = remote_copy_scope("spark", Some(&route("live-session.other")), &names);
     assert_eq!(other.session, None);
-    assert_eq!(remote_copy_scope("spark", None, &state).session, None);
-    let empty = State::default();
-    let unlisted = remote_copy_scope("spark", Some(&route("live-session.a")), &empty);
+    assert_eq!(remote_copy_scope("spark", None, &names).session, None);
+    let unlisted = remote_copy_scope("spark", Some(&route("live-session.a")), &BTreeMap::new());
     assert_eq!(unlisted.session, None);
 }

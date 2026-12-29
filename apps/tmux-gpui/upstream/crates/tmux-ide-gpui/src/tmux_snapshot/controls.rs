@@ -1,5 +1,6 @@
 //! Native chrome primitives. Terminal geometry and routing stay with their owners.
 use crate::config::Theme;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::{ControlSize, Sizing};
 use bezel_ui::widgets::Buttons;
 use gpui::{prelude::*, *};
@@ -122,7 +123,12 @@ pub(super) fn worded_button(
     use bezel_ui::widgets::ButtonStyle as BezelStyle;
     let asset = bezel_ui::icons::Icon::asset(icon.path());
     let base = match style {
-        ButtonStyle::Primary => bezel.icon_button(asset, BezelStyle::Prominent, None).id(id),
+        ButtonStyle::Primary => {
+            // Bezel fills its prominent button with the text's colour.
+            let mut main = bezel.clone();
+            main.text = bezel.solid;
+            main.icon_button(asset, BezelStyle::Prominent, None).id(id)
+        }
         ButtonStyle::Destructive => bezel
             .icon_button(asset, BezelStyle::Destructive, None)
             .id(id),
@@ -145,7 +151,51 @@ pub(super) fn worded_button(
                 })),
         ),
     };
-    framed(base, id, label, hint, style)
+    framed(base, id, label, hint, style).children(super::design::text_probe(
+        move || format!("control-glyph-{id}"),
+        icon.path(),
+    ))
+}
+
+/// [`worded_button`] after its click, until the answer: it says `waiting` in
+/// the same place and at the same width, so nothing beside it moves.
+pub(super) fn waiting_button(
+    id: &'static str,
+    label: SharedString,
+    waiting: &'static str,
+    icon: Icon,
+    style: ButtonStyle,
+    bezel: &bezel_theme::Theme,
+) -> Stateful<Div> {
+    let main = matches!(style, ButtonStyle::Primary);
+    let size = worded_button(
+        "waiting-size",
+        Some(label),
+        waiting.into(),
+        icon,
+        style,
+        bezel,
+    );
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .role(Role::Button)
+        .aria_label(waiting)
+        .child(size.invisible())
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(crate::lattice::size::PILL))
+                .typeset(typography::LABEL.medium())
+                .text_color(bezel.text_muted)
+                .when(main, |over| over.bg(bezel.solid).text_color(bezel.on_solid))
+                .child(waiting),
+        )
 }
 
 /// A dialog's button: its words and no icon (#1028).
@@ -163,12 +213,11 @@ pub(super) fn text_button(
             .id(id)
             .bg(fill)
             .text_color(ink)
-            .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .hover(|s| s.opacity(0.9))
     };
     let base = match style {
-        ButtonStyle::Primary => solid(bezel.text, bezel.on_solid),
+        ButtonStyle::Primary => solid(bezel.solid, bezel.on_solid),
         ButtonStyle::Destructive => solid(bezel.danger_strong, white()),
         _ => bezel.ghost(id),
     };
@@ -189,6 +238,7 @@ fn framed(
         crate::lattice::size::ICON_BUTTON
     };
     base.control_size(ControlSize::Regular)
+        .typeset(typography::LABEL.medium())
         .role(Role::Button)
         .border_1()
         .border_color(transparent_black())
@@ -220,5 +270,24 @@ fn framed(
                 .child(label)
                 .children(super::design::ink_probe(move || format!("control-{id}")))
         }))
-        .tooltip(move |_, cx| super::glass_ink::tooltip(hint.clone(), None, cx))
+        .tooltip(move |_, cx| {
+            let (words, key) = split_key(&hint);
+            let (words, key) = (words.to_owned(), key.map(|key| key.to_owned().into()));
+            super::glass_ink::tooltip(words, key, cx)
+        })
+}
+
+/// "Home · F1" as a tooltip shows it, the key apart from the words. A screen
+/// reader gets both as they are written.
+fn split_key(hint: &str) -> (&str, Option<&str>) {
+    match hint.rsplit_once(" · ") {
+        Some((words, key))
+            if key
+                .strip_prefix('F')
+                .is_some_and(|n| n.parse::<u8>().is_ok()) =>
+        {
+            (words, Some(key))
+        }
+        _ => (hint, None),
+    }
 }

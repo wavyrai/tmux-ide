@@ -81,10 +81,10 @@ fn a_narrow_row_drops_the_words_and_never_cuts_the_state(cx: &mut TestAppContext
         ..Row::default()
     };
     assert_eq!(pane_row::label(&row, None), format!("{name}, Claude chat"));
-    let (view, cx) = cx.add_window_view(|_, _| Sidebar { row, width: 520. });
-    assert_eq!(draw(&view, cx, 520.).as_deref(), Some("Claude chat"));
+    let (view, cx) = cx.add_window_view(|_, _| Sidebar { row, width: 560. });
+    assert_eq!(draw(&view, cx, 560.).as_deref(), Some("Claude chat"));
     let mut seen = Vec::new();
-    for width in (170..=520).rev().step_by(10) {
+    for width in (170..=560).rev().step_by(10) {
         let words = draw(&view, cx, width as f32);
         let state = cx.debug_bounds("state").unwrap();
         let row = cx.debug_bounds("tmux-sidebar-row-0").unwrap();

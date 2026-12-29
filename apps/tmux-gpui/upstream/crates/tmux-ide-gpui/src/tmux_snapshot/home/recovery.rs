@@ -25,7 +25,7 @@ impl SnapshotView {
             && self.browser_commands.is_some()
             && self.presence.ready()
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
             && self
                 .home_filter
@@ -108,7 +108,7 @@ impl SnapshotView {
         if self.home_filter.as_ref().is_some_and(|c| c.recovery_error) {
             let bezel = self.home_palette();
             row = row.child(
-                bezel_ui::popover::error_row(&bezel, "Observation request not queued — try again")
+                design::error_row(&bezel, "Observation request not queued — try again")
                     .text_color(bezel.danger_muted)
                     .debug_selector(|| "home-recovery-error".into())
                     .children(design::ink_probe(|| "home-recovery-error".into())),

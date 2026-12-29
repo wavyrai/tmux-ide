@@ -25,12 +25,13 @@
     "src/thermal.rs": "a894594d2676d81968554171738ed6c42f0d0d859201f5658ab138f222e08395"
   },
   "originalCrateSha256": "efc7854ca4092d13c2cb64b1ad6bec040e8a27b8bb0f543850de4bc29666aacc",
-  "patchPurpose": "Straight-alpha BGRA CoreVideo surfaces alongside NV12, and retain submitted surface buffers until GPU completion.",
+  "patchPurpose": "Straight-alpha BGRA CoreVideo surfaces alongside NV12, and retain submitted surface buffers until GPU completion. Font matching counts a face or a request of 500 to 540 as Medium.",
   "modifiedFiles": [
     "Cargo.toml",
     "src/gpui_apple.rs",
     "src/metal_renderer.rs",
-    "src/shaders.metal"
+    "src/shaders.metal",
+    "src/text_system.rs"
   ],
   "addedSourceFiles": [
     "src/packed_surfaces.rs",

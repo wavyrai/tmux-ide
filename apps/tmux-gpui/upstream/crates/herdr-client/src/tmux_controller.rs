@@ -225,6 +225,12 @@ impl Controller {
     pub fn input_ready(&self) -> bool {
         self.actionable && self.owns(Authority::Input)
     }
+    /// The daemon's names of everything that has this session open.
+    pub fn clients(&self) -> impl Iterator<Item = &str> {
+        (self.policy.snapshot().into_iter())
+            .flat_map(|snapshot| &snapshot.clients)
+            .map(|client| client.client_id.as_str())
+    }
     /// Once, when input is first ready: the time since the stream started and
     /// the bytes each pane received until then.
     pub fn input_report(&mut self) -> Option<InputReport> {
@@ -562,6 +568,14 @@ impl Controller {
             .map_err(Error::Control)?
         {
             self.send(command)?;
+        }
+        // So is one the daemon took back or refused with no other owner.
+        if self.ready {
+            let again = uuid::Uuid::new_v4().to_string();
+            let command = (self.policy).reclaim_input(&again, now);
+            if let Some(command) = command.map_err(Error::Control)? {
+                self.send(command)?;
+            }
         }
         inputs.extend(expired.inputs);
         let selection = self.finish_selection(&intents, &expired.intents)?;

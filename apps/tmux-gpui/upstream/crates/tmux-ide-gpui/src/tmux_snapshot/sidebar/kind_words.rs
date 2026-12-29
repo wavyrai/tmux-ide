@@ -7,6 +7,7 @@ use crate::tmux_snapshot::{
     cut,
     faded::{Cover, faded},
 };
+use crate::typography::{self, Typeset as _};
 
 /// The name keeps room for this many of its characters beside words that stay.
 const NAME_KEEPS: usize = 10;
@@ -122,7 +123,7 @@ impl Line {
         } = self;
         let style = window.text_style();
         let quiet = TextStyle {
-            font_weight: FontWeight::NORMAL,
+            font_weight: typography::REGULAR,
             ..style.clone()
         };
         let after = |words: &str| cut::width(&drawn(words), &quiet, window);
@@ -170,7 +171,7 @@ impl Line {
                 div()
                     .debug_selector(move || format!("tmux-sidebar-words-{index}"))
                     .flex_none()
-                    .font_weight(FontWeight::NORMAL)
+                    .weight(typography::REGULAR)
                     .when_some(self.ink, |words, ink| words.text_color(ink))
                     .child(faded(
                         drawn(shown).into(),

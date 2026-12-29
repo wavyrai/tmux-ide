@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
 }));
 // It looks up the process itself; the reads counted here are those of tmux.
 vi.mock("./tmux-server-process.ts", () => ({ tmuxServerProcesses: { remember: mocks.remember } }));
-vi.mock("node:child_process", () => ({
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
   execFile: Object.assign(() => {}, {
     [Symbol.for("nodejs.util.promisify.custom")]: mocks.execute,
   }),

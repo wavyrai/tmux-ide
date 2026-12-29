@@ -4,17 +4,21 @@
 //! button keeps its label or its icon.
 use crate::chat_kit::{
     fixtures,
-    model::{PermissionOption, Turn, ViewModel},
+    model::{Machine, PermissionOption, Turn, ViewModel},
     pane::ChatPane,
     permission,
 };
 use core::prelude::v1::test;
 use gpui::*;
+use herdr_client::tmux_daemon::SavingProblem;
 
-const WIDTHS: [f32; 7] = [320., 400., 436., 440., 444., 500., 800.];
+const WIDTHS: [f32; 9] = [320., 400., 436., 440., 444., 500., 620., 700., 800.];
 
 /// Everything the pane draws that could run past it.
-const PARTS: [&str; 15] = [
+const PARTS: [&str; 18] = [
+    "chat-unsaved",
+    "chat-unsaved-reason",
+    "chat-machine",
     "chat-permission-title",
     "chat-permission-always",
     "chat-permission-answers",
@@ -61,8 +65,32 @@ fn permission() -> ViewModel {
     vm
 }
 
-fn states() -> [(&'static str, ViewModel, &'static str); 3] {
+const LONG_MACHINE: &str = "a-machine-with-a-rather-long-name.example";
+
+fn on_machine(name: &str) -> ViewModel {
+    let mut vm = fixtures::state(1);
+    vm.machine = Machine {
+        name: name.into(),
+        local: false,
+    };
+    vm
+}
+
+/// The longest words the line can have.
+fn unsaved() -> ViewModel {
+    let mut vm = on_machine("devbox");
+    vm.unsaved = Some(SavingProblem::DiskFull);
+    vm
+}
+
+fn states() -> [(&'static str, ViewModel, &'static str); 5] {
     [
+        ("unsaved", unsaved(), "chat-primary-stop"),
+        (
+            "long machine name",
+            on_machine(LONG_MACHINE),
+            "chat-primary-stop",
+        ),
         ("streaming", fixtures::state(1), "chat-primary-stop"),
         ("permission", permission(), "chat-primary-send"),
         ("interrupted", interrupted(), "chat-primary-resume"),
@@ -184,6 +212,51 @@ fn pane_in(
     (pane, window.clone())
 }
 
+/// A long machine name takes the room that is left and no more: the meter and
+/// the login stand where they do beside a short one, and a short one is whole
+/// (#1188). The tooltip has the whole name.
+#[gpui::test]
+fn only_a_long_machine_name_gives_way_in_the_header(cx: &mut TestAppContext) {
+    for width in [620., 700., 800.] {
+        let (_, mut short) = pane_at(cx, on_machine("devbox"), width);
+        let (_, mut long) = pane_at(cx, on_machine(LONG_MACHINE), width);
+        let at = |cx: &mut VisualTestContext, part| cx.debug_bounds(part).unwrap();
+        assert_eq!(at(&mut short, "chat-meter"), at(&mut long, "chat-meter"));
+        let (chip, login) = (at(&mut long, "chat-machine"), at(&mut long, "chat-login"));
+        assert_eq!(login.size, at(&mut short, "chat-login").size, "{width}");
+        assert_eq!(login.left() - chip.right(), px(crate::lattice::SNUG));
+        assert!(login.right() <= at(&mut long, "chat-meter").left());
+        assert!(chip.size.width >= px(72.), "{width}: {chip:?}");
+        // The icon keeps its size, and the name stays on one line in the chip.
+        let name = at(&mut long, "chat-machine-name");
+        let whole = at(&mut short, "chat-machine-name");
+        assert_eq!(name.origin, whole.origin, "{width}");
+        assert_eq!(name.size.height, whole.size.height, "{width}");
+        assert!(name.right() < chip.right(), "{width}: {name:?}");
+        long.simulate_mouse_move(chip.center(), None, Modifiers::default());
+        long.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        long.run_until_parked();
+        long.update(|window, cx| window.draw(cx).clear(cx));
+        let tip: &'static str = Box::leak(format!("chat-tooltip:{LONG_MACHINE}").into_boxed_str());
+        assert!(long.debug_bounds(tip).is_some(), "{width}");
+    }
+}
+
+/// The chip ends right behind its name, however short that is.
+#[gpui::test]
+fn a_short_machine_name_has_no_empty_room_behind_it(cx: &mut TestAppContext) {
+    let mut room = |name| {
+        let (_, mut window) = pane_at(cx, on_machine(name), 800.);
+        let name = window.debug_bounds("chat-machine-name").unwrap();
+        window.debug_bounds("chat-machine").unwrap().right() - name.right()
+    };
+    let usual = room("devbox-in-the-attic");
+    for name in ["a", "pi", "mac", "vps1", "mini5"] {
+        assert_eq!(room(name), usual, "{name}");
+    }
+}
+
 fn hover_tooltip(window: &mut VisualTestContext, target: &'static str) -> Vec<&'static str> {
     let bounds = window
         .debug_bounds(target)
@@ -196,7 +269,7 @@ fn hover_tooltip(window: &mut VisualTestContext, target: &'static str) -> Vec<&'
     window.update(|window, cx| window.draw(cx).clear(cx));
     [
         ("chat-tooltip:Resume", "Resume"),
-        ("chat-tooltip:Stop (esc)", "Stop (esc)"),
+        ("chat-tooltip:Stop (Esc)", "Stop (Esc)"),
         (
             "chat-tooltip:Resume, or send a message to carry on",
             "Resume, or send a message to carry on",
@@ -221,7 +294,7 @@ fn icon_buttons_and_a_short_hint_say_the_rest_in_a_tooltip(cx: &mut TestAppConte
     let (_, mut window) = pane_at(cx, fixtures::state(1), 320.);
     assert_eq!(
         hover_tooltip(&mut window, "chat-primary-stop"),
-        ["Stop (esc)"]
+        ["Stop (Esc)"]
     );
     let (_, mut window) = pane_at(cx, interrupted(), 500.);
     assert_eq!(
@@ -300,7 +373,7 @@ fn the_box_the_cards_and_the_text_share_their_edges(cx: &mut TestAppContext) {
     }
 }
 
-/// #1028: the card, its command and Deny are fills or words alone, and get
+/// #1028: the card, a message, the card's command and Deny are fills or words alone, and get
 /// outlines with Increase Contrast.
 #[gpui::test]
 fn surfaces_are_outlined_only_under_increase_contrast(cx: &mut TestAppContext) {
@@ -331,6 +404,11 @@ fn surfaces_are_outlined_only_under_increase_contrast(cx: &mut TestAppContext) {
             );
             assert!(card.style().background.is_some());
             assert_eq!(outlined(card.style()), high, "the card");
+            // A person's message is a grey step from the pane (#1076).
+            let fill = crate::tmux_snapshot::design::bubble(&look);
+            let mut bubble = crate::chat_kit::rows::bubble(fill, &look);
+            assert_eq!(bubble.style().background, Some(fill.into()));
+            assert_eq!(outlined(bubble.style()), high, "the bubble");
             let mut deny = style::button("deny", style::Button::Plain, "Deny", &look);
             assert_eq!(outlined(deny.style()), high, "Deny");
             assert_eq!(outlined(look.outlined(div()).style()), high);

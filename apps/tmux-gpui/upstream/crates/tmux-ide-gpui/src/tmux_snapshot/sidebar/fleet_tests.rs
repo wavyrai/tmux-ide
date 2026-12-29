@@ -26,7 +26,7 @@ fn projects_are_headings_with_exact_routes_and_machines_stay_on_home() {
             .iter()
             .any(|r| r.label == "1 server offline" && r.target.is_none())
     );
-    // Favourites first, then by name; every session is a heading.
+    // Favorites first, then by name; every session is a heading.
     let headings: Vec<_> = projected
         .iter()
         .filter(|r| r.kind == Kind::Heading)

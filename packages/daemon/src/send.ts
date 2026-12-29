@@ -1,4 +1,4 @@
-import { runtimeTmuxArgs } from "./lib/runtime-namespace.ts";
+import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "./lib/runtime-namespace.ts";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
@@ -9,6 +9,7 @@ import {
   sendCommand,
   sendText,
   getPaneBusyStatus,
+  paneNoInputMessage,
   type PaneInfo,
   type PaneBusyStatus,
 } from "./widgets/lib/pane-comms.ts";
@@ -142,6 +143,7 @@ export function deliverMessage(opts: {
     });
   }
 
+  requirePaneInput(pane.id);
   const busyStatus = getPaneBusyStatus(session, pane.id);
   const message = prepareMessage(opts.message, busyStatus);
 
@@ -179,7 +181,7 @@ function semanticPaneId(paneId: string): string | null {
     const value = execFileSync(
       "tmux",
       runtimeTmuxArgs(["display-message", "-p", "-t", paneId, "#{@tmux_ide_pane_id}"]),
-      { encoding: "utf8" },
+      { encoding: "utf8", env: runtimeTmuxEnvironment() },
     ).trim();
     return value || null;
   } catch {
@@ -206,7 +208,7 @@ export function cliSourceSemanticPaneId(
         paneId,
         `#{session_name}\t#{${"@tmux_ide_pane_id"}}`,
       ]),
-      { encoding: "utf8" },
+      { encoding: "utf8", env: runtimeTmuxEnvironment() },
     ),
 ): string | null {
   if (!runtimePaneId) return null;
@@ -226,7 +228,7 @@ export function cliPaneSourceCredential(
     execFileSync(
       "tmux",
       runtimeTmuxArgs(["display-message", "-p", "-t", paneId, "#{@tmux_ide_source_credential_v1}"]),
-      { encoding: "utf8" },
+      { encoding: "utf8", env: runtimeTmuxEnvironment() },
     ),
 ): string | null {
   if (!runtimePaneId) return null;
@@ -236,6 +238,11 @@ export function cliPaneSourceCredential(
   } catch {
     return null;
   }
+}
+
+function requirePaneInput(paneId: string): void {
+  const message = paneNoInputMessage(paneId);
+  if (message) throw new IdeError(message, { code: "PANE_INPUT_FAILED" });
 }
 
 /**
@@ -268,6 +275,7 @@ async function deliverMessageThroughDaemon(opts: {
   const workspace = registry.list().find((candidate) => candidate.sessionName === opts.session);
   if (!workspace) return null;
 
+  requirePaneInput(pane.id);
   const busyStatus = getPaneBusyStatus(opts.session, pane.id);
   const prepared = prepareMessage(opts.message, busyStatus);
   const dispatch = opts.noEnter ? null : writeDispatchFile(opts.dir, pane.id, prepared);

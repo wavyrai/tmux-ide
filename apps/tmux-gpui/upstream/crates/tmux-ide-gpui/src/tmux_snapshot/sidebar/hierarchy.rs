@@ -84,12 +84,31 @@ fn machine_row(fleet: &Fleet, g: &Group, now: std::time::Instant) -> Option<Row>
         ..row(g.label.clone(), None, None)
     })
 }
-/// Whether fleet session `s` is the session open in the workspace.
-fn open(state: &browser::State, s: &Session) -> bool {
-    s.active
-        && state.surface == browser::Surface::Workspace
+/// The one fleet session that carries live id `id`: on a ready machine and
+/// server-scoped. An unscoped or ambiguous id has none.
+fn only<'a>(fleet: &'a Fleet, id: &str) -> Option<&'a Session> {
+    let mut found = (fleet.groups.iter())
+        .filter(|g| g.state == Phase::Ready && !g.conflict)
+        .flat_map(|g| &g.sessions)
+        .filter(|s| s.session_id.as_deref() == Some(id));
+    let first = found.next().filter(|s| s.server_id.is_some());
+    first.filter(|_| found.next().is_none())
+}
+/// Whether fleet session `s` is the session open in the workspace. No session
+/// is marked active until its terminal attaches; the one on its way in stands
+/// for itself until then (#1154).
+fn open(state: &browser::State, fleet: &Fleet, s: &Session) -> bool {
+    let opening = || {
+        let mut sessions = fleet.groups.iter().flat_map(|g| &g.sessions);
+        !sessions.any(|s| s.active)
+            && (state.selected_session.as_ref())
+                .and_then(|id| only(fleet, id))
+                .is_some_and(|only| std::ptr::eq(only, s))
+    };
+    state.surface == browser::Surface::Workspace
         && s.session_id.is_some()
         && s.session_id == state.selected_session
+        && (s.active || opening())
 }
 /// Each machine's sessions under its heading (#1028): each session is a
 /// project's heading, and the open one lists its panes. Servers and a
@@ -100,7 +119,7 @@ pub(super) fn rows(state: &browser::State, fleet: &Fleet, now: std::time::Instan
     // (#746, owner decision on card 12: open project, then favourites, then
     // by name).
     let leads = |g: &Group| {
-        !g.conflict && g.state == Phase::Ready && g.sessions.iter().any(|s| open(state, s))
+        !g.conflict && g.state == Phase::Ready && g.sessions.iter().any(|s| open(state, fleet, s))
     };
     let first = fleet.groups.iter().position(leads);
     let mut groups: Vec<_> = fleet.groups.iter().enumerate().collect();
@@ -110,7 +129,7 @@ pub(super) fn rows(state: &browser::State, fleet: &Fleet, now: std::time::Instan
         let heading = machine_row(fleet, g, now);
         headed |= heading.is_some();
         out.extend(heading);
-        let lead = |s: &Session| Some(at) == first && open(state, s);
+        let lead = |s: &Session| Some(at) == first && open(state, fleet, s);
         let mut sessions: Vec<_> = g.sessions.iter().collect();
         sessions.sort_by(|a, b| {
             lead(b)
@@ -120,8 +139,11 @@ pub(super) fn rows(state: &browser::State, fleet: &Fleet, now: std::time::Instan
                 .then_with(|| a.id.cmp(&b.id))
         });
         for s in sessions {
-            out.push(session_row(fleet, g, s, now));
-            if open(state, s) {
+            let open = open(state, fleet, s);
+            let mut heading = session_row(fleet, g, s, now);
+            heading.selected |= open;
+            out.push(heading);
+            if open {
                 out.extend(panes::rows(state));
             }
         }
@@ -172,25 +194,24 @@ pub(super) fn rows(state: &browser::State, fleet: &Fleet, now: std::time::Instan
                 })
         })
         .collect();
-    // On Home nothing is open, so the uniqueness test above can't hold and
-    // every catalog session would repeat a project the fleet lists (#746).
-    // For display only, Home drops a catalog session that exactly one ready,
-    // server-scoped fleet session carries by the same live id; an unscoped
-    // or ambiguous id stays, as above. Its route stays the catalog's own.
-    let listed = |id: &str| {
-        fleet
-            .groups
-            .iter()
+    // Until a session is opened, a catalog choice's id is its selection, which
+    // a fleet row of the same session carries too (#1154). A selection is
+    // never shared, so this holds on every surface and beside any machine.
+    let selectable = |id: &str| {
+        (fleet.groups.iter())
             .filter(|g| g.state == Phase::Ready && !g.conflict)
             .flat_map(|g| &g.sessions)
-            .filter(|s| s.session_id.as_deref() == Some(id))
-            .map(|s| s.server_id.is_some())
-            .collect::<Vec<_>>()
-            == [true]
+            .any(|s| s.session_id.is_some() && s.selection.as_deref() == Some(id))
     };
+    // With nothing attached, on Home (#746) or while a session opens, the
+    // uniqueness test above can't hold and every catalog session would repeat
+    // a project the fleet lists. For display only, a catalog session that
+    // exactly one ready, server-scoped fleet session carries by the same live
+    // id is dropped; an unscoped or ambiguous id stays, as above.
     let orphan: Vec<_> = orphan
         .into_iter()
-        .filter(|s| state.surface != browser::Surface::Home || !listed(&s.id))
+        .filter(|s| !selectable(&s.id))
+        .filter(|s| only(fleet, &s.id).is_none())
         .collect();
     let mut loose = Vec::new();
     for s in orphan {

@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../test-support/session-key.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -15,7 +16,8 @@ import {
 } from "./tmux-external-interaction-observer.ts";
 import { resolveTmuxExecutable } from "./tmux-client-execution.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
-import { createPinnedWorkspaceTmuxRunner } from "./workspace-pane-creation.ts";
+import { createPaneTmux } from "./pane-tmux.ts";
+import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
 
 const binary = process.env.TMUX_IDE_BOUNDARY_TEST_BINARY ?? resolveTmuxExecutable();
@@ -31,7 +33,7 @@ describe("a pane read whose capture waits in a user's slow hook", () => {
   const env = () => ({ ...process.env, HOME: root, TMUX: "" });
   const tmux = (...command: string[]) =>
     execFileSync(binary, args(...command), { encoding: "utf8", env: env(), cwd: root }).trim();
-  /** Other processes: the read itself blocks this one until its hook is done. */
+  /** What others do while the read waits. */
   const later = (seconds: number, ...command: string[]) => {
     const child = spawn(
       "/bin/sh",
@@ -74,7 +76,10 @@ describe("a pane read whose capture waits in a user's slow hook", () => {
       daemonInstanceId,
       registry,
       io: {
-        runTmux: createPinnedWorkspaceTmuxRunner(authority),
+        paneTmux: createPaneTmux({
+          run: createPinnedWorkspaceTmuxAsyncRunner(authority),
+          server: null,
+        }),
         canonicalProjectDir: (path) => path,
       },
     });
@@ -92,6 +97,7 @@ describe("a pane read whose capture waits in a user's slow hook", () => {
     };
     executor = new SessionSemanticMutationExecutor({
       captureInteractionContext: () => context,
+      ...testSessionKeys,
       resolveSession: () => "work",
       execute: (id, intent) =>
         multiplexer.readPane(id, intent as Parameters<typeof multiplexer.readPane>[1]),

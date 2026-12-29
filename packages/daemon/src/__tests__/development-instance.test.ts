@@ -228,6 +228,7 @@ it("suppresses global side effects and rejects unqualified artifact fallback", a
     "-S",
     "-1",
   ]);
+  expect(runtimeTmuxArgs(["kill-session", "-t", "=api;"]).at(-1)).toBe("=api\\;");
   expect(() => resolveWorkspacePaneTmuxAuthority()).toThrow("build manifest");
 });
 

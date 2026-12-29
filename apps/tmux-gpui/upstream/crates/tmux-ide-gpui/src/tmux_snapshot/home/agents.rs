@@ -3,6 +3,7 @@
 //! and one quiet line while agents are still being found or can't be.
 use super::*;
 use crate::tmux_snapshot::browser::home_agents::Phase;
+use crate::typography;
 use bezel_ui::widgets::status_dot;
 impl SnapshotView {
     pub(in crate::tmux_snapshot) fn home_agent_select(
@@ -19,7 +20,7 @@ impl SnapshotView {
             && self.browser_request == request
             && self.browser_state.request == request
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
             && self
                 .browser_state
@@ -103,7 +104,7 @@ impl SnapshotView {
                 .child(status_dot(tone))
                 .child(
                     div()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text)
                         .children(design::ink_probe(|| "home-agents-attention".into()))
                         .children(design::text_probe(
@@ -161,7 +162,7 @@ impl SnapshotView {
                         .flex()
                         .items_center()
                         .gap(px(lattice::GAP))
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .when(roster.phase == Phase::Loading, |line| {
                             line.child(div().debug_selector(|| "home-agents-loader".into()).child(

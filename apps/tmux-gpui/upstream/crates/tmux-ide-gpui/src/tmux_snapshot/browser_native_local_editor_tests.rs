@@ -120,6 +120,7 @@ fn focus_and_pane_changes_cancel_editor_without_retiring_terminal() {
         owner: Default::default(),
         uncertain_create: None,
         local_creation: Default::default(),
+        sessions: Default::default(),
         agents: Default::default(),
         appearance: None,
         recovery: None,

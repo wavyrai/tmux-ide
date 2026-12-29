@@ -38,7 +38,8 @@ import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import { createSessionFaviconResolver, type SessionFavicon } from "../lib/session-favicon.ts";
 import { WorkspaceMultiplexerError } from "../lib/workspace-multiplexer-verbs.ts";
 import { WorkspacePaneCreationError } from "../lib/workspace-pane-creation.ts";
-import { ownerBearerMatches } from "./owner-authority.ts";
+import { WorkspacePromotionError } from "../lib/workspace-promotion-inventory.ts";
+import { handRequestOver, requestHasAuthority } from "./owner-authority.ts";
 import { logger } from "../lib/log.ts";
 import { requestFleetFactsRead } from "./fleet-facts-trigger.ts";
 import { mountPaneStreamIssueRoute } from "./pane-stream-issue.ts";
@@ -126,6 +127,10 @@ function failure(c: Context, error: unknown): Response {
     route: c.req.routePath,
     errorName: error instanceof Error ? error.name : typeof error,
     ...(typeof code === "string" ? { errorCode: code.slice(0, 80) } : {}),
+    // One of this daemon's own fixed words, never a name or a path.
+    ...(error instanceof WorkspacePromotionError && error.context.reason
+      ? { reason: error.context.reason }
+      : {}),
     error: (error instanceof Error ? error.message : String(error)).slice(0, 300),
   });
   if (error instanceof PanesUnavailableError)
@@ -229,7 +234,7 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
   const resolveSessionFavicon = options.resolveSessionFavicon ?? createSessionFaviconResolver();
   const authorize = async (c: Context, next: () => Promise<void>) => {
     c.header("Cache-Control", "no-store");
-    if (!ownerBearerMatches(c.req.header("Authorization"), options.ownerToken))
+    if (!requestHasAuthority(c, options.ownerToken))
       return c.json({ error: { code: "owner-required" } }, 401);
     await next();
   };
@@ -461,7 +466,9 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
         const headers = new Headers(c.req.raw.headers);
         headers.delete("Content-Length");
         headers.set("Content-Type", "application/json");
-        const issued = await issueApp.request(
+        const issued = await handRequestOver(
+          c,
+          issueApp,
           new Request(url, { method: "POST", headers, body: JSON.stringify(body) }),
         );
         // The issue route answers a refused issue as 200 with an error
@@ -813,7 +820,7 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
         const url = new URL(c.req.url);
         url.pathname = PANE_STREAM_ISSUE_PATH;
         url.search = "";
-        return await issueApp.request(requestAtUrl(c.req.raw, url));
+        return await handRequestOver(c, issueApp, requestAtUrl(c.req.raw, url));
       });
     }),
   );

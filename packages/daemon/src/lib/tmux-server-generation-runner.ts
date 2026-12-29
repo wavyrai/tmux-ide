@@ -6,7 +6,7 @@ import {
   type WorkspaceTmuxRunOptions,
   type WorkspaceTmuxAsyncRunOptions,
 } from "./workspace-pane-creation.ts";
-import { shellEscape } from "./shell.ts";
+import { tmuxCommandLine } from "./tmux-command-line.ts";
 
 export interface NativeTmuxServerIdentity {
   readonly pid: string;
@@ -36,10 +36,7 @@ export function fenceNativeTmuxCommand(
   const condition = `#{&&:#{==:#{pid},${pid}},#{==:#{start_time},${startTime}}}`;
   // Preserve arbitrary literal payloads; a standalone ; is the native argv
   // command separator already used by the existing runners.
-  const command = args
-    .slice(firstCommand)
-    .map((arg) => (arg === ";" ? ";" : shellEscape(arg)))
-    .join(" ");
+  const command = tmuxCommandLine(args.slice(firstCommand));
   const refusal = `tmux-server-stale.${randomUUID()}`;
   return {
     argv: [...globalFlags, "if-shell", "-F", condition, command, `display-message -p '${refusal}'`],

@@ -77,10 +77,14 @@ mod remote_copy;
 mod renderer_probe;
 mod roster_counts;
 mod selection;
+mod session_edit;
 mod session_history;
+mod session_let_go;
 mod session_open;
+mod session_renaming;
 mod session_tabs;
 mod shell;
+mod status;
 mod status_notice;
 mod status_presentation;
 mod stream;
@@ -213,7 +217,7 @@ pub(crate) fn browse_native_remote(
     let target = target
         .to_str()
         .ok_or(Error::Invalid("invalid SSH destination"))?;
-    let target = herdr_client::tmux_ssh::SshTarget::parse(target)
+    let target = herdr_client::tmux_daemon::Route::parse(target)
         .map_err(|_| Error::Invalid("invalid SSH destination"))?;
     let environment = environment
         .map(|value| {
@@ -340,7 +344,7 @@ fn show_owned(
                                             view.frame = update.map(DisplayFrame::from);
                                             view.refresh_picker(cx);
                                             view.refresh_pane_actions(cx);
-                                            view.refresh_new_session(cx);
+                                            view.refresh_new_session();
                                             cx.notify();
                                         })
                                         .is_err()
@@ -396,8 +400,10 @@ fn show_owned(
                         guide_page: Default::default(),
                         browser_address: None,
                         about: None,
-                        new_session: None,
+                        session_edit: None,
                         new_session_queued: None,
+                        new_session_asked: Default::default(),
+                        renaming: Default::default(),
                         agent_animation: Default::default(),
                         idle_tick: Default::default(),
                         sidebar_view: Default::default(),
@@ -507,8 +513,11 @@ struct SnapshotView {
     guide_page: welcome::GuidePage,
     browser_address: Option<browser_toolbar::Address>,
     about: Option<about::About>,
-    new_session: Option<new_session::Dialog>,
+    /// A session's menu, or its name being typed where it stands.
+    session_edit: Option<session_edit::SessionEdit>,
     new_session_queued: Option<new_session::Queued>,
+    new_session_asked: new_session::Asked,
+    renaming: session_renaming::Renaming,
     agent_animation: agent_spinner::Slots,
     idle_tick: browser_tick::IdleTick,
     sidebar_view: browser_ui::sidebar_view::Cache,
@@ -618,6 +627,12 @@ pub(crate) use remote_copy::probe as remote_copy_probe;
 #[cfg(test)]
 #[path = "tmux_snapshot/preview_window_tests.rs"]
 mod preview_window_tests;
+#[cfg(all(test, unix))]
+#[path = "tmux_snapshot/route_rule_tests.rs"]
+mod route_rule_tests;
+#[cfg(all(test, unix))]
+#[path = "tmux_snapshot/second_route_tests.rs"]
+mod second_route_tests;
 
 #[cfg(test)]
 #[path = "tmux_snapshot/reader_frame_time.rs"]

@@ -59,4 +59,8 @@ export type ActionErrorCode =
   | "workspace_cleanup_unproven"
   | "workspace_resource_changed"
   | "internal"
-  | "remote_access_removed";
+  | "remote_access_removed"
+  /** Nothing was done: too much is waiting already. Safe to try again later. */
+  | "busy"
+  /** A send that may have arrived, or may still arrive. Do not send it again. */
+  | "outcome_unknown";

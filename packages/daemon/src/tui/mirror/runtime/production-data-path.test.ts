@@ -23,6 +23,7 @@ const applicationRootSource =
   readFileSync(join(repoRoot, OPENTUI_PRODUCTION_APPLICATION_ROOT), "utf8");
 const terminalRendererSourcesPath =
   "packages/daemon/src/tui/mirror/runtime/application-terminal-renderer-sources.ts";
+const terminalLossPath = "packages/daemon/src/tui/mirror/runtime/application-terminal-loss.ts";
 const PURE_PRESENTATION_MODULE =
   /packages\/daemon\/src\/tui\/mirror\/(?:ui\/|workspace\/|shell-chrome-view\.tsx$|runtime\/application-(?:shell-(?:catalog|home|overlay-stack|overlays|sidebar)|machine-sidebar|add-machine-dialog)\.tsx$)/u;
 
@@ -180,7 +181,10 @@ describe("production OpenTUI v2 data path", () => {
     expect(source).toContain("await startTuiApplication");
     expect(source).toContain("new TuiApplicationLifecycle");
     expect(source).toContain("renderer.destroy()");
-    expect(source).not.toContain("process.exit(");
+    // One exit: after the shutdown, when the host took the terminal away. The
+    // event loop may then never empty by itself.
+    expect(occurrences(/process\.exit\(/gu)).toBe(1);
+    expect(productionGraph.sourceByFile.get(terminalLossPath)).toContain("process.exit(");
   });
 
   it("owns keyboard and paste ingress exactly once at the application root", () => {
@@ -256,6 +260,16 @@ describe("production OpenTUI v2 data path", () => {
     expect(applicationRootSource).toContain("if (ownedEpoch !== sessionOwnerEpoch) return;");
   });
 
+  it("ends the search for the session named at startup at any input or navigation (#1152)", () => {
+    for (const wiring of [
+      "onCleanup(observePersonInput(renderer, machines.notePersonInput));",
+      "openRevision: startGeneration.revision,",
+      "overlayOpen: () => overlayOpen(),",
+      "surface: activeSurface,",
+    ])
+      expect(applicationRootSource).toContain(wiring);
+  });
+
   it("keeps the production root reviewable as a small renderer client", () => {
     // Includes the one root-owned keyboard/paste ingress and the three-line
     // composition seam for shared receipt presence, copy feedback, and link/activity callbacks
@@ -278,7 +292,8 @@ describe("production OpenTUI v2 data path", () => {
     // Three composition lines prepare the lazy tour before renderer creation;
     // loading and persistence remain in the dedicated guided-tour owners.
     // Named-agent dialog ownership adds one composition prop; its state and IO stay outside the root.
-    expect(applicationRootSource.trim().split(/\r?\n/u).length).toBeLessThanOrEqual(694);
+    // Five lines let the search for the session named at startup end at any input or navigation (#1152).
+    expect(applicationRootSource.trim().split(/\r?\n/u).length).toBeLessThanOrEqual(699);
     // Component leaves are reviewable presentation modules, not authority/data-path
     // owners. Their import boundary is enforced by production-design-system-contract;
     // retain the original budget for the runtime and authority graph itself.
@@ -527,8 +542,14 @@ describe("production OpenTUI v2 data path", () => {
         /\b(?:createWorkspaceClient|createTerminalFastLane|createOpenTuiSessionOwner|openSshDaemonTransport|requestAuthority|sendInput|setInterval|setTimeout|fetch)\s*\(|WebSocket/u,
       );
     }
+    // The end of the terminal: stream listeners and one timer, no transport.
+    expect(authorityDataPathFiles).toContain(terminalLossPath);
+    expect(productionGraph.sourceByFile.get(terminalLossPath)).not.toMatch(
+      /\b(?:createWorkspaceClient|createTerminalFastLane|createOpenTuiSessionOwner|openSshDaemonTransport|requestAuthority|sendInput|setInterval|fetch)\s*\(|WebSocket|^import /mu,
+    );
     expect(authorityDataPathFiles.length).toBeLessThanOrEqual(
       154 +
+        1 + // terminalLossPath
         newChatHelpers.length +
         pluginPaletteHelpers.length +
         sharedFleetOwners.length +

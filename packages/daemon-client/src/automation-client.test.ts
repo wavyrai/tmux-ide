@@ -62,6 +62,7 @@ describe("shared automation transport", () => {
     expect(requests[0]!.init?.headers).toEqual({
       Authorization: "Bearer owner",
       "Content-Type": "application/json",
+      "X-Tmux-Ide-Automation-Errors": "2",
       "X-Tmux-Ide-Pane-Source-Credential": "source",
     });
   });
@@ -76,6 +77,21 @@ describe("shared automation transport", () => {
       code: "operation-unavailable",
       handle,
     });
+    expect(calls).toBe(1);
+  });
+
+  it.each([
+    ["busy", 429, "Execute this same handle again later"],
+    ["outcome-unknown", 409, "Do not send it again"],
+  ])("passes on %s with what to do, and does not retry by itself", async (code, status, advice) => {
+    let calls = 0;
+    const api = client((async () => {
+      calls++;
+      return Response.json({ error: { code } }, { status });
+    }) as typeof fetch);
+    const error = await api.execute(handle, intent).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ code, handle });
+    expect(String(error)).toContain(advice);
     expect(calls).toBe(1);
   });
 

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 
+import { tmuxClientEnvironment } from "./tmux-client-execution.ts";
 import { WorkspacePaneCreationReferenceSchemaZ } from "@tmux-ide/contracts";
 import { z } from "zod";
 import { TerminalAttachmentSemanticPaneIdSchemaZ } from "@tmux-ide/contracts";
@@ -220,7 +221,11 @@ export function waitForBlockingTmuxClient(
     const child = execFile(
       executable,
       [...args],
-      { encoding: "utf8", windowsHide: true },
+      {
+        encoding: "utf8",
+        windowsHide: true,
+        env: tmuxClientEnvironment(process.env, executable),
+      },
       (error) => {
         failure ??= error;
       },

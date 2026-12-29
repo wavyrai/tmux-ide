@@ -46,8 +46,7 @@ export class WorktreeError extends IdeError {
  * left intact — tmux accepts it in session names (verified live on tmux 3.6).
  */
 function sanitizeForTmux(part: string): string {
-  // Slashes too: `feat/x` would parse as a path-ish target in tmux commands
-  // and can't appear in the status bar's `#[range=user|sw<name>]` mouse ranges.
+  // Slashes too: `feat/x` would parse as a path-ish target in tmux commands.
   return part.replace(/[.:/\s]+/g, "-");
 }
 

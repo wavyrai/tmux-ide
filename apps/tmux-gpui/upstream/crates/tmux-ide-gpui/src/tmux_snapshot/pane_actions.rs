@@ -1,6 +1,8 @@
 //! Adapt Herdr pane_menu's captured target and rename editor, without its RPC.
 use super::{SnapshotView, browser};
 use crate::search_input::SearchInput;
+use crate::tmux_snapshot::design::Notes as _;
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 use serde::Serialize;
 
@@ -109,11 +111,11 @@ impl Menu {
     fn items(&self) -> Vec<bezel_ui::menu::Item> {
         use bezel_ui::menu::Item;
         vec![
-            Item::action("Rename"),
+            Item::action("Rename…"),
             Item::action(if self.target.actions.zoomed {
-                "Restore"
+                "Restore pane"
             } else {
-                "Zoom"
+                "Zoom pane"
             })
             .with_keystroke(super::kbd::ZOOM),
             Item::Separator,
@@ -518,12 +520,14 @@ impl SnapshotView {
                         .overflow_y_scroll()
                         .p(px(crate::lattice::BLOCK))
                         .gap(px(crate::lattice::GAP))
-                        .text_size(px(12.))
-                        .child(bezel_ui::popover::dialog_title(&bezel, "Rename pane"))
+                        .typeset(typography::TEXT)
+                        .child(crate::tmux_snapshot::design::dialog_title(
+                            &bezel,
+                            "Rename pane",
+                        ))
                         .child(input.clone())
                         .children(menu.error.map(|error| {
-                            use bezel_ui::widgets::Status as _;
-                            super::design::dialog_strip(bezel.error_strip(error))
+                            super::design::dialog_strip(bezel.error_note(error))
                                 .debug_selector(|| "pane-name-error".into())
                         }))
                         // Mac order: Cancel, then the default action, right-aligned.

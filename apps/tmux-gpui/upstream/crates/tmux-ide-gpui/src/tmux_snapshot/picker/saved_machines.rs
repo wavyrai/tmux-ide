@@ -1,5 +1,6 @@
 use super::super::controls::{self, ButtonStyle};
 use super::{Action, Mode, Row, SnapshotView, Target, browser};
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 
 pub(super) fn rows(state: &browser::State, query: &str) -> Vec<Row> {
@@ -157,18 +158,13 @@ impl SnapshotView {
                     .flex_col()
                     .gap(px(crate::lattice::INSET))
                     .overflow_hidden()
+                    .child(div().typeset(typography::HEADING).child(if managing {
+                        "Manage machines"
+                    } else {
+                        "Machines"
+                    }))
                     .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(if managing {
-                                "Manage machines"
-                            } else {
-                                "Machines"
-                            }),
-                    )
-                    .child(
-                        bezel_ui::popover::dialog_body(
+                        crate::tmux_snapshot::design::dialog_body(
                             &super::super::design::palette(&theme),
                             message,
                         )

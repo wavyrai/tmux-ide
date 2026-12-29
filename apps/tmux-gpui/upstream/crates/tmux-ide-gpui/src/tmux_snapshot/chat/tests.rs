@@ -15,7 +15,7 @@ use herdr_client::{
     protocol::{CellData, FrameData},
     tmux_daemon::{
         CatalogSource, ChatCommand, ChatHarness, ChatItem, ChatLink, ChatStatus, CommandReply,
-        LaneState, RequestId, SendError,
+        LaneState, RequestId, SavingProblem, SendError,
     },
     tmux_topology::ChatBadge,
 };
@@ -27,6 +27,7 @@ struct FakeChat {
     items: Vec<ChatItem>,
     status: Option<ChatStatus>,
     link: ChatLink,
+    saving: Option<SavingProblem>,
     version: u64,
 }
 
@@ -50,6 +51,7 @@ impl Lane for FakeLane {
             items: Vec::new(),
             status: None,
             link: ChatLink::Opening,
+            saving: None,
             version: 1,
         });
     }
@@ -72,6 +74,7 @@ impl Lane for FakeLane {
                 items: &c.items,
                 status: c.status.as_ref(),
                 link: c.link,
+                saving: c.saving,
                 omitted: 0,
                 version: c.version,
             });

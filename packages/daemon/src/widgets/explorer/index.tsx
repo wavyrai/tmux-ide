@@ -1,3 +1,5 @@
+import { runTmux } from "@tmux-ide/tmux-bridge";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -63,10 +65,14 @@ function getTmuxOption(key: string): string | null {
   if (!session) return null;
   try {
     return (
-      execFileSync("tmux", runtimeTmuxArgs(["show-option", "-t", session, "-v", key]), {
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim() || null
+      execFileSync(
+        "tmux",
+        runtimeTmuxArgs(["show-option", "-t", exactTarget(runTmux, session), "-v", key]),
+        {
+          encoding: "utf-8",
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      ).trim() || null
     );
   } catch {
     return null;
@@ -76,9 +82,13 @@ function getTmuxOption(key: string): string | null {
 function setTmuxOption(key: string, value: string): void {
   if (!session) return;
   try {
-    execFileSync("tmux", runtimeTmuxArgs(["set-option", "-t", session, key, value]), {
-      stdio: "ignore",
-    });
+    execFileSync(
+      "tmux",
+      runtimeTmuxArgs(["set-option", "-t", exactTarget(runTmux, session), key, value]),
+      {
+        stdio: "ignore",
+      },
+    );
   } catch {}
 }
 
@@ -88,15 +98,25 @@ function setPreviewFile(filePath: string | null): void {
     if (filePath) {
       execFileSync(
         "tmux",
-        runtimeTmuxArgs(["set-option", "-t", session, "@preview_file", filePath]),
+        runtimeTmuxArgs([
+          "set-option",
+          "-t",
+          exactTarget(runTmux, session),
+          "@preview_file",
+          filePath,
+        ]),
         {
           stdio: "ignore",
         },
       );
     } else {
-      execFileSync("tmux", runtimeTmuxArgs(["set-option", "-t", session, "-u", "@preview_file"]), {
-        stdio: "ignore",
-      });
+      execFileSync(
+        "tmux",
+        runtimeTmuxArgs(["set-option", "-t", exactTarget(runTmux, session), "-u", "@preview_file"]),
+        {
+          stdio: "ignore",
+        },
+      );
     }
   } catch {
     // tmux not available or session doesn't exist

@@ -26,6 +26,7 @@ export interface SessionRuntimeMultiplexerBackendOptions {
     | "bindExecutionSource"
     | "assertExecutionHandle"
     | "submitPaneCredentialIntent"
+    | "submitOwnerSessionRename"
     | "verifyWindowOwnership"
   >;
   readonly resolveSession: (workspaceName: string) => string | null;
@@ -72,6 +73,10 @@ export function createSessionRuntimeMultiplexerBackend(
       ) {
         throw error.cause;
       }
+      if (error instanceof SessionRuntimeIntentError && error.outcome === "busy")
+        throw new WorkspaceMultiplexerError("busy", {}, error);
+      if (error instanceof SessionRuntimeIntentError && error.outcome === "unknown")
+        throw new WorkspaceMultiplexerError("outcome_unknown", {}, error);
       throw error;
     }
   };
@@ -196,7 +201,8 @@ export function createSessionRuntimeMultiplexerBackend(
       await options.registry.verifyWindowOwnership();
       const owner = acquireOwner(session);
       try {
-        let lease: ReturnType<SessionRuntimeConsumer["acquireController"]>;
+        const intent = request.intent as SessionRuntimeSemanticIntent;
+        let lease: ReturnType<SessionRuntimeConsumer["acquireController"]> | null = null;
         try {
           lease = owner.consumer.acquireController();
         } catch (error) {
@@ -204,19 +210,17 @@ export function createSessionRuntimeMultiplexerBackend(
             error instanceof SessionRuntimeControllerLeaseError &&
             error.code === "controller-conflict"
           ) {
-            throw new WorkspaceMultiplexerError("operation_conflict", {
-              operationId: request.operationId,
-              reason: "controller_conflict",
-            });
-          }
-          throw error;
+            if (intent.verb !== "workspace.rename" || intent.scope !== "session")
+              throw new WorkspaceMultiplexerError("operation_conflict", {
+                operationId: request.operationId,
+                reason: "controller_conflict",
+              });
+          } else throw error;
         }
         const result = await submit(() =>
-          owner.consumer.submitIntent(
-            lease,
-            request.operationId,
-            request.intent as SessionRuntimeSemanticIntent,
-          ),
+          lease
+            ? owner.consumer.submitIntent(lease, request.operationId, intent)
+            : options.registry.submitOwnerSessionRename(session, request.operationId, intent),
         );
         if (!result || result.verb === "workspace.pane.read")
           throw new Error("Session mutation completed without a mutation result");

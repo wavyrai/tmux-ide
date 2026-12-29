@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { configureTmuxClientResolver } from "../packages/tmux-bridge/src/index.ts";
+import { configureTmuxClientResolver, tmuxArguments } from "../packages/tmux-bridge/src/index.ts";
 import { resolveOrdinaryTmuxClient } from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
@@ -301,7 +301,7 @@ ${bold("Usage:")}
   ${cyan("tmux-ide daemon restart")}     ${dim("Reset the daemon runtime; preserve its process and tmux sessions")}
   ${cyan("tmux-ide daemon info")} [--json] ${dim("Daemon identity, supervisor and actual log destination (credential-free)")}
   ${cyan("tmux-ide restart")}            ${dim("Stop and relaunch the IDE session")}
-  ${cyan("tmux-ide restore")} [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]
+  ${cyan("tmux-ide restore")} [--from FILE] [--socket-path PATH|--socket-name NAME] [--dry-run] [--run-commands] [--resume-agents] [--json]
                               ${dim("Rebuild the fleet from the last snapshot after a tmux crash")}
                               ${dim("(--resume-agents resumes Claude Code, Codex, opencode and Cursor sessions by their captured ids, Copilot by a self-reported id)")}
   ${cyan("tmux-ide open")} [url|file.md]  ${dim("Open a URL in terminal-browser, or a Markdown file in a reader pane")}
@@ -585,7 +585,7 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
         tuiBin: process.env.TMUX_IDE_TUI_BIN,
       }),
     );
-    execFileSync("tmux", hostCreateArgv({ cwd, commandLine }), { stdio: "ignore" });
+    execFileSync("tmux", tmuxArguments(hostCreateArgv({ cwd, commandLine })), { stdio: "ignore" });
   }
   // Setup runs on EVERY ensure, not just create (M25.5): the list is
   // idempotent, so this upgrades a host created by an older tmux-ide (no
@@ -772,6 +772,10 @@ const NOTICE_COMMANDS = new Set(
   "start app attach daemon doctor ls machines restart status stop team update".split(" "),
 );
 
+// Attaching needs a terminal. A script or the daemon has none: the project
+// starts, and that is all.
+const canAttach = (): boolean => process.stdin.isTTY === true;
+
 // Told once: the daemon found the removed remote-access switch on (#1014).
 async function showRemoteAccessNotice(): Promise<void> {
   if (json || !process.stderr.isTTY) return;
@@ -795,9 +799,10 @@ try {
   if (
     (values["socket-name"] !== undefined || values["socket-path"] !== undefined) &&
     command !== "servers" &&
+    command !== "restore" &&
     !(command === "team" && ["assign", "unassign"].includes(positionals[1] ?? ""))
   )
-    throw new IdeError("Socket selector flags require servers add or team assign/unassign", {
+    throw new IdeError("Socket selector flags require servers, restore or team assign/unassign", {
       code: "USAGE",
       exitCode: 2,
     });
@@ -925,7 +930,12 @@ try {
         else await launchTeamCockpit();
         break;
       }
-      await (await import("../packages/daemon/src/launch.ts")).launch(startTargetDir, { json });
+      await (
+        await import("../packages/daemon/src/launch.ts")
+      ).launch(startTargetDir, {
+        json,
+        attach: canAttach(),
+      });
       break;
     }
 
@@ -1069,7 +1079,12 @@ try {
       break;
     }
     case "restart":
-      await (await import("../packages/daemon/src/restart.ts")).restart(positionals[1], { json });
+      await (
+        await import("../packages/daemon/src/restart.ts")
+      ).restart(positionals[1], {
+        json,
+        attach: canAttach(),
+      });
       break;
 
     case "restore":
@@ -1081,6 +1096,13 @@ try {
         runCommands: values["run-commands"] === true,
         resumeAgents: values["resume-agents"] === true,
         from: values.from,
+        socket:
+          values["socket-path"] || values["socket-name"]
+            ? (await import("../packages/daemon/src/tmux-upgrade/io.ts")).targetSocket({
+                socketPath: values["socket-path"],
+                socketName: values["socket-name"],
+              })
+            : undefined,
       });
       break;
 
@@ -2080,7 +2102,7 @@ try {
           ...position,
           ...buildMenu(sessions, getAppConfig().theme, getUpdateStatus()),
         ];
-        execFileSync("tmux", args, { stdio: "ignore", timeout: 2000 });
+        execFileSync("tmux", tmuxArguments(args), { stdio: "ignore", timeout: 2000 });
       } catch {
         // no client / tmux unavailable / a call timed out — nothing to show
       }
@@ -2274,9 +2296,9 @@ try {
         console.log(`Worktree ready: ${wtPath}`);
         console.log(`Session: ${name}`);
         if (process.env.TMUX) {
-          console.log(`Switch to it:  tmux switch-client -t '${name}'`);
+          console.log(`Switch to it:  tmux switch-client -t '=${name}:'`);
         } else {
-          console.log(`Attach to it:  tmux attach -t '${name}'`);
+          console.log(`Attach to it:  tmux attach -t '=${name}:'`);
         }
       }
 
