@@ -65,8 +65,32 @@ describe("the check itself", () => {
     ["an import for its effect", `import "../high/a.ts";`],
     ["no extension", `import { a } from "../high/a";`],
     [".js for .ts", `import { a } from "../high/a.js";`],
+    ["a template without variables", "const load = () => import(`../high/a.ts`);"],
+    [
+      "a require",
+      `import { createRequire } from "node:module";\nconst a = require("../high/a.ts");`,
+    ],
+    ["an import by require", `import a = require("../high/a.ts");`],
+    ["an import of what require finds", `await import(require.resolve("../high/a.ts"));`],
+    ["a reference path", `/// <reference path="../high/a.ts" />`],
+    ["an import after a backtick in a regex", "const tick = /`/u;\nvoid import('../high/a.ts');"],
+    ["a path that leaves the source folder and comes back", `import "../../src/high/a.ts";`],
+    [
+      "the same from the top of the repository",
+      `import "../../../../packages/daemon/src/high/a.ts";`,
+    ],
   ])("sees %s", (_, source) => {
     expect(scan({ "low/b.ts": source, "high/a.ts": "" })).toEqual(["low/b.ts -> high/a.ts"]);
+  });
+
+  it.each(["mjs", "mts", "json"])("sees a .%s file", (ending) => {
+    const files = { "low/b.ts": `import a from "../high/a.${ending}";`, [`high/a.${ending}`]: "" };
+    expect(scan(files)).toEqual([`low/b.ts -> high/a.${ending}`]);
+  });
+
+  it("sees an import after a backtick in the text of a component", () => {
+    const source = "const a = <text>a ` b</text>;\nvoid import('../high/a.ts');";
+    expect(scan({ "low/b.tsx": source, "high/a.ts": "" })).toEqual(["low/b.tsx -> high/a.ts"]);
   });
 
   it("takes the files at the top for a folder, and an index file for its folder", () => {
@@ -92,6 +116,12 @@ describe("the check itself", () => {
   it("stops at an import it can't follow and at a folder without a place", () => {
     expect(() => scan({ "low/b.ts": `import "../high/gone.ts";` })).toThrow(
       "low/b.ts imports ../high/gone.ts",
+    );
+    expect(() => scan({ "low/b.ts": `import "@tmux-ide/daemon/contract";` })).toThrow(
+      "low/b.ts imports @tmux-ide/daemon/contract. Use the path of the file instead.",
+    );
+    expect(() => scan({ "low/b.ts": "void import(name);" })).toThrow(
+      "low/b.ts has an import() of something other than a fixed text",
     );
     expect(() => scan({ "new/a.ts": `import "../low/b.ts";`, "low/b.ts": "" })).toThrow(
       "new/ has no place in FOLDERS yet",

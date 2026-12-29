@@ -116,6 +116,7 @@ lib/tmux-server-session-open.ts -> command-center/discovery.ts
 lib/tmux-server-session-open.ts -> command-center/resources/fleet-catalog.ts
 lib/tmux-server-session-open.ts -> terminal/protocol/live-session-identity.ts
 lib/tmux-session-mutation-fence.ts -> terminal/protocol/live-session-identity.ts
+lib/workspace-config-loader.ts -> js-yaml.d.ts
 lib/workspace-multiplexer-verbs.ts -> command-center/discovery.ts
 lib/workspace-multiplexer-verbs.ts -> terminal/mirror/window-link-authority.ts
 lib/workspace-multiplexer-verbs.ts -> terminal/protocol/pane-display-name.ts
