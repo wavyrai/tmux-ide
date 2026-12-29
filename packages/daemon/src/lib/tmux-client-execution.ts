@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
-import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
+import { TmuxError, type TmuxServer } from "@tmux-ide/tmux-bridge";
+import { plainTmuxTarget, resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import {
   resolveBundledTmux,
   bundledTmuxResourceEnvironment,
@@ -182,4 +183,37 @@ export function resolveOrdinaryTmuxClient(
   if (!executable && !configured) executable = bundled() ?? undefined;
   if (!executable) throw new Error("tmux_executable_unavailable");
   return { executable, environment: withBundledTmuxResources(executable, environment) };
+}
+
+/**
+ * The tmux server around a command or a panel, for the one entry that starts
+ * tmux (#1198). A development instance has its own socket. Otherwise it is the
+ * server that tmux picks itself: the one of $TMUX, else the default one.
+ *
+ * Not for the daemon: that has its own server, and may never pick one here.
+ */
+export function surroundingTmuxServer(): TmuxServer {
+  if (plainTmuxTarget() !== null)
+    throw new Error("The daemon uses its own tmux server, not the one around it");
+  const environment = process.env;
+  const { development, tmuxSocket } = resolveRuntimeNamespace();
+  if (development) {
+    if (tmuxSocket.kind !== "path") throw new Error("Missing development tmux socket");
+    const executable = resolveTmuxExecutable();
+    return { executable, environment, select: ["-S", tmuxSocket.path] };
+  }
+  // As tmux reads it: up to the first comma.
+  const socket = environment.TMUX?.split(",", 1)[0];
+  try {
+    return {
+      ...resolveOrdinaryTmuxClient(environment),
+      select: socket ? ["-S", socket] : ["-L", "default"],
+    };
+  } catch (error) {
+    throw new TmuxError(
+      "No tmux was found. Install tmux, or set TMUX_IDE_TMUX_BIN to its full path.",
+      "TMUX_NOT_FOUND",
+      { cause: error },
+    );
+  }
 }
