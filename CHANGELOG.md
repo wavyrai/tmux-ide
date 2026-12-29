@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.9.38
+
+Security:
+
+- A program that can reach the daemon's port can no longer stop the daemon with a broken WebSocket message. No login was needed for this. From 2.9.33 on, the port is open only to the same computer, and through an SSH connection from the app also to accounts on the computer you connect from. The fault is in 2.5.0 to 2.9.37; up to 2.9.32 the daemon could also listen on the network, if remote access was set up. Only the broken connection ends now.
+- A malformed terminal id in the address of a terminal connection no longer stops the daemon. From 2.9.30 on, this needed a valid login; before that, a program on the same computer needed none.
+- The deprecated `tmux-ide server` no longer stops after a malformed request or a dropped connection. No login was needed for this.
+
+Mac app 0.1.30 comes with this version of the daemon and has no other changes.
+
 ## 2.9.37
 
 Mac app 0.1.29:

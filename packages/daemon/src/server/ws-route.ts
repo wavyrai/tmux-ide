@@ -23,7 +23,8 @@ export interface PtyBridgeLike {
   resize(cols: number, rows: number): void;
   pause(): void;
   resume(): void;
-  kill(signal?: NodeJS.Signals): void;
+  /** Close the terminal: its process ends, whatever it ignores. */
+  end(): void;
   on(event: "output", listener: (bytes: Buffer) => void): this;
   on(event: "exit", listener: (exit: PtyExit) => void): this;
   off(event: "output", listener: (bytes: Buffer) => void): this;
@@ -227,7 +228,7 @@ export class PtyBridgeRegistry {
       current.idleTimer = setTimeout(() => {
         const latest = this.entries.get(id);
         if (latest !== held || latest.clients > 0) return;
-        latest.bridge.kill("SIGTERM");
+        latest.bridge.end();
         this.entries.delete(id);
       }, idleMs);
       current.idleTimer.unref?.();
@@ -262,7 +263,7 @@ export class PtyBridgeRegistry {
       entry.idleTimer = null;
     }
     try {
-      entry.bridge.kill("SIGTERM");
+      entry.bridge.end();
     } catch {
       // Best-effort — the process may already have exited.
     }
@@ -273,7 +274,7 @@ export class PtyBridgeRegistry {
   shutdown(): void {
     for (const entry of this.entries.values()) {
       if (entry.idleTimer) clearTimeout(entry.idleTimer);
-      entry.bridge.kill("SIGTERM");
+      entry.bridge.end();
     }
     this.entries.clear();
   }

@@ -28,6 +28,7 @@ import type { DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
 import { onUpgrade } from "./upgrade-routes.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 
 /** Events wait for one viewer up to this much; past it the viewer is closed and resubscribes. */
 const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
@@ -413,7 +414,7 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
     )
       return reject(socket, 400);
     try {
-      wss.handleUpgrade(request, socket, head, (ws) => serve(ws, device));
+      acceptUpgrade(wss, request, socket, head, (ws) => serve(ws, device));
     } catch {
       socket.destroy();
     }

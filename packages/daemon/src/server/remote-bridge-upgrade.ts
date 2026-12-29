@@ -16,6 +16,7 @@ import { ownerBearerMatches } from "../command-center/owner-authority.ts";
 import { onUpgrade } from "./upgrade-routes.ts";
 import type { RemoteClipboardHub } from "../terminal/remote-bridge/clipboard-hub.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 
 /** Reports are dropped, never queued, once this much waits for one app. */
 const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
@@ -150,7 +151,7 @@ export function attachRemoteBridge(
     )
       return reject(socket, 400);
     try {
-      wss.handleUpgrade(request, socket, head, serve);
+      acceptUpgrade(wss, request, socket, head, serve);
     } catch {
       socket.destroy();
     }

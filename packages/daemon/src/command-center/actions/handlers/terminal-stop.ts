@@ -3,7 +3,7 @@
  *
  * Kill a running PTY bridge by id. Wraps {@link PtyBridgeRegistry.delete} —
  * the registry delete is what resets the entry's clients counter, clears
- * any idle timer, and emits SIGTERM. Returns `{ stopped: true }` only when
+ * any idle timer, and ends the process. Returns `{ stopped: true }` only when
  * a bridge actually existed; otherwise raises `terminal_not_found`.
  */
 

@@ -13,6 +13,7 @@ import {
   type DirectTerminalSocket,
   type TerminalAttachmentAdmissionCoordinator,
 } from "../terminal/attachments/direct-websocket.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 
 function protocols(value: string | string[] | undefined): readonly string[] {
   if (typeof value !== "string") return [];
@@ -132,7 +133,7 @@ export function attachTerminalAttachmentWebSocket(
     socket.once("close", cancelUnbound);
     socket.once("error", cancelUnbound);
     try {
-      wss.handleUpgrade(request, socket, head, (ws) => {
+      acceptUpgrade(wss, request, socket, head, (ws) => {
         socket.off("close", cancelUnbound);
         socket.off("error", cancelUnbound);
         decision.admission.bind(ws as unknown as DirectTerminalSocket);
