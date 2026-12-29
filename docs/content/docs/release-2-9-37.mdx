@@ -1,0 +1,182 @@
+---
+title: tmux-ide 2.9.37
+metaTitle: "What's new in 2.9.37"
+description: "A calmer Mac app, new sessions with one click, a safe tmux upgrade, and a daemon that keeps going when something breaks."
+---
+
+`2.9.37` comes with Mac app 0.1.29. The app has a new look, and a new session starts with one
+click. Under it, much of the work went into not losing things: your sessions, your connection
+and your chat history.
+
+Update the app and tmux-ide together, on this Mac and on the machines you connect to. Your
+tmux sessions keep running.
+
+## What is new
+
+### New sessions start at once
+
+- **New session** starts a session and opens it. There is no form any more. Beside an open
+  session, the new one starts in that pane's folder and takes the folder's name. From Home it
+  starts in your home folder with a readable name such as `calm-falcon`.
+- To give a session another name, right-click it on Home or in the sidebar, or press
+  Shift-F10, and choose **Rename**. You type the name where the old one stands. This also
+  works while the session is open in another window or on another device.
+- The app shows the plain name of a session, without the code tmux-ide adds to it in tmux.
+- You can start the first session on another machine from the app, also when tmux isn't
+  running there yet. Such a machine now shows as connected.
+
+### A calmer look for the Mac app
+
+- Two new themes, **Neutral** and **Neutral Dark**. They are the default.
+- Colour now says what an agent is doing, the same in every theme: blue is working, amber
+  needs you, green is done, red has failed. The word always stands beside it. Buttons,
+  outlines and your own chat messages are grey or the theme's text colour.
+- Panes meet at a thin line. The active pane has a bright title and a solid cursor that you
+  can see in every theme.
+- Text sizes and spacing are the same on every screen, and narrow windows cut off less.
+- You can drag the edge of the sidebar. The app remembers its width.
+
+### Chat says when it can't save
+
+When a chat's history can't be saved, for example because the disk is full, the chat shows one
+line with the reason. It also tells you when saving works again.
+
+### A safe way to upgrade a tmux server
+
+`tmux-ide servers upgrade` first rebuilds all your sessions on a separate test server. If
+anything would be missing, it says what and leaves your server running. Moving from tmux 3.8
+works now; before, it ended the server and brought back only part of it.
+
+- All panes of a window come back, also when there are more than four. The same goes for
+  `tmux-ide restore`.
+- If your tmux configuration would end the restored sessions, the command stops first, or
+  brings them back without that configuration and tells you.
+- `tmux-ide restore` can rebuild on a server you choose, with `--socket-path` or
+  `--socket-name`.
+
+As before, programs that run in the panes end during an upgrade. The command lists them before
+it asks.
+
+## What got fixed
+
+### Things that could cost you your sessions or your connection
+
+- Relaunching a pane while it prints a lot no longer ends the whole tmux server. The fault was
+  in the tmux we ship. Relaunching from tmux-ide is also safe on a server that still runs the
+  older one.
+- The daemon keeps running when a chat can't be saved or an agent can't be started. Before,
+  every window lost its connection.
+- One action with an unclear result, such as a resize that tmux answered late, no longer
+  disconnects the app or the terminal interface.
+- One pane that falls behind during heavy output no longer disconnects the whole session.
+- If two tmux servers had a session with the same name, stopping, restarting or typing into a
+  project could reach the wrong one. The daemon now stays on its own server.
+
+### Speed
+
+- A slow tmux, or a slow hook in your tmux configuration, no longer stops the whole daemon
+  when you type, read a pane, split, close, zoom, swap or rename, or when you use chat.
+- The daemon starts faster. It checks all files of its own tmux once after an install or
+  update, no longer at every start. In a
+  test on one Mac, a start took 0.46 s instead of 0.76 s.
+
+### Starting and stopping tmux
+
+- When the last session closes, Home says so within seconds and lets you start a new one.
+  Before, it kept saying that tmux wasn't answering.
+- When tmux starts again, the app hears it at once, also from another machine that runs this
+  version.
+- Opening a project with `tmux-ide action run workspace.open` works when the daemon started
+  before tmux, after you renamed the first window or pane, and after you split it.
+- `tmux-ide app <session>` finds the session when tmux has only just started. It looks for a
+  few seconds, until you press a key or click.
+- A session that was just made again under a known name no longer refuses to open.
+
+### Mac app
+
+- You can choose another pane while the current one is scrolled up.
+- The sidebar lists each session once on a fresh start.
+- After a window moved to another session and back, the app takes your keys again by itself.
+- In a narrow chat pane, a key no longer answers a permission request that lies under a menu.
+- A pane you come back to during heavy output no longer shows an old picture first.
+- A long machine name no longer pushes the usage meter out of a chat's header.
+
+### Emoji and the ends of lines
+
+- Emoji such as `⚠️`, `✔️` and `👩‍💻` no longer shift the rest of their line, so tables and boxes
+  line up while a program prints. Before, the line was wrong until you opened the pane again.
+  Joined emoji, skin tones and flags show as one character.
+- When you type until a line is exactly full and then press Backspace, the right character is
+  replaced. This went wrong with plain text too.
+
+### Names, text and the terminal interface
+
+- A folder or name that ends in `;` works everywhere. Before, a pane could open in your home
+  folder instead, and closing the session `api;` could close `api`.
+- The terminal interface opens sessions with a `:`, a quote or a backslash in their name, or
+  with `$` or `=` in front.
+- A click on a long session name in the tmux status bar opens the right session. If that
+  session has ended, the bar says so.
+- Ctrl-Q goes back to your previous session when its name starts with `0`. Before, it
+  detached you from tmux.
+- After you rename a session, text that was still waiting for a pane stays in order and isn't
+  sent twice.
+- The changes view shows where a new symbolic link points, no longer the contents of that
+  file. That could be a file outside your project, or one that git ignores.
+- A client that opens a terminal through the daemon's HTTP interface works on tmux 3.8.
+
+## What changes in behaviour
+
+- **Theme.** If you never chose a theme, the app changes from Linen to Neutral. A theme you
+  picked stays. To get the old look back, choose Linen or Linen Dark in Commands, Appearance.
+- **New session** no longer asks for a name. Rename the session afterwards if you want another
+  one.
+- **Removing a saved machine.** Return cancels that dialog now, until you move to **Remove**.
+- **Links in the terminal** are underlined only when the program asks for it.
+- **`tmux-ide servers upgrade --yes`** refuses when a shell script or another command runs in
+  a pane, or when it can't see what runs there. Before, it ended them. If your
+  `default-command` starts your shell without `exec`, it always refuses: write `exec` before
+  the shell.
+- **`tmux-ide restore`** no longer runs a saved command when its folder is gone. It reports the
+  pane instead.
+- **Automation.** A send can now answer `busy`: nothing was sent, try the same one again later.
+  With `outcome-unknown`, read the pane first and don't send the text again.
+- **Going back to an older version.** Going back to 2.9.34 or older, or using two versions side
+  by side: if the older one says that Ctrl-Q "is already user-bound", run
+  `tmux unbind-key -n C-q` and start it again. This version replaces the older binding by
+  itself.
+
+## Known limits
+
+- The tmux we ship has a fix too, but a running tmux server keeps the version it started with.
+  Until you upgrade that server, a plain `tmux respawn-pane -k` of a pane that prints a lot can
+  still end it.
+- The Mac app still refuses to open a session with `$`, `"` or `\` in its name, or with `=`,
+  `@`, `%` or `~` in front. Rename it, or open it in the terminal interface.
+- If you rename a session in tmux itself, a window that has it open can close. Open the session
+  again.
+- With an older tmux-ide on another machine, renaming a session that is also open elsewhere is
+  refused, and the app can need up to 30 seconds to see that tmux started there.
+- `tmux-ide servers upgrade` can't move a window with a floating pane; close that pane first. It
+  doesn't see background jobs, a loop typed at the prompt, or a script read from input, such as
+  `bash < deploy.sh`.
+- Starting or restarting a project can hold up typing in other panes for about three seconds.
+- If you close the first pane of a project while its split stays, `workspace.open` still refuses
+  that project. Open its session from the session list.
+- On a tmux server that already runs, a click on an ended session in the status bar can still
+  cover the pane with an error until you start or restart a project. Press `q` to close it.
+- In rare cases, a program that overwrites part of a line with emoji or flags can still show that
+  line differently from tmux.
+- A pane that prints a lot while the machine can't keep up can lose text that a program copied
+  to the clipboard.
+- Restarting an agent and the explorer and changes widgets also type into panes, and don't check
+  for copy mode yet.
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer, on each machine that runs
+tmux. A running older daemon restarts on 2.9.37 by itself; your tmux sessions
+keep running.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).

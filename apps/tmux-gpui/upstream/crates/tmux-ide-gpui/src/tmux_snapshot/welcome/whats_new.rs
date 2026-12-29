@@ -9,6 +9,15 @@ use bezel_ui::widgets::{ButtonStyle, Buttons as _};
 /// "Earlier" collects what came before versions were listed.
 pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
     (
+        "0.1.29",
+        &[
+            "New session starts a session with one click. Right-click a session to rename it.",
+            "A calmer look, with the new themes Neutral and Neutral Dark. A theme you picked stays.",
+            "Colour says what an agent is doing: blue is working, amber needs you, green is done.",
+            "Drag the sidebar's edge to make it wider. Update tmux-ide to 2.9.37 with this version.",
+        ],
+    ),
+    (
         "0.1.28",
         &[
             "New session works when tmux isn't running yet, and the session opens by itself.",
