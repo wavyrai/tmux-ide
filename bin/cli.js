@@ -89619,12 +89619,24 @@ var init_device_access = __esm({
 function admitDeviceUpgrades(server, devices) {
   devicesByServer.set(server, devices);
 }
+function listen(server, claims, listener) {
+  const all2 = claimsByServer.get(server) ?? /* @__PURE__ */ new Set();
+  claimsByServer.set(server, all2);
+  const entry = (pathname) => claims(pathname);
+  all2.add(entry);
+  declared.add(listener);
+  server.on("upgrade", listener);
+  return () => {
+    all2.delete(entry);
+    server.off("upgrade", listener);
+  };
+}
 function refuse(socket) {
   socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
 }
 function onUpgrade(server, route, claims, handle) {
   const listener = (request3, socket, head4) => {
-    if (!claims((request3.url ?? "").split("?", 1)[0])) return;
+    if (!claims(pathnameOf(request3))) return;
     const device = devicesByServer.get(server)?.identify({ authorization: request3.headers.authorization, socket }) ?? null;
     if (device) {
       device.holdSocket(socket);
@@ -89634,23 +89646,26 @@ function onUpgrade(server, route, claims, handle) {
     }
     handle(request3, socket, head4, device);
   };
-  declared.add(listener);
-  server.on("upgrade", listener);
-  return () => {
-    server.off("upgrade", listener);
-  };
+  return listen(server, claims, listener);
 }
 function onUnservedUpgrade(server, unserved, answer) {
   const listener = (request3, socket) => {
-    if (unserved((request3.url ?? "").split("?", 1)[0])) socket.end(answer);
+    if (unserved(pathnameOf(request3))) socket.end(answer);
+  };
+  return listen(server, unserved, listener);
+}
+function answerUnclaimedUpgrades(server) {
+  const listener = (request3, socket) => {
+    const pathname = pathnameOf(request3);
+    for (const claims of claimsByServer.get(server) ?? []) if (claims(pathname)) return;
+    const { authorization } = request3.headers;
+    if (devicesByServer.get(server)?.identify({ authorization, socket })) return refuse(socket);
+    socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
   };
   declared.add(listener);
   server.on("upgrade", listener);
-  return () => {
-    server.off("upgrade", listener);
-  };
 }
-var devicesByServer, declared;
+var devicesByServer, declared, claimsByServer, pathnameOf;
 var init_upgrade_routes = __esm({
   "packages/daemon/src/server/upgrade-routes.ts"() {
     "use strict";
@@ -89659,6 +89674,8 @@ var init_upgrade_routes = __esm({
     init_device_access();
     devicesByServer = /* @__PURE__ */ new WeakMap();
     declared = /* @__PURE__ */ new WeakSet();
+    claimsByServer = /* @__PURE__ */ new WeakMap();
+    pathnameOf = (request3) => (request3.url ?? "").split("?", 1)[0];
   }
 });
 
@@ -115089,7 +115106,7 @@ function attachWebSockets(server, opts) {
   const stopPty = onUpgrade(
     server,
     "pty",
-    (pathname) => pathname.startsWith("/ws/pty/"),
+    (pathname) => /^\/ws\/pty\/[^/]+$/u.test(pathname),
     (req, socket, head4, device) => {
       if (!admitted(ptyWss, req, socket, head4, device)) return;
       const ptyMatch = (req.url ?? "/").split("?")[0].match(/^\/ws\/pty\/([^/]+)$/);
@@ -115455,6 +115472,7 @@ async function startHttpServer({
   });
   const server = createServer3(getRequestListener3(app.fetch));
   if (devices) admitDeviceUpgrades(server, devices);
+  answerUnclaimedUpgrades(server);
   const sockets = /* @__PURE__ */ new Set();
   server.on("connection", (socket) => {
     sockets.add(socket);
