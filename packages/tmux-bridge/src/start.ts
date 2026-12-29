@@ -1,6 +1,12 @@
 import { execFile, execFileSync, type ExecFileSyncOptions } from "node:child_process";
 import { TmuxError } from "./errors.ts";
 import { tmuxArguments } from "./literal-argument.ts";
+import {
+  refusalMessage,
+  socketHolder,
+  systemRefusalProbe,
+  type RefusalProbe,
+} from "./refused-socket.ts";
 import { classifyTmuxError, logTmuxCommand, sanitizeTmuxClientEnvironment } from "./runner.ts";
 
 /**
@@ -101,9 +107,15 @@ export function readTmuxAsync(
       server.executable,
       line,
       { ...limits(server, limitMs), windowsHide: true, signal },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
+        // Bun leaves what tmux printed out of the error.
         if (!error) resolve(stdout);
-        else reject(error.name === "AbortError" ? error : startError(args, limitMs, error));
+        else
+          reject(
+            error.name === "AbortError"
+              ? error
+              : startError(args, limitMs, Object.assign(error, { stderr })),
+          );
       },
     );
   });
@@ -153,22 +165,49 @@ export type TmuxAnswer =
   | { readonly answer: "no-session" }
   | { readonly answer: "unknown"; readonly error: TmuxError };
 
-/** tmux names the socket that isn't there, or that nobody listens on. */
-const NO_SERVER =
-  /^(?:no server running on .+|error connecting to .+ \(No such file or directory\))$/mu;
+const NO_SOCKET = /^error connecting to .+ \(No such file or directory\)$/mu;
+const REFUSED = /^no server running on (.+)$/mu;
+/** After a refusal that proves nothing: ask again, for about a second. */
+const RETRIES = 3;
+const RETRY_PAUSE_MS = 350;
 
 /** {@link readTmux} for a caller that must tell "not there" from "no answer". */
-export function askTmux(server: TmuxServer, args: readonly string[]): TmuxAnswer {
+export function askTmux(
+  server: TmuxServer,
+  args: readonly string[],
+  probe: RefusalProbe = systemRefusalProbe,
+): TmuxAnswer {
+  const first = ask(server, args);
+  if (!("refused" in first)) return first;
+  const holder = socketHolder(first.refused, probe);
+  if (holder === "nobody") return { answer: "no-server" };
+  for (let retry = 0; retry < RETRIES; retry += 1) {
+    probe.pause(RETRY_PAUSE_MS);
+    const next = ask(server, args);
+    if (!("refused" in next)) return next;
+  }
+  const message = refusalMessage(first.refused, holder);
+  return {
+    answer: "unknown",
+    error: new TmuxError(message, "TMUX_UNAVAILABLE", { cause: first.error }),
+  };
+}
+
+function ask(
+  server: TmuxServer,
+  args: readonly string[],
+): TmuxAnswer | { readonly refused: string; readonly error: TmuxError } {
   try {
     return { answer: "output", output: readTmux(server, args) };
   } catch (error) {
     const failure = error as TmuxError;
     if (failure.code === "SESSION_NOT_FOUND") return { answer: "no-session" };
-    if (failure.code === "TMUX_UNAVAILABLE" && NO_SERVER.test(stderrOf(failure)))
-      return { answer: "no-server" };
+    if (failure.code === "TMUX_UNAVAILABLE") {
+      const said = String((failure.cause as { stderr?: unknown } | undefined)?.stderr ?? "");
+      if (NO_SOCKET.test(said)) return { answer: "no-server" };
+      const refused = REFUSED.exec(said)?.[1];
+      if (refused) return { refused, error: failure };
+    }
     return { answer: "unknown", error: failure };
   }
 }
-
-const stderrOf = (failure: TmuxError): string =>
-  String((failure.cause as { stderr?: unknown } | undefined)?.stderr ?? "");

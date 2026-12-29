@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -142,6 +142,112 @@ describe("a question to tmux", () => {
       answer: "unknown",
       error: { code: "TMUX_NOT_FOUND" },
     });
+  });
+});
+
+describe("a refused connection", () => {
+  const RETRIES = 3;
+  /** Answers `refused` times that nobody listens, then as a server without sessions. */
+  function refusing(refused: number, socket = join(folder, "s.sock")) {
+    writeFileSync(socket, "");
+    const calls = join(folder, "calls");
+    writeFileSync(calls, "");
+    const tmux = standIn(
+      `echo call >> '${calls}'\n` +
+        `[ $(wc -l < '${calls}') -gt ${refused} ] && exit 0\n` +
+        `echo "no server running on ${socket}" >&2; exit 1`,
+    );
+    return { tmux, socket, calls: () => readFileSync(calls, "utf8").split("\n").length - 1 };
+  }
+  const probe = (platform: NodeJS.Platform, listing: string | null) => ({
+    platform,
+    listSockets: vi.fn(() => listing),
+    pause: vi.fn(),
+  });
+  const held = (name: string) => `p1\ncother\nn/tmp/other\np42\nctmux\nf6\nn${name}\n`;
+  const OTHERS = "p1\ncother\nn/tmp/other\nn->0x1\n";
+
+  it("means no server on Linux, without another call or question", () => {
+    const { tmux, calls } = refusing(9);
+    const linux = probe("linux", null);
+    expect(askTmux(tmux, ["list-sessions"], linux)).toEqual({ answer: "no-server" });
+    expect(calls()).toBe(1);
+    expect(linux.listSockets).not.toHaveBeenCalled();
+    expect(linux.pause).not.toHaveBeenCalled();
+  });
+
+  it("means no server on macOS when no process has the socket", () => {
+    const { tmux, calls } = refusing(9);
+    const mac = probe("darwin", OTHERS);
+    expect(askTmux(tmux, ["list-sessions"], mac)).toEqual({ answer: "no-server" });
+    expect(calls()).toBe(1);
+    expect(mac.listSockets).toHaveBeenCalledTimes(1);
+    expect(mac.pause).not.toHaveBeenCalled();
+  });
+
+  it("proves nothing on macOS while a process has the socket, by any spelling of it", () => {
+    const real = join(folder, "real");
+    mkdirSync(real);
+    symlinkSync(real, join(folder, "link"));
+    for (const name of [`${real}/s.sock`, `${folder}/link/s.sock`, "s.sock", "./real/s.sock"]) {
+      const { tmux, calls } = refusing(9, `${real}/s.sock`);
+      const mac = probe("darwin", held(name));
+      const answer = askTmux(tmux, ["list-sessions"], mac);
+      expect(answer, name).toMatchObject({
+        answer: "unknown",
+        error: { code: "TMUX_UNAVAILABLE", message: expect.stringContaining("kill -CONT 42") },
+      });
+      expect(calls()).toBe(1 + RETRIES);
+      expect(mac.listSockets).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it.each([
+    ["is missing or slow", null],
+    ["lists nothing at all", ""],
+  ])("proves nothing on macOS when lsof %s, and says what to do", (_, listing) => {
+    const { tmux, socket, calls } = refusing(9);
+    const mac = probe("darwin", listing);
+    const answer = askTmux(tmux, ["list-sessions"], mac);
+    expect(answer).toMatchObject({ answer: "unknown", error: { code: "TMUX_UNAVAILABLE" } });
+    const { message } = (answer as { error: Error }).error;
+    expect(message).toContain(`rm '${socket}'`);
+    expect(message).toContain("ps -axo pid,stat,command");
+    expect(calls()).toBe(1 + RETRIES);
+    const waited = mac.pause.mock.calls.reduce((sum, [ms]) => sum + ms, 0);
+    expect(waited).toBeGreaterThanOrEqual(1_000);
+    expect(waited).toBeLessThanOrEqual(1_500);
+  });
+
+  it("is forgotten when the server answers a moment later", () => {
+    const { tmux, calls } = refusing(2);
+    expect(askTmux(tmux, ["list-sessions"], probe("darwin", null))).toEqual({
+      answer: "output",
+      output: "",
+    });
+    expect(calls()).toBe(3);
+  });
+
+  it("proves nothing for a socket whose name lsof may write in another way", () => {
+    const { tmux } = refusing(9, join(folder, "s\u00e9.sock"));
+    expect(askTmux(tmux, ["list-sessions"], probe("darwin", OTHERS))).toMatchObject({
+      answer: "unknown",
+    });
+  });
+
+  it.each([
+    ["an answer", "exit 0"],
+    ["no such session", 'echo "can\'t find session: a" >&2; exit 1'],
+    ["no socket", "echo 'error connecting to /tmp/x (No such file or directory)' >&2; exit 1"],
+    ["no access", "echo 'error connecting to /tmp/x (Permission denied)' >&2; exit 1"],
+  ])("is the only thing that is looked into: %s takes one call", (_, script) => {
+    const calls = join(folder, "calls");
+    const tmux = standIn(`echo call >> '${calls}'\n${script}`);
+    const mac = probe("darwin", null);
+    askTmux(tmux, ["has-session"], mac);
+    expect(readFileSync(calls, "utf8")).toBe("call\n");
+    expect(mac.listSockets).not.toHaveBeenCalled();
+    expect(mac.pause).not.toHaveBeenCalled();
   });
 });
 

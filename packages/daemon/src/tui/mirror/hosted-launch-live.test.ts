@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -9,13 +10,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createConnection, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn as spawnPty, type IPty } from "node-pty";
 import { DAEMON_WIRE_PROTOCOL_VERSION } from "@tmux-ide/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { APP_HOST_SESSION, hostedPutAwayBindingState } from "./hosted.ts";
+import { APP_HOST_SESSION, hostedPutAwayBindingState, hostSetupArgvs } from "./hosted.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 const repository = fileURLToPath(new URL("../../../../../", import.meta.url));
@@ -40,6 +41,8 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
   let env: Record<string, string> = {};
   let daemon: Server;
   let terminal: IPty | null = null;
+  let frozen: number | null = null;
+  const waiting: Socket[] = [];
 
   const tmux = (...args: string[]) =>
     execFileSync("tmux", ["-f", "/dev/null", ...args], {
@@ -119,7 +122,15 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     tmux("new-session", "-d", "-s", "work", "cat");
   });
 
+  /** Let a stopped server go on, without the connections that waited for it. */
+  function wake() {
+    for (const socket of waiting.splice(0)) socket.destroy();
+    if (frozen !== null) process.kill(frozen, "SIGCONT");
+    frozen = null;
+  }
+
   afterEach(async () => {
+    wake();
     spawnSync("tmux", ["kill-server"], { env, stdio: "ignore" });
     terminal?.kill("SIGKILL");
     terminal = null;
@@ -189,5 +200,116 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     expect(run.exitCode).toBe(1);
     expect(run.output).toContain("C-q key is already user-bound");
     expect(ctrlQ()).toEqual(before);
+  });
+
+  const serverPid = () => Number(tmux("display-message", "-p", "#{pid}"));
+  const socketPath = () => tmux("display-message", "-p", "#{socket_path}").trim();
+  const sessions = () => tmux("list-sessions", "-F", "#{session_name}").trim().split("\n");
+  async function stops(run: ReturnType<typeof launch>) {
+    await vi.waitFor(() => expect(run.exitCode).not.toBeNull(), { timeout: 40_000 });
+    expect(run.exitCode, run.output).toBe(1);
+  }
+
+  // Only macOS refuses a connection when the queue is full; Linux lets it wait.
+  it.skipIf(process.platform !== "darwin")(
+    "stops, and leaves the sessions reachable, when a paused server refuses connections",
+    async () => {
+      const [pid, socket] = [serverPid(), socketPath()];
+      process.kill(pid, "SIGSTOP");
+      frozen = pid;
+      let refused = false;
+      while (!refused && waiting.length <= 128) {
+        const connection = createConnection(socket);
+        refused = await new Promise<boolean>((resolve) => {
+          connection.once("connect", () => resolve(false));
+          connection.on("error", () => resolve(true));
+        });
+        if (!refused) waiting.push(connection);
+      }
+      expect(refused).toBe(true);
+
+      const run = launch();
+      await stops(run);
+      expect(run.output).toContain(`process ${pid} (tmux) still has that socket`);
+      expect(run.output).toContain(`kill -CONT ${pid}`);
+      wake();
+      await vi.waitFor(() => expect(sessions()).toEqual(["work"]), { timeout: 10_000 });
+      expect(serverPid()).toBe(pid);
+      // The same command works again after what the message says.
+      await opensAndLeaves(launch());
+      expect(sessions().sort()).toEqual([APP_HOST_SESSION, "work"]);
+      expect(serverPid()).toBe(pid);
+    },
+  );
+
+  it("stops, and starts nothing, when a paused server doesn't answer", async () => {
+    const pid = serverPid();
+    process.kill(pid, "SIGSTOP");
+    frozen = pid;
+    const run = launch();
+    await stops(run);
+    expect(run.output).toContain("tmux has-session did not answer within 5 s");
+    wake();
+    expect(sessions()).toEqual(["work"]);
+    expect(serverPid()).toBe(pid);
+  });
+
+  it("starts as usual on the socket file that a crashed server left", async () => {
+    const [pid, socket] = [serverPid(), socketPath()];
+    process.kill(pid, "SIGKILL");
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+    expect(existsSync(socket)).toBe(true);
+    await opensAndLeaves(launch());
+    expect(sessions()).toEqual([APP_HOST_SESSION]);
+  });
+
+  it("makes no other call than before when the server answers", async () => {
+    const calls = join(root, "calls");
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const real = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8", env });
+    writeFileSync(
+      join(bin, "tmux"),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nexec '${real.trim()}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    env.PATH = `${bin}:${env.PATH}`;
+    await opensAndLeaves(launch());
+    const made = readFileSync(calls, "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("-L default "))
+      .map((line) => line.split(" ")[2]);
+    const setup = hostSetupArgvs().map(([command]) => command);
+    expect(made).toEqual([
+      "has-session",
+      "new-session",
+      ...setup,
+      "list-keys",
+      "bind-key",
+      "attach-session",
+    ]);
+  });
+
+  it("reaches the server it runs in, and only outside of one the default server", async () => {
+    const socket = join(root, "second");
+    const second = (...args: string[]) => tmux("-S", socket, ...args);
+    const run = (...args: string[]) =>
+      execFileSync(process.execPath, ["--import", "tsx", join(repository, "bin/cli.ts"), ...args], {
+        cwd: repository,
+        env,
+        encoding: "utf8",
+        timeout: 40_000,
+      });
+    writeFileSync(join(root, "app"), '#!/bin/sh\necho "$@"\n');
+    second("new-session", "-d", "-s", "inside", "cat");
+    try {
+      expect(run("popup", "explorer")).toContain("--session=work");
+      env.TMUX = `${socket},${second("display-message", "-p", "#{pid}").trim()},0`;
+      expect(run("popup", "explorer")).toContain("--session=inside");
+      expect(run("adopt", "--all").trim()).toBe("adopted inside");
+    } finally {
+      spawnSync("tmux", ["-S", socket, "kill-server"], { env, stdio: "ignore" });
+      delete env.TMUX;
+    }
   });
 });

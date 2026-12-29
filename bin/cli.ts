@@ -584,7 +584,8 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
 
   const server = surroundingTmuxServer();
   const host = askTmux(server, hostExistsArgv());
-  // Only "not there" may start one: after a timeout the host can still run.
+  // Only "not there" may start one. After a timeout the host can still run, and
+  // a new server would cut off the sessions of one that is only paused.
   if (host.answer === "unknown") throw host.error;
   if (host.answer !== "output") {
     // Same cwd rule as execBunWidget: bun needs the repo root (bunfig preload),
