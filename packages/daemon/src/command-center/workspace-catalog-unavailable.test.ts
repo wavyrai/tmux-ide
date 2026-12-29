@@ -9,6 +9,7 @@ import {
 } from "../lib/workspace-registry.ts";
 import { _setTmuxRunner, readLiveSessionSummariesOf } from "./discovery.ts";
 import { createApp } from "./server.ts";
+import { setFleetFactsTmuxRunner } from "./ws-events.ts";
 
 let dir: string;
 let registry: WorkspaceRegistry;
@@ -53,6 +54,13 @@ describe("workspace catalog when tmux cannot be asked (#753)", () => {
     });
     const response = await app.request("/api/resources/workspace-catalog?version=3");
     expect(response.status).toBe(status);
+  });
+
+  it("doesn't take a socket that another server has now for no sessions", async () => {
+    const replaced = () => {
+      throw new TypeError("Unix socket authority changed before use");
+    };
+    expect(await readLiveSessionSummariesOf(replaced, async () => true)).toBeNull();
   });
 
   // A host that injects no catalog reads tmux through discovery's own client.
@@ -114,6 +122,25 @@ describe("workspace catalog when tmux cannot be asked (#753)", () => {
       const response = await createApp().request("/api/sessions");
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ sessions: [] });
+    });
+
+    it.each([
+      [true, 503, 503],
+      [false, 200, 404],
+    ])("goes by the server's process when tmux refuses: alive %s", async (alive, list, one) => {
+      registry.add({ name: "alpha", projectDir: "/tmp/alpha" });
+      restore = failing("no server running on /tmp/t.sock\n");
+      setFleetFactsTmuxRunner(() => "", {
+        server: () => ({ pid: "41", startTime: "1" }),
+        alive: () => alive,
+        isOther: async () => false,
+      });
+      try {
+        expect((await createApp().request("/api/sessions")).status).toBe(list);
+        expect((await createApp().request("/api/project/alpha")).status).toBe(one);
+      } finally {
+        setFleetFactsTmuxRunner(null);
+      }
     });
 
     it("lists the sessions tmux reports", async () => {

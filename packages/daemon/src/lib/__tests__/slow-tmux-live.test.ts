@@ -32,10 +32,11 @@ describe
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
       }).trimEnd();
-    const catalog = () =>
-      fetch(`${handle!.apiBaseUrl}/api/resources/workspace-catalog?version=3`, {
+    const get = (path: string) =>
+      fetch(`${handle!.apiBaseUrl}${path}`, {
         headers: { Authorization: `Bearer ${ownerToken}` },
       });
+    const catalog = () => get("/api/resources/workspace-catalog?version=3");
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     /** Whether the daemon still listens. */
     const runs = () =>
@@ -114,6 +115,10 @@ describe
           503,
           { code: "tmux-unavailable" },
         ]);
+        // Linux doesn't refuse. These calls have no time limit, so they would wait for ever.
+        if (process.platform === "darwin")
+          for (const path of ["/api/sessions", "/api/project/work"])
+            expect([path, (await get(path)).status]).toEqual([path, 503]);
         // Long enough for a whole check of the session that is refused, too.
         await pause(8_000);
       } finally {
@@ -138,5 +143,19 @@ describe
       tmux("kill-server");
       serverPid = 0;
       await vi.waitFor(async () => expect(await runs()).toBe(false), { timeout: 10_000 });
+    });
+
+    it("never lists no sessions while another server has the socket", async () => {
+      tmux("new-session", "-d", "-s", "one", "-c", root, "exec sleep 300");
+      await handle!.stop({ gracefulMs: 100 });
+      handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
+      expect((await catalog()).status).toBe(200);
+      tmux("kill-server");
+      await vi.waitFor(() => tmux("new-session", "-d", "-s", "two", "exec sleep 300"));
+      for (const until = Date.now() + 4_000; Date.now() < until; await pause(100)) {
+        const answer = await catalog();
+        const body = (await answer.json()) as { liveSessions?: unknown[] };
+        expect([answer.status, body.liveSessions?.length ?? null]).not.toEqual([200, 0]);
+      }
     });
   });

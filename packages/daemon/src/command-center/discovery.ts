@@ -59,6 +59,13 @@ export function _setTmuxRunner(fn: TmuxRunner): () => void {
   };
 }
 
+let _serverRunning: () => boolean = () => false;
+
+/** What says whether the server that a plain `tmux` reaches runs; null when nobody knows. */
+export function setTmuxServerRunning(check: (() => boolean) | null): void {
+  _serverRunning = check ?? (() => false);
+}
+
 /** Reads from the session named exactly `session`, or nothing. */
 function tmuxSilentIn(session: string, args: (target: string) => string[]): string {
   try {
@@ -95,14 +102,15 @@ export function listTmuxSessions(): string[] {
 
 /**
  * {@link listTmuxSessions}, but null when tmux could not be asked. Only a
- * server that is not running has no sessions (#753).
+ * server that is not running has no sessions (#753). A frozen one can refuse
+ * with the same words, so its process counts too when it is known.
  */
 export function readTmuxSessions(): string[] | null {
   let raw: string;
   try {
     raw = _tmuxRunner(["list-sessions", "-F", "#{session_name}"]);
   } catch (error) {
-    return serverNotRunning(error) ? [] : null;
+    return serverNotRunning(error) && !_serverRunning() ? [] : null;
   }
   return raw.split("\n").filter(Boolean);
 }
@@ -148,9 +156,10 @@ export function readLiveSessionSummaries(
 }
 
 /**
- * The same for a server that the caller knows: `serverAbsent` says whether a
- * failed read means that it is gone. tmux's words don't, because a frozen
- * server can refuse with those of a missing one.
+ * The same for a server that the caller knows. There are no sessions only when
+ * both agree: `serverAbsent`, because a frozen server can refuse with the words
+ * of a missing one, and tmux's words, because another server can be on the
+ * socket of one that is gone.
  */
 export async function readLiveSessionSummariesOf(
   runTmux: TmuxRunner,
@@ -160,7 +169,7 @@ export async function readLiveSessionSummariesOf(
   try {
     raw = runTmux(LIVE_SESSIONS_ARGS);
   } catch (error) {
-    return (await serverAbsent(error)) ? [] : null;
+    return serverNotRunning(error) && (await serverAbsent(error)) ? [] : null;
   }
   return parseLiveSessionSummaries(raw);
 }

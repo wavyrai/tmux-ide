@@ -64,6 +64,24 @@ describe("tmux server presence (#1085)", () => {
     expect(isOther).toHaveBeenCalledExactlyOnceWith(server);
   });
 
+  it("says at once whether a known server runs, and learns of a reused number", async () => {
+    const server = { pid: "41", startTime: "1" };
+    const state = { alive: true, other: false };
+    const presence = createTmuxServerPresence({
+      server: () => ({ ...server }),
+      alive: () => state.alive,
+      isOther: async () => state.other,
+    });
+    expect(createTmuxServerPresence().running()).toBe(false);
+    expect(presence.running()).toBe(true);
+    state.alive = false;
+    expect(presence.running()).toBe(false);
+    Object.assign(state, { alive: true, other: true });
+    expect(presence.running()).toBe(true);
+    await Promise.resolve();
+    expect(presence.running()).toBe(false);
+  });
+
   it.each(["readSessions", "readAgents"] as const)(
     "%s gives no answer once cancelled",
     async (read) => {

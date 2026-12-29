@@ -32092,6 +32092,7 @@ function createTmuxServerPresence(options = {}) {
   const alive = options.alive ?? serverProcessAlive;
   const isOther = options.isOther ?? tmuxServerProcesses.isOther;
   let seenPid = null;
+  let ended = null;
   return {
     /** `run` for `FLEET_FACTS_TMUX_ARGS`, whose rows name the server's process. */
     observe(run) {
@@ -32101,6 +32102,20 @@ function createTmuxServerPresence(options = {}) {
         if (seen && /^[1-9][0-9]*$/u.test(seen)) seenPid = seen;
         return raw;
       };
+    },
+    /**
+     * Whether the server is known and has its process, for a caller that can't
+     * wait. That another process has its number shows from the next call on.
+     */
+    running() {
+      const server = options.server?.() ?? null;
+      if (server === null) return false;
+      const key2 = `${server.pid}:${server.startTime}`;
+      if (key2 === ended || !alive(server.pid)) return false;
+      void isOther(server).then((other) => {
+        if (other === true) ended = key2;
+      });
+      return true;
     },
     /** Asked only about a read that failed. */
     async absent(error) {
@@ -32180,6 +32195,9 @@ var init_live_session_identity = __esm({
 // packages/daemon/src/command-center/discovery.ts
 import { execFileSync as execFileSync17 } from "node:child_process";
 import { basename as basename13 } from "node:path";
+function setTmuxServerRunning(check2) {
+  _serverRunning = check2 ?? (() => false);
+}
 function tmuxSilentIn(session, args) {
   try {
     return _tmuxRunner(args(exactTarget(_tmuxRunner, session)));
@@ -32212,7 +32230,7 @@ function readTmuxSessions() {
   try {
     raw = _tmuxRunner(["list-sessions", "-F", "#{session_name}"]);
   } catch (error) {
-    return serverNotRunning(error) ? [] : null;
+    return serverNotRunning(error) && !_serverRunning() ? [] : null;
   }
   return raw.split("\n").filter(Boolean);
 }
@@ -32233,7 +32251,7 @@ async function readLiveSessionSummariesOf(runTmux2, serverAbsent) {
   try {
     raw = runTmux2(LIVE_SESSIONS_ARGS);
   } catch (error) {
-    return await serverAbsent(error) ? [] : null;
+    return serverNotRunning(error) && await serverAbsent(error) ? [] : null;
   }
   return parseLiveSessionSummaries(raw);
 }
@@ -32435,7 +32453,7 @@ function buildProjectDetail(info, device) {
     panes: info.panes.map(({ semanticPaneId: _semanticPaneId, ...pane }) => pane)
   };
 }
-var _tmuxRunner, LIVE_SESSIONS_ARGS, ADOPTED_SESSIONS_ARGS, FLEET_FIELD_SEPARATOR, FLEET_LINE_SENTINEL, FLEET_PANE_FORMAT, FLEET_PANES_ARGS;
+var _tmuxRunner, _serverRunning, LIVE_SESSIONS_ARGS, ADOPTED_SESSIONS_ARGS, FLEET_FIELD_SEPARATOR, FLEET_LINE_SENTINEL, FLEET_PANE_FORMAT, FLEET_PANES_ARGS;
 var init_discovery = __esm({
   "packages/daemon/src/command-center/discovery.ts"() {
     "use strict";
@@ -32458,6 +32476,7 @@ var init_discovery = __esm({
       // from a server it could not reach. Nothing is printed either way.
       stdio: ["ignore", "pipe", "pipe"]
     }).trim();
+    _serverRunning = () => false;
     LIVE_SESSIONS_ARGS = [
       "list-panes",
       "-a",
@@ -95075,6 +95094,7 @@ function setFleetFactsTmuxRunner(runTmux2, server) {
   stopFleetFactsObserver();
   const presence = createTmuxServerPresence(server);
   const readers = runTmux2 ? createSharedFleetFactsReaders(presence.observe(runTmux2), presence.absent) : null;
+  setTmuxServerRunning(runTmux2 ? presence.running : null);
   sessionCompositionReaderOverride = readers?.readSessions ?? null;
   agentStateReaderOverride = readers?.readAgents ?? null;
 }
