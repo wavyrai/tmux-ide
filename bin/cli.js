@@ -16306,7 +16306,7 @@ var require_package = __commonJS({
   "package.json"(exports, module) {
     module.exports = {
       name: "tmux-ide",
-      version: "2.9.37",
+      version: "2.9.38",
       description: "The open-source workspace for coding agents: run Claude Code, Codex and other agents in tmux with live status",
       type: "module",
       bin: {
@@ -68032,7 +68032,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
         this.#prioritizeNextWrite = false;
         this.#writesWaiting += 1;
         return new Promise((resolve48, reject4) => {
-          const parse3 = () => {
+          const parse2 = () => {
             this.#writesWaiting -= 1;
             let parsed = false;
             try {
@@ -68046,8 +68046,8 @@ var init_xterm_terminal_interpreter_backend = __esm({
               reject4(error);
             }
           };
-          if (now) parse3();
-          else setTimeout(parse3);
+          if (now) parse2();
+          else setTimeout(parse2);
         });
       }
       canImportNativeGrid() {
@@ -89933,6 +89933,26 @@ var init_pane_stream_compression = __esm({
   }
 });
 
+// packages/daemon/src/server/accept-upgrade.ts
+function acceptUpgrade(wss, request3, socket, head4, serve) {
+  wss.handleUpgrade(request3, socket, head4, (ws) => {
+    ws.on("error", () => void 0);
+    serve(ws);
+  });
+}
+function terminalIdFromUrl(encoded) {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+}
+var init_accept_upgrade = __esm({
+  "packages/daemon/src/server/accept-upgrade.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/server/pane-stream-upgrade.ts
 import { WebSocketServer } from "ws";
 function protocols(value) {
@@ -90049,7 +90069,7 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
     );
     if (compress) compressed.add(request3);
     try {
-      wss.handleUpgrade(request3, socket, head4, (ws) => {
+      acceptUpgrade(wss, request3, socket, head4, (ws) => {
         socket.off("close", cancelUnbound);
         socket.off("error", cancelUnbound);
         heartbeat.watch(ws, `pane-stream ${redemptionPath}`);
@@ -90083,6 +90103,7 @@ var init_pane_stream_upgrade = __esm({
     init_websocket_heartbeat2();
     init_pane_stream_websocket();
     init_pane_stream_compression();
+    init_accept_upgrade();
     PANE_STREAM_REDEEM_HEADER = "x-tmux-ide-redeem";
   }
 });
@@ -98438,7 +98459,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
     socket.once("close", cancelUnbound);
     socket.once("error", cancelUnbound);
     try {
-      wss.handleUpgrade(request3, socket, head4, (ws) => {
+      acceptUpgrade(wss, request3, socket, head4, (ws) => {
         socket.off("close", cancelUnbound);
         socket.off("error", cancelUnbound);
         decision.admission.bind(ws);
@@ -98471,6 +98492,7 @@ var init_terminal_attachment_upgrade = __esm({
     init_terminal_attachment_stream();
     init_src2();
     init_direct_websocket();
+    init_accept_upgrade();
   }
 });
 
@@ -98647,7 +98669,7 @@ Content-Length: 0\r
 `);
       return;
     }
-    wss.handleUpgrade(request3, socket, head4, (ws) => {
+    acceptUpgrade(wss, request3, socket, head4, (ws) => {
       active3 = ws;
       const owner = new NativeSurfaceProviderChannel(
         registry,
@@ -98706,6 +98728,7 @@ var init_native_surface_provider_upgrade = __esm({
     init_owner_authority();
     init_upgrade_routes();
     init_native_surface_provider_channel();
+    init_accept_upgrade();
     NATIVE_SURFACE_PROVIDER_PATH = "/v1/terminal/native-surface-provider";
     PROTOCOL = "tmux-ide-native-surface-provider-v1";
   }
@@ -98803,7 +98826,7 @@ function attachRemoteBridge(server, options) {
     if (url !== REMOTE_BRIDGE_PATH || headerCount(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== REMOTE_BRIDGE_SUBPROTOCOL)
       return reject(socket, 400);
     try {
-      wss.handleUpgrade(request3, socket, head4, serve);
+      acceptUpgrade(wss, request3, socket, head4, serve);
     } catch {
       socket.destroy();
     }
@@ -98832,6 +98855,7 @@ var init_remote_bridge_upgrade = __esm({
     init_owner_authority();
     init_upgrade_routes();
     init_websocket_heartbeat2();
+    init_accept_upgrade();
     MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
     HELLO_TIMEOUT_MS = 5e3;
     POLICY = 1008;
@@ -99011,7 +99035,7 @@ function attachPortForward(server, options) {
         return reject2(socket, 410);
       }
       try {
-        wss.handleUpgrade(request3, socket, head4, (ws) => {
+        acceptUpgrade(wss, request3, socket, head4, (ws) => {
           ws.once("close", release);
           pump(ws, target2, entry);
         });
@@ -99049,6 +99073,7 @@ var init_port_forward_upgrade = __esm({
     init_owner_authority();
     init_upgrade_routes();
     init_websocket_heartbeat2();
+    init_accept_upgrade();
     LOOPBACK = ["127.0.0.1", "::1"];
     HIGH_WATER_BYTES = 1024 * 1024;
     GOING_AWAY2 = 1001;
@@ -99722,7 +99747,7 @@ function attachChatLane(server, options) {
     if (url !== CHAT_LANE_PATH || headerCount3(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== CHAT_LANE_SUBPROTOCOL)
       return reject3(socket, 400);
     try {
-      wss.handleUpgrade(request3, socket, head4, (ws) => serve(ws, device));
+      acceptUpgrade(wss, request3, socket, head4, (ws) => serve(ws, device));
     } catch {
       socket.destroy();
     }
@@ -99767,6 +99792,7 @@ var init_chat_lane_upgrade = __esm({
     init_owner_authority();
     init_upgrade_routes();
     init_websocket_heartbeat2();
+    init_accept_upgrade();
     MAX_BUFFERED_BYTES2 = 16 * 1024 * 1024;
     HELLO_TIMEOUT_MS2 = 5e3;
     POLICY2 = 1008;
@@ -115014,15 +115040,19 @@ function decideLegacyUpgrade(req, opts) {
   if (rawHeaderValues(req, "authorization").length > 1) return "forbidden";
   return secretMatches(requestToken(req), opts.localBypassToken) ? "authorized" : "credential-required";
 }
-function rejectUpgradeForbidden(socket) {
+function rejectUpgrade3(socket, status2) {
   try {
-    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    socket.end(`HTTP/1.1 ${status2}\r
+Connection: close\r
+Content-Length: 0\r
+\r
+`);
   } catch {
     socket.destroy();
   }
 }
 function rejectUpgradeWithPolicy(wss, req, socket, head4) {
-  wss.handleUpgrade(req, socket, head4, (ws) => {
+  acceptUpgrade(wss, req, socket, head4, (ws) => {
     ws.close(1008, "Daemon credential required");
   });
 }
@@ -115057,7 +115087,7 @@ function attachWebSockets(server, opts) {
   const admitted = (wss, req, socket, head4, device) => {
     const decision = decideLegacyUpgrade(req, opts);
     if (decision === "forbidden") {
-      rejectUpgradeForbidden(socket);
+      rejectUpgrade3(socket, "403 Forbidden");
       return false;
     }
     if (decision === "credential-required" && !device) {
@@ -115073,7 +115103,7 @@ function attachWebSockets(server, opts) {
     (req, socket, head4, device) => {
       if (!admitted(eventsWss, req, socket, head4, device)) return;
       if (device) eventDevices.set(req, device);
-      eventsWss.handleUpgrade(req, socket, head4, (ws) => {
+      acceptUpgrade(eventsWss, req, socket, head4, (ws) => {
         track(ws);
         heartbeat.watch(ws, "ws-events");
         const { mode, ownerAuthorized, push } = eventsSocket(req);
@@ -115094,8 +115124,9 @@ function attachWebSockets(server, opts) {
       if (!admitted(ptyWss, req, socket, head4, device)) return;
       const ptyMatch = (req.url ?? "/").split("?")[0].match(/^\/ws\/pty\/([^/]+)$/);
       if (!ptyMatch) return;
-      const id2 = decodeURIComponent(ptyMatch[1]);
-      ptyWss.handleUpgrade(req, socket, head4, (ws) => {
+      const id2 = terminalIdFromUrl(ptyMatch[1]);
+      if (id2 === null) return rejectUpgrade3(socket, "400 Bad Request");
+      acceptUpgrade(ptyWss, req, socket, head4, (ws) => {
         track(ws);
         handlePtyWebSocket(ws, id2);
       });
@@ -117234,6 +117265,7 @@ var init_daemon_embed = __esm({
     init_daemon_stop_progress();
     init_daemon_plugins();
     init_canonical_daemon();
+    init_accept_upgrade();
     requireFromHere2 = createRequire3(import.meta.url);
     DEFAULT_HOSTNAME = "127.0.0.1";
     DEFAULT_GRACEFUL_MS = 2e3;
@@ -121053,8 +121085,8 @@ function newSince(agreed, now, selfPane) {
   ];
 }
 function isOlderTmux(a, b) {
-  const parse3 = (version) => /^(\d+)\.(\d+)([a-z]?)/u.exec(version);
-  const [left, right] = [parse3(a), parse3(b)];
+  const parse2 = (version) => /^(\d+)\.(\d+)([a-z]?)/u.exec(version);
+  const [left, right] = [parse2(a), parse2(b)];
   if (!left || !right) return false;
   const byNumber = Number(left[1]) - Number(right[1]) || Number(left[2]) - Number(right[2]);
   return byNumber ? byNumber < 0 : left[3] < right[3];
@@ -128297,7 +128329,6 @@ __export(server_exports3, {
   startDeprecatedServer: () => startDeprecatedServer
 });
 import { createServer as createServer7 } from "node:http";
-import { parse as parse2 } from "node:url";
 import { Hono as Hono4 } from "hono";
 import { getRequestListener as getRequestListener2 } from "@hono/node-server";
 import { WebSocketServer as WebSocketServer8 } from "ws";
@@ -128338,8 +128369,8 @@ async function start2(port, options) {
   const server = createServer7(getRequestListener2(app.fetch));
   const ptyWss = new WebSocketServer8({ noServer: true });
   server.on("upgrade", (req, socket, head4) => {
-    const { pathname } = parse2(req.url ?? "/", true);
-    const match = pathname?.match(/^\/ws\/pty\/([^/]+)$/);
+    socket.on("error", () => socket.destroy());
+    const match = (req.url ?? "").split("?", 1)[0].match(/^\/ws\/pty\/([^/]+)$/);
     if (!match) {
       socket.destroy();
       return;
@@ -128352,8 +128383,12 @@ async function start2(port, options) {
       socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }
-    const id2 = decodeURIComponent(match[1] ?? "");
-    ptyWss.handleUpgrade(req, socket, head4, (ws) => {
+    const id2 = terminalIdFromUrl(match[1] ?? "");
+    if (id2 === null) {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    acceptUpgrade(ptyWss, req, socket, head4, (ws) => {
       handlePtyWebSocket(ws, id2);
     });
   });
@@ -128386,6 +128421,7 @@ var init_server3 = __esm({
     init_local_access_token();
     init_ws_route();
     init_deprecated_server_args();
+    init_accept_upgrade();
     init_deprecated_server_args();
     DEFAULT_PORT = 6070;
     SERVER_BIND_HOST = "127.0.0.1";
