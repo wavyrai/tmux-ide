@@ -10,7 +10,7 @@ pub(super) use dialog::{
 };
 use gpui::*;
 pub(crate) use greys::{
-    bubble, inked_on, pane_rows, permission_card, row_hover, selected_fill, solid_plates,
+    bubble, chip, inked_on, pane_rows, permission_card, row_hover, selected_fill, solid_plates,
 };
 
 /// The tmux theme as the one Bezel palette. The terminal's background, surface,

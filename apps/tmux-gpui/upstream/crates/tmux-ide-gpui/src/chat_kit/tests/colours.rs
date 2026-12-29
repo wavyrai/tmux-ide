@@ -134,6 +134,22 @@ fn the_card_the_bubble_and_allow_have_their_own_fills(cx: &mut TestAppContext) {
     }
 }
 
+/// The header's chips stand off the pane in every theme, and their words read.
+#[gpui::test]
+fn the_headers_chips_show_and_their_words_read(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, fixtures::state(1));
+    for (name, bezel) in palettes() {
+        wear(cx, &bezel);
+        let drawn = draw(cx);
+        let fill = design::chip(&bezel);
+        let painted = fills(cx, &drawn, "chat-agent");
+        assert!(painted.contains(&fill), "{name}: {painted:?}");
+        let ink = bezel_theme::flatten(drawn.inks["chat-chip"], fill);
+        let ratio = bezel_theme::contrast_ratio(ink, fill);
+        assert!(ratio >= 4.5, "{name}: {ratio:.2}");
+    }
+}
+
 /// "Working" and its spinner are blue, as in the sidebar.
 #[gpui::test]
 fn working_is_blue_in_the_chat(cx: &mut TestAppContext) {

@@ -184,7 +184,7 @@ fn the_main_button_is_the_text_colour_with_a_label_that_reads() {
 }
 
 #[test]
-fn the_bubble_and_the_permission_card_stand_out_and_their_text_reads() {
+fn the_bubble_a_chip_and_the_permission_card_stand_out_and_their_text_reads() {
     let mut misses = Vec::new();
     for (name, theme) in themes() {
         let bezel = palette(&theme);
@@ -192,8 +192,13 @@ fn the_bubble_and_the_permission_card_stand_out_and_their_text_reads() {
         if !(1.25..1.36).contains(&step) {
             misses.push(format!("{name}: the bubble is {step:.2} from the pane"));
         }
+        let step = ratio(pack(chip(&bezel)), pack(bezel.terminal_bg));
+        if !(1.17..1.25).contains(&step) {
+            misses.push(format!("{name}: a chip is {step:.2} from the pane"));
+        }
         for (what, fill) in [
             ("bubble", bubble(&bezel)),
+            ("chip", chip(&bezel)),
             ("card", permission_card(&bezel)),
         ] {
             let on = inked_on(&bezel, fill);
