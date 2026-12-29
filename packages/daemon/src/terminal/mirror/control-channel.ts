@@ -5,7 +5,7 @@ import {
   type ExactTarget,
 } from "@tmux-ide/tmux-bridge/session-target";
 import { TEXT_REPLY_STUCK, TextReplyEnd, watchTextReplyEnd } from "./text-reply-end.ts";
-import { tmuxArguments } from "@tmux-ide/tmux-bridge";
+import { tmuxArguments } from "../../lib/tmux-command-line.ts";
 import { boundedTmuxRead } from "../../lib/bounded-tmux-read.ts";
 import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
 /**

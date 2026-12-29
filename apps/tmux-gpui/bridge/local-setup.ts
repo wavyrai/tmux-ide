@@ -6,13 +6,13 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 
 /**
- * The CLI versions Home can set up: 2.9.6 up to, but not including, 2.10.0,
+ * The CLI versions Home can set up: 2.9.6 up to, but not including, 3.0.0,
  * written as three canonical numbers. It must equal `SETUP_CLI` in
  * upstream/crates/herdr-client/src/tmux_daemon/local_setup.rs; a test reads
- * both. Unknown, newer-minor or prerelease installs are never run.
+ * both. Unknown, newer-major or prerelease installs are never run.
  */
 export const SETUP_CLI_FROM = [2n, 9n, 6n] as const;
-export const SETUP_CLI_BELOW = [2n, 10n, 0n] as const;
+export const SETUP_CLI_BELOW = [3n, 0n, 0n] as const;
 const U64_MAX = 18_446_744_073_709_551_615n;
 function compare(a: readonly bigint[], b: readonly bigint[]) {
   for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1;
@@ -46,6 +46,16 @@ export function unavailablePhase(
   kind: "missing" | "invalid" | "unsupported-version",
 ): "missing" | "unrecognized" | "unsupported" {
   return kind === "missing" ? "missing" : kind === "invalid" ? "unrecognized" : "unsupported";
+}
+/**
+ * The phase of a setup that didn't end ready. With an answer this app doesn't
+ * know the service may well run: the tool doesn't match the app.
+ */
+export function unfinishedPhase(
+  kind: Exclude<LocalSetupResult["kind"], "ready">,
+): "stopped-waiting" | "unsupported" | "failed" {
+  if (kind === "stopped-waiting") return "stopped-waiting";
+  return kind === "invalid-response" ? "unsupported" : "failed";
 }
 type Run = (
   executable: string,
@@ -128,6 +138,9 @@ export async function resolveLocalSetup(
   }
 }
 class StoppedWaiting extends Error {}
+class RefusedArguments extends Error {}
+/** How the tool ends when it refuses its arguments. */
+const USAGE = 2;
 const run: Run = (executable, args, options) =>
   new Promise((resolve, reject) => {
     execFile(
@@ -146,18 +159,23 @@ const run: Run = (executable, args, options) =>
       },
       (error, stdout) =>
         error
-          ? reject(error.killed ? new StoppedWaiting() : new Error("Setup process failed"))
+          ? reject(
+              error.killed
+                ? new StoppedWaiting()
+                : error.code === USAGE
+                  ? new RefusedArguments()
+                  : new Error("Setup process failed"),
+            )
           : resolve(stdout),
     );
   });
-const responseSchema = z
-  .object({
-    ok: z.literal(true),
-    status: z.literal("ready"),
-    productVersion: z.string(),
-    instanceId: z.string().min(1).max(512),
-  })
-  .strict();
+/** A later tool may say more. What is read here stays exact. */
+const responseSchema = z.object({
+  ok: z.literal(true),
+  status: z.literal("ready"),
+  productVersion: z.string(),
+  instanceId: z.string().min(1).max(512),
+});
 
 /** Explicit user action only. Abort stops waiting; an elected detached daemon may remain running. */
 export async function runLocalSetup(
@@ -209,6 +227,7 @@ export async function runLocalSetup(
           : "invalid-response",
     };
   } catch (error) {
+    if (!signal.aborted && error instanceof RefusedArguments) return { kind: "invalid-response" };
     return {
       kind: signal.aborted || error instanceof StoppedWaiting ? "stopped-waiting" : "failed",
     };

@@ -238,7 +238,7 @@ export function hostRootBindingsArgv(): string[] {
  * starts with 0 for false, and tmux names a first session "0".
  */
 const PUT_AWAY = "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'";
-/** What releases up to 2.9.34 bound. It detaches a client of such a session. */
+/** What releases up to 2.9.36 bound. It detaches a client of such a session. */
 const OUTDATED_PUT_AWAY = "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'";
 
 /**

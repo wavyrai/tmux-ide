@@ -345,6 +345,7 @@ describe.skipIf(!executable).sequential("a paired device on the real daemon", ()
     "native-surface-provider": { path: NATIVE_SURFACE_PROVIDER_PATH, protocol: null },
   };
 
+  // The daemon has the native surface route on macOS only; elsewhere it refuses a device the same way.
   it.each(Object.entries(SOCKETS))("opens %s for a device by the table", async (name, target) => {
     const decision = SOCKET_ACCESS[name as SocketRoute];
     const open = async (caller: Caller, headers = {}) => {
@@ -363,6 +364,19 @@ describe.skipIf(!executable).sequential("a paired device on the real daemon", ()
     if (decision === "host-only") expect(await open(device("full"))).toBe(403);
     // A device can't come in under another client's name.
     expect(await open(device("full"), { "X-Tmux-Ide-Host-Client-Id": "desktop:one" })).toBe(403);
+  });
+
+  it("answers a socket path that no route serves", async () => {
+    for (const path of ["/ws/none", "/ws/pty/none/none"])
+      for (const [caller, status] of [
+        [owner(), 404],
+        [device("full"), 403],
+        [{ credential: `device-${randomUUID()}`, clientId: "x" }, 404],
+      ] as const)
+        expect([path, (await upgrade(socketUrl(path), null, caller.credential)).status]).toEqual([
+          path,
+          status,
+        ]);
   });
 
   it("gives a Read-only device a stream to watch, never one to type in", async () => {

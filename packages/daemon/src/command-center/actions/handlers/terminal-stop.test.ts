@@ -11,7 +11,7 @@ class StubBridge extends EventEmitter implements PtyBridgeLike {
   resize(): void {}
   pause(): void {}
   resume(): void {}
-  kill(): void {
+  end(): void {
     this.killed++;
     this.running = false;
   }

@@ -280,7 +280,9 @@ fn the_close_card_says_it_may_still_be_running(cx: &mut TestAppContext) {
     }
 }
 /// The room the card asks for below its button is what its longest text takes
-/// under a title of two lines, so it never slides up over the button.
+/// under a title of two lines, so it never slides up over the button. Without
+/// glass Bezel gives the card a border of 1 point on every side. Unset, a test
+/// draws with whatever this Mac's settings are, so both are forced here.
 #[gpui::test]
 fn the_close_card_fits_in_the_room_it_asks_for(cx: &mut TestAppContext) {
     let mut state = workspace();
@@ -290,9 +292,18 @@ fn the_close_card_fits_in_the_room_it_asks_for(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|window, cx| fixture_view(window, cx, sender, 7, state));
     cx.simulate_resize(size(px(1000.), px(700.)));
     draw(&view, cx, MARKED, close);
-    let height = f32::from(cx.debug_bounds("pane-close-card").unwrap().size.height);
+    let [glass, border] = [true, false].map(|allowed| {
+        draw(&view, cx, MARKED, |view, _, cx| {
+            view.chrome.force(allowed);
+            cx.notify();
+        });
+        f32::from(cx.debug_bounds("pane-close-card").unwrap().size.height)
+    });
+    assert_eq!(border - glass, 2., "{glass} with glass, {border} without");
     let room = crate::tmux_snapshot::pane_close::FLIP_BELOW;
-    assert!((room - 24. ..=room).contains(&height), "{height} in {room}");
+    for height in [glass, border] {
+        assert!((room - 24. ..=room).contains(&height), "{height} in {room}");
+    }
 }
 #[gpui::test]
 fn the_close_card_says_working_when_current(cx: &mut TestAppContext) {

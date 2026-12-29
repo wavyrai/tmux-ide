@@ -1,6 +1,8 @@
 use super::Error;
 use serde::Deserialize;
 /// Untrusted decoded SSH stdout. No Debug/Serialize or public credential accessor.
+/// A later daemon may add fields and start in ways this app does not know
+/// (#1190); what says where and which daemon this is stays exact.
 /// Parsing does not authorize local filesystem access or credential forwarding.
 pub struct RemoteDescriptor {
     daemon: Daemon,
@@ -10,27 +12,26 @@ pub struct RemoteDescriptor {
 pub enum RemoteFailure {
     DaemonMissing,
     Incompatible,
+    /// Also a reason a later daemon added: there is none to use now.
+    #[serde(other)]
     Unavailable,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Success {
     version: u8,
     daemon: Daemon,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Failure {
     version: u8,
     error: FailureCode,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct FailureCode {
     code: RemoteFailure,
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Daemon {
     pid: u32,
     port: u16,
@@ -85,13 +86,11 @@ fn uuid(value: &str) -> bool {
 }
 impl Log {
     fn valid(&self) -> bool {
-        matches!(
-            self.kind.as_str(),
-            "file" | "tty" | "pipe" | "socket" | "null" | "unknown"
-        ) && self
-            .path
-            .as_ref()
-            .is_none_or(|p| !p.is_empty() && bounded(p, 4096))
+        bounded(&self.kind, 256)
+            && self
+                .path
+                .as_ref()
+                .is_none_or(|p| !p.is_empty() && bounded(p, 4096))
             && self.detail.as_ref().is_none_or(|d| bounded(d, 256))
             && self.dev.is_none_or(|n| n <= 9_007_199_254_740_991)
             && self.ino.is_none_or(|n| n <= 9_007_199_254_740_991)
@@ -99,11 +98,8 @@ impl Log {
 }
 impl Provenance {
     fn valid(&self) -> bool {
-        matches!(self.launcher.as_str(), "headless" | "embedded")
-            && matches!(
-                self.supervisor.as_str(),
-                "manual" | "launchd" | "systemd" | "embedded"
-            )
+        bounded(&self.launcher, 256)
+            && bounded(&self.supervisor, 256)
             && self.parent_pid <= 9_007_199_254_740_991
             && self.stdout.valid()
             && self.stderr.valid()

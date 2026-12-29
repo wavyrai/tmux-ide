@@ -9,8 +9,8 @@
 import { homedir } from "node:os";
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { tmuxArguments } from "@tmux-ide/tmux-bridge";
 import { resolveDevelopmentInstance, type DevelopmentInstance } from "./development-instance.ts";
+import { tmuxArguments } from "./tmux-command-line.ts";
 import { captureUnixSocketIdentity } from "./unix-socket-authority.ts";
 
 export const RUNTIME_MODE_ENV = "TMUX_IDE_RUNTIME_MODE";

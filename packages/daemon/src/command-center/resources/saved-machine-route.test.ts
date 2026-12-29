@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  NewerSavedMachinesError,
   loadSavedMachines,
   updateSavedMachines,
   watchSavedMachines,
@@ -164,4 +165,46 @@ it("publishes persisted edits and enable/disable/removal to an existing registry
     stop();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it("says on every route that the list needs a newer version, apart from one it can't read", async () => {
+  const daemon = {
+    instanceId: "11111111-1111-4111-8111-111111111111",
+    startedAt: "2026-12-28T00:00:00Z",
+    protocolVersion: 4,
+    productVersion: "test",
+  };
+  const id = "22222222-2222-4222-8222-222222222222";
+  let error = new NewerSavedMachinesError() as Error;
+  const refuse = () => {
+    throw error;
+  };
+  const app = new Hono();
+  mountSavedMachineRoute(app, {
+    daemon,
+    ownerToken: "owner",
+    read: refuse,
+    merge: refuse,
+    update: refuse,
+  });
+  const url = "/api/resources/saved-machines";
+  const headers = { Authorization: "Bearer owner", "Content-Type": "application/json" };
+  const send = (method: string, body: object) =>
+    app.request(url, {
+      method,
+      headers,
+      body: JSON.stringify({ expectedInstanceId: daemon.instanceId, ...body }),
+    });
+  const all = async () => [
+    await app.request(url, { headers }),
+    await app.request(`${url}/watch?expectedInstanceId=${daemon.instanceId}`, { headers }),
+    await send("POST", { registry: { version: 1, machines: [] } }),
+    await send("PATCH", { change: { id, operation: "remove" } }),
+  ];
+  for (const response of await all()) {
+    expect(response.status).toBe(501);
+    expect(await response.json()).toEqual({ error: error.message });
+  }
+  error = new Error("private detail");
+  expect((await all()).map((response) => response.status)).toEqual([503, 503, 409, 409]);
 });

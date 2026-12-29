@@ -19,7 +19,11 @@ pub(super) const GAP: f32 = crate::lattice::SNUG;
 pub(super) const MARGIN: f32 = crate::lattice::GAP;
 /// The room below the button the card needs before it flips above: its height
 /// with a title of two lines and the longest of its texts, which is six.
-pub(super) const FLIP_BELOW: f32 = 2. * crate::lattice::BLOCK
+/// Without glass (Reduce Transparency, Increase Contrast, an opaque window or
+/// theme) the card also has a border of 1 point on every side; `TIGHT` leaves
+/// room for it.
+pub(super) const FLIP_BELOW: f32 = crate::lattice::TIGHT
+    + 2. * crate::lattice::BLOCK
     + 2. * typography::HEADING.line()
     + crate::lattice::SNUG
     + 6. * typography::TEXT.line()

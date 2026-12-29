@@ -21,7 +21,8 @@ pub(in crate::tmux_snapshot) enum Phase {
     Available,
     Running,
     Missing,
-    /// The CLI version is outside the range this app can set up.
+    /// The CLI version is outside the range this app can set up, or it gave
+    /// an answer this app doesn't know.
     Unsupported,
     /// The managed installation's files or layout are not what setup expects.
     Unrecognized,

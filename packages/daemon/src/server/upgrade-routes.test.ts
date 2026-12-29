@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DeviceAccess } from "../command-center/device-access.ts";
 import {
   admitDeviceUpgrades,
+  answerUnclaimedUpgrades,
   onUnservedUpgrade,
   onUpgrade,
   undeclaredUpgradeListeners,
@@ -78,6 +79,22 @@ describe("onUpgrade", () => {
     expect(handle).not.toHaveBeenCalled();
     ask("/", [AS_DEVICE, [id, "device:phone:1"]]);
     expect(handle).toHaveBeenCalledOnce();
+  });
+
+  it("answers a path that no route claims, and only that one", () => {
+    const { server, ask } = setup();
+    answerUnclaimedUpgrades(server);
+    // Also for routes that come and go after it.
+    const stop = onUpgrade(server, "pty", (path) => path === "/pty", vi.fn());
+    onUnservedUpgrade(server, (path) => path === "/gone", "HTTP/1.1 410 Gone");
+
+    expect(ask("/pty").end).not.toHaveBeenCalled();
+    expect(ask("/gone").end.mock.calls).toEqual([["HTTP/1.1 410 Gone"]]);
+    expect(ask("/none").end.mock.calls).toEqual([[expect.stringContaining("404")]]);
+    expect(ask("/none", [AS_DEVICE]).end.mock.calls).toEqual([[expect.stringContaining("403")]]);
+    stop();
+    expect(ask("/pty").end.mock.calls).toEqual([[expect.stringContaining("404")]]);
+    expect(undeclaredUpgradeListeners(server)).toBe(0);
   });
 
   it("tells a listener added past it", () => {

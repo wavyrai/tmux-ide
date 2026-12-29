@@ -65,6 +65,7 @@ import {
 import { textToHexKeys } from "../protocol/control.ts";
 import { InputCoalescer } from "../protocol/input-coalescer.ts";
 import { NativeGridCaptureReader, type NativeGridReadResult } from "./native-grid-reader.ts";
+import { SELECTOR_OPTION, type TmuxCellWidths } from "../cells/tmux-cell-widths.ts";
 import type { InputAction } from "../protocol/input-coalescer.ts";
 import type { OwnedViewerAdapter } from "./owned-viewer-adapter.ts";
 import {
@@ -306,6 +307,8 @@ export type MirrorReseedReason =
   | "geometry"
   /** The parser met output it can only rebuild from a native capture. */
   | "native-recapture"
+  /** tmux gives a character the pane printed another width than was used. */
+  | "cell-widths"
   /** A capture failed its geometry qualification and is asked once more. */
   | "capture-retry"
   /** tmux paused the pane's output (pause-after). */
@@ -347,6 +350,8 @@ export interface MirrorFlowRecoveryObservation {
 }
 
 export interface SessionChannelOptions {
+  /** #1157: what tmux says about the width of characters, for the whole server. */
+  cellWidths?: TmuxCellWidths;
   /** What the channels of one session, one after the other, remember. */
   textReads?: TextReads;
   onWindowMembership?: (windows: readonly string[]) => void;
@@ -636,6 +641,7 @@ export class SessionChannel {
   private currentWindow = "";
   private windowLinkAuthority: WindowLinkAuthority | null = null;
   private latestWindowStage: WindowSyncStage | null = null;
+  private cellWidthConnection: { disconnected(): void } | undefined;
   private attachedServerGeneration: { serverPid: string; sessionCreated: string } | null = null;
   private diagnostics: MirrorDiagnostic[] = [];
   private degraded = false;
@@ -1040,14 +1046,14 @@ export class SessionChannel {
 
   private async captureAttachedSessionIdentity(): Promise<void> {
     const lines = await this.io.request(
-      `display-message -p "#{qa:session_name}\t#{session_id}\t#{pid}\t#{session_created}"`,
+      `display-message -p "#{qa:session_name}\t#{session_id}\t#{pid}\t#{session_created}\t${SELECTOR_OPTION}"`,
     );
     if (lines.length !== 1)
       throw new Error(`mirror session ${this.opts.session} identity is absent`);
     const decodedLine = decodeControlReplyUtf8(lines[0]!);
     if (decodedLine === null)
       throw new Error(`mirror session ${this.opts.session} identity is malformed`);
-    const [encodedName = "", runtimeSessionId = "", serverPid = "", sessionCreated = ""] =
+    const [encodedName = "", runtimeSessionId = "", serverPid = "", sessionCreated = "", selector] =
       decodedLine.split("\t");
     const sessionName = decodeTmuxArgument(encodedName);
     if (
@@ -1065,6 +1071,9 @@ export class SessionChannel {
       throw new Error(`mirror session ${this.opts.session} has another name now`);
     this.attachedIdentity = Object.freeze({ sessionName, runtimeSessionId });
     this.attachedServerGeneration = { serverPid, sessionCreated };
+    this.cellWidthConnection = this.opts.cellWidths?.connected(serverPid, selector, (command) =>
+      this.io.request(command),
+    );
     if (this.disposed) return;
     this.bindWindowLinkAuthority(
       liveSessionIdForNativeIdentity(serverPid, runtimeSessionId, sessionCreated),
@@ -1756,6 +1765,7 @@ export class SessionChannel {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    this.cellWidthConnection?.disconnected();
     this.opts.onNativeClientPresence?.(null);
     this.snapshotActive?.cleanup?.();
     this.snapshotActive?.cancelFence?.();

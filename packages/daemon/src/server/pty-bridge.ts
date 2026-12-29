@@ -174,6 +174,30 @@ function readPositiveIntEnv(name: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+/** How long a process may take to end after its terminal hung up. */
+const HANGUP_GRACE_MS = 2_000;
+/** How many looks, 100 ms apart, the exit report may come after the process is gone. */
+const EXIT_REPORT_POLLS = 10;
+
+/**
+ * Hang up, as a closed terminal does: an interactive shell ignores SIGTERM.
+ * What is still there after a moment is killed.
+ */
+function endProcess(child: PtyProcess): void {
+  const send = (signal: NodeJS.Signals): void => {
+    try {
+      child.kill(signal);
+    } catch {
+      // It ended in the meantime.
+    }
+  };
+  // Neither signal is sent once the exit was reported, so never to another process.
+  const timer = setTimeout(() => send("SIGKILL"), HANGUP_GRACE_MS);
+  timer.unref();
+  child.onExit(() => clearTimeout(timer));
+  send("SIGHUP");
+}
+
 export class PtyBridge extends EventEmitter {
   private ptyProcess: PtyProcess | null = null;
   private dataDispose: (() => void) | null = null;
@@ -325,7 +349,7 @@ export class PtyBridge extends EventEmitter {
    * Used by {@link restartWith} to swap out a sticky bridge whose cwd no
    * longer matches the client request.
    */
-  stopProcess(signal: NodeJS.Signals = "SIGTERM"): void {
+  stopProcess(): void {
     if (!this.ptyProcess) return;
     const child = this.ptyProcess;
     // Drop listeners first so the impending kill does not re-emit `exit`
@@ -334,12 +358,7 @@ export class PtyBridge extends EventEmitter {
     this.ptyProcess = null;
     this.lastCwd = null;
     this.flushReplayBuffer();
-    try {
-      child.kill(signal);
-    } catch {
-      // Process may have already exited between the running check and
-      // the kill syscall.
-    }
+    endProcess(child);
   }
 
   /**
@@ -350,7 +369,7 @@ export class PtyBridge extends EventEmitter {
    * cwd; modeled on t3code's `stopProcess + spawn` pattern.
    */
   restartWith(cols: number, rows: number, spawnOptions: PtySpawnOptions = {}): void {
-    this.stopProcess("SIGTERM");
+    this.stopProcess();
     this.spawn(cols, rows, spawnOptions);
   }
 
@@ -394,9 +413,14 @@ export class PtyBridge extends EventEmitter {
     }
   }
 
+  /** Close the terminal for good: its process ends, whatever it ignores. */
+  end(): void {
+    if (this.ptyProcess) endProcess(this.ptyProcess);
+  }
+
   dispose(): void {
     this.disposeListeners();
-    this.kill("SIGTERM");
+    this.end();
     this.flushReplayBuffer();
   }
 
@@ -503,6 +527,7 @@ export class PtyBridge extends EventEmitter {
   }
 
   private startExitPoll(child: PtyProcess): void {
+    let gone = 0;
     this.exitPoll = setInterval(() => {
       if (this.ptyProcess !== child) {
         this.disposeListeners();
@@ -512,7 +537,8 @@ export class PtyBridge extends EventEmitter {
       try {
         process.kill(child.pid, 0);
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ESRCH") {
+        // The process is gone a moment before its exit code is reported.
+        if ((err as NodeJS.ErrnoException).code === "ESRCH" && ++gone > EXIT_REPORT_POLLS) {
           this.emitExit({ code: 0, signal: null });
         }
       }

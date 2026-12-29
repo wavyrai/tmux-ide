@@ -101,13 +101,42 @@ fn watch_decoding_requires_generation_and_valid_heartbeat_revision() {
     value["revision"] = "A".repeat(64).into();
     assert!(decode(&value, None).is_err());
     value = resource(&daemon);
-    value["registry"]["unexpected"] = true.into();
+    value["registry"]["later"] = true.into();
+    value["later"] = true.into();
+    assert!(decode(&value, None).unwrap().registry.is_some());
+    value["registry"]["version"] = 2.into();
+    assert!(matches!(decode(&value, None), Err(Error::NewerMachines)));
+    value = resource(&daemon);
+    value["daemon"]["later"] = true.into();
     assert!(decode(&value, None).is_err());
     assert!(
         daemon
             .machine_watch_resource(&vec![b' '; 65537], None)
             .is_err()
     );
+}
+#[test]
+fn watch_and_read_say_that_a_newer_version_saved_the_list() {
+    let (_sandbox, listener, daemon) = fixture();
+    let identity_json = identity_body(&daemon);
+    let server = thread::spawn(move || {
+        for path in ["/watch?", " "] {
+            identity(&listener, &identity_json);
+            let (mut socket, headers) = request(&listener);
+            assert!(headers.starts_with(&format!("GET /api/resources/saved-machines{path}")));
+            write!(
+                socket,
+                "HTTP/1.1 501 Not Implemented\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            )
+            .unwrap();
+        }
+    });
+    assert!(matches!(
+        daemon.watch_saved_machines(None, &Default::default()),
+        Err(Error::NewerMachines)
+    ));
+    assert!(matches!(daemon.saved_machines(), Err(Error::NewerMachines)));
+    server.join().unwrap();
 }
 #[test]
 fn watch_uses_owner_request_and_accepts_fragmented_chunked_response() {

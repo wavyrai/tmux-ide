@@ -17,6 +17,7 @@ import {
   PANE_STREAM_COMPRESSION_HEADER,
   paneStreamCompressionRequested,
 } from "../terminal/pane-stream/pane-stream-compression.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 
 function protocols(value: string | string[] | undefined): readonly string[] {
   if (typeof value !== "string") return [];
@@ -193,7 +194,7 @@ export function attachPaneStreamWebSocket(
     );
     if (compress) compressed.add(request);
     try {
-      wss.handleUpgrade(request, socket, head, (ws) => {
+      acceptUpgrade(wss, request, socket, head, (ws) => {
         socket.off("close", cancelUnbound);
         socket.off("error", cancelUnbound);
         heartbeat.watch(ws, `pane-stream ${redemptionPath}`);

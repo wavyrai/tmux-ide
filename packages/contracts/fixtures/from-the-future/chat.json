@@ -1,0 +1,343 @@
+{
+  "about": "Chat lane frames of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is a frame of today. Every reader must keep its connection on all of them (#1190).",
+  "examples": [
+    {
+      "adds": "server frame type",
+      "now": "result",
+      "frame": {
+        "type": "from_the_future",
+        "requestId": "r1"
+      }
+    },
+    {
+      "adds": "event type",
+      "now": "item.append",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "from_the_future",
+          "id": "i1",
+          "revision": 2,
+          "text": " more"
+        }
+      }
+    },
+    {
+      "adds": "event type",
+      "now": "viewer.count",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "type": "from_the_future",
+          "count": 2
+        }
+      }
+    },
+    {
+      "adds": "item type",
+      "now": "notice",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "item.upsert",
+          "item": {
+            "id": "i1",
+            "revision": 1,
+            "seq": 4,
+            "turn": 1,
+            "type": "from_the_future",
+            "text": "A picture"
+          }
+        }
+      }
+    },
+    {
+      "adds": "tool kind",
+      "now": "read",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "item.upsert",
+          "item": {
+            "id": "i1",
+            "revision": 1,
+            "seq": 4,
+            "turn": 1,
+            "type": "tool",
+            "toolCallId": "c1",
+            "kind": "from_the_future",
+            "title": "Read a.ts",
+            "status": "completed",
+            "input": {},
+            "output": "",
+            "diff": []
+          }
+        }
+      }
+    },
+    {
+      "adds": "tool status",
+      "now": "completed",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "item.upsert",
+          "item": {
+            "id": "i1",
+            "revision": 1,
+            "seq": 4,
+            "turn": 1,
+            "type": "tool",
+            "toolCallId": "c1",
+            "kind": "read",
+            "title": "Read a.ts",
+            "status": "from_the_future",
+            "input": {},
+            "output": "",
+            "diff": []
+          }
+        }
+      }
+    },
+    {
+      "adds": "permission state",
+      "now": "cancelled",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "item.upsert",
+          "item": {
+            "id": "i1",
+            "revision": 1,
+            "seq": 4,
+            "turn": 1,
+            "type": "permission",
+            "key": "p1",
+            "toolCallId": null,
+            "title": "Run pnpm build",
+            "detail": "pnpm build",
+            "options": [
+              {
+                "optionId": "allow",
+                "name": "Allow once",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "reject",
+                "name": "Reject",
+                "kind": "reject_once"
+              }
+            ],
+            "state": {
+              "status": "from_the_future"
+            }
+          }
+        }
+      }
+    },
+    {
+      "adds": "permission option kind",
+      "now": "allow_always",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "item.upsert",
+          "item": {
+            "id": "i1",
+            "revision": 1,
+            "seq": 4,
+            "turn": 1,
+            "type": "permission",
+            "key": "p1",
+            "toolCallId": null,
+            "title": "Run pnpm build",
+            "detail": "pnpm build",
+            "options": [
+              {
+                "optionId": "allow",
+                "name": "Allow once",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "later",
+                "name": "Allow for a while",
+                "kind": "from_the_future"
+              },
+              {
+                "optionId": "reject",
+                "name": "Reject",
+                "kind": "reject_once"
+              }
+            ],
+            "state": {
+              "status": "pending"
+            }
+          }
+        }
+      }
+    },
+    {
+      "adds": "phase",
+      "now": "idle",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "chat.state",
+          "status": {
+            "phase": "from_the_future",
+            "harness": "claude-code",
+            "title": {
+              "text": "Fix the build",
+              "source": "agent"
+            },
+            "login": null,
+            "lastStopReason": null,
+            "mode": null,
+            "usage": null
+          }
+        }
+      }
+    },
+    {
+      "adds": "harness",
+      "now": "custom",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "chat.state",
+          "status": {
+            "phase": "idle",
+            "harness": "from_the_future",
+            "title": {
+              "text": "Fix the build",
+              "source": "agent"
+            },
+            "login": null,
+            "lastStopReason": null,
+            "mode": null,
+            "usage": null
+          }
+        }
+      }
+    },
+    {
+      "adds": "title source",
+      "now": "agent",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "chat.state",
+          "status": {
+            "phase": "idle",
+            "harness": "claude-code",
+            "title": {
+              "text": "Fix the build",
+              "source": "from_the_future"
+            },
+            "login": null,
+            "lastStopReason": null,
+            "mode": null,
+            "usage": null
+          }
+        }
+      }
+    },
+    {
+      "adds": "login kind",
+      "now": "api_key",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "chat.state",
+          "status": {
+            "phase": "idle",
+            "harness": "claude-code",
+            "title": {
+              "text": "Fix the build",
+              "source": "agent"
+            },
+            "login": {
+              "kind": "from_the_future",
+              "label": "A new login"
+            },
+            "lastStopReason": null,
+            "mode": null,
+            "usage": null
+          }
+        }
+      }
+    },
+    {
+      "adds": "stop reason",
+      "now": "end_turn",
+      "frame": {
+        "type": "event",
+        "chatId": "chat_later",
+        "event": {
+          "seq": 4,
+          "type": "chat.state",
+          "status": {
+            "phase": "idle",
+            "harness": "claude-code",
+            "title": {
+              "text": "Fix the build",
+              "source": "agent"
+            },
+            "login": null,
+            "lastStopReason": "from_the_future",
+            "mode": null,
+            "usage": null
+          }
+        }
+      }
+    },
+    {
+      "adds": "refusal reason",
+      "now": "closed",
+      "frame": {
+        "type": "refused",
+        "requestId": "r1",
+        "reason": "from_the_future"
+      }
+    },
+    {
+      "adds": "saving reason",
+      "now": "disk_full",
+      "frame": {
+        "type": "history.saving",
+        "chatId": "chat_later",
+        "problem": "from_the_future"
+      }
+    },
+    {
+      "adds": "subscribe.refused reason",
+      "now": "unknown_chat",
+      "frame": {
+        "type": "subscribe.refused",
+        "chatId": "chat_later",
+        "reason": "from_the_future"
+      }
+    }
+  ]
+}

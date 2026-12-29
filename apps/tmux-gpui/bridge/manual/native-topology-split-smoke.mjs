@@ -23,9 +23,12 @@ assert(
 // long after, instead of splitting (card #1155). A move puts the window in both
 // sessions only for a moment, which the daemon does not always see. With
 // SMOKE_LINK=1 the window stays in both for that time, which it always sees.
+// SMOKE_LINK_MS: link the window on screen into another session for that long
+// while the app types into it (card #1173); SMOKE_LINK_QUIET=1 types nothing.
+const linkFor = process.env.SMOKE_LINK_MS ? Number(process.env.SMOKE_LINK_MS) : null;
 const away = process.env.SMOKE_AWAY_MS ? Number(process.env.SMOKE_AWAY_MS) : null;
 const fleet = await createScratchFleet({
-  sessions: away === null ? 1 : 2,
+  sessions: away === null && linkFor === null ? 1 : 2,
   windowsPerSession: away === null ? 1 : 2,
   slug: "topology",
 });
@@ -66,6 +69,26 @@ async function moveAwayAndBack(pane, from, to) {
   }
   writeFileSync(join(signals, "move-done"), String(Date.now()));
 }
+/** Another client links the window of `pane` into `to`, and unlinks it later. */
+async function linkForAWhile(pane, from, to) {
+  const window = tmux(
+    "list-panes",
+    "-s",
+    "-t",
+    `=${from}:`,
+    "-F",
+    "#{window_id} #{@tmux_ide_pane_id}",
+  )
+    .toString()
+    .split("\n")
+    .map((line) => line.split(" "))
+    .find((fields) => fields[1] === pane)[0];
+  tmux("link-window", "-d", "-s", window, "-t", `=${to}:9`);
+  writeFileSync(join(signals, "link-done"), String(Date.now()));
+  await delay(linkFor);
+  tmux("unlink-window", "-t", `=${to}:9`);
+  writeFileSync(join(signals, "unlink-done"), String(Date.now()));
+}
 let daemon, child;
 try {
   daemon = await startDaemon(
@@ -79,9 +102,11 @@ try {
       "--nocapture",
       "--test-threads=1",
       process.env.SMOKE_TEST ??
-        (away === null
-          ? "a_pane_split_in_or_closed_from_outside_keeps_the_open_stream"
-          : "a_window_moved_to_another_session_and_back_takes_input_again"),
+        (linkFor !== null
+          ? "typing_as_the_window_is_linked_elsewhere_stays_in_the_terminal"
+          : away === null
+            ? "a_pane_split_in_or_closed_from_outside_keeps_the_open_stream"
+            : "a_window_moved_to_another_session_and_back_takes_input_again"),
     ],
     {
       env: {
@@ -89,6 +114,12 @@ try {
         ...fleet.environment,
         TMUX_IDE_TEST_DAEMON_RECORD: join(fleet.daemonInfoDir, "daemon.json"),
         TMUX_IDE_TEST_SIGNAL_DIR: signals,
+        // Longer than the app waits for a shared window: 30 s from the first
+        // refusal, which comes after about 11 s when nothing is typed.
+        ...(linkFor > (process.env.SMOKE_LINK_QUIET ? 46000 : 36000)
+          ? { TMUX_IDE_TEST_LINK_STAYS: "1" }
+          : {}),
+        ...(process.env.SMOKE_LINK_QUIET ? { TMUX_IDE_TEST_LINK_QUIET: "1" } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -118,6 +149,8 @@ try {
       }
       const move = /^TOPOLOGY_MOVE_READY (.+)\n/m.exec(output);
       if (move && !moving) moving = moveAwayAndBack(...JSON.parse(move[1]));
+      const link = /^TOPOLOGY_LINK_READY (.+)\n/m.exec(output);
+      if (link && !moving) moving = linkForAWhile(...JSON.parse(link[1]));
       if (!closed && output.includes("TOPOLOGY_CLOSE_READY")) {
         closed = true;
         // Another tmux client closes the pane it split in.
@@ -136,6 +169,24 @@ try {
   const line = output.split("\n").find((l) => l.startsWith("TOPOLOGY_LIVE "));
   console.log(line ? JSON.stringify(JSON.parse(line.slice(14)), null, 1) : output.slice(-4000));
   await moving;
+  if (linkFor !== null) {
+    // The keys typed into the shared window reached no other pane.
+    const own = JSON.parse(/^TOPOLOGY_LINK_READY (.+)$/m.exec(output)[1])[0];
+    const got = tmux("list-panes", "-a", "-F", "#{pane_id} #{@tmux_ide_pane_id}")
+      .toString()
+      .trim()
+      .split("\n")
+      .map((line) => line.split(" "))
+      .filter(([pane]) =>
+        /meant-for|keys-/.test(tmux("capture-pane", "-p", "-S", "-", "-t", pane).toString()),
+      )
+      .map(([, id]) => (id === own ? "its own pane" : id));
+    console.log(JSON.stringify({ gotTheKeys: got }));
+    assert.deepEqual(
+      got.filter((pane) => pane !== "its own pane"),
+      [],
+    );
+  }
   assert.equal(signal, null);
   assert.equal(code, 0, output.replaceAll(daemon.record.authToken, "[redacted]"));
 } finally {

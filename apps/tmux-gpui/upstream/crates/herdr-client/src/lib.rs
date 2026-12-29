@@ -3,6 +3,8 @@
 
 pub mod backoff;
 mod error;
+#[cfg(test)]
+mod from_the_future;
 mod options;
 mod surface_images;
 pub mod tmux_control;

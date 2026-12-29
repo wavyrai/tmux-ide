@@ -8,10 +8,11 @@ use std::{
 };
 /// Managed CLI releases Home can set up. 2.9.6 is the first release qualified
 /// for `run`: its exact `--version` line and `update --daemon --json` reply.
-/// Later patches keep that contract. The next minor stays out until the
-/// contract is checked against it; the test of the repository's own version
-/// fails until this range covers it.
-const SETUP_CLI: std::ops::Range<(u64, u64, u64)> = (2, 9, 6)..(2, 10, 0);
+/// Every later 2.x may be set up. One that answers differently after all ends
+/// in [`LocalSetupError::Response`], and the app says that the tool doesn't
+/// match it. The next major stays out until the contract is checked against it;
+/// the test of the repository's own version fails until this range covers it.
+const SETUP_CLI: std::ops::Range<(u64, u64, u64)> = (2, 9, 6)..(3, 0, 0);
 fn setup_cli(version: &str) -> bool {
     let number = |part: &str| {
         (!part.is_empty()
@@ -40,6 +41,8 @@ pub enum LocalSetupError {
     Stopped,
     #[error("local setup process failed")]
     Process,
+    /// The tool gave another answer than this app knows, or refused the
+    /// arguments.
     #[error("local setup response is invalid")]
     Response,
     #[error("local setup IO failed")]
@@ -100,8 +103,9 @@ impl LocalSetupInstallation {
         if output.len() > 4096 {
             return Err(LocalSetupError::Response);
         }
+        // A later tool may say more. What is read here stays exact.
         #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        #[serde(rename_all = "camelCase")]
         struct Ready {
             ok: bool,
             status: String,

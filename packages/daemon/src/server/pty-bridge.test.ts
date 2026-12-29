@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter, once } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -143,6 +143,40 @@ describe("PtyBridge", () => {
 
     const [exit] = await exitPromise;
     expect(exit.code === 42 || exit.signal !== null).toBe(true);
+    expect(bridge.running).toBe(false);
+  });
+
+  it("reports the exit code of the process, also when its end is seen first", async () => {
+    const bridge = makeBridge(["-c", "sleep 0.2; exit 42"]);
+    bridge.spawn(80, 24);
+    const { pid } = bridge;
+    const exitPromise = once(bridge, "exit") as Promise<[PtyExit]>;
+    // The look for the process says it is gone before the library reports the end.
+    const real = process.kill.bind(process);
+    const look = vi.spyOn(process, "kill").mockImplementation((target, signal) => {
+      if (target === pid && signal === 0)
+        throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+      return real(target, signal);
+    });
+    try {
+      const [exit] = await exitPromise;
+      expect(exit).toEqual({ code: 42, signal: 0 });
+    } finally {
+      look.mockRestore();
+    }
+  });
+
+  it("reports an end that the library never tells", async () => {
+    const child = fakePty();
+    child.pid = 2 ** 30;
+    const bridge = new PtyBridge({
+      cwd: process.cwd(),
+      env: {},
+      pty: { spawn: () => child as never },
+    });
+    bridge.spawn(80, 24);
+    const [exit] = (await once(bridge, "exit")) as [PtyExit];
+    expect(exit).toEqual({ code: 0, signal: null });
     expect(bridge.running).toBe(false);
   });
 

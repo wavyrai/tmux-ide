@@ -120,19 +120,38 @@ fn a_refusal_names_its_size() {
 }
 
 #[test]
-fn unknown_kinds_are_ignored_and_known_kinds_are_strict() {
+fn unknown_kinds_are_ignored_and_known_kinds_need_their_fields() {
     assert_eq!(
         receive(r#"{"type":"port.added","port":3000}"#),
         Ok(Received::Ignored)
     );
-    let mut extra = write("hi");
-    extra["request"] = json!("clipboard");
-    assert_eq!(receive(&extra.to_string()), Err(WireError::Malformed));
     let mut missing = write("hi");
     missing.as_object_mut().map(|o| o.remove("incarnation"));
     assert_eq!(receive(&missing.to_string()), Err(WireError::Malformed));
     assert_eq!(receive("[]"), Err(WireError::Malformed));
     assert_eq!(receive(r#"{"no":"type"}"#), Err(WireError::Malformed));
+}
+
+/// #1190: what a later daemon adds never ends the bridge, and a report of
+/// today reads the same with its fields.
+#[test]
+fn reports_of_a_later_daemon_keep_the_bridge() {
+    use crate::from_the_future::{with_extra_fields, with_today};
+    for (adds, frame, today) in with_today("bridge") {
+        let expected = match adds.as_str() {
+            "frame type" | "refusal reason" => Received::Ignored,
+            "feature" => Received::Ready,
+            other => panic!("say here what a later {other} does"),
+        };
+        assert_eq!(receive(&frame.to_string()), Ok(expected), "{adds}");
+        let plain = receive(&today.to_string());
+        assert!(!matches!(plain, Err(_) | Ok(Received::Ignored)), "{adds}");
+        assert_eq!(
+            receive(&with_extra_fields(&today).to_string()),
+            plain,
+            "{adds}"
+        );
+    }
 }
 
 /// The app answers no daemon frame with data from the Mac: the only frame it

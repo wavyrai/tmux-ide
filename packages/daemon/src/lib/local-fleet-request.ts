@@ -1,4 +1,5 @@
 import {
+  SavedMachineRegistryReadSchema,
   SavedMachineRegistrySchema,
   type SavedMachine,
   SavedMachineMutationSchema,
@@ -52,7 +53,7 @@ async function writeLocalMachineRegistry(
     };
     if (body.daemon?.instanceId !== daemon.instanceId || body.daemon.startedAt !== daemon.startedAt)
       throw new Error();
-    return SavedMachineRegistrySchema.parse(body.registry);
+    return SavedMachineRegistryReadSchema.parse(body.registry);
   } catch {
     throw new Error(
       "Machine profiles could not be saved. Update the local daemon and check for conflicting profiles.",

@@ -61,7 +61,6 @@ pub struct MachineWatchUpdate {
     pub registry: Option<SavedMachineRegistry>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Resource {
     daemon: Identity,
     revision: String,
@@ -95,11 +94,7 @@ impl LocalDaemon {
             }
             None
         } else {
-            Some(
-                serde_json::from_value::<SavedMachineRegistry>(resource.registry)
-                    .map_err(|_| Error::ResourceFormat)?
-                    .validated()?,
-            )
+            Some(SavedMachineRegistry::read(resource.registry)?)
         };
         Ok(MachineWatchUpdate {
             revision: resource.revision,
@@ -166,7 +161,8 @@ impl LocalDaemon {
                 .call()
                 .map_err(|error| self.failed(Error::Network(error)))?;
             if response.status().as_u16() != 200 {
-                return Err(self.failed(Error::RequestStatus(response.status().as_u16())));
+                let status = Error::RequestStatus(response.status().as_u16());
+                return Err(super::machines::newer_machines(self.failed(status)));
             }
             let bytes = response
                 .body_mut()
@@ -192,7 +188,7 @@ enum PushFrame {
     #[serde(rename = "machines.registry")]
     Registry {
         revision: String,
-        registry: SavedMachineRegistry,
+        registry: serde_json::Value,
     },
     #[serde(other)]
     Other,
@@ -280,7 +276,7 @@ impl LocalDaemon {
                     }
                     received(MachineWatchUpdate {
                         revision,
-                        registry: Some(registry.validated()?),
+                        registry: Some(SavedMachineRegistry::read(registry)?),
                     });
                 }
                 PushFrame::Other if hello => {}

@@ -1,18 +1,128 @@
 diff --git a/src/common/InputHandler.ts b/src/common/InputHandler.ts
-index ba53941a7..38d2da002 100644
+index ba53941..02e6771 100644
 --- a/src/common/InputHandler.ts
 +++ b/src/common/InputHandler.ts
-@@ -524,6 +524,9 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -4,7 +4,7 @@
+  * @license MIT
+  */
  
+-import { IInputHandler, IAttributeData, IDisposable, IWindowOptions, IColorEvent, IParseStack, ColorIndex, ColorRequestType, SpecialColorIndex } from 'common/Types';
++import { IInputHandler, IAttributeData, IDisposable, IWindowOptions, IColorEvent, IParseStack, ColorIndex, ColorRequestType, SpecialColorIndex, ICharset } from 'common/Types';
+ import { C0, C1 } from 'common/data/EscapeSequences';
+ import { CHARSETS, DEFAULT_CHARSET } from 'common/data/Charsets';
+ import { EscapeSequenceParser } from 'common/parser/EscapeSequenceParser';
+@@ -16,8 +16,10 @@ import { NULL_CELL_CODE, NULL_CELL_WIDTH, Attributes, FgFlags, BgFlags, Content,
+ import { CellData } from 'common/buffer/CellData';
+ import { AttributeData } from 'common/buffer/AttributeData';
+ import { ICoreService, IBufferService, IOptionsService, ILogService, ICoreMouseService, ICharsetService, IUnicodeService, LogLevelEnum, IOscLinkService } from 'common/services/Services';
++import { TmuxJoin, tmuxJoin, tmuxJoinTo, tmuxLosesText, tmuxStandsAlone, TMUX_WIDTH_KNOWN, TMUX_JOINER } from 'common/TmuxCells';
+ import { UnicodeService } from 'common/services/UnicodeService';
+ import { OscHandler } from 'common/parser/OscParser';
++import { Params } from 'common/parser/Params';
+ import { DcsHandler } from 'common/parser/DcsParser';
+ import { IBuffer } from 'common/buffer/Types';
+ import { parseColor } from 'common/input/XParseColor';
+@@ -108,6 +110,18 @@ const SLOW_ASYNC_LIMIT = 5000;
+ // Work variables to avoid garbage collection
+ let $temp = 0;
+ 
++/**
++ * The place of the cursor on the screen as tmux saves it. Its colours are in
++ * the buffers' `savedCurAttrData`, where the links they use stay counted: those
++ * of ESC 7 in the normal buffer, those of entering the alternate screen in it.
++ */
++export interface ITmuxSavedCursor {
++  x: number;
++  y: number;
++  charset?: ICharset;
++  origin?: boolean;
++}
++
+ /**
+  * The terminal's standard implementation of IInputHandler, this handles all
+  * input from the Parser.
+@@ -517,17 +531,36 @@ export class InputHandler extends Disposable implements IInputHandler {
+     const cols = this._bufferService.cols;
+     const wraparoundMode = this._coreService.decPrivateModes.wraparound;
+     const insertMode = this._coreService.modes.insertMode;
++    const tmuxCells = this._optionsService.rawOptions.tmuxCellWidths;
++    const tmuxCursor = this._tmuxCursor;
+     const curAttr = this._curAttrData;
+     let bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y)!;
+ 
+     this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+ 
++    // tmux joins nothing to a wide character the cursor is inside of.
++    let insideWide = -1;
      // handle wide chars: reset start_cell-1 if we would overwrite the second cell of a wide char
      if (this._activeBuffer.x && end - start > 0 && bufferRow.getWidth(this._activeBuffer.x - 1) === 2) {
 +      // As tmux: a zero-width character inside a wide character is dropped.
-+      while (start < end && this._unicodeService.wcwidth(data[start]) === 0) start++;
++      while (start < end && (tmuxCells && data[start] > 0x7E
++        ? tmuxJoin(data[start], tmuxCells.width(data[start]), undefined, false) === TmuxJoin.DROP
++        : this._unicodeService.wcwidth(data[start]) === 0)) start++;
 +      if (start === end) return;
++      insideWide = start;
        bufferRow.setCellFromCodepoint(this._activeBuffer.x - 1, 0, 1, curAttr);
      }
  
-@@ -550,14 +553,15 @@ export class InputHandler extends Disposable implements IInputHandler {
+     let precedingJoinState = this._parser.precedingJoinState;
++    // Most output past ASCII gets a cell of its own, and doing no more for it
++    // than for a letter matters: interfaces draw boxes all day.
++    // Without autowrap the cursor can stay behind what it printed: always look.
++    let afterJoiner = !!tmuxCells && (!wraparoundMode || this._isAfterJoiner(bufferRow));
++    const knownWidths = tmuxCells?.known;
++    let widthOf = -1;
++    let lastWidth = 1;
++    // Then a character that fits on the line only has to be written.
++    const onlyWrite = !!tmuxCells && wraparoundMode && !insertMode && !screenReaderMode;
+     for (let pos = start; pos < end; ++pos) {
+       code = data[pos];
+ 
+@@ -541,23 +574,54 @@ export class InputHandler extends Disposable implements IInputHandler {
+         }
+       }
+ 
+-      const currentInfo = this._unicodeService.charProperties(code, precedingJoinState);
+-      chWidth = UnicodeService.extractWidth(currentInfo);
+-      const shouldJoin = UnicodeService.extractShouldJoin(currentInfo);
+-      const oldWidth = shouldJoin ? UnicodeService.extractWidth(precedingJoinState) : 0;
+-      precedingJoinState = currentInfo;
++      let shouldJoin = false;
++      let oldWidth = 0;
++      let wrapped = false;
++      if (tmuxCells) {
++        // tmux looks at the cell left of the cursor, whatever came in between.
++        chWidth = 1;
++        if (code > 0x7E) {
++          if (code !== widthOf) {
++            widthOf = code;
++            const known = knownWidths ? knownWidths[code] : 0;
++            lastWidth = known & TMUX_WIDTH_KNOWN ? known - TMUX_WIDTH_KNOWN : tmuxCells.width(code);
++          }
++          chWidth = lastWidth;
++          if ((afterJoiner || chWidth === 0 || !tmuxStandsAlone(code)) && pos !== insideWide
++            && this._joinAsTmux(bufferRow, code, chWidth, tmuxCells.selectorAlwaysWide)) {
++            afterJoiner = !wraparoundMode || this._isAfterJoiner(bufferRow);
++            continue;
++          }
++        }
++        precedingJoinState = UnicodeService.createPropertyValue(0, chWidth as 1 | 2, false);
++        const x = this._activeBuffer.x;
++        if (onlyWrite && chWidth > 0 && x + chWidth <= cols) {
++          if (chWidth === 2) bufferRow.setWideFromCodepoint(x, code, curAttr);
++          else bufferRow.setCellFromCodepoint(x, code, chWidth, curAttr);
++          this._activeBuffer.x = x + chWidth;
++          afterJoiner = false;
++          continue;
++        }
++      } else {
++        const currentInfo = this._unicodeService.charProperties(code, precedingJoinState);
++        chWidth = UnicodeService.extractWidth(currentInfo);
++        shouldJoin = UnicodeService.extractShouldJoin(currentInfo);
++        oldWidth = shouldJoin ? UnicodeService.extractWidth(precedingJoinState) : 0;
++        precedingJoinState = currentInfo;
++      }
+ 
        if (screenReaderMode) {
          this._onA11yChar.fire(stringFromCodePoint(code));
        }
@@ -34,12 +144,43 @@ index ba53941a7..38d2da002 100644
          // autowrap - DECAWM
          // automatically wraps to the beginning of the next line
          if (wraparoundMode) {
-@@ -588,22 +592,36 @@ export class InputHandler extends Disposable implements IInputHandler {
-           while (oldCol < cols) {
+@@ -569,41 +633,62 @@ export class InputHandler extends Disposable implements IInputHandler {
+             this._activeBuffer.y--;
+             this._bufferService.scroll(this._eraseAttrData(), true);
+           } else {
+-            if (this._activeBuffer.y >= this._bufferService.rows) {
++            const stays = this._activeBuffer.y >= this._bufferService.rows;
++            if (stays) {
+               this._activeBuffer.y = this._bufferService.rows - 1;
+             }
+             // The line already exists (eg. the initial viewport), mark it as a
+-            // wrapped line
+-            this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y)!.isWrapped = true;
++            // wrapped line. In tmux the last row, below a scroll region, wraps
++            // onto itself and does not continue the row above.
++            if (!stays || !tmuxCursor) {
++              this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y)!.isWrapped = true;
++            }
+           }
+           // row changed, get it again
+           bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y)!;
++          wrapped = true;
+           if (oldWidth > 0 && bufferRow instanceof BufferLine) {
+             // Combining character widens 1 column to 2.
+             // Move old character to next line.
+             bufferRow.copyCellsFrom(oldRow as BufferLine,
+               oldCol, 0, oldWidth, false);
+           }
+-          // clear left over cells to the right
+-          while (oldCol < cols) {
++          // clear left over cells to the right, which tmux keeps
++          while (oldCol < cols && !tmuxCursor) {
              oldRow.setCellFromCodepoint(oldCol++, 0, 1, curAttr);
            }
 +          this._resetLoneSecondCell(oldRow, cols, curAttr);
          } else {
++          // tmux drops what is printed past the edge.
++          if (tmuxCursor && this._activeBuffer.x >= cols) continue;
            this._activeBuffer.x = cols - 1;
            if (chWidth === 2) {
 -            // FIXME: check for xterm behavior
@@ -73,7 +214,7 @@ index ba53941a7..38d2da002 100644
          // if empty cell after fullwidth, need to go 2 cells back
          // it is save to step 2 cells back here
          // since an empty cell is only set by fullwidth chars
-@@ -615,6 +633,12 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -615,8 +700,15 @@ export class InputHandler extends Disposable implements IInputHandler {
          continue;
        }
  
@@ -84,9 +225,13 @@ index ba53941a7..38d2da002 100644
 +      }
 +
        // insert mode: move characters to right
-       if (insertMode) {
+-      if (insertMode) {
++      // (tmux does so before it wraps, so not for a character that wrapped)
++      if (insertMode && !(tmuxCursor && wrapped)) {
          // right shift cells according to the width
-@@ -624,6 +648,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+         bufferRow.insertCells(this._activeBuffer.x, chWidth - oldWidth, this._activeBuffer.getNullCell(curAttr));
+         // test last cell - since the last cell has only room for
+@@ -624,6 +716,7 @@ export class InputHandler extends Disposable implements IInputHandler {
          // and will be set to empty cell
          if (bufferRow.getWidth(cols - 1) === 2) {
            bufferRow.setCellFromCodepoint(cols - 1, NULL_CELL_CODE, NULL_CELL_WIDTH, curAttr);
@@ -94,7 +239,14 @@ index ba53941a7..38d2da002 100644
          }
        }
  
-@@ -644,13 +669,35 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -639,18 +732,76 @@ export class InputHandler extends Disposable implements IInputHandler {
+           bufferRow.setCellFromCodepoint(this._activeBuffer.x++, 0, 0, curAttr);
+         }
+       }
++      if (tmuxCursor && !wraparoundMode && this._activeBuffer.x >= cols) this._activeBuffer.x = cols - 1;
++      afterJoiner = !wraparoundMode;
+     }
+ 
      this._parser.precedingJoinState = precedingJoinState;
  
      // handle wide chars: reset cell to the right if it is second cell of a wide char
@@ -118,6 +270,40 @@ index ba53941a7..38d2da002 100644
 +    }
 +  }
 +
++  /** Whether the character left of the cursor ends in a joiner, so that any character may join it. */
++  private _isAfterJoiner(line: IBufferLine): boolean {
++    let column = this._activeBuffer.x - 1;
++    if (column > 0 && line.getWidth(column) === 0) column--;
++    return column >= 0 && line.getCodePoint(column) === TMUX_JOINER;
++  }
++
++  /** Join `code` to the cell left of the cursor, or drop it, as tmux does. False: print it. */
++  private _joinAsTmux(line: IBufferLine, code: number, width: number, selectorAlwaysWide: boolean): boolean {
++    const x = this._activeBuffer.x;
++    let column = x - 1;
++    if (column > 0 && line.getWidth(column) === 0) column--;
++    const joinable = column >= 0 && line.getWidth(column) === x - column;
++    const text = joinable && line.isCombined(column) ? line.getString(column) : undefined;
++    const left = joinable ? line.getCodePoint(column) || (x - column === 2 ? 0 : 0x20) : -1;
++    const join = text ? tmuxJoin(code, width, text, selectorAlwaysWide) : tmuxJoinTo(code, width, left, left, undefined, selectorAlwaysWide);
++    if (join === TmuxJoin.OWN_CELL) return false;
++    if (join === TmuxJoin.DROP) return true;
++    const widen = join === TmuxJoin.JOIN_WIDE && x - column === 1;
++    if (widen && x >= this._bufferService.cols) {
++      // Its second half would be outside the pane, so nothing of it shows. The
++      // cursor stays after it, as in a pane at the right edge of the tmux window.
++      // (With a pane to its right tmux puts the cursor back on the last column.)
++      line.setCellFromCodepoint(column, 0, 1, line.loadCell(column, new CellData()));
++      return true;
++    }
++    const cells = widen ? 2 : x - column;
++    if (left === 0x20) line.setCellFromCodepoint(column, 0x20, 1, line.loadCell(column, new CellData()));
++    line.addCodepointToCell(column, code, cells);
++    if (tmuxLosesText(line.getString(column))) line.setCellFromCodepoint(column, 0, cells, line.loadCell(column, new CellData()));
++    if (widen) line.setCellFromCodepoint(this._activeBuffer.x++, 0, 0, line.loadCell(column, new CellData()));
++    return true;
++  }
++
 +  /** As tmux: join `code` to the cell left of the cursor, or drop it at column 0. */
 +  private _combineAtCursor(line: IBufferLine, code: number): void {
 +    let column = this._activeBuffer.x - 1;
@@ -132,7 +318,198 @@ index ba53941a7..38d2da002 100644
    /**
     * Forward registerCsiHandler from parser.
     */
-@@ -1152,6 +1199,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -722,7 +873,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+       this._bufferService.scroll(this._eraseAttrData());
+     } else if (this._activeBuffer.y >= this._bufferService.rows) {
+       this._activeBuffer.y = this._bufferService.rows - 1;
+-    } else {
++    } else if (!this._tmuxCursor) {
+       // There was an explicit line feed (not just a carriage return), so clear the wrapped state of
+       // the line. This is particularly important on conpty/Windows where revisiting lines to
+       // reprint is common, especially on resize. Note that the windowsMode wrapped line heuristics
+@@ -731,7 +882,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+       this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y)!.isWrapped = false;
+     }
+     // If the end of the line is hit, prevent this action from wrapping around to the next line.
+-    if (this._activeBuffer.x >= this._bufferService.cols) {
++    if (this._activeBuffer.x >= this._bufferService.cols && !this._tmuxCursor) {
+       this._activeBuffer.x--;
+     }
+     this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+@@ -763,6 +914,18 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * with the cursor, thus at the home position (top-leftmost cell) this has no effect.
+    */
+   public backspace(): boolean {
++    if (this._tmuxCursor) {
++      if (this._activeBuffer.x > 0) {
++        this._activeBuffer.x--;
++      } else if (this._activeBuffer.y > 0
++        && this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y)?.isWrapped) {
++        // tmux goes back over a wrap, to the last column of the row above.
++        this._activeBuffer.y--;
++        this._activeBuffer.x = this._bufferService.cols - 1;
++      }
++      return true;
++    }
++
+     // reverse wrap-around is disabled
+     if (!this._coreService.decPrivateModes.reverseWraparound) {
+       this._restrictCursor();
+@@ -855,12 +1018,50 @@ export class InputHandler extends Disposable implements IInputHandler {
+     return true;
+   }
+ 
++  /**
++   * Switch screens. tmux has one scroll region for both, and ends the wrap from
++   * the history into the screen.
++   */
++  private _switchTmuxScreen(change: () => void): void {
++    const { scrollTop, scrollBottom } = this._activeBuffer;
++    change();
++    this._activeBuffer.scrollTop = scrollTop;
++    this._activeBuffer.scrollBottom = scrollBottom;
++    const { normal } = this._bufferService.buffers;
++    const first = normal.lines.get(normal.ybase);
++    if (first) first.isWrapped = false;
++  }
++
++  /** After the region moved down a row: tmux ends the wraps of its first line. */
++  private _endWrapsMovedDown(): void {
++    if (!this._tmuxCursor) return;
++    const { ybase, scrollTop, scrollBottom, lines } = this._activeBuffer;
++    for (const y of [scrollTop + 1, scrollTop + 2]) {
++      const line = y <= scrollBottom ? lines.get(ybase + y) : undefined;
++      if (line) line.isWrapped = false;
++    }
++  }
++
++  private get _tmuxCursor(): boolean {
++    return this._optionsService.rawOptions.tmuxCursor === true;
++  }
++
++  /** In tmux nothing but text is past the edge: inserting, deleting or erasing there does nothing. */
++  private get _isPastTmuxEdge(): boolean {
++    return this._activeBuffer.x >= this._bufferService.cols && this._tmuxCursor;
++  }
++
++  /** The columns the cursor may stand in after a sequence that keeps its column. */
++  private get _keptColumns(): number {
++    return this._bufferService.cols - (this._tmuxCursor ? 0 : 1);
++  }
++
+   /**
+    * Restrict cursor to viewport size / scroll margin (origin mode).
+    */
+   private _restrictCursor(maxCol: number = this._bufferService.cols - 1): void {
+     this._activeBuffer.x = Math.min(maxCol, Math.max(0, this._activeBuffer.x));
+-    this._activeBuffer.y = this._coreService.decPrivateModes.origin
++    this._activeBuffer.y = this._coreService.decPrivateModes.origin && !this._tmuxCursor
+       ? Math.min(this._activeBuffer.scrollBottom, Math.max(this._activeBuffer.scrollTop, this._activeBuffer.y))
+       : Math.min(this._bufferService.rows - 1, Math.max(0, this._activeBuffer.y));
+     this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+@@ -874,6 +1075,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+     if (this._coreService.decPrivateModes.origin) {
+       this._activeBuffer.x = x;
+       this._activeBuffer.y = this._activeBuffer.scrollTop + y;
++      if (this._tmuxCursor) this._activeBuffer.y = Math.min(this._activeBuffer.y, this._activeBuffer.scrollBottom);
+     } else {
+       this._activeBuffer.x = x;
+       this._activeBuffer.y = y;
+@@ -889,6 +1091,15 @@ export class InputHandler extends Disposable implements IInputHandler {
+     // for relative changes we have to make sure we are within 0 .. cols/rows - 1
+     // before calculating the new position
+     this._restrictCursor();
++    if (this._tmuxCursor) {
++      // Origin mode counts places from the region's top, not moves.
++      this._dirtyRowTracker.markDirty(this._activeBuffer.y);
++      this._activeBuffer.x += x;
++      this._activeBuffer.y += y;
++      this._restrictCursor();
++      this._dirtyRowTracker.markDirty(this._activeBuffer.y);
++      return;
++    }
+     this._setCursor(this._activeBuffer.x + x, this._activeBuffer.y + y);
+   }
+ 
+@@ -946,6 +1157,10 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y CSI CUB   "Cursor Backward"   "CSI Ps D"  "Move cursor `Ps` times backward (default=1)."
+    */
+   public cursorBackward(params: IParams): boolean {
++    if (this._tmuxCursor) {
++      this._activeBuffer.x = Math.max(0, this._activeBuffer.x - (params.params[0] || 1));
++      return true;
++    }
+     this._moveCursor(-(params.params[0] || 1), 0);
+     return true;
+   }
+@@ -985,6 +1200,10 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y CSI CHA   "Cursor Horizontal Absolute" "CSI Ps G" "Move cursor to `Ps`-th column of the active row (default=1)."
+    */
+   public cursorCharAbsolute(params: IParams): boolean {
++    if (this._tmuxCursor) {
++      this._activeBuffer.x = Math.min(params.params[0] || 1, this._bufferService.cols) - 1;
++      return true;
++    }
+     this._setCursor((params.params[0] || 1) - 1, this._activeBuffer.y);
+     return true;
+   }
+@@ -1016,6 +1235,10 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y CSI HPA   "Horizontal Position Absolute"  "CSI Ps ` " "Same as CHA."
+    */
+   public charPosAbsolute(params: IParams): boolean {
++    if (this._tmuxCursor) {
++      this._activeBuffer.x = Math.min(params.params[0] || 1, this._bufferService.cols) - 1;
++      return true;
++    }
+     this._setCursor((params.params[0] || 1) - 1, this._activeBuffer.y);
+     return true;
+   }
+@@ -1027,6 +1250,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y CSI HPR   "Horizontal Position Relative"  "CSI Ps a"  "Same as CUF."
+    */
+   public hPositionRelative(params: IParams): boolean {
++    if (this._tmuxCursor) return true; // unknown to tmux
+     this._moveCursor(params.params[0] || 1, 0);
+     return true;
+   }
+@@ -1038,7 +1262,9 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y CSI VPA   "Vertical Position Absolute"    "CSI Ps d"  "Move cursor to `Ps`-th row (default=1)."
+    */
+   public linePosAbsolute(params: IParams): boolean {
+-    this._setCursor(this._activeBuffer.x, (params.params[0] || 1) - 1);
++    const x = this._activeBuffer.x;
++    this._setCursor(x, (params.params[0] || 1) - 1);
++    if (this._tmuxCursor) this._activeBuffer.x = x;
+     return true;
+   }
+ 
+@@ -1050,6 +1276,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y CSI VPR   "Vertical Position Relative"    "CSI Ps e"  "Move cursor `Ps` times down (default=1)."
+    */
+   public vPositionRelative(params: IParams): boolean {
++    if (this._tmuxCursor) return true; // unknown to tmux
+     this._moveCursor(0, params.params[0] || 1);
+     return true;
+   }
+@@ -1095,6 +1322,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y CSI CHT   "Cursor Horizontal Tabulation" "CSI Ps I" "Move cursor `Ps` times tabs forward (default=1)."
+    */
+   public cursorForwardTab(params: IParams): boolean {
++    if (this._tmuxCursor) return true; // unknown to tmux
+     if (this._activeBuffer.x >= this._bufferService.cols) {
+       return true;
+     }
+@@ -1112,7 +1340,8 @@ export class InputHandler extends Disposable implements IInputHandler {
+    */
+   public cursorBackwardTab(params: IParams): boolean {
+     if (this._activeBuffer.x >= this._bufferService.cols) {
+-      return true;
++      if (!this._tmuxCursor) return true;
++      this._activeBuffer.x = this._bufferService.cols - 1;
+     }
+     let param = params.params[0] || 1;
+ 
+@@ -1152,6 +1381,7 @@ export class InputHandler extends Disposable implements IInputHandler {
        this._activeBuffer.getNullCell(this._eraseAttrData()),
        respectProtect
      );
@@ -140,8 +517,11 @@ index ba53941a7..38d2da002 100644
      if (clearWrap) {
        line.isWrapped = false;
      }
-@@ -1198,7 +1246,11 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1196,9 +1426,14 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y CSI DECSED   "Selective Erase In Display"  "CSI ? Ps J"  "Same as ED with respecting protection flag."
+    */
    public eraseInDisplay(params: IParams, respectProtect: boolean = false): boolean {
++    if (respectProtect && this._tmuxCursor) return true; // unknown to tmux
      this._restrictCursor(this._bufferService.cols);
      let j;
 -    switch (params.params[0]) {
@@ -153,7 +533,7 @@ index ba53941a7..38d2da002 100644
        case 0:
          j = this._activeBuffer.y;
          this._dirtyRowTracker.markDirty(j);
-@@ -1215,7 +1267,14 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1215,7 +1450,14 @@ export class InputHandler extends Disposable implements IInputHandler {
          this._eraseInBufferLine(j, 0, this._activeBuffer.x + 1, true, respectProtect);
          if (this._activeBuffer.x + 1 >= this._bufferService.cols) {
            // Deleted entire previous line. This next line can no longer be wrapped.
@@ -169,7 +549,7 @@ index ba53941a7..38d2da002 100644
          }
          while (j--) {
            this._resetBufferLine(j, respectProtect);
-@@ -1223,7 +1282,46 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1223,7 +1465,46 @@ export class InputHandler extends Disposable implements IInputHandler {
          this._dirtyRowTracker.markDirty(0);
          break;
        case 2:
@@ -217,7 +597,141 @@ index ba53941a7..38d2da002 100644
            j = this._bufferService.rows;
            this._dirtyRowTracker.markRangeDirty(0, j - 1);
            while (j--) {
-@@ -1429,6 +1527,15 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1283,6 +1564,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y CSI DECSEL   "Selective Erase In Line"  "CSI ? Ps K"  "Same as EL with respecting protecting flag."
+    */
+   public eraseInLine(params: IParams, respectProtect: boolean = false): boolean {
++    if (respectProtect && this._tmuxCursor) return true; // unknown to tmux
+     this._restrictCursor(this._bufferService.cols);
+     switch (params.params[0]) {
+       case 0:
+@@ -1295,6 +1577,16 @@ export class InputHandler extends Disposable implements IInputHandler {
+         this._eraseInBufferLine(this._activeBuffer.y, 0, this._bufferService.cols, true, respectProtect);
+         break;
+     }
++    if (this._tmuxCursor) {
++      const { x, y, ybase, lines } = this._activeBuffer;
++      const mode = params.params[0];
++      // A line tmux cleared as a whole continues nothing, and nothing continues it.
++      if (mode === 2 || (mode === 0 && x === 0) || (mode === 1 && x >= this._bufferService.cols - 1)) {
++        for (const line of [lines.get(ybase + y), y + 1 < this._bufferService.rows ? lines.get(ybase + y + 1) : undefined]) {
++          if (line) line.isWrapped = false;
++        }
++      }
++    }
+     this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+     return true;
+   }
+@@ -1309,16 +1601,23 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * IL has no effect if the cursor is outside the scroll margins.
+    */
+   public insertLines(params: IParams): boolean {
+-    this._restrictCursor();
++    this._restrictCursor(this._keptColumns);
+     let param = params.params[0] || 1;
++    let scrollBottom = this._activeBuffer.scrollBottom;
+ 
+-    if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
+-      return true;
++    if (this._activeBuffer.y > scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
++      if (!this._tmuxCursor) return true;
++      // tmux: outside the scroll region the rows down to the last one move.
++      scrollBottom = this._bufferService.rows - 1;
++      // Nothing is left to move then, and tmux clears nothing either.
++      if (param > scrollBottom - this._activeBuffer.y) return true;
+     }
++    param = Math.min(param, scrollBottom - this._activeBuffer.y + 1);
+ 
++    const inserted = param;
+     const row: number = this._activeBuffer.ybase + this._activeBuffer.y;
+ 
+-    const scrollBottomRowsOffset = this._bufferService.rows - 1 - this._activeBuffer.scrollBottom;
++    const scrollBottomRowsOffset = this._bufferService.rows - 1 - scrollBottom;
+     const scrollBottomAbsolute = this._bufferService.rows - 1 + this._activeBuffer.ybase - scrollBottomRowsOffset + 1;
+     while (param--) {
+       // test: echo -e '\e[44m\e[1L\e[0m'
+@@ -1327,8 +1626,19 @@ export class InputHandler extends Disposable implements IInputHandler {
+       this._activeBuffer.lines.splice(row, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
+     }
+ 
+-    this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, this._activeBuffer.scrollBottom);
+-    this._activeBuffer.x = 0; // see https://vt100.net/docs/vt220-rm/chapter4.html - vt220 only?
++    if (this._tmuxCursor) {
++      // The line that moved down no longer continues the one above it, nor does
++      // the line after as many again: tmux ends that wrap before it moves them.
++      // Inside the region it also ends one as far from the region's last row.
++      const ended = [row + inserted, row + 2 * inserted];
++      if (scrollBottom === this._activeBuffer.scrollBottom) ended.push(scrollBottomAbsolute - inserted);
++      for (const moved of ended) {
++        if (moved > row && moved < scrollBottomAbsolute) this._activeBuffer.lines.get(moved)!.isWrapped = false;
++      }
++    }
++
++    this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, scrollBottom);
++    if (!this._tmuxCursor) this._activeBuffer.x = 0; // see https://vt100.net/docs/vt220-rm/chapter4.html - vt220 only?
+     return true;
+   }
+ 
+@@ -1342,17 +1652,21 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * DL has no effect if the cursor is outside the scroll margins.
+    */
+   public deleteLines(params: IParams): boolean {
+-    this._restrictCursor();
++    this._restrictCursor(this._keptColumns);
+     let param = params.params[0] || 1;
++    let scrollBottom = this._activeBuffer.scrollBottom;
+ 
+-    if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
+-      return true;
++    if (this._activeBuffer.y > scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
++      if (!this._tmuxCursor) return true;
++      // tmux: outside the scroll region the rows down to the last one move.
++      scrollBottom = this._bufferService.rows - 1;
+     }
++    param = Math.min(param, scrollBottom - this._activeBuffer.y + 1);
+ 
+     const row: number = this._activeBuffer.ybase + this._activeBuffer.y;
+ 
+     let j: number;
+-    j = this._bufferService.rows - 1 - this._activeBuffer.scrollBottom;
++    j = this._bufferService.rows - 1 - scrollBottom;
+     j = this._bufferService.rows - 1 + this._activeBuffer.ybase - j;
+     while (param--) {
+       // test: echo -e '\e[44m\e[1M\e[0m'
+@@ -1361,8 +1675,10 @@ export class InputHandler extends Disposable implements IInputHandler {
+       this._activeBuffer.lines.splice(j, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
+     }
+ 
+-    this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, this._activeBuffer.scrollBottom);
+-    this._activeBuffer.x = 0; // see https://vt100.net/docs/vt220-rm/chapter4.html - vt220 only?
++    const first = this._tmuxCursor ? this._activeBuffer.lines.get(row) : undefined;
++    if (first) first.isWrapped = false; // its other half is gone
++    this._dirtyRowTracker.markRangeDirty(this._activeBuffer.y, scrollBottom);
++    if (!this._tmuxCursor) this._activeBuffer.x = 0; // see https://vt100.net/docs/vt220-rm/chapter4.html - vt220 only?
+     return true;
+   }
+ 
+@@ -1379,7 +1695,11 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * FIXME: check against xterm - should not work outside of scroll margins (see VT520 manual)
+    */
+   public insertChars(params: IParams): boolean {
++    if (this._isPastTmuxEdge) return true;
+     this._restrictCursor();
++    // Nothing is left to move then, and tmux clears nothing either.
++    const left = this._bufferService.cols - this._activeBuffer.x;
++    if (this._tmuxCursor && left > 1 && (params.params[0] || 1) >= left) return true;
+     const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
+     if (line) {
+       line.insertCells(
+@@ -1405,6 +1725,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * FIXME: check against xterm - should not work outside of scroll margins (see VT520 manual)
+    */
+   public deleteChars(params: IParams): boolean {
++    if (this._isPastTmuxEdge) return true;
+     this._restrictCursor();
+     const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
+     if (line) {
+@@ -1429,10 +1750,21 @@ export class InputHandler extends Disposable implements IInputHandler {
    public scrollUp(params: IParams): boolean {
      let param = params.params[0] || 1;
  
@@ -233,8 +747,296 @@ index ba53941a7..38d2da002 100644
      while (param--) {
        this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollTop, 1);
        this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollBottom, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
+     }
++    const first = this._tmuxCursor ? this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.scrollTop) : undefined;
++    if (first) first.isWrapped = false; // its other half is gone
+     this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
+     return true;
+   }
+@@ -1448,6 +1780,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+     while (param--) {
+       this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollBottom, 1);
+       this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollTop, 0, this._activeBuffer.getBlankLine(DEFAULT_ATTR_DATA));
++      this._endWrapsMovedDown();
+     }
+     this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
+     return true;
+@@ -1472,6 +1805,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * SL has no effect outside of the scroll margins.
+    */
+   public scrollLeft(params: IParams): boolean {
++    if (this._tmuxCursor) return true; // unknown to tmux
+     if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
+       return true;
+     }
+@@ -1505,6 +1839,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * SL has no effect outside of the scroll margins.
+    */
+   public scrollRight(params: IParams): boolean {
++    if (this._tmuxCursor) return true; // unknown to tmux
+     if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
+       return true;
+     }
+@@ -1528,6 +1863,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * outside the scrolling margins.
+    */
+   public insertColumns(params: IParams): boolean {
++    if (this._tmuxCursor) return true; // unknown to tmux
+     if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
+       return true;
+     }
+@@ -1551,6 +1887,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * DECDC has no effect outside the scrolling margins.
+    */
+   public deleteColumns(params: IParams): boolean {
++    if (this._tmuxCursor) return true; // unknown to tmux
+     if (this._activeBuffer.y > this._activeBuffer.scrollBottom || this._activeBuffer.y < this._activeBuffer.scrollTop) {
+       return true;
+     }
+@@ -1573,6 +1910,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * ED works inside or outside the scrolling margins.
+    */
+   public eraseChars(params: IParams): boolean {
++    if (this._isPastTmuxEdge) return true;
+     this._restrictCursor();
+     const line = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
+     if (line) {
+@@ -1618,7 +1956,12 @@ export class InputHandler extends Disposable implements IInputHandler {
+       return true;
+     }
+     // call print to insert the chars and handle correct wrapping
+-    const length = params.params[0] || 1;
++    let length = params.params[0] || 1;
++    if (this._tmuxCursor) {
++      // As often as there are columns left, whatever the width of the character.
++      length = Math.min(length, this._bufferService.cols - this._activeBuffer.x);
++      if (length <= 0) return true;
++    }
+     const chWidth = UnicodeService.extractWidth(joinState);
+     const x = this._activeBuffer.x - chWidth;
+     const bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y)!;
+@@ -1888,6 +2231,12 @@ export class InputHandler extends Disposable implements IInputHandler {
+           // set VT100 mode here
+           break;
+         case 3:
++          if (this._tmuxCursor) {
++            // tmux keeps the width and does the rest.
++            this._setCursor(0, 0);
++            this.eraseInDisplay(Params.fromArray([2]));
++            break;
++          }
+           /**
+            * DECCOLM - 132 column mode.
+            * This is only active if 'SetWinLines' (24) is enabled
+@@ -1954,14 +2303,22 @@ export class InputHandler extends Disposable implements IInputHandler {
+           this._coreService.isCursorHidden = false;
+           break;
+         case 1048: // alt screen cursor
+-          this.saveCursor();
++          if (!this._tmuxCursor) this.saveCursor(); // unknown to tmux
+           break;
+         case 1049: // alt screen buffer cursor
+-          this.saveCursor();
++          if (!this._tmuxCursor) this.saveCursor();
++          else if (this._activeBuffer === this._bufferService.buffers.normal) {
++            this.tmuxSavedScreenCursor = { x: this._activeBuffer.x, y: this._activeBuffer.y };
++          }
+         // FALL-THROUGH
+         case 47: // alt screen buffer
+         case 1047: // alt screen buffer
+-          this._bufferService.buffers.activateAltBuffer(this._eraseAttrData());
++          if (this._tmuxCursor && this._activeBuffer === this._bufferService.buffers.normal) {
++            this._saveTmuxAttributes(this._bufferService.buffers.alt);
++          }
++          const enter = (): void => this._bufferService.buffers.activateAltBuffer(this._eraseAttrData());
++          if (this._tmuxCursor && this._activeBuffer === this._bufferService.buffers.normal) this._switchTmuxScreen(enter);
++          else enter();
+           this._coreService.isCursorInitialized = true;
+           this._onRequestRefreshRows.fire(undefined);
+           this._onRequestSyncScrollBar.fire();
+@@ -2129,6 +2486,12 @@ export class InputHandler extends Disposable implements IInputHandler {
+           this._coreService.decPrivateModes.applicationCursorKeys = false;
+           break;
+         case 3:
++          if (this._tmuxCursor) {
++            // tmux keeps the width and does the rest.
++            this._setCursor(0, 0);
++            this.eraseInDisplay(Params.fromArray([2]));
++            break;
++          }
+           /**
+            * DECCOLM - 80 column mode.
+            * This is only active if 'SetWinLines' (24) is enabled
+@@ -2182,15 +2545,21 @@ export class InputHandler extends Disposable implements IInputHandler {
+           this._coreService.isCursorHidden = true;
+           break;
+         case 1048: // alt screen cursor
+-          this.restoreCursor();
++          if (!this._tmuxCursor) this.restoreCursor(); // unknown to tmux
+           break;
+         case 1049: // alt screen buffer cursor
+         // FALL-THROUGH
+         case 47: // normal screen buffer
+         case 1047: // normal screen buffer - clearing it first
+           // Ensure the selection manager has the correct buffer
+-          this._bufferService.buffers.activateNormalBuffer();
+-          if (params.params[i] === 1049) {
++          const leave = (): void => this._bufferService.buffers.activateNormalBuffer();
++          if (this._tmuxCursor && this._activeBuffer === this._bufferService.buffers.alt) this._switchTmuxScreen(leave);
++          else leave();
++          if (this._tmuxCursor) {
++            const saved = this.tmuxSavedScreenCursor;
++            if (params.params[i] === 1049 && saved) this._restoreTmuxCursor(saved, this._bufferService.buffers.alt);
++            this._activeBuffer.x = Math.min(this._activeBuffer.x, this._bufferService.cols - 1);
++          } else if (params.params[i] === 1049) {
+             this.restoreCursor();
+           }
+           this._coreService.isCursorInitialized = true;
+@@ -2718,6 +3087,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * FIXME: there are several more attributes missing (see VT520 manual)
+    */
+   public softReset(params: IParams): boolean {
++    if (this._tmuxCursor) return true; // unknown to tmux
+     this._coreService.isCursorHidden = false;
+     this._onRequestSyncScrollBar.fire();
+     this._activeBuffer.scrollTop = 0;
+@@ -2803,6 +3173,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+       this._activeBuffer.scrollTop = top - 1;
+       this._activeBuffer.scrollBottom = bottom - 1;
+       this._setCursor(0, 0);
++      if (this._tmuxCursor) this._activeBuffer.y = 0; // also in origin mode
+     }
+     return true;
+   }
+@@ -2887,6 +3258,28 @@ export class InputHandler extends Disposable implements IInputHandler {
+   }
+ 
+ 
++  /**
++   * What ESC 7 saved. tmux keeps one for both screens, with the row of the
++   * screen: scrolling does not move it.
++   */
++  public tmuxSavedCursor: ITmuxSavedCursor | undefined;
++  /** Where the cursor was when mode 1049 entered the alternate screen. */
++  public tmuxSavedScreenCursor: ITmuxSavedCursor | undefined;
++
++  private _saveTmuxAttributes(buffer: IBuffer): void {
++    buffer.savedCurAttrData = this._curAttrData.clone();
++    buffer.savedCurAttrData.extended = this._curAttrData.extended.clone();
++  }
++
++  private _restoreTmuxCursor(saved: ITmuxSavedCursor, from: IBuffer): void {
++    this._dirtyRowTracker.markDirty(this._activeBuffer.y);
++    this._activeBuffer.x = Math.min(saved.x, this._bufferService.cols - 1);
++    this._activeBuffer.y = Math.min(saved.y, this._bufferService.rows - 1);
++    this._curAttrData = from.savedCurAttrData.clone();
++    this._curAttrData.extended = from.savedCurAttrData.extended.clone();
++    this._dirtyRowTracker.markDirty(this._activeBuffer.y);
++  }
++
+   /**
+    * CSI s
+    * ESC 7
+@@ -2896,6 +3289,16 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y ESC  SC   "Save Cursor"   "ESC 7"   "Save cursor position, charmap and text attributes."
+    */
+   public saveCursor(params?: IParams): boolean {
++    if (this._tmuxCursor) {
++      this.tmuxSavedCursor = {
++        x: this._activeBuffer.x,
++        y: this._activeBuffer.y,
++        charset: this._charsetService.charset,
++        origin: this._coreService.decPrivateModes.origin
++      };
++      this._saveTmuxAttributes(this._bufferService.buffers.normal);
++      return true;
++    }
+     this._activeBuffer.savedX = this._activeBuffer.x;
+     this._activeBuffer.savedY = this._activeBuffer.ybase + this._activeBuffer.y;
+     this._activeBuffer.savedCurAttrData.fg = this._curAttrData.fg;
+@@ -2914,6 +3317,13 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y ESC  RC "Restore Cursor"  "ESC 8"   "Restore cursor position, charmap and text attributes."
+    */
+   public restoreCursor(params?: IParams): boolean {
++    if (this._tmuxCursor) {
++      const saved = this.tmuxSavedCursor ?? { x: 0, y: 0 };
++      this._coreService.decPrivateModes.origin = saved.origin ?? false;
++      this._charsetService.charset = saved.charset;
++      this._restoreTmuxCursor(saved, this._bufferService.buffers.normal);
++      return true;
++    }
+     this._activeBuffer.x = this._activeBuffer.savedX || 0;
+     this._activeBuffer.y = Math.max(this._activeBuffer.savedY - this._activeBuffer.ybase, 0);
+     this._curAttrData.fg = this._activeBuffer.savedCurAttrData.fg;
+@@ -3263,7 +3673,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y   ESC   IND   "Index"   "ESC D"   "Move the cursor one line down scrolling if needed."
+    */
+   public index(): boolean {
+-    this._restrictCursor();
++    this._restrictCursor(this._keptColumns);
+     this._activeBuffer.y++;
+     if (this._activeBuffer.y === this._activeBuffer.scrollBottom + 1) {
+       this._activeBuffer.y--;
+@@ -3271,7 +3681,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+     } else if (this._activeBuffer.y >= this._bufferService.rows) {
+       this._activeBuffer.y = this._bufferService.rows - 1;
+     }
+-    this._restrictCursor();
++    this._restrictCursor(this._keptColumns);
+     return true;
+   }
+ 
+@@ -3300,7 +3710,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+    * @vt: #Y ESC  IR "Reverse Index" "ESC M"  "Move the cursor one line up scrolling if needed."
+    */
+   public reverseIndex(): boolean {
+-    this._restrictCursor();
++    this._restrictCursor(this._keptColumns);
+     if (this._activeBuffer.y === this._activeBuffer.scrollTop) {
+       // possibly move the code below to term.reverseScroll();
+       // test: echo -ne '\e[1;1H\e[44m\eM\e[0m'
+@@ -3308,10 +3718,11 @@ export class InputHandler extends Disposable implements IInputHandler {
+       const scrollRegionHeight = this._activeBuffer.scrollBottom - this._activeBuffer.scrollTop;
+       this._activeBuffer.lines.shiftElements(this._activeBuffer.ybase + this._activeBuffer.y, scrollRegionHeight, 1);
+       this._activeBuffer.lines.set(this._activeBuffer.ybase + this._activeBuffer.y, this._activeBuffer.getBlankLine(this._eraseAttrData()));
++      this._endWrapsMovedDown();
+       this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
+     } else {
+       this._activeBuffer.y--;
+-      this._restrictCursor(); // quickfix to not run out of bounds
++      this._restrictCursor(this._keptColumns); // quickfix to not run out of bounds
+     }
+     return true;
+   }
+@@ -3328,6 +3739,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+   }
+ 
+   public reset(): void {
++    this.tmuxSavedCursor = undefined;
+     this._curAttrData = DEFAULT_ATTR_DATA.clone();
+     this._eraseAttrDataInternal = DEFAULT_ATTR_DATA.clone();
+   }
+@@ -3372,13 +3784,17 @@ export class InputHandler extends Disposable implements IInputHandler {
+     cell.bg = this._curAttrData.bg;
+ 
+ 
++    if (this._tmuxCursor) {
++      this._activeBuffer.scrollTop = 0;
++      this._activeBuffer.scrollBottom = this._bufferService.rows - 1;
++    }
+     this._setCursor(0, 0);
+     for (let yOffset = 0; yOffset < this._bufferService.rows; ++yOffset) {
+       const row = this._activeBuffer.ybase + this._activeBuffer.y + yOffset;
+       const line = this._activeBuffer.lines.get(row);
+       if (line) {
+         line.fill(cell);
+-        line.isWrapped = false;
++        if (!this._tmuxCursor) line.isWrapped = false;
+       }
+     }
+     this._dirtyRowTracker.markAllDirty();
 diff --git a/src/common/TaskQueue.ts b/src/common/TaskQueue.ts
-index 40cddffdd..a610c17eb 100644
+index 40cddff..a610c17 100644
 --- a/src/common/TaskQueue.ts
 +++ b/src/common/TaskQueue.ts
 @@ -4,6 +4,7 @@
@@ -261,8 +1063,181 @@ index 40cddffdd..a610c17eb 100644
          this._i++;
        }
        // other than performance.now, performance.now might not be stable (changes on wall clock
+diff --git a/src/common/TmuxCells.ts b/src/common/TmuxCells.ts
+new file mode 100644
+index 0000000..3b1e165
+--- /dev/null
++++ b/src/common/TmuxCells.ts
+@@ -0,0 +1,167 @@
++/**
++ * Which characters tmux puts together in one cell (tmux 3.7 and 3.8, UTF-8).
++ * How many cells a character takes comes from the server and is passed in.
++ */
++export interface ITmuxCellWidths {
++  /** Cells tmux gives this code point: 0, 1 or 2. Called for code points from U+007F. */
++  width(codepoint: number): number;
++  /**
++   * The widths that need no question, by code point, with TMUX_WIDTH_KNOWN
++   * added. Any other value: ask `width`. For speed only.
++   */
++  readonly known?: Uint8Array;
++  /** tmux's variation-selector-always-wide. */
++  readonly selectorAlwaysWide: boolean;
++}
++
++export const TMUX_WIDTH_KNOWN = 4;
++
++export const enum TmuxJoin {
++  /** The character gets a cell of its own. */
++  OWN_CELL,
++  /** tmux shows nothing for it. */
++  DROP,
++  /** It joins the cell left of the cursor, which keeps its width. */
++  JOIN,
++  /** It joins that cell and makes it two cells wide. */
++  JOIN_WIDE
++}
++
++export const TMUX_JOINER = 0x200D;
++const SELECTOR = 0xFE0F;
++const HANGUL_FILLER = 0x3164;
++/** The most bytes one tmux cell holds. */
++const CELL_BYTES = 32;
++
++const enum Jamo { NONE, LEAD, VOWEL, TAIL }
++
++function jamo(code: number): Jamo {
++  if (code >= 0x1100 && code <= 0x115F || code >= 0xA960 && code <= 0xA97C) return Jamo.LEAD;
++  if (code >= 0x1160 && code <= 0x11A7 || code >= 0xD7B0 && code <= 0xD7C6) return Jamo.VOWEL;
++  if (code >= 0x11A8 && code <= 0x11FF || code >= 0xD7CB && code <= 0xD7FB) return Jamo.TAIL;
++  return Jamo.NONE;
++}
++
++function isRegional(code: number): boolean {
++  return code >= 0x1F1E6 && code <= 0x1F1FF;
++}
++
++function isTone(code: number): boolean {
++  return code >= 0x1F3FB && code <= 0x1F3FF;
++}
++
++/**
++ * The characters tmux lets a skin tone join. From tmux's utf8-combined.c,
++ * Copyright (c) 2023 Nicholas Marriott, ISC licence.
++ */
++const TONED_FIRST = 0x1F44B;
++const TONED = new Uint8Array(0x1F9DF - TONED_FIRST + 1);
++for (const code of [
++  0x1F44B, 0x1F44C, 0x1F44D, 0x1F44E, 0x1F44F, 0x1F450, 0x1F466, 0x1F467, 0x1F468, 0x1F469,
++  0x1F46E, 0x1F470, 0x1F471, 0x1F472, 0x1F473, 0x1F474, 0x1F475, 0x1F476, 0x1F477, 0x1F478,
++  0x1F47C, 0x1F481, 0x1F482, 0x1F483, 0x1F485, 0x1F486, 0x1F487, 0x1F4AA, 0x1F575, 0x1F57A,
++  0x1F590, 0x1F595, 0x1F596, 0x1F645, 0x1F646, 0x1F647, 0x1F64B, 0x1F64C, 0x1F64D, 0x1F64E,
++  0x1F64F, 0x1F6B4, 0x1F6B5, 0x1F6B6, 0x1F926, 0x1F937, 0x1F938, 0x1F939, 0x1F93D, 0x1F93E,
++  0x1F9B5, 0x1F9B6, 0x1F9B8, 0x1F9B9, 0x1F9CD, 0x1F9CE, 0x1F9CF, 0x1F9D1, 0x1F9D2, 0x1F9D3,
++  0x1F9D4, 0x1F9D5, 0x1F9D6, 0x1F9D7, 0x1F9D8, 0x1F9D9, 0x1F9DA, 0x1F9DB, 0x1F9DC, 0x1F9DD,
++  0x1F9DE, 0x1F9DF
++]) TONED[code - TONED_FIRST] = 1;
++
++function takesTone(code: number): boolean {
++  return TONED[code - TONED_FIRST] === 1;
++}
++
++/** A pair tmux joins although neither is zero-width: a flag, or a skin tone. */
++function pairs(first: number, text: string | undefined, code: number): boolean {
++  if (isRegional(first) && isRegional(code)) {
++    if (text === undefined) return true;
++    let count = 0;
++    for (const char of text) if (isRegional(char.codePointAt(0)!)) count++;
++    return count === 1;
++  }
++  return isTone(code) && takesTone(first) || isTone(first) && takesTone(code);
++}
++
++function lastCodePoint(text: string): number {
++  const last = text.charCodeAt(text.length - 1);
++  return last >= 0xDC00 && last <= 0xDFFF && text.length > 1
++    ? text.codePointAt(text.length - 2)!
++    : last;
++}
++
++/** tmux keeps the size in five bits: a cell of exactly 32 bytes loses its text, not its width. */
++export function tmuxLosesText(cell: string): boolean {
++  return cell.length >= CELL_BYTES / 4 && utf8Length(cell) === CELL_BYTES;
++}
++
++function utf8Length(text: string): number {
++  let bytes = 0;
++  for (let i = 0; i < text.length; i++) {
++    const code = text.codePointAt(i)!;
++    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
++    if (code >= 0x10000) i++;
++  }
++  return bytes;
++}
++
++/**
++ * Whether `code` always gets a cell of its own when it has a width and the text
++ * left of it doesn't end in a joiner: then `tmuxJoin` need not see that text.
++ * True for nearly all output past ASCII, such as boxes, accents and Chinese.
++ */
++export function tmuxStandsAlone(code: number): boolean {
++  if (code < 0x1160) return true;
++  if (code < 0x2000) return code > 0x11FF;
++  if (code < 0xD7B0) return code !== TMUX_JOINER && code !== HANGUL_FILLER;
++  if (code < 0x1F1E6) return code > 0xD7FB && code !== SELECTOR;
++  return !isRegional(code) && !isTone(code) && !takesTone(code);
++}
++
++/**
++ * What tmux does with `code` (from U+0080), which is `width` cells wide by itself.
++ * `cell` is the text left of the cursor, or undefined when the cursor is at the
++ * left edge or inside a wide character. It is empty for a wide cell without text.
++ */
++export function tmuxJoin(
++  code: number,
++  width: number,
++  cell: string | undefined,
++  selectorAlwaysWide: boolean
++): TmuxJoin {
++  return cell === undefined
++    ? tmuxJoinTo(code, width, -1, -1, undefined, selectorAlwaysWide)
++    : tmuxJoinTo(code, width, cell.codePointAt(0) ?? 0, cell ? lastCodePoint(cell) : 0, cell, selectorAlwaysWide);
++}
++
++/**
++ * The same without a text for the usual cell of one character: `first` and
++ * `last` are its characters (0 when empty, -1 when nothing can be joined), and
++ * `text` is only needed for a cell of more.
++ */
++export function tmuxJoinTo(
++  code: number,
++  width: number,
++  first: number,
++  last: number,
++  text: string | undefined,
++  selectorAlwaysWide: boolean
++): TmuxJoin {
++  if (code === HANGUL_FILLER) return TmuxJoin.DROP;
++  const zero = width === 0 || code === TMUX_JOINER || code === SELECTOR;
++  const alone = zero ? TmuxJoin.DROP : TmuxJoin.OWN_CELL;
++  if (first < 0) return alone;
++  let wide = code === SELECTOR && selectorAlwaysWide;
++  if (!zero) {
++    const kind = jamo(code);
++    if (kind === Jamo.LEAD) return TmuxJoin.OWN_CELL;
++    if (kind !== Jamo.NONE) {
++      if (jamo(last) !== kind - 1) return TmuxJoin.DROP;
++    } else if (pairs(first, text, code)) {
++      wide = true;
++    } else if (last !== TMUX_JOINER) {
++      return TmuxJoin.OWN_CELL;
++    }
++  }
++  if (text !== undefined && text.length >= CELL_BYTES / 4 - 1 && utf8Length(text) + utf8Length(String.fromCodePoint(code)) > CELL_BYTES) return alone;
++  return wide ? TmuxJoin.JOIN_WIDE : TmuxJoin.JOIN;
++}
 diff --git a/src/common/Types.ts b/src/common/Types.ts
-index 3c147b8ed..83a8f6242 100644
+index 3c147b8..f9c87ce 100644
 --- a/src/common/Types.ts
 +++ b/src/common/Types.ts
 @@ -223,6 +223,10 @@ export interface ICellData extends IAttributeData {
@@ -276,8 +1251,16 @@ index 3c147b8ed..83a8f6242 100644
    length: number;
    isWrapped: boolean;
    get(index: number): CharData;
+@@ -230,6 +234,7 @@ export interface IBufferLine {
+   loadCell(index: number, cell: ICellData): ICellData;
+   setCell(index: number, cell: ICellData): void;
+   setCellFromCodepoint(index: number, codePoint: number, width: number, attrs: IAttributeData): void;
++  setWideFromCodepoint(index: number, codePoint: number, attrs: IAttributeData): void;
+   addCodepointToCell(index: number, codePoint: number, width: number): void;
+   insertCells(pos: number, n: number, ch: ICellData): void;
+   deleteCells(pos: number, n: number, fill: ICellData): void;
 diff --git a/src/common/buffer/Buffer.ts b/src/common/buffer/Buffer.ts
-index 81ab156b5..8c1a16f5d 100644
+index 81ab156..8c1a16f 100644
 --- a/src/common/buffer/Buffer.ts
 +++ b/src/common/buffer/Buffer.ts
 @@ -241,6 +241,10 @@ export class Buffer implements IBuffer {
@@ -314,10 +1297,41 @@ index 81ab156b5..8c1a16f5d 100644
              this.ydisp++;
            }
 diff --git a/src/common/buffer/BufferLine.ts b/src/common/buffer/BufferLine.ts
-index ee3481a24..447ac0141 100644
+index ee3481a..3d56119 100644
 --- a/src/common/buffer/BufferLine.ts
 +++ b/src/common/buffer/BufferLine.ts
-@@ -63,6 +63,7 @@ export class BufferLine implements IBufferLine {
+@@ -43,6 +43,30 @@ let $startIndex = 0;
+ /** Factor when to cleanup underlying array buffer after shrinking. */
+ const CLEANUP_THRESHOLD = 2;
+ 
++/**
++ * The last texts joined from a character or text and one more character. Output
++ * repeats the same few emoji and accents: their cells share one string, instead
++ * of each leaving some for the garbage collector.
++ */
++const JOINED_SLOTS = 256;
++const JOINED_MAX_LENGTH = 32;
++const joinedBefore: (string | number)[] = new Array(JOINED_SLOTS).fill(-1);
++const joinedCode = new Uint32Array(JOINED_SLOTS);
++const joinedResult: string[] = new Array(JOINED_SLOTS).fill('');
++
++function joinedText(before: string | number, code: number): string {
++  const single = typeof before === 'number';
++  if (!single && before.length > JOINED_MAX_LENGTH) return before + stringFromCodePoint(code);
++  const last = single ? before : before.charCodeAt(before.length - 1) + before.length;
++  const slot = (last * 31 + code) & (JOINED_SLOTS - 1);
++  if (joinedCode[slot] === code && joinedBefore[slot] === before) return joinedResult[slot];
++  const text = (single ? stringFromCodePoint(before) : before) + stringFromCodePoint(code);
++  joinedBefore[slot] = before;
++  joinedCode[slot] = code;
++  joinedResult[slot] = text;
++  return text;
++}
++
+ /**
+  * Typed array based bufferline implementation.
+  *
+@@ -63,6 +87,7 @@ export class BufferLine implements IBufferLine {
    protected _combined: {[index: number]: string} = {};
    protected _extendedAttrs: {[index: number]: IExtendedAttrs | undefined} = {};
    public length: number;
@@ -325,7 +1339,7 @@ index ee3481a24..447ac0141 100644
  
    constructor(cols: number, fillCellData?: ICellData, public isWrapped: boolean = false) {
      this._data = new Uint32Array(cols * CELL_SIZE);
-@@ -97,6 +98,7 @@ export class BufferLine implements IBufferLine {
+@@ -97,6 +122,7 @@ export class BufferLine implements IBufferLine {
     * @deprecated
     */
    public set(index: number, value: CharData): void {
@@ -333,7 +1347,7 @@ index ee3481a24..447ac0141 100644
      this._data[index * CELL_SIZE + Cell.FG] = value[CHAR_DATA_ATTR_INDEX];
      if (value[CHAR_DATA_CHAR_INDEX].length > 1) {
        this._combined[index] = value[1];
-@@ -196,6 +198,7 @@ export class BufferLine implements IBufferLine {
+@@ -196,6 +222,7 @@ export class BufferLine implements IBufferLine {
     * Set data at `index` to `cell`.
     */
    public setCell(index: number, cell: ICellData): void {
@@ -341,7 +1355,7 @@ index ee3481a24..447ac0141 100644
      if (cell.content & Content.IS_COMBINED_MASK) {
        this._combined[index] = cell.combinedData;
      }
-@@ -213,6 +216,7 @@ export class BufferLine implements IBufferLine {
+@@ -213,6 +240,7 @@ export class BufferLine implements IBufferLine {
     * it gets an optimized access method.
     */
    public setCellFromCodepoint(index: number, codePoint: number, width: number, attrs: IAttributeData): void {
@@ -349,7 +1363,36 @@ index ee3481a24..447ac0141 100644
      if (attrs.bg & BgFlags.HAS_EXTENDED) {
        this._extendedAttrs[index] = attrs.extended;
      }
-@@ -253,12 +257,24 @@ export class BufferLine implements IBufferLine {
+@@ -221,6 +249,12 @@ export class BufferLine implements IBufferLine {
+     this._data[index * CELL_SIZE + Cell.BG] = attrs.bg;
+   }
+ 
++  /** Set both cells of a wide character. */
++  public setWideFromCodepoint(index: number, codePoint: number, attrs: IAttributeData): void {
++    this.setCellFromCodepoint(index, codePoint, 2, attrs);
++    this.setCellFromCodepoint(index + 1, 0, 0, attrs);
++  }
++
+   /**
+    * Add a codepoint to a cell from input handler.
+    * During input stage combining chars with a width of 0 follow and stack
+@@ -231,13 +265,13 @@ export class BufferLine implements IBufferLine {
+     let content = this._data[index * CELL_SIZE + Cell.CONTENT];
+     if (content & Content.IS_COMBINED_MASK) {
+       // we already have a combined string, simply add
+-      this._combined[index] += stringFromCodePoint(codePoint);
++      this._combined[index] = joinedText(this._combined[index], codePoint);
+     } else {
+       if (content & Content.CODEPOINT_MASK) {
+         // normal case for combining chars:
+         //  - move current leading char + new one into combined string
+         //  - set combined flag
+-        this._combined[index] = stringFromCodePoint(content & Content.CODEPOINT_MASK) + stringFromCodePoint(codePoint);
++        this._combined[index] = joinedText(content & Content.CODEPOINT_MASK, codePoint);
+         content &= ~Content.CODEPOINT_MASK; // set codepoint in buffer to 0
+         content |= Content.IS_COMBINED_MASK;
+       } else {
+@@ -253,12 +287,24 @@ export class BufferLine implements IBufferLine {
      this._data[index * CELL_SIZE + Cell.CONTENT] = content;
    }
  
@@ -376,7 +1419,7 @@ index ee3481a24..447ac0141 100644
      }
  
      if (n < this.length - pos) {
-@@ -283,6 +299,8 @@ export class BufferLine implements IBufferLine {
+@@ -283,6 +329,8 @@ export class BufferLine implements IBufferLine {
  
    public deleteCells(pos: number, n: number, fillCellData: ICellData): void {
      pos %= this.length;
@@ -385,7 +1428,7 @@ index ee3481a24..447ac0141 100644
      if (n < this.length - pos) {
        const cell = new CellData();
        for (let i = 0; i < this.length - pos - n; ++i) {
-@@ -384,6 +402,10 @@ export class BufferLine implements IBufferLine {
+@@ -384,6 +432,10 @@ export class BufferLine implements IBufferLine {
            delete this._extendedAttrs[key];
          }
        }
@@ -396,7 +1439,7 @@ index ee3481a24..447ac0141 100644
      }
      this.length = cols;
      return uint32Cells * 4 * CLEANUP_THRESHOLD < this._data.buffer.byteLength;
-@@ -416,6 +438,7 @@ export class BufferLine implements IBufferLine {
+@@ -416,6 +468,7 @@ export class BufferLine implements IBufferLine {
        }
        return;
      }
@@ -404,7 +1447,7 @@ index ee3481a24..447ac0141 100644
      this._combined = {};
      this._extendedAttrs = {};
      for (let i = 0; i < this.length; ++i) {
-@@ -441,6 +464,7 @@ export class BufferLine implements IBufferLine {
+@@ -441,6 +494,7 @@ export class BufferLine implements IBufferLine {
        this._extendedAttrs[el] = line._extendedAttrs[el];
      }
      this.isWrapped = line.isWrapped;
@@ -412,7 +1455,7 @@ index ee3481a24..447ac0141 100644
    }
  
    /** create a new clone */
-@@ -455,6 +479,7 @@ export class BufferLine implements IBufferLine {
+@@ -455,12 +509,16 @@ export class BufferLine implements IBufferLine {
        newLine._extendedAttrs[el] = this._extendedAttrs[el];
      }
      newLine.isWrapped = this.isWrapped;
@@ -420,7 +1463,17 @@ index ee3481a24..447ac0141 100644
      return newLine;
    }
  
-@@ -477,6 +502,8 @@ export class BufferLine implements IBufferLine {
+   public getTrimmedLength(): number {
++    // A wide cell counts without text too: tmux drops the text of a 32-byte
++    // cell and keeps its two columns, and reflow relies on them.
++    const used = Content.HAS_CONTENT_MASK | (2 << Content.WIDTH_SHIFT);
+     for (let i = this.length - 1; i >= 0; --i) {
+-      if ((this._data[i * CELL_SIZE + Cell.CONTENT] & Content.HAS_CONTENT_MASK)) {
++      if (this._data[i * CELL_SIZE + Cell.CONTENT] & used) {
+         return i + (this._data[i * CELL_SIZE + Cell.CONTENT] >> Content.WIDTH_SHIFT);
+       }
+     }
+@@ -477,6 +535,8 @@ export class BufferLine implements IBufferLine {
    }
  
    public copyCellsFrom(src: BufferLine, srcCol: number, destCol: number, length: number, applyInReverse: boolean): void {
@@ -429,8 +1482,25 @@ index ee3481a24..447ac0141 100644
      const srcData = src._data;
      if (applyInReverse) {
        for (let cell = length - 1; cell >= 0; cell--) {
+diff --git a/src/common/input/TextDecoder.ts b/src/common/input/TextDecoder.ts
+index 7ec9c7c..65a55ce 100644
+--- a/src/common/input/TextDecoder.ts
++++ b/src/common/input/TextDecoder.ts
+@@ -158,9 +158,10 @@ export class Utf8ToUtf32 {
+       cp &= ((((cp & 0xE0) === 0xC0)) ? 0x1F : (((cp & 0xF0) === 0xE0)) ? 0x0F : 0x07);
+       let pos = 0;
+       let tmp: number;
+-      while ((tmp = this.interim[++pos] & 0x3F) && pos < 4) {
++      // A kept byte of 0x80 carries no bits, but it counts.
++      while ((tmp = this.interim[++pos]) && pos < 4) {
+         cp <<= 6;
+-        cp |= tmp;
++        cp |= tmp & 0x3F;
+       }
+       // missing bytes - read ahead from input
+       const type = (((this.interim[0] & 0xE0) === 0xC0)) ? 2 : (((this.interim[0] & 0xF0) === 0xE0)) ? 3 : 4;
 diff --git a/src/common/services/BufferService.ts b/src/common/services/BufferService.ts
-index 4cba3c156..5b967b1a9 100644
+index 4cba3c1..7472299 100644
 --- a/src/common/services/BufferService.ts
 +++ b/src/common/services/BufferService.ts
 @@ -10,7 +10,7 @@ import { IBuffer, IBufferSet } from 'common/buffer/Types';
@@ -514,22 +1584,37 @@ index 4cba3c156..5b967b1a9 100644
      } else {
        // scrollTop is non-zero which means no line will be going to the
        // scrollback, instead we can just shift them in-place.
+@@ -112,6 +154,12 @@ export class BufferService extends Disposable implements IBufferService {
+       buffer.lines.set(bottomRow, newLine.clone());
+     }
+ 
++    // Where no line went to the history, the one that left was the start of the
++    // wrapped line the first row may continue.
++    if (this._optionsService.rawOptions.tmuxCursor && (!buffer.hasScrollback || (buffer.scrollTop > 0 && !this.scrollsRegionIntoHistory))) {
++      buffer.lines.get(buffer.ybase + buffer.scrollTop)!.isWrapped = false;
++    }
++
+     // Move the viewport to the bottom of the buffer unless the user is
+     // scrolling.
+     if (!this.isUserScrolling) {
 diff --git a/src/common/services/OptionsService.ts b/src/common/services/OptionsService.ts
-index 6ad48b931..2b501531b 100644
+index 6ad48b9..f5a2a00 100644
 --- a/src/common/services/OptionsService.ts
 +++ b/src/common/services/OptionsService.ts
-@@ -33,6 +33,9 @@ export const DEFAULT_OPTIONS: Readonly<Required<ITerminalOptions>> = {
+@@ -33,6 +33,11 @@ export const DEFAULT_OPTIONS: Readonly<Required<ITerminalOptions>> = {
    logger: null,
    scrollback: 1000,
    scrollOnEraseInDisplay: false,
 +  tmuxScrollOnClear: false,
 +  tmuxHistoryLimit: -1,
++  tmuxCellWidths: undefined,
 +  tmuxScrollRegionHistory: false,
++  tmuxCursor: false,
    scrollOnUserInput: true,
    scrollSensitivity: 1,
    screenReaderMode: false,
 diff --git a/src/common/services/OscLinkService.ts b/src/common/services/OscLinkService.ts
-index 13bd8aa4b..a3a01acd7 100644
+index 13bd8aa..a3a01ac 100644
 --- a/src/common/services/OscLinkService.ts
 +++ b/src/common/services/OscLinkService.ts
 @@ -3,24 +3,32 @@
@@ -690,10 +1775,18 @@ index 13bd8aa4b..a3a01acd7 100644
 -  key: string;
 -}
 diff --git a/src/common/services/Services.ts b/src/common/services/Services.ts
-index a2847f1b8..0579a13f0 100644
+index a2847f1..8c2274b 100644
 --- a/src/common/services/Services.ts
 +++ b/src/common/services/Services.ts
-@@ -18,6 +18,7 @@ export interface IBufferService {
+@@ -3,6 +3,7 @@
+  * @license MIT
+  */
+ 
++import { ITmuxCellWidths } from 'common/TmuxCells';
+ import { IDecoration, IDecorationOptions, ILinkHandler, ILogger, IWindowsPty, type IOverviewRulerOptions } from '@xterm/xterm';
+ import { CoreMouseEncoding, CoreMouseEventType, CursorInactiveStyle, CursorStyle, IAttributeData, ICharset, IColor, ICoreMouseEvent, ICoreMouseProtocol, IDecPrivateModes, IDisposable, IModes, IOscLinkData, IWindowOptions } from 'common/Types';
+ import { IBuffer, IBufferSet } from 'common/buffer/Types';
+@@ -18,6 +19,7 @@ export interface IBufferService {
    readonly buffer: IBuffer;
    readonly buffers: IBufferSet;
    isUserScrolling: boolean;
@@ -701,7 +1794,7 @@ index a2847f1b8..0579a13f0 100644
    onResize: Event<IBufferResizeEvent>;
    onScroll: Event<number>;
    scroll(eraseAttr: IAttributeData, isWrapped?: boolean): void;
-@@ -267,6 +268,12 @@ export interface ITerminalOptions {
+@@ -267,6 +269,19 @@ export interface ITerminalOptions {
    wordSeparator?: string;
    overviewRuler?: IOverviewRulerOptions;
    scrollOnEraseInDisplay?: boolean;
@@ -709,12 +1802,19 @@ index a2847f1b8..0579a13f0 100644
 +    tmuxScrollOnClear?: boolean;
 +    /** Actual tmux history limit, independent of captured-history capacity; -1 uses scrollback. */
 +    tmuxHistoryLimit?: number;
++    /** Give characters the cells this tmux gives them, and join them as tmux does. */
++    tmuxCellWidths?: ITmuxCellWidths;
 +    /** Scroll any region's top line into normal-screen history, as tmux does. */
 +    tmuxScrollRegionHistory?: boolean;
++    /**
++     * Move the cursor as tmux does. After a character in the last column it stands
++     * past the edge, and most sequences count from there.
++     */
++    tmuxCursor?: boolean;
  
    [key: string]: any;
    cancelEvents: boolean;
-@@ -309,13 +316,9 @@ export interface IOscLinkService {
+@@ -309,13 +324,9 @@ export interface IOscLinkService {
    serviceBrand: undefined;
    /**
     * Registers a link to the service, returning the link ID. The link data is managed by this
@@ -730,7 +1830,7 @@ index a2847f1b8..0579a13f0 100644
    getLinkData(linkId: number): IOscLinkData | undefined;
  }
 diff --git a/src/headless/public/Terminal.ts b/src/headless/public/Terminal.ts
-index e43e9b3ce..ec8b74684 100644
+index e43e9b3..ec8b746 100644
 --- a/src/headless/public/Terminal.ts
 +++ b/src/headless/public/Terminal.ts
 @@ -12,6 +12,9 @@ import { AddonManager } from 'common/public/AddonManager';
@@ -744,7 +1844,7 @@ index e43e9b3ce..ec8b74684 100644
   * The set of options that only have an effect when set in the Terminal constructor.
   */
 diff --git a/typings/xterm-headless.d.ts b/typings/xterm-headless.d.ts
-index f4f76935d..b5ed7c06f 100644
+index f4f7693..0a5f8a0 100644
 --- a/typings/xterm-headless.d.ts
 +++ b/typings/xterm-headless.d.ts
 @@ -8,6 +8,13 @@
@@ -761,7 +1861,7 @@ index f4f76935d..b5ed7c06f 100644
    /**
     * A string representing log level.
     */
-@@ -192,6 +199,12 @@ declare module '@xterm/headless' {
+@@ -192,6 +199,20 @@ declare module '@xterm/headless' {
       * This emulates PuTTY's default clear screen behavior.
       */
      scrollOnEraseInDisplay?: boolean;
@@ -769,16 +1869,24 @@ index f4f76935d..b5ed7c06f 100644
 +    tmuxScrollOnClear?: boolean;
 +    /** Actual tmux history limit, independent of captured-history capacity; -1 uses scrollback. */
 +    tmuxHistoryLimit?: number;
++    /** Give characters the cells this tmux gives them, and join them as tmux does. */
++    tmuxCellWidths?: { width(codepoint: number): number; readonly selectorAlwaysWide: boolean; readonly known?: Uint8Array };
 +    /** Scroll any region's top line into normal-screen history, as tmux does. */
 +    tmuxScrollRegionHistory?: boolean;
++
++    /**
++     * Move the cursor as tmux does. After a character in the last column it
++     * stands past the edge, and most sequences count from there.
++     */
++    tmuxCursor?: boolean;
  
      /**
       * The scrolling speed multiplier used for adjusting normal scrolling speed.
 diff --git a/typings/xterm.d.ts b/typings/xterm.d.ts
-index 457f1612e..3fefabd7c 100644
+index 457f161..87b6224 100644
 --- a/typings/xterm.d.ts
 +++ b/typings/xterm.d.ts
-@@ -256,6 +256,12 @@ declare module '@xterm/xterm' {
+@@ -256,6 +256,20 @@ declare module '@xterm/xterm' {
       * This emulates PuTTY's default clear screen behavior.
       */
      scrollOnEraseInDisplay?: boolean;
@@ -786,8 +1894,16 @@ index 457f1612e..3fefabd7c 100644
 +    tmuxScrollOnClear?: boolean;
 +    /** Actual tmux history limit, independent of captured-history capacity; -1 uses scrollback. */
 +    tmuxHistoryLimit?: number;
++    /** Give characters the cells this tmux gives them, and join them as tmux does. */
++    tmuxCellWidths?: { width(codepoint: number): number; readonly selectorAlwaysWide: boolean };
 +    /** Scroll any region's top line into normal-screen history, as tmux does. */
 +    tmuxScrollRegionHistory?: boolean;
++
++    /**
++     * Move the cursor as tmux does. After a character in the last column it
++     * stands past the edge, and most sequences count from there.
++     */
++    tmuxCursor?: boolean;
  
      /**
       * Whether to scroll to the bottom whenever there is some user input. The

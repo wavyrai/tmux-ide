@@ -3,7 +3,12 @@ import { Terminal } from "@tmux-ide/xterm-headless";
 import { inheritParserState, parserCore } from "./xterm-parser-state.ts";
 import { XtermTerminalInterpreterBackend } from "./xterm-terminal-interpreter-backend.ts";
 
-const STATE = { tabs: null, synchronizedOutput: false, savedCursorMoved: false };
+const STATE = {
+  tabs: null,
+  synchronizedOutput: false,
+  savedCursorMoved: false,
+  savedScreenCursorMoved: false,
+};
 const POISON = "POISON";
 
 afterEach(() => void vi.restoreAllMocks());

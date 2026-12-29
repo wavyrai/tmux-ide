@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import solid from "vite-plugin-solid";
 import { defineConfig } from "vitest/config";
+import { CI_LIMITS } from "./test-support/ci-limits.ts";
 
 /**
  * Process-isolated acceptance lane for tests that own real tmux sockets,
@@ -13,6 +14,7 @@ export default defineConfig({
     alias: [{ find: /^ws$/, replacement: fileURLToPath(import.meta.resolve("ws")) }],
   },
   test: {
+    ...CI_LIMITS,
     css: true,
     environment: "node",
     // One tmux for the whole run (TMUX_IDE_LIVE_TMUX; the one we ship by default),

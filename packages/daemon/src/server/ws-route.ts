@@ -23,7 +23,8 @@ export interface PtyBridgeLike {
   resize(cols: number, rows: number): void;
   pause(): void;
   resume(): void;
-  kill(signal?: NodeJS.Signals): void;
+  /** Close the terminal: its process ends, whatever it ignores. */
+  end(): void;
   on(event: "output", listener: (bytes: Buffer) => void): this;
   on(event: "exit", listener: (exit: PtyExit) => void): this;
   off(event: "output", listener: (bytes: Buffer) => void): this;
@@ -199,12 +200,15 @@ export class PtyBridgeRegistry {
     let entry = this.entries.get(id);
     const reused = !!entry && entry.bridge.running !== false;
     if (!entry || entry.bridge.running === false) {
-      entry = { bridge: createBridge(id), clients: 0, idleTimer: null };
-      this.entries.set(id, entry);
-      entry.bridge.on("exit", () => {
-        this.entries.delete(id);
+      const created: BridgeEntry = { bridge: createBridge(id), clients: 0, idleTimer: null };
+      entry = created;
+      this.entries.set(id, created);
+      // A stopped terminal's exit can come after the next one took its name.
+      created.bridge.on("exit", () => {
+        if (this.entries.get(id) === created) this.entries.delete(id);
       });
     }
+    const held = entry;
 
     if (entry.idleTimer) {
       clearTimeout(entry.idleTimer);
@@ -217,14 +221,14 @@ export class PtyBridgeRegistry {
       if (released) return;
       released = true;
       const current = this.entries.get(id);
-      if (!current) return;
+      if (current !== held) return;
       current.clients = Math.max(0, current.clients - 1);
       if (current.clients > 0 || current.bridge.running === false) return;
       const idleMs = bridgeIdleMs(options);
       current.idleTimer = setTimeout(() => {
         const latest = this.entries.get(id);
-        if (!latest || latest.clients > 0) return;
-        latest.bridge.kill("SIGTERM");
+        if (latest !== held || latest.clients > 0) return;
+        latest.bridge.end();
         this.entries.delete(id);
       }, idleMs);
       current.idleTimer.unref?.();
@@ -259,7 +263,7 @@ export class PtyBridgeRegistry {
       entry.idleTimer = null;
     }
     try {
-      entry.bridge.kill("SIGTERM");
+      entry.bridge.end();
     } catch {
       // Best-effort — the process may already have exited.
     }
@@ -270,7 +274,7 @@ export class PtyBridgeRegistry {
   shutdown(): void {
     for (const entry of this.entries.values()) {
       if (entry.idleTimer) clearTimeout(entry.idleTimer);
-      entry.bridge.kill("SIGTERM");
+      entry.bridge.end();
     }
     this.entries.clear();
   }

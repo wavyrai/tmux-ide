@@ -164,13 +164,17 @@ fn a_session_that_shares_windows_ends_on_home() {
     answered(&mut local, stage, 2);
     assert!(matches!(local.stage, Some(Stage::Issue { .. })));
 
-    // It was open, and was grouped meanwhile: the reconnect ends as well.
+    // It never was on screen: the recovery of an opening that first could
+    // not reach the daemon ends at once as well.
     let (mut local, events) = loaded(3);
     let stage = asked(&mut local, 8);
     let Stage::Open { target, .. } = &stage else {
         unreachable!()
     };
-    local.recovery = Some(reconnect::Recovery::of(target.clone()));
+    local
+        .reconnect_opening(target.clone(), None, reconnect::Failure::Unreachable)
+        .unwrap();
+    assert!(local.recovery.as_ref().unwrap().waiting());
     local
         .stage_failed(stage, &DaemonError::SharesWindows)
         .unwrap();

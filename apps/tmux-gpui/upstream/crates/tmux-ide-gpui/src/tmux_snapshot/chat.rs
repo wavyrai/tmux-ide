@@ -77,7 +77,8 @@ impl PanelKind for Kind {
 pub(super) fn harness(harness: herdr_client::tmux_daemon::ChatHarness) -> &'static str {
     match harness {
         herdr_client::tmux_daemon::ChatHarness::ClaudeCode => "claude-code",
-        herdr_client::tmux_daemon::ChatHarness::Custom => "custom",
+        herdr_client::tmux_daemon::ChatHarness::Custom
+        | herdr_client::tmux_daemon::ChatHarness::Unknown => "custom",
     }
 }
 
