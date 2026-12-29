@@ -89,7 +89,11 @@ import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
 import type { DeviceAccess, DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
-import { admitDeviceUpgrades, onUpgrade } from "../server/upgrade-routes.ts";
+import {
+  admitDeviceUpgrades,
+  answerUnclaimedUpgrades,
+  onUpgrade,
+} from "../server/upgrade-routes.ts";
 import {
   classifyIncomingBrowserRequest,
   rawHeaderValues,
@@ -636,7 +640,7 @@ export function attachWebSockets(
   const stopPty = onUpgrade(
     server,
     "pty",
-    (pathname) => pathname.startsWith("/ws/pty/"),
+    (pathname) => /^\/ws\/pty\/[^/]+$/u.test(pathname),
     (req, socket, head, device) => {
       if (!admitted(ptyWss, req, socket, head, device)) return;
       const ptyMatch = (req.url ?? "/").split("?")[0]!.match(/^\/ws\/pty\/([^/]+)$/);
@@ -1132,6 +1136,7 @@ async function startHttpServer({
 
   const server = createServer(getRequestListener(app.fetch));
   if (devices) admitDeviceUpgrades(server, devices);
+  answerUnclaimedUpgrades(server);
   const sockets = new Set<Socket>();
   server.on("connection", (socket) => {
     sockets.add(socket);
