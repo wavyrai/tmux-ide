@@ -120,7 +120,10 @@ export interface NativeLiveSessionSummary extends LiveSessionSummary {
   readonly sessionPath: string;
 }
 
-/** Refresh discovered live membership without changing durable workspace intent or aliases. */
+/**
+ * Refresh discovered live membership. A durable workspace only follows its session's
+ * name, and goes when another session has the name of its ended one.
+ */
 export function createNativeTmuxServerCatalog(
   workspaceRegistry: WorkspaceRegistry,
   run: (

@@ -130,6 +130,27 @@ describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => 
       selected.liveSessionId,
     );
   }, 20000);
+  it.each([true, false])(
+    "opens a session that got the name of an ended one (listed in between: %s)",
+    async (listed) => {
+      const [first, second] = [`api-${listed}`, `api-${listed}-2`];
+      for (const name of [first, second]) run(["new-session", "-d", "-s", name, "exec sleep 300"]);
+      const live = async (name: string) =>
+        (await owner.catalog()).find((entry) => entry.sessionName === name)!.liveSessionId;
+      const ended = await owner.openSession(await live(first));
+      const id = await live(second);
+      const opened = await owner.openSession(id);
+      run(["kill-session", "-t", `=${first}`]);
+      if (listed) await owner.catalog();
+      run(["rename-session", "-t", `=${second}`, first]);
+      expect(await live(first)).toBe(id);
+      expect(await owner.openSession(id)).toEqual(opened);
+      expect(owner.workspaceRegistry.get(opened.workspaceName)?.sessionName).toBe(first);
+      expect(owner.workspaceRegistry.has(ended.workspaceName)).toBe(false);
+      run(["kill-session", "-t", `=${first}`]);
+    },
+    20000,
+  );
   it("refuses replacement between selection validation and the first stamping command", async () => {
     run(["new-session", "-d", "-s", "race", "exec sleep 300"]);
     const selected = (await owner.catalog()).find((s) => s.sessionName === "race")!;

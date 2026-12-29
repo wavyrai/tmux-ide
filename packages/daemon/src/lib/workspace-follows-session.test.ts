@@ -81,3 +81,58 @@ it("takes the session that starts again under its name", async () => {
   await list();
   expect(workspaces()).toEqual({ work: "again" });
 });
+
+it.each([
+  ["in tmux", () => {}],
+  ["by the daemon", () => void registry.renameSession("work-2", "work")],
+])("drops the workspace of an ended session when another gets its name %s", async (_, rename) => {
+  registry.add({ name: "work-2", projectDir: dir });
+  sessions = { 0: "work", 1: "work-2" };
+  await list();
+  sessions = { 1: "work-2" };
+  await list();
+  expect(workspaces()).toEqual({ work: "work", "work-2": "work-2" });
+  sessions = { 1: "work" };
+  rename();
+  await list();
+  expect(workspaces()).toEqual({ "work-2": "work" });
+  const onDisk = JSON.parse(readFileSync(join(dir, "workspaces.json"), "utf8"));
+  expect(onDisk.workspaces).toMatchObject([{ name: "work-2", sessionName: "work" }]);
+});
+
+it("drops it too when the session ended and the name went over between two lists", async () => {
+  registry.add({ name: "work-2", projectDir: dir });
+  sessions = { 0: "work", 1: "work-2" };
+  await list();
+  sessions = { 1: "work" };
+  await list();
+  expect(workspaces()).toEqual({ "work-2": "work" });
+});
+
+it("drops a workspace that never had a session when another session gets its name", async () => {
+  registry.add({ name: "planned", projectDir: dir });
+  await list();
+  sessions = { 0: "planned" };
+  await list();
+  expect(workspaces()).toEqual({ work: "planned" });
+});
+
+it("moves on in a row when each session gets the name of the next", async () => {
+  registry.add({ name: "b", projectDir: dir });
+  registry.add({ name: "c", projectDir: dir });
+  sessions = { 0: "work", 1: "b", 2: "c" };
+  await list();
+  sessions = { 0: "b", 1: "c" };
+  await list();
+  expect(workspaces()).toEqual({ work: "b", b: "c" });
+});
+
+it("keeps two workspaces that were made for the same session", async () => {
+  await list();
+  registry.add({ name: "second", sessionName: "work", projectDir: dir });
+  await list();
+  sessions = { 0: "later" };
+  await list();
+  await list();
+  expect(workspaces()).toEqual({ work: "later", second: "later" });
+});

@@ -119,7 +119,7 @@ export class WorkspaceRegistry {
   private readonly emitter = new EventEmitter();
   private workspaces: Workspace[] = [];
   private readonly volatileNames = new Set<string>();
-  /** The live session of a workspace by its name, as last listed. */
+  /** The last live session of a workspace by its name, also after it ended. */
   private readonly liveSessions = new Map<string, string>();
   private loaded = false;
 
@@ -260,7 +260,10 @@ export class WorkspaceRegistry {
       this.workspaces = previous;
       throw error;
     }
-    for (const w of discovered) this.volatileNames.delete(w.name);
+    for (const w of discovered) {
+      this.volatileNames.delete(w.name);
+      this.liveSessions.delete(w.name);
+    }
     // Renamed first: the session keeps a workspace all the time.
     this.emitter.emit("workspace.renamed", renamed);
     for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
@@ -272,6 +275,10 @@ export class WorkspaceRegistry {
    * itself, or by a rename that tmux finished after we stopped waiting. An id
    * stays with its session, so another session with the old name isn't taken.
    *
+   * When a session gets the name of one that ended, the workspace of the ended
+   * one goes. With two workspaces the session can't be opened, and the next
+   * start of the daemon would drop that workspace anyway.
+   *
    * `before` is `sessionNames()` from before tmux was asked: a workspace that
    * was renamed since then is newer than the list.
    */
@@ -280,18 +287,35 @@ export class WorkspaceRegistry {
     before: ReadonlyMap<string, string>,
   ): void {
     const names = new Map(listed.map((session) => [session.liveSessionId, session.sessionName]));
-    // A discovered workspace isn't kept: the list makes one for the new name.
-    const settled = this.workspaces.filter(
-      (w) => !this.volatileNames.has(w.name) && before.get(w.name) === w.sessionName,
-    );
+    const settled = this.workspaces.filter((w) => before.get(w.name) === w.sessionName);
+    const moved = new Set<string>();
     for (const { name, sessionName } of settled) {
+      // A discovered workspace isn't kept: the list makes one for the new name.
+      if (this.volatileNames.has(name)) continue;
       const now = names.get(this.liveSessions.get(name) ?? "");
-      if (now !== undefined && now !== sessionName) this.renameSession(name, now);
+      if (now === undefined || now === sessionName) continue;
+      this.renameSession(name, now);
+      moved.add(name);
     }
     const ids = new Map(listed.map((session) => [session.sessionName, session.liveSessionId]));
+    const known = new Map(this.liveSessions);
     for (const { name } of settled) {
-      const id = ids.get(this.get(name)?.sessionName ?? "");
-      if (id === undefined) this.liveSessions.delete(name);
+      const sessionName = this.get(name)?.sessionName;
+      if (sessionName === undefined) continue;
+      const id = ids.get(sessionName);
+      // Its session ended. The id stays: it tells this session from a later one.
+      if (id === undefined) continue;
+      const own = known.get(name);
+      const ended =
+        own !== id &&
+        this.workspaces.some(
+          (w) =>
+            w.sessionName === sessionName &&
+            known.get(w.name) === id &&
+            // Without an id of its own it may be a second workspace for this session.
+            (own !== undefined || moved.has(w.name)),
+        );
+      if (ended) this.remove(name);
       else this.liveSessions.set(name, id);
     }
   }
