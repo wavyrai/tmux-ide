@@ -89950,7 +89950,7 @@ var init_pane_stream_compression = __esm({
   }
 });
 
-// packages/daemon/src/server/accept-upgrade.ts
+// packages/daemon/src/lib/accept-upgrade.ts
 function acceptUpgrade(wss, request3, socket, head4, serve) {
   wss.handleUpgrade(request3, socket, head4, (ws) => {
     ws.on("error", () => void 0);
@@ -89965,7 +89965,7 @@ function terminalIdFromUrl(encoded) {
   }
 }
 var init_accept_upgrade = __esm({
-  "packages/daemon/src/server/accept-upgrade.ts"() {
+  "packages/daemon/src/lib/accept-upgrade.ts"() {
     "use strict";
   }
 });

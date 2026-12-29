@@ -13,7 +13,7 @@ import {
   type DirectTerminalSocket,
   type TerminalAttachmentAdmissionCoordinator,
 } from "../terminal/attachments/direct-websocket.ts";
-import { acceptUpgrade } from "./accept-upgrade.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 
 function protocols(value: string | string[] | undefined): readonly string[] {
   if (typeof value !== "string") return [];

@@ -17,7 +17,7 @@ import {
   PANE_STREAM_COMPRESSION_HEADER,
   paneStreamCompressionRequested,
 } from "../terminal/pane-stream/pane-stream-compression.ts";
-import { acceptUpgrade } from "./accept-upgrade.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 
 function protocols(value: string | string[] | undefined): readonly string[] {
   if (typeof value !== "string") return [];

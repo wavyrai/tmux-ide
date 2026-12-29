@@ -240,7 +240,7 @@ import {
   type CanonicalDaemonClaim,
   type CanonicalDaemonInfo,
 } from "./canonical-daemon.ts";
-import { acceptUpgrade, terminalIdFromUrl } from "../server/accept-upgrade.ts";
+import { acceptUpgrade, terminalIdFromUrl } from "./accept-upgrade.ts";
 
 const requireFromHere = createRequire(import.meta.url);
 const DEFAULT_HOSTNAME = "127.0.0.1";

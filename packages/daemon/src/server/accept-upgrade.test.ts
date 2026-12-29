@@ -10,7 +10,7 @@ import {
 import { WebSocketServer, type WebSocket } from "ws";
 import { attachWebSockets } from "../lib/daemon-embed.ts";
 import type { PaneStreamAdmissionCoordinator } from "../terminal/pane-stream/pane-stream-websocket.ts";
-import { acceptUpgrade } from "./accept-upgrade.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 import { start } from "./index.ts";
 import { attachPaneStreamWebSocket } from "./pane-stream-upgrade.ts";
 
@@ -212,5 +212,5 @@ it("is the only place that accepts an upgrade", () => {
       !/\.test\.tsx?$/u.test(file) &&
       readFileSync(`${src}/${file}`, "utf8").includes(".handleUpgrade("),
   );
-  expect(callers).toEqual(["server/accept-upgrade.ts"]);
+  expect(callers).toEqual(["lib/accept-upgrade.ts"]);
 });

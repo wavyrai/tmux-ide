@@ -41,7 +41,7 @@ export function createApp(): Hono {
 }
 
 import { ALLOW_DEPRECATED_FLAG } from "./deprecated-server-args.ts";
-import { acceptUpgrade, terminalIdFromUrl } from "./accept-upgrade.ts";
+import { acceptUpgrade, terminalIdFromUrl } from "../lib/accept-upgrade.ts";
 
 export {
   ALLOW_DEPRECATED_FLAG,

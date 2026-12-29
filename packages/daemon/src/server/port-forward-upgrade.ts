@@ -14,7 +14,7 @@ import type { DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
 import { onUpgrade } from "./upgrade-routes.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
-import { acceptUpgrade } from "./accept-upgrade.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 
 /** The only hosts this route ever dials, in order. Never a name: no DNS, nothing to rebind. */
 const LOOPBACK = ["127.0.0.1", "::1"] as const;
