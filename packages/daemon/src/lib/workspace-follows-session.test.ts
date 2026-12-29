@@ -257,6 +257,17 @@ it("lets the ended one stand aside again at the next start", async () => {
   expect(workspaces()).toEqual({ work: "ended: work", "work-2": "work" });
 });
 
+it("keeps a project that never had a session apart at the next start too", async () => {
+  registry.add({ name: "planned", projectDir: dir });
+  await list();
+  sessions = { 0: "planned" };
+  registry.renameSession("work", "planned");
+  await list();
+  await start();
+  await list();
+  expect(workspaces()).toEqual({ work: "planned", planned: "ended: planned" });
+});
+
 it("starts with the own names after a restart of the machine", async () => {
   await nameWentOver("tmux");
   registry = new WorkspaceRegistry({ dir });

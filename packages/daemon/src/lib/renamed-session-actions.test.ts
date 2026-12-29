@@ -2,7 +2,6 @@ import type { WorkspaceMultiplexerMutationRequest } from "@tmux-ide/contracts";
 import { expect, it, vi } from "vitest";
 import { TmuxReadStopped } from "./bounded-tmux-read.ts";
 import { withSessionNames } from "./renamed-session-actions.ts";
-import { WorkspaceMultiplexerError } from "./workspace-multiplexer-verbs.ts";
 
 const request = (intent: object) =>
   ({
