@@ -13,8 +13,9 @@ A program that can reach the port of the tmux-ide daemon could stop the daemon w
 message, without logging in. Now only that one connection ends, and the daemon keeps running.
 
 - **Who could do this:** from 2.9.33 on, programs and accounts on the same computer, because the
-  daemon doesn't listen on the network. While the Mac app is connected to another machine over SSH,
-  accounts on that Mac can reach the daemon of the other machine too. If you opened the port further
+  daemon doesn't listen on the network. While the Mac app or the terminal app is connected to
+  another machine over SSH, accounts on the computer you connect from can reach the daemon of the
+  other machine too. If you opened the port further
   yourself, for example with a tunnel or a proxy, it reaches as far as you chose.
 - **What could happen:** the daemon stopped, and apps lost their connection until it ran again. Your
   tmux sessions run separately from it. We found no way to read data or use a terminal with this.
@@ -22,9 +23,12 @@ message, without logging in. Now only that one connection ends, and the daemon k
   could listen on the network, if remote access was set up. Then others on that network can do
   this too, so update those machines first.
 
-A second fault of the same kind is fixed as well: a malformed terminal id in the address of a
-terminal connection stopped the daemon. That needed a valid login. The old `tmux-ide server`, which
-only starts with `--allow-deprecated`, could be stopped in the same ways and is fixed too.
+A second fault is fixed as well: a malformed terminal id in the address of a terminal connection
+stopped the daemon. From 2.9.30 on, that needed a valid login; before that, a program on the same
+computer needed none.
+
+The old `tmux-ide server` could be stopped by a malformed request or a dropped connection, without
+a login, and is fixed too. Since 2.9.30 it only starts with `--allow-deprecated`.
 
 ## Known limits
 
