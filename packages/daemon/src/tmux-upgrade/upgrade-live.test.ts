@@ -663,8 +663,13 @@ async function trial(replace = "") {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, `run-shell "echo config >> '${ran}'"\n`);
   }
-  // What a login shell of any kind reads.
-  writeFileSync(join(dir, "home", ".profile"), `echo profile >> '${ran}'\n`);
+  // What a login shell of any kind reads. The old server's own shells are login
+  // shells too, and one that starts late still finds this file: only the mark of
+  // a shell on another server counts.
+  writeFileSync(
+    join(dir, "home", ".profile"),
+    `case "$TMUX" in '${socket}',*) ;; *) echo profile >> '${ran}';; esac\n`,
+  );
   const shell = join(dir, "user-shell");
   writeFileSync(shell, `#!/bin/sh\necho shell >> '${ran}'\nexec /bin/sh "$@"\n`, { mode: 0o755 });
   const client = join(dir, "tmux-logged");
@@ -700,6 +705,9 @@ it.skipIf(!ready)(
   "tries the rebuild without the user's config, shell or status bar, and leaves nothing",
   async () => {
     growOldServer();
+    // These still start when the trial begins, as every shell can on a busy machine.
+    for (const name of ["late", "later"])
+      run(stock, ["new-window", "-d", "-t", "notes:", "-n", name]);
     const result = await trial();
     expect(result.features).toBe("full");
     expect(result.missing).toEqual([]);
