@@ -3673,7 +3673,7 @@ test("checked-in product baseline is honest and safe to inventory", () => {
   );
   assert.equal(baseline.qualification, "not-product-qualified");
   assert.deepEqual(baseline.defaultProduct.primarySurfaces, ["home", "terminals"]);
-  assert.deepEqual(baseline.defaultProduct.quarantinedSurfaces, [
+  assert.deepEqual(baseline.defaultProduct.removedSurfaces, [
     "files",
     "changes",
     "missions",

@@ -2,7 +2,7 @@
  * Pure, io-free math for scrollback search (M20.3) — the copy-mode `/` finder,
  * app-native. app.tsx owns the search-session state machine + the io (reading a
  * pane's `bufferLines`, driving scrollOffset); this module owns the arithmetic,
- * unit-tested without a terminal exactly like selection.ts / diff-model.ts.
+ * unit-tested without a terminal exactly like selection.ts.
  *
  * A match is a (line, col) into the pane's full buffer (0 = oldest scrollback
  * line). The render maps a match line to a visible row and inverse/accent-tints

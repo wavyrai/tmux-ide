@@ -21,7 +21,6 @@ import {
   type SemanticPaneReplicaChange,
 } from "./semantic-pane-render-source.ts";
 import { installTuiPerformanceEventSink } from "./performance-events.ts";
-import { publishSemanticPaneChange } from "./runtime/semantic-pane-publication.ts";
 
 const generation = "00000000-0000-4000-8000-000000000001";
 const nonce = "00000000-0000-4000-8000-000000000002";
@@ -281,9 +280,7 @@ describe("SemanticPaneReplica", () => {
     );
   });
 
-  it("wakes structure exactly once when rich placements appear or disappear", () => {
-    const publishContentVersion = vi.fn();
-    const publishStructure = vi.fn();
+  it("reports one change when rich placements appear or disappear", () => {
     const changes: SemanticPaneReplicaChange[] = [];
     const replica = new SemanticPaneReplica({
       negotiated: negotiated(true),
@@ -291,17 +288,13 @@ describe("SemanticPaneReplica", () => {
       semanticPaneId: pane,
       ack: vi.fn(),
       nack: vi.fn(),
-      onChange: (change) => {
-        changes.push(change);
-        publishSemanticPaneChange(change, { publishContentVersion, publishStructure });
-      },
+      onChange: (change) => changes.push(change),
     });
     const initial = blankTerminalReplicaSnapshot(8, 4);
     const seed = seedMessages(initial, "405", undefined, true);
     replica.accept(seed.envelope);
     for (const chunk of seed.chunks) replica.accept(chunk);
-    publishContentVersion.mockClear();
-    publishStructure.mockClear();
+    changes.length = 0;
 
     const placement = {
       id: "markdown",
@@ -317,26 +310,21 @@ describe("SemanticPaneReplica", () => {
     for (const chunk of added.chunks) replica.accept(chunk);
 
     expect(changes.at(-1)).toMatchObject({ kind: "applied", placementsChanged: true });
-    expect(publishContentVersion).toHaveBeenCalledOnce();
-    expect(publishStructure).toHaveBeenCalledOnce();
+    expect(changes).toHaveLength(1);
 
-    publishContentVersion.mockClear();
-    publishStructure.mockClear();
+    changes.length = 0;
     const ordinary = patchMessages(added.next, 2, "407");
     replica.accept(ordinary.envelope);
     for (const chunk of ordinary.chunks) replica.accept(chunk);
     expect(changes.at(-1)).toMatchObject({ kind: "applied", placementsChanged: false });
-    expect(publishContentVersion).toHaveBeenCalledOnce();
-    expect(publishStructure).not.toHaveBeenCalled();
+    expect(changes).toHaveLength(1);
 
-    publishContentVersion.mockClear();
-    publishStructure.mockClear();
+    changes.length = 0;
     const removed = patchMessages(ordinary.next, 3, "408", undefined, []);
     replica.accept(removed.envelope);
     for (const chunk of removed.chunks) replica.accept(chunk);
     expect(changes.at(-1)).toMatchObject({ kind: "applied", placementsChanged: true });
-    expect(publishContentVersion).toHaveBeenCalledOnce();
-    expect(publishStructure).toHaveBeenCalledOnce();
+    expect(changes).toHaveLength(1);
   });
 
   it("makes trace authority available to a synchronous paint subscriber", () => {

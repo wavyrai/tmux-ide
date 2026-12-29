@@ -138,7 +138,6 @@ tui/team/index.tsx -> launch.ts
 widgets/resolve.ts -> tui/compiled.ts
 widgets/resolve.ts -> types.ts
 widgets/setup/index.tsx -> detect.ts
-widgets/setup/review-panel.tsx -> validate.ts
 widgets/sidebar/index.tsx -> tui/detect/classify.ts
 widgets/sidebar/index.tsx -> tui/team/fuzzy.ts
 widgets/sidebar/index.tsx -> tui/team/input.ts

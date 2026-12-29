@@ -561,7 +561,7 @@ export const DesktopDaemonEventWireEnvelopeSchemaZ = z
 
 /**
  * First-run onboarding state carried at bootstrap. `introAcknowledged` is a
- * persisted, machine-local marker (see the daemon's onboarding-marker) so the
+ * persisted, machine-local marker so the
  * gentle intro layer shows exactly once and never returns after dismissal.
  */
 export const DesktopOnboardingStateSchemaZ = z.object({ introAcknowledged: z.boolean() }).strict();

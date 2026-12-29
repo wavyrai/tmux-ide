@@ -120,15 +120,4 @@ describe("shared workbench dock import DAG", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
-
-  it("keeps the OpenTUI leaves free of DOM and Node runtime imports", () => {
-    const entry = resolve(HERE, "../../tui/mirror/workspace/workbench-dock-opentui.tsx");
-    const graph = importGraph(entry);
-    expect([...graph.externalSpecifiers].some((value) => value === "solid-js/web")).toBe(false);
-    expect([...graph.externalSpecifiers].some((value) => value.startsWith("node:"))).toBe(false);
-    expect(relativeFiles(graph).some((file) => file.endsWith("web-host.tsx"))).toBe(false);
-    expect([...graph.files.values()].join("\n")).not.toMatch(
-      /\b(?:document|window|HTMLElement|KeyboardEvent)\b/u,
-    );
-  });
 });
