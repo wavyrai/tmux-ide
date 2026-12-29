@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,19 +21,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeSlowTmux } from "../../test-support/slow-tmux.ts";
 import { resolveDevelopmentInstance } from "./development-instance.ts";
 import { bindPlainTmux, developmentNamespaceEnvironment } from "./runtime-namespace.ts";
-import { surroundingTmuxServer } from "./tmux-client-execution.ts";
+import { surroundingTmuxServer, tmuxServerToStart } from "./tmux-client-execution.ts";
 
+/** The tmux that comes with tmux-ide; null for none. */
+const bundled = vi.hoisted(() => vi.fn((): string | null => null));
 vi.mock("./bundled-tmux.ts", async (original) => ({
   ...(await original<typeof import("./bundled-tmux.ts")>()),
-  // Null, so that the tmux on the PATH is the one; a development build has its own.
-  resolveBundledTmux: () =>
-    process.env.TMUX_IDE_RUNTIME_MODE === "development" ? "/build/tmux" : null,
+  resolveBundledTmux: bundled,
 }));
 
 let folder = "";
 beforeEach(() => (folder = mkdtempSync(join(tmpdir(), "tmux-start-"))));
 afterEach(() => {
   vi.unstubAllEnvs();
+  bundled.mockReset().mockReturnValue(null);
   bindPlainTmux(null);
   rmSync(folder, { recursive: true, force: true });
 });
@@ -276,15 +285,32 @@ describe("the server around a command", () => {
     const env = developmentNamespaceEnvironment(instance, "development:fixture:capability");
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
     vi.stubEnv("TMUX", "");
+    bundled.mockReturnValue("/build/tmux");
     expect(surroundingTmuxServer()).toMatchObject({
       executable: "/build/tmux",
       select: ["-S", join(instance.runtimeDir, "tmux.sock")],
     });
   });
 
+  it("is asked with the tmux on the PATH, and started with the bundled one", () => {
+    vi.stubEnv("TMUX", undefined);
+    vi.stubEnv("TMUX_TMPDIR", folder); // No server runs here.
+    bundled.mockReturnValue("/bundle/tmux");
+    expect(surroundingTmuxServer().executable).toBe(realpathSync(join(folder, "tmux")));
+    // Looking for the bundled one checks all its files.
+    expect(bundled).not.toHaveBeenCalled();
+    expect(tmuxServerToStart()).toMatchObject({
+      executable: "/bundle/tmux",
+      select: ["-L", "default"],
+    });
+    rmSync(join(folder, "tmux"));
+    expect(surroundingTmuxServer().executable).toBe("/bundle/tmux");
+  });
+
   it("is refused in the daemon, which has its own", () => {
     bindPlainTmux({ kind: "name", name: "own" });
     expect(() => surroundingTmuxServer()).toThrow(/its own tmux server/u);
+    expect(() => tmuxServerToStart()).toThrow(/its own tmux server/u);
     bindPlainTmux("unknown");
     expect(() => surroundingTmuxServer()).toThrow(/not known yet/u);
   });

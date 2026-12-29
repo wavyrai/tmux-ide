@@ -7,11 +7,12 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { createConnection, type AddressInfo, type Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn as spawnPty, type IPty } from "node-pty";
 import { DAEMON_WIRE_PROTOCOL_VERSION } from "@tmux-ide/contracts";
@@ -263,10 +264,12 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     expect(sessions()).toEqual([APP_HOST_SESSION]);
   });
 
-  it("makes no other call than before when the server answers", async () => {
+  /** From now on, what the tmux on the PATH is asked, for the calls of the command itself. */
+  function recordCalls() {
     const calls = join(root, "calls");
     const bin = join(root, "bin");
     mkdirSync(bin);
+    writeFileSync(calls, "");
     const real = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8", env });
     writeFileSync(
       join(bin, "tmux"),
@@ -274,21 +277,41 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
       { mode: 0o755 },
     );
     env.PATH = `${bin}:${env.PATH}`;
+    return () =>
+      readFileSync(calls, "utf8")
+        .split("\n")
+        .filter((line) => line.startsWith("-L default "))
+        .map((line) => line.split(" ")[2]);
+  }
+
+  it("makes no other call than before when the server answers", async () => {
+    const calls = recordCalls();
     await opensAndLeaves(launch());
-    const made = readFileSync(calls, "utf8")
-      .split("\n")
-      .filter((line) => line.startsWith("-L default "))
-      .map((line) => line.split(" ")[2]);
-    const setup = hostSetupArgvs().map(([command]) => command);
-    expect(made).toEqual([
+    expect(calls()).toEqual([
       "has-session",
       "new-session",
-      ...setup,
+      ...hostSetupArgvs().map(([command]) => command),
       "list-keys",
       "bind-key",
       "attach-session",
     ]);
   });
+
+  const ours = process.env.TMUX_IDE_LIVE_TMUX ? dirname(process.env.TMUX_IDE_LIVE_TMUX) : "";
+  it.skipIf(!existsSync(join(ours, "manifest.json")))(
+    "starts a new server with the tmux that comes with tmux-ide, not the one on the PATH",
+    async () => {
+      const installed = join(root, "installed");
+      const bundles = join(installed, "packages/daemon/dist/native/tmux");
+      mkdirSync(bundles, { recursive: true });
+      symlinkSync(ours, join(bundles, `${process.platform}-${process.arch}`));
+      env.TMUX_IDE_CLI = join(installed, "cli.js");
+      const calls = recordCalls();
+      tmux("kill-server");
+      await opensAndLeaves(launch());
+      expect(calls()).toEqual(["has-session"]);
+    },
+  );
 
   it("reaches the server it runs in, and only outside of one the default server", async () => {
     const socket = join(root, "second");

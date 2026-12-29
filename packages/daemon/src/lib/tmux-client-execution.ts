@@ -112,6 +112,12 @@ export interface OrdinaryTmuxClientOptions {
   readonly serverRunning?: (socket: string) => boolean;
   /** The validated bundled executable, or null. */
   readonly bundled?: () => string | null;
+  /**
+   * The client goes to a server that runs, or first asks whether one does. The
+   * tmux on the PATH then does, as it is: choosing one that may start a server
+   * checks every file of the bundled tmux, which takes about 120 ms.
+   */
+  readonly startsNoServer?: boolean;
 }
 
 /**
@@ -136,7 +142,7 @@ export function resolveOrdinaryTmuxClient(
         fileURLToPath(import.meta.url),
       ]));
   const configured = environment.TMUX_IDE_TMUX_BIN;
-  if (!configured) {
+  if (!configured && !options.startsNoServer) {
     const socket = ordinaryTargetSocket(environment);
     if (socket !== null) {
       let starter: string | null = null;
@@ -180,6 +186,7 @@ export function resolveOrdinaryTmuxClient(
       /* Try the next ordinary PATH candidate. */
     }
   }
+  if (executable && options.startsNoServer) return { executable, environment };
   if (!executable && !configured) executable = bundled() ?? undefined;
   if (!executable) throw new Error("tmux_executable_unavailable");
   return { executable, environment: withBundledTmuxResources(executable, environment) };
@@ -191,8 +198,14 @@ export function resolveOrdinaryTmuxClient(
  * server that tmux picks itself: the one of $TMUX, else the default one.
  *
  * Not for the daemon: that has its own server, and may never pick one here.
+ * And not to start a server with; see {@link tmuxServerToStart}.
  */
-export function surroundingTmuxServer(): TmuxServer {
+export const surroundingTmuxServer = (): TmuxServer => serverAround({ startsNoServer: true });
+
+/** The same server, once it is known not to run: with the tmux that may start it. */
+export const tmuxServerToStart = (): TmuxServer => serverAround({});
+
+function serverAround(options: OrdinaryTmuxClientOptions): TmuxServer {
   if (plainTmuxTarget() !== null)
     throw new Error("The daemon uses its own tmux server, not the one around it");
   const environment = process.env;
@@ -206,7 +219,7 @@ export function surroundingTmuxServer(): TmuxServer {
   const socket = environment.TMUX?.split(",", 1)[0];
   try {
     return {
-      ...resolveOrdinaryTmuxClient(environment),
+      ...resolveOrdinaryTmuxClient(environment, undefined, options),
       select: socket ? ["-S", socket] : ["-L", "default"],
     };
   } catch (error) {

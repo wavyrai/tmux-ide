@@ -2064,7 +2064,7 @@ function resolveOrdinaryTmuxClient(environment, cwd, options = {}) {
     fileURLToPath2(import.meta.url)
   ]));
   const configured = environment.TMUX_IDE_TMUX_BIN;
-  if (!configured) {
+  if (!configured && !options.startsNoServer) {
     const socket = ordinaryTargetSocket(environment);
     if (socket !== null) {
       let starter = null;
@@ -2102,11 +2102,12 @@ function resolveOrdinaryTmuxClient(environment, cwd, options = {}) {
     } catch {
     }
   }
+  if (executable && options.startsNoServer) return { executable, environment };
   if (!executable && !configured) executable = bundled() ?? void 0;
   if (!executable) throw new Error("tmux_executable_unavailable");
   return { executable, environment: withBundledTmuxResources(executable, environment) };
 }
-function surroundingTmuxServer() {
+function serverAround(options) {
   if (plainTmuxTarget() !== null)
     throw new Error("The daemon uses its own tmux server, not the one around it");
   const environment = process.env;
@@ -2119,7 +2120,7 @@ function surroundingTmuxServer() {
   const socket = environment.TMUX?.split(",", 1)[0];
   try {
     return {
-      ...resolveOrdinaryTmuxClient(environment),
+      ...resolveOrdinaryTmuxClient(environment, void 0, options),
       select: socket ? ["-S", socket] : ["-L", "default"]
     };
   } catch (error) {
@@ -2130,7 +2131,7 @@ function surroundingTmuxServer() {
     );
   }
 }
-var SAFE_TERMINAL_VALUE, SAFE_LOCALE_VALUE, answering;
+var SAFE_TERMINAL_VALUE, SAFE_LOCALE_VALUE, answering, surroundingTmuxServer, tmuxServerToStart;
 var init_tmux_client_execution = __esm({
   "packages/daemon/src/lib/tmux-client-execution.ts"() {
     "use strict";
@@ -2140,6 +2141,8 @@ var init_tmux_client_execution = __esm({
     SAFE_TERMINAL_VALUE = /^(?:xterm|screen|tmux|rxvt|vt100|ansi)[A-Za-z0-9+._-]{0,58}$/u;
     SAFE_LOCALE_VALUE = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$/u;
     answering = /* @__PURE__ */ new Set();
+    surroundingTmuxServer = () => serverAround({ startsNoServer: true });
+    tmuxServerToStart = () => serverAround({});
   }
 });
 
@@ -127968,9 +127971,10 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
       { code: "USAGE", exitCode: 1 }
     );
   }
-  const server = surroundingTmuxServer();
+  let server = surroundingTmuxServer();
   const host = askTmux(server, hostExistsArgv());
   if (host.answer === "unknown") throw host.error;
+  if (host.answer === "no-server") server = tmuxServerToStart();
   if (host.answer !== "output") {
     const cwd = launch2.mode === "bun" ? resolve47(__dirname4, "..") : ensureCompiledTuiRuntimeDir();
     const commandLine2 = hostedCommandLine(

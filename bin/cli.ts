@@ -21,6 +21,7 @@ import {
 import {
   resolveOrdinaryTmuxClient,
   surroundingTmuxServer,
+  tmuxServerToStart,
 } from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
@@ -582,11 +583,12 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
     );
   }
 
-  const server = surroundingTmuxServer();
+  let server = surroundingTmuxServer();
   const host = askTmux(server, hostExistsArgv());
   // Only "not there" may start one. After a timeout the host can still run, and
   // a new server would cut off the sessions of one that is only paused.
   if (host.answer === "unknown") throw host.error;
+  if (host.answer === "no-server") server = tmuxServerToStart();
   if (host.answer !== "output") {
     // Same cwd rule as execBunWidget: bun needs the repo root (bunfig preload),
     // the compiled binary must NOT run from it. The app's real env travels on
