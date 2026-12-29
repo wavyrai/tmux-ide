@@ -4,7 +4,8 @@ use std::{
     process::{Child, Command, Stdio},
     thread,
 };
-/// How the tool ends when it doesn't take the command or its arguments.
+/// How the tool ends when it refuses its arguments. An unknown command ends
+/// with 1, and an unknown option is ignored.
 const USAGE: i32 = 2;
 struct Owned(Child);
 impl Drop for Owned {

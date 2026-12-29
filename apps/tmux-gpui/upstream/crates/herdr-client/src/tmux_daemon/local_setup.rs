@@ -41,8 +41,8 @@ pub enum LocalSetupError {
     Stopped,
     #[error("local setup process failed")]
     Process,
-    /// The tool gave another answer than this app knows, or doesn't know the
-    /// command.
+    /// The tool gave another answer than this app knows, or refused the
+    /// arguments.
     #[error("local setup response is invalid")]
     Response,
     #[error("local setup IO failed")]

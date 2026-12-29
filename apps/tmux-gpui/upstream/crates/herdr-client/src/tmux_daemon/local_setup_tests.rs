@@ -259,14 +259,14 @@ fn a_later_tool_may_say_more_but_not_something_else() {
     }
 }
 #[test]
-fn a_tool_that_does_not_know_the_command_is_told_from_one_that_fails() {
-    for (code, unknown) in [(2, true), (1, false), (3, false)] {
+fn a_tool_that_refuses_the_arguments_is_told_from_one_that_fails() {
+    for (code, refused) in [(2, true), (1, false), (3, false)] {
         let fixture = Fixture::new();
         let node = fixture.installation().node;
         fs::write(node, format!("#!/bin/sh\nexit {code}\n")).unwrap();
         match fixture.installation().run(&AtomicBool::new(false)) {
-            Err(LocalSetupError::Response) => assert!(unknown, "{code}"),
-            Err(LocalSetupError::Process) => assert!(!unknown, "{code}"),
+            Err(LocalSetupError::Response) => assert!(refused, "{code}"),
+            Err(LocalSetupError::Process) => assert!(!refused, "{code}"),
             other => panic!("{code}: {other:?}"),
         }
     }
