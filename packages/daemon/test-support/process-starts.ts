@@ -12,9 +12,9 @@ export interface ProcessStart {
 }
 
 const CHILD_PROCESS = /^(?:node:)?child_process$/u;
-const PTY = /^(?:node-pty|@lydell\/node-pty|bun-pty)$/u;
+const OTHER_MODULE = /^(?:node-pty|@lydell\/node-pty|bun-pty|bun)$/u;
 const SHELL = /^(?:.*\/)?(?:env|sh|bash|zsh|fish|dash)$/u;
-const TMUX = /(?:^|[\s/;&|(])tmux(?=$|[\s;&|)])/u;
+const TMUX = /(?:^|[\s/;&|("'`])tmux(?=$|[\s;&|)"'`])/u;
 
 const short = (node: ts.Node, tree: ts.SourceFile): string => {
   const text = node.getText(tree).replace(/\s+/gu, " ");
@@ -43,6 +43,11 @@ function around(node: ts.Node, tree: ts.SourceFile): string {
   return "(top)";
 }
 
+/** A list of arguments with tmux itself among them. */
+const namesTmux = (node: ts.Expression): boolean =>
+  ts.isArrayLiteralExpression(node) &&
+  node.elements.some((item) => ts.isStringLiteralLike(item) && /^(?:.*\/)?tmux$/u.test(item.text));
+
 /** What the program argument says: another program by name, tmux, or neither. */
 function programOf(node: ts.Expression | undefined): ProcessStart["program"] | "other" {
   if (!node) return "open";
@@ -59,10 +64,13 @@ function programOf(node: ts.Expression | undefined): ProcessStart["program"] | "
  * name. It follows the functions of `node:child_process`, `node-pty` and
  * `Bun.spawn`, also under another name or through `promisify`, and it counts a
  * function that is handed on as a value, because someone else then calls it.
- * Not seen: a start inside generated text, such as a hook or a `run-shell` line.
+ *
+ * Not seen: a start inside generated text, such as a hook or a `run-shell` line,
+ * `Bun.$`, `import().then(…)`, `process.getBuiltinModule`, and a call of a
+ * function that starts any program it is given.
  */
 export function processStarts(file: string, source: string): ProcessStart[] {
-  if (!/child_process|node-pty|bun-pty|Bun\b/u.test(source)) return []; // Skip the parse.
+  if (!/child_process|node-pty|bun-pty|\bBun\b|["']bun["']/u.test(source)) return []; // Skip the parse.
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const starters = new Set<string>();
   const modules = new Set<string>();
@@ -81,16 +89,20 @@ export function processStarts(file: string, source: string): ProcessStart[] {
       loads &&
       name &&
       ts.isStringLiteralLike(name) &&
-      (CHILD_PROCESS.test(name.text) || PTY.test(name.text)),
+      (CHILD_PROCESS.test(name.text) || OTHER_MODULE.test(name.text)),
     );
   };
   const STARTS = /^(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)$/u;
   const isStarter = (node: ts.Node): boolean =>
     ts.isIdentifier(node)
       ? starters.has(node.text)
-      : ts.isPropertyAccessExpression(node) &&
-        STARTS.test(node.name.text) &&
-        moduleOf(node.expression);
+      : ts.isPropertyAccessExpression(node)
+        ? STARTS.test(node.name.text) && moduleOf(node.expression)
+        : // Which function `module[name]` is, only the text in the brackets can say.
+          ts.isElementAccessExpression(node) &&
+          moduleOf(node.expression) &&
+          (!ts.isStringLiteralLike(node.argumentExpression) ||
+            STARTS.test(node.argumentExpression.text));
   const promisified = (node: ts.Expression | undefined): boolean =>
     Boolean(
       node &&
@@ -105,7 +117,7 @@ export function processStarts(file: string, source: string): ProcessStart[] {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const from = node.moduleSpecifier.text;
       const clause = node.importClause;
-      if (clause && !clause.isTypeOnly && (CHILD_PROCESS.test(from) || PTY.test(from))) {
+      if (clause && !clause.isTypeOnly && (CHILD_PROCESS.test(from) || OTHER_MODULE.test(from))) {
         if (clause.name) modules.add(clause.name.text);
         const bindings = clause.namedBindings;
         if (bindings && ts.isNamespaceImport(bindings)) modules.add(bindings.name.text);
@@ -132,13 +144,23 @@ export function processStarts(file: string, source: string): ProcessStart[] {
   };
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return;
+    if (ts.isExportDeclaration(node)) {
+      const from = node.moduleSpecifier;
+      if (!node.isTypeOnly && from && ts.isStringLiteral(from))
+        if (CHILD_PROCESS.test(from.text) || OTHER_MODULE.test(from.text))
+          report(node, "open", `hands on ${from.text}`);
+      return;
+    }
     if (ts.isVariableDeclaration(node) && promisified(node.initializer)) return;
     if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name)) {
       if (node.initializer) visit(node.initializer);
+      for (const { initializer } of node.name.elements) if (initializer) visit(initializer);
       return;
     }
     if (ts.isCallExpression(node) && isStarter(node.expression)) {
-      const program = programOf(node.arguments[0]);
+      const named = programOf(node.arguments[0]);
+      // Such as `nice` or `script` with tmux as an argument.
+      const program = named === "other" && node.arguments.some(namesTmux) ? "tmux" : named;
       const called = node.expression.getText(tree);
       if (program !== "other")
         report(

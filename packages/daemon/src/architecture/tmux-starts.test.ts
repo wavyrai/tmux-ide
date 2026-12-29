@@ -19,62 +19,110 @@ const LIST = fileURLToPath(new URL("./tmux-starts.txt", import.meta.url));
 
 /**
  * Starts whose text doesn't name the program, and that never run tmux. An entry
- * says what they run. If one can run tmux, it belongs in tmux-starts.txt.
+ * stands for one start and says what it runs. If one can run tmux, it belongs in
+ * tmux-starts.txt. Never give these functions tmux to run: that isn't seen here.
  */
-const OTHER_PROGRAMS: Readonly<Record<string, string>> = {
-  "bin/cli.ts: execBunWidget, execFileSync launch.bin": "A screen of our own.",
-  "packages/daemon/src/chat/agent-process.ts: constructor, spawn launch.command": "An agent.",
-  "packages/daemon/src/chat/claude-agent-command.ts: probeClaudeAgent, spawn launch.command":
+const OTHER_PROGRAMS: readonly (readonly [start: string, runs: string])[] = [
+  ["bin/cli.ts: execBunWidget, execFileSync launch.bin", "A screen of our own."],
+  ["bin/cli.ts: execBunWidget, execFileSync launch.bin", "A screen of our own."],
+  ["packages/daemon/src/chat/agent-process.ts: constructor, spawn launch.command", "An agent."],
+  [
+    "packages/daemon/src/chat/claude-agent-command.ts: probeClaudeAgent, spawn launch.command",
     "An agent.",
-  "packages/daemon/src/chat/claude-agent-command.ts: runInstall, spawn command!": "npm.",
-  "packages/daemon/src/chat/claude-agent-command.ts: runVersion, execFile path":
+  ],
+  ["packages/daemon/src/chat/claude-agent-command.ts: runInstall, spawn command!", "npm."],
+  [
+    "packages/daemon/src/chat/claude-agent-command.ts: runVersion, execFile path",
     "An agent, for its version.",
-  "packages/daemon/src/chat/claude-login.ts: probeOnce, spawn command":
+  ],
+  [
+    "packages/daemon/src/chat/claude-login.ts: probeOnce, spawn command",
     "An agent, for its login state.",
-  "packages/daemon/src/doctor.ts: tunnelCli, execSync cmd": "A tunnel program, for its version.",
-  "packages/daemon/src/launch.ts: runBeforeHook, execSync command":
+  ],
+  ["packages/daemon/src/doctor.ts: tunnelCli, execSync cmd", "A tunnel program, for its version."],
+  [
+    "packages/daemon/src/launch.ts: runBeforeHook, execSync command",
     "The project's own `before` line. It is the user's.",
-  "packages/daemon/src/lib/canonical-daemon-bootstrap.ts: spawnOwner, spawn process.execPath":
+  ],
+  [
+    "packages/daemon/src/lib/canonical-daemon-bootstrap.ts: spawnOwner, spawn process.execPath",
     "Node, with our daemon.",
-  "packages/daemon/src/lib/daemon-service-manager.ts: runCommand, execFile file":
+  ],
+  [
+    "packages/daemon/src/lib/daemon-service-manager.ts: runCommand, execFile file",
     "launchctl or systemctl.",
-  "packages/daemon/src/lib/development-app.ts: launchDevelopmentApp, spawn admittedLaunch.bin":
+  ],
+  [
+    "packages/daemon/src/lib/development-app.ts: launchDevelopmentApp, spawn admittedLaunch.bin",
     "A screen of our own.",
-  "packages/daemon/src/lib/development-build-manager.ts: command, execute executable":
+  ],
+  [
+    "packages/daemon/src/lib/development-build-manager.ts: command, execute executable",
     "git, node, bun, pnpm and what they build.",
-  "packages/daemon/src/lib/development-lifecycle.ts: startDevelopmentInstanceUnderLock, spawn launch.executable":
+  ],
+  [
+    "packages/daemon/src/lib/development-lifecycle.ts: startDevelopmentInstanceUnderLock, spawn launch.executable",
     "Node, with our daemon.",
-  "packages/daemon/src/lib/development-ssh.ts: developmentSshHandshake, hands on execFile":
+  ],
+  [
+    "packages/daemon/src/lib/development-ssh.ts: developmentSshHandshake, hands on execFile",
     "Node, with our command line.",
-  "packages/daemon/src/lib/managed-installer-update.ts: runManagedInstallerUpdate, hands on execFileSync":
+  ],
+  [
+    "packages/daemon/src/lib/managed-installer-update.ts: runManagedInstallerUpdate, hands on execFileSync",
     "The installer.",
-  "packages/daemon/src/lib/project-init-runner.ts: runInit, hands on spawn":
+  ],
+  [
+    "packages/daemon/src/lib/project-init-runner.ts: runInit, hands on spawn",
     "Our command line, for `init`.",
-  "packages/daemon/src/lib/project-start.ts: runProgram, spawn program.file":
+  ],
+  [
+    "packages/daemon/src/lib/project-start.ts: runProgram, spawn program.file",
     "Our command line, for a project.",
-  "packages/daemon/src/lib/remote-daemon-lifecycle.ts: startInstalledRemoteDaemon, hands on spawn":
+  ],
+  [
+    "packages/daemon/src/lib/remote-daemon-lifecycle.ts: startInstalledRemoteDaemon, hands on spawn",
     "ssh.",
-  "packages/daemon/src/lib/update.ts: runUpdate, execFileSync executable":
+  ],
+  [
+    "packages/daemon/src/lib/update.ts: runUpdate, execFileSync executable",
     "npm, pnpm, bun or the installer.",
-  "packages/daemon/src/lib/update.ts: runUpdate, hands on execFileSync":
+  ],
+  [
+    "packages/daemon/src/lib/update.ts: runUpdate, hands on execFileSync",
     "npm, pnpm, bun or the installer.",
-  "packages/daemon/src/plugins/plugin-exec.ts: runPluginExec, hands on nodeSpawn":
+  ],
+  [
+    "packages/daemon/src/plugins/plugin-exec.ts: runPluginExec, hands on nodeSpawn",
     "A plugin's command. It is the plugin's.",
-  "packages/daemon/src/plugins/supervisor.ts: #spawn, spawn command":
+  ],
+  [
+    "packages/daemon/src/plugins/supervisor.ts: #spawn, spawn command",
     "Node or our command line, with the plugin host.",
-  "packages/daemon/src/plugins/worktree-calls.ts: cliRunner, spawn file!":
+  ],
+  [
+    "packages/daemon/src/plugins/worktree-calls.ts: cliRunner, spawn file!",
     "Our command line, for worktrees.",
-  "packages/daemon/src/tmux-upgrade/io.ts: startWorker, spawn process.execPath":
+  ],
+  [
+    "packages/daemon/src/tmux-upgrade/io.ts: startWorker, spawn process.execPath",
     "Node, with our command line.",
-  "packages/daemon/src/tui/chrome/notify.ts: playPingSound, spawn argv[0]!": "A sound player.",
-  "packages/daemon/src/tui/chrome/notify.ts: sendSystemNotification, execFileSync cmd":
+  ],
+  ["packages/daemon/src/tui/chrome/notify.ts: playPingSound, spawn argv[0]!", "A sound player."],
+  [
+    "packages/daemon/src/tui/chrome/notify.ts: sendSystemNotification, execFileSync cmd",
     "A notification program.",
-  "packages/daemon/src/tui/mirror/runtime/host-local-tmux-adapter.ts: writeMacClipboard, hands on execFile":
+  ],
+  [
+    "packages/daemon/src/tui/mirror/runtime/host-local-tmux-adapter.ts: writeMacClipboard, hands on execFile",
     "pbcopy.",
-  "packages/daemon/src/tui/mirror/runtime/terminal-link-opener.ts: openTerminalLink, spawn command":
+  ],
+  [
+    "packages/daemon/src/tui/mirror/runtime/terminal-link-opener.ts: openTerminalLink, spawn command",
     "open or xdg-open.",
-  "packages/tmux-bridge/src/runner.ts: _spawner, hands on spawn": "tsx, for the session monitor.",
-};
+  ],
+  ["packages/tmux-bridge/src/runner.ts: _spawner, hands on spawn", "tsx, for the session monitor."],
+];
 
 function productFiles(): string[] {
   const packages = readdirSync(join(REPO, "packages"))
@@ -96,18 +144,26 @@ describe("programs that the product starts", () => {
     const starts = productFiles().flatMap((file) =>
       processStarts(file, readFileSync(join(REPO, file), "utf8")),
     );
+    const others = OTHER_PROGRAMS.map(([line]) => line);
     const isOther = ({ line, program }: (typeof starts)[number]) =>
-      program === "open" && Object.hasOwn(OTHER_PROGRAMS, line);
-    const problems = startListProblems(
-      readFileSync(LIST, "utf8").split("\n").filter(Boolean),
-      starts.filter((start) => !isOther(start)).map(({ line }) => line),
-      "If this starts tmux, use a function that is there already, such as runTmux with the server's " +
-        "runner. If it never does, add it to OTHER_PROGRAMS with what it starts. Only a moved or " +
-        "renamed function may change its line in the list.",
-    );
-    const seen = new Set(starts.map(({ line }) => line));
-    for (const line of Object.keys(OTHER_PROGRAMS))
-      if (!seen.has(line)) problems.push(`Gone, so delete it from OTHER_PROGRAMS: ${line}`);
+      program === "open" && others.includes(line);
+    const lines = (other: boolean) =>
+      starts.filter((start) => isOther(start) === other).map(({ line }) => line);
+    const problems = [
+      ...startListProblems(
+        readFileSync(LIST, "utf8").split("\n").filter(Boolean),
+        lines(false),
+        "If this starts tmux, use a function that is there already, such as runTmux with the server's " +
+          "runner. If it never does, add it to OTHER_PROGRAMS with what it starts. Only a moved or " +
+          "renamed function may change its line in the list.",
+      ),
+      ...startListProblems(
+        others,
+        lines(true),
+        "One more start than OTHER_PROGRAMS has for this function. If it never starts tmux, add it " +
+          "there once more; if it does, use a function that is there already.",
+      ),
+    ];
     expect(problems.join("\n")).toBe("");
   });
 });
@@ -167,6 +223,36 @@ describe("the check itself", () => {
       'f, pty.spawn "tmux"',
     ],
     ["Bun", `function f() { Bun.spawnSync(["tmux", "ls"]); }`, 'f, Bun.spawnSync ["tmux", "ls"]'],
+    [
+      "a name in brackets",
+      `import * as cp from "node:child_process";\nfunction f() { cp["spawn"]("tmux"); }`,
+      'f, cp["spawn"] "tmux"',
+    ],
+    [
+      "a function of Bun by import",
+      `import { spawn } from "bun";\nfunction f() { spawn(["tmux"]); }`,
+      'f, spawn ["tmux"]',
+    ],
+    [
+      "quotes in a shell line",
+      `${IMPORT}function f() { execSync("'tmux' ls"); }`,
+      `f, execSync "'tmux' ls"`,
+    ],
+    [
+      "tmux behind another program",
+      `${IMPORT}function f() { spawn("nice", ["tmux", "ls"]); }`,
+      'f, spawn "nice"',
+    ],
+    [
+      "a re-export",
+      `export { spawn } from "node:child_process";`,
+      "(top), hands on node:child_process",
+    ],
+    [
+      "a default in a pattern",
+      `${IMPORT}function f(o) { const { run = execFile } = o; }`,
+      "f, hands on execFile",
+    ],
     [
       "a default for a caller",
       `${IMPORT}function f(run = execFileSync) {}`,
