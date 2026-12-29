@@ -418,6 +418,27 @@ describe("handlePtyWebSocket", () => {
     await waitFor(() => bridge?.running === false, "PTY SIGTERM exit");
   });
 
+  it("stops a terminal whose name an earlier terminal had, when that one's exit comes late", async () => {
+    const registry = new PtyBridgeRegistry();
+    const earlier = new FakeBridge();
+    const later = new FakeBridge();
+    const first = registry.acquire("tab-1", () => earlier, { idleMs: 0 });
+    registry.delete("tab-1");
+    const second = registry.acquire("tab-1", () => later, { idleMs: 0 });
+    later.spawn(80, 24);
+
+    earlier.emit("exit", { code: 0, signal: 15 });
+    expect(registry.peek("tab-1")).toBe(later);
+    // Nor does the earlier terminal's client count as the later one's.
+    first.release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(later.killed).toEqual([]);
+
+    second.release();
+    await waitFor(() => later.killed.length > 0, "SIGTERM to the later terminal");
+    expect(later.killed).toEqual(["SIGTERM"]);
+  });
+
   it("reconnects within the idle window, replays buffered output, and continues live output", async () => {
     const registry = new PtyBridgeRegistry();
     const bridge = new FakeBridge();

@@ -91974,12 +91974,14 @@ var init_ws_route = __esm({
         let entry = this.entries.get(id2);
         const reused = !!entry && entry.bridge.running !== false;
         if (!entry || entry.bridge.running === false) {
-          entry = { bridge: createBridge(id2), clients: 0, idleTimer: null };
-          this.entries.set(id2, entry);
-          entry.bridge.on("exit", () => {
-            this.entries.delete(id2);
+          const created = { bridge: createBridge(id2), clients: 0, idleTimer: null };
+          entry = created;
+          this.entries.set(id2, created);
+          created.bridge.on("exit", () => {
+            if (this.entries.get(id2) === created) this.entries.delete(id2);
           });
         }
+        const held = entry;
         if (entry.idleTimer) {
           clearTimeout(entry.idleTimer);
           entry.idleTimer = null;
@@ -91990,13 +91992,13 @@ var init_ws_route = __esm({
           if (released) return;
           released = true;
           const current = this.entries.get(id2);
-          if (!current) return;
+          if (current !== held) return;
           current.clients = Math.max(0, current.clients - 1);
           if (current.clients > 0 || current.bridge.running === false) return;
           const idleMs = bridgeIdleMs(options);
           current.idleTimer = setTimeout(() => {
             const latest = this.entries.get(id2);
-            if (!latest || latest.clients > 0) return;
+            if (latest !== held || latest.clients > 0) return;
             latest.bridge.kill("SIGTERM");
             this.entries.delete(id2);
           }, idleMs);
