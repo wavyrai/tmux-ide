@@ -89,6 +89,7 @@ import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
 import type { DeviceAccess, DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { refuseUpgrade, refuseWebSocket } from "../server/refuse-upgrade.ts";
 import {
   admitDeviceUpgrades,
   answerUnclaimedUpgrades,
@@ -535,14 +536,6 @@ export function decideLegacyUpgrade(
     : "credential-required";
 }
 
-function rejectUpgradeForbidden(socket: Socket): void {
-  try {
-    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-  } catch {
-    socket.destroy();
-  }
-}
-
 function rejectUpgradeWithPolicy(
   wss: WebSocketServer,
   req: import("node:http").IncomingMessage,
@@ -550,7 +543,7 @@ function rejectUpgradeWithPolicy(
   head: Buffer,
 ): void {
   wss.handleUpgrade(req, socket, head, (ws) => {
-    ws.close(1008, "Daemon credential required");
+    refuseWebSocket(ws, 1008, "Daemon credential required");
   });
 }
 
@@ -607,7 +600,7 @@ export function attachWebSockets(
   ): boolean => {
     const decision = decideLegacyUpgrade(req, opts);
     if (decision === "forbidden") {
-      rejectUpgradeForbidden(socket);
+      refuseUpgrade(socket, 403);
       return false;
     }
     if (decision === "credential-required" && !device) {

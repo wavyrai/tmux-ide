@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import type { Socket } from "node:net";
 import { WebSocketServer } from "ws";
 import type { DeviceGrant } from "../command-center/device-access.ts";
+import { refuseUpgrade } from "./refuse-upgrade.ts";
 import { onUpgrade } from "./upgrade-routes.ts";
 import { TERMINAL_ATTACHMENT_MAX_INPUT_WIRE_BYTES } from "@tmux-ide/contracts/terminal-attachment-stream";
 import {
@@ -30,22 +31,6 @@ function rawHeaderValues(
     }
   }
   return values;
-}
-
-function rejectUpgrade(socket: Socket, status: number): void {
-  const phrase =
-    status === 403
-      ? "Forbidden"
-      : status === 404
-        ? "Not Found"
-        : status === 426
-          ? "Upgrade Required"
-          : "Service Unavailable";
-  try {
-    socket.end(`HTTP/1.1 ${status} ${phrase}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-  } catch {
-    socket.destroy();
-  }
 }
 
 export interface TerminalAttachmentWebSocketBoundary {
@@ -94,27 +79,27 @@ export function attachTerminalAttachmentWebSocket(
     const rawPath = request.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
     if (pathname !== TERMINAL_ATTACHMENT_REDEEM_PATH) {
-      rejectUpgrade(socket, 404);
+      refuseUpgrade(socket, 404);
       return;
     }
     const originHeaders = rawHeaderValues(request, "origin");
     if (originHeaders.length !== 1) {
-      rejectUpgrade(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const protocolHeaders = rawHeaderValues(request, "sec-websocket-protocol");
     if (protocolHeaders.length !== 1) {
-      rejectUpgrade(socket, 426);
+      refuseUpgrade(socket, 426);
       return;
     }
     const hostClientHeaders = rawHeaderValues(request, "x-tmux-ide-host-client-id");
     if (hostClientHeaders.length > 1) {
-      rejectUpgrade(socket, 403);
+      refuseUpgrade(socket, 403);
       return;
     }
     const authority = coordinator(true);
     if (!authority) {
-      rejectUpgrade(socket, 503);
+      refuseUpgrade(socket, 503);
       return;
     }
     const decision = authority.reserveUpgrade({
@@ -125,7 +110,7 @@ export function attachTerminalAttachmentWebSocket(
       ...(hostClientHeaders[0] ? { hostClientId: hostClientHeaders[0] } : {}),
     });
     if (!decision.accepted) {
-      rejectUpgrade(socket, decision.httpStatus);
+      refuseUpgrade(socket, decision.httpStatus);
       return;
     }
     const cancelUnbound = (): void => decision.admission.cancelBeforeBind();

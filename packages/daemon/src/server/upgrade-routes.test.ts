@@ -19,7 +19,11 @@ function setup() {
   const grant = devices.admit({ deviceId: "phone", rights: "read-only", credential: CREDENTIAL });
   admitDeviceUpgrades(server, devices);
   const ask = (url: string, headers: readonly (readonly [string, string])[] = []) => {
-    const socket = Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn() });
+    const socket = Object.assign(new EventEmitter(), {
+      end: vi.fn(),
+      resume: vi.fn(),
+      destroy: vi.fn(),
+    });
     server.emit(
       "upgrade",
       {
@@ -86,10 +90,10 @@ describe("onUpgrade", () => {
     answerUnclaimedUpgrades(server);
     // Also for routes that come and go after it.
     const stop = onUpgrade(server, "pty", (path) => path === "/pty", vi.fn());
-    onUnservedUpgrade(server, (path) => path === "/gone", "HTTP/1.1 410 Gone");
+    onUnservedUpgrade(server, (path) => path === "/gone", 410);
 
     expect(ask("/pty").end).not.toHaveBeenCalled();
-    expect(ask("/gone").end.mock.calls).toEqual([["HTTP/1.1 410 Gone"]]);
+    expect(ask("/gone").end.mock.calls).toEqual([[expect.stringContaining("410")]]);
     expect(ask("/none").end.mock.calls).toEqual([[expect.stringContaining("404")]]);
     expect(ask("/none", [AS_DEVICE]).end.mock.calls).toEqual([[expect.stringContaining("403")]]);
     stop();
@@ -100,7 +104,7 @@ describe("onUpgrade", () => {
   it("tells a listener added past it", () => {
     const { server } = setup();
     onUpgrade(server, "chat", () => true, vi.fn());
-    onUnservedUpgrade(server, () => false, "");
+    onUnservedUpgrade(server, () => false, 410);
     expect(undeclaredUpgradeListeners(server)).toBe(0);
     server.on("upgrade", () => undefined);
     expect(undeclaredUpgradeListeners(server)).toBe(1);

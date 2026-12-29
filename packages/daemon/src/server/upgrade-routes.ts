@@ -11,6 +11,7 @@ import {
   type DeviceAccess,
   type DeviceGrant,
 } from "../command-center/device-access.ts";
+import { refuseUpgrade } from "./refuse-upgrade.ts";
 
 const devicesByServer = new WeakMap<Server, DeviceAccess>();
 const declared = new WeakSet<object>();
@@ -40,10 +41,6 @@ function listen(
     all.delete(entry);
     server.off("upgrade", listener);
   };
-}
-
-function refuse(socket: Socket): void {
-  socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
 }
 
 /**
@@ -77,7 +74,7 @@ export function onUpgrade(
         !decisionAllows(SOCKET_ACCESS[route], device.rights) ||
         !clientIds.every((id) => deviceMayUseClientId(device, id))
       )
-        return refuse(socket);
+        return refuseUpgrade(socket, 403);
     }
     handle(request, socket, head, device);
   };
@@ -85,9 +82,9 @@ export function onUpgrade(
 }
 
 /** A listener that only refuses paths nobody serves, and so needs no decision. */
-export function onUnservedUpgrade(server: Server, unserved: Claims, answer: string): () => void {
+export function onUnservedUpgrade(server: Server, unserved: Claims, status: number): () => void {
   const listener = (request: IncomingMessage, socket: Socket): void => {
-    if (unserved(pathnameOf(request))) socket.end(answer);
+    if (unserved(pathnameOf(request))) refuseUpgrade(socket, status);
   };
   return listen(server, unserved, listener);
 }
@@ -101,8 +98,9 @@ export function answerUnclaimedUpgrades(server: Server): void {
     const pathname = pathnameOf(request);
     for (const claims of claimsByServer.get(server) ?? []) if (claims(pathname)) return;
     const { authorization } = request.headers;
-    if (devicesByServer.get(server)?.identify({ authorization, socket })) return refuse(socket);
-    socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    if (devicesByServer.get(server)?.identify({ authorization, socket }))
+      return refuseUpgrade(socket, 403);
+    refuseUpgrade(socket, 404);
   };
   declared.add(listener);
   server.on("upgrade", listener);
