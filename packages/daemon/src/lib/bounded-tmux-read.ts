@@ -1,4 +1,4 @@
-import { tmuxArguments } from "@tmux-ide/tmux-bridge";
+import { tmuxArguments } from "./tmux-command-line.ts";
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
 import { execFile } from "node:child_process";
 export const BOUNDED_TMUX_KILL_GRACE_MS = 250;
