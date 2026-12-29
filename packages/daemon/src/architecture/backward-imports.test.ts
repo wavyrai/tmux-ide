@@ -42,7 +42,8 @@ const SOURCE = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/u, "")
 const LIST = fileURLToPath(new URL("./backward-imports.txt", import.meta.url));
 
 describe("imports between the daemon's folders", () => {
-  it("go down, apart from the ones on the list", () => {
+  // It parses every file, and a busy CI machine can take several times longer.
+  it("go down, apart from the ones on the list", { timeout: 60_000 }, () => {
     const listed = readFileSync(LIST, "utf8").split("\n").filter(Boolean);
     const actual = backwardImports(folderImports(sourceFiles(SOURCE), readFrom(SOURCE)), FOLDERS);
     expect(listProblems(listed, actual).join("\n")).toBe("");

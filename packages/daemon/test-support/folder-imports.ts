@@ -66,8 +66,9 @@ function specifiers(file: string, source: string): string[] {
 
 /**
  * Every import that goes from one folder to another. Throws for one it can't
- * follow, so that it doesn't go unseen. Not seen: a `require` under another name
- * and a file that is only opened by its path or URL.
+ * follow, so that it doesn't go unseen. Not seen: a `require` under another name,
+ * `require.resolve()` on its own, `declare module "../a"`, a path into the built
+ * package, and a file that is only opened by its path or URL.
  */
 export function folderImports(
   files: readonly string[],
