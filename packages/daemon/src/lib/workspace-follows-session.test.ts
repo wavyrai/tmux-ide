@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createNativeTmuxServerCatalog } from "./tmux-server-owner.ts";
 import { readWorkspaceRegistrySessionInventory, WorkspaceRegistry } from "./workspace-registry.ts";
+import { ownSessionName } from "./workspace-session-names.ts";
 
 let dir = "";
 let registry: WorkspaceRegistry;
@@ -18,8 +19,14 @@ const answer = () =>
 const list = (run: () => string | Promise<string> = answer) =>
   createNativeTmuxServerCatalog(registry, async () => run())();
 const onDisk = () => JSON.parse(readFileSync(join(dir, "workspaces.json"), "utf8"));
+/** The session name of each workspace, or that its session ended and another has the name. */
 const workspaces = () =>
-  Object.fromEntries(registry.list().map(({ name, sessionName }) => [name, sessionName]));
+  Object.fromEntries(
+    registry.list().map((w) => {
+      const own = ownSessionName(w);
+      return [w.name, own === w.sessionName ? own : `ended: ${own}`];
+    }),
+  );
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "follows-session-"));
@@ -100,7 +107,7 @@ it.each([
   rename();
   await list();
   await list();
-  expect(workspaces()).toEqual({ work: "work (ended)", "work-2": "work" });
+  expect(workspaces()).toEqual({ work: "ended: work", "work-2": "work" });
   expect(onDisk().workspaces).toMatchObject([
     { sessionName: "work" },
     { sessionName: by === "in tmux" ? "work-2" : "work" },
@@ -113,7 +120,7 @@ it("does so when the session ended and the name went over between two lists", as
   await list();
   sessions = { 1: "work" };
   await list();
-  expect(workspaces()).toEqual({ work: "work (ended)", "work-2": "work" });
+  expect(workspaces()).toEqual({ work: "ended: work", "work-2": "work" });
 });
 
 it("finds a living session again that lost its name before the daemon knew", async () => {
@@ -167,7 +174,7 @@ it("gives an ended session's workspace its name back when that is free", async (
   // Another session with the name that the second one had is nobody's yet.
   sessions = { 1: "work", 2: "work-2" };
   await list();
-  expect(workspaces()).toMatchObject({ work: "work (ended)", "work-2": "work" });
+  expect(workspaces()).toMatchObject({ work: "ended: work", "work-2": "work" });
   expect(registry.list().filter((w) => w.sessionName === "work-2")).toHaveLength(1);
   sessions = { 1: "moved" };
   await list();
@@ -184,7 +191,7 @@ it("keeps a project that never had a session when another session gets its name"
   await list();
   sessions = { 0: "planned" };
   await list();
-  expect(workspaces()).toEqual({ work: "planned", planned: "planned (ended)" });
+  expect(workspaces()).toEqual({ work: "planned", planned: "ended: planned" });
 });
 
 it("does not let an old list move a workspace onto a newer one", async () => {
@@ -239,15 +246,15 @@ const nameWentOver = async (by: string) => {
   sessions = { 1: "work" };
   if (by === "daemon") registry.renameSession("work-2", "work");
   await list();
-  expect(workspaces()).toEqual({ work: "work (ended)", "work-2": "work" });
+  expect(workspaces()).toEqual({ work: "ended: work", "work-2": "work" });
 };
 
 it("lets the ended one stand aside again at the next start", async () => {
   await nameWentOver("daemon");
   expect(await start()).toMatchObject({ removed: [] });
-  expect(workspaces()).toEqual({ work: "work (ended)", "work-2": "work" });
+  expect(workspaces()).toEqual({ work: "ended: work", "work-2": "work" });
   await list();
-  expect(workspaces()).toEqual({ work: "work (ended)", "work-2": "work" });
+  expect(workspaces()).toEqual({ work: "ended: work", "work-2": "work" });
 });
 
 it("starts with the own names after a restart of the machine", async () => {
@@ -266,38 +273,10 @@ it("gives the name to one of them after a restart when the daemon renamed it", a
   await nameWentOver("daemon");
   registry = new WorkspaceRegistry({ dir });
   await registry.load(() => ({ status: "unavailable", detail: "" }));
-  expect(workspaces()).toEqual({ work: "work", "work-2": "work (ended)" });
+  expect(workspaces()).toEqual({ work: "work", "work-2": "ended: work" });
   sessions = { 7: "work" };
   expect(await start()).toMatchObject({ removed: [] });
-  expect(workspaces()).toEqual({ work: "work", "work-2": "work (ended)" });
-});
-
-it("leaves a session alone that is really called like a workspace that stands aside", async () => {
-  await nameWentOver("tmux");
-  sessions = { 1: "work", 2: "work (ended)" };
-  await list();
-  expect(workspaces()).toMatchObject({ work: "work (ended 2)", "work-2": "work" });
-  const real = registry.list().filter((w) => w.sessionName === "work (ended)");
-  expect(real.map((w) => registry.isVolatile(w.name))).toEqual([true]);
-  // The own workspace of that one ended too, and another gets the name.
-  sessions = { 1: "work (ended)" };
-  await list();
-  expect(workspaces()).toEqual({ work: "work", "work-2": "work (ended)" });
-});
-
-it("keeps the real name when the name goes over twice", async () => {
-  registry.add({ name: "x (ended)", projectDir: dir });
-  registry.add({ name: "y", projectDir: dir });
-  sessions = { 0: "work", 1: "x (ended)", 2: "y" };
-  await list();
-  sessions = { 0: "work", 2: "x (ended)" };
-  await list();
-  expect(workspaces()).toMatchObject({ "x (ended)": "x (ended) (ended)", y: "x (ended)" });
-  sessions = { 0: "x (ended) (ended)", 2: "x (ended)" };
-  await list();
-  sessions = { 0: "x (ended) (ended)", 2: "y" };
-  await list();
-  expect(workspaces()).toEqual({ work: "x (ended) (ended)", "x (ended)": "x (ended)", y: "y" });
+  expect(workspaces()).toEqual({ work: "work", "work-2": "ended: work" });
 });
 
 it("writes nothing for a command, also when a session ended", async () => {
@@ -353,19 +332,42 @@ it.each([
   expect(workspaces()).toEqual({});
 });
 
-it("heals two workspaces with one session at the next start, by the mark on it", async () => {
-  registry.add({ name: "work-2", sessionName: "work", projectDir: dir });
-  const file = join(dir, "workspaces.json");
-  const before = readFileSync(file, "utf8");
-  // Nothing says which one is right, or the plain name is: both keep it.
-  for (const mark of ["", "work", "gone"]) {
-    writeFileSync(file, before);
-    await start({ 0: mark });
-    expect(workspaces()).toEqual({ work: "work", "work-2": "work" });
-  }
-  writeFileSync(file, before);
-  expect(await start({ 0: "work-2" })).toMatchObject({ removed: [] });
-  expect(workspaces()).toEqual({ work: "work (ended)", "work-2": "work" });
+it("does not follow a mark to the session of another workspace", async () => {
+  sessions = { 0: "other" };
+  registry.add({ name: "other", projectDir: dir });
+  await list();
+  sessions = { 0: "later" };
+  await start({ 0: "work" });
+  expect(workspaces()).toEqual({ other: "later" });
+});
+
+it("forgets the session of a workspace that was removed", async () => {
+  await list();
+  registry.remove("work");
+  registry.add({ name: "work", projectDir: dir });
+  sessions = { 0: "later" };
+  await list();
+  expect(registry.get("work")?.sessionName).toBe("work");
+});
+
+it("stays as it was when a rename can't be saved", async () => {
+  await nameWentOver("tmux");
+  const before = registry.list();
+  // The file is written beside its place first.
+  const blocked = join(dir, "workspaces.json.tmp");
+  mkdirSync(blocked);
+  const heard: unknown[] = [];
+  registry.on("workspace.renamed", (w) => heard.push(w));
+  expect(() => registry.renameSession("work-2", "last")).toThrow();
+  expect(registry.list()).toEqual(before);
+  expect(heard).toEqual([]);
+  rmdirSync(blocked);
+  registry.add({ name: "saved", projectDir: dir });
+  expect(onDisk().workspaces).toMatchObject([
+    { name: "work", sessionName: "work" },
+    { name: "work-2", sessionName: "work-2" },
+    { name: "saved" },
+  ]);
 });
 
 it("keeps every workspace when the list of sessions can't be read", async () => {

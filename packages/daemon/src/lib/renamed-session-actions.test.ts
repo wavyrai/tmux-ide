@@ -42,25 +42,3 @@ it("does nothing when tmux doesn't say the names", async () => {
   await expect(act(CLOSE)).rejects.toMatchObject({ code: "busy" });
   expect(mutate).not.toHaveBeenCalled();
 });
-
-it("reads them before any action after a rename without an answer, until tmux answers", async () => {
-  const { read, mutate, act } = rig();
-  mutate.mockRejectedValueOnce(new WorkspaceMultiplexerError("mutation_unverified"));
-  await expect(act(RENAME)).rejects.toThrow();
-  read.mockClear();
-  read.mockRejectedValueOnce(new Error("timed out"));
-  await expect(act(ZOOM)).rejects.toMatchObject({ code: "workspace_unavailable" });
-  await act(ZOOM);
-  expect(read).toHaveBeenCalledTimes(2);
-  await act(ZOOM);
-  expect(read).toHaveBeenCalledTimes(2);
-});
-
-it("does not doubt the names after a rename that was refused", async () => {
-  const { read, mutate, act } = rig();
-  mutate.mockRejectedValueOnce(new WorkspaceMultiplexerError("mutation_failed"));
-  await expect(act(RENAME)).rejects.toThrow();
-  read.mockClear();
-  await act(ZOOM);
-  expect(read).not.toHaveBeenCalled();
-});

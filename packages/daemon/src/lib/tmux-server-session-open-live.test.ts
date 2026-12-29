@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createNativeTmuxServerOwner, type NativeTmuxServerOwner } from "./tmux-server-owner.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
-import { readWorkspaceRegistrySessionInventory, WorkspaceRegistry } from "./workspace-registry.ts";
+import { ownSessionName } from "./workspace-session-names.ts";
 import { createServerGenerationFencedTmuxAsyncRunner } from "./tmux-server-generation-runner.ts";
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => {
@@ -148,42 +148,13 @@ describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => 
       expect(await owner.openSession(id)).toEqual(opened);
       expect(owner.workspaceRegistry.get(opened.workspaceName)?.sessionName).toBe(first);
       // The ended one stays, as before, but not with this session.
-      expect(owner.workspaceRegistry.get(ended.workspaceName)?.sessionName).toBe(
-        `${first} (ended)`,
-      );
+      const { workspaceRegistry } = owner;
+      expect(workspaceRegistry.list().filter((w) => w.sessionName === first)).toHaveLength(1);
+      expect(ownSessionName(workspaceRegistry.get(ended.workspaceName)!)).toBe(first);
       run(["kill-session", "-t", `=${first}`]);
     },
     20000,
   );
-  it("opens a session again that an older version left with two workspaces, after a start", async () => {
-    run(["new-session", "-d", "-s", "twice-2", "exec sleep 300"]);
-    const { liveSessionId } = (await owner.catalog()).find((s) => s.sessionName === "twice-2")!;
-    // Opening it marks the session with its workspace.
-    const { workspaceName } = await owner.openSession(liveSessionId);
-    run(["rename-session", "-t", "=twice-2", "twice"]);
-    const dir = join(root, "twice");
-    const before = new WorkspaceRegistry({ dir });
-    before.add({ name: "twice", projectDir: root });
-    before.add({ name: workspaceName, sessionName: "twice", projectDir: root });
-    before.add({ name: "ordinary", projectDir: root });
-    const opener = (registry: WorkspaceRegistry) =>
-      createNativeTmuxSessionOpener({
-        generation: randomUUID(),
-        registry,
-        run: async (args) => run([...args]),
-        assertOpen: () => undefined,
-      });
-    await expect(opener(before).openSession(liveSessionId)).rejects.toThrow();
-    const after = new WorkspaceRegistry({ dir });
-    await after.load(() => readWorkspaceRegistrySessionInventory((args) => run([...args])));
-    expect(after.list().map((w) => [w.name, w.sessionName])).toEqual([
-      ["twice", "twice (ended)"],
-      [workspaceName, "twice"],
-      ["ordinary", "ordinary"],
-    ]);
-    expect(await opener(after).openSession(liveSessionId)).toMatchObject({ workspaceName });
-    run(["kill-session", "-t", "=twice"]);
-  }, 20000);
   it("refuses replacement between selection validation and the first stamping command", async () => {
     run(["new-session", "-d", "-s", "race", "exec sleep 300"]);
     const selected = (await owner.catalog()).find((s) => s.sessionName === "race")!;

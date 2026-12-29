@@ -27,8 +27,8 @@ import {
 import {
   arrangeWorkspaces,
   idsByName,
-  leftBehind,
   movesWhileAway,
+  ownSessionName,
   parseSessionInventory,
   SESSION_INVENTORY_FORMAT,
   type ListedSession,
@@ -151,11 +151,6 @@ export class WorkspaceRegistry {
   /** The last live session of a workspace by its name, also after it ended. */
   private readonly liveSessions = new Map<string, string>();
   /**
-   * The real session name of a workspace that stands aside: its session ended,
-   * and another one has the name now. `sessionName` is only a label then.
-   */
-  private aside = new Map<string, string>();
-  /**
    * The name on disk of a workspace whose session got another one outside the
    * daemon. That name holds for as long as the session lives; the project
    * starts again under its own.
@@ -186,7 +181,6 @@ export class WorkspaceRegistry {
   ): Promise<WorkspaceRegistryLoadResult> {
     const { workspaces: fromDisk, liveSessions: savedIds = {} } = this.readDisk();
     this.liveSessions.clear();
-    this.aside = new Map();
     this.ownNames.clear();
     this.workspaces = fromDisk;
     for (const [name, id] of Object.entries(savedIds)) this.liveSessions.set(name, id);
@@ -203,19 +197,16 @@ export class WorkspaceRegistry {
       // Absence of an authoritative inventory is not proof that a session
       // died. Preserve the durable rows byte-for-byte until the same tmux
       // authority can answer successfully.
-      this.arrange(new Map(), new Set(), new Map(), { starting: true });
+      this.arrange(new Map(), new Set(), new Map(), true);
       this.loaded = true;
       return { status: "preserved", reason: inventory.status };
     }
     const { listed = [] } = inventory;
     const live = new Set(inventory.sessions);
     const moves = movesWhileAway(fromDisk, this.liveSessions, listed);
-    const behind = leftBehind(fromDisk, this.liveSessions, listed);
     this.keepOwnNames(moves);
-    this.arrange(moves, new Set(moves.keys()), idsByName(listed), { starting: true, behind });
-    const removed = this.workspaces
-      .filter((w) => !live.has(this.aside.get(w.name) ?? w.sessionName))
-      .map((w) => w.name);
+    this.arrange(moves, new Set(moves.keys()), idsByName(listed), true);
+    const removed = this.workspaces.filter((w) => !live.has(ownSessionName(w))).map((w) => w.name);
     this.workspaces = this.workspaces.filter((w) => !removed.includes(w.name));
     for (const name of removed) this.forget(name);
     this.loaded = true;
@@ -298,14 +289,13 @@ export class WorkspaceRegistry {
     if (!existing) throw new WorkspaceNotFoundError(name);
     const ownName = this.ownNames.get(name);
     if (existing.sessionName === sessionName && ownName === undefined) return existing;
-    const { workspaces, aside } = this;
+    const { workspaces } = this;
     this.ownNames.delete(name);
     const publish = this.arrange(new Map([[name, sessionName]]), new Set([name]), new Map());
     try {
       this.writeDisk();
     } catch (error) {
       this.workspaces = workspaces;
-      this.aside = aside;
       if (ownName !== undefined) this.ownNames.set(name, ownName);
       throw error;
     }
@@ -318,15 +308,14 @@ export class WorkspaceRegistry {
     moves: ReadonlyMap<string, string>,
     arrived: ReadonlySet<string>,
     live: ReadonlyMap<string, string>,
-    start: { readonly starting?: boolean; readonly behind?: ReadonlySet<string> } = {},
+    starting = false,
   ): () => void {
     const previous = this.workspaces;
-    const { next, aside, discovered } = arrangeWorkspaces({
-      ...{ workspaces: previous, aside: this.aside, ids: this.liveSessions },
-      ...{ isVolatile: (name) => this.isVolatile(name), moves, arrived, live, ...start },
+    const { next, discovered } = arrangeWorkspaces({
+      ...{ workspaces: previous, ids: this.liveSessions, moves, arrived, live, starting },
+      isVolatile: (name) => this.isVolatile(name),
     });
     this.workspaces = next;
-    this.aside = aside;
     return () => {
       for (const w of discovered) this.forget(w.name);
       // Moved first: a session keeps a workspace all the time.
@@ -346,14 +335,13 @@ export class WorkspaceRegistry {
     }
   }
 
-  private nameOnDisk({ name, sessionName }: Workspace): string {
-    return this.ownNames.get(name) ?? this.aside.get(name) ?? sessionName;
+  private nameOnDisk(workspace: Workspace): string {
+    return this.ownNames.get(workspace.name) ?? ownSessionName(workspace);
   }
 
   private forget(name: string): void {
     this.volatileNames.delete(name);
     this.liveSessions.delete(name);
-    this.aside.delete(name);
     this.ownNames.delete(name);
   }
 

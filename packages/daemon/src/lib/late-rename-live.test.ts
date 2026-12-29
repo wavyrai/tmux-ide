@@ -100,11 +100,6 @@ describe.skipIf(!executable).sequential("a session with another name, live tmux"
 
   const RENAME = { verb: "workspace.rename", scope: "session", name: "later" };
   it.each([
-    [
-      "zoom",
-      { verb: "workspace.pane.zoom.toggle", semanticPaneId: "pane.a", desired: "zoomed" },
-      ["later", "other"],
-    ],
     ["second rename", { ...RENAME, name: "last" }, ["last", "other"]],
     ["close", { verb: "workspace.session.kill" }, ["other"]],
   ])("does a %s after a rename that tmux finished late", async (_, intent, left) => {
