@@ -712,6 +712,8 @@ it.skipIf(!ready)(
     expect(result.features).toBe("full");
     expect(result.missing).toEqual([]);
     expect(result.ran).toBe("");
+    // Nor does the trial touch the old server, whose shells leave no mark.
+    expect(result.calls).not.toContain(socket);
     expect(result.calls).toMatch(/ new-window /u);
     expect(result.calls).not.toMatch(/send-keys|adopted|updater|status|set-hook/u);
     expect(result.left).toEqual([]);
