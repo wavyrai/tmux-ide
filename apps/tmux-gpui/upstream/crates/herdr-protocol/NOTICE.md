@@ -36,3 +36,6 @@ The client discovery rules also adapt `src/server/socket_paths.rs`,
 `src/session.rs`, and `src/config/io.rs` from the same source/license.
 The native client's build mode does not implicitly select Herdr's dev session.
 
+tmux-ide later removed everything except the cell, frame, cursor, pane and image
+declarations in `src/wire.rs`. The files named above that are no longer here are
+in the git history.

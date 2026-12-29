@@ -22,7 +22,7 @@ Closing or detaching the GUI must leave the daemon and its terminals running.
 
 | Location | Responsibility |
 | --- | --- |
-| `crates/herdr-protocol` | Generation-1 wire types, framing, validation, and atomic surface patches |
+| `crates/herdr-protocol` | The cell, cursor, pane and image types the UI draws |
 | `crates/herdr-client` | Discovery, socket worker, session transitions, ordered commands, and client-local activity projection |
 | `crates/tmux-ide-gpui` | Native UI, connection bridge, presentation state, semantic input, geometry, and painting |
 
@@ -75,7 +75,7 @@ Closing or detaching the GUI must leave the daemon and its terminals running.
 
 ## Protocol And Safety
 
-- Vendored bincode field and enum variant order is a compatibility contract. Do not reorder declarations as cleanup. Preserve attribution in `crates/herdr-protocol/NOTICE.md`.
+- Preserve attribution in `crates/herdr-protocol/NOTICE.md`.
 - Keep frame/response/geometry bounds, strict decoding, and atomic patch validation. Test malformed inputs and limits, not only valid fixtures.
 - Never mix snapshot metadata and surface cells across boot IDs or projection revisions. Preserve future-surface buffering and stale-boot rejection.
 - Preserve the single in-flight API request, bounded command/event queues, FIFO ordering, bounded write batches, and request correlation.

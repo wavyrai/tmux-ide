@@ -6,8 +6,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     #[error("client I/O failed: {0}")]
     Io(#[from] io::Error),
-    #[error("{0}")]
-    Protocol(#[from] herdr_protocol::Error),
     #[error("invalid endpoint JSON: {0}")]
     Json(#[from] serde_json::Error),
     // Schema details may contain secret-bearing unknown field names. Keep the
@@ -32,7 +30,6 @@ impl Error {
     pub fn kind(&self) -> io::ErrorKind {
         match self {
             Self::Io(error) => error.kind(),
-            Self::Protocol(error) => error.kind(),
             Self::Json(error) => error.io_error_kind().unwrap_or(if error.is_eof() {
                 io::ErrorKind::UnexpectedEof
             } else {
