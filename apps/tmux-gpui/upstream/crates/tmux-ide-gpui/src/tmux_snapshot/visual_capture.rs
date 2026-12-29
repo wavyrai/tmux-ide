@@ -783,7 +783,7 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                 let view = cx.new(|cx| {
                     let mut view = capture_view(window, cx, sender, state);
                     if chat_pane {
-                        view.chat.test_source = Some(super::chat::capture::source());
+                        super::chat::capture::place(&mut view, &extras);
                     }
                     view.sidebar_resize.set_width(sidebar_width);
                     mock::adjust(&mut view, &extras, window, cx);

@@ -3,7 +3,7 @@
 //! the terminal, so the chat shows on a resting card. Dev-only, behind the
 //! `visual-capture` feature.
 use super::conn::{Hub, Lane, Spawn, Store};
-use crate::tmux_snapshot::browser;
+use crate::tmux_snapshot::{SnapshotView, browser};
 use gpui::App;
 use herdr_client::{
     tmux_daemon::{
@@ -20,9 +20,18 @@ fn chat_id() -> Option<ChatId> {
     ChatId::try_from(CHAT.to_owned()).ok()
 }
 
-/// The machine the capture window shows: nothing is opened there.
-pub(in crate::tmux_snapshot) fn source() -> CatalogSource {
-    CatalogSource::Local("/nonexistent/capture/daemon.json".into())
+/// The machine the chat runs on: this Mac, or with `+remote` one with a long
+/// name. Its lane is the fixed one, so nothing is opened there.
+pub(in crate::tmux_snapshot) fn place(view: &mut SnapshotView, extras: &[&str]) {
+    const REMOTE: &str = "build-server-amsterdam-03.example";
+    view.chat.test_source = if extras.contains(&"remote") {
+        view.browser_state.remote_copy.machine = REMOTE.into();
+        CatalogSource::saved(REMOTE, None).ok()
+    } else {
+        Some(CatalogSource::Local(
+            "/nonexistent/capture/daemon.json".into(),
+        ))
+    };
 }
 
 /// pane-b is the chat; `focused` selects it, otherwise pane-a.
