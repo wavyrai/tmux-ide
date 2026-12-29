@@ -16,11 +16,16 @@ tmux sessions keep running.
 ### New sessions start at once
 
 - **New session** starts a session and opens it. There is no form any more. Beside an open
-  session, the new one starts in that pane's folder and takes the folder's name. From Home it
-  starts in your home folder with a readable name such as `calm-falcon`.
+  session on this Mac, the new one starts in that pane's folder and is named after it, in
+  lowercase and with `-` for spaces and other signs. Without such a folder it starts in your home
+  folder with a readable name such as `calm-falcon`.
+- **New session** in the header of Home and the **+** at the top of the window always start on
+  this Mac, also when a session of another machine is open. For another machine, choose that
+  machine on Home and use the **New session** button there.
 - To give a session another name, right-click it on Home or in the sidebar, or press
   Shift-F10, and choose **Rename**. You type the name where the old one stands. This also
-  works while the session is open in another window or on another device.
+  works while the session is open in another window or on another device, if the machine it runs
+  on has 2.9.37.
 - The app shows the plain name of a session, without the code tmux-ide adds to it in tmux.
 - You can start the first session on another machine from the app, also when tmux isn't
   running there yet. Such a machine now shows as connected.
@@ -39,7 +44,7 @@ tmux sessions keep running.
 ### Chat says when it can't save
 
 When a chat's history can't be saved, for example because the disk is full, the chat shows one
-line with the reason. It also tells you when saving works again.
+line with the reason. The line goes away when saving works again.
 
 ### A safe way to upgrade a tmux server
 
@@ -61,13 +66,13 @@ it asks.
 
 ### Things that could cost you your sessions or your connection
 
-- Relaunching a pane while it prints a lot no longer ends the whole tmux server. The fault was
-  in the tmux we ship. Relaunching from tmux-ide is also safe on a server that still runs the
-  older one.
-- The daemon keeps running when a chat can't be saved or an agent can't be started. Before,
-  every window lost its connection.
+- Starting a pane's program again while it prints a lot no longer ends the whole tmux server. The
+  fault was in the tmux we ship. Doing it from tmux-ide is also safe on a server that still runs
+  the older one.
+- tmux-ide's background service, the daemon, keeps running when a chat can't be saved or an agent
+  can't be started. Before, every window lost its connection.
 - One action with an unclear result, such as a resize that tmux answered late, no longer
-  disconnects the app or the terminal interface.
+  disconnects the Mac app or the terminal interface (`tmux-ide app`).
 - One pane that falls behind during heavy output no longer disconnects the whole session.
 - If two tmux servers had a session with the same name, stopping, restarting or typing into a
   project could reach the wrong one. The daemon now stays on its own server.
@@ -78,9 +83,10 @@ it asks.
   when you type, read a pane, split, close, zoom, swap or rename, or when you use chat.
 - Starting or restarting a project no longer holds up what you type in other panes. That could
   take up to about three seconds.
-- The daemon starts faster. It checks all files of its own tmux once after an install or
-  update, no longer at every start. In a
-  test on one Mac, a start took 0.46 s instead of 0.76 s.
+- The daemon starts faster, because it no longer reads all 2,900 files of its own tmux at every
+  start. In a test on one Mac, a start after the first one took 0.46 s instead of 0.76 s. If you
+  think that a file is damaged, run `tmux-ide doctor`: it still reads them all and has a new row
+  for it.
 
 ### Starting and stopping tmux
 
@@ -88,8 +94,11 @@ it asks.
   Before, it kept saying that tmux wasn't answering.
 - When tmux starts again, the app hears it at once, also from another machine that runs this
   version.
-- Opening a project with `tmux-ide action run workspace.open` works when the daemon started
-  before tmux, after you renamed the first window or pane, and after you split it.
+- Scripts and agents that open a project with `tmux-ide action run workspace.open` can do so when
+  the daemon started before tmux, after you renamed the first window or pane, and after you split
+  it.
+- Stopping a project works while it is still starting. Before, tmux-ide found nothing to stop, and
+  the session started afterwards.
 - `tmux-ide app <session>` finds the session when tmux has only just started. It looks for a
   few seconds, until you press a key or click.
 - A session that was just made again under a known name no longer refuses to open.
@@ -103,6 +112,8 @@ it asks.
   keeps the last picture, says that those keys weren't sent, and comes back by itself when the
   link ends within about 30 seconds. After that, Home says why.
 - In a narrow chat pane, a key no longer answers a permission request that lies under a menu.
+- A floating pane, one that lies over the others, shows as soon as it opens. Before, it could take
+  up to a second.
 - A pane you come back to during heavy output no longer shows an old picture first.
 - A long machine name no longer pushes the usage meter out of a chat's header.
 
@@ -135,25 +146,29 @@ unknown detail could stop a whole list, a chat message or a connection.
   sent twice.
 - The changes view shows where a new symbolic link points, no longer the contents of that
   file. That could be a file outside your project, or one that git ignores.
-- A client that opens a terminal through the daemon's HTTP interface works on tmux 3.8.
+- If you build your own client: opening a terminal through the daemon's HTTP interface works on
+  tmux 3.8.
 
 ## What changes in behaviour
 
 - **Theme.** If you never chose a theme, the app changes from Linen to Neutral. A theme you
-  picked stays. To get the old look back, choose Linen or Linen Dark in Commands, Appearance.
+  picked stays. To get the old look back, open **Commands**, choose
+  **Appearance…** and pick Linen or Linen Dark.
 - **New session** no longer asks for a name. Rename the session afterwards if you want another
   one.
 - **Removing a saved machine.** Return cancels that dialog now, until you move to **Remove**.
 - **Links in the terminal** are underlined only when the program asks for it.
 - **`tmux-ide servers upgrade --yes`** refuses when a shell script or another command runs in
-  a pane, or when it can't see what runs there. Before, it ended them. If your
-  `default-command` starts your shell without `exec`, it always refuses: write `exec` before
-  the shell.
+  a pane, or when it can't see what runs there. Before, it ended them. To go ahead anyway, add
+  `--end-running-agents`: this ends all running agents and programs on that server. If
+  `default-command` in your tmux configuration starts your shell without `exec`, `--yes` alone
+  always refuses. Write `exec` before the shell there, for example `exec zsh -l`.
 - **`tmux-ide restore`** no longer runs a saved command when its folder is gone. It reports the
   pane instead.
-- **Automation.** A send can now answer `busy`: nothing was sent, try the same one again later.
+- **Scripts and agents.** When one sends text to a pane through tmux-ide's automation, the answer
+  can now be `busy`: nothing was sent, try the same send again later.
   With `outcome-unknown`, read the pane first and don't send the text again.
-- **Going back to an older version.** Going back to 2.9.34 or older, or using two versions side
+- **Going back to an older version.** Going back to 2.9.36 or older, or using two versions side
   by side: if the older one says that Ctrl-Q "is already user-bound", run
   `tmux unbind-key -n C-q` and start it again. This version replaces the older binding by
   itself.
@@ -169,7 +184,8 @@ unknown detail could stop a whole list, a chat message or a connection.
   again.
 - With an older tmux-ide on another machine, renaming a session that is also open elsewhere is
   refused, and the app can need up to 30 seconds to see that tmux started there.
-- `tmux-ide servers upgrade` can't move a window with a floating pane; close that pane first. It
+- `tmux-ide servers upgrade` can't move a window with a floating pane, one that lies over the
+  others. Close that pane first. It
   doesn't see background jobs, a loop typed at the prompt, or a script read from input, such as
   `bash < deploy.sh`.
 - A link that shows a label instead of its address, such as "click here", can't be opened with a
@@ -177,14 +193,19 @@ unknown detail could stop a whole list, a chat message or a connection.
   the text opens as before.
 - If you close the first pane of a project while its split stays, `workspace.open` still refuses
   that project. Open its session from the session list.
+- Restarting a project ends its session before it runs the project's `before` command. If that
+  command fails, the project has no session any more, and what ran in it is gone.
+- When a later version of tmux-ide on a machine sends something this app can't read, the app can
+  say that a session has ended while it still runs. Update the app then.
 - On a tmux server that already runs, a click on an ended session in the status bar can still
   cover the pane with an error until you start or restart a project. Press `q` to close it.
 - In rare cases, a program that overwrites part of a line with emoji or flags can still show that
   line differently from tmux.
 - A pane that prints a lot while the machine can't keep up can lose text that a program copied
   to the clipboard.
-- Restarting an agent and the explorer and changes widgets also type into panes, and don't check
-  for copy mode yet.
+- Restarting an agent, and opening a file from the explorer or changes pane, type into another
+  pane. If that pane is scrolled back in tmux's copy mode, the text doesn't arrive, and its
+  letters can work as copy mode's own keys. Leave copy mode first.
 
 ## Updating
 
