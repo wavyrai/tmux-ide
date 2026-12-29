@@ -57,7 +57,7 @@ const fleet = (): FleetSnapshot => ({
   savedAt: "2026-11-10T09:00:00.000Z",
   sessions: ["api", "web"].map((name) => ({
     name,
-    cwd: `/work/${name}`,
+    cwd: tmpdir(),
     adopted: false,
     windows: [
       {
@@ -68,7 +68,7 @@ const fleet = (): FleetSnapshot => ({
         panes: [
           {
             index: 0,
-            cwd: `/work/${name}`,
+            cwd: tmpdir(),
             command: "claude",
             agent: "claude",
             agentSessionId: `0f3c9a2e-1111-4222-8333-944455556666-${name}`,
@@ -77,7 +77,7 @@ const fleet = (): FleetSnapshot => ({
           },
           {
             index: 1,
-            cwd: `/work/${name}`,
+            cwd: tmpdir(),
             command: null,
             agent: null,
             agentSessionId: null,
@@ -300,10 +300,9 @@ describe("restoreFleet", () => {
       ...{ resumeAgents: true, runCommands: true },
     });
     const typed = calls.filter((args) => args[0] === "send-keys" && args.includes("-l"));
-    // `\\;` at the end of an argument is a `;` to tmux; a bare one would be lost.
     expect(typed.map((args) => args.at(-1))).toEqual([
-      ...[expect.stringContaining("--resume"), "make watch\\;"],
-      ...[expect.stringContaining("--resume"), "make watch\\;"],
+      ...[expect.stringContaining("--resume"), "make watch;"],
+      ...[expect.stringContaining("--resume"), "make watch;"],
     ]);
     expect(calls.filter((args) => args[0] === "send-keys" && args.at(-1) === "Enter")).toHaveLength(
       4,

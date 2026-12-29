@@ -15,6 +15,7 @@ import {
   WorkspaceMultiplexerError,
   type WorkspaceMultiplexerErrorCode,
 } from "./workspace-multiplexer-verbs.ts";
+import { exactName } from "@tmux-ide/tmux-bridge/session-target";
 import { PaneCommandRefused, type PaneCommand, type PaneTmux } from "./pane-tmux.ts";
 import { WindowLinkResolutionError } from "../terminal/mirror/window-link-authority.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
@@ -23,6 +24,7 @@ import { INTERNAL_SEND_OPERATION_OPTION } from "./tmux-external-interaction-obse
 /** Sends and reads as plain argv; the checks that tmux itself makes have their own live tests. */
 function paneTmuxFor(run: (args: readonly string[]) => string): PaneTmux {
   return {
+    sessionTarget: async (session) => exactName(session),
     listPanes: async (session, format) =>
       run(["list-panes", "-s", "-t", `=${session}:`, "-F", format]),
     run: async ({ authorize, commands, ordered, buffer }) => {

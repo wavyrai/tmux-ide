@@ -2,7 +2,6 @@ import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { noInputMessage, PANE_NO_INPUT_FORMAT } from "../../lib/pane-no-input.ts";
 import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
-import { literalArgument } from "@tmux-ide/tmux-bridge";
 import type { PaneInfo } from "@tmux-ide/contracts";
 
 export type { PaneInfo };
@@ -147,7 +146,7 @@ export function paneNoInputMessage(paneId: string): string | null {
 }
 
 export function sendText(session: string, paneId: string, text: string): void {
-  tmux("send-keys", "-t", paneId, "-l", "--", literalArgument(text));
+  tmux("send-keys", "-t", paneId, "-l", "--", text);
 }
 
 // tmux pane ids (e.g. %10) are GLOBAL — they don't take a session prefix.
@@ -155,7 +154,7 @@ export function sendText(session: string, paneId: string, text: string): void {
 // session prefix and then look up `%paneId` as a window inside that
 // session, which fails ("can't find window: %10"). Pass the bare pane id.
 export function sendLiteralToPane(_session: string, paneId: string, text: string): void {
-  tmux("send-keys", "-t", paneId, "-l", "--", literalArgument(text));
+  tmux("send-keys", "-t", paneId, "-l", "--", text);
 }
 
 export function sendEnterToPane(_session: string, paneId: string): void {
@@ -169,7 +168,7 @@ function sleepMs(ms: number): void {
 export function sendCommand(session: string, paneId: string, command: string): boolean {
   const status = getPaneBusyStatus(session, paneId);
   try {
-    tmux("send-keys", "-t", paneId, "-l", "--", literalArgument(command));
+    tmux("send-keys", "-t", paneId, "-l", "--", command);
   } catch {
     return false;
   }

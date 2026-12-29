@@ -1,3 +1,4 @@
+import { tmuxArguments } from "@tmux-ide/tmux-bridge";
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
 import { execFile } from "node:child_process";
 export const BOUNDED_TMUX_KILL_GRACE_MS = 250;
@@ -31,7 +32,7 @@ export function boundedTmuxRead(
     let escalation: ReturnType<typeof setTimeout> | null = null;
     const child = execFile(
       executable,
-      [...args],
+      tmuxArguments(args),
       {
         encoding: "utf8",
         env: withBundledTmuxResources(executable, options.env),

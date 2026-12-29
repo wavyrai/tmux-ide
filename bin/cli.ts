@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { configureTmuxClientResolver } from "../packages/tmux-bridge/src/index.ts";
+import { configureTmuxClientResolver, tmuxArguments } from "../packages/tmux-bridge/src/index.ts";
 import { resolveOrdinaryTmuxClient } from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
@@ -585,7 +585,7 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
         tuiBin: process.env.TMUX_IDE_TUI_BIN,
       }),
     );
-    execFileSync("tmux", hostCreateArgv({ cwd, commandLine }), { stdio: "ignore" });
+    execFileSync("tmux", tmuxArguments(hostCreateArgv({ cwd, commandLine })), { stdio: "ignore" });
   }
   // Setup runs on EVERY ensure, not just create (M25.5): the list is
   // idempotent, so this upgrades a host created by an older tmux-ide (no
@@ -2102,7 +2102,7 @@ try {
           ...position,
           ...buildMenu(sessions, getAppConfig().theme, getUpdateStatus()),
         ];
-        execFileSync("tmux", args, { stdio: "ignore", timeout: 2000 });
+        execFileSync("tmux", tmuxArguments(args), { stdio: "ignore", timeout: 2000 });
       } catch {
         // no client / tmux unavailable / a call timed out — nothing to show
       }

@@ -42,6 +42,13 @@ private struct NotifyOptions {
   }
 }
 
+/// tmux takes a `;` that ends an argument for the end of the command, and `\;`
+/// there for a `;`. By bytes: Swift counts U+037E as a `;`, and tmux does not.
+private func tmuxArgument(_ text: String) -> String {
+  guard text.utf8.last == UInt8(ascii: ";") else { return text }
+  return String(decoding: text.utf8.dropLast(), as: UTF8.self) + "\\;"
+}
+
 private final class NotifierAppDelegate: NSObject, NSApplicationDelegate,
   UNUserNotificationCenterDelegate, NSUserNotificationCenterDelegate
 {
@@ -302,7 +309,7 @@ private final class NotifierAppDelegate: NSObject, NSApplicationDelegate,
     if let socketPath, !socketPath.isEmpty {
       argv += ["-S", socketPath]
     }
-    argv += arguments
+    argv += arguments.map(tmuxArgument)
     process.arguments = argv
     let null = FileHandle(forWritingAtPath: "/dev/null")
     process.standardOutput = null

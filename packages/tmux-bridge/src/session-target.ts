@@ -41,7 +41,8 @@ function idTarget(listing: string, name: string): ExactTarget {
   return `${line.slice(0, line.indexOf(" "))}:` as ExactTarget;
 }
 
-const needsId = (name: string): boolean => name !== "" && NEEDS_ID.test(name);
+/** Whether only an id can say this name after `-t`. */
+export const needsId = (name: string): boolean => name !== "" && NEEDS_ID.test(name);
 
 /** The target of the session named exactly `name`. Asks tmux only for a name that needs an id. */
 export function exactTarget(

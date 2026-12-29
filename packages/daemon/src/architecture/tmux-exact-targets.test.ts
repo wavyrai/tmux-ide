@@ -39,9 +39,12 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
   "packages/daemon/src/lib/respawn-pane-held.ts": ["client"],
   "packages/daemon/src/lib/session-options.ts": ["target"],
   "packages/daemon/src/lib/tmux-server-agent-admission.ts": ["session.id"],
+  "packages/daemon/src/lib/tmux-session-mutation-fence.ts": [
+    "needsId(selected.name) ? `${selected.id}:` : `=${selected.name}:`",
+  ],
   "packages/daemon/src/lib/tmux-setting-batches.ts": ["tmuxWord(target)"],
   "packages/daemon/src/lib/tmux-terminal-color.ts": ["target"],
-  "packages/daemon/src/lib/workspace-multiplexer-verbs.ts": ["target"],
+  "packages/daemon/src/lib/workspace-multiplexer-verbs.ts": ["sessionTarget", "target"],
   "packages/daemon/src/lib/workspace-pane-creation.ts": [
     "this.#resolveSemanticPane(workspace.sessionName, placement.targetSemanticPaneId)",
   ],
@@ -60,7 +63,13 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
   ],
   "packages/daemon/src/restore.ts": ["`${target}${active}`", "activeId", "target"],
   "packages/daemon/src/terminal/attachments/native-runtime.ts": ["id"],
-  "packages/daemon/src/terminal/mirror/session-channel.ts": ["quoted", "runtime", "target"],
+  "packages/daemon/src/terminal/mirror/control-channel.ts": ["target"],
+  "packages/daemon/src/terminal/mirror/session-channel.ts": [
+    "quoted",
+    "runtime",
+    "target",
+    "this.ownSessionId()",
+  ],
   "packages/daemon/src/tui/chrome/menu.ts": ["menuQuoteName(`=${session.name}:`)"],
   "packages/daemon/src/tui/chrome/notify.ts": [
     "host",
@@ -82,7 +91,7 @@ const CHECKED_BY_HAND: Readonly<Record<string, readonly string[]>> = {
 /**
  * `agent-explain` passes on any target a person types, and only reads. The
  * attachment views have generated names (a UUID and a count) and most calls
- * check an id first. A session channel attaches exactly, then asks by name.
+ * check an id first.
  */
 const NOT_EXACT_YET: Readonly<Record<string, readonly string[]>> = {
   "packages/daemon/src/agent-explain.ts": ["target"],
@@ -110,7 +119,6 @@ const NOT_EXACT_YET: Readonly<Record<string, readonly string[]>> = {
     "viewGuard!.target",
     "viewGuard.target",
   ],
-  "packages/daemon/src/terminal/mirror/session-channel.ts": ["this.opts.session"],
 };
 
 /** The bridge's functions that make the target themselves: they take the plain name. */

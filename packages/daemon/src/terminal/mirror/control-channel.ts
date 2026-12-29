@@ -1,5 +1,12 @@
-import { exactName } from "@tmux-ide/tmux-bridge/session-target";
+import {
+  exactName,
+  exactTargetAsync,
+  needsId,
+  type ExactTarget,
+} from "@tmux-ide/tmux-bridge/session-target";
 import { TEXT_REPLY_STUCK, TextReplyEnd, watchTextReplyEnd } from "./text-reply-end.ts";
+import { tmuxArguments } from "@tmux-ide/tmux-bridge";
+import { boundedTmuxRead } from "../../lib/bounded-tmux-read.ts";
 import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
 /**
  * The MirrorService's tmux control-mode channel (m43 card 1).
@@ -1362,17 +1369,30 @@ export function historyLimitRaise(current: string | undefined, minimum: number):
   return `set-option -g history-limit ${minimum}`;
 }
 
+const serverArgs = (
+  options: Pick<MirrorControlChannelOptions, "socketName" | "socketPath">,
+): string[] =>
+  options.socketPath
+    ? ["-S", options.socketPath]
+    : options.socketName
+      ? ["-L", options.socketName]
+      : [];
+
+/** Finding a session's id, before the attach. */
+const ID_LOOKUP_TIMEOUT_MS = 5_000;
+
 export function mirrorControlAttachArgs(
   options: Pick<
     MirrorControlChannelOptions,
     "session" | "socketName" | "socketPath" | "configFile" | "nativeServerIdentity"
   >,
   pauseAfterSeconds = DEFAULT_PAUSE_AFTER_SECONDS,
+  target: ExactTarget = exactName(options.session),
 ): string[] {
   const attach = [
     "attach",
     "-t",
-    exactName(options.session),
+    target,
     "-f",
     `ignore-size,pause-after=${pauseAfterSeconds},active-pane`,
   ];
@@ -1383,11 +1403,7 @@ export function mirrorControlAttachArgs(
   )
     throw new Error("Invalid expected native server identity");
   return [
-    ...(options.socketPath
-      ? ["-S", options.socketPath]
-      : options.socketName
-        ? ["-L", options.socketName]
-        : []),
+    ...serverArgs(options),
     ...(options.configFile ? ["-f", options.configFile] : []),
     "-C",
     ...(expected
@@ -1408,6 +1424,7 @@ export const DEFAULT_PAUSE_AFTER_SECONDS = 2;
 
 export class MirrorControlChannel implements MirrorChannelIo {
   private proc: ChildProcess | null = null;
+  private lookup: AbortController | null = null;
   private readonly core: ControlChannelCore;
   private readonly opts: MirrorControlChannelOptions;
   private readonly silence: SilenceGuard;
@@ -1465,22 +1482,36 @@ export class MirrorControlChannel implements MirrorChannelIo {
   }
 
   start(): Promise<void> {
-    if (this.proc || this.exited)
+    if (this.proc || this.exited || this.lookup)
       return Promise.reject(new Error("Control channel cannot restart"));
-    const pauseAfter = this.opts.pauseAfterSeconds ?? DEFAULT_PAUSE_AFTER_SECONDS;
-    let args: string[];
     try {
       const socketPath = this.opts.resolveSocketPath?.();
-      args = mirrorControlAttachArgs(
-        socketPath ? { ...this.opts, socketPath } : this.opts,
-        pauseAfter,
-      );
       if (this.opts.resolveSocketPath && !socketPath)
         throw new Error("Tmux socket authority is unavailable");
+      const options = socketPath ? { ...this.opts, socketPath } : this.opts;
+      if (!needsId(options.session)) return this.attach(options);
+      // Only tmux can say the id, so this one name costs a client of its own.
+      const lookup = (this.lookup = new AbortController());
+      const run = (args: string[]) =>
+        boundedTmuxRead(this.opts.executable ?? "tmux", [...serverArgs(options), ...args], {
+          env: { ...process.env, TMUX: "" },
+          signal: lookup.signal,
+          timeoutMs: ID_LOOKUP_TIMEOUT_MS,
+        });
+      return exactTargetAsync(run, options.session).then((target) => {
+        if (this.exited || lookup.signal.aborted)
+          throw new Error("Control channel ended before it attached");
+        return this.attach(options, target);
+      });
     } catch (error) {
       return Promise.reject(error);
     }
-    const proc = spawn(this.opts.executable ?? "tmux", args, {
+  }
+
+  private attach(options: MirrorControlChannelOptions, target?: ExactTarget): Promise<void> {
+    const pauseAfter = this.opts.pauseAfterSeconds ?? DEFAULT_PAUSE_AFTER_SECONDS;
+    const args = mirrorControlAttachArgs(options, pauseAfter, target);
+    const proc = spawn(this.opts.executable ?? "tmux", tmuxArguments(args), {
       stdio: ["pipe", "pipe", "pipe"],
       env: withBundledTmuxResources(this.opts.executable, { ...process.env, TMUX: "" }),
     });
@@ -1951,6 +1982,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
    */
   async dispose(): Promise<void> {
     this.silence.stop();
+    this.lookup?.abort();
     this.retireNativeViewer();
     const collectorOwner = this.atomicCollectorOwner;
     if (collectorOwner?.timer) clearTimeout(collectorOwner.timer);
