@@ -127,7 +127,7 @@ impl SnapshotView {
     pub(super) fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.about.is_some()
             || self.pane_close.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
             || !self.marked.is_empty()
         {

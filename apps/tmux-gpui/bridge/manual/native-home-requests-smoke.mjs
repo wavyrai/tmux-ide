@@ -44,7 +44,9 @@ try {
       rmSync(fleet.socketPath, { force: true });
     }
   }
-  daemon = await startDaemon(fleet);
+  // SMOKE_CLI: a released daemon's own bin/cli.js, for an app that is newer.
+  const cliPath = process.env.SMOKE_CLI;
+  daemon = await startDaemon(fleet, cliPath ? { cliPath } : {});
   child = spawn(
     guiTestBinary,
     [

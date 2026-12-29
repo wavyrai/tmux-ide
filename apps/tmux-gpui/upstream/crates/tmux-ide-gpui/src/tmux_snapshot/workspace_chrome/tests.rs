@@ -68,7 +68,7 @@ fn home_and_browse_clicks_do_not_send_terminal_input(cx: &mut TestAppContext) {
     });
     let browse = cx.debug_bounds("application-new-session").unwrap();
     cx.simulate_click(browse.center(), Modifiers::default());
-    assert!(view.read_with(cx, |view, _| view.new_session.is_none()));
+    assert!(view.read_with(cx, |view, _| view.session_edit.is_none()));
     assert!(
         receiver.try_recv().is_err(),
         "unavailable creation must not send terminal input"

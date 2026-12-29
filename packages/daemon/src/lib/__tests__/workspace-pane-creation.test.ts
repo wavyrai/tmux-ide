@@ -383,13 +383,13 @@ describe("WorkspacePaneCreationAuthority", () => {
       "set-environment",
       "-r",
       "-t",
-      "=runtime-session",
+      "=runtime-session:",
       "NO_COLOR",
     ]);
     expect(fake.calls).toContainEqual([
       "set-environment",
       "-t",
-      "=runtime-session",
+      "=runtime-session:",
       "COLORTERM",
       "truecolor",
     ]);

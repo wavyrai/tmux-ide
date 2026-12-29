@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
+import type { Socket } from "node:net";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +18,8 @@ import {
 } from "@tmux-ide/contracts";
 import { createFixtureReaper } from "../chat/__fixtures__/fixture-reaper.ts";
 import { createChatSession, type ChatSession } from "../chat/chat-session.ts";
+import { DeviceAccess } from "../command-center/device-access.ts";
+import { admitDeviceUpgrades } from "./upgrade-routes.ts";
 import { attachChatLane, defaultCatchUpRoom, type ChatLaneOptions } from "./chat-lane-upgrade.ts";
 
 const OWNER = "owner-token";
@@ -139,12 +142,15 @@ interface Lane {
   send: (frame: unknown) => void;
 }
 
-async function open(fixture: Fixture, options: { hello?: boolean } = {}): Promise<Lane> {
+async function open(
+  fixture: Fixture,
+  options: { hello?: boolean; bearer?: string } = {},
+): Promise<Lane> {
   const ws = new WebSocket(
     `ws://127.0.0.1:${fixture.port}${CHAT_LANE_PATH}`,
     CHAT_LANE_SUBPROTOCOL,
     {
-      headers: { Authorization: `Bearer ${OWNER}` },
+      headers: { Authorization: `Bearer ${options.bearer ?? OWNER}` },
     },
   );
   sockets.push(ws);
@@ -254,6 +260,40 @@ describe("chat lane: auth before the upgrade", () => {
       }),
     ).toBe(400);
     expect(await upgradeStatus(fixture.port, good, `${CHAT_LANE_PATH}?chatId=chat_x`)).toBe(400);
+  });
+});
+
+describe("chat lane: a device", () => {
+  it("carries out nothing more of a packet once the device's rights end", async () => {
+    const { fixture, session, chatId } = await withChat();
+    const devices = new DeviceAccess();
+    const credential = "device-credential-0123456789-0123456789";
+    devices.admit({ deviceId: "phone", rights: "full", credential });
+    admitDeviceUpgrades(fixture.server, devices);
+    const lane = await open(fixture, { bearer: credential });
+    const asked: string[] = [];
+    const chat = fixture.chats.get.bind(fixture.chats);
+    fixture.chats.get = (id) => {
+      asked.push(id);
+      // While the daemon handles the first command of three.
+      devices.setRights("phone", null);
+      return chat(id);
+    };
+    const { _socket: tcp } = lane.ws as unknown as { _socket: Socket };
+    tcp.cork();
+    for (const requestId of ["r1", "r2", "r3"])
+      lane.send({
+        type: "command",
+        requestId,
+        chatId,
+        command: { type: "prompt", clientMsgId: requestId, text: requestId },
+      });
+    tcp.uncork();
+    await lane.closed;
+    await session.settled();
+    expect(asked).toEqual([chatId]);
+    const users = session.snapshot().items.filter((item) => item.type === "user");
+    expect(users).toHaveLength(1);
   });
 });
 

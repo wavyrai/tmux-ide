@@ -85,6 +85,9 @@ impl super::SnapshotView {
 
     /// The status line, or the notice when the status has nothing to say.
     pub(super) fn status_or_window_size_notice(&self, now: Instant) -> String {
+        if let Some(said) = self.said_of_session() {
+            return said.into();
+        }
         let status = self.status_line();
         if super::status_presentation::visible(
             &status,

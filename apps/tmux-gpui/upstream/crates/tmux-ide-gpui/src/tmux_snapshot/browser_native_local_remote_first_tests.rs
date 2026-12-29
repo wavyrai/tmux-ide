@@ -106,14 +106,13 @@ impl Home {
     fn notice(&mut self) -> String {
         self.shown().unwrap().notice.unwrap()
     }
-    fn click(&mut self, action: String, name: Option<&str>) {
+    fn click(&mut self, action: String, again: bool) {
         let request = self.local.state.request;
-        let name = name.map(str::to_owned);
         self.local
             .command(Command::CreateRemoteSession {
                 request,
                 action,
-                name,
+                again,
             })
             .unwrap();
     }
@@ -128,7 +127,7 @@ impl Home {
     }
     fn clicked(&mut self) -> RemoteSessionRequest {
         let action = self.new_action();
-        self.click(action, Some("First"));
+        self.click(action, false);
         self.sent()
     }
     fn fails(&mut self, error: DaemonError) {
@@ -171,7 +170,7 @@ impl Home {
     #[track_caller]
     fn tries_again(&mut self, request: &RemoteSessionRequest) {
         let action = self.again_action();
-        self.click(action, None);
+        self.click(action, true);
         let again = RemoteSessionRequest {
             again: true,
             ..request.clone()
@@ -199,14 +198,15 @@ fn a_click_makes_one_session_on_the_machine_home_shows_and_opens_it() {
     let mut home = Home::new();
     assert_eq!(home.shown().unwrap().machine, "Build");
     let action = home.new_action();
-    home.click(action.clone(), Some("First"));
+    home.click(action.clone(), false);
     let request = home.sent();
     assert_eq!(request.daemon, home.daemon);
-    assert_eq!(request.display_name, "First");
+    // A name of its own, such as calm-falcon.
+    assert!(request.display_name.split('-').count() == 2);
     assert!(!request.again);
     // While it runs there is nothing to click, and the old click is used up.
     assert!(home.nothing_offered());
-    home.click(action, Some("Second"));
+    home.click(action, false);
     assert_eq!(home.sent(), request);
     home.answers(&request);
     home.finds(&[LIVE]);
@@ -221,7 +221,7 @@ fn this_mac_is_never_offered_this_way() {
     home.local.machine_id = "local".into();
     home.local.state.fleet.as_mut().unwrap().groups[0].id = "local".into();
     assert!(home.shown().is_none());
-    home.click(action, Some("First"));
+    home.click(action, false);
     assert!(home.local.stage.is_none());
 }
 #[test]
@@ -249,7 +249,7 @@ fn nothing_is_offered_or_sent_unless_the_machine_answers_in_the_front_window() {
         let mut home = Home::new();
         let action = home.new_action();
         change(&mut home);
-        home.click(action.clone(), Some("First"));
+        home.click(action.clone(), false);
         assert!(
             !matches!(home.local.stage, Some(Stage::RemoteCreate(_))),
             "{what}: sent"
@@ -260,7 +260,7 @@ fn nothing_is_offered_or_sent_unless_the_machine_answers_in_the_front_window() {
         home.local.uncertain_create = None;
         home.lists(&[]);
         assert_ne!(home.new_action(), action, "{what}");
-        home.click(action, Some("First"));
+        home.click(action, false);
         assert!(home.local.stage.is_none(), "{what}: an old click was sent");
     }
 }
@@ -281,7 +281,7 @@ fn nothing_is_created_without_a_click() {
 fn a_click_that_was_not_sent_yet_is_not_sent_from_the_background() {
     let mut home = Home::new();
     let action = home.new_action();
-    home.click(action, Some("First"));
+    home.click(action, false);
     assert!(matches!(home.local.stage, Some(Stage::RemoteCreate(_))));
     home.front(false);
     assert!(home.local.stage.is_none());
@@ -302,9 +302,9 @@ fn a_drop_after_the_click_is_tried_again_with_the_same_request() {
     assert_eq!(home.notice(), words);
     let action = home.again_action();
     // A new session does not pass for the same one.
-    home.click(action.clone(), Some("Second"));
+    home.click(action.clone(), false);
     assert!(home.local.stage.is_none());
-    home.click(action, None);
+    home.click(action, true);
     let again = home.sent();
     assert!(again.again);
     assert_eq!(
@@ -335,7 +335,7 @@ fn a_link_that_ends_during_the_request_keeps_it_for_another_try() {
     home.local.drop_link().unwrap();
     assert!(home.notice().contains("may have been created"));
     let action = home.again_action();
-    home.click(action, None);
+    home.click(action, true);
     assert_eq!(home.sent().operation_id, request.operation_id);
 }
 /// It says nothing about the first try, which may have made the session.
@@ -361,7 +361,7 @@ fn trying_again_from_a_window_that_left_the_front_keeps_the_request_and_says_so(
     let mut home = Home::new();
     let request = home.lost();
     let action = home.again_action();
-    home.click(action, None);
+    home.click(action, true);
     home.front(false);
     assert!(home.local.stage.is_none());
     home.front(true);
@@ -393,7 +393,7 @@ fn a_click_on_an_older_home_sends_nothing() {
         .command(Command::CreateRemoteSession {
             request: home.local.state.request - 1,
             action,
-            name: Some("First".into()),
+            again: false,
         })
         .unwrap();
     assert!(home.local.stage.is_none());
@@ -426,7 +426,7 @@ fn nothing_is_offered_while_a_session_reconnects() {
     home.lists(&[]);
     let action = home.new_action();
     home.local.recovery = Some(reconnect::Recovery::of(target));
-    home.click(action, Some("First"));
+    home.click(action, false);
     assert!(home.local.stage.is_none());
     assert!(home.nothing_offered());
 }
@@ -539,4 +539,39 @@ fn another_machine_starts_without_the_last_ones_words() {
         )
         .unwrap();
     assert!(home.shown().is_none());
+}
+/// A click while something else runs is kept until that is done, and Home
+/// says so meanwhile. One that nothing comes of is answered.
+#[test]
+fn a_click_is_never_lost() {
+    for leaves in [false, true] {
+        let mut home = Home::new();
+        let action = home.new_action();
+        home.local.stage = Some(Stage::Machines {
+            change: Some((
+                herdr_client::tmux_daemon::SavedMachineRegistry {
+                    version: 1,
+                    machines: Vec::new(),
+                },
+                herdr_client::tmux_daemon::MachineChange::Disable { id: "x".into() },
+            )),
+        });
+        home.click(action, false);
+        let shown = home.shown().unwrap();
+        assert!(shown.busy && shown.next.is_none());
+        home.local.first_click_tick().unwrap();
+        assert!(matches!(home.local.stage, Some(Stage::Machines { .. })));
+        if leaves {
+            presence(&mut home.local, false);
+        }
+        home.local.stage = None;
+        home.local.first_click_tick().unwrap();
+        let sent = matches!(home.local.stage, Some(Stage::RemoteCreate(_)));
+        assert_eq!(sent, !leaves);
+        assert_eq!(home.shown().is_some_and(|shown| shown.busy), sent);
+    }
+    let mut home = Home::new();
+    home.new_action();
+    home.click("old".into(), false);
+    assert!(home.events.try_iter().count() > 0, "no answer");
 }

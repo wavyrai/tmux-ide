@@ -253,10 +253,24 @@ describe.skipIf(!hasTmux).sequential("config-free workspace open isolated tmux i
       "-t",
       initialPane[0]!,
     ]);
-    expect((await dispatch(projectDir, createOperationId)).error?.code).toBe(
-      "workspace_resource_changed",
+    const laterPaneId = run(["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", sessionId]);
+    expect((await open(projectDir, createOperationId)).outcome).toBe("replayed");
+    expect((await open(aliasDir, randomUUID())).resource).toEqual(created.resource);
+    // Each new pane has its own id, and the first one kept its own.
+    const paneIds = [initialPane[0]!, splitPaneId, laterPaneId].map((pane) =>
+      run(["display-message", "-p", "-t", pane, "#{@tmux_ide_pane_id}"]),
     );
-    run(["kill-pane", "-t", splitPaneId]);
+    expect(paneIds[0]).toBe(created.resource.initialPaneId);
+    expect(new Set(paneIds).size).toBe(3);
+    expect(paneIds).not.toContain("");
+
+    // Broken out, the split keeps its id and stands in a window that has none.
+    run(["break-pane", "-d", "-s", splitPaneId]);
+    const windowId = () =>
+      run(["display-message", "-p", "-t", splitPaneId, "#{@tmux_ide_window_id}"]);
+    expect(windowId()).toBe("");
+    expect((await open(projectDir, createOperationId)).outcome).toBe("replayed");
+    expect(windowId()).not.toBe("");
 
     const [duplicatePaneId, duplicateWindowId] = run([
       "new-window",

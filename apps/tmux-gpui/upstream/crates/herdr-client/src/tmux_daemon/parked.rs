@@ -63,7 +63,8 @@ impl Error {
 }
 
 struct Entry {
-    target: String,
+    /// `Route::key` of the machine.
+    key: String,
     refusal: SshRefusal,
     said: Said,
     /// When ssh was refused.
@@ -71,7 +72,7 @@ struct Entry {
     /// The next discovery may start ssh, once.
     trial: bool,
 }
-/// The refusals by SSH target.
+/// The refusals by the key of the way to the machine.
 pub(super) struct Parked(Mutex<Vec<Entry>>);
 pub(super) static PARKED: Parked = Parked::new();
 impl Parked {
@@ -81,11 +82,11 @@ impl Parked {
     fn entries(&self) -> MutexGuard<'_, Vec<Entry>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    /// The refusal `target` is parked on, as its discovery failed with it.
+    /// The refusal `key` is parked on, as its discovery failed with it.
     /// `Ok` means ssh starts now: it takes the one try, if there is one.
-    pub(super) fn check(&self, target: &str) -> Result<(), TransportError> {
+    pub(super) fn check(&self, key: &str) -> Result<(), TransportError> {
         let mut entries = self.entries();
-        let Some(entry) = entries.iter_mut().find(|entry| entry.target == target) else {
+        let Some(entry) = entries.iter_mut().find(|entry| entry.key == key) else {
             return Ok(());
         };
         if std::mem::take(&mut entry.trial) {
@@ -99,11 +100,11 @@ impl Parked {
         }))
     }
     /// How the ssh that [`Self::check`] let start ended. A refusal parks
-    /// `target`. A machine that let ssh in is free again, and so is one ssh
+    /// `key`. A machine that let ssh in is free again, and so is one ssh
     /// could not reach: it refused nothing, so its one try is still to come.
     /// Anything else (no answer in time, perhaps an agent that waits for a
     /// person) leaves it parked.
-    pub(super) fn note<T>(&self, target: &str, result: &Result<T, TransportError>) {
+    pub(super) fn note<T>(&self, key: &str, result: &Result<T, TransportError>) {
         let refused = result.as_ref().err().and_then(SshRefusal::of);
         let reached = !matches!(
             result.as_ref().map_err(TransportError::cause),
@@ -113,10 +114,10 @@ impl Parked {
             return;
         }
         let mut entries = self.entries();
-        entries.retain(|entry| entry.target != target);
+        entries.retain(|entry| entry.key != key);
         if let Some((refusal, said)) = refused {
             entries.push(Entry {
-                target: target.to_owned(),
+                key: key.to_owned(),
                 refusal,
                 said,
                 since: Instant::now(),
@@ -150,16 +151,21 @@ pub fn retry_parked_machines() {
 pub fn retry_sign_ins_once(settle: Duration) {
     PARKED.try_once(settle);
 }
+/// What the SSH destination `target` is filed under.
+fn fixture_key(target: &str) -> String {
+    super::Route::parse(target).map_or_else(|_| target.to_owned(), |route| route.key())
+}
 /// Parks a machine as its refusal would, for the app's tests, which have no ssh.
 #[doc(hidden)]
 pub fn park_machine_fixture(target: &str, error: TransportError) {
-    PARKED.note::<()>(target, &Err(error));
+    PARKED.note::<()>(&fixture_key(target), &Err(error));
 }
 /// Whether a discovery of `target` would start ssh now. Takes no try.
 #[doc(hidden)]
 pub fn machine_parked(target: &str) -> bool {
+    let key = fixture_key(target);
     let entries = PARKED.entries();
-    let entry = entries.iter().find(|entry| entry.target == target);
+    let entry = entries.iter().find(|entry| entry.key == key);
     entry.is_some_and(|entry| !entry.trial)
 }
 

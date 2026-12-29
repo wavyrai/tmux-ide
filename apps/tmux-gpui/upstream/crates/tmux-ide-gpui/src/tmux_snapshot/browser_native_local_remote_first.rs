@@ -15,6 +15,9 @@ use herdr_client::tmux_daemon::{
 pub(super) struct Gate {
     /// The one click that is good now.
     action: Option<String>,
+    /// A click that waits until the loop is free, at this request; `true` for
+    /// the last one again.
+    clicked: Option<(u64, bool)>,
     notice: Option<String>,
     /// Sent, and its answer never came.
     lost: Option<RemoteSessionRequest>,
@@ -28,6 +31,14 @@ fn not_sent_again(machine: &str) -> String {
 impl Local {
     /// The machine Home shows takes a click now.
     fn remote_ready(&self) -> bool {
+        // Reads give way to a click. Anything else ends first.
+        self.remote_answers()
+            && matches!(
+                self.stage,
+                None | Some(Stage::Servers | Stage::Machines { change: None })
+            )
+    }
+    fn remote_answers(&self) -> bool {
         self.machine_id != "local"
             && self.foreground
             && self.state.surface == Surface::Home
@@ -37,11 +48,6 @@ impl Local {
             && self.recovery.is_none()
             && !self.home.active()
             && self.home.fault().is_none()
-            // Reads give way to a click. Anything else ends first.
-            && matches!(
-                self.stage,
-                None | Some(Stage::Servers | Stage::Machines { change: None })
-            )
     }
     fn remote_without_server(&self) -> bool {
         (self.state.fleet.as_ref())
@@ -63,7 +69,8 @@ impl Local {
         let empty = self.remote_without_server();
         let gate = &mut self.local_creation.remote;
         let again = gate.lost.is_some();
-        let next = if ready && gate.awaited.is_none() && (again || empty) {
+        let waits = gate.clicked.is_some();
+        let next = if ready && !waits && gate.awaited.is_none() && (again || empty) {
             let action = (gate.action)
                 .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
                 .clone();
@@ -76,10 +83,11 @@ impl Local {
             gate.action = None;
             None
         };
-        let busy = matches!(
-            self.stage,
-            Some(Stage::RemoteCreate(_) | Stage::RemoteCatalog { .. })
-        );
+        let busy = waits
+            || matches!(
+                self.stage,
+                Some(Stage::RemoteCreate(_) | Stage::RemoteCatalog { .. })
+            );
         let notice = if busy {
             Some(format!("Creating a session on {}…", self.machine_label))
         } else {
@@ -115,37 +123,54 @@ impl Local {
         }
         Ok(())
     }
-    /// `name` for a new session; none to send the last request again.
+    /// `resend` sends the last request again.
     pub(super) fn create_remote_session(
         &mut self,
         request: u64,
         action: String,
-        name: Option<String>,
+        resend: bool,
     ) -> Result<(), Error> {
-        if request != self.state.request
-            || !self.remote_ready()
-            || self.local_creation.remote.action.as_ref() != Some(&action)
-        {
+        if request != self.state.request {
             return Ok(());
         }
+        // The window waits for an answer, also when nothing comes of it.
+        if !self.remote_answers() || self.local_creation.remote.action.as_ref() != Some(&action) {
+            return self.publish();
+        }
+        if !self.remote_ready() {
+            self.local_creation.remote.clicked = Some((request, resend));
+            return self.publish();
+        }
+        self.start_remote_session(resend)
+    }
+    pub(super) fn remote_click_tick(&mut self) -> Result<(), Error> {
+        let Some((request, resend)) = self.local_creation.remote.clicked.take() else {
+            return Ok(());
+        };
+        if request == self.state.request && self.remote_ready() {
+            return self.start_remote_session(resend);
+        }
+        self.publish()
+    }
+    fn start_remote_session(&mut self, resend: bool) -> Result<(), Error> {
         let gate = &mut self.local_creation.remote;
-        let send = match (name, &gate.lost) {
-            (None, Some(lost)) => RemoteSessionRequest {
+        let send = match (resend, &gate.lost) {
+            (true, Some(lost)) => RemoteSessionRequest {
                 again: true,
                 ..lost.clone()
             },
-            (Some(name), None) => {
+            (false, None) => {
                 let Some(daemon) = self.catalog_identity.clone() else {
-                    return Ok(());
+                    return self.publish();
                 };
                 RemoteSessionRequest {
                     daemon,
                     operation_id: uuid::Uuid::new_v4(),
-                    display_name: name,
+                    display_name: herdr_client::tmux_daemon::memorable_session_name(),
                     again: false,
                 }
             }
-            _ => return Ok(()),
+            _ => return self.publish(),
         };
         *gate = Gate::default();
         match self.stage {
@@ -219,7 +244,9 @@ impl Local {
                 format!("Couldn't create the session on {machine}: {reason}"),
                 None,
             ),
-            DaemonError::ActionInput => ("Enter a valid session name.".into(), None),
+            DaemonError::ActionInput => {
+                (format!("Couldn't create the session on {machine}."), None)
+            }
             // Before anything was sent.
             error => {
                 let notice = if request.again {

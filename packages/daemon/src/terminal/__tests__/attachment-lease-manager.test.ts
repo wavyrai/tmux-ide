@@ -1,3 +1,4 @@
+import { TmuxAttachmentViewExecutorError } from "../attachments/tmux-view-executor.ts";
 import { createHash } from "node:crypto";
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
@@ -891,6 +892,25 @@ describe("AttachmentLeaseManager", () => {
     expect(executor.views.size).toBe(0);
     executor.operationFailure = false;
     await expect(manager.issue(request(), context(2))).resolves.toBeDefined();
+  });
+
+  it("says which fixed code of the view executor was behind a failed view", async () => {
+    const { manager, executor } = rig();
+    const issued = await manager.issue(request(), context(1));
+    await manager.redeem(issued.redemptionTicket, binding(issued.descriptor.requestId));
+    executor.beforeViewMutation = () => {
+      throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
+    };
+    await expect(
+      manager.executeViewOperation(
+        issued.descriptor.leaseId,
+        binding(issued.descriptor.requestId),
+        "create",
+      ),
+    ).rejects.toMatchObject({
+      code: "view-operation-failed",
+      viewCode: "mutation-outcome-uncertain",
+    });
   });
 
   it("preserves a typed read-only transport refusal and cleans the lease", async () => {

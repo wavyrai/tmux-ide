@@ -114,10 +114,24 @@ pub enum CatalogAction {
         preferred: Option<String>,
         max_panes: usize,
     },
+    /// A free name and a folder for a new session.
+    PlanSession {
+        scope: ServerScope,
+        beside: Option<super::EditorTarget>,
+        refused: Vec<String>,
+    },
     Create {
         scope: ServerScope,
-        operation_id: Uuid,
-        display_name: String,
+        plan: super::SessionPlan,
+    },
+    RenameSession {
+        scope: ServerScope,
+        live_session_id: String,
+        name: String,
+    },
+    /// Whether that works while something else has the session open.
+    RenamesWhileOpen {
+        scope: ServerScope,
     },
     Issue {
         scope: ServerScope,
@@ -162,6 +176,9 @@ pub enum CatalogResult {
         windows: Option<Vec<super::InventoryWindow>>,
         stream: Option<Box<super::PreparedStream>>,
     },
+    SessionPlanned(super::SessionPlan),
+    SessionRenamed,
+    RenamesWhileOpen(bool),
     Created(CreatedSession),
     Issued(Box<Handoff>),
 }
@@ -462,7 +479,10 @@ fn execute(
         | CatalogAction::Sessions { scope }
         | CatalogAction::Open { scope, .. }
         | CatalogAction::Attach { scope, .. }
+        | CatalogAction::PlanSession { scope, .. }
         | CatalogAction::Create { scope, .. }
+        | CatalogAction::RenameSession { scope, .. }
+        | CatalogAction::RenamesWhileOpen { scope }
         | CatalogAction::Issue { scope, .. }
         | CatalogAction::SplitLayout { scope, .. }
         | CatalogAction::History { scope, .. } => scope,
@@ -582,13 +602,24 @@ fn execute(
                 windows: attached.inventory.windows,
                 stream: attached.stream,
             }),
-        CatalogAction::Create {
-            operation_id,
-            display_name,
+        CatalogAction::PlanSession {
+            beside, refused, ..
+        } => client
+            .plan_session(beside.as_ref(), &refused)
+            .map(CatalogResult::SessionPlanned),
+        CatalogAction::Create { plan, .. } => {
+            client.create_session(&plan).map(CatalogResult::Created)
+        }
+        CatalogAction::RenameSession {
+            live_session_id,
+            name,
             ..
         } => client
-            .create_session(operation_id, &display_name)
-            .map(CatalogResult::Created),
+            .rename_session(&live_session_id, &name)
+            .map(|()| CatalogResult::SessionRenamed),
+        CatalogAction::RenamesWhileOpen { .. } => client
+            .renames_while_open()
+            .map(CatalogResult::RenamesWhileOpen),
         CatalogAction::Issue {
             selection,
             retry_asked_by_person,

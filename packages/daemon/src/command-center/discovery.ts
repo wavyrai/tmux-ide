@@ -1,3 +1,4 @@
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { readManualPaneTeam } from "../terminal/attachments/manual-pane-team.ts";
 import type { ChatPaneBadge, PaneTeamMembership } from "@tmux-ide/contracts";
 import { parseChatOption } from "../terminal/protocol/chat-option.ts";
@@ -6,10 +7,12 @@ import type { NativePaneIdentity } from "@tmux-ide/contracts";
 import { nativePaneIdentity } from "../lib/native-pane-identity.ts";
 import type { InteractionPaneEndpoint } from "@tmux-ide/contracts";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
-import { runtimeTmuxArgs } from "../lib/runtime-namespace.ts";
+import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
+import { basename } from "node:path";
 import { listSessionPanes } from "../widgets/lib/pane-comms.ts";
 import type { PaneInfo } from "@tmux-ide/contracts";
+import type { DeviceGrant } from "./device-access.ts";
 import { getDefaultWorkspaceRegistry } from "../lib/workspace-registry.ts";
 import { ADOPTED_OPTION } from "../lib/chrome-front-door.ts";
 
@@ -39,6 +42,7 @@ type TmuxRunner = (args: string[]) => string;
 
 let _tmuxRunner: TmuxRunner = (args) =>
   execFileSync("tmux", ["-u", ...runtimeTmuxArgs(args)], {
+    env: runtimeTmuxEnvironment(),
     encoding: "utf-8",
     maxBuffer: 1024 * 1024,
     // Keep stderr on the error: it is how a caller tells "no server running"
@@ -54,16 +58,23 @@ export function _setTmuxRunner(fn: TmuxRunner): () => void {
   };
 }
 
-function tmuxSilent(args: string[]): string {
+/** Reads from the session named exactly `session`, or nothing. */
+function tmuxSilentIn(session: string, args: (target: string) => string[]): string {
   try {
-    return _tmuxRunner(args);
+    return _tmuxRunner(args(exactTarget(_tmuxRunner, session)));
   } catch {
     return "";
   }
 }
 
 function semanticPaneIds(session: string): ReadonlyMap<string, string> {
-  const raw = tmuxSilent(["list-panes", "-t", session, "-F", "#{pane_id}\t#{@tmux_ide_pane_id}"]);
+  const raw = tmuxSilentIn(session, (target) => [
+    "list-panes",
+    "-t",
+    target,
+    "-F",
+    "#{pane_id}\t#{@tmux_ide_pane_id}",
+  ]);
   const result = new Map<string, string>();
   if (!raw) return result;
   for (const line of raw.split("\n")) {
@@ -240,7 +251,13 @@ export function readAgentStatesBySession(): Map<string, Map<string, AgentPaneSta
 }
 
 export function getSessionCwd(session: string): string {
-  return tmuxSilent(["display-message", "-t", session, "-p", "#{pane_current_path}"]);
+  return tmuxSilentIn(session, (target) => [
+    "display-message",
+    "-t",
+    target,
+    "-p",
+    "#{pane_current_path}",
+  ]);
 }
 
 /**
@@ -547,14 +564,24 @@ export function readSessions(): SessionInfo[] | null {
   return results;
 }
 
-export function buildOverviews(sessions: SessionInfo[]): SessionOverview[] {
-  return sessions.map((s) => ({ name: s.name, dir: s.dir }));
+/** A Read-only device learns what a folder is called, not where it is on this host. */
+function folderShownTo(device: DeviceGrant | null, dir: string): string {
+  return device?.rights === "read-only" ? basename(dir) : dir;
 }
 
-export function buildProjectDetail(info: SessionInfo): ProjectDetail {
+/** `device` is who gets the answer; null is the owner. */
+export function buildOverviews(
+  sessions: SessionInfo[],
+  device: DeviceGrant | null,
+): SessionOverview[] {
+  return sessions.map((s) => ({ name: s.name, dir: folderShownTo(device, s.dir) }));
+}
+
+/** `device` is who gets the answer; null is the owner. */
+export function buildProjectDetail(info: SessionInfo, device: DeviceGrant | null): ProjectDetail {
   return {
     session: info.name,
-    dir: info.dir,
+    dir: folderShownTo(device, info.dir),
     // Keep the historical project-detail response stable. The semantic stamp
     // is consumed by typed resources such as application-shell, not leaked by
     // adding an incidental field to this older endpoint.

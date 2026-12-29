@@ -651,6 +651,7 @@ pub enum CommandRefusal {
     AlreadyAnswered,
     NotPending,
     UnknownOption,
+    NotAllowed,
     /// Refused for a reason only a later daemon knows.
     #[serde(other)]
     Unknown,

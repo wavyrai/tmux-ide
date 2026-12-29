@@ -1,4 +1,12 @@
+import {
+  exactName,
+  exactTargetAsync,
+  needsId,
+  type ExactTarget,
+} from "@tmux-ide/tmux-bridge/session-target";
 import { TEXT_REPLY_STUCK, TextReplyEnd, watchTextReplyEnd } from "./text-reply-end.ts";
+import { tmuxArguments } from "@tmux-ide/tmux-bridge";
+import { boundedTmuxRead } from "../../lib/bounded-tmux-read.ts";
 import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
 /**
  * The MirrorService's tmux control-mode channel (m43 card 1).
@@ -23,6 +31,7 @@ import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import type { Writable } from "node:stream";
 import { shellEscape } from "../../lib/shell.ts";
 import type { NativeTmuxServerIdentity } from "../../lib/tmux-server-generation-runner.ts";
 import {
@@ -34,6 +43,7 @@ import { nativeOperationWrapperArgs } from "../../lib/native-operation-command.t
 import { decodeNativeOperationReply } from "../../lib/native-operation-reply.ts";
 import { parseControlLine, type ControlEvent } from "../protocol/control.ts";
 import { watchDrain } from "./drain-watch.ts";
+import { SilenceGuard } from "./silence-guard.ts";
 
 const NATIVE_VIEWER_PRIMITIVES = new Set([
   "send-keys",
@@ -1359,17 +1369,30 @@ export function historyLimitRaise(current: string | undefined, minimum: number):
   return `set-option -g history-limit ${minimum}`;
 }
 
+const serverArgs = (
+  options: Pick<MirrorControlChannelOptions, "socketName" | "socketPath">,
+): string[] =>
+  options.socketPath
+    ? ["-S", options.socketPath]
+    : options.socketName
+      ? ["-L", options.socketName]
+      : [];
+
+/** Finding a session's id, before the attach. */
+const ID_LOOKUP_TIMEOUT_MS = 5_000;
+
 export function mirrorControlAttachArgs(
   options: Pick<
     MirrorControlChannelOptions,
     "session" | "socketName" | "socketPath" | "configFile" | "nativeServerIdentity"
   >,
   pauseAfterSeconds = DEFAULT_PAUSE_AFTER_SECONDS,
+  target: ExactTarget = exactName(options.session),
 ): string[] {
   const attach = [
     "attach",
     "-t",
-    options.session,
+    target,
     "-f",
     `ignore-size,pause-after=${pauseAfterSeconds},active-pane`,
   ];
@@ -1380,11 +1403,7 @@ export function mirrorControlAttachArgs(
   )
     throw new Error("Invalid expected native server identity");
   return [
-    ...(options.socketPath
-      ? ["-S", options.socketPath]
-      : options.socketName
-        ? ["-L", options.socketName]
-        : []),
+    ...serverArgs(options),
     ...(options.configFile ? ["-f", options.configFile] : []),
     "-C",
     ...(expected
@@ -1405,8 +1424,10 @@ export const DEFAULT_PAUSE_AFTER_SECONDS = 2;
 
 export class MirrorControlChannel implements MirrorChannelIo {
   private proc: ChildProcess | null = null;
+  private lookup: AbortController | null = null;
   private readonly core: ControlChannelCore;
   private readonly opts: MirrorControlChannelOptions;
+  private readonly silence: SilenceGuard;
   private exited = false;
   private viewerIdentity: NativeJournalIdentity | null = null;
   private viewerRetired = false;
@@ -1447,25 +1468,50 @@ export class MirrorControlChannel implements MirrorChannelIo {
       },
       opts.nowMicros,
     );
+    this.silence = new SilenceGuard({
+      session: opts.session,
+      receivedBytes: () => this.core.receivedBytes,
+      unanswered: () => this.core.pendingCount,
+      ask: (answered) => this.send("display-message -p ''", answered),
+    });
+  }
+
+  private write(stdin: Writable, text: string): void {
+    stdin.write(text);
+    this.silence.commandWritten();
   }
 
   start(): Promise<void> {
-    if (this.proc || this.exited)
+    if (this.proc || this.exited || this.lookup)
       return Promise.reject(new Error("Control channel cannot restart"));
-    const pauseAfter = this.opts.pauseAfterSeconds ?? DEFAULT_PAUSE_AFTER_SECONDS;
-    let args: string[];
     try {
       const socketPath = this.opts.resolveSocketPath?.();
-      args = mirrorControlAttachArgs(
-        socketPath ? { ...this.opts, socketPath } : this.opts,
-        pauseAfter,
-      );
       if (this.opts.resolveSocketPath && !socketPath)
         throw new Error("Tmux socket authority is unavailable");
+      const options = socketPath ? { ...this.opts, socketPath } : this.opts;
+      if (!needsId(options.session)) return this.attach(options);
+      // Only tmux can say the id, so this one name costs a client of its own.
+      const lookup = (this.lookup = new AbortController());
+      const run = (args: string[]) =>
+        boundedTmuxRead(this.opts.executable ?? "tmux", [...serverArgs(options), ...args], {
+          env: { ...process.env, TMUX: "" },
+          signal: lookup.signal,
+          timeoutMs: ID_LOOKUP_TIMEOUT_MS,
+        });
+      return exactTargetAsync(run, options.session).then((target) => {
+        if (this.exited || lookup.signal.aborted)
+          throw new Error("Control channel ended before it attached");
+        return this.attach(options, target);
+      });
     } catch (error) {
       return Promise.reject(error);
     }
-    const proc = spawn(this.opts.executable ?? "tmux", args, {
+  }
+
+  private attach(options: MirrorControlChannelOptions, target?: ExactTarget): Promise<void> {
+    const pauseAfter = this.opts.pauseAfterSeconds ?? DEFAULT_PAUSE_AFTER_SECONDS;
+    const args = mirrorControlAttachArgs(options, pauseAfter, target);
+    const proc = spawn(this.opts.executable ?? "tmux", tmuxArguments(args), {
       stdio: ["pipe", "pipe", "pipe"],
       env: withBundledTmuxResources(this.opts.executable, { ...process.env, TMUX: "" }),
     });
@@ -1676,7 +1722,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       return false;
     this.viewerPending++;
     try {
-      proc.stdin.write(command + "\n");
+      this.write(proc.stdin!, command + "\n");
     } catch {
       this.core.fail("Native viewer write failed");
       this.retireNativeViewer();
@@ -1689,7 +1735,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
     if (!proc?.stdin?.writable) return Promise.reject(new Error("control channel not running"));
     return new Promise((resolve, reject) => {
       this.core.push({ kind: "promise", resolve, reject, lines: [] });
-      proc.stdin!.write(`${cmd}\n`);
+      this.write(proc.stdin!, `${cmd}\n`);
     });
   }
 
@@ -1700,7 +1746,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       return;
     }
     this.core.push({ kind: "inline", onReply, lines: [] });
-    proc.stdin.write(`${cmd}\n`);
+    this.write(proc.stdin!, `${cmd}\n`);
   }
 
   commandBoundedInline(
@@ -1713,7 +1759,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       onReply({ ok: false, lines: [] });
       return;
     }
-    proc.stdin.write(`${cmd}\n`);
+    this.write(proc.stdin!, `${cmd}\n`);
   }
 
   commandListInline(
@@ -1732,7 +1778,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       return;
     }
     this.core.pushCommandList(replyCount, resultIndex, onReply);
-    proc.stdin.write(`${cmd}\n`);
+    this.write(proc.stdin!, `${cmd}\n`);
   }
 
   commandListBoundedInline(
@@ -1751,7 +1797,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       onReply({ ok: false, lines: [] });
       return;
     }
-    proc.stdin.write(`${cmd}\n`);
+    this.write(proc.stdin!, `${cmd}\n`);
   }
 
   commandListTextInline(
@@ -1797,7 +1843,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
       },
     });
     // A command of its own: tmux drops the rest of a list that fails.
-    proc.stdin.write(`${cmd}\ndisplay-message -p -l ${text.marker}\n`);
+    this.write(proc.stdin!, `${cmd}\ndisplay-message -p -l ${text.marker}\n`);
   }
 
   armAtomicPaneSnapshotCollector(spec: AtomicPaneSnapshotCollector, timeoutMs: number): boolean {
@@ -1914,7 +1960,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
     const proc = this.proc;
     if (!proc?.stdin?.writable) return;
     this.core.push({ kind: "discard", ...(onReply ? { onReply } : {}) });
-    proc.stdin.write(`${cmd}\n`);
+    this.write(proc.stdin!, `${cmd}\n`);
   }
 
   receivedBytes(): number {
@@ -1935,6 +1981,8 @@ export class MirrorControlChannel implements MirrorChannelIo {
    * signals are a fallback, never the first move (wedged-server hazard).
    */
   async dispose(): Promise<void> {
+    this.silence.stop();
+    this.lookup?.abort();
     this.retireNativeViewer();
     const collectorOwner = this.atomicCollectorOwner;
     if (collectorOwner?.timer) clearTimeout(collectorOwner.timer);
@@ -1970,6 +2018,7 @@ export class MirrorControlChannel implements MirrorChannelIo {
   private noteExit(reason: string | null): void {
     if (this.exited) return;
     this.exited = true;
+    this.silence.stop();
     this.retireNativeViewer();
     this.guardedStart?.reject(new Error(reason ?? "Control channel exited before guarded attach"));
     this.opts.handlers.onExit(reason);

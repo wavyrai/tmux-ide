@@ -6,6 +6,7 @@ import {
   type ExecFileSyncOptions,
 } from "node:child_process";
 import { TmuxError } from "./errors.ts";
+import { tmuxArguments } from "./literal-argument.ts";
 
 const DEBUG = process.env.TMUX_IDE_DEBUG === "1";
 
@@ -14,6 +15,7 @@ const SESSION_NOT_FOUND_PATTERNS = [
   "can't find window",
   "can't find pane",
   "unknown target",
+  "no such session",
 ];
 const ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS = ["unknown variable:"];
 
@@ -125,7 +127,7 @@ export function runTmuxBinary(
   };
 
   try {
-    return _executor(executable, args, execOptions);
+    return _executor(executable, tmuxArguments(args), execOptions);
   } catch (error) {
     throw classifyTmuxError(error);
   }
@@ -148,7 +150,7 @@ export function runTmuxBinaryAsync(
   return new Promise<string>((resolve, reject) => {
     execFile(
       executable,
-      args,
+      tmuxArguments(args),
       {
         windowsHide: true,
         ...options,

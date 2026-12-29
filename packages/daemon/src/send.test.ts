@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, expect } from "bun:test";
+import { describe, it, beforeEach, afterEach, expect } from "vitest";
 import { mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

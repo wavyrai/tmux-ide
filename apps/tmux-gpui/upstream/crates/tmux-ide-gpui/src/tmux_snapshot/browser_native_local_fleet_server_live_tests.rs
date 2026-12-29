@@ -36,22 +36,23 @@ pub(super) fn exercise(bridge: &Bridge, home: State, profile: &str, input: &str)
     assert_eq!(selected.server_id, server_id);
     assert_eq!(selected.generation, generation);
     assert!(prepared.frame.is_none());
+    let listed: Vec<_> = prepared.sessions.iter().map(|s| &s.label).collect();
+    let request = request + 1;
     bridge
         .commands
         .send(Command::CreateSession {
             request,
-            name: "Native background server session".into(),
+            from: NewSessionFrom::Selected,
         })
         .unwrap();
     let created = until(bridge, |s| {
         s.request == request && s.frame.is_some() && s.input_ready
     });
-    assert!(
-        created
-            .sessions
-            .iter()
-            .any(|session| session.label == "Native background server session")
-    );
+    // The app found it a name of its own, and shows it without the code.
+    let made = |session: &&Choice| created.selected_session.as_ref() == Some(&session.id);
+    let made = created.sessions.iter().find(made).unwrap();
+    assert!(!listed.contains(&&made.label), "{}", made.label);
+    assert!(made.label.len() < 20, "{}", made.label);
     bridge
         .commands
         .send(Command::Home {

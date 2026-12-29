@@ -22,6 +22,9 @@
 //! works again, without a click, when the probe is answered or the stream
 //! is back.
 //!
+//! A session that is being renamed is such a link too (#1156): the window
+//! closes its stream first, and is back on it once it has its name.
+//!
 //! All or nothing: once the first held key is sent the rest follow, whatever
 //! the clock says, so a hold never delivers only its beginning by its own
 //! limit.
@@ -109,7 +112,7 @@ impl Pending {
             && state.history_offset == 0
             && view.picker.is_none()
             && view.pane_actions.is_none()
-            && view.new_session.is_none()
+            && view.session_edit.is_none()
             && view.selection.is_none()
             && view.divider.is_none()
             && view.browser_commands.is_some()
@@ -163,7 +166,7 @@ impl SnapshotView {
     /// and nothing typed before it was lost. `false`: the key is refused.
     pub(in crate::tmux_snapshot) fn hold_reconnect_input(&mut self) -> bool {
         let state = &self.browser_state;
-        let probe = state.link_probe
+        let probe = self.stream_in_doubt()
             && state.reconnect_attempt.is_none()
             && state.input_ready
             && !state.retained_preview;

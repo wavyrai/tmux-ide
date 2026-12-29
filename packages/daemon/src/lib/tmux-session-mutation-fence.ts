@@ -1,8 +1,9 @@
+import { needsId } from "@tmux-ide/tmux-bridge/session-target";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { WorkspaceCatalogLiveSessionIdSchemaZ } from "@tmux-ide/contracts";
 import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
-import { tmuxArgvText } from "./tmux-word.ts";
+import { tmuxCommandLine } from "./tmux-command-line.ts";
 
 /** Session identity travels with the mutation lane, never in global mutable selection. */
 export function createTmuxSessionMutationFence() {
@@ -19,15 +20,20 @@ export function createTmuxSessionMutationFence() {
       return (args: readonly string[]) => {
         const selected = context.getStore();
         if (!selected) return run(args);
+        if (args.every((arg) => arg === "-u" || arg === "-N"))
+          throw new Error("Missing tmux command");
         const sentinel = `tmux-session-stale.${randomUUID()}`;
+        // Options of tmux itself stay in front: in the quotes they are no command.
+        const begin = args.findIndex((arg) => arg !== "-u" && arg !== "-N");
         const output = run([
+          ...args.slice(0, begin),
           "if-shell",
           "-t",
           // if-shell resolves a pane target: the colon selects this exact session.
-          `=${selected.name}:`,
+          needsId(selected.name) ? `${selected.id}:` : `=${selected.name}:`,
           "-F",
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
-          tmuxArgvText(args),
+          tmuxCommandLine(args.slice(begin)),
           `display-message -p '${sentinel}'`,
         ]);
         if (output.trim() === sentinel)

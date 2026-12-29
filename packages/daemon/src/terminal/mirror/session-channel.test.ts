@@ -723,6 +723,58 @@ describe("native client activity", () => {
     expect(presence.mock.calls.every(([value]) => value === null)).toBe(true);
   });
 
+  it.each([
+    "%client-session-changed /dev/ttys001 $1 other",
+    "%client-detached /dev/ttys001",
+    "%layout-change @1 b25d,80x24,0,0,1 b25d,80x24,0,0,1 *",
+  ])("takes %j before it has read which session it is in", async (early) => {
+    const presence = vi.fn();
+    const auto = fixtureAutoReply(fixtureState());
+    // tmux answers in order: while the first answer waits, so do the later ones.
+    let held: string[] | null = [];
+    let sim!: SimulatedChannel;
+    const channel = new SessionChannel({
+      session: FIXTURE.session,
+      createIo: (handlers) =>
+        (sim = new SimulatedChannel(handlers, (command) => {
+          if (!held) return auto(command);
+          held.push(command);
+          return null;
+        })),
+      generatePaneId: () => "pane.mirror.gen1",
+      onNativeClientPresence: presence,
+    });
+    const started = channel.start();
+    const identity = 'display-message -p "#{qa:session_name}';
+    await vi.waitFor(() => expect(sim.written.some((c) => c.startsWith(identity))).toBe(true));
+    expect(() => sim.feedLines(early)).not.toThrow();
+    expect(sim.written.some((command) => command.startsWith("list-clients"))).toBe(false);
+    const waiting = held;
+    held = null;
+    for (const command of waiting) {
+      const answer = auto(command);
+      if (answer) sim.reply(answer);
+    }
+    await started;
+    // The question that came too early is asked now.
+    const asked = () => sim.written.filter((command) => command.startsWith("list-clients"));
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    sim.reply(["0\t123"]);
+    await vi.waitFor(() => expect(presence).toHaveBeenLastCalledWith(true));
+    await channel.dispose();
+  });
+
+  it("does not start in a session that lost the name its id was looked up for", async () => {
+    const auto = fixtureAutoReply(fixtureState());
+    const channel = new SessionChannel({
+      session: "$x",
+      createIo: (handlers) => new SimulatedChannel(handlers, auto),
+      generatePaneId: () => "pane.mirror.gen1",
+    });
+    await expect(channel.start()).rejects.toThrow("has another name now");
+    await channel.dispose();
+  });
+
   it("subscribes to attached-client changes and proves native presence from inventory", async () => {
     const onNativeClientActivity = vi.fn();
     const rig = await startedRig({ onNativeClientActivity });
@@ -731,11 +783,9 @@ describe("native client activity", () => {
     );
     rig.sim.feedLines(`%subscription-changed tmux-ide-native-clients $1 @1 0 %1 : 2`);
     await vi.waitFor(() => {
-      expect(
-        rig.sim.written.some((command) =>
-          command.startsWith(`list-clients -t "${FIXTURE.session}"`),
-        ),
-      ).toBe(true);
+      expect(rig.sim.written.some((command) => command.startsWith(`list-clients -t "$1"`))).toBe(
+        true,
+      );
     });
     rig.sim.reply(["0\t123"]);
     await vi.waitFor(() => expect(onNativeClientActivity).toHaveBeenCalledTimes(1));

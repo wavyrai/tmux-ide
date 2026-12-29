@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 use core::prelude::v1::test;
+use gpui::{Modifiers, VisualTestContext, px, size};
 use std::sync::mpsc;
 fn choice(id: &str, label: &str) -> browser::Choice {
     browser::Choice {
@@ -47,163 +48,175 @@ fn make_view(
     )
 }
 
+fn draw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+fn click(cx: &mut VisualTestContext, name: &'static str) {
+    let button = cx.debug_bounds(name).unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    draw(cx);
+}
+fn phase(view: &mut SnapshotView, phase: browser::CreatePhase, why: Option<&str>) {
+    view.browser_state.create_session = Some(browser::CreateSession {
+        phase,
+        error: why.map(str::to_owned),
+        revision: 1,
+    });
+}
+/// The new sessions that were asked for, and nothing else but them.
+#[track_caller]
+fn asked(receiver: &mpsc::Receiver<browser::Command>) -> Vec<(u64, NewSessionFrom)> {
+    (receiver.try_iter())
+        .filter_map(|command| match command {
+            browser::Command::CreateSession { request, from } => Some((request, from)),
+            _ => None,
+        })
+        .collect()
+}
 #[test]
-fn shared_name_limits_and_wire_zero_request() {
-    assert_eq!(name("  project  ").as_deref(), Some("project"));
-    assert_eq!(name("\u{FEFF}project\u{FEFF}").as_deref(), Some("project"));
-    for invalid in ["", "-session", "a\nname", "a\u{85}name", "\u{85}project"] {
-        assert!(name(invalid).is_none());
+fn the_buttons_words_have_no_dots() {
+    assert_eq!(NEW_SESSION, "New session");
+}
+/// No form: the click is the request, and Home stays as it was meanwhile.
+#[gpui::test]
+fn one_click_or_a_double_click_starts_one_session(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
+    cx.simulate_resize(size(px(900.), px(600.)));
+    draw(cx);
+    receiver.try_iter().for_each(drop);
+    let button = cx.debug_bounds("home-new-session").unwrap().center();
+    for click_count in 1..=2 {
+        cx.simulate_event(MouseDownEvent {
+            position: button,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position: button,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count,
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("new-session-creating").is_some());
     }
-    assert!(name(&"🙂".repeat(50)).is_some());
-    assert!(name(&"🙂".repeat(51)).is_none());
-    assert_eq!(
-        serde_json::to_value(browser::Command::CreateSession {
-            request: 0,
-            name: "project".into()
-        })
-        .unwrap(),
-        serde_json::json!({"type":"create-session","request":0,"name":"project"})
-    );
+    assert_eq!(asked(&receiver), [(1, NewSessionFrom::Selected)]);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.browser_request, 1);
+        assert_eq!(view.browser_state.surface, browser::Surface::Home);
+        assert!(view.creating_session());
+        assert!(!view.browser_state.sessions.is_empty());
+        assert!(!view.browser_state.input_ready);
+    });
 }
+/// The first press's session is open after 200 ms, and the plus stands in
+/// that window too: the second press of the same double click does nothing.
 #[gpui::test]
-fn submit_once_and_coalesced_ack_without_pending(cx: &mut TestAppContext) {
-    let (sender, receiver) = mpsc::sync_channel(64);
-    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
-    receiver.try_iter().for_each(drop);
-    cx.update(|window, cx| view.update(cx, |view, cx| {
-        view.open_new_session(0, window, cx);
-        let input = view.new_session.as_ref().unwrap().input.clone();
-        assert!(input.read(cx).focus.is_focused(window));
-        input.update(cx, |input, cx| input.set_text_selected("new-project", cx));
-        assert!(!view.offer_terminal_input(cx));
-        view.submit_new_session(window, cx);
-        view.submit_new_session(window, cx);
-        view.open_new_session(0, window, cx);
-        assert!(view.new_session.is_none());
-        assert!(matches!(receiver.try_recv().unwrap(), browser::Command::CreateSession { request: 0, name } if name == "new-project"));
-        assert!(receiver.try_recv().is_err());
-        view.refresh_new_session(cx); // old idle is not acknowledgement
-        assert!(view.new_session_queued.is_some());
-        view.browser_state.create_session.as_mut().unwrap().revision = 1;
-        view.refresh_new_session(cx); // pending may have been coalesced away
-        assert!(view.new_session_queued.is_none());
-        assert!(view.can_create_session());
-    }));
-}
-#[gpui::test]
-fn missing_capability_stale_request_failed_owner_and_queue_failure(cx: &mut TestAppContext) {
-    let (sender, receiver) = mpsc::sync_channel(1);
-    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
-    receiver.try_iter().for_each(drop);
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            let capability = view.browser_state.create_session.take();
-            view.open_new_session(0, window, cx);
-            assert!(view.new_session.is_none());
-            view.browser_state.create_session = capability;
-            view.open_new_session(1, window, cx);
-            assert!(view.new_session.is_none());
-            view.open_new_session(0, window, cx);
-            view.new_session
-                .as_ref()
-                .unwrap()
-                .input
-                .clone()
-                .update(cx, |input, cx| input.set_text_selected("new-project", cx));
-            assert!(
-                view.browser_commands
-                    .as_ref()
-                    .unwrap()
-                    .try_send(browser::Command::Home { request: 9 })
-                    .is_ok()
-            );
-            view.submit_new_session(window, cx);
-            assert!(view.new_session.as_ref().unwrap().error.is_some());
-            assert!(view.new_session_queued.is_none());
+fn the_end_of_a_double_click_starts_nothing(cx: &mut TestAppContext) {
+    for button in [
+        "home-new-session",
+        "home-new-local-session",
+        "application-new-session",
+    ] {
+        for (click_count, started) in [(2, 0), (3, 0), (1, 1)] {
+            let (sender, receiver) = mpsc::sync_channel(64);
+            let (_view, cx) = cx.add_window_view(|window, cx| {
+                let mut view = make_view(window, cx, sender);
+                let fleet = crate::tmux_snapshot::session_edit::fleet_for_test();
+                view.browser_state.fleet = Some(fleet);
+                view
+            });
+            cx.simulate_resize(size(px(1300.), px(800.)));
+            draw(cx);
             receiver.try_iter().for_each(drop);
-            view.browser_state.create_session.as_mut().unwrap().phase =
-                browser::CreatePhase::Failed;
-            view.refresh_new_session(cx);
-            assert!(view.new_session.is_none());
-            assert!(!view.can_create_session());
-            view.browser_state.create_session.as_mut().unwrap().phase = browser::CreatePhase::Idle;
-            view.open_new_session(0, window, cx);
-            view.browser_request = 1;
-            view.submit_new_session(window, cx);
-            assert!(receiver.try_recv().is_err());
-        })
-    });
+            let position = cx.debug_bounds(button).unwrap().center();
+            cx.simulate_event(MouseDownEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+            });
+            assert_eq!(asked(&receiver).len(), started, "{button} {click_count}");
+        }
+    }
 }
 #[gpui::test]
-fn composition_blocks_submit_and_cancel_does_not_commit_to_terminal(cx: &mut TestAppContext) {
-    let (sender, receiver) = mpsc::sync_channel(64);
-    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
-    receiver.try_iter().for_each(drop);
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.open_new_session(0, window, cx);
-            let input = view.new_session.as_ref().unwrap().input.clone();
-            input.update(cx, |input, cx| {
-                input.replace_and_mark_text_in_range(None, "界", None, window, cx)
-            });
-            view.submit_new_session(window, cx);
-            assert!(receiver.try_recv().is_err());
-            assert!(view.new_session.is_some());
-            view.close_new_session(window, cx);
-            input.update(cx, |input, cx| {
-                input.replace_text_in_range(None, "late", window, cx)
-            });
-            assert!(receiver.try_recv().is_err());
-            assert!(view.marked.is_empty());
-        })
-    });
-}
-
-#[gpui::test]
-fn initial_home_zero_actual_button_keyboard_and_escape(cx: &mut TestAppContext) {
+fn a_failure_says_why_and_try_again_asks_once_more(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = make_view(window, cx, sender);
-        view.frame = None;
-        view.painted_frame = None;
-        view.browser_state.input_ready = false;
-        view.browser_state.selected_session = None;
-        view.browser_state.selected_pane = None;
-        view.browser_state.frame = None;
-        view.browser_state.panes.clear();
-        view.browser_state.regions.clear();
-        view.input_geometry = None;
-        view.input_cell_width = None;
+        let fleet = crate::tmux_snapshot::session_edit::fleet_for_test();
+        view.browser_state.fleet = Some(fleet);
+        phase(&mut view, browser::CreatePhase::Failed, Some("Couldn't."));
         view
     });
-    receiver.try_iter().for_each(drop);
     cx.simulate_resize(size(px(900.), px(600.)));
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
+    draw(cx);
+    receiver.try_iter().for_each(drop);
+    assert!(cx.debug_bounds("new-session-failed").is_some());
+    click(cx, "new-session-again");
+    assert_eq!(asked(&receiver), [(1, NewSessionFrom::Again)]);
+    // The reason keeps its row until the answer, so the list stays put.
+    assert!(cx.debug_bounds("new-session-failed").is_some());
+    assert!(cx.debug_bounds("new-session-again").is_none());
+    assert!(cx.debug_bounds("new-session-creating").is_some());
+    // The machine's tmux is gone: there is nothing to try it on.
+    view.update(cx, |view, cx| {
+        view.browser_state.request = 1;
+        phase(view, browser::CreatePhase::Failed, Some("Couldn't."));
+        view.browser_state.fleet.as_mut().unwrap().groups[0]
+            .servers
+            .clear();
+        cx.notify();
     });
-    let button = cx.debug_bounds("home-new-session").unwrap();
-    cx.simulate_click(button.center(), Modifiers::default());
-    cx.simulate_input("first-project");
-    assert!(receiver.try_recv().is_err());
-    cx.simulate_keystrokes("escape");
-    view.read_with(cx, |view, _| assert!(view.new_session.is_none()));
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
+    draw(cx);
+    click(cx, "new-session-again");
+    assert!(asked(&receiver).is_empty());
+}
+#[gpui::test]
+fn nothing_starts_without_a_live_list_or_a_free_queue(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
+    cx.simulate_resize(size(px(900.), px(600.)));
+    draw(cx);
+    receiver.try_iter().for_each(drop);
+    // The queue is full: the click is lost, and the next one works.
+    view.read_with(cx, |view, _| {
+        let sender = view.browser_commands.as_ref().unwrap();
+        sender
+            .try_send(browser::Command::Home { request: 9 })
+            .unwrap();
     });
-    let button = cx.debug_bounds("home-new-session").unwrap();
-    cx.simulate_click(button.center(), Modifiers::default());
-    cx.simulate_input("first-project");
-    cx.simulate_keystrokes("enter");
-    assert!(
-        matches!(receiver.try_recv().unwrap(), browser::Command::CreateSession {request:0,name} if name == "first-project")
-    );
-    assert!(receiver.try_recv().is_err());
+    click(cx, "home-new-session");
     view.read_with(cx, |view, _| {
         assert_eq!(view.browser_request, 0);
-        assert_eq!(view.browser_state.surface, browser::Surface::Home);
-        assert!(view.new_session_queued.is_some());
-        assert!(!view.browser_state.input_ready);
+        assert!(!view.creating_session());
     });
+    assert!(asked(&receiver).is_empty());
+    view.update(cx, |view, cx| {
+        view.browser_state.home_phase = browser::HomePhase::Loading;
+        assert!(!view.can_create_session());
+        view.browser_state.home_phase = browser::HomePhase::Live;
+        view.browser_request = 1;
+        assert!(!view.can_create_session());
+        view.browser_request = 0;
+        assert!(view.can_create_session());
+        cx.notify();
+    });
+    draw(cx);
+    click(cx, "home-new-session");
+    assert_eq!(asked(&receiver).len(), 1);
 }
 
 mod local;

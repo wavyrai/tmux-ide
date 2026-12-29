@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import type { Stats } from "node:fs";
 import { defaultTerminalTabId, projectOpenTerminalHandler } from "./project-open-terminal.ts";
 import { ActionError } from "../errors.ts";

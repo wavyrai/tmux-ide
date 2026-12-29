@@ -27,6 +27,9 @@ pub(super) struct Parked {
     until: Instant,
 }
 impl Park {
+    pub(super) fn target(&self) -> Option<&Target> {
+        self.parked.as_ref().map(|parked| &parked.route.target)
+    }
     /// The parked route, when Back to `target` may resume it now: the same
     /// live session of the same server generation, within its minute, and
     /// no other pane asked for. It is taken; any other stays for `close`.

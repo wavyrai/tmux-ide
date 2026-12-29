@@ -1,6 +1,8 @@
 //! The dialogs a capture can open over its window, once its terminal has a
 //! size.
 use super::{SnapshotView, browser};
+#[path = "visual_capture_sessions.rs"]
+mod sessions;
 use crate::tmux_snapshot::pane_actions::Target;
 use gpui::*;
 
@@ -25,7 +27,7 @@ const DIALOGS: [&str; 13] = [
 ];
 
 pub(super) fn any(extras: &[&str]) -> bool {
-    extras.iter().any(|extra| DIALOGS.contains(extra))
+    (extras.iter()).any(|extra| DIALOGS.contains(extra) || sessions::EXTRAS.contains(extra))
 }
 
 pub(super) fn open(
@@ -45,6 +47,7 @@ pub(super) fn open(
             });
     for extra in extras {
         match *extra {
+            extra if sessions::EXTRAS.contains(&extra) => sessions::open(view, extra, window, cx),
             "closing" => {
                 if let Some(target) = Target::capture(&view.browser_state) {
                     view.begin_pane_close(target, window, cx);

@@ -3,6 +3,7 @@ import type { Socket } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
 import { TERMINAL_SURFACE_MAX_CONTROL_BYTES } from "@tmux-ide/contracts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { onUpgrade } from "./upgrade-routes.ts";
 import type { NativeSurfaceProviderRegistry } from "../terminal/graphics/native-surface-provider.ts";
 import { NativeSurfaceProviderChannel } from "../terminal/graphics/native-surface-provider-channel.ts";
 
@@ -28,8 +29,8 @@ export function attachNativeSurfaceProvider(
   let active: WebSocket | null = null;
   let channel: NativeSurfaceProviderChannel | null = null;
   let closed = false;
-  const upgrade = (request: IncomingMessage, socket: Socket, head: Buffer) => {
-    if (request.url?.split("?", 1)[0] !== NATIVE_SURFACE_PROVIDER_PATH) return;
+  // `host-only`, so no device gets here.
+  const upgrade = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
     const headers = (name: string) =>
       request.rawHeaders.filter((_, i) => i % 2 === 0).filter((key) => key.toLowerCase() === name)
         .length;
@@ -91,11 +92,16 @@ export function attachNativeSurfaceProvider(
       });
     });
   };
-  server.on("upgrade", upgrade);
+  const stopListening = onUpgrade(
+    server,
+    "native-surface-provider",
+    (pathname) => pathname === NATIVE_SURFACE_PROVIDER_PATH,
+    upgrade,
+  );
   return {
     close: () => {
       closed = true;
-      server.off("upgrade", upgrade);
+      stopListening();
       channel?.close();
       wss.close();
     },

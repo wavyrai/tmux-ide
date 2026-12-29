@@ -402,7 +402,7 @@ impl SnapshotView {
         if !self.presence.ready()
             || self.selection.is_some()
             || self.pointer.moving.dragging()
-            || (self.picker.is_some() || self.pane_actions.is_some() || self.new_session.is_some())
+            || (self.picker.is_some() || self.pane_actions.is_some() || self.session_edit.is_some())
             || !width.is_finite()
             || width <= 0.
             || !hit_regions::is_painted(self.frame.as_ref(), self.browser_state.frame.as_ref())
@@ -563,7 +563,7 @@ impl SnapshotView {
         self.divider = None;
         if self.browser_state.retained_preview
             || self.selection.is_some()
-            || (self.picker.is_some() || self.pane_actions.is_some() || self.new_session.is_some())
+            || (self.picker.is_some() || self.pane_actions.is_some() || self.session_edit.is_some())
             || !self.presence.ready()
             || self.browser_request != self.browser_state.request
             || (!hit_regions::is_painted(self.frame.as_ref(), self.painted_frame.as_ref())
@@ -648,7 +648,7 @@ impl SnapshotView {
         if !self.presence.ready()
             || self.selection.is_some()
             || self.pointer.moving.dragging()
-            || (self.picker.is_some() || self.pane_actions.is_some() || self.new_session.is_some())
+            || (self.picker.is_some() || self.pane_actions.is_some() || self.session_edit.is_some())
             || self.browser_request != drag.request
             || !drag.compatible(&self.browser_state)
             || self.input_geometry.map(|g| g.0) != Some(drag.bounds)

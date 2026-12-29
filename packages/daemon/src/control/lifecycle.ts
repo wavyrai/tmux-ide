@@ -1,4 +1,4 @@
-import { runtimeTmuxArgs } from "../lib/runtime-namespace.ts";
+import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespace.ts";
 /**
  * Agent lifecycle io for the control socket — spawn / restart / stop.
  *
@@ -9,6 +9,7 @@ import { runtimeTmuxArgs } from "../lib/runtime-namespace.ts";
  */
 import { execFile } from "node:child_process";
 import { sanitizeTmuxClientEnvironment } from "@tmux-ide/tmux-bridge";
+import { exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 import {
   INTERRUPT_TAP_GAP_MS,
   RESTART_GRACE_MS,
@@ -35,14 +36,15 @@ function tmuxRun(args: string[]): Promise<string> {
     execFile(
       "tmux",
       runtimeTmuxArgs(args),
-      { env: sanitizeTmuxClientEnvironment() },
+      { env: sanitizeTmuxClientEnvironment(runtimeTmuxEnvironment()) },
       (err, stdout) => (err ? reject(err) : resolve(stdout.trimEnd())),
     );
   });
 }
 
 async function prepareSessionColorEnvironment(session: string): Promise<void> {
-  for (const args of tmuxTruecolorEnvironmentCommands(session)) await tmuxRun([...args]);
+  const target = await exactTargetAsync(tmuxRun, session);
+  for (const args of tmuxTruecolorEnvironmentCommands(target)) await tmuxRun([...args]);
 }
 
 /** Like {@link tmuxRun} but errors are swallowed — for best-effort steps
@@ -84,7 +86,7 @@ export async function spawnAgent(params: {
   const argv = params.session
     ? spawnAgentArgs(
         params.placement ?? "window",
-        { session: params.session, paneId: params.paneId },
+        { session: await exactTargetAsync(tmuxRun, params.session), paneId: params.paneId },
         dir,
         params.command,
       )
@@ -100,7 +102,8 @@ export async function spawnAgent(params: {
   // Mark a fresh session as ours (mirrors the app's spawn flow).
   if (!params.session) {
     await prepareSessionColorEnvironment(session);
-    await tmuxTry(["set-environment", "-t", session, "TMUX_IDE", "1"]);
+    const target = await exactTargetAsync(tmuxRun, session);
+    await tmuxTry(["set-environment", "-t", target, "TMUX_IDE", "1"]);
   }
   return {
     paneId,

@@ -22,6 +22,8 @@ const RETRY_CAP: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(super) struct Gate {
     pub(super) offer: Option<(String, LocalSessionProof)>,
+    /// A click on the offer that waits until the loop is free.
+    clicked: Option<(u64, String)>,
     question: Option<Question>,
     /// Questions that failed in a row.
     failures: u32,
@@ -77,6 +79,14 @@ impl Local {
     fn created_unlisted(&mut self, receipt: &CreatedSession) {
         self.uncertain_create = uuid::Uuid::parse_str(&receipt.operation_id).ok();
         self.local_creation.awaited = self.uncertain_create.zip(receipt.live_session_id.clone());
+    }
+    /// A person asks for the list after a first session whose answer was lost.
+    /// They may create one again: the daemon takes a proof only while no tmux
+    /// server runs, so a session that was made after all stops a second one.
+    pub(super) fn local_creation_asked_again(&mut self) {
+        if self.local_creation.awaited.is_none() {
+            self.uncertain_create = None;
+        }
     }
     /// A list of this Mac's sessions: the one waited for may be there now.
     pub(super) fn created_listed(&mut self, sessions: &[FleetCatalogSessions]) {
@@ -185,6 +195,9 @@ impl Local {
             fleet: self.state.fleet.take(),
             home_phase: HomePhase::Live,
             session_catalog_complete: true,
+            // Why the last click made nothing.
+            create_session: (self.state.create_session.take())
+                .filter(|create| create.phase == CreatePhase::Failed),
             status,
             ..State::default()
         };
@@ -295,14 +308,14 @@ impl Local {
         &mut self,
         request: u64,
         action: String,
-        name: String,
     ) -> Result<(), Error> {
-        if request != self.state.request
-            || !self.foreground
+        if request != self.state.request {
+            return Ok(());
+        }
+        if !self.foreground
             || self.machine_id != "local"
             || self.state.surface != Surface::Home
             || self.state.home_phase != HomePhase::Live
-            || !matches!(self.stage, None | Some(Stage::Machines { change: None }))
             || self.uncertain_create.is_some()
             || self
                 .local_creation
@@ -310,16 +323,11 @@ impl Local {
                 .as_ref()
                 .is_none_or(|(token, _)| token != &action)
         {
-            return Ok(());
+            return self.first_click_refused();
         }
-        let name = name.trim();
-        if name.is_empty()
-            || name.encode_utf16().count() > 100
-            || name.starts_with('-')
-            || name.chars().any(char::is_control)
-        {
-            self.state.status = "Enter a valid session name".into();
-            return self.publish();
+        if !matches!(self.stage, None | Some(Stage::Machines { change: None })) {
+            self.local_creation.clicked = Some((request, action));
+            return Ok(());
         }
         // A read-only registry refresh must not swallow a valid foreground click.
         if matches!(self.stage, Some(Stage::Machines { change: None })) {
@@ -331,14 +339,37 @@ impl Local {
             return Ok(());
         };
         self.state.local_session_create = None;
+        self.state.create_session = None;
         self.state.home_phase = HomePhase::Loading;
-        self.state.status = "Creating local session".into();
+        self.state.status = "Creating session…".into();
         self.stage = Some(Stage::LocalCreate {
             proof,
             operation_id: uuid::Uuid::new_v4(),
-            name: name.into(),
+            name: herdr_client::tmux_daemon::memorable_session_name(),
         });
         self.publish()
+    }
+    /// Nothing comes of the click. The window waits for an answer to the offer
+    /// it took, so what still holds is offered anew.
+    fn first_click_refused(&mut self) -> Result<(), Error> {
+        if let Some((token, _)) = &mut self.local_creation.offer {
+            *token = uuid::Uuid::new_v4().to_string();
+            self.state.local_session_create = Some(local_session::Capability {
+                action: token.clone(),
+            });
+        }
+        self.publish()
+    }
+    /// A click on a first session, here or on another machine, that came
+    /// while the loop had something else to do.
+    pub(super) fn first_click_tick(&mut self) -> Result<(), Error> {
+        if self.stage.is_some() {
+            return Ok(());
+        }
+        if let Some((request, action)) = self.local_creation.clicked.take() {
+            self.create_local_session(request, action)?;
+        }
+        self.remote_click_tick()
     }
     pub(super) fn local_creation_failed(
         &mut self,
@@ -356,13 +387,19 @@ impl Local {
                 self.created_unlisted(&receipt);
                 return self.unavailable_retrying(NOT_LISTED);
             }
-            _ => {}
+            _ => {
+                // Nothing was made: Home asks again, and offers "Try again".
+                self.state.create_session = Some(CreateSession {
+                    phase: CreatePhase::Failed,
+                    error: Some("Couldn't create the session.".into()),
+                    revision: 0,
+                });
+                return self.local_question_failed(error);
+            }
         }
-        self.unavailable(if self.uncertain_create.is_some() {
-            "Local creation outcome unconfirmed — inspect sessions before creating another"
-        } else {
-            "Local session creation unavailable — refresh sessions"
-        })
+        self.unavailable_retrying(
+            "The session may have been created. Tmux IDE is checking your sessions.",
+        )
     }
     pub(super) fn local_creation_catalog(
         &mut self,

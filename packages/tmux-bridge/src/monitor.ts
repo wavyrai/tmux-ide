@@ -1,4 +1,5 @@
 import { _getSpawner, runTmux } from "./runner.ts";
+import { exactTarget, type SessionName } from "./session-target.ts";
 
 /** Check if a process is still alive. */
 export function isProcessAlive(pid: number): boolean {
@@ -10,11 +11,15 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-export function startSessionMonitor(session: string, monitorScript: string, port?: number): void {
+export function startSessionMonitor(
+  session: SessionName,
+  monitorScript: string,
+  port?: number,
+): void {
   // If an existing monitor is still alive, kill it for a clean handoff.
   try {
     const existingPid = (
-      runTmux(["show-option", "-qvt", session, "@monitor_pid"], {
+      runTmux(["show-option", "-qvt", exactTarget(runTmux, session), "@monitor_pid"], {
         encoding: "utf-8",
       }) as string
     ).trim();
@@ -47,13 +52,13 @@ export function startSessionMonitor(session: string, monitorScript: string, port
   child.unref();
   // Store PID as tmux session variable for later cleanup. This is the actual
   // node process PID (not a shell wrapper).
-  runTmux(["set-option", "-t", session, "@monitor_pid", String(child.pid)]);
+  runTmux(["set-option", "-t", exactTarget(runTmux, session), "@monitor_pid", String(child.pid)]);
 }
 
-export function stopSessionMonitor(session: string): void {
+export function stopSessionMonitor(session: SessionName): void {
   try {
     const pid = (
-      runTmux(["show-option", "-qvt", session, "@monitor_pid"], {
+      runTmux(["show-option", "-qvt", exactTarget(runTmux, session), "@monitor_pid"], {
         encoding: "utf-8",
       }) as string
     ).trim();

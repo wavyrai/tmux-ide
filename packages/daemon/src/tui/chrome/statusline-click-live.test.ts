@@ -7,7 +7,12 @@ import { spawn, type IPty } from "node-pty";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createStatusTracker } from "../detect/classify.ts";
 import { listTeamSessions } from "../team/sessions.ts";
-import { adoptOptionCommands, buildStatusline, statusClickBindCommand } from "./statusline.ts";
+import {
+  adoptOptionCommands,
+  buildStatusline,
+  SESSION_GONE,
+  statusClickBindCommand,
+} from "./statusline.ts";
 import { STATUS_OPTION } from "./updater.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -17,6 +22,7 @@ const ROWS = 20;
 let root = "";
 let socket = "";
 let client: IPty | null = null;
+let screen = "";
 const previousTmux = process.env.TMUX;
 const tmux = (...args: string[]) =>
   execFileSync("tmux", ["-S", socket, ...args], {
@@ -37,6 +43,8 @@ beforeEach(async () => {
     rows: ROWS,
     env: { ...process.env, TMUX: "", TERM: "xterm-256color" } as Record<string, string>,
   });
+  screen = "";
+  client.onData((data) => void (screen += data));
   await vi.waitFor(() => expect(shown()).toBe("_start"), WAIT);
 });
 
@@ -92,3 +100,21 @@ it.each([
   }, WAIT);
   expect(shown()).toBe(name);
 });
+
+it.each(["has ended", "has ended and came back"])(
+  "a click on a session that %s says so and leaves the pane alone",
+  async (what) => {
+    tmux("new-session", "-d", "-s", "web", "exec sleep 600");
+    const column = draw()("web");
+    tmux("kill-session", "-t", "=web");
+    if (what.includes("back")) tmux("new-session", "-d", "-s", "web", "exec sleep 600");
+    const mode = () => tmux("display-message", "-p", "-t", "=_start:", "#{pane_mode}");
+    await vi.waitFor(() => {
+      click(column);
+      expect(screen + mode()).toMatch(/This session has ended|view-mode/u);
+    }, WAIT);
+    expect(mode()).toBe("");
+    expect(screen).toContain(SESSION_GONE);
+    expect(shown()).toBe("_start");
+  },
+);

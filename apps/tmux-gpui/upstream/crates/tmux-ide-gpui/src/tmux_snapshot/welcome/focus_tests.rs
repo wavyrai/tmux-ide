@@ -87,38 +87,25 @@ fn escape_closes_about_over_the_welcome_at_once(cx: &mut TestAppContext) {
     assert!(no_setup(&rx));
 }
 
-/// The welcome reopened from Commands on a live Home: the top row's New
-/// session… opens its dialog, which lives in Home, so the welcome steps
-/// aside (as its own Start new does) and the dialog has the keyboard.
+/// A new session from the top row while the welcome is open over a live Home:
+/// Home shows how it goes, so the welcome steps aside.
 #[gpui::test]
-fn new_session_from_the_welcome_leaves_it_for_the_dialog(cx: &mut TestAppContext) {
+fn new_session_from_the_welcome_leaves_it_for_home(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let (view, cx, _rx) = home(cx, None, &[("api", "api")], fresh(&dir));
+    let (view, cx, rx) = home(cx, None, &[("api", "api")], fresh(&dir));
     cx.update(|window, cx| view.update(cx, |v, cx| v.open_welcome(window, cx)));
     assert!(shown(cx));
-    assert!(
-        cx.update(
-            |window, cx| view.read_with(cx, |v, _| v.welcome.focus[guide::slot::NEXT]
-                .is_focused(window))
-        ),
-        "set up: Continue is the first stop"
-    );
     let request = view.update(cx, |v, _| {
-        v.browser_state.create_session = Some(browser::CreateSession {
-            phase: browser::CreatePhase::Idle,
-            error: None,
-            revision: 0,
-        });
+        v.browser_state.fleet = Some(crate::tmux_snapshot::session_edit::fleet_for_test());
         v.browser_request
     });
-    cx.update(|window, cx| view.update(cx, |v, cx| v.open_new_session(request, window, cx)));
-    assert!(!shown(cx), "the welcome stepped aside");
-    assert!(view.read_with(cx, |v, _| v.new_session.is_some()));
-    cx.simulate_input("api-2");
-    cx.simulate_keystrokes("escape");
+    rx.try_iter().for_each(drop);
+    cx.update(|window, cx| view.update(cx, |v, cx| v.open_local_session(request, window, cx)));
     draw(cx);
-    assert!(view.read_with(cx, |v, _| v.new_session.is_none()));
+    assert!(!shown(cx), "the welcome stepped aside");
     assert!(!view.read_with(cx, |v, _| v.welcome.open));
+    let created = |c: &browser::Command| matches!(c, browser::Command::CreateSession { .. });
+    assert_eq!(rx.try_iter().filter(created).count(), 1);
 }
 
 fn press(cx: &mut VisualTestContext, key: &str, is_held: bool) {

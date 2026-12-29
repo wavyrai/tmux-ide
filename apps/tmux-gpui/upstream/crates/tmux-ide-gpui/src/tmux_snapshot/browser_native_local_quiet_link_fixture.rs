@@ -66,6 +66,7 @@ pub(in crate::tmux_snapshot) fn window(session: bool) -> (Local, mpsc::Receiver<
         owner: Default::default(),
         uncertain_create: None,
         local_creation: Default::default(),
+        sessions: Default::default(),
         agents: Default::default(),
         appearance: None,
         recovery: None,

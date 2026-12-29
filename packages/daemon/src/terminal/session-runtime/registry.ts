@@ -108,7 +108,8 @@ async function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
 export interface SessionRuntimeRegistryOptions {
   readonly generation: string;
   readonly mirror?: MirrorServiceOptions;
-  readonly semanticMutations?: SessionSemanticMutationExecutorOptions;
+  readonly semanticMutations?: Omit<SessionSemanticMutationExecutorOptions, "knownSessionKey"> &
+    Partial<Pick<SessionSemanticMutationExecutorOptions, "knownSessionKey">>;
   /** Deterministic seam for lease tests. Production uses cryptographic UUIDs. */
   readonly createControllerToken?: () => string;
   /** Native terminal activity quiet period before tmux-ide may size again. */
@@ -527,6 +528,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
     });
     this.#semanticMutations = options.semanticMutations
       ? new SessionSemanticMutationExecutor({
+          knownSessionKey: (session) => this.#mirror.liveSessionId(session),
           ...options.semanticMutations,
           scheduler: options.semanticMutations.scheduler ?? this.#scheduler,
           observability: options.semanticMutations.observability ?? this.#observability,
@@ -822,6 +824,32 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
         authorizeBeforeEffect: authority.authorizeBeforeEffect,
       },
     );
+  }
+
+  /**
+   * Rename a session for its owner while another window controls it. A name is
+   * nobody's input: that window is told to open the session again, and goes on.
+   */
+  submitOwnerSessionRename(
+    session: string,
+    operationId: string,
+    rawIntent: SessionRuntimeSemanticIntent,
+  ): Promise<SessionRuntimeIntentResult> {
+    const intent = SessionRuntimeSemanticIntentSchemaZ.parse(rawIntent);
+    if (intent.verb !== "workspace.rename" || intent.scope !== "session")
+      return Promise.reject(new Error("Only a session rename goes past its controller"));
+    if ((this.#resolveSession?.(intent.workspaceName) ?? null) !== session)
+      return Promise.reject(
+        new SessionRuntimeControllerLeaseError(
+          "intent-session-mismatch",
+          "The rename does not belong to its session.",
+        ),
+      );
+    if (!this.#semanticMutations)
+      return Promise.reject(new Error("Session semantic mutations are unavailable"));
+    return this.#semanticMutations.submit(operationId, intent, {
+      origin: authoredOriginForSurface("command-center"),
+    });
   }
 
   /** Execute one send as a separately authenticated local tmux-pane principal. */

@@ -153,7 +153,7 @@ impl SnapshotView {
             || self.browser_state.surface != browser::Surface::Workspace
             || !self.presence.ready()
             || self.picker.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
             || !self.marked.is_empty()
             || self.divider.is_some()
@@ -226,7 +226,7 @@ impl SnapshotView {
             self.cancel_attention();
             self.cancel_palette();
             self.picker = None;
-            self.new_session = None;
+            self.session_edit = None;
             self.pane_actions = None;
             self.divider = None;
             self.clear_selection(cx);

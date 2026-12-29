@@ -38,7 +38,7 @@ impl SnapshotView {
         let state = &self.browser_state;
         self.terminal_input_ready()
             || (!state.retained_preview
-                && !state.link_probe
+                && !self.stream_in_doubt()
                 && state.reconnect_attempt.is_none()
                 && state.surface == Surface::Workspace
                 && state.selected_pane.is_some()
@@ -49,7 +49,7 @@ impl SnapshotView {
                 && !self.resize_gesture.busy()
                 && self.picker.is_none()
                 && self.pane_actions.is_none()
-                && self.new_session.is_none()
+                && self.session_edit.is_none()
                 && self.session_tabs.pending.is_none()
                 && (state.history_offset > 0 || self.typing.awaits_pane(self.browser_request)))
     }

@@ -796,6 +796,11 @@
       "reason": "unknown_option"
     },
     {
+      "type": "refused",
+      "requestId": "x12",
+      "reason": "not_allowed"
+    },
+    {
       "type": "history.saving",
       "chatId": "chat_variants",
       "problem": "disk_full"

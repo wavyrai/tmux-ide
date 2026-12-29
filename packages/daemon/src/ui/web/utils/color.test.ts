@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect } from "vitest";
 import { rgbaToCSS, attributesToStyle } from "./color.ts";
 import { rgbaFromInts, TextAttributes } from "../../types.ts";
 

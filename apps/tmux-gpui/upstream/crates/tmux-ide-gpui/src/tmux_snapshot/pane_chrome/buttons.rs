@@ -75,7 +75,7 @@ impl SnapshotView {
             || !self.browser_state.panes.iter().any(|p| p.id == id)
             || self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
         {
             return;
         }

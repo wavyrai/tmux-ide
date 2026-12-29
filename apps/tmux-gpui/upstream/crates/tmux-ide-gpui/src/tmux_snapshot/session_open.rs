@@ -40,7 +40,7 @@ impl SnapshotView {
             || (!self.presence.active() && matches!(intent.target, Target::Admitted))
             || self.picker.is_some()
             || self.pane_actions.is_some()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.browser_commands.is_none()
         {
             self.pending_session_open = None;

@@ -74,34 +74,91 @@ reads them), else the server your shell runs in, else tmux's default socket.
 1. The command finds the server and asks it for its socket, process id and
    version. If the server already runs tmux-ide's own tmux, it says so and stops.
 2. It checks tmux-ide's own tmux on a throwaway server in a temporary folder.
-   If that tmux is missing or lacks features, it stops.
+   If that tmux is missing or lacks features, it stops. It also stops when the
+   running server has a setting that would end every restored session:
+   `destroy-unattached` set to `on` or `keep-group`, or a hook such as
+   `session-created` that runs `kill-server` or `kill-session`.
+   Only one upgrade of a server runs at a time; a second one stops here.
 3. It writes a new snapshot to `~/.tmux-ide/upgrades/<time>/snapshot.json`,
    reads it back and compares it with a fresh listing of the server. Every
    session, window and pane must be in it, with a layout per window and a
    folder per pane. Otherwise it stops and names what is missing.
+   Then it rebuilds that snapshot on a throwaway server with tmux-ide's own
+   tmux, in a temporary folder, and compares the windows, panes and layouts.
+   The panes there are idle: no shell, agent or tmux config of yours runs. If
+   anything is missing, it stops, names it and leaves your server running.
+   Ctrl-C, a hangup or a TERM signal during this ends the throwaway server and
+   removes its folder.
 4. It prints the plan and asks.
-5. It lists the server once more. If a session, window or pane changed while
-   you read the plan, it takes a new snapshot and asks again.
+5. After your answer it takes a new snapshot, so what comes back is what ran at
+   that moment. If a session, window, pane, agent or program differs from the
+   plan, or an agent began a turn, it says what changed and asks again. With
+   `--yes` it applies the rules below again instead of asking.
 6. It prints the snapshot's path and the exact `tmux-ide restore --from …`
-   line that rebuilds from it. This happens in every mode, `--yes` and `--json`
+   line that rebuilds from it on the same server. This happens in every mode, `--yes` and `--json`
    included, before anything is ended.
 7. It starts a background process that does the rest, and prints its log
    path. The background process has no terminal, so closing the terminal,
-   Ctrl-C, a hangup or a dropped `--ssh` connection does not stop it. The
+   Ctrl-C, a hangup or a dropped `--ssh` connection does not stop it. Once it
+   has ended the old server, a TERM signal does not stop it either. The
    command waits for its result and prints it; if you stop the wait, the
    restart carries on and logs to `~/.tmux-ide/upgrades/<time>/log`.
-8. The background process checks that the server is still the same one and
-   that the snapshot still covers it. Then it ends that exact server. tmux
+8. The background process checks that the server is still the same one, repeats
+   the trial run, and checks that the snapshot still covers the server. Then it ends that exact server. tmux
    checks the process id and start time itself, so a newer server on the same
    socket is never ended.
 9. It starts the new server with tmux-ide's own tmux and your usual tmux
-   config, then rebuilds every session from the snapshot.
+   config, then rebuilds every session from the snapshot. If no session stays,
+   it tries once more, and then starts the server without your config (see
+   [below](#when-your-tmux-config-ends-the-sessions)). A session that your config
+   starts under a saved name makes room for the saved one (see
+   [below](#when-your-tmux-config-starts-a-session)).
 10. It checks the new server reports full features and has the same sessions,
-    windows and panes. A server whose features can't be read counts as a
+    windows and panes, and that each is the one it rebuilt. A server whose features can't be read counts as a
     failure.
 
 Sessions that come from a workspace config are rebuilt from the snapshot too,
 so their configured commands do not run again.
+
+## Moving from tmux 3.8
+
+tmux-ide's own tmux is 3.7c, older than 3.8. The move still works: the command
+rewrites the window layouts, which 3.8 saves in a new format. The plan says when
+the new version is older. Settings in your tmux config that only 3.8 knows stop
+working, and tmux shows an error for them. A window with a floating pane can't
+move; close the floating pane first.
+
+## When your tmux config ends the sessions
+
+Some settings end a session as soon as it is rebuilt: `destroy-unattached on`,
+a `session-created` hook that runs `kill-server`, or a `default-command` that
+can't start. Where the running server shows such a setting, the command stops
+before anything ends.
+
+If only the config file has it, the new server keeps nothing. The command then
+rebuilds your sessions on a server without your config, tells you so, names the
+setting when it finds it, and exits 1. Your key bindings, colours and other
+options are missing until you load the config yourself. Correct the setting
+first, then run `tmux source-file ~/.tmux.conf`.
+
+`tmux-ide restore` does the same when it starts the server.
+
+## When your tmux config starts a session
+
+With a line such as `new-session -s main` in `~/.tmux.conf`, the new server
+starts with an empty `main`. If the snapshot has a `main` too, the command ends
+the empty one and rebuilds yours. Sessions of your config that the snapshot
+doesn't have stay.
+
+It does this only for a session that a line of the config made on the server the
+command itself just started. It never ends a session that a plugin, a script or
+you started. When one of those has a saved name, the command says that the saved
+session is not back, exits 1 and prints a line to run. That line first renames
+the other session, for example to `main-2`, so nothing in it ends, and then
+rebuilds the saved one. Run a second time, it renames nothing.
+
+`tmux-ide restore` does the same: with `--socket-path` or `--socket-name`, and
+without them when it starts the server.
 
 ## When `--yes` alone is refused
 
@@ -115,11 +172,20 @@ any of these is true:
   more than an hour old. The agent may have started a turn its hooks never
   reported.
 - A pane runs a program that is neither a shell nor an agent tmux-ide
-  recognises: a dev server, an editor, or an agent it can't name. The plan
-  lists these under "These programs stop".
+  recognises: a dev server, an editor, a shell script, or an agent it can't
+  name. The plan lists these under "These programs stop".
+- What a shell runs can't be read, because the system's list of processes is
+  missing it. The plan says so for that pane.
 - A pane in a session that is not restored (a name starting with `_` or
   `zz-`) runs an agent or a program. tmux-ide's own hidden sessions, whose
   names start with `_tmux-ide`, don't count.
+
+A `default-command` that starts your shell without `exec`, such as
+`true; /bin/zsh`, makes every pane count as a running command, so `--yes` alone
+always refuses. Write `true; exec /bin/zsh` instead.
+
+Some work isn't seen at all: background jobs, a loop typed at the prompt, and a
+script a shell reads from its input, as in `bash < deploy.sh` or `curl … | bash`.
 
 The pane the command runs in never counts: running the command is your
 consent for it.
@@ -129,17 +195,22 @@ No. Wait until the agents are idle, or pass `--yes --end-running-agents`.
 
 ## When something fails
 
-| What fails                                           | What happens                                                                                                          |
-| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| No server, or no tmux-ide tmux on this machine       | Exits 1. Nothing is stopped.                                                                                          |
-| The snapshot can't be written, read or checked       | Exits 1 and names the problem. Nothing is stopped.                                                                    |
-| You answer No                                        | Exits 0. Nothing is stopped.                                                                                          |
-| The server won't end                                 | Exits 1 with the snapshot path and the restore line. The old server keeps running.                                    |
-| Another server answers on the socket after the end   | Rebuilds the sessions into that server, skipping names it already has.                                                |
-| The background process does not report back          | Exits 1 with its log path and the restore line.                                                                       |
-| tmux-ide's tmux can't start the new server           | Restores your sessions on the old tmux when it can, says so and exits 1.                                              |
-| One session fails to rebuild                         | Rebuilds the rest, names the failed one and exits 1. The snapshot stays; retry with `tmux-ide restore --from <file>`. |
-| The new server lacks features, or they can't be read | Keeps the sessions, reports it and exits 1.                                                                           |
+| What fails                                           | What happens                                                                                                                                                  |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No server, or no tmux-ide tmux on this machine       | Exits 1. Nothing is stopped.                                                                                                                                  |
+| The snapshot can't be written, read or checked       | Exits 1 and names the problem. Nothing is stopped.                                                                                                            |
+| You answer No                                        | Exits 0. Nothing is stopped.                                                                                                                                  |
+| The server won't end                                 | Exits 1 with the snapshot path and the restore line. The old server keeps running.                                                                            |
+| Another server answers on the socket after the end   | Rebuilds the sessions into that server. For a name it already has, says so, prints a line that renames that session and restores yours, and exits 1.          |
+| The background process does not report back          | Exits 1 with its log path and the restore line.                                                                                                               |
+| tmux-ide's tmux can't start the new server           | Restores your sessions on the old tmux when it can, says so and exits 1.                                                                                      |
+| The trial run can't rebuild everything               | Exits 1 and names what is missing, for example a window with a floating pane. Nothing is stopped.                                                             |
+| No session stays under your tmux config              | Rebuilds them on a server without your config, says so and exits 1.                                                                                           |
+| Another upgrade of this server is running            | Exits 1 and names its process. Nothing is stopped.                                                                                                            |
+| The new server ends halfway through                  | Rebuilds the missing sessions once more.                                                                                                                      |
+| Part of a session fails to rebuild                   | Keeps what it could build, names what is missing and exits 1. The snapshot stays. The message says how to end the incomplete session, if you want it rebuilt. |
+| The background process is killed halfway             | Exits 1 with its log path and the restore line. That line rebuilds the half-built sessions, unless someone opened one or something runs in it.                |
+| The new server lacks features, or they can't be read | Keeps the sessions, reports it and exits 1.                                                                                                                   |
 
 ## Running it from inside the server
 
@@ -163,7 +234,8 @@ background process stops without ending anything.
 Comes back: sessions, windows and their names, split layouts, the active
 window, each pane's folder, pane titles, adopted tmux chrome, and agent
 conversations that tmux-ide captured an id for (see
-[Restore and resume](/docs/restore-resume#support-per-agent)).
+[Restore and resume](/docs/restore-resume#support-per-agent)). Sessions of one
+group (`tmux new-session -t`) share their windows again.
 
 Does not come back:
 
@@ -172,6 +244,8 @@ Does not come back:
 - Shell state: variables, aliases and functions set by hand, an activated
   virtualenv, background jobs.
 - Scrollback.
+- Zoom: a zoomed pane comes back at its normal size, with the other panes
+  beside it.
 - Options set with `set-option` at runtime that are not in your tmux config.
 - Extra flags an agent was started with. A Claude Code pane comes back as
   `claude --resume <id>`; flags such as `--dangerously-skip-permissions` are
@@ -204,11 +278,20 @@ If the upgrade exits 1 after the server ended, your snapshot is still on disk.
 Rebuild from it:
 
 ```bash
-tmux-ide restore --from ~/.tmux-ide/upgrades/<time>/snapshot.json --resume-agents
+tmux-ide restore --from ~/.tmux-ide/upgrades/<time>/snapshot.json --socket-path /tmp/tmux-1000/default --resume-agents
 ```
 
-Sessions that are already running are skipped, so you can run it more than
-once. Preview first with `--dry-run`. Unlike the upgrade, a plain
+Copy the line the upgrade printed: `--socket-path` names the server it worked on.
+Without it, the sessions go to the server a plain `tmux` reaches.
+
+You can run it more than once. With a socket flag, it leaves complete sessions
+alone and rebuilds missing and half-built ones. At the end it compares the server
+with the snapshot. If anything differs, it names it, says what to do and exits 1.
+That is also so when you closed a window or a pane yourself since. It never ends
+a session that someone opened or that runs something.
+
+Preview first with `--dry-run`. Without a socket flag, sessions that are already
+running are skipped, and
 `tmux-ide restore --from` relaunches sessions that belong to a project with a
 workspace config from that config, which runs its configured commands again.
 Other sessions are rebuilt from the snapshot.

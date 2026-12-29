@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { randomUUID } from "node:crypto";
 import type { InteractionReceipt, SessionRuntimeSemanticIntent } from "@tmux-ide/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -83,6 +84,7 @@ function rig(captureInteractionContext = testInteractionContext) {
   const receipts: InteractionReceipt[] = [];
   const executor = new SessionSemanticMutationExecutor({
     captureInteractionContext,
+    ...testSessionKeys,
     resolveSession: () => "session",
     execute: (operationId, intent, _timing, _execution, authorize, signal) =>
       new Promise((resolve, reject) => {

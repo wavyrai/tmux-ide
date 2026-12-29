@@ -19,7 +19,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { WorkspaceSchemaZ, type Workspace } from "@tmux-ide/contracts";
-import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
+import {
+  resolveRuntimeNamespace,
+  runtimeTmuxArgs,
+  runtimeTmuxEnvironment,
+} from "./runtime-namespace.ts";
 
 const RegistryFileSchemaZ = z.object({
   version: z.literal(1),
@@ -52,6 +56,7 @@ type WorkspaceRegistryExecFileSync = (
     readonly encoding: "utf-8";
     readonly stdio: readonly ["ignore", "pipe", "pipe"];
     readonly timeout: number;
+    readonly env: NodeJS.ProcessEnv;
   },
 ) => string;
 
@@ -239,14 +244,24 @@ export class WorkspaceRegistry {
     if (existing.sessionName === sessionName) return existing;
     const renamed: Workspace = { ...existing, sessionName };
     const previous = this.workspaces;
-    this.workspaces = previous.map((w) => (w.name === name ? renamed : w));
+    // tmux has the new name first. A listing in between discovers it as a
+    // session of its own, and with two workspaces the session can't be opened.
+    const discovered = previous.filter(
+      (w) => w.name !== name && w.sessionName === sessionName && this.isVolatile(w.name),
+    );
+    this.workspaces = previous
+      .filter((w) => !discovered.includes(w))
+      .map((w) => (w.name === name ? renamed : w));
     try {
       this.writeDisk();
     } catch (error) {
       this.workspaces = previous;
       throw error;
     }
+    for (const w of discovered) this.volatileNames.delete(w.name);
+    // Renamed first: the session keeps a workspace all the time.
     this.emitter.emit("workspace.renamed", renamed);
+    for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
     return renamed;
   }
 
@@ -392,7 +407,8 @@ export function listTmuxSessionsForWorkspaceRegistry(
   run: WorkspaceRegistryExecFileSync,
 ): WorkspaceRegistrySessionInventory {
   try {
-    const raw = run("tmux", ["list-sessions", "-F", "#{session_name}"], {
+    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", "#{session_name}"]), {
+      env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS,

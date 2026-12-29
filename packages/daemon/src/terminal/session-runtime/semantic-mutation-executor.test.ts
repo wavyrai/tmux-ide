@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import type { InteractionReceipt, SessionRuntimeSemanticIntent } from "@tmux-ide/contracts";
 import { describe, expect, it, vi } from "vitest";
@@ -119,6 +120,7 @@ function rig(
   };
   const executor = new SessionSemanticMutationExecutor({
     captureInteractionContext: testInteractionContext,
+    ...testSessionKeys,
     resolveSession: (workspace) => (workspace === "beta" ? "session-beta" : "session-alpha"),
     execute: options.execute ?? resultFor,
     publishReceipt,
@@ -170,6 +172,7 @@ describe("SessionSemanticMutationExecutor", () => {
     let sequence = 0;
     const executor = new SessionSemanticMutationExecutor({
       captureInteractionContext: testInteractionContext,
+      ...testSessionKeys,
       resolveSession: () => "alpha",
       execute,
       publishReceipt: (input) => {
@@ -306,6 +309,7 @@ describe("SessionSemanticMutationExecutor", () => {
     });
     const executor = new SessionSemanticMutationExecutor({
       captureInteractionContext: testInteractionContext,
+      ...testSessionKeys,
       resolveSession: () => "session-alpha",
       traceAuthority: { generation: "daemon-a", incarnation: null },
       observability,
@@ -343,6 +347,7 @@ describe("SessionSemanticMutationExecutor", () => {
     let sequence = 0;
     const executor = new SessionSemanticMutationExecutor({
       captureInteractionContext: testInteractionContext,
+      ...testSessionKeys,
       resolveSession: () => "session-alpha",
       execute: resultFor,
       publishReceipt: (input) => {
@@ -1161,6 +1166,7 @@ it("forwards captured trusted context only after validation and authorization, w
     validateInteractionContext: () => {
       order.push("validate");
     },
+    ...testSessionKeys,
     resolveSession: () => "session-alpha",
     execute,
     publishReceipt: (receipt) => ({

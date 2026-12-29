@@ -88,8 +88,7 @@ function readOwn(run: RunTmux, scope: Scope, option: string): string | null {
 }
 
 function write(run: RunTmux, scope: Scope, option: string, value: string): void {
-  // tmux reads a trailing `;` of an argument as its command separator.
-  run(["set-option", ...scope, option, value.replace(/;$/u, "\\;")]);
+  run(["set-option", ...scope, option, value]);
 }
 
 function unset(run: RunTmux, scope: Scope, option: string): void {

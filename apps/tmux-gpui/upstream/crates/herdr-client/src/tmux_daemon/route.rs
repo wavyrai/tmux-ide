@@ -45,24 +45,23 @@ impl Route {
             Kind::Test(_) => super::Grant::Unknown,
         }
     }
-    /// What this process files the route, its proof and its refusals under.
-    /// Two kinds never share one: a `:` outside brackets is no SSH destination.
-    pub(super) fn name(&self) -> &str {
-        self.address()
-    }
     /// The machine as it was written, with the kind: the same text for the same
-    /// address, and never one of another kind. Holds no credentials.
+    /// address, and never one of another kind. This process files the shared
+    /// route, its proof and its refusals under it. Holds no credentials.
     pub(super) fn key(&self) -> String {
         match &self.0 {
             Kind::Ssh(target) => format!("ssh:{}", target.as_str()),
             #[cfg(any(test, feature = "test-route"))]
-            Kind::Test(route) => route.name().to_owned(),
+            Kind::Test(route) => format!("test:{}", route.name()),
         }
     }
-    /// The machine the address leads to now, when the way can say so.
+    /// The machine the address leads to now, with the kind, when the way can say
+    /// so.
     pub(super) fn machine(&self, cancelled: &AtomicBool) -> Option<String> {
         match &self.0 {
-            Kind::Ssh(target) => tmux_ssh::machine(target, cancelled),
+            Kind::Ssh(target) => {
+                tmux_ssh::machine(target, cancelled).map(|machine| format!("ssh:{machine}"))
+            }
             #[cfg(any(test, feature = "test-route"))]
             Kind::Test(_) => None,
         }
@@ -83,12 +82,14 @@ impl Route {
         deadline: Instant,
     ) -> Result<RemoteTransport, TransportError> {
         match &self.0 {
-            Kind::Ssh(target) => super::parked::PARKED.check(target.as_str()).and_then(|()| {
+            Kind::Ssh(target) => {
+                let key = self.key();
+                super::parked::PARKED.check(&key)?;
                 let result =
                     RemoteTransport::connect(target, expected_environment, cancelled, deadline);
-                super::parked::PARKED.note(target.as_str(), &result);
+                super::parked::PARKED.note(&key, &result);
                 result
-            }),
+            }
             #[cfg(any(test, feature = "test-route"))]
             Kind::Test(route) => route.open(expected_environment),
         }
@@ -97,7 +98,7 @@ impl Route {
     /// person asks.
     pub(super) fn unsettled(&self) -> TransportError {
         let unsettled = Err(DiscoveryError::Unsettled.into());
-        super::parked::PARKED.note::<()>(self.name(), &unsettled);
+        super::parked::PARKED.note::<()>(&self.key(), &unsettled);
         DiscoveryError::Unsettled.into()
     }
     /// The SSH destination, for the SSH tests. Not in the app: ask
@@ -143,7 +144,7 @@ mod stand_in {
         #[doc(hidden)]
         pub fn stand_in(name: &str, port: u16, descriptor: &str) -> Self {
             Self(super::Kind::Test(StandIn {
-                name: format!("test:{name}"),
+                name: name.to_owned(),
                 port,
                 descriptor: descriptor.to_owned(),
             }))

@@ -1,5 +1,5 @@
 import { ensureCanonicalDaemon } from "./canonical-daemon-bootstrap.ts";
-import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -155,7 +155,7 @@ it("release refuses live and uncertain recorded owners without changing bytes", 
   const before = bytes();
   expect(() => releaseCanonicalDaemonSupervision("fixture")).toThrow();
   expect(bytes()).toBe(before);
-  const kill = spyOn(process, "kill").mockImplementation(() => {
+  const kill = vi.spyOn(process, "kill").mockImplementation(() => {
     throw Object.assign(Error("unknown"), { code: "EIO" });
   });
   try {

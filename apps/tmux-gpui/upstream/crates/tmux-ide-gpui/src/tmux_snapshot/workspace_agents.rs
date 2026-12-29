@@ -26,7 +26,7 @@ impl SnapshotView {
             && self.browser_state.request == request
             && self.browser_state.selected_session.as_deref() == Some(session)
             && self.picker.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             && self.pane_actions.is_none()
         {
             self.select(

@@ -12,12 +12,13 @@ use core::prelude::v1::test;
 use gpui::*;
 use herdr_client::tmux_daemon::SavingProblem;
 
-const WIDTHS: [f32; 7] = [320., 400., 436., 440., 444., 500., 800.];
+const WIDTHS: [f32; 9] = [320., 400., 436., 440., 444., 500., 620., 700., 800.];
 
 /// Everything the pane draws that could run past it.
-const PARTS: [&str; 17] = [
+const PARTS: [&str; 18] = [
     "chat-unsaved",
     "chat-unsaved-reason",
+    "chat-machine",
     "chat-permission-title",
     "chat-permission-always",
     "chat-permission-answers",
@@ -64,20 +65,32 @@ fn permission() -> ViewModel {
     vm
 }
 
-/// The longest words the line can have.
-fn unsaved() -> ViewModel {
+const LONG_MACHINE: &str = "a-machine-with-a-rather-long-name.example";
+
+fn on_machine(name: &str) -> ViewModel {
     let mut vm = fixtures::state(1);
     vm.machine = Machine {
-        name: "devbox".into(),
+        name: name.into(),
         local: false,
     };
+    vm
+}
+
+/// The longest words the line can have.
+fn unsaved() -> ViewModel {
+    let mut vm = on_machine("devbox");
     vm.unsaved = Some(SavingProblem::DiskFull);
     vm
 }
 
-fn states() -> [(&'static str, ViewModel, &'static str); 4] {
+fn states() -> [(&'static str, ViewModel, &'static str); 5] {
     [
         ("unsaved", unsaved(), "chat-primary-stop"),
+        (
+            "long machine name",
+            on_machine(LONG_MACHINE),
+            "chat-primary-stop",
+        ),
         ("streaming", fixtures::state(1), "chat-primary-stop"),
         ("permission", permission(), "chat-primary-send"),
         ("interrupted", interrupted(), "chat-primary-resume"),
@@ -197,6 +210,51 @@ fn pane_in(
     }
     let pane = window.update(|_, cx| host.read(cx).pane.clone());
     (pane, window.clone())
+}
+
+/// A long machine name takes the room that is left and no more: the meter and
+/// the login stand where they do beside a short one, and a short one is whole
+/// (#1188). The tooltip has the whole name.
+#[gpui::test]
+fn only_a_long_machine_name_gives_way_in_the_header(cx: &mut TestAppContext) {
+    for width in [620., 700., 800.] {
+        let (_, mut short) = pane_at(cx, on_machine("devbox"), width);
+        let (_, mut long) = pane_at(cx, on_machine(LONG_MACHINE), width);
+        let at = |cx: &mut VisualTestContext, part| cx.debug_bounds(part).unwrap();
+        assert_eq!(at(&mut short, "chat-meter"), at(&mut long, "chat-meter"));
+        let (chip, login) = (at(&mut long, "chat-machine"), at(&mut long, "chat-login"));
+        assert_eq!(login.size, at(&mut short, "chat-login").size, "{width}");
+        assert_eq!(login.left() - chip.right(), px(crate::lattice::SNUG));
+        assert!(login.right() <= at(&mut long, "chat-meter").left());
+        assert!(chip.size.width >= px(72.), "{width}: {chip:?}");
+        // The icon keeps its size, and the name stays on one line in the chip.
+        let name = at(&mut long, "chat-machine-name");
+        let whole = at(&mut short, "chat-machine-name");
+        assert_eq!(name.origin, whole.origin, "{width}");
+        assert_eq!(name.size.height, whole.size.height, "{width}");
+        assert!(name.right() < chip.right(), "{width}: {name:?}");
+        long.simulate_mouse_move(chip.center(), None, Modifiers::default());
+        long.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        long.run_until_parked();
+        long.update(|window, cx| window.draw(cx).clear(cx));
+        let tip: &'static str = Box::leak(format!("chat-tooltip:{LONG_MACHINE}").into_boxed_str());
+        assert!(long.debug_bounds(tip).is_some(), "{width}");
+    }
+}
+
+/// The chip ends right behind its name, however short that is.
+#[gpui::test]
+fn a_short_machine_name_has_no_empty_room_behind_it(cx: &mut TestAppContext) {
+    let mut room = |name| {
+        let (_, mut window) = pane_at(cx, on_machine(name), 800.);
+        let name = window.debug_bounds("chat-machine-name").unwrap();
+        window.debug_bounds("chat-machine").unwrap().right() - name.right()
+    };
+    let usual = room("devbox-in-the-attic");
+    for name in ["a", "pi", "mac", "vps1", "mini5"] {
+        assert_eq!(room(name), usual, "{name}");
+    }
 }
 
 fn hover_tooltip(window: &mut VisualTestContext, target: &'static str) -> Vec<&'static str> {

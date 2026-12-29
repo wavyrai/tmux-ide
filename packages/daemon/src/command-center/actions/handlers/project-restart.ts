@@ -7,7 +7,7 @@
  * is meaningful whether or not a session was previously running.
  */
 
-import { restart as restartDefault } from "../../../restart.ts";
+import { restartProject as restartDefault } from "../../../lib/project-start.ts";
 import { ActionError } from "../errors.ts";
 import { type ActionInput, type ActionResult } from "../contract.ts";
 import { resolveProject, type ProjectResolverDeps } from "./_resolve-project.ts";

@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 const spawned = vi.hoisted(() => ({ spawn: vi.fn() }));
-vi.mock("node:child_process", () => ({ spawn: spawned.spawn }));
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  spawn: spawned.spawn,
+}));
 import {
   ControlChannelCore,
   MirrorControlChannel,
@@ -40,6 +43,8 @@ function core() {
 function fixture(options?: {
   onIdentity?: (i: typeof identity) => boolean;
   configured?: boolean;
+  session?: string;
+  socketPath?: string;
   late?: {
     ready: boolean;
     wake?: () => void;
@@ -70,7 +75,8 @@ function fixture(options?: {
   const onRetired = vi.fn(),
     onIdentity = vi.fn(options?.onIdentity ?? (() => true));
   const channel = new MirrorControlChannel({
-    session: "test",
+    session: options?.session ?? "test",
+    ...(options?.socketPath ? { socketPath: options.socketPath } : {}),
     handlers: { onOutput: vi.fn(), onNotify: vi.fn(), onExit: vi.fn() },
     ...(options?.late
       ? {
@@ -111,6 +117,24 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 describe("native viewer identity lifetime", () => {
+  it("attaches to the session whose name ends in ;, not to the one without it", async () => {
+    const f = fixture({ configured: false, session: "api;", socketPath: "/s/a;" });
+    await start(f);
+    const args: string[] = spawned.spawn.mock.calls[0]![1];
+    expect(args[args.indexOf("-t") + 1]).toBe("=api;:");
+    // tmux opens this path as it is written.
+    expect(args[args.indexOf("-S") + 1]).toBe("/s/a;");
+    await f.channel.dispose();
+  });
+  it("starts no control client when it is disposed while it looks for the session's id", async () => {
+    const f = fixture({ configured: false, session: "$x", socketPath: "/nowhere/s" });
+    spawned.spawn.mockReset();
+    const started = f.channel.start();
+    await f.channel.dispose();
+    await expect(started).rejects.toThrow();
+    await expect(f.channel.start()).rejects.toThrow("cannot restart");
+    expect(spawned.spawn).not.toHaveBeenCalled();
+  });
   it("keeps stock transport unchanged without owner capability", async () => {
     const f = fixture({ configured: false });
     await start(f);

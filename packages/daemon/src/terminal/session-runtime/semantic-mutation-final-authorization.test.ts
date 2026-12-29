@@ -1,3 +1,4 @@
+import { testSessionKeys } from "../../../test-support/session-key.ts";
 import { expect, it } from "vitest";
 import { testInteractionContext } from "../../../test-support/interaction-evidence.ts";
 import { SessionSemanticMutationExecutor } from "./semantic-mutation-executor.ts";
@@ -29,6 +30,7 @@ it.each(["valid", "revoked", "replaced"] as const)(
         validations++;
         if (!contextCurrent) throw new Error("captured context replaced");
       },
+      ...testSessionKeys,
       resolveSession: () => "session-alpha",
       execute: async (_id, _intent, _timing, _execution, authorizeBeforeEffect) => {
         entered.resolve();
@@ -98,6 +100,7 @@ it.each([true, false])(
     const entered = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     const executor = new SessionSemanticMutationExecutor({
+      ...testSessionKeys,
       resolveSession: () => "session-alpha",
       execute: async (_id, _intent, _timing, execution, authorizeBeforeEffect) => {
         expect(execution).toBeUndefined();
@@ -167,6 +170,7 @@ it.each(["disposed", "settled", "failed"] as const)(
     const entered = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     const executor = new SessionSemanticMutationExecutor({
+      ...testSessionKeys,
       resolveSession: () => "session-alpha",
       execute: async (_id, _intent, _timing, _execution, guard) => {
         finalGuard = guard;

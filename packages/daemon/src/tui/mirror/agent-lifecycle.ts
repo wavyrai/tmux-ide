@@ -242,6 +242,7 @@ export function spawnLabelFor(kind: string, command: string): string {
 
 /** The spawn target: the owning session, plus the concrete pane for splits. */
 export interface SpawnTarget {
+  /** The session as a tmux target: an id or the exact form, never a bare name. */
   session: string;
   /** Required for `split-h`/`split-v`; ignored for `window`. */
   paneId?: string;
@@ -253,7 +254,7 @@ const PRINT_PANE_ID = ["-P", "-F", "#{pane_id}"];
 
 /**
  * PURE — the tmux argv that spawns `command` at `placement`. New windows
- * target `<session>:` (tmux appends); splits target the pane. `dir` becomes
+ * target the session (tmux appends); splits target the pane. `dir` becomes
  * `-c` when known. The command is passed as tmux's shell-command argument —
  * a bare binary is exec'd directly, so `pane_current_command` is the agent
  * itself and detection picks it up with no extra wiring. `-P -F "#{pane_id}"`
@@ -271,7 +272,7 @@ export function spawnAgentArgs(
     return [
       "new-window",
       "-t",
-      `${target.session}:`,
+      target.session,
       ...PRINT_PANE_ID,
       ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
       ...cd,
@@ -283,7 +284,7 @@ export function spawnAgentArgs(
     "split-window",
     flag,
     "-t",
-    target.paneId ?? `${target.session}:`,
+    target.paneId ?? target.session,
     ...PRINT_PANE_ID,
     ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
     ...cd,

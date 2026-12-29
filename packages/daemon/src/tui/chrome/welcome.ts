@@ -1,5 +1,5 @@
 import { runtimeOwnedPath } from "../../lib/runtime-namespace.ts";
-import { resolveRuntimeNamespace } from "../../lib/runtime-namespace.ts";
+import { resolveRuntimeNamespace, runtimeTmuxEnvironment } from "../../lib/runtime-namespace.ts";
 /**
  * The first-run WELCOME card — shown ONCE, the moment tmux-ide first adopts a
  * session.
@@ -110,7 +110,7 @@ export function buildWelcomeText(keys: AppKeys = DEFAULT_KEYS): string {
  */
 export function maybeShowWelcomePopup(): void {
   if (!shouldShowWelcome()) return;
-  if (!process.env.TMUX) return;
+  if (!runtimeTmuxEnvironment().TMUX) return;
   try {
     const child = spawn(
       "tmux",

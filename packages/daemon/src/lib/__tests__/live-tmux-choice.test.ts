@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   chooseLiveTmux,
+  chooseUpgradeTmux,
   liveTmuxLine,
   nameLiveTmux,
   putLiveTmuxFirst,
@@ -65,6 +66,35 @@ describe("the tmux of a live test run", () => {
     for (const name of ["TMUX_IDE_LIVE_TMUX", "TMUX_IDE_BOUNDARY_TEST_BINARY"])
       expect(chooseLiveTmux({ [name]: stock }, { bundle }).executable).toBe(stock);
     expect(() => chooseLiveTmux({ TMUX_IDE_LIVE_TMUX: "3.8a" }, { bundle })).toThrow(/absolute/u);
+  });
+
+  it("is a pair for the upgrade: an upstream one and ours, wherever ours is", () => {
+    const env = { PATH: join(root, "stock"), TMUX_IDE_LIVE_TMUX: bundle };
+    const none = { bundle: join(root, "none", "tmux"), stock: [] };
+    expect(chooseUpgradeTmux(env, none)).toEqual({ bundled: bundle, stock });
+    expect(chooseUpgradeTmux({ ...env, TMUX_IDE_LIVE_TMUX: "stock" }, { ...none, bundle })).toEqual(
+      { bundled: bundle, stock },
+    );
+    expect(chooseUpgradeTmux({ ...env, TMUX_IDE_LIVE_TMUX: "" }, none)).toBeNull();
+    expect(chooseUpgradeTmux({ ...env, PATH: "" }, none)).toBeNull();
+  });
+
+  it("fails in CI when one of that pair is missing, or the upstream one is not named", () => {
+    const env = {
+      CI: "true",
+      PATH: join(root, "stock"),
+      TMUX_IDE_LIVE_TMUX: bundle,
+      TMUX_IDE_TEST_STOCK_TMUX: stock,
+    };
+    const none = { bundle: join(root, "none", "tmux"), stock: [] };
+    expect(chooseUpgradeTmux(env, none)).toEqual({ bundled: bundle, stock });
+    expect(() => chooseUpgradeTmux({ ...env, TMUX_IDE_LIVE_TMUX: "" }, none)).toThrow(/has none/u);
+    expect(() => chooseUpgradeTmux({ ...env, TMUX_IDE_TEST_STOCK_TMUX: "" }, none)).toThrow(
+      /must name the upstream tmux/u,
+    );
+    expect(() =>
+      chooseUpgradeTmux({ ...env, TMUX_IDE_TEST_STOCK_TMUX: join(root, "gone") }, none),
+    ).toThrow();
   });
 
   it("comes first on PATH, without the person's editor deciding its keys", () => {

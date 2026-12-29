@@ -214,7 +214,7 @@ impl SnapshotView {
             || self.browser_request != captured.request
             || !captured.current(&self.browser_state)
             || !self.marked.is_empty()
-            || self.new_session.is_some()
+            || self.session_edit.is_some()
             || self.pane_actions.is_some()
             || self.picker.as_ref().is_none_or(|p| {
                 captured.picker != Some(p.search.entity_id())

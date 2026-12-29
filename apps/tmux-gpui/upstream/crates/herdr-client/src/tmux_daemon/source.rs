@@ -150,15 +150,12 @@ impl CatalogSource {
         grant: Grant,
     ) -> Self {
         let way = way.into();
-        let name = way.name();
+        let key = way.key();
         let used = Used {
-            proof: proof::Proof::last(name),
+            proof: proof::Proof::last(&key),
             ..Used::default()
         };
-        let route = shared_route(
-            MachineName::Written(name.to_owned()),
-            expected_environment.as_deref(),
-        );
+        let route = shared_route(MachineName::Written(key), expected_environment.as_deref());
         Self::Remote(Arc::new(RemoteSource {
             way,
             grant,
@@ -282,7 +279,7 @@ impl CatalogSource {
         match self {
             Self::Local(_) => false,
             #[cfg(unix)]
-            Self::Remote(source) => (source.used().proof).accept(source.way.name(), environment),
+            Self::Remote(source) => (source.used().proof).accept(&source.way.key(), environment),
         }
     }
     /// The machine this source takes, once one answered; for tests.
@@ -302,7 +299,7 @@ impl CatalogSource {
             Self::Local(_) => false,
             #[cfg(unix)]
             Self::Remote(source) => {
-                (source.used().proof).holds(source.way.name(), Some(environment))
+                (source.used().proof).holds(&source.way.key(), Some(environment))
             }
         }
     }
@@ -335,7 +332,7 @@ impl CatalogSource {
 }
 #[cfg(unix)]
 impl RemoteSource {
-    fn route(&self) -> SharedRoute {
+    pub(super) fn route(&self) -> SharedRoute {
         self.route
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -403,7 +400,7 @@ impl RemoteSource {
             // ssh doesn't say. Its own live route is still the right one;
             // another machine's may not be.
             None if keep => self.route(),
-            None => self.settle(MachineName::Written(self.way.name().to_owned())),
+            None => self.settle(MachineName::Written(self.way.key())),
         };
         let mut cached = loop {
             self.live(cancelled)?;
@@ -433,7 +430,7 @@ impl RemoteSource {
         self.live(cancelled)?;
         let route = cached.as_ref().ok_or(Error::Retired)?;
         let mut used = self.used();
-        if !used.proof.holds(self.way.name(), route.environment_id()) {
+        if !used.proof.holds(&self.way.key(), route.environment_id()) {
             used.generation = None;
             let other = route.environment_id().map(str::to_owned);
             return Err(super::owner::remote_error(

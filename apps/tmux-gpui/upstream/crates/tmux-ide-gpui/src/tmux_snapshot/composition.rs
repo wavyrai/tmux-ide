@@ -27,7 +27,7 @@ impl SnapshotView {
         self.browser_state.surface != super::browser::Surface::Home
             && self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
     }
     pub(super) fn discard_composition(&mut self, cx: &mut Context<Self>) {
         self.marked.clear();
@@ -55,7 +55,7 @@ impl SnapshotView {
     ) -> bool {
         self.picker.is_none()
             && self.pane_actions.is_none()
-            && self.new_session.is_none()
+            && self.session_edit.is_none()
             // The handler of the frame before About opened is still installed
             // until About's first frame: text it delivers is not for tmux.
             && self.about.is_none()

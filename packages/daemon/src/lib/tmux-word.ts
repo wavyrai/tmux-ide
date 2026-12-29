@@ -31,8 +31,3 @@ export function quotedTmuxWord(value: string): string {
 export function tmuxWord(value: string): string {
   return PLAIN_WORD.test(value) ? value : quotedTmuxWord(value);
 }
-
-/** An argv as one command string. A `;` on its own separates commands, as in an argv. */
-export function tmuxArgvText(args: readonly string[]): string {
-  return args.map((arg) => (arg === ";" ? ";" : quotedTmuxWord(arg))).join(" ");
-}

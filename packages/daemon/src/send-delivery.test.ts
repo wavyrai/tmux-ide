@@ -17,7 +17,10 @@ const mocks = vi.hoisted(() => ({
   workspaces: vi.fn(),
   tmuxArgs: vi.fn(),
 }));
-vi.mock("./lib/runtime-namespace.ts", () => ({ runtimeTmuxArgs: mocks.tmuxArgs }));
+vi.mock("./lib/runtime-namespace.ts", () => ({
+  runtimeTmuxArgs: mocks.tmuxArgs,
+  runtimeTmuxEnvironment: () => process.env,
+}));
 vi.mock("@tmux-ide/tmux-bridge", () => ({ getSessionState: mocks.state }));
 vi.mock("./widgets/lib/pane-comms.ts", () => ({
   listSessionPanes: mocks.panes,
