@@ -12,18 +12,19 @@ computers that several people use. Mac app 0.1.30 comes with it and has no other
 A program that can reach the port of the tmux-ide daemon could stop the daemon with a broken
 message, without logging in. Now only that one connection ends, and the daemon keeps running.
 
-- **Who could do this:** programs and accounts on the same computer. The daemon doesn't listen on
-  the network. While the Mac app is connected to another machine over SSH, accounts on that Mac can
-  reach the daemon of the other machine too. If you opened the port further yourself, for example
-  with a tunnel or a proxy, it reaches as far as you chose.
+- **Who could do this:** from 2.9.33 on, programs and accounts on the same computer, because the
+  daemon doesn't listen on the network. While the Mac app is connected to another machine over SSH,
+  accounts on that Mac can reach the daemon of the other machine too. If you opened the port further
+  yourself, for example with a tunnel or a proxy, it reaches as far as you chose.
 - **What could happen:** the daemon stopped, and apps lost their connection until it ran again. Your
   tmux sessions run separately from it. We found no way to read data or use a terminal with this.
-- **Which versions:** we saw it in 2.9.34 to 2.9.37. Older versions, at least from 2.9.30, have
-  the same code. If you let an older version listen on the network, others there can reach it
-  too, so update that one first.
+- **Which versions:** the fault is in every version from 2.5.0 to 2.9.37. Up to 2.9.32 the daemon
+  could listen on the network, if remote access was set up. Then others on that network can do
+  this too, so update those machines first.
 
 A second fault of the same kind is fixed as well: a malformed terminal id in the address of a
-terminal connection stopped the daemon. That needed a valid login.
+terminal connection stopped the daemon. That needed a valid login. The old `tmux-ide server`, which
+only starts with `--allow-deprecated`, could be stopped in the same ways and is fixed too.
 
 ## Known limits
 

@@ -6,8 +6,9 @@ All notable changes to this project will be documented in this file.
 
 Security:
 
-- A program that can reach the daemon's port can no longer stop the daemon with a broken WebSocket message. No login was needed for this. The port is open only to the same computer, and through an SSH connection from the app also to accounts on the computer you connect from. Seen in 2.9.34 to 2.9.37; older versions, at least from 2.9.30, have the same code. Only the broken connection ends now.
+- A program that can reach the daemon's port can no longer stop the daemon with a broken WebSocket message. No login was needed for this. From 2.9.33 on, the port is open only to the same computer, and through an SSH connection from the app also to accounts on the computer you connect from. The fault is in 2.5.0 to 2.9.37; up to 2.9.32 the daemon could also listen on the network, if remote access was set up. Only the broken connection ends now.
 - A malformed terminal id in the address of a terminal connection no longer stops the daemon. This needed a valid login.
+- The deprecated `tmux-ide server` has both fixes too.
 
 Mac app 0.1.30 comes with this version of the daemon and has no other changes.
 
