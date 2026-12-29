@@ -50,7 +50,6 @@ export default defineConfig({
       "src/tui/**/*-renderer.test.tsx",
       // This explicitly registered Bun renderer oracle predates the suffix convention.
       "src/tui/mirror/testing/styled-frame-oracle.test.tsx",
-      "src/tui/mirror/features/rich-preview/feature.test.ts",
       "src/tui/mirror/runtime/terminal-fast-lane-renderer-adapter.test.ts",
       "src/tui/mirror/testing/renderer-harness.test.ts",
       "src/tui/mirror/workspace/terminal-pane-chrome-view.test.tsx",
