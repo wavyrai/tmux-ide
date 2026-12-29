@@ -89675,8 +89675,8 @@ function socketFileMark(path2) {
 }
 function directoryId(path2) {
   try {
-    const { dev, ino } = statSync20(path2);
-    return `${dev}:${ino}`;
+    const { dev, ino, birthtimeNs } = statSync20(path2, { bigint: true });
+    return [dev, ino, birthtimeNs].join(":");
   } catch {
     return null;
   }
@@ -89697,9 +89697,9 @@ function createTmuxSocketWatch(options) {
     timer.unref?.();
   };
   const drop = (directory2) => {
-    const watcher = watchers.get(directory2);
+    const watched = watchers.get(directory2);
     watchers.delete(directory2);
-    watcher?.close();
+    watched?.watcher.close();
   };
   return {
     /** Watch the directories of the sockets that there are now. */
@@ -89708,7 +89708,8 @@ function createTmuxSocketWatch(options) {
       const wanted = new Set(
         options.paths().map((path2) => dirname38(path2)).filter((directory2) => basename18(directory2) === own2)
       );
-      for (const directory2 of watchers.keys()) if (!wanted.has(directory2)) drop(directory2);
+      for (const [directory2, { id: id2 }] of watchers)
+        if (!wanted.has(directory2) || directoryId(directory2) !== id2) drop(directory2);
       for (const directory2 of wanted) {
         if (watchers.has(directory2)) continue;
         const id2 = directoryId(directory2);
@@ -89725,7 +89726,7 @@ function createTmuxSocketWatch(options) {
             lookLater(0);
           });
           watcher.on("error", () => drop(directory2));
-          watchers.set(directory2, watcher);
+          watchers.set(directory2, { watcher, id: id2 });
         } catch {
         }
       }

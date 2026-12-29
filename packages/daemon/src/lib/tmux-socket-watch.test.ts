@@ -1,21 +1,38 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, type FSWatcher } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  type FSWatcher,
+  type WatchListener,
+} from "node:fs";
 import { createServer, type Server } from "node:net";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTmuxSocketWatch, socketFileMark } from "./tmux-socket-watch.ts";
 
 /** Every watch that was opened, and whether it was closed again. */
 const opened = vi.hoisted(() => [] as { closed: boolean }[]);
+/** What Linux can do: say nothing of a deleted directory, and use its number again. */
+const linux = vi.hoisted(() => ({ silent: false, sameNumber: false }));
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
   const watch = (...args: Parameters<typeof real.watch>): FSWatcher => {
-    const watcher = real.watch(...args);
+    const [path, options, listener] = args as unknown as [string, object, WatchListener<string>];
+    const watcher = real.watch(path, options, (event, file) => {
+      if (!linux.silent || file !== basename(path)) listener(event, file);
+    });
     const entry = { closed: false };
     watcher.on("close", () => (entry.closed = true));
     opened.push(entry);
     return watcher;
   };
-  return { ...real, watch };
+  const statSync = (path: string, options: { bigint: true }) => {
+    const stats = real.statSync(path, options);
+    if (linux.sameNumber) stats.ino = 1n;
+    return stats;
+  };
+  return { ...real, watch, statSync };
 });
 
 const listen = (path: string) =>
@@ -32,6 +49,7 @@ describe("tmux socket watch (#1126)", () => {
   beforeEach(() => {
     root = mkdtempSync("/tmp/tmux-watch-");
     opened.length = 0;
+    Object.assign(linux, { silent: false, sameNumber: false });
     directory = join(root, `tmux-${process.getuid!()}`);
     mkdirSync(directory);
   });
@@ -105,6 +123,8 @@ describe("tmux socket watch (#1126)", () => {
       // The sweep calls this every two seconds.
       await vi.waitFor(async () => {
         watch.update();
+        // Not a late look for the directory before this one.
+        expect(opened.filter(({ closed }) => !closed)).toHaveLength(1);
         rmSync(path, { force: true });
         look.mockClear();
         open.push(await listen(path));
@@ -115,9 +135,34 @@ describe("tmux socket watch (#1126)", () => {
       await pause(300);
     }
     // The watch of a directory that is gone is given back.
+    watch.update();
     await vi.waitFor(() => expect(opened.every(({ closed }) => closed)).toBe(true));
     expect(opened.length).toBeGreaterThanOrEqual(2);
   });
+
+  it.each([false, true])(
+    "sees at the next sweep that a directory was made again, with the same number: %s",
+    async (sameNumber) => {
+      Object.assign(linux, { silent: true, sameNumber });
+      const path = join(directory, "default");
+      const { look, watch } = watching(() => [path]);
+      watch.update();
+      expect(opened).toHaveLength(1);
+      // The old server keeps running, so Linux keeps its directory.
+      open.push(await listen(path));
+      // Linux counts birth times in steps of a few milliseconds.
+      await pause(50);
+      rmSync(directory, { recursive: true });
+      mkdirSync(directory);
+      watch.update();
+      await vi.waitFor(() => expect(opened).toEqual([{ closed: true }, { closed: false }]));
+      // Until the looks for the old directory are over.
+      await pause(2_200);
+      look.mockClear();
+      open.push(await listen(path));
+      await looked(look);
+    },
+  );
 
   it("is quiet once it is closed", async () => {
     const path = join(directory, "default");

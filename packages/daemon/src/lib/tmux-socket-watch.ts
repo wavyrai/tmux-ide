@@ -15,10 +15,11 @@ export function socketFileMark(path: string): string | null {
   }
 }
 
+/** With its birth time: Linux gives a new directory the number of a deleted one. */
 function directoryId(path: string): string | null {
   try {
-    const { dev, ino } = statSync(path);
-    return `${dev}:${ino}`;
+    const { dev, ino, birthtimeNs } = statSync(path, { bigint: true });
+    return [dev, ino, birthtimeNs].join(":");
   } catch {
     return null;
   }
@@ -41,7 +42,7 @@ export function createTmuxSocketWatch(options: {
   readonly paths: () => readonly string[];
   readonly look: () => void;
 }) {
-  const watchers = new Map<string, FSWatcher>();
+  const watchers = new Map<string, { readonly watcher: FSWatcher; readonly id: string }>();
   const own = `tmux-${String(process.getuid?.() ?? 0)}`;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
@@ -56,9 +57,9 @@ export function createTmuxSocketWatch(options: {
     timer.unref?.();
   };
   const drop = (directory: string): void => {
-    const watcher = watchers.get(directory);
+    const watched = watchers.get(directory);
     watchers.delete(directory);
-    watcher?.close();
+    watched?.watcher.close();
   };
   return {
     /** Watch the directories of the sockets that there are now. */
@@ -70,7 +71,10 @@ export function createTmuxSocketWatch(options: {
           .map((path) => dirname(path))
           .filter((directory) => basename(directory) === own),
       );
-      for (const directory of watchers.keys()) if (!wanted.has(directory)) drop(directory);
+      // Linux doesn't say that a directory was deleted while a server still
+      // listens in it, so each sweep compares it with the one that is watched.
+      for (const [directory, { id }] of watchers)
+        if (!wanted.has(directory) || directoryId(directory) !== id) drop(directory);
       for (const directory of wanted) {
         if (watchers.has(directory)) continue;
         const id = directoryId(directory);
@@ -89,7 +93,7 @@ export function createTmuxSocketWatch(options: {
             lookLater(0);
           });
           watcher.on("error", () => drop(directory));
-          watchers.set(directory, watcher);
+          watchers.set(directory, { watcher, id });
         } catch {
           // It has the sweep.
         }
