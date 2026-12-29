@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -10,6 +19,10 @@ import {
   putLiveTmuxFirst,
 } from "../../../test-support/live-tmux.ts";
 
+const PROVENANCE = JSON.parse(
+  readFileSync(join(import.meta.dirname, "../../../../../native/tmux/provenance.json"), "utf8"),
+) as { commit: string; patches: { patch: string; patchSha256: string }[] };
+
 let root = "";
 let bundle = "";
 let stock = "";
@@ -20,12 +33,15 @@ function fakeTmux(name: string, version: string, bundled: boolean): string {
   const executable = join(directory, "tmux");
   writeFileSync(executable, `#!/bin/sh\necho 'tmux ${version}'\n`);
   chmodSync(executable, 0o755);
-  if (bundled)
-    writeFileSync(
-      join(directory, "manifest.json"),
-      JSON.stringify({ extension: "tmux-ide-native-grid-v2" }),
-    );
+  if (bundled) writeManifest(executable);
   return executable;
+}
+function writeManifest(executable: string, changed: object = {}): void {
+  const tmux = createHash("sha256").update(readFileSync(executable)).digest("hex");
+  writeFileSync(
+    join(executable, "../manifest.json"),
+    JSON.stringify({ ...PROVENANCE, files: { tmux }, ...changed }),
+  );
 }
 
 beforeEach(() => {
@@ -66,6 +82,38 @@ describe("the tmux of a live test run", () => {
     for (const name of ["TMUX_IDE_LIVE_TMUX", "TMUX_IDE_BOUNDARY_TEST_BINARY"])
       expect(chooseLiveTmux({ [name]: stock }, { bundle }).executable).toBe(stock);
     expect(() => chooseLiveTmux({ TMUX_IDE_LIVE_TMUX: "3.8a" }, { bundle })).toThrow(/absolute/u);
+  });
+
+  it("is never a build of ours from other sources than this checkout's", () => {
+    const { commit, patches } = PROVENANCE;
+    const last = patches.at(-1)!;
+    const other = [
+      [{ commit: "0".repeat(40) }, `commit 000000000000, not ${commit.slice(0, 12)}`],
+      [{ patches: patches.slice(0, -1) }, `without ${last.patch}`],
+      [
+        { patches: [...patches.slice(0, -1), { ...last, patchSha256: "0" }] },
+        `another ${last.patch}`,
+      ],
+      [{ patches: [...patches, { patch: "x.patch", patchSha256: "0" }] }, "with x.patch"],
+      [{ patches: patches.toReversed() }, "patches in another order"],
+      [{ patches: undefined }, `without ${last.patch}`],
+      [{ files: { tmux: "0" } }, "not the binary of its manifest"],
+    ] as const;
+    for (const [changed, why] of other) {
+      writeManifest(bundle, changed);
+      const env = { PATH: join(root, "stock"), TMUX_IDE_LIVE_TMUX: bundle };
+      const places = { bundle, stock: [] };
+      for (const run of [
+        () => chooseLiveTmux({}, places),
+        () => chooseLiveTmux(env, places),
+        () => chooseUpgradeTmux(env, places),
+        () => chooseUpgradeTmux({ ...env, TMUX_IDE_LIVE_TMUX: "stock" }, places),
+      ]) {
+        expect(run).toThrow(why);
+        expect(run).toThrow(bundle);
+      }
+    }
+    expect(chooseLiveTmux({ TMUX_IDE_LIVE_TMUX: stock }, { bundle }).executable).toBe(stock);
   });
 
   it("is a pair for the upgrade: an upstream one and ours, wherever ours is", () => {
