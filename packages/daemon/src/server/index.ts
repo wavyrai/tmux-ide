@@ -42,6 +42,7 @@ export function createApp(): Hono {
 }
 
 import { ALLOW_DEPRECATED_FLAG } from "./deprecated-server-args.ts";
+import { acceptUpgrade, terminalIdFromUrl } from "./accept-upgrade.ts";
 
 export {
   ALLOW_DEPRECATED_FLAG,
@@ -102,6 +103,8 @@ export async function start(
   const ptyWss = new WebSocketServer({ noServer: true });
 
   server.on("upgrade", (req, socket, head) => {
+    // Node leaves the raw socket to us; without a listener a reset ends the process.
+    socket.on("error", () => socket.destroy());
     const { pathname } = parse(req.url ?? "/", true);
     const match = pathname?.match(/^\/ws\/pty\/([^/]+)$/);
 
@@ -121,8 +124,12 @@ export async function start(
       return;
     }
 
-    const id = decodeURIComponent(match[1] ?? "");
-    ptyWss.handleUpgrade(req, socket, head, (ws) => {
+    const id = terminalIdFromUrl(match[1] ?? "");
+    if (id === null) {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    acceptUpgrade(ptyWss, req, socket, head, (ws) => {
       handlePtyWebSocket(ws, id);
     });
   });

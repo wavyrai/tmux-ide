@@ -236,6 +236,7 @@ import {
   type CanonicalDaemonClaim,
   type CanonicalDaemonInfo,
 } from "./canonical-daemon.ts";
+import { acceptUpgrade, terminalIdFromUrl } from "../server/accept-upgrade.ts";
 
 const requireFromHere = createRequire(import.meta.url);
 const DEFAULT_HOSTNAME = "127.0.0.1";
@@ -531,9 +532,9 @@ export function decideLegacyUpgrade(
     : "credential-required";
 }
 
-function rejectUpgradeForbidden(socket: Socket): void {
+function rejectUpgrade(socket: Socket, status: "400 Bad Request" | "403 Forbidden"): void {
   try {
-    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   } catch {
     socket.destroy();
   }
@@ -545,7 +546,7 @@ function rejectUpgradeWithPolicy(
   socket: Socket,
   head: Buffer,
 ): void {
-  wss.handleUpgrade(req, socket, head, (ws) => {
+  acceptUpgrade(wss, req, socket, head, (ws) => {
     ws.close(1008, "Daemon credential required");
   });
 }
@@ -603,7 +604,7 @@ export function attachWebSockets(
   ): boolean => {
     const decision = decideLegacyUpgrade(req, opts);
     if (decision === "forbidden") {
-      rejectUpgradeForbidden(socket);
+      rejectUpgrade(socket, "403 Forbidden");
       return false;
     }
     if (decision === "credential-required" && !device) {
@@ -620,7 +621,7 @@ export function attachWebSockets(
     (req, socket, head, device) => {
       if (!admitted(eventsWss, req, socket, head, device)) return;
       if (device) eventDevices.set(req, device);
-      eventsWss.handleUpgrade(req, socket, head, (ws) => {
+      acceptUpgrade(eventsWss, req, socket, head, (ws) => {
         track(ws);
         heartbeat.watch(ws, "ws-events");
         const { mode, ownerAuthorized, push } = eventsSocket(req);
@@ -641,8 +642,9 @@ export function attachWebSockets(
       if (!admitted(ptyWss, req, socket, head, device)) return;
       const ptyMatch = (req.url ?? "/").split("?")[0]!.match(/^\/ws\/pty\/([^/]+)$/);
       if (!ptyMatch) return;
-      const id = decodeURIComponent(ptyMatch[1]!);
-      ptyWss.handleUpgrade(req, socket, head, (ws) => {
+      const id = terminalIdFromUrl(ptyMatch[1]!);
+      if (id === null) return rejectUpgrade(socket, "400 Bad Request");
+      acceptUpgrade(ptyWss, req, socket, head, (ws) => {
         track(ws);
         handlePtyWebSocket(ws, id);
       });

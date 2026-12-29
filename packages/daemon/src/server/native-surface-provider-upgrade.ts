@@ -6,6 +6,7 @@ import { ownerBearerMatches } from "../command-center/owner-authority.ts";
 import { onUpgrade } from "./upgrade-routes.ts";
 import type { NativeSurfaceProviderRegistry } from "../terminal/graphics/native-surface-provider.ts";
 import { NativeSurfaceProviderChannel } from "../terminal/graphics/native-surface-provider-channel.ts";
+import { acceptUpgrade } from "./accept-upgrade.ts";
 
 export const NATIVE_SURFACE_PROVIDER_PATH = "/v1/terminal/native-surface-provider";
 const PROTOCOL = "tmux-ide-native-surface-provider-v1";
@@ -52,7 +53,7 @@ export function attachNativeSurfaceProvider(
       socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
       return;
     }
-    wss.handleUpgrade(request, socket, head, (ws) => {
+    acceptUpgrade(wss, request, socket, head, (ws) => {
       active = ws;
       const owner = new NativeSurfaceProviderChannel(
         registry,
