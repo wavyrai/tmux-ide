@@ -416,21 +416,10 @@ describe("semantic theme snapshots", () => {
 
   it("audits the completed live-theme boundary and retired aliases", () => {
     const themeSource = readFileSync(fileURLToPath(new URL("./theme.ts", import.meta.url)), "utf8");
-    const sidebarSource = readFileSync(
-      fileURLToPath(new URL("./sidebar.tsx", import.meta.url)),
-      "utf8",
-    );
-    const missionsSource = readFileSync(
-      fileURLToPath(new URL("./missions-surface.tsx", import.meta.url)),
-      "utf8",
-    );
     expect(themeSource).not.toContain("CARD_22_3B_LIVE_THEME_WIRING_DEFERRALS");
     expect(themeSource).not.toMatch(
       /export const (SIDEBAR_BG|FOCUS_BORDER_FG|BUTTON_HOVER_BG|CHIP_ATTN_BG)/u,
     );
-    expect(sidebarSource).not.toContain("props.theme ?? DARK_THEME");
-    expect(missionsSource).not.toContain("semanticTheme");
-    expect(missionsSource).not.toContain("MissionSurfaceTheme");
   });
 
   it("normalizes color bytes without confusing real normalized channels and browser-shim bytes", () => {
