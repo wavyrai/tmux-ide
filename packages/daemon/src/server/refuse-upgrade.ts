@@ -16,7 +16,7 @@ export function refuseUpgrade(socket: Socket, status: number): void {
   const timer = setTimeout(() => socket.destroy(), CLOSE_GRACE_MS);
   timer.unref();
   socket.once("close", () => clearTimeout(timer));
-  // Unread bytes would turn our close into a reset, which can cost the client its answer.
+  // Read on, or a client that sent more could close and we wouldn't see it.
   socket.resume();
   socket.end(
     `HTTP/1.1 ${status} ${STATUS_CODES[status] ?? "Refused"}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,

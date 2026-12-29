@@ -46,8 +46,8 @@ describe("refuseUpgrade", () => {
     await vi.waitFor(async () => expect(await connections()).toBe(0), 3_000);
   });
 
-  it("ends at once when the client closes too", async () => {
-    const { client } = await ask();
+  it.each([0, 128 * 1024])("ends at once when the client closes too, after %i bytes", async (n) => {
+    const { client } = await ask("x".repeat(n));
     client.end();
     await vi.waitFor(async () => expect(await connections()).toBe(0), 500);
   });
