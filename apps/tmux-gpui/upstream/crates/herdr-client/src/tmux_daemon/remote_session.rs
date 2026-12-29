@@ -5,7 +5,7 @@
 //! route every further session on that machine is created over: a connection
 //! that proved its daemon, with that daemon's own token. A machine that refuses
 //! the token refuses the list, which is read before anything is sent.
-use super::{CatalogIdentity, CreatedSession, Error, FleetCatalog, ServerRegistration};
+use super::{CatalogIdentity, CreatedSession, Error, FleetCatalog};
 use super::{local_session, owner::Owner};
 use std::sync::{
     Arc,
@@ -58,10 +58,9 @@ impl Owner {
         }
         current(cancelled)?;
         self.verify_remote(&request.daemon)?;
-        let online = (self.list_servers()?.iter())
-            .any(|server| matches!(server, ServerRegistration::Online { .. }));
-        if online && !request.again {
-            return Err(Error::ServerChanged);
+        let list = self.read_servers()?;
+        if !request.again {
+            list.none_online()?;
         }
         current(cancelled)?;
         let generation = &request.daemon.instance_id;

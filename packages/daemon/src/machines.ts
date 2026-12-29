@@ -5,7 +5,11 @@ import {
   SavedMachineSchema,
   SavedMachineMutationSchema,
 } from "@tmux-ide/contracts/saved-machines";
-import { loadSavedMachines, planSavedMachineMerge } from "./lib/saved-machines.ts";
+import {
+  loadSavedMachines,
+  planSavedMachineMerge,
+  readExportedMachines,
+} from "./lib/saved-machines.ts";
 import { loadFleetClientState } from "./lib/fleet-client-state.ts";
 import { changeSavedMachines } from "@tmux-ide/core";
 import { saveMachineProfiles, mutateMachineProfile } from "./lib/local-fleet-request.ts";
@@ -105,7 +109,7 @@ export async function machines(
   let incoming;
   if (command === "import" && argument) {
     if (statSync(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
-    incoming = SavedMachineRegistrySchema.parse(JSON.parse(readFileSync(argument, "utf8")));
+    incoming = readExportedMachines(readFileSync(argument, "utf8"));
   } else if (command === "add" && argument) {
     const existing = current.machines.find((machine) => machine.sshTarget === argument);
     incoming = {

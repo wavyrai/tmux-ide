@@ -64,6 +64,9 @@ impl Gate {
                         herdr_client::tmux_daemon::Error::LocalAuthorityRequired => {
                             "Saved machines require the local registry owner."
                         }
+                        herdr_client::tmux_daemon::Error::NewerMachines => {
+                            "A newer version of Tmux IDE saved this list of machines. Update Tmux IDE on this Mac to use it. The list was left as it is."
+                        }
                         _ => "Saved machines are unavailable. Refresh before trying again.",
                     }
                     .into(),
@@ -356,6 +359,15 @@ impl Local {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    #[test]
+    fn a_list_saved_by_a_newer_version_says_so_and_that_updating_helps() {
+        let mut gate = Gate::default();
+        gate.finish(Err(herdr_client::tmux_daemon::Error::NewerMachines));
+        let state = gate.publication();
+        assert!(!state.available && state.valid());
+        let words = state.error.unwrap();
+        assert!(words.contains("newer version") && words.contains("Update Tmux IDE"));
+    }
     #[test]
     fn uncertain_result_disables_writes_until_a_fresh_read() {
         let mut gate = Gate::default();

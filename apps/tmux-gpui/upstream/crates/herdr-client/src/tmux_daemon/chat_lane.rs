@@ -560,6 +560,7 @@ fn dispatch(state: &mut State, frame: wire::ServerFrame) -> Result<bool, ChatLan
             let link = match frame.reason {
                 wire::SubscribeRefusal::UnknownChat => ChatLink::UnknownChat,
                 wire::SubscribeRefusal::TooManySubscriptions => ChatLink::TooMany,
+                wire::SubscribeRefusal::Unknown => ChatLink::Refused,
             };
             if let Some(store) = state.chats.get_mut(&frame.chat_id) {
                 store.set_link(link);

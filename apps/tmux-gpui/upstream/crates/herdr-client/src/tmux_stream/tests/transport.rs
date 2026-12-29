@@ -353,7 +353,7 @@ fn input_and_remote_errors_are_bounded_and_redacted() {
         Err(Error::Frame)
     ));
     let error = wire::parse(
-        r#"{"type":"secret-terminal-content"}"#,
+        r#"{"type":"output","data":"secret-terminal-content"}"#,
         &options(12345),
         true,
     )

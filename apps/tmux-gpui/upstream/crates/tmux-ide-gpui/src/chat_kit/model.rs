@@ -126,6 +126,8 @@ pub(crate) enum Gone {
     UnknownChat,
     /// The machine follows too many chats for this window already.
     TooMany,
+    /// The machine refused it for a reason this app does not know.
+    Refused,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -426,6 +428,12 @@ impl ViewModel {
             }
             Link::Gone(Gone::TooMany) => {
                 return "Too many chats are open on this machine to follow this one.".into();
+            }
+            Link::Gone(Gone::Refused) => {
+                return format!(
+                    "{} doesn't let this app follow this chat.",
+                    self.machine.name
+                );
             }
             Link::Live | Link::Opening | Link::Away { .. } => {}
         }

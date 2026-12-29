@@ -11101,11 +11101,29 @@ __export(saved_machines_exports, {
   MAX_SAVED_MACHINES: () => MAX_SAVED_MACHINES,
   SavedMachineIdSchema: () => SavedMachineIdSchema,
   SavedMachineMutationSchema: () => SavedMachineMutationSchema,
+  SavedMachineRegistryKeepSchema: () => SavedMachineRegistryKeepSchema,
+  SavedMachineRegistryReadSchema: () => SavedMachineRegistryReadSchema,
   SavedMachineRegistrySchema: () => SavedMachineRegistrySchema,
   SavedMachineSchema: () => SavedMachineSchema
 });
 import { z as z71 } from "zod";
-var LOCAL_MACHINE_ID, MAX_SAVED_MACHINES, SavedMachineIdSchema, SshTargetSchema, SavedMachineSchema, SavedMachineRegistrySchema, SavedMachineMutationSchema;
+function uniqueMachines(registry, context) {
+  const ids = /* @__PURE__ */ new Set();
+  const labels = /* @__PURE__ */ new Set(["local"]);
+  registry.machines.forEach((machine, index) => {
+    const label4 = machine.label.normalize("NFKC").toLowerCase();
+    if (ids.has(machine.id) || labels.has(label4)) {
+      context.addIssue({
+        code: "custom",
+        path: ["machines", index],
+        message: "Machine IDs and labels must be unique; Local is reserved"
+      });
+    }
+    ids.add(machine.id);
+    labels.add(label4);
+  });
+}
+var LOCAL_MACHINE_ID, MAX_SAVED_MACHINES, SavedMachineIdSchema, SshTargetSchema, savedMachineShape, SavedMachineSchema, registryShape, SavedMachineRegistrySchema, SavedMachineRegistryReadSchema, SavedMachineRegistryKeepSchema, SavedMachineMutationSchema;
 var init_saved_machines = __esm({
   "packages/contracts/src/saved-machines.ts"() {
     "use strict";
@@ -11116,7 +11134,7 @@ var init_saved_machines = __esm({
       /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?(?:[A-Za-z0-9_][A-Za-z0-9_.-]*|\[[A-Fa-f0-9:]+\])$/u,
       "Expected an SSH alias or [user@]host"
     ))();
-    SavedMachineSchema = /* @__PURE__ */ (() => z71.strictObject({
+    savedMachineShape = /* @__PURE__ */ (() => ({
       id: SavedMachineIdSchema,
       label: z71.string().trim().min(1).max(80).regex(/^[^\p{Cc}\p{Cf}]+$/u),
       sshTarget: SshTargetSchema,
@@ -11124,25 +11142,14 @@ var init_saved_machines = __esm({
       expectedEnvironmentId: z71.uuid().transform((id2) => id2.toLowerCase()).optional(),
       enabled: z71.boolean().default(true)
     }))();
-    SavedMachineRegistrySchema = /* @__PURE__ */ (() => z71.strictObject({
+    SavedMachineSchema = /* @__PURE__ */ (() => z71.strictObject(savedMachineShape))();
+    registryShape = (machine) => ({
       version: z71.literal(1),
-      machines: z71.array(SavedMachineSchema).max(MAX_SAVED_MACHINES)
-    }).superRefine((registry, context) => {
-      const ids = /* @__PURE__ */ new Set();
-      const labels = /* @__PURE__ */ new Set(["local"]);
-      registry.machines.forEach((machine, index) => {
-        const label4 = machine.label.normalize("NFKC").toLowerCase();
-        if (ids.has(machine.id) || labels.has(label4)) {
-          context.addIssue({
-            code: "custom",
-            path: ["machines", index],
-            message: "Machine IDs and labels must be unique; Local is reserved"
-          });
-        }
-        ids.add(machine.id);
-        labels.add(label4);
-      });
-    }))();
+      machines: z71.array(machine).max(MAX_SAVED_MACHINES)
+    });
+    SavedMachineRegistrySchema = /* @__PURE__ */ (() => z71.strictObject(registryShape(SavedMachineSchema)).superRefine(uniqueMachines))();
+    SavedMachineRegistryReadSchema = /* @__PURE__ */ (() => z71.object(registryShape(z71.object(savedMachineShape))).superRefine(uniqueMachines))();
+    SavedMachineRegistryKeepSchema = /* @__PURE__ */ (() => z71.looseObject(registryShape(z71.looseObject(savedMachineShape))).superRefine(uniqueMachines))();
     SavedMachineMutationSchema = /* @__PURE__ */ (() => z71.discriminatedUnion("operation", [
       z71.strictObject({
         id: SavedMachineIdSchema,
@@ -12392,6 +12399,51 @@ var init_visual_theme_presets = __esm({
   }
 });
 
+// packages/contracts/src/later-fields.ts
+function readIgnoringLaterFields(schema, value) {
+  const read = schema.safeParse(value);
+  if (read.success) return read;
+  const later = laterFields(read.error.issues, []);
+  if (!later) return read;
+  const known = structuredClone(value);
+  for (const { path: path2, key: key2 } of later) {
+    const holder = path2.reduce(
+      (at, step) => at[step],
+      known
+    );
+    delete holder[key2];
+  }
+  return schema.safeParse(known);
+}
+function parseIgnoringLaterFields(schema, value) {
+  const read = readIgnoringLaterFields(schema, value);
+  if (!read.success) throw read.error;
+  return read.data;
+}
+function laterFields(issues2, base2) {
+  const found = [];
+  for (const issue of issues2) {
+    const path2 = [...base2, ...issue.path];
+    if (path2.some((key2) => EXACT.has(key2))) return null;
+    if (issue.code === "unrecognized_keys") {
+      found.push(...issue.keys.map((key2) => ({ path: path2, key: key2 })));
+      continue;
+    }
+    if (issue.code !== "invalid_union") return null;
+    const [choice] = issue.errors.map((errors) => laterFields(errors, path2)).filter((fields) => fields !== null).sort((a, b) => a.length - b.length);
+    if (!choice) return null;
+    found.push(...choice);
+  }
+  return found;
+}
+var EXACT;
+var init_later_fields = __esm({
+  "packages/contracts/src/later-fields.ts"() {
+    "use strict";
+    EXACT = /* @__PURE__ */ (() => /* @__PURE__ */ new Set(["daemon", "server", "authority"]))();
+  }
+});
+
 // packages/contracts/src/semantic-icons.ts
 import { z as z85 } from "zod";
 var init_semantic_icons = __esm({
@@ -12981,6 +13033,7 @@ var init_src2 = __esm({
     init_causal_cell();
     init_shared_monotonic_clock();
     init_visual_theme_presets();
+    init_later_fields();
     init_saved_machines();
     init_semantic_icons();
     init_workspace_admission();
@@ -55394,9 +55447,9 @@ var init_app_window_identity = __esm({
 
 // packages/core/src/saved-machines.ts
 function changeSavedMachines(value, change) {
-  const registry = SavedMachineRegistrySchema.parse(value);
+  const registry = SavedMachineRegistryKeepSchema.parse(value);
   if (change.type === "add") {
-    return SavedMachineRegistrySchema.parse({
+    return SavedMachineRegistryKeepSchema.parse({
       ...registry,
       machines: [...registry.machines, change.machine]
     });
@@ -55404,7 +55457,7 @@ function changeSavedMachines(value, change) {
   const id2 = SavedMachineIdSchema.parse(change.id);
   if (!registry.machines.some((machine) => machine.id === id2))
     throw new Error("Saved machine not found");
-  return SavedMachineRegistrySchema.parse({
+  return SavedMachineRegistryKeepSchema.parse({
     ...registry,
     machines: change.type === "remove" ? registry.machines.filter((machine) => machine.id !== id2) : registry.machines.map(
       (machine) => machine.id === id2 ? { ...machine, ...change.patch, id: id2 } : machine
@@ -94410,6 +94463,9 @@ function savedMachinesPath() {
   return runtimeOwnedPath(join48(resolveRuntimeNamespace().registryDir, "machines.json"));
 }
 function loadSavedMachines(path2 = savedMachinesPath()) {
+  return SavedMachineRegistryReadSchema.parse(readSavedMachines(path2));
+}
+function readSavedMachines(path2) {
   let fd;
   try {
     fd = openSync12(path2, "r");
@@ -94420,10 +94476,21 @@ function loadSavedMachines(path2 = savedMachinesPath()) {
   try {
     if (fstatSync10(fd).size > MAX_REGISTRY_BYTES)
       throw new Error("Saved machine registry exceeds size limit");
-    return SavedMachineRegistrySchema.parse(JSON.parse(readFileSync31(fd, "utf8")));
+    const saved = JSON.parse(readFileSync31(fd, "utf8"));
+    refuseNewer(saved);
+    return SavedMachineRegistryKeepSchema.parse(saved);
   } finally {
     closeSync12(fd);
   }
+}
+function readExportedMachines(contents) {
+  const saved = JSON.parse(contents);
+  refuseNewer(saved);
+  return SavedMachineRegistryReadSchema.parse(saved);
+}
+function refuseNewer(saved) {
+  if (typeof saved === "object" && saved !== null && "version" in saved && typeof saved.version === "number" && saved.version > 1)
+    throw new NewerSavedMachinesError();
 }
 function watchSavedMachines(onChange, onError, path2 = savedMachinesPath()) {
   let stopped = false;
@@ -94455,7 +94522,7 @@ function watchSavedMachines(onChange, onError, path2 = savedMachinesPath()) {
   };
 }
 function updateSavedMachines(change, path2 = savedMachinesPath()) {
-  const registry = changeSavedMachines(loadSavedMachines(path2), change);
+  const registry = changeSavedMachines(readSavedMachines(path2), change);
   return persistSavedMachines(registry, path2);
 }
 function persistSavedMachines(registry, path2) {
@@ -94474,13 +94541,14 @@ function persistSavedMachines(registry, path2) {
     }
     throw error;
   }
-  return registry;
+  return SavedMachineRegistryReadSchema.parse(registry);
 }
 function planSavedMachineMerge(current, incoming) {
   const verified = SavedMachineRegistrySchema.parse(incoming);
-  let next = SavedMachineRegistrySchema.parse(current);
+  const known = SavedMachineRegistryReadSchema.parse(current);
+  let next = current;
   for (const machine of verified.machines) {
-    const existing = next.machines.find((entry) => entry.id === machine.id);
+    const existing = known.machines.find((entry) => entry.id === machine.id);
     if (existing) {
       if (JSON.stringify(existing) !== JSON.stringify(machine))
         throw new Error("Imported machine conflicts with an existing route");
@@ -94489,9 +94557,9 @@ function planSavedMachineMerge(current, incoming) {
   return next;
 }
 function mergeSavedMachines(incoming, path2 = savedMachinesPath()) {
-  return persistSavedMachines(planSavedMachineMerge(loadSavedMachines(path2), incoming), path2);
+  return persistSavedMachines(planSavedMachineMerge(readSavedMachines(path2), incoming), path2);
 }
-var MAX_REGISTRY_BYTES;
+var MAX_REGISTRY_BYTES, NewerSavedMachinesError;
 var init_saved_machines3 = __esm({
   "packages/daemon/src/lib/saved-machines.ts"() {
     "use strict";
@@ -94500,6 +94568,13 @@ var init_saved_machines3 = __esm({
     init_src3();
     init_runtime_namespace();
     MAX_REGISTRY_BYTES = 64 * 1024;
+    NewerSavedMachinesError = class extends Error {
+      constructor() {
+        super(
+          "A newer version of Tmux IDE saved this list of machines. Update Tmux IDE on this computer to use it. The list was left as it is."
+        );
+      }
+    };
   }
 });
 
@@ -94512,6 +94587,9 @@ function savedMachineSnapshot(value) {
     registry,
     revision: createHash31("sha256").update(JSON.stringify(registry)).digest("hex")
   };
+}
+function newerSavedMachines(c, error) {
+  return error instanceof NewerSavedMachinesError ? c.json({ error: error.message }, 501) : null;
 }
 function mountSavedMachineWatch(app, options) {
   const authorize = ownerAuthorityGate(options.ownerToken, {
@@ -94595,8 +94673,8 @@ function mountSavedMachineWatch(app, options) {
         revision: result2.revision,
         registry: result2.registry
       });
-    } catch {
-      return c.json({ error: "Machine registry unavailable" }, 503);
+    } catch (error) {
+      return newerSavedMachines(c, error) ?? c.json({ error: "Machine registry unavailable" }, 503);
     } finally {
       active3--;
     }
@@ -106505,8 +106583,8 @@ function mountSavedMachineRoute(app, options) {
     c.header("Cache-Control", "no-store");
     try {
       return c.json({ daemon: options.daemon, registry: (options.read ?? loadSavedMachines)() });
-    } catch {
-      return c.json({ error: "Machine registry unavailable" }, 503);
+    } catch (error) {
+      return newerSavedMachines(c, error) ?? c.json({ error: "Machine registry unavailable" }, 503);
     }
   });
   app.post("/api/resources/saved-machines", bodyLimit2({ maxSize: 64 * 1024 }), async (c) => {
@@ -106522,7 +106600,9 @@ function mountSavedMachineRoute(app, options) {
         daemon: options.daemon,
         registry: (options.merge ?? mergeSavedMachines)(parsed.data.registry)
       });
-    } catch {
+    } catch (error) {
+      const refused3 = newerSavedMachines(c, error);
+      if (refused3) return refused3;
       return c.json(
         {
           error: "Import conflicts with existing machines or the registry is unavailable; nothing changed"
@@ -106555,7 +106635,9 @@ function mountSavedMachineRoute(app, options) {
         }
       );
       return c.json({ daemon: options.daemon, registry });
-    } catch {
+    } catch (error) {
+      const refused3 = newerSavedMachines(c, error);
+      if (refused3) return refused3;
       return c.json(
         {
           error: "Machine not found, edit conflicts with another profile, or registry unavailable; nothing changed"
@@ -122870,6 +122952,7 @@ var init_ssh_daemon_relay = __esm({
 var ssh_daemon_transport_exports = {};
 __export(ssh_daemon_transport_exports, {
   RemoteDaemonHandshakeFailureSchema: () => RemoteDaemonHandshakeFailureSchema,
+  RemoteDaemonHandshakeReadSchema: () => RemoteDaemonHandshakeReadSchema,
   RemoteDaemonHandshakeSchema: () => RemoteDaemonHandshakeSchema,
   SshConnectionError: () => SshConnectionError,
   openSshDaemonTransport: () => openSshDaemonTransport,
@@ -123011,12 +123094,12 @@ function discover(child, signal) {
         const payload = JSON.parse(
           new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))
         );
-        const failed = RemoteDaemonHandshakeFailureSchema.safeParse(payload);
+        const failed = RemoteDaemonHandshakeFailureReadSchema.safeParse(payload);
         if (failed.success) {
           finish(failure3("remote daemon preflight failed", failed.data.error.code));
           return;
         }
-        const parsed = RemoteDaemonHandshakeSchema.parse(payload);
+        const parsed = RemoteDaemonHandshakeReadSchema.parse(payload);
         if (parsed.daemon.protocolVersion !== DAEMON_WIRE_PROTOCOL_VERSION) {
           finish(failure3("invalid or incompatible remote daemon descriptor", "incompatible"));
           return;
@@ -123151,23 +123234,39 @@ async function openSshDaemonTransport(options, dependencies = defaults3) {
     throw failure3("could not establish transport");
   }
 }
-var RemoteDaemonHandshakeSchema, RemoteDaemonHandshakeFailureSchema, SshConnectionError, stoppedChildren, defaults3;
+var remoteDaemon, RemoteDaemonHandshakeSchema, RemoteDaemonHandshakeReadSchema, RemoteDaemonHandshakeFailureSchema, RemoteDaemonHandshakeFailureReadSchema, SshConnectionError, stoppedChildren, defaults3;
 var init_ssh_daemon_transport = __esm({
   "packages/daemon/src/lib/ssh-daemon-transport.ts"() {
     "use strict";
     init_remote_tmux_command();
     init_ssh_daemon_relay();
     init_src2();
+    remoteDaemon = {
+      bindHostname: z158.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
+      authToken: z158.string().min(1).max(4096)
+    };
     RemoteDaemonHandshakeSchema = z158.object({
       version: z158.literal(1),
-      daemon: CanonicalDaemonInfoSchema.strict().extend({
-        bindHostname: z158.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
-        authToken: z158.string().min(1).max(4096)
-      })
+      daemon: CanonicalDaemonInfoSchema.strict().extend(remoteDaemon)
     }).strict();
+    RemoteDaemonHandshakeReadSchema = z158.object({
+      version: z158.literal(1),
+      daemon: CanonicalDaemonInfoSchema.extend({
+        ...remoteDaemon,
+        provenance: CanonicalDaemonInfoSchema.shape.provenance.catch(void 0)
+      })
+    });
     RemoteDaemonHandshakeFailureSchema = z158.strictObject({
       version: z158.literal(1),
       error: z158.strictObject({ code: z158.enum(["daemon-missing", "incompatible", "unavailable"]) })
+    });
+    RemoteDaemonHandshakeFailureReadSchema = z158.object({
+      version: z158.literal(1),
+      error: z158.object({
+        code: RemoteDaemonHandshakeFailureSchema.shape.error.shape.code.or(
+          z158.string().transform(() => "unavailable")
+        )
+      })
     });
     SshConnectionError = class extends Error {
       constructor(message2, code2 = "unavailable") {
@@ -123754,7 +123853,10 @@ async function request2(options, path2, body, headers2, method, signal, response
   return result2;
 }
 async function listTmuxServers(options) {
-  return TmuxServersResourceSchemaZ.parse(await request2(options, TMUX_SERVERS_API_PATH));
+  return parseIgnoringLaterFields(
+    TmuxServersResourceSchemaZ,
+    await request2(options, TMUX_SERVERS_API_PATH)
+  );
 }
 async function registerTmuxServer(options, registration) {
   return TmuxServerDescriptorSchemaZ.parse(
@@ -123812,7 +123914,10 @@ function createTmuxServerClient(optionsInput, scopeInput) {
       return tmuxServerScopedResourceKey(scope2, kind, resourceId);
     },
     async sessions() {
-      const response3 = TmuxServerSessionsResourceSchemaZ.parse(await scopedRequest("sessions"));
+      const response3 = parseIgnoringLaterFields(
+        TmuxServerSessionsResourceSchemaZ,
+        await scopedRequest("sessions")
+      );
       assertScope(response3.server);
       return response3;
     },
@@ -124186,7 +124291,7 @@ async function writeLocalMachineRegistry(method, payload) {
     const body = await response3.json();
     if (body.daemon?.instanceId !== daemon.instanceId || body.daemon.startedAt !== daemon.startedAt)
       throw new Error();
-    return SavedMachineRegistrySchema.parse(body.registry);
+    return SavedMachineRegistryReadSchema.parse(body.registry);
   } catch {
     throw new Error(
       "Machine profiles could not be saved. Update the local daemon and check for conflicting profiles."
@@ -124355,7 +124460,7 @@ async function machines(command4, argument, options) {
   let incoming;
   if (command4 === "import" && argument) {
     if (statSync35(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
-    incoming = SavedMachineRegistrySchema.parse(JSON.parse(readFileSync50(argument, "utf8")));
+    incoming = readExportedMachines(readFileSync50(argument, "utf8"));
   } else if (command4 === "add" && argument) {
     const existing = current.machines.find((machine) => machine.sshTarget === argument);
     incoming = {
@@ -126660,7 +126765,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
       } catch {
         return;
       }
-      const parsed = DaemonEventServerFrameSchemaZ.safeParse(raw);
+      const parsed = readIgnoringLaterFields(DaemonEventServerFrameSchemaZ, raw);
       if (!parsed.success) {
         if (!ready) settle(null);
         return;

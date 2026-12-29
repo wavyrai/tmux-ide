@@ -91,19 +91,23 @@ fn a_released_view_state_reads_and_writes_as_before() {
 
 #[test]
 fn a_way_the_app_does_not_know_is_an_error_and_never_ssh_or_this_mac() {
-    // A newer app's record: a kind of way beside the address, or instead of it.
+    // Another way beside the address, or instead of it, comes with a higher
+    // version (#1190). Without an address there is none to reach either way.
     for (key, value) in [("route", "direct"), ("kind", "ssh")] {
         let mut file: serde_json::Value = serde_json::from_str(MACHINES).unwrap();
         file["machines"][0][key] = value.into();
-        assert!(serde_json::from_value::<SavedMachineRegistry>(file.clone()).is_err());
         let machine = file["machines"][0].as_object_mut().unwrap();
         machine.remove("sshTarget");
-        assert!(serde_json::from_value::<SavedMachineRegistry>(file).is_err());
+        assert!(matches!(
+            SavedMachineRegistry::read(file.clone()),
+            Err(Error::ResourceFormat)
+        ));
+        file["version"] = 2.into();
+        assert!(matches!(
+            SavedMachineRegistry::read(file),
+            Err(Error::NewerMachines)
+        ));
     }
-    let mut file: serde_json::Value = serde_json::from_str(MACHINES).unwrap();
-    file["version"] = 2.into();
-    let newer: SavedMachineRegistry = serde_json::from_value(file).unwrap();
-    assert!(matches!(newer.validated(), Err(Error::ResourceFormat)));
     for address in [
         "",
         "local",

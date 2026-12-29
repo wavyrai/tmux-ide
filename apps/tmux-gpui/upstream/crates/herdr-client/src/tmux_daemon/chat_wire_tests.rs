@@ -73,10 +73,6 @@ fn ready_must_be_version_one_with_both_features() {
         Err(ChatWireError::Version)
     );
     assert_eq!(ready(1, json!(["subscribe"])), Err(ChatWireError::Version));
-    assert_eq!(
-        parse(&json!({"type":"ready","version":1,"features":["subscribe","commands"],"x":1})),
-        Err(ChatWireError::Malformed)
-    );
 }
 
 #[test]
@@ -131,20 +127,15 @@ fn agent_text(fields: Value) -> Value {
 }
 
 #[test]
-fn frames_are_strict_and_items_ignore_unknown_fields() {
+fn unknown_fields_are_ignored_and_known_ones_are_checked() {
     assert!(parse(&agent_text(json!({}))).is_ok());
     // zod strips unknown keys inside items; a later daemon may add one.
     assert!(parse(&agent_text(json!({"future":true}))).is_ok());
-    // Frames are .strict() in the contract.
-    let mut extra = agent_text(json!({}));
-    extra["future"] = json!(true);
-    assert_eq!(parse(&extra), Err(ChatWireError::Malformed));
     for (key, value) in [
         ("revision", json!(0)),
         ("seq", json!(9_007_199_254_740_992_u64)),
         ("seq", json!(-1)),
         ("id", json!("i0")),
-        ("type", json!("image")),
         ("text", Value::Null),
     ] {
         assert_eq!(

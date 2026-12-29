@@ -99,6 +99,7 @@ mod editor_launch;
 mod history;
 pub use editor::{EditorContext, EditorTarget};
 mod inventory;
+mod later_rows;
 mod machine_watch;
 mod machine_watch_worker;
 pub use machine_watch_worker::{MachineWatchNotice, MachineWatchWorker};
@@ -177,6 +178,8 @@ pub enum Error {
     FleetMutationUncertain(#[source] Box<Error>),
     #[error("Saved machines changed; refresh before trying again")]
     MachineRegistryChanged,
+    #[error("A newer version saved the list of machines")]
+    NewerMachines,
     #[error("Machine change outcome is unconfirmed; refresh before trying again")]
     MachineMutationUncertain(#[source] Box<Error>),
     #[error("This operation requires trusted local daemon provenance")]
@@ -712,3 +715,5 @@ mod tests;
 
 mod config_namespace;
 pub use config_namespace::LocalConfigNamespace;
+#[cfg(test)]
+mod future_tests;

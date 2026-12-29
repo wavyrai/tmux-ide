@@ -65,7 +65,7 @@ fn unavailable_and_unattached_agents_do_not_gain_identity() {
 }
 #[test]
 fn rejects_cross_scope_duplicate_and_inconsistent_bindings() {
-    for case in 0..14 {
+    for case in 0..11 {
         let mut value = fixture();
         match case {
             0 => value["server"]["generation"] = json!(uuid::Uuid::new_v4().to_string()),
@@ -103,23 +103,12 @@ fn rejects_cross_scope_duplicate_and_inconsistent_bindings() {
                     .push(row);
             }
             9 => {
-                value["resource"]["workspace"]["sidebar"]["agents"][0]["activity"] =
-                    json!("guessed")
-            }
-            10 => {
                 value["resource"]["workspace"]["sidebar"]["agents"][0]["paneId"] = json!("missing")
             }
-            11 => {
-                value["resource"]["terminalInventory"]["resources"][0]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("nativeIdentity");
-            }
-            12 => {
+            _ => {
                 value["resource"]["workspace"]["sidebar"]["agents"][0]["team"]["name"] =
                     json!(" bad\nteam")
             }
-            _ => value["unexpected"] = json!(true),
         }
         assert!(decode(value).is_err(), "case {case}");
     }
@@ -189,16 +178,11 @@ fn a_chat_agent_carries_its_status_text_and_a_terminal_agent_none() {
     let row = decode(value).unwrap().agents.remove(0);
     assert_eq!(row.chat, Some(ObservedChat { status_text: None }));
 }
-/// The chat facts stay strict: an unknown field, or a missing or mistyped
-/// `statusText`, refuses the observation as any other agent field does.
+/// A missing or mistyped `statusText` makes the agent unreadable, as any other
+/// agent field does.
 #[test]
-fn a_chat_with_an_unknown_or_missing_field_is_refused() {
-    for chat in [
-        json!({"statusText": null, "guessed": true}),
-        json!({}),
-        json!({"statusText": 3}),
-        json!("chat"),
-    ] {
+fn a_chat_with_a_missing_or_mistyped_field_is_refused() {
+    for chat in [json!({}), json!({"statusText": 3}), json!("chat")] {
         let mut value = fixture();
         value["resource"]["workspace"]["sidebar"]["agents"][0]["chat"] = chat.clone();
         assert!(decode(value).is_err(), "{chat}");
@@ -214,4 +198,116 @@ fn a_chats_status_text_is_not_part_of_its_target() {
         status_text: Some("Run pnpm build".into()),
     });
     assert!(same_agent_target(&expected, &blocked));
+}
+
+/// #1190: what a later daemon adds to agents and terminals.
+mod later {
+    use super::*;
+    use crate::from_the_future::{LATER, with_extra_fields, with_today};
+
+    fn pushed(frame: &Value) -> Result<Option<AgentObservation>, Error> {
+        let scope: ServerScope = serde_json::from_value(frame["server"].clone()).unwrap();
+        let text = |key: &str| frame[key].as_str().unwrap().to_owned();
+        let (live, workspace) = (text("liveSessionId"), text("workspaceName"));
+        pushed_observation(frame["observation"].clone(), &scope, &live, &workspace)
+    }
+    /// A pushed agent as a read carries it.
+    fn shell(agent: &Value) -> Value {
+        let mut value = fixture();
+        let row = &mut value["resource"]["workspace"]["sidebar"]["agents"][0];
+        for key in ["harness", "activity", "team"] {
+            row[key] = agent[key].clone();
+        }
+        value
+    }
+
+    #[test]
+    fn an_agent_with_a_later_value_stays_listed_and_can_be_opened() {
+        for (adds, frame, today) in with_today("agents") {
+            let mut expected = pushed(&today).unwrap().unwrap();
+            let later = pushed(&frame).unwrap().unwrap();
+            let read = decode(shell(&frame["observation"]["agents"][0])).unwrap();
+            let row = &mut expected.agents[0];
+            match adds.as_str() {
+                "agent type" => row.harness = ObservedHarness::Unknown,
+                "activity" => row.activity = AgentActivity::Unknown,
+                "team source" => row.team.as_mut().unwrap().source = ObservedTeamSource::Unknown,
+                other => panic!("say here how the app reads a later {other}"),
+            }
+            assert_eq!(later, expected, "{adds}");
+            assert_eq!(read.agents[0].harness, expected.agents[0].harness);
+            assert_eq!(read.agents[0].activity, expected.agents[0].activity);
+            assert_eq!(read.agents[0].team, expected.agents[0].team);
+            assert!(read.agents[0].native_identity.is_some());
+            assert_eq!(
+                pushed(&with_extra_fields(&today)).unwrap(),
+                pushed(&today).unwrap()
+            );
+        }
+        assert_eq!(
+            decode(with_extra_fields(&fixture())).unwrap(),
+            decode(fixture()).unwrap()
+        );
+    }
+    #[test]
+    fn an_unreadable_agent_is_left_out_and_the_others_stand() {
+        let (_, _, today) = with_today("agents").remove(0);
+        let both = pushed(&today).unwrap().unwrap();
+        let mut one = today;
+        one["observation"]["agents"][0]["name"] = json!(7);
+        assert_eq!(pushed(&one).unwrap().unwrap().agents, both.agents[1..]);
+        // None reads: the lane reads that session, which then says so.
+        one["observation"]["agents"][1]["name"] = json!(7);
+        assert_eq!(pushed(&one).unwrap(), None);
+        let mut value = fixture();
+        value["resource"]["workspace"]["sidebar"]["agents"][0]["name"] = json!(7);
+        assert!(decode(value).is_err());
+    }
+    /// A pane this app can't tell to be attachable is shown, never opened.
+    #[test]
+    fn a_later_terminal_never_reads_as_one_to_attach_to() {
+        let with = |inventory: Value| {
+            let mut value = fixture();
+            value["resource"]["terminalInventory"] = inventory;
+            decode(value).unwrap().agents.remove(0)
+        };
+        for (adds, mut later, mut today) in with_today("terminals") {
+            let proof =
+                fixture()["resource"]["terminalInventory"]["resources"][0]["nativeIdentity"]
+                    .clone();
+            for list in [&mut later, &mut today] {
+                list["resources"][0]["nativeIdentity"] = proof.clone();
+            }
+            let available = today["resources"][0]["attachability"]["status"] == "available";
+            let opens = match adds.as_str() {
+                "kind" => true,
+                "status" | "unavailable reason" => false,
+                other => panic!("say here how the app reads a later {other}"),
+            };
+            assert_eq!(with(today).native_identity.is_some(), available, "{adds}");
+            assert_eq!(with(later).native_identity.is_some(), opens, "{adds}");
+        }
+    }
+    /// The proofs of which pane an agent is in are exact: with a field this
+    /// app does not know, or in a terminal it can't read, there is none.
+    #[test]
+    fn an_agent_whose_pane_is_not_proven_is_shown_without_it() {
+        for key in ["nativeIdentity", "interactionEndpoint"] {
+            let mut value = fixture();
+            value["resource"]["terminalInventory"]["resources"][0][key][LATER] = json!(1);
+            let row = decode(value).unwrap().agents.remove(0);
+            assert_eq!(row.native_identity.is_none(), key == "nativeIdentity");
+            assert_eq!(row.interaction_endpoint.is_none(), key != "nativeIdentity");
+            let (_, _, mut frame) = with_today("agents").remove(0);
+            frame["observation"]["agents"][0][key][LATER] = json!(1);
+            let row = pushed(&frame).unwrap().unwrap().agents.remove(0);
+            assert_eq!(row.native_identity.is_none(), key == "nativeIdentity");
+            assert_eq!(row.interaction_endpoint.is_none(), key != "nativeIdentity");
+        }
+        let mut value = fixture();
+        value["resource"]["terminalInventory"]["resources"][0]["title"] = json!(7);
+        let row = decode(value).unwrap().agents.remove(0);
+        assert_eq!(row.pane_id.as_deref(), Some("pane.one"));
+        assert!(row.native_identity.is_none() && row.interaction_endpoint.is_none());
+    }
 }

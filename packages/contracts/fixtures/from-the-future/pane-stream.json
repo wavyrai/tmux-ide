@@ -1,0 +1,265 @@
+{
+  "about": "Pane stream frames of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is a frame of today. Every reader must keep its connection on all of them (#1190).",
+  "examples": [
+    {
+      "adds": "frame type",
+      "now": "closed",
+      "frame": {
+        "type": "from_the_future",
+        "pane": "pane.a",
+        "seq": 1
+      }
+    },
+    {
+      "adds": "pane fault reason",
+      "now": "backlog",
+      "frame": {
+        "type": "pane-fault",
+        "pane": "pane.a",
+        "reason": "from_the_future",
+        "retryInMs": 4000
+      }
+    },
+    {
+      "adds": "pane hold reason",
+      "now": "failed",
+      "frame": {
+        "type": "pane-fault",
+        "pane": "pane.a",
+        "reason": "held",
+        "why": "from_the_future",
+        "retryInMs": 4000
+      }
+    },
+    {
+      "adds": "border status",
+      "now": "top",
+      "frame": {
+        "type": "layout-snapshot",
+        "topologyEpoch": 1,
+        "layouts": [
+          {
+            "type": "layout",
+            "semanticWindowId": "window.one",
+            "windowName": "Editor",
+            "currentWindow": true,
+            "cols": 80,
+            "rows": 24,
+            "zoomed": false,
+            "paneBorderStatus": "from_the_future",
+            "modeKeys": "vi",
+            "panes": [
+              {
+                "pane": "pane.a",
+                "displayName": "Shell",
+                "displayNameSource": "process",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        ],
+        "windowLinks": {
+          "liveSessionId": "live-session.aaaaaaaaaaaaaaaaaaaa",
+          "linkRevision": 0,
+          "activeLinkId": "window-link.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "links": [
+            {
+              "linkId": "window-link.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "semanticWindowId": "window.one",
+              "displayIndex": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "adds": "copy mode keys",
+      "now": "vi",
+      "frame": {
+        "type": "layout-snapshot",
+        "topologyEpoch": 1,
+        "layouts": [
+          {
+            "type": "layout",
+            "semanticWindowId": "window.one",
+            "windowName": "Editor",
+            "currentWindow": true,
+            "cols": 80,
+            "rows": 24,
+            "zoomed": false,
+            "paneBorderStatus": "top",
+            "modeKeys": "from_the_future",
+            "panes": [
+              {
+                "pane": "pane.a",
+                "displayName": "Shell",
+                "displayNameSource": "process",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        ],
+        "windowLinks": {
+          "liveSessionId": "live-session.aaaaaaaaaaaaaaaaaaaa",
+          "linkRevision": 0,
+          "activeLinkId": "window-link.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "links": [
+            {
+              "linkId": "window-link.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "semanticWindowId": "window.one",
+              "displayIndex": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "adds": "name source",
+      "now": "process",
+      "frame": {
+        "type": "layout-snapshot",
+        "topologyEpoch": 1,
+        "layouts": [
+          {
+            "type": "layout",
+            "semanticWindowId": "window.one",
+            "windowName": "Editor",
+            "currentWindow": true,
+            "cols": 80,
+            "rows": 24,
+            "zoomed": false,
+            "paneBorderStatus": "top",
+            "modeKeys": "vi",
+            "panes": [
+              {
+                "pane": "pane.a",
+                "displayName": "Shell",
+                "displayNameSource": "from_the_future",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true
+              }
+            ]
+          }
+        ],
+        "windowLinks": {
+          "liveSessionId": "live-session.aaaaaaaaaaaaaaaaaaaa",
+          "linkRevision": 0,
+          "activeLinkId": "window-link.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "links": [
+            {
+              "linkId": "window-link.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "semanticWindowId": "window.one",
+              "displayIndex": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "adds": "browser kind",
+      "now": "plain",
+      "frame": {
+        "type": "layout-snapshot",
+        "topologyEpoch": 1,
+        "layouts": [
+          {
+            "type": "layout",
+            "semanticWindowId": "window.one",
+            "windowName": "Editor",
+            "currentWindow": true,
+            "cols": 80,
+            "rows": 24,
+            "zoomed": false,
+            "paneBorderStatus": "top",
+            "modeKeys": "vi",
+            "panes": [
+              {
+                "pane": "pane.a",
+                "displayName": "Shell",
+                "displayNameSource": "process",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true,
+                "browserKind": "from_the_future"
+              }
+            ]
+          }
+        ],
+        "windowLinks": {
+          "liveSessionId": "live-session.aaaaaaaaaaaaaaaaaaaa",
+          "linkRevision": 0,
+          "activeLinkId": "window-link.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "links": [
+            {
+              "linkId": "window-link.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "semanticWindowId": "window.one",
+              "displayIndex": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "adds": "chat harness",
+      "now": "claude-code",
+      "frame": {
+        "type": "layout-snapshot",
+        "topologyEpoch": 1,
+        "layouts": [
+          {
+            "type": "layout",
+            "semanticWindowId": "window.one",
+            "windowName": "Editor",
+            "currentWindow": true,
+            "cols": 80,
+            "rows": 24,
+            "zoomed": false,
+            "paneBorderStatus": "top",
+            "modeKeys": "vi",
+            "panes": [
+              {
+                "pane": "pane.a",
+                "displayName": "Shell",
+                "displayNameSource": "process",
+                "left": 0,
+                "top": 0,
+                "width": 80,
+                "height": 24,
+                "active": true,
+                "chat": {
+                  "chatId": "chat_later12345",
+                  "harness": "from_the_future"
+                }
+              }
+            ]
+          }
+        ],
+        "windowLinks": {
+          "liveSessionId": "live-session.aaaaaaaaaaaaaaaaaaaa",
+          "linkRevision": 0,
+          "activeLinkId": "window-link.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "links": [
+            {
+              "linkId": "window-link.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "semanticWindowId": "window.one",
+              "displayIndex": 0
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

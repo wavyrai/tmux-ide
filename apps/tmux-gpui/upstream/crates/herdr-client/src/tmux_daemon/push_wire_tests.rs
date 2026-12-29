@@ -9,6 +9,7 @@ fn fleet(text: &str) -> PushedFleet {
         .unwrap()
         .validated()
         .unwrap()
+        .unwrap()
 }
 fn favicon(data: &str) -> super::super::Favicon {
     super::super::Favicon {
@@ -106,15 +107,6 @@ fn a_pushed_catalog_is_held_to_a_reads_rules() {
         frame(FLEET_CATALOG, |v| {
             let group = v["catalog"]["sessions"][0].clone();
             v["catalog"]["sessions"].as_array_mut().unwrap().push(group);
-        }),
-        frame(FLEET_CATALOG, |v| {
-            v["catalog"]["sessions"][0]["sessions"][0]["faviconDigest"] = json!("9F86D081884C7D65");
-        }),
-        frame(FLEET_CATALOG, |v| {
-            v["catalog"]["sessions"][0]["sessions"][0]["largestWindowPaneCount"] = json!(9);
-        }),
-        frame(FLEET_CATALOG, |v| {
-            v["catalog"]["sessions"][0]["sessions"][0]["favicon"] = json!(null);
         }),
     ];
     for text in bad {
@@ -245,4 +237,44 @@ fn the_fixture_agents_map_to_todays_observation() {
             "{other}"
         );
     }
+}
+
+/// #1190: what a pushed catalog leaves out, and when the lane reads instead.
+#[test]
+fn a_row_of_a_later_daemon_is_left_out_of_a_pushed_catalog() {
+    let read = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let value: serde_json::Value = serde_json::from_str(&frame(FLEET_CATALOG, |v| {
+            edit(&mut v["catalog"]);
+        }))
+        .unwrap();
+        serde_json::from_value::<WireFleet>(value["catalog"].clone())
+            .unwrap()
+            .validated()
+            .unwrap()
+    };
+    let today = read(&|_| {}).unwrap();
+    let extra = read(&|catalog| *catalog = crate::from_the_future::with_extra_fields(catalog));
+    assert_eq!(extra.unwrap(), today);
+    for (key, value) in [
+        ("faviconDigest", json!("9F86D081884C7D65")),
+        ("largestWindowPaneCount", json!(9)),
+        ("paneCount", json!("many")),
+    ] {
+        let fleet = read(&|catalog| catalog["sessions"][0]["sessions"][0][key] = value.clone());
+        assert_eq!(
+            fleet.unwrap().sessions[0].1,
+            today.sessions[0].1[1..],
+            "{key}"
+        );
+    }
+    // A server whose row is left out takes its sessions along.
+    let fleet = read(&|catalog| catalog["servers"][0]["state"] = json!("later")).unwrap();
+    assert_eq!((fleet.servers.len(), fleet.sessions.len()), (1, 0));
+    // None of one server's sessions reads: the lane reads them instead.
+    let none = read(&|catalog| {
+        for row in catalog["sessions"][0]["sessions"].as_array_mut().unwrap() {
+            row["paneCount"] = json!("many");
+        }
+    });
+    assert_eq!(none, None);
 }

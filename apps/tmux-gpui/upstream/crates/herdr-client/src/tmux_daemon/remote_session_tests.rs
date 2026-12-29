@@ -18,6 +18,9 @@ enum Answer {
     /// `ok: false` with this code.
     Refused(&'static str),
     Status(u16),
+    /// As [`Self::Session`], with a server whose state this app does not know
+    /// (#1190).
+    BesideLaterServer,
     /// The session is made, and the connection drops before the answer.
     Dropped,
 }
@@ -161,7 +164,19 @@ fn serve(
         let mut entry = server;
         entry["state"] = "online".into();
         entry["label"] = "default".into();
-        let servers = if running { vec![entry] } else { Vec::new() };
+        let mut servers = if running {
+            vec![entry.clone()]
+        } else {
+            Vec::new()
+        };
+        if *answer.lock().unwrap() == Answer::BesideLaterServer {
+            entry["state"] = crate::from_the_future::LATER.into();
+            let mut off = entry.clone();
+            off["serverId"] = format!("tmux-server.{}", "b".repeat(32)).into();
+            off["state"] = "offline".into();
+            off["generation"] = serde_json::Value::Null;
+            servers = vec![entry, off];
+        }
         return reply(
             200,
             serde_json::json!({"version":1,"servers":servers}).to_string(),
@@ -195,7 +210,7 @@ fn serve(
                 serde_json::json!({"ok":false,"error":{"code":code,"message":"No\u{7} tmux here"}});
             return reply(200, no.to_string());
         }
-        Answer::Session | Answer::Dropped => {}
+        Answer::Session | Answer::BesideLaterServer | Answer::Dropped => {}
     }
     let mut made = seen.made.lock().unwrap();
     let outcome = if made.contains(&operation) {
@@ -223,6 +238,18 @@ fn a_first_session_is_made_with_one_request_and_without_local_authority() {
         far.owner.local(),
         Err(Error::LocalAuthorityRequired)
     ));
+    far.end();
+}
+/// It may be running: only a person who asks again gets another session.
+#[test]
+fn a_server_of_a_later_daemon_prevents_a_first_session() {
+    let far = Far::start("fixture-token", Answer::BesideLaterServer);
+    let mut request = far.request();
+    assert!(matches!(far.create(&request), Err(Error::ResourceFormat)));
+    assert_eq!(far.seen.posts(), 0);
+    request.again = true;
+    far.create(&request).unwrap();
+    assert_eq!(far.seen.posts(), 1);
     far.end();
 }
 /// The daemon knows one right, its owner's token. Without it nothing but the

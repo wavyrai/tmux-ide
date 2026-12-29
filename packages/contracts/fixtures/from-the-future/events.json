@@ -1,0 +1,43 @@
+{
+  "about": "Event frames of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is a frame of today. Every reader must keep its connection on all of them (#1190).",
+  "examples": [
+    {
+      "adds": "frame type",
+      "now": "resource.observed",
+      "frame": {
+        "type": "from_the_future",
+        "sequence": 11
+      }
+    },
+    {
+      "adds": "frame type",
+      "now": "pong",
+      "frame": {
+        "type": "from_the_future"
+      }
+    },
+    {
+      "adds": "resource",
+      "now": "fleet-catalog",
+      "frame": {
+        "type": "resource.changed",
+        "sequence": 11,
+        "workspaceName": null,
+        "resource": "from_the_future",
+        "revision": 0,
+        "causeOperationId": null
+      }
+    },
+    {
+      "adds": "snapshot reason",
+      "now": "journal-gap",
+      "frame": {
+        "type": "snapshot-required",
+        "afterSequence": 10,
+        "oldestAvailableSequence": 25,
+        "currentSequence": 30,
+        "reason": "from_the_future"
+      }
+    }
+  ]
+}

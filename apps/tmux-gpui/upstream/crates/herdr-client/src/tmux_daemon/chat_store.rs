@@ -29,6 +29,8 @@ pub enum ChatLink {
     UnknownChat,
     /// The lane follows too many chats already.
     TooMany,
+    /// The daemon refused it for a reason this app does not know.
+    Refused,
 }
 
 /// The store and the daemon disagree. The lane resubscribes from
@@ -172,6 +174,7 @@ impl ChatStore {
                 self.version += 1;
                 Ok(())
             }
+            LiveEvent::Later { .. } => Ok(()),
             // Sent by an earlier subscription, before the daemon took this
             // one: the snapshot or catch-up it is waiting for holds it.
             LiveEvent::Logged(_) if self.link == ChatLink::Opening => Ok(()),
@@ -206,10 +209,13 @@ impl ChatStore {
                 }
                 head.revision = revision;
                 head.seq = seq + 1;
-                body.push_str(&text);
-                self.bytes += text.len();
+                if let Some(body) = body {
+                    body.push_str(&text);
+                    self.bytes += text.len();
+                }
             }
             LoggedEvent::State { status, .. } => self.status = Some(status),
+            LoggedEvent::Later { .. } => {}
         }
         self.seq = Some(seq + 1);
         self.version += 1;

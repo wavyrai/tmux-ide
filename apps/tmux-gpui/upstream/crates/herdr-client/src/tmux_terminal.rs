@@ -72,7 +72,9 @@ impl Failure {
                 pane: Some(fault.pane.clone()),
                 fault: Some("pane-fault"),
             },
-            Event::Ready(_) | Event::Topology { .. } | Event::GraphicsBinary(_) => Self::default(),
+            Event::Ready(_) | Event::Topology { .. } | Event::GraphicsBinary(_) | Event::Later => {
+                Self::default()
+            }
         }
     }
 }
@@ -495,6 +497,7 @@ impl TerminalState {
                 self.panes.clone_from(&change.panes);
                 Ok(Outcome::Topology { change, raw })
             }
+            tmux_stream::Event::Later => Ok(Outcome::Pending),
             tmux_stream::Event::Control(value) => {
                 #[derive(Deserialize)]
                 struct Kind<'a> {

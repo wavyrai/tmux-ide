@@ -2,6 +2,7 @@
 mod binary;
 mod boundary;
 mod dead_link;
+mod future;
 mod idle;
 mod input_lane;
 mod liveness;
