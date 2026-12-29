@@ -24372,7 +24372,6 @@ var init_workspace_registry = __esm({
         const ids = idsByName(listed);
         let learned = false;
         for (const { name, sessionName } of workspaces) {
-          if (this.aside.has(name)) continue;
           const id2 = ids.get(sessionName);
           if (id2 === void 0 || this.liveSessions.get(name) === id2) continue;
           this.liveSessions.set(name, id2);

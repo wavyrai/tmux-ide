@@ -276,10 +276,9 @@ it("leaves a session alone that is really called like a workspace that stands as
   await nameWentOver("tmux");
   sessions = { 1: "work", 2: "work (ended)" };
   await list();
-  expect(workspaces()).toEqual({
-    ...{ work: "work (ended 2)", "work-2": "work" },
-    [registry.list().find((w) => w.sessionName === "work (ended)")!.name]: "work (ended)",
-  });
+  expect(workspaces()).toMatchObject({ work: "work (ended 2)", "work-2": "work" });
+  const real = registry.list().filter((w) => w.sessionName === "work (ended)");
+  expect(real.map((w) => registry.isVolatile(w.name))).toEqual([true]);
   // The own workspace of that one ended too, and another gets the name.
   sessions = { 1: "work (ended)" };
   await list();

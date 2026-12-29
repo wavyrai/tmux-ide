@@ -365,8 +365,6 @@ export class WorkspaceRegistry {
     const ids = idsByName(listed);
     let learned = false;
     for (const { name, sessionName } of workspaces) {
-      // Its session name is only a label, whoever has a session called that.
-      if (this.aside.has(name)) continue;
       const id = ids.get(sessionName);
       // Without one its session ended. The id stays: another session is not that one.
       if (id === undefined || this.liveSessions.get(name) === id) continue;
