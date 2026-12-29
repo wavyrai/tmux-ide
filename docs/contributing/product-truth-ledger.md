@@ -9,13 +9,13 @@ Baseline: `main` at 2.9.3.
 
 ## Status vocabulary
 
-| Status          | Meaning                                                                                                                                           | How docs present it                                                         |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| **shipped**     | Reachable in the default product and covered by tests.                                                                                            | Document as current behavior.                                               |
-| **tmux chrome** | Shipped, but part of the tmux-native chrome added by `tmux-ide adopt` (`tui/chrome/`), not the 2.9 app. It runs inside plain tmux clients.        | Document under "tmux chrome" pages; never imply it appears inside the app.  |
-| **quarantined** | Source exists but is deliberately kept out of navigation, bootstrap, input and reconnect (`runtime/product-surface-policy.ts`).                   | Do not present as available. Mention only to say it is not in this release. |
-| **legacy**      | Older code path still in the tree but not used by the production app (e.g. `tui/mirror/input-lifecycle.ts`, `mirror/application-keybindings.ts`). | Never cite as truth.                                                        |
-| **schema-only** | Accepted and validated by the workspace schema, but no runtime consumes it yet.                                                                   | Document as "validated, not used by the current app".                       |
+| Status          | Meaning                                                                                                                                    | How docs present it                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| **shipped**     | Reachable in the default product and covered by tests.                                                                                     | Document as current behavior.                                               |
+| **tmux chrome** | Shipped, but part of the tmux-native chrome added by `tmux-ide adopt` (`tui/chrome/`), not the 2.9 app. It runs inside plain tmux clients. | Document under "tmux chrome" pages; never imply it appears inside the app.  |
+| **quarantined** | A command or setting that is still accepted but deliberately does nothing.                                                                 | Do not present as available. Mention only to say it is not in this release. |
+| **legacy**      | Older code path still in the tree but not used by the production app (e.g. `tui/mirror/input-lifecycle.ts`).                               | Never cite as truth.                                                        |
+| **schema-only** | Accepted and validated by the workspace schema, but no runtime consumes it yet.                                                            | Document as "validated, not used by the current app".                       |
 
 Paths below are relative to `packages/daemon/src/` unless they start with
 `packages/`, `bin/` or `docs/`.
@@ -24,8 +24,8 @@ Paths below are relative to `packages/daemon/src/` unless they start with
 
 Production entry: `tui/mirror/runtime/application-entry.ts` →
 `application-root-v2.tsx`. Root surfaces come from `CATALOG_VIEWS` in
-`runtime/application-shell-catalog.tsx` and `DEFAULT_PRODUCT_CANVAS_PANELS` in
-`runtime/product-surface-policy.ts`.
+`runtime/application-shell-catalog.tsx`. The parked Files, Changes, Missions and
+Activity screens are no longer in the tree.
 
 | Feature                                                                                                                                                                                                        | Source                                                                                                                               | Status      | Docs page                     |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------- | ----------------------------- |
@@ -43,10 +43,6 @@ Production entry: `tui/mirror/runtime/application-entry.ts` →
 | Using tmux-ide (help), Keyboard shortcuts (Ctrl+K), What's new (Ctrl+B)                                                                                                                                        | `runtime/application-reference-sheet.tsx`, `workspace/application-shortcuts.ts`                                                      | shipped     | getting-started               |
 | Selection, copy (OSC 52 / macOS clipboard), links                                                                                                                                                              | `runtime/terminal-links.ts`, `runtime/application-terminal-selection-owner.ts`                                                       | shipped     | app-surfaces                  |
 | Detachable / hosted app (`--detachable`, `app.detachable`)                                                                                                                                                     | `bin/cli.ts`, `lib/app-config.ts`                                                                                                    | shipped     | commands, configuration       |
-| **Files** surface / editor                                                                                                                                                                                     | `runtime/product-surface-policy.ts` (`QUARANTINED_PRODUCT_SURFACES`)                                                                 | quarantined | (not documented as current)   |
-| **Diff / Changes** surface                                                                                                                                                                                     | same                                                                                                                                 | quarantined | (not documented as current)   |
-| **Missions** surface                                                                                                                                                                                           | same                                                                                                                                 | quarantined | (not documented as current)   |
-| **Activity** dock tool                                                                                                                                                                                         | same                                                                                                                                 | quarantined | (not documented as current)   |
 | F12 performance HUD, Ctrl+P palette, Ctrl+E editor, F8/Ctrl+Tab composite focus                                                                                                                                | `tui/mirror/input-lifecycle.ts` — not wired into `application-root-v2.tsx`                                                           | legacy      | none                          |
 | `tmux-ide web`                                                                                                                                                                                                 | `bin/cli.ts` (explicitly unavailable)                                                                                                | quarantined | commands                      |
 
@@ -59,8 +55,7 @@ Truth: `workspace/application-shortcuts.ts`,
 `runtime/application-machine-navigation.ts` (`handleFleetShortcut`),
 `runtime/application-sidebar-shortcuts.ts`,
 `runtime/application-terminal-interaction-controller.ts` (`routeWorkspaceKey`).
-Do **not** use `tui/mirror/application-keybindings.ts` or
-`tui/mirror/input-lifecycle.ts`.
+Do **not** use `tui/mirror/input-lifecycle.ts`.
 
 | Key                              | Action                                                              | Context                   |
 | -------------------------------- | ------------------------------------------------------------------- | ------------------------- |

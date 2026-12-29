@@ -6,8 +6,8 @@ import { resolveRuntimeNamespace } from "../../lib/runtime-namespace.ts";
  * CONTEXT session, and the file that was open in the editor / selected in the
  * diff panel.
  *
- * PURE parse/serialize live here so they unit-test as tables (like
- * {@link ./editor-buffer.ts} / {@link ./diff-model.ts}); the io wrappers
+ * PURE parse/serialize live here so they unit-test as tables;
+ * the io wrappers
  * ({@link loadAppState}/{@link saveAppState}) are thin. The file lives at
  * `~/.tmux-ide/app-state.json`, overridable via `TMUX_IDE_HOME` (tests /
  * per-run isolation point the whole home elsewhere).
@@ -61,7 +61,7 @@ export const CUSTOM_COMMANDS_CAP = 5;
 export const PALETTE_USAGE_CAP = 50;
 
 /** One palette action's usage record (M24.4): how often it ran and when last.
- *  Keyed by the STABLE action key ({@link ./palette.ts}'s paletteActionKey) so
+ *  Keyed by the STABLE action key so
  *  a relabeled action keeps its history. */
 export interface PaletteUsageEntry {
   count: number;

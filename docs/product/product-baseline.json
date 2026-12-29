@@ -5,8 +5,7 @@
   "qualification": "not-product-qualified",
   "defaultProduct": {
     "primarySurfaces": ["home", "terminals"],
-    "quarantinedSurfaces": ["files", "changes", "missions", "activity"],
-    "preservedImplementation": "packages/daemon/src/tui/mirror/workspace/agent-terminal-canvas-view.tsx"
+    "removedSurfaces": ["files", "changes", "missions", "activity"]
   },
   "authority": {
     "tmuxOwner": "daemon SessionRuntime",

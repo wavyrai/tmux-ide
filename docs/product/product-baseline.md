@@ -18,13 +18,11 @@ flowchart LR
   runtime --> client["generation-bound semantic client"]
   client --> tui["OpenTUI: Home + Terminals"]
   client --> web["Web: Home + Terminals"]
-  quarantine["quarantined source\nFiles · Changes · Missions · Activity"] -. "no boot, input, or reconnect edge" .-> client
 ```
 
 Home and Terminals are the only default OpenTUI product surfaces. Files,
-Changes, Missions, and Activity remain source-level experiments, but are not
-admitted to default navigation, cold feature loading, terminal input, resource
-demand, or reconnect restoration. The existing Solid terminal canvas remains
+Changes, Missions, and Activity were source-level experiments; their screens
+have been removed from the tree. `runtime/pane-scoped-terminal-surface.tsx` is
 the rendering implementation; no external or closed-source canvas dependency
 is introduced.
 

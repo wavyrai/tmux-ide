@@ -3,8 +3,7 @@
  * the three dialogs every setting is built from: {@link DialogSelectSpec} (a
  * filterable list with a ● current-value marker and per-row key actions),
  * {@link DialogPromptSpec} (one text input with validation), and
- * {@link DialogConfirmSpec} (two options). The STACK that runs them lives in
- * {@link ./dialog-stack.ts}; app.tsx mounts ONE overlay for whatever is on top.
+ * {@link DialogConfirmSpec} (two options).
  *
  * Geometry follows the palette's law (M21.9): the overlay is app-rendered, so
  * its full geometry is knowable by pure math shared between the RENDER

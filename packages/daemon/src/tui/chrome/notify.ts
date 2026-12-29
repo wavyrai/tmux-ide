@@ -42,7 +42,7 @@ import { APP_HOST_SESSION } from "../mirror/hosted.ts";
 import { tmuxPassthrough } from "../mirror/selection.ts";
 import type { AgentStatus } from "../detect/classify.ts";
 // The pure prefs shapes + parsing live in a pure module (notify-prefs.ts) so
-// pure surfaces (settings-model) can import them without dragging this file's
+// pure surfaces can import them without dragging this file's
 // node/tmux io behind them. Re-exported here: existing importers are unchanged.
 import { parseHHMM, type NotificationPrefs, type QuietHours } from "./notify-prefs.ts";
 export { parseHHMM };
