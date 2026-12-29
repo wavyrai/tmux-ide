@@ -48,13 +48,7 @@ export function createTmuxAuthorityReplacementProbe(
       await execFileAsync(
         authority.executablePath,
         [...args, "-N", "display-message", "-p", SERVER_FORMAT],
-        {
-          encoding: "utf8", // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
-          timeout: 1_000,
-          killSignal: "SIGKILL",
-          maxBuffer: 8_192,
-          env: { TERM: "xterm-256color" },
-        },
+        { encoding: "utf8", timeout: 1_000, maxBuffer: 8_192, env: { TERM: "xterm-256color" } },
       )
     ).stdout.trimEnd();
   let baseline: ReturnType<typeof serverBaseline> = null;
@@ -111,13 +105,7 @@ export function createTmuxAuthorityReplacementProbe(
       const { stdout } = await execFileAsync(
         authority.executablePath,
         ["-S", next.path, "display-message", "-p", "#{pid}"],
-        {
-          encoding: "utf8",
-          timeout: 1_000,
-          killSignal: "SIGKILL",
-          maxBuffer: 1024,
-          env: { TERM: "xterm-256color" },
-        },
+        { encoding: "utf8", timeout: 1_000, maxBuffer: 1024, env: { TERM: "xterm-256color" } },
       );
       revalidateUnixSocketIdentity(next);
       const nextPid = Number(stdout.trim());

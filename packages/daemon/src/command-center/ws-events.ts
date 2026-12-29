@@ -25,7 +25,7 @@ import {
 import {
   createTmuxServerPresence,
   type TmuxServerPresenceOptions,
-} from "./tmux-server-presence.ts";
+} from "../lib/tmux-server-presence.ts";
 import { agentIdForPaneStamp } from "./resources/application-shell.ts";
 import { EVENT_FRAME_ACCESS, decisionAllows } from "./access-decisions.ts";
 import type { DeviceGrant } from "./device-access.ts";

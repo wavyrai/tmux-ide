@@ -31,6 +31,7 @@ import {
   discoverSessions,
   readSessions,
   readLiveSessionSummaries,
+  type LiveSessionSummary,
   buildOverviews,
   buildProjectDetail,
   type FleetSessionFacts,
@@ -277,12 +278,9 @@ export interface CreateAppOptions {
    * Null when tmux could not be asked; an empty list only for no sessions.
    */
   catalogLiveSessions?: () =>
-    | readonly {
-        readonly liveSessionId: `live-session.${string}`;
-        readonly sessionName: string;
-        readonly paneCount: number;
-      }[]
-    | null;
+    | readonly LiveSessionSummary[]
+    | null
+    | Promise<readonly LiveSessionSummary[] | null>;
   /** Injectable daemon-generation-pinned adopted fleet projection. */
   catalogFleet?: () => FleetSessionFacts[] | null | Promise<FleetSessionFacts[] | null>;
   fleetPreviewCapture?: (
@@ -1081,7 +1079,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   // protect. V2 live rows carry the daemon-minted opaque Fleet session id;
   // additive V3 also carries the tmux-incarnation identity used by long-lived
   // Home selection without changing V2 for existing clients.
-  app.get("/api/resources/workspace-catalog", (c) => {
+  app.get("/api/resources/workspace-catalog", async (c) => {
     const registry = getDefaultWorkspaceRegistry();
     const requestedCatalogVersion = c.req.query("version");
     if (
@@ -1108,7 +1106,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
             ],
       );
       const observedSessions = options.catalogLiveSessions
-        ? options.catalogLiveSessions()
+        ? await options.catalogLiveSessions()
         : readLiveSessionSummaries();
       // As for the fleet catalog: an unreachable tmux must not replace the
       // client's last known sessions with a successful empty list (#753).

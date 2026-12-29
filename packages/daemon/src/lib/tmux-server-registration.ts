@@ -229,7 +229,8 @@ export function createDiagnosedTmuxServerProbe(
           [...selection, "-N", "display-message", "-p", "#{socket_path}|#{pid}|#{start_time}"],
           {
             env,
-            encoding: "utf8", // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
+            encoding: "utf8",
+            // On SIGTERM tmux ends with 0, and a time limit would look like an empty answer.
             timeout: TMUX_SERVER_PROBE_TIMEOUT_MS,
             killSignal: "SIGKILL",
             maxBuffer: 8192,

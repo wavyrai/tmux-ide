@@ -1,6 +1,33 @@
-import { serverProcessAlive } from "../lib/session-creation-server.ts";
-import { tmuxServerProcesses, type TmuxServerProcessIdentity } from "../lib/tmux-server-process.ts";
-import { serverNotRunning } from "./discovery.ts";
+import { serverProcessAlive } from "./session-creation-server.ts";
+import { tmuxServerProcesses, type TmuxServerProcessIdentity } from "./tmux-server-process.ts";
+
+/**
+ * Whether a failed tmux client says its server is not running. tmux prints
+ * "no server running" for a refused connection and names ENOENT for a missing
+ * socket; a socket path that is gone before the client starts fails in `lstat`.
+ */
+export function serverNotRunning(error: unknown): boolean {
+  type Failure = {
+    stderr?: unknown;
+    message?: unknown;
+    code?: unknown;
+    syscall?: unknown;
+    cause?: unknown;
+  };
+  // The tmux runners wrap the child-process failure as the `cause` of a TmuxError.
+  for (const failure of [error as Failure | null, (error as Failure | null)?.cause as Failure]) {
+    if (!failure) continue;
+    if (failure.code === "ENOENT" && failure.syscall === "lstat") return true;
+    if (
+      /^(?:no server running on |error connecting to .* \(No such file or directory\)$)/mu.test(
+        // An asynchronous client has what tmux printed only in the message.
+        String(failure.stderr ?? failure.message ?? ""),
+      )
+    )
+      return true;
+  }
+  return false;
+}
 
 export interface TmuxServerPresenceOptions {
   /** The server that the reads go to now, once it is known. It can change. */

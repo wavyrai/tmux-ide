@@ -1,4 +1,5 @@
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { serverNotRunning } from "../lib/tmux-server-presence.ts";
 import { readManualPaneTeam } from "../terminal/attachments/manual-pane-team.ts";
 import type { ChatPaneBadge, PaneTeamMembership } from "@tmux-ide/contracts";
 import { parseChatOption } from "../terminal/protocol/chat-option.ts";
@@ -129,34 +130,6 @@ export function discoverLiveSessionSummaries(
 }
 
 /**
- * Whether a failed tmux client says its server is not running. tmux prints
- * "no server running" for a refused connection and names ENOENT for a missing
- * socket; a socket path that is gone before the client starts fails in `lstat`.
- */
-export function serverNotRunning(error: unknown): boolean {
-  type Failure = {
-    stderr?: unknown;
-    message?: unknown;
-    code?: unknown;
-    syscall?: unknown;
-    cause?: unknown;
-  };
-  // The tmux runners wrap the child-process failure as the `cause` of a TmuxError.
-  for (const failure of [error as Failure | null, (error as Failure | null)?.cause as Failure]) {
-    if (!failure) continue;
-    if (failure.code === "ENOENT" && failure.syscall === "lstat") return true;
-    if (
-      /^(?:no server running on |error connecting to .* \(No such file or directory\)$)/mu.test(
-        // An asynchronous client has what tmux printed only in the message.
-        String(failure.stderr ?? failure.message ?? ""),
-      )
-    )
-      return true;
-  }
-  return false;
-}
-
-/**
  * {@link discoverLiveSessionSummaries}, but null when tmux could not be asked:
  * an unreadable socket, a timeout, a client that would not start. Only a server
  * that is not running has no sessions. An empty list for the other failures
@@ -167,15 +140,39 @@ export function readLiveSessionSummaries(
 ): LiveSessionSummary[] | null {
   let raw: string;
   try {
-    raw = runTmux([
-      "list-panes",
-      "-a",
-      "-F",
-      "#{pid}\t#{session_id}\t#{session_created}\t#{session_name}",
-    ]);
+    raw = runTmux(LIVE_SESSIONS_ARGS);
   } catch (error) {
     return serverNotRunning(error) ? [] : null;
   }
+  return parseLiveSessionSummaries(raw);
+}
+
+/**
+ * The same for a server that the caller knows: `serverAbsent` says whether a
+ * failed read means that it is gone. tmux's words don't, because a frozen
+ * server can refuse with those of a missing one.
+ */
+export async function readLiveSessionSummariesOf(
+  runTmux: TmuxRunner,
+  serverAbsent: (error: unknown) => Promise<boolean>,
+): Promise<LiveSessionSummary[] | null> {
+  let raw: string;
+  try {
+    raw = runTmux(LIVE_SESSIONS_ARGS);
+  } catch (error) {
+    return (await serverAbsent(error)) ? [] : null;
+  }
+  return parseLiveSessionSummaries(raw);
+}
+
+const LIVE_SESSIONS_ARGS = [
+  "list-panes",
+  "-a",
+  "-F",
+  "#{pid}\t#{session_id}\t#{session_created}\t#{session_name}",
+];
+
+function parseLiveSessionSummaries(raw: string): LiveSessionSummary[] {
   if (!raw) return [];
   const sessions = new Map<string, LiveSessionSummary>();
   for (const line of raw.split("\n")) {
@@ -376,10 +373,8 @@ function emptyToNull(value: string): string | null {
  * backed OR adopted-only) and the live panes inside it, with each pane's raw
  * `@agent_state` / `@agent_status_text` / `@agent_display_name` authority
  * options gathered in ONE batched `list-panes -a` call. All IO runs through the
- * injectable tmux runner (hermetic tests, silent degrade). Returns `null` only
- * when the session listing fails; a failed pane read degrades every session to
- * empty panes rather than dropping the sessions, and the pure projector turns
- * either into an honest, valid resource.
+ * injectable tmux runner (hermetic tests). Returns `null` when either read
+ * fails: sessions without their panes would say that every agent is gone.
  */
 export function readAdoptedFleet(
   registry: { list(): { sessionName: string }[] } = getDefaultWorkspaceRegistry(),
@@ -398,7 +393,7 @@ export function readAdoptedFleet(
   try {
     panesRaw = runTmux(FLEET_PANES_ARGS);
   } catch {
-    panesRaw = "";
+    return null;
   }
   return assembleAdoptedFleet(
     adopted,
@@ -436,7 +431,7 @@ export async function readAdoptedFleetAsync(
   try {
     panesRaw = await runTmux(FLEET_PANES_ARGS);
   } catch {
-    panesRaw = "";
+    return null;
   }
   return assembleAdoptedFleet(
     adopted,

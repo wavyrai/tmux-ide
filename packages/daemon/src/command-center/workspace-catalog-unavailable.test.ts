@@ -7,7 +7,7 @@ import {
   WorkspaceRegistry,
   _setDefaultWorkspaceRegistryForTests,
 } from "../lib/workspace-registry.ts";
-import { _setTmuxRunner } from "./discovery.ts";
+import { _setTmuxRunner, readLiveSessionSummariesOf } from "./discovery.ts";
 import { createApp } from "./server.ts";
 
 let dir: string;
@@ -39,6 +39,20 @@ describe("workspace catalog when tmux cannot be asked (#753)", () => {
     const response = await app.request(`/api/resources/workspace-catalog?version=${version}`);
     expect(response.status).toBe(200);
     expect((await response.json()).liveSessions).toEqual([]);
+  });
+
+  it.each([
+    [false, 503],
+    [true, 200],
+  ])("goes by the server's process when tmux refuses: gone %s", async (gone, status) => {
+    const refuse = () => {
+      throw Object.assign(new Error("tmux failed"), { stderr: "no server running on /tmp/s\n" });
+    };
+    const app = createApp({
+      catalogLiveSessions: () => readLiveSessionSummariesOf(refuse, async () => gone),
+    });
+    const response = await app.request("/api/resources/workspace-catalog?version=3");
+    expect(response.status).toBe(status);
   });
 
   // A host that injects no catalog reads tmux through discovery's own client.

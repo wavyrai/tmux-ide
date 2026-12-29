@@ -235,24 +235,20 @@ export async function readPortProcessFactsAsync(signal?: AbortSignal): Promise<{
   return { listeners: parseListeningPids(listeners), tree: parseProcessTree(processes) };
 }
 
-export function classifySessionInspectionError(error: unknown): DaemonMonitoredSessionState {
-  const candidate = error as NodeJS.ErrnoException;
-  const message = candidate.message ?? "";
-  if (
-    candidate.code === "EBADF" ||
-    candidate.code === "EAGAIN" ||
-    candidate.code === "EMFILE" ||
-    candidate.code === "ENFILE" ||
-    message.includes("EBADF") ||
-    message.includes("EAGAIN")
-  ) {
-    return "unknown";
-  }
-  return "no";
+/**
+ * What a failed `has-session` says about the session. It is gone only when tmux
+ * says so, or when its server is gone. After a timeout nobody knows.
+ */
+export async function classifySessionInspectionError(
+  error: unknown,
+  serverAbsent: (error: unknown) => Promise<boolean>,
+): Promise<DaemonMonitoredSessionState> {
+  return isConfirmedMissingTmuxTarget(error) || (await serverAbsent(error)) ? "no" : "unknown";
 }
 
 /** Only explicit tmux target disappearance is safe to treat as an idempotent no-op. */
 export function isConfirmedMissingTmuxTarget(error: unknown): boolean {
+  if ((error as { code?: unknown } | null)?.code === "SESSION_NOT_FOUND") return true;
   const message = error instanceof Error ? error.message : String(error);
   return /(?:can't find|no such|unknown) (?:pane|session|window|target)/iu.test(message);
 }

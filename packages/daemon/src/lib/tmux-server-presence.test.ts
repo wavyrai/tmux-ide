@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createSharedFleetFactsReaders,
   DaemonFleetFactsObserver,
-} from "./daemon-fleet-facts-observer.ts";
+} from "../command-center/daemon-fleet-facts-observer.ts";
 import { createTmuxServerPresence } from "./tmux-server-presence.ts";
 
 const refused = "no server running on /tmp/tmux-501/default";
