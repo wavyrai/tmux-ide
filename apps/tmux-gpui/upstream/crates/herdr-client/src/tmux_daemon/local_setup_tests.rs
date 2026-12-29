@@ -181,7 +181,7 @@ fn the_cli_version_this_repository_releases_can_be_set_up() {
     );
 }
 #[test]
-fn setup_accepts_2_9_6_and_later_patches_but_not_the_next_minor() {
+fn setup_accepts_2_9_6_and_every_later_2_x_but_not_the_next_major() {
     for version in [
         "2.9.6",
         "2.9.12",
@@ -190,6 +190,9 @@ fn setup_accepts_2_9_6_and_later_patches_but_not_the_next_minor() {
         "2.9.100",
         "2.9.987654321",
         "2.9.18446744073709551615",
+        "2.10.0",
+        "2.10.3",
+        "2.99.0",
     ] {
         assert!(
             resolve_local_setup(&Fixture::at(version).0).is_ok(),
@@ -201,9 +204,10 @@ fn setup_accepts_2_9_6_and_later_patches_but_not_the_next_minor() {
         "2.8.40",
         "2.9.21.1",
         "2.9.+21",
-        "2.10.0",
         "3.0.0",
+        "3.1.4",
         "2.9.22-beta.1",
+        "2.10.0-beta.1",
         "2.9.07",
         "2.9.18446744073709551616",
         "2.9",
@@ -217,6 +221,54 @@ fn setup_accepts_2_9_6_and_later_patches_but_not_the_next_minor() {
             ),
             "{version}"
         );
+    }
+}
+/// A later tool may say more in its answer. Another status, version or shape is
+/// never taken for a service that runs.
+#[test]
+fn a_later_tool_may_say_more_but_not_something_else() {
+    let fixture = Fixture::at("2.10.0");
+    let installation = fixture.installation();
+    let answer = |version: &str, reply: &str| {
+        installation.execute(&AtomicBool::new(false), |args, _| {
+            let said = if args == ["--version"] {
+                version
+            } else {
+                reply
+            };
+            Ok(said.as_bytes().to_vec())
+        })
+    };
+    let line = "tmux-ide v2.10.0\n";
+    let ready = r#"{"ok":true,"status":"ready","productVersion":"2.10.0","instanceId":"one","later":{"a":1}}"#;
+    answer(line, ready).unwrap();
+    for (version, reply) in [
+        ("tmux-ide 2.10.0\n", ready),
+        (line, ""),
+        (line, "The service is ready."),
+        (line, &ready.replace("true", "false")),
+        (line, &ready.replace("ready", "from_the_future")),
+        (line, &ready.replace("ready", "kept-newer")),
+        (line, &ready.replace("2.10.0", "2.11.0")),
+        (line, &ready.replace("instanceId", "instance")),
+    ] {
+        assert!(
+            matches!(answer(version, reply), Err(LocalSetupError::Response)),
+            "{version} {reply}"
+        );
+    }
+}
+#[test]
+fn a_tool_that_does_not_know_the_command_is_told_from_one_that_fails() {
+    for (code, unknown) in [(2, true), (1, false), (3, false)] {
+        let fixture = Fixture::new();
+        let node = fixture.installation().node;
+        fs::write(node, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+        match fixture.installation().run(&AtomicBool::new(false)) {
+            Err(LocalSetupError::Response) => assert!(unknown, "{code}"),
+            Err(LocalSetupError::Process) => assert!(!unknown, "{code}"),
+            other => panic!("{code}: {other:?}"),
+        }
     }
 }
 /// A command may use what is left of the run's deadline: a command that takes

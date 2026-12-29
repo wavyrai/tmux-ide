@@ -4,6 +4,8 @@ use std::{
     process::{Child, Command, Stdio},
     thread,
 };
+/// How the tool ends when it doesn't take the command or its arguments.
+const USAGE: i32 = 2;
 struct Owned(Child);
 impl Drop for Owned {
     fn drop(&mut self) {
@@ -76,6 +78,9 @@ pub(super) fn run(
             status = child.0.try_wait()?;
         }
         if let Some(status) = status {
+            if status.code() == Some(USAGE) {
+                return Err(LocalSetupError::Response);
+            }
             if !status.success() {
                 return Err(LocalSetupError::Process);
             }
