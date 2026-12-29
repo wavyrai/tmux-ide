@@ -5,7 +5,7 @@ import {
   backwardImports,
   folderImports,
   listProblems,
-  productFiles,
+  sourceFiles,
   readFrom,
   ROOT_FOLDER,
 } from "../../test-support/folder-imports.ts";
@@ -17,21 +17,24 @@ import {
  *
  * The backward imports that there are stand in backward-imports.txt. That list
  * may only get shorter: a new one fails here, and so does a line that is gone.
+ *
+ * The core (terminal, command-center, lib, server) stays below the interface
+ * (widgets, tui): only the core touches tmux, and the interface shows it.
  */
 const FOLDERS = [
-  "schemas",
-  "lib",
-  "terminal",
-  "plugins",
-  "command-center",
-  "chat",
-  "server",
-  "widgets",
-  "tui",
-  "ui",
-  ROOT_FOLDER, // Mostly the commands.
-  "control",
-  "tmux-upgrade",
+  "schemas", // Shapes of configuration and messages. They need nothing else.
+  "lib", // What every other folder uses: settings, workspaces, tmux servers.
+  "terminal", // Panes as streams and pictures, built on the servers in lib.
+  "plugins", // Runs plugins. The HTTP API offers them, so it is above.
+  "command-center", // The HTTP API: routes and actions over everything below.
+  "chat", // Conversations with agents. They use panes and the API's parts.
+  "server", // WebSocket routes. They open terminals and chats for a client.
+  "widgets", // Panels in a pane. The interface opens them.
+  "tui", // The terminal interface and the status line, on top of the core.
+  "ui", // Shared parts for screens. It takes from tui; nothing here needs it.
+  ROOT_FOLDER, // The commands. They start all of the above.
+  "control", // The local socket for agents. It runs commands and reads the fleet.
+  "tmux-upgrade", // One command that uses other commands, such as restore.
 ];
 
 const SOURCE = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/u, "");
@@ -40,7 +43,7 @@ const LIST = fileURLToPath(new URL("./backward-imports.txt", import.meta.url));
 describe("imports between the daemon's folders", () => {
   it("go down, apart from the ones on the list", () => {
     const listed = readFileSync(LIST, "utf8").split("\n").filter(Boolean);
-    const actual = backwardImports(folderImports(productFiles(SOURCE), readFrom(SOURCE)), FOLDERS);
+    const actual = backwardImports(folderImports(sourceFiles(SOURCE), readFrom(SOURCE)), FOLDERS);
     expect(listProblems(listed, actual).join("\n")).toBe("");
   });
 });

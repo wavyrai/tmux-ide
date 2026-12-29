@@ -14,12 +14,12 @@ export interface FolderImport {
 const folderOf = (file: string): string =>
   file.includes("/") ? file.slice(0, file.indexOf("/")) : ROOT_FOLDER;
 
-/** Product source files below `root`, without the tests. */
-export function productFiles(root: string): string[] {
+/** Source files below `root`, without the tests. A helper beside a folder's tests counts for that folder. */
+export function sourceFiles(root: string): string[] {
   return readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && /\.tsx?$/u.test(entry.name))
     .map((entry) => join(entry.parentPath, entry.name).slice(root.length + 1))
-    .filter((file) => !/\.(?:test|spec)\.tsx?$|(?:^|\/)__tests__\//u.test(file))
+    .filter((file) => !/\.(?:test|spec)\.tsx?$|^__tests__\//u.test(file))
     .sort();
 }
 
@@ -50,7 +50,7 @@ export function folderImports(
       ].find((candidate) => known.has(candidate));
       if (to === undefined) {
         if (/\.(?!tsx?$|jsx?$)\w+$/u.test(path)) continue; // Not code, such as JSON.
-        throw new Error(`${from} imports ${fileName}, and no product file has that name`);
+        throw new Error(`${from} imports ${fileName}, and no source file has that name`);
       }
       if (folderOf(from) !== folderOf(to)) found.set(`${from} -> ${to}`, { from, to });
     }

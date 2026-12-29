@@ -135,6 +135,7 @@ terminal/attachments/agent-status-probe.ts -> tui/detect/process-tree.ts
 terminal/attachments/agent-status-probe.ts -> tui/detect/snapshot.ts
 terminal/attachments/claude-team-names.ts -> tui/detect/process-tree.ts
 terminal/attachments/direct-websocket.ts -> command-center/device-access.ts
+terminal/mirror/__tests__/stock-tab-wire.ts -> server/pane-stream-upgrade.ts
 terminal/mirror/session-channel.ts -> command-center/fleet-facts-trigger.ts
 terminal/pane-stream/pane-stream-websocket.ts -> command-center/device-access.ts
 terminal/session-runtime/multiplexer-backend.ts -> command-center/actions/handlers/workspace-multiplexer.ts
