@@ -141,6 +141,7 @@ export function createNativeTmuxServerCatalog(
         /* A watcher never decides the catalog. */
       }
     };
+    const before = workspaceRegistry.sessionNames();
     const raw = await run(
       [
         "-N",
@@ -211,6 +212,10 @@ export function createNativeTmuxServerCatalog(
       row.panes.add(pane);
       rows.set(liveSessionId, row);
     }
+    workspaceRegistry.followSessions(
+      [...rows.values()].map(({ summary }) => summary),
+      before,
+    );
     const names = new Set([...rows.values()].map(({ summary }) => summary.sessionName));
     for (const workspace of workspaceRegistry.list())
       if (workspaceRegistry.isVolatile(workspace.name) && !names.has(workspace.sessionName))

@@ -119,6 +119,8 @@ export class WorkspaceRegistry {
   private readonly emitter = new EventEmitter();
   private workspaces: Workspace[] = [];
   private readonly volatileNames = new Set<string>();
+  /** The live session of a workspace by its name, as last listed. */
+  private readonly liveSessions = new Map<string, string>();
   private loaded = false;
 
   constructor(options: WorkspaceRegistryOptions = {}) {
@@ -265,12 +267,47 @@ export class WorkspaceRegistry {
     return renamed;
   }
 
+  /**
+   * Follow the sessions that got another name without this registry: in tmux
+   * itself, or by a rename that tmux finished after we stopped waiting. An id
+   * stays with its session, so another session with the old name isn't taken.
+   *
+   * `before` is `sessionNames()` from before tmux was asked: a workspace that
+   * was renamed since then is newer than the list.
+   */
+  followSessions(
+    listed: readonly { readonly liveSessionId: string; readonly sessionName: string }[],
+    before: ReadonlyMap<string, string>,
+  ): void {
+    const names = new Map(listed.map((session) => [session.liveSessionId, session.sessionName]));
+    // A discovered workspace isn't kept: the list makes one for the new name.
+    const settled = this.workspaces.filter(
+      (w) => !this.volatileNames.has(w.name) && before.get(w.name) === w.sessionName,
+    );
+    for (const { name, sessionName } of settled) {
+      const now = names.get(this.liveSessions.get(name) ?? "");
+      if (now !== undefined && now !== sessionName) this.renameSession(name, now);
+    }
+    const ids = new Map(listed.map((session) => [session.sessionName, session.liveSessionId]));
+    for (const { name } of settled) {
+      const id = ids.get(this.get(name)?.sessionName ?? "");
+      if (id === undefined) this.liveSessions.delete(name);
+      else this.liveSessions.set(name, id);
+    }
+  }
+
+  /** The session name of every workspace now, for `followSessions`. */
+  sessionNames(): ReadonlyMap<string, string> {
+    return new Map(this.workspaces.map(({ name, sessionName }) => [name, sessionName]));
+  }
+
   remove(name: string): void {
     if (!this.has(name)) {
       throw new WorkspaceNotFoundError(name);
     }
     this.workspaces = this.workspaces.filter((w) => w.name !== name);
     this.volatileNames.delete(name);
+    this.liveSessions.delete(name);
     this.writeDisk();
     this.emitter.emit("workspace.removed", name);
   }

@@ -23971,6 +23971,8 @@ var init_workspace_registry = __esm({
       emitter = new EventEmitter2();
       workspaces = [];
       volatileNames = /* @__PURE__ */ new Set();
+      /** The live session of a workspace by its name, as last listed. */
+      liveSessions = /* @__PURE__ */ new Map();
       loaded = false;
       constructor(options = {}) {
         this.dir = options.dir ?? resolveRuntimeNamespace().registryDir;
@@ -24093,12 +24095,41 @@ var init_workspace_registry = __esm({
         for (const w of discovered) this.emitter.emit("workspace.removed", w.name);
         return renamed;
       }
+      /**
+       * Follow the sessions that got another name without this registry: in tmux
+       * itself, or by a rename that tmux finished after we stopped waiting. An id
+       * stays with its session, so another session with the old name isn't taken.
+       *
+       * `before` is `sessionNames()` from before tmux was asked: a workspace that
+       * was renamed since then is newer than the list.
+       */
+      followSessions(listed, before) {
+        const names = new Map(listed.map((session) => [session.liveSessionId, session.sessionName]));
+        const settled = this.workspaces.filter(
+          (w) => !this.volatileNames.has(w.name) && before.get(w.name) === w.sessionName
+        );
+        for (const { name, sessionName } of settled) {
+          const now = names.get(this.liveSessions.get(name) ?? "");
+          if (now !== void 0 && now !== sessionName) this.renameSession(name, now);
+        }
+        const ids = new Map(listed.map((session) => [session.sessionName, session.liveSessionId]));
+        for (const { name } of settled) {
+          const id2 = ids.get(this.get(name)?.sessionName ?? "");
+          if (id2 === void 0) this.liveSessions.delete(name);
+          else this.liveSessions.set(name, id2);
+        }
+      }
+      /** The session name of every workspace now, for `followSessions`. */
+      sessionNames() {
+        return new Map(this.workspaces.map(({ name, sessionName }) => [name, sessionName]));
+      }
       remove(name) {
         if (!this.has(name)) {
           throw new WorkspaceNotFoundError(name);
         }
         this.workspaces = this.workspaces.filter((w) => w.name !== name);
         this.volatileNames.delete(name);
+        this.liveSessions.delete(name);
         this.writeDisk();
         this.emitter.emit("workspace.removed", name);
       }
@@ -89789,6 +89820,7 @@ function createNativeTmuxServerCatalog(workspaceRegistry, run, assertOpen = () =
       } catch {
       }
     };
+    const before = workspaceRegistry.sessionNames();
     const raw = await run(
       [
         "-N",
@@ -89833,6 +89865,10 @@ function createNativeTmuxServerCatalog(workspaceRegistry, run, assertOpen = () =
       row.panes.add(pane);
       rows.set(liveSessionId, row);
     }
+    workspaceRegistry.followSessions(
+      [...rows.values()].map(({ summary }) => summary),
+      before
+    );
     const names = new Set([...rows.values()].map(({ summary }) => summary.sessionName));
     for (const workspace of workspaceRegistry.list())
       if (workspaceRegistry.isVolatile(workspace.name) && !names.has(workspace.sessionName))
