@@ -1,5 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PtyBridgeRegistry, handlePtyWebSocket, shutdownPtyBridges } from "./ws-route.ts";
 import {
   PtyBridge,
@@ -41,7 +44,7 @@ class FakeBridge extends EventEmitter {
   spawnOptions: PtySpawnOptions | null = null;
   running = false;
   writes: Buffer[] = [];
-  killed: NodeJS.Signals[] = [];
+  ended = 0;
   resizeError: Error | null = null;
   pauseCount = 0;
   resumeCount = 0;
@@ -83,8 +86,8 @@ class FakeBridge extends EventEmitter {
     this.rows = rows;
   }
 
-  kill(signal: NodeJS.Signals = "SIGTERM"): void {
-    this.killed.push(signal);
+  end(): void {
+    this.ended += 1;
     this.running = false;
   }
 
@@ -133,6 +136,15 @@ function makeBridge(options: PtyBridgeOptions = {}): PtyBridge {
   });
   bridges.push(bridge);
   return bridge;
+}
+
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function textFrames(ws: MockWebSocket): string[] {
@@ -389,7 +401,7 @@ describe("handlePtyWebSocket", () => {
 
     ws.receive(JSON.stringify({ type: "init", cols: 80, rows: 24 }));
     await waitFor(() => connection.getBridge() !== null && bridge?.running === true, "PTY bridge");
-    connection.getBridge()?.kill("SIGTERM");
+    bridge!.kill("SIGTERM");
 
     await waitFor(() => jsonFrames(ws).some((frame) => frame.type === "exit"), "exit frame");
     const exit = jsonFrames(ws).find((frame) => frame.type === "exit");
@@ -398,24 +410,68 @@ describe("handlePtyWebSocket", () => {
     expect(ws.closeCount).toBe(1);
   });
 
-  it("sends SIGTERM to the PTY when the WebSocket closes", async () => {
+  it("hangs up on the PTY when the WebSocket closes", async () => {
     const ws = new MockWebSocket();
     let bridge: PtyBridge | null = null;
     handlePtyWebSocket(ws, "default", {
       createBridge: () => {
         bridge = makeBridge({
-          args: ["-c", "trap 'exit 42' TERM; echo ready; while true; do sleep 1; done"],
+          args: ["-c", "trap 'exit 42' HUP; echo ready; while true; do sleep 1; done"],
         });
         return bridge;
       },
       idleMs: 0,
     });
+    let exit: PtyExit | null = null;
 
     ws.receive(JSON.stringify({ type: "init", cols: 80, rows: 24 }));
+    bridge!.on("exit", (event) => (exit = event));
     await waitFor(() => bridge?.getReplayBuffer().includes("ready") === true, "the shell's trap");
     ws.clientClose();
 
-    await waitFor(() => bridge?.running === false, "PTY SIGTERM exit");
+    await waitFor(() => bridge?.running === false, "PTY hangup exit");
+    expect(exit).toEqual({ code: 42, signal: 0 });
+  });
+
+  // They ignore SIGTERM, which is all they got before (#1225).
+  it.each(["/bin/sh", "/bin/bash", "/bin/zsh"].filter((shell) => existsSync(shell)))(
+    "ends an interactive %s on close and on terminal.stop",
+    async (shell) => {
+      const home = mkdtempSync(join(tmpdir(), "tmux-ide-shell-home-"));
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      for (const how of ["close", "stop"]) {
+        const registry = new PtyBridgeRegistry();
+        const ws = new MockWebSocket();
+        // An empty home: no startup files of whoever runs this.
+        const env = { PATH: process.env.PATH, HOME: home, TERM: "xterm-256color" };
+        const bridge = makeBridge({ shell, args: ["-i"], env });
+        handlePtyWebSocket(ws, "default", { registry, createBridge: () => bridge, idleMs: 0 });
+        ws.receive(JSON.stringify({ type: "init", cols: 80, rows: 24 }));
+        const { pid } = bridge;
+        // It answers, so it is past its start and has its signals set.
+        bridge.write("echo rea''dy\n");
+        await waitFor(() => bridge.getReplayBuffer().includes("ready"), `${shell} to answer`);
+        if (how === "close") ws.clientClose();
+        else expect(registry.delete("default")).toBe(true);
+        await waitFor(() => !processExists(pid!), `${shell} to end on ${how}`);
+      }
+    },
+    15_000,
+  );
+
+  it("kills a process that ignores the hangup", async () => {
+    const registry = new PtyBridgeRegistry();
+    const bridge = makeBridge({
+      args: ["-c", "trap '' HUP TERM; echo ready; while true; do sleep 1; done"],
+    });
+    registry.acquire("default", () => bridge, {});
+    bridge.spawn(80, 24);
+    const { pid } = bridge;
+    await waitFor(() => bridge.getReplayBuffer().includes("ready"), "the shell's trap");
+    registry.delete("default");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(processExists(pid!)).toBe(true);
+    await waitFor(() => !processExists(pid!), "SIGKILL");
   });
 
   it("stops a terminal whose name an earlier terminal had, when that one's exit comes late", async () => {
@@ -432,11 +488,11 @@ describe("handlePtyWebSocket", () => {
     // Nor does the earlier terminal's client count as the later one's.
     first.release();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(later.killed).toEqual([]);
+    expect(later.ended).toBe(0);
 
     second.release();
-    await waitFor(() => later.killed.length > 0, "SIGTERM to the later terminal");
-    expect(later.killed).toEqual(["SIGTERM"]);
+    await waitFor(() => later.ended > 0, "the later terminal's end");
+    expect(later.ended).toBe(1);
   });
 
   it("reconnects within the idle window, replays buffered output, and continues live output", async () => {
@@ -670,7 +726,7 @@ describe("handlePtyWebSocket", () => {
     await waitFor(() => firstBridge.running === true, "first fake PTY spawn");
     firstBridge.emitOutput(Buffer.from("old-output"));
     ws1.clientClose();
-    await waitFor(() => firstBridge.killed.includes("SIGTERM"), "idle cleanup");
+    await waitFor(() => firstBridge.ended > 0, "idle cleanup");
 
     const ws2 = new MockWebSocket();
     handlePtyWebSocket(ws2, "tab-2", { registry, createBridge, idleMs: 1 });
