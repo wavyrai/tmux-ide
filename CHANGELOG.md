@@ -32,6 +32,7 @@ Daemon and CLI:
 - Emoji and joined characters take the same cells as in tmux, and the cursor is right after a full line (#1157, #1159).
 - A `;` at the end of a name or folder reaches tmux (#1189). The terminal interface opens sessions whose name has a `:`, a quote or a backslash, or starts with `$` or `=` (#1191).
 - A click on a long session name in the status bar opens the right session (#1182). Ctrl-Q goes back to a session whose name starts with `0` (#1144). `tmux-ide app <session>` keeps looking for a session just after tmux started (#1152).
+- Renaming a session while a window has it open no longer ends the daemon, also when it is renamed in tmux itself (#1170). The Mac app reconnects under the new name.
 - Waiting sends keep their order, and are not repeated, when a session is renamed (#1172).
 - A pane you come back to during heavy output shows its current picture first (#1167). A link is underlined only when the program asks for it (#1142).
 - The changes view shows the target of an untracked link, not the contents of the file behind it.

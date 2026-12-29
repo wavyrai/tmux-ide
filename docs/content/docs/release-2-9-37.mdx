@@ -73,6 +73,8 @@ it asks.
   can't be started. Before, every window lost its connection.
 - One action with an unclear result, such as a resize that tmux answered late, no longer
   disconnects the Mac app or the terminal interface (`tmux-ide app`).
+- Renaming a session while a window has it open no longer ends the daemon. Before, every window
+  could lose its connection, whether you renamed the session in the app or in tmux itself.
 - One pane that falls behind during heavy output no longer disconnects the whole session.
 - If two tmux servers had a session with the same name, stopping, restarting or typing into a
   project could reach the wrong one. The daemon now stays on its own server.
@@ -107,6 +109,8 @@ it asks.
 
 - You can choose another pane while the current one is scrolled up.
 - The sidebar lists each session once on a fresh start.
+- When you rename a session in tmux itself, its window in the app reconnects by itself under the new
+  name. If two windows have the session open, that can take about ten seconds.
 - After a window moved to another session and back, the app takes your keys again by itself.
 - Typing just as a window gets linked to another session no longer throws you to Home. The app
   keeps the last picture, says that those keys weren't sent, and comes back by itself when the
@@ -182,10 +186,14 @@ The Mac app can set up later 2.x versions of tmux-ide as well.
   still end it.
 - The Mac app still refuses to open a session with `$`, `"` or `\` in its name, or with `=`,
   `@`, `%` or `~` in front. Rename it, or open it in the terminal interface.
-- If you rename a session in tmux itself, a window that has it open can close. Open the session
-  again.
+- If you give an open session one of those names in tmux itself, its window in the Mac app goes back
+  to Home and says why.
+- The terminal interface doesn't follow a session that gets another name while it is open there.
+  Open the session again under its new name.
 - With an older tmux-ide on another machine, renaming a session that is also open elsewhere is
   refused, and the app can need up to 30 seconds to see that tmux started there.
+- With an older tmux-ide, a session that is open in two windows can stay on "Reconnecting…" after
+  you rename it in tmux itself. Update tmux-ide on the machine where the session runs.
 - `tmux-ide servers upgrade` can't move a window with a floating pane, one that lies over the
   others. Close that pane first. It
   doesn't see background jobs, a loop typed at the prompt, or a script read from input, such as
