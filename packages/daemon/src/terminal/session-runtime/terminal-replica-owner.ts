@@ -9,6 +9,7 @@ import {
 } from "./history-anchor-owner.ts";
 import { layoutContentRows } from "../mirror/layout-content-rows.ts";
 import { nativeHistoryPieceRows, type NativeGridCapture } from "../mirror/native-grid-capture.ts";
+import type { TmuxCellWidths } from "../cells/tmux-cell-widths.ts";
 import type {
   CanonicalTerminalReplicaUpdate,
   CausalCellFailureReasonV1,
@@ -187,6 +188,7 @@ export class SessionRuntimeTerminalReplicaOwner {
   readonly #backlogBudget: OutputBacklogBudget;
   #historyTimer: SessionRuntimeTimer | null = null;
   #historyChecking = false;
+  readonly #cellWidths: ReturnType<TmuxCellWidths["reader"]> | undefined;
   #historyDirty = false;
   #reconstructedHistoryGap: { readonly seed: number; readonly gap: number } | null = null;
   // #873 backfill. A new seed, resize, park or disposal starts a new token;
@@ -229,6 +231,9 @@ export class SessionRuntimeTerminalReplicaOwner {
     this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
     this.#takeOutputTrace = options.takeOutputTrace;
     this.#backlogBudget = options.backlogBudget ?? daemonOutputBacklog;
+    this.#cellWidths = mirror.cellWidths?.reader(() => {
+      if (!this.#disposed && !this.#parked) this.#upstream?.reseed("cell-widths");
+    });
     this.#interpreter = new TerminalReplicaInterpreter({
       generation,
       workspaceName: session,
@@ -240,6 +245,7 @@ export class SessionRuntimeTerminalReplicaOwner {
       scheduler: options.scheduler,
       observability: options.observability,
       ...(options.historyRowCap !== undefined ? { historyRowCap: options.historyRowCap } : {}),
+      ...(this.#cellWidths ? { cellWidths: this.#cellWidths } : {}),
       onFault: (error) => this.#supervise(Promise.reject(error), "output"),
       backlogBudget: this.#backlogBudget,
       onBehind: (action) => {
@@ -585,6 +591,7 @@ export class SessionRuntimeTerminalReplicaOwner {
     this.#noteLifecycle(`dispose-${reason}`);
     this.#disposed = true;
     this.#historyAnchors.invalidate();
+    this.#cellWidths?.close();
     this.#historyTimer?.cancel();
     this.#historyTimer = null;
     this.#parkTimer?.cancel();

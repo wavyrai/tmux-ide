@@ -127,18 +127,26 @@ provider and existing runtime/installed-package proofs still pass.
 ### Headless terminal parser
 
 [Parser provenance](../packages/daemon/native/xterm/provenance.json) identifies
-`@tmux-ide/xterm-headless` version `6.0.0-tmuxide.3-local.7`, fork commit
+`@tmux-ide/xterm-headless` version `6.0.0-tmuxide.3-local.19`, fork commit
 `8f6d707f7c09410ae4f89ace7b6d1bfed5542428`, esbuild 0.28.2 and
 [one-column.patch](../packages/daemon/native/xterm/one-column.patch). Despite its
 name, the patch covers one-column geometry, tmux's history semantics (ED2, ED0 at
 home, and regions that scroll into history) and the erase, insert, print and resize
 paths that threw or left half of a wide character.
+With `tmuxCellWidths` a character takes the cells the pane's tmux gives it, and joins
+the cell left of the cursor by tmux's rules (3.7 and 3.8). The daemon asks that tmux:
+[tmux-cell-widths.ts](../packages/daemon/src/terminal/cells/tmux-cell-widths.ts).
+With `tmuxCursor` the cursor moves as in tmux: past the last column after a character
+there, one saved cursor for both screens at a fixed row, one scroll region, and no
+effect of the sequences tmux does not know.
 Hyperlinks have no line markers, so a scroll costs the same however many are held.
 `setUnexpectedErrorHandler` is exported for errors of listeners and idle tasks.
 Use [the parser builder](../scripts/build-xterm-native-parser.mjs).
 
 Regression evidence:
-[fork behavior](../packages/daemon/src/terminal/session-runtime/xterm-headless-fork.test.ts)
+[fork behavior](../packages/daemon/src/terminal/session-runtime/xterm-headless-fork.test.ts),
+[cells as in tmux](../packages/daemon/src/terminal/session-runtime/terminal-cell-widths-live.test.ts),
+[cursor as in tmux](../packages/daemon/src/terminal/session-runtime/tmux-cursor-live.test.ts)
 and [native bootstrap](../packages/daemon/src/terminal/session-runtime/xterm-native-bootstrap.test.ts).
 Remove/rebase the patch only after replacement behavior preserves canonical cells,
 history and native reseeding, including narrow pane transitions.
