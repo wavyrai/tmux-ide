@@ -345,11 +345,8 @@ describe.skipIf(!executable).sequential("a paired device on the real daemon", ()
     "native-surface-provider": { path: NATIVE_SURFACE_PROVIDER_PATH, protocol: null },
   };
 
-  // The daemon has the native surface route on macOS only; elsewhere nothing answers its path.
-  const served = Object.entries(SOCKETS).filter(
-    ([name]) => name !== "native-surface-provider" || process.platform === "darwin",
-  );
-  it.each(served)("opens %s for a device by the table", async (name, target) => {
+  // The daemon has the native surface route on macOS only; elsewhere it refuses a device the same way.
+  it.each(Object.entries(SOCKETS))("opens %s for a device by the table", async (name, target) => {
     const decision = SOCKET_ACCESS[name as SocketRoute];
     const open = async (caller: Caller, headers = {}) => {
       const result = await upgrade(
