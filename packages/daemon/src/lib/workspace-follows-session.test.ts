@@ -146,6 +146,14 @@ it("keeps two workspaces that were made for the same session", async () => {
   expect(workspaces()).toEqual({ work: "later", second: "later" });
 });
 
+it("keeps them together when the daemon renames them one by one", async () => {
+  registry.add({ name: "second", sessionName: "work", projectDir: dir });
+  await list();
+  registry.renameSession("second", "later");
+  registry.renameSession("work", "later");
+  expect(workspaces()).toEqual({ work: "later", second: "later" });
+});
+
 it("gives an ended session's workspace its name back when that is free", async () => {
   registry.add({ name: "work-2", projectDir: dir });
   sessions = { 0: "work", 1: "work-2" };
