@@ -56,6 +56,7 @@ const namesOnly = (args?: string[]) =>
 const runTmux = vi.fn(namesOnly);
 vi.mock("@tmux-ide/tmux-bridge", () => ({
   runTmux: (...args: unknown[]) => runTmux(...(args as [])),
+  runTmuxJoined: (commands: string[][]) => commands.forEach((args) => runTmux(args)),
 }));
 vi.mock("./updater.ts", async (importActual) => ({
   ...(await importActual<typeof import("./updater.ts")>()),

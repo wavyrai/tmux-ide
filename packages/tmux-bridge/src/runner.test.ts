@@ -22,6 +22,7 @@ import {
   attachSession,
   runSessionCommand,
   runTmux,
+  runTmuxJoined,
   configureTmuxClientResolver,
   runTmuxBinary,
   runTmuxBinaryAsync,
@@ -678,5 +679,40 @@ describe("ordinary client host resolution", () => {
     }
     runTmux(["list-sessions"]);
     expect(mockExec.mock.calls[1][1]).toEqual(["list-sessions"]);
+  });
+});
+
+describe("runTmuxJoined", () => {
+  const set = (name: string, value = "1") => ["set-option", "-s", name, value];
+  const calls = () => mockExec.mock.calls.map((call) => call[1]);
+
+  it("runs the commands in order, in one call", () => {
+    runTmuxJoined([set("@a"), set("@b"), set("@c")]);
+    expect(calls()).toEqual([[...set("@a"), ";", ...set("@b"), ";", ...set("@c")]]);
+  });
+
+  it("makes no call without commands", () => {
+    runTmuxJoined([]);
+    expect(calls()).toEqual([]);
+  });
+
+  it("stays below tmux's limit for one message", () => {
+    const commands = Array.from({ length: 10 }, (_, index) =>
+      set(`@${index}`, "\u00e9".repeat(1_500)),
+    );
+    runTmuxJoined(commands);
+    expect(calls().length).toBeGreaterThan(1);
+    for (const args of calls()) expect(Buffer.byteLength(args.join(" "))).toBeLessThan(8_100);
+    expect(calls().flatMap((args) => args.filter((arg) => /^@\d$/.test(arg)))).toEqual(
+      commands.map((command) => command[2]),
+    );
+  });
+
+  it("runs them one by one after a failure, and throws for the one that fails", () => {
+    mockExec.mockImplementation((_file, args) => {
+      if (args.includes("@b")) throw new Error("invalid option: @b");
+    });
+    expect(() => runTmuxJoined([set("@a"), set("@b"), set("@c")])).toThrow("tmux command failed");
+    expect(calls().slice(1)).toEqual([set("@a"), set("@b")]);
   });
 });

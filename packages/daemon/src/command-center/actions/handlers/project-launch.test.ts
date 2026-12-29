@@ -15,18 +15,18 @@ const fakeProject = (): RegisteredProject =>
 
 describe("projectLaunchHandler", () => {
   it("launches when no session is running", async () => {
-    const calls: Array<{ dir: string; attach: boolean }> = [];
+    const calls: string[] = [];
     const result = await projectLaunchHandler(
       { name: "demo" },
       {
         getProject: fakeProject,
         hasSession: () => false,
-        launch: async (dir, opts) => {
-          calls.push({ dir, attach: opts.attach });
+        launch: async (dir) => {
+          calls.push(dir);
         },
       },
     );
-    expect(calls).toEqual([{ dir: "/tmp/demo", attach: false }]);
+    expect(calls).toEqual(["/tmp/demo"]);
     expect(result).toEqual({ sessionName: "demo", started: true });
   });
 
