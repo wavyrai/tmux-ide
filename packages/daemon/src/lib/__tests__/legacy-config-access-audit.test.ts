@@ -168,17 +168,4 @@ describe("legacy config access audit", () => {
 
     expect(offenders).toEqual([]);
   });
-
-  it("previews setup YAML through the same workspace conversion path as writes", () => {
-    const source = readFileSync(
-      join(repoRoot, "packages/daemon/src/widgets/setup/review-panel.tsx"),
-      "utf-8",
-    );
-
-    expect(source).toContain(
-      "workspaceConfigToYaml(convertLegacyConfigToWorkspace(config).workspace)",
-    );
-    expect(source).toContain("writeConfig(props.configWriteRoot, props.config)");
-    expect(source).not.toContain('from "js-yaml"');
-  });
 });

@@ -13,8 +13,7 @@
  * `packages/daemon/vitest.config.ts`. When `bun test` discovers it via
  * the wider `bun test src/` invocation we skip the suite — node-pty's
  * `onData` callback does not fire under bun (T085/T087 finding sealed
- * by the PtyAdapter abstraction; same reason daemon-watchdog spawns
- * tsx-via-node instead of bun in `src/lib/tmux.ts`).
+ * by the PtyAdapter abstraction).
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
