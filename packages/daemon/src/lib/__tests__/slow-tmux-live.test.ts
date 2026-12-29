@@ -36,6 +36,7 @@ describe
       fetch(`${handle!.apiBaseUrl}/api/resources/workspace-catalog?version=3`, {
         headers: { Authorization: `Bearer ${ownerToken}` },
       });
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     /** Whether the daemon still listens. */
     const runs = () =>
       new Promise<boolean>((resolve) => {
@@ -105,17 +106,15 @@ describe
       expect((await catalog()).status).toBe(200);
       process.kill(serverPid, "SIGSTOP");
       try {
-        // Longer than the 5 s that the daemon gives a tmux command.
-        await new Promise((resolve) => setTimeout(resolve, 8_000));
-        expect(await runs()).toBe(true);
+        // The check of the session may start late, and gives tmux 5 s.
+        await pause(14_000);
         await fillQueue();
         const refused = await catalog();
         expect([refused.status, await refused.json()]).toMatchObject([
           503,
           { code: "tmux-unavailable" },
         ]);
-        await new Promise((resolve) => setTimeout(resolve, 3_000));
-        expect(await runs()).toBe(true);
+        await pause(3_000);
       } finally {
         process.kill(serverPid, "SIGCONT");
         for (const client of waiting) client.destroy();
@@ -129,6 +128,9 @@ describe
         },
         { timeout: 15_000, interval: 200 },
       );
+      // A daemon that began to stop needs tmux for it, so it ends only now.
+      await pause(6_000);
+      expect(await runs()).toBe(true);
     });
 
     it("still stops once the session has really ended", async () => {
