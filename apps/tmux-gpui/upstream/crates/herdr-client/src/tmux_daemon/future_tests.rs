@@ -23,6 +23,11 @@ fn chat_frames_of_today_read_the_same_with_fields_of_a_later_daemon() {
             let today = receive(&frame.to_string()).unwrap();
             let later = receive(&with_extra_fields(frame).to_string());
             assert_eq!(later.as_ref(), Ok(&today), "{frame}");
+            // A value of today that this app forgot would read as a later one.
+            let shown = format!("{today:?}");
+            let mut words = shown.split(|c: char| !c.is_alphanumeric());
+            let says_so = frame.to_string().contains(r#""unknown""#);
+            assert!(says_so || words.all(|word| word != "Unknown"), "{frame}");
             read += 1;
         }
     }
