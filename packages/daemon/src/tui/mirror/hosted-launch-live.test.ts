@@ -12,11 +12,12 @@ import {
 } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { createConnection, type AddressInfo, type Socket } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn as spawnPty, type IPty } from "node-pty";
 import { DAEMON_WIRE_PROTOCOL_VERSION } from "@tmux-ide/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkoutBundle, LIVE_TMUX_CHOICE } from "../../../test-support/live-tmux.ts";
 import { APP_HOST_SESSION, hostedPutAwayBindingState, hostSetupArgvs } from "./hosted.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
@@ -297,7 +298,8 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     ]);
   });
 
-  const ours = process.env.TMUX_IDE_LIVE_TMUX ? dirname(process.env.TMUX_IDE_LIVE_TMUX) : "";
+  const chosen = process.env[LIVE_TMUX_CHOICE] ?? "";
+  const ours = dirname(isAbsolute(chosen) ? chosen : checkoutBundle());
   it.skipIf(!existsSync(join(ours, "manifest.json")))(
     "starts a new server with the tmux that comes with tmux-ide, not the one on the PATH",
     async () => {
