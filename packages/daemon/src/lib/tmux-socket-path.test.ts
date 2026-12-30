@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
+import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
 import { createTmuxSocketPath } from "./tmux-socket-path.ts";
 import { captureUnixSocketIdentity } from "./unix-socket-authority.ts";
 
@@ -38,11 +38,13 @@ const asked = () => {
 };
 
 it("knows the socket at a path without asking tmux, until another server has it", async () => {
-  const read = createTmuxSocketPath({
+  const authority = {
     executablePath: program,
     socketSelector: { kind: "path", path: socket },
-  });
+  } as const;
+  const read = createTmuxSocketPath(authority);
   expect(read()).toMatch(/\/s$/u);
+  createTmuxSocketFence(authority, program, {}).observe(captureUnixSocketIdentity(socket));
   renameSync(socket, join(root, "old"));
   await listen();
   expect(read).toThrow("changed before use");
@@ -57,7 +59,7 @@ it("asks tmux for a named socket only until its server was seen", () => {
   const read = createTmuxSocketPath(authority);
   expect(read()).toBe("");
   expect(asked()).toBe(true);
-  createNamedSocketFence(authority, program, {}).observe(captureUnixSocketIdentity(socket));
+  createTmuxSocketFence(authority, program, {}).observe(captureUnixSocketIdentity(socket));
   expect(read()).toMatch(/\/s$/u);
   expect(asked()).toBe(false);
 });

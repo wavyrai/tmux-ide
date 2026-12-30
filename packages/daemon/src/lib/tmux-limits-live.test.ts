@@ -4,7 +4,7 @@
  * then waits for it without end. A stand-in that ignores SIGTERM shows the same
  * on every system.
  */
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
@@ -12,7 +12,10 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
-const CALL = fileURLToPath(new URL("../../test-support/limited-tmux-call.ts", import.meta.url));
+const program = (name: string) =>
+  fileURLToPath(new URL(`../../test-support/${name}.ts`, import.meta.url));
+const CALL = program("limited-tmux-call");
+const OPEN = program("open-terminal-on-silent-tmux");
 
 /** What our code says of a tmux that gave no answer. */
 const SAID = {
@@ -91,9 +94,11 @@ describe.skipIf(!hasTmux)("a synchronous tmux call with a time limit", () => {
     await allEnd(path);
   });
 
+  const realTmux = () =>
+    realpathSync(execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim());
+
   // macOS refuses a connection when the queue is full. Linux lets tmux wait in connect().
-  it("ends when tmux is frozen and its queue is full", async () => {
-    const real = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
+  async function freezeWithFullQueue() {
     process.kill(pid, "SIGSTOP");
     for (let refused = false; !refused && waiting.length <= 300; ) {
       const connection = createConnection(socket);
@@ -104,6 +109,49 @@ describe.skipIf(!hasTmux)("a synchronous tmux call with a time limit", () => {
       if (!refused) waiting.push(connection);
     }
     expect(waiting.length).toBeLessThan(300);
-    await allEnd(realpathSync(real));
+  }
+
+  it("ends when tmux is frozen and its queue is full", async () => {
+    await freezeWithFullQueue();
+    await allEnd(realTmux());
+  });
+
+  /** What became of a terminal that was opened while tmux fell silent. */
+  async function openTerminal(executable: string, silence: () => unknown) {
+    tmux("set-option", "-p", "-t", "=work:", "@tmux_ide_pane_id", "pane.silent");
+    const args = ["--import", import.meta.resolve("tsx"), OPEN, executable];
+    const child = spawn(process.execPath, args, { cwd: root, env });
+    const limit = setTimeout(() => child.kill("SIGKILL"), 60_000);
+    let [out, err] = ["", ""];
+    child.stderr.on("data", (text) => (err += text));
+    child.stdout.on("data", (text) => (out += text));
+    const ended = new Promise((resolve) => child.once("close", resolve));
+    await vi.waitFor(() => expect(out, err).toContain("issued\n"), { timeout: 30_000 });
+    await silence();
+    child.stdin.write("go\n");
+    await ended;
+    clearTimeout(limit);
+    expect(out, err).toMatch(/\}$/u);
+    return JSON.parse(out.trim().split("\n").at(-1)!) as { code: number; longestMs: number };
+  }
+
+  // The view of a terminal is made with synchronous calls, so the daemon still
+  // stands still for the limit of one (#1267). Without the limit it is for good.
+  it("opens no terminal, and goes on, when tmux falls silent and ignores SIGTERM", async () => {
+    const [path, silent] = [join(root, "stand-in"), join(root, "silent")];
+    writeFileSync(
+      path,
+      `#!/bin/sh\n[ -e '${silent}' ] && { trap '' TERM; exec sleep 80; }\nexec '${realTmux()}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    const { code, longestMs } = await openTerminal(path, () => writeFileSync(silent, ""));
+    expect(code).toBeGreaterThan(1000);
+    expect(longestMs).toBeLessThan(9_000);
+  });
+
+  it("opens no terminal, and goes on, when tmux is frozen and its queue is full", async () => {
+    const { code, longestMs } = await openTerminal(realTmux(), freezeWithFullQueue);
+    expect(code).toBeGreaterThan(1000);
+    expect(longestMs).toBeLessThan(9_000);
   });
 });

@@ -5,7 +5,7 @@
  */
 import { configureTmuxClientResolver } from "@tmux-ide/tmux-bridge";
 import { WorkspaceRegistry } from "../src/lib/workspace-registry.ts";
-import { createNamedSocketFence } from "../src/lib/tmux-named-socket-fence.ts";
+import { createTmuxSocketFence } from "../src/lib/tmux-socket-fence.ts";
 import { endHoldSession } from "../src/restore-server.ts";
 import { MockPtyAdapter } from "../src/terminal/__tests__/MockPtyAdapter.ts";
 import { planGroupedTmuxAttachment } from "../src/terminal/attachments/grouped-tmux.ts";
@@ -21,7 +21,7 @@ const messageOf = (error: unknown) => (error as Error).message;
 
 const calls: Record<string, () => unknown> = {
   fence: () =>
-    createNamedSocketFence(
+    createTmuxSocketFence(
       { executablePath: tmux, socketSelector: { kind: "name", name: "default" } },
       tmux,
       process.env,

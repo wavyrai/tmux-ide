@@ -1,4 +1,4 @@
-import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
+import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
 import { captureUnixSocketIdentity } from "./unix-socket-authority.ts";
 import { createServer } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -33,7 +33,7 @@ describe("tmux server proof", () => {
           socketSelector: { kind: "name", name: "other" },
         }),
       ).not.toEqual(commitment);
-      createNamedSocketFence(authority, process.execPath, {}).observe(
+      createTmuxSocketFence(authority, process.execPath, {}).observe(
         captureUnixSocketIdentity(socket),
       );
       expect(captureUnboundTmuxSelectorProof(authority)).toBeNull();
@@ -54,6 +54,21 @@ describe("tmux server proof", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       rmSync(root, { recursive: true, force: true });
     }
+  });
+  it("lets a client join a daemon whose socket path has no server yet (#1091)", () => {
+    const at = (path: string) =>
+      captureUnboundTmuxSelectorProof({
+        executablePath: process.execPath,
+        socketSelector: { kind: "path", path },
+      });
+    expect(at("/missing/socket")).toMatchObject({ kind: "unbound-name" });
+    expect(at("/missing/socket")).toEqual(at("/missing/socket"));
+    expect(at("/missing/socket")).not.toEqual(at("/missing/other"));
+    const named = captureUnboundTmuxSelectorProof({
+      executablePath: process.execPath,
+      socketSelector: { kind: "name", name: "/missing/socket" },
+    });
+    expect(at("/missing/socket")).not.toEqual(named);
   });
   it("does not fabricate proof for unavailable or malformed servers", async () => {
     expect(captureTmuxServerProof(() => "/missing/socket|123|456")).toBeNull();

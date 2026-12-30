@@ -118,6 +118,11 @@ export const OBSERVE_MIN_INTERVAL_MS = 1_000;
 export const OBSERVE_MAX_WAIT_MS = 1_000;
 export const CREATE_RETRY_BASE_MS = 500;
 export const CREATE_RETRY_MAX_MS = 30_000;
+/**
+ * The longest wait before an offline server whose socket file is there is asked
+ * again. A frozen server, or one with a full queue, can wake at any moment.
+ */
+export const SOCKET_RETRY_MAX_MS = 4_000;
 /** Delay before the next attempt to build an owner after `failures` consecutive failures. */
 export function createRetryDelayMs(failures: number): number {
   return Math.min(CREATE_RETRY_MAX_MS, CREATE_RETRY_BASE_MS * 2 ** Math.max(0, failures - 1));
@@ -165,6 +170,8 @@ type Entry<T> = {
   nextSweepProbeAt: number;
   /** The socket file that the last attempt was about. */
   triedSocket: string | null;
+  /** Saved by an earlier daemon, and not online since. */
+  restored: boolean;
 };
 export interface TmuxServerOwnersOptions<T extends DisposableTmuxServerOwner> {
   readonly probe: (selector: TmuxServerRegistration["selector"]) => Promise<TmuxServerProbeResult>;
@@ -383,7 +390,8 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
       if (refuses) {
         // A stale socket: nothing can answer, so nothing is spawned.
         entry.offlineMisses += 1;
-        entry.nextSweepProbeAt = this.#now() + createRetryDelayMs(entry.offlineMisses);
+        entry.nextSweepProbeAt =
+          this.#now() + Math.min(SOCKET_RETRY_MAX_MS, createRetryDelayMs(entry.offlineMisses));
         return;
       }
     }
@@ -445,7 +453,12 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
     await this.#retire(entry, trigger, { failure, ms: probeMs });
     if (!next) {
       entry.offlineMisses += 1;
-      entry.nextSweepProbeAt = this.#now() + createRetryDelayMs(entry.offlineMisses);
+      entry.nextSweepProbeAt =
+        this.#now() +
+        Math.min(
+          failure?.failure === "timeout" ? SOCKET_RETRY_MAX_MS : CREATE_RETRY_MAX_MS,
+          createRetryDelayMs(entry.offlineMisses),
+        );
     }
     if (this.#disposed || !next || !next.valid()) return;
     const duplicate = [...this.#entries.values()].find(
@@ -454,7 +467,15 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
         other.observation?.fingerprint === next.fingerprint &&
         other.observation.valid(),
     );
-    if (duplicate) return; // Never construct a second owner for a proven live alias.
+    if (duplicate) {
+      // Never construct a second owner for a proven live alias. A saved one goes
+      // from the list, as when it is registered beside its server.
+      if (entry.restored) {
+        this.#entries.delete(entry.registration.serverId);
+        this.#save();
+      }
+      return;
+    }
     const scope = { serverId: entry.registration.serverId, generation: randomUUID() };
     let owner: T;
     const createStarted = this.#now();
@@ -487,6 +508,7 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
     entry.nextCreateAt = 0;
     entry.offlineMisses = 0;
     entry.nextSweepProbeAt = 0;
+    entry.restored = false;
     this.#emit({
       type: "owner-created",
       serverId: scope.serverId,
@@ -534,6 +556,7 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
         offlineMisses: 0,
         nextSweepProbeAt: 0,
         triedSocket: null,
+        restored: false,
       };
       this.#entries.set(registration.serverId, entry);
       try {
@@ -568,7 +591,38 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
       offlineMisses: 0,
       nextSweepProbeAt: 0,
       triedSocket: null,
+      restored: false,
     });
+  }
+  /**
+   * Lists the daemon's own server and those that an earlier daemon saved, as
+   * offline and without asking any of them: the start must not wait for tmux
+   * (#1257). The first sweep asks.
+   */
+  restore(own: TmuxServerRegistration, saved: readonly TmuxServerRegistration[]): void {
+    for (const input of [own, ...saved]) {
+      const registration = TmuxServerRegistrationSchemaZ.parse(input);
+      if (this.#disposed || this.#entries.size >= MAX_TMUX_SERVER_OWNERS) return;
+      const known = [...this.#entries.values()].some(
+        (entry) =>
+          entry.registration.serverId === registration.serverId ||
+          JSON.stringify(entry.registration.selector) === JSON.stringify(registration.selector),
+      );
+      if (known) continue;
+      this.#entries.set(registration.serverId, {
+        registration,
+        observation: null,
+        scope: null,
+        owner: null,
+        probeFailures: 0,
+        createFailures: 0,
+        nextCreateAt: 0,
+        offlineMisses: 0,
+        nextSweepProbeAt: 0,
+        triedSocket: null,
+        restored: registration.serverId !== own.serverId,
+      });
+    }
   }
   refresh(): Promise<readonly TmuxServerDescriptor[]> {
     // A refresh still waiting its turn has not probed anything yet, so it is

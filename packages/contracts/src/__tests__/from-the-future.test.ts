@@ -26,6 +26,7 @@ import {
 } from "../remote-bridge.ts";
 import {
   TmuxServerDescriptorSchemaZ,
+  TmuxServerOfflineReasonSchemaZ,
   TmuxServerSessionFaviconMimeSchemaZ,
   TmuxServerSessionsResourceV3SchemaZ,
   TmuxServersResourceSchemaZ,
@@ -109,7 +110,10 @@ const wires: Record<string, Wire> = {
   },
   servers: {
     schema: TmuxServersResourceSchemaZ,
-    sets: { state: TmuxServerDescriptorSchemaZ.options.map((option) => option.shape.state.value) },
+    sets: {
+      state: TmuxServerDescriptorSchemaZ.options.map((option) => option.shape.state.value),
+      reason: TmuxServerOfflineReasonSchemaZ.options,
+    },
   },
   sessions: {
     schema: TmuxServerSessionsResourceV3SchemaZ,
