@@ -1,4 +1,4 @@
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

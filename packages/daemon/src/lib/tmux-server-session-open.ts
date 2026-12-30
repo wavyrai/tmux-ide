@@ -5,7 +5,7 @@ import {
 } from "./tmux-server-agent-admission.ts";
 import { randomUUID } from "node:crypto";
 import { WorkspaceCatalogLiveSessionIdSchemaZ } from "@tmux-ide/contracts";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { fleetSessionIdForName } from "../command-center/resources/fleet-catalog.ts";
 import { isVisibleFleetSession } from "../command-center/discovery.ts";
 import {

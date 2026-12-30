@@ -7,7 +7,7 @@ import { decodeTmuxArgument } from "../terminal/protocol/session-descriptor-disc
 import type { NativePaneIdentity } from "@tmux-ide/contracts";
 import { nativePaneIdentity } from "../lib/native-pane-identity.ts";
 import type { InteractionPaneEndpoint } from "@tmux-ide/contracts";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "../lib/live-session-identity.ts";
 import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
 import { basename } from "node:path";

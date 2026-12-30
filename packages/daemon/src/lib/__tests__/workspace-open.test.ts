@@ -64,6 +64,12 @@ class MemoryRegistry {
     this.workspaces.push(workspace);
     return workspace;
   }
+
+  renameSession(name: string, sessionName: string): Workspace {
+    const workspace = this.get(name)!;
+    workspace.sessionName = sessionName;
+    return workspace;
+  }
 }
 
 interface FakeSession {
@@ -434,6 +440,31 @@ describe("WorkspaceOpenAuthority", () => {
     expect(registry.workspaces).toHaveLength(1);
     expect(tmux.session?.id).toBe("$9");
     expect(tmux.calls.some((call) => call[0] === "kill-session")).toBe(false);
+  });
+
+  it("opens the project's own session when that has another name now", async () => {
+    const { authority, registry, tmux } = rig();
+    await authority.open(request());
+    tmux.session!.name = "later";
+    // The registry knows it already, or it doesn't.
+    for (const known of ["later", registry.workspaces[0]!.name]) {
+      registry.workspaces[0]!.sessionName = known;
+      const again = await authority.open(request({ operationId: crypto.randomUUID() }));
+      expect(again.outcome).toBe("reopened");
+      expect(registry.workspaces).toMatchObject([{ sessionName: "later" }]);
+    }
+    expect(tmux.creations).toBe(1);
+  });
+
+  it("starts the project under its own name when the renamed session ended", async () => {
+    const { authority, identity, registry, tmux } = rig();
+    await authority.open(request());
+    registry.workspaces[0]!.sessionName = "later";
+    tmux.session = null;
+    const again = await authority.open(request({ operationId: crypto.randomUUID() }));
+    expect(again.outcome).toBe("created");
+    expect(tmux.session!.name).toBe(identity.sessionName);
+    expect(registry.workspaces).toMatchObject([{ sessionName: identity.sessionName }]);
   });
 
   it("re-proves exact registry membership and mapping before replay", async () => {

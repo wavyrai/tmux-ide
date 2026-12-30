@@ -5,6 +5,9 @@ export const BOUNDED_TMUX_KILL_GRACE_MS = 250;
 /** Enough for a start mark and the metadata lines before a reply, and for tmux's own message. */
 const FAILURE_STDOUT_CHARS = 2_100;
 const FAILURE_STDERR_CHARS = 4_096;
+/** We stopped waiting for tmux; it said nothing about the command. */
+export class TmuxReadStopped extends Error {}
+
 /**
  * Read-only child ownership: TERM at deadline/abort, KILL after grace; settle
  * after close. "close" needs every holder of the pipes to let go, so once the
@@ -64,7 +67,7 @@ export function boundedTmuxRead(
       else resolve(output);
     };
     const stop = () => {
-      failure ??= new Error("Tmux read cancelled or deadline exceeded");
+      failure ??= new TmuxReadStopped("Tmux read cancelled or deadline exceeded");
       if (escalation) return;
       child.kill("SIGTERM");
       escalation = setTimeout(() => {

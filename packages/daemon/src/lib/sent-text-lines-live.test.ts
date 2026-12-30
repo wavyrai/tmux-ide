@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { SEND_TEXTS } from "./__tests__/send-texts.ts";
 import { createServerGenerationFencedTmuxRunner } from "./tmux-server-generation-runner.ts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
