@@ -124,6 +124,8 @@ const OTHER_PROGRAMS: readonly (readonly [start: string, runs: string])[] = [
     "packages/daemon/src/tui/mirror/runtime/terminal-link-opener.ts: openTerminalLink, spawn command",
     "open or xdg-open.",
   ],
+  ["packages/tmux-bridge/src/refused-socket.ts: lsof, execFileSync LSOF", "lsof."],
+  ["packages/tmux-bridge/src/refused-socket.ts: lsofAsync, execFile LSOF", "lsof."],
   ["packages/tmux-bridge/src/runner.ts: _spawner, hands on spawn", "tsx, for the session monitor."],
 ];
 

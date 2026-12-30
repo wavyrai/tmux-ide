@@ -14,6 +14,7 @@ export {
 } from "./runner.ts";
 export {
   askTmux,
+  askTmuxAsync,
   changeTmux,
   changeTmuxAsync,
   openTmux,
@@ -21,7 +22,7 @@ export {
   type TmuxAnswer,
   type TmuxServer,
 } from "./start.ts";
-export { quoted, type RefusalProbe } from "./refused-socket.ts";
+export { quoted, type AsyncRefusalProbe, type RefusalProbe } from "./refused-socket.ts";
 export {
   getSessionCwd,
   getSessionState,
