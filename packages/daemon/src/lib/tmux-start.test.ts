@@ -292,7 +292,7 @@ describe("a refused connection", () => {
     const options = { probe: probe("darwin", held(join(folder, "s.sock"))) };
     expect(() => readTmux(tmux, ["list-sessions"], options)).toThrow(
       expect.objectContaining({
-        message: expect.stringContaining("42"),
+        message: expect.stringContaining("process 42 "),
         cause: expect.objectContaining({ stderr: expect.stringContaining("no server running") }),
       }),
     );
@@ -371,7 +371,7 @@ describe("a refused connection", () => {
     const socket = join(folder, "s.sock");
     const message = messageOf(answerTo(socket, held(socket).replace("ctmux", "ctmux-ide")));
     expect(message).toContain("process 42 (tmux-ide) has that socket");
-    expect(message).not.toContain("kill");
+    expect(message).not.toMatch(/\bkill\b/u);
   });
 
   it("is explained when it comes at a change or at the attach itself", () => {

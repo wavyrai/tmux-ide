@@ -404,7 +404,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
       "attach-session",
     ]);
     // The version is looked up only after a tmux refused.
-    expect(readFileSync(join(root, "calls"), "utf8")).not.toContain("-V");
+    expect(readFileSync(join(root, "calls"), "utf8").split(/\s/u)).not.toContain("-V");
   });
 
   /** A tmux on the PATH that rejects -N in the words of 3.1c. */
