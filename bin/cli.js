@@ -364,7 +364,7 @@ function holderIn(probe, path, isSame) {
         const folder = probe.folderOf(pid);
         if (folder !== null && isSame(join(folder, name))) return { pid, program };
         if (folder === null || /tmux/iu.test(program))
-          doubt ??= `process ${pid} (${program}) has a socket called ${name}, in a folder that lsof doesn't tell`;
+          doubt ??= `process ${pid} (${program}) has a socket called ${name}, and nobody can say in which folder`;
       }
     }
   }

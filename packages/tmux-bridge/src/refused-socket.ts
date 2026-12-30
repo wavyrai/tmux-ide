@@ -175,7 +175,7 @@ function holderIn(
         // sessions would be out of reach. Another program has none to lose, and
         // else it would block every start for as long as it runs.
         if (folder === null || /tmux/iu.test(program))
-          doubt ??= `process ${pid} (${program}) has a socket called ${name}, in a folder that lsof doesn't tell`;
+          doubt ??= `process ${pid} (${program}) has a socket called ${name}, and nobody can say in which folder`;
       }
     }
   }
