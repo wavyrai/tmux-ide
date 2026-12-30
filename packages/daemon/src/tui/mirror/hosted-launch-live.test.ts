@@ -14,6 +14,7 @@ import { createServer, type Server } from "node:http";
 import { createConnection, type AddressInfo, type Socket } from "node:net";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { spawn as spawnPty, type IPty } from "node-pty";
 import { DAEMON_WIRE_PROTOCOL_VERSION } from "@tmux-ide/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +22,7 @@ import { checkoutBundle, LIVE_TMUX_CHOICE } from "../../../test-support/live-tmu
 import { APP_HOST_SESSION, hostedPutAwayBindingState, hostSetupArgvs } from "./hosted.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
+const hasBun = spawnSync("bun", ["--version"], { stdio: "ignore" }).status === 0;
 const repository = fileURLToPath(new URL("../../../../../", import.meta.url));
 const productVersion = (
   JSON.parse(readFileSync(join(repository, "package.json"), "utf8")) as { version: string }
@@ -557,6 +559,42 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     expect(run.output).toContain("is tmux 3.1c, and tmux-ide needs tmux 3.7 or newer");
     expect(run.output).not.toContain("unknown option");
   });
+
+  it.skipIf(process.platform !== "darwin" || !hasBun)(
+    "opens a session from the team screen, and leaves a server alone that gets busy right then",
+    async () => {
+      const [at, go] = [join(root, "at"), join(root, "go")];
+      pathTmux(
+        `case " $* " in *" attach "*) : > '${at}'; while [ ! -e '${go}' ]; do sleep 0.05; done;; esac`,
+      );
+      env.TMUX_IDE_TUI_SOURCE = "1";
+      delete env.TMUX_IDE_TUI_BIN;
+      const [pid, socket] = [serverPid(), socketPath()];
+      const run = launch("team");
+      const shown = () => stripVTControlCharacters(run.output).replaceAll(/\s/gu, "");
+      await vi.waitFor(() => expect(shown()).toContain("work"), { timeout: 40_000 });
+      terminal!.write("\r");
+      await vi.waitFor(() => expect(existsSync(at)).toBe(true), { timeout: 10_000 });
+      await makeRefuse(pid, socket);
+      writeFileSync(go, "");
+      await vi.waitFor(() => expect(shown()).toContain(`process${pid}(tmux)still`), {
+        timeout: 20_000,
+      });
+      wake();
+      await vi.waitFor(() => expect(sessions()).toEqual(["work"]), { timeout: 10_000 });
+      expect(serverPid()).toBe(pid);
+      // The screen reads the sessions every two seconds; then Enter works again.
+      await vi.waitFor(
+        () => {
+          terminal!.write("\r");
+          expect(tmux("list-clients", "-F", "#{session_name}").trim()).toBe("work");
+        },
+        { timeout: 20_000, interval: 1_000 },
+      );
+      tmux("detach-client", "-s", "=work");
+      expect(run.exitCode).toBeNull();
+    },
+  );
 
   it("asks only once more when new-session keeps being refused", async () => {
     const calls = recordCalls(
