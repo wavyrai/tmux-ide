@@ -26,7 +26,7 @@ interface Start {
 
 let accepting = true;
 const starting = new Map<string, Start>();
-/** Starts that do not know their session's name yet. */
+/** What a start waits for before it is in `starting`. */
 const lookups = new Set<Promise<unknown>>();
 const groups = new Set<number>();
 // A forced exit skips the ordinary stop.
@@ -72,11 +72,20 @@ export async function stopProjectStarts(): Promise<void> {
  * its session is there to be stopped like any other.
  */
 export async function stopProjectStart(sessionName: string): Promise<boolean> {
-  await Promise.allSettled(lookups);
+  // A start can do one lookup after another.
+  while (lookups.size > 0) await Promise.allSettled(lookups);
   const start = starting.get(sessionName);
   if (!start) return false;
   await end(start, "the project was stopped");
   return !(await start.done);
+}
+
+/** Lets a Stop wait for `lookup`, which a start needs before it can begin. */
+export function beforeProjectStart<T>(lookup: Promise<T>): Promise<T> {
+  const ended = () => void lookups.delete(lookup);
+  lookups.add(lookup);
+  lookup.then(ended, ended);
+  return lookup;
 }
 
 async function end(start: Start, reason: string): Promise<void> {

@@ -48536,11 +48536,17 @@ async function stopProjectStarts() {
   await Promise.all([...starting.values()].map((start2) => end(start2, "the daemon stopped")));
 }
 async function stopProjectStart(sessionName) {
-  await Promise.allSettled(lookups);
+  while (lookups.size > 0) await Promise.allSettled(lookups);
   const start2 = starting.get(sessionName);
   if (!start2) return false;
   await end(start2, "the project was stopped");
   return !await start2.done;
+}
+function beforeProjectStart(lookup2) {
+  const ended = () => void lookups.delete(lookup2);
+  lookups.add(lookup2);
+  lookup2.then(ended, ended);
+  return lookup2;
 }
 async function end(start2, reason3) {
   start2.stopped ??= reason3;
@@ -114335,11 +114341,17 @@ function createApp(options = {}) {
     return c.json({ ok: true });
   });
   const startStatus = (error) => error instanceof IdeError && error.code === "PROJECT_STARTING" ? 409 : 500;
+  const sessionToStart = async (c, name) => {
+    const refusal3 = () => projectIsStarting(name) ? c.json({ error: alreadyStarting(name) }, 409) : null;
+    const before = refusal3();
+    if (before) return before;
+    const session = await beforeProjectStart(lookupSession(name));
+    return refusal3() ?? (typeof session === "string" ? sessionMissing(c, session) : session);
+  };
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
-    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
-    const session = await lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
+    const session = await sessionToStart(c, name);
+    if (session instanceof Response) return session;
     try {
       await runProjectCommand(session.dir, "restart");
       return c.json({ ok: true, session: name, status: "restarted" });
@@ -114350,9 +114362,8 @@ function createApp(options = {}) {
   });
   app.post("/api/project/:name/launch", async (c) => {
     const name = c.req.param("name");
-    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
-    const session = await lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
+    const session = await sessionToStart(c, name);
+    if (session instanceof Response) return session;
     const state = getSessionState(name);
     if (state.running) {
       return c.json({ ok: true, session: name, status: "already_running" });

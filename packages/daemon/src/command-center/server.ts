@@ -53,6 +53,7 @@ import { getSessionState, killSession, stopSessionMonitor } from "@tmux-ide/tmux
 import { IdeError } from "../lib/errors.ts";
 import {
   alreadyStarting,
+  beforeProjectStart,
   projectIsStarting,
   runProjectCommand,
   stopProjectStart,
@@ -1669,11 +1670,24 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   const startStatus = (error: unknown) =>
     error instanceof IdeError && error.code === "PROJECT_STARTING" ? 409 : 500;
 
+  /** The session to start again, or the answer that says why it can't be. */
+  const sessionToStart = async (
+    c: Context,
+    name: string,
+  ): Promise<DiscoveredSession | Response> => {
+    const refusal = () =>
+      projectIsStarting(name) ? c.json({ error: alreadyStarting(name) }, 409) : null;
+    const before = refusal();
+    if (before) return before;
+    const session = await beforeProjectStart(lookupSession(name));
+    // Another start can have begun meanwhile, and a restart ends the session first.
+    return refusal() ?? (typeof session === "string" ? sessionMissing(c, session) : session);
+  };
+
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
-    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
-    const session = await lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
+    const session = await sessionToStart(c, name);
+    if (session instanceof Response) return session;
     try {
       await runProjectCommand(session.dir, "restart");
       return c.json({ ok: true, session: name, status: "restarted" });
@@ -1685,9 +1699,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   app.post("/api/project/:name/launch", async (c) => {
     const name = c.req.param("name");
-    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
-    const session = await lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
+    const session = await sessionToStart(c, name);
+    if (session instanceof Response) return session;
 
     // Check if already running
     const state = getSessionState(name);
