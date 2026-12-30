@@ -292,7 +292,7 @@ describe("WorkspacePaneCreationAuthority", () => {
     const second = await listen();
     try {
       expect(() => sync(["display-message"])).toThrow(/changed before use/u);
-      expect(() => asyncRunner(["display-message"])).toThrow(/changed before use/u);
+      await expect(asyncRunner(["display-message"])).rejects.toThrow(/changed before use/u);
     } finally {
       await new Promise<void>((resolve) => second.close(() => resolve()));
     }

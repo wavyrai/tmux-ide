@@ -189,6 +189,7 @@ import {
 } from "./resources/startup-readiness-route.ts";
 import { readWidgetAsset } from "../lib/widget-asset-store.ts";
 export interface CreateAppOptions {
+  tmuxServerOfflineReasons?: import("./tmux-servers.ts").TmuxServerRoutesOptions["offlineReasons"];
   tmuxServerOwners?: import("../lib/tmux-server-owners.ts").TmuxServerOwners<
     import("../lib/tmux-server-owner.ts").NativeTmuxServerOwner
   >;
@@ -699,6 +700,9 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     mountTmuxServerRoutes(app, {
       ownerToken: options.remoteAccess?.ownerToken ?? null,
       owners: options.tmuxServerOwners,
+      ...(options.tmuxServerOfflineReasons && {
+        offlineReasons: options.tmuxServerOfflineReasons,
+      }),
     });
   }
 

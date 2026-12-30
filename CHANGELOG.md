@@ -27,6 +27,8 @@ App and CLI:
 
 Daemon:
 
+- The daemon starts when its tmux doesn't answer (#1257), and when it was given the path of a tmux socket and no server runs there (#1091). Until now it stopped in both cases. It takes the server in by itself once it answers or starts, also when it was ended and started again, and cleans up old terminal views then. While tmux doesn't answer, a new session is refused, and no second server is started.
+- `GET /api/v1/tmux-servers?reasons=1` says why a server is offline: `no-server` or `not-answering` (#1257).
 - While tmux is paused or very busy, a request for the list of workspaces no longer makes the daemon stand still for everybody (#1238). Until now one such request held up all connected apps for up to 5 seconds, and two at once for 10. The request itself still waits for tmux, and then says that tmux can't be asked.
 - Opening a terminal while tmux is paused or very busy no longer makes the daemon stand still for everybody either (#1238). The terminal itself still waits for tmux.
 - A WebSocket connection that is refused before it opens, or on `/ws/events` for a missing login, now ends within about a second, also when the client never closes its side (#1231). Until now such a client could keep most of these open without a login. A terminal connection whose ticket is refused after it opened still ends after about 30 seconds.

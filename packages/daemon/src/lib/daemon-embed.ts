@@ -1,5 +1,5 @@
 import { saveBundledTmuxChecks } from "./bundled-tmux-check.ts";
-import { exactTarget, exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 import { createPaneReaderResolver } from "./tmux-pane-reader.ts";
 import { createNativeBrowserResolver } from "./tmux-native-browser.ts";
 import {
@@ -24,6 +24,7 @@ import { createGuardedNativeSplitResize } from "./guarded-native-split-resize.ts
 import { WindowLinkTargetSchemaZ } from "@tmux-ide/contracts";
 import { WindowSplitLayoutUnavailable } from "../terminal/mirror/window-split-authority.ts";
 import { requireSupportedTmuxVersion } from "./tmux-version.ts";
+import { assertSessionAtStart, readTmuxAtStart } from "./tmux-at-start.ts";
 import { dirname, join } from "node:path";
 import { LocalImageOwner, cleanupLocalImageOwner } from "../terminal/graphics/local-image-owner.ts";
 import { createClaudeTeamMembershipReader } from "../terminal/attachments/claude-team-names.ts";
@@ -64,7 +65,6 @@ import {
 } from "../terminal/pane-stream/pane-stream-websocket.ts";
 import {
   captureTmuxServerProofAsync,
-  captureTmuxServerProof,
   captureUnboundTmuxSelectorProof,
   type TmuxServerProof,
 } from "./tmux-server-proof.ts";
@@ -103,7 +103,7 @@ import {
   secretMatches,
 } from "../command-center/browser-origin-policy.ts";
 import { createTmuxAuthorityReplacementProbe } from "./tmux-authority-replacement.ts";
-import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
+import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
 import { fleetSessionIdForName } from "../command-center/resources/fleet-catalog.ts";
 import {
   DAEMON_WIRE_PROTOCOL_VERSION,
@@ -364,21 +364,6 @@ export interface EmbeddedDaemonHandle {
    * daemon.json and the startup claim so the forced exit leaves no stale owner.
    */
   abandon?(): void;
-}
-
-function assertTmuxSession(
-  sessionName: string,
-  runTmux: (args: readonly string[]) => string,
-): void {
-  try {
-    runTmux(["has-session", "-t", exactTarget((args) => runTmux(args), sessionName)]);
-  } catch (err) {
-    throw new DaemonStartupError(
-      `tmux session "${sessionName}" does not exist`,
-      "tmux_session_missing",
-      { cause: err as Error },
-    );
-  }
 }
 
 function validatePort(port: number): void {
@@ -1046,6 +1031,7 @@ async function startHttpServer({
   let chatLane: ChatLaneBoundary | null = null;
   const app = createApp({
     tmuxServerOwners: serverOwners.owners,
+    tmuxServerOfflineReasons: serverOwners.offlineReasons,
     authService,
     authConfig,
     remoteAccess: {
@@ -1363,15 +1349,12 @@ async function startEmbeddedDaemonGeneration(
     );
     const catalogTmuxRunner = createPinnedWorkspaceTmuxRunner(tmuxAuthority);
     const catalogTmuxAsyncRunner = createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority);
-    const initialTmuxProof = captureTmuxServerProof(catalogTmuxRunner);
-    if (initialTmuxProof)
-      requireSupportedTmuxVersion(catalogTmuxRunner(["display-message", "-p", "#{version}"]));
-    const initialNativeIdentityParts = initialTmuxProof
-      ? catalogTmuxRunner(["display-message", "-p", "#{pid}\t#{start_time}"]).split("\t")
-      : null;
-    const initialNativeServerIdentity = initialNativeIdentityParts
-      ? { pid: initialNativeIdentityParts[0]!, startTime: initialNativeIdentityParts[1]! }
-      : undefined;
+    // The one question that the start waits for. Without an answer nothing asks
+    // tmux again before the daemon listens (#1091, #1257): the server list's
+    // check takes the server in later, with an owner of its own.
+    const tmuxAtStart = await readTmuxAtStart(catalogTmuxRunner, catalogTmuxAsyncRunner);
+    const initialTmuxProof = tmuxAtStart?.proof ?? null;
+    const initialNativeServerIdentity = tmuxAtStart?.identity;
     const sessionMutationFence = createTmuxSessionMutationFence();
     const nativeGenerationTmuxRunner = sessionMutationFence.wrap(
       initialNativeServerIdentity
@@ -1395,12 +1378,17 @@ async function startEmbeddedDaemonGeneration(
     void defaultServerOrphanWatch.onOwnership();
     const tmuxAuthorityReplaced = createTmuxAuthorityReplacementProbe(
       tmuxAuthority,
-      catalogTmuxRunner,
+      tmuxAtStart ? catalogTmuxRunner : null,
     );
     const registryTmuxRunner = createPinnedWorkspaceTmuxRunner(tmuxAuthority, {
       timeoutMs: WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS,
     });
-    if (!sessionless) assertTmuxSession(sessionName, catalogTmuxRunner);
+    if (!sessionless)
+      await assertSessionAtStart(
+        sessionName,
+        tmuxAuthority,
+        tmuxAtStart ? catalogTmuxRunner : null,
+      );
     const port = opts.port ?? (await pickFreePort(bindHostname));
     validatePort(port);
     const dir = process.cwd();
@@ -1415,7 +1403,12 @@ async function startEmbeddedDaemonGeneration(
     // a workspace so legacy single-session callers (pre-T068) keep working.
     // The registry is the source of truth for /api/project/:name lookups.
     const workspaceRegistry = getDefaultWorkspaceRegistry();
-    await workspaceRegistry.load(() => readWorkspaceRegistrySessionInventory(registryTmuxRunner));
+    // Without an answer from tmux every saved workspace stays.
+    await workspaceRegistry.load(() =>
+      tmuxAtStart
+        ? readWorkspaceRegistrySessionInventory(registryTmuxRunner)
+        : { status: "unavailable", detail: "tmux did not answer at the start" },
+    );
     const paneSourceCredentials = new PaneSourceCredentialAuthority({
       run: (args) => nativeGenerationTmuxRunner(args),
       runAsync: (args, signal, options) => fleetFactsTmuxRunner(args, signal, options),
@@ -1460,10 +1453,11 @@ async function startEmbeddedDaemonGeneration(
         // Already added or persistence failed; non-fatal.
       }
     }
-    await reconcilePaneSourceCredentialsAtStartup(
-      paneSourceCredentials,
-      workspaceRegistry.list().map((workspace) => workspace.sessionName),
-    );
+    if (tmuxAtStart)
+      await reconcilePaneSourceCredentialsAtStartup(
+        paneSourceCredentials,
+        workspaceRegistry.list().map((workspace) => workspace.sessionName),
+      );
     const workspacePaneCreation = new WorkspacePaneCreationAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
@@ -1998,16 +1992,11 @@ async function startEmbeddedDaemonGeneration(
           nativeServerIdentity: initialNativeServerIdentity,
           socketSelector: tmuxAuthority.socketSelector,
           trustedCwd: dir,
-          ...(tmuxAuthority.socketSelector.kind === "name"
-            ? {
-                namedSocketFence: createNamedSocketFence(
-                  tmuxAuthority,
-                  tmuxAuthority.executablePath,
-                  { TERM: "xterm-256color" },
-                ),
-              }
-            : {}),
+          socketFence: createTmuxSocketFence(tmuxAuthority, tmuxAuthority.executablePath, {
+            TERM: "xterm-256color",
+          }),
         },
+        cleanUpViews: tmuxAtStart !== null,
         agentStatusProbeFactory: ({ run }) =>
           createTmuxAgentStatusProbe({
             run,
@@ -2066,7 +2055,17 @@ async function startEmbeddedDaemonGeneration(
       // Reconcile only cryptographically marked legacy view sessions before
       // publishing this daemon generation. This neutral cleanup does not
       // construct PTYs, attachment leases, or admission.
-      await terminalInventoryRuntime.whenReady();
+      // If tmux stops answering here, the server is left to the server list's
+      // check. That builds an owner, which does this cleanup again.
+      let serverReady = tmuxAtStart !== null;
+      const leaveForLater = (step: string) => (error: unknown) => {
+        serverReady = false;
+        logger.warn("tmux-server-owners", "the daemon starts without its tmux server", {
+          step,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      };
+      await terminalInventoryRuntime.whenReady().catch(leaveForLater("view-cleanup"));
       // The background service keeps the crash snapshot for its default server
       // when no chrome updater does (#783). An app-embedded daemon does not: it
       // lives only as long as its window. The timer ends with this generation.
@@ -2075,11 +2074,11 @@ async function startEmbeddedDaemonGeneration(
         daemonCrashSnapshotStart(
           opts,
           (args) => fleetFactsTmuxRunner(args),
-          () => ["disposed", "failed"].includes(snapshotInventory.lifecycleState()),
+          () => snapshotInventory.lifecycleState() === "disposed",
         ),
       );
       // An updater that outlived an update of tmux-ide still behaves as before it.
-      if (initialTmuxProof) {
+      if (serverReady) {
         try {
           replaceOtherUpdater(nativeGenerationTmuxRunner, getCurrentVersion());
         } catch {
@@ -2087,6 +2086,11 @@ async function startEmbeddedDaemonGeneration(
         }
       }
       const getTerminalAttachmentRuntime = (): NativeTerminalAttachmentRuntime => {
+        // Its cleanup at the start failed: another one, or no terminal opens any more.
+        if (terminalAttachmentRuntime?.lifecycleState() === "failed") {
+          void terminalAttachmentRuntime.dispose().catch(() => undefined);
+          terminalAttachmentRuntime = null;
+        }
         if (terminalAttachmentRuntime) return terminalAttachmentRuntime;
         terminalAttachmentRuntime = createNativeTerminalAttachmentRuntime({
           daemonInstanceId: instanceId,
@@ -2161,7 +2165,8 @@ async function startEmbeddedDaemonGeneration(
           ),
         ),
       };
-      await externalInteractionObserver.start();
+      if (serverReady)
+        await externalInteractionObserver.start().catch(leaveForLater("interaction-observer"));
       serverOwners = await createEmbeddedTmuxServerOwners({
         trackTeardown: stopProgress.track,
         // The background sweep, not a client's request, now notices a server
@@ -2237,7 +2242,7 @@ async function startEmbeddedDaemonGeneration(
         },
         defaultAuthority: tmuxAuthority,
         defaultGeneration: instanceId,
-        expectedDefaultProofDigest: initialTmuxProof?.digest ?? null,
+        expectedDefaultProofDigest: serverReady ? initialTmuxProof!.digest : null,
         stateDirectory: resolveRuntimeNamespace().runtimeDir,
         webSocketBaseUrl: canonicalDaemonUrl("ws", bindHostname, port),
         defaultOwner: {

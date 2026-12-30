@@ -8,7 +8,7 @@ import {
 } from "../../lib/tmux-server-generation-runner.ts";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { execFile } from "node:child_process";
-import type { createNamedSocketFence } from "../../lib/tmux-named-socket-fence.ts";
+import type { createTmuxSocketFence } from "../../lib/tmux-socket-fence.ts";
 import { isAbsolute } from "node:path";
 
 import {
@@ -140,7 +140,7 @@ export function getNativeTerminalAttachmentRuntimeConstructionCount(): number {
 export interface NativeTerminalAttachmentTmuxAuthority {
   readonly nativeServerIdentity?: NativeTmuxServerIdentity;
   /** Shared with the canonical daemon's named command runners. */
-  readonly namedSocketFence?: ReturnType<typeof createNamedSocketFence>;
+  readonly socketFence?: ReturnType<typeof createTmuxSocketFence>;
   readonly executablePath: string;
   readonly socketSelector: DaemonTmuxSocketSelector;
   readonly trustedCwd: string;
@@ -190,7 +190,7 @@ type NativeTerminalInventoryReadResult =
 
 interface CanonicalTmuxAuthority {
   readonly nativeServerIdentity?: NativeTmuxServerIdentity;
-  readonly namedSocketFence: ReturnType<typeof createNamedSocketFence> | null;
+  readonly socketFence: ReturnType<typeof createTmuxSocketFence> | null;
   readonly executablePath: string;
   readonly socketSelector: DaemonTmuxSocketSelector;
   readonly socketArgv: readonly string[];
@@ -224,7 +224,12 @@ function canonicalAuthority(input: NativeTerminalAttachmentTmuxAuthority): Canon
     let socketSelector: DaemonTmuxSocketSelector;
     let socketArgv: readonly string[];
     let socketIdentity: UnixSocketIdentity | null = null;
-    if (input.socketSelector.kind === "path") {
+    if (input.socketSelector.kind === "path" && input.socketFence) {
+      const { path } = input.socketSelector;
+      if (!isAbsolute(path)) throw new Error();
+      socketSelector = { kind: "path", path };
+      socketArgv = ["-S", path];
+    } else if (input.socketSelector.kind === "path") {
       socketIdentity = captureUnixSocketIdentity(input.socketSelector.path);
       const path = socketIdentity.path;
       socketSelector = { kind: "path", path };
@@ -236,7 +241,7 @@ function canonicalAuthority(input: NativeTerminalAttachmentTmuxAuthority): Canon
     }
     return Object.freeze({
       nativeServerIdentity: input.nativeServerIdentity,
-      namedSocketFence: socketSelector.kind === "name" ? (input.namedSocketFence ?? null) : null,
+      socketFence: input.socketFence ?? null,
       executablePath,
       socketSelector: Object.freeze(socketSelector),
       socketArgv: Object.freeze([...socketArgv]),
@@ -252,7 +257,7 @@ function canonicalAuthority(input: NativeTerminalAttachmentTmuxAuthority): Canon
 function currentSocketArgv(authority: CanonicalTmuxAuthority): readonly string[] {
   return authority.socketIdentity
     ? ["-S", revalidateUnixSocketIdentity(authority.socketIdentity)]
-    : (authority.namedSocketFence?.resolve() ?? authority.socketArgv);
+    : (authority.socketFence?.resolve() ?? authority.socketArgv);
 }
 
 function defaultCommandExecutor(
@@ -332,8 +337,7 @@ function pinnedRunner(
           },
         );
         const value = guarded ? guarded.verify(String(stdout)) : String(stdout);
-        if (authority.namedSocketFence && !authority.namedSocketFence.isPinned())
-          authority.namedSocketFence.resolve();
+        authority.socketFence?.answered();
         if (value.includes("\0") || Buffer.byteLength(value, "utf8") > MAX_TMUX_OUTPUT_BYTES) {
           return { status: "failed" };
         }
@@ -411,8 +415,8 @@ function pinnedReadRunner(
         const stdout = await execute(
           authority.executablePath,
           [
-            ...(authority.namedSocketFence
-              ? await authority.namedSocketFence.resolveAsync(signal)
+            ...(authority.socketFence
+              ? await authority.socketFence.resolveAsync(signal)
               : currentSocketArgv(authority)),
             ...(guarded?.argv ?? command.argv),
           ],
@@ -425,8 +429,7 @@ function pinnedReadRunner(
           },
         );
         const value = guarded ? guarded.verify(String(stdout)) : String(stdout);
-        if (authority.namedSocketFence && !authority.namedSocketFence.isPinned())
-          await authority.namedSocketFence.resolveAsync(signal);
+        await authority.socketFence?.answeredAsync(signal);
         if (value.includes("\0")) return { status: "failed" };
         if (Buffer.byteLength(value, "utf8") > maxOutputBytes) return { status: "output-limit" };
         return { status: "ok", stdout: value };
@@ -1420,6 +1423,8 @@ export interface WorkspaceTerminalInventoryRuntimeOptions {
   readonly registry: WorkspaceRegistry;
   readonly sessionRuntimeRegistry?: SessionRuntimeRegistry;
   readonly tmuxAuthority: NativeTerminalAttachmentTmuxAuthority;
+  /** False while the server doesn't answer: its later owner cleans up instead. */
+  readonly cleanUpViews?: boolean;
   readonly commandExecutor?: NativeTerminalAttachmentCommandExecutor;
   readonly readCommandExecutor?: NativeTerminalInventoryReadCommandExecutor;
   readonly semanticPaneCatalog?: SemanticPaneCatalog;
@@ -1570,7 +1575,11 @@ export class WorkspaceTerminalInventoryRuntime {
         },
       });
     const orphanExecutor = new TmuxAttachmentViewExecutor({ runner: this.runner });
-    this.#orphanBarrier = enumerateStartupMarkedViews(orphanExecutor)
+    this.#orphanBarrier = (
+      options.cleanUpViews === false
+        ? Promise.resolve([])
+        : enumerateStartupMarkedViews(orphanExecutor)
+    )
       .then(async (candidates) => {
         for (const candidate of candidates) {
           const marker = candidate.markerValue?.match(

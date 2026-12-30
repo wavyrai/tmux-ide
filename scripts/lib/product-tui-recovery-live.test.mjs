@@ -32,9 +32,8 @@ test(
     const termination = process.env.TMUX_IDE_TUI_RECOVERY_TERMINATION ?? "graceful";
     const namedSocket = process.env.TMUX_IDE_TUI_RECOVERY_SOCKET === "named";
     const coldStart = process.env.TMUX_IDE_TUI_RECOVERY_COLD === "1";
-    // The daemon looks for a named socket in the user's own tmux folder, and with
-    // a socket path it doesn't start without a server.
-    assert.ok(!coldStart, "a cold start can't run on a private socket before #1091");
+    // It looks for a named socket in the user's own tmux folder until a server answered.
+    assert.ok(!coldStart || !namedSocket, "a cold start needs a socket path");
     const cycles = Number(process.env.TMUX_IDE_TUI_RECOVERY_CYCLES ?? "1");
     assert.ok(Number.isInteger(cycles) && cycles >= 1 && cycles <= 5);
     assert.ok(
@@ -135,6 +134,24 @@ test(
         ),
       };
     }
+    // A daemon that starts without a server gives the first one a generation of
+    // its own. With a server at its start, that server has the daemon's.
+    let firstServerGeneration = null;
+    const servedGeneration = () => firstServerGeneration ?? daemon.record.instanceId;
+    const readFirstServerGeneration = async () => {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const response = await fetch(`${daemon.baseUrl}/api/v1/tmux-servers`, {
+          headers: { Authorization: `Bearer ${daemon.record.authToken}` },
+          signal: AbortSignal.timeout(2_000),
+        });
+        assert.equal(response.status, 200);
+        const online = (await response.json()).servers.filter(({ state }) => state === "online");
+        if (online.length === 1) return online[0].generation;
+        await delay(50);
+      }
+      throw new Error("the daemon didn't take in the first tmux server");
+    };
     async function coherent(stage, marker, acknowledged) {
       const deadline = Date.now() + 30_000;
       for (const [client, identity] of clients) {
@@ -147,7 +164,7 @@ test(
           assert.equal(status.hostIdentity.paneId, identity.hostIdentity.paneId);
           assert.equal(status.hostIdentity.sessionId, identity.hostIdentity.sessionId);
           if (
-            status.readiness?.activeGeneration === daemon.record.instanceId &&
+            status.readiness?.activeGeneration === servedGeneration() &&
             status.readiness?.generationStatus === "live"
           ) {
             assert.equal(status.daemon.pid, daemon.record.pid);
@@ -205,6 +222,7 @@ test(
         adoptSessions: true,
         slug: "recovery",
         namedSocket,
+        socketSetting: !namedSocket,
       });
       fleet = {
         ...scratch,
@@ -259,6 +277,10 @@ process.stdout.write('\\x1b[?1049h');process.on('SIGWINCH',()=>{previous='';draw
       report.generations.push({ pid: daemon.record.pid, generation: daemon.record.instanceId });
       await daemon.promote(session);
       await waitForReadinessLadder(daemon);
+      if (coldStart) {
+        firstServerGeneration = await readFirstServerGeneration();
+        assert.notEqual(firstServerGeneration, daemon.record.instanceId);
+      }
       const geometry = () =>
         native(
           "list-panes",
@@ -303,7 +325,7 @@ process.stdout.write('\\x1b[?1049h');process.on('SIGWINCH',()=>{previous='';draw
         while (true) {
           const status = JSON.parse(command(client, "status", "--json"));
           if (
-            status.readiness?.activeGeneration === daemon.record.instanceId &&
+            status.readiness?.activeGeneration === servedGeneration() &&
             status.readiness?.generationStatus === "live" &&
             Number.isFinite(status.readiness?.rendererTerminalFrameMs)
           )
@@ -346,7 +368,7 @@ process.stdout.write('\\x1b[?1049h');process.on('SIGWINCH',()=>{previous='';draw
               (record) =>
                 record.phase === "generation-workspace-client-state" &&
                 record.processId === geometryPrincipal &&
-                record.daemonGeneration === daemon.record.instanceId,
+                record.daemonGeneration === servedGeneration(),
             )
             .at(-1)?.workspaceClient?.committed?.authority ?? null
         );
@@ -398,6 +420,8 @@ process.stdout.write('\\x1b[?1049h');process.on('SIGWINCH',()=>{previous='';draw
         const cycleTermination = termination === "restart" && cycle > 0 ? "tmux-auto" : termination;
         const afterMarker = cycles === 1 ? "AFTER" : `AFTER-${cycle}`;
         const old = daemon;
+        // The next daemon finds the server at its start.
+        if (cycleTermination !== "control") firstServerGeneration = null;
         const expectedAcknowledgements =
           cycleTermination === "tmux-auto" || cycleTermination === "tmux" ? 8 : 8 * (cycle + 1);
         if (cycleTermination === "restart") {

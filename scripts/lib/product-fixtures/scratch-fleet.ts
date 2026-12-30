@@ -76,6 +76,11 @@ export interface CreateScratchFleetOptions {
    * tests' tmux guard: it has a private folder for them and refuses the user's.
    */
   readonly namedSocket?: boolean;
+  /**
+   * The daemon gets the socket's path as a setting instead of a TMUX variable,
+   * so that it can start while no server runs there (#1091).
+   */
+  readonly socketSetting?: boolean;
   /** How many adopted sessions to stand up. Zero is a legitimate empty fleet. */
   readonly sessions: number;
   /** Distinguishes concurrent fleets in tmux session names and temp paths. */
@@ -360,7 +365,9 @@ export async function createScratchFleet(
       ...sharedEnvironment,
       ...(socketName
         ? { TMUX: "", TMUX_IDE_TMUX_SOCKET_NAME: socketName }
-        : { TMUX: `${socketPath},${serverPid},0` }),
+        : options.socketSetting
+          ? { TMUX: "", TMUX_IDE_TMUX_SOCKET_PATH: socketPath }
+          : { TMUX: `${socketPath},${serverPid},0` }),
     },
     dispose: async () => {
       await execFileAsync(tmuxBin, ["-S", socketPath, "kill-server"]).catch(() => undefined);

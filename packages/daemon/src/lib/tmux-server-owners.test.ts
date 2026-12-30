@@ -4,6 +4,7 @@ import {
   MAX_TMUX_SERVER_OWNERS,
   OBSERVE_MAX_WAIT_MS,
   OBSERVE_MIN_INTERVAL_MS,
+  SOCKET_RETRY_MAX_MS,
   TmuxServerOwners,
   createRetryDelayMs,
   type TmuxServerObservation,
@@ -61,6 +62,64 @@ describe("independent tmux server owners", () => {
     expect(f.owners.list()).toEqual([a]);
     await f.owners.dispose();
   });
+
+  it("lists saved servers without asking them, and drops a saved alias once that is known (#1257)", async () => {
+    const f = fixture();
+    const saved = (name: string, digit: string) => ({
+      serverId: `tmux-server.${digit.repeat(32)}`,
+      label: name,
+      selector: { kind: "name" as const, name },
+    });
+    f.owners.restore(saved("own", "a"), [
+      saved("own", "a"),
+      saved("alias", "b"),
+      saved("other", "c"),
+    ]);
+    expect(f.probe).not.toHaveBeenCalled();
+    expect(f.owners.list().map(({ label, state }) => `${label} ${state}`)).toEqual([
+      "own offline",
+      "alias offline",
+      "other offline",
+    ]);
+    f.observations.set("own", observation("same"));
+    f.observations.set("alias", observation("same"));
+    const list = await f.owners.sweep();
+    expect(list.map(({ label, state }) => `${label} ${state}`)).toEqual([
+      "own online",
+      "other offline",
+    ]);
+    expect(f.create).toHaveBeenCalledTimes(1);
+    expect(f.persist).toHaveBeenLastCalledWith([saved("own", "a"), saved("other", "c")]);
+    await f.owners.dispose();
+  });
+
+  it.each([
+    ["doesn't answer", { failure: "timeout" } as const, false],
+    ["refuses", { failure: "no-server" } as const, true],
+  ])(
+    "asks a server that %s again within seconds, however long it did (#1257)",
+    async (_, miss, refuses) => {
+      let now = 0;
+      const probe = vi.fn(async (): Promise<TmuxServerProbeResult> => miss);
+      const asked = vi.fn(async () => refuses);
+      const owners = new TmuxServerOwners({
+        probe,
+        create: async () => ({ dispose: async () => {} }),
+        selectorSocketRefuses: asked,
+        now: () => now,
+      });
+      await owners.register({ label: "a", selector: { kind: "name", name: "a" } });
+      for (; now < 3_600_000; now += 60_000) await owners.sweep();
+      asked.mockClear();
+      now += SOCKET_RETRY_MAX_MS;
+      await owners.sweep();
+      expect(asked).toHaveBeenCalledTimes(1);
+      now += SOCKET_RETRY_MAX_MS;
+      await owners.sweep();
+      expect(asked).toHaveBeenCalledTimes(2);
+      await owners.dispose();
+    },
+  );
 
   it("retains offline intent and brings it online only by explicit refresh", async () => {
     const f = fixture();

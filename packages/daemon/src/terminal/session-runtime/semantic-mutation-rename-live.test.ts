@@ -58,7 +58,8 @@ describe.skipIf(!executable).sequential("a renamed session, live tmux", () => {
     const multiplexer = new WorkspaceMultiplexerAuthority({
       ...{ daemonInstanceId: generation, registry: workspaces, tmuxAuthority },
     });
-    const newRunner = () => createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority);
+    // Of its own, like a new daemon's: one authority stays with its first server.
+    const newRunner = () => createPinnedWorkspaceTmuxAsyncRunner({ ...tmuxAuthority });
     const run = newRunner();
     const mirrorOptions = { executable, socketPath: socket, configFile: "/dev/null" };
     const receipts: SessionRuntimeReceiptInput[] = [];
