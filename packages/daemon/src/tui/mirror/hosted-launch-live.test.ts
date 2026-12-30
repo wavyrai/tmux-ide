@@ -133,7 +133,11 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
 
   afterEach(async () => {
     wake();
-    spawnSync("tmux", ["kill-server"], { env, stdio: "ignore" });
+    // Not through a stand-in of the test.
+    spawnSync("tmux", ["kill-server"], {
+      env: { ...env, PATH: process.env.PATH },
+      stdio: "ignore",
+    });
     terminal?.kill("SIGKILL");
     terminal = null;
     await new Promise((resolve) => daemon.close(resolve));
@@ -525,11 +529,13 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     },
   );
 
-  /** Showing a session, with a tmux on the PATH that rejects -N, and can't talk to this server. */
+  /** Showing a session, with a tmux on the PATH that rejects -N, and can't ask this server. */
   function attach() {
     const project = join(root, "work");
     mkdirSync(project);
-    recordCalls(`${TOO_OLD}\necho "server exited unexpectedly" >&2; exit 1`);
+    recordCalls(
+      `${TOO_OLD}\ncase " $* " in *" has-session "*) echo "server exited unexpectedly" >&2; exit 1;; esac`,
+    );
     return launch("attach", project);
   }
 

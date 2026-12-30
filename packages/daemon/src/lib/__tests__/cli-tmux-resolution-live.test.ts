@@ -237,9 +237,10 @@ it.skipIf(!anchor && !systemBinary)(
       writeFileSync(log, "");
       const invalid = cli({ PATH: path, TMUX_IDE_TMUX_BIN: join(directory, "missing") });
       expect(invalid.status).not.toBe(0);
-      expect(invalid.stderr).toMatch(
-        /^TMUX_IDE_TMUX_BIN names no tmux that can run: .*\n.*unset it\.\n$/u,
-      );
+      expect(JSON.parse(invalid.stderr)).toMatchObject({
+        code: "TMUX_NOT_FOUND",
+        error: expect.stringContaining("names no tmux that can run"),
+      });
       expect(readFileSync(log, "utf8")).toBe("");
       assertStatus(systemBinary ? { PATH: path } : {});
       receipt.phase = "cases-passed";
