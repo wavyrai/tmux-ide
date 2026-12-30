@@ -79,6 +79,8 @@ export interface UpgradeIo {
   kill(client: string, server: ServerIdentity): void;
   /** Wait briefly; true once no server answers on the socket. */
   serverGone(client: string, socket: string): boolean;
+  /** Wait briefly; true once the process that {@link kill} ended is gone, and not only silent. */
+  processEnded(server: ServerIdentity): boolean;
   /**
    * Rebuild the snapshot on a throwaway server from `client`, with idle panes, and
    * compare. Returns what would be missing; empty when everything came back.
@@ -93,6 +95,8 @@ export interface UpgradeIo {
     resumeAgents: boolean;
     /** False: on a server that did not load the user's tmux config. */
     userConfig: boolean;
+    /** The old server's process is gone, and nothing answered on its socket after that. */
+    serverEnded: boolean;
   }): Promise<RestoreCounts>;
   print(text: string): void;
   nowSec(): number;
@@ -349,7 +353,9 @@ async function stopAndRestore(
       message: `The kill failed (${(error as Error).message}); the server is still running. ${retry}`,
     };
   }
-  if (!io.serverGone(client, server.socketPath)) {
+  const gone = io.serverGone(client, server.socketPath);
+  const serverEnded = gone && io.processEnded(server);
+  if (!gone) {
     // Something answers on the socket. The same server: it did not end. Another
     // server (someone started one in the gap): rebuild into it; live names are skipped.
     const now = io.identify(client);
@@ -385,6 +391,7 @@ async function stopAndRestore(
         resumeAgents,
         client: executable,
         userConfig,
+        serverEnded,
       });
       const failed = outcome.failed.filter((name) => !again.restored.includes(name));
       outcome = {

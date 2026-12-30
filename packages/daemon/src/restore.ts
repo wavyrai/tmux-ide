@@ -532,9 +532,11 @@ export async function restore(options: RestoreOptions = {}): Promise<void> {
     await restoreAndReport(options, () => (begun = !options.dryRun));
   } catch (error) {
     if (error instanceof IdeError && error.code === "TMUX_UNKNOWN")
-      error.message += begun
-        ? "\nSome sessions may already be back."
-        : "\nThey may all still be there. Nothing was changed.";
+      error.message = `${
+        begun
+          ? "Some sessions may already be back."
+          : "Your sessions may all still be there. Nothing was changed."
+      }\n${error.message}`;
     throw error;
   }
 }

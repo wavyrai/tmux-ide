@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { systemRefusalProbe } from "../../../tmux-bridge/src/refused-socket.ts";
 import { chooseUpgradeTmux } from "../../test-support/live-tmux.ts";
 import { serverAnswers } from "../lib/tmux-client-execution.ts";
 import { nativeCommands } from "../lib/tmux-server-features.ts";
@@ -624,6 +625,44 @@ it.skipIf(!ready)(
     expect(result.message).toMatch(/^Every session is back\. .*restored on .*tmux-old instead/u);
     expect([...result.restored!].sort()).toEqual(["api", "notes"]);
     expect(shapeUnnumbered()).toEqual(before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "brings every session back when lsof is too slow to say who has the socket",
+  async () => {
+    conf("set -g default-command 'exec /no/such/shell'\n");
+    const before = shape();
+    // What the real one does with an lsof that takes 5 s: it stops waiting after 2.
+    const slow = vi.spyOn(systemRefusalProbe, "listSockets").mockImplementation(() => {
+      spawnSync("/bin/sleep", ["5"], { timeout: 2_000 });
+      return null;
+    });
+    onTestFinished(() => slow.mockRestore());
+    const result = await finishWith(trapped(":"));
+    expect(result.message).toMatch(/^Every session is back\. Your tmux config is not loaded/u);
+    expect(shape()).toEqual(before);
+    // Linux needs no lsof.
+    if (process.platform === "darwin") expect(slow).toHaveBeenCalled();
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "sees the old server's process end, and no other process in its place",
+  () => {
+    const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+    const server = { ...io.identify(bundled)!, host: "h", features: "stock" as const };
+    // It still runs: after its wait, that is no end.
+    process.kill(server.pid, "SIGSTOP");
+    expect(io.processEnded(server)).toBe(false);
+    process.kill(server.pid, "SIGCONT");
+    io.kill(bundled, server);
+    expect(io.serverGone(bundled, socket)).toBe(true);
+    expect(io.processEnded(server)).toBe(true);
+    // Another process has the number now: this one.
+    expect(io.processEnded({ ...server, pid: process.pid })).toBe(true);
   },
   LIVE_TIMEOUT_MS,
 );

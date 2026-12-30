@@ -64,6 +64,17 @@ it("stops on every other error, with tmux's words", async () => {
   });
 });
 
+it("asks the server around the command only with -N", async () => {
+  const old = `#!/bin/sh\necho "$*" >> '${dir}/calls'\necho "tmux: unknown option -- N" >&2\nexit 1\n`;
+  writeFileSync(join(dir, "old"), old, { mode: 0o755 });
+  vi.stubEnv("TMUX_IDE_TMUX_BIN", join(dir, "old"));
+  onTestFinished(() => void vi.unstubAllEnvs());
+  expect(ask).toThrow(/needs tmux 3\.7 or newer/u);
+  const asked = calls().filter((line) => line.includes("list-sessions"));
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toContain(" -N list-sessions");
+});
+
 it("names the limit that was reached, also when it isn't restore's own", async () => {
   const late = new TmuxError("tmux display-message did not answer within 5 s", "TMUX_TIMEOUT");
   vi.mocked(askTmux).mockReturnValueOnce({ answer: "unknown", error: late });

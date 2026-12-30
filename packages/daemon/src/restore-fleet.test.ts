@@ -232,11 +232,13 @@ describe("restoreFleet", () => {
     failOn = (args) => args[0] === "list-panes" && args.includes("-a");
     await expect(run()).rejects.toMatchObject({
       code: "TMUX_UNKNOWN",
-      message: expect.stringMatching(/Some sessions may already be back\.$/u),
+      message: expect.stringMatching(/^Some sessions may already be back\./u),
     });
     // Before anything was made.
     failOn = (args) => args[0] === "list-sessions";
-    await expect(run()).rejects.toThrow(/Nothing was changed\.$/u);
+    await expect(run()).rejects.toThrow(
+      /^Your sessions may all still be there\. Nothing was changed\./u,
+    );
   });
 
   it("says so when something else takes a saved name during the restore", async () => {

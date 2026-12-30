@@ -523,24 +523,27 @@ function askTmux(server, args, probe = systemRefusalProbe, options = {}) {
     const next = ask(server, args, options, probe);
     if (!("refused" in next)) return next;
   }
+  if (holder === "unclear" && options.serverEnded) return { answer: "no-server" };
   const message2 = refusalMessage(first.refused, holder);
   return {
     answer: "unknown",
     error: new TmuxError(message2, "TMUX_UNAVAILABLE", { cause: first.error })
   };
 }
-function ask(server, args, { limitMs = READ_LIMIT_MS, deletedSocket = false, beforeNoStart = false } = {}, probe = systemRefusalProbe, withoutN = false) {
+function ask(server, args, options = {}, probe = systemRefusalProbe, withoutN = false) {
+  const { limitMs = READ_LIMIT_MS, deletedSocket, beforeNoStart, serverEnded } = options;
   try {
     return { answer: "output", output: run(server, args, limitMs, withoutN) };
   } catch (error) {
     const failure4 = error;
     if (failure4.code === "TMUX_TOO_OLD" && beforeNoStart)
-      return ask(server, args, { limitMs, deletedSocket }, probe, true);
+      return ask(server, args, { ...options, beforeNoStart: false }, probe, true);
     if (failure4.code === "SESSION_NOT_FOUND") return { answer: "no-session" };
     const missing = NO_SOCKET.exec(saidBy(failure4))?.[1];
     if (missing !== void 0) {
       const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
-      if (holder === "nobody") return { answer: "no-server" };
+      if (holder === "nobody" || holder === "unclear" && serverEnded)
+        return { answer: "no-server" };
       const message2 = deletedMessage(missing, holder, server.executable);
       const error2 = new TmuxError(message2, "TMUX_UNAVAILABLE", { cause: failure4 });
       return { answer: "unknown", error: error2 };
@@ -119534,15 +119537,15 @@ var init_layout = __esm({
 });
 
 // packages/daemon/src/restore-tmux-read.ts
-function readFrom(server) {
+function readFrom(server, serverEnded = false) {
   const previous = chosen;
-  chosen = server;
+  chosen = { server, serverEnded };
   return () => {
     chosen = previous;
   };
 }
-function read(server, args, beforeNoStart = false) {
-  const options = { limitMs: TMUX_ANSWER_MS, deletedSocket: true, beforeNoStart };
+function read(server, args, pinned2 = {}) {
+  const options = { limitMs: TMUX_ANSWER_MS, deletedSocket: true, ...pinned2 };
   const ask2 = () => askTmux(server, args, void 0, options);
   let answer = ask2();
   if (answer.answer === "unknown" && /server exited|lost server/u.test(answer.error.message))
@@ -119554,7 +119557,7 @@ function read(server, args, beforeNoStart = false) {
 }
 function readForRestore(args) {
   try {
-    return chosen ? read(chosen, args, true) : onSurroundingTmux((server) => read(server, args));
+    return chosen ? read(chosen.server, args, { beforeNoStart: true, serverEnded: chosen.serverEnded }) : onSurroundingTmux((server) => read(server, args));
   } catch (error) {
     if (!(error instanceof TmuxError)) throw error;
     const why = error.code === "TMUX_TIMEOUT" ? `${error.message}. Run this again when tmux answers.` : error.message;
@@ -119835,14 +119838,14 @@ var init_restore_marks = __esm({
 
 // packages/daemon/src/restore-server.ts
 import { randomUUID as randomUUID55 } from "node:crypto";
-async function onServer(executable, socket, work) {
+async function onServer(executable, socket, work, { serverEnded = false } = {}) {
   const release = configureTmuxClientResolver((environment2) => ({
     executable,
     environment: withBundledTmuxResources(executable, environment2),
     globalArgs: ["-S", socket]
   }));
   const environment = withBundledTmuxResources(executable, process.env);
-  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] });
+  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] }, serverEnded);
   try {
     return await work();
   } finally {
@@ -120197,7 +120200,8 @@ async function restore2(options = {}) {
     await restoreAndReport(options, () => begun = !options.dryRun);
   } catch (error) {
     if (error instanceof IdeError && error.code === "TMUX_UNKNOWN")
-      error.message += begun ? "\nSome sessions may already be back." : "\nThey may all still be there. Nothing was changed.";
+      error.message = `${begun ? "Some sessions may already be back." : "Your sessions may all still be there. Nothing was changed."}
+${error.message}`;
     throw error;
   }
 }
@@ -121104,6 +121108,7 @@ async function withScratchServer(client, prefix, work) {
 function createUpgradeIo(options) {
   const socket = targetSocket(options.target);
   let directory2 = null;
+  let started = "";
   const runDirectory = () => directory2 ??= newUpgradeDirectory();
   const print = (text2) => options.json ? console.error(text2) : console.log(text2);
   return {
@@ -121312,6 +121317,7 @@ The restart continues in the background. Log: ${handle.log}`);
       }
     },
     kill(client, server) {
+      started = processStart(server.pid);
       let outcome;
       try {
         outcome = killOutcome({ stdout: tmux6(client, server.socketPath, killGuardArgs(server)) });
@@ -121329,6 +121335,16 @@ The restart continues in the background. Log: ${handle.log}`);
         } catch (error) {
           if (NO_SERVER2.test(stderrOf(error))) return true;
         }
+        if (Date.now() > deadline) return false;
+        execFileSync29("/bin/sleep", ["0.1"]);
+      }
+    },
+    processEnded({ pid }) {
+      const deadline = Date.now() + 5e3;
+      for (; ; ) {
+        if (!processAlive4(pid)) return true;
+        const now = processStart(pid);
+        if (started && now && now !== started) return true;
         if (Date.now() > deadline) return false;
         execFileSync29("/bin/sleep", ["0.1"]);
       }
@@ -121368,7 +121384,7 @@ The restart continues in the background. Log: ${handle.log}`);
         }
       );
     },
-    async restore({ client, socket: at, snapshotPath: snapshotPath2, resumeAgents, userConfig }) {
+    async restore({ client, socket: at, snapshotPath: snapshotPath2, resumeAgents, userConfig, serverEnded }) {
       const snapshot2 = readSnapshot(snapshotPath2);
       if (!snapshot2) throw new Error(`the snapshot at ${snapshotPath2} can't be read`);
       const restore3 = () => restoreFleet({
@@ -121381,7 +121397,8 @@ The restart continues in the background. Log: ${handle.log}`);
       const { outcome, note } = await onServer(
         client,
         at,
-        async () => userConfig ? { outcome: await restoreOnServer(snapshot2, restore3, { userConfig }), note: null } : await restoreWithoutConfig(snapshot2, restore3)
+        async () => userConfig ? { outcome: await restoreOnServer(snapshot2, restore3, { userConfig }), note: null } : await restoreWithoutConfig(snapshot2, restore3),
+        { serverEnded }
       );
       const { restored, failed, others, problems } = outcome;
       return { restored, failed, others, problems, note };
@@ -123166,7 +123183,9 @@ async function stopAndRestore(io, work, snapshot2) {
       message: `The kill failed (${error.message}); the server is still running. ${retry}`
     };
   }
-  if (!io.serverGone(client, server.socketPath)) {
+  const gone = io.serverGone(client, server.socketPath);
+  const serverEnded = gone && io.processEnded(server);
+  if (!gone) {
     const now = io.identify(client);
     if (!now || now.pid === server.pid && now.startTime === server.startTime)
       return {
@@ -123196,7 +123215,8 @@ async function stopAndRestore(io, work, snapshot2) {
         snapshotPath: snapshotPath2,
         resumeAgents,
         client: executable,
-        userConfig
+        userConfig,
+        serverEnded
       });
       const failed = outcome.failed.filter((name) => !again.restored.includes(name));
       outcome = {

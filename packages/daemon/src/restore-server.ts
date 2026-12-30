@@ -20,11 +20,15 @@ export const HOLD_SESSION = "_tmux-ide-upgrade";
 /** Without a shell: two words run as they are, whatever default-command says. */
 const HOLD = ["new-session", "-d", "-s", HOLD_SESSION, "sleep", "600"];
 
-/** Runs `work` with every `runTmux` going to this server, through this tmux. */
+/**
+ * Runs `work` with every `runTmux` going to this server, through this tmux.
+ * `serverEnded`: the caller ended the server that was there and saw its process go.
+ */
 export async function onServer<T>(
   executable: string,
   socket: string,
   work: () => Promise<T>,
+  { serverEnded = false }: { serverEnded?: boolean } = {},
 ): Promise<T> {
   const release = configureTmuxClientResolver((environment) => ({
     executable,
@@ -32,7 +36,7 @@ export async function onServer<T>(
     globalArgs: ["-S", socket],
   }));
   const environment = withBundledTmuxResources(executable, process.env);
-  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] });
+  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] }, serverEnded);
   try {
     return await work();
   } finally {

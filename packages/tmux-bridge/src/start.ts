@@ -214,6 +214,7 @@ const RETRY_PAUSE_MS = 350;
 interface AskOptions extends Limit {
   readonly deletedSocket?: boolean;
   readonly beforeNoStart?: boolean;
+  readonly serverEnded?: boolean;
 }
 
 /**
@@ -223,6 +224,9 @@ interface AskOptions extends Limit {
  *
  * With `beforeNoStart`, a tmux from before `-N` is asked again without it. Only
  * for a question that starts no server by itself, such as `list-sessions`.
+ *
+ * With `serverEnded`, the caller saw the server's process end. When lsof can't
+ * tell who has the socket, nobody has. A process that it names still counts.
  */
 export function askTmux(
   server: TmuxServer,
@@ -239,6 +243,7 @@ export function askTmux(
     const next = ask(server, args, options, probe);
     if (!("refused" in next)) return next;
   }
+  if (holder === "unclear" && options.serverEnded) return { answer: "no-server" };
   const message = refusalMessage(first.refused, holder);
   return {
     answer: "unknown",
@@ -249,21 +254,23 @@ export function askTmux(
 function ask(
   server: TmuxServer,
   args: readonly string[],
-  { limitMs = READ_LIMIT_MS, deletedSocket = false, beforeNoStart = false }: AskOptions = {},
+  options: AskOptions = {},
   probe: RefusalProbe = systemRefusalProbe,
   withoutN = false,
 ): TmuxAnswer | { readonly refused: string; readonly error: TmuxError } {
+  const { limitMs = READ_LIMIT_MS, deletedSocket, beforeNoStart, serverEnded } = options;
   try {
     return { answer: "output", output: run(server, args, limitMs, withoutN) };
   } catch (error) {
     const failure = error as TmuxError;
     if (failure.code === "TMUX_TOO_OLD" && beforeNoStart)
-      return ask(server, args, { limitMs, deletedSocket }, probe, true);
+      return ask(server, args, { ...options, beforeNoStart: false }, probe, true);
     if (failure.code === "SESSION_NOT_FOUND") return { answer: "no-session" };
     const missing = NO_SOCKET.exec(saidBy(failure))?.[1];
     if (missing !== undefined) {
       const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
-      if (holder === "nobody") return { answer: "no-server" };
+      if (holder === "nobody" || (holder === "unclear" && serverEnded))
+        return { answer: "no-server" };
       const message = deletedMessage(missing, holder, server.executable);
       const error = new TmuxError(message, "TMUX_UNAVAILABLE", { cause: failure });
       return { answer: "unknown", error };

@@ -387,6 +387,37 @@ describe("a refused connection", () => {
     expect(look("s\u0001.sock", "s^A.sock")).toContain("it isn't clear");
   });
 
+  it("looks for a server without its file also when it asks again", () => {
+    const socket = join(folder, "s.sock");
+    writeFileSync(socket, "");
+    const once = join(folder, "once");
+    const tmux = standIn(
+      `[ -e '${once}' ] && { echo "error connecting to ${socket} (No such file or directory)" >&2; exit 1; }\n` +
+        `: > '${once}'\necho "no server running on ${socket}" >&2; exit 1`,
+    );
+    const answer = askTmux(tmux, ["list-sessions"], probe("darwin", held(socket)), {
+      deletedSocket: true,
+    });
+    expect(messageOf(answer)).toContain("the file of its socket is gone");
+  });
+
+  it("means no server when the caller saw it end and lsof can't tell, unless a process has it", () => {
+    const socket = join(folder, "s.sock");
+    const ended = { deletedSocket: true, serverEnded: true };
+    const missing = `error connecting to ${socket} (No such file or directory)`;
+    // One at a time: both write the same program.
+    for (const make of [() => refusing(9, socket).tmux, () => says(missing)]) {
+      const tmux = make();
+      const ask = (listing: string | null) =>
+        messageOf(askTmux(tmux, ["list-sessions"], probe("darwin", listing), ended));
+      expect(ask(null)).toBe("no-server");
+      expect(ask(held(socket))).toContain("42");
+    }
+    // One that only was busy answers in the end.
+    const busy = askTmux(refusing(2, socket).tmux, ["list-sessions"], probe("darwin", null), ended);
+    expect(busy).toEqual({ answer: "output", output: "" });
+  });
+
   it("the time limit of a question can be longer or shorter, also when it asks again", () => {
     const timeout = { answer: "unknown", error: { code: "TMUX_TIMEOUT" } };
     const limit = { limitMs: 500 };

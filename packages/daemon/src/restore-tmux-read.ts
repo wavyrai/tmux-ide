@@ -10,19 +10,28 @@ import { onSurroundingTmux } from "./lib/tmux-client-execution.ts";
 /** Far more than a busy server takes; a frozen one never answers. */
 export const TMUX_ANSWER_MS = 10_000;
 
-let chosen: TmuxServer | null = null;
+interface Chosen {
+  readonly server: TmuxServer;
+  /** The process of the server that was there before was seen to end. */
+  readonly serverEnded: boolean;
+}
+let chosen: Chosen | null = null;
 
 /** Until the returned function runs, reads go to this server and not to the one around the command. */
-export function readFrom(server: TmuxServer): () => void {
+export function readFrom(server: TmuxServer, serverEnded = false): () => void {
   const previous = chosen;
-  chosen = server;
+  chosen = { server, serverEnded };
   return () => {
     chosen = previous;
   };
 }
 
-function read(server: TmuxServer, args: readonly string[], beforeNoStart = false): string {
-  const options = { limitMs: TMUX_ANSWER_MS, deletedSocket: true, beforeNoStart };
+function read(
+  server: TmuxServer,
+  args: readonly string[],
+  pinned: { beforeNoStart?: boolean; serverEnded?: boolean } = {},
+): string {
+  const options = { limitMs: TMUX_ANSWER_MS, deletedSocket: true, ...pinned };
   const ask = () => askTmux(server, args, undefined, options);
   let answer = ask();
   // It ended during the question, for example by a line of the user's config.
@@ -41,7 +50,9 @@ function read(server: TmuxServer, args: readonly string[], beforeNoStart = false
 export function readForRestore(args: readonly string[]): string {
   try {
     // An upgrade goes back to the user's own tmux when ours fails, however old that is.
-    return chosen ? read(chosen, args, true) : onSurroundingTmux((server) => read(server, args));
+    return chosen
+      ? read(chosen.server, args, { beforeNoStart: true, serverEnded: chosen.serverEnded })
+      : onSurroundingTmux((server) => read(server, args));
   } catch (error) {
     if (!(error instanceof TmuxError)) throw error;
     const why =
