@@ -378,6 +378,10 @@ function insteadOfTooOld(server: TmuxServer, tooOld: TmuxError): TmuxServer {
  * that the server exited (#1246). A server that dies halfway gives the same
  * words, and then the command can have been carried out. So it runs again only
  * when both versions are known, and are on both sides of that change.
+ *
+ * The version is that of the server that runs now. If an old one died during the
+ * command and a new one took its socket within that moment, the command runs a
+ * second time, on the new one. Only a question before every command would show it.
  */
 function insteadOfLost(server: TmuxServer, lost: TmuxError): TmuxServer {
   const program = tmuxProgramVersion(server);
