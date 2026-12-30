@@ -46,7 +46,8 @@ import { resolveRuntimeNamespace } from "../lib/runtime-namespace.ts";
 import { nativeCommands, type TmuxProbe } from "../lib/tmux-server-features.ts";
 import { COVERAGE_PANE_FORMAT } from "../restore-shape.ts";
 import { REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
-import { processStart, takeUpgradeLock } from "./lock.ts";
+import { processAlive, processGone, processStart } from "../lib/process-identity.ts";
+import { takeUpgradeLock } from "./lock.ts";
 import type { ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
 import { SHELL_WORK_FORMAT, shellWorkByPane } from "./shell-work.ts";
 
@@ -327,15 +328,6 @@ export function writeWorkerResult(path: string, result: UpgradeResult): void {
     mode: 0o600,
   });
   renameSync(temporary, path);
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
 
 /** The processes of this tmux that name exactly this socket. */
@@ -690,10 +682,7 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
     processEnded({ pid }) {
       const deadline = Date.now() + 5000;
       for (;;) {
-        if (!processAlive(pid)) return true;
-        // Another process can have the number by now. What can't be read proves nothing.
-        const now = processStart(pid);
-        if (started && now && now !== started) return true;
+        if (processGone(pid, started)) return true;
         if (Date.now() > deadline) return false;
         execFileSync("/bin/sleep", ["0.1"]);
       }

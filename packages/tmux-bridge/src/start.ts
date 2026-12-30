@@ -214,7 +214,7 @@ const RETRY_PAUSE_MS = 350;
 interface AskOptions extends Limit {
   readonly deletedSocket?: boolean;
   readonly beforeNoStart?: boolean;
-  readonly serverEnded?: boolean;
+  readonly serverEnded?: () => boolean;
 }
 
 /**
@@ -225,8 +225,9 @@ interface AskOptions extends Limit {
  * With `beforeNoStart`, a tmux from before `-N` is asked again without it. Only
  * for a question that starts no server by itself, such as `list-sessions`.
  *
- * With `serverEnded`, the caller saw the server's process end. When lsof can't
- * tell who has the socket, nobody has. A process that it names still counts.
+ * `serverEnded` says whether the caller knows that the server's process ended.
+ * Then nobody has the socket when lsof can't tell. A process that it names
+ * still counts.
  */
 export function askTmux(
   server: TmuxServer,
@@ -236,14 +237,17 @@ export function askTmux(
 ): TmuxAnswer {
   const first = ask(server, args, options, probe);
   if (!("refused" in first)) return first;
-  const holder = socketHolder(first.refused, probe);
-  if (holder === "nobody") return { answer: "no-server" };
+  if (socketHolder(first.refused, probe) === "nobody") return { answer: "no-server" };
   for (let retry = 0; retry < RETRIES; retry += 1) {
     probe.pause(RETRY_PAUSE_MS);
     const next = ask(server, args, options, probe);
     if (!("refused" in next)) return next;
   }
-  if (holder === "unclear" && options.serverEnded) return { answer: "no-server" };
+  // Not what it was at first: a server can have ended since, and one odd name
+  // in the list makes the answer unclear only as long as it is there.
+  const holder = socketHolder(first.refused, probe);
+  if (holder === "nobody" || (holder === "unclear" && options.serverEnded?.()))
+    return { answer: "no-server" };
   const message = refusalMessage(first.refused, holder);
   return {
     answer: "unknown",
@@ -269,7 +273,7 @@ function ask(
     const missing = NO_SOCKET.exec(saidBy(failure))?.[1];
     if (missing !== undefined) {
       const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
-      if (holder === "nobody" || (holder === "unclear" && serverEnded))
+      if (holder === "nobody" || (holder === "unclear" && serverEnded?.()))
         return { answer: "no-server" };
       const message = deletedMessage(missing, holder, server.executable);
       const error = new TmuxError(message, "TMUX_UNAVAILABLE", { cause: failure });

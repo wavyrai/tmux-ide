@@ -1,10 +1,12 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { _setExecutor, askTmux, TmuxError } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { savedSessions } from "./restore-marks.ts";
 import { endHoldSession, onServer, restoreWithoutConfig } from "./restore-server.ts";
-import { readForRestore, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
+import { readForRestore, serverStarted, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
 vi.mock("@tmux-ide/tmux-bridge", async (original) => {
@@ -73,6 +75,25 @@ it("asks the server around the command only with -N", async () => {
   const asked = calls().filter((line) => line.includes("list-sessions"));
   expect(asked).toHaveLength(1);
   expect(asked[0]).toContain(" -N list-sessions");
+});
+
+it("tells the question whether the server it started last has ended", async () => {
+  const ended = () => vi.mocked(askTmux).mock.lastCall![3]!.serverEnded!();
+  const answer = { answer: "no-server" } as const;
+  vi.mocked(askTmux).mockReturnValueOnce(answer).mockReturnValueOnce(answer);
+  await withTmux([""], async () => {
+    const server = spawn("/bin/sleep", ["60"]);
+    serverStarted(server.pid!);
+    ask();
+    expect(ended()).toBe(false);
+    server.kill("SIGKILL");
+    await once(server, "exit");
+    expect(ended()).toBe(true);
+    // A new one runs: that the earlier one ended says nothing any more.
+    serverStarted(process.pid);
+    ask();
+    expect(ended()).toBe(false);
+  });
 });
 
 it("names the limit that was reached, also when it isn't restore's own", async () => {

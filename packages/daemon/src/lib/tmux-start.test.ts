@@ -273,7 +273,8 @@ describe("a refused connection", () => {
         error: { code: "TMUX_UNAVAILABLE", message: expect.stringContaining("kill -USR1 42") },
       });
       expect(calls()).toBe(1 + RETRIES);
-      expect(mac.listSockets).toHaveBeenCalledTimes(1);
+      // At first, and once more after the last refusal.
+      expect(mac.listSockets).toHaveBeenCalledTimes(2);
     }
   });
 
@@ -326,6 +327,15 @@ describe("a refused connection", () => {
     const env = { PATH: `${folder}:/usr/bin:/bin` };
     const shown = execFileSync("/bin/sh", ["-c", line], { env, encoding: "utf8" });
     expect(shown.trimEnd().split("\n").sort()).toEqual([...servers].sort());
+  });
+
+  it("means no server when that is clear a moment later", () => {
+    for (const first of [null, held("s.sock"), held("/tmp/\\xc3\\xa9.sock"), "own"]) {
+      const { tmux, socket } = refusing(9);
+      const mac = probe("darwin", OTHERS);
+      mac.listSockets.mockReturnValueOnce(first === "own" ? held(socket) : first);
+      expect(askTmux(tmux, ["list-sessions"], mac), String(first)).toEqual({ answer: "no-server" });
+    }
   });
 
   it("is forgotten when the server answers a moment later", () => {
@@ -412,7 +422,7 @@ describe("a refused connection", () => {
 
   it("means no server when the caller saw it end and lsof can't tell, unless a process has it", () => {
     const socket = join(folder, "s.sock");
-    const ended = { deletedSocket: true, serverEnded: true };
+    const ended = { deletedSocket: true, serverEnded: () => true };
     const missing = `error connecting to ${socket} (No such file or directory)`;
     // One at a time: both write the same program.
     for (const make of [() => refusing(9, socket).tmux, () => says(missing)]) {

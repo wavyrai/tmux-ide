@@ -10,7 +10,7 @@ import { configureTmuxClientResolver, runTmux } from "@tmux-ide/tmux-bridge";
 import { withBundledTmuxResources } from "./lib/bundled-tmux.ts";
 import { isListableSession } from "./tui/team/sessions.ts";
 import { endConfigSessions, startedHere, STARTED_BY } from "./restore-marks.ts";
-import { readForRestore, readFrom, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
+import { readForRestore, readFrom, serverStarted, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
 import type { RestoreOutcome } from "./restore.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
@@ -72,10 +72,30 @@ export function configFaults(output: string): string[] {
   });
 }
 
+/**
+ * Runs commands that can start a server, and remembers its process. tmux says
+ * the pid first: the commands after it, or the user's config, can end it.
+ */
+function startWith(options: string[], commands: string[], environment = process.env): string {
+  const pid = ["start-server", ";", "display-message", "-p", "#{pid}", ";"];
+  const remember = (output: string) => {
+    const [first = "", ...rest] = output.split("\n");
+    serverStarted(Number(first));
+    return rest.join("\n");
+  };
+  try {
+    return remember(runTmux([...options, ...pid, ...commands], { env: environment }).toString());
+  } catch (error) {
+    const { stdout } = ((error as Error).cause ?? {}) as { stdout?: unknown };
+    remember(String(stdout ?? ""));
+    throw error;
+  }
+}
+
 /** Loads the user's config without a session and names what is wrong with it. */
 function faultsOfNewServer(): string[] {
   try {
-    const output = runTmux(["start-server", ";", ...FAULTS_ARGV]).toString();
+    const output = startWith([], FAULTS_ARGV);
     const command = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
     const faults = configFaults(output);
     return faults.length || !command ? faults : [`its default-command is ${command}`];
@@ -117,8 +137,9 @@ function startServer(snapshot: FleetSnapshot, userConfig: boolean): void {
   try {
     // Explicitly, so a binary that can't start one throws here instead of
     // failing each session one by one.
-    runTmux([...(userConfig ? [] : ["-f", "/dev/null"]), ...HOLD], {
-      env: { ...process.env, [STARTED_BY]: nonce },
+    startWith(userConfig ? [] : ["-f", "/dev/null"], HOLD, {
+      ...process.env,
+      [STARTED_BY]: nonce,
     });
   } catch (error) {
     // A restore that was killed left its hidden session.

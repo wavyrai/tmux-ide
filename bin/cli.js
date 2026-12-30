@@ -516,14 +516,15 @@ function openTmux(server, args, {
 function askTmux(server, args, probe = systemRefusalProbe, options = {}) {
   const first = ask(server, args, options, probe);
   if (!("refused" in first)) return first;
-  const holder = socketHolder(first.refused, probe);
-  if (holder === "nobody") return { answer: "no-server" };
+  if (socketHolder(first.refused, probe) === "nobody") return { answer: "no-server" };
   for (let retry = 0; retry < RETRIES; retry += 1) {
     probe.pause(RETRY_PAUSE_MS);
     const next = ask(server, args, options, probe);
     if (!("refused" in next)) return next;
   }
-  if (holder === "unclear" && options.serverEnded) return { answer: "no-server" };
+  const holder = socketHolder(first.refused, probe);
+  if (holder === "nobody" || holder === "unclear" && options.serverEnded?.())
+    return { answer: "no-server" };
   const message2 = refusalMessage(first.refused, holder);
   return {
     answer: "unknown",
@@ -531,7 +532,7 @@ function askTmux(server, args, probe = systemRefusalProbe, options = {}) {
   };
 }
 function ask(server, args, options = {}, probe = systemRefusalProbe, withoutN = false) {
-  const { limitMs = READ_LIMIT_MS, deletedSocket, beforeNoStart, serverEnded } = options;
+  const { limitMs = READ_LIMIT_MS, deletedSocket, beforeNoStart, serverEnded: serverEnded2 } = options;
   try {
     return { answer: "output", output: run(server, args, limitMs, withoutN) };
   } catch (error) {
@@ -542,7 +543,7 @@ function ask(server, args, options = {}, probe = systemRefusalProbe, withoutN = 
     const missing = NO_SOCKET.exec(saidBy(failure4))?.[1];
     if (missing !== void 0) {
       const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
-      if (holder === "nobody" || holder === "unclear" && serverEnded)
+      if (holder === "nobody" || holder === "unclear" && serverEnded2?.())
         return { answer: "no-server" };
       const message2 = deletedMessage(missing, holder, server.executable);
       const error2 = new TmuxError(message2, "TMUX_UNAVAILABLE", { cause: failure4 });
@@ -16180,15 +16181,15 @@ var init_lua_state = __esm({
           let argCount = args.length;
           for (; ; ) {
             this.#hooks.busy();
-            const started = performance.now();
-            this.#deadline = started + Math.max(0, remaining);
+            const started2 = performance.now();
+            this.#deadline = started2 + Math.max(0, remaining);
             this.#active = runner;
             let result2;
             try {
               result2 = thread.resume(argCount);
             } finally {
               this.#active = null;
-              remaining -= performance.now() - started;
+              remaining -= performance.now() - started2;
               this.#deadline = Number.POSITIVE_INFINITY;
               this.#hooks.idle();
             }
@@ -16272,12 +16273,12 @@ var init_lua_state = __esm({
             return;
           }
           if (!repeating) this.#timers.delete(id2);
-          const started = performance.now();
+          const started2 = performance.now();
           void this.runThread("run_timer", [id2], this.#callbackLimits).catch((error) => {
             this.#hooks.log("error", `timer failed: ${error.message}`);
           }).finally(() => {
             const now = performance.now();
-            this.#timerReadyAt = now + Math.max(now - started, TIMER_GAP_MS);
+            this.#timerReadyAt = now + Math.max(now - started2, TIMER_GAP_MS);
           });
         };
         const schedule = (handle) => {
@@ -29236,11 +29237,11 @@ async function waitForAgentStatus(session, want, opts = {}) {
   const list = opts.listSessions ?? listTeamSessions;
   const now = opts.now ?? Date.now;
   const sleep3 = opts.sleep ?? sleepMs2;
-  const started = now();
+  const started2 = now();
   for (; ; ) {
     const status2 = findSessionStatus(list(tracker), session);
     if (status2 === want) return { ok: true, session, want, status: status2 };
-    if (now() - started >= timeoutMs) {
+    if (now() - started2 >= timeoutMs) {
       return { ok: false, session, want, status: status2, timedOutAfterMs: timeoutMs };
     }
     await sleep3(pollMs);
@@ -29253,7 +29254,7 @@ async function waitForOutputMatch(target2, pattern, opts = {}) {
   const capture = opts.capture ?? defaultCapture;
   const now = opts.now ?? Date.now;
   const sleep3 = opts.sleep ?? sleepMs2;
-  const started = now();
+  const started2 = now();
   for (; ; ) {
     let text2 = "";
     try {
@@ -29262,7 +29263,7 @@ async function waitForOutputMatch(target2, pattern, opts = {}) {
     }
     const matched = matchOutput(text2, pattern);
     if (matched !== null) return { ok: true, target: target2, pattern, matched };
-    if (now() - started >= timeoutMs) {
+    if (now() - started2 >= timeoutMs) {
       return { ok: false, target: target2, pattern, matched: null, timedOutAfterMs: timeoutMs };
     }
     await sleep3(pollMs);
@@ -47655,7 +47656,7 @@ var init_tmux_server_owners = __esm({
         entry.observation = null;
         entry.probeFailures = 0;
         if (!owner) return;
-        const started = this.#now();
+        const started2 = this.#now();
         let failure4;
         try {
           await owner.dispose(retirement);
@@ -47669,7 +47670,7 @@ var init_tmux_server_owners = __esm({
           trigger,
           ...probe?.failure ? { probe: probe.failure } : {},
           ...probe ? { probeMs: Math.round(probe.ms) } : {},
-          disposeMs: Math.round(this.#now() - started),
+          disposeMs: Math.round(this.#now() - started2),
           ...failure4 === void 0 ? {} : { disposeError: describeError2(failure4) }
         });
         if (failure4 !== void 0) throw failure4;
@@ -48113,11 +48114,11 @@ function createDiagnosedTmuxServerProbe(executable) {
   const executablePath = realpathSync20(executable);
   const env = tmuxClientEnvironment(process.env, executablePath);
   return async (selector) => {
-    const started = performance.now();
+    const started2 = performance.now();
     const failed = (failure4, detail) => ({
       failure: failure4,
       detail,
-      durationMs: Math.round(performance.now() - started)
+      durationMs: Math.round(performance.now() - started2)
     });
     const args = selector.kind === "path" ? ["-S", selector.path] : ["-L", selector.name];
     const read2 = async (selection) => (await exec2(
@@ -48167,7 +48168,7 @@ function createDiagnosedTmuxServerProbe(executable) {
         }
       };
     } catch (error) {
-      return classifyTmuxServerProbeError(error, performance.now() - started);
+      return classifyTmuxServerProbeError(error, performance.now() - started2);
     }
   };
 }
@@ -48258,12 +48259,12 @@ async function startOnce(dir, run2) {
   const lookup2 = resolveProjectConfigContext(dir).then(({ sessionName }) => register(sessionName));
   lookups.add(lookup2);
   const { start: start2, finish } = await lookup2.finally(() => lookups.delete(lookup2));
-  let started = false;
+  let started2 = false;
   try {
     await run2(start2);
-    started = true;
+    started2 = true;
   } finally {
-    finish(started);
+    finish(started2);
   }
 }
 function register(sessionName) {
@@ -48275,9 +48276,9 @@ function register(sessionName) {
   starting.set(sessionName, start2);
   return {
     start: start2,
-    finish: (started) => {
+    finish: (started2) => {
       starting.delete(sessionName);
-      resolveDone(started);
+      resolveDone(started2);
     }
   };
 }
@@ -54421,7 +54422,7 @@ function popTerminalReplicaRowsDigestSuffix(digest3, suffix) {
   return hash.toString(16).padStart(16, "0");
 }
 function hashTerminalReplicaSnapshotProfiled(snapshot2, profile, instrumentation, historyDigest) {
-  const started = readProfileClock(instrumentation);
+  const started2 = readProfileClock(instrumentation);
   const hash = hashStable([
     "terminal-replica-v1",
     snapshot2.cols,
@@ -54433,7 +54434,7 @@ function hashTerminalReplicaSnapshotProfiled(snapshot2, profile, instrumentation
     snapshot2.placements,
     snapshot2.bootstrap
   ]);
-  addProfileDuration(profile, "snapshotHash", started, instrumentation);
+  addProfileDuration(profile, "snapshotHash", started2, instrumentation);
   return hash;
 }
 async function hashTerminalReplicaSnapshotCooperatively(snapshot2, yieldControl) {
@@ -54564,9 +54565,9 @@ function resolveFrameHash(update, options, profile) {
     if (profile) profile.reusedAuthenticatedFrameHash = true;
     return authenticated;
   }
-  const started = readProfileClock(options.instrumentation);
+  const started2 = readProfileClock(options.instrumentation);
   const hash = hashStable(terminalReplicaFrameIdentity(update));
-  addProfileDuration(profile, "updateHash", started, options.instrumentation);
+  addProfileDuration(profile, "updateHash", started2, options.instrumentation);
   return hash;
 }
 function terminalReplicaFrameIdentity(update) {
@@ -54618,13 +54619,13 @@ function isNewerIncarnation(current, candidate) {
   return currentEpoch !== void 0 && candidateEpoch !== void 0 && Number(candidateEpoch) > Number(currentEpoch);
 }
 function hashTerminalReplicaRow(row, profile, instrumentation, encodingCache) {
-  const started = readProfileClock(instrumentation);
+  const started2 = readProfileClock(instrumentation);
   const hash = hashTerminalReplicaRowCached(
     row,
     profile ? () => profile.counts.rowHashMisses += 1 : void 0,
     encodingCache
   );
-  addProfileDuration(profile, "rowHash", started, instrumentation);
+  addProfileDuration(profile, "rowHash", started2, instrumentation);
   return hash;
 }
 function hashTerminalReplicaRows(rows, profile, instrumentation) {
@@ -76500,7 +76501,7 @@ var init_registry2 = __esm({
           generation: this.generation,
           incarnation: null
         }) : null;
-        const started = this.#observability.enabled ? this.#observability.nowMicros() : 0;
+        const started2 = this.#observability.enabled ? this.#observability.nowMicros() : 0;
         const replicaOwner = expectedLifetime ? this.#terminalReplicas.get(semanticPaneId3) : this.#terminalReplicaOwner(semanticPaneId3);
         if (!replicaOwner)
           throw new SessionRuntimeInputLifetimeEndedError("Input target lifetime unavailable");
@@ -76554,7 +76555,7 @@ var init_registry2 = __esm({
           this.#observability.recordSpan(
             "tmux",
             "raw-input-command",
-            started,
+            started2,
             this.#observability.nowMicros(),
             trace
           );
@@ -100889,7 +100890,7 @@ var init_chat_session = __esm({
       async wake() {
         const from = this.resumeFrom;
         this.transcript.setStatus({ phase: "starting" });
-        const started = await this.launch(from).catch(async (error) => {
+        const started2 = await this.launch(from).catch(async (error) => {
           this.agent?.signalGroup("SIGKILL");
           await this.exitHandled;
           const reason3 = error instanceof Error ? error.message : String(error);
@@ -100901,7 +100902,7 @@ var init_chat_session = __esm({
           this.log.writeSnapshot(this.snapshot());
           return { ok: false, reason: reason3 };
         });
-        if (started.ok) {
+        if (started2.ok) {
           this.resumeFrom = null;
           return true;
         }
@@ -101599,8 +101600,8 @@ var init_chat_service = __esm({
           ...this.options.timings && { timings: this.options.timings }
         });
         this.sessions.set(session.chatId, session);
-        const started = await session.start();
-        return started.ok ? { ok: true, session } : { ok: false, reason: started.reason, session };
+        const started2 = await session.start();
+        return started2.ok ? { ok: true, session } : { ok: false, reason: started2.reason, session };
       }
       /**
        * Takes up a chat an earlier daemon on this machine owned, from its log and
@@ -104355,8 +104356,8 @@ var init_plugin_exec = __esm({
         const groups2 = plugin === void 0 ? [...this.#byPlugin.values()] : [this.#byPlugin.get(plugin)];
         let killed = 0;
         for (const running2 of groups2) {
-          for (const [child, started] of running2 ?? []) {
-            if (origin !== void 0 && started !== origin) continue;
+          for (const [child, started2] of running2 ?? []) {
+            if (origin !== void 0 && started2 !== origin) continue;
             killGroup(child);
             killed += 1;
           }
@@ -119536,10 +119537,50 @@ var init_layout = __esm({
   }
 });
 
+// packages/daemon/src/lib/process-identity.ts
+import { execFileSync as execFileSync27 } from "node:child_process";
+function processStart(pid) {
+  try {
+    return execFileSync27("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3e3,
+      env: { LC_ALL: "C" }
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+function processAlive4(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+function processGone(pid, start2) {
+  if (!processAlive4(pid)) return true;
+  const now = processStart(pid);
+  return Boolean(start2 && now && now !== start2);
+}
+var init_process_identity = __esm({
+  "packages/daemon/src/lib/process-identity.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/restore-tmux-read.ts
-function readFrom(server, serverEnded = false) {
+function serverStarted(pid) {
+  if (chosen && pid > 0)
+    started = { socket: chosen.server.select[1], pid, start: processStart(pid) };
+}
+function serverEnded({ server, serverEnded: before }) {
+  return started?.socket === server.select[1] ? processGone(started.pid, started.start) : before;
+}
+function readFrom(server, serverEnded2 = false) {
   const previous = chosen;
-  chosen = { server, serverEnded };
+  chosen = { server, serverEnded: serverEnded2 };
   return () => {
     chosen = previous;
   };
@@ -119557,7 +119598,8 @@ function read(server, args, pinned2 = {}) {
 }
 function readForRestore(args) {
   try {
-    return chosen ? read(chosen.server, args, { beforeNoStart: true, serverEnded: chosen.serverEnded }) : onSurroundingTmux((server) => read(server, args));
+    const now = chosen;
+    return now ? read(now.server, args, { beforeNoStart: true, serverEnded: () => serverEnded(now) }) : onSurroundingTmux((server) => read(server, args));
   } catch (error) {
     if (!(error instanceof TmuxError)) throw error;
     const why = error.code === "TMUX_TIMEOUT" ? `${error.message}. Run this again when tmux answers.` : error.message;
@@ -119569,35 +119611,24 @@ ${why}`, {
     });
   }
 }
-var TMUX_ANSWER_MS, chosen;
+var TMUX_ANSWER_MS, chosen, started;
 var init_restore_tmux_read = __esm({
   "packages/daemon/src/restore-tmux-read.ts"() {
     "use strict";
     init_src();
     init_errors2();
     init_tmux_client_execution();
+    init_process_identity();
     TMUX_ANSWER_MS = 1e4;
     chosen = null;
+    started = null;
   }
 });
 
 // packages/daemon/src/tmux-upgrade/lock.ts
-import { execFileSync as execFileSync27 } from "node:child_process";
 import { createHash as createHash41 } from "node:crypto";
 import { mkdirSync as mkdirSync39, readdirSync as readdirSync17, realpathSync as realpathSync38, rmSync as rmSync9, writeFileSync as writeFileSync32 } from "node:fs";
 import { basename as basename30, dirname as dirname55, join as join76 } from "node:path";
-function processStart(pid) {
-  try {
-    return execFileSync27("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 3e3,
-      env: { LC_ALL: "C" }
-    }).trim();
-  } catch {
-    return "";
-  }
-}
 function ticketRuns(ticket) {
   const pid = Number.parseInt(ticket, 10);
   if (!(pid > 0)) return false;
@@ -119638,6 +119669,7 @@ var ticketName, processTicket;
 var init_lock = __esm({
   "packages/daemon/src/tmux-upgrade/lock.ts"() {
     "use strict";
+    init_process_identity();
     ticketName = (pid, start2) => `${pid}-${start2.replace(/\W+/gu, "_")}`;
     processTicket = (pid) => ticketName(pid, processStart(pid));
   }
@@ -119668,12 +119700,12 @@ function savedSessions(snapshot2) {
   ]);
   return new Map(
     listing.flatMap((line) => {
-      const [id2 = "", started = "", created = "", mark2 = "", name = ""] = line.split("	");
+      const [id2 = "", started2 = "", created = "", mark2 = "", name = ""] = line.split("	");
       if (!saved.has(name)) return [];
       const state = mark2 === `${token2}:done` ? "restored" : mark2.startsWith(`${token2}:`) ? "unfinished" : (
         // On the server the snapshot was taken of. tmux gives whole seconds: when the
         // server started in that very one, it counts as another, which is reported.
-        (Number(started) + 1) * 1e3 <= taken && Number(created) * 1e3 <= taken ? "original" : "other"
+        (Number(started2) + 1) * 1e3 <= taken && Number(created) * 1e3 <= taken ? "original" : "other"
       );
       return [[name, { id: id2, name, mark: mark2, state }]];
     })
@@ -119838,14 +119870,14 @@ var init_restore_marks = __esm({
 
 // packages/daemon/src/restore-server.ts
 import { randomUUID as randomUUID55 } from "node:crypto";
-async function onServer(executable, socket, work, { serverEnded = false } = {}) {
+async function onServer(executable, socket, work, { serverEnded: serverEnded2 = false } = {}) {
   const release = configureTmuxClientResolver((environment2) => ({
     executable,
     environment: withBundledTmuxResources(executable, environment2),
     globalArgs: ["-S", socket]
   }));
   const environment = withBundledTmuxResources(executable, process.env);
-  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] }, serverEnded);
+  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] }, serverEnded2);
   try {
     return await work();
   } finally {
@@ -119864,9 +119896,24 @@ function configFaults(output) {
     return command4 ? [`the hook ${name} runs ${command4}`] : [];
   });
 }
+function startWith(options, commands3, environment = process.env) {
+  const pid = ["start-server", ";", "display-message", "-p", "#{pid}", ";"];
+  const remember2 = (output) => {
+    const [first = "", ...rest] = output.split("\n");
+    serverStarted(Number(first));
+    return rest.join("\n");
+  };
+  try {
+    return remember2(runTmux([...options, ...pid, ...commands3], { env: environment }).toString());
+  } catch (error) {
+    const { stdout } = error.cause ?? {};
+    remember2(String(stdout ?? ""));
+    throw error;
+  }
+}
 function faultsOfNewServer() {
   try {
-    const output = runTmux(["start-server", ";", ...FAULTS_ARGV]).toString();
+    const output = startWith([], FAULTS_ARGV);
     const command4 = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
     const faults = configFaults(output);
     return faults.length || !command4 ? faults : [`its default-command is ${command4}`];
@@ -119895,8 +119942,9 @@ function endHoldSession() {
 function startServer(snapshot2, userConfig) {
   const nonce = randomUUID55();
   try {
-    runTmux([...userConfig ? [] : ["-f", "/dev/null"], ...HOLD], {
-      env: { ...process.env, [STARTED_BY]: nonce }
+    startWith(userConfig ? [] : ["-f", "/dev/null"], HOLD, {
+      ...process.env,
+      [STARTED_BY]: nonce
     });
   } catch (error) {
     if (!sessionNames().includes(HOLD_SESSION)) throw error;
@@ -121040,14 +121088,6 @@ function writeWorkerResult(path, result2) {
   });
   renameSync26(temporary, path);
 }
-function processAlive4(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-}
 function processesOn(client, socket) {
   const listing = execFileSync29("/bin/ps", ["-axww", "-o", "pid=,command="], {
     encoding: "utf8",
@@ -121108,7 +121148,7 @@ async function withScratchServer(client, prefix, work) {
 function createUpgradeIo(options) {
   const socket = targetSocket(options.target);
   let directory2 = null;
-  let started = "";
+  let started2 = "";
   const runDirectory = () => directory2 ??= newUpgradeDirectory();
   const print = (text2) => options.json ? console.error(text2) : console.log(text2);
   return {
@@ -121317,7 +121357,7 @@ The restart continues in the background. Log: ${handle.log}`);
       }
     },
     kill(client, server) {
-      started = processStart(server.pid);
+      started2 = processStart(server.pid);
       let outcome;
       try {
         outcome = killOutcome({ stdout: tmux6(client, server.socketPath, killGuardArgs(server)) });
@@ -121342,9 +121382,7 @@ The restart continues in the background. Log: ${handle.log}`);
     processEnded({ pid }) {
       const deadline = Date.now() + 5e3;
       for (; ; ) {
-        if (!processAlive4(pid)) return true;
-        const now = processStart(pid);
-        if (started && now && now !== started) return true;
+        if (processGone(pid, started2)) return true;
         if (Date.now() > deadline) return false;
         execFileSync29("/bin/sleep", ["0.1"]);
       }
@@ -121384,7 +121422,7 @@ The restart continues in the background. Log: ${handle.log}`);
         }
       );
     },
-    async restore({ client, socket: at, snapshotPath: snapshotPath2, resumeAgents, userConfig, serverEnded }) {
+    async restore({ client, socket: at, snapshotPath: snapshotPath2, resumeAgents, userConfig, serverEnded: serverEnded2 }) {
       const snapshot2 = readSnapshot(snapshotPath2);
       if (!snapshot2) throw new Error(`the snapshot at ${snapshotPath2} can't be read`);
       const restore3 = () => restoreFleet({
@@ -121398,7 +121436,7 @@ The restart continues in the background. Log: ${handle.log}`);
         client,
         at,
         async () => userConfig ? { outcome: await restoreOnServer(snapshot2, restore3, { userConfig }), note: null } : await restoreWithoutConfig(snapshot2, restore3),
-        { serverEnded }
+        { serverEnded: serverEnded2 }
       );
       const { restored, failed, others, problems } = outcome;
       return { restored, failed, others, problems, note };
@@ -121422,6 +121460,7 @@ var init_io = __esm({
     init_tmux_server_features();
     init_restore_shape();
     init_plan();
+    init_process_identity();
     init_lock();
     init_shell_work();
     processTable2 = () => readProcessTable({ timeout: 5e3, maxBuffer: 64 * 1024 * 1024 });
@@ -123184,7 +123223,7 @@ async function stopAndRestore(io, work, snapshot2) {
     };
   }
   const gone = io.serverGone(client, server.socketPath);
-  const serverEnded = gone && io.processEnded(server);
+  const serverEnded2 = gone && io.processEnded(server);
   if (!gone) {
     const now = io.identify(client);
     if (!now || now.pid === server.pid && now.startTime === server.startTime)
@@ -123216,7 +123255,7 @@ async function stopAndRestore(io, work, snapshot2) {
         resumeAgents,
         client: executable,
         userConfig,
-        serverEnded
+        serverEnded: serverEnded2
       });
       const failed = outcome.failed.filter((name) => !again.restored.includes(name));
       outcome = {
@@ -123235,9 +123274,9 @@ async function stopAndRestore(io, work, snapshot2) {
     }
   };
   const nothing = () => names.length > 0 && absent().length === names.length;
-  const started = await rebuild(client, true);
-  if (started && absent().length) await rebuild(client, true);
-  if (!started || nothing()) await rebuild(client, false);
+  const started2 = await rebuild(client, true);
+  if (started2 && absent().length) await rebuild(client, true);
+  if (!started2 || nothing()) await rebuild(client, false);
   let oldTmux = "";
   if (nothing() && server.executable) {
     oldTmux = server.executable;
@@ -126331,7 +126370,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
   if (!isReceiptCoveredStatus(want)) return null;
   const timeoutMs = opts.timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS;
   const now = opts.now ?? Date.now;
-  const started = now();
+  const started2 = now();
   const timedOut = () => ({
     ok: false,
     session,
@@ -126339,7 +126378,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
     status: null,
     timedOutAfterMs: timeoutMs
   });
-  const remaining = () => Math.max(0, timeoutMs - (now() - started));
+  const remaining = () => Math.max(0, timeoutMs - (now() - started2));
   const readInfo = opts.readDaemonInfo ?? readCanonicalDaemonInfo;
   let info;
   try {

@@ -10,6 +10,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -214,6 +215,44 @@ it.skipIf(process.platform !== "darwin")(
       ]);
     } finally {
       other.kill("SIGKILL");
+    }
+  },
+  90_000,
+);
+
+// The user's config ends the server that restore started, and from then on nobody
+// can tell from the sockets who has this one.
+it.skipIf(process.platform !== "darwin")(
+  "knows that the server it started itself has ended",
+  () => {
+    tmux("kill-server");
+    const elsewhere = join(root, "elsewhere");
+    mkdirSync(elsewhere);
+    const listen =
+      "require('net').createServer().listen('s',()=>require('fs').writeFileSync('pid',String(process.pid)))";
+    writeFileSync(
+      join(root, "other.sh"),
+      `cd '${elsewhere}'\n[ -e pid ] && exit\n'${process.execPath}' -e "${listen}" >/dev/null 2>&1 &\n` +
+        "while [ ! -s pid ]; do sleep 0.05; done\n",
+    );
+    writeFileSync(
+      join(root, "home", ".tmux.conf"),
+      `run-shell "/bin/sh '${root}/other.sh'"\nset-hook -g session-created 'kill-server'\n`,
+    );
+    try {
+      const { status, output } = restore("--socket-path", socket);
+      expect([status, output]).toEqual([
+        0,
+        expect.stringContaining("the hook session-created runs kill-server"),
+      ]);
+      expect(tmux("list-sessions", "-F", "#{session_name}").split("\n").sort()).toEqual([
+        "gone",
+        "work",
+      ]);
+      // It was in the way all the time.
+      process.kill(Number(readFileSync(join(elsewhere, "pid"), "utf8")), 0);
+    } finally {
+      process.kill(Number(readFileSync(join(elsewhere, "pid"), "utf8")), "SIGKILL");
     }
   },
   90_000,
