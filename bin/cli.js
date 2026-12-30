@@ -417,7 +417,7 @@ function run(server, args, limitMs, mayStartServer = false) {
       stdio: ["ignore", "pipe", "pipe"],
       maxBuffer: MAX_OUTPUT,
       timeout: limitMs,
-      // A tmux client that gets SIGTERM ends with status 0.
+      // The limit must hold for a client that doesn't react to SIGTERM as well.
       killSignal: "SIGKILL"
     });
   } catch (error) {

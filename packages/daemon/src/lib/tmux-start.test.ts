@@ -114,6 +114,13 @@ describe("a call of the one entry", () => {
     );
   });
 
+  it("ends at its limit when tmux ignores the request to stop", () => {
+    const deaf = standIn("trap '' TERM\nfor i in 1 2 3 4 5 6; do sleep 0.5; done");
+    const begun = Date.now();
+    expect(() => readTmux(deaf, ["list-sessions"], { limitMs: 300 })).toThrow("did not answer");
+    expect(Date.now() - begun).toBeLessThan(2_000);
+  });
+
   it("says that there was too much output, or no tmux", () => {
     const loud = standIn("exec head -c 2000000 /dev/zero");
     expect(() => readTmux(loud, ["list-keys"])).toThrow(
@@ -271,6 +278,18 @@ describe("a refused connection", () => {
       const listed = held(socket.replaceAll("\\", "\\\\"));
       expect(messageOf(answerTo(socket, listed)), name).toContain("kill -USR1 42");
     }
+  });
+
+  it("means no server when a program has another socket that is there", () => {
+    const other = join(folder, "other.sock");
+    writeFileSync(other, "");
+    expect(answerTo(join(folder, "s.sock"), held(other))).toEqual({ answer: "no-server" });
+  });
+
+  it("proves nothing for a path with a control character, which lsof writes as other text", () => {
+    const socket = join(folder, "s\u0001.sock");
+    const listed = held(join(folder, "s^A.sock"));
+    expect(messageOf(answerTo(socket, listed))).toContain("it isn't clear");
   });
 
   it.each([

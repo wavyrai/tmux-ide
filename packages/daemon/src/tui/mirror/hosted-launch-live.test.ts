@@ -273,7 +273,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
   });
 
   it.skipIf(process.platform !== "darwin")(
-    "starts on a socket that a crash left in a folder with an accent and a backslash",
+    "starts on a socket that a crash left in a folder with an accent, beside a server that runs",
     async () => {
       env.TMUX_TMPDIR = join(root, "jos\u00e9 \\x");
       mkdirSync(env.TMUX_TMPDIR);
@@ -285,8 +285,14 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
       const pid = serverPid();
       process.kill(pid, "SIGKILL");
       await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
-      await opensAndLeaves(launch());
-      expect(sessions()).toEqual([APP_HOST_SESSION]);
+      const beside = ["-S", join(env.TMUX_TMPDIR, "beside")];
+      tmux(...beside, "new-session", "-d", "cat");
+      try {
+        await opensAndLeaves(launch());
+        expect(sessions()).toEqual([APP_HOST_SESSION]);
+      } finally {
+        spawnSync("tmux", [...beside, "kill-server"], { env, stdio: "ignore" });
+      }
     },
   );
 
