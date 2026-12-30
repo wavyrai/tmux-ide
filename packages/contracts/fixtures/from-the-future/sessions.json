@@ -1,5 +1,5 @@
 {
-  "about": "Session lists of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is one of today. Every reader must keep the rest of the list on all of them (#1190).",
+  "about": "Session lists of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is one of today. Every reader must keep the rest of the list on all of them (#1190). `messages`: Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197). `values` has every fixed value that the schema allows at a pointer today, and `mayBe` where it takes null or no field.",
   "examples": [
     {
       "adds": "favicon type",
@@ -36,6 +36,230 @@
           }
         ]
       }
+    }
+  ],
+  "messages": [
+    {
+      "name": "version 1",
+      "now": {
+        "version": 1,
+        "server": {
+          "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+          "generation": "12345678-1234-4234-8234-123456789abc"
+        },
+        "sessions": [
+          {
+            "liveSessionId": "live-session.0123456789abcdef0123",
+            "sessionName": "one",
+            "workspaceName": "one",
+            "paneCount": 3
+          }
+        ]
+      },
+      "readers": ["rust", "typescript"],
+      "values": {
+        "/version": [1]
+      },
+      "mayBe": {
+        "/sessions/0/workspaceName": ["null"]
+      },
+      "later": [
+        {
+          "adds": "field of the list",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of a session",
+          "set": {
+            "/sessions/0/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the server",
+          "set": {
+            "/server/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the rule in ARCHITECTURE.md: it says which server this is"
+        },
+        {
+          "adds": "version",
+          "set": {
+            "/version": 4
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the rule in ARCHITECTURE.md: a later version is only for who asks for it"
+        }
+      ]
+    },
+    {
+      "name": "version 2",
+      "now": {
+        "version": 2,
+        "server": {
+          "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+          "generation": "12345678-1234-4234-8234-123456789abc"
+        },
+        "sessions": [
+          {
+            "liveSessionId": "live-session.0123456789abcdef0123",
+            "sessionName": "one",
+            "workspaceName": "one",
+            "paneCount": 3,
+            "windowCount": 2,
+            "lastActivity": 1766916000,
+            "favicon": {
+              "mime": "image/png",
+              "data": "AAAA"
+            }
+          }
+        ]
+      },
+      "readers": ["rust"],
+      "values": {
+        "/version": [2],
+        "/sessions/0/favicon/mime": [
+          "image/png",
+          "image/svg+xml",
+          "image/x-icon",
+          "image/jpeg",
+          "image/webp",
+          "image/gif"
+        ]
+      },
+      "mayBe": {
+        "/sessions/0/workspaceName": ["null"],
+        "/sessions/0/lastActivity": ["null"],
+        "/sessions/0/favicon": ["null"]
+      },
+      "later": [
+        {
+          "adds": "field of the list",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of a session",
+          "set": {
+            "/sessions/0/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the server",
+          "set": {
+            "/server/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust"],
+          "because": "the rule in ARCHITECTURE.md: it says which server this is"
+        },
+        {
+          "adds": "version",
+          "set": {
+            "/version": 4
+          },
+          "refusedBy": ["rust"],
+          "because": "the rule in ARCHITECTURE.md: a later version is only for who asks for it"
+        }
+      ]
+    },
+    {
+      "name": "version 3",
+      "now": {
+        "version": 3,
+        "server": {
+          "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+          "generation": "12345678-1234-4234-8234-123456789abc"
+        },
+        "sessions": [
+          {
+            "liveSessionId": "live-session.0123456789abcdef0123",
+            "sessionName": "one",
+            "workspaceName": "one",
+            "paneCount": 3,
+            "windowCount": 2,
+            "lastActivity": 1766916000,
+            "favicon": {
+              "mime": "image/png",
+              "data": "AAAA"
+            },
+            "largestWindowPaneCount": 2
+          }
+        ]
+      },
+      "readers": ["rust"],
+      "values": {
+        "/version": [3],
+        "/sessions/0/favicon/mime": [
+          "image/png",
+          "image/svg+xml",
+          "image/x-icon",
+          "image/jpeg",
+          "image/webp",
+          "image/gif"
+        ]
+      },
+      "mayBe": {
+        "/sessions/0/workspaceName": ["null"],
+        "/sessions/0/lastActivity": ["null"],
+        "/sessions/0/favicon": ["null"]
+      },
+      "later": [
+        {
+          "adds": "field of the list",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of a session",
+          "set": {
+            "/sessions/0/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the server",
+          "set": {
+            "/server/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust"],
+          "because": "the rule in ARCHITECTURE.md: it says which server this is"
+        },
+        {
+          "adds": "version",
+          "set": {
+            "/version": 4
+          },
+          "refusedBy": ["rust"],
+          "because": "the rule in ARCHITECTURE.md: a later version is only for who asks for it"
+        }
+      ]
     }
   ]
 }

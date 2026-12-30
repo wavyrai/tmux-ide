@@ -2,9 +2,7 @@
 // by the TypeScript reference in packages/core. Run from the repository root:
 //   node --import tsx apps/tmux-gpui/upstream/crates/herdr-client/src/tmux_delivery/tests/generate-scroll-vectors.ts
 // It writes scroll-vectors.json beside this file.
-import { writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { writeExample } from "../../../../../../../../scripts/lib/example-file.mjs";
 import {
   applyTerminalReplicaPatch,
   blankTerminalReplicaSnapshot,
@@ -61,7 +59,7 @@ const vectors = {
     bytes: [...patch({ ...scroll, rows: [...scroll.rows, { index: 3, row: row("GGGG") }] })],
   },
 };
-writeFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), "scroll-vectors.json"),
+writeExample(
+  new URL("scroll-vectors.json", import.meta.url),
   `${JSON.stringify(vectors, null, 2)}\n`,
 );

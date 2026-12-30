@@ -486,3 +486,38 @@ fn the_ssh_post_sends_one_content_type() {
     assert_eq!(posts[0].body, PNG);
     assert_eq!(posts[1].header("content-type"), ["application/json"]);
 }
+/// #1197: the offer from the example the daemon's own tests read too.
+#[test]
+fn a_later_daemon_offers_uploads_as_today() {
+    let offers = ("capabilities", "every offer");
+    crate::from_the_future::check_reader(offers, "uploads", |answer| {
+        let max = offered_max(answer.to_string().as_bytes())?;
+        assert_eq!(answer["capabilities"]["uploads"]["maxBytes"], max);
+        Some(max)
+    });
+}
+/// #1197: the answer to an upload, from the example the daemon's own tests read
+/// too. A later type is refused today, although the file is stored (#1245).
+#[test]
+fn a_later_daemon_stores_an_upload_as_the_example_says() {
+    use crate::from_the_future::{check_reader, with_values};
+    let uploaded = ("actions", "file uploaded");
+    // The bytes that the daemon's own test uploads.
+    let read = |answer: &Value| {
+        let read = validate(answer.to_string().as_bytes(), b"hello from the mac\n")?;
+        let upload = &answer["upload"];
+        assert_eq!(
+            (&upload["id"], &upload["path"]),
+            (&json!(read.id), &json!(read.path))
+        );
+        assert_eq!(
+            (&upload["bytes"], &upload["type"]),
+            (&json!(read.bytes), &json!(read.mime))
+        );
+        Some(read)
+    };
+    check_reader(uploaded, "rust", read);
+    for answer in with_values(uploaded, "/upload/type") {
+        assert!(read(&answer).is_some(), "{answer}");
+    }
+}

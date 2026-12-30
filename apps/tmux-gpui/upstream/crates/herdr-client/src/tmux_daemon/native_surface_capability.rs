@@ -210,4 +210,21 @@ mod tests {
         assert!(!available(b"{}", &record));
         Ok(())
     }
+    /// #1197: the offer from the example the daemon's own tests read too. A
+    /// later field in it turns the offer off today (#1245).
+    #[test]
+    fn a_later_daemon_offers_native_surfaces_as_the_example_says() -> Result<(), serde_json::Error>
+    {
+        let offers = ("capabilities", "every offer");
+        let mut raw = crate::from_the_future::message(offers.0, offers.1)["daemon"].clone();
+        raw["pid"] = json!(123);
+        raw["port"] = json!(1234);
+        raw["bindHostname"] = json!("127.0.0.1");
+        raw["authToken"] = json!("fixture");
+        let record = serde_json::from_value(raw)?;
+        crate::from_the_future::check_reader(offers, "nativeSurfaces", |answer| {
+            available(answer.to_string().as_bytes(), &record).then_some(())
+        });
+        Ok(())
+    }
 }

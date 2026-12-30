@@ -1,5 +1,6 @@
 // Run from the repository root with Node --import tsx. Shared TS/Rust wire oracle.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { writeExample } from "../../../scripts/lib/example-file.mjs";
 import {
   decodeCompactSemanticTerminalUpdate,
   encodeBinarySemanticTerminalUpdate,
@@ -20,4 +21,4 @@ const binary = vectors.map((vector) => {
     representationHash: hashTerminalDeliveryRepresentation(bytes),
   };
 });
-writeFileSync(new URL("binary-vectors.json", directory), JSON.stringify(binary, null, 2) + "\n");
+writeExample(new URL("binary-vectors.json", directory), JSON.stringify(binary, null, 2) + "\n");
