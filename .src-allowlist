@@ -12,4 +12,3 @@
 # repo-root src/ rather than under the daemon package. Tracked for future
 # cleanup once the daemon publishes a bin entry.
 src/cli.test.ts
-src/integration.test.ts

@@ -185,7 +185,7 @@ export const KNOWN_IN_NO_GATE = {
     "about SSH; not yet checked whether it reaches a real server",
   "scripts/tui-testdrive-capture.test.mjs":
     "names tmux or its folder; not yet checked that it keeps to its own server",
-  "src/integration.test.ts": "starts or ends processes; not yet checked on a shared machine",
+  "src/cli.test.ts": "ran in no gate for long, unnoticed; not yet checked that it still passes",
 };
 
 /** Tests that make a folder in /private/tmp. Only macOS has that; /tmp leads to it there. */

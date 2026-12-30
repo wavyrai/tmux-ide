@@ -1,7 +1,8 @@
 // Card #703: daemon requests before Home and while Home sits idle, under the
 // ignored Rust Home test (SMOKE_TEST names another, such as Session → Home;
-// SMOKE_NO_TMUX=1 or =leftover stops the scratch tmux server before the daemon starts). Owned scratch tmux server (-L) and daemon only;
-// never the developer's.
+// SMOKE_NO_TMUX=1 or =leftover stops the scratch tmux server before the daemon
+// starts). Owned scratch tmux server (behind the tests' tmux guard) and daemon
+// only; never the developer's.
 import assert from "node:assert/strict";
 import process from "node:process";
 import console from "node:console";
@@ -19,6 +20,9 @@ assert(
   guiTestBinary && isAbsolute(guiTestBinary),
   "Usage: node --import tsx native-home-requests-smoke.mjs ABS_GUI_TEST_BINARY",
 );
+// The daemon looks for a named socket in the user's own tmux folder, not in the
+// guard's, and with a socket path it doesn't start without a server.
+assert(!process.env.SMOKE_NO_TMUX, "SMOKE_NO_TMUX can't run on a private socket before #1091");
 const fleet = await createScratchFleet({
   sessions: Number(process.env.SMOKE_SESSIONS ?? 3),
   windowsPerSession: 1,
@@ -59,6 +63,7 @@ try {
       env: {
         ...process.env,
         ...fleet.environment,
+        TMUX_IDE_TEST_TMUX_SOCKET: fleet.socketPath,
         TMUX_IDE_TEST_DAEMON_RECORD: join(fleet.daemonInfoDir, "daemon.json"),
       },
       stdio: ["ignore", "pipe", "pipe"],

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { privateTmuxSocket } from "./lib/private-tmux-socket.mjs";
 import { productRigReferenceEnvironment } from "./lib/product-rig-reference-environment.mjs";
 
 import { spawnSync } from "node:child_process";
@@ -42,7 +43,7 @@ if (!existsSync(compiledTui))
   throw new Error("portable startup evidence requires `pnpm build:tui`");
 
 const privateRoot = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "tmi-pe-"));
-const socketPath = join(privateRoot, "tmux.sock");
+const socketPath = privateTmuxSocket(join(privateRoot, "tmux.sock"));
 const runtimeDir = join(privateRoot, "tui");
 const lifecyclePath = join(runtimeDir, "performance.jsonl");
 process.stderr.write(`Portable evidence fixture (retained): ${privateRoot}\n`);
@@ -210,7 +211,8 @@ const memoryWorker = JSON.parse(
     TMUX_IDE_HOME: resolve(root, `.tasks/performance-${process.pid}/home`),
     TMUX_IDE_REGISTRY_DIR: resolve(root, `.tasks/performance-${process.pid}/registry`),
     TMUX_IDE_DAEMON_INFO_DIR: resolve(root, `.tasks/performance-${process.pid}/daemon`),
-    TMUX_IDE_TMUX_SOCKET_NAME: `tmux-ide-performance-${process.pid}`,
+    TMUX_IDE_TMUX_SOCKET_NAME: "",
+    TMUX_IDE_TMUX_SOCKET_PATH: privateTmuxSocket(join(privateRoot, "memory.sock")),
     TMUX_IDE_CLEANUP_TOKEN: `performance:evidence:${process.pid}`,
     TMUX_IDE_REFERENCE_MEMORY_WARMUP: "16",
     TMUX_IDE_REFERENCE_MEMORY_SAMPLES: String(memorySamples),
@@ -226,7 +228,13 @@ const tmuxSupportMatrix = JSON.parse(
 const tmuxSupport = qualifyTmuxCapabilityEvidence(
   {
     version: run("tmux", ["-V"]),
-    commands: run("tmux", ["list-commands"]),
+    commands: run("tmux", [
+      "-S",
+      privateTmuxSocket(join(privateRoot, "list.sock")),
+      "-f",
+      "/dev/null",
+      "list-commands",
+    ]),
     featureProbes: observeTmuxFeatureProbes(tmuxSupportMatrix),
   },
   tmuxSupportMatrix,
@@ -404,10 +412,10 @@ function criticalPathFromLifecycle(path) {
 }
 
 function observeTmuxFeatureProbes(support) {
-  const probeSocket = `tmux-ide-capability-${process.pid}`;
+  const probeSocket = privateTmuxSocket(join(privateRoot, "probe.sock"));
   const session = `capability-${process.pid}`;
   const probeTmux = (args) =>
-    spawnSync("tmux", ["-L", probeSocket, ...args], {
+    spawnSync("tmux", ["-S", probeSocket, ...args], {
       cwd: root,
       encoding: "utf8",
       stdio: "pipe",

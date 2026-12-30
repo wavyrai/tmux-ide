@@ -1,7 +1,8 @@
 // A forced terminal-source restart must be named in both logs (card #700): the
 // app's poll line gives the rejecting check and the daemon's fault reason, and
 // the daemon records the same fault for the same pane.
-// Owned scratch tmux server (-L) and daemon only; never the developer's.
+// Owned scratch tmux server (behind the tests' tmux guard) and daemon only;
+// never the developer's.
 import assert from "node:assert/strict";
 import process from "node:process";
 import console from "node:console";
