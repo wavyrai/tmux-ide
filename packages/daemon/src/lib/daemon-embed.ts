@@ -43,6 +43,7 @@ import {
 import { createNativeTmuxSessionCreator } from "./tmux-server-session-create.ts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
 import { oncePerTurn } from "./once-per-turn.ts";
+import { createSharedRead } from "./shared-read.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
@@ -1361,6 +1362,7 @@ async function startEmbeddedDaemonGeneration(
       join(resolveRuntimeNamespace().claudeDir, "teams"),
     );
     const catalogTmuxRunner = createPinnedWorkspaceTmuxRunner(tmuxAuthority);
+    const catalogTmuxAsyncRunner = createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority);
     const initialTmuxProof = captureTmuxServerProof(catalogTmuxRunner);
     if (initialTmuxProof)
       requireSupportedTmuxVersion(catalogTmuxRunner(["display-message", "-p", "#{version}"]));
@@ -2522,6 +2524,9 @@ async function startEmbeddedDaemonGeneration(
             ? defaultFleetScope
             : null,
       });
+      const catalogLiveSessions = createSharedRead(() =>
+        readLiveSessionSummariesOf((args) => catalogTmuxAsyncRunner(args), serverPresence.absent),
+      );
       startedServer = await startHttpServer({
         serverOwners,
         pluginBackend: pluginSupervisor,
@@ -2558,8 +2563,7 @@ async function startEmbeddedDaemonGeneration(
         getTerminalAttachmentRuntime,
         peekTerminalAttachmentRuntime,
         paneStreamRuntime,
-        catalogLiveSessions: () =>
-          readLiveSessionSummariesOf(catalogTmuxRunner, serverPresence.absent),
+        catalogLiveSessions,
         catalogFleet: async () => {
           const endpoint = (sessionName: string, pane: FleetSessionFacts["panes"][number]) =>
             pane.semanticPaneId

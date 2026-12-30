@@ -162,12 +162,12 @@ export function readLiveSessionSummaries(
  * socket of one that is gone.
  */
 export async function readLiveSessionSummariesOf(
-  runTmux: TmuxRunner,
+  runTmux: (args: string[]) => Promise<string>,
   serverAbsent: (error: unknown) => Promise<boolean>,
 ): Promise<LiveSessionSummary[] | null> {
   let raw: string;
   try {
-    raw = runTmux(LIVE_SESSIONS_ARGS);
+    raw = await runTmux(LIVE_SESSIONS_ARGS);
   } catch (error) {
     return serverNotRunning(error) && (await serverAbsent(error)) ? [] : null;
   }
