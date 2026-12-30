@@ -42,7 +42,7 @@ import {
 } from "./owner-interaction-observation.ts";
 import { createNativeTmuxSessionCreator } from "./tmux-server-session-create.ts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
-import { oncePerTurn } from "./once-per-turn.ts";
+import { createTmuxSocketPath } from "./tmux-socket-path.ts";
 import { createSharedRead } from "./shared-read.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
@@ -1919,9 +1919,7 @@ async function startEmbeddedDaemonGeneration(
           createOwnedViewerAdapter: () => ownedViewerFactory?.(),
           nativeServerIdentity: initialNativeServerIdentity,
           executable: tmuxAuthority.executablePath,
-          resolveSocketPath: oncePerTurn(() =>
-            nativeGenerationTmuxRunner(["display-message", "-p", "#{socket_path}"]),
-          ),
+          resolveSocketPath: createTmuxSocketPath(tmuxAuthority),
           internalReadHookEmission: (runtimePaneId, marker) =>
             externalInteractionObserver.internalReadHookEmission(runtimePaneId, marker),
           ...(selector.kind === "path" ? { socketPath: selector.path } : {}),

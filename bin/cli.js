@@ -46066,23 +46066,25 @@ var init_tmux_session_mutation_fence = __esm({
   }
 });
 
-// packages/daemon/src/lib/once-per-turn.ts
-function oncePerTurn(read) {
-  let held = null;
+// packages/daemon/src/lib/tmux-socket-path.ts
+function createTmuxSocketPath(authority2) {
+  if (authority2.socketSelector.kind === "path") {
+    const socket = captureUnixSocketIdentity(authority2.socketSelector.path);
+    return () => revalidateUnixSocketIdentity(socket);
+  }
+  const fence = createNamedSocketFence(authority2, authority2.executablePath, {
+    TERM: "xterm-256color"
+  });
   return () => {
-    if (held) return held.value;
-    held = { value: read() };
-    queueMicrotask(
-      () => process.nextTick(() => {
-        held = null;
-      })
-    );
-    return held.value;
+    const [option, socket] = fence.resolve();
+    return option === "-S" ? socket : "";
   };
 }
-var init_once_per_turn = __esm({
-  "packages/daemon/src/lib/once-per-turn.ts"() {
+var init_tmux_socket_path = __esm({
+  "packages/daemon/src/lib/tmux-socket-path.ts"() {
     "use strict";
+    init_tmux_named_socket_fence();
+    init_unix_socket_authority();
   }
 });
 
@@ -89549,9 +89551,7 @@ async function createNativeTmuxServerOwner(options) {
       }),
       executable: authority2.executablePath,
       socketPath,
-      resolveSocketPath: oncePerTurn(
-        () => generationRun(["display-message", "-p", "#{socket_path}"])
-      ),
+      resolveSocketPath: createTmuxSocketPath(authority2),
       nativeServerIdentity,
       internalReadHookEmission: (pane, marker) => observer.internalReadHookEmission(pane, marker)
     }
@@ -89904,7 +89904,7 @@ var init_tmux_server_owner = __esm({
     init_pane_source_credentials();
     init_tmux_server_session_create();
     init_tmux_session_mutation_fence();
-    init_once_per_turn();
+    init_tmux_socket_path();
     init_tmux_server_session_open();
     init_tmux_server_agent_admission();
     init_tmux_pane_editor_context();
@@ -115688,9 +115688,7 @@ async function startEmbeddedDaemonGeneration(opts) {
           createOwnedViewerAdapter: () => ownedViewerFactory?.(),
           nativeServerIdentity: initialNativeServerIdentity,
           executable: tmuxAuthority.executablePath,
-          resolveSocketPath: oncePerTurn(
-            () => nativeGenerationTmuxRunner(["display-message", "-p", "#{socket_path}"])
-          ),
+          resolveSocketPath: createTmuxSocketPath(tmuxAuthority),
           internalReadHookEmission: (runtimePaneId, marker) => externalInteractionObserver.internalReadHookEmission(runtimePaneId, marker),
           ...selector.kind === "path" ? { socketPath: selector.path } : {},
           ...selector.kind === "name" && selector.name !== "default" ? { socketName: selector.name } : {}
@@ -116739,7 +116737,7 @@ var init_daemon_embed = __esm({
     init_owner_interaction_observation();
     init_tmux_server_session_create();
     init_tmux_session_mutation_fence();
-    init_once_per_turn();
+    init_tmux_socket_path();
     init_shared_read();
     init_tmux_server_session_open();
     init_tmux_server_agent_admission();

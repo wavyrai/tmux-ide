@@ -16,6 +16,7 @@ App and CLI:
 Daemon:
 
 - While tmux is paused or very busy, a request for the list of workspaces no longer makes the daemon stand still for everybody (#1238). Until now one such request held up all connected apps for up to 5 seconds, and two at once for 10. The request itself still waits for tmux, and then says that tmux can't be asked.
+- Opening a terminal while tmux is paused or very busy no longer makes the daemon stand still for everybody either (#1238). The terminal itself still waits for tmux.
 - A WebSocket connection that is refused before it opens, or on `/ws/events` for a missing login, now ends within about a second, also when the client never closes its side (#1231). Until now such a client could keep most of these open without a login. A terminal connection whose ticket is refused after it opened still ends after about 30 seconds.
 
 ## 2.9.38
