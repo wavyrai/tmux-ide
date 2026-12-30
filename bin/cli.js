@@ -331,7 +331,6 @@ function* lookForHolder(path, probe) {
   if (CONTROL.test(path)) return UNREADABLE;
   return yield* holderIn(probe, path, (name) => {
     const other = fileAt(name);
-    if (!other && sameEnd(name, path)) return "gone";
     return other?.ino === socket.ino && other.dev === socket.dev;
   });
 }
@@ -374,13 +373,10 @@ function* holderIn(probe, path, isSame) {
       if (name === null) {
         doubt ??= `process ${pid} (${program}) has a socket with an unreadable name, ${text2}`;
       } else if (isAbsolute(name)) {
-        const same8 = isSame(name);
-        if (same8 === true) return { pid, program };
-        if (same8 === "gone" && /tmux/iu.test(program))
-          doubt ??= `process ${pid} (${program}) has the socket ${name}, and that file is gone`;
-      } else if (sameEnd(name, path)) {
+        if (isSame(name)) return { pid, program };
+      } else if (basename(name).normalize() === basename(path).normalize()) {
         const folder = yield* value(probe.folderOf(pid));
-        if (folder !== null && isSame(join(folder, name)) === true) return { pid, program };
+        if (folder !== null && isSame(join(folder, name))) return { pid, program };
         if (folder === null || /tmux/iu.test(program))
           doubt ??= `process ${pid} (${program}) has a socket called ${name}, and nobody can say in which folder`;
       }
@@ -436,7 +432,7 @@ function refusalMessage(path, holder) {
     "Then run this command again."
   ].join("\n");
 }
-var LSOF_LIMIT_MS, LSOF, lsofOptions, lsof, lsofAsync, socketsArgs, folderArgs, folderIn, systemRefusalProbe, asyncRefusalProbe, fileAt, CONTROL, UNREADABLE, socketHolder, sameEnd, inRealFolder, CODES, quoted, LIST_TMUX, WHICH_SERVER;
+var LSOF_LIMIT_MS, LSOF, lsofOptions, lsof, lsofAsync, socketsArgs, folderArgs, folderIn, systemRefusalProbe, asyncRefusalProbe, fileAt, CONTROL, UNREADABLE, socketHolder, inRealFolder, CODES, quoted, LIST_TMUX, WHICH_SERVER;
 var init_refused_socket = __esm({
   "packages/tmux-bridge/src/refused-socket.ts"() {
     "use strict";
@@ -502,7 +498,6 @@ var init_refused_socket = __esm({
     CONTROL = new RegExp("\\p{Cc}", "u");
     UNREADABLE = { unclear: "its path has a control character" };
     socketHolder = (path, probe) => inTurn(lookForHolder(path, probe));
-    sameEnd = (name, path) => basename(name).normalize() === basename(path).normalize();
     inRealFolder = (path) => {
       try {
         return join(realpathSync(dirname(path)), basename(path));
