@@ -46153,7 +46153,9 @@ var init_fleet_lifecycle_authority = __esm({
         for (const line of listing.split("\n")) {
           const [pid, id2, at, createdBy, ...name] = line.split("	");
           const liveSessionId = liveSessionIdOf([pid, id2, at]);
-          if (id2 && liveSessionId && createdBy?.startsWith(`${operationId}/`))
+          if (!id2 || !liveSessionId || !createdBy?.startsWith(`${operationId}/`)) continue;
+          const own2 = run2(["-u", "show-environment", "-t", exactId(id2)]).split("\n");
+          if (own2.includes(`${CREATED_BY}=${createdBy}`))
             return { id: id2, liveSessionId, createdBy, sessionName: name.join("	") };
         }
         return null;
