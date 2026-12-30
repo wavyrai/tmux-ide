@@ -143,7 +143,8 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     terminal?.kill("SIGKILL");
     terminal = null;
     await new Promise((resolve) => daemon.close(resolve));
-    rmSync(root, { recursive: true, force: true });
+    // The shells of an ended server can still write there.
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
 
   const launch = (...command: string[]) => launchIn(repository, ...command);
