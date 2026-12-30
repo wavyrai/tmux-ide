@@ -36,6 +36,8 @@ function rig(answer: (args: readonly string[]) => string | null = () => null) {
   const workspaces: Workspace[] = [];
   const calls: string[][] = [];
   const liveSessions = new Set<string>();
+  const saved: string[] = [];
+  let newest = "";
   const authority = new FleetLifecycleAuthority({
     daemonInstanceId: GENERATION,
     productVersion: "2.8.0",
@@ -61,6 +63,10 @@ function rig(answer: (args: readonly string[]) => string | null = () => null) {
         workspaces[at] = { ...workspaces[at]!, sessionName };
         return workspaces[at];
       },
+      persist: (name) => {
+        saved.push(name);
+        return workspaces.find((workspace) => workspace.name === name)!;
+      },
     },
     // This is the daemon-generation-pinned runner seam. No default-socket
     // executable exists in this test, so any ambient `tmux` call would fail.
@@ -71,9 +77,10 @@ function rig(answer: (args: readonly string[]) => string | null = () => null) {
       if (args[0] === "new-session") {
         const sessionFlag = args.indexOf("-s");
         const sessionName = sessionFlag < 0 ? undefined : args[sessionFlag + 1];
-        if (sessionName) liveSessions.add(sessionName);
+        if (sessionName) liveSessions.add((newest = sessionName));
         return "900\t$42\t1234567890\n";
       }
+      if (args[1] === "display-message") return `${newest}\n`;
       if (args[0] === "has-session") {
         const target = args[2]?.replace(/^=(.*):$/u, "$1");
         if (!target || !liveSessions.has(target)) throw new Error("session absent");
@@ -81,7 +88,7 @@ function rig(answer: (args: readonly string[]) => string | null = () => null) {
       return "";
     },
   });
-  return { authority, calls, workspaces, liveSessions };
+  return { authority, calls, workspaces, liveSessions, saved };
 }
 
 describe("FleetLifecycleAuthority", () => {
@@ -116,6 +123,8 @@ describe("FleetLifecycleAuthority", () => {
       "COLORTERM=truecolor",
       "-e",
       "COLORFGBG=15;0",
+      "-e",
+      `TMUX_IDE_SESSION_REQUEST=${OPERATION}/${result.workspaceName}`,
       "-s",
       result.workspaceName,
       "-n",
@@ -123,20 +132,8 @@ describe("FleetLifecycleAuthority", () => {
       "-c",
       canonicalCwd,
       "exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' \"${SHELL:-/bin/sh}\" -l",
-      ";",
-      "set-option",
-      "-t",
-      `=${result.workspaceName}:`,
-      "@tmux_ide_session_create_operation",
-      `${OPERATION}/${result.workspaceName}`,
     ]);
-    expect(calls).toContainEqual([
-      "set-environment",
-      "-r",
-      "-t",
-      `=${result.workspaceName}:`,
-      "NO_COLOR",
-    ]);
+    expect(calls).toContainEqual(["set-environment", "-r", "-t", "$42:", "NO_COLOR"]);
     expect(calls).toContainEqual(startUpdaterArgv());
   });
 
@@ -191,7 +188,45 @@ describe("FleetLifecycleAuthority", () => {
       expect(workspaces).toEqual([
         expect.objectContaining({ name: first.workspaceName, sessionName: "my build" }),
       ]);
-      expect(calls).toContainEqual(["set-environment", "-t", "=my build:", "TMUX_IDE", "1"]);
+      expect(calls).toContainEqual(["set-environment", "-t", "$42:", "TMUX_IDE", "1"]);
+    });
+
+    it("gives it by the workspace that the daemon found meanwhile, and saves that", async () => {
+      const cwd = root();
+      const before = rig();
+      const first = await before.authority.createSession(OPERATION, GENERATION, { ...input, cwd });
+      const { authority, workspaces, saved } = restarted(() =>
+        row(`${OPERATION}/${first.workspaceName}`),
+      );
+      const found = { ...before.workspaces[0]!, name: "my build", sessionName: "my build" };
+      workspaces.push(found);
+      const again = await authority.createSession(OPERATION, GENERATION, { ...input, cwd });
+      expect(again.workspaceName).toBe("my build");
+      expect(workspaces).toEqual([found]);
+      expect(saved).toEqual(["my build"]);
+    });
+
+    it("takes no session of another request, also when the ids start the same", async () => {
+      const cwd = root();
+      const other = `${OPERATION.slice(0, -1)}0`;
+      const { authority, made } = restarted(() => row(`${other}/review-team`));
+      const again = await authority.createSession(OPERATION, GENERATION, { ...input, cwd });
+      expect(again.outcome).toBe("created");
+      expect(made()).toBe(1);
+    });
+
+    it("remembers what it gave, and says the live id only when asked", async () => {
+      const cwd = root();
+      const asked = { displayName: input.displayName, cwd };
+      const { workspaceName } = await rig().authority.createSession(OPERATION, GENERATION, asked);
+      let listing = row(`${OPERATION}/${workspaceName}`);
+      const { authority, made } = restarted(() => listing);
+      const again = await authority.createSession(OPERATION, GENERATION, asked);
+      expect(again).not.toHaveProperty("liveSessionId");
+      // The session has ended: the same request still makes no other one.
+      listing = "";
+      expect(await authority.createSession(OPERATION, GENERATION, asked)).toEqual(again);
+      expect(made()).toBe(0);
     });
 
     it("refuses its id for another session", async () => {
@@ -229,6 +264,38 @@ describe("FleetLifecycleAuthority", () => {
       ).rejects.toThrow("tmux command failed");
       expect([made(), killed()]).toEqual([0, false]);
     });
+  });
+
+  it("follows a new session that a hook gave another name (#1256)", async () => {
+    const cwd = root();
+    const input = { displayName: "Review Team", cwd };
+    const { authority, calls, workspaces } = rig((args) =>
+      args[1] === "display-message" ? "hooked\n" : null,
+    );
+    const made = await authority.createSession(OPERATION, GENERATION, input);
+    expect(made).toMatchObject({
+      outcome: "created",
+      fleetSessionId: fleetSessionIdForName("hooked"),
+    });
+    expect(workspaces).toEqual([
+      expect.objectContaining({ name: made.workspaceName, sessionName: "hooked" }),
+    ]);
+    const [create, ...rest] = calls.filter(([, command]) => command !== "list-sessions");
+    expect(create).toContain(`TMUX_IDE_SESSION_REQUEST=${OPERATION}/${made.workspaceName}`);
+    // By its id from here on, whatever its name is.
+    expect(rest.filter((args) => args.includes("-t") && !args.includes("$42:"))).toEqual([]);
+  });
+
+  it("closes a new session that it can't finish, under any name", async () => {
+    const { authority, calls, workspaces } = rig((args) => {
+      if (args[1] === "display-message") throw new Error("tmux command failed");
+      return null;
+    });
+    await expect(
+      authority.createSession(OPERATION, GENERATION, { displayName: "Review", cwd: root() }),
+    ).rejects.toThrow("tmux command failed");
+    expect(calls.at(-1)).toEqual(["kill-session", "-t", "$42:"]);
+    expect(workspaces).toEqual([]);
   });
 
   it("adopts a proven live registry route and recreates the same route when tmux is gone", async () => {

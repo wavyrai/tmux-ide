@@ -82,6 +82,7 @@ describe
       }
     });
     afterEach(async () => {
+      tmux("set-hook", "-gu", "after-new-session");
       await stop();
       for (const name of names()) tmux("kill-session", "-t", `=${name}`);
       rmSync(registry, { recursive: true, force: true });
@@ -113,5 +114,47 @@ describe
       const again = await create(operationId, "calm-falcon");
       expect(names()).toEqual([renamed ? "my build" : first.workspaceName]);
       expect(again.liveSessionId).toBe(first.liveSessionId);
+    });
+
+    /** A person's own tmux hook (#1256). */
+    const hook = (command: string) => tmux("set-hook", "-g", "after-new-session", command);
+
+    it("follows a hook that gives new sessions another name", async () => {
+      hook("rename-session hooked");
+      await start();
+      const operationId = randomUUID();
+      const first = await create(operationId, "calm-falcon");
+      expect(first.outcome).toBe("created");
+      await stop();
+      await start();
+      const again = await create(operationId, "calm-falcon");
+      expect(again).toMatchObject({
+        outcome: "replayed",
+        workspaceName: first.workspaceName,
+        liveSessionId: first.liveSessionId,
+      });
+      expect(names()).toEqual(["hooked"]);
+    });
+
+    it.each([
+      ["with its name", false, false],
+      ["renamed", true, false],
+      ["renamed, on a daemon that restarted", true, true],
+    ])("gives the session of a create that a hook held up, %s", async (_, renamed, restarted) => {
+      hook("run-shell 'sleep 12'");
+      await start();
+      const operationId = randomUUID();
+      expect(await create(operationId, "calm-falcon")).toEqual({
+        error: { code: "server-unavailable" },
+      });
+      const [name] = names();
+      if (renamed) tmux("rename-session", "-t", `=${name}`, "my build");
+      if (restarted) {
+        await stop();
+        await start();
+      }
+      const again = await create(operationId, "calm-falcon");
+      expect(again.outcome).toBe("replayed");
+      expect(names()).toEqual([renamed ? "my build" : name]);
     });
   });
