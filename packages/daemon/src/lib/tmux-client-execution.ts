@@ -2,12 +2,14 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
-import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
+import { askTmux, quoted, TmuxError, type TmuxServer } from "@tmux-ide/tmux-bridge";
+import { plainTmuxTarget, resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import {
   resolveBundledTmux,
   bundledTmuxResourceEnvironment,
   withBundledTmuxResources,
 } from "./bundled-tmux.ts";
+import { requireSupportedTmuxVersion } from "./tmux-version.ts";
 
 export function resolveTmuxExecutable(): string {
   if (resolveRuntimeNamespace().development) return resolveBundledTmux()!;
@@ -106,11 +108,24 @@ export function serverAnswers(socket: string, probe: string): boolean {
   return true;
 }
 
+/** The tmux that comes with this tmux-ide. */
+const ownTmux = (environment: NodeJS.ProcessEnv): string | null =>
+  resolveBundledTmux([
+    ...(environment.TMUX_IDE_CLI ? [environment.TMUX_IDE_CLI] : []),
+    fileURLToPath(import.meta.url),
+  ]);
+
 export interface OrdinaryTmuxClientOptions {
   /** Whether a server answers on this socket. Defaults to {@link serverAnswers}. */
   readonly serverRunning?: (socket: string) => boolean;
   /** The validated bundled executable, or null. */
   readonly bundled?: () => string | null;
+  /**
+   * The client goes to a server that runs, or first asks whether one does. The
+   * tmux on the PATH then does, as it is: choosing one that may start a server
+   * checks every file of the bundled tmux, which takes about 120 ms.
+   */
+  readonly startsNoServer?: boolean;
 }
 
 /**
@@ -127,15 +142,9 @@ export function resolveOrdinaryTmuxClient(
   executable: string;
   environment: NodeJS.ProcessEnv;
 } {
-  const bundled =
-    options.bundled ??
-    (() =>
-      resolveBundledTmux([
-        ...(environment.TMUX_IDE_CLI ? [environment.TMUX_IDE_CLI] : []),
-        fileURLToPath(import.meta.url),
-      ]));
+  const bundled = options.bundled ?? (() => ownTmux(environment));
   const configured = environment.TMUX_IDE_TMUX_BIN;
-  if (!configured) {
+  if (!configured && !options.startsNoServer) {
     const socket = ordinaryTargetSocket(environment);
     if (socket !== null) {
       let starter: string | null = null;
@@ -179,7 +188,99 @@ export function resolveOrdinaryTmuxClient(
       /* Try the next ordinary PATH candidate. */
     }
   }
+  if (executable && options.startsNoServer) return { executable, environment };
   if (!executable && !configured) executable = bundled() ?? undefined;
   if (!executable) throw new Error("tmux_executable_unavailable");
   return { executable, environment: withBundledTmuxResources(executable, environment) };
+}
+
+/**
+ * The tmux server around a command or a panel, for the one entry that starts
+ * tmux (#1198). A development instance has its own socket. Otherwise it is the
+ * server that tmux picks itself: the one of $TMUX, else the default one.
+ *
+ * Not for the daemon: that has its own server, and may never pick one here.
+ * And not to start a server with; see {@link tmuxServerToStart}.
+ */
+export const surroundingTmuxServer = (): TmuxServer => serverAround({ startsNoServer: true });
+
+/** The same server, once it is known not to run: with the tmux that may start it. */
+export const tmuxServerToStart = (): TmuxServer => serverAround({});
+
+/**
+ * Run a command on the server around it. When the tmux on the PATH is too old,
+ * it runs again with ours. That is safe: the old one refused the first call.
+ * `toStart` gives the server with the tmux that may start it.
+ */
+export function onSurroundingTmux<T>(run: (server: TmuxServer, toStart: () => TmuxServer) => T): T {
+  const server = surroundingTmuxServer();
+  try {
+    return run(server, tmuxServerToStart);
+  } catch (error) {
+    if (!(error instanceof TmuxError) || error.code !== "TMUX_TOO_OLD") throw error;
+    const own = withOwnTmux(server, error);
+    return run(own, () => own);
+  }
+}
+
+/** The same server through our own tmux, unless that server is too old itself. */
+function withOwnTmux(server: TmuxServer, tooOld: TmuxError): TmuxServer {
+  // A tmux that a person chose is never replaced.
+  if (server.environment.TMUX_IDE_TMUX_BIN) throw tooOld;
+  let executable: string | null = null;
+  try {
+    executable = ownTmux(server.environment);
+  } catch {
+    // An invalid bundle is no help here.
+  }
+  if (!executable) throw tooOld;
+  const environment = withBundledTmuxResources(executable, server.environment);
+  const own = { ...server, executable, environment };
+  const running = askTmux(own, ["display-message", "-p", "#{version}"]);
+  if (running.answer === "unknown") throw running.error;
+  if (running.answer !== "output") return own;
+  const version = running.output.trim();
+  try {
+    requireSupportedTmuxVersion(version);
+  } catch {
+    const end = [quoted(server.executable), server.select[0], quoted(server.select[1])].join(" ");
+    throw new TmuxError(
+      [
+        `The tmux server that runs is version ${version || "unknown"}, and tmux-ide needs 3.7 or newer.`,
+        `The tmux on your PATH is too old as well: ${server.executable}`,
+        "  End the server when you're done with its sessions, because this closes them:",
+        `    ${end} kill-server`,
+        "Then run this command again. It starts the tmux that comes with tmux-ide.",
+      ].join("\n"),
+      "TMUX_TOO_OLD",
+      { cause: tooOld },
+    );
+  }
+  return own;
+}
+
+function serverAround(options: OrdinaryTmuxClientOptions): TmuxServer {
+  if (plainTmuxTarget() !== null)
+    throw new Error("The daemon uses its own tmux server, not the one around it");
+  const environment = process.env;
+  const { development, tmuxSocket } = resolveRuntimeNamespace();
+  if (development) {
+    if (tmuxSocket.kind !== "path") throw new Error("Missing development tmux socket");
+    const executable = resolveTmuxExecutable();
+    return { executable, environment, select: ["-S", tmuxSocket.path] };
+  }
+  // As tmux reads it: up to the first comma.
+  const socket = environment.TMUX?.split(",", 1)[0];
+  try {
+    return {
+      ...resolveOrdinaryTmuxClient(environment, undefined, options),
+      select: socket ? ["-S", socket] : ["-L", "default"],
+    };
+  } catch (error) {
+    throw new TmuxError(
+      "No tmux was found. Install tmux, or set TMUX_IDE_TMUX_BIN to its full path.",
+      "TMUX_NOT_FOUND",
+      { cause: error },
+    );
+  }
 }

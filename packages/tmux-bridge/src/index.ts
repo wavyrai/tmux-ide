@@ -13,6 +13,15 @@ export {
   _getSpawner,
 } from "./runner.ts";
 export {
+  askTmux,
+  changeTmux,
+  openTmux,
+  readTmux,
+  type TmuxAnswer,
+  type TmuxServer,
+} from "./start.ts";
+export { quoted, type RefusalProbe } from "./refused-socket.ts";
+export {
   attachSession,
   createDetachedSession,
   getSessionCwd,

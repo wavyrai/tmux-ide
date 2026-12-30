@@ -17,6 +17,9 @@ import { processStarts, startListProblems } from "../../test-support/process-sta
 const REPO = fileURLToPath(new URL("../../../../", import.meta.url));
 const LIST = fileURLToPath(new URL("./tmux-starts.txt", import.meta.url));
 
+/** The one entry. In the end it is the only file that starts tmux. */
+const ENTRY = "packages/tmux-bridge/src/start.ts";
+
 /**
  * Starts whose text doesn't name the program, and that never run tmux. An entry
  * stands for one start and says what it runs. If one can run tmux, it belongs in
@@ -141,9 +144,11 @@ function productFiles(): string[] {
 describe("programs that the product starts", () => {
   // It reads every file, and a busy CI machine can take several times longer.
   it("start tmux only where the list says so", { timeout: 60_000 }, () => {
-    const starts = productFiles().flatMap((file) =>
-      processStarts(file, readFileSync(join(REPO, file), "utf8")),
-    );
+    const files = productFiles();
+    expect(files).toContain(ENTRY);
+    const starts = files
+      .filter((file) => file !== ENTRY)
+      .flatMap((file) => processStarts(file, readFileSync(join(REPO, file), "utf8")));
     const others = OTHER_PROGRAMS.map(([line]) => line);
     const isOther = ({ line, program }: (typeof starts)[number]) =>
       program === "open" && others.includes(line);
@@ -153,8 +158,8 @@ describe("programs that the product starts", () => {
       ...startListProblems(
         readFileSync(LIST, "utf8").split("\n").filter(Boolean),
         lines(false),
-        "If this starts tmux, use a function that is there already, such as runTmux with the server's " +
-          "runner. If it never does, add it to OTHER_PROGRAMS with what it starts. Only a moved or " +
+        `If this starts tmux, use a function of ${ENTRY}, such as readTmux. ` +
+          "If it never does, add it to OTHER_PROGRAMS with what it starts. Only a moved or " +
           "renamed function may change its line in the list.",
       ),
       ...startListProblems(
