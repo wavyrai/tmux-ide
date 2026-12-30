@@ -81,11 +81,12 @@ describe.skipIf(!real).sequential("a tmux that gives no answer", () => {
   });
 
   it("ends `unadopt` at the first call that takes too long", () => {
-    standIn(`case " $* " in *" set-option "*) exec sleep 30;; esac`);
+    tmux("split-window", "-t", "=work:", "cat");
+    // The chip of each pane. `unadopt` ignores that one fails, and still makes no other call.
+    standIn(`case " $* " in *" -upq "*) exec sleep 30;; esac`);
     expect(() => unadoptSession("work")).toThrow("tmux did not answer within 10 s");
-    // `unadopt` ignores the failure of most calls, and still makes no other one.
-    const changes = calls().filter((line) => !line.includes("list-sessions"));
-    expect(changes.findIndex((line) => line.startsWith("set-option"))).toBe(changes.length - 1);
+    const made = calls().filter((line) => !line.includes("list-sessions"));
+    expect(made.findIndex((line) => line.includes(" -upq "))).toBe(made.length - 1);
   });
 
   it.skipIf(isRoot)("explains an agent only when tmux says whether the pane is there", () => {
