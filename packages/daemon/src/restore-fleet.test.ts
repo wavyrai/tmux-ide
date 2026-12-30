@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { watchForAppArgv } from "./lib/chrome-updater-owner.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
@@ -16,21 +16,34 @@ let liveSessions = "";
 /** What `savedSessions` lists: id, server start, creation time, mark and name. */
 let savedListing = "";
 
-vi.mock("@tmux-ide/tmux-bridge", async (original) => ({
-  ...(await original<typeof import("@tmux-ide/tmux-bridge")>()),
-  runTmux: (args: string[]) => {
-    calls.push(args);
-    if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
-    if (args.includes("#{session_id} #{session_name}")) return liveSessions;
-    if (args.some((arg) => arg.includes("#{session_created}"))) return savedListing;
-    if (args.includes("#{session_id}\t#{start_time}\t#{session_name}"))
-      return savedListing.replace(/^(\S+)\t(\S+)\t.*\t(.+)$/gmu, "$1\t$2\t$3");
-    if (args[0] === "list-sessions") return "";
-    if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
-    if (args[0] === "display-message") return "%1";
-    return "";
-  },
-}));
+const fake = vi.hoisted(() => ({ runTmux: (_args: string[]): string => "" }));
+vi.mock("@tmux-ide/tmux-bridge", async (original) => {
+  const bridge = await original<typeof import("@tmux-ide/tmux-bridge")>();
+  return {
+    ...bridge,
+    runTmux: (args: string[]) => fake.runTmux(args),
+    askTmux: (_server: unknown, args: string[]) => {
+      try {
+        return { answer: "output", output: fake.runTmux(args) };
+      } catch (error) {
+        const failure = new bridge.TmuxError((error as Error).message, "TMUX_ERROR");
+        return { answer: "unknown", error: failure };
+      }
+    },
+  };
+});
+fake.runTmux = (args) => {
+  calls.push(args);
+  if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
+  if (args.includes("#{session_id} #{session_name}")) return liveSessions;
+  if (args.some((arg) => arg.includes("#{session_created}"))) return savedListing;
+  if (args.includes("#{session_id}\t#{start_time}\t#{session_name}"))
+    return savedListing.replace(/^(\S+)\t(\S+)\t.*\t(.+)$/gmu, "$1\t$2\t$3");
+  if (args[0] === "list-sessions") return "";
+  if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
+  if (args[0] === "display-message") return "%1";
+  return "";
+};
 vi.mock("./lib/project-registry.ts", () => ({
   listProjects: () => [{ name: "api", dir: "/work/api", configKind: "workspace" }],
 }));
@@ -93,6 +106,8 @@ const fleet = (): FleetSnapshot => ({
 let dir = "";
 let file = "";
 beforeEach(() => {
+  // Never run: the bridge is a fake.
+  vi.stubEnv("TMUX_IDE_TMUX_BIN", "/bin/sh");
   calls.length = 0;
   launched.length = 0;
   adopted.length = 0;
@@ -104,7 +119,10 @@ beforeEach(() => {
   file = join(dir, "snapshot.json");
   writeFileSync(file, JSON.stringify(fleet()));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const resumes = () =>
   calls.filter((args) => args[0] === "send-keys" && args.some((a) => a.includes("--resume")));
@@ -210,12 +228,6 @@ describe("restoreFleet", () => {
   });
 
   it("calls no session missing when it can't read the panes afterwards (#1236)", async () => {
-    const { TMUX_IDE_TMUX_BIN: saved } = process.env;
-    onTestFinished(() => {
-      if (saved === undefined) delete process.env.TMUX_IDE_TMUX_BIN;
-      else process.env.TMUX_IDE_TMUX_BIN = saved;
-    });
-    process.env.TMUX_IDE_TMUX_BIN = "/bin/sh";
     failOn = (args) => args[0] === "list-panes" && args.includes("-a");
     await expect(restore({ from: file, socket: join(dir, "s"), json: true })).rejects.toMatchObject(
       { code: "TMUX_UNKNOWN" },

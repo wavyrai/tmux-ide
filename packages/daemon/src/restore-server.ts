@@ -10,7 +10,7 @@ import { configureTmuxClientResolver, runTmux } from "@tmux-ide/tmux-bridge";
 import { withBundledTmuxResources } from "./lib/bundled-tmux.ts";
 import { isListableSession } from "./tui/team/sessions.ts";
 import { endConfigSessions, startedHere, STARTED_BY } from "./restore-marks.ts";
-import { askTmux, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
+import { readForRestore, readFrom, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
 import type { RestoreOutcome } from "./restore.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
@@ -31,9 +31,12 @@ export async function onServer<T>(
     environment: withBundledTmuxResources(executable, environment),
     globalArgs: ["-S", socket],
   }));
+  const environment = withBundledTmuxResources(executable, process.env);
+  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] });
   try {
     return await work();
   } finally {
+    releaseReads();
     release();
   }
 }
@@ -41,7 +44,7 @@ export async function onServer<T>(
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function sessionNames(): string[] {
-  return askTmux(["list-sessions", "-F", "#{session_name}"]).split("\n");
+  return readForRestore(["list-sessions", "-F", "#{session_name}"]).split("\n");
 }
 
 /** Whether the server has a session of the user's. Throws when nobody can tell. */

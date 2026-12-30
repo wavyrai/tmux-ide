@@ -58,7 +58,7 @@ import {
   type WithoutConfig,
 } from "./restore-server.ts";
 import { COVERAGE_PANE_FORMAT, sameShape } from "./restore-shape.ts";
-import { askTmux } from "./restore-tmux-read.ts";
+import { readForRestore } from "./restore-tmux-read.ts";
 import { ordinaryTargetSocket, resolveTmuxExecutable } from "./lib/tmux-client-execution.ts";
 import {
   readSnapshot,
@@ -473,7 +473,7 @@ function ideBackedProjects(): Map<string, string> {
 }
 
 const liveSessions = (): string[] =>
-  askTmux(["list-sessions", "-F", "#{session_name}"]).split("\n").filter(Boolean);
+  readForRestore(["list-sessions", "-F", "#{session_name}"]).split("\n").filter(Boolean);
 
 export interface RestoreOptions {
   json?: boolean;
@@ -558,7 +558,9 @@ function compareWithSnapshot(outcome: RestoreOutcome): void {
       !others.some((other) => other.name === name) && live.get(name)?.state !== "original",
   );
   // No server: everything is missing.
-  const listing = askTmux(["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]).trim().split("\n");
+  const listing = readForRestore(["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT])
+    .trim()
+    .split("\n");
   for (const session of sessions) {
     const [problem] = sameShape({ ...snapshot, sessions: [session] }, listing);
     if (!problem) continue;
@@ -600,7 +602,7 @@ async function restoreKeeping(options: RestoreOptions): Promise<WithoutConfig> {
   try {
     startsServer = !hasSessions() && !options.dryRun;
   } catch (error) {
-    if (error instanceof IdeError) error.message += " Nothing was changed.";
+    if (error instanceof IdeError) error.message += "\nNothing was changed.";
     throw error;
   }
   const fleet = () => restoreFleet(options);

@@ -315,6 +315,34 @@ describe("a refused connection", () => {
     }
   });
 
+  it("a server whose socket file is gone is looked for only when asked, on macOS", () => {
+    const socket = join(folder, "gone.sock");
+    const tmux = says(`error connecting to ${socket} (No such file or directory)`);
+    const look = (platform: NodeJS.Platform, listing: string | null, deletedSocket?: boolean) => {
+      const system = probe(platform, listing);
+      const answer = messageOf(askTmux(tmux, ["list-sessions"], system, { deletedSocket }));
+      return [answer, system.listSockets.mock.calls.length];
+    };
+    // A new start must not wait for lsof.
+    expect(look("darwin", held(socket))).toEqual(["no-server", 0]);
+    expect(look("linux", held(socket), true)).toEqual(["no-server", 0]);
+    expect(look("darwin", OTHERS, true)).toEqual(["no-server", 1]);
+    expect(look("darwin", null, true)).toEqual([expect.stringContaining("it isn't clear"), 1]);
+    // lsof names the real folder, or the one the server was given.
+    for (const name of [socket, join(realpathSync(folder), "gone.sock")])
+      expect(look("darwin", held(name), true)).toEqual([
+        expect.stringMatching(/a server still runs on [^]*kill -USR1 42/u),
+        1,
+      ]);
+  });
+
+  it("the time limit of a question can be longer or shorter", () => {
+    const answer = askTmux(standIn("exec sleep 30"), ["list-sessions"], undefined, {
+      limitMs: 200,
+    });
+    expect(answer).toMatchObject({ answer: "unknown", error: { code: "TMUX_TIMEOUT" } });
+  });
+
   it("means no server when a program has another socket that is there", () => {
     const other = join(folder, "other.sock");
     writeFileSync(other, "");

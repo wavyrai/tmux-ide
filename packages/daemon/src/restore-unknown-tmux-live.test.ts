@@ -133,7 +133,7 @@ it.skipIf(process.platform !== "darwin").each(ways)(
     const { status, output } = restore(...args());
     for (const client of waiting) client.destroy();
     process.kill(serverPid, "SIGCONT");
-    expect(output).toContain("a server still runs on");
+    expect(output).toContain("(tmux) still has that socket");
     expect(output).toContain("Nothing was changed.");
     expect(status).toBe(1);
     expect(running()).toBe(before);
@@ -156,16 +156,21 @@ it.skipIf(process.getuid?.() === 0).each(ways)(
   90_000,
 );
 
-it("stops when only the socket file is gone, and starts no second server", () => {
-  const before = running();
-  renameSync(socket, join(root, "moved"));
-  const { status, output } = restore("--socket-path", socket);
-  expect(output).toContain("a server still runs on");
-  expect(status).toBe(1);
-  expect(existsSync(socket)).toBe(false);
-  renameSync(join(root, "moved"), socket);
-  expect(running()).toBe(before);
-}, 90_000);
+// Restore looks for this on macOS only, which cleans up /tmp.
+it.skipIf(process.platform !== "darwin")(
+  "stops when only the socket file is gone, and starts no second server",
+  () => {
+    const before = running();
+    renameSync(socket, join(root, "moved"));
+    const { status, output } = restore("--socket-path", socket);
+    expect(output).toContain("a server still runs on");
+    expect(status).toBe(1);
+    expect(existsSync(socket)).toBe(false);
+    renameSync(join(root, "moved"), socket);
+    expect(running()).toBe(before);
+  },
+  90_000,
+);
 
 it("still rebuilds everything after the server was killed", () => {
   process.kill(serverPid, "SIGKILL");

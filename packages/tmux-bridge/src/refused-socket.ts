@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { statSync } from "node:fs";
-import { basename, isAbsolute } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 /**
  * What a refused connection means. tmux then says "no server running", but on
@@ -65,7 +65,40 @@ export function socketHolder(
   const socket = fileAt(path);
   // lsof shows only this user's processes, and control characters as other text.
   if (!socket || socket.uid !== process.getuid?.() || /\p{Cc}/u.test(path)) return "unclear";
-  const listing = probe.listSockets();
+  return holderIn(probe.listSockets(), path, (name) => {
+    const other = fileAt(name);
+    return other?.ino === socket.ino && other.dev === socket.dev;
+  });
+}
+
+const inRealFolder = (path: string): string => {
+  try {
+    return join(realpathSync(dirname(path)), basename(path));
+  } catch {
+    return path;
+  }
+};
+
+/**
+ * Who still has a socket whose file is gone: macOS cleans up /tmp, and the
+ * server goes on. Only its name is left to compare. Not looked for on Linux.
+ */
+export function deletedSocketHolder(
+  path: string,
+  probe: RefusalProbe,
+): SocketHolder | "nobody" | "unclear" {
+  if (probe.platform === "linux") return "nobody";
+  // As above.
+  if (/\p{Cc}/u.test(path)) return "unclear";
+  const wanted = inRealFolder(path).normalize();
+  return holderIn(probe.listSockets(), path, (name) => inRealFolder(name).normalize() === wanted);
+}
+
+function holderIn(
+  listing: string | null,
+  path: string,
+  isSame: (name: string) => boolean,
+): SocketHolder | "nobody" | "unclear" {
   // Without a single socket the listing itself didn't work.
   let clear = false;
   let doubt = false;
@@ -84,10 +117,7 @@ export function socketHolder(
       // Relative to a folder that lsof doesn't tell: this one, or another.
       else if (!isAbsolute(name))
         doubt ||= basename(name).normalize() === basename(path).normalize();
-      else {
-        const other = fileAt(name);
-        if (other?.ino === socket.ino && other.dev === socket.dev) return { pid, program };
-      }
+      else if (isSame(name)) return { pid, program };
     }
   }
   return clear && !doubt ? "nobody" : "unclear";
@@ -95,6 +125,17 @@ export function socketHolder(
 
 /** For a line that a person can paste into a shell. */
 export const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
+
+/** What to tell a person when the socket's file is gone. */
+export function deletedMessage(path: string, holder: SocketHolder | "unclear"): string {
+  if (holder === "unclear")
+    return `the file ${path} is gone, and it isn't clear whether a server still runs there.`;
+  const { pid, program } = holder;
+  return [
+    `a server still runs on ${path}, but the file of its socket is gone: process ${pid} (${program}).`,
+    ...(program === "tmux" ? [`  To open its socket again:   kill -USR1 ${pid}`] : []),
+  ].join("\n");
+}
 
 /** What to tell a person, with what to do next. */
 export function refusalMessage(path: string, holder: SocketHolder | "unclear"): string {
