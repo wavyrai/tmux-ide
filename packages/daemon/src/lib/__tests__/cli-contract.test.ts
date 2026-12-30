@@ -1,12 +1,26 @@
-import { describe, it, expect } from "vitest";
+import { afterAll, describe, it, expect, vi } from "vitest";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const cli = join(__dirname, "..", "bin", "cli.js");
+// These run the built bin/cli.js, which `test:unit` builds first.
+const cli = join(dirname(fileURLToPath(import.meta.url)), "../../../../../bin/cli.js");
+
+/** A command that waits for something is ended: plain `tmux-ide` stays open as the app. */
+const COMMAND_LIMIT_MS = 20_000;
+vi.setConfig({ testTimeout: 5 * COMMAND_LIMIT_MS });
+
+// Nothing here may find the person's own daemon, settings or tmux server.
+const own = mkdtempSync(join(tmpdir(), "tmux-ide-cli-own-"));
+const ownEnvironment = {
+  HOME: own,
+  TMUX_IDE_HOME: join(own, "state"),
+  TMUX_IDE_CLI_NO_AUTOSTART: "1",
+  TMUX_IDE_TMUX_SOCKET_PATH: join(own, "no-server.sock"),
+};
+afterAll(() => rmSync(own, { recursive: true, force: true }));
 
 function makeProject(config = "name: test-session\nrows:\n  - panes:\n      - title: Shell\n") {
   const dir = mkdtempSync(join(tmpdir(), "tmux-ide-cli-test-"));
@@ -24,24 +38,23 @@ function makeWorkspaceProject() {
   return dir;
 }
 
-function runCli(args, { cwd, env } = {}) {
-  const mergedEnv = { ...process.env };
-  for (const [key, value] of Object.entries(env ?? {})) {
-    if (value === undefined) {
-      delete mergedEnv[key];
-    } else {
-      mergedEnv[key] = value;
-    }
-  }
-
-  return spawnSync("node", ["--no-warnings", cli, ...args], {
+function runCli(
+  args: string[],
+  { cwd = own, env = {} }: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+) {
+  // spawnSync leaves out what is undefined.
+  const result = spawnSync(process.execPath, ["--no-warnings", cli, ...args], {
     cwd,
-    env: mergedEnv,
+    env: { ...process.env, ...ownEnvironment, ...env },
     encoding: "utf-8",
+    timeout: COMMAND_LIMIT_MS,
+    killSignal: "SIGKILL",
   });
+  if (result.error) throw result.error;
+  return result;
 }
 
-describe("cli contract regressions", () => {
+describe("the built command line", () => {
   it("treats an unknown first positional as a start target path", () => {
     const missingDir = join(tmpdir(), "tmux-ide-missing-project");
     const result = runCli([missingDir]);
@@ -175,16 +188,20 @@ describe("cli contract regressions", () => {
     }
   });
 
-  it("keeps bare no-config start on the JSON cockpit/fleet path", () => {
-    const dir = mkdtempSync(join(tmpdir(), "tmux-ide-cli-no-config-"));
+  // Plain `tmux-ide` opens the app; only `start` or a path starts the project.
+  it.each([
+    ["without a config", () => mkdtempSync(join(tmpdir(), "tmux-ide-cli-no-config-"))],
+    ["with a config", makeProject],
+  ])("lists the projects for a plain --json, %s", (_, make) => {
+    const dir = make();
 
     try {
       const result = runCli(["--json"], { cwd: dir });
 
       expect(result.status).toBe(0);
       const payload = JSON.parse(result.stdout);
-      expect(Array.isArray(payload.projects)).toBe(true);
-      expect(result.stderr).not.toMatch(/CONFIG_NOT_FOUND/);
+      expect(payload).toEqual({ projects: [] });
+      expect(result.stderr).toBe("");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -323,7 +340,7 @@ describe("cli contract regressions", () => {
     );
 
     try {
-      const result = runCli([], { cwd: dir });
+      const result = runCli(["start"], { cwd: dir });
 
       expect(result.status).not.toBe(0);
       expect(result.stderr).toMatch(/before.*hook failed/i);
@@ -339,7 +356,7 @@ describe("cli contract regressions", () => {
     );
 
     try {
-      const result = runCli(["--json"], { cwd: dir });
+      const result = runCli(["start", "--json"], { cwd: dir });
 
       expect(result.status).not.toBe(0);
       const payload = JSON.parse(result.stderr);
@@ -360,7 +377,7 @@ describe("cli contract regressions", () => {
     );
 
     try {
-      const result = runCli(["--json"], { cwd: dir });
+      const result = runCli(["start", "--json"], { cwd: dir });
 
       expect(result.status).not.toBe(0);
       const payload = JSON.parse(result.stderr);
