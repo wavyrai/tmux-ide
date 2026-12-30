@@ -40,11 +40,19 @@ export interface ProjectDetail {
 
 type TmuxRunner = (args: string[]) => string;
 
+/**
+ * Linux never refuses a connection to a frozen tmux whose queue is full: the
+ * client waits, and this runner blocks. Without a limit that would be for good.
+ */
+const PLAIN_TMUX_LIMIT_MS = 5_000;
+
 let _tmuxRunner: TmuxRunner = (args) =>
   execFileSync("tmux", ["-u", ...runtimeTmuxArgs(args)], {
     env: runtimeTmuxEnvironment(),
     encoding: "utf-8",
     maxBuffer: 1024 * 1024,
+    timeout: PLAIN_TMUX_LIMIT_MS,
+    killSignal: "SIGKILL",
     // Keep stderr on the error: it is how a caller tells "no server running"
     // from a server it could not reach. Nothing is printed either way.
     stdio: ["ignore", "pipe", "pipe"],

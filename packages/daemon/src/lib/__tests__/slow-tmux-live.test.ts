@@ -321,12 +321,17 @@ describe
       }
     });
 
-    it("stops without a wait for each question to tmux", async () => {
+    // On Linux a full queue lets the next client wait for good, where macOS refuses it.
+    it.each([
+      ["room", async () => {}],
+      ["no room", fillQueue],
+    ])("stops without a wait for each question to tmux, whose queue has %s", async (_, fill) => {
       await handle!.stop({ gracefulMs: 100 });
       handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
       serverPid = Number(tmux("display-message", "-p", "#{pid}"));
       process.kill(serverPid, "SIGSTOP");
       try {
+        await fill();
         const asked = [
           "/api/sessions",
           "/api/sessions",
@@ -350,6 +355,7 @@ describe
         expect(stopped - began).toBeLessThan(10_000);
       } finally {
         process.kill(serverPid, "SIGCONT");
+        for (const client of waiting) client.destroy();
       }
     });
   });
