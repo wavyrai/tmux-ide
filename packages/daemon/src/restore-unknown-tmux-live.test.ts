@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createConnection, type Socket } from "node:net";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -101,7 +101,9 @@ next(${JSON.stringify(sockets)});
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync("/tmp/tmux-restore-unknown-"));
-  socket = join(root, "s");
+  // Its own name: these tests open a relative socket with it, and that makes every
+  // left-over socket with the same name unclear, also in a test that runs beside this.
+  socket = join(root, `s${root.slice(-6)}`);
   for (const name of ["home", "state"]) mkdirSync(join(root, name));
   const pane = {
     ...{ index: 0, cwd: root, command: null, title: "" },
@@ -127,7 +129,8 @@ afterEach(() => {
     // The test ended it.
   }
   spawnSync("tmux", ["-S", socket, "kill-server"], { timeout: 30_000 });
-  rmSync(root, { recursive: true, force: true });
+  // The shells of the ended server can still write to their home for a moment.
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 const ways = [
@@ -207,7 +210,7 @@ it.skipIf(process.platform !== "darwin")(
     process.kill(serverPid, "SIGKILL");
     rmSync(socket);
     // Another tmux with a socket of the same name, relative to a folder that nobody can be sure of.
-    const other = spawn("/bin/sh", ["-c", listener("tmux", ["s"])]);
+    const other = spawn("/bin/sh", ["-c", listener("tmux", [basename(socket)])]);
     try {
       await once(other.stdout, "data");
       const stopped = restore("--socket-path", socket);
@@ -216,7 +219,9 @@ it.skipIf(process.platform !== "darwin")(
       expect(error).toContain("it isn't clear whether a server still runs there");
       expect(existsSync(socket)).toBe(false);
       // The very line that it prints, in a shell.
-      expect(error).toContain(`process ${other.pid} (tmux) has a socket called s`);
+      expect(error).toContain(
+        `process ${other.pid} (tmux) has a socket called ${basename(socket)}`,
+      );
       const list = /ps -axo .+/u.exec(error)![0];
       const servers = () =>
         execFileSync("/bin/sh", ["-c", list], { encoding: "utf8" })
@@ -251,7 +256,7 @@ it.skipIf(process.platform !== "darwin")(
     tmux("kill-server");
     // Something called tmux with a relative name. The first load of the config starts it.
     const pid = join(root, "elsewhere", "pid");
-    const line = listener("tmux", ["s"]);
+    const line = listener("tmux", [basename(socket)]);
     writeFileSync(
       join(root, "other.sh"),
       `[ -e '${pid}' ] && exit\n(${line}) >/dev/null 2>&1 &\nwhile [ ! -s '${pid}' ]; do sleep 0.05; done\n`,
@@ -285,7 +290,7 @@ it.skipIf(process.platform !== "darwin")(
   async () => {
     process.kill(serverPid, "SIGKILL");
     const odd = join(root, "elsewhere", "a\u200b\nb");
-    const other = spawn("/bin/sh", ["-c", listener("other", ["s", odd])]);
+    const other = spawn("/bin/sh", ["-c", listener("other", [basename(socket), odd])]);
     try {
       await once(other.stdout, "data");
       const { status, output } = restore("--socket-path", socket);
