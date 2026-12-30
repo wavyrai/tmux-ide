@@ -3,7 +3,8 @@
  * built command next to a private server. Every session still runs, so nothing
  * may be rebuilt, and the command must say why it stopped.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -168,6 +169,40 @@ it.skipIf(process.platform !== "darwin")(
     expect(existsSync(socket)).toBe(false);
     renameSync(join(root, "moved"), socket);
     expect(running()).toBe(before);
+  },
+  90_000,
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "says how to go on when it can't tell whether a server runs, and that works",
+  async () => {
+    process.kill(serverPid, "SIGKILL");
+    rmSync(socket);
+    // Another program with a socket of the same name, in a folder that lsof doesn't tell.
+    const elsewhere = join(root, "elsewhere");
+    mkdirSync(elsewhere);
+    const listen = "require('net').createServer().listen('s', () => console.log('ready'))";
+    const other = spawn(process.execPath, ["-e", listen], { cwd: elsewhere });
+    try {
+      await once(other.stdout, "data");
+      const stopped = restore("--socket-path", socket);
+      expect(stopped.status).toBe(1);
+      const { error } = JSON.parse(stopped.output) as { error: string };
+      expect(error).toContain("it isn't clear whether a server still runs there");
+      expect(existsSync(socket)).toBe(false);
+      // The very line that it prints, in a shell.
+      const line = /tmux -S .+ new-session .+/u.exec(error)![0];
+      execFileSync("/bin/sh", ["-c", line], { cwd: root, timeout: 30_000 });
+      const { status, output } = restore("--socket-path", socket);
+      expect([status, output]).toEqual([0, expect.stringContaining('"problems": []')]);
+      expect(tmux("list-sessions", "-F", "#{session_name}").split("\n").sort()).toEqual([
+        "for-restore",
+        "gone",
+        "work",
+      ]);
+    } finally {
+      other.kill("SIGKILL");
+    }
   },
   90_000,
 );

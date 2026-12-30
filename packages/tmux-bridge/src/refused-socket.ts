@@ -129,7 +129,13 @@ export const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''"
 /** What to tell a person when the socket's file is gone. */
 export function deletedMessage(path: string, holder: SocketHolder | "unclear"): string {
   if (holder === "unclear")
-    return `the file ${path} is gone, and it isn't clear whether a server still runs there.`;
+    return [
+      `The socket file ${path} is gone, and it isn't clear whether a server still runs there.`,
+      "  See whether tmux runs:         ps -axo pid,stat,command | grep '[t]mux'",
+      "  If it does:                    kill -USR1 <pid>   (tmux opens its socket again)",
+      `  If no tmux runs, start one:    tmux -S ${quoted(path)} new-session -d -s for-restore`,
+      "Then run this command again.",
+    ].join("\n");
   const { pid, program } = holder;
   return [
     `a server still runs on ${path}, but the file of its socket is gone: process ${pid} (${program}).`,

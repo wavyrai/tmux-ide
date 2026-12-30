@@ -327,7 +327,14 @@ describe("a refused connection", () => {
     expect(look("darwin", held(socket))).toEqual(["no-server", 0]);
     expect(look("linux", held(socket), true)).toEqual(["no-server", 0]);
     expect(look("darwin", OTHERS, true)).toEqual(["no-server", 1]);
-    expect(look("darwin", null, true)).toEqual([expect.stringContaining("it isn't clear"), 1]);
+    // Nobody has the socket, or nobody can tell: there is no file to remove, so it says how to go on.
+    for (const listing of [null, held("./gone.sock"), held("/tmp/\\xc3\\xa9.sock")]) {
+      const [message, looks] = look("darwin", listing, true);
+      expect(message).toContain("it isn't clear");
+      expect(message).toContain("kill -USR1 <pid>");
+      expect(message).toContain(`tmux -S '${socket}' new-session -d`);
+      expect(looks).toBe(1);
+    }
     // lsof names the real folder, or the one the server was given.
     for (const name of [socket, join(realpathSync(folder), "gone.sock")])
       expect(look("darwin", held(name), true)).toEqual([
