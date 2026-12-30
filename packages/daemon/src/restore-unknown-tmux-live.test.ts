@@ -18,7 +18,7 @@ import {
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const CLI = fileURLToPath(new URL("../../../bin/cli.js", import.meta.url));
 
@@ -137,7 +137,8 @@ it.skipIf(process.platform !== "darwin").each(ways)(
     expect(output).toContain("(tmux) still has that socket");
     expect(output).toContain("Nothing was changed.");
     expect(status).toBe(1);
-    expect(running()).toBe(before);
+    // It refuses until it has emptied its queue. Another server would have other ids.
+    await vi.waitFor(() => expect(running()).toBe(before), { timeout: 30_000, interval: 200 });
   },
   90_000,
 );
