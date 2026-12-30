@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { isProcessAlive, listPanes } from "@tmux-ide/tmux-bridge";
 import { probeCanonicalDaemonHealth, readCanonicalDaemonInfo } from "./lib/canonical-daemon.ts";
-import { sessionPresence } from "./lib/tmux-session-start.ts";
+import { askSessionPresence } from "./lib/tmux-session-start.ts";
 import { resolveProjectConfigContext } from "./lib/config-context.ts";
 
 export async function status(
@@ -12,7 +12,7 @@ export async function status(
   const context = await resolveProjectConfigContext(dir);
   const session = context.sessionName;
 
-  const { running, error } = sessionPresence(session);
+  const { running, error } = askSessionPresence(session);
   if (error) process.exitCode = 1;
   let panes: ReturnType<typeof listPanes> = [];
 

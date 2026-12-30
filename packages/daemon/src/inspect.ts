@@ -5,7 +5,7 @@ import { ConfigError } from "./lib/errors.ts";
 import { listPanes } from "@tmux-ide/tmux-bridge";
 import type { IdeConfig } from "./types.ts";
 import type { ResolvedConfigKind } from "./lib/resolved-config.ts";
-import { sessionPresence } from "./lib/tmux-session-start.ts";
+import { askSessionPresence } from "./lib/tmux-session-start.ts";
 import { resolveProjectConfigContext } from "./lib/config-context.ts";
 
 interface ResolvedPane {
@@ -152,7 +152,7 @@ export async function inspect(
     return;
   }
 
-  const { running, error } = sessionPresence(session);
+  const { running, error } = askSessionPresence(session);
   if (error) process.exitCode = 1;
   const panes = running ? listPanes(session) : [];
   const data = buildInspection(dir, {

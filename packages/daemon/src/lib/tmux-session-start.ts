@@ -3,6 +3,9 @@ import {
   openTmux,
   readTmux,
   sanitizeTmuxClientEnvironment,
+  SESSION_NAMES,
+  sessionPresence,
+  type SessionPresence,
   TmuxError,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
@@ -52,30 +55,26 @@ export function sessionRuns(session: SessionName): boolean {
   return sessionRunsHere(session);
 }
 
-export type SessionPresence =
-  | { readonly running: boolean; readonly error?: undefined }
-  | { readonly running: null; readonly error: TmuxError };
-
 /**
  * Whether a session runs, for a command that tells the person: null, and why,
  * when nobody knows. A tmux that is too old for the rest can still answer this.
  * Throws when there is no tmux at all.
  */
-export function sessionPresence(session: SessionName): SessionPresence {
+export function askSessionPresence(session: SessionName): SessionPresence {
   refuseDevelopment();
   surroundingTmuxServer();
   try {
-    const names = listTmuxHere(["list-sessions", "-F", "#{session_name}"], { anyTmux: true });
-    return { running: names.split("\n").includes(session) };
+    const output = listTmuxHere(SESSION_NAMES, { anyTmux: true });
+    return sessionPresence(session, { answer: "output", output });
   } catch (error) {
     if (!(error instanceof TmuxError)) throw error;
-    return { running: null, error };
+    return sessionPresence(session, { answer: "unknown", error });
   }
 }
 
 /** The same for a command that does nothing when nobody knows: that is an error. */
 export function sessionRunsOrStop(session: SessionName): boolean {
-  const { running, error } = sessionPresence(session);
+  const { running, error } = askSessionPresence(session);
   if (running !== null) return running;
   const { message, code, cause } = error;
   throw new TmuxError(`Nobody knows whether session "${session}" runs: ${message}`, code, {

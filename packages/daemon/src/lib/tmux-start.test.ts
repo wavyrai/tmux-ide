@@ -508,7 +508,7 @@ describe("a refused connection", () => {
       const ask = (listing: string | null) =>
         messageOf(askTmux(tmux, ["list-sessions"], probe("darwin", listing), ended));
       expect(ask(null)).toBe("no-server");
-      expect(ask(held(socket))).toContain("42");
+      expect(ask(held(socket))).toContain("process 42 (tmux)");
     }
     // One that only was busy answers in the end.
     const busy = askTmux(refusing(2, socket).tmux, ["list-sessions"], probe("darwin", null), ended);

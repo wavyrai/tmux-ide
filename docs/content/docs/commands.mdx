@@ -162,7 +162,8 @@ Lists the tmux sessions.
 <CommandEntry signature="tmux-ide status [session] [--json]">
 Shows the session's status. When tmux gives no answer it says `Running: unknown`
 with the reason, and exits 1. With `--json`, `running` is then `null` and there is
-a `reason`.
+a `reason`. A script that tests `!running` takes that for "not running"; test for
+`false` instead.
 
 | Flag     | Description              |
 | -------- | ------------------------ |
@@ -208,6 +209,7 @@ Opens the interactive setup wizard.
 <CommandEntry signature="tmux-ide inspect [path] [--json]">
 Shows the effective config and the live runtime state. When tmux gives no answer,
 it says so as `status` does; with `--json`, `running` and `reason` are in `tmux`.
+There too, `null` doesn't mean "not running": test for `false`.
 
 | Flag     | Description        |
 | -------- | ------------------ |

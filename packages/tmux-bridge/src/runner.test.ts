@@ -24,6 +24,7 @@ import {
   configureTmuxClientResolver,
   runTmuxBinary,
   runTmuxBinaryAsync,
+  sessionPresence,
   stopAfterTmuxLimit,
   withTmuxLimit,
 } from "./index.ts";
@@ -745,5 +746,16 @@ describe("withTmuxLimit", () => {
     });
     const error = await code(() => withTmuxLimit(50, () => runTmux(["kill-session"])));
     expect(error).toMatchObject({ code: "SESSION_NOT_FOUND" });
+  });
+});
+
+describe("sessionPresence", () => {
+  it("says yes or no only when tmux gave an answer, and only for that exact name", () => {
+    const list = { answer: "output", output: "web\nweb-2\n" } as const;
+    expect(sessionPresence("web", list)).toEqual({ running: true });
+    expect(sessionPresence("we", list)).toEqual({ running: false });
+    expect(sessionPresence("web", { answer: "no-server" })).toEqual({ running: false });
+    const error = new TmuxError("no answer", "TMUX_TIMEOUT");
+    expect(sessionPresence("web", { answer: "unknown", error })).toEqual({ running: null, error });
   });
 });

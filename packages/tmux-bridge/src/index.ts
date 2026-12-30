@@ -29,6 +29,9 @@ export { quoted, type RefusalProbe } from "./refused-socket.ts";
 export {
   getSessionCwd,
   getSessionState,
+  SESSION_NAMES,
+  sessionPresence,
+  type SessionPresence,
   getSessionVariable,
   hasSession,
   killSession,

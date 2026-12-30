@@ -243,7 +243,7 @@ it in `.tmux-ide/workspace.yml` (sessions launched from a config are adopted aut
 
 **Setup workflow for a user's project:**
 
-1. Check state: `tmux-ide status --json`
+1. Check state: `tmux-ide status --json` (`running: null`, exit 1: tmux gave no answer, so nobody knows)
 2. Detect the stack: `tmux-ide detect --json`
 3. **Present 2-3 layout options as ASCII diagrams** before writing config:
 
