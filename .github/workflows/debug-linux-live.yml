@@ -1,0 +1,104 @@
+# Temporary: finds what fails on Linux. Never goes to main.
+name: Debug live tests on Linux
+on:
+  push:
+    branches: [debug/linux-live]
+permissions:
+  contents: read
+jobs:
+  live:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "frozen, cleanup", ref: 72a40aa8d907de8e9d3c61b8a72b5ee0dcc6a7a4, files: "src/lib/__tests__/second-server-live.test.ts" }
+          - { name: "frozen, new start", ref: 10b273ada8c6ff1357371d474a81b917cc25893c, files: "src/lib/__tests__/second-server-live.test.ts" }
+          - { name: "old tmux", ref: 72a40aa8d907de8e9d3c61b8a72b5ee0dcc6a7a4, files: "src/lib/old-tmux-on-path-live.test.ts" }
+          - { name: "rest 1", ref: 72a40aa8d907de8e9d3c61b8a72b5ee0dcc6a7a4, files: "src/command-center/automation-live.test.ts src/lib/__tests__/daemon-peer-reset-live.test.ts src/lib/__tests__/fleet-catalog-live.test.ts src/lib/__tests__/odd-session-names-actions-live.test.ts src/lib/native-interaction-projector-live.test.ts src/lib/respawn-pane-held-daemon-live.test.ts src/lib/tmux-server-agent-admission-live.test.ts src/lib/tmux-session-mutation-fence-live.test.ts src/lib/tmux-terminal-color-live.test.ts src/plugins/action-cli-node-live.test.ts src/terminal/mirror/control-collector-retirement-live.test.ts src/terminal/mirror/copy-key-mode-live.test.ts src/terminal/mirror/long-history-open-live.test.ts src/terminal/mirror/native-atomic-snapshot-live.test.ts src/terminal/mirror/odd-session-names-live.test.ts src/terminal/session-runtime/tmux-cursor-live.test.ts src/tui/mirror/hosted-host-death-live.test.ts" }
+          - { name: "rest 2", ref: 72a40aa8d907de8e9d3c61b8a72b5ee0dcc6a7a4, files: "src/command-center/discovery-live-sessions-live.test.ts src/lib/__tests__/daemon-provenance-live.test.ts src/lib/__tests__/fleet-session-create-identity-live.test.ts src/lib/background-native-callers-live.test.ts src/lib/native-operation-command-live.test.ts src/lib/sent-text-lines-live.test.ts src/lib/tmux-server-diagnostics-live.test.ts src/lib/tmux-session-mutation-fence-names-live.test.ts src/lib/workspace-registry-authority-live.test.ts src/terminal/__tests__/grouped-tmux-live.test.ts src/terminal/mirror/control-owned-pause-live.test.ts src/terminal/mirror/forged-block-end-live.test.ts src/terminal/mirror/manual-window-sizing-live.test.ts src/terminal/mirror/native-frozen-grid-live.test.ts src/terminal/mirror/window-size-reclaim-live.test.ts src/tui/chrome/statusline-click-live.test.ts" }
+          - { name: "rest 3", ref: 72a40aa8d907de8e9d3c61b8a72b5ee0dcc6a7a4, files: "src/lib/__tests__/close-renamed-session-live.test.ts src/lib/__tests__/first-start-live.test.ts src/lib/__tests__/installed-daemon-authority-contest-live.test.ts src/lib/background-native-capture-live.test.ts src/lib/pane-no-input-live.test.ts src/lib/tmux-pane-editor-context-live.test.ts src/lib/tmux-server-empty-owner-live.test.ts src/lib/tmux-session-start-live.test.ts src/open-browser-live.test.ts src/terminal/mirror/background-sizing-live.test.ts src/terminal/mirror/control-recovery-live.test.ts src/terminal/mirror/history-limit-live.test.ts src/terminal/mirror/native-atomic-dual-snapshot-live.test.ts src/terminal/mirror/native-viewer-control-live.test.ts src/terminal/mirror/window-viewport-live.test.ts src/tui/integrations/claude-live.test.ts" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: ".bun-version"
+
+      - name: Install supported tmux for installed ownership smoke
+        uses: ./.github/actions/setup-tmux
+        with:
+          test-node-version: 24
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - run: pnpm build
+
+      - name: Build the tmux we ship for the live tests
+        run: >-
+          node scripts/build-bundled-tmux.mjs
+          --source "$RUNNER_TEMP/tmux-supported-source"
+          --output "$RUNNER_TEMP/live-tmux-bundle" --jobs 2
+
+      # People also run a newer tmux of their own. The test suite moves a server
+      # from it to ours (`servers upgrade`), and the tests that depend on what tmux
+      # itself does run on it again afterwards.
+      - name: Build upstream tmux 3.8a
+        env:
+          UPSTREAM_TMUX_COMMIT: f07aba2f99e150d262f28844c2ccd6a8a34fb809
+        run: |
+          source="$RUNNER_TEMP/tmux-upstream-source"
+          git init --quiet "$source"
+          git -C "$source" fetch --depth=1 https://github.com/tmux/tmux.git "$UPSTREAM_TMUX_COMMIT"
+          git -C "$source" checkout --detach FETCH_HEAD
+          cd "$source"
+          sh autogen.sh
+          ./configure --prefix="$RUNNER_TEMP/tmux-upstream"
+          make -j2
+          make install
+          test "$("$RUNNER_TEMP/tmux-upstream/bin/tmux" -V)" = "tmux 3.8a"
+
+      # Many people have a tmux from before 3.6 on the PATH, and a server from 3.6
+      # on drops such a client. This is what Ubuntu 24.04 packages; the package of
+      # the image we run on is newer, so it is built here.
+      - name: Build upstream tmux 3.4
+        env:
+          OLD_TMUX_COMMIT: 9ae69c3795ab5ef6b4d760f6398cd9281151f632
+        run: |
+          source="$RUNNER_TEMP/tmux-old-source"
+          git init --quiet "$source"
+          git -C "$source" fetch --depth=1 https://github.com/tmux/tmux.git "$OLD_TMUX_COMMIT"
+          git -C "$source" checkout --detach FETCH_HEAD
+          cd "$source"
+          sh autogen.sh
+          ./configure --prefix="$RUNNER_TEMP/tmux-old"
+          make -j2
+          make install
+          test "$("$RUNNER_TEMP/tmux-old/bin/tmux" -V)" = "tmux 3.4"
+
+      - name: Live tests
+        working-directory: packages/daemon
+        env:
+          TMUX_IDE_LIVE_TMUX: ${{ runner.temp }}/live-tmux-bundle/tmux
+          TMUX_IDE_TEST_STOCK_TMUX: ${{ runner.temp }}/tmux-upstream/bin/tmux
+          TMUX_IDE_TEST_OLD_TMUX: ${{ runner.temp }}/tmux-old/bin/tmux
+          FILES: ${{ matrix.files }}
+          LIMIT: ${{ startsWith(matrix.name, 'rest') && '1080' || '240' }}
+        run: |
+          (sleep $((LIMIT - 20)); echo "=== STILL RUNNING"; ps -eo pid,ppid,stat,wchan:30,etime,args --forest | grep -E 'tmux|vitest|node' | grep -v grep | cut -c1-260) &
+          timeout -k 10 "$LIMIT" pnpm exec vitest run --config vitest.live.config.ts $FILES
