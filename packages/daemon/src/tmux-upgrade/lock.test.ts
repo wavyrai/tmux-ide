@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { processStart, takeUpgradeLock, type UpgradeLock } from "./lock.ts";
+import { processStart } from "../lib/process-identity.ts";
+import { takeUpgradeLock, type UpgradeLock } from "./lock.ts";
 
 let home = "";
 beforeEach(() => void (home = mkdtempSync(join(tmpdir(), "upgrade-lock-"))));

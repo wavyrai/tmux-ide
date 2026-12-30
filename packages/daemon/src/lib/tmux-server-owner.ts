@@ -31,7 +31,7 @@ import {
 import { createNativeTmuxSessionCreator } from "./tmux-server-session-create.ts";
 import type { WorkspacePaneCreateMutationRequest } from "@tmux-ide/contracts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
-import { oncePerTurn } from "./once-per-turn.ts";
+import { createTmuxSocketPath } from "./tmux-socket-path.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
@@ -463,9 +463,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       }),
       executable: authority.executablePath,
       socketPath,
-      resolveSocketPath: oncePerTurn(() =>
-        generationRun(["display-message", "-p", "#{socket_path}"]),
-      ),
+      resolveSocketPath: createTmuxSocketPath(authority),
       nativeServerIdentity,
       internalReadHookEmission: (pane, marker) => observer.internalReadHookEmission(pane, marker),
     },

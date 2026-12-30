@@ -8,7 +8,6 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { join } from "node:path";
 import {
   _setExecutor as setBridgeExecutor,
-  createDetachedSession,
   killSession,
   sendKeys,
   sendLiteral,
@@ -25,6 +24,7 @@ import {
   sendText,
 } from "../../widgets/lib/pane-comms.ts";
 import { tmuxCommandLine } from "../tmux-command-line.ts";
+import { createDetachedSession } from "../tmux-session-start.ts";
 import { WorkspaceMultiplexerAuthority } from "../workspace-multiplexer-verbs.ts";
 import { WorkspaceRegistry } from "../workspace-registry.ts";
 
@@ -121,6 +121,7 @@ describe("a sent text", () => {
     mkdirSync(folder);
     const run = (_: string, args: string[]) => tmux(...args);
     const undo = setBridgeExecutor(run as never);
+    vi.stubEnv("TMUX", `${join(root, "s")},1,0`);
     try {
       createDetachedSession("api", root);
       const first = createDetachedSession("api;", folder);
@@ -141,6 +142,7 @@ describe("a sent text", () => {
       expect(names()).not.toContain("api;");
       killSession("api");
     } finally {
+      vi.unstubAllEnvs();
       undo();
     }
   });

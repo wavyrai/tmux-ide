@@ -1069,6 +1069,18 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       requestedCatalogVersion === String(WORKSPACE_CATALOG_RESOURCE_V2_VERSION) ||
       requestedCatalogVersion === String(WORKSPACE_CATALOG_RESOURCE_V3_VERSION)
     ) {
+      // First, because it can take a while: the workspaces below are those of the
+      // moment that tmux answered.
+      const observedSessions = options.catalogLiveSessions
+        ? await options.catalogLiveSessions()
+        : readLiveSessionSummaries();
+      // As for the fleet catalog: an unreachable tmux must not replace the
+      // client's last known sessions with a successful empty list (#753).
+      if (observedSessions === null)
+        return c.json(
+          { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
+          503,
+        );
       const workspaceIntents = registry.list().map(({ name, sessionName }) => ({
         workspaceName: name,
         sessionName,
@@ -1088,16 +1100,6 @@ export function createApp(options: CreateAppOptions = {}): Hono {
               },
             ],
       );
-      const observedSessions = options.catalogLiveSessions
-        ? await options.catalogLiveSessions()
-        : readLiveSessionSummaries();
-      // As for the fleet catalog: an unreachable tmux must not replace the
-      // client's last known sessions with a successful empty list (#753).
-      if (observedSessions === null)
-        return c.json(
-          { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
-          503,
-        );
       const liveSessions = observedSessions.map(({ sessionName, paneCount }) => ({
         sessionName,
         fleetSessionId: fleetSessionIdForName(sessionName),

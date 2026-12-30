@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  type ShellChromeView,
   contextStatusPresentation,
   contextStatusTone,
   shellChromeLayout,
@@ -11,8 +12,7 @@ import {
   shellSurfaceTabs,
   shellVisualPalette,
 } from "./shell-chrome.ts";
-import { buildHostedPanelViews } from "./panel-host.ts";
-import { terminalDisplayWidth } from "./panel-host.ts";
+import stringWidth from "string-width";
 import {
   colorToThemeBytes,
   createSemanticThemeSnapshot,
@@ -25,13 +25,13 @@ function key(color: Parameters<typeof colorToThemeBytes>[0]): string {
   return colorToThemeBytes(color).join(",");
 }
 
-const views = buildHostedPanelViews([
-  { id: "home", title: "Home", panel: "home" },
-  { id: "terminal", title: "Terminal", panel: "terminals" },
-  { id: "files", title: "Files", panel: "files" },
-  { id: "diff", title: "Diff", panel: "diff" },
-  { id: "missions", title: "Missions", panel: "missions" },
-]);
+const views: readonly ShellChromeView[] = [
+  { id: "home", title: "Home", glyph: "⌂", shortcut: { key: "f1", label: "F1" } },
+  { id: "terminal", title: "Terminal", glyph: "❯", shortcut: { key: "f2", label: "F2" } },
+  { id: "files", title: "Files", glyph: "▤", shortcut: { key: "f3", label: "F3" } },
+  { id: "diff", title: "Diff", glyph: "±", shortcut: { key: "f4", label: "F4" } },
+  { id: "missions", title: "Missions", glyph: "◆", shortcut: { key: "f6", label: "F6" } },
+];
 
 describe("shell chrome responsive projection", () => {
   it.each([
@@ -171,7 +171,7 @@ describe("shell chrome responsive projection", () => {
     ["wide", 28, "^q detach"],
   ] as const)("projects width-aware %s sidebar hint spans", (variant, width, quitHint) => {
     const hint = shellSidebarHint(variant, quitHint, width);
-    expect(terminalDisplayWidth(hint.label)).toBeLessThanOrEqual(width);
+    expect(stringWidth(hint.label)).toBeLessThanOrEqual(width);
     expect(hint.label).toContain("F5");
     expect(hint.label).toContain(quitHint.includes("detach") ? "^q detach" : "^q quit");
     expect(hint.pre + hint.btn + hint.post).toBe(hint.label);

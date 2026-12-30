@@ -5,7 +5,7 @@ import {
   applicationPaletteKeyboardDisposition,
   applicationPaletteOwnsInput,
 } from "./application-palette-input.ts";
-import { projectOpenTuiApplicationShell } from "../workspace/application-shell-controller.ts";
+import { shellProjection } from "../../../../test-support/application-shell-projection.ts";
 
 describe("application-root-v2 palette input ownership", () => {
   it("blocks unhandled keys and paste while the palette owns input", () => {
@@ -22,22 +22,13 @@ describe("application-root-v2 palette input ownership", () => {
   });
 
   it("turns the semantic sidebar agent into a keyboard jump command", () => {
-    const semantic = projectOpenTuiApplicationShell({
-      projectName: "tmux-ide",
-      rootLabel: "/workspace/tmux-ide",
+    const semantic = shellProjection({
       workspaceName: "workspace-main",
-      activeMode: "terminals",
-      dockMode: "collapsed",
-      activeDockTool: "missions",
-      focusZone: "terminal",
-      focusedPaneId: "pane.agent",
-      terminalInputPaneId: "pane.agent",
-      paletteOpen: true,
+      paneId: "pane.agent",
+      paletteReturn: { kind: "pane", paneId: "pane.agent", input: "terminal" },
       sessions: [{ name: "session-main", status: "working" }],
       activeSession: "session-main",
-      agents: [{ paneId: "%7", name: "Codex", kind: "codex", status: "working" }],
-      paneIdentities: [{ runtimePaneId: "%7", semanticPaneId: "pane.agent" }],
-      notification: "ready",
+      agents: [{ paneId: "pane.agent", name: "Codex", status: "working" }],
     });
     const commands = applicationPaletteCommands(semantic);
 

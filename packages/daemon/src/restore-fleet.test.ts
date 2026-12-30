@@ -16,21 +16,34 @@ let liveSessions = "";
 /** What `savedSessions` lists: id, server start, creation time, mark and name. */
 let savedListing = "";
 
-vi.mock("@tmux-ide/tmux-bridge", async (original) => ({
-  ...(await original<typeof import("@tmux-ide/tmux-bridge")>()),
-  runTmux: (args: string[]) => {
-    calls.push(args);
-    if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
-    if (args.includes("#{session_id} #{session_name}")) return liveSessions;
-    if (args.some((arg) => arg.includes("#{session_created}"))) return savedListing;
-    if (args.includes("#{session_id}\t#{start_time}\t#{session_name}"))
-      return savedListing.replace(/^(\S+)\t(\S+)\t.*\t(.+)$/gmu, "$1\t$2\t$3");
-    if (args[0] === "list-sessions") return "";
-    if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
-    if (args[0] === "display-message") return "%1";
-    return "";
-  },
-}));
+const fake = vi.hoisted(() => ({ runTmux: (_args: string[]): string => "" }));
+vi.mock("@tmux-ide/tmux-bridge", async (original) => {
+  const bridge = await original<typeof import("@tmux-ide/tmux-bridge")>();
+  return {
+    ...bridge,
+    runTmux: (args: string[]) => fake.runTmux(args),
+    askTmux: (_server: unknown, args: string[]) => {
+      try {
+        return { answer: "output", output: fake.runTmux(args) };
+      } catch (error) {
+        const failure = new bridge.TmuxError((error as Error).message, "TMUX_ERROR");
+        return { answer: "unknown", error: failure };
+      }
+    },
+  };
+});
+fake.runTmux = (args) => {
+  calls.push(args);
+  if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
+  if (args.includes("#{session_id} #{session_name}")) return liveSessions;
+  if (args.some((arg) => arg.includes("#{session_created}"))) return savedListing;
+  if (args.includes("#{session_id}\t#{start_time}\t#{session_name}"))
+    return savedListing.replace(/^(\S+)\t(\S+)\t.*\t(.+)$/gmu, "$1\t$2\t$3");
+  if (args[0] === "list-sessions") return "";
+  if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
+  if (args[0] === "display-message") return "%1";
+  return "";
+};
 vi.mock("./lib/project-registry.ts", () => ({
   listProjects: () => [{ name: "api", dir: "/work/api", configKind: "workspace" }],
 }));
@@ -50,7 +63,7 @@ vi.mock("./launch.ts", () => ({
   },
 }));
 
-const { restoreFleet } = await import("./restore.ts");
+const { restore, restoreFleet } = await import("./restore.ts");
 
 const fleet = (): FleetSnapshot => ({
   version: 1,
@@ -93,6 +106,8 @@ const fleet = (): FleetSnapshot => ({
 let dir = "";
 let file = "";
 beforeEach(() => {
+  // Never run: the bridge is a fake.
+  vi.stubEnv("TMUX_IDE_TMUX_BIN", "/bin/sh");
   calls.length = 0;
   launched.length = 0;
   adopted.length = 0;
@@ -104,7 +119,10 @@ beforeEach(() => {
   file = join(dir, "snapshot.json");
   writeFileSync(file, JSON.stringify(fleet()));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const resumes = () =>
   calls.filter((args) => args[0] === "send-keys" && args.some((a) => a.includes("--resume")));
@@ -199,6 +217,28 @@ describe("restoreFleet", () => {
     const outcome = await restoreFleet({ from: file, snapshotOnly: true });
     expect(outcome.failed).toEqual(["api"]);
     expect(outcome.restored).toEqual(["web"]);
+  });
+
+  it("rebuilds nothing when it can't read what runs (#1236)", async () => {
+    failOn = (args) => args[0] === "list-sessions";
+    await expect(restoreFleet({ from: file, snapshotOnly: true })).rejects.toMatchObject({
+      code: "TMUX_UNKNOWN",
+    });
+    expect(calls.every((args) => args[0] === "list-sessions")).toBe(true);
+  });
+
+  it("calls no session missing when it can't read the panes afterwards (#1236)", async () => {
+    const run = () => restore({ from: file, socket: join(dir, "s"), json: true });
+    failOn = (args) => args[0] === "list-panes" && args.includes("-a");
+    await expect(run()).rejects.toMatchObject({
+      code: "TMUX_UNKNOWN",
+      message: expect.stringMatching(/^Some sessions may already be back\./u),
+    });
+    // Before anything was made.
+    failOn = (args) => args[0] === "list-sessions";
+    await expect(run()).rejects.toThrow(
+      /^Your sessions may all still be there\. Nothing was changed\./u,
+    );
   });
 
   it("says so when something else takes a saved name during the restore", async () => {

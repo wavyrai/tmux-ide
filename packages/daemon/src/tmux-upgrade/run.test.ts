@@ -84,6 +84,7 @@ interface FakeState {
   answer: boolean;
   killFails: boolean;
   gone: boolean;
+  ended: boolean;
   restoreFailsWith: string | null;
   /** identify() answers from this queue first, then the default server. */
   identities: (ServerFacts | null)[];
@@ -109,6 +110,7 @@ const DEFAULT_FACTS: ServerFacts = {
 
 function fake(): Fake {
   const calls: string[] = [];
+  const ended: boolean[] = [];
   const printed: string[] = [];
   const state: FakeState = {
     features: ["stock", "full"],
@@ -123,6 +125,7 @@ function fake(): Fake {
     answer: true,
     killFails: false,
     gone: true,
+    ended: true,
     restoreFailsWith: null,
     identities: [],
     ending: [],
@@ -205,11 +208,13 @@ function fake(): Fake {
       calls.push("gone?");
       return state.gone;
     },
+    processEnded: () => state.ended,
     rehearse: async ({ client }) => {
       calls.push(`rehearse ${client}`);
       return state.rehearsals.shift() ?? [];
     },
-    restore: async ({ client, socket, snapshotPath, resumeAgents, userConfig }) => {
+    restore: async ({ client, socket, snapshotPath, resumeAgents, userConfig, serverEnded }) => {
+      ended.push(serverEnded);
       calls.push(
         `restore ${client} ${socket} ${snapshotPath} resume=${resumeAgents}${userConfig ? "" : " without config"}`,
       );
@@ -222,7 +227,7 @@ function fake(): Fake {
     },
     nowSec: () => NOW,
   };
-  return { io, calls, printed, printedAtKill, set: (patch) => Object.assign(state, patch) };
+  return { io, ended, calls, printed, printedAtKill, set: (patch) => Object.assign(state, patch) };
 }
 
 const ASK: UpgradeOptions = {
@@ -600,6 +605,33 @@ describe("run from an agent's own pane", () => {
 });
 
 describe("finishUpgrade", () => {
+  it("tells restore that the old server ended only when its process is gone too", async () => {
+    for (const [gone, ended] of [
+      [true, true],
+      [true, false],
+      [false, true],
+    ] as const) {
+      const f = fake();
+      // When not gone, another server answers on the socket.
+      const kill = f.io.kill;
+      f.io.kill = (client, server) => {
+        kill(client, server);
+        const now = {
+          socketPath: SOCKET,
+          pid: 9999,
+          startTime: 1,
+          version: "3.5a",
+          executable: STOCK,
+        };
+        if (!gone) f.io.identify = () => now;
+      };
+      f.set({ gone, ended });
+      await upgradeServer(f.io, YES);
+      expect(f.ended.length).toBeGreaterThan(0);
+      expect(new Set(f.ended)).toEqual(new Set([gone && ended]));
+    }
+  });
+
   it("re-checks the server's identity and coverage before the worker kills it", async () => {
     const f = fake();
     f.set({ features: ["full"] });

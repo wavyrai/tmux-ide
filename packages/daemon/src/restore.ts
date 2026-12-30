@@ -58,6 +58,7 @@ import {
   type WithoutConfig,
 } from "./restore-server.ts";
 import { COVERAGE_PANE_FORMAT, sameShape } from "./restore-shape.ts";
+import { readForRestore } from "./restore-tmux-read.ts";
 import { ordinaryTargetSocket, resolveTmuxExecutable } from "./lib/tmux-client-execution.ts";
 import {
   readSnapshot,
@@ -471,15 +472,8 @@ function ideBackedProjects(): Map<string, string> {
   return map;
 }
 
-function liveSessions(): string[] {
-  try {
-    const raw = tmuxCapture(["list-sessions", "-F", "#{session_name}"]);
-    return raw ? raw.split("\n").filter(Boolean) : [];
-  } catch {
-    // no server / no sessions → nothing is live, rebuild everything
-    return [];
-  }
-}
+const liveSessions = (): string[] =>
+  readForRestore(["list-sessions", "-F", "#{session_name}"]).split("\n").filter(Boolean);
 
 export interface RestoreOptions {
   json?: boolean;
@@ -533,17 +527,33 @@ interface ResumedSession {
  * conversations via `claude --resume <id>`.
  */
 export async function restore(options: RestoreOptions = {}): Promise<void> {
+  let begun = false;
+  try {
+    await restoreAndReport(options, () => (begun = !options.dryRun));
+  } catch (error) {
+    if (error instanceof IdeError && error.code === "TMUX_UNKNOWN")
+      error.message = `${
+        begun
+          ? "Some sessions may already be back."
+          : "Your sessions may all still be there. Nothing was changed."
+      }\n${error.message}`;
+    throw error;
+  }
+}
+
+/** `begin` runs once it is known what runs, before anything changes. */
+async function restoreAndReport(options: RestoreOptions, begin: () => void): Promise<void> {
   const { json = false, dryRun = false, socket } = options;
   const { outcome, note } = socket
     ? await pinned(socket, async () => {
-        const kept = await restoreKeeping(options);
+        const kept = await restoreKeeping(options, begin);
         if (!dryRun) {
           if (hasSessions()) endHoldSession();
           compareWithSnapshot(kept.outcome);
         }
         return kept;
       })
-    : await restoreKeeping(options);
+    : await restoreKeeping(options, begin);
   reportPlan(outcome.plan, outcome.snapshot, { ...outcome, json, dryRun });
   if (note) console.error(note);
   if (!outcome.failed.length) return;
@@ -563,12 +573,10 @@ function compareWithSnapshot(outcome: RestoreOutcome): void {
     ({ name }) =>
       !others.some((other) => other.name === name) && live.get(name)?.state !== "original",
   );
-  let listing: string[] = [];
-  try {
-    listing = tmuxCapture(["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]).split("\n");
-  } catch {
-    // No server: everything is missing.
-  }
+  // No server: everything is missing.
+  const listing = readForRestore(["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT])
+    .trim()
+    .split("\n");
   for (const session of sessions) {
     const [problem] = sameShape({ ...snapshot, sessions: [session] }, listing);
     if (!problem) continue;
@@ -605,8 +613,9 @@ function pinned<T>(socket: string, work: () => Promise<T>): Promise<T> {
 }
 
 /** Restores; when the new server kept nothing, once more without the user's tmux config. */
-async function restoreKeeping(options: RestoreOptions): Promise<WithoutConfig> {
-  const startsServer = !options.dryRun && !hasSessions();
+async function restoreKeeping(options: RestoreOptions, begin: () => void): Promise<WithoutConfig> {
+  const startsServer = !hasSessions() && !options.dryRun;
+  begin();
   const fleet = () => restoreFleet(options);
   const snapshot = readSnapshot(options.from);
   // `restoreFleet` says what is wrong with the snapshot.
