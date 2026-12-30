@@ -2,6 +2,8 @@ import { execFile, execFileSync, type ExecFileSyncOptions } from "node:child_pro
 import { TmuxError } from "./errors.ts";
 import { tmuxArguments } from "./literal-argument.ts";
 import {
+  deletedMessage,
+  deletedSocketHolder,
   refusalMessage,
   socketHolder,
   systemRefusalProbe,
@@ -230,7 +232,7 @@ export type TmuxAnswer =
   | { readonly answer: "no-session" }
   | { readonly answer: "unknown"; readonly error: TmuxError };
 
-const NO_SOCKET = /^error connecting to .+ \(No such file or directory\)$/mu;
+const NO_SOCKET = /^error connecting to (.+) \(No such file or directory\)$/mu;
 const REFUSED = /^no server running on (.+)$/mu;
 const saidBy = (failure: TmuxError): string =>
   String((failure.cause as { stderr?: unknown } | undefined)?.stderr ?? "");
@@ -240,21 +242,43 @@ const refusedSocket = (failure: TmuxError): string | null =>
 const RETRIES = 3;
 const RETRY_PAUSE_MS = 350;
 
-/** {@link readTmux} for a caller that must tell "not there" from "no answer". */
+interface AskOptions extends Limit {
+  readonly deletedSocket?: boolean;
+  readonly beforeNoStart?: boolean;
+  readonly serverEnded?: () => boolean;
+}
+
+/**
+ * {@link readTmux} for a caller that must tell "not there" from "no answer".
+ * With `deletedSocket`, a server whose socket file was deleted is "unknown" as
+ * well. That takes a call of lsof on macOS, so it is not for every new start.
+ *
+ * With `beforeNoStart`, a tmux from before `-N` is asked again without it. Only
+ * for a question that starts no server by itself, such as `list-sessions`.
+ *
+ * `serverEnded` says whether the caller knows that the server's process ended.
+ * Then nobody has the socket when lsof can't tell. A process that it names
+ * still counts.
+ */
 export function askTmux(
   server: TmuxServer,
   args: readonly string[],
   probe: RefusalProbe = systemRefusalProbe,
+  options: AskOptions = {},
 ): TmuxAnswer {
-  const first = ask(server, args);
+  const first = ask(server, args, options, probe);
   if (!("refused" in first)) return first;
-  const holder = socketHolder(first.refused, probe);
-  if (holder === "nobody") return { answer: "no-server" };
+  if (socketHolder(first.refused, probe) === "nobody") return { answer: "no-server" };
   for (let retry = 0; retry < RETRIES; retry += 1) {
     probe.pause(RETRY_PAUSE_MS);
-    const next = ask(server, args);
+    const next = ask(server, args, options, probe);
     if (!("refused" in next)) return next;
   }
+  // Not what it was at first: a server can have ended since, and one odd name
+  // in the list makes the answer unclear only as long as it is there.
+  const holder = socketHolder(first.refused, probe);
+  if (holder === "nobody" || ("unclear" in holder && options.serverEnded?.()))
+    return { answer: "no-server" };
   const message = refusalMessage(first.refused, holder);
   return {
     answer: "unknown",
@@ -265,13 +289,27 @@ export function askTmux(
 function ask(
   server: TmuxServer,
   args: readonly string[],
+  options: AskOptions = {},
+  probe: RefusalProbe = systemRefusalProbe,
+  withoutN = false,
 ): TmuxAnswer | { readonly refused: string; readonly error: TmuxError } {
+  const { limitMs = READ_LIMIT_MS, deletedSocket, beforeNoStart, serverEnded } = options;
   try {
-    return { answer: "output", output: readTmux(server, args) };
+    return { answer: "output", output: run(server, args, limitMs, withoutN) };
   } catch (error) {
     const failure = error as TmuxError;
+    if (failure.code === "TMUX_TOO_OLD" && beforeNoStart)
+      return ask(server, args, { ...options, beforeNoStart: false }, probe, true);
     if (failure.code === "SESSION_NOT_FOUND") return { answer: "no-session" };
-    if (NO_SOCKET.test(saidBy(failure))) return { answer: "no-server" };
+    const missing = NO_SOCKET.exec(saidBy(failure))?.[1];
+    if (missing !== undefined) {
+      const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
+      if (holder === "nobody" || ("unclear" in holder && serverEnded?.()))
+        return { answer: "no-server" };
+      const message = deletedMessage(missing, holder, server.executable);
+      const error = new TmuxError(message, "TMUX_UNAVAILABLE", { cause: failure });
+      return { answer: "unknown", error };
+    }
     const refused = refusedSocket(failure);
     if (refused !== null) return { refused, error: failure };
     return { answer: "unknown", error: failure };
