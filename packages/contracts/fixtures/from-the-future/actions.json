@@ -63,8 +63,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "outcome",
@@ -72,7 +71,15 @@
             "/outcome": "from_the_future"
           },
           "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
+        },
+        {
+          "adds": "outcome of a session that the daemon can't describe",
+          "set": {
+            "/outcome": "uncertain"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the daemon sends it when its own answer would miss something, so that no client takes the session for made or for not made"
         }
       ]
     },
@@ -90,6 +97,43 @@
           "displayName": "One"
         }
       },
+      "readers": ["rust", "typescript"],
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the result",
+          "set": {
+            "/result/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "outcome",
+          "set": {
+            "/result/outcome": "from_the_future"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
+        }
+      ]
+    },
+    {
+      "name": "folder refused",
+      "now": {
+        "error": {
+          "code": "folder-unavailable"
+        }
+      },
       "readers": ["rust"],
       "later": [
         {
@@ -99,8 +143,24 @@
               "added": true
             }
           },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the reason",
+          "set": {
+            "/error/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "reason",
+          "set": {
+            "/error/code": "from_the_future"
+          },
           "refusedBy": ["rust"],
-          "because": "what happens today, not what we want: #1245"
+          "because": "only this code says that no session was made; after any other the app sends nothing but the same request"
         }
       ]
     },
@@ -124,8 +184,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "version",
@@ -190,8 +249,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of the inventory",
@@ -200,8 +258,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of the selection",
@@ -210,8 +267,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of the stream",
@@ -294,16 +350,15 @@
               "added": true
             }
           },
-          "refusedBy": ["typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "outcome",
           "set": {
             "/outcome": "from_the_future"
           },
-          "refusedBy": ["typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": ["rust", "typescript"],
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
         }
       ]
     },
@@ -363,8 +418,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "outcome",
@@ -372,7 +426,7 @@
             "/outcome": "from_the_future"
           },
           "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
         }
       ]
     },
@@ -492,8 +546,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "outcome",
@@ -501,7 +554,15 @@
             "/outcome": "from_the_future"
           },
           "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
+        },
+        {
+          "adds": "outcome of a pane that the daemon can't describe",
+          "set": {
+            "/outcome": "uncertain"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the daemon sends it when its own answer would miss something, so that no client takes the pane for made or for not made"
         },
         {
           "adds": "field of the pane",
@@ -510,8 +571,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         }
       ]
     },
@@ -551,8 +611,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "outcome",
@@ -560,7 +619,15 @@
             "/outcome": "from_the_future"
           },
           "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
+        },
+        {
+          "adds": "outcome of a pane that the daemon can't describe",
+          "set": {
+            "/outcome": "uncertain"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the daemon sends it when its own answer would miss something, so that no client takes the pane for made or for not made"
         },
         {
           "adds": "field of the pane",
@@ -569,8 +636,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         }
       ]
     },
@@ -700,8 +766,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "version of the stream",
@@ -751,8 +816,7 @@
           "set": {
             "/error/code": "from_the_future"
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of the error",
@@ -761,8 +825,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         }
       ]
     },
@@ -812,8 +875,7 @@
           "set": {
             "/upload/type": "from_the_future"
           },
-          "refusedBy": ["rust"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         }
       ]
     }

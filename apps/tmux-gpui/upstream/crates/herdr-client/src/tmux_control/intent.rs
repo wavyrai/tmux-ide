@@ -227,10 +227,10 @@ impl Policy {
     pub(super) fn accept_intent(
         &mut self,
         operation_id: String,
-        outcome: IntentOutcome,
+        mut outcome: IntentOutcome,
     ) -> Result<Outcome> {
         let pending = self.intents.get(&operation_id).ok_or(Error::Invalid)?;
-        match &outcome {
+        match &mut outcome {
             IntentOutcome::Applied {
                 result: Some(result),
             } => pending.intent.validate_result(
@@ -361,15 +361,16 @@ impl Intent {
         };
         if valid { Ok(()) } else { Err(Error::Invalid) }
     }
+    /// Checks what was done and for whom. A field that a later daemon added at
+    /// the top is taken out, so that nothing after this sees it (#1245).
     fn validate_result(
         &self,
-        v: &Value,
+        v: &mut Value,
         operation: &str,
         workspace: &str,
         generation: &str,
         expected_axis: Option<Axis>,
     ) -> Result<()> {
-        let object = v.as_object().ok_or(Error::Invalid)?;
         let request = serde_json::to_value(self)?;
         if v["operationId"] != operation
             || v["workspaceName"] != workspace
@@ -476,12 +477,9 @@ impl Intent {
             "outcome",
             "verb",
         ];
-        if !valid
-            || object.len() != common.len() + extras.len()
-            || object
-                .keys()
-                .any(|k| !common.contains(&k.as_str()) && !extras.contains(&k.as_str()))
-        {
+        let object = v.as_object_mut().ok_or(Error::Invalid)?;
+        object.retain(|key, _| common.contains(&key.as_str()) || extras.contains(&key.as_str()));
+        if !valid || object.len() != common.len() + extras.len() {
             return Err(Error::Invalid);
         }
         Ok(())

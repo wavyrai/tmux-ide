@@ -505,6 +505,14 @@ describe("the real io's built-in dispatch", () => {
     expect(bridge.tryDispatchAction).not.toHaveBeenCalled();
   });
 
+  it("doesn't say that nothing ran when no answer could be read (#1245)", async () => {
+    bridge.tryDispatchAction.mockResolvedValueOnce(null as never);
+    const io = await defaultPluginCliIo();
+    await expect(io.dispatchBuiltin("daemon.shutdown", {})).rejects.toThrow(
+      "It is not known whether the command ran",
+    );
+  });
+
   it("asks the bridge for a guard's words, so action run can show them (#922)", async () => {
     bridge.tryDispatchAction.mockResolvedValueOnce({ stopping: true } as never);
     const io = await defaultPluginCliIo();

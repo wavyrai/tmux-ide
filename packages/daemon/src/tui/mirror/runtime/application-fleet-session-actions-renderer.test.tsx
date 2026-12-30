@@ -7,6 +7,7 @@ import {
   type FleetSessionActionPorts,
 } from "./application-fleet-session-actions.tsx";
 import type { ApplicationPaletteCommand } from "./application-palette-input.ts";
+import { UNKNOWN_SERVER_NOTE } from "./application-home-catalog.ts";
 import { createSemanticThemeSnapshot } from "../theme.ts";
 import { renderForTest } from "../testing/renderer-harness.test.ts";
 import { KeyboardRouteProvider, createKeyboardRouteOwner } from "../ui/keyboard-router.tsx";
@@ -190,6 +191,85 @@ it("creates on an empty host without attaching and disables session close", asyn
   await setup.renderOnce();
   expect(created).toEqual([[handle, "scratch"]]);
   expect(setup.captureCharFrame()).toContain("Created on Mini");
+  setup.renderer.destroy();
+  owner.dispose();
+});
+
+it("starts nothing on a host with an unknown server, by key or button (#1245)", async () => {
+  const owner = createKeyboardRouteOwner();
+  const asked: unknown[] = [];
+  const ports = {
+    getMachine: () => asked.push("machine"),
+    routing: async () => asked.push("routing"),
+    create: async () => asked.push("create"),
+    close: async () => asked.push("close"),
+  } as unknown as FleetSessionActionPorts;
+  const fleet = {
+    machineId: "mini",
+    hostLabel: "Mini",
+    daemonInstanceId,
+    liveSessionId: "",
+    serverUnknown: true,
+  };
+  const server = { serverId: `tmux-server.${"b".repeat(32)}`, generation: daemonInstanceId };
+  const [command, setCommand] = createSignal<ApplicationPaletteCommand>({
+    kind: "open-machine",
+    sessionName: "",
+    label: "Mini",
+    fleet,
+  });
+  const setup = await renderForTest(
+    () => (
+      <KeyboardRouteProvider owner={owner}>
+        <ApplicationFleetSessionActions
+          command={command()}
+          width={80}
+          height={24}
+          theme={createSemanticThemeSnapshot({ mode: "dark" })}
+          active={true}
+          initialName="scratch"
+          onModalChange={() => {}}
+          ports={ports}
+        />
+      </KeyboardRouteProvider>
+    ),
+    { width: 80, height: 24 },
+  );
+  const press = async (name: string, ctrl = false) => {
+    owner.route({
+      name,
+      eventType: "press",
+      ctrl,
+      meta: false,
+      shift: false,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await setup.renderOnce();
+  };
+  await setup.renderOnce();
+  await setup.mockMouse.click(3, 0, MouseButtons.LEFT);
+  await setup.renderOnce();
+  expect(setup.captureCharFrame()).not.toContain("New session on");
+  await press("n", true);
+  await press("enter");
+  expect(setup.captureCharFrame()).toContain(UNKNOWN_SERVER_NOTE);
+  expect(setup.captureCharFrame()).not.toContain("New session on");
+  expect(asked).toEqual([]);
+  // The dialog is open when the server's state changes.
+  setCommand({ ...command(), fleet: { ...fleet, serverUnknown: false } } as never);
+  await press("n", true);
+  expect(setup.captureCharFrame()).toContain("New session on Mini");
+  setCommand({ ...command(), fleet } as never);
+  await press("enter");
+  expect(setup.captureCharFrame()).toContain(UNKNOWN_SERVER_NOTE);
+  expect(asked).toEqual([]);
+  // A server that is online takes a session as before.
+  await press("escape");
+  setCommand({ ...command(), fleet: { ...fleet, server } } as never);
+  await press("n", true);
+  expect(setup.captureCharFrame()).toContain("New session on Mini");
   setup.renderer.destroy();
   owner.dispose();
 });

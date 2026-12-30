@@ -76,6 +76,11 @@ var init_errors = __esm({
         this.code = code2;
         this.exitCode = options.exitCode ?? 1;
       }
+      /** The message to show: `runTmux` keeps tmux's own words in the cause. */
+      get told() {
+        const said = String(this.cause?.stderr ?? "").trim();
+        return this.message.includes("\n") || this.message.includes(said) ? this.message : `${this.message}: ${said}`;
+      }
       toJSON() {
         const out = {
           error: this.message,
@@ -139,11 +144,12 @@ function _setSpawner(fn) {
 function _getSpawner() {
   return _spawner;
 }
-function configureTmuxClientResolver(resolver) {
-  const previous = clientResolver;
+function configureTmuxClientResolver(resolver, replacement) {
+  const previous = [clientResolver, clientReplacement];
   clientResolver = resolver;
+  clientReplacement = replacement;
   return () => {
-    clientResolver = previous;
+    [clientResolver, clientReplacement] = previous;
   };
 }
 function withTmuxLimit(limitMs, work) {
@@ -176,13 +182,19 @@ function runTmux(args, options = {}) {
     throw new Error("Development tmux operations require an explicitly pinned namespace runner");
   }
   const resolved2 = clientResolver?.(options.env ?? process.env, options.cwd);
-  return runLimited(
+  const runWith = (client) => runLimited(
     (limit) => runTmuxBinary(
-      resolved2?.executable ?? "tmux",
-      resolved2?.globalArgs?.length ? [...resolved2.globalArgs, ...args] : args,
-      { ...limit, ...options, ...resolved2 && { env: resolved2.environment } }
+      client?.executable ?? "tmux",
+      client?.globalArgs?.length ? [...client.globalArgs, ...args] : args,
+      { ...limit, ...options, ...client && { env: client.environment } }
     )
   );
+  try {
+    return runWith(resolved2);
+  } catch (error) {
+    if (!resolved2 || !clientReplacement || !lostServer(error)) throw error;
+    return runWith(clientReplacement(resolved2, error));
+  }
 }
 function runTmuxJoined(commands3, options) {
   const calls = [];
@@ -278,7 +290,7 @@ function getErrorDetail(error) {
   if (Buffer.isBuffer(stderr) && stderr.length > 0) return stderr.toString("utf-8");
   return error?.message ?? "";
 }
-var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver, limited, JOINED_BYTES;
+var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver, clientReplacement, lostServer, limited, JOINED_BYTES;
 var init_runner = __esm({
   "packages/tmux-bridge/src/runner.ts"() {
     "use strict";
@@ -301,6 +313,9 @@ var init_runner = __esm({
     ];
     _executor = execFileSync;
     _spawner = spawn;
+    lostServer = (error) => error instanceof TmuxError && /^server exited unexpectedly$/mu.test(
+      String(error.cause?.stderr ?? "")
+    );
     JOINED_BYTES = 8e3;
   }
 });
@@ -535,10 +550,9 @@ var init_refused_socket = __esm({
 
 // packages/tmux-bridge/src/start.ts
 import { execFile as execFile3, execFileSync as execFileSync3 } from "node:child_process";
-function tooOldMessage({ executable, environment }) {
-  let version = "an old tmux";
+function tmuxProgramVersion({ executable, environment }) {
   try {
-    version = execFileSync3(executable, ["-V"], {
+    return execFileSync3(executable, ["-V"], {
       env: environment,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -546,9 +560,13 @@ function tooOldMessage({ executable, environment }) {
       killSignal: "SIGKILL"
     }).trim();
   } catch {
+    return null;
   }
+}
+function tooOldMessage(server) {
+  const version = tmuxProgramVersion(server) ?? "an old tmux";
   return [
-    `${executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
+    `${server.executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
     "Upgrade it, or set TMUX_IDE_TMUX_BIN to the full path of a newer tmux. Then run this command again."
   ].join("\n");
 }
@@ -738,6 +756,10 @@ var init_start = __esm({
 function exactName(name) {
   if (name === "" || NEEDS_ID.test(name)) throw notFound(name);
   return `=${name}:`;
+}
+function exactId(id2) {
+  if (!/^\$\d+$/u.test(id2)) throw notFound(id2);
+  return `${id2}:`;
 }
 function idTarget(listing, name) {
   const line = listing.split("\n").find((entry) => entry.slice(entry.indexOf(" ") + 1) === name && /^\$\d+ /u.test(entry));
@@ -1084,6 +1106,7 @@ __export(src_exports, {
   isProcessAlive: () => isProcessAlive,
   killSession: () => killSession,
   listPanes: () => listPanes,
+  lostServer: () => lostServer,
   openTmux: () => openTmux,
   quoted: () => quoted,
   readTmux: () => readTmux,
@@ -1107,6 +1130,7 @@ __export(src_exports, {
   startSessionMonitor: () => startSessionMonitor,
   stopSessionMonitor: () => stopSessionMonitor,
   tmuxArguments: () => tmuxArguments,
+  tmuxProgramVersion: () => tmuxProgramVersion,
   tmuxTextArgument: () => tmuxTextArgument,
   withTmuxLimit: () => withTmuxLimit
 });
@@ -2204,9 +2228,13 @@ var init_bundled_tmux = __esm({
 });
 
 // packages/daemon/src/lib/tmux-version.ts
+function isTmux3OrNewer(minor, value2) {
+  const match = /^(?:\S+\s+)?(\d+)\.(\d+)[a-z]?(?:\s|$)/u.exec(value2?.trim() ?? "");
+  if (!match) return null;
+  return Number(match[1]) > 3 || Number(match[1]) === 3 && Number(match[2]) >= minor;
+}
 function requireSupportedTmuxVersion(value2) {
-  const match = /^(?:tmux\s+)?(\d+)\.(\d+)[a-z]?(?:\s|$)/u.exec(value2.trim());
-  if (match && (Number(match[1]) > 3 || Number(match[1]) === 3 && Number(match[2]) >= 7)) return;
+  if (isTmux3OrNewer(7, value2)) return;
   throw new Error(
     `tmux 3.7 or newer is required (found ${value2.trim() || "unknown version"}). Upgrade tmux and explicitly migrate older sessions when ready; existing servers have not been replaced.`
   );
@@ -2288,6 +2316,10 @@ function serverAnswers(socket, probe) {
   answering.add(socket);
   return true;
 }
+function switchTo(own2, from) {
+  switched = { from: from.executable, to: own2.executable };
+  return own2;
+}
 function resolveOrdinaryTmuxClient(environment, cwd, options = {}) {
   const bundled = options.bundled ?? (() => ownTmux(environment));
   const configured = environment.TMUX_IDE_TMUX_BIN;
@@ -2329,7 +2361,8 @@ function resolveOrdinaryTmuxClient(environment, cwd, options = {}) {
     } catch {
     }
   }
-  if (executable && options.startsNoServer) return { executable, environment };
+  if (!configured && switched && executable === switched.from) executable = switched.to;
+  else if (executable && options.startsNoServer) return { executable, environment };
   if (!executable && !configured) executable = bundled() ?? void 0;
   if (!executable) throw noTmux(configured);
   return { executable, environment: withBundledTmuxResources(executable, environment) };
@@ -2339,7 +2372,7 @@ function onSurroundingTmux(run2) {
   try {
     return run2(server, tmuxServerToStart);
   } catch (error) {
-    const own2 = withOwnTmux(server, error);
+    const own2 = otherTmux(server, error);
     return run2(own2, () => own2);
   }
 }
@@ -2348,7 +2381,7 @@ async function onSurroundingTmuxAsync(run2) {
   try {
     return await run2(server, tmuxServerToStart);
   } catch (error) {
-    const own2 = withOwnTmux(server, error);
+    const own2 = otherTmux(server, error);
     return run2(own2, () => own2);
   }
 }
@@ -2375,38 +2408,100 @@ function afterRefusal(server, toStart, error) {
   const mayStartServer = now.answer === "no-server";
   return { server: mayStartServer ? toStart() : server, mayStartServer };
 }
-function withOwnTmux(server, tooOld) {
-  if (!(tooOld instanceof TmuxError) || tooOld.code !== "TMUX_TOO_OLD") throw tooOld;
-  if (server.environment.TMUX_IDE_TMUX_BIN) throw tooOld;
-  let executable = null;
+function otherTmux(server, error) {
+  if (lostServer(error)) return insteadOfLost(server, error);
+  if (!(error instanceof TmuxError)) throw error;
+  if (error.code === "TMUX_TOO_OLD") return insteadOfTooOld(server, error);
+  if (NOT_A_TERMINAL.test(error.message)) throw whyNotATerminal(server, error);
+  throw error;
+}
+function insteadOfOrdinaryClient(used, lost) {
+  const { executable, environment } = insteadOfLost(
+    { ...used, select: selectAround(used.environment) },
+    lost
+  );
+  return { executable, environment };
+}
+function throughOwnTmux(server) {
   try {
-    executable = ownTmux(server.environment);
+    const executable = ownTmux(server.environment);
+    if (!executable) return null;
+    const environment = withBundledTmuxResources(executable, server.environment);
+    return { ...server, executable, environment };
   } catch {
+    return null;
   }
-  if (!executable) throw tooOld;
-  const environment = withBundledTmuxResources(executable, server.environment);
-  const own2 = { ...server, executable, environment };
-  const running2 = askTmux(own2, ["display-message", "-p", "#{version}"]);
+}
+function serverTooOld(server, version, why, cause) {
+  const end2 = [quoted(server.executable), server.select[0], quoted(server.select[1])].join(" ");
+  return new TmuxError(
+    [
+      `The tmux server that runs is version ${version || "unknown"}, and tmux-ide needs 3.7 or newer.`,
+      why,
+      "  End the server when you're done with its sessions, because this closes them:",
+      `    ${end2} kill-server`,
+      "Then run this command again. It starts the tmux that comes with tmux-ide."
+    ].join("\n"),
+    "TMUX_TOO_OLD",
+    { cause }
+  );
+}
+function insteadOfTooOld(server, tooOld) {
+  if (server.environment.TMUX_IDE_TMUX_BIN) throw tooOld;
+  const own2 = throughOwnTmux(server);
+  if (!own2) throw tooOld;
+  const running2 = askVersion(own2);
   if (running2.answer === "unknown") throw running2.error;
-  if (running2.answer !== "output") return own2;
+  if (running2.answer !== "output") return switchTo(own2, server);
   const version = running2.output.trim();
-  try {
-    requireSupportedTmuxVersion(version);
-  } catch {
-    const end2 = [quoted(server.executable), server.select[0], quoted(server.select[1])].join(" ");
+  if (isTmux3OrNewer(7, version)) return switchTo(own2, server);
+  const why = `The tmux on your PATH is too old as well: ${server.executable}`;
+  throw serverTooOld(server, version, why, tooOld);
+}
+function insteadOfLost(server, lost) {
+  const program = tmuxProgramVersion(server);
+  const clientIsNew = isTmux3OrNewer(6, program);
+  if (clientIsNew) throw lost;
+  const own2 = throughOwnTmux(server);
+  const running2 = own2 && askVersion(own2);
+  if (running2?.answer === "no-server") throw lost;
+  const version = running2?.answer === "output" ? running2.output.trim() : null;
+  const serverIsNew = isTmux3OrNewer(6, version);
+  if (serverIsNew === false) throw lost;
+  const configured = server.environment.TMUX_IDE_TMUX_BIN;
+  if (clientIsNew === false && serverIsNew && own2) {
+    if (!configured) return switchTo(own2, server);
     throw new TmuxError(
       [
-        `The tmux server that runs is version ${version || "unknown"}, and tmux-ide needs 3.7 or newer.`,
-        `The tmux on your PATH is too old as well: ${server.executable}`,
-        "  End the server when you're done with its sessions, because this closes them:",
-        `    ${end2} kill-server`,
-        "Then run this command again. It starts the tmux that comes with tmux-ide."
+        `${server.executable} is ${program}. It can't talk to the tmux server that runs, which is version ${version}.`,
+        "Unset TMUX_IDE_TMUX_BIN, or set it to the full path of tmux 3.7 or newer. Then run this command again."
       ].join("\n"),
       "TMUX_TOO_OLD",
-      { cause: tooOld }
+      { cause: lost.cause }
     );
   }
-  return own2;
+  throw new TmuxError(
+    [
+      `${server.executable} (${program ?? "version unknown"}) lost the tmux server during a command: server exited unexpectedly`,
+      own2 ? `${own2.executable} could not read the version of that server.` : "There is no other tmux to read the version of that server with.",
+      "A tmux older than 3.6 can't talk to a server of 3.6 or newer. Install tmux 3.7 or newer, or set TMUX_IDE_TMUX_BIN to its full path.",
+      "The command was not repeated, because it can have been carried out."
+    ].join("\n"),
+    lost.code,
+    { cause: lost.cause }
+  );
+}
+function whyNotATerminal(server, failure4) {
+  const running2 = askVersion(server);
+  const version = running2.answer === "output" ? running2.output.trim() : null;
+  const program = tmuxProgramVersion(server);
+  if (isTmux3OrNewer(6, version) !== false || !isTmux3OrNewer(6, program)) return failure4;
+  const why = `${server.executable} is ${program}, which can't attach to it.`;
+  return serverTooOld(server, version, why, failure4);
+}
+function selectAround(environment) {
+  const socket = environment.TMUX?.split(",", 1)[0];
+  return socket ? ["-S", socket] : ["-L", "default"];
 }
 function serverAround(options) {
   if (plainTmuxTarget() !== null)
@@ -2418,13 +2513,12 @@ function serverAround(options) {
     const executable = resolveTmuxExecutable();
     return { executable, environment, select: ["-S", tmuxSocket.path] };
   }
-  const socket = environment.TMUX?.split(",", 1)[0];
   return {
     ...resolveOrdinaryTmuxClient(environment, void 0, options),
-    select: socket ? ["-S", socket] : ["-L", "default"]
+    select: selectAround(environment)
   };
 }
-var SAFE_TERMINAL_VALUE, SAFE_LOCALE_VALUE, answering, ownTmux, surroundingTmuxServer, tmuxServerToStart;
+var SAFE_TERMINAL_VALUE, SAFE_LOCALE_VALUE, answering, ownTmux, switched, surroundingTmuxServer, tmuxServerToStart, askVersion, NOT_A_TERMINAL;
 var init_tmux_client_execution = __esm({
   "packages/daemon/src/lib/tmux-client-execution.ts"() {
     "use strict";
@@ -2441,6 +2535,8 @@ var init_tmux_client_execution = __esm({
     ]);
     surroundingTmuxServer = () => serverAround({ startsNoServer: true });
     tmuxServerToStart = () => serverAround({});
+    askVersion = (server) => askTmux(server, ["display-message", "-p", "#{version}"]);
+    NOT_A_TERMINAL = /open terminal failed: not a terminal/u;
   }
 });
 
@@ -8744,6 +8840,7 @@ __export(tmux_server_scope_exports, {
   TmuxServerSessionsResourceV2SchemaZ: () => TmuxServerSessionsResourceV2SchemaZ,
   TmuxServerSessionsResourceV3SchemaZ: () => TmuxServerSessionsResourceV3SchemaZ,
   TmuxServerWindowTargetSchemaZ: () => TmuxServerWindowTargetSchemaZ,
+  TmuxServersReadSchemaZ: () => TmuxServersReadSchemaZ,
   TmuxServersResourceSchemaZ: () => TmuxServersResourceSchemaZ,
   isTmuxServerPaneStreamPath: () => isTmuxServerPaneStreamPath,
   resolveTmuxServerScope: () => resolveTmuxServerScope,
@@ -8751,6 +8848,18 @@ __export(tmux_server_scope_exports, {
   tmuxServerScopedResourceKey: () => tmuxServerScopedResourceKey
 });
 import { z as z51 } from "zod";
+function uniqueServers(resource3, context) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const [index, server] of resource3.servers.entries()) {
+    if (seen.has(server.serverId))
+      context.addIssue({
+        code: "custom",
+        path: ["servers", index, "serverId"],
+        message: "Server registrations must be unique"
+      });
+    seen.add(server.serverId);
+  }
+}
 function resolveTmuxServerScope(registrations, requested) {
   const candidates = requested ? registrations.filter((entry) => entry.serverId === requested.serverId) : registrations;
   if (candidates.length === 0) return { status: "not-found" };
@@ -8781,7 +8890,7 @@ function base64DecodedLength(data) {
   const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
   return data.length / 4 * 3 - padding;
 }
-var descriptorShape, TmuxServerDescriptorSchemaZ, TMUX_SERVERS_API_PATH, TmuxServersResourceSchemaZ, TmuxServerSessionTargetSchemaZ, TmuxServerWindowTargetSchemaZ, TmuxServerPaneTargetSchemaZ, TmuxServerSessionsResourceSchemaZ, TMUX_SERVER_SESSION_FAVICON_MAX_BYTES, TmuxServerSessionFaviconMimeSchemaZ, TmuxServerSessionFaviconSchemaZ, TmuxServerSessionsResourceV2SchemaZ, TmuxServerSessionsResourceV3SchemaZ, TmuxServerRegistrationRequestSchemaZ;
+var descriptorShape, TmuxServerDescriptorSchemaZ, TMUX_SERVERS_API_PATH, TmuxServersResourceSchemaZ, SERVER_STATES, UnknownTmuxServerSchemaZ, TmuxServersReadSchemaZ, TmuxServerSessionTargetSchemaZ, TmuxServerWindowTargetSchemaZ, TmuxServerPaneTargetSchemaZ, TmuxServerSessionsResourceSchemaZ, TMUX_SERVER_SESSION_FAVICON_MAX_BYTES, TmuxServerSessionFaviconMimeSchemaZ, TmuxServerSessionFaviconSchemaZ, TmuxServerSessionsResourceV2SchemaZ, TmuxServerSessionsResourceV3SchemaZ, TmuxServerRegistrationRequestSchemaZ;
 var init_tmux_server_scope = __esm({
   "packages/contracts/src/tmux-server-scope.ts"() {
     "use strict";
@@ -8810,18 +8919,23 @@ var init_tmux_server_scope = __esm({
     TmuxServersResourceSchemaZ = /* @__PURE__ */ (() => z51.object({
       version: z51.literal(1),
       servers: z51.array(TmuxServerDescriptorSchemaZ)
-    }).strict().superRefine((resource3, context) => {
-      const seen = /* @__PURE__ */ new Set();
-      for (const [index, server] of resource3.servers.entries()) {
-        if (seen.has(server.serverId))
-          context.addIssue({
-            code: "custom",
-            path: ["servers", index, "serverId"],
-            message: "Server registrations must be unique"
-          });
-        seen.add(server.serverId);
-      }
-    }))();
+    }).strict().superRefine(uniqueServers))();
+    SERVER_STATES = /* @__PURE__ */ (() => new Set(
+      TmuxServerDescriptorSchemaZ.options.map((option) => option.shape.state.value)
+    ))();
+    UnknownTmuxServerSchemaZ = /* @__PURE__ */ (() => z51.object({
+      ...descriptorShape,
+      state: z51.string().refine((state) => !SERVER_STATES.has(state), { abort: true })
+    }).transform(({ serverId, label: label4 }) => ({
+      serverId,
+      label: label4,
+      state: "unknown",
+      generation: null
+    })))();
+    TmuxServersReadSchemaZ = /* @__PURE__ */ (() => z51.object({
+      version: z51.literal(1),
+      servers: z51.array(z51.union([TmuxServerDescriptorSchemaZ, UnknownTmuxServerSchemaZ]))
+    }).strict().superRefine(uniqueServers))();
     TmuxServerSessionTargetSchemaZ = /* @__PURE__ */ (() => z51.object({
       server: TmuxServerScopeSchemaZ,
       liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ
@@ -8993,7 +9107,7 @@ import { z as z53 } from "zod";
 function paneHeldCloseReason(hold) {
   return `pane-held:${Math.max(1, Math.ceil(hold.retryInMs))}:${hold.why}`;
 }
-var PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1, PaneStreamDiagnosticCapabilitySchemaZ, PANE_STREAM_PROTOCOL_VERSION, PANE_STREAM_ISSUE_PATH, PANE_STREAM_REDEEM_PATH, PANE_STREAM_WEBSOCKET_SUBPROTOCOL, PANE_STREAM_MAX_PANES, PANE_STREAM_MAX_WINDOWS, PANE_STREAM_MAX_OUTPUT_BYTES, PANE_STREAM_MAX_OUTPUT_BASE64_CHARS, PANE_STREAM_MAX_SEED_BYTES, PANE_STREAM_MAX_SEED_BASE64_CHARS, PANE_STREAM_MAX_HELD_DELTAS, PANE_STREAM_MAX_LAYOUT_PANES, PANE_STREAM_MAX_GRID_CELLS, PANE_STREAM_MAX_INPUT_SEQUENCE, PaneStreamSemanticPaneIdSchemaZ, PaneStreamViewerModeSchemaZ, PaneSetSchemaZ, PaneStreamResumeCursorSchemaZ, PaneStreamManyPaneSelectionSchemaZ, PaneStreamLeaseRequestSchemaZ, PANE_STREAM_PANE_HELD_CLOSE_CODE, PaneStreamRedemptionTicketSchemaZ, PaneStreamLoopbackWebSocketUrlSchemaZ, PaneStreamIssueDescriptorSchemaZ, PaneStreamIssueErrorSchemaZ, PaneStreamIssueResultSchemaZ, PaneStreamIssueMutationRequestSchemaZ, BoundedIdentitySchemaZ, PaneStreamRedeemFrameSchemaZ, PANE_STREAM_INPUT_LIFETIME_CAPABILITY_VERSION, PANE_STREAM_INPUT_BYTES_CAPABILITY_VERSION, PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION, PANE_STREAM_READER_CAPABILITY_VERSION, PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION, PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION, PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION, PaneStreamInputLifetimeSchemaZ, PaneStreamInputFrameMetadataShape, PaneStreamInputFrameSchemaZ, PaneStreamConsumedFrameSchemaZ, PaneStreamTerminalDeliveryAckFrameSchemaZ, PaneStreamTerminalProjectionReceiptFrameSchemaZ, PaneStreamTerminalProjectionMaterializeFrameSchemaZ, PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ, PaneStreamTerminalDeliveryNackFrameSchemaZ, PaneStreamTerminalDeliveryVisibilityFrameSchemaZ, PaneStreamSemanticIntentFrameSchemaZ, PaneStreamViewportFrameSchemaZ, PaneStreamAuthorityRequestIdSchemaZ, PaneStreamAuthorityGenerationSchemaZ, PaneStreamPresenceFrameSchemaZ, PaneStreamActivityFrameSchemaZ, PaneStreamAuthorityRequestFrameSchemaZ, PaneStreamAuthorityReleaseFrameSchemaZ, SharedMonotonicMicrosSchemaZ, PaneStreamClockProbeFrameSchemaZ, PaneStreamTerminalGraphicsRequestFrameSchemaZ, PaneStreamTerminalGraphicsLocalReleaseFrameSchemaZ, PaneStreamTerminalCellPixelsFrameSchemaZ, PaneStreamClientFrameSchemaZ, Base64SchemaZ, ServerSeqSchemaZ, GridCellSchemaZ, CellCoordinateSchemaZ, PaneStreamReadyFrameSchemaZ, PaneStreamSeedBatchFrameSchemaZ, PaneStreamOutputFrameSchemaZ, PaneStreamCursorFrameSchemaZ, BoundedDisplayNameSchemaZ, PaneDisplayNameSourceSchemaZ, PaneStreamLayoutFrameSchemaZ, PaneStreamLayoutSnapshotV1FrameSchemaZ, PaneStreamLayoutSnapshotV2FrameSchemaZ, PaneStreamLayoutSnapshotFrameSchemaZ, PaneStreamFlowFrameSchemaZ, PaneStreamTopologyFrameSchemaZ, PaneStreamClosedFrameSchemaZ, PaneStreamInputAckFrameSchemaZ, PaneStreamClockProbeAckFrameSchemaZ, PaneStreamCausalCellProofFrameSchemaZ, PaneStreamCausalCellFailureFrameSchemaZ, PaneStreamTerminalDeliveryReadyFrameSchemaZ, PaneStreamTerminalDeliveryEnvelopeFrameSchemaZ, PaneStreamTerminalProjectionEnvelopeFrameSchemaZ, PaneStreamTerminalDeliveryChunkFrameSchemaZ, PaneStreamTerminalDeliveryFaultFrameSchemaZ, PANE_STREAM_PANE_FAULT_REASONS, PANE_STREAM_PANE_FAULT_MAX_RETRY_MS, PaneStreamPaneFaultFrameSchemaZ, PaneStreamTerminalGraphicsFrameSchemaZ, PaneStreamTerminalGraphicsBlobFrameSchemaZ, PaneStreamTerminalGraphicsLocalFrameSchemaZ, PaneStreamSemanticIntentAckFrameSchemaZ, PaneStreamViewportAckFrameSchemaZ, PaneStreamAuthoritySnapshotFrameSchemaZ, PaneStreamAuthorityReceiptFrameSchemaZ, PaneStreamErrorFrameCodeSchemaZ, PaneStreamErrorFrameSchemaZ, PaneStreamServerFrameSchemaZ;
+var PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1, PaneStreamDiagnosticCapabilitySchemaZ, PANE_STREAM_PROTOCOL_VERSION, PANE_STREAM_ISSUE_PATH, PANE_STREAM_REDEEM_PATH, PANE_STREAM_WEBSOCKET_SUBPROTOCOL, PANE_STREAM_MAX_PANES, PANE_STREAM_MAX_WINDOWS, PANE_STREAM_MAX_OUTPUT_BYTES, PANE_STREAM_MAX_OUTPUT_BASE64_CHARS, PANE_STREAM_MAX_SEED_BYTES, PANE_STREAM_MAX_SEED_BASE64_CHARS, PANE_STREAM_MAX_HELD_DELTAS, PANE_STREAM_MAX_LAYOUT_PANES, PANE_STREAM_MAX_GRID_CELLS, PANE_STREAM_MAX_INPUT_SEQUENCE, PaneStreamSemanticPaneIdSchemaZ, PaneStreamViewerModeSchemaZ, PaneSetSchemaZ, PaneStreamResumeCursorSchemaZ, PaneStreamManyPaneSelectionSchemaZ, PaneStreamLeaseRequestSchemaZ, PANE_STREAM_PANE_HELD_CLOSE_CODE, PaneStreamRedemptionTicketSchemaZ, PaneStreamLoopbackWebSocketUrlSchemaZ, PaneStreamIssueDescriptorSchemaZ, PaneStreamIssueErrorCodeSchemaZ, PaneStreamIssueErrorSchemaZ, PaneStreamIssueResultSchemaZ, LaterPaneStreamRefusalSchemaZ, PaneStreamIssueReadSchemaZ, PaneStreamIssueMutationRequestSchemaZ, BoundedIdentitySchemaZ, PaneStreamRedeemFrameSchemaZ, PANE_STREAM_INPUT_LIFETIME_CAPABILITY_VERSION, PANE_STREAM_INPUT_BYTES_CAPABILITY_VERSION, PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION, PANE_STREAM_READER_CAPABILITY_VERSION, PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION, PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION, PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION, PaneStreamInputLifetimeSchemaZ, PaneStreamInputFrameMetadataShape, PaneStreamInputFrameSchemaZ, PaneStreamConsumedFrameSchemaZ, PaneStreamTerminalDeliveryAckFrameSchemaZ, PaneStreamTerminalProjectionReceiptFrameSchemaZ, PaneStreamTerminalProjectionMaterializeFrameSchemaZ, PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ, PaneStreamTerminalDeliveryNackFrameSchemaZ, PaneStreamTerminalDeliveryVisibilityFrameSchemaZ, PaneStreamSemanticIntentFrameSchemaZ, PaneStreamViewportFrameSchemaZ, PaneStreamAuthorityRequestIdSchemaZ, PaneStreamAuthorityGenerationSchemaZ, PaneStreamPresenceFrameSchemaZ, PaneStreamActivityFrameSchemaZ, PaneStreamAuthorityRequestFrameSchemaZ, PaneStreamAuthorityReleaseFrameSchemaZ, SharedMonotonicMicrosSchemaZ, PaneStreamClockProbeFrameSchemaZ, PaneStreamTerminalGraphicsRequestFrameSchemaZ, PaneStreamTerminalGraphicsLocalReleaseFrameSchemaZ, PaneStreamTerminalCellPixelsFrameSchemaZ, PaneStreamClientFrameSchemaZ, Base64SchemaZ, ServerSeqSchemaZ, GridCellSchemaZ, CellCoordinateSchemaZ, PaneStreamReadyFrameSchemaZ, PaneStreamSeedBatchFrameSchemaZ, PaneStreamOutputFrameSchemaZ, PaneStreamCursorFrameSchemaZ, BoundedDisplayNameSchemaZ, PaneDisplayNameSourceSchemaZ, PaneStreamLayoutFrameSchemaZ, PaneStreamLayoutSnapshotV1FrameSchemaZ, PaneStreamLayoutSnapshotV2FrameSchemaZ, PaneStreamLayoutSnapshotFrameSchemaZ, PaneStreamFlowFrameSchemaZ, PaneStreamTopologyFrameSchemaZ, PaneStreamClosedFrameSchemaZ, PaneStreamInputAckFrameSchemaZ, PaneStreamClockProbeAckFrameSchemaZ, PaneStreamCausalCellProofFrameSchemaZ, PaneStreamCausalCellFailureFrameSchemaZ, PaneStreamTerminalDeliveryReadyFrameSchemaZ, PaneStreamTerminalDeliveryEnvelopeFrameSchemaZ, PaneStreamTerminalProjectionEnvelopeFrameSchemaZ, PaneStreamTerminalDeliveryChunkFrameSchemaZ, PaneStreamTerminalDeliveryFaultFrameSchemaZ, PANE_STREAM_PANE_FAULT_REASONS, PANE_STREAM_PANE_FAULT_MAX_RETRY_MS, PaneStreamPaneFaultFrameSchemaZ, PaneStreamTerminalGraphicsFrameSchemaZ, PaneStreamTerminalGraphicsBlobFrameSchemaZ, PaneStreamTerminalGraphicsLocalFrameSchemaZ, PaneStreamSemanticIntentAckFrameSchemaZ, PaneStreamViewportAckFrameSchemaZ, PaneStreamAuthoritySnapshotFrameSchemaZ, PaneStreamAuthorityReceiptFrameSchemaZ, PaneStreamErrorFrameCodeSchemaZ, PaneStreamErrorFrameSchemaZ, PaneStreamServerFrameSchemaZ;
 var init_pane_stream = __esm({
   "packages/contracts/src/pane-stream.ts"() {
     "use strict";
@@ -9103,10 +9217,34 @@ var init_pane_stream = __esm({
       panes: PaneSetSchemaZ,
       effectiveViewerMode: PaneStreamViewerModeSchemaZ
     }).strict())();
+    PaneStreamIssueErrorCodeSchemaZ = /* @__PURE__ */ (() => TerminalIssueErrorCodeCompatSchemaZ)();
     PaneStreamIssueErrorSchemaZ = /* @__PURE__ */ (() => TerminalIssueErrorCompatSchemaZ)();
     PaneStreamIssueResultSchemaZ = /* @__PURE__ */ (() => z53.discriminatedUnion("status", [
       z53.object({ status: z53.literal("issued"), descriptor: PaneStreamIssueDescriptorSchemaZ }).strict(),
       z53.object({ status: z53.literal("error"), error: PaneStreamIssueErrorSchemaZ }).strict()
+    ]))();
+    LaterPaneStreamRefusalSchemaZ = /* @__PURE__ */ (() => z53.object({
+      status: z53.literal("error"),
+      error: z53.object({
+        code: z53.string().refine((code2) => !PaneStreamIssueErrorCodeSchemaZ.safeParse(code2).success, {
+          abort: true
+        }),
+        reason: z53.string().min(1).max(240),
+        retryable: z53.boolean()
+      })
+    }).transform(({ error: { code: code2, retryable } }) => ({
+      status: "error",
+      error: {
+        code: "request-failed",
+        reason: "The daemon did not open the terminal, for a reason this version does not know.",
+        retryable,
+        laterCode: /^[a-z0-9_-]{1,64}$/u.test(code2) ? code2 : "unreadable"
+      }
+    })))();
+    PaneStreamIssueReadSchemaZ = /* @__PURE__ */ (() => z53.union([
+      z53.object({ status: z53.literal("issued"), descriptor: PaneStreamIssueDescriptorSchemaZ }),
+      z53.object({ status: z53.literal("error"), error: PaneStreamIssueErrorSchemaZ.strip() }),
+      LaterPaneStreamRefusalSchemaZ
     ]))();
     PaneStreamIssueMutationRequestSchemaZ = /* @__PURE__ */ (() => z53.object({
       requestId: z53.uuid(),
@@ -16858,7 +16996,7 @@ var require_package = __commonJS({
         check: "pnpm run lint:workspace && pnpm run check:control-bytes && pnpm run check:test-gates && pnpm run check:docs-pages && pnpm run format:check && pnpm run typecheck:workspace && pnpm run test:postinstall && pnpm run test:portable-release-contract && pnpm run test:spark-qualification && pnpm run test:benchmark-comparative && pnpm run test:contracts-initializer-purity && pnpm run test:unit && pnpm run test:tui-testdrive && pnpm run test:product-test-rig && pnpm run test:tmux-bridge && pnpm run test:scripts && pnpm run test:tui-renderer && pnpm run typecheck:tui-gallery && pnpm run test:tui-gallery && pnpm run docs:build && pnpm run pack:check && pnpm run test:pack-installed && pnpm run check:native-deps",
         postinstall: "node scripts/postinstall.js",
         docs: "turbo run dev --filter=@tmux-ide/docs",
-        "test:tui-renderer": "bun test --preload @opentui/solid/preload --preload ./packages/daemon/test-support/opentui-renderer-preload.ts --preload ./packages/daemon/test-support/tmux-isolation-bun-preload.ts ./packages/daemon/src/tui/mirror/automatic-contrast-renderer.test.tsx ./packages/daemon/src/tui/mirror/pane-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/native-grid-projection-renderer.test.tsx ./packages/daemon/src/tui/mirror/shell-chrome-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-terminal-workspace-renderer.test.tsx ./packages/daemon/src/tui/mirror/testing/styled-frame-oracle.test.tsx ./packages/daemon/src/tui/mirror/runtime/terminal-transient-frame-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/terminal-draw-failure-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-shell-view-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-root-error-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-backpressure-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-demand-cadence-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/pane-scoped-terminal-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/terminal-window-strip-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/opentui-insertion-stability-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-shell-home-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/terminal-pane-header-polish-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-home-agent-roster-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-home-agent-flow-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/guided-tour-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-shell-sidebar-catalog-renderer.test.tsx ./packages/daemon/src/tui/mirror/ui/ui-renderer.test.tsx ./packages/daemon/src/tui/mirror/ui/pane-interaction-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-machine-sidebar-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-add-machine-dialog-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-new-agent-dialog-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-fleet-switcher-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-palette-preview-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-fleet-palette-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-plugin-palette-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-fleet-session-actions-renderer.test.tsx ./packages/daemon/src/tui/mirror/ui/agent-team-renderer.test.tsx ./scripts/solid-conditional-props.test.tsx ./packages/daemon/src/tui/mirror/runtime/stock-capture-unavailable-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/terminal-pane-header-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/terminal-fast-lane-renderer-adapter.test.ts ./packages/daemon/src/tui/mirror/runtime/application-person-input-renderer.test.tsx",
+        "test:tui-renderer": "bun test --preload @opentui/solid/preload --preload ./packages/daemon/test-support/opentui-renderer-preload.ts --preload ./packages/daemon/test-support/tmux-isolation-bun-preload.ts ./packages/daemon/src/tui/mirror/automatic-contrast-renderer.test.tsx ./packages/daemon/src/tui/mirror/pane-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/native-grid-projection-renderer.test.tsx ./packages/daemon/src/tui/mirror/shell-chrome-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-terminal-workspace-renderer.test.tsx ./packages/daemon/src/tui/mirror/testing/styled-frame-oracle.test.tsx ./packages/daemon/src/tui/mirror/runtime/terminal-transient-frame-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/terminal-draw-failure-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-shell-view-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-root-error-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-backpressure-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-demand-cadence-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/pane-scoped-terminal-surface-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/terminal-window-strip-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/opentui-insertion-stability-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-shell-home-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/terminal-pane-header-polish-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-home-agent-roster-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-home-agent-flow-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/guided-tour-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-shell-sidebar-catalog-renderer.test.tsx ./packages/daemon/src/tui/mirror/ui/ui-renderer.test.tsx ./packages/daemon/src/tui/mirror/ui/pane-interaction-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-machine-sidebar-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-add-machine-dialog-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-new-agent-dialog-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-fleet-switcher-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-palette-preview-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-fleet-palette-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-plugin-palette-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-fleet-session-actions-renderer.test.tsx ./packages/daemon/src/tui/mirror/ui/agent-team-renderer.test.tsx ./scripts/solid-conditional-props.test.tsx ./packages/daemon/src/tui/mirror/runtime/stock-capture-unavailable-renderer.test.tsx ./packages/daemon/src/tui/mirror/workspace/terminal-pane-header-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/terminal-fast-lane-renderer-adapter.test.ts ./packages/daemon/src/tui/mirror/runtime/application-person-input-renderer.test.tsx ./packages/daemon/src/tui/mirror/runtime/application-unknown-server-renderer.test.tsx",
         "test:tui-live": "node scripts/tui-testdrive.mjs smoke",
         "test:tui-testdrive": "node --test scripts/lib/tui-testdrive-clipboard-hook.test.mjs scripts/lib/tui-testdrive-input.test.mjs",
         "test:performance-qualification": "node scripts/performance-qualification.mjs",
@@ -20930,9 +21068,9 @@ function statusClickBindCommand(switcherCmd = "tmux-ide switcher", cheatsheetCmd
   const cheatsheet = cheatsheetPopupCommand(cheatsheetCmd);
   const home = homePopupCommand();
   const update = updatePopupCommand();
-  const switchTo = `tmux switch-client -c '#{client_name}' -t '#{s/^sw//:mouse_status_range}' 2>/dev/null`;
+  const switchTo2 = `tmux switch-client -c '#{client_name}' -t '#{s/^sw//:mouse_status_range}' 2>/dev/null`;
   const gone = `tmux display-message -c '#{client_name}' '${SESSION_GONE}' 2>/dev/null`;
-  const switchClient = `run-shell "${switchTo} || ${gone} || true"`;
+  const switchClient = `run-shell "${switchTo2} || ${gone} || true"`;
   const swBranch = `if-shell -F "#{m:sw*,#{mouse_status_range}}" ${dq(switchClient)} "select-window -t ="`;
   const keysBranch = `if-shell -F "#{==:#{mouse_status_range},keys}" ${dq(cheatsheet)} ${dq(swBranch)}`;
   const homeBranch = `if-shell -F "#{==:#{mouse_status_range},home}" ${dq(home)} ${dq(keysBranch)}`;
@@ -22766,7 +22904,7 @@ function tmux2(...args) {
   } catch (error) {
     const { cause = error } = error;
     const stderr = String(cause?.stderr ?? "");
-    if (stderr.includes("no server running") || stderr.includes("can't find session")) {
+    if (NOT_THERE.test(stderr)) {
       return "";
     }
     throw error;
@@ -22861,7 +22999,7 @@ function sendCommand(session, paneId, command4) {
   }
   sendKeys2(paneId, "Enter");
 }
-var _executor2, SHELL_COMMANDS;
+var _executor2, NOT_THERE, SHELL_COMMANDS;
 var init_pane_comms = __esm({
   "packages/daemon/src/widgets/lib/pane-comms.ts"() {
     "use strict";
@@ -22871,6 +23009,7 @@ var init_pane_comms = __esm({
     init_tmux_here();
     init_src();
     _executor2 = (_cmd, args, { change = false } = {}) => onTmuxHere((server) => (change ? changeTmux : readTmux)(server, args));
+    NOT_THERE = /no server running|error connecting to .+ \(No such file or directory\)|can't find session/u;
     SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
   }
 });
@@ -29056,7 +29195,10 @@ async function tryDispatchAction(name, input, options = {}) {
         details: { status: status2 }
       });
     }
-    const success = z101.object({ ok: z101.literal(true), result: contract.result }).safeParse(body);
+    const success = readIgnoringLaterFields(
+      z101.object({ ok: z101.literal(true), result: contract.result }),
+      body
+    );
     if (success.success) return success.data.result;
   }
   return null;
@@ -29092,6 +29234,7 @@ var init_cli_action_bridge = __esm({
     "use strict";
     init_runtime_namespace();
     init_development_build();
+    init_src2();
     init_contract();
     init_canonical_daemon();
     init_canonical_daemon_bootstrap();
@@ -45792,7 +45935,10 @@ var init_fleet_agent_lifecycle = __esm({
 import { createHash as createHash19, randomUUID as randomUUID24 } from "node:crypto";
 import { isAbsolute as isAbsolute20, resolve as resolve22 } from "node:path";
 import { realpath as realpath3, stat } from "node:fs/promises";
-var MAX_REPLAY_OPERATIONS, sleep2, FleetLifecycleAuthorityError, FleetLifecycleAuthority;
+function liveSessionIdOf([pid, id2, at]) {
+  return pid && /^\d+$/u.test(pid) && id2 && /^\$\d+$/u.test(id2) && at && /^\d+$/u.test(at) ? liveSessionIdForNativeIdentity(pid, id2, at) : void 0;
+}
+var MAX_REPLAY_OPERATIONS, FOLDER_CODE_LENGTH, CREATED_BY, FOLDER_FAULTS, IDENTITY_FORMAT, sleep2, FleetLifecycleAuthorityError, FleetLifecycleAuthority;
 var init_fleet_lifecycle_authority = __esm({
   "packages/daemon/src/lib/fleet-lifecycle-authority.ts"() {
     "use strict";
@@ -45806,8 +45952,13 @@ var init_fleet_lifecycle_authority = __esm({
     init_fleet_agent_lifecycle();
     init_respawn_pane_held();
     init_session_creation_server();
+    init_tmux_server_presence();
     init_tmux_terminal_color();
     MAX_REPLAY_OPERATIONS = 128;
+    FOLDER_CODE_LENGTH = 20;
+    CREATED_BY = "TMUX_IDE_SESSION_REQUEST";
+    FOLDER_FAULTS = ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "ENAMETOOLONG"];
+    IDENTITY_FORMAT = "#{pid}	#{session_id}	#{session_created}";
     sleep2 = (milliseconds) => new Promise((resolve48) => setTimeout(resolve48, milliseconds));
     FleetLifecycleAuthorityError = class extends Error {
       constructor(code2, message2) {
@@ -45845,12 +45996,54 @@ var init_fleet_lifecycle_authority = __esm({
         const fingerprint3 = JSON.stringify(["create", input]);
         const replay = this.#replay(operationId, fingerprint3);
         if (replay) return { ...replay, outcome: "replayed" };
-        const cwd = await this.#canonicalDir(input.cwd ?? process.cwd());
-        const identity4 = this.#sessionIdentity(input.displayName, cwd);
+        const asked = input.cwd ?? process.cwd();
+        const cwd = await this.#canonicalDir(asked).catch((error) => {
+          const unusable = FOLDER_FAULTS.includes(error.code ?? "") || error.code === "invalid_path" && isAbsolute20(asked);
+          if (input.cwd === void 0 || !unusable) throw error;
+          return null;
+        });
+        const identity4 = this.#sessionIdentity(input.displayName, cwd ?? asked);
         const existing = this.#registry.list().find(
           (workspace) => workspace.name === identity4.workspaceName || workspace.sessionName === identity4.sessionName
         );
         let run2 = await this.#sessionServer();
+        const onServer2 = async (act) => {
+          try {
+            return act(run2);
+          } catch (error) {
+            const next = await this.#sessionServer().catch((reason3) => {
+              throw reason3 instanceof TmuxNotAnsweringError ? reason3 : error;
+            });
+            if (next === run2) throw error;
+            run2 = next;
+            return act(run2);
+          }
+        };
+        const createdBy = `${operationId}/${identity4.workspaceName}`;
+        const made = await onServer2((run3) => this.#findCreated(run3, operationId));
+        if (made) {
+          const same8 = cwd === null ? createdBy.slice(0, -FOLDER_CODE_LENGTH) : createdBy;
+          if (!made.createdBy.startsWith(same8))
+            throw new FleetLifecycleAuthorityError("operation_conflict", "Operation id was reused.");
+          this.#markCreated(run2, exactId(made.id));
+          const result3 = {
+            operationId,
+            daemonInstanceId: this.#daemonInstanceId,
+            outcome: "replayed",
+            ...input.includeLiveSessionId ? { liveSessionId: made.liveSessionId } : {},
+            fleetSessionId: fleetSessionIdForName(made.sessionName),
+            workspaceName: this.#registerCreated(
+              made.createdBy.slice(operationId.length + 1),
+              made.sessionName,
+              cwd ?? asked
+            ),
+            displayName: input.displayName
+          };
+          this.#remember(operationId, fingerprint3, result3);
+          return result3;
+        }
+        if (cwd === null)
+          throw new FleetLifecycleAuthorityError("folder_unavailable", "The folder can't be used.");
         if (existing) {
           let existingCwd;
           try {
@@ -45882,16 +46075,20 @@ var init_fleet_lifecycle_authority = __esm({
           } catch {
           }
         }
-        let created = false;
+        let sessionId;
         let liveSessionId;
+        let sessionName;
+        let workspaceName;
         try {
           const newSession2 = [
             "new-session",
             "-d",
             "-P",
             "-F",
-            "#{pid}	#{session_id}	#{session_created}",
+            IDENTITY_FORMAT,
             ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
+            "-e",
+            `${CREATED_BY}=${createdBy}`,
             "-s",
             identity4.sessionName,
             "-n",
@@ -45900,42 +46097,17 @@ var init_fleet_lifecycle_authority = __esm({
             cwd,
             TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND
           ];
-          let createdId;
-          try {
-            createdId = run2(newSession2);
-          } catch (error) {
-            const next = await this.#sessionServer().catch((reason3) => {
-              throw reason3 instanceof TmuxNotAnsweringError ? reason3 : error;
-            });
-            if (next === run2) throw error;
-            run2 = next;
-            createdId = run2(newSession2);
-          }
-          const [serverPid, sessionId, sessionCreated] = createdId.trim().split("	");
-          if (serverPid && /^\d+$/u.test(serverPid) && sessionId && /^\$\d+$/u.test(sessionId) && sessionCreated && /^\d+$/u.test(sessionCreated))
-            liveSessionId = liveSessionIdForNativeIdentity(serverPid, sessionId, sessionCreated);
-          created = true;
-          prepareTmuxTruecolorEnvironment(run2, identity4.sessionName);
-          const target2 = this.#target(identity4.sessionName, run2);
-          run2(["set-environment", "-t", target2, "TMUX_IDE", "1"]);
-          run2(adoptMarkArgv(target2));
-          if (this.#ensureChromeUpdater) {
-            run2(startUpdaterArgv());
-          }
-          if (!existing)
-            this.#registry.add({
-              name: identity4.workspaceName,
-              sessionName: identity4.sessionName,
-              projectDir: cwd,
-              ideConfigPath: null,
-              configKind: "none",
-              configPath: null,
-              hasWorkspaceConfig: false
-            });
+          const createdId = (await onServer2((run3) => run3(newSession2))).trim().split("	");
+          liveSessionId = liveSessionIdOf(createdId);
+          sessionId = createdId[1] ?? "";
+          this.#markCreated(run2, exactId(sessionId));
+          const named = ["-u", "display-message", "-p", "-t", exactId(sessionId), "#{session_name}"];
+          sessionName = run2(named).replace(/\n$/u, "");
+          workspaceName = this.#registerCreated(identity4.workspaceName, sessionName, cwd);
         } catch (error) {
-          if (created)
+          if (sessionId)
             try {
-              run2(["kill-session", "-t", this.#target(identity4.sessionName, run2)]);
+              run2(["kill-session", "-t", exactId(sessionId)]);
             } catch {
             }
           throw error;
@@ -45945,12 +46117,61 @@ var init_fleet_lifecycle_authority = __esm({
           daemonInstanceId: this.#daemonInstanceId,
           outcome: "created",
           ...input.includeLiveSessionId && liveSessionId ? { liveSessionId } : {},
-          fleetSessionId: fleetSessionIdForName(identity4.sessionName),
-          workspaceName: identity4.workspaceName,
+          fleetSessionId: fleetSessionIdForName(sessionName),
+          workspaceName,
           displayName: input.displayName
         };
         this.#remember(operationId, fingerprint3, result2);
         return result2;
+      }
+      /** The session that this request made, under whatever name it has now. */
+      #findCreated(run2, operationId) {
+        let listing;
+        try {
+          listing = run2([
+            "-u",
+            "list-sessions",
+            "-F",
+            `${IDENTITY_FORMAT}	#{${CREATED_BY}}	#{session_name}`
+          ]);
+        } catch (error) {
+          if (serverNotRunning(error)) return null;
+          throw error;
+        }
+        for (const line of listing.split("\n")) {
+          const [pid, id2, at, createdBy, ...name] = line.split("	");
+          const liveSessionId = liveSessionIdOf([pid, id2, at]);
+          if (!id2 || !liveSessionId || !createdBy?.startsWith(`${operationId}/`)) continue;
+          const own2 = run2(["-u", "show-environment", "-t", exactId(id2)]).split("\n");
+          if (own2.includes(`${CREATED_BY}=${createdBy}`))
+            return { id: id2, liveSessionId, createdBy, sessionName: name.join("	") };
+        }
+        return null;
+      }
+      #markCreated(run2, target2) {
+        for (const args of tmuxTruecolorEnvironmentCommands(target2)) run2(args);
+        run2(["set-environment", "-t", target2, "TMUX_IDE", "1"]);
+        run2(adoptMarkArgv(target2));
+        if (this.#ensureChromeUpdater) run2(startUpdaterArgv());
+      }
+      /** Returns the workspace of the session, which is made or follows its name. */
+      #registerCreated(name, sessionName, projectDir) {
+        const workspaces = this.#registry.list();
+        const known = workspaces.find((workspace) => workspace.sessionName === sessionName);
+        if (known) return this.#registry.persist(known.name).name;
+        if (workspaces.some((workspace) => workspace.name === name))
+          this.#registry.renameSession(name, sessionName);
+        else
+          this.#registry.add({
+            name,
+            sessionName,
+            projectDir,
+            ideConfigPath: null,
+            configKind: "none",
+            configPath: null,
+            hasWorkspaceConfig: false
+          });
+        return name;
       }
       mutateAgent(operationId, generation, input) {
         return this.#exclusive(() => this.#mutateAgent(operationId, generation, input));
@@ -46260,7 +46481,7 @@ var init_fleet_lifecycle_authority = __esm({
       }
       #sessionIdentity(displayName, cwd) {
         const slug = displayName.normalize("NFKD").replace(/[\u0300-\u036f]/gu, "").toLowerCase().replace(/[^a-z0-9_-]+/gu, "-").replace(/-+/gu, "-").replace(/^[-_]+|[-_]+$/gu, "").slice(0, 56) || "session";
-        const key2 = createHash19("sha256").update("tmux-ide.workspace.session.create.v1\0", "utf8").update(displayName, "utf8").update("\0", "utf8").update(cwd, "utf8").digest("hex").slice(0, 20);
+        const key2 = createHash19("sha256").update("tmux-ide.workspace.session.create.v1\0", "utf8").update(displayName, "utf8").update("\0", "utf8").update(cwd, "utf8").digest("hex").slice(0, FOLDER_CODE_LENGTH);
         const workspaceName = `${slug}-${key2}`;
         return { workspaceName, sessionName: workspaceName };
       }
@@ -93765,6 +93986,18 @@ async function boundedJson(request3, limit = 64 * 1024) {
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
+function createdAnswer(contract, operationId, daemonInstanceId2, created) {
+  const exact2 = contract.safeParse(created);
+  if (exact2.success) return exact2.data;
+  const read2 = readIgnoringLaterFields(contract, created);
+  logger.warn("tmux-server-routes", "what was created does not fit its contract", {
+    created: contract === WorkspaceSessionCreateResultSchemaZ ? "session" : "pane",
+    answered: read2.success ? "without the unknown fields" : "uncertain",
+    // Where and what kind, never a value.
+    issues: exact2.error.issues.slice(0, 8).map(({ path, code: code2 }) => `${path.join(".") || "answer"}: ${code2}`)
+  });
+  return read2.success ? read2.data : { operationId, daemonInstanceId: daemonInstanceId2, outcome: "uncertain" };
+}
 function failure(c, error) {
   if (error instanceof WindowSplitLayoutUnavailable)
     return c.json({ error: { code: "split-layout-stale" } }, 409);
@@ -93779,6 +94012,8 @@ function failure(c, error) {
     return c.json({ error: { code: error.code } }, 409);
   if (error instanceof z133.ZodError || error instanceof SyntaxError || error instanceof TypeError)
     return c.json({ error: { code: "invalid-request" } }, 400);
+  if (error instanceof FleetLifecycleAuthorityError && error.code === "folder_unavailable")
+    return c.json({ error: { code: "folder-unavailable" } }, 422);
   if (error instanceof TooManyPanesError)
     return c.json(
       { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
@@ -93989,7 +94224,14 @@ function mountTmuxServerRoutes(app, options) {
         })
       );
       requestFleetFactsRead();
-      return c.json(created);
+      return c.json(
+        createdAnswer(
+          WorkspaceSessionCreateResultSchemaZ,
+          request3.operationId,
+          server.generation,
+          created
+        )
+      );
     })
   );
   app.post(
@@ -94338,7 +94580,14 @@ function mountTmuxServerRoutes(app, options) {
         (owner) => owner.createSessionPane(liveSessionId, request3)
       );
       requestFleetFactsRead();
-      return c.json(created);
+      return c.json(
+        createdAnswer(
+          WorkspacePaneCreateMutationResultSchemaZ,
+          request3.operationId,
+          server.generation,
+          created
+        )
+      );
     })
   );
   app.post(
@@ -94412,6 +94661,7 @@ var init_tmux_servers = __esm({
     init_tmux_server_owners();
     init_session_favicon();
     init_workspace_multiplexer_verbs();
+    init_fleet_lifecycle_authority();
     init_workspace_pane_creation2();
     init_workspace_promotion_inventory();
     init_owner_authority();
@@ -119730,7 +119980,10 @@ async function restartCanonicalDaemon(options = {}, deps2 = defaults2) {
       )
     );
     const envelope = await wait(response3.json());
-    const accepted = ActionContractsZ["daemon.restart"].result.safeParse(envelope.result);
+    const accepted = readIgnoringLaterFields(
+      ActionContractsZ["daemon.restart"].result,
+      envelope.result
+    );
     if (!response3.ok || envelope.ok !== true || !accepted.success || accepted.data.instanceId !== prior.instanceId)
       throw failure2(
         "DAEMON_RESTART_REJECTED",
@@ -123058,7 +123311,10 @@ async function probeSshDaemonIdentity(baseUrl, daemon, signal, request3 = fetch)
     signal,
     redirect: "error"
   });
-  const parsed = DesktopDaemonCapabilitiesResultSchemaZ.safeParse(await boundedJson3(response3));
+  const parsed = readIgnoringLaterFields(
+    DesktopDaemonCapabilitiesResultSchemaZ,
+    await boundedJson3(response3)
+  );
   return parsed.success && parsed.data.status === "ok" && matches(parsed.data.daemon);
 }
 function cancellable(work, signal) {
@@ -123801,10 +124057,9 @@ async function readPaneCreationRefusal(response3, signal) {
       offset2 += chunk.byteLength;
     }
     const value2 = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
-    if (!value2 || typeof value2 !== "object" || Object.keys(value2).length !== 1 || !("error" in value2))
-      return void 0;
+    if (!value2 || typeof value2 !== "object" || !("error" in value2)) return void 0;
     const error = value2.error;
-    return error && typeof error === "object" && Object.keys(error).length === 1 && "code" in error && error.code === "harness_unavailable" ? "harness_unavailable" : void 0;
+    return error && typeof error === "object" && "code" in error && error.code === "harness_unavailable" ? "harness_unavailable" : void 0;
   } catch {
     return void 0;
   } finally {
@@ -123874,12 +124129,13 @@ async function request2(options, path, body, headers2, method, signal, responseL
 }
 async function listTmuxServers(options) {
   return parseIgnoringLaterFields(
-    TmuxServersResourceSchemaZ,
+    TmuxServersReadSchemaZ,
     await request2(options, TMUX_SERVERS_API_PATH)
   );
 }
 async function registerTmuxServer(options, registration) {
-  return TmuxServerDescriptorSchemaZ.parse(
+  return parseIgnoringLaterFields(
+    TmuxServerDescriptorSchemaZ,
     await request2(
       options,
       TMUX_SERVERS_API_PATH,
@@ -123895,7 +124151,7 @@ async function removeTmuxServer(options, serverId) {
     void 0,
     "DELETE"
   );
-  if (!response3 || typeof response3 !== "object" || !("removed" in response3) || response3.removed !== true || Object.keys(response3).length !== 1)
+  if (!response3 || typeof response3 !== "object" || !("removed" in response3) || response3.removed !== true)
     throw new TypeError("Invalid server removal response");
 }
 function createTmuxServerClient(optionsInput, scopeInput) {
@@ -123969,7 +124225,7 @@ function createTmuxServerClient(optionsInput, scopeInput) {
         void 0,
         signal
       );
-      const response3 = TmuxAgentOpenResponseSchemaZ.safeParse(raw);
+      const response3 = readIgnoringLaterFields(TmuxAgentOpenResponseSchemaZ, raw);
       if (!response3.success) throw new TypeError("Invalid scoped agent-open response");
       assertScope(response3.data.server);
       if (response3.data.liveSessionId !== session)
@@ -123978,7 +124234,7 @@ function createTmuxServerClient(optionsInput, scopeInput) {
     },
     async openSession(liveSessionId) {
       const raw = await scopedRequest(`sessions/${encodeURIComponent(liveSessionId)}/open`, {});
-      if (!raw || typeof raw !== "object" || !("version" in raw) || raw.version !== 1 || !("server" in raw) || !("workspaceName" in raw) || typeof raw.workspaceName !== "string" || !raw.workspaceName || !("liveSessionId" in raw) || raw.liveSessionId !== liveSessionId || Object.keys(raw).length !== 4)
+      if (!raw || typeof raw !== "object" || !("version" in raw) || raw.version !== 1 || !("server" in raw) || !("workspaceName" in raw) || typeof raw.workspaceName !== "string" || !raw.workspaceName || !("liveSessionId" in raw) || raw.liveSessionId !== liveSessionId)
         throw new TypeError("Invalid scoped session-open response");
       assertScope(TmuxServerScopeSchemaZ.parse(raw.server));
       return {
@@ -124044,7 +124300,8 @@ function createTmuxServerClient(optionsInput, scopeInput) {
       const safeIntent = WorkspaceSessionCreateArgumentsSchemaZ.parse(intent);
       if (safeIntent.expectedDaemonInstanceId && safeIntent.expectedDaemonInstanceId !== scope2.generation)
         throw new TmuxServerClientError("scope-mismatch");
-      const result2 = WorkspaceSessionCreateResultSchemaZ.parse(
+      const result2 = parseIgnoringLaterFields(
+        WorkspaceSessionCreateResultSchemaZ,
         await scopedRequest("sessions/create", {
           operationId,
           expectedDaemonInstanceId: scope2.generation,
@@ -124061,7 +124318,8 @@ function createTmuxServerClient(optionsInput, scopeInput) {
         expectedDaemonInstanceId: scope2.generation,
         intent
       });
-      const result2 = WorkspacePaneCreateMutationResultSchemaZ.parse(
+      const result2 = parseIgnoringLaterFields(
+        WorkspacePaneCreateMutationResultSchemaZ,
         await scopedRequest(
           `panes/create?liveSessionId=${encodeURIComponent(liveSessionId)}`,
           body,
@@ -124081,7 +124339,8 @@ function createTmuxServerClient(optionsInput, scopeInput) {
         expectedDaemonInstanceId: scope2.generation,
         intent
       });
-      const result2 = WorkspaceMultiplexerMutationResultSchemaZ.parse(
+      const result2 = parseIgnoringLaterFields(
+        WorkspaceMultiplexerMutationResultSchemaZ,
         await scopedRequest(
           `mutations${liveSessionId ? `?liveSessionId=${encodeURIComponent(liveSessionId)}` : ""}`,
           body,
@@ -124098,7 +124357,7 @@ function createTmuxServerClient(optionsInput, scopeInput) {
         expectedDaemonInstanceId: scope2.generation,
         stream
       });
-      const result2 = PaneStreamIssueResultSchemaZ.parse(
+      const result2 = PaneStreamIssueReadSchemaZ.parse(
         await scopedRequest(
           `pane-streams/issue${liveSessionId ? `?liveSessionId=${encodeURIComponent(liveSessionId)}` : ""}`,
           body,
@@ -124247,6 +124506,10 @@ async function runTmuxServersCli(options, connect7) {
     const server = catalog.servers.find((candidate) => candidate.serverId === operation.serverId);
     if (!server)
       throw new Error("Selected tmux server is not registered; run tmux-ide servers list");
+    if (server.state === "unknown")
+      throw new Error(
+        "Selected tmux server has a state this version does not know, so nothing was done; update tmux-ide"
+      );
     if (operation.command === "remove") {
       await removeTmuxServer(connection.client, server.serverId);
       return { removed: true, serverId: server.serverId };
@@ -126195,7 +126458,10 @@ async function defaultPluginCliIo() {
       const result2 = await tryDispatchAction2(name, input, {
         reportGuardRefusal: true
       });
-      if (result2 === null) throw new PluginCliError("The daemon did not run the command.");
+      if (result2 === null)
+        throw new PluginCliError(
+          "It is not known whether the command ran: no daemon gave an answer this version can read."
+        );
       return result2;
     },
     ask: async (question) => {
@@ -128302,7 +128568,7 @@ init_output();
 init_state_home();
 init_invocation_directory();
 init_hosted();
-configureTmuxClientResolver(resolveOrdinaryTmuxClient);
+configureTmuxClientResolver(resolveOrdinaryTmuxClient, insteadOfOrdinaryClient);
 if (process.argv[2] === "__plugin-host") {
   await (await Promise.resolve().then(() => (init_main(), main_exports))).runPluginHost();
   await new Promise(() => {
@@ -130511,10 +130777,8 @@ Run "tmux-ide help" for usage.`, {
   if (error instanceof IdeError) {
     printCommandError(error, { json: json2 });
   } else if (error instanceof TmuxError) {
-    const said = String(error.cause?.stderr ?? "").trim();
-    const detail = error.message.includes("\n") || error.message.includes(said) ? "" : `: ${said}`;
-    const { code: code2, exitCode, cause } = error;
-    printCommandError(new TmuxError(error.message + detail, code2, { cause, exitCode }), { json: json2 });
+    const { told, code: code2, exitCode, cause } = error;
+    printCommandError(new TmuxError(told, code2, { cause, exitCode }), { json: json2 });
   } else {
     throw error;
   }

@@ -672,7 +672,8 @@ fn many_pane_is_offered_and_asked_for_only_by_the_daemons_grant() {
     assert_eq!(MANY_PANE_CAPABILITY_PATH, "api/v2/capabilities?manyPane=1");
 }
 /// #1197: what the app asks and a refusal, from the examples the daemon's own
-/// tests read too. A code the app does not know loses the reason today (#1245).
+/// tests read too. A code the app does not know is a refusal like any other,
+/// and stays readable for the logs (#1245).
 #[test]
 fn the_app_and_a_later_daemon_agree_on_a_stream() {
     use crate::from_the_future::{check_reader, contracts, message};
@@ -698,19 +699,37 @@ fn the_app_and_a_later_daemon_agree_on_a_stream() {
     let read = |answer: &serde_json::Value| {
         let bytes = answer.to_string();
         match parse(bytes.as_bytes(), &selection, &scope(), &request, &origin) {
-            Err(Error::StreamRefused { code, retryable }) => Some((code, retryable)),
+            Err(error @ Error::StreamRefused { .. }) => Some(error),
             Err(Error::ResourceFormat) => None,
             other => panic!("{other:?}"),
         }
     };
     let refused = message("actions", "stream refused");
-    assert_eq!(read(&refused), Some((IssueCode::DaemonUnavailable, true)));
-    check_reader(("actions", "stream refused"), "rust", read);
+    let told = |code: &str| {
+        let mut refused = refused.clone();
+        refused["error"]["code"] = code.into();
+        read(&refused).map(|error| error.to_string())
+    };
+    let words = |code: &str| Some(format!("Native terminal capability was refused ({code})"));
+    assert_eq!(told("daemon-unavailable"), words("DaemonUnavailable"));
+    assert_eq!(told("from_the_future"), words("Later(\"from_the_future\")"));
+    for text in ["", "Bearer secret", "ps2_Private", &"a".repeat(65)] {
+        assert_eq!(told(text), words("Later(\"unreadable\")"), "{text}");
+    }
+    check_reader(("actions", "stream refused"), "rust", |answer| {
+        let Error::StreamRefused { retryable, .. } = read(answer)? else {
+            return None;
+        };
+        Some(retryable)
+    });
     let codes = contracts("fixtures/from-the-future/actions.json");
     for code in codes["streamRefusalCodes"].as_array().unwrap() {
         let mut refused = refused.clone();
         refused["error"]["code"] = code.clone();
-        assert!(read(&refused).is_some(), "{code}");
+        let Some(Error::StreamRefused { code: known, .. }) = read(&refused) else {
+            panic!("{code}");
+        };
+        assert!(!matches!(known, IssueCode::Later(_)), "{code}");
     }
 }
 /// #1197: an opened stream, from the example the daemon's own tests read too.

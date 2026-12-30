@@ -27,6 +27,7 @@ import { RGBA, TextAttributes, type MouseEvent } from "@opentui/core";
 import { createSignal, createEffect, onMount, onCleanup, For, Show } from "solid-js";
 import { runTmux } from "@tmux-ide/tmux-bridge";
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { whyFailed } from "../../lib/why-failed.ts";
 import { createTheme } from "../lib/theme.ts";
 import { getAppConfig } from "../../lib/app-config.ts";
 import { matchGrammar } from "../lib/grammar.ts";
@@ -250,7 +251,7 @@ render(() => {
       runTmux(args);
       setMessage("");
     } catch (e) {
-      setMessage(String((e as { message?: string })?.message ?? e));
+      setMessage(whyFailed(e));
     }
   }
 

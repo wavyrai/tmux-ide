@@ -20,6 +20,10 @@ export function _setExecutor(fn: TmuxExecutor): () => void {
   };
 }
 
+/** The second is without a socket file, as after a restart of the computer. */
+const NOT_THERE =
+  /no server running|error connecting to .+ \(No such file or directory\)|can't find session/u;
+
 /** Asks tmux something. Empty without the server or the session; never for a change. */
 function tmux(...args: string[]): string {
   try {
@@ -27,7 +31,7 @@ function tmux(...args: string[]): string {
   } catch (error) {
     const { cause = error } = error as { cause?: unknown };
     const stderr = String((cause as { stderr?: unknown })?.stderr ?? "");
-    if (stderr.includes("no server running") || stderr.includes("can't find session")) {
+    if (NOT_THERE.test(stderr)) {
       return "";
     }
     throw error;

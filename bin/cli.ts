@@ -21,6 +21,7 @@ import {
   type TmuxServer,
 } from "../packages/tmux-bridge/src/index.ts";
 import {
+  insteadOfOrdinaryClient,
   resolveOrdinaryTmuxClient,
   newSession,
   onSurroundingTmux,
@@ -28,7 +29,7 @@ import {
 } from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
-configureTmuxClientResolver(resolveOrdinaryTmuxClient);
+configureTmuxClientResolver(resolveOrdinaryTmuxClient, insteadOfOrdinaryClient);
 
 // The plugin host process the daemon supervises (packages/daemon/src/plugins).
 // Handled before anything else so it starts fast and prints nothing.
@@ -2853,11 +2854,8 @@ try {
   if (error instanceof IdeError) {
     printCommandError(error, { json });
   } else if (error instanceof TmuxError) {
-    // `runTmux` keeps tmux's own words in the cause.
-    const said = String((error.cause as { stderr?: unknown } | undefined)?.stderr ?? "").trim();
-    const detail = error.message.includes("\n") || error.message.includes(said) ? "" : `: ${said}`;
-    const { code, exitCode, cause } = error;
-    printCommandError(new TmuxError(error.message + detail, code, { cause, exitCode }), { json });
+    const { told, code, exitCode, cause } = error;
+    printCommandError(new TmuxError(told, code, { cause, exitCode }), { json });
   } else {
     throw error;
   }

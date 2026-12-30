@@ -3,6 +3,7 @@ import {
   type ActionInput,
   type ActionName,
   type ActionResult,
+  readIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 
 export interface OwnerActionClientOptions<Name extends ActionName> {
@@ -101,7 +102,7 @@ export async function dispatchOwnerAction<Name extends ActionName>(
       }
     }
     if (isRecord(body) && body.ok === true && "result" in body) {
-      const parsed = contract.result.safeParse(body.result);
+      const parsed = readIgnoringLaterFields<unknown>(contract.result, body.result);
       if (parsed.success) return parsed.data as ActionResult<Name>;
     }
     if (attempt + 1 < maximumAttempts) {

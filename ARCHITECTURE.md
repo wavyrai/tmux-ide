@@ -174,14 +174,35 @@ the same version, so each side keeps to one rule:
 
 - **The sender is exact.** A daemon sends exactly the agreed fields, and a new
   field or value only to a client that said it knows it, because the versions
-  already installed refuse the whole message over it.
+  already installed refuse the whole message over it. In an answer to an action
+  that would hide what was done: `tmux-ide` 2.9.38 refuses the answer, and Mac
+  app 0.1.30 says "Couldn't create the session", although it exists. A client
+  asks for a new field in the address, as with `?version=2`, because the daemons
+  already installed refuse an unknown field in the body.
 - **The reader is lenient.** It ignores a field it does not know, and gives a
   value it does not know a sensible meaning, never more access than it says. A
   row it cannot read is left out of the list and logged, and such a list never
-  proves that no server runs.
+  proves that no server runs. TypeScript keeps a server in an unknown state as
+  `unknown`; neither side acts on it, and the terminal interface then starts a
+  session only on a server that it names. A refused terminal with an unknown code
+  gives a general reason, and the code goes to the logs.
+- **Answers to actions** are read the same way: an extra field is dropped and
+  goes to no log or file. It may only add information. Anything that changes
+  what was done needs a new `outcome`, and an unknown `outcome` stays uncertain,
+  because an action with an unknown result must never be repeated.
+  A new session carries the id of its request in its tmux environment, which
+  tmux sets as it makes the session. So the same request finds it after a lost
+  answer, a restart of the daemon or another name, and makes no second one. A
+  session that is restored after a crash of tmux no longer has it.
+  One refusal says that the request made no session: status 422 with
+  `folder-unavailable`. After any other error, also a 404 or 409, that isn't
+  known, and the Mac app sends only the same request again, to the same server.
+  Daemons up to 2.9.38 have no such answer: a folder that is gone gives a 503,
+  as does a tmux that doesn't answer.
 - **Exact on both sides** stay what a client sends, tickets, identity, sizes
-  and limits, terminal contents, input rights, image data and answers to
-  commands. Each of those places says why in the code.
+  and limits, terminal contents, input rights, image data, and in an answer to
+  an action the ids, the server and the `outcome`. Each of those places says why
+  in the code.
 - **The saved-machines file** keeps the fields a writer does not know. A field
   that decides which machine a route reaches raises the file's `version`: an
   older version then refuses the list and leaves the file as it is.

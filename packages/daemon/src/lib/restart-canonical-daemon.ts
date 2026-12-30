@@ -1,4 +1,9 @@
-import { ActionContractsZ, DaemonIdentitySchema, DaemonHealthSchema } from "@tmux-ide/contracts";
+import {
+  ActionContractsZ,
+  DaemonIdentitySchema,
+  DaemonHealthSchema,
+  readIgnoringLaterFields,
+} from "@tmux-ide/contracts";
 import {
   canonicalDaemonUrl,
   inspectCanonicalDaemonInfo,
@@ -126,7 +131,10 @@ export async function restartCanonicalDaemon(
       ),
     );
     const envelope = (await wait(response.json())) as { ok?: boolean; result?: unknown };
-    const accepted = ActionContractsZ["daemon.restart"].result.safeParse(envelope.result);
+    const accepted = readIgnoringLaterFields(
+      ActionContractsZ["daemon.restart"].result,
+      envelope.result,
+    );
     if (
       !response.ok ||
       envelope.ok !== true ||

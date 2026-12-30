@@ -15,7 +15,7 @@ const ID_NAME = /(?:(?:pane|window|session|runtime)Id|pane)$/iu;
 /** The fixed names of our own sessions. */
 const CONSTANT = /^[A-Z][A-Z_]+$/u;
 const EXACT_CALL =
-  /^(?:exactName|exactTarget|exactTargetAsync|sessionTarget|#target|exact|nameTarget)$/u;
+  /^(?:exactId|exactName|exactTarget|exactTargetAsync|sessionTarget|#target|exact|nameTarget)$/u;
 
 /**
  * Targets the rule below cannot see are exact. The first group is by hand:

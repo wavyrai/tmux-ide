@@ -44,24 +44,56 @@ export const TmuxServerDescriptorSchemaZ = z.discriminatedUnion("state", [
 
 /** Explicitly versioned endpoint; this is not an additive field on legacy wire resources. */
 export const TMUX_SERVERS_API_PATH = "/api/v1/tmux-servers" as const;
+function uniqueServers(
+  resource: { readonly servers: readonly { readonly serverId: string }[] },
+  context: z.RefinementCtx,
+): void {
+  const seen = new Set<string>();
+  for (const [index, server] of resource.servers.entries()) {
+    if (seen.has(server.serverId))
+      context.addIssue({
+        code: "custom",
+        path: ["servers", index, "serverId"],
+        message: "Server registrations must be unique",
+      });
+    seen.add(server.serverId);
+  }
+}
+/** What a daemon sends: exactly the states of today. */
 export const TmuxServersResourceSchemaZ = z
   .object({
     version: z.literal(1),
     servers: z.array(TmuxServerDescriptorSchemaZ),
   })
   .strict()
-  .superRefine((resource, context) => {
-    const seen = new Set<string>();
-    for (const [index, server] of resource.servers.entries()) {
-      if (seen.has(server.serverId))
-        context.addIssue({
-          code: "custom",
-          path: ["servers", index, "serverId"],
-          message: "Server registrations must be unique",
-        });
-      seen.add(server.serverId);
-    }
-  });
+  .superRefine(uniqueServers);
+
+const SERVER_STATES: ReadonlySet<string> = new Set(
+  TmuxServerDescriptorSchemaZ.options.map((option) => option.shape.state.value),
+);
+/**
+ * A server in a state this version does not know (#1245). It may be running or
+ * not, so it has no generation, and with that no address for any action.
+ */
+const UnknownTmuxServerSchemaZ = z
+  .object({
+    ...descriptorShape,
+    state: z.string().refine((state) => !SERVER_STATES.has(state), { abort: true }),
+  })
+  .transform(({ serverId, label }) => ({
+    serverId,
+    label,
+    state: "unknown" as const,
+    generation: null,
+  }));
+/** What a client reads, with `parseIgnoringLaterFields`: one unknown state costs no other server. */
+export const TmuxServersReadSchemaZ = z
+  .object({
+    version: z.literal(1),
+    servers: z.array(z.union([TmuxServerDescriptorSchemaZ, UnknownTmuxServerSchemaZ])),
+  })
+  .strict()
+  .superRefine(uniqueServers);
 export const TmuxServerSessionTargetSchemaZ = z
   .object({
     server: TmuxServerScopeSchemaZ,
@@ -80,6 +112,7 @@ export type TmuxServerGeneration = z.infer<typeof TmuxServerGenerationSchemaZ>;
 export type TmuxServerScope = z.infer<typeof TmuxServerScopeSchemaZ>;
 export type TmuxServerDescriptor = z.infer<typeof TmuxServerDescriptorSchemaZ>;
 export type TmuxServersResource = z.infer<typeof TmuxServersResourceSchemaZ>;
+export type ReadTmuxServer = z.infer<typeof TmuxServersReadSchemaZ>["servers"][number];
 export type TmuxServerSessionTarget = z.infer<typeof TmuxServerSessionTargetSchemaZ>;
 export type TmuxServerWindowTarget = z.infer<typeof TmuxServerWindowTargetSchemaZ>;
 export type TmuxServerPaneTarget = z.infer<typeof TmuxServerPaneTargetSchemaZ>;

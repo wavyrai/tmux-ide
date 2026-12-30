@@ -163,6 +163,10 @@ export async function runTmuxServersCli(
     const server = catalog.servers.find((candidate) => candidate.serverId === operation.serverId);
     if (!server)
       throw new Error("Selected tmux server is not registered; run tmux-ide servers list");
+    if (server.state === "unknown")
+      throw new Error(
+        "Selected tmux server has a state this version does not know, so nothing was done; update tmux-ide",
+      );
     if (operation.command === "remove") {
       await removeTmuxServer(connection.client, server.serverId);
       return { removed: true, serverId: server.serverId };

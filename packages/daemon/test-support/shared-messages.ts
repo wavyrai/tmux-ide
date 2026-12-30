@@ -25,6 +25,7 @@ export interface SharedMessage {
   }[];
 }
 interface SharedMessages {
+  readonly examples?: readonly { readonly frame: unknown }[];
   readonly messages: readonly SharedMessage[];
   readonly streamRefusalCodes?: readonly string[];
 }
@@ -40,6 +41,11 @@ export function changeExample(file: string): string {
 export function sharedMessages(file: string): SharedMessages {
   const url = new URL(`../../contracts/fixtures/from-the-future/${file}.json`, import.meta.url);
   return JSON.parse(readFileSync(url, "utf8")) as SharedMessages;
+}
+
+/** The examples of `file` that hold one value of a later version (#1190). */
+export function sharedExamples(file: string): readonly { readonly frame: unknown }[] {
+  return sharedMessages(file).examples ?? [];
 }
 
 export function sharedMessage(file: string, name: string): SharedMessage {

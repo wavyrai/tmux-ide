@@ -28,8 +28,7 @@
               "added": true
             }
           },
-          "refusedBy": ["typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of the answer",
@@ -38,8 +37,7 @@
               "added": true
             }
           },
-          "refusedBy": ["typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of the daemon's identity",
@@ -138,8 +136,7 @@
               "added": true
             }
           },
-          "refusedBy": ["nativeSurfaces"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of every other offer",

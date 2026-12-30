@@ -88,13 +88,15 @@ fn receipt_nullable_fields_are_required_and_agent_details_are_exact() {
         bad["resource"][field] = "unexpected".into();
         assert!(parse(&serde_json::to_vec(&bad).unwrap(), op, &generation, &c).is_err());
     }
-    let mut bad = value;
-    bad["resource"]["directory"] = "/private/never-exposed".into();
-    assert!(parse(&serde_json::to_vec(&bad).unwrap(), op, &generation, &c).is_err());
+    // What a later daemon adds is dropped, not handed on (#1245).
+    let mut later = value.clone();
+    later["resource"]["directory"] = "/private/never-exposed".into();
+    let made = parse(&serde_json::to_vec(&later).unwrap(), op, &generation, &c).unwrap();
+    assert_eq!(serde_json::to_value(made).unwrap(), value);
 }
 /// #1197: what the app asks and the answers, from the examples the daemon's own
-/// tests read too. A later field or outcome is refused today, although the pane
-/// exists (#1245).
+/// tests read too. A later field is dropped; a later outcome stays uncertain
+/// (#1245).
 #[test]
 fn the_app_and_a_later_daemon_agree_on_a_new_pane() {
     use crate::from_the_future::{check_reader, message, with_values};

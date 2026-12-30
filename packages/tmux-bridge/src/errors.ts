@@ -17,6 +17,14 @@ export class TmuxError extends Error {
     this.exitCode = options.exitCode ?? 1;
   }
 
+  /** The message to show: `runTmux` keeps tmux's own words in the cause. */
+  get told(): string {
+    const said = String((this.cause as { stderr?: unknown } | undefined)?.stderr ?? "").trim();
+    return this.message.includes("\n") || this.message.includes(said)
+      ? this.message
+      : `${this.message}: ${said}`;
+  }
+
   toJSON(): { error: string; code: string; cause?: string } {
     const out: { error: string; code: string; cause?: string } = {
       error: this.message,

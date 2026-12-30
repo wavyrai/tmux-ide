@@ -26,6 +26,7 @@ async function fixture() {
   };
   await writeFile(path, JSON.stringify(info), { mode: 0o600 });
   let online = false,
+    state = "online",
     current = true,
     posts = 0;
   let reply: ((receipt: Record<string, unknown>) => Response | Promise<Response>) | undefined;
@@ -48,7 +49,7 @@ async function fixture() {
                 serverId: `tmux-server.${"a".repeat(32)}`,
                 generation: randomUUID(),
                 label: "local",
-                state: "online",
+                state,
               },
             ]
           : [],
@@ -76,8 +77,9 @@ async function fixture() {
     request,
     context: { current: () => current },
     posts: () => posts,
-    online: () => {
+    online: (as = "online") => {
       online = true;
+      state = as;
     },
     revoke: () => {
       current = false;
@@ -137,10 +139,10 @@ test("forged proof, invalid input, online server and changed record cannot mutat
   }
 });
 test("online, missing and mismatched identity discovery never mint proof", async () => {
-  for (const mode of ["online", "missing", "identity"]) {
+  for (const mode of ["online", "from_the_future", "missing", "identity"]) {
     const f = await fixture();
     try {
-      if (mode === "online") f.online();
+      if (mode === "online" || mode === "from_the_future") f.online(mode);
       if (mode === "missing") await rm(f.path);
       const result = await proveLocalSessionCreate({
         path: f.path,

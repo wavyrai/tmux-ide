@@ -83,6 +83,20 @@ describe("tmux server CLI", () => {
       expect(c.dispose).toHaveBeenCalledOnce();
     }
   });
+  it("lists a server in a state it does not know, and acts on none", async () => {
+    const answer = { version: 1, servers: [{ ...server, state: "from_the_future" }] };
+    const list = connection(() => Response.json(answer));
+    expect(await runTmuxServersCli({ command: "list" }, list.connect)).toEqual({
+      version: 1,
+      servers: [{ serverId, label: "Work", state: "unknown", generation: null }],
+    });
+    for (const command of ["sessions", "remove", "create"] as const) {
+      const c = connection(() => Response.json(answer));
+      const input = { command, serverId, ...(command === "create" && { sessionName: "new" }) };
+      await expect(runTmuxServersCli(input, c.connect)).rejects.toThrow("does not know");
+      expect(c.requests).toHaveLength(1);
+    }
+  });
   it("refuses old daemon capability before writes", async () => {
     const c = connection(() => new Response("Not Found", { status: 404 }));
     await expect(

@@ -1,4 +1,8 @@
-import { createTmuxServerClient } from "@tmux-ide/daemon-client/tmux-server-client";
+import {
+  createTmuxServerClient,
+  listTmuxServers,
+  TmuxServerClientError,
+} from "@tmux-ide/daemon-client/tmux-server-client";
 import type { TmuxServerScope } from "@tmux-ide/contracts";
 import type { ApplicationMachineAuthorityHandle } from "./application-machine-authority.ts";
 import type { ActionResult, WorkspaceSessionKillArguments } from "@tmux-ide/contracts";
@@ -17,9 +21,29 @@ import type {
 } from "@tmux-ide/contracts";
 import { dispatchOwnerAction } from "@tmux-ide/daemon-client/owner-action-client";
 
+import { hasUnknownServer, UNKNOWN_SERVER_NOTE } from "../../../lib/home-catalog.ts";
 import { canonicalDaemonUrl } from "../../../lib/canonical-daemon.ts";
 
 const HOST_CLIENT_ID = `opentui:${process.pid}`;
+
+/**
+ * Before a new session without a server: the daemon chooses one, and it could
+ * be one whose state this version cannot read (#1245). The screen may be some
+ * seconds old, so ask now.
+ */
+async function requireKnownServers(baseUrl: string, ownerToken: string): Promise<void> {
+  const servers = await listTmuxServers({
+    baseUrl,
+    ownerToken,
+    hostClientId: HOST_CLIENT_ID,
+    origin: baseUrl,
+  }).catch((error: unknown) => {
+    // A daemon from before the list has one server, and no states.
+    if (error instanceof TmuxServerClientError && error.status === 404) return null;
+    throw new Error("The tmux servers could not be read, so no session was started.");
+  });
+  if (hasUnknownServer(servers?.servers)) throw new Error(UNKNOWN_SERVER_NOTE);
+}
 
 async function dispatch<
   Name extends "workspace.session.create" | "fleet.agent.mutate" | "fleet.agent.provision",
@@ -40,8 +64,13 @@ async function dispatch<
   const machineEpoch = applicationDaemonEndpoint().epoch;
   const daemon = readCanonicalDaemonInfo();
   if (!daemon?.authToken) return null as never;
+  const baseUrl = canonicalDaemonUrl("http", daemon.bindHostname, daemon.port);
+  if (name === "workspace.session.create") {
+    await requireKnownServers(baseUrl, daemon.authToken);
+    if (applicationDaemonEndpoint().epoch !== machineEpoch) return null as never;
+  }
   const result = await dispatchOwnerAction({
-    baseUrl: canonicalDaemonUrl("http", daemon.bindHostname, daemon.port),
+    baseUrl,
     ownerToken: daemon.authToken,
     hostClientId: HOST_CLIENT_ID,
     name,
@@ -71,8 +100,13 @@ async function dispatchOnHandle<Name extends "workspace.session.create" | "works
   const daemon = handle.read();
   const epoch = handle.endpoint().epoch;
   if (!daemon?.authToken || handle.endpoint().state !== "ready") return null;
+  const baseUrl = canonicalDaemonUrl("http", daemon.bindHostname, daemon.port);
+  if (name === "workspace.session.create") {
+    await requireKnownServers(baseUrl, daemon.authToken);
+    if (handle.endpoint().epoch !== epoch) return null;
+  }
   const result = await dispatchOwnerAction({
-    baseUrl: canonicalDaemonUrl("http", daemon.bindHostname, daemon.port),
+    baseUrl,
     ownerToken: daemon.authToken,
     // A passive close has no attached transport controller. The authenticated
     // owner lane remains responsible for serialization and idempotency.

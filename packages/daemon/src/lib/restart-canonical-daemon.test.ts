@@ -78,6 +78,17 @@ describe("canonical daemon runtime restart command", () => {
     expect(f.calls.filter((call) => call.url.includes(":4002/"))).toHaveLength(2);
     expect(JSON.stringify(result)).not.toContain("token");
   });
+  it("takes the answer of a later daemon with a field it does not know (#1245)", async () => {
+    const f = fixture();
+    const answer = f.deps.fetch;
+    f.deps.fetch = (async (url: string, init?: RequestInit) => {
+      const response = await answer(url, init);
+      if (init?.method !== "POST") return response;
+      const body = (await response.json()) as { result: object };
+      return Response.json({ ...body, result: { ...body.result, from_the_future: 1 } });
+    }) as typeof fetch;
+    expect((await restartCanonicalDaemon({}, f.deps)).status).toBe("restarted");
+  });
   it("refuses absent or invalid state without making network requests", async () => {
     for (const state of [
       { status: "missing" },

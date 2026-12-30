@@ -732,6 +732,32 @@ it("offers empty registered servers as scoped creation targets and filters the s
   });
 });
 
+it("marks a host with a server in an unknown state (#1245)", () => {
+  const { owner } = navigation();
+  const server = { serverId: `tmux-server.${"b".repeat(32)}`, label: "Work" };
+  const publish = (state_: "unknown" | "offline") =>
+    state.listener?.({
+      selectedMachineId: "local",
+      groups: [
+        {
+          id: "local",
+          label: "Local",
+          state: "ready",
+          sessions: [],
+          servers: [{ ...server, state: state_, generation: null }],
+          note: null,
+        },
+      ],
+    });
+  publish("unknown");
+  expect(owner.paletteCommands()[0]).toMatchObject({
+    kind: "open-machine",
+    fleet: { disabled: false, serverUnknown: true },
+  });
+  publish("offline");
+  expect(owner.paletteCommands()[0]).toMatchObject({ fleet: { serverUnknown: false } });
+});
+
 it("retains the exact attached default session for agent jumps but resets a different owner with colliding live IDs", () => {
   const daemonGeneration = state.handles.get("local")!.read()!.instanceId;
   const server = { serverId: `tmux-server.${"a".repeat(32)}`, generation: daemonGeneration };

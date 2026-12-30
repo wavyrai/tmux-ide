@@ -11,16 +11,19 @@ Removed:
 App and CLI:
 
 - `tmux-ide app --detachable` no longer cuts you off from running sessions while tmux is paused or very busy (#1198). This also holds when that happens halfway through the start. It took every failure for "no app yet" and could start a second tmux server in the place of the first, whose sessions then ran on out of reach. It now stops, and says what to check. After a crash of tmux it starts as before.
-- The same now holds for `tmux-ide`, `start`, `restart`, `attach` and `worktree`, for the team screen when it makes or opens a session, and for an agent that `tmux-ide serve` starts in a new session (#1198).
+- `tmux-ide`, `start`, `restart`, `attach` and `worktree` no longer start a second tmux server in the place of a busy one either, nor do the team screen when it makes or opens a session, and `tmux-ide serve` when it starts an agent in a new session (#1198). While tmux is paused, `start`, `restart`, `stop`, `status` and some other commands can still wait until it goes on.
 - `tmux-ide start`, `attach` and `worktree` refuse a tmux server older than 3.2 as well, and say which version runs and how to end it. With such an old tmux on your PATH and a newer server, `attach` uses the tmux that comes with tmux-ide (#1198).
 - When the team screen can't open a session, it says why; until now it said nothing (#1198).
-- When tmux fails or isn't installed, a command ends with one message instead of a stack trace.
+- When tmux fails or isn't installed, a command ends with one message instead of a stack trace. One case is left: `tmux-ide team assign` on a server without sessions.
 - When `tmux-ide worktree create` can't open the session, it says that the worktree is ready and how to open it later.
 - `tmux-ide ls`, `team` and `worktree list` no longer say that no sessions run when tmux doesn't answer. They say what is wrong, and the team screen and the sidebar keep their last list (#1244). Without any tmux, these commands still give an empty list and exit code 0. With an old tmux they still list its sessions.
 - `tmux-ide send` no longer reports success when tmux refused the text or Enter. It ends with exit code 1, says what did arrive, and with `--json` gives `"ok": false`. When tmux doesn't answer within 10 seconds, it says that it isn't known whether the text arrived. It never sends the text again by itself (#1198).
 - `tmux-ide send` and `unadopt` no longer wait forever for a tmux that doesn't answer. `send` and `agent explain` give that as the reason, not "is not running" or "No pane found" (#1198).
 - The status bar goes on after tmux was too busy to answer for more than about 10 seconds, and it keeps its buttons meanwhile (#1244).
 - With a tmux older than 3.2 on your PATH, `tmux-ide app --detachable` uses the tmux that comes with tmux-ide (#1198). It no longer works on a server that such an old tmux started; tmux-ide needs a server of 3.7 or newer. The message then says which version runs, and how to end it. If there is no other tmux, it says which one it found and what to do.
+- With tmux 3.2 to 3.5 on your PATH, `tmux-ide`, `start`, `attach`, `ls`, `worktree`, `adopt`, `send` and `app --detachable` work on a server of 3.6 or newer (#1246). Such a tmux can't talk to that server, so these commands failed with "server exited unexpectedly" as soon as a server ran. They now use the tmux that comes with tmux-ide. This holds for a tmux older than 3.2 as well. A tmux that you chose with `TMUX_IDE_TMUX_BIN` is never replaced; the message then names both versions. Some actions on the team screen and in the sidebar still fail with such a tmux.
+- The team screen says why it can't end a session or make a new one; until now it said nothing. When it can't read a session for the preview, it says that too, not "no live session". There and in the sidebar, a failure is shown in tmux's own words (#1246).
+- When your tmux is newer than the running server and can't attach to it, the message says so, and how to end that server. Until now it was "not a terminal" (#1246).
 
 Daemon:
 

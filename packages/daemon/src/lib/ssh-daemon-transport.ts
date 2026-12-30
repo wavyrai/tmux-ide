@@ -11,6 +11,7 @@ import {
   DaemonIdentitySchema,
   SavedMachineSchema,
   DesktopDaemonCapabilitiesResultSchemaZ,
+  readIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 
 const remoteDaemon = {
@@ -176,7 +177,11 @@ export async function probeSshDaemonIdentity(
     signal,
     redirect: "error",
   });
-  const parsed = DesktopDaemonCapabilitiesResultSchemaZ.safeParse(await boundedJson(response));
+  // A newer daemon may offer more; who it says it is stays exact (#1245).
+  const parsed = readIgnoringLaterFields(
+    DesktopDaemonCapabilitiesResultSchemaZ,
+    await boundedJson(response),
+  );
   return parsed.success && parsed.data.status === "ok" && matches(parsed.data.daemon);
 }
 function cancellable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {

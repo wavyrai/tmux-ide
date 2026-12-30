@@ -48,11 +48,10 @@ interface Limit {
 /** What a tmux before 3.2 says to `-N`. */
 const NO_SUCH_OPTION = /option -- '?N\b/u;
 
-/** Which tmux it is, and what to do. It is asked for its version only here. */
-function tooOldMessage({ executable, environment }: TmuxServer): string {
-  let version = "an old tmux";
+/** What the program itself says, such as "tmux 3.4", or null. Only after a failure: it is a call more. */
+export function tmuxProgramVersion({ executable, environment }: TmuxServer): string | null {
   try {
-    version = execFileSync(executable, ["-V"], {
+    return execFileSync(executable, ["-V"], {
       env: environment,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -60,10 +59,15 @@ function tooOldMessage({ executable, environment }: TmuxServer): string {
       killSignal: "SIGKILL",
     }).trim();
   } catch {
-    // The path says enough.
+    return null;
   }
+}
+
+/** Which tmux it is, and what to do. */
+function tooOldMessage(server: TmuxServer): string {
+  const version = tmuxProgramVersion(server) ?? "an old tmux";
   return [
-    `${executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
+    `${server.executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
     "Upgrade it, or set TMUX_IDE_TMUX_BIN to the full path of a newer tmux. Then run this command again.",
   ].join("\n");
 }

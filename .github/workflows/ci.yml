@@ -119,6 +119,24 @@ jobs:
           make install
           test "$("$RUNNER_TEMP/tmux-upstream/bin/tmux" -V)" = "tmux 3.8a"
 
+      # Many people have a tmux from before 3.6 on the PATH, and a server from 3.6
+      # on drops such a client. This is what Ubuntu 24.04 packages; the package of
+      # the image we run on is newer, so it is built here.
+      - name: Build upstream tmux 3.4
+        env:
+          OLD_TMUX_COMMIT: 9ae69c3795ab5ef6b4d760f6398cd9281151f632
+        run: |
+          source="$RUNNER_TEMP/tmux-old-source"
+          git init --quiet "$source"
+          git -C "$source" fetch --depth=1 https://github.com/tmux/tmux.git "$OLD_TMUX_COMMIT"
+          git -C "$source" checkout --detach FETCH_HEAD
+          cd "$source"
+          sh autogen.sh
+          ./configure --prefix="$RUNNER_TEMP/tmux-old"
+          make -j2
+          make install
+          test "$("$RUNNER_TEMP/tmux-old/bin/tmux" -V)" = "tmux 3.4"
+
       # test:unit is scoped to src/cli.test.ts only (integration.test.ts
       # needs a real tmux session and is excluded by path).
       # Every tmux call a daemon test makes goes through the guard in
@@ -131,6 +149,7 @@ jobs:
           TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
           TMUX_IDE_LIVE_TMUX: ${{ runner.temp }}/live-tmux-bundle/tmux
           TMUX_IDE_TEST_STOCK_TMUX: ${{ runner.temp }}/tmux-upstream/bin/tmux
+          TMUX_IDE_TEST_OLD_TMUX: ${{ runner.temp }}/tmux-old/bin/tmux
         run: pnpm test:unit
 
       - name: Run the tmux-dependent live tests on upstream tmux 3.8a

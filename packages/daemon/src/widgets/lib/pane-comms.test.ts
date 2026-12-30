@@ -56,6 +56,24 @@ const THREE_PANES = [
 ].join("\n");
 
 describe("listSessionPanes", () => {
+  it.each([
+    ["no server running on /tmp/s", []],
+    ["error connecting to /tmp/s (No such file or directory)", []],
+    ["error connecting to /tmp/s (Permission denied)", null],
+    ["server exited unexpectedly", null],
+  ])("is empty only without a server, not after: %s", (stderr, panes) => {
+    const restore = _setExecutor((_cmd, args) => {
+      if (args.includes("list-panes")) throw Object.assign(new Error("failed"), { stderr });
+      return "$1\twork";
+    });
+    try {
+      if (panes) expect(listSessionPanes("work")).toEqual(panes);
+      else expect(() => listSessionPanes("work")).toThrow("failed");
+    } finally {
+      restore();
+    }
+  });
+
   it("parses tmux list-panes output correctly", () => {
     setMockPanes(TWO_PANES);
     const panes = listSessionPanes("test-session");

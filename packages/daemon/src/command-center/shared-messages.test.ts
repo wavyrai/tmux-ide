@@ -15,7 +15,6 @@ import {
   TmuxServerSessionsResourceSchemaZ,
   TmuxServerSessionsResourceV2SchemaZ,
   TmuxServerSessionsResourceV3SchemaZ,
-  TmuxServersResourceSchemaZ,
   UploadResponseSchemaZ,
   WorkspaceMultiplexerMutationRequestSchemaZ,
   WorkspacePaneCreateMutationRequestSchemaZ,
@@ -24,7 +23,6 @@ import {
   WorkspaceSessionCreateResultSchemaZ,
   WorkspaceSessionKillResultSchemaZ,
   isDaemonWireProtocolCompatible,
-  readIgnoringLaterFields,
   type DaemonInstanceIdentity,
   type SavedMachineRegistry,
   type TmuxServerScope,
@@ -32,14 +30,21 @@ import {
   type WorkspacePaneCreateArguments,
   type WorkspaceSessionCreateArguments,
 } from "@tmux-ide/contracts";
-import { createTmuxServerClient } from "@tmux-ide/daemon-client";
+import {
+  createTmuxServerClient,
+  dispatchOwnerAction,
+  listTmuxServers,
+} from "@tmux-ide/daemon-client";
 import {
   changeExample,
   readingProblems,
+  sharedExamples,
   sharedMessage,
   sharedMessages,
   type SharedMessage,
 } from "../../test-support/shared-messages.ts";
+import { FleetLifecycleAuthorityError } from "../lib/fleet-lifecycle-authority.ts";
+import { subscribeLogs, type LogEntry } from "../lib/log.ts";
 import { probeSshDaemonIdentity } from "../lib/ssh-daemon-transport.ts";
 import { createNativeTmuxSessionCreator } from "../lib/tmux-server-session-create.ts";
 import { ActionError } from "./actions/errors.ts";
@@ -88,6 +93,7 @@ async function askServer(parts: Record<string, unknown>, path: string, body: unk
     body: JSON.stringify(body),
   });
 }
+const panes = `panes/create?liveSessionId=live-session.${"a".repeat(20)}`;
 /** What really makes a session, on a tmux that says yes to everything. */
 const sessionCreator = () =>
   createNativeTmuxSessionCreator({
@@ -211,13 +217,69 @@ describe("the daemon sends the example of today", () => {
     same("saved-machines", data, now.registry);
   });
 
-  it("for a new session, which this route sends without checking it", async () => {
+  it("for a new session", async () => {
     const response = await askServer(
       sessionCreator(),
       "sessions/create",
       action("session asked for"),
     );
     same("actions", await response.json(), createdHere());
+  });
+
+  it("for a new session in a folder that can't be used", async () => {
+    const asked = action("session asked for");
+    const intent = { ...(asked.intent as object), cwd: "/nonexistent/tmux-ide" };
+    const response = await askServer(sessionCreator(), "sessions/create", { ...asked, intent });
+    expect(response.status).toBe(422);
+    same("actions", await response.json(), action("folder refused"));
+  });
+
+  it("for no other refusal the one that says that no session was made", async () => {
+    for (const code of ["workspace_conflict", "operation_conflict", "invalid_path"]) {
+      const refused = () => Promise.reject(new FleetLifecycleAuthorityError(code, "Refused."));
+      const asked = action("session asked for");
+      const response = await askServer({ createSession: refused }, "sessions/create", asked);
+      expect(response.status, code).toBe(503);
+      expect(await response.json()).toEqual({ error: { code: "server-unavailable" } });
+    }
+  });
+
+  it.each([
+    ["session", "session created", "sessions/create", "session asked for", "workspaceName"],
+    ["pane", "terminal created", panes, "terminal asked for", "resource"],
+  ])("for a new %s that does not fit its contract, which is no error", async (...row) => {
+    const [what, example, path, asked, required] = row;
+    const created = action(example);
+    const answer = async (made: unknown) => {
+      const parts = { createSession: async () => made, createSessionPane: async () => made };
+      const response = await askServer(parts, path, action(asked));
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const warned: LogEntry[] = [];
+    const stop = subscribeLogs((entry) => {
+      if (entry.level === "warn") warned.push(entry);
+    });
+    try {
+      same("actions", await answer(created), created);
+      expect(warned).toEqual([]);
+      same("actions", await answer({ ...created, from_the_future: "a value" }), created);
+      const { set } = sharedMessage("actions", example).later.find(
+        ({ adds }) => adds === `outcome of a ${what} that the daemon can't describe`,
+      )!;
+      const { operationId, daemonInstanceId } = created;
+      const uncertain = { operationId, daemonInstanceId, outcome: set["/outcome"] };
+      for (const made of [
+        { ...created, [required]: undefined },
+        { ...created, outcome: "a value" },
+        null,
+      ])
+        same("actions", await answer(made), uncertain);
+      expect(warned).toHaveLength(4);
+      expect(JSON.stringify(warned)).not.toContain("a value");
+    } finally {
+      stop();
+    }
   });
 
   it("for a new session of a daemon without a server, and for a refusal", async () => {
@@ -387,17 +449,14 @@ describe("TypeScript reads a later version's message as the example says", () =>
     read: (frame: Record<string, unknown>) => unknown,
   ) => readingProblems(sharedMessage(file, name), reader, read);
   /** The real client, answered with `frame`; null when it does not take the answer. */
-  const client = (frame: unknown) =>
-    createTmuxServerClient(
-      {
-        baseUrl: "http://127.0.0.1:1",
-        ownerToken: OWNER,
-        hostClientId: "test",
-        origin: "tmux-ide://app",
-        fetch: (async () => Response.json(frame)) as typeof fetch,
-      },
-      scope,
-    );
+  const clientOptions = (frame: unknown) => ({
+    baseUrl: "http://127.0.0.1:1",
+    ownerToken: OWNER,
+    hostClientId: "test",
+    origin: "tmux-ide://app",
+    fetch: (async () => Response.json(frame)) as typeof fetch,
+  });
+  const client = (frame: unknown) => createTmuxServerClient(clientOptions(frame), scope);
   const taken = (answer: Promise<unknown>) => answer.catch(() => null);
 
   it("who the daemon is", async () => {
@@ -439,17 +498,14 @@ describe("TypeScript reads a later version's message as the example says", () =>
     same("sessions", await problems(["sessions", "version 1"], "typescript", read), []);
   });
 
-  it("the servers, where one unknown state still loses the whole list (#1245)", () => {
-    const read = (state: string) =>
-      readIgnoringLaterFields(TmuxServersResourceSchemaZ, {
-        version: 1,
-        servers: [
-          { ...scope, label: "Default", state: "online" },
-          { ...scope, serverId: `tmux-server.${"f".repeat(32)}`, label: "Work", state },
-        ],
-      }).success;
-    expect(read("online")).toBe(true);
-    expect(read("from_the_future")).toBe(false);
+  it("the servers, where one unknown state costs no other server and has no address", async () => {
+    const [{ frame }] = sharedExamples("servers") as [{ frame: { servers: object[] } }];
+    const [known, later] = frame.servers as [object, { serverId: string; label: string }];
+    const { serverId, label } = later;
+    expect((await listTmuxServers(clientOptions(frame))).servers).toEqual([
+      known,
+      { serverId, label, state: "unknown", generation: null },
+    ]);
   });
 
   it("the saved machines", async () => {
@@ -480,13 +536,26 @@ describe("TypeScript reads a later version's message as the example says", () =>
     const readers: Record<string, (frame: unknown) => Promise<unknown>> = {
       "session created": (frame) =>
         taken(client(frame).createSession(operationId, { displayName: "One" })),
+      "session created by a daemon without a server": (frame) =>
+        dispatchOwnerAction({
+          baseUrl: "http://127.0.0.1:1",
+          ownerToken: OWNER,
+          name: "workspace.session.create",
+          input: { displayName: "One" },
+          operationId,
+          fetch: (async () => Response.json(frame)) as typeof fetch,
+        }),
       "session opened": (frame) => taken(client(frame).openSession(live)),
       "terminal created": pane("terminal asked for"),
       "agent created": pane("agent asked for"),
       "session renamed": change("rename asked for"),
       "session closed": change("close asked for"),
       "stream opened": stream,
-      "stream refused": stream,
+      // What to do next is read as today; the code has become a general one.
+      "stream refused": async (frame) => {
+        const result = (await stream(frame)) as { error: { retryable: boolean } } | null;
+        return result && { retryable: result.error.retryable };
+      },
     };
     const read = sharedMessages("actions").messages.filter(({ readers: all }: SharedMessage) =>
       all.includes("typescript"),
