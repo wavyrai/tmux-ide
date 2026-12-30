@@ -1,8 +1,7 @@
 import { assertQualifiedDevelopmentLaunch } from "../../lib/runtime-namespace.ts";
-import { createDetachedSession } from "../../lib/tmux-session-start.ts";
+import { attachSession, createDetachedSession } from "../../lib/tmux-session-start.ts";
 // Installed CLI fallbacks are not an isolated development launch.
 assertQualifiedDevelopmentLaunch();
-import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
 /**
  * The team TUI — a cockpit over every tmux session.
  *
@@ -371,17 +370,14 @@ render(() => {
 
   /**
    * Attach the terminal to a session by name; returns to the cockpit after the
-   * user detaches (prefix+d) rather than exiting. A missing session or a normal
-   * detach both just return from `execFileSync`, so both land back here.
+   * user detaches (prefix+d) rather than exiting. A failure is told there.
    */
   function attachSessionName(name: string) {
     withSuspendedTerminal(() => {
       try {
-        execFileSync("tmux", runtimeTmuxArgs(["attach", "-t", exactTarget(runTmux, name)]), {
-          stdio: "inherit",
-        });
-      } catch {
-        // detached or session gone — fall through
+        attachSession(name);
+      } catch (e) {
+        setMessage(String((e as { message?: string })?.message ?? e));
       }
     });
     // Back in the cockpit: acknowledge the session we just viewed (clears any

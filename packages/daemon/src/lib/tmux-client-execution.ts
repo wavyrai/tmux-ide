@@ -43,7 +43,17 @@ export function resolveTmuxExecutable(): string {
       // Continue to the next daemon-start candidate.
     }
   }
-  throw new Error("tmux_executable_unavailable");
+  throw noTmux(configured);
+}
+
+/** Every command shows this message as it is. */
+function noTmux(configured: string | undefined): TmuxError {
+  return new TmuxError(
+    configured
+      ? `TMUX_IDE_TMUX_BIN names no tmux that can run: ${configured}\nSet it to the full path of one, or unset it.`
+      : "No tmux was found. Install tmux, or set TMUX_IDE_TMUX_BIN to its full path.",
+    "TMUX_NOT_FOUND",
+  );
 }
 
 const SAFE_TERMINAL_VALUE = /^(?:xterm|screen|tmux|rxvt|vt100|ansi)[A-Za-z0-9+._-]{0,58}$/u;
@@ -197,7 +207,7 @@ export function resolveOrdinaryTmuxClient(
   }
   if (executable && options.startsNoServer) return { executable, environment };
   if (!executable && !configured) executable = bundled() ?? undefined;
-  if (!executable) throw new Error("tmux_executable_unavailable");
+  if (!executable) throw noTmux(configured);
   return { executable, environment: withBundledTmuxResources(executable, environment) };
 }
 
@@ -331,16 +341,8 @@ function serverAround(options: OrdinaryTmuxClientOptions): TmuxServer {
   }
   // As tmux reads it: up to the first comma.
   const socket = environment.TMUX?.split(",", 1)[0];
-  try {
-    return {
-      ...resolveOrdinaryTmuxClient(environment, undefined, options),
-      select: socket ? ["-S", socket] : ["-L", "default"],
-    };
-  } catch (error) {
-    throw new TmuxError(
-      "No tmux was found. Install tmux, or set TMUX_IDE_TMUX_BIN to its full path.",
-      "TMUX_NOT_FOUND",
-      { cause: error },
-    );
-  }
+  return {
+    ...resolveOrdinaryTmuxClient(environment, undefined, options),
+    select: socket ? ["-S", socket] : ["-L", "default"],
+  };
 }

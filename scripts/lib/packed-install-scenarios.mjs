@@ -338,7 +338,7 @@ export async function runPackedInstallScenarios(options, receipt) {
       assert.equal(diagnostic.ok, false);
       const row = diagnostic.checks.find((item) => item.label === "tmux version ≥ 3.7");
       assert.equal(row?.pass, false);
-      assert.ok(row.detail.includes("tmux_executable_unavailable"));
+      assert.ok(row.detail.includes("names no tmux that can run"));
       assert.equal(existsSync(info), false);
       return {
         expectedFailure: "configured-tmux-unavailable",

@@ -22,7 +22,6 @@ packages/daemon/src/tmux-upgrade/io.ts: tmux, execFileSync client
 packages/daemon/src/tui/chrome/welcome.ts: maybeShowWelcomePopup, spawn "tmux"
 packages/daemon/src/tui/integrations/offer.ts: maybeOfferIntegrationPopup, spawn "tmux"
 packages/daemon/src/tui/mirror/runtime/host-local-tmux-adapter.ts: runTmux, execFile "tmux"
-packages/daemon/src/tui/team/index.tsx: attachSessionName, execFileSync "tmux"
 packages/daemon/src/widgets/explorer/index.tsx: getTmuxOption, execFileSync "tmux"
 packages/daemon/src/widgets/explorer/index.tsx: setPreviewFile, execFileSync "tmux"
 packages/daemon/src/widgets/explorer/index.tsx: setPreviewFile, execFileSync "tmux"
