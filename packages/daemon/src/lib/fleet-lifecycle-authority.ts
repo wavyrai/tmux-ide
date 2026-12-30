@@ -43,12 +43,15 @@ import {
 } from "./tmux-terminal-color.ts";
 
 const MAX_REPLAY_OPERATIONS = 128;
+const FOLDER_CODE_LENGTH = 20;
 /**
  * On a session made here: the request that asked for it, and its workspace.
  * tmux keeps it when this daemon restarts and when a person renames the
  * session, so the same request never makes a second one (#1245).
  */
 const CREATED_BY_OPTION = "@tmux_ide_session_create_operation";
+/** What the system says of a folder that is gone, closed off or no folder. */
+const FOLDER_FAULTS = ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "ENAMETOOLONG"];
 const IDENTITY_FORMAT = "#{pid}\t#{session_id}\t#{session_created}";
 type Run = (args: readonly string[]) => string;
 const sleep = (milliseconds: number) =>
@@ -120,8 +123,15 @@ export class FleetLifecycleAuthority {
     const fingerprint = JSON.stringify(["create", input]);
     const replay = this.#replay<WorkspaceSessionCreateResult>(operationId, fingerprint);
     if (replay) return { ...replay, outcome: "replayed" };
-    const cwd = await this.#canonicalDir(input.cwd ?? process.cwd());
-    const identity = this.#sessionIdentity(input.displayName, cwd);
+    const asked = input.cwd ?? process.cwd();
+    const cwd = await this.#canonicalDir(asked).catch((error: { code?: string }) => {
+      const unusable =
+        FOLDER_FAULTS.includes(error.code ?? "") ||
+        (error.code === "invalid_path" && isAbsolute(asked));
+      if (input.cwd === undefined || !unusable) throw error;
+      return null;
+    });
+    const identity = this.#sessionIdentity(input.displayName, cwd ?? asked);
     const existing = this.#registry
       .list()
       .find(
@@ -146,7 +156,10 @@ export class FleetLifecycleAuthority {
     const createdBy = `${operationId}/${identity.workspaceName}`;
     const made = await onServer((run) => this.#findCreated(run, operationId));
     if (made) {
-      if (made.createdBy !== createdBy)
+      // The code at the end comes from the folder's real path, which a folder
+      // that is gone since no longer tells.
+      const same = cwd === null ? createdBy.slice(0, -FOLDER_CODE_LENGTH) : createdBy;
+      if (!made.createdBy.startsWith(same))
         throw new FleetLifecycleAuthorityError("operation_conflict", "Operation id was reused.");
       this.#markCreated(run, made.sessionName);
       const result: WorkspaceSessionCreateResult = {
@@ -155,12 +168,19 @@ export class FleetLifecycleAuthority {
         outcome: "replayed",
         ...(input.includeLiveSessionId ? { liveSessionId: made.liveSessionId } : {}),
         fleetSessionId: fleetSessionIdForName(made.sessionName),
-        workspaceName: this.#registerCreated(identity.workspaceName, made.sessionName, cwd),
+        workspaceName: this.#registerCreated(
+          made.createdBy.slice(operationId.length + 1),
+          made.sessionName,
+          cwd ?? asked,
+        ),
         displayName: input.displayName,
       };
       this.#remember(operationId, fingerprint, result);
       return result;
     }
+    // Only now: this answer says that the request made no session (#1256).
+    if (cwd === null)
+      throw new FleetLifecycleAuthorityError("folder_unavailable", "The folder can't be used.");
     if (existing) {
       let existingCwd: string;
       try {
@@ -660,7 +680,7 @@ export class FleetLifecycleAuthority {
       .update("\0", "utf8")
       .update(cwd, "utf8")
       .digest("hex")
-      .slice(0, 20);
+      .slice(0, FOLDER_CODE_LENGTH);
     const workspaceName = `${slug}-${key}`;
     return { workspaceName, sessionName: workspaceName };
   }

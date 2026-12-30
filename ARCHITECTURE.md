@@ -186,6 +186,11 @@ the same version, so each side keeps to one rule:
   A new session carries the id of its request as a tmux option, set in the same
   command. So the same request finds it after the daemon restarted or a person
   renamed the session, and makes no second one.
+  One refusal says that the request made no session: status 422 with
+  `folder-unavailable`. After any other error, also a 404 or 409, that isn't
+  known, and the Mac app sends only the same request again, to the same server.
+  Daemons up to 2.9.38 have no such answer: a folder that is gone gives a 503,
+  as does a tmux that doesn't answer.
 - **Exact on both sides** stay what a client sends, tickets, identity, sizes
   and limits, terminal contents, input rights, image data, and in an answer to
   an action the ids, the server and the `outcome`. Each of those places says why

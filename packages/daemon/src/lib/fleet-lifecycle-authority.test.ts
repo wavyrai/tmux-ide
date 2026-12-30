@@ -253,10 +253,8 @@ describe("FleetLifecycleAuthority", () => {
     expect(calls.filter((args) => args[0] === "new-session")).toHaveLength(beforeRecreate + 1);
   });
 
-  it("rejects stale generations, relative paths, and non-directories before tmux", async () => {
+  it("rejects stale generations and relative paths before tmux", async () => {
     const cwd = root();
-    const file = join(cwd, "file");
-    writeFileSync(file, "x");
     const { authority, calls } = rig();
     await expect(
       authority.createSession(OPERATION, "00000000-0000-4000-8000-000000000000", {
@@ -267,10 +265,57 @@ describe("FleetLifecycleAuthority", () => {
     await expect(
       authority.createSession(OPERATION, GENERATION, { displayName: "Review", cwd: "relative" }),
     ).rejects.toMatchObject({ code: "invalid_path" });
-    await expect(
-      authority.createSession(OPERATION, GENERATION, { displayName: "Review", cwd: file }),
-    ).rejects.toMatchObject({ code: "invalid_path" });
     expect(calls).toEqual([]);
+  });
+
+  describe("a folder that can't be used (#1256)", () => {
+    const input = { displayName: "Review Team", includeLiveSessionId: true };
+    const restarted = (listing: () => string) =>
+      rig((args) => (args[1] === "list-sessions" ? listing() : null));
+
+    it("says so once tmux has no session of this request, and makes none", async () => {
+      const cwd = root();
+      const file = join(cwd, "file");
+      writeFileSync(file, "x");
+      for (const folder of [file, join(cwd, "gone"), join(file, "below")]) {
+        const { authority, calls, workspaces } = rig();
+        await expect(
+          authority.createSession(OPERATION, GENERATION, { ...input, cwd: folder }),
+        ).rejects.toMatchObject({ code: "folder_unavailable" });
+        expect(calls.map((args) => args[1])).toEqual(["list-sessions"]);
+        expect(workspaces).toEqual([]);
+      }
+    });
+
+    it("doesn't say so while tmux can't tell", async () => {
+      const { authority } = restarted(() => {
+        throw new Error("tmux command timed out");
+      });
+      const cwd = join(root(), "gone");
+      await expect(
+        authority.createSession(OPERATION, GENERATION, { ...input, cwd }),
+      ).rejects.toThrow("tmux command timed out");
+    });
+
+    it("gives the session made there before the folder went away", async () => {
+      const cwd = root();
+      const first = await rig().authority.createSession(OPERATION, GENERATION, { ...input, cwd });
+      rmSync(cwd, { recursive: true });
+      const row = `900\t$42\t1234567890\t${OPERATION}/${first.workspaceName}\tmy build\n`;
+      const { authority, calls, workspaces } = restarted(() => row);
+      const ask = (displayName: string, operation = OPERATION) =>
+        authority.createSession(operation, GENERATION, { ...input, displayName, cwd });
+      await expect(ask("Another")).rejects.toMatchObject({ code: "operation_conflict" });
+      expect(await ask(input.displayName)).toEqual({
+        ...first,
+        outcome: "replayed",
+        fleetSessionId: fleetSessionIdForName("my build"),
+      });
+      expect(workspaces).toEqual([
+        expect.objectContaining({ name: first.workspaceName, sessionName: "my build" }),
+      ]);
+      expect(calls.some(([command]) => command === "new-session")).toBe(false);
+    });
   });
 
   it("fails closed when canonical fleet observation is unavailable", async () => {

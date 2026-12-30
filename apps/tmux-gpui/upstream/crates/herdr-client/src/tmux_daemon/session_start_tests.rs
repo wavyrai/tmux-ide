@@ -453,6 +453,51 @@ fn a_later_daemon_offers_the_rename_as_today() {
         offered.unwrap().then_some(())
     });
 }
+/// #1256: only this answer says that the folder is why, and that there is no
+/// session. The same status with anything else, and every other status, leave
+/// open whether one was made.
+#[test]
+fn only_one_answer_says_that_the_folder_cannot_be_used() {
+    use crate::from_the_future::{check_reader, message};
+    let plan = plan(Some("/srv/gone"));
+    let answer = |status: &str, body: &str| {
+        let length = body.len();
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+        );
+        let replies = vec![("/sessions/create", reply)];
+        let (done, _) = against(replies, |client| client.create_session(&plan));
+        match done {
+            Err(Error::ActionUncertain {
+                operation_id,
+                source,
+            }) => {
+                assert_eq!(operation_id, plan.operation_id);
+                *source
+            }
+            done => panic!("{done:?}"),
+        }
+    };
+    check_reader(("actions", "folder refused"), "rust", |refusal| {
+        let said = answer("422 Unprocessable", &refusal.to_string());
+        matches!(said, Error::FolderUnavailable).then_some(())
+    });
+    let refusal = message("actions", "folder refused").to_string();
+    for (status, body) in [
+        ("422 Unprocessable", "{}"),
+        ("422 Unprocessable", ""),
+        ("400 Bad Request", &*refusal),
+        ("500 Internal", &*refusal),
+        ("503 Unavailable", &*refusal),
+    ] {
+        let said = answer(status, body);
+        let number: u16 = status[..3].parse().unwrap();
+        assert!(
+            matches!(said, Error::RequestStatus(status) if status == number),
+            "{status} {body}: {said:?}"
+        );
+    }
+}
 /// #1197: what the app asks for a new session and for a rename, and how it
 /// reads the answer to a rename, from the examples of the daemon's own tests.
 /// A new session's answer is in `create_session_tests.rs`.

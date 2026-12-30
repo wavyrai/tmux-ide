@@ -225,6 +225,14 @@ describe("the daemon sends the example of today", () => {
     same("actions", await response.json(), createdHere());
   });
 
+  it("for a new session in a folder that can't be used", async () => {
+    const asked = action("session asked for");
+    const intent = { ...(asked.intent as object), cwd: "/nonexistent/tmux-ide" };
+    const response = await askServer(sessionCreator(), "sessions/create", { ...asked, intent });
+    expect(response.status).toBe(422);
+    same("actions", await response.json(), action("folder refused"));
+  });
+
   it.each([
     ["session", "session created", "sessions/create", "session asked for", "workspaceName"],
     ["pane", "terminal created", panes, "terminal asked for", "resource"],

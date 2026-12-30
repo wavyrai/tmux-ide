@@ -67,6 +67,20 @@ impl ServerClient {
         })
     }
 }
+/// Whether a refusal says that the folder can't be used, and that the request
+/// made no session. Any other refusal leaves that open.
+pub(super) fn folder_refused(body: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Refusal {
+        error: Reason,
+    }
+    #[derive(Deserialize)]
+    struct Reason {
+        code: String,
+    }
+    serde_json::from_slice::<Refusal>(body)
+        .is_ok_and(|refusal| refusal.error.code == "folder-unavailable")
+}
 pub(super) fn valid_display(value: &str) -> bool {
     !value.is_empty()
         && value.encode_utf16().count() <= 100
