@@ -15,6 +15,7 @@ import {
   changeTmux,
   configureTmuxClientResolver,
   openTmux,
+  quoted,
   readTmux,
   TmuxError,
   type TmuxServer,
@@ -2348,7 +2349,17 @@ try {
 
         const sessionName = worktreeSessionName(projectName, branch);
         if (!values["no-session"]) {
-          await openWorktreeSession(wtPath, sessionName);
+          try {
+            await openWorktreeSession(wtPath, sessionName);
+          } catch (error) {
+            if (!(error instanceof TmuxError)) throw error;
+            // The worktree is there now, so the same command would fail.
+            const { message, code, exitCode, cause } = error;
+            const plain = values.plain === true ? " --plain" : "";
+            const next = `The worktree is ready: ${wtPath}\nOpen its session when tmux works again:  tmux-ide worktree open ${quoted(branch)}${plain}`;
+            const rest = message.replace(/\n?Then run this command again\.$/u, "");
+            throw new TmuxError(`${rest}\n${next}`, code, { cause, exitCode });
+          }
         }
 
         if (json) {

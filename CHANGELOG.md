@@ -12,7 +12,9 @@ App and CLI:
 
 - `tmux-ide app --detachable` no longer cuts you off from running sessions while tmux is paused or very busy (#1198). This also holds when that happens halfway through the start. It took every failure for "no app yet" and could start a second tmux server in the place of the first, whose sessions then ran on out of reach. It now stops, and says what to check. After a crash of tmux it starts as before.
 - The same now holds for `tmux-ide`, `start`, `restart`, `attach` and `worktree`, for a new session in the team screen, and for an agent that `tmux-ide serve` starts in a new session (#1198).
-- When tmux fails, a command ends with one message instead of a stack trace.
+- `tmux-ide start`, `attach` and `worktree` refuse a tmux server older than 3.2 as well, and say which version runs and how to end it. With such an old tmux on your PATH and a newer server, `attach` uses the tmux that comes with tmux-ide (#1198).
+- When tmux fails or isn't installed, a command ends with one message instead of a stack trace.
+- When `tmux-ide worktree create` can't open the session, it says that the worktree is ready and how to open it later.
 - With a tmux older than 3.2 on your PATH, `tmux-ide app --detachable` uses the tmux that comes with tmux-ide (#1198). It no longer works on a server that such an old tmux started; tmux-ide needs a server of 3.7 or newer. The message then says which version runs, and how to end it. If there is no other tmux, it says which one it found and what to do.
 
 Daemon:

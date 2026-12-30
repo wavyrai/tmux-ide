@@ -170,11 +170,8 @@ export function changeTmuxAsync(
 }
 
 /** tmux says "no server running" for a server that only refuses; say which it is. */
-function explained(
-  failure: TmuxError,
-  probe: RefusalProbe,
-  refused = refusedSocket(failure),
-): TmuxError {
+function explained(failure: TmuxError, probe: RefusalProbe): TmuxError {
+  const refused = refusedSocket(failure);
   const holder = refused === null ? "nobody" : socketHolder(refused, probe);
   if (refused === null || holder === "nobody") return failure;
   return new TmuxError(refusalMessage(refused, holder), "TMUX_UNAVAILABLE", { cause: failure });
@@ -197,7 +194,8 @@ export function openTmux(
   const line = commandLine(server, args);
   const options: ExecFileSyncOptions = {
     env: server.environment,
-    stdio: terminal ? "inherit" : ["ignore", "ignore", "pipe"],
+    // tmux draws on the first two only. What it says on the third goes into the error.
+    stdio: terminal ? ["inherit", "inherit", "pipe"] : ["ignore", "ignore", "pipe"],
     ...(limitMs === undefined ? {} : { timeout: limitMs, killSignal: "SIGKILL" as const }),
   };
   try {
@@ -205,9 +203,7 @@ export function openTmux(
   } catch (error) {
     const failure = startError(server, args, limitMs ?? 0, error);
     if (failure.code === "TMUX_TIMEOUT") return;
-    // What tmux said went to the terminal, so ask it again.
-    const now = terminal && failure.code === "TMUX_ERROR" ? ask(server, ["list-sessions"]) : null;
-    throw now && "refused" in now ? explained(failure, probe, now.refused) : failure;
+    throw terminal ? explained(failure, probe) : failure;
   }
 }
 

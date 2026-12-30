@@ -1,8 +1,10 @@
 import {
+  askTmux,
   changeTmux,
   openTmux,
   readTmux,
   sanitizeTmuxClientEnvironment,
+  TmuxError,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
 import { exactTarget, type SessionName } from "@tmux-ide/tmux-bridge/session-target";
@@ -41,6 +43,25 @@ export function createDetachedSession(
     changeTmux(server, ["set-environment", "-t", target, "COLORTERM", "truecolor"]);
     changeTmux(server, ["set-environment", "-t", target, "COLORFGBG", "15;0"]);
     return output.trim();
+  });
+}
+
+/** Whether the session runs. Throws when tmux doesn't say it: the session can still be there. */
+export function sessionRuns(session: SessionName): boolean {
+  refuseDevelopment();
+  return onSurroundingTmux((server) => {
+    try {
+      const target = exactTarget((question) => readTmux(server, question), session);
+      readTmux(server, ["has-session", "-t", target]);
+      return true;
+    } catch (error) {
+      if (!(error instanceof TmuxError)) throw error;
+      if (error.code === "SESSION_NOT_FOUND") return false;
+      if (error.code !== "TMUX_UNAVAILABLE") throw error;
+      const now = askTmux(server, ["list-sessions"]);
+      if (now.answer === "no-server") return false;
+      throw now.answer === "unknown" ? now.error : error;
+    }
   });
 }
 

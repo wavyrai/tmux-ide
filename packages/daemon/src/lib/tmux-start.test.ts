@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -29,7 +30,8 @@ import {
   surroundingTmuxServer,
   tmuxServerToStart,
 } from "./tmux-client-execution.ts";
-import { attachSession, createDetachedSession } from "./tmux-session-start.ts";
+import { attachSession, createDetachedSession, sessionRuns } from "./tmux-session-start.ts";
+import { spawnAgent } from "../control/lifecycle.ts";
 
 /** The tmux that comes with tmux-ide; null for none. */
 const bundled = vi.hoisted(() => vi.fn((): string | null => null));
@@ -393,6 +395,22 @@ describe("a refused connection", () => {
   });
 });
 
+/** As a command inside a development instance. */
+function inDevelopment() {
+  const tree = join(folder, "tree");
+  mkdirSync(tree);
+  const instance = resolveDevelopmentInstance({
+    worktree: tree,
+    store: join(folder, "store"),
+    userHome: folder,
+  });
+  const env = developmentNamespaceEnvironment(instance, "development:fixture:capability");
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  vi.stubEnv("TMUX", "");
+  bundled.mockReturnValue("/build/tmux");
+  return instance;
+}
+
 describe("the server around a command", () => {
   beforeEach(() => {
     vi.stubEnv("TMUX_IDE_TMUX_BIN", "");
@@ -408,17 +426,7 @@ describe("the server around a command", () => {
   });
 
   it("is a development instance's own one, with its own tmux", () => {
-    const tree = join(folder, "tree");
-    mkdirSync(tree);
-    const instance = resolveDevelopmentInstance({
-      worktree: tree,
-      store: join(folder, "store"),
-      userHome: folder,
-    });
-    const env = developmentNamespaceEnvironment(instance, "development:fixture:capability");
-    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-    vi.stubEnv("TMUX", "");
-    bundled.mockReturnValue("/build/tmux");
+    const instance = inDevelopment();
     expect(surroundingTmuxServer()).toMatchObject({
       executable: "/build/tmux",
       select: ["-S", join(instance.runtimeDir, "tmux.sock")],
@@ -516,6 +524,14 @@ describe("a command on a tmux that is too old", () => {
     bundled.mockReturnValue(ours());
     vi.stubEnv("TMUX_IDE_TMUX_BIN", join(folder, "tmux"));
     expect(list).toThrow("tmux-ide needs tmux 3.7 or newer");
+  });
+
+  it("attaches with ours, unless the server is too old itself", () => {
+    setUp("echo 3.7c");
+    expect(sessionRuns("a")).toBe(true);
+    attachSession("a");
+    setUp("echo 3.1c");
+    expect(() => attachSession("a")).toThrow(/^The tmux server that runs is version 3\.1c/u);
   });
 
   it("runs once when another call fails", () => {
@@ -644,6 +660,57 @@ describe("a session of a command", () => {
     ]);
     createDetachedSession("proj", "/work");
     expect(calls()[4]).toContain("-x 200 -y 50");
+  });
+
+  it("is made on a new server with the tmux that started it, in the same colours", () => {
+    const calls = around();
+    vi.stubEnv("TMUX", undefined);
+    vi.stubEnv("TMUX_TMPDIR", folder);
+    const gone = `echo "error connecting to ${folder}/s.sock (No such file or directory)" >&2; exit 1`;
+    standIn(gone);
+    const ours = join(folder, "ours");
+    const log = `echo "ours $COLORTERM/$NO_COLOR $*" >> '${folder}/calls'`;
+    // It answers from the start on, which is the only call without -N.
+    writeFileSync(
+      ours,
+      `#!/bin/sh\ncase "$3" in new-session) : > '${folder}/up';; esac\n[ -e '${folder}/up' ] || { ${gone}; }\n${log}\necho %0\n`,
+      { mode: 0o755 },
+    );
+    bundled.mockReturnValue(ours);
+    expect(createDetachedSession("proj", "/work")).toBe("%0");
+    const at = `other: ours truecolor/ -L default`;
+    expect(calls().map((line) => line.split(" ").slice(0, 7).join(" "))).toEqual([
+      `${at} new-session -d`,
+      ...Array.from({ length: 3 }, () => `${at} -N set-environment`),
+    ]);
+  });
+
+  it("isn't made or attached in development, where the calls after it don't work", () => {
+    around();
+    inDevelopment();
+    const refused = "explicitly pinned namespace runner";
+    expect(() => createDetachedSession("proj", "/work")).toThrow(refused);
+    expect(() => attachSession("proj")).toThrow(refused);
+    expect(existsSync(join(folder, "calls"))).toBe(false);
+  });
+
+  it("gets an agent of `tmux-ide serve` in the same colours", async () => {
+    const calls = around();
+    await spawnAgent({ command: "cat", sessionName: "agent" });
+    expect(calls()[0]).toMatch(/^new-session /u);
+    expect(calls().filter((line) => line.startsWith("other"))).toEqual([]);
+  });
+
+  it("runs, doesn't, or nobody can tell", () => {
+    around();
+    expect(sessionRuns("proj")).toBe(true);
+    const say = (text: string) => standIn(`echo "${text}" >&2; exit 1`);
+    say("can't find session: proj");
+    expect(sessionRuns("proj")).toBe(false);
+    say("error connecting to /tmp/s (No such file or directory)");
+    expect(sessionRuns("proj")).toBe(false);
+    say("error connecting to /tmp/s (Permission denied)");
+    expect(() => sessionRuns("proj")).toThrow("Permission denied");
   });
 
   it("is attached by its exact name", () => {
