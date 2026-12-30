@@ -10,7 +10,11 @@ const UNIT = { include: ["src/**/*.test.ts"], exclude: ["src/**/*-live.test.ts"]
 const LIVE = { include: ["src/**/*-live.test.ts"], exclude: [] };
 
 /** A repository in which `check` runs the tests of these packages. */
-async function inNoGate(t, files, { gated = ["daemon", "plain", "bun"], unit = UNIT } = {}) {
+async function inNoGate(
+  t,
+  files,
+  { gated = ["daemon", "plain", "bun"], unit = UNIT, workflow = "" } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "tmux-ide-test-gates-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, text) => {
@@ -31,8 +35,10 @@ async function inNoGate(t, files, { gated = ["daemon", "plain", "bun"], unit = U
     manifest("vitest run --exclude src/cold.test.ts && vitest run src/cold.test.ts --maxWorkers=1"),
   );
   put("packages/bun/package.json", manifest("bun test src"));
+  if (workflow) put(".github/workflows/ci.yml", workflow);
   for (const file of files) put(file, 'import "vitest";');
   execFileSync("git", ["init", "--quiet", root]);
+  execFileSync("git", ["-C", root, "add", "."]);
   return (await testsInNoGate(root)).toSorted();
 }
 
@@ -64,6 +70,24 @@ test("reports the tests that a narrower `include` drops", async (t) => {
 test("reports a package that no gate runs, and a file outside the folder it tests", async (t) => {
   const files = ["packages/plain/src/a.test.ts", "packages/bun/scripts/a.test.ts"];
   assert.deepEqual(await inNoGate(t, files, { gated: ["daemon", "bun"] }), files.toSorted());
+});
+
+test("counts a test that a workflow runs, not one that its comments name", async (t) => {
+  const workflow = `# scripts/a.test.mjs ran here once.
+jobs:
+  test:
+    steps:
+      - run: node --test scripts/b.test.mjs # and scripts/c.test.mjs later
+      - run: |
+          # node --test scripts/d.test.mjs
+          node --test scripts/e.test.mjs
+`;
+  const files = ["a", "b", "c", "d", "e"].map((name) => `scripts/${name}.test.mjs`);
+  assert.deepEqual(await inNoGate(t, files, { workflow }), [
+    "scripts/a.test.mjs",
+    "scripts/c.test.mjs",
+    "scripts/d.test.mjs",
+  ]);
 });
 
 test("reports a test that makes its folder where only macOS has one", (t) => {

@@ -300,7 +300,7 @@ function printHelp() {
   console.log(`${bold("tmux-ide")} — Terminal IDE powered by tmux
 
 ${bold("Usage:")}
-  ${cyan("tmux-ide")}                    ${dim("Open the visual tmux app (workspace config is optional)")}
+  ${cyan("tmux-ide")} [--json]           ${dim("Open the app, with or without a workspace config (--json prints fleet state)")}
   ${cyan("tmux-ide start")} [path]       ${dim("Explicitly launch the declarative project layout")}
   ${cyan("tmux-ide --headless")}         ${dim("Run the canonical daemon in this foreground process")}
   ${cyan("tmux-ide <path>")}             ${dim("Open a configured workspace, or visually manage tmux from that folder")}
@@ -402,7 +402,7 @@ ${bold("Server:")}
   ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; this machine only; token required")}
 
 ${bold("Discover (in the TUI):")}
-  ${dim("Bare")} ${cyan("tmux-ide")} ${dim("with no project config opens the HOME cockpit — the fleet home screen.")}
+  ${cyan("tmux-ide")} ${dim("opens the app on Home;")} ${cyan("tmux-ide start")} ${dim("launches this folder's layout.")}
   ${dim("Once a session is adopted, the whole UI is one keystroke away:")}
   ${cyan("⌥h")}  ${dim("home cockpit from anywhere    ")}${cyan("⌥p")}  ${dim("switch session")}
   ${cyan("⌥k")}  ${dim("cheat sheet (all keys)        ")}${cyan("⌥m")}  ${dim("actions menu (or right-click any pane / the bar)")}
@@ -644,7 +644,7 @@ function showHostedApp(
 
 // The scriptable control surface for the cockpit: print the fleet state as JSON
 // and exit without spawning the (bun/OpenTUI) TUI. Shared by `tmux-ide team
-// --json` and bare `tmux-ide --json` when there's no project config to launch. Dynamic
+// --json` and bare `tmux-ide --json`, with or without a project config. Dynamic
 // imports keep the interactive path free of the data-layer modules.
 async function printFleetJson(): Promise<void> {
   const { createStatusTracker } = await import("../packages/daemon/src/tui/detect/classify.ts");
@@ -786,8 +786,7 @@ async function runApp(appArgs: string[]): Promise<void> {
 }
 
 // The unified app as the front door (M22.6): bare `tmux-ide` opens `tmux-ide
-// app`'s HOME panel when `app.frontDoor` is on and there's nothing else to
-// launch. Same entry as the explicit `app` command with no session positional
+// app`'s HOME panel when `app.frontDoor` is on. Same entry as the explicit `app` command with no session positional
 // — including the hosted flip when `app.detachable` is set (M23.2).
 function launchApp(): Promise<void> {
   return runApp([]);
@@ -935,8 +934,8 @@ try {
         await import("../packages/daemon/src/lib/config-context.ts")
       ).resolveProjectConfigContext(targetDir);
       // M22.6 — the front-door decision. `--team` always means the classic
-      // cockpit; a present project config still auto-launches the project; otherwise
-      // `app.frontDoor` flips the default no-project entry to the unified app.
+      // cockpit; `start` or a path launches a present project config; otherwise, and
+      // for bare `tmux-ide` always, `app.frontDoor` picks the unified app.
       const entry = resolveEntry({
         bareInvocation: firstPositional === undefined,
         configKind: configContext.configKind,

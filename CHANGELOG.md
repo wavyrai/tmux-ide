@@ -10,6 +10,7 @@ Removed:
 
 App and CLI:
 
+- `tmux-ide --help` says what plain `tmux-ide` does: it opens the app, with or without a workspace config, and with `--json` it prints the state of all sessions. It still said that a config changes that. `init` and `attach` now name `tmux-ide start` to start a project's layout, not `tmux-ide`, which opens the app (#1265).
 - `tmux-ide app --detachable` no longer cuts you off from running sessions while tmux is paused or very busy (#1198). This also holds when that happens halfway through the start. It took every failure for "no app yet" and could start a second tmux server in the place of the first, whose sessions then ran on out of reach. It now stops, and says what to check. After a crash of tmux it starts as before.
 - `tmux-ide`, `start`, `restart`, `attach` and `worktree` no longer start a second tmux server in the place of a busy one either, nor do the team screen when it makes or opens a session, and `tmux-ide serve` when it starts an agent in a new session (#1198). While tmux is paused, `start`, `restart`, `stop`, `status` and some other commands can still wait until it goes on.
 - `tmux-ide start`, `attach` and `worktree` refuse a tmux server older than 3.2 as well, and say which version runs and how to end it. With such an old tmux on your PATH and a newer server, `attach` uses the tmux that comes with tmux-ide (#1198).

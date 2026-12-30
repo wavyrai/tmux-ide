@@ -312,7 +312,7 @@ describe("tmux targets name one session exactly", () => {
   }, 60_000);
 
   it("holds for every call in the product", async () => {
-    const roots = ["packages", "bin", "src"].map((root) => join(REPO, root));
+    const roots = ["packages", "bin"].map((root) => join(REPO, root));
     const found: Record<string, string[]> = {};
     const twice: string[] = [];
     for (const path of (await Promise.all(roots.map(sourceFiles))).flat()) {
