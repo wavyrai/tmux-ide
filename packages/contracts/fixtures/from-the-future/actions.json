@@ -320,7 +320,7 @@
           "set": {
             "/outcome": "from_the_future"
           },
-          "refusedBy": ["typescript"],
+          "refusedBy": ["rust", "typescript"],
           "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
         }
       ]

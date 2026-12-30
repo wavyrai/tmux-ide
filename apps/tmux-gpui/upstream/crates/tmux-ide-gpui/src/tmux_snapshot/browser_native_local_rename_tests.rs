@@ -255,6 +255,16 @@ fn a_rename_without_an_answer_keeps_the_old_name() {
     assert!(matches!(phase(&local), RenamePhase::Failed(_)));
     assert_eq!(fleet_name(&local, 0), (id, name));
 }
+/// An answer that can't be read is no lost connection, and no rename either.
+#[test]
+fn an_unclear_answer_says_that_the_name_may_have_changed() {
+    let unclear = not_renamed(&DaemonError::ActionUncertain {
+        operation_id: uuid::Uuid::nil(),
+        source: Box::new(DaemonError::ResourceFormat),
+    });
+    assert!(unclear.contains("couldn't read the answer"), "{unclear}");
+    assert!(unclear.contains("may have changed"), "{unclear}");
+}
 /// Someone else has it open too: this window keeps its stream until the daemon
 /// says that it can rename such a session, and for good when it doesn't.
 #[test]

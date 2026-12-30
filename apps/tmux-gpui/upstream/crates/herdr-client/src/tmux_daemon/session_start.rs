@@ -146,17 +146,50 @@ impl ServerClient {
                 answer => break answer?,
             }
         };
-        #[derive(serde::Deserialize)]
-        struct Renamed {
-            verb: String,
-            name: String,
-        }
-        let renamed: Renamed =
-            serde_json::from_slice(&answer).map_err(|_| Error::ResourceFormat)?;
-        if renamed.verb != "workspace.rename" || renamed.name != name {
-            return Err(Error::ResourceFormat);
-        }
+        // The daemon did something: an answer that says something else than
+        // "this rename is done" leaves open what, and is not asked again.
+        let expected = [
+            operation_id.to_string(),
+            scope.generation.clone(),
+            workspace,
+            "workspace.rename".into(),
+            name.into(),
+        ];
+        renamed(&answer, &expected).map_err(|source| Error::ActionUncertain {
+            operation_id,
+            source: Box::new(source),
+        })
+    }
+}
+/// Reads the answer to a rename. `expected` is its operation, daemon,
+/// workspace, verb and name.
+fn renamed(answer: &[u8], expected: &[String; 5]) -> Result<(), Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Renamed {
+        operation_id: String,
+        daemon_instance_id: String,
+        workspace_name: String,
+        verb: String,
+        name: String,
+        outcome: String,
+    }
+    let answer: Renamed = serde_json::from_slice(answer).map_err(|_| Error::ResourceFormat)?;
+    let done = matches!(
+        answer.outcome.as_str(),
+        "applied" | "unchanged" | "replayed"
+    );
+    let its = [
+        answer.operation_id,
+        answer.daemon_instance_id,
+        answer.workspace_name,
+        answer.verb,
+        answer.name,
+    ];
+    if done && its == *expected {
         Ok(())
+    } else {
+        Err(Error::ResourceFormat)
     }
 }
 /// Why a session can't have a name.
