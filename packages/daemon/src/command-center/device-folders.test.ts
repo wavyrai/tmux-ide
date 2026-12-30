@@ -1,10 +1,11 @@
 import { EventEmitter } from "node:events";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _setExecutor } from "../widgets/lib/pane-comms.ts";
 import { DeviceAccess, type DeviceRights } from "./device-access.ts";
-import { _setTmuxRunner } from "./discovery.ts";
+import { _setTmuxRunner, readSessions } from "./discovery.ts";
 import { createApp } from "./server.ts";
-import { handleWsEventsConnection } from "./ws-events.ts";
+import { sessionRows } from "../../test-support/session-rows.ts";
+import { _setFleetFactsReadersForTests, handleWsEventsConnection } from "./ws-events.ts";
 
 const OWNER = "owner-token";
 const CREDENTIAL = "device-credential-0123456789-0123456789";
@@ -13,13 +14,14 @@ const FOLDER = "/Users/someone/secret-client/shop";
 const restores: (() => void)[] = [];
 beforeEach(() => {
   restores.push(
-    _setTmuxRunner((args) => {
-      if (args[0] === "list-sessions") return "work";
-      if (args[0] === "display-message") return FOLDER;
-      return "";
-    }),
+    _setTmuxRunner(() => sessionRows({ name: "work", dir: FOLDER })),
     _setExecutor(() => ""),
+    () => _setFleetFactsReadersForTests(null),
   );
+  _setFleetFactsReadersForTests({
+    readSessions: async () => ({ sessions: [], adopted: [] }),
+    readAgents: async () => new Map(),
+  });
 });
 afterEach(() => {
   for (const restore of restores.splice(0)) restore();
@@ -63,7 +65,7 @@ describe("the folder of a session, by who asks", () => {
     ["read-only", "shop"],
     ["full", FOLDER],
     [null, FOLDER],
-  ] as const)("the event socket of %s says %s", (rights, dir) => {
+  ] as const)("the event socket of %s says %s", async (rights, dir) => {
     const socket = Object.assign(new EventEmitter(), {
       readyState: 1,
       sent: [] as string[],
@@ -78,8 +80,10 @@ describe("the folder of a session, by who asks", () => {
     } as const;
     handleWsEventsConnection(socket as never, identity, {
       device: rights && admitted(rights).grant,
+      readSessions,
     });
     socket.emit("message", JSON.stringify({ type: "subscribe", sessions: ["work"] }), false);
+    await vi.waitFor(() => expect(socket.sent.join()).toContain('"snapshot"'));
     socket.emit("close");
     const frames = socket.sent.map((text) => JSON.parse(text));
     expect(frames.find((frame) => frame.type === "hello").sessions).toEqual([

@@ -28,8 +28,10 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { cors } from "hono/cors";
 import {
-  discoverSessions,
-  readSessions,
+  readSessions as readPlainSessions,
+  shownSessions,
+  type SessionInfo,
+  type SessionsReader,
   readLiveSessionSummaries,
   type LiveSessionSummary,
   buildOverviews,
@@ -266,6 +268,8 @@ export interface CreateAppOptions {
     | readonly LiveSessionSummary[]
     | null
     | Promise<readonly LiveSessionSummary[] | null>;
+  /** Every session of the daemon's server; without it, those of a plain `tmux`. */
+  readSessions?: SessionsReader;
   /** Injectable daemon-generation-pinned adopted fleet projection. */
   catalogFleet?: () => FleetSessionFacts[] | null | Promise<FleetSessionFacts[] | null>;
   fleetPreviewCapture?: (
@@ -570,7 +574,7 @@ function freezePayload<T>(payload: T): T {
   return payload;
 }
 
-type DiscoveredSession = ReturnType<typeof discoverSessions>[number];
+type DiscoveredSession = SessionInfo;
 
 function buildProjectStreamSnapshot(session: DiscoveredSession, device: DeviceGrant | null) {
   return {
@@ -640,15 +644,18 @@ function sandboxResolveDir(rawDir: string): SandboxResolveOk | SandboxResolveErr
 }
 
 export function createApp(options: CreateAppOptions = {}): Hono {
+  const readSessions = options.readSessions ?? readPlainSessions;
   /**
    * The running session a /api/project/:name route acts on. "unavailable" when
    * tmux could not be asked: the session may well still run, so the routes
    * answer 503 tmux-unavailable, not 404 (#753).
    */
-  const lookupSession = (name: string): DiscoveredSession | "not-found" | "unavailable" => {
-    const sessions = readSessions();
+  const lookupSession = async (
+    name: string,
+  ): Promise<DiscoveredSession | "not-found" | "unavailable"> => {
+    const sessions = await readSessions();
     if (sessions === null) return "unavailable";
-    return sessions.find((session) => session.name === name) ?? "not-found";
+    return shownSessions(sessions).find((session) => session.name === name) ?? "not-found";
   };
   const sessionMissing = (c: Context, missing: "not-found" | "unavailable") =>
     missing === "unavailable"
@@ -1025,15 +1032,15 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     });
   });
 
-  app.get("/api/sessions", (c) => {
-    const sessions = readSessions();
+  app.get("/api/sessions", async (c) => {
+    const sessions = await readSessions();
     // An empty list would tell the TUI the sessions are gone while they run (#753).
     if (sessions === null)
       return c.json(
         { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
         503,
       );
-    const overviews = buildOverviews(sessions, deviceOf(c));
+    const overviews = buildOverviews(shownSessions(sessions), deviceOf(c));
     return c.json({ sessions: overviews } satisfies DaemonSessionsResponse);
   });
 
@@ -1188,9 +1195,9 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
   });
 
-  app.get("/api/project/:name", (c) => {
+  app.get("/api/project/:name", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     const detail = buildProjectDetail(session, deviceOf(c));
     return c.json({ ...detail } satisfies DaemonProjectResponse);
@@ -1322,7 +1329,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const backend = options.applicationShellInventoryBackend;
     if (!backend) {
       if (requestedVersion === String(APPLICATION_SHELL_RESOURCE_V1_VERSION)) {
-        const standaloneSession = lookupSession(name);
+        const standaloneSession = await lookupSession(name);
         if (typeof standaloneSession === "string") return sessionMissing(c, standaloneSession);
         markV1Compatibility();
         return c.json({
@@ -1414,23 +1421,14 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     attachmentRuntime: options.startupReadinessAttachmentBackend ?? null,
   });
 
-  app.get("/api/project/:name/panes", (c) => {
+  app.get("/api/project/:name/panes", async (c) => {
     const name = c.req.param("name");
-    let panes: ReturnType<typeof listSessionPanes>;
-    try {
-      panes = listSessionPanes(name);
-    } catch {
-      // A missing session, or a tmux that could not be asked (#753).
-      const session = lookupSession(name);
-      return sessionMissing(c, typeof session === "string" ? session : "not-found");
-    }
-    if (panes.length === 0) {
-      // Verify the session actually exists before returning empty
-      const session = lookupSession(name);
-      if (typeof session === "string") return sessionMissing(c, session);
-    }
+    // Also of a session that is not registered.
+    const sessions = await readSessions();
+    const session = sessions?.find((candidate) => candidate.name === name);
+    if (!session) return sessionMissing(c, sessions ? "not-found" : "unavailable");
     return c.json({
-      panes: panes.map((p) => ({
+      panes: session.panes.map((p) => ({
         id: p.id,
         index: p.index,
         title: p.title,
@@ -1449,16 +1447,16 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   // The orchestrator/task event feed moved out of tmux-ide (now in sfora.ai),
   // so these surfaces only carry the live pane/project snapshot.
 
-  app.get("/api/project/:name/events", (c) => {
+  app.get("/api/project/:name/events", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     return c.json({ events: [] });
   });
 
-  app.get("/api/project/:name/stream", (c) => {
+  app.get("/api/project/:name/stream", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
     const device = deviceOf(c);
@@ -1490,7 +1488,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         writeChanges(session);
         while (!closed) {
           await stream.sleep(250);
-          const current = lookupSession(name);
+          const current = await lookupSession(name);
           if (current === "not-found") break;
           // tmux could not be asked: the session may still run; ask again (#753).
           if (current !== "unavailable") writeChanges(current);
@@ -1509,7 +1507,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   app.post("/api/project/:name/inject", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
     let body: unknown;
@@ -1556,7 +1554,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   // Send message to a pane by name/title/role/ID
   app.post("/api/project/:name/send", zValidator("json", sendCommandSchema), async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
     const { target, message, noEnter } = c.req.valid("json");
@@ -1603,7 +1601,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   // the v2 Config editor to hydrate the form.
   app.get("/api/project/:name/config", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     try {
       const resolved = await resolveConfig(session.dir);
@@ -1630,7 +1628,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   // config so the client can re-hydrate without a follow-up GET.
   app.post("/api/project/:name/config", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     let body: unknown;
     try {
@@ -1674,7 +1672,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
     if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     try {
       await runProjectCommand(session.dir, "restart");
@@ -1688,7 +1686,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   app.post("/api/project/:name/launch", async (c) => {
     const name = c.req.param("name");
     if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
     // Check if already running
@@ -1712,7 +1710,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const prevented = await stopProjectStart(name);
     if (prevented && !getSessionState(name).running)
       return c.json({ ok: true, session: name, status: "stopped" });
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
     const state = getSessionState(name);
@@ -1734,13 +1732,13 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     return streamSSE(c, async (stream) => {
       let prevOverviews: SessionOverview[] = [];
 
-      const poll = () => {
-        const sessions = readSessions();
+      const poll = async () => {
+        const sessions = await readSessions();
         // tmux could not be asked: the sessions may well still run. Diffing an
         // empty list would announce every one as removed, then added (#753).
         // Keep the last answer and wait for the next poll.
         if (sessions === null) return;
-        const overviews = buildOverviews(sessions, device);
+        const overviews = buildOverviews(shownSessions(sessions), device);
 
         const prevNames = new Set(prevOverviews.map((s) => s.name));
         const currNames = new Set(overviews.map((s) => s.name));
@@ -1763,10 +1761,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         prevOverviews = overviews;
       };
 
-      poll();
-      while (true) {
+      await poll();
+      while (!stream.aborted) {
         await stream.sleep(2000);
-        poll();
+        await poll();
       }
     });
   });

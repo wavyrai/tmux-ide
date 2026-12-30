@@ -15,6 +15,7 @@ import {
 } from "@tmux-ide/contracts";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
+import { createTmuxProcessCounter } from "../../../test-support/tmux-process-counter.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
 
@@ -30,6 +31,10 @@ describe
     const waiting: Socket[] = [];
     let handle: EmbeddedDaemonHandle | null = null;
     let serverPid = 0;
+    const tmuxProcesses = createTmuxProcessCounter(
+      root,
+      process.env.TMUX_IDE_TMUX_BIN ?? executable,
+    );
 
     const tmux = (...args: string[]) =>
       execFileSync(executable, ["-S", socket, "-f", "/dev/null", ...args], {
@@ -65,6 +70,17 @@ describe
         if (!connected) return;
       }
       throw new Error("the server's queue has no end");
+    };
+
+    /** An app that uses the older event socket, once it has the first message. */
+    const listen = async () => {
+      const socket = new WebSocket(`${handle!.apiBaseUrl.replace(/^http/u, "ws")}/ws/events`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+      const frames: { type: string }[] = [];
+      socket.on("message", (data) => frames.push(JSON.parse(String(data))));
+      await new Promise((first, fail) => socket.once("message", first).once("error", fail));
+      return { socket, frames };
     };
 
     /** Asks for a terminal of the session, as the terminal interface does. */
@@ -105,6 +121,7 @@ describe
         TMUX_IDE_TMUX_SOCKET_PATH: socket,
         TMUX_IDE_TMUX_SOCKET_NAME: undefined,
         TMUX_IDE_SESSION: undefined,
+        TMUX_IDE_TMUX_BIN: tmuxProcesses.executable,
       };
       for (const [key, value] of Object.entries(env)) {
         saved.set(key, process.env[key]);
@@ -149,10 +166,8 @@ describe
           503,
           { code: "tmux-unavailable" },
         ]);
-        // Linux doesn't refuse. These calls have no time limit, so they would wait for ever.
-        if (process.platform === "darwin")
-          for (const path of ["/api/sessions", "/api/project/work"])
-            expect([path, (await get(path)).status]).toEqual([path, 503]);
+        for (const path of ["/api/sessions", "/api/project/work", "/api/project/work/panes"])
+          expect([path, (await get(path)).status]).toEqual([path, 503]);
         // Long enough for a whole check of the session that is refused, too.
         await pause(8_000);
       } finally {
@@ -178,6 +193,9 @@ describe
       const waitsForTmux = [
         "/api/resources/workspace-catalog?version=2",
         "/api/resources/workspace-catalog?version=3",
+        "/api/sessions",
+        "/api/project/work",
+        "/api/project/work/panes",
       ];
       const needsNoTmux = ["/health", "/api/workspaces", "/api/v1/tmux-servers"];
       const sockets = await Promise.all(
@@ -218,17 +236,29 @@ describe
         );
       // How long the longest wait is on this machine now, while tmux does answer.
       const healthy = await othersWhile(Promise.all([catalog(), pause(3_000)]));
+      const before = await listen();
+      expect(before.frames[0]).toMatchObject({ type: "hello", sessions: [{ name: "work" }] });
+      const late: Awaited<ReturnType<typeof listen>>[] = [];
+      // The first message comes within the 1.5 s that the clients in use give it.
+      const greeted = async () => {
+        const asked = performance.now();
+        const socket = await listen();
+        late.push(socket);
+        expect(performance.now() - asked).toBeLessThan(1_500);
+        expect(socket.frames[0]).toMatchObject({ type: "hello", sessions: [] });
+      };
       const limit = Math.min(900, Math.max(100, 5 * healthy.at(-1)!));
       process.kill(serverPid, "SIGSTOP");
       try {
         const room = await othersWhile(
           Promise.all([
             ask(),
+            greeted(),
             openTerminal().then((terminal) => expect(terminal.status).toBe("error")),
           ]),
         );
         await fillQueue();
-        const full = await othersWhile(ask());
+        const full = await othersWhile(Promise.all([ask(), greeted()]));
         for (const waited of [room, full]) {
           expect(waited.length).toBeGreaterThan(0);
           // The longest one: 26 ms at a load of 19. A blocking read takes 1 s or more.
@@ -240,6 +270,11 @@ describe
         for (const socket of sockets) socket.terminate();
       }
       await vi.waitFor(async () => expect((await catalog()).status).toBe(200), { timeout: 15_000 });
+      for (const { frames } of late)
+        await vi.waitFor(() => expect(frames).toContainEqual({ type: "sessions.changed" }), {
+          timeout: 15_000,
+        });
+      for (const { socket } of [before, ...late]) socket.terminate();
       const { liveSessions } = (await (await catalog()).json()) as {
         liveSessions: { sessionName: string }[];
       };
@@ -248,6 +283,20 @@ describe
         timeout: 15_000,
       });
       expect(Number(tmux("display-message", "-p", "#{pid}"))).toBe(serverPid);
+    });
+
+    it("asks tmux once for everybody who waits", async () => {
+      for (const [path, format] of [
+        ["/api/resources/workspace-catalog?version=3", "#{session_created}\t#{session_name}"],
+        ["/api/sessions", "tmux-ide-session-field"],
+      ] as const) {
+        const { processes } = await tmuxProcesses.during(() =>
+          Promise.all(Array.from({ length: 10 }, () => get(path))),
+        );
+        const reads = processes.filter((line) => line.includes(format)).length;
+        // The first question starts one, and the nine that come during it share the next.
+        expect([path, reads >= 1 && reads <= 3, reads]).toEqual([path, true, reads]);
+      }
     });
 
     it("still stops once the session has really ended", async () => {
@@ -269,6 +318,38 @@ describe
         const answer = await catalog();
         const body = (await answer.json()) as { liveSessions?: unknown[] };
         expect([answer.status, body.liveSessions?.length ?? null]).not.toEqual([200, 0]);
+      }
+    });
+
+    it("stops without a wait for each question to tmux", async () => {
+      await handle!.stop({ gracefulMs: 100 });
+      handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
+      serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+      process.kill(serverPid, "SIGSTOP");
+      try {
+        const asked = [
+          "/api/sessions",
+          "/api/sessions",
+          "/api/resources/workspace-catalog?version=3",
+        ];
+        let answered = 0;
+        const answers = Promise.all(
+          asked.map(async (path) => {
+            expect([path, (await get(path)).status]).toEqual([path, 503]);
+            answered = performance.now();
+          }),
+        );
+        await pause(300);
+        const began = performance.now();
+        await handle.stop({ gracefulMs: 100 });
+        const stopped = performance.now();
+        await answers;
+        // At once, although tmux has 5 s for the first of them and 10 s for the last.
+        expect(answered - began).toBeLessThan(2_000);
+        // The daemon gives tmux 5 s to take back its hooks. It was 33 s: 5.5 s for each of six calls.
+        expect(stopped - began).toBeLessThan(10_000);
+      } finally {
+        process.kill(serverPid, "SIGCONT");
       }
     });
   });

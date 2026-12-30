@@ -10,6 +10,7 @@ import {
 import { createApp, getCompatibilityMetrics } from "../server.ts";
 import { isHostNameTitle } from "./application-shell.ts";
 import { _setTmuxRunner } from "../discovery.ts";
+import { sessionRows } from "../../../test-support/session-rows.ts";
 import { _setExecutor } from "../../widgets/lib/pane-comms.ts";
 import {
   projectApplicationShellResource,
@@ -845,18 +846,22 @@ describe("agent status composition (facts -> presentation)", () => {
 describe("GET /api/project/:name/application-shell", () => {
   it("quarantines standalone discovery behind explicit deprecated V1", async () => {
     restorers.push(
-      _setTmuxRunner((args) => {
-        if (args[0] === "list-sessions") return "product";
-        if (args[0] === "display-message") return "/repo/product";
-        if (args[0] === "list-panes") return "%7\tpane.implementer";
-        return "";
-      }),
-    );
-    restorers.push(
-      _setExecutor((_command, args) =>
-        args[0] === "-u" && args[1] === "list-panes"
-          ? "%7\t0\tImplementer\tcodex\t120\t40\t1\tteammate\tCodex\tagent"
-          : "",
+      _setTmuxRunner(() =>
+        sessionRows({
+          name: "product",
+          dir: "/repo/product",
+          panes: [
+            {
+              id: "%7",
+              title: "Implementer",
+              currentCommand: "codex",
+              role: "teammate",
+              name: "Codex",
+              type: "agent",
+              semanticPaneId: "pane.implementer",
+            },
+          ],
+        }),
       ),
     );
     const app = createApp();

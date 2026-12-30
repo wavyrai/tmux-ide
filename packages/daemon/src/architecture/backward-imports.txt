@@ -1,7 +1,6 @@
 chat/chat-viewer-socket.ts -> control/frames.ts
 chat/chat-viewer.ts -> control/frames.ts
 command-center/actions/handlers/config-actions.ts -> config.ts
-command-center/discovery.ts -> widgets/lib/pane-comms.ts
 command-center/resources/application-shell.ts -> tui/detect/agent-resolution.ts
 command-center/resources/application-shell.ts -> tui/detect/classify.ts
 command-center/resources/startup-readiness-route.ts -> canonical.ts

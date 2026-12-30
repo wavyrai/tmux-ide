@@ -6,12 +6,6 @@ import {
   _resetResourceEventJournalForTests,
 } from "../../command-center/ws-events.ts";
 
-vi.mock("../../command-center/discovery.ts", () => ({
-  discoverSessions: vi.fn(() => []),
-  buildOverviews: vi.fn(() => []),
-  buildProjectDetail: vi.fn(() => null),
-}));
-
 const identity = {
   protocolVersion: 1,
   productVersion: "2.9.0",

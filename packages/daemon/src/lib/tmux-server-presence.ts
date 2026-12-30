@@ -54,7 +54,6 @@ export function createTmuxServerPresence(options: TmuxServerPresenceOptions = {}
   const alive = options.alive ?? serverProcessAlive;
   const isOther = options.isOther ?? tmuxServerProcesses.isOther;
   let seenPid: string | null = null;
-  let ended: string | null = null;
   return {
     /** `run` for `FLEET_FACTS_TMUX_ARGS`, whose rows name the server's process. */
     observe(run: FleetRead): FleetRead {
@@ -64,20 +63,6 @@ export function createTmuxServerPresence(options: TmuxServerPresenceOptions = {}
         if (seen && /^[1-9][0-9]*$/u.test(seen)) seenPid = seen;
         return raw;
       };
-    },
-    /**
-     * Whether the server is known and has its process, for a caller that can't
-     * wait. That another process has its number shows from the next call on.
-     */
-    running(): boolean {
-      const server = options.server?.() ?? null;
-      if (server === null) return false;
-      const key = `${server.pid}:${server.startTime}`;
-      if (key === ended || !alive(server.pid)) return false;
-      void isOther(server).then((other) => {
-        if (other === true) ended = key;
-      });
-      return true;
     },
     /** Asked only about a read that failed. */
     async absent(error: unknown): Promise<boolean> {

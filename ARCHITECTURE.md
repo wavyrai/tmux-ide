@@ -162,6 +162,13 @@ WS   /v2/terminal/pane-streams/redeem
 `/ws/events` carries daemon events. Terminal output and input use pane streams,
 described below.
 
+The first message of `/ws/events`, `hello`, lists the sessions. **An empty list
+can also mean "not known yet"**: when tmux doesn't answer within half a second,
+the daemon sends the message without them, and `sessions.changed` as soon as
+tmux does answer. With `mode=semantic` the list is always empty. When tmux can't
+be asked, `/api/sessions` and the project requests answer 503 with the code
+`tmux-unavailable`, never an empty list, and `/api/events` waits.
+
 **Between versions.** An app and the daemon on another machine are often not
 the same version, so each side keeps to one rule:
 
