@@ -247,7 +247,7 @@ describe
         expect(performance.now() - asked).toBeLessThan(1_500);
         expect(socket.frames[0]).toMatchObject({ type: "hello", sessions: [] });
       };
-      const limit = Math.min(900, Math.max(100, 5 * healthy.at(-1)!));
+      const limit = Math.min(900, Math.max(300, 5 * healthy.at(-1)!));
       process.kill(serverPid, "SIGSTOP");
       try {
         const room = await othersWhile(
@@ -261,7 +261,7 @@ describe
         const full = await othersWhile(Promise.all([ask(), greeted()]));
         for (const waited of [room, full]) {
           expect(waited.length).toBeGreaterThan(0);
-          // The longest one: 26 ms at a load of 19. A blocking read takes 1 s or more.
+          // The longest one: 5 to 25 ms, once 105. A blocking read takes 1 s or more.
           expect(waited.at(-1)).toBeLessThan(limit);
         }
       } finally {
