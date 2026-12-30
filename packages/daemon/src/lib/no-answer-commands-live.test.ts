@@ -163,23 +163,25 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
     await allSayNobodyKnows("did not answer within 5 s");
   });
 
-  // Only macOS refuses a connection when the queue is full; Linux lets it wait.
-  it.skipIf(process.platform !== "darwin")(
-    "every command stops and says so when tmux refuses",
-    async () => {
-      const socket = tmux("display-message", "-p", "#{socket_path}");
-      process.kill(pid, "SIGSTOP");
-      for (let refused = false; !refused && waiting.length <= 128; ) {
-        const connection = createConnection(socket);
-        refused = await new Promise<boolean>((resolve) => {
-          connection.once("connect", () => resolve(false));
-          connection.on("error", () => resolve(true));
-        });
-        if (!refused) waiting.push(connection);
-      }
-      await allSayNobodyKnows(`process ${pid} (tmux) still has that socket`);
-    },
-  );
+  // macOS refuses a connection when the queue is full. Linux lets tmux wait in connect().
+  it("every command stops and says so when tmux is frozen and its queue is full", async () => {
+    const socket = tmux("display-message", "-p", "#{socket_path}");
+    process.kill(pid, "SIGSTOP");
+    for (let refused = false; !refused && waiting.length <= 300; ) {
+      const connection = createConnection(socket);
+      refused = await new Promise<boolean>((resolve) => {
+        connection.once("connect", () => resolve(false));
+        connection.on("error", () => resolve(true));
+      });
+      if (!refused) waiting.push(connection);
+    }
+    expect(waiting.length).toBeLessThan(300);
+    await allSayNobodyKnows(
+      process.platform === "darwin"
+        ? `process ${pid} (tmux) still has that socket`
+        : "did not answer within 5 s",
+    );
+  });
 
   it.each([
     [["status", "--json"], (data: Record<string, unknown>) => data],

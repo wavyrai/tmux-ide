@@ -114,6 +114,9 @@ export function serverAnswers(socket: string, probe: string): boolean {
     execFileSync(probe, ["-S", socket, "list-sessions", "-F", "#{pid}"], {
       stdio: ["ignore", "ignore", "pipe"],
       timeout: 3000,
+      // On Linux a client waits in connect() for a frozen server whose queue is
+      // full, and SIGTERM doesn't end it there.
+      killSignal: "SIGKILL",
       env: withBundledTmuxResources(probe, process.env),
     });
   } catch (error) {
