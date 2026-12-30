@@ -118,8 +118,18 @@ describe("a refusal with a code of a later daemon (#1245)", () => {
       { code: 1 },
       { reason: undefined },
       { retryable: "yes" },
-      { later: 1 },
     ])
       expect(PaneStreamIssueReadSchemaZ.safeParse(refusal(wrong)).success).toBe(false);
+  });
+
+  it("drops a field of a later daemon, which a daemon of today may not send", () => {
+    for (const code of ["request-failed", "stream-unavailable", "from_the_future"]) {
+      const today = refusal({ code, reason: "Busy" });
+      const later = { ...refusal({ code, reason: "Busy", later: 1 }), later: 1 };
+      expect(PaneStreamIssueReadSchemaZ.parse(later)).toEqual(
+        PaneStreamIssueReadSchemaZ.parse(today),
+      );
+      expect(PaneStreamIssueResultSchemaZ.safeParse(later).success).toBe(false);
+    }
   });
 });
