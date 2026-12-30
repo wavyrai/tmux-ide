@@ -58,6 +58,18 @@ export interface HomeCatalogSnapshot {
   readonly note: string | null;
 }
 
+export const UNKNOWN_SERVER_NOTE =
+  "A tmux server has a state this version cannot read. Update tmux-ide.";
+
+/**
+ * Whether a tmux server is in a state from a later version (#1245). Then a new
+ * session goes only to a server that is named and online: without one, it
+ * could start on the server nobody here can read.
+ */
+export function hasUnknownServer(servers: readonly ReadTmuxServer[] | undefined): boolean {
+  return servers?.some(({ state }) => state === "unknown") ?? false;
+}
+
 export interface HomeCatalog {
   getSnapshot(): HomeCatalogSnapshot;
   subscribe(listener: (snapshot: HomeCatalogSnapshot) => void): () => void;
@@ -446,7 +458,9 @@ export function createHomeCatalog(overrides: Partial<HomeCatalogDependencies> = 
               servers: slot.resource.servers,
               note: slot.resource.scopedSessions?.length
                 ? null
-                : "No live tmux sessions yet. This list updates automatically.",
+                : hasUnknownServer(slot.resource.servers)
+                  ? UNKNOWN_SERVER_NOTE
+                  : "No live tmux sessions yet. This list updates automatically.",
             },
       );
       return;

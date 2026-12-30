@@ -1,3 +1,4 @@
+import { hasUnknownServer } from "../../../lib/home-catalog.ts";
 import { retainsAgentControl } from "./application-retained-agent.ts";
 import type { OpenTuiGenerationHostSnapshot } from "./open-tui-generation-host.ts";
 import type { TmuxServerScope } from "@tmux-ide/contracts";
@@ -528,6 +529,7 @@ export function createApplicationMachineNavigation(options: {
       const groupsById = new Map(agentGroups().map((group) => [group.machineId, group]));
       return snapshot().groups.flatMap((group) => {
         const daemon = manager.getMachine(group.id)?.read();
+        const serverUnknown = hasUnknownServer(group.servers);
         const isDefault = (session: { server?: TmuxServerScope }) =>
           !session.server || session.server.generation === daemon?.instanceId;
         const agentGroup = !group.sessions.some((session) => isDefault(session))
@@ -561,6 +563,7 @@ export function createApplicationMachineNavigation(options: {
                 : undefined,
             daemonInstanceId: daemon?.instanceId ?? "",
             disabled: session.disabled || group.state !== "ready",
+            serverUnknown,
           };
           return [
             { kind: "open-session", sessionName: session.name, label: session.name, fleet },
@@ -586,6 +589,7 @@ export function createApplicationMachineNavigation(options: {
               liveSessionId: "",
               daemonInstanceId: daemon?.instanceId ?? "",
               disabled: group.state !== "ready",
+              serverUnknown,
             },
           },
           ...(group.servers ?? []).map((server) => ({

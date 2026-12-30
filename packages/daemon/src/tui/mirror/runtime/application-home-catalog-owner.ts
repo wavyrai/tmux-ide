@@ -3,8 +3,11 @@ import { createSignal, onCleanup, type Accessor } from "solid-js";
 import type { TuiApplicationLifecycle } from "./application-lifecycle.ts";
 import {
   createApplicationHomeCatalog,
+  hasUnknownServer,
+  UNKNOWN_SERVER_NOTE,
   moveHomeCatalogSelection,
   selectedHomeCatalogIndex,
+  type ApplicationCatalogPhase,
   type ApplicationHomeCatalog,
   type ApplicationHomeCatalogSession,
   type ApplicationHomeCatalogSnapshot,
@@ -14,12 +17,14 @@ import { applicationDaemonEndpoint } from "./application-daemon-authority.ts";
 
 export interface ApplicationHomeCatalogOwner {
   readonly snapshot: Accessor<ApplicationHomeCatalogSnapshot>;
-  readonly phase: Accessor<ApplicationHomeCatalogSnapshot["phase"]>;
+  readonly phase: Accessor<ApplicationCatalogPhase>;
   readonly sessionNames: Accessor<readonly string[]>;
   readonly selectedSessionIndex: Accessor<number>;
   readonly note: Accessor<string | null>;
   readonly start: () => void;
   readonly createLocalSession: () => Promise<void>;
+  /** N starts the first session, when there is none and a server can take it. */
+  readonly handleCreateKey: (name: string) => boolean;
   readonly handleKey: (name: string) => boolean;
 }
 
@@ -43,10 +48,18 @@ export function createApplicationHomeCatalogOwner(
   const sessionNames = () => sessions().map(({ name }) => name);
   const [selectedSessionId, setSelectedSessionId] = createSignal<string | null>(null);
   const selectedSessionIndex = () => selectedHomeCatalogIndex(sessions(), selectedSessionId());
+  const phase = (): ApplicationCatalogPhase =>
+    snapshot().phase === "live" && sessions().length === 0 && hasUnknownServer(snapshot().servers)
+      ? "unknown"
+      : snapshot().phase;
   let creatingLocalSession = false;
   const createLocalSession = async (): Promise<void> => {
     if (applicationDaemonEndpoint().kind === "ssh") {
       options.setNote?.("Create a tmux session on the remote machine, then select it here.");
+      return;
+    }
+    if (phase() === "unknown") {
+      options.setNote?.(UNKNOWN_SERVER_NOTE);
       return;
     }
     if (creatingLocalSession) return;
@@ -112,12 +125,18 @@ export function createApplicationHomeCatalogOwner(
 
   return Object.freeze({
     snapshot,
-    phase: () => snapshot().phase,
+    phase,
     sessionNames,
     selectedSessionIndex,
     note: () => snapshot().note,
     start: () => catalog.start(),
     createLocalSession,
+    handleCreateKey(name: string) {
+      if (name !== "n" || sessions().length > 0) return false;
+      if (phase() !== "live" && phase() !== "unknown") return false;
+      void createLocalSession();
+      return true;
+    },
     handleKey(name: string) {
       if (sessions().length === 0) return false;
       if (name === "up" || name === "down") {

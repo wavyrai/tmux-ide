@@ -304,6 +304,7 @@ export function createMachineCatalog(options: {
         group?.state === "ready" ? (entry?.snapshot.daemonInstanceId ?? null) : null,
       // Existing selected-session controls must not offer stale rows as live targets.
       sessions: group?.state === "ready" ? group.sessions : [],
+      servers: group?.servers,
       note: group?.note ?? null,
     };
   };

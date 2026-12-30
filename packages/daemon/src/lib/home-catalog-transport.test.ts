@@ -8,7 +8,11 @@ import {
   createWorkspaceEventSupervisor,
   type WorkspaceEventSocket,
 } from "@tmux-ide/daemon-client/workspace-event-supervisor";
-import { closeHomeCatalogTransport, createHomeCatalog } from "./home-catalog.ts";
+import {
+  closeHomeCatalogTransport,
+  createHomeCatalog,
+  UNKNOWN_SERVER_NOTE,
+} from "./home-catalog.ts";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -119,4 +123,37 @@ it("keeps the sessions of the other servers when one is in an unknown state (#12
   await vi.waitFor(() => expect(catalog.getSnapshot().sessions).toHaveLength(1));
   expect(catalog.getSnapshot().servers?.map(({ state }) => state)).toEqual(["online", "unknown"]);
   expect(paths.filter((path) => path.includes(later.serverId))).toEqual([]);
+});
+
+it("says why there is nothing when the only server is in an unknown state (#1245)", async () => {
+  const server = {
+    serverId: `tmux-server.${"a".repeat(32)}`,
+    generation: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  };
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      version: 1,
+      servers: [{ ...server, label: "Default", state: "from_the_future" }],
+    }),
+  );
+  const peer = await silentPeer();
+  const catalog = createHomeCatalog({
+    readCanonicalDaemonInfo: () => ({
+      pid: process.pid,
+      port: peer.port,
+      bindHostname: "127.0.0.1",
+      instanceId: randomUUID(),
+      startedAt: new Date().toISOString(),
+      productVersion: "test-peer",
+      protocolVersion: DAEMON_WIRE_PROTOCOL_VERSION,
+      authToken: "token",
+    }),
+  });
+  cleanups.push(async () => {
+    catalog.dispose();
+    vi.unstubAllGlobals();
+  });
+  catalog.start();
+  await vi.waitFor(() => expect(catalog.getSnapshot().phase).toBe("live"));
+  expect(catalog.getSnapshot()).toMatchObject({ sessions: [], note: UNKNOWN_SERVER_NOTE });
 });

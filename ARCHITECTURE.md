@@ -176,7 +176,8 @@ the same version, so each side keeps to one rule:
   value it does not know a sensible meaning, never more access than it says. A
   row it cannot read is left out of the list and logged, and such a list never
   proves that no server runs. TypeScript keeps a server in an unknown state as
-  `unknown`; neither side acts on it. A refused terminal with an unknown code
+  `unknown`; neither side acts on it, and the terminal interface then starts a
+  session only on a server that it names. A refused terminal with an unknown code
   gives a general reason, and the code goes to the logs.
 - **Answers to actions** are read the same way: an extra field is dropped and
   goes to no log or file. It may only add information. Anything that changes
