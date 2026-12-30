@@ -20,14 +20,13 @@ assert(
   guiTestBinary && isAbsolute(guiTestBinary),
   "Usage: node --import tsx native-home-requests-smoke.mjs ABS_GUI_TEST_BINARY",
 );
-// The daemon looks for a named socket in the user's own tmux folder, not in the
-// guard's, and with a socket path it doesn't start without a server.
-assert(!process.env.SMOKE_NO_TMUX, "SMOKE_NO_TMUX can't run on a private socket before #1091");
 const fleet = await createScratchFleet({
   sessions: Number(process.env.SMOKE_SESSIONS ?? 3),
   windowsPerSession: 1,
   slug: "home-requests",
-  namedSocket: true,
+  // Without a server the daemon has to look for one, and it looks for a named
+  // socket in the user's own tmux folder, not in the guard's.
+  ...(process.env.SMOKE_NO_TMUX ? { socketSetting: true } : { namedSocket: true }),
 });
 let daemon, child;
 try {
