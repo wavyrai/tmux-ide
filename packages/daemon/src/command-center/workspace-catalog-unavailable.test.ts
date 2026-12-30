@@ -178,7 +178,7 @@ describe("the legacy event stream, /api/events, when tmux cannot be asked", () =
     vi.useFakeTimers();
     registry.add({ name: "alpha", projectDir: "/tmp/alpha" });
     let reachable = true;
-    restore = _setTmuxRunner((args) => {
+    restore = _setTmuxRunner(() => {
       if (!reachable)
         throw Object.assign(new Error("Command failed: tmux"), {
           stderr: "error connecting to /tmp/t.sock (Permission denied)\n",

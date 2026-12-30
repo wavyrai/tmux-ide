@@ -56,7 +56,6 @@ import {
   type InteractionReceipt,
   type InteractionOrigin,
   type InteractionSafeSummary,
-  type DaemonSessionSnapshot,
   type Workspace,
 } from "@tmux-ide/contracts";
 import {

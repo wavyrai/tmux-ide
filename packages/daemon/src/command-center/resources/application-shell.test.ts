@@ -11,7 +11,6 @@ import { createApp, getCompatibilityMetrics } from "../server.ts";
 import { isHostNameTitle } from "./application-shell.ts";
 import { _setTmuxRunner } from "../discovery.ts";
 import { sessionRows } from "../../../test-support/session-rows.ts";
-import { _setExecutor } from "../../widgets/lib/pane-comms.ts";
 import {
   projectApplicationShellResource,
   projectApplicationShellResourceV3,
