@@ -43,6 +43,7 @@ import {
   sharedMessages,
   type SharedMessage,
 } from "../../test-support/shared-messages.ts";
+import { FleetLifecycleAuthorityError } from "../lib/fleet-lifecycle-authority.ts";
 import { subscribeLogs, type LogEntry } from "../lib/log.ts";
 import { probeSshDaemonIdentity } from "../lib/ssh-daemon-transport.ts";
 import { createNativeTmuxSessionCreator } from "../lib/tmux-server-session-create.ts";
@@ -231,6 +232,16 @@ describe("the daemon sends the example of today", () => {
     const response = await askServer(sessionCreator(), "sessions/create", { ...asked, intent });
     expect(response.status).toBe(422);
     same("actions", await response.json(), action("folder refused"));
+  });
+
+  it("for no other refusal the one that says that no session was made", async () => {
+    for (const code of ["workspace_conflict", "operation_conflict", "invalid_path"]) {
+      const refused = () => Promise.reject(new FleetLifecycleAuthorityError(code, "Refused."));
+      const asked = action("session asked for");
+      const response = await askServer({ createSession: refused }, "sessions/create", asked);
+      expect(response.status, code).toBe(503);
+      expect(await response.json()).toEqual({ error: { code: "server-unavailable" } });
+    }
   });
 
   it.each([

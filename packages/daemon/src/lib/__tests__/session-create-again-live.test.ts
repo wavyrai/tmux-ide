@@ -136,6 +136,19 @@ describe
       expect(names()).toEqual(["hooked"]);
     });
 
+    it("takes no session of a tmux that was started inside one made here", async () => {
+      const operationId = randomUUID();
+      tmux("set-environment", "-g", "TMUX_IDE_SESSION_REQUEST", `${operationId}/calm-falcon`);
+      try {
+        await start();
+        const first = await create(operationId, "calm-falcon");
+        expect(first.outcome).toBe("created");
+        expect(names()).toEqual([first.workspaceName]);
+      } finally {
+        tmux("set-environment", "-gu", "TMUX_IDE_SESSION_REQUEST");
+      }
+    });
+
     it.each([
       ["with its name", false, false],
       ["renamed", true, false],

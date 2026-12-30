@@ -290,7 +290,11 @@ export class FleetLifecycleAuthority {
     for (const line of listing.split("\n")) {
       const [pid, id, at, createdBy, ...name] = line.split("\t");
       const liveSessionId = liveSessionIdOf([pid, id, at]);
-      if (id && liveSessionId && createdBy?.startsWith(`${operationId}/`))
+      if (!id || !liveSessionId || !createdBy?.startsWith(`${operationId}/`)) continue;
+      // The list shows tmux's global value for a session without its own. A
+      // tmux that was started inside a session made here has one.
+      const own = run(["-u", "show-environment", "-t", exactId(id)]).split("\n");
+      if (own.includes(`${CREATED_BY}=${createdBy}`))
         return { id, liveSessionId, createdBy, sessionName: name.join("\t") };
     }
     return null;

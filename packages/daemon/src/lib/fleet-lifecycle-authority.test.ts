@@ -1,8 +1,16 @@
 import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { startUpdaterArgv, watchForAppArgv } from "./chrome-updater-owner.ts";
 import type { Workspace } from "@tmux-ide/contracts";
 import type { FleetSessionFacts } from "../command-center/discovery.ts";
@@ -31,6 +39,12 @@ function root(): string {
   const value = mkdtempSync(join(tmpdir(), "tmux-ide-fleet-lifecycle-"));
   roots.push(value);
   return value;
+}
+
+/** The environment of the session with this target, which the listing shows too. */
+function ownRequest(listing: string, target: string): string {
+  const row = listing.split("\n").find((line) => `${line.split("\t")[1]}:` === target)!;
+  return `TERM=screen\nTMUX_IDE_SESSION_REQUEST=${row.split("\t")[3]}\n`;
 }
 
 function rig(answer: (args: readonly string[]) => string | null = () => null) {
@@ -159,6 +173,7 @@ describe("FleetLifecycleAuthority", () => {
     const restarted = (listing: () => string, failing?: string) => {
       const next = rig((args) => {
         if (args[1] === "list-sessions") return listing();
+        if (args[1] === "show-environment") return ownRequest(listing(), args[3]!);
         if (args[0] === failing) throw new Error("tmux command failed");
         return null;
       });
@@ -214,6 +229,21 @@ describe("FleetLifecycleAuthority", () => {
       const again = await authority.createSession(OPERATION, GENERATION, { ...input, cwd });
       expect(again.outcome).toBe("created");
       expect(made()).toBe(1);
+    });
+
+    it("takes no session that only shows tmux's global value (#1256)", async () => {
+      const cwd = root();
+      const { workspaceName } = await rig().authority.createSession(OPERATION, GENERATION, {
+        ...input,
+        cwd,
+      });
+      const { authority, calls } = rig((args) => {
+        if (args[1] === "list-sessions") return row(`${OPERATION}/${workspaceName}`);
+        return args[1] === "show-environment" ? "TERM=screen\n" : null;
+      });
+      const again = await authority.createSession(OPERATION, GENERATION, { ...input, cwd });
+      expect(again.outcome).toBe("created");
+      expect(calls.filter(([command]) => command === "new-session")).toHaveLength(1);
     });
 
     it("remembers what it gave, and says the live id only when asked", async () => {
@@ -339,19 +369,51 @@ describe("FleetLifecycleAuthority", () => {
   describe("a folder that can't be used (#1256)", () => {
     const input = { displayName: "Review Team", includeLiveSessionId: true };
     const restarted = (listing: () => string) =>
-      rig((args) => (args[1] === "list-sessions" ? listing() : null));
+      rig((args) => {
+        if (args[1] === "show-environment") return ownRequest(listing(), args[3]!);
+        return args[1] === "list-sessions" ? listing() : null;
+      });
 
     it("says so once tmux has no session of this request, and makes none", async () => {
       const cwd = root();
       const file = join(cwd, "file");
       writeFileSync(file, "x");
-      for (const folder of [file, join(cwd, "gone"), join(file, "below")]) {
-        const { authority, calls, workspaces } = rig();
+      const loop = join(cwd, "loop");
+      symlinkSync(loop, loop);
+      const closed = join(cwd, "closed");
+      mkdirSync(join(closed, "in"), { recursive: true });
+      chmodSync(closed, 0);
+      const folders = [
+        file,
+        join(cwd, "gone"),
+        join(file, "below"),
+        loop,
+        join(cwd, "x".repeat(300)),
+      ];
+      // Nothing is closed off for root.
+      if (process.getuid?.() !== 0) folders.push(join(closed, "in"));
+      try {
+        for (const folder of folders) {
+          const { authority, calls, workspaces } = rig();
+          await expect(
+            authority.createSession(OPERATION, GENERATION, { ...input, cwd: folder }),
+          ).rejects.toMatchObject({ code: "folder_unavailable" });
+          expect(calls.map((args) => args[1])).toEqual(["list-sessions"]);
+          expect(workspaces).toEqual([]);
+        }
+      } finally {
+        chmodSync(closed, 0o700);
+      }
+    });
+
+    it("doesn't say so of the daemon's own folder, which nobody asked for", async () => {
+      const own = vi.spyOn(process, "cwd").mockReturnValue(join(root(), "gone"));
+      try {
         await expect(
-          authority.createSession(OPERATION, GENERATION, { ...input, cwd: folder }),
-        ).rejects.toMatchObject({ code: "folder_unavailable" });
-        expect(calls.map((args) => args[1])).toEqual(["list-sessions"]);
-        expect(workspaces).toEqual([]);
+          rig().authority.createSession(OPERATION, GENERATION, input),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+      } finally {
+        own.mockRestore();
       }
     });
 
