@@ -1,4 +1,4 @@
-import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
+import { execFile, execFileSync, type ExecFileSyncOptions } from "node:child_process";
 import { TmuxError } from "./errors.ts";
 import { tmuxArguments } from "./literal-argument.ts";
 import {
@@ -80,12 +80,12 @@ function startError(
   error: unknown,
 ): TmuxError {
   const name = commandName(args);
-  const { code, stderr } = error as { code?: unknown; stderr?: unknown };
-  if (code === "ENOBUFS")
+  const { code, killed, stderr } = error as { code?: unknown; killed?: unknown; stderr?: unknown };
+  if (code === "ENOBUFS" || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
     return new TmuxError(`${name} gave more than 1 MiB of output`, "TMUX_OUTPUT_TOO_LARGE", {
       cause: error,
     });
-  if (code === "ETIMEDOUT")
+  if (code === "ETIMEDOUT" || killed === true)
     return new TmuxError(`${name} did not answer within ${limitMs / 1000} s`, "TMUX_TIMEOUT", {
       cause: error,
     });
@@ -98,6 +98,15 @@ function startError(
   return new TmuxError(`${name} failed: ${said}`, classifyTmuxError(error).code, { cause: error });
 }
 
+const callOptions = (server: TmuxServer, limitMs: number) => ({
+  env: server.environment,
+  encoding: "utf8" as const,
+  maxBuffer: MAX_OUTPUT,
+  timeout: limitMs,
+  // The limit must hold for a client that doesn't react to SIGTERM as well.
+  killSignal: "SIGKILL" as const,
+});
+
 function run(
   server: TmuxServer,
   args: readonly string[],
@@ -107,13 +116,8 @@ function run(
   const line = commandLine(server, args, mayStartServer);
   try {
     return execFileSync(server.executable, line, {
-      env: server.environment,
-      encoding: "utf8",
+      ...callOptions(server, limitMs),
       stdio: ["ignore", "pipe", "pipe"],
-      maxBuffer: MAX_OUTPUT,
-      timeout: limitMs,
-      // The limit must hold for a client that doesn't react to SIGTERM as well.
-      killSignal: "SIGKILL",
     });
   } catch (error) {
     throw startError(server, args, limitMs, error);
@@ -130,7 +134,7 @@ export function readTmux(
 }
 
 /**
- * Change something. `mayStartServer` only after {@link askTmux} said
+ * Change something, and get what tmux printed. `mayStartServer` only after {@link askTmux} said
  * "no-server": tmux takes a server that is too busy to answer for none.
  */
 export function changeTmux(
@@ -140,20 +144,36 @@ export function changeTmux(
     mayStartServer = false,
     probe = systemRefusalProbe,
   }: { readonly mayStartServer?: boolean; readonly probe?: RefusalProbe } = {},
-): void {
+): string {
   try {
-    run(server, args, mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS, mayStartServer);
+    return run(server, args, mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS, mayStartServer);
   } catch (error) {
     throw explained(error as TmuxError, probe);
   }
 }
 
+/** {@link changeTmux}, or a question, without holding up the process. A refusal isn't explained. */
+export function changeTmuxAsync(
+  server: TmuxServer,
+  args: readonly string[],
+  {
+    mayStartServer = false,
+    limitMs = mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS,
+  }: Limit & { readonly mayStartServer?: boolean } = {},
+): Promise<string> {
+  const line = commandLine(server, args, mayStartServer);
+  return new Promise((resolve, reject) => {
+    execFile(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
+      // Bun leaves what tmux printed out of the error.
+      if (error) reject(startError(server, args, limitMs, Object.assign(error, { stderr })));
+      else resolve(stdout);
+    });
+  });
+}
+
 /** tmux says "no server running" for a server that only refuses; say which it is. */
-function explained(
-  failure: TmuxError,
-  probe: RefusalProbe,
-  refused = refusedSocket(failure),
-): TmuxError {
+function explained(failure: TmuxError, probe: RefusalProbe): TmuxError {
+  const refused = refusedSocket(failure);
   const holder = refused === null ? "nobody" : socketHolder(refused, probe);
   if (refused === null || holder === "nobody") return failure;
   return new TmuxError(refusalMessage(refused, holder), "TMUX_UNAVAILABLE", { cause: failure });
@@ -176,7 +196,8 @@ export function openTmux(
   const line = commandLine(server, args);
   const options: ExecFileSyncOptions = {
     env: server.environment,
-    stdio: terminal ? "inherit" : ["ignore", "ignore", "pipe"],
+    // tmux draws on the first two only. What it says on the third goes into the error.
+    stdio: terminal ? ["inherit", "inherit", "pipe"] : ["ignore", "ignore", "pipe"],
     ...(limitMs === undefined ? {} : { timeout: limitMs, killSignal: "SIGKILL" as const }),
   };
   try {
@@ -184,9 +205,7 @@ export function openTmux(
   } catch (error) {
     const failure = startError(server, args, limitMs ?? 0, error);
     if (failure.code === "TMUX_TIMEOUT") return;
-    // What tmux said went to the terminal, so ask it again.
-    const now = terminal && failure.code === "TMUX_ERROR" ? ask(server, ["list-sessions"]) : null;
-    throw now && "refused" in now ? explained(failure, probe, now.refused) : failure;
+    throw terminal ? explained(failure, probe) : failure;
   }
 }
 

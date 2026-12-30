@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openTmux, readTmux, type TmuxServer } from "./index.ts";
+import { changeTmuxAsync, openTmux, readTmux, type TmuxServer } from "./index.ts";
 
 // The panels run in Bun, which has its own version of these Node functions. The
 // rest of the entry is tested in the daemon package, on Node: tmux-start.test.ts.
@@ -30,6 +30,7 @@ it("a call that reaches its limit is a timeout, never an empty answer", async ()
   script("trap 'exit 0' TERM\nwhile :; do sleep 0.05; done");
   const limit = { limitMs: 300 };
   expect(await codeOf(() => readTmux(tmux, ["list-sessions"], limit))).toBe("TMUX_TIMEOUT");
+  expect(await codeOf(() => changeTmuxAsync(tmux, ["set"], limit))).toBe("TMUX_TIMEOUT");
   expect(await codeOf(() => openTmux(tmux, ["display-menu"], limit))).toBe("no error");
 });
 
@@ -38,6 +39,7 @@ it("too much output, a missing session and no tmux are errors of their own", asy
   expect(await codeOf(() => readTmux(tmux, ["list-keys"]))).toBe("TMUX_OUTPUT_TOO_LARGE");
   script(`echo "can't find session: a" >&2; exit 1`);
   expect(await codeOf(() => readTmux(tmux, ["has-session"]))).toBe("SESSION_NOT_FOUND");
+  expect(await codeOf(() => changeTmuxAsync(tmux, ["set"]))).toBe("SESSION_NOT_FOUND");
   rmSync(join(folder, "tmux"));
   expect(await codeOf(() => readTmux(tmux, ["list-keys"]))).toBe("TMUX_NOT_FOUND");
 });

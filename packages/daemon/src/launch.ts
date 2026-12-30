@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { resolveProjectConfigContext, type ProjectConfigContext } from "./lib/config-context.ts";
+import { attachSession, createDetachedSession } from "./lib/tmux-session-start.ts";
 import { computeSizes, toSplitPercents } from "./lib/sizes.ts";
 import { outputError } from "./lib/output.ts";
 import {
@@ -12,8 +13,6 @@ import {
 import { WORKSPACE_SEMANTIC_WINDOW_OPTION } from "@tmux-ide/contracts";
 import { buildSessionOptions } from "./lib/session-options.ts";
 import {
-  attachSession,
-  createDetachedSession,
   getPaneCurrentCommand,
   getSessionVariable,
   hasSession,

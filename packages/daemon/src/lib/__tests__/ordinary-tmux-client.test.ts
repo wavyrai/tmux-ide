@@ -29,11 +29,11 @@ it("resolves relative and empty PATH entries against the supplied child cwd", ()
         realpathSync(join(directory, "tmux")),
       );
     } catch (error) {
-      expect((error as Error).message).toBe("tmux_executable_unavailable");
+      expect((error as Error).message).toContain("No tmux was found");
     }
     expect(() =>
       resolveOrdinaryTmuxClient({ ...environment, TMUX_IDE_TMUX_BIN: "bin/tmux" }, directory),
-    ).toThrow("tmux_executable_unavailable");
+    ).toThrow("names no tmux that can run: bin/tmux");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

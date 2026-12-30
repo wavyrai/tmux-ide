@@ -1,7 +1,6 @@
 packages/daemon/src/agent-explain.ts: tmux, execFileSync "tmux"
 packages/daemon/src/automation.ts: invokingPaneCredential, execFileSync "tmux"
 packages/daemon/src/command-center/discovery.ts: _tmuxRunner, execFileSync "tmux"
-packages/daemon/src/control/lifecycle.ts: tmuxRun, execFile "tmux"
 packages/daemon/src/doctor.ts: doctor, execFileSync executable
 packages/daemon/src/doctor.ts: liveListableSessions, execFileSync resolveTmuxExecutable()
 packages/daemon/src/doctor.ts: liveServerStartMs, execFileSync resolveTmuxExecutable()
@@ -35,7 +34,6 @@ packages/daemon/src/tmux-upgrade/io.ts: tmux, execFileSync client
 packages/daemon/src/tui/chrome/welcome.ts: maybeShowWelcomePopup, spawn "tmux"
 packages/daemon/src/tui/integrations/offer.ts: maybeOfferIntegrationPopup, spawn "tmux"
 packages/daemon/src/tui/mirror/runtime/host-local-tmux-adapter.ts: runTmux, execFile "tmux"
-packages/daemon/src/tui/team/index.tsx: attachSessionName, execFileSync "tmux"
 packages/daemon/src/tui/team/sessions.ts: tmux, execFileSync "tmux"
 packages/daemon/src/widgets/explorer/index.tsx: getTmuxOption, execFileSync "tmux"
 packages/daemon/src/widgets/explorer/index.tsx: setPreviewFile, execFileSync "tmux"
