@@ -3,7 +3,7 @@ import { listTmuxHere } from "./lib/tmux-here.ts";
 export async function ls({ json }: { json?: boolean } = {}): Promise<void> {
   const raw = listTmuxHere(
     ["list-sessions", "-F", "#{session_name}|#{session_created}|#{session_attached}"],
-    { emptyWithoutTmux: true },
+    { anyTmux: true },
   ).trim();
   if (!raw) {
     console.log(json ? JSON.stringify({ sessions: [] }) : "No tmux sessions running.");

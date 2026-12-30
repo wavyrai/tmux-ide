@@ -649,7 +649,7 @@ async function printFleetJson(): Promise<void> {
   const { createStatusTracker } = await import("../packages/daemon/src/tui/detect/classify.ts");
   const { listTeamProjects } = await import("../packages/daemon/src/tui/team/projects.ts");
   const { toFleetJson } = await import("../packages/daemon/src/tui/team/report.ts");
-  const projects = listTeamProjects(createStatusTracker(), { emptyWithoutTmux: true });
+  const projects = listTeamProjects(createStatusTracker(), { anyTmux: true });
   console.log(JSON.stringify(toFleetJson(projects), null, 2));
 }
 
@@ -2453,7 +2453,7 @@ try {
       // sub === "list"
       const { createStatusTracker } = await import("../packages/daemon/src/tui/detect/classify.ts");
       const { listTeamSessions } = await import("../packages/daemon/src/tui/team/sessions.ts");
-      const sessions = listTeamSessions(createStatusTracker(), { emptyWithoutTmux: true });
+      const sessions = listTeamSessions(createStatusTracker(), { anyTmux: true });
       const rows = worktrees.map((wt) => {
         const isPrimary = wt.path === mainPath;
         const candidates: string[] = [];

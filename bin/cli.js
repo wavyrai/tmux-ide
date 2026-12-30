@@ -17590,17 +17590,23 @@ function onTmuxHere(run2) {
   const own2 = daemonTmuxServer();
   return own2 ? run2(own2) : onSurroundingTmux(run2);
 }
-function listTmuxHere(args, { emptyWithoutTmux = false } = {}) {
+function listTmuxHere(args, { anyTmux = false } = {}) {
+  const read2 = (server, beforeNoStart = false) => {
+    const now = askTmux(server, ["-u", ...args], void 0, { beforeNoStart });
+    if (now.answer === "unknown") throw now.error;
+    return now.answer === "output" ? now.output : "";
+  };
   try {
-    return onTmuxHere((server) => {
-      const now = askTmux(server, ["-u", ...args]);
-      if (now.answer === "unknown") throw now.error;
-      return now.answer === "output" ? now.output : "";
-    });
+    return onTmuxHere((server) => read2(server));
   } catch (error) {
-    const missing = error instanceof TmuxError && error.code === "TMUX_NOT_FOUND";
-    if (missing && emptyWithoutTmux && !process.env.TMUX_IDE_TMUX_BIN) return "";
-    throw error;
+    if (!anyTmux || !(error instanceof TmuxError)) throw error;
+    if (error.code === "TMUX_NOT_FOUND" && !process.env.TMUX_IDE_TMUX_BIN) return "";
+    if (error.code !== "TMUX_TOO_OLD") throw error;
+    try {
+      return read2(surroundingTmuxServer(), true);
+    } catch {
+      throw error;
+    }
   }
 }
 var daemonExecutable, readTmuxHere, changeTmuxHere, sessionRunsHere;
@@ -18774,7 +18780,7 @@ function listTeamSessions(tracker, opts = {}) {
     opts
   ).trim();
   if (!raw) return [];
-  const panesBySession = collectPanes();
+  const panesBySession = collectPanes(opts);
   const processTable3 = readProcessTable();
   return raw.split("\n").filter(Boolean).filter((line) => isListableSession(line.split("	")[0] ?? "")).map((line) => {
     const [name = "", attached = "", windows = "0", id2] = line.split("	");
@@ -18842,20 +18848,23 @@ function listTeamSessions(tracker, opts = {}) {
     };
   });
 }
-function collectPanes() {
-  const raw = listTmuxHere([
-    "list-panes",
-    "-a",
-    "-F",
-    // Window fields + pane_current_path sit before pane_title so the (tab-safe)
-    // title stays the trailing catch-all — window names/paths don't contain tabs
-    // in practice. pane_current_path rides this SAME list-panes call (no extra
-    // tmux round-trip) so per-pane agent entries can carry a working dir.
-    // @agent_status_text/@agent_display_name ride the same caveat: the contract
-    // (skill/SKILL.md) says plain text; a stamped tab would shift this one
-    // pane's fields (sanitizeAgentText strips control chars AFTER the split).
-    `#{session_name}	#{pane_id}	#{pane_pid}	#{pane_current_command}	#{@agent_state}	#{@agent_hint}	#{@agent_session_id}	#{@agent_status_text}	#{@agent_display_name}	#{${SIDEBAR_PANE_OPTION}}	#{window_index}	#{window_name}	#{window_active}	#{pane_current_path}	#{pane_title}`
-  ]).trim();
+function collectPanes(opts) {
+  const raw = listTmuxHere(
+    [
+      "list-panes",
+      "-a",
+      "-F",
+      // Window fields + pane_current_path sit before pane_title so the (tab-safe)
+      // title stays the trailing catch-all — window names/paths don't contain tabs
+      // in practice. pane_current_path rides this SAME list-panes call (no extra
+      // tmux round-trip) so per-pane agent entries can carry a working dir.
+      // @agent_status_text/@agent_display_name ride the same caveat: the contract
+      // (skill/SKILL.md) says plain text; a stamped tab would shift this one
+      // pane's fields (sanitizeAgentText strips control chars AFTER the split).
+      `#{session_name}	#{pane_id}	#{pane_pid}	#{pane_current_command}	#{@agent_state}	#{@agent_hint}	#{@agent_session_id}	#{@agent_status_text}	#{@agent_display_name}	#{${SIDEBAR_PANE_OPTION}}	#{window_index}	#{window_name}	#{window_active}	#{pane_current_path}	#{pane_title}`
+    ],
+    opts
+  ).trim();
   const bySession = /* @__PURE__ */ new Map();
   for (const line of raw.split("\n").filter(Boolean)) {
     const [
@@ -121665,7 +121674,7 @@ __export(ls_exports, {
 async function ls({ json: json3 } = {}) {
   const raw = listTmuxHere(
     ["list-sessions", "-F", "#{session_name}|#{session_created}|#{session_attached}"],
-    { emptyWithoutTmux: true }
+    { anyTmux: true }
   ).trim();
   if (!raw) {
     console.log(json3 ? JSON.stringify({ sessions: [] }) : "No tmux sessions running.");
@@ -128633,7 +128642,7 @@ async function printFleetJson() {
   const { createStatusTracker: createStatusTracker2 } = await Promise.resolve().then(() => (init_classify(), classify_exports));
   const { listTeamProjects: listTeamProjects2 } = await Promise.resolve().then(() => (init_projects(), projects_exports));
   const { toFleetJson: toFleetJson2 } = await Promise.resolve().then(() => (init_report(), report_exports));
-  const projects = listTeamProjects2(createStatusTracker2(), { emptyWithoutTmux: true });
+  const projects = listTeamProjects2(createStatusTracker2(), { anyTmux: true });
   console.log(JSON.stringify(toFleetJson2(projects), null, 2));
 }
 var socketFlag = values.socket;
@@ -130026,7 +130035,7 @@ ${next}`, code2, { cause, exitCode });
       }
       const { createStatusTracker: createStatusTracker2 } = await Promise.resolve().then(() => (init_classify(), classify_exports));
       const { listTeamSessions: listTeamSessions2 } = await Promise.resolve().then(() => (init_sessions2(), sessions_exports));
-      const sessions = listTeamSessions2(createStatusTracker2(), { emptyWithoutTmux: true });
+      const sessions = listTeamSessions2(createStatusTracker2(), { anyTmux: true });
       const rows = worktrees.map((wt) => {
         const isPrimary = wt.path === mainPath;
         const candidates = [];

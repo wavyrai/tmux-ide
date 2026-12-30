@@ -2,7 +2,7 @@ import { askTmux, changeTmux, readTmux, TmuxError, type TmuxServer } from "@tmux
 import type { SessionName } from "@tmux-ide/tmux-bridge/session-target";
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
 import { plainTmuxTarget } from "./runtime-namespace.ts";
-import { onSurroundingTmux } from "./tmux-client-execution.ts";
+import { onSurroundingTmux, surroundingTmuxServer } from "./tmux-client-execution.ts";
 
 let daemonExecutable = "";
 
@@ -39,24 +39,31 @@ export const changeTmuxHere = (args: readonly string[]): string =>
  * A list, empty only when tmux surely has none (#1244). Throws when nobody can
  * tell: the sessions can still be there, so don't show or treat them as gone.
  *
- * With `emptyWithoutTmux` it is also empty when no tmux is installed. For a
- * command that prints a list: scripts run those on machines without tmux.
+ * With `anyTmux` it also works with a tmux from before `-N`, and is empty when
+ * none is installed. For a command that prints a list: scripts run those anywhere.
  */
 export function listTmuxHere(
   args: readonly string[],
-  { emptyWithoutTmux = false }: { readonly emptyWithoutTmux?: boolean } = {},
+  { anyTmux = false }: { readonly anyTmux?: boolean } = {},
 ): string {
+  const read = (server: TmuxServer, beforeNoStart = false): string => {
+    const now = askTmux(server, ["-u", ...args], undefined, { beforeNoStart });
+    if (now.answer === "unknown") throw now.error;
+    return now.answer === "output" ? now.output : "";
+  };
   try {
-    return onTmuxHere((server) => {
-      const now = askTmux(server, ["-u", ...args]);
-      if (now.answer === "unknown") throw now.error;
-      return now.answer === "output" ? now.output : "";
-    });
+    return onTmuxHere((server) => read(server));
   } catch (error) {
-    const missing = error instanceof TmuxError && error.code === "TMUX_NOT_FOUND";
+    if (!anyTmux || !(error instanceof TmuxError)) throw error;
     // One that a person chose and that isn't there is a mistake to tell.
-    if (missing && emptyWithoutTmux && !process.env.TMUX_IDE_TMUX_BIN) return "";
-    throw error;
+    if (error.code === "TMUX_NOT_FOUND" && !process.env.TMUX_IDE_TMUX_BIN) return "";
+    if (error.code !== "TMUX_TOO_OLD") throw error;
+    try {
+      return read(surroundingTmuxServer(), true);
+    } catch {
+      // It can't talk to this server; that it is too old says why.
+      throw error;
+    }
   }
 }
 

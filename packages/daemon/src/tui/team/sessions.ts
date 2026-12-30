@@ -238,8 +238,8 @@ export function isListableSession(name: string): boolean {
 
 /** Options for {@link listTeamSessions}. */
 export interface ListTeamSessionsOpts {
-  /** For a command that prints the list: no tmux at all means no sessions. */
-  emptyWithoutTmux?: boolean;
+  /** For a command that prints the list, see {@link listTmuxHere}. */
+  anyTmux?: boolean;
   /**
    * Name of the currently-attached/viewed session, if any — its panes are
    * marked seen (acknowledging any pending `done`).
@@ -282,7 +282,7 @@ export function listTeamSessions(
   ).trim();
   if (!raw) return [];
 
-  const panesBySession = collectPanes();
+  const panesBySession = collectPanes(opts);
   // One `ps` read per call — a single ~10-20ms syscall shared across every
   // fallback pane, so the manifest lookup can walk each pane's process tree
   // instead of matching on the (usually generic) pane_current_command.
@@ -385,20 +385,23 @@ export function listTeamSessions(
 }
 
 /** One `list-panes -a` call, grouped by session — avoids N tmux calls. */
-function collectPanes(): Map<string, PaneRecord[]> {
-  const raw = listTmuxHere([
-    "list-panes",
-    "-a",
-    "-F",
-    // Window fields + pane_current_path sit before pane_title so the (tab-safe)
-    // title stays the trailing catch-all — window names/paths don't contain tabs
-    // in practice. pane_current_path rides this SAME list-panes call (no extra
-    // tmux round-trip) so per-pane agent entries can carry a working dir.
-    // @agent_status_text/@agent_display_name ride the same caveat: the contract
-    // (skill/SKILL.md) says plain text; a stamped tab would shift this one
-    // pane's fields (sanitizeAgentText strips control chars AFTER the split).
-    `#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{@agent_state}\t#{@agent_hint}\t#{@agent_session_id}\t#{@agent_status_text}\t#{@agent_display_name}\t#{${SIDEBAR_PANE_OPTION}}\t#{window_index}\t#{window_name}\t#{window_active}\t#{pane_current_path}\t#{pane_title}`,
-  ]).trim();
+function collectPanes(opts: ListTeamSessionsOpts): Map<string, PaneRecord[]> {
+  const raw = listTmuxHere(
+    [
+      "list-panes",
+      "-a",
+      "-F",
+      // Window fields + pane_current_path sit before pane_title so the (tab-safe)
+      // title stays the trailing catch-all — window names/paths don't contain tabs
+      // in practice. pane_current_path rides this SAME list-panes call (no extra
+      // tmux round-trip) so per-pane agent entries can carry a working dir.
+      // @agent_status_text/@agent_display_name ride the same caveat: the contract
+      // (skill/SKILL.md) says plain text; a stamped tab would shift this one
+      // pane's fields (sanitizeAgentText strips control chars AFTER the split).
+      `#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{@agent_state}\t#{@agent_hint}\t#{@agent_session_id}\t#{@agent_status_text}\t#{@agent_display_name}\t#{${SIDEBAR_PANE_OPTION}}\t#{window_index}\t#{window_name}\t#{window_active}\t#{pane_current_path}\t#{pane_title}`,
+    ],
+    opts,
+  ).trim();
   const bySession = new Map<string, PaneRecord[]>();
   for (const line of raw.split("\n").filter(Boolean)) {
     const [
