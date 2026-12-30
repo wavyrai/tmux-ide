@@ -48,11 +48,23 @@ test("creation preserves only an exact known refusal and never retries", async (
   expect(error.refusalCode).toBe("harness_unavailable");
   expect(calls).toBe(1);
 });
+test("a later daemon's extra fields are dropped and the refusal stays visible (#1245)", async () => {
+  for (const body of [
+    '{"error":{"code":"harness_unavailable","path":"/secret"}}',
+    '{"error":{"code":"harness_unavailable"},"secret":"private"}',
+  ]) {
+    const { error, calls } = await observe(body);
+    expect(error.refusalCode).toBe("harness_unavailable");
+    expect(JSON.stringify([error.message, { ...error }])).not.toMatch(/secret|private/u);
+    expect(calls).toBe(1);
+  }
+});
 test("unknown malformed oversized and context-bearing failures stay generic", async () => {
   for (const body of [
     '{"error":{"code":"server-unavailable"}}',
-    '{"error":{"code":"harness_unavailable","path":"/secret"}}',
-    '{"error":{"code":"harness_unavailable"},"secret":"private"}',
+    '{"error":{"code":"server-unavailable","path":"/secret"},"secret":"private"}',
+    '{"error":"harness_unavailable"}',
+    '{"code":"harness_unavailable"}',
     "{",
     " ".repeat(1025) + '{"error":{"code":"harness_unavailable"}}',
   ]) {

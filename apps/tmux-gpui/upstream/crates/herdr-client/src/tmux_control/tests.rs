@@ -843,6 +843,8 @@ fn split_requires_observed_layout_and_successor_exact_window_axis_boundary() {
         "missing-split",
         "duplicate-pane",
         "outside-window",
+        "extra-in-successor",
+        "extra-in-resource",
     ] {
         let mut p = topology_policy();
         p.submit_intent(REQUEST, vector_intent(vector), 0).unwrap();
@@ -856,6 +858,8 @@ fn split_requires_observed_layout_and_successor_exact_window_axis_boundary() {
             "duplicate-pane" => {
                 result["successor"]["resource"]["panes"][1]["semanticPaneId"] = json!("pane.one")
             }
+            "extra-in-successor" => result["successor"]["added"] = json!(true),
+            "extra-in-resource" => result["successor"]["resource"]["added"] = json!(true),
             _ => result["successor"]["resource"]["panes"][0]["width"] = json!(4096),
         }
         assert!(
