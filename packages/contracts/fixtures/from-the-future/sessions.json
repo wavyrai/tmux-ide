@@ -1,5 +1,5 @@
 {
-  "about": "Session lists of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is one of today. Every reader must keep the rest of the list on all of them (#1190). `messages`: Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197).",
+  "about": "Session lists of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is one of today. Every reader must keep the rest of the list on all of them (#1190). `messages`: Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197). `values` has every fixed value that the schema allows at a pointer today, and `mayBe` where it takes null or no field.",
   "examples": [
     {
       "adds": "favicon type",
@@ -57,6 +57,12 @@
         ]
       },
       "readers": ["rust", "typescript"],
+      "values": {
+        "/version": [1]
+      },
+      "mayBe": {
+        "/sessions/0/workspaceName": ["null"]
+      },
       "later": [
         {
           "adds": "field of the list",
@@ -121,6 +127,7 @@
       },
       "readers": ["rust"],
       "values": {
+        "/version": [2],
         "/sessions/0/favicon/mime": [
           "image/png",
           "image/svg+xml",
@@ -129,6 +136,11 @@
           "image/webp",
           "image/gif"
         ]
+      },
+      "mayBe": {
+        "/sessions/0/workspaceName": ["null"],
+        "/sessions/0/lastActivity": ["null"],
+        "/sessions/0/favicon": ["null"]
       },
       "later": [
         {
@@ -195,6 +207,7 @@
       },
       "readers": ["rust"],
       "values": {
+        "/version": [3],
         "/sessions/0/favicon/mime": [
           "image/png",
           "image/svg+xml",
@@ -203,6 +216,11 @@
           "image/webp",
           "image/gif"
         ]
+      },
+      "mayBe": {
+        "/sessions/0/workspaceName": ["null"],
+        "/sessions/0/lastActivity": ["null"],
+        "/sessions/0/favicon": ["null"]
       },
       "later": [
         {

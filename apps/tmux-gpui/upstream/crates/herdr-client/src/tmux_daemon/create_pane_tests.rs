@@ -120,11 +120,9 @@ fn the_app_and_a_later_daemon_agree_on_a_new_pane() {
         let created = format!("{name} created");
         check_reader(("actions", &created), "rust", |answer| {
             let made = parse(answer.to_string().as_bytes(), op, generation, &c).ok()?;
-            let made = serde_json::to_value(made).unwrap();
-            // Every field of today is read: written again, it is the answer.
-            assert_eq!(made, message("actions", &created));
-            Some(made)
+            Some(serde_json::to_value(made).unwrap())
         });
+        // Every field of today is read: written again, it is the answer.
         for answer in with_values(("actions", &created), "/outcome") {
             let made = parse(answer.to_string().as_bytes(), op, generation, &c).unwrap();
             assert_eq!(serde_json::to_value(made).unwrap(), answer);

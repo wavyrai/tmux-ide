@@ -1,5 +1,5 @@
 {
-  "about": "What a daemon says about itself. Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197).",
+  "about": "What a daemon says about itself. Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197). `values` has every fixed value that the schema allows at a pointer today, and `mayBe` where it takes null or no field.",
   "messages": [
     {
       "name": "identity probe",
@@ -13,6 +13,12 @@
         "environmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc"
       },
       "readers": ["rust", "typescript"],
+      "values": {
+        "/ok": [true]
+      },
+      "mayBe": {
+        "/environmentId": ["absent"]
+      },
       "later": [
         {
           "adds": "field",
@@ -43,6 +49,9 @@
         "environmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc"
       },
       "readers": ["rust", "typescript"],
+      "mayBe": {
+        "/environmentId": ["absent"]
+      },
       "later": [
         {
           "adds": "field",

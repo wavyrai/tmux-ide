@@ -108,6 +108,28 @@ pub(crate) fn check_reader<T: PartialEq + std::fmt::Debug>(
     assert!(named(&message["readers"]), "{name}: {reader} is no reader");
     let today = read(&message["now"]);
     assert!(today.is_some(), "{name}: {reader} refuses today's message");
+    // What else the schema of today allows (`values` and `mayBe`, which the
+    // daemon's tests keep complete): the reader takes that too.
+    let absent = json!("absent");
+    for (field, null) in [("values", None), ("mayBe", Some(Value::Null))] {
+        for (pointer, forms) in message[field].as_object().into_iter().flatten() {
+            let echoes = message["echoes"].as_array();
+            if echoes.is_some_and(|all| all.contains(&json!(pointer))) {
+                continue;
+            }
+            let (holder, key) = pointer.rsplit_once('/').unwrap();
+            for form in forms.as_array().unwrap() {
+                let mut frame = message["now"].clone();
+                let holder = frame.pointer_mut(holder).unwrap();
+                if null.is_some() && *form == absent {
+                    holder.as_object_mut().unwrap().remove(key).unwrap();
+                } else {
+                    holder[key] = null.clone().unwrap_or_else(|| form.clone());
+                }
+                assert!(read(&frame).is_some(), "{name}: {reader}, {pointer} {form}");
+            }
+        }
+    }
     let later = message["later"].as_array().unwrap();
     assert!(!later.is_empty());
     for change in later {

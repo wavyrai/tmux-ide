@@ -196,8 +196,9 @@ read the same ones, and a new set of values in the contracts needs one.
 A `messages` entry there also holds the message of today. The daemon's tests
 compare it with what the daemon sends, so a changed message needs a changed
 example, and then the Rust tests show what the app does with it. `values` lists
-every value that a schema allows in such a message, also the ones the app would
-refuse if it did not know them. The examples that scripts write for the Rust
+every fixed value that a schema allows in such a message, also the ones the app
+would refuse if it did not know them, and `mayBe` the fields that may be absent
+or null. The Rust tests try them all. The examples that scripts write for the Rust
 tests alone are made again by `pnpm test:scripts`, which names the script to run
 when one is old.
 

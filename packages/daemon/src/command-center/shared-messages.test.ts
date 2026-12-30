@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   DaemonIdentitySchema,
   DaemonInstanceIdentitySchemaZ,
@@ -109,37 +110,46 @@ const createdHere = () => ({
 });
 
 /**
- * What the schema has beside the message: the paths of fields that the message
- * lacks, and by path every list of values that the schema allows there.
+ * What the schema allows beside the message: the paths of fields that the
+ * message lacks, and by path every fixed value and whether it may be absent or
+ * null. It throws on a kind of schema it can't look into.
  */
-function beside(schema: unknown, message: unknown) {
+function beside(schema: z.core.$ZodType, message: unknown) {
   const missing: string[] = [];
-  const values: Record<string, readonly string[]> = {};
-  const visit = (at: unknown, value: unknown, path: string): void => {
-    const { def } = (at as { _zod: { def: Record<string, unknown> } })._zod;
-    if (def.type === "enum") values[path] = Object.values(def.entries as Record<string, string>);
-    if (def.type === "optional" || def.type === "nullable" || def.type === "default")
-      visit(def.innerType, value, path);
-    if (value === null) return;
-    if (def.type === "array")
-      (value as unknown[]).forEach((item, index) => visit(def.element, item, `${path}/${index}`));
-    if (def.type === "union") {
-      const options = def.options as { safeParse(value: unknown): { success: boolean } }[];
+  const values: Record<string, unknown[]> = {};
+  const mayBe: Record<string, string[]> = {};
+  const accepts = (at: z.core.$ZodType, value: unknown) => z.safeParse(at, value).success;
+  const visit = (at: z.core.$ZodType, value: unknown, path: string): void => {
+    const { def } = (at as z.core.$ZodTypes)._zod;
+    const also = [accepts(at, undefined) && "absent", accepts(at, null) && "null"];
+    // The outermost schema of a field decides.
+    if (also.some(Boolean)) mayBe[path] ??= also.filter((form) => form !== false);
+    if (def.type === "enum") (values[path] ??= []).push(...Object.values(def.entries));
+    else if (def.type === "literal") (values[path] ??= []).push(...def.values);
+    else if (def.type === "null") (values[path] ??= []).push(null);
+    else if ("innerType" in def) visit(def.innerType, value, path);
+    else if (def.type === "pipe")
       visit(
-        options.find((option) => option.safeParse(value).success),
+        (def.in as z.core.$ZodTypes)._zod.def.type === "transform" ? def.out : def.in,
         value,
         path,
       );
-    }
-    if (def.type === "object")
-      for (const [key, field] of Object.entries(def.shape as Record<string, unknown>)) {
+    else if (def.type === "union") {
+      const plain = value === null || typeof value !== "object";
+      for (const option of plain ? def.options : def.options.filter((one) => accepts(one, value)))
+        visit(option, value, path);
+    } else if (def.type === "array")
+      (value as unknown[] | null)?.forEach((item, at) => visit(def.element, item, `${path}/${at}`));
+    else if (def.type === "object") {
+      for (const [key, field] of Object.entries(value === null ? {} : def.shape))
         if (key in (value as object))
           visit(field, (value as Record<string, unknown>)[key], `${path}/${key}`);
         else missing.push(`${path}/${key}`);
-      }
+    } else if (!["string", "number", "boolean"].includes(def.type))
+      throw new Error(`${path}: can't look into a schema of the kind ${def.type}`);
   };
   visit(schema, message, "");
-  return { missing, values };
+  return { missing, values, mayBe };
 }
 
 describe("the shared examples", () => {
@@ -202,7 +212,6 @@ describe("the daemon sends the example of today", () => {
     same("saved-machines", await response.json(), now);
     const { data } = SavedMachineRegistrySchema.safeParse(now.registry);
     same("saved-machines", data, now.registry);
-    same("saved-machines", beside(SavedMachineRegistrySchema, now.registry).missing, []);
   });
 
   it("for a new session, which this route sends without checking it", async () => {
@@ -332,7 +341,8 @@ describe("the daemon sends the example of today", () => {
   /**
    * The tests above compare what the routes really send. They can't show a
    * field or a value that is optional and wasn't sent, so the schema is held to
-   * the example here: every field it has, and every value it lets through.
+   * the example here: every field it has, every fixed value, and where it takes
+   * null or nothing.
    */
   it.each([
     // The proof is sent only to a client that asks for it.
@@ -341,6 +351,12 @@ describe("the daemon sends the example of today", () => {
     ["sessions", "version 1", TmuxServerSessionsResourceSchemaZ, []],
     ["sessions", "version 2", TmuxServerSessionsResourceV2SchemaZ, []],
     ["sessions", "version 3", TmuxServerSessionsResourceV3SchemaZ, []],
+    [
+      "saved-machines",
+      "the daemon's answer",
+      z.object({ daemon: DaemonInstanceIdentitySchemaZ, registry: SavedMachineRegistrySchema }),
+      [],
+    ],
     ["actions", "session created", WorkspaceSessionCreateResultSchemaZ, []],
     ["actions", "terminal created", WorkspacePaneCreateMutationResultSchemaZ, []],
     ["actions", "agent created", WorkspacePaneCreateMutationResultSchemaZ, []],
@@ -350,9 +366,13 @@ describe("the daemon sends the example of today", () => {
     ["actions", "stream refused", PaneStreamIssueResultSchemaZ, []],
     ["actions", "file uploaded", UploadResponseSchemaZ, []],
   ] as const)("%s: %s has exactly the fields and values of today", (file, name, schema, unsent) => {
-    const { now, values } = sharedMessage(file, name);
+    const { now, values, mayBe } = sharedMessage(file, name);
     same(file, schema.safeParse(now).data, now);
-    same(file, beside(schema, now), { missing: unsent, values: values ?? {} });
+    same(file, beside(schema, now), {
+      missing: unsent,
+      values: values ?? {},
+      mayBe: mayBe ?? {},
+    });
   });
 
   it("for every reason to refuse a stream", () => {

@@ -32,7 +32,8 @@ fn creation_names_cannot_be_options_or_control_sequences() {
 fn the_answer_of_a_later_daemon_is_read_as_the_example_says() {
     let read = |answer: &serde_json::Value, bytes: Result<CreatedSession, Error>| {
         let made = bytes.ok()?;
-        assert_eq!(answer["liveSessionId"], made.live_session_id.clone()?);
+        let live = answer.get("liveSessionId").and_then(|id| id.as_str());
+        assert_eq!(live, made.live_session_id.as_deref());
         assert_eq!(answer["fleetSessionId"], made.fleet_session_id);
         assert_eq!(answer["workspaceName"], made.workspace_name);
         assert_eq!(answer["displayName"], made.display_name);
