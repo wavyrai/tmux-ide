@@ -2,6 +2,7 @@ export { TmuxError } from "./errors.ts";
 export { separatesCommands, tmuxArguments, tmuxTextArgument } from "./literal-argument.ts";
 export {
   runTmux,
+  lostServer,
   runTmuxJoined,
   configureTmuxClientResolver,
   withTmuxLimit,
@@ -19,6 +20,7 @@ export {
   changeTmuxAsync,
   openTmux,
   readTmux,
+  tmuxProgramVersion,
   type TmuxAnswer,
   type TmuxServer,
 } from "./start.ts";

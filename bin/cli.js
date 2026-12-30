@@ -76,6 +76,11 @@ var init_errors = __esm({
         this.code = code2;
         this.exitCode = options.exitCode ?? 1;
       }
+      /** The message to show: `runTmux` keeps tmux's own words in the cause. */
+      get told() {
+        const said = String(this.cause?.stderr ?? "").trim();
+        return this.message.includes("\n") || this.message.includes(said) ? this.message : `${this.message}: ${said}`;
+      }
       toJSON() {
         const out = {
           error: this.message,
@@ -139,11 +144,12 @@ function _setSpawner(fn) {
 function _getSpawner() {
   return _spawner;
 }
-function configureTmuxClientResolver(resolver) {
-  const previous = clientResolver;
+function configureTmuxClientResolver(resolver, replacement) {
+  const previous = [clientResolver, clientReplacement];
   clientResolver = resolver;
+  clientReplacement = replacement;
   return () => {
-    clientResolver = previous;
+    [clientResolver, clientReplacement] = previous;
   };
 }
 function withTmuxLimit(limitMs, work) {
@@ -176,13 +182,19 @@ function runTmux(args, options = {}) {
     throw new Error("Development tmux operations require an explicitly pinned namespace runner");
   }
   const resolved2 = clientResolver?.(options.env ?? process.env, options.cwd);
-  return runLimited(
+  const runWith = (client) => runLimited(
     (limit) => runTmuxBinary(
-      resolved2?.executable ?? "tmux",
-      resolved2?.globalArgs?.length ? [...resolved2.globalArgs, ...args] : args,
-      { ...limit, ...options, ...resolved2 && { env: resolved2.environment } }
+      client?.executable ?? "tmux",
+      client?.globalArgs?.length ? [...client.globalArgs, ...args] : args,
+      { ...limit, ...options, ...client && { env: client.environment } }
     )
   );
+  try {
+    return runWith(resolved2);
+  } catch (error) {
+    if (!resolved2 || !clientReplacement || !lostServer(error)) throw error;
+    return runWith(clientReplacement(resolved2, error));
+  }
 }
 function runTmuxJoined(commands3, options) {
   const calls = [];
@@ -278,7 +290,7 @@ function getErrorDetail(error) {
   if (Buffer.isBuffer(stderr) && stderr.length > 0) return stderr.toString("utf-8");
   return error?.message ?? "";
 }
-var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver, limited, JOINED_BYTES;
+var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver, clientReplacement, lostServer, limited, JOINED_BYTES;
 var init_runner = __esm({
   "packages/tmux-bridge/src/runner.ts"() {
     "use strict";
@@ -301,6 +313,9 @@ var init_runner = __esm({
     ];
     _executor = execFileSync;
     _spawner = spawn;
+    lostServer = (error) => error instanceof TmuxError && /^server exited unexpectedly$/mu.test(
+      String(error.cause?.stderr ?? "")
+    );
     JOINED_BYTES = 8e3;
   }
 });
@@ -478,10 +493,9 @@ var init_refused_socket = __esm({
 
 // packages/tmux-bridge/src/start.ts
 import { execFile as execFile2, execFileSync as execFileSync3 } from "node:child_process";
-function tooOldMessage({ executable, environment }) {
-  let version = "an old tmux";
+function tmuxProgramVersion({ executable, environment }) {
   try {
-    version = execFileSync3(executable, ["-V"], {
+    return execFileSync3(executable, ["-V"], {
       env: environment,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -489,9 +503,13 @@ function tooOldMessage({ executable, environment }) {
       killSignal: "SIGKILL"
     }).trim();
   } catch {
+    return null;
   }
+}
+function tooOldMessage(server) {
+  const version = tmuxProgramVersion(server) ?? "an old tmux";
   return [
-    `${executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
+    `${server.executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
     "Upgrade it, or set TMUX_IDE_TMUX_BIN to the full path of a newer tmux. Then run this command again."
   ].join("\n");
 }
@@ -1011,6 +1029,7 @@ __export(src_exports, {
   isProcessAlive: () => isProcessAlive,
   killSession: () => killSession,
   listPanes: () => listPanes,
+  lostServer: () => lostServer,
   openTmux: () => openTmux,
   quoted: () => quoted,
   readTmux: () => readTmux,
@@ -1034,6 +1053,7 @@ __export(src_exports, {
   startSessionMonitor: () => startSessionMonitor,
   stopSessionMonitor: () => stopSessionMonitor,
   tmuxArguments: () => tmuxArguments,
+  tmuxProgramVersion: () => tmuxProgramVersion,
   tmuxTextArgument: () => tmuxTextArgument,
   withTmuxLimit: () => withTmuxLimit
 });
@@ -2131,9 +2151,13 @@ var init_bundled_tmux = __esm({
 });
 
 // packages/daemon/src/lib/tmux-version.ts
+function isTmux3OrNewer(minor, value) {
+  const match = /^(?:\S+\s+)?(\d+)\.(\d+)[a-z]?(?:\s|$)/u.exec(value?.trim() ?? "");
+  if (!match) return null;
+  return Number(match[1]) > 3 || Number(match[1]) === 3 && Number(match[2]) >= minor;
+}
 function requireSupportedTmuxVersion(value) {
-  const match = /^(?:tmux\s+)?(\d+)\.(\d+)[a-z]?(?:\s|$)/u.exec(value.trim());
-  if (match && (Number(match[1]) > 3 || Number(match[1]) === 3 && Number(match[2]) >= 7)) return;
+  if (isTmux3OrNewer(7, value)) return;
   throw new Error(
     `tmux 3.7 or newer is required (found ${value.trim() || "unknown version"}). Upgrade tmux and explicitly migrate older sessions when ready; existing servers have not been replaced.`
   );
@@ -2215,6 +2239,10 @@ function serverAnswers(socket, probe) {
   answering.add(socket);
   return true;
 }
+function switchTo(own2, from) {
+  switched = { from: from.executable, to: own2.executable };
+  return own2;
+}
 function resolveOrdinaryTmuxClient(environment, cwd, options = {}) {
   const bundled = options.bundled ?? (() => ownTmux(environment));
   const configured = environment.TMUX_IDE_TMUX_BIN;
@@ -2256,7 +2284,8 @@ function resolveOrdinaryTmuxClient(environment, cwd, options = {}) {
     } catch {
     }
   }
-  if (executable && options.startsNoServer) return { executable, environment };
+  if (!configured && switched && executable === switched.from) executable = switched.to;
+  else if (executable && options.startsNoServer) return { executable, environment };
   if (!executable && !configured) executable = bundled() ?? void 0;
   if (!executable) throw noTmux(configured);
   return { executable, environment: withBundledTmuxResources(executable, environment) };
@@ -2266,7 +2295,7 @@ function onSurroundingTmux(run2) {
   try {
     return run2(server, tmuxServerToStart);
   } catch (error) {
-    const own2 = withOwnTmux(server, error);
+    const own2 = otherTmux(server, error);
     return run2(own2, () => own2);
   }
 }
@@ -2275,7 +2304,7 @@ async function onSurroundingTmuxAsync(run2) {
   try {
     return await run2(server, tmuxServerToStart);
   } catch (error) {
-    const own2 = withOwnTmux(server, error);
+    const own2 = otherTmux(server, error);
     return run2(own2, () => own2);
   }
 }
@@ -2302,38 +2331,100 @@ function afterRefusal(server, toStart, error) {
   const mayStartServer = now.answer === "no-server";
   return { server: mayStartServer ? toStart() : server, mayStartServer };
 }
-function withOwnTmux(server, tooOld) {
-  if (!(tooOld instanceof TmuxError) || tooOld.code !== "TMUX_TOO_OLD") throw tooOld;
-  if (server.environment.TMUX_IDE_TMUX_BIN) throw tooOld;
-  let executable = null;
+function otherTmux(server, error) {
+  if (lostServer(error)) return insteadOfLost(server, error);
+  if (!(error instanceof TmuxError)) throw error;
+  if (error.code === "TMUX_TOO_OLD") return insteadOfTooOld(server, error);
+  if (NOT_A_TERMINAL.test(error.message)) throw whyNotATerminal(server, error);
+  throw error;
+}
+function insteadOfOrdinaryClient(used, lost) {
+  const { executable, environment } = insteadOfLost(
+    { ...used, select: selectAround(used.environment) },
+    lost
+  );
+  return { executable, environment };
+}
+function throughOwnTmux(server) {
   try {
-    executable = ownTmux(server.environment);
+    const executable = ownTmux(server.environment);
+    if (!executable) return null;
+    const environment = withBundledTmuxResources(executable, server.environment);
+    return { ...server, executable, environment };
   } catch {
+    return null;
   }
-  if (!executable) throw tooOld;
-  const environment = withBundledTmuxResources(executable, server.environment);
-  const own2 = { ...server, executable, environment };
-  const running2 = askTmux(own2, ["display-message", "-p", "#{version}"]);
+}
+function serverTooOld(server, version, why, cause) {
+  const end2 = [quoted(server.executable), server.select[0], quoted(server.select[1])].join(" ");
+  return new TmuxError(
+    [
+      `The tmux server that runs is version ${version || "unknown"}, and tmux-ide needs 3.7 or newer.`,
+      why,
+      "  End the server when you're done with its sessions, because this closes them:",
+      `    ${end2} kill-server`,
+      "Then run this command again. It starts the tmux that comes with tmux-ide."
+    ].join("\n"),
+    "TMUX_TOO_OLD",
+    { cause }
+  );
+}
+function insteadOfTooOld(server, tooOld) {
+  if (server.environment.TMUX_IDE_TMUX_BIN) throw tooOld;
+  const own2 = throughOwnTmux(server);
+  if (!own2) throw tooOld;
+  const running2 = askVersion(own2);
   if (running2.answer === "unknown") throw running2.error;
-  if (running2.answer !== "output") return own2;
+  if (running2.answer !== "output") return switchTo(own2, server);
   const version = running2.output.trim();
-  try {
-    requireSupportedTmuxVersion(version);
-  } catch {
-    const end2 = [quoted(server.executable), server.select[0], quoted(server.select[1])].join(" ");
+  if (isTmux3OrNewer(7, version)) return switchTo(own2, server);
+  const why = `The tmux on your PATH is too old as well: ${server.executable}`;
+  throw serverTooOld(server, version, why, tooOld);
+}
+function insteadOfLost(server, lost) {
+  const program = tmuxProgramVersion(server);
+  const clientIsNew = isTmux3OrNewer(6, program);
+  if (clientIsNew) throw lost;
+  const own2 = throughOwnTmux(server);
+  const running2 = own2 && askVersion(own2);
+  if (running2?.answer === "no-server") throw lost;
+  const version = running2?.answer === "output" ? running2.output.trim() : null;
+  const serverIsNew = isTmux3OrNewer(6, version);
+  if (serverIsNew === false) throw lost;
+  const configured = server.environment.TMUX_IDE_TMUX_BIN;
+  if (clientIsNew === false && serverIsNew && own2) {
+    if (!configured) return switchTo(own2, server);
     throw new TmuxError(
       [
-        `The tmux server that runs is version ${version || "unknown"}, and tmux-ide needs 3.7 or newer.`,
-        `The tmux on your PATH is too old as well: ${server.executable}`,
-        "  End the server when you're done with its sessions, because this closes them:",
-        `    ${end2} kill-server`,
-        "Then run this command again. It starts the tmux that comes with tmux-ide."
+        `${server.executable} is ${program}. It can't talk to the tmux server that runs, which is version ${version}.`,
+        "Unset TMUX_IDE_TMUX_BIN, or set it to the full path of tmux 3.7 or newer. Then run this command again."
       ].join("\n"),
       "TMUX_TOO_OLD",
-      { cause: tooOld }
+      { cause: lost.cause }
     );
   }
-  return own2;
+  throw new TmuxError(
+    [
+      `${server.executable} (${program ?? "version unknown"}) lost the tmux server during a command: server exited unexpectedly`,
+      own2 ? `${own2.executable} could not read the version of that server.` : "There is no other tmux to read the version of that server with.",
+      "A tmux older than 3.6 can't talk to a server of 3.6 or newer. Install tmux 3.7 or newer, or set TMUX_IDE_TMUX_BIN to its full path.",
+      "The command was not repeated, because it can have been carried out."
+    ].join("\n"),
+    lost.code,
+    { cause: lost.cause }
+  );
+}
+function whyNotATerminal(server, failure4) {
+  const running2 = askVersion(server);
+  const version = running2.answer === "output" ? running2.output.trim() : null;
+  const program = tmuxProgramVersion(server);
+  if (isTmux3OrNewer(6, version) !== false || !isTmux3OrNewer(6, program)) return failure4;
+  const why = `${server.executable} is ${program}, which can't attach to it.`;
+  return serverTooOld(server, version, why, failure4);
+}
+function selectAround(environment) {
+  const socket = environment.TMUX?.split(",", 1)[0];
+  return socket ? ["-S", socket] : ["-L", "default"];
 }
 function serverAround(options) {
   if (plainTmuxTarget() !== null)
@@ -2345,13 +2436,12 @@ function serverAround(options) {
     const executable = resolveTmuxExecutable();
     return { executable, environment, select: ["-S", tmuxSocket.path] };
   }
-  const socket = environment.TMUX?.split(",", 1)[0];
   return {
     ...resolveOrdinaryTmuxClient(environment, void 0, options),
-    select: socket ? ["-S", socket] : ["-L", "default"]
+    select: selectAround(environment)
   };
 }
-var SAFE_TERMINAL_VALUE, SAFE_LOCALE_VALUE, answering, ownTmux, surroundingTmuxServer, tmuxServerToStart;
+var SAFE_TERMINAL_VALUE, SAFE_LOCALE_VALUE, answering, ownTmux, switched, surroundingTmuxServer, tmuxServerToStart, askVersion, NOT_A_TERMINAL;
 var init_tmux_client_execution = __esm({
   "packages/daemon/src/lib/tmux-client-execution.ts"() {
     "use strict";
@@ -2368,6 +2458,8 @@ var init_tmux_client_execution = __esm({
     ]);
     surroundingTmuxServer = () => serverAround({ startsNoServer: true });
     tmuxServerToStart = () => serverAround({});
+    askVersion = (server) => askTmux(server, ["display-message", "-p", "#{version}"]);
+    NOT_A_TERMINAL = /open terminal failed: not a terminal/u;
   }
 });
 
@@ -20856,9 +20948,9 @@ function statusClickBindCommand(switcherCmd = "tmux-ide switcher", cheatsheetCmd
   const cheatsheet = cheatsheetPopupCommand(cheatsheetCmd);
   const home = homePopupCommand();
   const update = updatePopupCommand();
-  const switchTo = `tmux switch-client -c '#{client_name}' -t '#{s/^sw//:mouse_status_range}' 2>/dev/null`;
+  const switchTo2 = `tmux switch-client -c '#{client_name}' -t '#{s/^sw//:mouse_status_range}' 2>/dev/null`;
   const gone = `tmux display-message -c '#{client_name}' '${SESSION_GONE}' 2>/dev/null`;
-  const switchClient = `run-shell "${switchTo} || ${gone} || true"`;
+  const switchClient = `run-shell "${switchTo2} || ${gone} || true"`;
   const swBranch = `if-shell -F "#{m:sw*,#{mouse_status_range}}" ${dq(switchClient)} "select-window -t ="`;
   const keysBranch = `if-shell -F "#{==:#{mouse_status_range},keys}" ${dq(cheatsheet)} ${dq(swBranch)}`;
   const homeBranch = `if-shell -F "#{==:#{mouse_status_range},home}" ${dq(home)} ${dq(keysBranch)}`;
@@ -22692,7 +22784,7 @@ function tmux2(...args) {
   } catch (error) {
     const { cause = error } = error;
     const stderr = String(cause?.stderr ?? "");
-    if (stderr.includes("no server running") || stderr.includes("can't find session")) {
+    if (NOT_THERE.test(stderr)) {
       return "";
     }
     throw error;
@@ -22787,7 +22879,7 @@ function sendCommand(session, paneId, command4) {
   }
   sendKeys2(paneId, "Enter");
 }
-var _executor2, SHELL_COMMANDS;
+var _executor2, NOT_THERE, SHELL_COMMANDS;
 var init_pane_comms = __esm({
   "packages/daemon/src/widgets/lib/pane-comms.ts"() {
     "use strict";
@@ -22797,6 +22889,7 @@ var init_pane_comms = __esm({
     init_tmux_here();
     init_src();
     _executor2 = (_cmd, args, { change = false } = {}) => onTmuxHere((server) => (change ? changeTmux : readTmux)(server, args));
+    NOT_THERE = /no server running|error connecting to .+ \(No such file or directory\)|can't find session/u;
     SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
   }
 });
@@ -128174,7 +128267,7 @@ init_output();
 init_state_home();
 init_invocation_directory();
 init_hosted();
-configureTmuxClientResolver(resolveOrdinaryTmuxClient);
+configureTmuxClientResolver(resolveOrdinaryTmuxClient, insteadOfOrdinaryClient);
 if (process.argv[2] === "__plugin-host") {
   await (await Promise.resolve().then(() => (init_main(), main_exports))).runPluginHost();
   await new Promise(() => {
@@ -130383,10 +130476,8 @@ Run "tmux-ide help" for usage.`, {
   if (error instanceof IdeError) {
     printCommandError(error, { json: json2 });
   } else if (error instanceof TmuxError) {
-    const said = String(error.cause?.stderr ?? "").trim();
-    const detail = error.message.includes("\n") || error.message.includes(said) ? "" : `: ${said}`;
-    const { code: code2, exitCode, cause } = error;
-    printCommandError(new TmuxError(error.message + detail, code2, { cause, exitCode }), { json: json2 });
+    const { told, code: code2, exitCode, cause } = error;
+    printCommandError(new TmuxError(told, code2, { cause, exitCode }), { json: json2 });
   } else {
     throw error;
   }
