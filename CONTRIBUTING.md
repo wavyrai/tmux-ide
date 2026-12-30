@@ -56,6 +56,7 @@ resource bounds and evidence requirements.
 - The daemon's live tests run on the tmux we ship: this checkout's own build in `packages/daemon/dist/native/tmux`. The first and the last line of a run name the version. `TMUX_IDE_LIVE_TMUX=/path/to/tmux` or `=stock` chooses another one. A build of ours from other sources than this checkout's `native/tmux/provenance.json` is refused; build it again with `scripts/build-bundled-tmux.mjs`.
 - `pnpm --dir packages/daemon run test:live-stock` runs the live tests that depend on tmux's own behavior on an upstream tmux. CI does this with 3.8a.
 - The live tests of `servers upgrade` need both: ours, and an upstream one to move from (`TMUX_IDE_TEST_STOCK_TMUX`, else the first on PATH). Without both they are skipped; in CI they fail.
+- `src/lib/old-tmux-on-path-live.test.ts` runs the commands with a real tmux from before 3.6 on the PATH while our server runs. Name one in `TMUX_IDE_TEST_OLD_TMUX`, else the first on PATH is tried. When that one is not older than 3.6 the test is skipped and the log says why; in CI, which builds 3.4, it fails.
 - `pnpm docs:build` builds the docs preview app.
 
 Run a focused Vitest test from its owning package so that its configuration and
