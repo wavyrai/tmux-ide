@@ -216,7 +216,7 @@ export class FleetLifecycleAuthority {
         // Durable intent outlived tmux. Recreate the same canonical route below.
       }
     }
-    let created: ExactTarget | null = null;
+    let sessionId: string | undefined;
     let liveSessionId: string | undefined;
     let sessionName: string;
     let workspaceName: string;
@@ -240,16 +240,16 @@ export class FleetLifecycleAuthority {
       ];
       const createdId = (await onServer((run) => run(newSession))).trim().split("\t");
       liveSessionId = liveSessionIdOf(createdId);
-      created = exactId(createdId[1] ?? "");
-      this.#markCreated(run, created);
+      sessionId = createdId[1] ?? "";
+      this.#markCreated(run, exactId(sessionId));
       // A person's hook can have given it another name by now.
-      sessionName = run(["-u", "display-message", "-p", "-t", created, "#{session_name}"]);
-      sessionName = sessionName.replace(/\n$/u, "");
+      const named = ["-u", "display-message", "-p", "-t", exactId(sessionId), "#{session_name}"];
+      sessionName = run(named).replace(/\n$/u, "");
       workspaceName = this.#registerCreated(identity.workspaceName, sessionName, cwd);
     } catch (error) {
-      if (created)
+      if (sessionId)
         try {
-          run(["kill-session", "-t", created]);
+          run(["kill-session", "-t", exactId(sessionId)]);
         } catch {
           /* best effort rollback */
         }
