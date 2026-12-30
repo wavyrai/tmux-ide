@@ -11,6 +11,14 @@ import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
+import {
+  installTmuxGuard,
+  refusedTmuxCalls,
+  removeTmuxGuard,
+  tmuxGuardFailureMessage,
+  undeclaredTmuxCalls,
+} from "../../../packages/daemon/test-support/tmux-isolation.ts";
+import { privateTmuxSocket } from "../private-tmux-socket.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -62,7 +70,11 @@ export interface ScratchFleet {
 }
 
 export interface CreateScratchFleetOptions {
-  /** Exercise -L through a unique owned name instead of the usual private -S path. */
+  /**
+   * The daemon gets a socket name (-L), as on a Mac where tmux isn't running yet.
+   * tmux keeps those in the user's own folder, so all calls then go through the
+   * tests' tmux guard: it has a private folder for them and refuses the user's.
+   */
   readonly namedSocket?: boolean;
   /** How many adopted sessions to stand up. Zero is a legitimate empty fleet. */
   readonly sessions: number;
@@ -137,7 +149,7 @@ export async function createScratchFleet(
   const registryDir = join(root, "registry");
   const settingsDir = join(root, "settings");
   const stateDir = join(root, "state");
-  let socketPath = join(root, "t.sock");
+  let socketPath = privateTmuxSocket(join(root, "t.sock"));
   const socketName = options.namedSocket ? basename(root) : null;
   const resolvedLength = realpathSync(root).length + "/t.sock".length;
   if (resolvedLength > MAX_UNIX_SOCKET_PATH) {
@@ -153,10 +165,12 @@ export async function createScratchFleet(
     mkdir(settingsDir, { recursive: true, mode: 0o700 }),
   ]);
 
-  const tmuxBin = execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
+  const own = { ...process.env };
+  const guard = options.namedSocket ? installTmuxGuard(own) : null;
+  const tmuxBin = guard?.executable ?? execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
   const sharedEnvironment = {
     TERM: process.env.TERM ?? "xterm-256color",
-    PATH: process.env.PATH ?? "",
+    PATH: own.PATH ?? "",
     HOME: home,
     XDG_CONFIG_HOME: join(home, ".config"),
     TMUX_IDE_TMUX_BIN: tmuxBin,
@@ -266,7 +280,8 @@ export async function createScratchFleet(
     serverPid = Number(runTmux(["display-message", "-p", "-t", "_e2e-holder", "#{pid}"]));
   }
 
-  if (socketName) socketPath = runTmux(["display-message", "-p", "#{socket_path}"]);
+  if (socketName)
+    socketPath = privateTmuxSocket(runTmux(["display-message", "-p", "#{socket_path}"]));
 
   return {
     root,
@@ -351,6 +366,12 @@ export async function createScratchFleet(
       await execFileAsync(tmuxBin, ["-S", socketPath, "kill-server"]).catch(() => undefined);
       if (socketName) await rm(socketPath, { force: true });
       await rm(root, { recursive: true, force: true });
+      if (!guard?.created) return;
+      const refused = refusedTmuxCalls(guard);
+      const undeclared = undeclaredTmuxCalls(guard);
+      removeTmuxGuard(guard);
+      if (refused.length + undeclared.length > 0)
+        throw new Error(tmuxGuardFailureMessage(refused, undeclared));
     },
   };
 }

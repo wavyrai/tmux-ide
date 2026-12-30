@@ -1,20 +1,9 @@
 //! #1156 on a real daemon and tmux server of its own, also a released one.
 //! `SMOKE_TEST=live_new_sessions_get_their_names_and_can_be_renamed [SMOKE_CLI=/path/to/a/release/bin/cli.js] node --import tsx apps/tmux-gpui/bridge/manual/native-home-requests-smoke.mjs ABS_GUI_TEST_BINARY`
 use super::*;
+use crate::tmux_snapshot::browser::native_transport::local::tests::scratch_tmux::run as tmux;
 use crate::tmux_snapshot::{DisplayFrame, browser::RenamePhase};
 
-/// The scratch server's own tmux, never the default one.
-fn tmux(args: &[&str]) -> String {
-    let socket = std::env::var("TMUX_IDE_TMUX_SOCKET_NAME").unwrap();
-    assert!(!socket.is_empty() && socket != "default");
-    let output = std::process::Command::new(std::env::var_os("TMUX_IDE_TMUX_BIN").unwrap())
-        .args(["-L", &socket])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{args:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
 struct Window(Bridge);
 impl Window {
     fn send(&self, command: Command) {
