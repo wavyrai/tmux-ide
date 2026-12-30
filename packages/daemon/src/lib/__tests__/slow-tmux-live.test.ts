@@ -228,9 +228,8 @@ describe
         const full = await othersWhile(ask());
         for (const waited of [room, full]) {
           expect(waited.length).toBeGreaterThan(0);
-          expect(waited[Math.floor(waited.length / 2)]).toBeLessThan(100);
-          // A busy machine may be late once; a blocking read holds this up for seconds.
-          expect(waited.at(-1)).toBeLessThan(1_000);
+          // The longest one: 26 ms at a load of 19, and seconds with a blocking read.
+          expect(waited.at(-1)).toBeLessThan(100);
         }
       } finally {
         process.kill(serverPid, "SIGCONT");
