@@ -14,7 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest slow tmux 3 times", ref: a1c8414978716f66a6ffb84c28d2d565bdb3bc03, files: "src/lib/__tests__/slow-tmux-live.test.ts" }
+          - { name: "rest limits, with the fix", ref: 92d3741054e8dfc8d3818e18ae50c05a741b3e3b, files: "src/lib/tmux-limits-live.test.ts" }
+          - { name: "limits, undone", ref: 6af708e48440346d3eec4bd200e626a8a89d410a, files: "src/lib/tmux-limits-live.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
