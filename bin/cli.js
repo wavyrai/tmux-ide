@@ -120006,11 +120006,12 @@ var init_process_identity = __esm({
 
 // packages/daemon/src/restore-tmux-read.ts
 function serverStarted(pid) {
-  if (chosen && pid > 0)
-    started = { socket: chosen.server.select[1], pid, start: processStart(pid) };
+  if (chosen)
+    started = { socket: chosen.server.select[1], pid, start: pid > 0 ? processStart(pid) : "" };
 }
 function serverEnded({ server, serverEnded: before }) {
-  return started?.socket === server.select[1] ? processGone(started.pid, started.start) : before;
+  if (started?.socket !== server.select[1]) return before;
+  return started.pid > 0 && processGone(started.pid, started.start);
 }
 function readFrom(server, serverEnded2 = false) {
   const previous = chosen;
@@ -120330,30 +120331,18 @@ function configFaults(output) {
     return command4 ? [`the hook ${name} runs ${command4}`] : [];
   });
 }
-function startWith(options, commands3, environment = process.env) {
-  const pid = ["start-server", ";", "display-message", "-p", "#{pid}", ";"];
-  const remember2 = (output) => {
-    const [first = "", ...rest] = output.split("\n");
-    serverStarted(Number(first));
-    return rest.join("\n");
-  };
-  try {
-    return remember2(runTmux([...options, ...pid, ...commands3], { env: environment }).toString());
-  } catch (error) {
-    const { stdout } = error.cause ?? {};
-    remember2(String(stdout ?? ""));
-    throw error;
-  }
-}
 function faultsOfNewServer() {
+  let output;
   try {
-    const output = startWith([], FAULTS_ARGV);
-    const command4 = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
-    const faults = configFaults(output);
-    return faults.length || !command4 ? faults : [`its default-command is ${command4}`];
-  } catch {
-    return [];
+    const pid = ["display-message", "-p", "#{pid}"];
+    output = runTmux(["start-server", ";", ...FAULTS_ARGV, ";", ...pid]).toString();
+  } catch (error) {
+    output = String(error.cause?.stdout ?? "");
   }
+  serverStarted(Number(output.trimEnd().split("\n").at(-1)));
+  const command4 = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
+  const faults = configFaults(output);
+  return faults.length || !command4 ? faults : [`its default-command is ${command4}`];
 }
 async function endEmptyServer() {
   for (let tries = 0; tries < 20; tries += 1) {
@@ -120376,12 +120365,13 @@ function endHoldSession() {
 function startServer(snapshot2, userConfig) {
   const nonce = randomUUID55();
   try {
-    startWith(userConfig ? [] : ["-f", "/dev/null"], HOLD, {
-      ...process.env,
-      [STARTED_BY]: nonce
+    const pid = runTmux([...userConfig ? [] : ["-f", "/dev/null"], ...HOLD], {
+      env: { ...process.env, [STARTED_BY]: nonce }
     });
+    serverStarted(Number(pid));
   } catch (error) {
     if (!sessionNames().includes(HOLD_SESSION)) throw error;
+    serverStarted(Number(readForRestore(["display-message", "-p", "#{pid}"])));
   }
   if (startedHere(nonce)) endConfigSessions(snapshot2);
 }
@@ -120414,7 +120404,7 @@ var init_restore_server = __esm({
     init_restore_marks();
     init_restore_tmux_read();
     HOLD_SESSION = "_tmux-ide-upgrade";
-    HOLD = ["new-session", "-d", "-s", HOLD_SESSION, "sleep", "600"];
+    HOLD = ["new-session", "-d", "-P", "-F", "#{pid}", "-s", HOLD_SESSION, "sleep", "600"];
     pause2 = (ms) => new Promise((resolve48) => setTimeout(resolve48, ms));
     hasSessions = () => sessionNames().some((name) => name && isListableSession(name));
     FAULTS_ARGV = ["show-options", "-g", ";", "show-hooks", "-g"];

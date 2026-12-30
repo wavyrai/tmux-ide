@@ -22,15 +22,20 @@ let chosen: Chosen | null = null;
 let started: { readonly socket: string; readonly pid: number; readonly start: string } | null =
   null;
 
-/** A line of the user's config can end this server at any moment, so its process is remembered. */
+/**
+ * A line of the user's config can end this server at any moment, so its process
+ * is remembered. Without a pid nobody knows whether it ended: a tmux before 3.2
+ * doesn't say it when a hook ends the server at once.
+ */
 export function serverStarted(pid: number): void {
-  if (chosen && pid > 0)
-    started = { socket: chosen.server.select[1], pid, start: processStart(pid) };
+  if (chosen)
+    started = { socket: chosen.server.select[1], pid, start: pid > 0 ? processStart(pid) : "" };
 }
 
 /** Whether the server that was last on the chosen socket ended, as far as this process knows. */
 function serverEnded({ server, serverEnded: before }: Chosen): boolean {
-  return started?.socket === server.select[1] ? processGone(started.pid, started.start) : before;
+  if (started?.socket !== server.select[1]) return before;
+  return started.pid > 0 && processGone(started.pid, started.start);
 }
 
 /** Until the returned function runs, reads go to this server and not to the one around the command. */
