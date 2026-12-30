@@ -183,6 +183,9 @@ the same version, so each side keeps to one rule:
   goes to no log or file. It may only add information. Anything that changes
   what was done needs a new `outcome`, and an unknown `outcome` stays uncertain,
   because an action with an unknown result must never be repeated.
+  A new session carries the id of its request as a tmux option, set in the same
+  command. So the same request finds it after the daemon restarted or a person
+  renamed the session, and makes no second one.
 - **Exact on both sides** stay what a client sends, tickets, identity, sizes
   and limits, terminal contents, input rights, image data, and in an answer to
   an action the ids, the server and the `outcome`. Each of those places says why
