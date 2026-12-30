@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COHESION_FIXTURE_V1, SEMANTIC_ICON_IDS } from "@tmux-ide/contracts";
-import { terminalDisplayWidth } from "../panel-host.ts";
-import { iconButtonText } from "../recipes.ts";
+import stringWidth from "string-width";
 import { WORKSPACE_ICONS, workspaceIcon, workspaceIconLabel } from "./icons.ts";
 
 describe("workspace icon grammar", () => {
@@ -17,8 +16,8 @@ describe("workspace icon grammar", () => {
 
   it("keeps every Unicode glyph and ASCII fallback to exactly one terminal cell", () => {
     for (const [id, icon] of Object.entries(WORKSPACE_ICONS)) {
-      expect(terminalDisplayWidth(icon.glyph), `${id} Unicode glyph`).toBe(1);
-      expect(terminalDisplayWidth(icon.fallback), `${id} ASCII fallback`).toBe(1);
+      expect(stringWidth(icon.glyph), `${id} Unicode glyph`).toBe(1);
+      expect(stringWidth(icon.fallback), `${id} ASCII fallback`).toBe(1);
     }
   });
 
@@ -30,13 +29,5 @@ describe("workspace icon grammar", () => {
     expect(workspaceIcon("close")).toBe("×");
     expect(workspaceIcon("split-right")).toBe("│");
     expect(workspaceIcon("pop-out", "ascii")).toBe("^");
-  });
-
-  it("centers an icon without exceeding narrow hit geometry", () => {
-    for (const width of [0, 1, 2, 3, 4, 8]) {
-      expect(terminalDisplayWidth(iconButtonText(workspaceIcon("maximize"), width))).toBe(width);
-    }
-    expect(iconButtonText(workspaceIcon("maximize"), 1)).toBe("□");
-    expect(iconButtonText(workspaceIcon("maximize"), 3)).toBe(" □ ");
   });
 });

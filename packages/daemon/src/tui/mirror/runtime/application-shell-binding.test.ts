@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createApplicationGenerationStarter } from "./application-generation-starter.ts";
 import type { OpenTuiSessionOwner } from "./open-tui-session-owner.ts";
 
-import { projectOpenTuiApplicationShell } from "../workspace/application-shell-controller.ts";
+import { shellProjection } from "../../../../test-support/application-shell-projection.ts";
 import type { OpenTuiProductionWorkspaceClient } from "./open-tui-generation-host.ts";
 import {
   applicationShellBindingRenderSignature,
@@ -18,20 +18,14 @@ function semantic(
   workspaceName = "main",
   paletteOpen = false,
 ): ApplicationShellProjectionV1 {
-  return projectOpenTuiApplicationShell({
-    projectName: "tmux-ide",
-    rootLabel: "/workspace/tmux-ide",
+  return shellProjection({
     workspaceName,
     activeMode,
-    dockMode: "collapsed",
-    activeDockTool: "missions",
     focusZone: activeMode === "home" ? "primary-navigation" : "terminal",
-    focusedPaneId: "pane.main",
-    terminalInputPaneId: "pane.main",
-    paletteOpen,
+    paneId: "pane.main",
+    paletteReturn: paletteOpen ? { kind: "pane", paneId: "pane.main", input: "terminal" } : null,
     sessions: [{ name: "main", status: "working" }],
     activeSession: "main",
-    agents: [],
   });
 }
 
