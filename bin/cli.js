@@ -154,27 +154,46 @@ function configureTmuxClientResolver(resolver, replacement) {
 }
 function withTmuxLimit(limitMs, work) {
   const previous = limited;
-  const current = limited = { limitMs, over: false };
-  try {
-    work();
-  } catch (error) {
-    if (!current.over) throw error;
-  } finally {
+  const current = { limitMs, stopped: null };
+  const done = (result3) => {
     limited = previous;
+    if (current.stopped) throw current.stopped;
+    return result3;
+  };
+  const failed = (error) => {
+    limited = previous;
+    const added = error instanceof TmuxError && error.code === "TMUX_TIMEOUT";
+    throw added ? error : current.stopped ?? error;
+  };
+  limited = current;
+  let result2;
+  try {
+    result2 = work();
+  } catch (error) {
+    return failed(error);
   }
-  if (current.over)
-    throw new TmuxError(`tmux did not answer within ${limitMs / 1e3} s`, "TMUX_TIMEOUT");
+  return result2 instanceof Promise ? result2.then(done, failed) : done(result2);
 }
-function runLimited(run2) {
+function stopAfterTmuxLimit() {
+  if (limited?.stopped) throw limited.stopped;
+}
+function runLimited(args, run2) {
   const current = limited;
   if (!current) return run2({});
-  if (current.over) throw new TmuxError("tmux did not answer before", "TMUX_TIMEOUT");
+  stopAfterTmuxLimit();
   try {
     return run2({ timeout: current.limitMs, killSignal: "SIGKILL" });
   } catch (error) {
     const { cause } = error;
-    current.over = cause?.code === "ETIMEDOUT";
-    throw error;
+    if (cause?.code !== "ETIMEDOUT") throw error;
+    const name = args.find((arg) => !arg.startsWith("-")) ?? "";
+    const late = `tmux ${name} did not answer within ${current.limitMs / 1e3} s`;
+    current.stopped = new TmuxError(
+      QUESTION.test(name) ? late : `${late}. Nobody knows whether tmux still does it.`,
+      "TMUX_TIMEOUT",
+      { cause }
+    );
+    throw current.stopped;
   }
 }
 function runTmux(args, options = {}) {
@@ -183,6 +202,7 @@ function runTmux(args, options = {}) {
   }
   const resolved2 = clientResolver?.(options.env ?? process.env, options.cwd);
   const runWith = (client) => runLimited(
+    args,
     (limit) => runTmuxBinary(
       client?.executable ?? "tmux",
       client?.globalArgs?.length ? [...client.globalArgs, ...args] : args,
@@ -290,7 +310,7 @@ function getErrorDetail(error) {
   if (Buffer.isBuffer(stderr) && stderr.length > 0) return stderr.toString("utf-8");
   return error?.message ?? "";
 }
-var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver, clientReplacement, lostServer, limited, JOINED_BYTES;
+var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver, clientReplacement, lostServer, limited, QUESTION, JOINED_BYTES;
 var init_runner = __esm({
   "packages/tmux-bridge/src/runner.ts"() {
     "use strict";
@@ -316,6 +336,7 @@ var init_runner = __esm({
     lostServer = (error) => error instanceof TmuxError && /^server exited unexpectedly$/mu.test(
       String(error.cause?.stderr ?? "")
     );
+    QUESTION = /^(?:has-session|list-|show-|capture-pane|display-message)/u;
     JOINED_BYTES = 8e3;
   }
 });
@@ -709,6 +730,10 @@ var init_session_target = __esm({
 });
 
 // packages/tmux-bridge/src/sessions.ts
+function sessionPresence(session, asked) {
+  if (asked.answer === "unknown") return { running: null, error: asked.error };
+  return { running: asked.answer === "output" && asked.output.split("\n").includes(session) };
+}
 function getSessionState(session) {
   try {
     runTmux(["has-session", "-t", exact(session)]);
@@ -782,7 +807,7 @@ function setSessionVariable(session, name, value) {
 function runSessionCommand(args) {
   runTmux(args, { stdio: "inherit" });
 }
-var exact;
+var exact, SESSION_NAMES;
 var init_sessions = __esm({
   "packages/tmux-bridge/src/sessions.ts"() {
     "use strict";
@@ -790,6 +815,7 @@ var init_sessions = __esm({
     init_runner();
     init_session_target();
     exact = (session) => exactTarget(runTmux, session);
+    SESSION_NAMES = ["list-sessions", "-F", "#{session_name}"];
   }
 });
 
@@ -1010,6 +1036,7 @@ var init_targeting = __esm({
 // packages/tmux-bridge/src/index.ts
 var src_exports = {};
 __export(src_exports, {
+  SESSION_NAMES: () => SESSION_NAMES,
   TmuxError: () => TmuxError,
   _getSpawner: () => _getSpawner,
   _setExecutor: () => _setExecutor,
@@ -1044,6 +1071,7 @@ __export(src_exports, {
   sendKeys: () => sendKeys,
   sendLiteral: () => sendLiteral,
   separatesCommands: () => separatesCommands,
+  sessionPresence: () => sessionPresence,
   setPaneOption: () => setPaneOption,
   setPaneTitle: () => setPaneTitle,
   setSessionEnvironment: () => setSessionEnvironment,
@@ -1051,6 +1079,7 @@ __export(src_exports, {
   setWindowOption: () => setWindowOption,
   splitPane: () => splitPane,
   startSessionMonitor: () => startSessionMonitor,
+  stopAfterTmuxLimit: () => stopAfterTmuxLimit,
   stopSessionMonitor: () => stopSessionMonitor,
   tmuxArguments: () => tmuxArguments,
   tmuxProgramVersion: () => tmuxProgramVersion,
@@ -2229,6 +2258,9 @@ function serverAnswers(socket, probe) {
     execFileSync6(probe, ["-S", socket, "list-sessions", "-F", "#{pid}"], {
       stdio: ["ignore", "ignore", "pipe"],
       timeout: 3e3,
+      // On Linux a client waits in connect() for a frozen server whose queue is
+      // full, and SIGTERM doesn't end it there.
+      killSignal: "SIGKILL",
       env: withBundledTmuxResources(probe, process.env)
     });
   } catch (error) {
@@ -22794,7 +22826,8 @@ function sendKeys2(paneId, ...keys) {
   try {
     _executor2("tmux", ["-u", "send-keys", "-t", paneId, ...keys], { change: true });
   } catch (error) {
-    const unknown = error instanceof TmuxError && error.code === "TMUX_TIMEOUT";
+    const { code: code2 } = error;
+    const unknown = code2 === "TMUX_TIMEOUT" || code2 !== "TMUX_TOO_OLD" && lostServer(error);
     const what = keys[0] === "Enter" ? `The text is in pane ${paneId}, but ${unknown ? "it isn't known whether Enter arrived" : "Enter was not sent"}.` : unknown ? `It isn't known whether the text arrived in pane ${paneId}. It was not sent again.` : `Nothing was sent to pane ${paneId}.`;
     throw new IdeError(`${what}
 ${error.message}`, {
@@ -29637,9 +29670,11 @@ var init_agent_lifecycle = __esm({
 // packages/daemon/src/lib/tmux-session-start.ts
 var tmux_session_start_exports = {};
 __export(tmux_session_start_exports, {
+  askSessionPresence: () => askSessionPresence,
   attachSession: () => attachSession,
   createDetachedSession: () => createDetachedSession,
   sessionRuns: () => sessionRuns,
+  sessionRunsOrStop: () => sessionRunsOrStop,
   withTrueColour: () => withTrueColour
 });
 function refuseDevelopment() {
@@ -29664,6 +29699,25 @@ function createDetachedSession(session, cwd, { cols = 200, lines: lines2 = 50 } 
 function sessionRuns(session) {
   refuseDevelopment();
   return sessionRunsHere(session);
+}
+function askSessionPresence(session) {
+  refuseDevelopment();
+  surroundingTmuxServer();
+  try {
+    const output = listTmuxHere(SESSION_NAMES, { anyTmux: true });
+    return sessionPresence(session, { answer: "output", output });
+  } catch (error) {
+    if (!(error instanceof TmuxError)) throw error;
+    return sessionPresence(session, { answer: "unknown", error });
+  }
+}
+function sessionRunsOrStop(session) {
+  const { running: running2, error } = askSessionPresence(session);
+  if (running2 !== null) return running2;
+  const { message: message2, code: code2, cause } = error;
+  throw new TmuxError(`Nobody knows whether session "${session}" runs: ${message2}`, code2, {
+    cause
+  });
 }
 function attachSession(session) {
   refuseDevelopment();
@@ -118373,6 +118427,7 @@ async function bestEffortAdopt(session) {
     adoptSession2(session);
   } catch {
   }
+  stopAfterTmuxLimit();
 }
 function runBeforeHook(command4, dir) {
   console.log(`Running: ${command4}`);
@@ -118387,11 +118442,24 @@ function runBeforeHook(command4, dir) {
 function launchRuntimeDir(context) {
   return context.configWriteRoot;
 }
-async function launch(targetDir, {
-  json: json3 = false,
-  attach: attach2 = true,
-  sessionName
-} = {}) {
+async function launch(targetDir, options = {}) {
+  const unfinished = {};
+  try {
+    await launchProject(targetDir, options, unfinished);
+  } catch (error) {
+    const { session, made } = unfinished;
+    if (!session || !(error instanceof TmuxError)) throw error;
+    if (!made && error.code !== "TMUX_TIMEOUT") throw error;
+    const { told, code: code2, exitCode, cause } = error;
+    const next = [
+      `Session "${session}" ${made ? "is" : "can be"} there, but not complete. To make it again, first end it when tmux answers:`,
+      `  tmux kill-session -t '${exactName(session)}'`
+    ].join("\n");
+    throw new TmuxError(`${told}
+${next}`, code2, { cause, exitCode });
+  }
+}
+async function launchProject(targetDir, { json: json3 = false, attach: attach2 = true, sessionName }, unfinished) {
   const inputDir = resolve35(targetDir ?? ".");
   const context = await resolveProjectConfigContext(inputDir);
   const dir = launchRuntimeDir(context);
@@ -118402,7 +118470,7 @@ async function launch(targetDir, {
   const theme = config2.theme ?? {};
   const team = config2.team ?? null;
   if (config2.before) runBeforeHook(config2.before, dir);
-  if (hasSession(session)) {
+  if (sessionRuns(session)) {
     const currentHash = configHash(config2);
     const storedHash = getSessionVariable(session, "@config_hash");
     const configChanged = Boolean(storedHash && currentHash !== storedHash);
@@ -118422,7 +118490,9 @@ async function launch(targetDir, {
   }
   const cols = process.stdout.columns ?? 200;
   const lines2 = process.stdout.rows ?? 50;
+  unfinished.session = session;
   const rootPaneId = createDetachedSession(session, dir, { cols, lines: lines2 });
+  unfinished.made = true;
   if (team) {
     setSessionEnvironment(session, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "1");
   }
@@ -118504,6 +118574,7 @@ async function launch(targetDir, {
   } catch {
   }
   await bestEffortAdopt(session);
+  delete unfinished.session;
   if (attach2) {
     attachSession(session);
   }
@@ -118731,9 +118802,9 @@ import { resolve as resolve36 } from "node:path";
 async function stop(targetDir, { json: json3 } = {}) {
   const dir = resolve36(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
-  stopSessionMonitor(session);
-  const result2 = killSession(session);
-  if (result2.stopped) {
+  const running2 = sessionRunsOrStop(session);
+  if (running2) stopSessionMonitor(session);
+  if (running2 && killSession(session).stopped) {
     if (json3) {
       console.log(JSON.stringify({ stopped: session }));
     } else {
@@ -118741,6 +118812,7 @@ async function stop(targetDir, { json: json3 } = {}) {
     }
     return;
   }
+  if (running2) sessionRunsOrStop(session);
   outputError(`No active session "${session}" found`, "NOT_RUNNING");
 }
 var init_stop = __esm({
@@ -118748,6 +118820,7 @@ var init_stop = __esm({
     "use strict";
     init_output();
     init_src();
+    init_tmux_session_start();
     init_config_context();
   }
 });
@@ -119767,9 +119840,9 @@ import { resolve as resolve40 } from "node:path";
 async function restart(targetDir, { json: json3, attach: attach2 } = {}) {
   const dir = resolve40(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
-  stopSessionMonitor(session);
-  const result2 = killSession(session);
-  if (result2.stopped) {
+  const running2 = sessionRunsOrStop(session);
+  if (running2) stopSessionMonitor(session);
+  if (running2 && killSession(session).stopped) {
     console.log(`Stopped session "${session}"`);
   }
   await launch(dir, { json: json3, attach: attach2 });
@@ -119778,6 +119851,7 @@ var init_restart = __esm({
   "packages/daemon/src/restart.ts"() {
     "use strict";
     init_config_context();
+    init_tmux_session_start();
     init_launch();
     init_src();
   }
@@ -120704,7 +120778,7 @@ async function restoreFleet({
     await checkpoint?.();
     if (action.kind === "skip") continue;
     if (action.kind === "launch") {
-      const ok2 = await launchProject(action.dir, json3);
+      const ok2 = await launchProject2(action.dir, json3);
       if (ok2) {
         const snap = snapshot2.sessions.find((s) => s.name === action.session);
         if (snap?.app) safeWatchForApp(snap.name);
@@ -120729,7 +120803,7 @@ function safeAdopt(session) {
   } catch {
   }
 }
-async function launchProject(dir, json3) {
+async function launchProject2(dir, json3) {
   const restoreLog = console.log;
   if (json3) console.log = () => {
   };
@@ -124494,8 +124568,8 @@ async function status(targetDir, { json: json3 } = {}) {
   const dir = resolve43(targetDir ?? ".");
   const context = await resolveProjectConfigContext(dir);
   const session = context.sessionName;
-  const state = getSessionState(session);
-  const running2 = state.running;
+  const { running: running2, error } = askSessionPresence(session);
+  if (error) process.exitCode = 1;
   let panes = [];
   if (running2) panes = listPanes(session);
   const daemonInfo = readCanonicalDaemonInfo();
@@ -124503,6 +124577,7 @@ async function status(targetDir, { json: json3 } = {}) {
   const data = {
     session,
     running: running2,
+    ...error && { reason: error.message },
     configExists: context.configExists,
     hasWorkspaceConfig: context.hasWorkspaceConfig,
     hasIdeYml: context.hasIdeYml,
@@ -124521,7 +124596,8 @@ async function status(targetDir, { json: json3 } = {}) {
     return;
   }
   console.log(`Session: ${session}`);
-  console.log(`Running: ${running2 ? "yes" : "no"}`);
+  console.log(`Running: ${running2 === null ? "unknown" : running2 ? "yes" : "no"}`);
+  if (error) console.log(`Reason:  ${error.message}`);
   console.log(
     `Config:  ${context.configExists ? `${context.configKind} config found` : "no config"}`
   );
@@ -124544,6 +124620,7 @@ var init_status = __esm({
     "use strict";
     init_src();
     init_canonical_daemon();
+    init_tmux_session_start();
     init_config_context();
   }
 });
@@ -124559,6 +124636,7 @@ function buildInspection(dir, {
   config: config2,
   configPath,
   running: running2,
+  reason: reason3,
   panes,
   configKind,
   ideConfigPath,
@@ -124607,6 +124685,7 @@ function buildInspection(dir, {
     rawConfig: config2,
     tmux: {
       running: running2,
+      ...reason3 !== void 0 && { reason: reason3 },
       panes
     }
   };
@@ -124628,23 +124707,25 @@ async function inspect(targetDir, { json: json3 } = {}) {
     configPath = resolved2.path;
     configKind = resolved2.kind;
     session = context.sessionName;
-  } catch (error) {
-    if (error instanceof ConfigError) {
-      outputError(error.message, error.code ?? "READ_ERROR");
+  } catch (error2) {
+    if (error2 instanceof ConfigError) {
+      outputError(error2.message, error2.code ?? "READ_ERROR");
       return;
     }
-    outputError(`Cannot read workspace config: ${error.message}`, "READ_ERROR");
+    outputError(`Cannot read workspace config: ${error2.message}`, "READ_ERROR");
     return;
   }
-  const state = getSessionState(session);
-  const panes = state.running ? listPanes(session) : [];
+  const { running: running2, error } = askSessionPresence(session);
+  if (error) process.exitCode = 1;
+  const panes = running2 ? listPanes(session) : [];
   const data = buildInspection(dir, {
     config: config2,
     configPath,
     configKind,
     ideConfigPath: configKind === "legacy" ? configPath : null,
     session,
-    running: state.running,
+    running: running2,
+    reason: error?.message,
     panes
   });
   if (json3) {
@@ -124656,7 +124737,8 @@ async function inspect(targetDir, { json: json3 } = {}) {
   console.log(`Kind:      ${data.configKind}`);
   console.log(`Valid:     ${data.valid ? "yes" : "no"}`);
   console.log(`Session:   ${data.session}`);
-  console.log(`Running:   ${data.tmux.running ? "yes" : "no"}`);
+  console.log(`Running:   ${running2 === null ? "unknown" : running2 ? "yes" : "no"}`);
+  if (error) console.log(`Reason:    ${error.message}`);
   console.log(`Rows:      ${data.summary.rows}`);
   console.log(`Panes:     ${data.summary.panes}`);
   console.log(`Team:      ${data.team ? data.team.name : "disabled"}`);
@@ -124667,8 +124749,8 @@ async function inspect(targetDir, { json: json3 } = {}) {
   }
   if (!data.valid) {
     console.log("\nValidation Errors:");
-    for (const error of data.errors) {
-      console.log(`  - ${error}`);
+    for (const error2 of data.errors) {
+      console.log(`  - ${error2}`);
     }
   }
   console.log("\nResolved Layout:");
@@ -124699,6 +124781,7 @@ var init_inspect2 = __esm({
     init_output();
     init_errors2();
     init_src();
+    init_tmux_session_start();
     init_config_context();
   }
 });
@@ -128708,6 +128791,8 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   }
 }
 var isTooOldTmux = (error) => error instanceof TmuxError && error.code === "TMUX_TOO_OLD";
+var nobodyKnows = (error) => error instanceof TmuxError && ["TMUX_TIMEOUT", "TMUX_UNAVAILABLE"].includes(error.code);
+var limited2 = (work) => withTmuxLimit(1e4, work);
 function launchHostedApp(scriptPath, appArgs) {
   const launch2 = resolveTuiLaunch({
     surface: "app",
@@ -128993,18 +129078,18 @@ try {
         else await launchTeamCockpit();
         break;
       }
-      await (await Promise.resolve().then(() => (init_launch(), launch_exports))).launch(startTargetDir, {
-        json: json2,
-        attach: canAttach()
-      });
+      const { launch: launch2 } = await Promise.resolve().then(() => (init_launch(), launch_exports));
+      await limited2(() => launch2(startTargetDir, { json: json2, attach: canAttach() }));
       break;
     }
     case "init":
       await (await Promise.resolve().then(() => (init_init(), init_exports))).init({ template: values.template, json: json2 });
       break;
-    case "stop":
-      await (await Promise.resolve().then(() => (init_stop(), stop_exports))).stop(positionals[1], { json: json2 });
+    case "stop": {
+      const { stop: stop3 } = await Promise.resolve().then(() => (init_stop(), stop_exports));
+      await limited2(() => stop3(positionals[1], { json: json2 }));
       break;
+    }
     case "open": {
       const allowed = /* @__PURE__ */ new Set(["json", "verbose", "session", "pane", "split", "size", "window"]);
       const unsupported = Object.keys(values).find((key2) => !allowed.has(key2));
@@ -129111,12 +129196,11 @@ try {
       );
       break;
     }
-    case "restart":
-      await (await Promise.resolve().then(() => (init_restart(), restart_exports))).restart(positionals[1], {
-        json: json2,
-        attach: canAttach()
-      });
+    case "restart": {
+      const { restart: restart2 } = await Promise.resolve().then(() => (init_restart(), restart_exports));
+      await limited2(() => restart2(positionals[1], { json: json2, attach: canAttach() }));
       break;
+    }
     case "restore":
       await (await Promise.resolve().then(() => (init_restore(), restore_exports))).restore({
         json: json2,
@@ -129209,12 +129293,16 @@ try {
 `);
       break;
     }
-    case "status":
-      await (await Promise.resolve().then(() => (init_status(), status_exports))).status(positionals[1], { json: json2 });
+    case "status": {
+      const { status: status2 } = await Promise.resolve().then(() => (init_status(), status_exports));
+      await limited2(() => status2(positionals[1], { json: json2 }));
       break;
-    case "inspect":
-      await (await Promise.resolve().then(() => (init_inspect2(), inspect_exports))).inspect(positionals[1], { json: json2 });
+    }
+    case "inspect": {
+      const { inspect: inspect2 } = await Promise.resolve().then(() => (init_inspect2(), inspect_exports));
+      await limited2(() => inspect2(positionals[1], { json: json2 }));
       break;
+    }
     case "validate":
       await (await Promise.resolve().then(() => (init_validate(), validate_exports))).validate(positionals[1], { json: json2 });
       break;
@@ -129593,7 +129681,7 @@ try {
           break;
         }
         for (const name of targets) {
-          adoptSession2(name);
+          limited2(() => adoptSession2(name));
           console.log(`adopted ${name}`);
         }
         break;
@@ -129603,7 +129691,9 @@ try {
         console.error("Usage: tmux-ide adopt <session> | tmux-ide adopt --all");
         process.exit(1);
       }
-      adoptSession2(target2);
+      const { sessionRunsOrStop: sessionRunsOrStop2 } = await Promise.resolve().then(() => (init_tmux_session_start(), tmux_session_start_exports));
+      sessionRunsOrStop2(target2);
+      limited2(() => adoptSession2(target2));
       console.log(`adopted ${target2} \u2014 chrome row active (unadopt to remove)`);
       break;
     }
@@ -129950,6 +130040,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
           resolveSidebarConfig: resolveSidebarConfig2,
           DEFAULT_SIDEBAR_WIDTH: DEFAULT_SIDEBAR_WIDTH2
         } = await Promise.resolve().then(() => (init_sidebar(), sidebar_exports));
+        const { sessionRunsOrStop: sessionRunsOrStop2 } = await Promise.resolve().then(() => (init_tmux_session_start(), tmux_session_start_exports));
         let session = typeof values.session === "string" ? values.session.trim() : "";
         if (!session || session.includes("#{")) {
           try {
@@ -129958,20 +130049,23 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
             ).trim();
           } catch (error) {
             if (isTooOldTmux(error)) throw error;
+            sessionRunsOrStop2(session);
             session = "";
           }
         }
         if (!session) break;
-        const existing = findSidebarPane2(session);
+        if (!sessionRunsOrStop2(session)) break;
+        const existing = limited2(() => findSidebarPane2(session));
         if (existing) {
-          closeSidebarPane2(existing);
+          limited2(() => closeSidebarPane2(existing));
           break;
         }
         const { getSessionCwd: getSessionCwd3 } = await Promise.resolve().then(() => (init_src(), src_exports));
         let dir = process.cwd();
         try {
-          dir = getSessionCwd3(session) ?? dir;
-        } catch {
+          dir = limited2(() => getSessionCwd3(session)) ?? dir;
+        } catch (error) {
+          if (nobodyKnows(error)) throw error;
         }
         let width = DEFAULT_SIDEBAR_WIDTH2;
         let theme = null;
@@ -129983,9 +130077,9 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
           if (sb.enabled) width = sb.width;
         } catch {
         }
-        openSidebarPane2(session, dir, width, theme);
+        limited2(() => openSidebarPane2(session, dir, width, theme));
       } catch (error) {
-        if (isTooOldTmux(error)) throw error;
+        if (isTooOldTmux(error) || nobodyKnows(error)) throw error;
       }
       break;
     }
@@ -130022,17 +130116,15 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         for (const [key2, value] of Object.entries(env))
           if (value !== void 0) process.env[key2] = value;
       }
-      const { createDetachedSession: createDetachedSession2 } = await Promise.resolve().then(() => (init_tmux_session_start(), tmux_session_start_exports));
-      const { getSessionCwd: getSessionCwd3, hasSession: hasSession2, killSession: killSession2 } = await Promise.resolve().then(() => (init_src(), src_exports));
+      const { createDetachedSession: createDetachedSession2, sessionRunsOrStop: sessionRunsOrStop2 } = await Promise.resolve().then(() => (init_tmux_session_start(), tmux_session_start_exports));
+      const { getSessionCwd: getSessionCwd3, killSession: killSession2 } = await Promise.resolve().then(() => (init_src(), src_exports));
       let repoDir = process.cwd();
       const sessionArg = typeof values.session === "string" ? values.session.trim() : "";
       let sessionCwd = null;
       if (sessionArg && !sessionArg.includes("#{")) {
-        try {
-          sessionCwd = getSessionCwd3(sessionArg);
-          if (sessionCwd) repoDir = sessionCwd;
-        } catch {
-        }
+        sessionRunsOrStop2(sessionArg);
+        sessionCwd = limited2(() => getSessionCwd3(sessionArg));
+        if (sessionCwd) repoDir = sessionCwd;
       }
       if (values["require-session"] && !sessionCwd) {
         throw new IdeError(`No tmux session ${sessionArg ? `"${sessionArg}"` : "given"}.`, {
@@ -130046,11 +130138,12 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
       async function openWorktreeSession(wtPath, name) {
         const worktreeContext = await (await Promise.resolve().then(() => (init_config_context(), config_context_exports))).resolveProjectConfigContext(wtPath);
         if (worktreeContext.configKind !== "none" && values.plain !== true) {
-          await (await Promise.resolve().then(() => (init_launch(), launch_exports))).launch(wtPath, { attach: false, sessionName: name });
+          const { launch: launch2 } = await Promise.resolve().then(() => (init_launch(), launch_exports));
+          await limited2(() => launch2(wtPath, { attach: false, sessionName: name }));
         } else {
-          if (!hasSession2(name)) createDetachedSession2(name, wtPath);
+          if (!sessionRunsOrStop2(name)) createDetachedSession2(name, wtPath);
           const { adoptSession: adoptSession2 } = await Promise.resolve().then(() => (init_statusline(), statusline_exports));
-          adoptSession2(name);
+          limited2(() => adoptSession2(name));
         }
       }
       if (sub === "create") {
@@ -130121,7 +130214,7 @@ ${next}`, code2, { cause, exitCode });
           );
         }
         const sessionName = worktreeSessionName2(projectName, branch);
-        const already = hasSession2(sessionName);
+        const already = sessionRunsOrStop2(sessionName);
         if (!already) await openWorktreeSession(entry.path, sessionName);
         if (json2) {
           console.log(
@@ -130148,9 +130241,10 @@ ${next}`, code2, { cause, exitCode });
             exitCode: 1
           });
         }
-        removeWorktree2(repoDir, entry.path, { force: values.force === true });
         const sessionName = worktreeSessionName2(projectName, branch);
-        const killed = hasSession2(sessionName) ? killSession2(sessionName).stopped : false;
+        const running2 = sessionRunsOrStop2(sessionName);
+        removeWorktree2(repoDir, entry.path, { force: values.force === true });
+        const killed = running2 && limited2(() => killSession2(sessionName)).stopped;
         if (json2) {
           console.log(
             JSON.stringify({ branch, path: entry.path, sessionKilled: killed, removed: true })
