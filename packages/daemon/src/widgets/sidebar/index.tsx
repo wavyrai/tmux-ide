@@ -405,7 +405,7 @@ render(() => {
             fallback={
               <box paddingLeft={1}>
                 <text fg={toRGBA(theme.fgMuted)}>
-                  {filterMode() ? "no match" : silence() ? "sessions unknown" : "no sessions"}
+                  {filterMode() ? "no match" : silence() || "no sessions"}
                 </text>
               </box>
             }
@@ -529,7 +529,7 @@ render(() => {
         </box>
 
         {/* transient status line */}
-        <Show when={message().length > 0}>
+        <Show when={message() && (message() !== silence() || visibleProjects().length > 0)}>
           <box paddingLeft={1} paddingRight={1}>
             <text fg={toRGBA(theme.fgMuted)}>{trunc(message(), dimensions().width - 2)}</text>
           </box>
