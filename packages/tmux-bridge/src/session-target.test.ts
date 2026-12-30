@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { exactName, exactTarget, exactTargetAsync } from "./session-target.ts";
+import { exactId, exactName, exactTarget, exactTargetAsync } from "./session-target.ts";
 
 const LISTING = "$0 a\n$3 a:b\n$7 $x\n$8 two words\n";
 const run = (calls: string[][]) => (args: string[]) => {
@@ -35,4 +35,10 @@ describe("a session's exact target", () => {
       });
     }
   });
+});
+
+it("says a session by its id, and nothing else as one", () => {
+  expect(exactId("$42")).toBe("$42:");
+  for (const id of ["", "42", "$", "$4x", "=work:", "$1:0"])
+    expect(() => exactId(id)).toThrow("No tmux session");
 });

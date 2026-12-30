@@ -294,6 +294,81 @@ fn live_new_sessions_get_their_names_and_can_be_renamed() {
     second_owner.shutdown().unwrap();
     owner.shutdown().unwrap();
 }
+/// #1256: tmux stops right after it made the session, so the daemon answers
+/// with an error. The app makes no second one: not in the home folder by
+/// itself, and not by "Try again", before or after tmux goes on. Also with a
+/// released daemon (`SMOKE_CLI`).
+#[test]
+#[ignore = "requires an owned scratch daemon and tmux server"]
+fn live_an_error_after_the_session_was_made_leads_to_no_second_one() {
+    /// tmux goes on when the test ends, also when it fails.
+    struct Frozen(String);
+    impl Drop for Frozen {
+        fn drop(&mut self) {
+            signal("-CONT", &self.0);
+        }
+    }
+    fn signal(which: &str, pid: &str) {
+        let done = std::process::Command::new("/bin/kill")
+            .args([which, pid])
+            .status();
+        assert!(done.unwrap().success());
+    }
+    let record = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap());
+    let pid = tmux(&["display-message", "-p", "#{pid}"]).trim().to_owned();
+    assert!(pid.parse::<u32>().unwrap() > 1);
+    let (bridge, owner) = start(record, Default::default()).unwrap();
+    let window = Window(bridge);
+    // In a project, so that the request has a folder.
+    let home = window.home(1);
+    let project = &home.fleet.as_ref().unwrap().groups[0].sessions[0];
+    window.send(Command::FleetSession {
+        request: 2,
+        selection: project.selection.clone().unwrap(),
+    });
+    let open = window.until("project", |s| {
+        s.request == 2 && s.frame.is_some() && s.input_ready && s.fleet.is_some()
+    });
+    let before = sessions();
+    let stop = format!("run-shell '/bin/kill -STOP {pid}'");
+    tmux(&["set-hook", "-g", "after-new-session", &stop]);
+    let frozen = Frozen(pid.clone());
+    window.click(3, &token(&open));
+    let failed = |state: &State| {
+        (state.create_session.as_ref()).is_some_and(|c| c.phase == CreatePhase::Failed)
+    };
+    let state = window.until("the error", |s| s.request == 3 && failed(s));
+    let why = state.create_session.unwrap().error.unwrap();
+    eprintln!("tmux stopped: {why}");
+    assert!(
+        why.contains("created") && !why.starts_with("Couldn't"),
+        "{why}"
+    );
+    window.send(Command::CreateSession {
+        request: 4,
+        from: NewSessionFrom::Again,
+    });
+    let state = window.until("the second error", |s| s.request == 4 && failed(s));
+    eprintln!(
+        "still stopped: {}",
+        state.create_session.unwrap().error.unwrap()
+    );
+    drop(frozen);
+    tmux(&["set-hook", "-gu", "after-new-session"]);
+    assert_eq!(sessions(), before + 1);
+    window.send(Command::CreateSession {
+        request: 5,
+        from: NewSessionFrom::Again,
+    });
+    // It opens the session, or the list has it by now and nothing is asked.
+    window.until("the session", |s| {
+        let listed = (s.fleet.as_ref()).is_some_and(|f| f.groups[0].sessions.len() == before + 1);
+        s.request == 5 && ((s.frame.is_some() && s.input_ready) || (listed && !failed(s)))
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(sessions(), before + 1);
+    owner.shutdown().unwrap();
+}
 /// Every name the field takes is in tmux as typed and opens again after Home;
 /// a session with any other name says so and Home goes on. And a folder with
 /// a name in another script is still the folder.

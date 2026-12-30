@@ -14,6 +14,18 @@ use herdr_client::tmux_daemon::{CreatedSession, EditorTarget, Error as DaemonErr
 const TRIES: usize = 5;
 const NO_SERVER: &str = "Couldn't create a session: tmux on this machine doesn't answer.";
 const MAYBE_MADE: &str = "tmux-ide's service restarted. The session may have been created.";
+/// The service answered, but not whether there is a session. Not that a second
+/// one can't come: services up to 2.9.38 can still make one after a restart
+/// and another name.
+pub(super) fn not_said(machine: Option<&str>) -> String {
+    let there = machine.map_or(String::new(), |machine| format!(" on {machine}"));
+    format!(
+        "It isn't clear whether the session was created{there}. Look for it in the list, or try again."
+    )
+}
+/// "Try again" waits for the server that was asked.
+const NOT_BACK: &str =
+    "The tmux server that was asked doesn't answer. The session may have been created.";
 const NOT_FOUND: &str = "The new session isn't in the list yet.";
 
 /// What a click asked for.
@@ -87,14 +99,6 @@ struct Before {
     /// with the session it made, if it did.
     maybe_made: bool,
 }
-impl Before {
-    /// It made nothing, so a session with its name is another's.
-    fn not_made(mut self) -> Self {
-        self.plan.operation_id = uuid::Uuid::new_v4();
-        self.maybe_made = false;
-        self
-    }
-}
 struct Failed {
     /// None when there was no server to start it on.
     start: Option<Start>,
@@ -152,16 +156,20 @@ impl Local {
             },
         };
         match start {
+            Some(start) if !self.can_ask(&start, before.as_ref()) => {
+                self.no_server(request, Some(start), before, NOT_BACK)
+            }
             Some(start) if self.foreground && self.background_fleet.allows_current() => {
                 self.start_session(request, start, before)
             }
-            start => self.no_server(request, start, before),
+            start => self.no_server(request, start, before, NO_SERVER),
         }
     }
     /// The generation is the service's, not tmux's: one that restarted may
     /// have made the session before it ended, and tmux still has it then. So
     /// a request without an answer goes to the new one as it is, and gives
-    /// that session or makes it. On another server it is over.
+    /// that session or makes it. Another server knows nothing of it, so it
+    /// waits for its own ([`Self::can_ask`]).
     fn once_more(
         &self,
         start: Option<Start>,
@@ -179,8 +187,26 @@ impl Local {
                 start.scope = scope;
                 (Some(start), before)
             }
-            None => (self.any_server(), before.map(Before::not_made)),
+            None if before.as_ref().is_some_and(|before| before.maybe_made) => {
+                (Some(start), before)
+            }
+            None => (self.any_server(), before),
         }
+    }
+    /// A request that may have made its session goes only to the server it
+    /// went to, and only as it was: not by way of another machine's catalog,
+    /// which starts a new one.
+    fn can_ask(&self, start: &Start, before: Option<&Before>) -> bool {
+        before.is_none_or(|before| !before.maybe_made)
+            || (self.listed()
+                && start.machine == self.machine_id
+                && self.online(&start.scope.server_id).is_some())
+    }
+    /// The catalog of Home's machine is in.
+    fn listed(&self) -> bool {
+        self.catalog_identity.is_some()
+            && (self.state.surface == Surface::Workspace
+                || self.state.home_phase == HomePhase::Live)
     }
     fn any_server(&self) -> Option<Start> {
         let group = self.state.fleet.as_ref()?.groups.first()?;
@@ -200,6 +226,7 @@ impl Local {
         request: u64,
         start: Option<Start>,
         before: Option<Before>,
+        why: &str,
     ) -> Result<(), Error> {
         if self.state.surface == Surface::Workspace {
             self.home(request)?;
@@ -208,7 +235,7 @@ impl Local {
         self.sessions.start.failed = Some(Failed {
             start,
             before,
-            why: NO_SERVER.into(),
+            why: why.into(),
             on: self.machine_id.clone(),
         });
         self.creation_status();
@@ -265,14 +292,12 @@ impl Local {
         before: Option<Before>,
     ) -> Result<(), Error> {
         let workspace = self.state.surface == Surface::Workspace;
-        let listed = self.catalog_identity.is_some()
-            && (workspace || self.state.home_phase == HomePhase::Live);
-        if start.machine != self.machine_id || !listed {
+        if start.machine != self.machine_id || !self.listed() {
             // Its catalog comes first, and starts the session.
             let (machine, scope) = (start.machine.clone(), start.scope.clone());
             self.start_after_catalog(request, machine, scope)?;
             if self.state.request != request {
-                return self.no_server(request, Some(start), before);
+                return self.no_server(request, Some(start), before, NO_SERVER);
             }
             return Ok(());
         }
@@ -409,34 +434,29 @@ impl Local {
             Err(stage) => *stage,
         };
         // A second try that fails says nothing about the first.
-        let (start, before, again) = match stage {
-            Stage::PlanSession(start) => (start, None, false),
+        let (start, before) = match stage {
+            Stage::PlanSession(start) => (start, None),
             Stage::Create { start, plan, again } => {
                 let maybe_made = again || matches!(error, DaemonError::ActionUncertain { .. });
-                (start, Some(Before { plan, maybe_made }), again)
+                (start, Some(Before { plan, maybe_made }))
             }
             _ => return Ok(()),
         };
         const FAILED: &str = "Couldn't create the session.";
+        let far = (self.machine_id != "local").then_some(self.machine_label.as_str());
+        let not_said = not_said(far);
         let (before, why, then) = match error {
             DaemonError::ActionUncertain { source, .. } => match *source {
-                // The service that answers isn't the one that was asked, and
-                // took nothing. An earlier request may still have made one.
-                DaemonError::RequestStatus(404 | 409) if !again => (
-                    before.map(Before::not_made),
-                    "tmux-ide's service restarted, and no session was created.",
-                    Then::Read,
-                ),
+                // A daemon also says this when its server changed after it
+                // had made the session.
                 DaemonError::ServerChanged | DaemonError::RequestStatus(404 | 409) => {
                     (before, MAYBE_MADE, Then::Read)
                 }
-                DaemonError::RequestStatus(_) => (before, FAILED, Then::Read),
-                // It answered as if there is one, but this app can't read which.
-                DaemonError::ResourceFormat => (
-                    before,
-                    "tmux-ide's service did not say whether the session was created.",
-                    Then::Read,
-                ),
+                // An error can follow a session that was made (#1256). An
+                // answer that can't be read says there is one, but not which.
+                DaemonError::RequestStatus(_)
+                | DaemonError::FolderUnavailable
+                | DaemonError::ResourceFormat => (before, &*not_said, Then::Read),
                 source => (
                     before,
                     "The connection dropped. The session may have been created.",
@@ -451,12 +471,12 @@ impl Local {
         };
         self.session_not_started(start, before, why.into(), then)
     }
-    /// The daemon answered that it won't, and made nothing: on another machine
-    /// the folder may be gone, which its answer doesn't say. The home folder
-    /// is there in any case.
+    /// The daemon said that it can't use the folder, and that this request made
+    /// nothing. The home folder is there in any case. No other error says
+    /// either (#1256).
     fn folder_refused(&self, stage: Stage, error: &DaemonError) -> Result<Start, Box<Stage>> {
         let refused = matches!(error, DaemonError::ActionUncertain { source, .. }
-            if matches!(**source, DaemonError::RequestStatus(status) if status != 404 && status != 409));
+            if matches!(**source, DaemonError::FolderUnavailable));
         match stage {
             Stage::Create {
                 start,

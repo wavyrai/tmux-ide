@@ -382,8 +382,8 @@ fn a_folder_that_is_gone_is_not_used() {
         }
     }
 }
-/// Another machine's folder can't be looked at. Its daemon refuses the
-/// request, and the session starts in the home folder, which it says.
+/// Another machine's folder can't be looked at. Its daemon says that it can't
+/// be used, and the session starts in the home folder, which it says.
 #[test]
 fn a_folder_that_the_daemon_refuses_gives_way_to_the_home_folder() {
     for again in [false, true] {
@@ -400,7 +400,7 @@ fn a_folder_that_the_daemon_refuses_gives_way_to_the_home_folder() {
             plan: refused,
             again,
         });
-        fails_at(&mut local, lost(DaemonError::RequestStatus(500)));
+        fails_at(&mut local, lost(DaemonError::FolderUnavailable));
         assert!(planning(&local).beside.is_none());
         assert_eq!(local.sessions.start.notice(), None);
         planned(&mut local, "calm-falcon");
@@ -418,26 +418,103 @@ fn a_folder_that_the_daemon_refuses_gives_way_to_the_home_folder() {
         assert_eq!(local.sessions.start.notice(), None);
     }
 }
-/// A service that is another one by now says nothing about the folder.
+/// #1256: no other error says that nothing was made, and a daemon up to 2.9.38
+/// answers a folder that is gone as it does a tmux that doesn't answer. So no
+/// session starts in the home folder, and "Try again" sends the same request.
 #[test]
-fn a_new_service_does_not_make_the_folder_a_gone_one() {
-    for status in [404, 409] {
+fn any_other_error_keeps_the_same_request_in_the_same_folder() {
+    let statuses = [400, 404, 409, 422, 429, 500, 503].map(DaemonError::RequestStatus);
+    let others = [DaemonError::OwnerExited, DaemonError::ResourceFormat];
+    for error in statuses.into_iter().chain(others) {
+        let says = format!("{error}");
         let (mut local, _events) = home();
         click_server(&mut local);
-        let start = planning(&local).clone();
-        let folder = SessionPlan {
+        let mut start = planning(&local).clone();
+        start.beside = None;
+        // Gone here too, which says nothing about the first try.
+        let first = SessionPlan {
             cwd: Some("/srv/old-web".into()),
             ..plan("old-web")
         };
         local.stage = Some(Stage::Create {
             start,
-            plan: folder,
+            plan: first.clone(),
             again: false,
         });
-        fails(&mut local, lost(DaemonError::RequestStatus(status)));
-        assert!(local.stage.is_none());
-        assert!(why(&local).ends_with("no session was created."));
+        let mut error = Some(error);
+        for _ in 0..2 {
+            let error = error.take().unwrap_or(DaemonError::RequestStatus(503));
+            fails(&mut local, lost(error));
+            assert!(phase(&local) == CreatePhase::Failed, "{says}");
+            assert!(why(&local).contains("created"), "{says}: {}", why(&local));
+            assert!(!why(&local).contains("no session"), "{says}");
+            assert_ne!(why(&local), "Couldn't create the session.", "{says}");
+            lists(&mut local, &scope(), vec![listed("work", 'a')]);
+            click(&mut local, NewSessionFrom::Again);
+            assert_eq!(sends(&local), (&first, true), "{says}");
+        }
     }
+}
+/// #1256: the server of the first try is offline and another one runs. "Try
+/// again" makes nothing there, and goes on once its own server is back.
+#[test]
+fn try_again_waits_for_the_server_of_the_first_try() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    let operation = planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::OwnerExited));
+    let other = ServerScope {
+        server_id: format!("tmux-server.{}", "b".repeat(32)),
+        ..scope()
+    };
+    lists(&mut local, &other, vec![listed("other", 'b')]);
+    for _ in 0..2 {
+        click(&mut local, NewSessionFrom::Again);
+        assert!(local.stage.is_none(), "something is sent");
+        assert!(phase(&local) == CreatePhase::Failed);
+        assert_eq!(why(&local), NOT_BACK);
+    }
+    lists(&mut local, &restarted(), vec![]);
+    click(&mut local, NewSessionFrom::Again);
+    assert_eq!(sends(&local).0.operation_id, operation);
+    assert!(
+        matches!(&local.stage, Some(Stage::Create { start, .. }) if start.scope == restarted())
+    );
+}
+/// Without its list, or on another machine, the request would go by way of a
+/// catalog, which starts a new one.
+#[test]
+fn try_again_never_becomes_a_new_request_by_way_of_a_catalog() {
+    let unlisted = |local: &mut Local| local.catalog_identity = None;
+    let elsewhere = |local: &mut Local| local.machine_id = "build".into();
+    for change in [&unlisted as &dyn Fn(&mut Local), &elsewhere] {
+        let (mut local, _events) = home();
+        click_server(&mut local);
+        let operation = planned(&mut local, "calm-falcon");
+        fails(&mut local, lost(DaemonError::OwnerExited));
+        let (identity, machine) = (local.catalog_identity.clone(), local.machine_id.clone());
+        change(&mut local);
+        click(&mut local, NewSessionFrom::Again);
+        assert!(local.stage.is_none(), "something is sent");
+        (local.catalog_identity, local.machine_id) = (identity, machine);
+        click(&mut local, NewSessionFrom::Again);
+        assert_eq!(sends(&local).0.operation_id, operation);
+    }
+}
+/// A first try that surely made nothing can go to another server.
+#[test]
+fn try_again_takes_another_server_when_nothing_was_sent() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    planned(&mut local, "calm-falcon");
+    fails(&mut local, DaemonError::ServerChanged);
+    let other = ServerScope {
+        server_id: format!("tmux-server.{}", "b".repeat(32)),
+        ..scope()
+    };
+    lists(&mut local, &other, vec![]);
+    click(&mut local, NewSessionFrom::Again);
+    assert!(matches!(&local.stage, Some(Stage::Create { start, .. }) if start.scope == other));
 }
 /// The folder went away after the first try.
 #[test]
@@ -457,24 +534,20 @@ fn try_again_leaves_a_folder_that_is_gone_since() {
     click(&mut local, NewSessionFrom::Again);
     assert_eq!(planning(&local).left.as_ref(), Some(&folder));
 }
-/// The service that was asked is gone and took nothing: the same name goes to
-/// the one that runs now, as a new request.
+/// The service that answers is another one by now, or its server changed while
+/// it made the session: the same request goes to the one that runs now.
 #[test]
-fn a_restarted_server_gets_a_new_request() {
+fn a_restarted_server_gets_the_same_request() {
     let (mut local, _events) = home();
     click_server(&mut local);
     let operation = planned(&mut local, "calm-falcon");
     fails(&mut local, lost(DaemonError::RequestStatus(409)));
-    assert_eq!(
-        why(&local),
-        "tmux-ide's service restarted, and no session was created."
-    );
+    assert_eq!(why(&local), MAYBE_MADE);
     let restarted = restarted();
     lists(&mut local, &restarted, vec![]);
     click(&mut local, NewSessionFrom::Again);
     let (plan, again) = sends(&local);
-    assert_eq!((&*plan.name, again), ("calm-falcon", false));
-    assert_ne!(plan.operation_id, operation);
+    assert_eq!((plan.operation_id, again), (operation, true));
     assert!(matches!(&local.stage, Some(Stage::Create { start, .. }) if start.scope == restarted));
 }
 #[test]
@@ -500,12 +573,26 @@ fn an_answer_that_does_not_read_is_no_failure_to_create() {
     fails(&mut local, lost(DaemonError::ResourceFormat));
     assert_eq!(
         why(&local),
-        "tmux-ide's service did not say whether the session was created."
+        "It isn't clear whether the session was created. Look for it in the list, or try again."
     );
     lists(&mut local, &scope(), vec![]);
     click(&mut local, NewSessionFrom::Again);
     let (plan, again) = sends(&local);
     assert_eq!((plan.operation_id, again), (operation, true));
+}
+#[test]
+fn on_another_machine_an_unclear_answer_names_it() {
+    let (mut local, _events) = home();
+    local.machine_id = "build".into();
+    local.machine_label = "Build".into();
+    lists(&mut local, &scope(), vec![]);
+    local.start_on_catalog(scope()).unwrap();
+    planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::RequestStatus(503)));
+    assert_eq!(
+        why(&local),
+        "It isn't clear whether the session was created on Build. Look for it in the list, or try again."
+    );
 }
 /// A failure belongs to a click: asking for the list ends it.
 #[test]

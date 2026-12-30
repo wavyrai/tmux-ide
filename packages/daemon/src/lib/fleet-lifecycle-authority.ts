@@ -1,4 +1,4 @@
-import { exactName, exactTarget, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { exactId, exactTarget, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
@@ -38,18 +38,24 @@ import { TmuxNotAnsweringError } from "./session-creation-server.ts";
 import { serverNotRunning } from "./tmux-server-presence.ts";
 import {
   prepareTmuxTruecolorEnvironment,
+  tmuxTruecolorEnvironmentCommands,
   TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
   TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND,
   truecolorShellCommand,
 } from "./tmux-terminal-color.ts";
 
 const MAX_REPLAY_OPERATIONS = 128;
+const FOLDER_CODE_LENGTH = 20;
 /**
- * On a session made here: the request that asked for it, and its workspace.
- * tmux keeps it when this daemon restarts and when a person renames the
- * session, so the same request never makes a second one (#1245).
+ * In the environment of a session made here: the request that asked for it, and
+ * its workspace. tmux sets it as it makes the session, so no hook and no lost
+ * answer leaves one without it. It stays when this daemon restarts and when the
+ * session gets another name, so the same request never makes a second one
+ * (#1245, #1256).
  */
-const CREATED_BY_OPTION = "@tmux_ide_session_create_operation";
+const CREATED_BY = "TMUX_IDE_SESSION_REQUEST";
+/** What the system says of a folder that is gone, closed off or no folder. */
+const FOLDER_FAULTS = ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "ENAMETOOLONG"];
 const IDENTITY_FORMAT = "#{pid}\t#{session_id}\t#{session_created}";
 type Run = (args: readonly string[]) => string;
 const sleep = (milliseconds: number) =>
@@ -74,7 +80,7 @@ export class FleetLifecycleAuthority {
   readonly #daemonInstanceId: string;
   readonly #productVersion: string;
   readonly #startedAt: string;
-  readonly #registry: Pick<WorkspaceRegistry, "list" | "add" | "renameSession">;
+  readonly #registry: Pick<WorkspaceRegistry, "list" | "add" | "renameSession" | "persist">;
   readonly #runTmux: (args: readonly string[]) => string;
   readonly #sessionServer: () => Promise<(args: readonly string[]) => string>;
   readonly #ensureChromeUpdater: boolean;
@@ -86,7 +92,7 @@ export class FleetLifecycleAuthority {
     daemonInstanceId: string;
     productVersion: string;
     startedAt: string;
-    registry: Pick<WorkspaceRegistry, "list" | "add" | "renameSession">;
+    registry: Pick<WorkspaceRegistry, "list" | "add" | "renameSession" | "persist">;
     runTmux: (args: readonly string[]) => string;
     /** The server a new session goes to; by default the one of `runTmux`. */
     sessionServer?: () => Promise<(args: readonly string[]) => string>;
@@ -121,8 +127,15 @@ export class FleetLifecycleAuthority {
     const fingerprint = JSON.stringify(["create", input]);
     const replay = this.#replay<WorkspaceSessionCreateResult>(operationId, fingerprint);
     if (replay) return { ...replay, outcome: "replayed" };
-    const cwd = await this.#canonicalDir(input.cwd ?? process.cwd());
-    const identity = this.#sessionIdentity(input.displayName, cwd);
+    const asked = input.cwd ?? process.cwd();
+    const cwd = await this.#canonicalDir(asked).catch((error: { code?: string }) => {
+      const unusable =
+        FOLDER_FAULTS.includes(error.code ?? "") ||
+        (error.code === "invalid_path" && isAbsolute(asked));
+      if (input.cwd === undefined || !unusable) throw error;
+      return null;
+    });
+    const identity = this.#sessionIdentity(input.displayName, cwd ?? asked);
     const existing = this.#registry
       .list()
       .find(
@@ -150,21 +163,31 @@ export class FleetLifecycleAuthority {
     const createdBy = `${operationId}/${identity.workspaceName}`;
     const made = await onServer((run) => this.#findCreated(run, operationId));
     if (made) {
-      if (made.createdBy !== createdBy)
+      // The code at the end comes from the folder's real path, which a folder
+      // that is gone since no longer tells.
+      const same = cwd === null ? createdBy.slice(0, -FOLDER_CODE_LENGTH) : createdBy;
+      if (!made.createdBy.startsWith(same))
         throw new FleetLifecycleAuthorityError("operation_conflict", "Operation id was reused.");
-      this.#markCreated(run, made.sessionName);
+      this.#markCreated(run, exactId(made.id));
       const result: WorkspaceSessionCreateResult = {
         operationId,
         daemonInstanceId: this.#daemonInstanceId,
         outcome: "replayed",
         ...(input.includeLiveSessionId ? { liveSessionId: made.liveSessionId } : {}),
         fleetSessionId: fleetSessionIdForName(made.sessionName),
-        workspaceName: this.#registerCreated(identity.workspaceName, made.sessionName, cwd),
+        workspaceName: this.#registerCreated(
+          made.createdBy.slice(operationId.length + 1),
+          made.sessionName,
+          cwd ?? asked,
+        ),
         displayName: input.displayName,
       };
       this.#remember(operationId, fingerprint, result);
       return result;
     }
+    // Only now: this answer says that the request made no session (#1256).
+    if (cwd === null)
+      throw new FleetLifecycleAuthorityError("folder_unavailable", "The folder can't be used.");
     if (existing) {
       let existingCwd: string;
       try {
@@ -197,8 +220,10 @@ export class FleetLifecycleAuthority {
         // Durable intent outlived tmux. Recreate the same canonical route below.
       }
     }
-    let created = false;
+    let sessionId: string | undefined;
     let liveSessionId: string | undefined;
+    let sessionName: string;
+    let workspaceName: string;
     try {
       const newSession = [
         "new-session",
@@ -207,6 +232,8 @@ export class FleetLifecycleAuthority {
         "-F",
         IDENTITY_FORMAT,
         ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
+        "-e",
+        `${CREATED_BY}=${createdBy}`,
         "-s",
         identity.sessionName,
         "-n",
@@ -214,23 +241,19 @@ export class FleetLifecycleAuthority {
         "-c",
         cwd,
         TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND,
-        // In the same command, so there is never a session without it.
-        ";",
-        "set-option",
-        "-t",
-        exactName(identity.sessionName),
-        CREATED_BY_OPTION,
-        createdBy,
       ];
-      const createdId = await onServer((run) => run(newSession));
-      liveSessionId = liveSessionIdOf(createdId.trim().split("\t"));
-      created = true;
-      this.#markCreated(run, identity.sessionName);
-      if (!existing) this.#registerCreated(identity.workspaceName, identity.sessionName, cwd);
+      const createdId = (await onServer((run) => run(newSession))).trim().split("\t");
+      liveSessionId = liveSessionIdOf(createdId);
+      sessionId = createdId[1] ?? "";
+      this.#markCreated(run, exactId(sessionId));
+      // A person's hook can have given it another name by now.
+      const named = ["-u", "display-message", "-p", "-t", exactId(sessionId), "#{session_name}"];
+      sessionName = run(named).replace(/\n$/u, "");
+      workspaceName = this.#registerCreated(identity.workspaceName, sessionName, cwd);
     } catch (error) {
-      if (created)
+      if (sessionId)
         try {
-          run(["kill-session", "-t", this.#target(identity.sessionName, run)]);
+          run(["kill-session", "-t", exactId(sessionId)]);
         } catch {
           /* best effort rollback */
         }
@@ -241,8 +264,8 @@ export class FleetLifecycleAuthority {
       daemonInstanceId: this.#daemonInstanceId,
       outcome: "created",
       ...(input.includeLiveSessionId && liveSessionId ? { liveSessionId } : {}),
-      fleetSessionId: fleetSessionIdForName(identity.sessionName),
-      workspaceName: identity.workspaceName,
+      fleetSessionId: fleetSessionIdForName(sessionName),
+      workspaceName,
       displayName: input.displayName,
     };
     this.#remember(operationId, fingerprint, result);
@@ -257,7 +280,7 @@ export class FleetLifecycleAuthority {
         "-u",
         "list-sessions",
         "-F",
-        `${IDENTITY_FORMAT}\t#{${CREATED_BY_OPTION}}\t#{session_name}`,
+        `${IDENTITY_FORMAT}\t#{${CREATED_BY}}\t#{session_name}`,
       ]);
     } catch (error) {
       // Any other failure says nothing about the sessions, and then none is made.
@@ -267,14 +290,17 @@ export class FleetLifecycleAuthority {
     for (const line of listing.split("\n")) {
       const [pid, id, at, createdBy, ...name] = line.split("\t");
       const liveSessionId = liveSessionIdOf([pid, id, at]);
-      if (liveSessionId && createdBy?.startsWith(`${operationId}/`))
-        return { liveSessionId, createdBy, sessionName: name.join("\t") };
+      if (!id || !liveSessionId || !createdBy?.startsWith(`${operationId}/`)) continue;
+      // The list shows tmux's global value for a session without its own. A
+      // tmux that was started inside a session made here has one.
+      const own = run(["-u", "show-environment", "-t", exactId(id)]).split("\n");
+      if (own.includes(`${CREATED_BY}=${createdBy}`))
+        return { id, liveSessionId, createdBy, sessionName: name.join("\t") };
     }
     return null;
   }
-  #markCreated(run: Run, sessionName: string): void {
-    prepareTmuxTruecolorEnvironment(run, sessionName);
-    const target = this.#target(sessionName, run);
+  #markCreated(run: Run, target: ExactTarget): void {
+    for (const args of tmuxTruecolorEnvironmentCommands(target)) run(args);
     run(["set-environment", "-t", target, "TMUX_IDE", "1"]);
     run(adoptMarkArgv(target));
     if (this.#ensureChromeUpdater) run(startUpdaterArgv());
@@ -283,7 +309,8 @@ export class FleetLifecycleAuthority {
   #registerCreated(name: string, sessionName: string, projectDir: string): string {
     const workspaces = this.#registry.list();
     const known = workspaces.find((workspace) => workspace.sessionName === sessionName);
-    if (known) return known.name;
+    // The daemon may only have found it in tmux, and not saved it.
+    if (known) return this.#registry.persist(known.name).name;
     if (workspaces.some((workspace) => workspace.name === name))
       this.#registry.renameSession(name, sessionName);
     else
@@ -666,7 +693,7 @@ export class FleetLifecycleAuthority {
       .update("\0", "utf8")
       .update(cwd, "utf8")
       .digest("hex")
-      .slice(0, 20);
+      .slice(0, FOLDER_CODE_LENGTH);
     const workspaceName = `${slug}-${key}`;
     return { workspaceName, sessionName: workspaceName };
   }

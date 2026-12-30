@@ -183,9 +183,15 @@ the same version, so each side keeps to one rule:
   goes to no log or file. It may only add information. Anything that changes
   what was done needs a new `outcome`, and an unknown `outcome` stays uncertain,
   because an action with an unknown result must never be repeated.
-  A new session carries the id of its request as a tmux option, set in the same
-  command. So the same request finds it after the daemon restarted or a person
-  renamed the session, and makes no second one.
+  A new session carries the id of its request in its tmux environment, which
+  tmux sets as it makes the session. So the same request finds it after a lost
+  answer, a restart of the daemon or another name, and makes no second one. A
+  session that is restored after a crash of tmux no longer has it.
+  One refusal says that the request made no session: status 422 with
+  `folder-unavailable`. After any other error, also a 404 or 409, that isn't
+  known, and the Mac app sends only the same request again, to the same server.
+  Daemons up to 2.9.38 have no such answer: a folder that is gone gives a 503,
+  as does a tmux that doesn't answer.
 - **Exact on both sides** stay what a client sends, tickets, identity, sizes
   and limits, terminal contents, input rights, image data, and in an answer to
   an action the ids, the server and the `outcome`. Each of those places says why

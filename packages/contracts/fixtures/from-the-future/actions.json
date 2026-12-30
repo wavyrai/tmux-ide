@@ -128,6 +128,43 @@
       ]
     },
     {
+      "name": "folder refused",
+      "now": {
+        "error": {
+          "code": "folder-unavailable"
+        }
+      },
+      "readers": ["rust"],
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the reason",
+          "set": {
+            "/error/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "reason",
+          "set": {
+            "/error/code": "from_the_future"
+          },
+          "refusedBy": ["rust"],
+          "because": "only this code says that no session was made; after any other the app sends nothing but the same request"
+        }
+      ]
+    },
+    {
       "name": "session opened",
       "now": {
         "version": 1,

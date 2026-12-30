@@ -40,6 +40,7 @@ import {
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import { createSessionFaviconResolver, type SessionFavicon } from "../lib/session-favicon.ts";
 import { WorkspaceMultiplexerError } from "../lib/workspace-multiplexer-verbs.ts";
+import { FleetLifecycleAuthorityError } from "../lib/fleet-lifecycle-authority.ts";
 import { WorkspacePaneCreationError } from "../lib/workspace-pane-creation.ts";
 import { WorkspacePromotionError } from "../lib/workspace-promotion-inventory.ts";
 import { handRequestOver, requestHasAuthority } from "./owner-authority.ts";
@@ -144,6 +145,9 @@ function failure(c: Context, error: unknown): Response {
     return c.json({ error: { code: error.code } }, 409);
   if (error instanceof z.ZodError || error instanceof SyntaxError || error instanceof TypeError)
     return c.json({ error: { code: "invalid-request" } }, 400);
+  // The one refusal of a new session that says that none was made (#1256).
+  if (error instanceof FleetLifecycleAuthorityError && error.code === "folder_unavailable")
+    return c.json({ error: { code: "folder-unavailable" } }, 422);
   if (error instanceof TooManyPanesError)
     return c.json(
       { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
