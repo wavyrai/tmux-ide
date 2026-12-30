@@ -182,6 +182,11 @@ the same version, so each side keeps to one rule:
 The example messages of a later daemon are in
 `packages/contracts/fixtures/from-the-future`. The Rust and the TypeScript tests
 read the same ones, and a new set of values in the contracts needs one.
+A `messages` entry there also holds the message of today. The daemon's tests
+compare it with what the daemon sends, so a changed message needs a changed
+example, and then the Rust tests show what the app does with it. The examples
+that scripts write for the Rust tests alone are made again by
+`pnpm test:scripts`, which names the script to run when one is old.
 
 A future web client should consume this boundary. It must not introduce a second
 tmux authority or duplicate the OpenTUI runtime inside the website.
