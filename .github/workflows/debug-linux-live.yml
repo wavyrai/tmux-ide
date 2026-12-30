@@ -14,9 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest no answer", ref: 002b20340a3746deaee50c72a2658ced5a70bda6, files: "src/lib/no-answer-commands-live.test.ts" }
-          - { name: "rest silent tmux", ref: 002b20340a3746deaee50c72a2658ced5a70bda6, files: "src/lib/silent-tmux-live.test.ts" }
-          - { name: "rest start, normal config", ref: 002b20340a3746deaee50c72a2658ced5a70bda6, files: "src/lib/tmux-start.test.ts" }
+          - { name: "rest slow tmux 3 times", ref: a1c8414978716f66a6ffb84c28d2d565bdb3bc03, files: "src/lib/__tests__/slow-tmux-live.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
