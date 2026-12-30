@@ -382,12 +382,33 @@ var init_refused_socket = __esm({
 
 // packages/tmux-bridge/src/start.ts
 import { execFileSync as execFileSync3 } from "node:child_process";
+function tooOldMessage({ executable, environment, select }) {
+  let version = "an old tmux";
+  try {
+    version = execFileSync3(executable, ["-V"], {
+      env: environment,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2e3,
+      killSignal: "SIGKILL"
+    }).trim();
+  } catch {
+  }
+  const end2 = [quoted(executable), select[0], quoted(select[1]), "kill-server"].join(" ");
+  return [
+    `${executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
+    "  Upgrade it, or set TMUX_IDE_TMUX_BIN to the full path of a newer tmux.",
+    "  A tmux server that the old version started stays old. End it when you're done with",
+    `  its sessions, because this closes them:   ${end2}`,
+    "Then run this command again."
+  ].join("\n");
+}
 function commandLine(server, args, mayStartServer = false) {
   const line = [...server.select, ...mayStartServer ? [] : ["-N"], ...tmuxArguments(args)];
   logTmuxCommand(line);
   return line;
 }
-function startError(args, limitMs, error) {
+function startError(server, args, limitMs, error) {
   const name = commandName(args);
   const { code: code2, stderr } = error;
   if (code2 === "ENOBUFS")
@@ -402,9 +423,7 @@ function startError(args, limitMs, error) {
     return new TmuxError("The tmux program was not found", "TMUX_NOT_FOUND", { cause: error });
   const said = String(stderr ?? "").trim();
   if (NO_SUCH_OPTION.test(said))
-    return new TmuxError("This tmux is too old: tmux-ide needs tmux 3.7 or newer", "TMUX_ERROR", {
-      cause: error
-    });
+    return new TmuxError(tooOldMessage(server), "TMUX_TOO_OLD", { cause: error });
   if (!said) return new TmuxError(`${name} failed`, "TMUX_ERROR", { cause: error });
   return new TmuxError(`${name} failed: ${said}`, classifyTmuxError(error).code, { cause: error });
 }
@@ -421,7 +440,7 @@ function run(server, args, limitMs, mayStartServer = false) {
       killSignal: "SIGKILL"
     });
   } catch (error) {
-    throw startError(args, limitMs, error);
+    throw startError(server, args, limitMs, error);
   }
 }
 function readTmux(server, args, { limitMs = READ_LIMIT_MS } = {}) {
@@ -450,13 +469,13 @@ function openTmux(server, args, {
   const line = commandLine(server, args);
   const options = {
     env: server.environment,
-    stdio: terminal ? "inherit" : "ignore",
+    stdio: terminal ? "inherit" : ["ignore", "ignore", "pipe"],
     ...limitMs === void 0 ? {} : { timeout: limitMs, killSignal: "SIGKILL" }
   };
   try {
     execFileSync3(server.executable, line, options);
   } catch (error) {
-    const failure4 = startError(args, limitMs ?? 0, error);
+    const failure4 = startError(server, args, limitMs ?? 0, error);
     if (failure4.code === "TMUX_TIMEOUT") return;
     const now = terminal && failure4.code === "TMUX_ERROR" ? ask(server, ["list-sessions"]) : null;
     throw now && "refused" in now ? explained(failure4, probe, now.refused) : failure4;
@@ -128230,6 +128249,12 @@ function showingTmuxErrors(run2) {
     throw new IdeError(message2, { code: code2, exitCode, cause: error });
   }
 }
+function showTooOldTmux(error) {
+  if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD")
+    showingTmuxErrors(() => {
+      throw error;
+    });
+}
 function launchHostedApp(scriptPath, appArgs) {
   const launch2 = resolveTuiLaunch({
     surface: "app",
@@ -128266,7 +128291,12 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   };
   for (let firstTime = true; ; firstTime = false) {
     const host = askTmux(server, hostExistsArgv());
-    if (host.answer === "unknown") throw host.error;
+    if (host.answer === "unknown") {
+      const ours = host.error.code === "TMUX_TOO_OLD" && firstTime ? tmuxServerToStart() : server;
+      if (ours.executable === server.executable) throw host.error;
+      server = ours;
+      continue;
+    }
     if (host.answer === "output") break;
     const mayStartServer = host.answer === "no-server";
     if (mayStartServer) server = tmuxServerToStart();
@@ -129437,7 +129467,8 @@ install failed: ${e.message}`);
           ...buildMenu2(sessions, getAppConfig2().theme, getUpdateStatus2())
         ];
         openTmux(server, args, tmuxCap);
-      } catch {
+      } catch (error) {
+        showTooOldTmux(error);
       }
       break;
     }
@@ -129483,7 +129514,8 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
               ["display-message", "-p", "#{session_name}"],
               { limitMs: 2e3 }
             ).trim();
-          } catch {
+          } catch (error) {
+            if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD") throw error;
             session = "";
           }
         }
@@ -129510,7 +129542,8 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         } catch {
         }
         openSidebarPane2(session, dir, width, theme);
-      } catch {
+      } catch (error) {
+        showTooOldTmux(error);
       }
       break;
     }

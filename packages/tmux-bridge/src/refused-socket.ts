@@ -93,7 +93,8 @@ export function socketHolder(
   return clear && !doubt ? "nobody" : "unclear";
 }
 
-const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
+/** For a line that a person can paste into a shell. */
+export const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
 
 /** What to tell a person, with what to do next. */
 export function refusalMessage(path: string, holder: SocketHolder | "unclear"): string {

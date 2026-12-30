@@ -2,6 +2,7 @@ import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
 import { TmuxError } from "./errors.ts";
 import { tmuxArguments } from "./literal-argument.ts";
 import {
+  quoted,
   refusalMessage,
   socketHolder,
   systemRefusalProbe,
@@ -42,6 +43,30 @@ interface Limit {
 /** What a tmux before 3.2 says to `-N`. */
 const NO_SUCH_OPTION = /option -- '?N\b/u;
 
+/** Which tmux it is, and what to do. It is asked for its version only here. */
+function tooOldMessage({ executable, environment, select }: TmuxServer): string {
+  let version = "an old tmux";
+  try {
+    version = execFileSync(executable, ["-V"], {
+      env: environment,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+      killSignal: "SIGKILL",
+    }).trim();
+  } catch {
+    // The path says enough.
+  }
+  const end = [quoted(executable), select[0], quoted(select[1]), "kill-server"].join(" ");
+  return [
+    `${executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
+    "  Upgrade it, or set TMUX_IDE_TMUX_BIN to the full path of a newer tmux.",
+    "  A tmux server that the old version started stays old. End it when you're done with",
+    `  its sessions, because this closes them:   ${end}`,
+    "Then run this command again.",
+  ].join("\n");
+}
+
 const commandName = (args: readonly string[]): string => `tmux ${args[0] ?? ""}`.trim();
 
 function commandLine(server: TmuxServer, args: readonly string[], mayStartServer = false) {
@@ -51,7 +76,12 @@ function commandLine(server: TmuxServer, args: readonly string[], mayStartServer
 }
 
 /** What went wrong, from Node's error. The command's arguments stay out of the message. */
-function startError(args: readonly string[], limitMs: number, error: unknown): TmuxError {
+function startError(
+  server: TmuxServer,
+  args: readonly string[],
+  limitMs: number,
+  error: unknown,
+): TmuxError {
   const name = commandName(args);
   const { code, stderr } = error as { code?: unknown; stderr?: unknown };
   if (code === "ENOBUFS")
@@ -66,9 +96,7 @@ function startError(args: readonly string[], limitMs: number, error: unknown): T
     return new TmuxError("The tmux program was not found", "TMUX_NOT_FOUND", { cause: error });
   const said = String(stderr ?? "").trim();
   if (NO_SUCH_OPTION.test(said))
-    return new TmuxError("This tmux is too old: tmux-ide needs tmux 3.7 or newer", "TMUX_ERROR", {
-      cause: error,
-    });
+    return new TmuxError(tooOldMessage(server), "TMUX_TOO_OLD", { cause: error });
   if (!said) return new TmuxError(`${name} failed`, "TMUX_ERROR", { cause: error });
   return new TmuxError(`${name} failed: ${said}`, classifyTmuxError(error).code, { cause: error });
 }
@@ -91,7 +119,7 @@ function run(
       killSignal: "SIGKILL",
     });
   } catch (error) {
-    throw startError(args, limitMs, error);
+    throw startError(server, args, limitMs, error);
   }
 }
 
@@ -151,13 +179,13 @@ export function openTmux(
   const line = commandLine(server, args);
   const options: ExecFileSyncOptions = {
     env: server.environment,
-    stdio: terminal ? "inherit" : "ignore",
+    stdio: terminal ? "inherit" : ["ignore", "ignore", "pipe"],
     ...(limitMs === undefined ? {} : { timeout: limitMs, killSignal: "SIGKILL" as const }),
   };
   try {
     execFileSync(server.executable, line, options);
   } catch (error) {
-    const failure = startError(args, limitMs ?? 0, error);
+    const failure = startError(server, args, limitMs ?? 0, error);
     if (failure.code === "TMUX_TIMEOUT") return;
     // What tmux said went to the terminal, so ask it again.
     const now = terminal && failure.code === "TMUX_ERROR" ? ask(server, ["list-sessions"]) : null;

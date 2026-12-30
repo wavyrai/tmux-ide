@@ -349,10 +349,10 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
   }
 
   /** From now on, what the tmux on the PATH is asked, for the calls of the command itself. */
-  function recordCalls() {
+  function recordCalls(script = "") {
     const calls = join(root, "calls");
     writeFileSync(calls, "");
-    pathTmux(`printf '%s\\n' "$*" >> '${calls}'`);
+    pathTmux(`printf '%s\\n' "$*" >> '${calls}'\n${script}`);
     return () =>
       readFileSync(calls, "utf8")
         .split("\n")
@@ -371,24 +371,63 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
       "bind-key",
       "attach-session",
     ]);
+    // The version is looked up only after a tmux refused.
+    expect(readFileSync(join(root, "calls"), "utf8")).not.toContain("-V");
+  });
+
+  /** A tmux on the PATH that rejects -N in the words of 3.1c. */
+  const TOO_OLD =
+    `[ "$1" = -V ] && { echo "tmux 3.1c"; exit; }\n` +
+    `case " $* " in *" -N "*) echo "tmux: unknown option -- N" >&2; exit 1;; esac`;
+  async function saysTooOld() {
+    const run = launch();
+    await stops(run);
+    expect(run.output).toContain(
+      `${join(root, "bin/tmux")} is tmux 3.1c, and tmux-ide needs tmux 3.7 or newer`,
+    );
+    expect(run.output).not.toContain("unknown option");
+  }
+
+  it("says what to do, and changes nothing, when the tmux on the PATH is too old", async () => {
+    const pid = serverPid();
+    recordCalls(TOO_OLD);
+    await saysTooOld();
+    expect(sessions()).toEqual(["work"]);
+    expect(serverPid()).toBe(pid);
   });
 
   const chosen = process.env[LIVE_TMUX_CHOICE] ?? "";
   const ours = dirname(isAbsolute(chosen) ? chosen : checkoutBundle());
-  it.skipIf(!existsSync(join(ours, "manifest.json")))(
-    "starts a new server with the tmux that comes with tmux-ide, not the one on the PATH",
-    async () => {
-      const installed = join(root, "installed");
-      const bundles = join(installed, "packages/daemon/dist/native/tmux");
-      mkdirSync(bundles, { recursive: true });
-      symlinkSync(ours, join(bundles, `${process.platform}-${process.arch}`));
-      env.TMUX_IDE_CLI = join(installed, "cli.js");
-      const calls = recordCalls();
+  /** The command finds the tmux that comes with tmux-ide. */
+  function installOurs() {
+    const installed = join(root, "installed");
+    const bundles = join(installed, "packages/daemon/dist/native/tmux");
+    mkdirSync(bundles, { recursive: true });
+    symlinkSync(ours, join(bundles, `${process.platform}-${process.arch}`));
+    env.TMUX_IDE_CLI = join(installed, "cli.js");
+  }
+  const withOurs = it.skipIf(!existsSync(join(ours, "manifest.json")));
+
+  withOurs.each([
+    ["", ""],
+    [", also when that one is too old", TOO_OLD],
+  ])(
+    "starts a new server with the tmux that comes with tmux-ide, not the one on the PATH%s",
+    async (_, script) => {
+      installOurs();
+      const calls = recordCalls(script);
       tmux("kill-server");
       await opensAndLeaves(launch());
       expect(calls()).toEqual(["has-session"]);
     },
   );
+
+  withOurs("says that the tmux on the PATH is too old while a server runs", async () => {
+    installOurs();
+    recordCalls(TOO_OLD);
+    await saysTooOld();
+    expect(sessions()).toEqual(["work"]);
+  });
 
   it("reaches the server it runs in, and only outside of one the default server", async () => {
     const socket = join(root, "second");

@@ -559,6 +559,14 @@ function showingTmuxErrors<T>(run: () => T): T {
   }
 }
 
+/** For a key or menu that otherwise does nothing when tmux fails: tmux shows this message. */
+function showTooOldTmux(error: unknown): void {
+  if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD")
+    showingTmuxErrors(() => {
+      throw error;
+    });
+}
+
 // The detachable cockpit (M23.2): instead of running the app in THIS terminal,
 // ensure the internal `_tmux-ide-app` session exists running it full-screen
 // (status off, window-size latest — see hostSetupArgvs), then attach here.
@@ -607,7 +615,13 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
     const host = askTmux(server, hostExistsArgv());
     // Only "not there" may start one. After a timeout the host can still run, and
     // a new server would cut off the sessions of one that is only paused.
-    if (host.answer === "unknown") throw host.error;
+    if (host.answer === "unknown") {
+      // The tmux on the PATH can't be asked. With no server running, ours can.
+      const ours = host.error.code === "TMUX_TOO_OLD" && firstTime ? tmuxServerToStart() : server;
+      if (ours.executable === server.executable) throw host.error;
+      server = ours;
+      continue;
+    }
     if (host.answer === "output") break;
     const mayStartServer = host.answer === "no-server";
     if (mayStartServer) server = tmuxServerToStart();
@@ -2128,7 +2142,8 @@ try {
         ];
         // The client waits while the menu is open. After 2 s only the client ends.
         openTmux(server, args, tmuxCap);
-      } catch {
+      } catch (error) {
+        showTooOldTmux(error);
         // no client / tmux unavailable / a call timed out — nothing to show
       }
       break;
@@ -2196,7 +2211,8 @@ try {
               ["display-message", "-p", "#{session_name}"],
               { limitMs: 2000 },
             ).trim();
-          } catch {
+          } catch (error) {
+            if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD") throw error;
             session = "";
           }
         }
@@ -2229,7 +2245,8 @@ try {
           // no/invalid project config — defaults are fine
         }
         openSidebarPane(session, dir, width, theme);
-      } catch {
+      } catch (error) {
+        showTooOldTmux(error);
         // tmux unavailable / widget missing — silent no-op (fired from a bind)
       }
       break;

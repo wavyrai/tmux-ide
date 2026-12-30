@@ -76,11 +76,40 @@ describe("a call of the one entry", () => {
     ]);
   });
 
-  it("says that a tmux without -N is too old", () => {
-    for (const said of ["tmux: unknown option -- N", "tmux: invalid option -- 'N'"])
-      expect(() => readTmux(says(`${said}\nusage: tmux [-2CluvV]`), ["list-keys"])).toThrow(
-        "tmux-ide needs tmux 3.7 or newer",
-      );
+  /** As 3.1c does. `words` is what it says to an option it doesn't know. */
+  const old = (words = "tmux: unknown option -- N", version = "echo tmux 3.1c") =>
+    standIn(
+      `[ "$1" = -V ] && { ${version}; exit; }\n` +
+        `cat >&2 <<'END'\n${words}\nusage: tmux [-2CluvV]\nEND\nexit 1`,
+    );
+
+  it("names a tmux without -N, its version and what to do, not the option", () => {
+    const calls: ((tmux: TmuxServer) => unknown)[] = [
+      (tmux) => readTmux(tmux, ["list-keys"]),
+      (tmux) => changeTmux(tmux, ["set-option"]),
+      (tmux) => openTmux(tmux, ["display-menu"], { limitMs: 2_000 }),
+    ];
+    for (const words of ["tmux: unknown option -- N", "tmux: invalid option -- 'N'"])
+      for (const call of calls) {
+        const tmux = old(words);
+        let error: { code?: string; message?: string } = {};
+        try {
+          call(tmux);
+        } catch (thrown) {
+          error = thrown as typeof error;
+        }
+        expect(error.code).toBe("TMUX_TOO_OLD");
+        expect(error.message).toContain(
+          `${tmux.executable} is tmux 3.1c, and tmux-ide needs tmux 3.7 or newer`,
+        );
+        expect(error.message).toContain("TMUX_IDE_TMUX_BIN");
+        expect(error.message).not.toContain("option --");
+      }
+  });
+
+  it("names a tmux without -N also when it doesn't give its version", () => {
+    const tmux = old(undefined, "exit 1");
+    expect(() => readTmux(tmux, ["list-keys"])).toThrow(`${tmux.executable} is an old tmux, and`);
   });
 
   it("leaves the environment as it is, so that tmux sees the terminal's own colours", () => {
