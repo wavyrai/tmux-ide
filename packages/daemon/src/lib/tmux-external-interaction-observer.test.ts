@@ -1446,6 +1446,47 @@ describe("interaction hooks of several daemons on one tmux server", () => {
     await third.observer.dispose();
   });
 
+  it("waits once, not once per call, for a tmux that stopped answering", async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    let frozen = false;
+    let waited = 0;
+    const observer = new TmuxExternalInteractionObserver({
+      daemonInstanceId: A,
+      tmuxAuthority: {
+        executablePath: "/unused",
+        socketSelector: { kind: "name", name: "unused" },
+      },
+      io: {
+        runTmux: async (_args, signal) => {
+          if (!frozen) return "";
+          signal!.throwIfAborted();
+          waited += 1;
+          return new Promise((_, reject) =>
+            signal!.addEventListener("abort", () => reject(new Error("stopped"))),
+          );
+        },
+        waitForSignal: (signal) =>
+          new Promise((_, reject) =>
+            signal.addEventListener("abort", () => reject(new Error("stopped"))),
+          ),
+      },
+      onObserved: () => false,
+    });
+    try {
+      await observer.start();
+      frozen = true;
+      const disposed = observer.dispose();
+      await vi.waitFor(() => expect(waited).toBe(1));
+      limit.abort();
+      await disposed;
+      expect(waited).toBe(1);
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(5_000);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("touches nothing foreign when it cannot tell who is alive", async () => {
     const server = sharedServer();
     const alive = new Set([100, 200]);
