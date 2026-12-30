@@ -10,6 +10,7 @@ import { configureTmuxClientResolver, runTmux } from "@tmux-ide/tmux-bridge";
 import { withBundledTmuxResources } from "./lib/bundled-tmux.ts";
 import { isListableSession } from "./tui/team/sessions.ts";
 import { endConfigSessions, startedHere, STARTED_BY } from "./restore-marks.ts";
+import { askTmux, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
 import type { RestoreOutcome } from "./restore.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
@@ -40,14 +41,10 @@ export async function onServer<T>(
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function sessionNames(): string[] {
-  try {
-    return runTmux(["list-sessions", "-F", "#{session_name}"]).toString().split("\n");
-  } catch {
-    return [];
-  }
+  return askTmux(["list-sessions", "-F", "#{session_name}"]).split("\n");
 }
 
-/** Whether the server has a session of the user's. */
+/** Whether the server has a session of the user's. Throws when nobody can tell. */
 export const hasSessions = () => sessionNames().some((name) => name && isListableSession(name));
 
 /** Reads options and hooks; both are needed for {@link configFaults}. */
@@ -98,9 +95,9 @@ async function endEmptyServer(): Promise<void> {
 /** Once there are sessions; also the one that a killed restore left. */
 export function endHoldSession(): void {
   try {
-    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`]);
+    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`], { timeout: TMUX_ANSWER_MS });
   } catch {
-    // Never started, or already gone.
+    // Never started, already gone, or tmux doesn't answer.
   }
 }
 

@@ -58,6 +58,7 @@ import {
   type WithoutConfig,
 } from "./restore-server.ts";
 import { COVERAGE_PANE_FORMAT, sameShape } from "./restore-shape.ts";
+import { askTmux } from "./restore-tmux-read.ts";
 import { ordinaryTargetSocket, resolveTmuxExecutable } from "./lib/tmux-client-execution.ts";
 import {
   readSnapshot,
@@ -471,15 +472,8 @@ function ideBackedProjects(): Map<string, string> {
   return map;
 }
 
-function liveSessions(): string[] {
-  try {
-    const raw = tmuxCapture(["list-sessions", "-F", "#{session_name}"]);
-    return raw ? raw.split("\n").filter(Boolean) : [];
-  } catch {
-    // no server / no sessions → nothing is live, rebuild everything
-    return [];
-  }
-}
+const liveSessions = (): string[] =>
+  askTmux(["list-sessions", "-F", "#{session_name}"]).split("\n").filter(Boolean);
 
 export interface RestoreOptions {
   json?: boolean;
@@ -563,12 +557,8 @@ function compareWithSnapshot(outcome: RestoreOutcome): void {
     ({ name }) =>
       !others.some((other) => other.name === name) && live.get(name)?.state !== "original",
   );
-  let listing: string[] = [];
-  try {
-    listing = tmuxCapture(["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]).split("\n");
-  } catch {
-    // No server: everything is missing.
-  }
+  // No server: everything is missing.
+  const listing = askTmux(["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]).trim().split("\n");
   for (const session of sessions) {
     const [problem] = sameShape({ ...snapshot, sessions: [session] }, listing);
     if (!problem) continue;
@@ -606,7 +596,13 @@ function pinned<T>(socket: string, work: () => Promise<T>): Promise<T> {
 
 /** Restores; when the new server kept nothing, once more without the user's tmux config. */
 async function restoreKeeping(options: RestoreOptions): Promise<WithoutConfig> {
-  const startsServer = !options.dryRun && !hasSessions();
+  let startsServer: boolean;
+  try {
+    startsServer = !hasSessions() && !options.dryRun;
+  } catch (error) {
+    if (error instanceof IdeError) error.message += " Nothing was changed.";
+    throw error;
+  }
   const fleet = () => restoreFleet(options);
   const snapshot = readSnapshot(options.from);
   // `restoreFleet` says what is wrong with the snapshot.

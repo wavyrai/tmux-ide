@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { watchForAppArgv } from "./lib/chrome-updater-owner.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
@@ -50,7 +50,7 @@ vi.mock("./launch.ts", () => ({
   },
 }));
 
-const { restoreFleet } = await import("./restore.ts");
+const { restore, restoreFleet } = await import("./restore.ts");
 
 const fleet = (): FleetSnapshot => ({
   version: 1,
@@ -199,6 +199,27 @@ describe("restoreFleet", () => {
     const outcome = await restoreFleet({ from: file, snapshotOnly: true });
     expect(outcome.failed).toEqual(["api"]);
     expect(outcome.restored).toEqual(["web"]);
+  });
+
+  it("rebuilds nothing when it can't read what runs (#1236)", async () => {
+    failOn = (args) => args[0] === "list-sessions";
+    await expect(restoreFleet({ from: file, snapshotOnly: true })).rejects.toMatchObject({
+      code: "TMUX_UNKNOWN",
+    });
+    expect(calls.every((args) => args[0] === "list-sessions")).toBe(true);
+  });
+
+  it("calls no session missing when it can't read the panes afterwards (#1236)", async () => {
+    const { TMUX_IDE_TMUX_BIN: saved } = process.env;
+    onTestFinished(() => {
+      if (saved === undefined) delete process.env.TMUX_IDE_TMUX_BIN;
+      else process.env.TMUX_IDE_TMUX_BIN = saved;
+    });
+    process.env.TMUX_IDE_TMUX_BIN = "/bin/sh";
+    failOn = (args) => args[0] === "list-panes" && args.includes("-a");
+    await expect(restore({ from: file, socket: join(dir, "s"), json: true })).rejects.toMatchObject(
+      { code: "TMUX_UNKNOWN" },
+    );
   });
 
   it("says so when something else takes a saved name during the restore", async () => {

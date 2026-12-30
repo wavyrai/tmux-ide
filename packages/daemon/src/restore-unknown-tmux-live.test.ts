@@ -1,0 +1,178 @@
+/**
+ * A restore on a tmux that doesn't say what runs (#1236): from the outside, the
+ * built command next to a private server. Every session still runs, so nothing
+ * may be rebuilt, and the command must say why it stopped.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createConnection, type Socket } from "node:net";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, expect, it } from "vitest";
+
+const CLI = fileURLToPath(new URL("../../../bin/cli.js", import.meta.url));
+
+let root = "";
+let socket = "";
+let serverPid = 0;
+let waiting: Socket[] = [];
+
+const tmux = (...args: string[]) =>
+  execFileSync("tmux", ["-S", socket, "-f", "/dev/null", ...args], {
+    encoding: "utf8",
+    timeout: 30_000,
+  }).trim();
+/** What runs, with ids: a session that was made again has another one. */
+const running = () =>
+  tmux("list-panes", "-a", "-F", "#{pid} #{session_id} #{session_name} #{pane_id}");
+
+function restore(...args: string[]) {
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    [CLI, "restore", "--from", join(root, "snapshot.json"), "--json", ...args],
+    {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: {
+        PATH: process.env.PATH,
+        HOME: join(root, "home"),
+        LANG: "en_US.UTF-8",
+        TMUX_IDE_HOME: join(root, "state"),
+        TMUX_IDE_CLI_NO_AUTOSTART: "1",
+        // Without --socket-path, this names the server.
+        ...(args.includes("--socket-path") ? {} : { TMUX: `${socket},${serverPid},0` }),
+      },
+    },
+  );
+  return { status, output: stdout + stderr };
+}
+
+/** Connects until the system refuses, as it does once a frozen server's queue is full. */
+async function fillQueue(): Promise<void> {
+  for (let count = 0; count < 1_000; count += 1) {
+    const client = createConnection({ path: socket });
+    waiting.push(client);
+    const connected = await new Promise<boolean>((resolve) => {
+      client.once("connect", () => resolve(true));
+      client.on("error", () => resolve(false));
+    });
+    if (!connected) return;
+  }
+  throw new Error("the server's queue has no end");
+}
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync("/tmp/tmux-restore-unknown-"));
+  socket = join(root, "s");
+  for (const name of ["home", "state"]) mkdirSync(join(root, name));
+  const pane = {
+    ...{ index: 0, cwd: root, command: null, title: "" },
+    ...{ agent: null, agentSessionId: null, agentState: null },
+  };
+  const window = { index: 0, name: "code", active: true, layout: "", panes: [pane] };
+  const session = (name: string) => ({ name, cwd: root, adopted: false, windows: [window] });
+  // `gone` doesn't run: a restore that goes on makes it.
+  const sessions = ["work", "gone"].map(session);
+  const snapshot = { version: 1, savedAt: new Date().toISOString(), sessions };
+  writeFileSync(join(root, "snapshot.json"), JSON.stringify(snapshot));
+  tmux("new-session", "-d", "-s", "work", "cat");
+  serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+});
+
+afterEach(() => {
+  for (const client of waiting) client.destroy();
+  waiting = [];
+  try {
+    process.kill(serverPid, "SIGCONT");
+    process.kill(serverPid, "SIGKILL");
+  } catch {
+    // The test ended it.
+  }
+  spawnSync("tmux", ["-S", socket, "kill-server"], { timeout: 30_000 });
+  rmSync(root, { recursive: true, force: true });
+});
+
+const ways = [
+  ["the server of this terminal", () => []],
+  ["a chosen server", () => ["--socket-path", socket]],
+  ["a plan only", () => ["--dry-run"]],
+] as const;
+
+it.each(ways)(
+  "stops when tmux is frozen: %s",
+  (_name, args) => {
+    const before = running();
+    process.kill(serverPid, "SIGSTOP");
+    const { status, output } = restore(...args());
+    process.kill(serverPid, "SIGCONT");
+    expect(output).toContain("no answer in 10 seconds");
+    expect(output).toContain("Nothing was changed.");
+    expect(status).toBe(1);
+    expect(running()).toBe(before);
+  },
+  90_000,
+);
+
+// Linux lets a client wait instead, which the test above covers.
+it.skipIf(process.platform !== "darwin").each(ways)(
+  "stops when a frozen tmux refuses with the words of one that doesn't run: %s",
+  async (_name, args) => {
+    const before = running();
+    process.kill(serverPid, "SIGSTOP");
+    await fillQueue();
+    const { status, output } = restore(...args());
+    for (const client of waiting) client.destroy();
+    process.kill(serverPid, "SIGCONT");
+    expect(output).toContain("a server still runs on");
+    expect(output).toContain("Nothing was changed.");
+    expect(status).toBe(1);
+    expect(running()).toBe(before);
+  },
+  90_000,
+);
+
+it.skipIf(process.getuid?.() === 0).each(ways)(
+  "stops when the socket can't be read: %s",
+  (_name, args) => {
+    const before = running();
+    chmodSync(socket, 0);
+    const { status, output } = restore(...args());
+    chmodSync(socket, 0o700);
+    expect(output).toContain("Permission denied");
+    expect(output).toContain("Nothing was changed.");
+    expect(status).toBe(1);
+    expect(running()).toBe(before);
+  },
+  90_000,
+);
+
+it("stops when only the socket file is gone, and starts no second server", () => {
+  const before = running();
+  renameSync(socket, join(root, "moved"));
+  const { status, output } = restore("--socket-path", socket);
+  expect(output).toContain("a server still runs on");
+  expect(status).toBe(1);
+  expect(existsSync(socket)).toBe(false);
+  renameSync(join(root, "moved"), socket);
+  expect(running()).toBe(before);
+}, 90_000);
+
+it("still rebuilds everything after the server was killed", () => {
+  process.kill(serverPid, "SIGKILL");
+  const { status, output } = restore("--socket-path", socket);
+  expect([status, output]).toEqual([0, expect.stringContaining('"gone"')]);
+  expect(tmux("list-sessions", "-F", "#{session_name}").split("\n").sort()).toEqual([
+    "gone",
+    "work",
+  ]);
+}, 90_000);
