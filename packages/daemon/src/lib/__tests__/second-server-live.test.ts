@@ -122,7 +122,7 @@ describe
         expect(ok).toBe(false);
         expect(error).toMatchObject({
           code: "workspace_unavailable",
-          message: expect.stringMatching(/^tmux does not answer, so nothing was started: /u),
+          message: expect.stringMatching(/^tmux does not answer, so nothing was started[.:] /u),
         });
       }
       // The socket still leads to the first server, with its session.

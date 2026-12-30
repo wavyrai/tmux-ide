@@ -32856,7 +32856,7 @@ function createSessionCreationServer(authority2, options = {}) {
   };
   return creationServer;
 }
-var ENDING_WAIT_MS, ENDING_POLL_MS, TmuxNotAnsweringError;
+var ENDING_WAIT_MS, ENDING_POLL_MS, NO_REASON, TmuxNotAnsweringError;
 var init_session_creation_server = __esm({
   "packages/daemon/src/lib/session-creation-server.ts"() {
     "use strict";
@@ -32866,11 +32866,16 @@ var init_session_creation_server = __esm({
     init_workspace_pane_creation2();
     ENDING_WAIT_MS = 1e3;
     ENDING_POLL_MS = 20;
+    NO_REASON = /* @__PURE__ */ new Set([
+      "tmux command failed",
+      "tmux is unavailable or its socket is inaccessible"
+    ]);
     TmuxNotAnsweringError = class extends Error {
       constructor(cause) {
-        const [why] = String(cause.message).split("\n");
+        const [why = ""] = String(cause.message).split("\n");
+        const reason3 = !why || NO_REASON.has(why) ? "" : `: ${why.replace(/\.$/u, "")}`;
         super(
-          `tmux does not answer, so nothing was started: ${why} Your sessions can still be there. Try again when tmux answers.`,
+          `tmux does not answer, so nothing was started${reason3}. Your sessions can still be there. Try again when tmux answers.`,
           { cause }
         );
         this.name = "TmuxNotAnsweringError";

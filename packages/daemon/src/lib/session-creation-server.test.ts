@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { TmuxError, type TmuxAnswer } from "@tmux-ide/tmux-bridge";
+import { classifyTmuxError, TmuxError, type TmuxAnswer } from "@tmux-ide/tmux-bridge";
 import { createSessionCreationServer, TmuxNotAnsweringError } from "./session-creation-server.ts";
 
 const named = { executablePath: "/fixture/tmux", socketSelector: { kind: "name", name: "x" } };
@@ -49,6 +49,15 @@ describe("where a new session goes (#1089)", () => {
       );
       expect(r.made).toHaveBeenCalledTimes(2);
     }
+  });
+
+  it.each([
+    ["spawnSync tmux ETIMEDOUT", "started: spawnSync tmux ETIMEDOUT. Your sessions can"],
+    [classifyTmuxError(new Error("odd")).message, "started. Your sessions can"],
+    [classifyTmuxError(new Error("no server running on /x")).message, "started. Your sessions can"],
+  ])("gives the reason %s as a sentence of its own, or not at all", (why, said) => {
+    const { message } = new TmuxNotAnsweringError(new Error(why));
+    expect(message).toContain(`tmux does not answer, so nothing was ${said}`);
   });
 
   it("goes to the daemon's own server while that answers", async () => {
