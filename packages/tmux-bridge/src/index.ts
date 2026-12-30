@@ -17,7 +17,6 @@ export {
   changeTmux,
   openTmux,
   readTmux,
-  readTmuxAsync,
   type TmuxAnswer,
   type TmuxServer,
 } from "./start.ts";

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, realpathSync } from "node:fs";
+import { statSync } from "node:fs";
+import { basename, isAbsolute } from "node:path";
 
 /**
  * What a refused connection means. tmux then says "no server running", but on
@@ -21,6 +22,8 @@ export const systemRefusalProbe: RefusalProbe = {
       const user = String(process.getuid?.() ?? 0);
       return execFileSync("/usr/sbin/lsof", ["-w", "-a", "-U", "-u", user, "-Fpcn"], {
         encoding: "utf8",
+        // Else it writes an accent as a code.
+        env: { ...process.env, LC_ALL: "en_US.UTF-8" },
         stdio: ["ignore", "pipe", "ignore"],
         timeout: 2_000,
         killSignal: "SIGKILL",
@@ -38,9 +41,9 @@ export interface SocketHolder {
   readonly program: string;
 }
 
-const resolved = (path: string): string | null => {
+const fileAt = (path: string) => {
   try {
-    return realpathSync(path);
+    return statSync(path);
   } catch {
     return null;
   }
@@ -59,16 +62,13 @@ export function socketHolder(
   probe: RefusalProbe,
 ): SocketHolder | "nobody" | "unclear" {
   if (probe.platform === "linux") return "nobody";
-  const socket = resolved(path);
-  try {
-    // lsof shows only this user's processes, and writes other letters as codes.
-    if (!socket || !/^[ -[\]-~]+$/u.test(socket)) return "unclear";
-    if (lstatSync(socket).uid !== process.getuid?.()) return "unclear";
-  } catch {
-    return "unclear";
-  }
+  const socket = fileAt(path);
+  // lsof shows only this user's processes, and control characters as other text.
+  if (!socket || socket.uid !== process.getuid?.() || /\p{Cc}/u.test(path)) return "unclear";
   const listing = probe.listSockets();
-  let names = 0;
+  // Without a single socket the listing itself didn't work.
+  let clear = false;
+  let doubt = false;
   let pid = 0;
   let program = "";
   for (const line of listing?.split("\n") ?? []) {
@@ -76,16 +76,21 @@ export function socketHolder(
     if (line[0] === "p") pid = Number(value);
     else if (line[0] === "c") program = value;
     else if (line[0] === "n" && value && !value.startsWith("->")) {
-      names += 1;
-      // lsof gives the path as the server wrote it: through a link, or relative.
-      const same = value.startsWith("/")
-        ? value === path || resolved(value) === socket
-        : value.split("/").at(-1) === socket.split("/").at(-1);
-      if (same) return { pid, program };
+      clear = true;
+      // lsof doubles a backslash. A single one starts a code for some other character.
+      const readable = /^(?:[^\\]|\\\\)*$/u.test(value);
+      const name = value.replaceAll("\\\\", "\\");
+      if (!readable) doubt = true;
+      // Relative to a folder that lsof doesn't tell: this one, or another.
+      else if (!isAbsolute(name))
+        doubt ||= basename(name).normalize() === basename(path).normalize();
+      else {
+        const other = fileAt(name);
+        if (other?.ino === socket.ino && other.dev === socket.dev) return { pid, program };
+      }
     }
   }
-  // Without a single socket the listing itself didn't work.
-  return names > 0 ? "nobody" : "unclear";
+  return clear && !doubt ? "nobody" : "unclear";
 }
 
 const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
@@ -95,6 +100,13 @@ export function refusalMessage(path: string, holder: SocketHolder | "unclear"): 
   const start = "Nothing was started: a new tmux server would take the place of the old one.";
   if (holder !== "unclear") {
     const { pid, program } = holder;
+    if (program !== "tmux")
+      return [
+        `tmux refuses connections on ${path}, and process ${pid} (${program}) has that socket.`,
+        "That isn't tmux. Nothing was started: a new tmux server would take its place.",
+        `  See what it is:   ps -o pid,stat,command -p ${pid}`,
+        "Stop that program, or set TMUX_TMPDIR to another folder. Then run this command again.",
+      ].join("\n");
     return [
       `tmux refuses connections on ${path}, but process ${pid} (${program}) still has that socket.`,
       `Your sessions can still be there. ${start}`,

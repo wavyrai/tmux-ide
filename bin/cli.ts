@@ -584,12 +584,7 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
   }
 
   let server = surroundingTmuxServer();
-  const host = askTmux(server, hostExistsArgv());
-  // Only "not there" may start one. After a timeout the host can still run, and
-  // a new server would cut off the sessions of one that is only paused.
-  if (host.answer === "unknown") throw host.error;
-  if (host.answer === "no-server") server = tmuxServerToStart();
-  if (host.answer !== "output") {
+  const createHost = (mayStartServer: boolean) => {
     // Same cwd rule as execBunWidget: bun needs the repo root (bunfig preload),
     // the compiled binary must NOT run from it. The app's real env travels on
     // the pane command line — the tmux server's environment is not ours.
@@ -606,7 +601,24 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
         tuiBin: process.env.TMUX_IDE_TUI_BIN,
       }),
     );
-    changeTmux(server, hostCreateArgv({ cwd, commandLine }), { mayStartServer: true });
+    changeTmux(server, hostCreateArgv({ cwd, commandLine }), { mayStartServer });
+  };
+  for (let firstTime = true; ; firstTime = false) {
+    const host = askTmux(server, hostExistsArgv());
+    // Only "not there" may start one. After a timeout the host can still run, and
+    // a new server would cut off the sessions of one that is only paused.
+    if (host.answer === "unknown") throw host.error;
+    if (host.answer === "output") break;
+    const mayStartServer = host.answer === "no-server";
+    if (mayStartServer) server = tmuxServerToStart();
+    try {
+      createHost(mayStartServer);
+      break;
+    } catch (error) {
+      // The server ended or got too busy after its answer, and did nothing. Ask again, once.
+      const refused = (error as { code?: unknown }).code === "TMUX_UNAVAILABLE";
+      if (!refused || mayStartServer || !firstTime) throw error;
+    }
   }
   // Setup runs on EVERY ensure, not just create (M25.5): the list is
   // idempotent, so this upgrades a host created by an older tmux-ide (no

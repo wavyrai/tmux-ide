@@ -9,14 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  askTmux,
-  changeTmux,
-  openTmux,
-  readTmux,
-  readTmuxAsync,
-  type TmuxServer,
-} from "@tmux-ide/tmux-bridge";
+import { askTmux, changeTmux, openTmux, readTmux, type TmuxServer } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeSlowTmux } from "../../test-support/slow-tmux.ts";
 import { resolveDevelopmentInstance } from "./development-instance.ts";
@@ -58,6 +51,7 @@ describe("a call of the one entry", () => {
     expect(readTmux(tmux, ["new-window", "-n", "a;"]).split("\n")).toEqual([
       "-S",
       "/tmp/private/one.sock",
+      "-N",
       "new-window",
       "-n",
       "a\\;",
@@ -65,7 +59,51 @@ describe("a call of the one entry", () => {
     ]);
   });
 
-  it("that reaches its limit is a timeout, never an empty answer", async () => {
+  it("lets tmux start a server only when its caller says so", () => {
+    const calls = join(folder, "calls");
+    const tmux = standIn(`echo "$3 $4" >> '${calls}'`);
+    readTmux(tmux, ["list-keys"]);
+    askTmux(tmux, ["has-session"]);
+    openTmux(tmux, ["attach-session"], { terminal: true });
+    changeTmux(tmux, ["new-session"]);
+    changeTmux(tmux, ["new-session", "-d"], { mayStartServer: true });
+    expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([
+      "-N list-keys",
+      "-N has-session",
+      "-N attach-session",
+      "-N new-session",
+      "new-session -d",
+    ]);
+  });
+
+  it("says that a tmux without -N is too old", () => {
+    for (const said of ["tmux: unknown option -- N", "tmux: invalid option -- 'N'"])
+      expect(() => readTmux(says(`${said}\nusage: tmux [-2CluvV]`), ["list-keys"])).toThrow(
+        "tmux-ide needs tmux 3.7 or newer",
+      );
+  });
+
+  it("leaves the environment as it is, so that tmux sees the terminal's own colours", () => {
+    const seen = join(folder, "seen");
+    const colours = `echo "\${COLORTERM-none} \${COLORFGBG-none} \${NO_COLOR-none}" >> '${seen}'`;
+    const inside = (environment: NodeJS.ProcessEnv) => ({ ...standIn(colours), environment });
+    for (const tmux of [inside({}), inside({ COLORTERM: "24bit", NO_COLOR: "1" })]) {
+      readTmux(tmux, ["list-keys"]);
+      changeTmux(tmux, ["new-session"], { mayStartServer: true });
+      openTmux(tmux, ["attach-session"], { terminal: true });
+    }
+    const [none, own] = ["none none none", "24bit none 1"];
+    expect(readFileSync(seen, "utf8").trim().split("\n")).toEqual([
+      none,
+      none,
+      none,
+      own,
+      own,
+      own,
+    ]);
+  });
+
+  it("that reaches its limit is a timeout, never an empty answer", () => {
     const slow = server(writeSlowTmux(folder));
     const timeout = {
       code: "TMUX_TIMEOUT",
@@ -74,23 +112,16 @@ describe("a call of the one entry", () => {
     expect(() => readTmux(slow, ["list-sessions"], { limitMs: 300 })).toThrow(
       expect.objectContaining(timeout),
     );
-    await expect(readTmuxAsync(slow, ["list-sessions"], { limitMs: 300 })).rejects.toMatchObject(
-      timeout,
-    );
   });
 
-  it("says that there was too much output, or no tmux", async () => {
+  it("says that there was too much output, or no tmux", () => {
     const loud = standIn("exec head -c 2000000 /dev/zero");
     expect(() => readTmux(loud, ["list-keys"])).toThrow(
       expect.objectContaining({ code: "TMUX_OUTPUT_TOO_LARGE" }),
     );
-    await expect(readTmuxAsync(loud, ["list-keys"])).rejects.toMatchObject({
-      code: "TMUX_OUTPUT_TOO_LARGE",
-    });
     const none = server(join(folder, "none"));
     const missing = { code: "TMUX_NOT_FOUND" };
     expect(() => readTmux(none, ["list-keys"])).toThrow(expect.objectContaining(missing));
-    await expect(readTmuxAsync(none, ["list-keys"])).rejects.toMatchObject(missing);
   });
 
   it("says which command failed and why, without its arguments", () => {
@@ -105,15 +136,6 @@ describe("a call of the one entry", () => {
     expect(() => changeTmux(standIn("exit 1"), ["new-session", "no such session"])).toThrow(
       expect.objectContaining({ code: "TMUX_ERROR", message: "tmux new-session failed" }),
     );
-  });
-
-  it("can be stopped by its caller, which is no timeout", async () => {
-    const stop = new AbortController();
-    const read = readTmuxAsync(server(writeSlowTmux(folder)), ["list-sessions"], {
-      signal: stop.signal,
-    });
-    stop.abort();
-    await expect(read).rejects.toMatchObject({ name: "AbortError" });
   });
 
   it("that stays open may end by its limit, but still says that it failed", () => {
@@ -198,13 +220,13 @@ describe("a refused connection", () => {
     const real = join(folder, "real");
     mkdirSync(real);
     symlinkSync(real, join(folder, "link"));
-    for (const name of [`${real}/s.sock`, `${folder}/link/s.sock`, "s.sock", "./real/s.sock"]) {
+    for (const name of [`${real}/s.sock`, `${folder}/link/s.sock`]) {
       const { tmux, calls } = refusing(9, `${real}/s.sock`);
       const mac = probe("darwin", held(name));
       const answer = askTmux(tmux, ["list-sessions"], mac);
       expect(answer, name).toMatchObject({
         answer: "unknown",
-        error: { code: "TMUX_UNAVAILABLE", message: expect.stringContaining("kill -CONT 42") },
+        error: { code: "TMUX_UNAVAILABLE", message: expect.stringContaining("kill -USR1 42") },
       });
       expect(calls()).toBe(1 + RETRIES);
       expect(mac.listSockets).toHaveBeenCalledTimes(1);
@@ -237,11 +259,57 @@ describe("a refused connection", () => {
     expect(calls()).toBe(3);
   });
 
-  it("proves nothing for a socket whose name lsof may write in another way", () => {
-    const { tmux } = refusing(9, join(folder, "s\u00e9.sock"));
-    expect(askTmux(tmux, ["list-sessions"], probe("darwin", OTHERS))).toMatchObject({
-      answer: "unknown",
-    });
+  const answerTo = (socket: string, listing: string) =>
+    askTmux(refusing(9, socket).tmux, ["list-sessions"], probe("darwin", listing));
+  const messageOf = (answer: ReturnType<typeof askTmux>) =>
+    answer.answer === "unknown" ? answer.error.message : answer.answer;
+
+  it("is understood for a path with an accent or a backslash", () => {
+    for (const name of ["s\u00e9.sock", "s\\x.sock"]) {
+      const socket = join(folder, name);
+      expect(answerTo(socket, OTHERS), name).toEqual({ answer: "no-server" });
+      const listed = held(socket.replaceAll("\\", "\\\\"));
+      expect(messageOf(answerTo(socket, listed)), name).toContain("kill -USR1 42");
+    }
+  });
+
+  it.each([
+    ["the socket belongs to another user", OTHERS, true],
+    ["lsof lists only connections without a name", "p1\ncother\nn->0x1\nn->0x2\n", false],
+    ["lsof writes a name with a code", held("/tmp/\\xc3\\xa9.sock"), false],
+    ["a program has a relative path with the same name", held("./s.sock"), false],
+  ])("proves nothing, and names no process, when %s", (_, listing, someoneElses) => {
+    const own = process.getuid!();
+    const user = vi.spyOn(process, "getuid").mockReturnValue(someoneElses ? own + 1 : own);
+    try {
+      const message = messageOf(answerTo(join(folder, "s.sock"), listing));
+      expect(message).toContain("it isn't clear whether a server still runs there");
+      expect(message).not.toContain("42");
+    } finally {
+      user.mockRestore();
+    }
+  });
+
+  it("gives no advice to signal a program that isn't tmux", () => {
+    const socket = join(folder, "s.sock");
+    const message = messageOf(answerTo(socket, held(socket).replace("ctmux", "ctmux-ide")));
+    expect(message).toContain("process 42 (tmux-ide) has that socket");
+    expect(message).not.toContain("kill");
+  });
+
+  it("is explained when it comes at a change or at the attach itself", () => {
+    const socket = join(folder, "s.sock");
+    const busy = { probe: probe("darwin", held(socket)) };
+    const change = (options: object) => () =>
+      changeTmux(refusing(9, socket).tmux, ["set-option"], options);
+    expect(change(busy)).toThrow("kill -USR1 42");
+    expect(change({ probe: probe("darwin", OTHERS) })).toThrow(
+      `tmux set-option failed: no server running on ${socket}`,
+    );
+    const attach = (options: object) => () =>
+      openTmux(refusing(9, socket).tmux, ["attach-session"], { terminal: true, ...options });
+    expect(attach(busy)).toThrow("kill -USR1 42");
+    expect(attach({ probe: probe("darwin", OTHERS) })).toThrow("tmux attach-session failed");
   });
 
   it.each([
@@ -331,7 +399,7 @@ it("shows every call with --verbose", () => {
   vi.stubGlobal("__tmuxIdeVerbose", true);
   try {
     readTmux(standIn("exit 0"), ["list-sessions"]);
-    expect(print).toHaveBeenCalledWith("  [tmux] -S /tmp/private/one.sock list-sessions");
+    expect(print).toHaveBeenCalledWith("  [tmux] -S /tmp/private/one.sock -N list-sessions");
   } finally {
     vi.unstubAllGlobals();
     print.mockRestore();

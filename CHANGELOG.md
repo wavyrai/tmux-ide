@@ -10,7 +10,7 @@ Removed:
 
 App and CLI:
 
-- `tmux-ide app --detachable` no longer cuts you off from running sessions while tmux is paused or very busy (#1198). It took every failure for "no app yet" and could start a second tmux server in the place of the first, whose sessions then ran on out of reach. It now stops, and says what to check. After a crash of tmux it starts as before.
+- `tmux-ide app --detachable` no longer cuts you off from running sessions while tmux is paused or very busy (#1198). This also holds when that happens halfway through the start. It took every failure for "no app yet" and could start a second tmux server in the place of the first, whose sessions then ran on out of reach. It now stops, and says what to check. After a crash of tmux it starts as before.
 
 Daemon:
 

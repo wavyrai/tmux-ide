@@ -212,23 +212,89 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     expect(run.exitCode, run.output).toBe(1);
   }
 
+  /** Pause the server and fill its queue, so that it refuses connections. */
+  async function makeRefuse(pid: number, socket: string) {
+    process.kill(pid, "SIGSTOP");
+    frozen = pid;
+    let refused = false;
+    while (!refused && waiting.length <= 128) {
+      const connection = createConnection(socket);
+      refused = await new Promise<boolean>((resolve) => {
+        connection.once("connect", () => resolve(false));
+        connection.on("error", () => resolve(true));
+      });
+      if (!refused) waiting.push(connection);
+    }
+    expect(refused).toBe(true);
+  }
+
+  /** The command waits right before its first call of `command`, until `happens` is done. */
+  async function justBefore(command: string, happens: () => Promise<void>) {
+    const [reached, go] = [join(root, "reached"), join(root, "go")];
+    pathTmux(
+      `case " $* " in *" ${command} "*) : > '${reached}'; ` +
+        `while [ ! -e '${go}' ]; do sleep 0.05; done;; esac`,
+    );
+    const run = launch();
+    await vi.waitFor(() => expect(existsSync(reached), run.output).toBe(true), {
+      timeout: 40_000,
+      interval: 20,
+    });
+    await happens();
+    writeFileSync(go, "");
+    return run;
+  }
+
   // Only macOS refuses a connection when the queue is full; Linux lets it wait.
+  it.skipIf(process.platform !== "darwin").each([
+    ["new-session", ["work"]],
+    ["attach-session", [APP_HOST_SESSION, "work"]],
+  ])(
+    "leaves the sessions reachable when the server starts to refuse right before %s",
+    async (command, left) => {
+      const [pid, socket] = [serverPid(), socketPath()];
+      const run = await justBefore(command, () => makeRefuse(pid, socket));
+      await stops(run);
+      expect(run.output).toContain(`process ${pid} (tmux) still has that socket`);
+      wake();
+      await vi.waitFor(() => expect(sessions().sort()).toEqual(left), { timeout: 10_000 });
+      expect(serverPid()).toBe(pid);
+    },
+  );
+
+  it("starts a server when the one that answered ends right before new-session", async () => {
+    const pid = serverPid();
+    const run = await justBefore("new-session", async () => {
+      process.kill(pid, "SIGKILL");
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+    });
+    await opensAndLeaves(run);
+    expect(sessions()).toEqual([APP_HOST_SESSION]);
+  });
+
+  it.skipIf(process.platform !== "darwin")(
+    "starts on a socket that a crash left in a folder with an accent and a backslash",
+    async () => {
+      env.TMUX_TMPDIR = join(root, "jos\u00e9 \\x");
+      mkdirSync(env.TMUX_TMPDIR);
+      spawnSync("tmux", ["-S", join(root, `tmux-${process.getuid!()}`, "default"), "kill-server"], {
+        env,
+        stdio: "ignore",
+      });
+      tmux("new-session", "-d", "-s", "work", "cat");
+      const pid = serverPid();
+      process.kill(pid, "SIGKILL");
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+      await opensAndLeaves(launch());
+      expect(sessions()).toEqual([APP_HOST_SESSION]);
+    },
+  );
+
   it.skipIf(process.platform !== "darwin")(
     "stops, and leaves the sessions reachable, when a paused server refuses connections",
     async () => {
       const [pid, socket] = [serverPid(), socketPath()];
-      process.kill(pid, "SIGSTOP");
-      frozen = pid;
-      let refused = false;
-      while (!refused && waiting.length <= 128) {
-        const connection = createConnection(socket);
-        refused = await new Promise<boolean>((resolve) => {
-          connection.once("connect", () => resolve(false));
-          connection.on("error", () => resolve(true));
-        });
-        if (!refused) waiting.push(connection);
-      }
-      expect(refused).toBe(true);
+      await makeRefuse(pid, socket);
 
       const run = launch();
       await stops(run);
@@ -265,24 +331,27 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     expect(sessions()).toEqual([APP_HOST_SESSION]);
   });
 
+  /** From now on, the tmux on the PATH first runs `script`. */
+  function pathTmux(script: string) {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const real = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8", env });
+    writeFileSync(join(bin, "tmux"), `#!/bin/sh\n${script}\nexec '${real.trim()}' "$@"\n`, {
+      mode: 0o755,
+    });
+    env.PATH = `${bin}:${env.PATH}`;
+  }
+
   /** From now on, what the tmux on the PATH is asked, for the calls of the command itself. */
   function recordCalls() {
     const calls = join(root, "calls");
-    const bin = join(root, "bin");
-    mkdirSync(bin);
     writeFileSync(calls, "");
-    const real = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8", env });
-    writeFileSync(
-      join(bin, "tmux"),
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nexec '${real.trim()}' "$@"\n`,
-      { mode: 0o755 },
-    );
-    env.PATH = `${bin}:${env.PATH}`;
+    pathTmux(`printf '%s\\n' "$*" >> '${calls}'`);
     return () =>
       readFileSync(calls, "utf8")
         .split("\n")
-        .filter((line) => line.startsWith("-L default "))
-        .map((line) => line.split(" ")[2]);
+        .filter((line) => line.startsWith("-L default -N "))
+        .map((line) => line.split(" ")[3]);
   }
 
   it("makes no other call than before when the server answers", async () => {
