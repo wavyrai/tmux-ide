@@ -29,6 +29,8 @@ Daemon:
 
 - While tmux is paused or very busy, a request for the list of workspaces or sessions, or for one project and its panes, no longer makes the daemon stand still for everybody (#1238). Until now one such request held up all connected apps for 5 seconds or longer. The app that asks can itself still wait for about 10 seconds, and then hears that tmux can't be asked.
 - An older app that connects while tmux is paused or very busy is connected within a second. It first gets an empty list of sessions, and hears of the real one as soon as tmux answers (#1238).
+- On a Mac, your sessions no longer get out of reach when the disk is nearly full (#1259). macOS then deletes files in `/tmp` that nobody touched for three days, and also the socket of a tmux that runs. While the daemon runs, it now keeps the sockets of its tmux servers from getting that old.
+- When that socket is gone while tmux still runs, a new session no longer starts a second tmux beside it, from the app or from a command (#1259). The message gives the command that brings the first one back.
 - The daemon stops within about 6 seconds when tmux is paused. That took more than 30 (#1238).
 - Opening a terminal while tmux is paused or very busy no longer makes the daemon stand still for everybody either (#1238). The terminal itself still waits for tmux.
 - A WebSocket connection that is refused before it opens, or on `/ws/events` for a missing login, now ends within about a second, also when the client never closes its side (#1231). Until now such a client could keep most of these open without a login. A terminal connection whose ticket is refused after it opened still ends after about 30 seconds.

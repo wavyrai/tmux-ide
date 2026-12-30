@@ -506,6 +506,29 @@ describe("a refused connection", () => {
       ]);
   });
 
+  it("before a new start, only a process with exactly that path counts", () => {
+    const socket = join(folder, "gone.sock");
+    const tmux = says(`error connecting to ${socket} (No such file or directory)`);
+    const look = (listing: string | null, folderOf: string | null = null) =>
+      messageOf(
+        askTmux(tmux, ["list-sessions"], probe("darwin", listing, folderOf), {
+          deletedSocket: "certain",
+        }),
+      );
+    expect(look(held(socket))).toContain('run "kill -USR1 42" in a terminal');
+    // Forgotten servers elsewhere, and a listing that says nothing, don't block a start (#1251).
+    for (const listing of [
+      null,
+      OTHERS,
+      held("./gone.sock"),
+      held("/tmp/\\q.sock"),
+      held("/tmp/elsewhere/gone.sock"),
+    ])
+      expect(look(listing)).toBe("no-server");
+    // That takes a second question, which a start doesn't wait for.
+    expect(look(held("./gone.sock"), folder)).toBe("no-server");
+  });
+
   it("a socket file that is gone is found by a name with an accent, never by an unreadable one", () => {
     const look = (name: string, listed: string) => {
       const socket = join(folder, name);

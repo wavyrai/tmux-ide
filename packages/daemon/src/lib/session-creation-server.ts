@@ -79,12 +79,20 @@ export function createSessionCreationServer(
           select: socket.kind === "path" ? ["-S", socket.path] : ["-L", socket.name],
         },
         ["display-message", "-p", ""],
+        undefined,
+        { deletedSocket: "certain" },
       ));
   /** What the socket has now. Only a certain "no server" lets the new session start one (#1241). */
   const onSocket = async (): Promise<Run> => {
     const now = await ask();
     if (now.answer === "unknown") throw new TmuxNotAnsweringError(now.error);
     return fresh({ mayStartServer: now.answer === "no-server" });
+  };
+  /** Why the daemon's own server didn't answer. Without its file, how to get that back. */
+  const whyNot = async (error: unknown): Promise<unknown> => {
+    if (!/no such file or directory/iu.test(String((error as Error).message))) return error;
+    const now = await ask();
+    return now.answer === "unknown" ? now.error : error;
   };
   let own: { readonly identity: NativeTmuxServerIdentity; readonly run: Run } | null = null;
   const creationServer = {
@@ -114,7 +122,7 @@ export function createSessionCreationServer(
             // It ended, and another process has its number (#1124).
             if (waited === 0 && (await isOther(server.identity)) === true) break;
             // Slow, frozen or refusing, but not gone.
-            if (waited >= ENDING_WAIT_MS) throw new TmuxNotAnsweringError(error);
+            if (waited >= ENDING_WAIT_MS) throw new TmuxNotAnsweringError(await whyNot(error));
             await delay(ENDING_POLL_MS);
           }
         }
