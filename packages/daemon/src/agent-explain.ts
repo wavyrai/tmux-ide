@@ -1,5 +1,4 @@
-import { TmuxError } from "@tmux-ide/tmux-bridge";
-import { readTmuxHere } from "./lib/tmux-here.ts";
+import { listTmuxHere } from "./lib/tmux-here.ts";
 /**
  * `tmux-ide agent explain <pane>` — the detection debugger.
  *
@@ -73,15 +72,8 @@ export interface ExplainReport {
   bottomLines: string[];
 }
 
-function tmux(args: string[]): string {
-  try {
-    return readTmuxHere(args).trim();
-  } catch (error) {
-    // Without an answer in time, the pane can still be there.
-    if (error instanceof TmuxError && error.code === "TMUX_TIMEOUT") throw error;
-    return "";
-  }
-}
+/** Empty when the pane isn't there. Without an answer from tmux it can still be: that throws. */
+const tmux = (args: string[]): string => listTmuxHere(args).trim();
 
 /**
  * Resolve a target to a concrete pane's fields. `%N` is a pane id; anything

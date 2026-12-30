@@ -128,9 +128,16 @@ function run(
 export function readTmux(
   server: TmuxServer,
   args: readonly string[],
-  { limitMs = READ_LIMIT_MS }: Limit = {},
+  {
+    limitMs = READ_LIMIT_MS,
+    probe = systemRefusalProbe,
+  }: Limit & { readonly probe?: RefusalProbe } = {},
 ): string {
-  return run(server, args, limitMs);
+  try {
+    return run(server, args, limitMs);
+  } catch (error) {
+    throw explained(error as TmuxError, probe);
+  }
 }
 
 /**

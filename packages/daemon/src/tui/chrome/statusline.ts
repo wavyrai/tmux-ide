@@ -12,7 +12,7 @@
  *
  * `buildStatusline` is pure (tested); the io wrappers are thin.
  */
-import { runTmux, runTmuxJoined } from "@tmux-ide/tmux-bridge";
+import { runTmux, runTmuxJoined, withTmuxLimit } from "@tmux-ide/tmux-bridge";
 import { DEFAULT_THEME, getAppConfig, type AppKeys, type AppTheme } from "../../lib/app-config.ts";
 import type { AgentStatus } from "../detect/classify.ts";
 import type { TeamProject } from "../team/projects.ts";
@@ -562,7 +562,12 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
  * goes too, unless the app opened or created the session: notifications and the
  * event log go on there. The updater stops when it watches none any more.
  */
+/** Removes the status bar. Stops at the first tmux call that takes too long. */
 export function unadoptSession(session: string): void {
+  withTmuxLimit(10_000, () => unadopt(session));
+}
+
+function unadopt(session: string): void {
   const target = sessionTarget(runTmux, session);
   // Whether to go on watching it for the app shows only while it is drawn in.
   runTmux(unwatchForUnadoptArgv(target));

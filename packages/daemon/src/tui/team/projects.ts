@@ -175,7 +175,7 @@ export function groupSessions(
  */
 export function listTeamProjects(
   tracker: StatusTracker,
-  opts: Pick<ListTeamSessionsOpts, "viewed" | "onPane"> = {},
+  opts: Pick<ListTeamSessionsOpts, "viewed" | "onPane" | "emptyWithoutTmux"> = {},
 ): TeamProject[] {
   let projects: ProjectInput[];
   try {

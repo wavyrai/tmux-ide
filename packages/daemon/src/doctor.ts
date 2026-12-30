@@ -496,7 +496,7 @@ function liveServerStartMs(): number | null {
 }
 
 /** The sessions the snapshot should hold, on the server doctor reads; null when unreadable. */
-function liveListableSessions(): string[] | null {
+export function liveListableSessions(): string[] | null {
   const args = ["list-sessions", "-F", "#{session_name}"];
   try {
     return readTmux(doctorTmuxServer(), args, DOCTOR_LIMIT)

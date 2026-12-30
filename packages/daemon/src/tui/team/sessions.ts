@@ -238,6 +238,8 @@ export function isListableSession(name: string): boolean {
 
 /** Options for {@link listTeamSessions}. */
 export interface ListTeamSessionsOpts {
+  /** For a command that prints the list: no tmux at all means no sessions. */
+  emptyWithoutTmux?: boolean;
   /**
    * Name of the currently-attached/viewed session, if any — its panes are
    * marked seen (acknowledging any pending `done`).
@@ -270,11 +272,14 @@ export function listTeamSessions(
   tracker: StatusTracker,
   opts: ListTeamSessionsOpts = {},
 ): TeamSession[] {
-  const raw = listTmuxHere([
-    "list-sessions",
-    "-F",
-    "#{session_name}\t#{session_attached}\t#{session_windows}\t#{session_id}",
-  ]).trim();
+  const raw = listTmuxHere(
+    [
+      "list-sessions",
+      "-F",
+      "#{session_name}\t#{session_attached}\t#{session_windows}\t#{session_id}",
+    ],
+    opts,
+  ).trim();
   if (!raw) return [];
 
   const panesBySession = collectPanes();

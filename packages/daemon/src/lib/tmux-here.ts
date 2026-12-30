@@ -1,4 +1,5 @@
-import { askTmux, changeTmux, readTmux, type TmuxServer } from "@tmux-ide/tmux-bridge";
+import { askTmux, changeTmux, readTmux, TmuxError, type TmuxServer } from "@tmux-ide/tmux-bridge";
+import type { SessionName } from "@tmux-ide/tmux-bridge/session-target";
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
 import { plainTmuxTarget } from "./runtime-namespace.ts";
 import { onSurroundingTmux } from "./tmux-client-execution.ts";
@@ -37,11 +38,28 @@ export const changeTmuxHere = (args: readonly string[]): string =>
 /**
  * A list, empty only when tmux surely has none (#1244). Throws when nobody can
  * tell: the sessions can still be there, so don't show or treat them as gone.
+ *
+ * With `emptyWithoutTmux` it is also empty when no tmux is installed. For a
+ * command that prints a list: scripts run those on machines without tmux.
  */
-export function listTmuxHere(args: readonly string[]): string {
-  return onTmuxHere((server) => {
-    const now = askTmux(server, ["-u", ...args]);
-    if (now.answer === "unknown") throw now.error;
-    return now.answer === "output" ? now.output : "";
-  });
+export function listTmuxHere(
+  args: readonly string[],
+  { emptyWithoutTmux = false }: { readonly emptyWithoutTmux?: boolean } = {},
+): string {
+  try {
+    return onTmuxHere((server) => {
+      const now = askTmux(server, ["-u", ...args]);
+      if (now.answer === "unknown") throw now.error;
+      return now.answer === "output" ? now.output : "";
+    });
+  } catch (error) {
+    const missing = error instanceof TmuxError && error.code === "TMUX_NOT_FOUND";
+    // One that a person chose and that isn't there is a mistake to tell.
+    if (missing && emptyWithoutTmux && !process.env.TMUX_IDE_TMUX_BIN) return "";
+    throw error;
+  }
 }
+
+/** Whether a session has exactly this name. Throws when nobody can tell. */
+export const sessionRunsHere = (session: SessionName): boolean =>
+  listTmuxHere(["list-sessions", "-F", "#{session_name}"]).split("\n").includes(session);

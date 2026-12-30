@@ -647,7 +647,8 @@ async function printFleetJson(): Promise<void> {
   const { createStatusTracker } = await import("../packages/daemon/src/tui/detect/classify.ts");
   const { listTeamProjects } = await import("../packages/daemon/src/tui/team/projects.ts");
   const { toFleetJson } = await import("../packages/daemon/src/tui/team/report.ts");
-  console.log(JSON.stringify(toFleetJson(listTeamProjects(createStatusTracker())), null, 2));
+  const projects = listTeamProjects(createStatusTracker(), { emptyWithoutTmux: true });
+  console.log(JSON.stringify(toFleetJson(projects), null, 2));
 }
 
 // The `--socket[=path]` opt-in (undeclared in parseArgs on purpose: bare
@@ -1685,7 +1686,12 @@ try {
         const { listTeamProjects } = await import("../packages/daemon/src/tui/team/projects.ts");
         const { buildStatusline } = await import("../packages/daemon/src/tui/chrome/statusline.ts");
         const { getAppConfig } = await import("../packages/daemon/src/lib/app-config.ts");
-        const projects = listTeamProjects(createStatusTracker());
+        let projects: ReturnType<typeof listTeamProjects> = [];
+        try {
+          projects = listTeamProjects(createStatusTracker());
+        } catch {
+          // The buttons work without the sessions.
+        }
         console.log(buildStatusline(projects, values.active ?? null, 12, getAppConfig().theme));
       } catch {
         console.log("#[fg=colour75,bold] tmux-ide #[default]");
@@ -2433,7 +2439,7 @@ try {
       // sub === "list"
       const { createStatusTracker } = await import("../packages/daemon/src/tui/detect/classify.ts");
       const { listTeamSessions } = await import("../packages/daemon/src/tui/team/sessions.ts");
-      const sessions = listTeamSessions(createStatusTracker());
+      const sessions = listTeamSessions(createStatusTracker(), { emptyWithoutTmux: true });
       const rows = worktrees.map((wt) => {
         const isPrimary = wt.path === mainPath;
         const candidates: string[] = [];

@@ -13,7 +13,10 @@ App and CLI:
 - `tmux-ide app --detachable` no longer cuts you off from running sessions while tmux is paused or very busy (#1198). This also holds when that happens halfway through the start. It took every failure for "no app yet" and could start a second tmux server in the place of the first, whose sessions then ran on out of reach. It now stops, and says what to check. After a crash of tmux it starts as before.
 - The same now holds for `tmux-ide`, `start`, `restart`, `attach` and `worktree`, for a new session in the team screen, and for an agent that `tmux-ide serve` starts in a new session (#1198).
 - When tmux fails, a command ends with one message instead of a stack trace.
-- `tmux-ide ls`, `team` and `worktree list` no longer say that no sessions run when tmux doesn't answer. They say what is wrong, and the team screen and the sidebar keep their last list (#1244).
+- `tmux-ide ls`, `team` and `worktree list` no longer say that no sessions run when tmux doesn't answer. They say what is wrong, and the team screen and the sidebar keep their last list (#1244). Without any tmux, these commands still give an empty list and exit code 0. If the only tmux is older than 3.2, they stop and say so.
+- `tmux-ide send` no longer reports success when tmux refused the text or Enter. It ends with exit code 1, says what did arrive, and with `--json` gives `"ok": false`. When tmux doesn't answer within 10 seconds, it says that it isn't known whether the text arrived. It never sends the text again by itself (#1198).
+- `tmux-ide send` and `unadopt` no longer wait forever for a tmux that doesn't answer. `send` and `agent explain` give that as the reason, not "is not running" or "No pane found" (#1198).
+- The status bar goes on after tmux was too busy to answer for more than about 10 seconds, and it keeps its buttons meanwhile (#1244).
 - With a tmux older than 3.2 on your PATH, `tmux-ide app --detachable` uses the tmux that comes with tmux-ide (#1198). It no longer works on a server that such an old tmux started; tmux-ide needs a server of 3.7 or newer. The message then says which version runs, and how to end it. If there is no other tmux, it says which one it found and what to do.
 
 Daemon:

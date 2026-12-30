@@ -86,15 +86,50 @@ export function configureTmuxClientResolver(resolver: TmuxClientResolver): () =>
   };
 }
 
+let limited: { readonly limitMs: number; over: boolean } | undefined;
+
+/**
+ * Runs `work` with a limit on each `runTmux` in it. After one that ran into it,
+ * the others fail at once and so does `work`, also when it ignores failures.
+ */
+export function withTmuxLimit(limitMs: number, work: () => void): void {
+  const previous = limited;
+  const current = (limited = { limitMs, over: false });
+  try {
+    work();
+  } catch (error) {
+    if (!current.over) throw error;
+  } finally {
+    limited = previous;
+  }
+  if (current.over)
+    throw new TmuxError(`tmux did not answer within ${limitMs / 1000} s`, "TMUX_TIMEOUT");
+}
+
+function runLimited(run: (limit: ExecFileSyncOptions) => string | Buffer): string | Buffer {
+  const current = limited;
+  if (!current) return run({});
+  if (current.over) throw new TmuxError("tmux did not answer before", "TMUX_TIMEOUT");
+  try {
+    return run({ timeout: current.limitMs, killSignal: "SIGKILL" });
+  } catch (error) {
+    const { cause } = error as { cause?: { code?: unknown } };
+    current.over = cause?.code === "ETIMEDOUT";
+    throw error;
+  }
+}
+
 export function runTmux(args: string[], options: ExecFileSyncOptions = {}): string | Buffer {
   if ((options.env ?? process.env).TMUX_IDE_RUNTIME_MODE === "development") {
     throw new Error("Development tmux operations require an explicitly pinned namespace runner");
   }
   const resolved = clientResolver?.(options.env ?? process.env, options.cwd);
-  return runTmuxBinary(
-    resolved?.executable ?? "tmux",
-    resolved?.globalArgs?.length ? [...resolved.globalArgs, ...args] : args,
-    resolved ? { ...options, env: resolved.environment } : options,
+  return runLimited((limit) =>
+    runTmuxBinary(
+      resolved?.executable ?? "tmux",
+      resolved?.globalArgs?.length ? [...resolved.globalArgs, ...args] : args,
+      { ...limit, ...options, ...(resolved && { env: resolved.environment }) },
+    ),
   );
 }
 

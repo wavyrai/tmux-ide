@@ -843,14 +843,16 @@ export function runUpdaterLoop(): void {
     // Neither watching nor drawing has a session left. In the updater session
     // tmux ends this process; a loop run by hand elsewhere goes on.
     const pane = process.env.TMUX_PANE;
-    if (shouldRetire(owner === null || stillWatches()) && pane)
+    const watches = stillWatches();
+    if (shouldRetire(owner === null || watches) && pane)
       try {
         runTmux(retireUpdaterArgv(pane));
       } catch {
         // the server is gone, see below
       }
     // Self-exit when the server we exist to watch is gone (logged ONCE).
-    if (shouldGiveUp(owner !== null)) {
+    // One that is only too busy to answer still has the sessions.
+    if (shouldGiveUp(owner !== null || watches)) {
       console.error(
         `tmux-ide chrome-updater: tmux server unreachable for ${UPDATER_UNREACHABLE_EXIT_TICKS} consecutive ticks — exiting`,
       );

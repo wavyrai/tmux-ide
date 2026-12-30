@@ -27,7 +27,6 @@ packages/daemon/src/widgets/explorer/index.tsx: getTmuxOption, execFileSync "tmu
 packages/daemon/src/widgets/explorer/index.tsx: setPreviewFile, execFileSync "tmux"
 packages/daemon/src/widgets/explorer/index.tsx: setPreviewFile, execFileSync "tmux"
 packages/daemon/src/widgets/explorer/index.tsx: setTmuxOption, execFileSync "tmux"
-packages/daemon/src/widgets/lib/pane-comms.ts: _executor, execFileSync cmd
 packages/daemon/src/widgets/preview/index.tsx: getPreviewFile, execFileSync "tmux"
 packages/daemon/src/widgets/sidebar/index.tsx: resolveCurrentSession, execFileSync "tmux"
 packages/tmux-bridge/src/runner.ts: _executor, hands on execFileSync

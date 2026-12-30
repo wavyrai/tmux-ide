@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
   workspaces: vi.fn(),
   loadWorkspaces: vi.fn(async () => {}),
 }));
-vi.mock("@tmux-ide/tmux-bridge", () => ({ getSessionState: mocks.state }));
 vi.mock("./widgets/lib/pane-comms.ts", () => ({
   listSessionPanes: mocks.panes,
   getPaneBusyStatus: mocks.busy,
@@ -25,7 +24,10 @@ vi.mock("./widgets/lib/pane-comms.ts", () => ({
   sendText: mocks.text,
   paneNoInputMessage: mocks.noInput,
 }));
-vi.mock("./lib/tmux-here.ts", () => ({ readTmuxHere: mocks.identity }));
+vi.mock("./lib/tmux-here.ts", () => ({
+  readTmuxHere: mocks.identity,
+  sessionRunsHere: mocks.state,
+}));
 vi.mock("./lib/config-context.ts", () => ({
   resolveProjectConfigContext: async () => ({ sessionName: "work" }),
 }));
@@ -37,6 +39,7 @@ vi.mock("./lib/cli-action-bridge.ts", () => ({ tryDispatchAction: mocks.dispatch
 vi.mock("./lib/workspace-registry.ts", () => ({
   getDefaultWorkspaceRegistry: () => ({ load: mocks.loadWorkspaces, list: mocks.workspaces }),
 }));
+import { type IdeError, TmuxError } from "./lib/errors.ts";
 import { deliverMessage, resolvePane, send } from "./send.ts";
 import type { PaneInfo } from "./widgets/lib/pane-comms.ts";
 
@@ -58,10 +61,9 @@ beforeEach(() => {
   vi.stubEnv("TMUX_PANE", "");
   vi.spyOn(console, "log").mockImplementation(() => {});
   dir = mkdtempSync(join(tmpdir(), "tmux-ide-delivery-"));
-  mocks.state.mockReturnValue({ running: true });
+  mocks.state.mockReturnValue(true);
   mocks.panes.mockReturnValue([pane]);
   mocks.busy.mockReturnValue("idle");
-  mocks.command.mockReturnValue(true);
   mocks.daemon.mockReturnValue({ pid: 123 });
   mocks.alive.mockResolvedValue(true);
   mocks.identity.mockReturnValue("pane.editor\n");
@@ -82,8 +84,18 @@ describe("send delivery authority", () => {
     "reports a failed direct write without retry or success output",
     async (message) => {
       mocks.daemon.mockReturnValue(null);
-      mocks.command.mockReturnValue(false);
-      await expect(run(message)).rejects.toMatchObject({ code: "PANE_INPUT_FAILED", exitCode: 1 });
+      const cause = new Error(`Command failed: tmux send-keys ${message}`);
+      const refused = new TmuxError("No answer", "TMUX_TIMEOUT", { cause });
+      mocks.command.mockImplementation(() => {
+        throw refused;
+      });
+      const error = (await run(message).catch((e: unknown) => e)) as IdeError;
+      expect(error.exitCode).toBe(1);
+      expect(error.toJSON()).toEqual({
+        ok: false,
+        error: "Nothing was sent. No answer",
+        code: "TMUX_TIMEOUT",
+      });
       expect(mocks.command).toHaveBeenCalledTimes(1);
       expect(mocks.text).not.toHaveBeenCalled();
       expect(console.log).not.toHaveBeenCalled();
@@ -202,11 +214,18 @@ describe("send delivery authority", () => {
     },
   );
   it("rejects absent sessions and targets without sending", () => {
-    mocks.state.mockReturnValue({ running: false });
+    mocks.panes.mockReturnValue([]);
+    mocks.state.mockReturnValue(false);
     expect(() => deliverMessage({ session: "work", target: "editor", message: "hi" })).toThrow(
       'Session "work" is not running',
     );
-    mocks.state.mockReturnValue({ running: true });
+    mocks.state.mockImplementation(() => {
+      throw new Error("tmux doesn't answer");
+    });
+    expect(() => deliverMessage({ session: "work", target: "editor", message: "hi" })).toThrow(
+      "tmux doesn't answer",
+    );
+    mocks.state.mockReturnValue(true);
     expect(() => deliverMessage({ session: "work", target: "%99", message: "hi" })).toThrow(
       'Pane "%99" not found',
     );

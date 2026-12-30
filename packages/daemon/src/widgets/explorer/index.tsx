@@ -25,7 +25,7 @@ import { matchGrammar } from "../lib/grammar.ts";
 import { HelpOverlay, type WidgetKey } from "../lib/help-overlay.tsx";
 import {
   findPaneByTitle,
-  sendCommand,
+  offerCommand,
   openFileInEditor,
   findPaneByPattern,
 } from "../lib/pane-comms.ts";
@@ -384,7 +384,7 @@ render(
       } else if (evt.name === "c" && current && !current.entry.isDir) {
         const targetId = resolveTargetPane();
         if (targetId) {
-          sendCommand(session, targetId, `read ${current.entry.path}`);
+          offerCommand(session, targetId, `read ${current.entry.path}`);
         }
         evt.preventDefault();
       } else if (evt.name === "o" && current && !current.entry.isDir) {
