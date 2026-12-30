@@ -72,6 +72,14 @@
           },
           "refusedBy": ["rust", "typescript"],
           "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
+        },
+        {
+          "adds": "outcome of a session that the daemon can't describe",
+          "set": {
+            "/outcome": "uncertain"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the daemon sends it when its own answer would miss something, so that no client takes the session for made or for not made"
         }
       ]
     },

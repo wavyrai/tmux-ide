@@ -43,6 +43,7 @@ import {
   sharedMessages,
   type SharedMessage,
 } from "../../test-support/shared-messages.ts";
+import { subscribeLogs, type LogEntry } from "../lib/log.ts";
 import { probeSshDaemonIdentity } from "../lib/ssh-daemon-transport.ts";
 import { createNativeTmuxSessionCreator } from "../lib/tmux-server-session-create.ts";
 import { ActionError } from "./actions/errors.ts";
@@ -214,13 +215,47 @@ describe("the daemon sends the example of today", () => {
     same("saved-machines", data, now.registry);
   });
 
-  it("for a new session, which this route sends without checking it", async () => {
+  it("for a new session", async () => {
     const response = await askServer(
       sessionCreator(),
       "sessions/create",
       action("session asked for"),
     );
     same("actions", await response.json(), createdHere());
+  });
+
+  it("for a new session that does not fit its contract, which is no error", async () => {
+    const created = action("session created");
+    const answer = async (made: unknown) => {
+      const parts = { createSession: async () => made };
+      const response = await askServer(parts, "sessions/create", action("session asked for"));
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const warned: LogEntry[] = [];
+    const stop = subscribeLogs((entry) => {
+      if (entry.level === "warn") warned.push(entry);
+    });
+    try {
+      same("actions", await answer(created), created);
+      expect(warned).toEqual([]);
+      same("actions", await answer({ ...created, from_the_future: "a value" }), created);
+      const { set } = sharedMessage("actions", "session created").later.find(
+        ({ adds }) => adds === "outcome of a session that the daemon can't describe",
+      )!;
+      const { operationId, daemonInstanceId } = created;
+      const uncertain = { operationId, daemonInstanceId, outcome: set["/outcome"] };
+      for (const made of [
+        { ...created, workspaceName: undefined },
+        { ...created, outcome: "a value" },
+        null,
+      ])
+        same("actions", await answer(made), uncertain);
+      expect(warned).toHaveLength(4);
+      expect(JSON.stringify(warned)).not.toContain("a value");
+    } finally {
+      stop();
+    }
   });
 
   it("for a new session of a daemon without a server, and for a refusal", async () => {

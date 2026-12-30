@@ -430,9 +430,13 @@ impl Local {
                 DaemonError::ServerChanged | DaemonError::RequestStatus(404 | 409) => {
                     (before, MAYBE_MADE, Then::Read)
                 }
-                DaemonError::RequestStatus(_) | DaemonError::ResourceFormat => {
-                    (before, FAILED, Then::Read)
-                }
+                DaemonError::RequestStatus(_) => (before, FAILED, Then::Read),
+                // It answered as if there is one, but this app can't read which.
+                DaemonError::ResourceFormat => (
+                    before,
+                    "tmux-ide's service did not say whether the session was created.",
+                    Then::Read,
+                ),
                 source => (
                     before,
                     "The connection dropped. The session may have been created.",

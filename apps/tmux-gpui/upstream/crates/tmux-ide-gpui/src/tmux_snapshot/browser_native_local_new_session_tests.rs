@@ -489,6 +489,24 @@ fn a_refusal_says_so_and_can_be_tried_again() {
     planning(&local);
     assert!(phase(&local) == CreatePhase::Pending);
 }
+/// #1245: the daemon answered, but its answer does not say which session it
+/// made. The app doesn't call that a failure, reads the list, and only the same
+/// request can go again.
+#[test]
+fn an_answer_that_does_not_read_is_no_failure_to_create() {
+    let (mut local, _events) = home();
+    click_server(&mut local);
+    let operation = planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::ResourceFormat));
+    assert_eq!(
+        why(&local),
+        "tmux-ide's service did not say whether the session was created."
+    );
+    lists(&mut local, &scope(), vec![]);
+    click(&mut local, NewSessionFrom::Again);
+    let (plan, again) = sends(&local);
+    assert_eq!((plan.operation_id, again), (operation, true));
+}
 /// A failure belongs to a click: asking for the list ends it.
 #[test]
 fn a_refresh_ends_the_failure() {
