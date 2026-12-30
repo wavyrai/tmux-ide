@@ -17,12 +17,7 @@ import {
   splitPane,
 } from "@tmux-ide/tmux-bridge";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import {
-  _setExecutor as setPaneExecutor,
-  sendCommand,
-  sendLiteralToPane,
-  sendText,
-} from "../../widgets/lib/pane-comms.ts";
+import { sendCommand, sendLiteralToPane, sendText } from "../../widgets/lib/pane-comms.ts";
 import { tmuxCommandLine } from "../tmux-command-line.ts";
 import { createDetachedSession } from "../tmux-session-start.ts";
 import { WorkspaceMultiplexerAuthority } from "../workspace-multiplexer-verbs.ts";
@@ -69,7 +64,9 @@ describe("a sent text", () => {
     );
     await vi.waitFor(() => readFileSync(input), 5_000);
     const run = (_: string, args: string[]) => tmux(...args);
-    const undo = [setPaneExecutor(run), setBridgeExecutor(run as never)];
+    // The panel's helper goes through the one entry that starts tmux, to the server of $TMUX.
+    vi.stubEnv("TMUX", `${join(root, "s")},1,0`);
+    const undo = [setBridgeExecutor(run as never), () => vi.unstubAllEnvs()];
     restore = () => undo.splice(0).forEach((put) => put());
   });
   afterAll(() => {

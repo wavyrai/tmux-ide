@@ -1,9 +1,8 @@
-import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "./lib/runtime-namespace.ts";
+import { readTmuxHere, sessionRunsHere } from "./lib/tmux-here.ts";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { getSessionState } from "@tmux-ide/tmux-bridge";
+import { TmuxError } from "@tmux-ide/tmux-bridge";
 import {
   listSessionPanes,
   sendCommand,
@@ -122,16 +121,10 @@ export function deliverMessage(opts: {
 }): DeliverResult {
   const { session, target, noEnter, dir } = opts;
 
-  const state = getSessionState(session);
-  if (!state.running) {
-    throw new IdeError(`Session "${session}" is not running`, {
-      code: "SESSION_NOT_FOUND",
-    });
-  }
-
   const panes = listSessionPanes(session);
   const pane = resolvePane(panes, target);
   if (!pane) {
+    requireSession(session);
     const available = panes
       .map((p) => {
         const label = p.name ?? p.title;
@@ -152,11 +145,7 @@ export function deliverMessage(opts: {
     sendText(session, pane.id, message);
   } else {
     const dispatch = dir ? writeDispatchFile(dir, pane.id, message) : null;
-    if (!sendCommand(session, pane.id, dispatch?.triggerCmd ?? message)) {
-      throw new IdeError(`Could not send input to pane "${pane.id}"; delivery was not repeated.`, {
-        code: "PANE_INPUT_FAILED",
-      });
-    }
+    sendCommand(session, pane.id, dispatch?.triggerCmd ?? message);
     sentViaFile = dispatch !== null;
   }
 
@@ -178,11 +167,13 @@ export function deliverMessage(opts: {
 
 function semanticPaneId(paneId: string): string | null {
   try {
-    const value = execFileSync(
-      "tmux",
-      runtimeTmuxArgs(["display-message", "-p", "-t", paneId, "#{@tmux_ide_pane_id}"]),
-      { encoding: "utf8", env: runtimeTmuxEnvironment() },
-    ).trim();
+    const value = readTmuxHere([
+      "display-message",
+      "-p",
+      "-t",
+      paneId,
+      "#{@tmux_ide_pane_id}",
+    ]).trim();
     return value || null;
   } catch {
     return null;
@@ -199,17 +190,13 @@ export function cliSourceSemanticPaneId(
   session: string,
   runtimePaneId: string | undefined = process.env.TMUX_PANE,
   readIdentity: (runtimePaneId: string) => string = (paneId) =>
-    execFileSync(
-      "tmux",
-      runtimeTmuxArgs([
-        "display-message",
-        "-p",
-        "-t",
-        paneId,
-        `#{session_name}\t#{${"@tmux_ide_pane_id"}}`,
-      ]),
-      { encoding: "utf8", env: runtimeTmuxEnvironment() },
-    ),
+    readTmuxHere([
+      "display-message",
+      "-p",
+      "-t",
+      paneId,
+      `#{session_name}\t#{${"@tmux_ide_pane_id"}}`,
+    ]),
 ): string | null {
   if (!runtimePaneId) return null;
   try {
@@ -225,11 +212,7 @@ export function cliSourceSemanticPaneId(
 export function cliPaneSourceCredential(
   runtimePaneId: string | undefined = process.env.TMUX_PANE,
   readCredential: (runtimePaneId: string) => string = (paneId) =>
-    execFileSync(
-      "tmux",
-      runtimeTmuxArgs(["display-message", "-p", "-t", paneId, "#{@tmux_ide_source_credential_v1}"]),
-      { encoding: "utf8", env: runtimeTmuxEnvironment() },
-    ),
+    readTmuxHere(["display-message", "-p", "-t", paneId, "#{@tmux_ide_source_credential_v1}"]),
 ): string | null {
   if (!runtimePaneId) return null;
   try {
@@ -238,6 +221,12 @@ export function cliPaneSourceCredential(
   } catch {
     return null;
   }
+}
+
+/** After a pane wasn't found: says so when it is the session, or when tmux doesn't answer. */
+function requireSession(session: string): void {
+  if (!sessionRunsHere(session))
+    throw new IdeError(`Session "${session}" is not running`, { code: "SESSION_NOT_FOUND" });
 }
 
 function requirePaneInput(paneId: string): void {
@@ -261,10 +250,6 @@ async function deliverMessageThroughDaemon(opts: {
   const daemon = readCanonicalDaemonInfo();
   if (!daemon || !(await isCanonicalDaemonAlive(daemon))) return null;
 
-  const state = getSessionState(opts.session);
-  if (!state.running) {
-    throw new IdeError(`Session "${opts.session}" is not running`, { code: "SESSION_NOT_FOUND" });
-  }
   const pane = resolvePane(listSessionPanes(opts.session), opts.target);
   if (!pane) return null;
   const paneStamp = semanticPaneId(pane.id);
@@ -317,7 +302,27 @@ async function deliverMessageThroughDaemon(opts: {
   };
 }
 
+/** A script that reads `ok` sees that it wasn't sent, also when it isn't known. */
+class SendError extends IdeError {
+  override toJSON() {
+    return { ok: false, ...super.toJSON() };
+  }
+}
+
 export async function send(targetDir: string | undefined, opts: SendOptions): Promise<void> {
+  try {
+    await sendAndReport(targetDir, opts);
+  } catch (error) {
+    if (!(error instanceof IdeError || error instanceof TmuxError)) throw error;
+    // Without the cause: Node puts the whole command in it, with the message.
+    // One of tmux itself comes from before the text: typing gives an IdeError.
+    const message =
+      error instanceof TmuxError ? `Nothing was sent. ${error.message}` : error.message;
+    throw new SendError(message, { code: error.code, exitCode: error.exitCode });
+  }
+}
+
+async function sendAndReport(targetDir: string | undefined, opts: SendOptions): Promise<void> {
   const dir = resolve(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
   const { json, to: target, message: rawMessage, noEnter } = opts;

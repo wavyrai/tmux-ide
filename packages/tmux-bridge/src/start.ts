@@ -44,11 +44,10 @@ interface Limit {
 /** What a tmux before 3.2 says to `-N`. */
 const NO_SUCH_OPTION = /option -- '?N\b/u;
 
-/** Which tmux it is, and what to do. It is asked for its version only here. */
-function tooOldMessage({ executable, environment }: TmuxServer): string {
-  let version = "an old tmux";
+/** What the program itself says, such as "tmux 3.4", or null. Only after a failure: it is a call more. */
+export function tmuxProgramVersion({ executable, environment }: TmuxServer): string | null {
   try {
-    version = execFileSync(executable, ["-V"], {
+    return execFileSync(executable, ["-V"], {
       env: environment,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -56,15 +55,22 @@ function tooOldMessage({ executable, environment }: TmuxServer): string {
       killSignal: "SIGKILL",
     }).trim();
   } catch {
-    // The path says enough.
+    return null;
   }
+}
+
+/** Which tmux it is, and what to do. */
+function tooOldMessage(server: TmuxServer): string {
+  const version = tmuxProgramVersion(server) ?? "an old tmux";
   return [
-    `${executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
+    `${server.executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
     "Upgrade it, or set TMUX_IDE_TMUX_BIN to the full path of a newer tmux. Then run this command again.",
   ].join("\n");
 }
 
-const commandName = (args: readonly string[]): string => `tmux ${args[0] ?? ""}`.trim();
+/** Without tmux's own options, such as `-u`, that stand before it. */
+const commandName = (args: readonly string[]): string =>
+  `tmux ${args.find((arg) => !arg.startsWith("-")) ?? ""}`.trim();
 
 function commandLine(server: TmuxServer, args: readonly string[], mayStartServer = false) {
   const line = [...server.select, ...(mayStartServer ? [] : ["-N"]), ...tmuxArguments(args)];
@@ -128,9 +134,16 @@ function run(
 export function readTmux(
   server: TmuxServer,
   args: readonly string[],
-  { limitMs = READ_LIMIT_MS }: Limit = {},
+  {
+    limitMs = READ_LIMIT_MS,
+    probe = systemRefusalProbe,
+  }: Limit & { readonly probe?: RefusalProbe } = {},
 ): string {
-  return run(server, args, limitMs);
+  try {
+    return run(server, args, limitMs);
+  } catch (error) {
+    throw explained(error as TmuxError, probe);
+  }
 }
 
 /**
@@ -142,11 +155,12 @@ export function changeTmux(
   args: readonly string[],
   {
     mayStartServer = false,
+    limitMs = mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS,
     probe = systemRefusalProbe,
-  }: { readonly mayStartServer?: boolean; readonly probe?: RefusalProbe } = {},
+  }: Limit & { readonly mayStartServer?: boolean; readonly probe?: RefusalProbe } = {},
 ): string {
   try {
-    return run(server, args, mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS, mayStartServer);
+    return run(server, args, limitMs, mayStartServer);
   } catch (error) {
     throw explained(error as TmuxError, probe);
   }
@@ -176,7 +190,9 @@ function explained(failure: TmuxError, probe: RefusalProbe): TmuxError {
   const refused = refusedSocket(failure);
   const holder = refused === null ? "nobody" : socketHolder(refused, probe);
   if (refused === null || holder === "nobody") return failure;
-  return new TmuxError(refusalMessage(refused, holder), "TMUX_UNAVAILABLE", { cause: failure });
+  // With tmux's own words, for a caller that reads those.
+  const { cause } = failure;
+  return new TmuxError(refusalMessage(refused, holder), "TMUX_UNAVAILABLE", { cause });
 }
 
 /**

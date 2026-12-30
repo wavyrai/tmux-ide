@@ -381,9 +381,13 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     const bin = join(root, "bin");
     mkdirSync(bin);
     const real = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8", env });
-    writeFileSync(join(bin, "tmux"), `#!/bin/sh\n${script}\nexec '${real.trim()}' "$@"\n`, {
-      mode: 0o755,
-    });
+    writeFileSync(
+      join(bin, "tmux"),
+      `#!/bin/sh\nreal='${real.trim()}'\n${script}\nexec "$real" "$@"\n`,
+      {
+        mode: 0o755,
+      },
+    );
     env.PATH = `${bin}:${env.PATH}`;
   }
 
@@ -411,7 +415,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
       "attach-session",
     ]);
     // The version is looked up only after a tmux refused.
-    expect(readFileSync(join(root, "calls"), "utf8")).not.toContain("-V");
+    expect(readFileSync(join(root, "calls"), "utf8").split(/\s/u)).not.toContain("-V");
   });
 
   /** A tmux on the PATH that rejects -N in the words of 3.1c. */
@@ -461,19 +465,25 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     },
   );
 
-  withOurs(
-    "starts and shows the app again with ours when the one on the PATH is too old",
-    async () => {
-      installOurs();
-      recordCalls(TOO_OLD);
-      tmux("kill-server");
-      await opensAndLeaves(launch());
-      const pid = serverPid();
-      await opensAndLeaves(launch());
-      expect(serverPid()).toBe(pid);
-      expect(sessions()).toEqual([APP_HOST_SESSION]);
-    },
-  );
+  /** One that a server from 3.6 on drops, in the words of a real 3.2a to 3.5a (#1246). */
+  const DROPPED =
+    `[ "$1" = -V ] && { echo "tmux 3.5a"; exit; }\n` +
+    // The calls of this test itself start with -f. Without a server it is like any other.
+    `[ "$1" != -f ] && "$real" -N list-sessions >/dev/null 2>&1 && { echo "server exited unexpectedly" >&2; exit 1; }`;
+
+  withOurs.each([
+    ["is too old", TOO_OLD],
+    ["can't talk to that server", DROPPED],
+  ])("starts and shows the app again with ours when the one on the PATH %s", async (_, script) => {
+    installOurs();
+    recordCalls(script);
+    tmux("kill-server");
+    await opensAndLeaves(launch());
+    const pid = serverPid();
+    await opensAndLeaves(launch());
+    expect(serverPid()).toBe(pid);
+    expect(sessions()).toEqual([APP_HOST_SESSION]);
+  });
 
   withOurs("goes on with ours when the server ends right before new-session", async () => {
     installOurs();
@@ -499,6 +509,8 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
       ["start", project],
       ["attach", project],
       ["status", project],
+      ["app"],
+      ["app", "--detachable"],
     ]) {
       const run = launch(...command);
       await stops(run);
@@ -541,6 +553,31 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     return launch("attach", project);
   }
 
+  withOurs("starts a project twice when the one on the PATH can't talk to the server", async () => {
+    installOurs();
+    recordCalls(DROPPED);
+    const pid = serverPid();
+    const project = join(root, "proj");
+    mkdirSync(project);
+    writeFileSync(join(project, "ide.yml"), "name: proj\nrows:\n  - panes:\n      - title: A\n");
+    for (const command of [
+      ["start", project],
+      ["start", project],
+      ["attach", project],
+    ]) {
+      const run = launch(...command);
+      await vi.waitFor(
+        () => expect(tmux("list-clients", "-F", "#{session_name}").trim(), run.output).toBe("proj"),
+        { timeout: 40_000 },
+      );
+      tmux("detach-client", "-s", "=proj");
+      await vi.waitFor(() => expect(run.exitCode, run.output).toBe(0), { timeout: 10_000 });
+      expect(run.output).not.toContain("exited unexpectedly");
+    }
+    expect(sessions().filter((name) => !name.startsWith("_"))).toEqual(["proj", "work"]);
+    expect(serverPid()).toBe(pid);
+  });
+
   withOurs("attaches with ours when the one on the PATH is too old", async () => {
     installOurs();
     const run = attach();
@@ -559,6 +596,35 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     expect(run.output).toContain("is tmux 3.1c, and tmux-ide needs tmux 3.7 or newer");
     expect(run.output).not.toContain("unknown option");
   });
+
+  it.skipIf(!hasBun)(
+    "says on the team screen why a session can't be ended, made or shown",
+    async () => {
+      pathTmux(
+        `case " $* " in *" kill-session "*|*" has-session "*|*" capture-pane "*) echo "lost server" >&2; exit 1;; esac`,
+      );
+      env.TMUX_IDE_TUI_SOURCE = "1";
+      delete env.TMUX_IDE_TUI_BIN;
+      const run = launch("team");
+      /** The screen draws only what changed, so a text can come in pieces. */
+      const shows = (text: string) =>
+        vi.waitFor(() => expect(stripVTControlCharacters(run.output)).toContain(text), {
+          timeout: 40_000,
+        });
+      await shows("work");
+      await shows("can't read this pane: tmux command failed: lost server");
+      expect(run.output).not.toContain("no live session");
+      terminal!.write("n");
+      await shows("tmux command failed: lost server");
+      terminal!.write("x");
+      await shows("kill work? (y/n)");
+      terminal!.write("y");
+      await shows("work was not ended: tmux command failed: lost server");
+      expect(sessions()).toEqual(["work"]);
+      terminal!.write("q");
+      await vi.waitFor(() => expect(run.exitCode).toBe(0), { timeout: 10_000 });
+    },
+  );
 
   it.skipIf(process.platform !== "darwin" || !hasBun)(
     "opens a session from the team screen, and leaves a server alone that gets busy right then",

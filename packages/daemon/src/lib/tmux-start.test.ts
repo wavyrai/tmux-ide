@@ -15,8 +15,10 @@ import {
   askTmux,
   changeTmux,
   changeTmuxAsync,
+  configureTmuxClientResolver,
   openTmux,
   readTmux,
+  runTmux,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,10 +27,12 @@ import { writeSlowTmux } from "../../test-support/slow-tmux.ts";
 import { resolveDevelopmentInstance } from "./development-instance.ts";
 import { bindPlainTmux, developmentNamespaceEnvironment } from "./runtime-namespace.ts";
 import {
+  insteadOfOrdinaryClient,
   newSession,
   newSessionAsync,
   onSurroundingTmux,
   onSurroundingTmuxAsync,
+  resolveOrdinaryTmuxClient,
   surroundingTmuxServer,
   tmuxServerToStart,
 } from "./tmux-client-execution.ts";
@@ -300,6 +304,18 @@ describe("a refused connection", () => {
     }
   });
 
+  it("is explained to a caller that only reads, with tmux's own words as the cause", () => {
+    const { tmux } = refusing(9, join(folder, "s.sock"));
+    writeFileSync(join(folder, "s.sock"), "");
+    const options = { probe: probe("darwin", held(join(folder, "s.sock"))) };
+    expect(() => readTmux(tmux, ["list-sessions"], options)).toThrow(
+      expect.objectContaining({
+        message: expect.stringContaining("process 42 "),
+        cause: expect.objectContaining({ stderr: expect.stringContaining("no server running") }),
+      }),
+    );
+  });
+
   it.each([
     ["is missing or slow", null, "lsof did not answer within 2 s"],
     ["lists nothing at all", "", "lsof listed no socket at all"],
@@ -557,7 +573,7 @@ describe("a refused connection", () => {
     const socket = join(folder, "s.sock");
     const message = messageOf(answerTo(socket, held(socket).replace("ctmux", "ctmux-ide")));
     expect(message).toContain("process 42 (tmux-ide) has that socket");
-    expect(message).not.toContain("kill");
+    expect(message).not.toMatch(/\bkill\b/u);
   });
 
   it("is explained when it comes at a change or at the attach itself", () => {
@@ -693,11 +709,11 @@ describe("a command on a tmux that is too old", () => {
   });
 
   it("does so as well for a call that doesn't hold up the process", async () => {
-    setUp("echo 3.7c");
     const call = (server: TmuxServer) => changeTmuxAsync(server, ["list-sessions"]);
-    expect(await onSurroundingTmuxAsync(call)).toBe("done\n");
     setUp("echo 3.1c");
     await expect(onSurroundingTmuxAsync(call)).rejects.toThrow("is version 3.1c");
+    setUp("echo 3.7c");
+    expect(await onSurroundingTmuxAsync(call)).toBe("done\n");
   });
 
   it("names the server and how to end it only when that is too old itself", () => {
@@ -723,11 +739,12 @@ describe("a command on a tmux that is too old", () => {
   });
 
   it("attaches with ours, unless the server is too old itself", () => {
-    setUp("echo 3.7c");
-    expect(sessionRuns("a")).toBe(true);
-    attachSession("a");
     setUp("echo 3.1c");
     expect(() => attachSession("a")).toThrow(/^The tmux server that runs is version 3\.1c/u);
+    setUp("echo 3.7c");
+    // The name in the stand-in's list.
+    expect(sessionRuns("done")).toBe(true);
+    attachSession("a");
   });
 
   it("runs once when another call fails", () => {
@@ -736,6 +753,134 @@ describe("a command on a tmux that is too old", () => {
     const run = vi.fn((server: TmuxServer) => readTmux(server, ["has-session"]));
     expect(() => onSurroundingTmux(run)).toThrow("can't find session");
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** A server from 3.6 on drops an older client before it gets the command (#1246). */
+describe("a command that lost the server", () => {
+  const ours = () => join(folder, "ours");
+  const old = () => join(folder, "tmux");
+  const made = (name: string) => {
+    const file = join(folder, `${name}.calls`);
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
+  };
+  /** `program` is what the tmux on the PATH says to -V, `running` what our tmux hears from the server. */
+  function setUp(program: string, running: string) {
+    vi.stubEnv("TMUX_IDE_TMUX_BIN", "");
+    vi.stubEnv("TMUX", `${folder}/s.sock,1,0`);
+    vi.stubEnv("PATH", folder);
+    standIn(
+      `echo "$*" >> '${folder}/old.calls'\n[ "$1" = -V ] && { ${program}; exit; }\necho "server exited unexpectedly" >&2; exit 1`,
+    );
+    writeFileSync(
+      ours(),
+      `#!/bin/sh\necho "$*" >> '${folder}/ours.calls'\ncase "$*" in *version*) ${running};; *) echo done;; esac\n`,
+      { mode: 0o755 },
+    );
+    bundled.mockReturnValue(ours());
+    undo = configureTmuxClientResolver(resolveOrdinaryTmuxClient, insteadOfOrdinaryClient);
+  }
+  let undo = () => {};
+  afterEach(() => undo());
+  const GONE = "echo 'error connecting to /tmp/s (No such file or directory)' >&2; exit 1";
+  const change = ["set-option", "@a", "1"];
+  const ways: [string, () => unknown][] = [
+    ["the entry", () => onSurroundingTmux((server) => changeTmux(server, change))],
+    ["runTmux", () => String(runTmux(change))],
+  ];
+  const changes = () => [...made("old"), ...made("ours")].filter((line) => line.includes("@a"));
+
+  describe.each(ways)("through %s", (_, run) => {
+    it.each([
+      ["tmux 3.2a", "3.7c"],
+      ["tmux 3.5a", "3.6"],
+      ["tmux-3.4 3.4", "3.10"],
+    ])("runs again with ours when it is %s and the server %s", (program, running) => {
+      setUp(`echo ${program}`, `echo ${running}`);
+      expect(run()).toBe("done\n");
+      expect(changes()).toHaveLength(2);
+      // From then on ours goes first, for every way.
+      for (const [, again] of ways) expect(again()).toBe("done\n");
+      expect(made("old")).toHaveLength(2);
+      expect(made("ours").filter((line) => line.includes("version"))).toHaveLength(1);
+    });
+
+    it.each([
+      ["both are new", "echo tmux 3.6", "echo 3.7c"],
+      ["both are old", "echo tmux 3.5a", "echo 3.5a"],
+      ["the server is gone", "echo tmux 3.5a", GONE],
+      ["the program doesn't say its version", "exit 1", "echo 3.7c"],
+      ["the program's version can't be read", "echo tmux next-3.6", "echo 3.7c"],
+      ["the server's version can't be read", "echo tmux 3.5a", "echo master"],
+      ["the server gives no answer", "echo tmux 3.5a", "echo 'lost server' >&2; exit 1"],
+    ])("never runs again when %s", (_case, program, running) => {
+      setUp(program, running);
+      expect(run).toThrow();
+      expect(changes()).toHaveLength(1);
+    });
+
+    // Then the server died, and advice about versions would be wrong.
+    it.each([
+      ["both are new", "echo tmux 3.6", "echo 3.7c"],
+      ["both are old", "echo tmux 3.5a", "echo 3.5a"],
+      ["the server is gone", "echo tmux 3.5a", GONE],
+    ])("says nothing about versions when %s", (_case, program, running) => {
+      setUp(program, running);
+      expect(run).toThrow(
+        expect.objectContaining({ message: expect.not.stringContaining("older than 3.6") }),
+      );
+    });
+  });
+
+  it("names both programs when a version is unknown", () => {
+    setUp("exit 1", "echo 3.7c");
+    const message = expect.stringMatching(
+      new RegExp(`${old()} \\(version unknown\\)[^]*exited unexpectedly[^]*not repeated`, "u"),
+    );
+    expect(ways[0]![1]).toThrow(expect.objectContaining({ message }));
+    setUp("echo tmux 3.5a", "echo master");
+    expect(ways[1]![1]).toThrow(`${ours()} could not read the version`);
+    bundled.mockReturnValue(null);
+    expect(ways[1]![1]).toThrow("There is no other tmux to read the version of that server with");
+  });
+
+  it.each(ways)("never replaces a tmux that a person chose, through %s", (_, run) => {
+    setUp("echo tmux 3.4", "echo 3.7c");
+    vi.stubEnv("TMUX_IDE_TMUX_BIN", old());
+    expect(run).toThrow(
+      "is tmux 3.4. It can't talk to the tmux server that runs, which is version 3.7c.",
+    );
+    expect(changes()).toHaveLength(1);
+  });
+
+  it("asks for no version after another failure, and none when all is well", () => {
+    setUp("echo tmux 3.5a", "echo 3.7c");
+    for (const answer of ["echo fine", "echo 'unknown option: @a' >&2; exit 1"]) {
+      standIn(`echo "$*" >> '${folder}/old.calls'\n${answer}`);
+      for (const [, run] of ways)
+        if (answer === "echo fine") expect(run()).toBe("fine\n");
+        else expect(run).toThrow();
+    }
+    expect(made("old")).toHaveLength(4);
+    expect(made("ours")).toEqual([]);
+  });
+});
+
+describe("a tmux that can't attach to an old server", () => {
+  const attach = () =>
+    onSurroundingTmux((server) => openTmux(server, ["attach-session"], { terminal: true }));
+  it.each([
+    ["3.5a", "tmux 3.7c", "The tmux server that runs is version 3.5a"],
+    ["3.7c", "tmux 3.7c", "open terminal failed: not a terminal"],
+    ["3.5a", "tmux 3.5a", "open terminal failed: not a terminal"],
+  ])("says why on a server of %s with %s: %s", (running, program, says) => {
+    standIn(
+      `[ "$1" = -V ] && { echo ${program}; exit; }\ncase "$*" in *version*) echo ${running};; *) echo "open terminal failed: not a terminal" >&2; exit 1;; esac`,
+    );
+    vi.stubEnv("TMUX_IDE_TMUX_BIN", "");
+    vi.stubEnv("TMUX", `${folder}/s.sock,1,0`);
+    vi.stubEnv("PATH", folder);
+    expect(attach).toThrow(says);
   });
 });
 
@@ -899,10 +1044,11 @@ describe("a session of a command", () => {
 
   it("runs, doesn't, or nobody can tell", () => {
     around();
+    standIn("printf 'other\\nproj\\n'");
     expect(sessionRuns("proj")).toBe(true);
+    // Not by the start of a name.
+    expect(sessionRuns("pro")).toBe(false);
     const say = (text: string) => standIn(`echo "${text}" >&2; exit 1`);
-    say("can't find session: proj");
-    expect(sessionRuns("proj")).toBe(false);
     say("error connecting to /tmp/s (No such file or directory)");
     expect(sessionRuns("proj")).toBe(false);
     say("error connecting to /tmp/s (Permission denied)");

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { execFileSync } from "node:child_process";
+import { readTmux } from "@tmux-ide/tmux-bridge";
+import { onTmuxHere } from "./lib/tmux-here.ts";
 import { parseArgs } from "node:util";
 import {
   AutomationExecuteRequestSchemaZ,
@@ -33,15 +34,12 @@ export function invokingPaneCredential(env = process.env): string | undefined {
   const match = /^(\/[^\0\r\n]+),\d+,\d+$/u.exec(tmux);
   if (!match) return undefined;
   try {
-    const value = execFileSync(
-      "tmux",
-      ["-S", match[1]!, "show-option", "-p", "-v", "-t", pane, PANE_SOURCE_CREDENTIAL_OPTION],
-      {
-        encoding: "utf8",
-        timeout: 1500,
-        maxBuffer: 256,
-        stdio: ["ignore", "pipe", "ignore"],
-      },
+    const value = onTmuxHere((server) =>
+      readTmux(
+        { ...server, select: ["-S", match[1]!] },
+        ["show-option", "-p", "-v", "-t", pane, PANE_SOURCE_CREDENTIAL_OPTION],
+        { limitMs: 1_500 },
+      ),
     ).trim();
     return /^[A-Za-z0-9_-]{32,128}$/u.test(value) ? value : undefined;
   } catch {
