@@ -290,6 +290,7 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
     tmux("set-option", "-w", "-t", other, "pane-border-format", " ▶ tab\tx ");
     const before = [options("odd"), options("odd2")];
     const saved = { TMUX: process.env.TMUX, PATH: process.env.PATH };
+    const chosen = process.env.TMUX_IDE_TMUX_BIN;
     const locale = ["LANG", "LC_ALL", "LC_CTYPE"].map((name) => [name, process.env[name]] as const);
     // Outside tmux nothing but the locale tells a tmux client to print UTF-8:
     // $TMUX does too, so reach the private server by a wrapper instead.
@@ -303,6 +304,7 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
       for (const [name] of locale) delete process.env[name];
       delete process.env.TMUX;
       process.env.PATH = `${bin}:${saved.PATH}`;
+      process.env.TMUX_IDE_TMUX_BIN = join(bin, "tmux");
       adoptSession("odd");
       adoptSession("odd2");
       const added = tmux(
@@ -326,6 +328,8 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
     } finally {
       process.env.TMUX = saved.TMUX;
       process.env.PATH = saved.PATH;
+      if (chosen === undefined) delete process.env.TMUX_IDE_TMUX_BIN;
+      else process.env.TMUX_IDE_TMUX_BIN = chosen;
       for (const [name, value] of locale) if (value !== undefined) process.env[name] = value;
     }
     expect([options("odd"), options("odd2")]).toEqual(before);

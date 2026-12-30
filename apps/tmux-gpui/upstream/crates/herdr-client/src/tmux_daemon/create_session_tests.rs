@@ -26,3 +26,35 @@ fn creation_names_cannot_be_options_or_control_sequences() {
     assert!(valid_display("My shell 🚀"));
     assert!(!valid_display(&"x".repeat(101)));
 }
+/// #1197: the answer from the example the daemon's own tests read too. A later
+/// field or outcome is refused today, although the session exists (#1245).
+#[test]
+fn the_answer_of_a_later_daemon_is_read_as_the_example_says() {
+    let read = |answer: &serde_json::Value, bytes: Result<CreatedSession, Error>| {
+        let made = bytes.ok()?;
+        let live = answer.get("liveSessionId").and_then(|id| id.as_str());
+        assert_eq!(live, made.live_session_id.as_deref());
+        assert_eq!(answer["fleetSessionId"], made.fleet_session_id);
+        assert_eq!(answer["workspaceName"], made.workspace_name);
+        assert_eq!(answer["displayName"], made.display_name);
+        Some(made)
+    };
+    let sent = crate::from_the_future::message("actions", "session created");
+    let id = Uuid::parse_str(sent["operationId"].as_str().unwrap()).unwrap();
+    let generation = sent["daemonInstanceId"].as_str().unwrap();
+    let scoped = ("actions", "session created");
+    crate::from_the_future::check_reader(scoped, "rust", |answer| {
+        read(answer, parse(answer.to_string().as_bytes(), id, generation))
+    });
+    let first = ("actions", "session created by a daemon without a server");
+    crate::from_the_future::check_reader(first, "rust", |answer| {
+        let bytes = answer.to_string();
+        let made = super::super::local_session::parse(bytes.as_bytes(), id, generation);
+        read(&answer["result"], made)
+    });
+    for answer in crate::from_the_future::with_values(scoped, "/outcome") {
+        let made = parse(answer.to_string().as_bytes(), id, generation).unwrap();
+        let outcome = format!("{:?}", made.outcome).to_lowercase();
+        assert_eq!(answer["outcome"], outcome);
+    }
+}

@@ -16,6 +16,10 @@ App and CLI:
 - When the team screen can't open a session, it says why; until now it said nothing (#1198).
 - When tmux fails or isn't installed, a command ends with one message instead of a stack trace.
 - When `tmux-ide worktree create` can't open the session, it says that the worktree is ready and how to open it later.
+- `tmux-ide ls`, `team` and `worktree list` no longer say that no sessions run when tmux doesn't answer. They say what is wrong, and the team screen and the sidebar keep their last list (#1244). Without any tmux, these commands still give an empty list and exit code 0. With an old tmux they still list its sessions.
+- `tmux-ide send` no longer reports success when tmux refused the text or Enter. It ends with exit code 1, says what did arrive, and with `--json` gives `"ok": false`. When tmux doesn't answer within 10 seconds, it says that it isn't known whether the text arrived. It never sends the text again by itself (#1198).
+- `tmux-ide send` and `unadopt` no longer wait forever for a tmux that doesn't answer. `send` and `agent explain` give that as the reason, not "is not running" or "No pane found" (#1198).
+- The status bar goes on after tmux was too busy to answer for more than about 10 seconds, and it keeps its buttons meanwhile (#1244).
 - With a tmux older than 3.2 on your PATH, `tmux-ide app --detachable` uses the tmux that comes with tmux-ide (#1198). It no longer works on a server that such an old tmux started; tmux-ide needs a server of 3.7 or newer. The message then says which version runs, and how to end it. If there is no other tmux, it says which one it found and what to do.
 
 Daemon:

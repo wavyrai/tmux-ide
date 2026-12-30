@@ -24,6 +24,7 @@ import {
   resolveOrdinaryTmuxClient,
   newSession,
   onSurroundingTmux,
+  surroundingTmuxServer,
 } from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
@@ -648,7 +649,8 @@ async function printFleetJson(): Promise<void> {
   const { createStatusTracker } = await import("../packages/daemon/src/tui/detect/classify.ts");
   const { listTeamProjects } = await import("../packages/daemon/src/tui/team/projects.ts");
   const { toFleetJson } = await import("../packages/daemon/src/tui/team/report.ts");
-  console.log(JSON.stringify(toFleetJson(listTeamProjects(createStatusTracker())), null, 2));
+  const projects = listTeamProjects(createStatusTracker(), { anyTmux: true });
+  console.log(JSON.stringify(toFleetJson(projects), null, 2));
 }
 
 // The `--socket[=path]` opt-in (undeclared in parseArgs on purpose: bare
@@ -730,6 +732,9 @@ async function runApp(appArgs: string[]): Promise<void> {
       );
     appArgs = [...appArgs, ...ssh.map((alias) => `--ssh=${alias}`)];
   }
+  // Without a tmux the app has nothing to show, and the daemon says so only
+  // after 15 s. Ask before the download below.
+  if (ssh === undefined && values.server === undefined) surroundingTmuxServer();
   // A clean npm install has neither a checkout runtime nor Bun. Acquire the
   // exact-version OpenTUI release artifact on the first explicit app launch so
   // users never need a hidden setup command. This must complete before daemon
@@ -1686,7 +1691,12 @@ try {
         const { listTeamProjects } = await import("../packages/daemon/src/tui/team/projects.ts");
         const { buildStatusline } = await import("../packages/daemon/src/tui/chrome/statusline.ts");
         const { getAppConfig } = await import("../packages/daemon/src/lib/app-config.ts");
-        const projects = listTeamProjects(createStatusTracker());
+        let projects: ReturnType<typeof listTeamProjects> = [];
+        try {
+          projects = listTeamProjects(createStatusTracker());
+        } catch {
+          // The buttons work without the sessions.
+        }
         console.log(buildStatusline(projects, values.active ?? null, 12, getAppConfig().theme));
       } catch {
         console.log("#[fg=colour75,bold] tmux-ide #[default]");
@@ -2444,7 +2454,7 @@ try {
       // sub === "list"
       const { createStatusTracker } = await import("../packages/daemon/src/tui/detect/classify.ts");
       const { listTeamSessions } = await import("../packages/daemon/src/tui/team/sessions.ts");
-      const sessions = listTeamSessions(createStatusTracker());
+      const sessions = listTeamSessions(createStatusTracker(), { anyTmux: true });
       const rows = worktrees.map((wt) => {
         const isPrimary = wt.path === mainPath;
         const candidates: string[] = [];

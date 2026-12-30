@@ -694,6 +694,33 @@ fn intent_actual_ts_wire_vectors_and_exact_operation_receipts() {
         assert!(outcome.intent.unwrap().current);
     }
 }
+/// #1197: the end of a session, from the example the daemon's own tests read
+/// too. A later field or outcome is refused today (#1245).
+#[test]
+fn a_later_daemon_closes_a_session_as_the_example_says() {
+    use crate::from_the_future::{check_reader, message, with_ids, with_values};
+    let closed = ("actions", "session closed");
+    let now = message(closed.0, closed.1);
+    let id = |field: &str| now[field].as_str().unwrap();
+    let read = |answer: &serde_json::Value| {
+        let mut p = geometry_granted();
+        let sent = p.submit_intent(REQUEST, Intent::KillSession, 0).unwrap();
+        let sent: serde_json::Value = serde_json::from_str(sent.as_str()).unwrap();
+        let mut asked = message("actions", "close asked for")["intent"].clone();
+        asked["workspaceName"] = json!("workspace");
+        assert_eq!(sent["intent"], asked);
+        let ids = [(id("operationId"), REQUEST), (id("daemonInstanceId"), GEN)];
+        let mut result = with_ids(answer, &ids);
+        result["workspaceName"] = json!("workspace");
+        let ack = json!({"type":"semantic-intent-ack","operationId":REQUEST,"outcome":{"status":"applied","result":result}});
+        let done = p.accept_json(&serde_json::to_vec(&ack).unwrap()).ok()?;
+        Some(done.intent.unwrap().current)
+    };
+    check_reader(closed, "rust", read);
+    for answer in with_values(closed, "/outcome") {
+        assert_eq!(read(&answer), Some(true), "{answer}");
+    }
+}
 #[test]
 fn intent_wrong_generation_target_verb_or_operation_retires() {
     let vectors: Vec<serde_json::Value> =

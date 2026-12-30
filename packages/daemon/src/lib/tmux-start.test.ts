@@ -301,6 +301,18 @@ describe("a refused connection", () => {
     }
   });
 
+  it("is explained to a caller that only reads, with tmux's own words as the cause", () => {
+    const { tmux } = refusing(9, join(folder, "s.sock"));
+    writeFileSync(join(folder, "s.sock"), "");
+    const options = { probe: probe("darwin", held(join(folder, "s.sock"))) };
+    expect(() => readTmux(tmux, ["list-sessions"], options)).toThrow(
+      expect.objectContaining({
+        message: expect.stringContaining("process 42 "),
+        cause: expect.objectContaining({ stderr: expect.stringContaining("no server running") }),
+      }),
+    );
+  });
+
   it.each([
     ["is missing or slow", null, "lsof did not answer within 2 s"],
     ["lists nothing at all", "", "lsof listed no socket at all"],
@@ -591,7 +603,7 @@ describe("a refused connection", () => {
     const socket = join(folder, "s.sock");
     const message = messageOf(answerTo(socket, held(socket).replace("ctmux", "ctmux-ide")));
     expect(message).toContain("process 42 (tmux-ide) has that socket");
-    expect(message).not.toContain("kill");
+    expect(message).not.toMatch(/\bkill\b/u);
   });
 
   it("is explained when it comes at a change or at the attach itself", () => {
@@ -758,7 +770,8 @@ describe("a command on a tmux that is too old", () => {
 
   it("attaches with ours, unless the server is too old itself", () => {
     setUp("echo 3.7c");
-    expect(sessionRuns("a")).toBe(true);
+    // The name in the stand-in's list.
+    expect(sessionRuns("done")).toBe(true);
     attachSession("a");
     setUp("echo 3.1c");
     expect(() => attachSession("a")).toThrow(/^The tmux server that runs is version 3\.1c/u);
@@ -933,10 +946,11 @@ describe("a session of a command", () => {
 
   it("runs, doesn't, or nobody can tell", () => {
     around();
+    standIn("printf 'other\\nproj\\n'");
     expect(sessionRuns("proj")).toBe(true);
+    // Not by the start of a name.
+    expect(sessionRuns("pro")).toBe(false);
     const say = (text: string) => standIn(`echo "${text}" >&2; exit 1`);
-    say("can't find session: proj");
-    expect(sessionRuns("proj")).toBe(false);
     say("error connecting to /tmp/s (No such file or directory)");
     expect(sessionRuns("proj")).toBe(false);
     say("error connecting to /tmp/s (Permission denied)");

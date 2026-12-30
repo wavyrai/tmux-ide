@@ -161,3 +161,38 @@ fn a_row_of_a_later_daemon_is_left_out_and_later_fields_are_ignored() {
         assert!(matches!(read(&broken), Err(Error::ResourceFormat)));
     }
 }
+
+/// #1197: the lists of the three versions, from the examples the daemon's own
+/// tests read too.
+#[test]
+fn the_lists_of_a_later_daemon_are_read_as_the_examples_say() {
+    for version in 1..=3 {
+        let name = format!("version {version}");
+        crate::from_the_future::check_reader(("sessions", &name), "rust", |list| {
+            let scope = ServerScope {
+                server_id: "tmux-server.0123456789abcdef0123456789abcdef".into(),
+                generation: "12345678-1234-4234-8234-123456789abc".into(),
+            };
+            let read = parse(list.to_string().as_bytes(), &scope).ok()?;
+            let (row, sent) = (&read[0], &list["sessions"][0]);
+            let favicon = (row.favicon.as_ref())
+                .map(|icon| serde_json::json!({"mime": icon.mime, "data": icon.data}));
+            for (field, value) in [
+                ("liveSessionId", serde_json::json!(row.live_session_id)),
+                ("sessionName", serde_json::json!(row.session_name)),
+                ("workspaceName", serde_json::json!(row.workspace_name)),
+                ("paneCount", serde_json::json!(row.pane_count)),
+                ("windowCount", serde_json::json!(row.window_count)),
+                ("lastActivity", serde_json::json!(row.last_activity)),
+                ("favicon", serde_json::json!(favicon)),
+                (
+                    "largestWindowPaneCount",
+                    serde_json::json!(row.largest_window_pane_count),
+                ),
+            ] {
+                assert_eq!(value, sent[field], "{name}: {field}");
+            }
+            Some(read)
+        });
+    }
+}
