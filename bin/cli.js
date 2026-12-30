@@ -8535,6 +8535,7 @@ __export(tmux_server_scope_exports, {
   TmuxServerSessionsResourceV2SchemaZ: () => TmuxServerSessionsResourceV2SchemaZ,
   TmuxServerSessionsResourceV3SchemaZ: () => TmuxServerSessionsResourceV3SchemaZ,
   TmuxServerWindowTargetSchemaZ: () => TmuxServerWindowTargetSchemaZ,
+  TmuxServersReadSchemaZ: () => TmuxServersReadSchemaZ,
   TmuxServersResourceSchemaZ: () => TmuxServersResourceSchemaZ,
   isTmuxServerPaneStreamPath: () => isTmuxServerPaneStreamPath,
   resolveTmuxServerScope: () => resolveTmuxServerScope,
@@ -8542,6 +8543,18 @@ __export(tmux_server_scope_exports, {
   tmuxServerScopedResourceKey: () => tmuxServerScopedResourceKey
 });
 import { z as z51 } from "zod";
+function uniqueServers(resource3, context) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const [index, server] of resource3.servers.entries()) {
+    if (seen.has(server.serverId))
+      context.addIssue({
+        code: "custom",
+        path: ["servers", index, "serverId"],
+        message: "Server registrations must be unique"
+      });
+    seen.add(server.serverId);
+  }
+}
 function resolveTmuxServerScope(registrations, requested) {
   const candidates = requested ? registrations.filter((entry) => entry.serverId === requested.serverId) : registrations;
   if (candidates.length === 0) return { status: "not-found" };
@@ -8572,7 +8585,7 @@ function base64DecodedLength(data) {
   const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
   return data.length / 4 * 3 - padding;
 }
-var descriptorShape, TmuxServerDescriptorSchemaZ, TMUX_SERVERS_API_PATH, TmuxServersResourceSchemaZ, TmuxServerSessionTargetSchemaZ, TmuxServerWindowTargetSchemaZ, TmuxServerPaneTargetSchemaZ, TmuxServerSessionsResourceSchemaZ, TMUX_SERVER_SESSION_FAVICON_MAX_BYTES, TmuxServerSessionFaviconMimeSchemaZ, TmuxServerSessionFaviconSchemaZ, TmuxServerSessionsResourceV2SchemaZ, TmuxServerSessionsResourceV3SchemaZ, TmuxServerRegistrationRequestSchemaZ;
+var descriptorShape, TmuxServerDescriptorSchemaZ, TMUX_SERVERS_API_PATH, TmuxServersResourceSchemaZ, SERVER_STATES, UnknownTmuxServerSchemaZ, TmuxServersReadSchemaZ, TmuxServerSessionTargetSchemaZ, TmuxServerWindowTargetSchemaZ, TmuxServerPaneTargetSchemaZ, TmuxServerSessionsResourceSchemaZ, TMUX_SERVER_SESSION_FAVICON_MAX_BYTES, TmuxServerSessionFaviconMimeSchemaZ, TmuxServerSessionFaviconSchemaZ, TmuxServerSessionsResourceV2SchemaZ, TmuxServerSessionsResourceV3SchemaZ, TmuxServerRegistrationRequestSchemaZ;
 var init_tmux_server_scope = __esm({
   "packages/contracts/src/tmux-server-scope.ts"() {
     "use strict";
@@ -8601,18 +8614,23 @@ var init_tmux_server_scope = __esm({
     TmuxServersResourceSchemaZ = /* @__PURE__ */ (() => z51.object({
       version: z51.literal(1),
       servers: z51.array(TmuxServerDescriptorSchemaZ)
-    }).strict().superRefine((resource3, context) => {
-      const seen = /* @__PURE__ */ new Set();
-      for (const [index, server] of resource3.servers.entries()) {
-        if (seen.has(server.serverId))
-          context.addIssue({
-            code: "custom",
-            path: ["servers", index, "serverId"],
-            message: "Server registrations must be unique"
-          });
-        seen.add(server.serverId);
-      }
-    }))();
+    }).strict().superRefine(uniqueServers))();
+    SERVER_STATES = /* @__PURE__ */ (() => new Set(
+      TmuxServerDescriptorSchemaZ.options.map((option) => option.shape.state.value)
+    ))();
+    UnknownTmuxServerSchemaZ = /* @__PURE__ */ (() => z51.object({
+      ...descriptorShape,
+      state: z51.string().refine((state) => !SERVER_STATES.has(state), { abort: true })
+    }).transform(({ serverId, label: label4 }) => ({
+      serverId,
+      label: label4,
+      state: "unknown",
+      generation: null
+    })))();
+    TmuxServersReadSchemaZ = /* @__PURE__ */ (() => z51.object({
+      version: z51.literal(1),
+      servers: z51.array(z51.union([TmuxServerDescriptorSchemaZ, UnknownTmuxServerSchemaZ]))
+    }).strict().superRefine(uniqueServers))();
     TmuxServerSessionTargetSchemaZ = /* @__PURE__ */ (() => z51.object({
       server: TmuxServerScopeSchemaZ,
       liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ
@@ -8784,7 +8802,7 @@ import { z as z53 } from "zod";
 function paneHeldCloseReason(hold) {
   return `pane-held:${Math.max(1, Math.ceil(hold.retryInMs))}:${hold.why}`;
 }
-var PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1, PaneStreamDiagnosticCapabilitySchemaZ, PANE_STREAM_PROTOCOL_VERSION, PANE_STREAM_ISSUE_PATH, PANE_STREAM_REDEEM_PATH, PANE_STREAM_WEBSOCKET_SUBPROTOCOL, PANE_STREAM_MAX_PANES, PANE_STREAM_MAX_WINDOWS, PANE_STREAM_MAX_OUTPUT_BYTES, PANE_STREAM_MAX_OUTPUT_BASE64_CHARS, PANE_STREAM_MAX_SEED_BYTES, PANE_STREAM_MAX_SEED_BASE64_CHARS, PANE_STREAM_MAX_HELD_DELTAS, PANE_STREAM_MAX_LAYOUT_PANES, PANE_STREAM_MAX_GRID_CELLS, PANE_STREAM_MAX_INPUT_SEQUENCE, PaneStreamSemanticPaneIdSchemaZ, PaneStreamViewerModeSchemaZ, PaneSetSchemaZ, PaneStreamResumeCursorSchemaZ, PaneStreamManyPaneSelectionSchemaZ, PaneStreamLeaseRequestSchemaZ, PANE_STREAM_PANE_HELD_CLOSE_CODE, PaneStreamRedemptionTicketSchemaZ, PaneStreamLoopbackWebSocketUrlSchemaZ, PaneStreamIssueDescriptorSchemaZ, PaneStreamIssueErrorSchemaZ, PaneStreamIssueResultSchemaZ, PaneStreamIssueMutationRequestSchemaZ, BoundedIdentitySchemaZ, PaneStreamRedeemFrameSchemaZ, PANE_STREAM_INPUT_LIFETIME_CAPABILITY_VERSION, PANE_STREAM_INPUT_BYTES_CAPABILITY_VERSION, PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION, PANE_STREAM_READER_CAPABILITY_VERSION, PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION, PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION, PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION, PaneStreamInputLifetimeSchemaZ, PaneStreamInputFrameMetadataShape, PaneStreamInputFrameSchemaZ, PaneStreamConsumedFrameSchemaZ, PaneStreamTerminalDeliveryAckFrameSchemaZ, PaneStreamTerminalProjectionReceiptFrameSchemaZ, PaneStreamTerminalProjectionMaterializeFrameSchemaZ, PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ, PaneStreamTerminalDeliveryNackFrameSchemaZ, PaneStreamTerminalDeliveryVisibilityFrameSchemaZ, PaneStreamSemanticIntentFrameSchemaZ, PaneStreamViewportFrameSchemaZ, PaneStreamAuthorityRequestIdSchemaZ, PaneStreamAuthorityGenerationSchemaZ, PaneStreamPresenceFrameSchemaZ, PaneStreamActivityFrameSchemaZ, PaneStreamAuthorityRequestFrameSchemaZ, PaneStreamAuthorityReleaseFrameSchemaZ, SharedMonotonicMicrosSchemaZ, PaneStreamClockProbeFrameSchemaZ, PaneStreamTerminalGraphicsRequestFrameSchemaZ, PaneStreamTerminalGraphicsLocalReleaseFrameSchemaZ, PaneStreamTerminalCellPixelsFrameSchemaZ, PaneStreamClientFrameSchemaZ, Base64SchemaZ, ServerSeqSchemaZ, GridCellSchemaZ, CellCoordinateSchemaZ, PaneStreamReadyFrameSchemaZ, PaneStreamSeedBatchFrameSchemaZ, PaneStreamOutputFrameSchemaZ, PaneStreamCursorFrameSchemaZ, BoundedDisplayNameSchemaZ, PaneDisplayNameSourceSchemaZ, PaneStreamLayoutFrameSchemaZ, PaneStreamLayoutSnapshotV1FrameSchemaZ, PaneStreamLayoutSnapshotV2FrameSchemaZ, PaneStreamLayoutSnapshotFrameSchemaZ, PaneStreamFlowFrameSchemaZ, PaneStreamTopologyFrameSchemaZ, PaneStreamClosedFrameSchemaZ, PaneStreamInputAckFrameSchemaZ, PaneStreamClockProbeAckFrameSchemaZ, PaneStreamCausalCellProofFrameSchemaZ, PaneStreamCausalCellFailureFrameSchemaZ, PaneStreamTerminalDeliveryReadyFrameSchemaZ, PaneStreamTerminalDeliveryEnvelopeFrameSchemaZ, PaneStreamTerminalProjectionEnvelopeFrameSchemaZ, PaneStreamTerminalDeliveryChunkFrameSchemaZ, PaneStreamTerminalDeliveryFaultFrameSchemaZ, PANE_STREAM_PANE_FAULT_REASONS, PANE_STREAM_PANE_FAULT_MAX_RETRY_MS, PaneStreamPaneFaultFrameSchemaZ, PaneStreamTerminalGraphicsFrameSchemaZ, PaneStreamTerminalGraphicsBlobFrameSchemaZ, PaneStreamTerminalGraphicsLocalFrameSchemaZ, PaneStreamSemanticIntentAckFrameSchemaZ, PaneStreamViewportAckFrameSchemaZ, PaneStreamAuthoritySnapshotFrameSchemaZ, PaneStreamAuthorityReceiptFrameSchemaZ, PaneStreamErrorFrameCodeSchemaZ, PaneStreamErrorFrameSchemaZ, PaneStreamServerFrameSchemaZ;
+var PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1, PaneStreamDiagnosticCapabilitySchemaZ, PANE_STREAM_PROTOCOL_VERSION, PANE_STREAM_ISSUE_PATH, PANE_STREAM_REDEEM_PATH, PANE_STREAM_WEBSOCKET_SUBPROTOCOL, PANE_STREAM_MAX_PANES, PANE_STREAM_MAX_WINDOWS, PANE_STREAM_MAX_OUTPUT_BYTES, PANE_STREAM_MAX_OUTPUT_BASE64_CHARS, PANE_STREAM_MAX_SEED_BYTES, PANE_STREAM_MAX_SEED_BASE64_CHARS, PANE_STREAM_MAX_HELD_DELTAS, PANE_STREAM_MAX_LAYOUT_PANES, PANE_STREAM_MAX_GRID_CELLS, PANE_STREAM_MAX_INPUT_SEQUENCE, PaneStreamSemanticPaneIdSchemaZ, PaneStreamViewerModeSchemaZ, PaneSetSchemaZ, PaneStreamResumeCursorSchemaZ, PaneStreamManyPaneSelectionSchemaZ, PaneStreamLeaseRequestSchemaZ, PANE_STREAM_PANE_HELD_CLOSE_CODE, PaneStreamRedemptionTicketSchemaZ, PaneStreamLoopbackWebSocketUrlSchemaZ, PaneStreamIssueDescriptorSchemaZ, PaneStreamIssueErrorCodeSchemaZ, PaneStreamIssueErrorSchemaZ, PaneStreamIssueResultSchemaZ, LaterPaneStreamRefusalSchemaZ, PaneStreamIssueReadSchemaZ, PaneStreamIssueMutationRequestSchemaZ, BoundedIdentitySchemaZ, PaneStreamRedeemFrameSchemaZ, PANE_STREAM_INPUT_LIFETIME_CAPABILITY_VERSION, PANE_STREAM_INPUT_BYTES_CAPABILITY_VERSION, PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION, PANE_STREAM_READER_CAPABILITY_VERSION, PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION, PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION, PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION, PaneStreamInputLifetimeSchemaZ, PaneStreamInputFrameMetadataShape, PaneStreamInputFrameSchemaZ, PaneStreamConsumedFrameSchemaZ, PaneStreamTerminalDeliveryAckFrameSchemaZ, PaneStreamTerminalProjectionReceiptFrameSchemaZ, PaneStreamTerminalProjectionMaterializeFrameSchemaZ, PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ, PaneStreamTerminalDeliveryNackFrameSchemaZ, PaneStreamTerminalDeliveryVisibilityFrameSchemaZ, PaneStreamSemanticIntentFrameSchemaZ, PaneStreamViewportFrameSchemaZ, PaneStreamAuthorityRequestIdSchemaZ, PaneStreamAuthorityGenerationSchemaZ, PaneStreamPresenceFrameSchemaZ, PaneStreamActivityFrameSchemaZ, PaneStreamAuthorityRequestFrameSchemaZ, PaneStreamAuthorityReleaseFrameSchemaZ, SharedMonotonicMicrosSchemaZ, PaneStreamClockProbeFrameSchemaZ, PaneStreamTerminalGraphicsRequestFrameSchemaZ, PaneStreamTerminalGraphicsLocalReleaseFrameSchemaZ, PaneStreamTerminalCellPixelsFrameSchemaZ, PaneStreamClientFrameSchemaZ, Base64SchemaZ, ServerSeqSchemaZ, GridCellSchemaZ, CellCoordinateSchemaZ, PaneStreamReadyFrameSchemaZ, PaneStreamSeedBatchFrameSchemaZ, PaneStreamOutputFrameSchemaZ, PaneStreamCursorFrameSchemaZ, BoundedDisplayNameSchemaZ, PaneDisplayNameSourceSchemaZ, PaneStreamLayoutFrameSchemaZ, PaneStreamLayoutSnapshotV1FrameSchemaZ, PaneStreamLayoutSnapshotV2FrameSchemaZ, PaneStreamLayoutSnapshotFrameSchemaZ, PaneStreamFlowFrameSchemaZ, PaneStreamTopologyFrameSchemaZ, PaneStreamClosedFrameSchemaZ, PaneStreamInputAckFrameSchemaZ, PaneStreamClockProbeAckFrameSchemaZ, PaneStreamCausalCellProofFrameSchemaZ, PaneStreamCausalCellFailureFrameSchemaZ, PaneStreamTerminalDeliveryReadyFrameSchemaZ, PaneStreamTerminalDeliveryEnvelopeFrameSchemaZ, PaneStreamTerminalProjectionEnvelopeFrameSchemaZ, PaneStreamTerminalDeliveryChunkFrameSchemaZ, PaneStreamTerminalDeliveryFaultFrameSchemaZ, PANE_STREAM_PANE_FAULT_REASONS, PANE_STREAM_PANE_FAULT_MAX_RETRY_MS, PaneStreamPaneFaultFrameSchemaZ, PaneStreamTerminalGraphicsFrameSchemaZ, PaneStreamTerminalGraphicsBlobFrameSchemaZ, PaneStreamTerminalGraphicsLocalFrameSchemaZ, PaneStreamSemanticIntentAckFrameSchemaZ, PaneStreamViewportAckFrameSchemaZ, PaneStreamAuthoritySnapshotFrameSchemaZ, PaneStreamAuthorityReceiptFrameSchemaZ, PaneStreamErrorFrameCodeSchemaZ, PaneStreamErrorFrameSchemaZ, PaneStreamServerFrameSchemaZ;
 var init_pane_stream = __esm({
   "packages/contracts/src/pane-stream.ts"() {
     "use strict";
@@ -8894,10 +8912,33 @@ var init_pane_stream = __esm({
       panes: PaneSetSchemaZ,
       effectiveViewerMode: PaneStreamViewerModeSchemaZ
     }).strict())();
+    PaneStreamIssueErrorCodeSchemaZ = /* @__PURE__ */ (() => TerminalIssueErrorCodeCompatSchemaZ)();
     PaneStreamIssueErrorSchemaZ = /* @__PURE__ */ (() => TerminalIssueErrorCompatSchemaZ)();
     PaneStreamIssueResultSchemaZ = /* @__PURE__ */ (() => z53.discriminatedUnion("status", [
       z53.object({ status: z53.literal("issued"), descriptor: PaneStreamIssueDescriptorSchemaZ }).strict(),
       z53.object({ status: z53.literal("error"), error: PaneStreamIssueErrorSchemaZ }).strict()
+    ]))();
+    LaterPaneStreamRefusalSchemaZ = /* @__PURE__ */ (() => z53.object({
+      status: z53.literal("error"),
+      error: z53.object({
+        code: z53.string().refine((code2) => !PaneStreamIssueErrorCodeSchemaZ.safeParse(code2).success, {
+          abort: true
+        }),
+        reason: z53.string().min(1).max(240),
+        retryable: z53.boolean()
+      }).strict()
+    }).strict().transform(({ error: { code: code2, retryable } }) => ({
+      status: "error",
+      error: {
+        code: "request-failed",
+        reason: "The daemon did not open the terminal, for a reason this version does not know.",
+        retryable,
+        laterCode: /^[a-z0-9_-]{1,64}$/u.test(code2) ? code2 : "unreadable"
+      }
+    })))();
+    PaneStreamIssueReadSchemaZ = /* @__PURE__ */ (() => z53.union([
+      PaneStreamIssueResultSchemaZ,
+      LaterPaneStreamRefusalSchemaZ
     ]))();
     PaneStreamIssueMutationRequestSchemaZ = /* @__PURE__ */ (() => z53.object({
       requestId: z53.uuid(),
@@ -122594,7 +122635,10 @@ async function probeSshDaemonIdentity(baseUrl, daemon, signal, request3 = fetch)
     signal,
     redirect: "error"
   });
-  const parsed = DesktopDaemonCapabilitiesResultSchemaZ.safeParse(await boundedJson3(response3));
+  const parsed = readIgnoringLaterFields(
+    DesktopDaemonCapabilitiesResultSchemaZ,
+    await boundedJson3(response3)
+  );
   return parsed.success && parsed.data.status === "ok" && matches(parsed.data.daemon);
 }
 function cancellable(work, signal) {
@@ -123407,7 +123451,7 @@ async function request2(options, path, body, headers2, method, signal, responseL
 }
 async function listTmuxServers(options) {
   return parseIgnoringLaterFields(
-    TmuxServersResourceSchemaZ,
+    TmuxServersReadSchemaZ,
     await request2(options, TMUX_SERVERS_API_PATH)
   );
 }
@@ -123631,7 +123675,7 @@ function createTmuxServerClient(optionsInput, scopeInput) {
         expectedDaemonInstanceId: scope2.generation,
         stream
       });
-      const result2 = PaneStreamIssueResultSchemaZ.parse(
+      const result2 = PaneStreamIssueReadSchemaZ.parse(
         await scopedRequest(
           `pane-streams/issue${liveSessionId ? `?liveSessionId=${encodeURIComponent(liveSessionId)}` : ""}`,
           body,
@@ -123780,6 +123824,10 @@ async function runTmuxServersCli(options, connect7) {
     const server = catalog.servers.find((candidate) => candidate.serverId === operation.serverId);
     if (!server)
       throw new Error("Selected tmux server is not registered; run tmux-ide servers list");
+    if (server.state === "unknown")
+      throw new Error(
+        "Selected tmux server has a state this version does not know, so nothing was done; update tmux-ide"
+      );
     if (operation.command === "remove") {
       await removeTmuxServer(connection.client, server.serverId);
       return { removed: true, serverId: server.serverId };
