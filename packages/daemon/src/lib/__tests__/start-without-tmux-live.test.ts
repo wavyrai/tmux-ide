@@ -266,8 +266,12 @@ exec '${executable}' "$@"
       },
     );
 
-    it("starts the first server with a new session", async () => {
+    it.each([
+      ["no file", false],
+      ["a file that a crash left", true],
+    ])("starts the first server with a new session, with %s", async (_, crashed) => {
       const own = machine(kind);
+      if (crashed) await own.leaveFile();
       await own.start(5_000);
       const app = await own.openApp();
       const { made, error } = await own.create();

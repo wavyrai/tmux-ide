@@ -9,6 +9,7 @@ import {
 
 export interface TmuxServerProof {
   readonly version: 1;
+  /** "unbound-name" is also said of a socket path without a server: older clients know no other word. */
   readonly kind: "live" | "unbound-name";
   readonly digest: string;
 }

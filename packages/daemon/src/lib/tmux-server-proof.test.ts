@@ -55,6 +55,21 @@ describe("tmux server proof", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+  it("lets a client join a daemon whose socket path has no server yet (#1091)", () => {
+    const at = (path: string) =>
+      captureUnboundTmuxSelectorProof({
+        executablePath: process.execPath,
+        socketSelector: { kind: "path", path },
+      });
+    expect(at("/missing/socket")).toMatchObject({ kind: "unbound-name" });
+    expect(at("/missing/socket")).toEqual(at("/missing/socket"));
+    expect(at("/missing/socket")).not.toEqual(at("/missing/other"));
+    const named = captureUnboundTmuxSelectorProof({
+      executablePath: process.execPath,
+      socketSelector: { kind: "name", name: "/missing/socket" },
+    });
+    expect(at("/missing/socket")).not.toEqual(named);
+  });
   it("does not fabricate proof for unavailable or malformed servers", async () => {
     expect(captureTmuxServerProof(() => "/missing/socket|123|456")).toBeNull();
     expect(captureTmuxServerProof(() => "not a server")).toBeNull();
