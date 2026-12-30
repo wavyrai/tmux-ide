@@ -79380,8 +79380,8 @@ var init_tmux_view_executor = __esm({
           throw new TmuxAttachmentViewExecutorError("mutation-outcome-uncertain");
         }
       }
-      #viewExists(exactTarget3) {
-        const result2 = this.#command(tmux4(["has-session", "-t", exactTarget3]));
+      #viewExists(exactTarget2) {
+        const result2 = this.#command(tmux4(["has-session", "-t", exactTarget2]));
         if (result2.status === "not-found") return false;
         if (result2.status === "failed") {
           throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
@@ -79408,8 +79408,8 @@ var init_tmux_view_executor = __esm({
         }
         return rows[0].slice(assignmentPrefix.length);
       }
-      #marker(exactTarget3) {
-        const result2 = this.#command(tmux4(["list-panes", "-t", exactTarget3, "-F", "#{session_id}"]));
+      #marker(exactTarget2) {
+        const result2 = this.#command(tmux4(["list-panes", "-t", exactTarget2, "-F", "#{session_id}"]));
         if (result2.status === "not-found") return null;
         if (result2.status === "failed") {
           throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
@@ -79420,8 +79420,8 @@ var init_tmux_view_executor = __esm({
         }
         return this.#sessionMarker(sessionIds[0]);
       }
-      #windowIds(exactTarget3) {
-        const result2 = this.#command(tmux4(["list-windows", "-t", exactTarget3, "-F", "#{window_id}"]));
+      #windowIds(exactTarget2) {
+        const result2 = this.#command(tmux4(["list-windows", "-t", exactTarget2, "-F", "#{window_id}"]));
         if (result2.status === "not-found") return null;
         if (result2.status === "failed") {
           throw new TmuxAttachmentViewExecutorError("tmux-command-failed");
@@ -79441,12 +79441,12 @@ var init_tmux_view_executor = __esm({
        * returned guard targets that pane (else the first pane). The guard `format`
        * is window-level and no longer gates on `window_panes == 1`.
        */
-      #viewServerGuard(exactTarget3, expectedMarker, expectedWindowId, expectedPaneId) {
+      #viewServerGuard(exactTarget2, expectedMarker, expectedWindowId, expectedPaneId) {
         const result2 = this.#command(
           tmux4([
             "list-panes",
             "-t",
-            exactTarget3,
+            exactTarget2,
             "-F",
             "#{session_id}	#{window_id}	#{pane_id}	#{window_panes}	#{session_windows}"
           ])
@@ -79577,13 +79577,13 @@ var init_tmux_view_executor = __esm({
         ) && rows.length === source.windowPaneCount && new Set(paneIds).size === paneIds.length && paneIds.includes(source.runtimePaneId);
       }
       #viewMatchesPlan(plan) {
-        const exactTarget3 = `=${plan.identity.viewSessionName}`;
-        if (!this.#viewExists(exactTarget3)) return null;
-        if (this.#marker(exactTarget3) !== plan.identity.markerValue) return null;
-        const windows = this.#windowIds(exactTarget3);
+        const exactTarget2 = `=${plan.identity.viewSessionName}`;
+        if (!this.#viewExists(exactTarget2)) return null;
+        if (this.#marker(exactTarget2) !== plan.identity.markerValue) return null;
+        const windows = this.#windowIds(exactTarget2);
         if (windows?.length !== 1 || windows[0] !== plan.identity.durableSource.windowId) return null;
         const guard = this.#viewServerGuard(
-          exactTarget3,
+          exactTarget2,
           plan.identity.markerValue,
           plan.identity.durableSource.windowId,
           plan.identity.durableSource.runtimePaneId
@@ -82382,8 +82382,8 @@ var init_pty_tmux_attachment_launcher = __esm({
         );
       }
       #proveAttached(state) {
-        const exactTarget3 = `=${state.viewSessionName}`;
-        const proofTarget = `${exactTarget3}:${state.expectedWindowId}.${state.expectedPaneId}`;
+        const exactTarget2 = `=${state.viewSessionName}`;
+        const proofTarget = `${exactTarget2}:${state.expectedWindowId}.${state.expectedPaneId}`;
         const guard = `#{&&:#{==:#{window_id},${state.expectedWindowId}},#{&&:#{==:#{session_windows},1},#{==:#{${GROUPED_TMUX_VIEW_MARKER_ENVIRONMENT}},${state.markerValue}}}}`;
         const command4 = {
           executable: "tmux",
@@ -82397,7 +82397,7 @@ var init_pty_tmux_attachment_launcher = __esm({
             tmuxCommandString2([
               "list-clients",
               "-t",
-              exactTarget3,
+              exactTarget2,
               "-F",
               "#{client_pid}	#{session_name}"
             ]),
