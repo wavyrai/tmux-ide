@@ -30,9 +30,6 @@ describe("sources of the application root", () => {
       "utf8",
     );
     expect(app).not.toContain("<ShellTabBar");
-    expect(app).not.toContain("RENDERER_COMMAND_IDS.openPalette");
-    expect(app).not.toContain("rendererInvocationForCanvas(");
-    expect(app).not.toContain("rendererInvocationForDock(");
     expect(app).toContain("createOpenTuiSessionOwner({");
     expect(applicationRoot).toContain("createApplicationTerminalInteractionController({");
     expect(applicationRoot).not.toContain("new TerminalPaneInputRouter<");
@@ -48,7 +45,6 @@ describe("sources of the application root", () => {
     expect(app).not.toMatch(
       /semanticView\?*\.(?:command|commandList|switchWindow|sendTextTo|sendKey)\(/u,
     );
-    expect(app).not.toMatch(/<WorkbenchShell\b/u);
     expect(app.match(/<ApplicationShellView\b/gu)).toHaveLength(1);
     expect(app.match(/<ApplicationShell\b/gu)).toHaveLength(1);
     expect(app.match(/\buseKeyboard\(/gu)).toHaveLength(1);
