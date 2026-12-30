@@ -91,7 +91,9 @@ describe("where a new session goes (#1089)", () => {
     r.answer.mockImplementation(() => {
       throw new Error("timed out");
     });
-    await expect(r.server.runner()).rejects.toThrow("timed out");
+    const refused = r.server.runner();
+    await expect(refused).rejects.toBeInstanceOf(TmuxNotAnsweringError);
+    await expect(refused).rejects.toThrow("so nothing was started: timed out.");
     expect(r.state.waits).toBe(50);
     r.state.other = null; // Nobody can tell whether it is another process.
     await expect(r.server.runner()).rejects.toThrow("timed out");

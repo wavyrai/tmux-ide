@@ -322,7 +322,8 @@ describe("FleetLifecycleAuthority", () => {
 
   // #1089: closing the last session ends the server, and a click can fall right in between.
   describe("a server that ends while a session is created", () => {
-    const creation = (servers: ((args: readonly string[]) => string)[]) => {
+    type Run = (args: readonly string[]) => string;
+    const creation = (servers: Run[], refusal?: Error) => {
       let asked = 0;
       const authority = new FleetLifecycleAuthority({
         daemonInstanceId: GENERATION,
@@ -332,7 +333,10 @@ describe("FleetLifecycleAuthority", () => {
         runTmux: () => {
           throw new Error("not the server for sessions");
         },
-        sessionServer: async () => servers[Math.min(asked++, servers.length - 1)]!,
+        sessionServer: async () => {
+          if (refusal && asked >= servers.length) throw refusal;
+          return servers[Math.min(asked++, servers.length - 1)]!;
+        },
       });
       return authority.createSession(OPERATION, GENERATION, { displayName: "New", cwd: root() });
     };
@@ -350,6 +354,14 @@ describe("FleetLifecycleAuthority", () => {
       await expect(creation([ending, next])).resolves.toMatchObject({ outcome: "created" });
       expect(commands[0]).toBe("new-session");
       expect(commands).toContain("set-environment");
+    });
+
+    it("says that tmux doesn't answer when that is why there is no next one (#1241)", async () => {
+      const frozen = new TmuxNotAnsweringError(new Error("refused."));
+      await expect(creation([ending], frozen)).rejects.toBe(frozen);
+      // Any other reason says less than the command's own error.
+      const other = new Error("no idea");
+      await expect(creation([ending], other)).rejects.toThrow("server exited unexpectedly");
     });
 
     it("does not ask the same server twice", async () => {

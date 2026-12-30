@@ -10,6 +10,7 @@ import {
   WorkspaceOpenError,
   type WorkspaceOpenIo,
 } from "../workspace-open.ts";
+import { TmuxNotAnsweringError } from "../session-creation-server.ts";
 
 const DAEMON = "20000000-0000-4000-8000-000000000002";
 const OPERATION = "10000000-0000-4000-8000-000000000001";
@@ -816,6 +817,16 @@ describe("the tmux server of an open (#1149)", () => {
       context: { operationId: OPERATION },
     });
     expect(await authority.open(request())).toMatchObject({ outcome: "created" });
+  });
+
+  it("names a tmux that doesn't answer as the reason (#1241)", async () => {
+    const frozen = new TmuxNotAnsweringError(new Error("refused."));
+    const { authority } = rig({ server: () => Promise.reject(frozen) });
+    await expect(authority.open(request())).rejects.toMatchObject({
+      code: "workspace_unavailable",
+      message: frozen.message,
+      context: { operationId: OPERATION, reason: "tmux_not_answering" },
+    });
   });
 
   it("gets no session when the daemon stopped while it was looked for", async () => {
