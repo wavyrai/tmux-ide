@@ -246,6 +246,24 @@ describe("FleetLifecycleAuthority", () => {
       expect(calls.filter(([command]) => command === "new-session")).toHaveLength(1);
     });
 
+    it("finds its session behind one that only shows the global value (#1256)", async () => {
+      const cwd = root();
+      const first = await rig().authority.createSession(OPERATION, GENERATION, { ...input, cwd });
+      const mark = `${OPERATION}/${first.workspaceName}`;
+      const listing = `900\t$7\t1234567890\t${mark}\tother\n900\t$42\t1234567890\t${mark}\tmy build\n`;
+      const { authority, calls } = rig((args) => {
+        if (args[1] === "list-sessions") return listing;
+        if (args[1] !== "show-environment") return null;
+        return args[3] === "$42:" ? ownRequest(listing, args[3]) : "TERM=screen\n";
+      });
+      const again = await authority.createSession(OPERATION, GENERATION, { ...input, cwd });
+      expect(again).toMatchObject({
+        outcome: "replayed",
+        fleetSessionId: fleetSessionIdForName("my build"),
+      });
+      expect(calls.some(([command]) => command === "new-session")).toBe(false);
+    });
+
     it("remembers what it gave, and says the live id only when asked", async () => {
       const cwd = root();
       const asked = { displayName: input.displayName, cwd };
@@ -614,6 +632,24 @@ describe("FleetLifecycleAuthority", () => {
       await expect(creation([ending, next])).resolves.toMatchObject({ outcome: "created" });
       expect(commands[0]).toBe("new-session");
       expect(commands).toContain("set-environment");
+    });
+
+    it("says that tmux doesn't answer rather than what the command said (#1241)", async () => {
+      let asked = 0;
+      const authority = new FleetLifecycleAuthority({
+        daemonInstanceId: GENERATION,
+        productVersion: "2.8.0",
+        startedAt: "2026-08-13T00:00:00.000Z",
+        registry: { list: () => [], add: (input) => input as Workspace },
+        runTmux: ending,
+        sessionServer: async () => {
+          if (asked++ === 0) return ending;
+          throw new TmuxNotAnsweringError(new Error("tmux command timed out"));
+        },
+      });
+      await expect(
+        authority.createSession(OPERATION, GENERATION, { displayName: "New", cwd: root() }),
+      ).rejects.toBeInstanceOf(TmuxNotAnsweringError);
     });
 
     it("does not ask the same server twice", async () => {
