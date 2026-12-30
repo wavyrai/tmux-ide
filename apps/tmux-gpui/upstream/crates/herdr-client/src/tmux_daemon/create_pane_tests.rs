@@ -92,3 +92,36 @@ fn receipt_nullable_fields_are_required_and_agent_details_are_exact() {
     bad["resource"]["directory"] = "/private/never-exposed".into();
     assert!(parse(&serde_json::to_vec(&bad).unwrap(), op, &generation, &c).is_err());
 }
+/// #1197: what the app asks and the answers, from the examples the daemon's own
+/// tests read too. A later field or outcome is refused today, although the pane
+/// exists (#1245).
+#[test]
+fn the_app_and_a_later_daemon_agree_on_a_new_pane() {
+    use crate::from_the_future::{check_reader, message};
+    let agent = NewPane::Agent {
+        name: "Agent 1".into(),
+        harness: AgentHarness::Codex,
+    };
+    for (name, kind) in [("terminal", NewPane::Terminal), ("agent", agent)] {
+        let asked = message("actions", &format!("{name} asked for"));
+        let op = Uuid::parse_str(asked["operationId"].as_str().unwrap()).unwrap();
+        let generation = asked["expectedDaemonInstanceId"].as_str().unwrap();
+        let c = PaneCreation {
+            workspace_name: "one".into(),
+            live_session_id: format!("live-session.{}", "a".repeat(20)),
+            source_pane: "pane.source".into(),
+            kind,
+        };
+        let sent: serde_json::Value =
+            serde_json::from_slice(&body(op, generation, &c).unwrap()).unwrap();
+        assert_eq!(sent, asked);
+        let created = format!("{name} created");
+        check_reader(("actions", &created), "rust", |answer| {
+            let made = parse(answer.to_string().as_bytes(), op, generation, &c).ok()?;
+            let made = serde_json::to_value(made).unwrap();
+            // Every field of today is read: written again, it is the answer.
+            assert_eq!(made, message("actions", &created));
+            Some(made)
+        });
+    }
+}

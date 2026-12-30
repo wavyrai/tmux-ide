@@ -1,0 +1,60 @@
+{
+  "about": "What a daemon says about itself. Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197).",
+  "messages": [
+    {
+      "name": "identity probe",
+      "now": {
+        "ok": true,
+        "pid": 4242,
+        "protocolVersion": 4,
+        "productVersion": "9.0.0",
+        "instanceId": "12345678-1234-4234-8234-123456789abc",
+        "startedAt": "2026-12-28T10:00:00.000Z",
+        "environmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc"
+      },
+      "readers": ["rust", "typescript"],
+      "later": [
+        {
+          "adds": "field",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "wire version",
+          "set": {
+            "/protocolVersion": 5
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the rule in ARCHITECTURE.md: it is read, and then the daemon counts as incompatible"
+        }
+      ]
+    },
+    {
+      "name": "identity in an answer",
+      "now": {
+        "protocolVersion": 4,
+        "productVersion": "9.0.0",
+        "instanceId": "12345678-1234-4234-8234-123456789abc",
+        "startedAt": "2026-12-28T10:00:00.000Z",
+        "environmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc"
+      },
+      "readers": ["rust", "typescript"],
+      "later": [
+        {
+          "adds": "field",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the rule in ARCHITECTURE.md: it says which daemon this is"
+        }
+      ]
+    }
+  ]
+}

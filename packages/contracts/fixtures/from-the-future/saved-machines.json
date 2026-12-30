@@ -1,5 +1,5 @@
 {
-  "about": "A list of saved machines written by a version that is newer than its reader: today's list with fields the contract does not have yet. Every reader must use the machines, and who writes the list again must keep the fields (#1190).",
+  "about": "A list of saved machines written by a version that is newer than its reader: today's list with fields the contract does not have yet. Every reader must use the machines, and who writes the list again must keep the fields (#1190). `messages`: Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197).",
   "registry": {
     "version": 1,
     "machines": [
@@ -31,5 +31,79 @@
         "reach": "from_the_future"
       }
     ]
-  }
+  },
+  "messages": [
+    {
+      "name": "the daemon's answer",
+      "now": {
+        "daemon": {
+          "protocolVersion": 4,
+          "productVersion": "9.0.0",
+          "instanceId": "12345678-1234-4234-8234-123456789abc",
+          "startedAt": "2026-12-28T10:00:00.000Z",
+          "environmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc"
+        },
+        "registry": {
+          "version": 1,
+          "machines": [
+            {
+              "id": "a1ea9939-7496-4a45-bae2-7e611aecc011",
+              "label": "Build host",
+              "sshTarget": "dev@build",
+              "expectedEnvironmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc",
+              "enabled": false
+            }
+          ]
+        }
+      },
+      "readers": ["rust", "typescript"],
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the list",
+          "set": {
+            "/registry/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of a machine",
+          "set": {
+            "/registry/machines/0/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the daemon's identity",
+          "set": {
+            "/daemon/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust"],
+          "because": "the rule in ARCHITECTURE.md: it says which daemon this is. TypeScript compares the instance and the start time only"
+        },
+        {
+          "adds": "version of the list",
+          "set": {
+            "/registry/version": 2
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the rule in ARCHITECTURE.md: machines are reached another way"
+        }
+      ]
+    }
+  ]
 }

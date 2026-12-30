@@ -486,3 +486,13 @@ fn the_ssh_post_sends_one_content_type() {
     assert_eq!(posts[0].body, PNG);
     assert_eq!(posts[1].header("content-type"), ["application/json"]);
 }
+/// #1197: the offer from the example the daemon's own tests read too.
+#[test]
+fn a_later_daemon_offers_uploads_as_today() {
+    let offers = ("capabilities", "every offer");
+    crate::from_the_future::check_reader(offers, "uploads", |answer| {
+        let max = offered_max(answer.to_string().as_bytes())?;
+        assert_eq!(answer["capabilities"]["uploads"]["maxBytes"], max);
+        Some(max)
+    });
+}

@@ -1,0 +1,409 @@
+{
+  "about": "What a client asks a daemon to do (read by `daemon`), and what the daemon answers. Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197).",
+  "messages": [
+    {
+      "name": "session created",
+      "now": {
+        "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "daemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "outcome": "created",
+        "liveSessionId": "live-session.0123456789abcdef0123",
+        "fleetSessionId": "session.0123456789abcdef",
+        "workspaceName": "one",
+        "displayName": "One"
+      },
+      "readers": ["rust", "typescript"],
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "outcome",
+          "set": {
+            "/outcome": "from_the_future"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        }
+      ]
+    },
+    {
+      "name": "session created by a daemon without a server",
+      "now": {
+        "ok": true,
+        "result": {
+          "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+          "daemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+          "outcome": "created",
+          "liveSessionId": "live-session.0123456789abcdef0123",
+          "fleetSessionId": "session.0123456789abcdef",
+          "workspaceName": "one",
+          "displayName": "One"
+        }
+      },
+      "readers": ["rust"],
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust"],
+          "because": "what happens today, not what we want: #1245"
+        }
+      ]
+    },
+    {
+      "name": "session opened",
+      "now": {
+        "version": 1,
+        "server": {
+          "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+          "generation": "12345678-1234-4234-8234-123456789abc"
+        },
+        "workspaceName": "one",
+        "liveSessionId": "live-session.0123456789abcdef0123"
+      },
+      "readers": ["rust", "typescript"],
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "version",
+          "set": {
+            "/version": 2
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the rule in ARCHITECTURE.md"
+        }
+      ]
+    },
+    {
+      "name": "terminal asked for",
+      "now": {
+        "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "expectedDaemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "intent": {
+          "workspaceName": "one",
+          "kind": "terminal",
+          "placement": {
+            "kind": "window"
+          }
+        }
+      },
+      "readers": ["daemon"],
+      "later": [
+        {
+          "adds": "field of the request",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        },
+        {
+          "adds": "field of the request",
+          "set": {
+            "/intent/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        }
+      ]
+    },
+    {
+      "name": "agent asked for",
+      "now": {
+        "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "expectedDaemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "intent": {
+          "workspaceName": "one",
+          "kind": "agent",
+          "placement": {
+            "kind": "window"
+          },
+          "displayTitle": "Agent 1",
+          "harnessProfileId": "codex",
+          "role": "implementer"
+        }
+      },
+      "readers": ["daemon"],
+      "later": [
+        {
+          "adds": "field of the request",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        },
+        {
+          "adds": "field of the request",
+          "set": {
+            "/intent/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        }
+      ]
+    },
+    {
+      "name": "terminal created",
+      "now": {
+        "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "daemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "outcome": "created",
+        "resource": {
+          "resourceVersion": 1,
+          "workspaceName": "one",
+          "semanticPaneId": "pane.new",
+          "displayTitle": "Shell",
+          "kind": "terminal",
+          "harnessProfileId": null,
+          "role": null,
+          "missionId": null
+        }
+      },
+      "readers": ["rust", "typescript"],
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "outcome",
+          "set": {
+            "/outcome": "from_the_future"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "field of the pane",
+          "set": {
+            "/resource/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        }
+      ]
+    },
+    {
+      "name": "agent created",
+      "now": {
+        "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "daemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "outcome": "created",
+        "resource": {
+          "resourceVersion": 1,
+          "workspaceName": "one",
+          "semanticPaneId": "pane.new",
+          "displayTitle": "Agent 1",
+          "kind": "agent",
+          "harnessProfileId": "codex",
+          "role": "implementer",
+          "missionId": null
+        }
+      },
+      "readers": ["rust", "typescript"],
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "outcome",
+          "set": {
+            "/outcome": "from_the_future"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "field of the pane",
+          "set": {
+            "/resource/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        }
+      ]
+    },
+    {
+      "name": "action refused",
+      "now": {
+        "ok": false,
+        "error": {
+          "code": "session_conflict",
+          "message": "That name is taken"
+        }
+      },
+      "readers": ["rust"],
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the error",
+          "set": {
+            "/error/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "code",
+          "set": {
+            "/error/code": "from_the_future"
+          },
+          "refusedBy": []
+        }
+      ]
+    },
+    {
+      "name": "stream asked for",
+      "now": {
+        "requestId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "expectedDaemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "stream": {
+          "protocolVersion": 2,
+          "workspaceName": "one",
+          "panes": ["pane.a", "pane.b"],
+          "viewerMode": "interactive",
+          "terminalDelivery": {
+            "protocolVersions": [1, 126],
+            "encodings": ["semantic-compact-v1"],
+            "richPlacements": true
+          },
+          "semanticWindowId": "window.a",
+          "retryAskedByPerson": true,
+          "manyPane": {
+            "warm": [],
+            "visible": ["pane.a", "pane.b"]
+          }
+        }
+      },
+      "readers": ["daemon"],
+      "later": [
+        {
+          "adds": "field of the request",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        },
+        {
+          "adds": "field of the request",
+          "set": {
+            "/stream/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        }
+      ]
+    },
+    {
+      "name": "stream refused",
+      "now": {
+        "status": "error",
+        "error": {
+          "code": "daemon-unavailable",
+          "reason": "The daemon is busy",
+          "retryable": true
+        }
+      },
+      "readers": ["rust", "typescript"],
+      "later": [
+        {
+          "adds": "code",
+          "set": {
+            "/error/code": "from_the_future"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "field of the error",
+          "set": {
+            "/error/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        }
+      ]
+    }
+  ],
+  "streamRefusalCodes": [
+    "preview-only",
+    "renderer-origin-unavailable",
+    "daemon-unavailable",
+    "daemon-degraded",
+    "invalid-request",
+    "workspace-not-found",
+    "pane-not-found",
+    "pane-not-attachable",
+    "interactive-viewer-conflict",
+    "request-timeout",
+    "response-too-large",
+    "invalid-response",
+    "daemon-identity-mismatch",
+    "attachment-unavailable",
+    "request-failed",
+    "disposed"
+  ]
+}

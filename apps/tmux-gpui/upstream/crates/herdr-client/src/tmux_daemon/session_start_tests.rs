@@ -402,3 +402,13 @@ fn a_name_that_a_daemon_cannot_open_is_not_sent() {
         assert_eq!(session_cannot_open(name), None);
     }
 }
+/// #1197: the offer from the example the daemon's own tests read too.
+#[test]
+fn a_later_daemon_offers_the_rename_as_today() {
+    let offers = ("capabilities", "every offer");
+    crate::from_the_future::check_reader(offers, "sessionRename", |answer| {
+        let replies = vec![("/capabilities?sessionRename=1", response(answer))];
+        let (offered, _) = against(replies, ServerClient::renames_while_open);
+        offered.unwrap().then_some(())
+    });
+}

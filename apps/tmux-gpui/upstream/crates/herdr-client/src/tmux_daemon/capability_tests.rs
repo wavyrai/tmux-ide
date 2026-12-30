@@ -671,3 +671,45 @@ fn many_pane_is_offered_and_asked_for_only_by_the_daemons_grant() {
     ));
     assert_eq!(MANY_PANE_CAPABILITY_PATH, "api/v2/capabilities?manyPane=1");
 }
+/// #1197: what the app asks and a refusal, from the examples the daemon's own
+/// tests read too. A code the app does not know loses the reason today (#1245).
+#[test]
+fn the_app_and_a_later_daemon_agree_on_a_stream() {
+    use crate::from_the_future::{check_reader, contracts, message};
+    let asked = message("actions", "stream asked for");
+    let text = |field: &str| asked[field].as_str().unwrap().to_owned();
+    let mut selection = selection();
+    selection.workspace_name = "one".into();
+    selection.visible_panes = vec!["pane.a".into(), "pane.b".into()];
+    selection.window = Some("window.a".into());
+    let (request, generation) = (text("requestId"), text("expectedDaemonInstanceId"));
+    let sent = issue_body(
+        &request,
+        &generation,
+        &selection,
+        &[1, MANY_PANE],
+        Some("9.0.0"),
+        true,
+    );
+    let sent: serde_json::Value = serde_json::from_str(&sent.unwrap()).unwrap();
+    assert_eq!(sent, asked);
+
+    let origin = url::Url::parse("http://127.0.0.1:4321/").unwrap();
+    let read = |answer: &serde_json::Value| {
+        let bytes = answer.to_string();
+        match parse(bytes.as_bytes(), &selection, &scope(), &request, &origin) {
+            Err(Error::StreamRefused { code, retryable }) => Some((code, retryable)),
+            Err(Error::ResourceFormat) => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    let refused = message("actions", "stream refused");
+    assert_eq!(read(&refused), Some((IssueCode::DaemonUnavailable, true)));
+    check_reader(("actions", "stream refused"), "rust", read);
+    let codes = contracts("fixtures/from-the-future/actions.json");
+    for code in codes["streamRefusalCodes"].as_array().unwrap() {
+        let mut refused = refused.clone();
+        refused["error"]["code"] = code.clone();
+        assert!(read(&refused).is_some(), "{code}");
+    }
+}
