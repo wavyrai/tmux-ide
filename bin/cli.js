@@ -76,6 +76,11 @@ var init_errors = __esm({
         this.code = code2;
         this.exitCode = options.exitCode ?? 1;
       }
+      /** The message to show: `runTmux` keeps tmux's own words in the cause. */
+      get told() {
+        const said = String(this.cause?.stderr ?? "").trim();
+        return this.message.includes("\n") || this.message.includes(said) ? this.message : `${this.message}: ${said}`;
+      }
       toJSON() {
         const out = {
           error: this.message,
@@ -130470,10 +130475,8 @@ Run "tmux-ide help" for usage.`, {
   if (error instanceof IdeError) {
     printCommandError(error, { json: json2 });
   } else if (error instanceof TmuxError) {
-    const said = String(error.cause?.stderr ?? "").trim();
-    const detail = error.message.includes("\n") || error.message.includes(said) ? "" : `: ${said}`;
-    const { code: code2, exitCode, cause } = error;
-    printCommandError(new TmuxError(error.message + detail, code2, { cause, exitCode }), { json: json2 });
+    const { told, code: code2, exitCode, cause } = error;
+    printCommandError(new TmuxError(told, code2, { cause, exitCode }), { json: json2 });
   } else {
     throw error;
   }
