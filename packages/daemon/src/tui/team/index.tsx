@@ -1,4 +1,5 @@
 import { assertQualifiedDevelopmentLaunch } from "../../lib/runtime-namespace.ts";
+import { createDetachedSession } from "../../lib/tmux-session-start.ts";
 // Installed CLI fallbacks are not an isolated development launch.
 assertQualifiedDevelopmentLaunch();
 import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
@@ -20,7 +21,6 @@ import { RGBA, TextAttributes, type MouseEvent } from "@opentui/core";
 import { createSignal, createEffect, onMount, onCleanup, For, Show } from "solid-js";
 import {
   capturePane,
-  createDetachedSession,
   hasSession,
   killSession,
   runTmux,

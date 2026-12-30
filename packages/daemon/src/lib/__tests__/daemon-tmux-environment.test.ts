@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { buildReport } from "../../agent-explain.ts";
-import { stopAgent } from "../../control/lifecycle.ts";
 import { listTeamSessions } from "../../tui/team/sessions.ts";
 import { sendText } from "../../widgets/lib/pane-comms.ts";
 import { useDaemonTmuxServer } from "../daemon-tmux-server.ts";
@@ -53,7 +52,6 @@ afterEach(() => {
 const own = { executablePath: "", socketSelector: { kind: "name" as const, name: "own" } };
 it.each<[string, () => unknown]>([
   ["an agent's report", () => buildReport("%1")],
-  ["the end of an agent", () => stopAgent("%1")],
   ["the list of sessions", () => listTeamSessions()],
   ["the workspace registry", () => listTmuxSessionsForWorkspaceRegistry(execFileSync as never)],
   ["typing", () => sendText("", "%1", "x")],

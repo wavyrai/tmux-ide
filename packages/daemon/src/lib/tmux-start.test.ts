@@ -9,16 +9,27 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { askTmux, changeTmux, openTmux, readTmux, type TmuxServer } from "@tmux-ide/tmux-bridge";
+import {
+  askTmux,
+  changeTmux,
+  changeTmuxAsync,
+  openTmux,
+  readTmux,
+  type TmuxServer,
+} from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeSlowTmux } from "../../test-support/slow-tmux.ts";
 import { resolveDevelopmentInstance } from "./development-instance.ts";
 import { bindPlainTmux, developmentNamespaceEnvironment } from "./runtime-namespace.ts";
 import {
+  newSession,
+  newSessionAsync,
   onSurroundingTmux,
+  onSurroundingTmuxAsync,
   surroundingTmuxServer,
   tmuxServerToStart,
 } from "./tmux-client-execution.ts";
+import { attachSession, createDetachedSession } from "./tmux-session-start.ts";
 
 /** The tmux that comes with tmux-ide; null for none. */
 const bundled = vi.hoisted(() => vi.fn((): string | null => null));
@@ -477,6 +488,14 @@ describe("a command on a tmux that is too old", () => {
     expect(starter).toMatchObject({ executable: ours(), select: ["-S", `${folder}/s.sock`] });
   });
 
+  it("does so as well for a call that doesn't hold up the process", async () => {
+    setUp("echo 3.7c");
+    const call = (server: TmuxServer) => changeTmuxAsync(server, ["list-sessions"]);
+    expect(await onSurroundingTmuxAsync(call)).toBe("done\n");
+    setUp("echo 3.1c");
+    await expect(onSurroundingTmuxAsync(call)).rejects.toThrow("is version 3.1c");
+  });
+
   it("names the server and how to end it only when that is too old itself", () => {
     setUp("echo 3.1c");
     expect(list).toThrow(/^The tmux server that runs is version 3\.1c, and tmux-ide needs 3\.7/u);
@@ -505,6 +524,132 @@ describe("a command on a tmux that is too old", () => {
     const run = vi.fn((server: TmuxServer) => readTmux(server, ["has-session"]));
     expect(() => onSurroundingTmux(run)).toThrow("can't find session");
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a call that doesn't hold up the process", () => {
+  it("fails in the same words as one that does", async () => {
+    const call = (tmux: TmuxServer) => changeTmuxAsync(tmux, ["set-option", "secret"]);
+    expect(await call(standIn("echo %1"))).toBe("%1\n");
+    await expect(call(says("can't find session: a"))).rejects.toMatchObject({
+      code: "SESSION_NOT_FOUND",
+      message: "tmux set-option failed: can't find session: a",
+    });
+    await expect(call(standIn("exec head -c 2000000 /dev/zero"))).rejects.toMatchObject({
+      code: "TMUX_OUTPUT_TOO_LARGE",
+    });
+    await expect(call(server(join(folder, "none")))).rejects.toMatchObject({
+      code: "TMUX_NOT_FOUND",
+    });
+  });
+
+  it("ends at its limit, also when tmux ignores the request to stop", async () => {
+    const deaf = standIn("trap '' TERM\nfor i in 1 2 3 4 5 6; do sleep 0.5; done");
+    const begun = Date.now();
+    await expect(changeTmuxAsync(deaf, ["set-option"], { limitMs: 300 })).rejects.toMatchObject({
+      code: "TMUX_TIMEOUT",
+    });
+    expect(Date.now() - begun).toBeLessThan(2_000);
+  });
+});
+
+describe("a new session", () => {
+  /** Runs `script` for new-session, `answer` for the question after it; both are noted. */
+  function tmuxThat(script: string, answer = "exit 0") {
+    const calls = join(folder, "calls");
+    writeFileSync(calls, "");
+    const tmux = standIn(
+      `echo "$2 $3 $4" >> '${calls}'\ncase "$*" in *new-session*) ${script};; *) ${answer};; esac`,
+    );
+    return { tmux, calls: () => readFileSync(calls, "utf8").trim().split("\n") };
+  }
+  const GONE = "echo 'error connecting to /tmp/s (No such file or directory)' >&2; exit 1";
+  const AROUND = "/tmp/private/one.sock ";
+  const args = ["new-session", "-d"];
+  const starter = () => ({ ...server(join(folder, "tmux")), select: ["-L", "start"] as const });
+  const both = [
+    ["", (tmux: TmuxServer) => newSession(tmux, starter, args).output],
+    [", without holding up the process", (tmux) => newSessionAsync(tmux, starter, args)],
+  ] satisfies [string, (tmux: TmuxServer) => string | Promise<string>][];
+
+  it.each(both)("takes one call on a server that runs%s", async (_, create) => {
+    const { tmux, calls } = tmuxThat("echo %1");
+    expect(await create(tmux)).toBe("%1\n");
+    expect(calls()).toEqual([AROUND + "-N new-session"]);
+  });
+
+  it.each(both)("starts a server only after tmux said that there is none%s", async (_, create) => {
+    const { tmux, calls } = tmuxThat(`[ "$3" = -N ] || { echo %1; exit; }; ${GONE}`, GONE);
+    expect(await create(tmux)).toBe("%1\n");
+    expect(calls()).toEqual([
+      AROUND + "-N new-session",
+      AROUND + "-N list-sessions",
+      "start new-session -d",
+    ]);
+  });
+
+  it.each(both)("starts none when tmux only didn't answer%s", async (_, create) => {
+    const { tmux, calls } = tmuxThat(GONE, "echo 'server exited unexpectedly' >&2; exit 1");
+    await expect((async () => create(tmux))()).rejects.toThrow("server exited unexpectedly");
+    expect(calls()).toEqual([AROUND + "-N new-session", AROUND + "-N list-sessions"]);
+  });
+
+  it.each(both)(
+    "is tried again, but may start nothing, when tmux answers after all%s",
+    async (_, create) => {
+      const { tmux, calls } = tmuxThat(
+        `[ -e '${folder}/again' ] && { echo %1; exit; }; : > '${folder}/again'; ${GONE}`,
+      );
+      expect(await create(tmux)).toBe("%1\n");
+      expect(calls()).toEqual(
+        ["-N new-session", "-N list-sessions", "-N new-session"].map((call) => AROUND + call),
+      );
+    },
+  );
+
+  it.each(both)("isn't tried again after another failure%s", async (_, create) => {
+    const { tmux, calls } = tmuxThat("echo 'duplicate session: a' >&2; exit 1");
+    await expect((async () => create(tmux))()).rejects.toThrow("duplicate session: a");
+    expect(calls()).toEqual([AROUND + "-N new-session"]);
+  });
+});
+
+describe("a session of a command", () => {
+  /** Notes each call with the colours that tmux gets. */
+  function around() {
+    vi.stubEnv("TMUX_IDE_TMUX_BIN", "");
+    vi.stubEnv("TMUX", `${folder}/s.sock,1,0`);
+    vi.stubEnv("PATH", folder);
+    vi.stubEnv("COLORTERM", undefined);
+    vi.stubEnv("NO_COLOR", "1");
+    const calls = join(folder, "calls");
+    standIn(`echo "$COLORTERM/$NO_COLOR $*" >> '${calls}'\necho ' %0 '`);
+    const prefix = `truecolor/ -S ${folder}/s.sock -N `;
+    return () =>
+      readFileSync(calls, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => (line.startsWith(prefix) ? line.slice(prefix.length) : `other: ${line}`));
+  }
+  const SHELL = `exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' "\${SHELL:-/bin/sh}" -l`;
+
+  it("is made with its size and colours, and gives its pane", () => {
+    const calls = around();
+    expect(createDetachedSession("proj", "/work", { cols: 300, lines: 80 })).toBe("%0");
+    expect(calls()).toEqual([
+      `new-session -d -P -F #{pane_id} -s proj -c /work -x 300 -y 80 ${SHELL}`,
+      "set-environment -r -t =proj: NO_COLOR",
+      "set-environment -t =proj: COLORTERM truecolor",
+      "set-environment -t =proj: COLORFGBG 15;0",
+    ]);
+    createDetachedSession("proj", "/work");
+    expect(calls()[4]).toContain("-x 200 -y 50");
+  });
+
+  it("is attached by its exact name", () => {
+    const calls = around();
+    attachSession("proj");
+    expect(calls()).toEqual(["attach -t =proj:"]);
   });
 });
 

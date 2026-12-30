@@ -1,7 +1,6 @@
 packages/daemon/src/agent-explain.ts: tmux, execFileSync "tmux"
 packages/daemon/src/automation.ts: invokingPaneCredential, execFileSync "tmux"
 packages/daemon/src/command-center/discovery.ts: _tmuxRunner, execFileSync "tmux"
-packages/daemon/src/control/lifecycle.ts: tmuxRun, execFile "tmux"
 packages/daemon/src/doctor.ts: doctor, execFileSync executable
 packages/daemon/src/doctor.ts: liveListableSessions, execFileSync resolveTmuxExecutable()
 packages/daemon/src/doctor.ts: liveServerStartMs, execFileSync resolveTmuxExecutable()

@@ -1,4 +1,3 @@
-import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespace.ts";
 /**
  * Agent lifecycle io for the control socket — spawn / restart / stop.
  *
@@ -7,8 +6,7 @@ import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespac
  * module the unified app already runs on; this file is only the async tmux
  * plumbing around it, so the socket drives the SAME lifecycle path as the app.
  */
-import { execFile } from "node:child_process";
-import { sanitizeTmuxClientEnvironment } from "@tmux-ide/tmux-bridge";
+import { changeTmuxAsync } from "@tmux-ide/tmux-bridge";
 import { exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 import {
   INTERRUPT_TAP_GAP_MS,
@@ -25,6 +23,8 @@ import {
 } from "../tui/mirror/agent-lifecycle.ts";
 import { getManifests } from "../tui/detect/manifest-loader.ts";
 import { ControlVerbError } from "./dispatch.ts";
+import { newSessionAsync, onSurroundingTmuxAsync } from "../lib/tmux-client-execution.ts";
+import { withTrueColour } from "../lib/tmux-session-start.ts";
 import { respawnPaneHeld } from "../lib/respawn-pane-held.ts";
 import { tmuxTruecolorEnvironmentCommands } from "../lib/tmux-terminal-color.ts";
 
@@ -32,14 +32,16 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** One tmux call; resolves stdout, rejects on a tmux error. */
 function tmuxRun(args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      "tmux",
-      runtimeTmuxArgs(args),
-      { env: sanitizeTmuxClientEnvironment(runtimeTmuxEnvironment()) },
-      (err, stdout) => (err ? reject(err) : resolve(stdout.trimEnd())),
-    );
-  });
+  return onSurroundingTmuxAsync((server) => changeTmuxAsync(withTrueColour(server), args)).then(
+    (stdout) => stdout.trimEnd(),
+  );
+}
+
+/** {@link tmuxRun} for `new-session`: starts a server only when there is none. */
+function tmuxNewSession(args: string[]): Promise<string> {
+  return onSurroundingTmuxAsync((server, toStart) =>
+    newSessionAsync(withTrueColour(server), () => withTrueColour(toStart()), args),
+  ).then((stdout) => stdout.trimEnd());
 }
 
 async function prepareSessionColorEnvironment(session: string): Promise<void> {
@@ -94,7 +96,8 @@ export async function spawnAgent(params: {
   const [subcommand, ...rest] = argv;
   let paneId: string;
   try {
-    paneId = await tmuxRun([subcommand!, "-P", "-F", "#{pane_id}", ...rest]);
+    const run = params.session ? tmuxRun : tmuxNewSession;
+    paneId = await run([subcommand!, "-P", "-F", "#{pane_id}", ...rest]);
   } catch (err) {
     throw new ControlVerbError("not-found", `tmux refused to spawn: ${(err as Error).message}`);
   }

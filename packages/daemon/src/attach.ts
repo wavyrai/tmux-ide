@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { outputError } from "./lib/output.ts";
-import { attachSession, getSessionState } from "@tmux-ide/tmux-bridge";
+import { getSessionState } from "@tmux-ide/tmux-bridge";
 import { resolveProjectConfigContext } from "./lib/config-context.ts";
+import { attachSession } from "./lib/tmux-session-start.ts";
 
 export async function attach(
   targetDir: string | undefined,

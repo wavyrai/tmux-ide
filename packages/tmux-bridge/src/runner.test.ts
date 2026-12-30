@@ -7,7 +7,6 @@ import {
   hasSession,
   killSession,
   listPanes,
-  createDetachedSession,
   splitPane,
   sendLiteral,
   getSessionVariable,
@@ -19,7 +18,6 @@ import {
   selectPane,
   getPaneCurrentCommand,
   setSessionEnvironment,
-  attachSession,
   runSessionCommand,
   runTmux,
   runTmuxJoined,
@@ -176,45 +174,6 @@ describe("listPanes", () => {
     // With pipe in title, index=0, title="A", width=NaN (from "B"), ...
     expect(panes[0].index).toBe(0);
     expect(panes[0].title).toBe("A");
-  });
-});
-
-// --- createDetachedSession ---
-
-describe("createDetachedSession", () => {
-  it("returns trimmed pane ID", () => {
-    mockExec.mockImplementation(() => "  %0\n");
-    const id = createDetachedSession("proj", "/workspace");
-    expect(id).toBe("%0");
-    expect(mockExec.mock.calls.map((call) => call[1])).toContainEqual([
-      "set-environment",
-      "-r",
-      "-t",
-      "=proj:",
-      "NO_COLOR",
-    ]);
-  });
-
-  it("uses default dimensions when not specified", () => {
-    mockExec.mockImplementation(() => "%0\n");
-    createDetachedSession("proj", "/workspace");
-    const args = mockExec.mock.calls[0][1];
-    expect(args.includes("200")).toBeTruthy(); // default cols
-    expect(args.includes("50")).toBeTruthy(); // default lines
-    expect(args.at(-1)).toBe(
-      "exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' \"${SHELL:-/bin/sh}\" -l",
-    );
-  });
-
-  it("passes custom dimensions", () => {
-    mockExec.mockImplementation(() => "%0\n");
-    createDetachedSession("proj", "/workspace", { cols: 300, lines: 80 });
-    const args = mockExec.mock.calls[0][1];
-    expect(args.includes("300")).toBeTruthy();
-    expect(args.includes("80")).toBeTruthy();
-    expect(args.at(-1)).toBe(
-      "exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' \"${SHELL:-/bin/sh}\" -l",
-    );
   });
 });
 
@@ -416,15 +375,6 @@ describe("setSessionEnvironment", () => {
     mockExec.mockImplementation(() => "");
     setSessionEnvironment("proj", "PORT", 3000);
     expect(mockExec.mock.calls[0][1]).toEqual(["set-environment", "-t", "=proj:", "PORT", "3000"]);
-  });
-});
-
-describe("attachSession", () => {
-  it("calls attach with correct args and stdio inherit", () => {
-    mockExec.mockImplementation(() => "");
-    attachSession("proj");
-    expect(mockExec.mock.calls[0][1]).toEqual(["attach", "-t", "=proj:"]);
-    expect(mockExec.mock.calls[0][2].stdio).toBe("inherit");
   });
 });
 

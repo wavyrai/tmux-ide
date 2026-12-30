@@ -21,6 +21,7 @@ import {
 } from "../packages/tmux-bridge/src/index.ts";
 import {
   resolveOrdinaryTmuxClient,
+  newSession,
   onSurroundingTmux,
 } from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
@@ -548,24 +549,9 @@ async function execBunWidget(
   }
 }
 
-/** A failed tmux call ends the command with its message, not with a stack trace. */
-function showingTmuxErrors<T>(run: () => T): T {
-  try {
-    return run();
-  } catch (error) {
-    if (!(error instanceof TmuxError)) throw error;
-    const { message, code, exitCode } = error;
-    throw new IdeError(message, { code, exitCode, cause: error });
-  }
-}
-
-/** For a key or menu that otherwise does nothing when tmux fails: tmux shows this message. */
-function showTooOldTmux(error: unknown): void {
-  if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD")
-    showingTmuxErrors(() => {
-      throw error;
-    });
-}
+/** For a key or menu, which otherwise does nothing when tmux fails: tmux shows this message. */
+const isTooOldTmux = (error: unknown): boolean =>
+  error instanceof TmuxError && error.code === "TMUX_TOO_OLD";
 
 // The detachable cockpit (M23.2): instead of running the app in THIS terminal,
 // ensure the internal `_tmux-ide-app` session exists running it full-screen
@@ -600,7 +586,10 @@ function showHostedApp(
   launch: Exclude<ReturnType<typeof resolveTuiLaunch>, { mode: "unavailable" }>,
 ): void {
   let server = around;
-  const createHost = (mayStartServer: boolean) => {
+  const host = askTmux(server, hostExistsArgv());
+  // After a timeout the host can still run.
+  if (host.answer === "unknown") throw host.error;
+  if (host.answer !== "output") {
     // Same cwd rule as execBunWidget: bun needs the repo root (bunfig preload),
     // the compiled binary must NOT run from it. The app's real env travels on
     // the pane command line — the tmux server's environment is not ours.
@@ -617,24 +606,11 @@ function showHostedApp(
         tuiBin: process.env.TMUX_IDE_TUI_BIN,
       }),
     );
-    changeTmux(server, hostCreateArgv({ cwd, commandLine }), { mayStartServer });
-  };
-  for (let firstTime = true; ; firstTime = false) {
-    const host = askTmux(server, hostExistsArgv());
-    // Only "not there" may start one. After a timeout the host can still run, and
-    // a new server would cut off the sessions of one that is only paused.
-    if (host.answer === "unknown") throw host.error;
-    if (host.answer === "output") break;
-    const mayStartServer = host.answer === "no-server";
-    if (mayStartServer) server = toStart();
-    try {
-      createHost(mayStartServer);
-      break;
-    } catch (error) {
-      // The server ended or got too busy after its answer, and did nothing. Ask again, once.
-      const refused = (error as { code?: unknown }).code === "TMUX_UNAVAILABLE";
-      if (!refused || mayStartServer || !firstTime) throw error;
-    }
+    const args = hostCreateArgv({ cwd, commandLine });
+    if (host.answer === "no-server") {
+      server = toStart();
+      changeTmux(server, args, { mayStartServer: true });
+    } else ({ server } = newSession(server, toStart, args));
   }
   // Setup runs on EVERY ensure, not just create (M25.5): the list is
   // idempotent, so this upgrades a host created by an older tmux-ide (no
@@ -798,7 +774,7 @@ async function runApp(appArgs: string[]): Promise<void> {
         .app.detachable,
       hostedEnv: process.env[HOSTED_ENV] === "1",
     });
-  if (hosted) showingTmuxErrors(() => launchHostedApp(appScriptPath, appArgs));
+  if (hosted) launchHostedApp(appScriptPath, appArgs);
   else await execBunWidget("app", appScriptPath, appArgs, "app");
 }
 
@@ -1722,10 +1698,8 @@ try {
         await import("../packages/daemon/src/tui/chrome/statusline.ts");
       if (values.all) {
         // Adopt every live session that isn't internal (`_`-prefixed plumbing).
-        const raw = showingTmuxErrors(() =>
-          onSurroundingTmux((server) =>
-            readTmux(server, ["list-sessions", "-F", "#{session_name}"]),
-          ),
+        const raw = onSurroundingTmux((server) =>
+          readTmux(server, ["list-sessions", "-F", "#{session_name}"]),
         ).trim();
         const targets = raw ? adoptableSessionNames(raw.split("\n")) : [];
         if (targets.length === 0) {
@@ -2144,7 +2118,7 @@ try {
         // The client waits while the menu is open. After 2 s only the client ends.
         onSurroundingTmux((server) => openTmux(server, args, tmuxCap));
       } catch (error) {
-        showTooOldTmux(error);
+        if (isTooOldTmux(error)) throw error;
         // no client / tmux unavailable / a call timed out — nothing to show
       }
       break;
@@ -2209,7 +2183,7 @@ try {
               readTmux(server, ["display-message", "-p", "#{session_name}"], { limitMs: 2000 }),
             ).trim();
           } catch (error) {
-            if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD") throw error;
+            if (isTooOldTmux(error)) throw error;
             session = "";
           }
         }
@@ -2243,7 +2217,7 @@ try {
         }
         openSidebarPane(session, dir, width, theme);
       } catch (error) {
-        showTooOldTmux(error);
+        if (isTooOldTmux(error)) throw error;
         // tmux unavailable / widget missing — silent no-op (fired from a bind)
       }
       break;
@@ -2277,7 +2251,9 @@ try {
         for (const [key, value] of Object.entries(env))
           if (value !== undefined) process.env[key] = value;
       }
-      const { getSessionCwd, hasSession, killSession, createDetachedSession } =
+      const { createDetachedSession } =
+        await import("../packages/daemon/src/lib/tmux-session-start.ts");
+      const { getSessionCwd, hasSession, killSession } =
         await import("../packages/tmux-bridge/src/index.ts");
 
       // The repo the command targets: the --session's cwd when invoked from the
@@ -2855,6 +2831,12 @@ try {
 } catch (error) {
   if (error instanceof IdeError) {
     printCommandError(error, { json });
+  } else if (error instanceof TmuxError) {
+    // `runTmux` keeps tmux's own words in the cause.
+    const said = String((error.cause as { stderr?: unknown } | undefined)?.stderr ?? "").trim();
+    const detail = error.message.includes("\n") || error.message.includes(said) ? "" : `: ${said}`;
+    const { code, exitCode, cause } = error;
+    printCommandError(new TmuxError(error.message + detail, code, { cause, exitCode }), { json });
   } else {
     throw error;
   }

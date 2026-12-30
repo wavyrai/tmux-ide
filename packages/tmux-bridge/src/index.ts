@@ -15,6 +15,7 @@ export {
 export {
   askTmux,
   changeTmux,
+  changeTmuxAsync,
   openTmux,
   readTmux,
   type TmuxAnswer,
@@ -22,8 +23,6 @@ export {
 } from "./start.ts";
 export { quoted, type RefusalProbe } from "./refused-socket.ts";
 export {
-  attachSession,
-  createDetachedSession,
   getSessionCwd,
   getSessionState,
   getSessionVariable,

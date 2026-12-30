@@ -140,10 +140,11 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  function launch() {
+  function launch(...command: string[]) {
+    if (command.length === 0) command = ["app", "--detachable"];
     const started = spawnPty(
       process.execPath,
-      ["--import", "tsx", join(repository, "bin/cli.ts"), "app", "--detachable"],
+      ["--import", "tsx", join(repository, "bin/cli.ts"), ...command],
       { cwd: repository, env, cols: 100, rows: 30 },
     );
     terminal = started;
@@ -317,6 +318,36 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     },
   );
 
+  it.skipIf(process.platform !== "darwin")(
+    "says the same for `tmux-ide start`, without a stack trace",
+    async () => {
+      const project = join(root, "project");
+      mkdirSync(project);
+      writeFileSync(
+        join(project, "ide.yml"),
+        "name: project\nrows:\n  - panes:\n      - title: A\n",
+      );
+      const [pid, socket] = [serverPid(), socketPath()];
+      await makeRefuse(pid, socket);
+      const run = launch("start", project);
+      await stops(run);
+      expect(run.output).toContain(`process ${pid} (tmux) still has that socket`);
+      expect(run.output).not.toMatch(/^\s+at /mu);
+      wake();
+      await vi.waitFor(() => expect(sessions()).toEqual(["work"]), { timeout: 10_000 });
+      expect(serverPid()).toBe(pid);
+      const again = launch("start", project);
+      await vi.waitFor(
+        () => expect(tmux("list-clients", "-F", "#{session_name}").trim()).toBe("project"),
+        {
+          timeout: 40_000,
+        },
+      );
+      tmux("detach-client", "-s", "=project");
+      await vi.waitFor(() => expect(again.exitCode, again.output).toBe(0), { timeout: 10_000 });
+    },
+  );
+
   it("stops, and starts nothing, when a paused server doesn't answer", async () => {
     const pid = serverPid();
     process.kill(pid, "SIGSTOP");
@@ -442,7 +473,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
       `case " $* " in *" new-session "*) echo "no server running on ${socketPath()}" >&2; exit 1;; esac`,
     );
     await stops(launch());
-    expect(calls()).toEqual(["has-session", "new-session", "has-session", "new-session"]);
+    expect(calls()).toEqual(["has-session", "new-session", "list-sessions", "new-session"]);
   });
 
   it("reaches the server it runs in, and only outside of one the default server", async () => {
