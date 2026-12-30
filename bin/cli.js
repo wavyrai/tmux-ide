@@ -685,6 +685,10 @@ function exactName(name) {
   if (name === "" || NEEDS_ID.test(name)) throw notFound(name);
   return `=${name}:`;
 }
+function exactId(id2) {
+  if (!/^\$\d+$/u.test(id2)) throw notFound(id2);
+  return `${id2}:`;
+}
 function idTarget(listing, name) {
   const line = listing.split("\n").find((entry) => entry.slice(entry.indexOf(" ") + 1) === name && /^\$\d+ /u.test(entry));
   if (!line) throw notFound(name);
@@ -45844,7 +45848,7 @@ import { realpath as realpath3, stat } from "node:fs/promises";
 function liveSessionIdOf([pid, id2, at]) {
   return pid && /^\d+$/u.test(pid) && id2 && /^\$\d+$/u.test(id2) && at && /^\d+$/u.test(at) ? liveSessionIdForNativeIdentity(pid, id2, at) : void 0;
 }
-var MAX_REPLAY_OPERATIONS, FOLDER_CODE_LENGTH, CREATED_BY_OPTION, FOLDER_FAULTS, IDENTITY_FORMAT, sleep2, FleetLifecycleAuthorityError, FleetLifecycleAuthority;
+var MAX_REPLAY_OPERATIONS, FOLDER_CODE_LENGTH, CREATED_BY, FOLDER_FAULTS, IDENTITY_FORMAT, sleep2, FleetLifecycleAuthorityError, FleetLifecycleAuthority;
 var init_fleet_lifecycle_authority = __esm({
   "packages/daemon/src/lib/fleet-lifecycle-authority.ts"() {
     "use strict";
@@ -45861,7 +45865,7 @@ var init_fleet_lifecycle_authority = __esm({
     init_tmux_terminal_color();
     MAX_REPLAY_OPERATIONS = 128;
     FOLDER_CODE_LENGTH = 20;
-    CREATED_BY_OPTION = "@tmux_ide_session_create_operation";
+    CREATED_BY = "TMUX_IDE_SESSION_REQUEST";
     FOLDER_FAULTS = ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "ENAMETOOLONG"];
     IDENTITY_FORMAT = "#{pid}	#{session_id}	#{session_created}";
     sleep2 = (milliseconds) => new Promise((resolve48) => setTimeout(resolve48, milliseconds));
@@ -45928,7 +45932,7 @@ var init_fleet_lifecycle_authority = __esm({
           const same8 = cwd === null ? createdBy.slice(0, -FOLDER_CODE_LENGTH) : createdBy;
           if (!made.createdBy.startsWith(same8))
             throw new FleetLifecycleAuthorityError("operation_conflict", "Operation id was reused.");
-          this.#markCreated(run2, made.sessionName);
+          this.#markCreated(run2, exactId(made.id));
           const result3 = {
             operationId,
             daemonInstanceId: this.#daemonInstanceId,
@@ -45978,8 +45982,10 @@ var init_fleet_lifecycle_authority = __esm({
           } catch {
           }
         }
-        let created = false;
+        let created = null;
         let liveSessionId;
+        let sessionName;
+        let workspaceName;
         try {
           const newSession2 = [
             "new-session",
@@ -45988,30 +45994,27 @@ var init_fleet_lifecycle_authority = __esm({
             "-F",
             IDENTITY_FORMAT,
             ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
+            "-e",
+            `${CREATED_BY}=${createdBy}`,
             "-s",
             identity4.sessionName,
             "-n",
             "workspace",
             "-c",
             cwd,
-            TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND,
-            // In the same command, so there is never a session without it.
-            ";",
-            "set-option",
-            "-t",
-            exactName(identity4.sessionName),
-            CREATED_BY_OPTION,
-            createdBy
+            TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND
           ];
-          const createdId = await onServer2((run3) => run3(newSession2));
-          liveSessionId = liveSessionIdOf(createdId.trim().split("	"));
-          created = true;
-          this.#markCreated(run2, identity4.sessionName);
-          if (!existing) this.#registerCreated(identity4.workspaceName, identity4.sessionName, cwd);
+          const createdId = (await onServer2((run3) => run3(newSession2))).trim().split("	");
+          liveSessionId = liveSessionIdOf(createdId);
+          created = exactId(createdId[1] ?? "");
+          this.#markCreated(run2, created);
+          sessionName = run2(["-u", "display-message", "-p", "-t", created, "#{session_name}"]);
+          sessionName = sessionName.replace(/\n$/u, "");
+          workspaceName = this.#registerCreated(identity4.workspaceName, sessionName, cwd);
         } catch (error) {
           if (created)
             try {
-              run2(["kill-session", "-t", this.#target(identity4.sessionName, run2)]);
+              run2(["kill-session", "-t", created]);
             } catch {
             }
           throw error;
@@ -46021,8 +46024,8 @@ var init_fleet_lifecycle_authority = __esm({
           daemonInstanceId: this.#daemonInstanceId,
           outcome: "created",
           ...input.includeLiveSessionId && liveSessionId ? { liveSessionId } : {},
-          fleetSessionId: fleetSessionIdForName(identity4.sessionName),
-          workspaceName: identity4.workspaceName,
+          fleetSessionId: fleetSessionIdForName(sessionName),
+          workspaceName,
           displayName: input.displayName
         };
         this.#remember(operationId, fingerprint3, result2);
@@ -46036,7 +46039,7 @@ var init_fleet_lifecycle_authority = __esm({
             "-u",
             "list-sessions",
             "-F",
-            `${IDENTITY_FORMAT}	#{${CREATED_BY_OPTION}}	#{session_name}`
+            `${IDENTITY_FORMAT}	#{${CREATED_BY}}	#{session_name}`
           ]);
         } catch (error) {
           if (serverNotRunning(error)) return null;
@@ -46045,14 +46048,13 @@ var init_fleet_lifecycle_authority = __esm({
         for (const line of listing.split("\n")) {
           const [pid, id2, at, createdBy, ...name] = line.split("	");
           const liveSessionId = liveSessionIdOf([pid, id2, at]);
-          if (liveSessionId && createdBy?.startsWith(`${operationId}/`))
-            return { liveSessionId, createdBy, sessionName: name.join("	") };
+          if (id2 && liveSessionId && createdBy?.startsWith(`${operationId}/`))
+            return { id: id2, liveSessionId, createdBy, sessionName: name.join("	") };
         }
         return null;
       }
-      #markCreated(run2, sessionName) {
-        prepareTmuxTruecolorEnvironment(run2, sessionName);
-        const target2 = this.#target(sessionName, run2);
+      #markCreated(run2, target2) {
+        for (const args of tmuxTruecolorEnvironmentCommands(target2)) run2(args);
         run2(["set-environment", "-t", target2, "TMUX_IDE", "1"]);
         run2(adoptMarkArgv(target2));
         if (this.#ensureChromeUpdater) run2(startUpdaterArgv());
@@ -46061,7 +46063,7 @@ var init_fleet_lifecycle_authority = __esm({
       #registerCreated(name, sessionName, projectDir) {
         const workspaces = this.#registry.list();
         const known = workspaces.find((workspace) => workspace.sessionName === sessionName);
-        if (known) return known.name;
+        if (known) return this.#registry.persist(known.name).name;
         if (workspaces.some((workspace) => workspace.name === name))
           this.#registry.renameSession(name, sessionName);
         else
