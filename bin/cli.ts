@@ -17,11 +17,11 @@ import {
   openTmux,
   readTmux,
   TmuxError,
+  type TmuxServer,
 } from "../packages/tmux-bridge/src/index.ts";
 import {
   resolveOrdinaryTmuxClient,
-  surroundingTmuxServer,
-  tmuxServerToStart,
+  onSurroundingTmux,
 } from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
@@ -591,7 +591,15 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
     );
   }
 
-  let server = surroundingTmuxServer();
+  onSurroundingTmux((around, toStart) => showHostedApp(around, toStart, launch));
+}
+
+function showHostedApp(
+  around: TmuxServer,
+  toStart: () => TmuxServer,
+  launch: Exclude<ReturnType<typeof resolveTuiLaunch>, { mode: "unavailable" }>,
+): void {
+  let server = around;
   const createHost = (mayStartServer: boolean) => {
     // Same cwd rule as execBunWidget: bun needs the repo root (bunfig preload),
     // the compiled binary must NOT run from it. The app's real env travels on
@@ -615,16 +623,10 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
     const host = askTmux(server, hostExistsArgv());
     // Only "not there" may start one. After a timeout the host can still run, and
     // a new server would cut off the sessions of one that is only paused.
-    if (host.answer === "unknown") {
-      // The tmux on the PATH can't be asked. With no server running, ours can.
-      const ours = host.error.code === "TMUX_TOO_OLD" && firstTime ? tmuxServerToStart() : server;
-      if (ours.executable === server.executable) throw host.error;
-      server = ours;
-      continue;
-    }
+    if (host.answer === "unknown") throw host.error;
     if (host.answer === "output") break;
     const mayStartServer = host.answer === "no-server";
-    if (mayStartServer) server = tmuxServerToStart();
+    if (mayStartServer) server = toStart();
     try {
       createHost(mayStartServer);
       break;
@@ -1721,7 +1723,9 @@ try {
       if (values.all) {
         // Adopt every live session that isn't internal (`_`-prefixed plumbing).
         const raw = showingTmuxErrors(() =>
-          readTmux(surroundingTmuxServer(), ["list-sessions", "-F", "#{session_name}"]),
+          onSurroundingTmux((server) =>
+            readTmux(server, ["list-sessions", "-F", "#{session_name}"]),
+          ),
         ).trim();
         const targets = raw ? adoptableSessionNames(raw.split("\n")) : [];
         if (targets.length === 0) {
@@ -2089,7 +2093,6 @@ try {
         // block indefinitely and wedge the bind. `timeout` throws on expiry,
         // caught below → silent no-op.
         const tmuxCap = { limitMs: 2000 };
-        const server = surroundingTmuxServer();
         // Resolve the target client. Prefer the `--client` the bind expanded; if
         // it's empty or an unexpanded `#{…}` literal, fall back to the
         // most-recently-active attached client (list-clients sorted by
@@ -2098,10 +2101,8 @@ try {
         const rawClient = typeof values.client === "string" ? values.client : "";
         let client = rawClient && !rawClient.includes("#{") ? rawClient : "";
         if (!client) {
-          const raw = readTmux(
-            server,
-            ["list-clients", "-F", "#{client_activity} #{client_name}"],
-            tmuxCap,
+          const raw = onSurroundingTmux((server) =>
+            readTmux(server, ["list-clients", "-F", "#{client_activity} #{client_name}"], tmuxCap),
           ).trim();
           const newest = raw
             .split("\n")
@@ -2141,7 +2142,7 @@ try {
           ...buildMenu(sessions, getAppConfig().theme, getUpdateStatus()),
         ];
         // The client waits while the menu is open. After 2 s only the client ends.
-        openTmux(server, args, tmuxCap);
+        onSurroundingTmux((server) => openTmux(server, args, tmuxCap));
       } catch (error) {
         showTooOldTmux(error);
         // no client / tmux unavailable / a call timed out — nothing to show
@@ -2173,10 +2174,8 @@ try {
       // renders and browses).
       let popupSession = "";
       try {
-        popupSession = readTmux(
-          surroundingTmuxServer(),
-          ["display-message", "-p", "#{session_name}"],
-          { limitMs: 2000 },
+        popupSession = onSurroundingTmux((server) =>
+          readTmux(server, ["display-message", "-p", "#{session_name}"], { limitMs: 2000 }),
         ).trim();
       } catch {
         // not inside a tmux client — leave session empty
@@ -2206,10 +2205,8 @@ try {
         let session = typeof values.session === "string" ? values.session.trim() : "";
         if (!session || session.includes("#{")) {
           try {
-            session = readTmux(
-              surroundingTmuxServer(),
-              ["display-message", "-p", "#{session_name}"],
-              { limitMs: 2000 },
+            session = onSurroundingTmux((server) =>
+              readTmux(server, ["display-message", "-p", "#{session_name}"], { limitMs: 2000 }),
             ).trim();
           } catch (error) {
             if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD") throw error;

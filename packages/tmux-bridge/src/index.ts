@@ -20,7 +20,7 @@ export {
   type TmuxAnswer,
   type TmuxServer,
 } from "./start.ts";
-export type { RefusalProbe } from "./refused-socket.ts";
+export { quoted, type RefusalProbe } from "./refused-socket.ts";
 export {
   attachSession,
   createDetachedSession,

@@ -14,7 +14,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeSlowTmux } from "../../test-support/slow-tmux.ts";
 import { resolveDevelopmentInstance } from "./development-instance.ts";
 import { bindPlainTmux, developmentNamespaceEnvironment } from "./runtime-namespace.ts";
-import { surroundingTmuxServer, tmuxServerToStart } from "./tmux-client-execution.ts";
+import {
+  onSurroundingTmux,
+  surroundingTmuxServer,
+  tmuxServerToStart,
+} from "./tmux-client-execution.ts";
 
 /** The tmux that comes with tmux-ide; null for none. */
 const bundled = vi.hoisted(() => vi.fn((): string | null => null));
@@ -102,6 +106,8 @@ describe("a call of the one entry", () => {
         expect(error.message).toContain(
           `${tmux.executable} is tmux 3.1c, and tmux-ide needs tmux 3.7 or newer`,
         );
+        // Whose server runs is not known here.
+        expect(error.message).not.toContain("kill-server");
         expect(error.message).toContain("TMUX_IDE_TMUX_BIN");
         expect(error.message).not.toContain("option --");
       }
@@ -439,6 +445,66 @@ describe("the server around a command", () => {
         message: expect.stringContaining("TMUX_IDE_TMUX_BIN"),
       }),
     );
+  });
+});
+
+describe("a command on a tmux that is too old", () => {
+  const ours = () => join(folder, "ours");
+  /** Our tmux: `answers` says what the server that runs tells it. */
+  function setUp(answers: string) {
+    vi.stubEnv("TMUX_IDE_TMUX_BIN", "");
+    vi.stubEnv("TMUX", `${folder}/s.sock,1,0`);
+    vi.stubEnv("PATH", folder);
+    standIn('echo "tmux: unknown option -- N" >&2; exit 1');
+    writeFileSync(ours(), `#!/bin/sh\ncase "$*" in *version*) ${answers};; *) echo done;; esac\n`, {
+      mode: 0o755,
+    });
+    bundled.mockReturnValue(ours());
+  }
+  const NO_SERVER = "echo 'error connecting to /tmp/s (No such file or directory)' >&2; exit 1";
+  const list = () => onSurroundingTmux((server) => readTmux(server, ["list-sessions"]));
+
+  it.each([
+    ["a server that is new enough runs", "echo 3.7c"],
+    ["no server runs", NO_SERVER],
+  ])("runs again with ours when %s, and may start only that one", (_, answers) => {
+    setUp(answers);
+    expect(list()).toBe("done\n");
+    const starter = onSurroundingTmux((server, toStart) => {
+      readTmux(server, ["list-sessions"]);
+      return toStart();
+    });
+    expect(starter).toMatchObject({ executable: ours(), select: ["-S", `${folder}/s.sock`] });
+  });
+
+  it("names the server and how to end it only when that is too old itself", () => {
+    setUp("echo 3.1c");
+    expect(list).toThrow(/^The tmux server that runs is version 3\.1c, and tmux-ide needs 3\.7/u);
+    expect(list).toThrow(
+      `'${realpathSync(join(folder, "tmux"))}' -S '${folder}/s.sock' kill-server`,
+    );
+  });
+
+  it("doesn't call a server old that gives no answer", () => {
+    setUp("echo 'error connecting to /tmp/s (Permission denied)' >&2; exit 1");
+    expect(list).toThrow(expect.objectContaining({ code: "TMUX_UNAVAILABLE" }));
+  });
+
+  it("keeps the tmux that a person chose, and stops without ours", () => {
+    setUp("echo 3.7c");
+    bundled.mockReturnValue(null);
+    expect(list).toThrow("tmux-ide needs tmux 3.7 or newer");
+    bundled.mockReturnValue(ours());
+    vi.stubEnv("TMUX_IDE_TMUX_BIN", join(folder, "tmux"));
+    expect(list).toThrow("tmux-ide needs tmux 3.7 or newer");
+  });
+
+  it("runs once when another call fails", () => {
+    setUp("echo 3.7c");
+    standIn('echo "can\'t find session: a" >&2; exit 1');
+    const run = vi.fn((server: TmuxServer) => readTmux(server, ["has-session"]));
+    expect(() => onSurroundingTmux(run)).toThrow("can't find session");
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });
 

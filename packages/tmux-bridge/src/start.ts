@@ -2,7 +2,6 @@ import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
 import { TmuxError } from "./errors.ts";
 import { tmuxArguments } from "./literal-argument.ts";
 import {
-  quoted,
   refusalMessage,
   socketHolder,
   systemRefusalProbe,
@@ -44,7 +43,7 @@ interface Limit {
 const NO_SUCH_OPTION = /option -- '?N\b/u;
 
 /** Which tmux it is, and what to do. It is asked for its version only here. */
-function tooOldMessage({ executable, environment, select }: TmuxServer): string {
+function tooOldMessage({ executable, environment }: TmuxServer): string {
   let version = "an old tmux";
   try {
     version = execFileSync(executable, ["-V"], {
@@ -57,13 +56,9 @@ function tooOldMessage({ executable, environment, select }: TmuxServer): string 
   } catch {
     // The path says enough.
   }
-  const end = [quoted(executable), select[0], quoted(select[1]), "kill-server"].join(" ");
   return [
     `${executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
-    "  Upgrade it, or set TMUX_IDE_TMUX_BIN to the full path of a newer tmux.",
-    "  A tmux server that the old version started stays old. End it when you're done with",
-    `  its sessions, because this closes them:   ${end}`,
-    "Then run this command again.",
+    "Upgrade it, or set TMUX_IDE_TMUX_BIN to the full path of a newer tmux. Then run this command again.",
   ].join("\n");
 }
 

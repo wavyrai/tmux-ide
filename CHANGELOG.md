@@ -11,7 +11,7 @@ Removed:
 App and CLI:
 
 - `tmux-ide app --detachable` no longer cuts you off from running sessions while tmux is paused or very busy (#1198). This also holds when that happens halfway through the start. It took every failure for "no app yet" and could start a second tmux server in the place of the first, whose sessions then ran on out of reach. It now stops, and says what to check. After a crash of tmux it starts as before.
-- `tmux-ide app --detachable`, `menu`, `sidebar-toggle` and `adopt --all` no longer work through a tmux older than 3.2 (#1198). tmux-ide has needed tmux 3.7 for longer. The message now names the tmux it found, its version and what to do. When that tmux is only on your PATH and no tmux server runs, `app --detachable` starts with the tmux that comes with tmux-ide, as before.
+- With a tmux older than 3.2 on your PATH, `tmux-ide app --detachable` uses the tmux that comes with tmux-ide (#1198). It no longer works on a server that such an old tmux started; tmux-ide needs a server of 3.7 or newer. The message then says which version runs, and how to end it. If there is no other tmux, it says which one it found and what to do.
 
 Daemon:
 

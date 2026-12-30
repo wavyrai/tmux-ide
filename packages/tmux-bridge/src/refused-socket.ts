@@ -98,13 +98,13 @@ export const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''"
 
 /** What to tell a person, with what to do next. */
 export function refusalMessage(path: string, holder: SocketHolder | "unclear"): string {
-  const start = "Nothing was started: a new tmux server would take the place of the old one.";
+  const start = "No new server was started, because it would take the place of the old one.";
   if (holder !== "unclear") {
     const { pid, program } = holder;
     if (program !== "tmux")
       return [
         `tmux refuses connections on ${path}, and process ${pid} (${program}) has that socket.`,
-        "That isn't tmux. Nothing was started: a new tmux server would take its place.",
+        "That isn't tmux. No tmux server was started, because it would take its place.",
         `  See what it is:   ps -o pid,stat,command -p ${pid}`,
         "Stop that program, or set TMUX_TMPDIR to another folder. Then run this command again.",
       ].join("\n");

@@ -276,6 +276,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     "starts on a socket that a crash left in a folder with an accent, beside a server that runs",
     async () => {
       env.TMUX_TMPDIR = join(root, "jos\u00e9 \\x");
+      env.LC_ALL = "C";
       mkdirSync(env.TMUX_TMPDIR);
       spawnSync("tmux", ["-S", join(root, `tmux-${process.getuid!()}`, "default"), "kill-server"], {
         env,
@@ -388,7 +389,7 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     expect(run.output).not.toContain("unknown option");
   }
 
-  it("says what to do, and changes nothing, when the tmux on the PATH is too old", async () => {
+  it("says what to do, and changes nothing, when the only tmux is too old", async () => {
     const pid = serverPid();
     recordCalls(TOO_OLD);
     await saysTooOld();
@@ -422,11 +423,26 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     },
   );
 
-  withOurs("says that the tmux on the PATH is too old while a server runs", async () => {
-    installOurs();
-    recordCalls(TOO_OLD);
-    await saysTooOld();
-    expect(sessions()).toEqual(["work"]);
+  withOurs(
+    "starts and shows the app again with ours when the one on the PATH is too old",
+    async () => {
+      installOurs();
+      recordCalls(TOO_OLD);
+      tmux("kill-server");
+      await opensAndLeaves(launch());
+      const pid = serverPid();
+      await opensAndLeaves(launch());
+      expect(serverPid()).toBe(pid);
+      expect(sessions()).toEqual([APP_HOST_SESSION]);
+    },
+  );
+
+  it("asks only once more when new-session keeps being refused", async () => {
+    const calls = recordCalls(
+      `case " $* " in *" new-session "*) echo "no server running on ${socketPath()}" >&2; exit 1;; esac`,
+    );
+    await stops(launch());
+    expect(calls()).toEqual(["has-session", "new-session", "has-session", "new-session"]);
   });
 
   it("reaches the server it runs in, and only outside of one the default server", async () => {
