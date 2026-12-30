@@ -32723,7 +32723,7 @@ function readLiveSessionSummaries(runTmux2 = _tmuxRunner) {
 async function readLiveSessionSummariesOf(runTmux2, serverAbsent) {
   let raw;
   try {
-    raw = runTmux2(LIVE_SESSIONS_ARGS);
+    raw = await runTmux2(LIVE_SESSIONS_ARGS);
   } catch (error) {
     return serverNotRunning(error) && await serverAbsent(error) ? [] : null;
   }
@@ -46082,6 +46082,38 @@ function oncePerTurn(read) {
 }
 var init_once_per_turn = __esm({
   "packages/daemon/src/lib/once-per-turn.ts"() {
+    "use strict";
+  }
+});
+
+// packages/daemon/src/lib/shared-read.ts
+function createSharedRead(read) {
+  let running2 = null;
+  let next = null;
+  const start2 = () => {
+    const answer = read();
+    const ended = answer.then(
+      () => void 0,
+      () => void 0
+    );
+    running2 = ended;
+    void ended.then(() => {
+      if (running2 === ended) running2 = null;
+    });
+    return answer;
+  };
+  return () => {
+    if (next) return next;
+    if (!running2) return start2();
+    next = running2.then(() => {
+      next = null;
+      return start2();
+    });
+    return next;
+  };
+}
+var init_shared_read = __esm({
+  "packages/daemon/src/lib/shared-read.ts"() {
     "use strict";
   }
 });
@@ -113491,6 +113523,12 @@ function createApp(options = {}) {
     const registry = getDefaultWorkspaceRegistry();
     const requestedCatalogVersion = c.req.query("version");
     if (requestedCatalogVersion === String(WORKSPACE_CATALOG_RESOURCE_V2_VERSION) || requestedCatalogVersion === String(WORKSPACE_CATALOG_RESOURCE_V3_VERSION)) {
+      const observedSessions = options.catalogLiveSessions ? await options.catalogLiveSessions() : readLiveSessionSummaries();
+      if (observedSessions === null)
+        return c.json(
+          { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
+          503
+        );
       const workspaceIntents = registry.list().map(({ name, sessionName }) => ({
         workspaceName: name,
         sessionName,
@@ -113508,12 +113546,6 @@ function createApp(options = {}) {
           }
         ]
       );
-      const observedSessions = options.catalogLiveSessions ? await options.catalogLiveSessions() : readLiveSessionSummaries();
-      if (observedSessions === null)
-        return c.json(
-          { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
-          503
-        );
       const liveSessions2 = observedSessions.map(({ sessionName, paneCount }) => ({
         sessionName,
         fleetSessionId: fleetSessionIdForName(sessionName),
@@ -115198,6 +115230,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       join69(resolveRuntimeNamespace().claudeDir, "teams")
     );
     const catalogTmuxRunner = createPinnedWorkspaceTmuxRunner(tmuxAuthority);
+    const catalogTmuxAsyncRunner = createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority);
     const initialTmuxProof = captureTmuxServerProof(catalogTmuxRunner);
     if (initialTmuxProof)
       requireSupportedTmuxVersion(catalogTmuxRunner(["display-message", "-p", "#{version}"]));
@@ -116187,6 +116220,9 @@ async function startEmbeddedDaemonGeneration(opts) {
         resolveSessionFavicon: createSessionFaviconResolver(),
         defaultScope: () => defaultFleetScope && !pushServerOwners.defaultRetired && pushServerOwners.isDefaultCurrent() ? defaultFleetScope : null
       });
+      const catalogLiveSessions = createSharedRead(
+        () => readLiveSessionSummariesOf((args) => catalogTmuxAsyncRunner(args), serverPresence.absent)
+      );
       startedServer = await startHttpServer({
         serverOwners,
         pluginBackend: pluginSupervisor,
@@ -116218,7 +116254,7 @@ async function startEmbeddedDaemonGeneration(opts) {
         getTerminalAttachmentRuntime,
         peekTerminalAttachmentRuntime,
         paneStreamRuntime,
-        catalogLiveSessions: () => readLiveSessionSummariesOf(catalogTmuxRunner, serverPresence.absent),
+        catalogLiveSessions,
         catalogFleet: async () => {
           const endpoint = (sessionName2, pane) => pane.semanticPaneId ? interactionEvidence?.captureInventoryEndpoint(
             sessionName2,
@@ -116704,6 +116740,7 @@ var init_daemon_embed = __esm({
     init_tmux_server_session_create();
     init_tmux_session_mutation_fence();
     init_once_per_turn();
+    init_shared_read();
     init_tmux_server_session_open();
     init_tmux_server_agent_admission();
     init_tmux_pane_editor_context();

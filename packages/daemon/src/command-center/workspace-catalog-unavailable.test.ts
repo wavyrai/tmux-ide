@@ -46,7 +46,7 @@ describe("workspace catalog when tmux cannot be asked (#753)", () => {
     [false, 503],
     [true, 200],
   ])("goes by the server's process when tmux refuses: gone %s", async (gone, status) => {
-    const refuse = () => {
+    const refuse = async () => {
       throw Object.assign(new Error("tmux failed"), { stderr: "no server running on /tmp/s\n" });
     };
     const app = createApp({
@@ -56,8 +56,21 @@ describe("workspace catalog when tmux cannot be asked (#753)", () => {
     expect(response.status).toBe(status);
   });
 
+  it("lists the workspaces of the moment that tmux answered", async () => {
+    let answer!: (sessions: []) => void;
+    const app = createApp({
+      catalogLiveSessions: () => new Promise((resolve) => (answer = resolve)),
+    });
+    const asked = app.request("/api/resources/workspace-catalog?version=3");
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    registry.add({ name: "later", sessionName: "later", projectDir: dir, ideConfigPath: null });
+    answer([]);
+    const { intents } = await (await asked).json();
+    expect(intents).toMatchObject([{ workspaceName: "later" }]);
+  });
+
   it("doesn't take a socket that another server has now for no sessions", async () => {
-    const replaced = () => {
+    const replaced = async () => {
       throw new TypeError("Unix socket authority changed before use");
     };
     expect(await readLiveSessionSummariesOf(replaced, async () => true)).toBeNull();
