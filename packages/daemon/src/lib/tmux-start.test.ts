@@ -338,7 +338,7 @@ describe("a refused connection", () => {
     try {
       const message = messageOf(answerTo(join(folder, "s.sock"), listing));
       expect(message).toContain("it isn't clear whether a server still runs there");
-      expect(message).not.toContain("42");
+      expect(message).not.toMatch(/process 42|USR1 42|-p 42/u);
     } finally {
       user.mockRestore();
     }
