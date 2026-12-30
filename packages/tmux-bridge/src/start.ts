@@ -62,7 +62,9 @@ function tooOldMessage({ executable, environment }: TmuxServer): string {
   ].join("\n");
 }
 
-const commandName = (args: readonly string[]): string => `tmux ${args[0] ?? ""}`.trim();
+/** Without tmux's own options, such as `-u`, that stand before it. */
+const commandName = (args: readonly string[]): string =>
+  `tmux ${args.find((arg) => !arg.startsWith("-")) ?? ""}`.trim();
 
 function commandLine(server: TmuxServer, args: readonly string[], mayStartServer = false) {
   const line = [...server.select, ...(mayStartServer ? [] : ["-N"]), ...tmuxArguments(args)];
@@ -140,11 +142,12 @@ export function changeTmux(
   args: readonly string[],
   {
     mayStartServer = false,
+    limitMs = mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS,
     probe = systemRefusalProbe,
-  }: { readonly mayStartServer?: boolean; readonly probe?: RefusalProbe } = {},
+  }: Limit & { readonly mayStartServer?: boolean; readonly probe?: RefusalProbe } = {},
 ): string {
   try {
-    return run(server, args, mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS, mayStartServer);
+    return run(server, args, limitMs, mayStartServer);
   } catch (error) {
     throw explained(error as TmuxError, probe);
   }

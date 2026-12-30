@@ -1,6 +1,5 @@
-import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "./lib/runtime-namespace.ts";
+import { readTmuxHere } from "./lib/tmux-here.ts";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { getSessionState } from "@tmux-ide/tmux-bridge";
@@ -178,11 +177,13 @@ export function deliverMessage(opts: {
 
 function semanticPaneId(paneId: string): string | null {
   try {
-    const value = execFileSync(
-      "tmux",
-      runtimeTmuxArgs(["display-message", "-p", "-t", paneId, "#{@tmux_ide_pane_id}"]),
-      { encoding: "utf8", env: runtimeTmuxEnvironment() },
-    ).trim();
+    const value = readTmuxHere([
+      "display-message",
+      "-p",
+      "-t",
+      paneId,
+      "#{@tmux_ide_pane_id}",
+    ]).trim();
     return value || null;
   } catch {
     return null;
@@ -199,17 +200,13 @@ export function cliSourceSemanticPaneId(
   session: string,
   runtimePaneId: string | undefined = process.env.TMUX_PANE,
   readIdentity: (runtimePaneId: string) => string = (paneId) =>
-    execFileSync(
-      "tmux",
-      runtimeTmuxArgs([
-        "display-message",
-        "-p",
-        "-t",
-        paneId,
-        `#{session_name}\t#{${"@tmux_ide_pane_id"}}`,
-      ]),
-      { encoding: "utf8", env: runtimeTmuxEnvironment() },
-    ),
+    readTmuxHere([
+      "display-message",
+      "-p",
+      "-t",
+      paneId,
+      `#{session_name}\t#{${"@tmux_ide_pane_id"}}`,
+    ]),
 ): string | null {
   if (!runtimePaneId) return null;
   try {
@@ -225,11 +222,7 @@ export function cliSourceSemanticPaneId(
 export function cliPaneSourceCredential(
   runtimePaneId: string | undefined = process.env.TMUX_PANE,
   readCredential: (runtimePaneId: string) => string = (paneId) =>
-    execFileSync(
-      "tmux",
-      runtimeTmuxArgs(["display-message", "-p", "-t", paneId, "#{@tmux_ide_source_credential_v1}"]),
-      { encoding: "utf8", env: runtimeTmuxEnvironment() },
-    ),
+    readTmuxHere(["display-message", "-p", "-t", paneId, "#{@tmux_ide_source_credential_v1}"]),
 ): string | null {
   if (!runtimePaneId) return null;
   try {

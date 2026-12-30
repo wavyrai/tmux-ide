@@ -25,6 +25,7 @@ import { ADOPTED_OPTION, CHIP_OPTION } from "./front-door.ts";
 import { DEFAULT_THEME, getAppConfig, type AppTheme } from "../../lib/app-config.ts";
 import { DRAWN_FORMAT, sessionTarget } from "../../lib/chrome-front-door.ts";
 import { shellEscape } from "../../lib/shell.ts";
+import { listTmuxHere } from "../../lib/tmux-here.ts";
 import {
   awaitUpdaterRecord,
   claimUpdaterRecord,
@@ -115,31 +116,28 @@ export function adoptedSessionsFrom(lines: string[]): string[] {
   return out;
 }
 
-/** Enumerate adopted sessions from the live tmux server. Never throws. */
-export function listAdoptedSessions(): string[] {
-  try {
-    const raw = readTmux(runTmux, [
-      "list-sessions",
-      "-F",
-      `#{session_name}\t#{${ADOPTED_OPTION}}`,
-    ]).trim();
-    return raw ? adoptedSessionsFrom(raw.split("\n")) : [];
-  } catch {
-    return [];
-  }
-}
+const listMarked = (marker: string): string[] =>
+  adoptedSessionsFrom(
+    listTmuxHere(["list-sessions", "-F", `#{session_name}\t${marker}`])
+      .trim()
+      .split("\n"),
+  );
+
+/** The adopted sessions of this server. Throws when tmux doesn't say which (#1244). */
+export const listAdoptedSessions = (): string[] => listMarked(`#{${ADOPTED_OPTION}}`);
 
 /**
  * The adopted sessions of this server, which `adopt` drew in, as opposed to
- * those the app only opened or created. Never throws.
+ * those the app only opened or created. Throws like {@link listAdoptedSessions}.
  */
-export function listDrawnSessions(): string[] {
+export const listDrawnSessions = (): string[] => listMarked(DRAWN_FORMAT);
+
+/** Whether the updater has something to watch. Without an answer from tmux it goes on. */
+function stillWatches(): boolean {
   try {
-    return adoptedSessionsFrom(
-      readTmux(runTmux, ["list-sessions", "-F", `#{session_name}\t${DRAWN_FORMAT}`]).split("\n"),
-    );
+    return listAdoptedSessions().length > 0;
   } catch {
-    return [];
+    return true;
   }
 }
 
@@ -845,7 +843,7 @@ export function runUpdaterLoop(): void {
     // Neither watching nor drawing has a session left. In the updater session
     // tmux ends this process; a loop run by hand elsewhere goes on.
     const pane = process.env.TMUX_PANE;
-    if (shouldRetire(owner === null || listAdoptedSessions().length > 0) && pane)
+    if (shouldRetire(owner === null || stillWatches()) && pane)
       try {
         runTmux(retireUpdaterArgv(pane));
       } catch {

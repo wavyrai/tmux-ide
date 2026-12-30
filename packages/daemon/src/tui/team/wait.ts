@@ -78,7 +78,12 @@ export async function waitForAgentStatus(
   const started = now();
 
   for (;;) {
-    const status = findSessionStatus(list(tracker), session);
+    let status: AgentStatus | null = null;
+    try {
+      status = findSessionStatus(list(tracker), session);
+    } catch {
+      // tmux doesn't say it now. Ask again until the time is over.
+    }
     if (status === want) return { ok: true, session, want, status };
     if (now() - started >= timeoutMs) {
       return { ok: false, session, want, status, timedOutAfterMs: timeoutMs };

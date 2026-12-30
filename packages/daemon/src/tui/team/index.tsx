@@ -195,7 +195,7 @@ render(() => {
   // terminal to a full-screen child and take it back afterwards.
   const renderer = useRenderer();
 
-  const [projects, setProjects] = createSignal<TeamProject[]>(listTeamProjects(tracker));
+  const [projects, setProjects] = createSignal<TeamProject[]>([]);
   // The two shell cursors: the active PROJECT (index into the visible project
   // list — filtered while filtering, else all) and the active SESSION (index
   // into the active project's sessions, default 0).
@@ -268,8 +268,20 @@ render(() => {
     setActiveWindow(next.wi);
   }
 
+  /** What the last look said when tmux gave no list. */
+  let silence = "";
   function refresh(viewed?: string) {
-    const next = listTeamProjects(tracker, viewed ? { viewed } : {});
+    let next: TeamProject[];
+    try {
+      next = listTeamProjects(tracker, viewed ? { viewed } : {});
+    } catch (e) {
+      // The sessions can still be there: keep the last list, and say why.
+      silence = (e as Error).message.split("\n", 1)[0]!;
+      setMessage(silence);
+      return;
+    }
+    if (silence && message() === silence) setMessage("");
+    silence = "";
     setProjects(next);
     // Clamp both cursors against the freshly-loaded lists so neither dangles.
     const vis = filterMode()
@@ -286,6 +298,7 @@ render(() => {
   }
 
   onMount(() => {
+    refresh();
     const timer = setInterval(refresh, 2000);
     onCleanup(() => clearInterval(timer));
   });

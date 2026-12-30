@@ -575,10 +575,14 @@ export function unadoptSession(session: string): void {
   // Alt/prefix key are SERVER-wide binds. Another session on this server that
   // is still adopted keeps using them, so they go only with the last adopted
   // session (this session's marker is already gone above); one the app only
-  // opened does not count. A probe that fails reads as "none left", as before.
+  // opened does not count. Without an answer from tmux the keys stay.
   // Best-effort so a missing bind (already unadopted) doesn't throw. Unbind
   // the SAME configured keys adopt bound.
-  if (listDrawnSessions().length > 0) return;
+  try {
+    if (listDrawnSessions().length > 0) return;
+  } catch {
+    return;
+  }
   const keys = getAppConfig().keys;
   // The mouse binds (status-click router + the two right-click menu openers).
   for (const undo of [

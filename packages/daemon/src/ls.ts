@@ -1,18 +1,13 @@
-import { execSync } from "node:child_process";
+import { listTmuxHere } from "./lib/tmux-here.ts";
 
 export async function ls({ json }: { json?: boolean } = {}): Promise<void> {
-  let raw: string;
-  try {
-    raw = execSync(
-      'tmux list-sessions -F "#{session_name}|#{session_created}|#{session_attached}"',
-      { encoding: "utf-8" },
-    ).trim();
-  } catch {
-    if (json) {
-      console.log(JSON.stringify({ sessions: [] }));
-    } else {
-      console.log("No tmux sessions running.");
-    }
+  const raw = listTmuxHere([
+    "list-sessions",
+    "-F",
+    "#{session_name}|#{session_created}|#{session_attached}",
+  ]).trim();
+  if (!raw) {
+    console.log(json ? JSON.stringify({ sessions: [] }) : "No tmux sessions running.");
     return;
   }
 

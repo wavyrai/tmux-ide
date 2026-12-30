@@ -16,11 +16,6 @@ const mocks = vi.hoisted(() => ({
   identity: vi.fn(),
   workspaces: vi.fn(),
   loadWorkspaces: vi.fn(async () => {}),
-  tmuxArgs: vi.fn(),
-}));
-vi.mock("./lib/runtime-namespace.ts", () => ({
-  runtimeTmuxArgs: mocks.tmuxArgs,
-  runtimeTmuxEnvironment: () => process.env,
 }));
 vi.mock("@tmux-ide/tmux-bridge", () => ({ getSessionState: mocks.state }));
 vi.mock("./widgets/lib/pane-comms.ts", () => ({
@@ -30,7 +25,7 @@ vi.mock("./widgets/lib/pane-comms.ts", () => ({
   sendText: mocks.text,
   paneNoInputMessage: mocks.noInput,
 }));
-vi.mock("node:child_process", () => ({ execFileSync: mocks.identity }));
+vi.mock("./lib/tmux-here.ts", () => ({ readTmuxHere: mocks.identity }));
 vi.mock("./lib/config-context.ts", () => ({
   resolveProjectConfigContext: async () => ({ sessionName: "work" }),
 }));
@@ -60,7 +55,6 @@ const pane: PaneInfo = {
 let dir: string;
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.tmuxArgs.mockImplementation((args: string[]) => args);
   vi.stubEnv("TMUX_PANE", "");
   vi.spyOn(console, "log").mockImplementation(() => {});
   dir = mkdtempSync(join(tmpdir(), "tmux-ide-delivery-"));
@@ -98,9 +92,7 @@ describe("send delivery authority", () => {
 
   it("scopes target stamps, source identity and credentials through delivery authority", async () => {
     vi.stubEnv("TMUX_PANE", "%7");
-    mocks.tmuxArgs.mockImplementation((args: string[]) => ["-S", "/isolated/tmux.sock", ...args]);
-    mocks.identity.mockImplementation((_binary, args: string[]) => {
-      expect(args.slice(0, 2)).toEqual(["-S", "/isolated/tmux.sock"]);
+    mocks.identity.mockImplementation((args: string[]) => {
       const format = args.at(-1)!;
       if (format.includes("source_credential")) return "a".repeat(43);
       if (format.includes("session_name")) return "work\tpane.source";

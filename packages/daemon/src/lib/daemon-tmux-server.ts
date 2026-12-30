@@ -1,4 +1,4 @@
-import { configureTmuxClientResolver } from "@tmux-ide/tmux-bridge";
+import { configureTmuxClientResolver, type TmuxServer } from "@tmux-ide/tmux-bridge";
 import { bindPlainTmux, plainTmuxTarget } from "./runtime-namespace.ts";
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
 import { tmuxSelectorSocketPath } from "./tmux-server-registration.ts";
@@ -16,9 +16,12 @@ export function requireDaemonTmuxServer(): void {
   });
 }
 
+let daemonExecutable = "";
+
 /** Send every tmux call of this process that names no server to the daemon's own one. */
 export function useDaemonTmuxServer(authority: WorkspacePaneTmuxAuthority): void {
   bindPlainTmux(authority.socketSelector);
+  daemonExecutable = authority.executablePath;
   configureTmuxClientResolver((source) => {
     const target = plainTmuxTarget(source)!;
     return {
@@ -27,6 +30,17 @@ export function useDaemonTmuxServer(authority: WorkspacePaneTmuxAuthority): void
       globalArgs: target.args,
     };
   });
+}
+
+/** The daemon's own server, or null in every other process. Throws before it is known. */
+export function daemonTmuxServer(): TmuxServer | null {
+  const target = plainTmuxTarget();
+  if (!target) return null;
+  return {
+    executable: daemonExecutable,
+    environment: withBundledTmuxResources(daemonExecutable, target.environment),
+    select: target.args as TmuxServer["select"],
+  };
 }
 
 /** For a program the daemon starts: a plain `tmux` in it reaches the daemon's own server. */

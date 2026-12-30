@@ -1,4 +1,4 @@
-import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../../lib/runtime-namespace.ts";
+import { changeTmuxHere, listTmuxHere } from "../../lib/tmux-here.ts";
 /**
  * Data layer for the team TUI.
  *
@@ -11,7 +11,6 @@ import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../../lib/runtime-names
  * `StatusTracker` so the cross-tick `done` surfaces). Pane statuses roll up
  * to a single session status.
  */
-import { execFileSync } from "node:child_process";
 import { classifyInstant, type AgentStatus, type StatusTracker } from "../detect/classify.ts";
 import { agentDisplayMetadata, resolveAgentStatus } from "../detect/agent-resolution.ts";
 import type { AgentManifest, ManifestConfidence } from "../detect/manifest.ts";
@@ -237,18 +236,6 @@ export function isListableSession(name: string): boolean {
   return !name.startsWith("_") && !name.startsWith("zz-");
 }
 
-function tmux(args: string[]): string {
-  try {
-    return execFileSync("tmux", runtimeTmuxArgs(args), {
-      env: runtimeTmuxEnvironment(),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {
-    return "";
-  }
-}
-
 /** Options for {@link listTeamSessions}. */
 export interface ListTeamSessionsOpts {
   /**
@@ -272,7 +259,8 @@ export function agentManifestNeedsSnapshot(manifest: AgentManifest | undefined):
 }
 
 /**
- * List every live tmux session with a rolled-up agent status.
+ * List every live tmux session with a rolled-up agent status. Throws when tmux
+ * doesn't say which there are: keep the last list then (#1244).
  *
  * @param tracker Persistent status tracker threaded across refreshes so the
  *   cross-tick `done` state can be inferred.
@@ -282,11 +270,11 @@ export function listTeamSessions(
   tracker: StatusTracker,
   opts: ListTeamSessionsOpts = {},
 ): TeamSession[] {
-  const raw = tmux([
+  const raw = listTmuxHere([
     "list-sessions",
     "-F",
     "#{session_name}\t#{session_attached}\t#{session_windows}\t#{session_id}",
-  ]);
+  ]).trim();
   if (!raw) return [];
 
   const panesBySession = collectPanes();
@@ -393,7 +381,7 @@ export function listTeamSessions(
 
 /** One `list-panes -a` call, grouped by session — avoids N tmux calls. */
 function collectPanes(): Map<string, PaneRecord[]> {
-  const raw = tmux([
+  const raw = listTmuxHere([
     "list-panes",
     "-a",
     "-F",
@@ -405,7 +393,7 @@ function collectPanes(): Map<string, PaneRecord[]> {
     // (skill/SKILL.md) says plain text; a stamped tab would shift this one
     // pane's fields (sanitizeAgentText strips control chars AFTER the split).
     `#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{@agent_state}\t#{@agent_hint}\t#{@agent_session_id}\t#{@agent_status_text}\t#{@agent_display_name}\t#{${SIDEBAR_PANE_OPTION}}\t#{window_index}\t#{window_name}\t#{window_active}\t#{pane_current_path}\t#{pane_title}`,
-  ]);
+  ]).trim();
   const bySession = new Map<string, PaneRecord[]>();
   for (const line of raw.split("\n").filter(Boolean)) {
     const [
@@ -453,7 +441,11 @@ function collectPanes(): Map<string, PaneRecord[]> {
  * option to idle — otherwise the stamped "done" would resurface every tick.
  */
 function ackDone(paneId: string, nowSec: number): void {
-  tmux(["set-option", "-p", "-t", paneId, "@agent_state", `idle:${nowSec}`]);
+  try {
+    changeTmuxHere(["set-option", "-p", "-t", paneId, "@agent_state", `idle:${nowSec}`]);
+  } catch {
+    // The pane closed meanwhile, or the next look does it.
+  }
 }
 
 /**

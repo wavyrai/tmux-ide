@@ -147,7 +147,7 @@ render(() => {
   const tracker = createStatusTracker();
   const currentSession = resolveCurrentSession();
 
-  const [projects, setProjects] = createSignal<TeamProject[]>(listTeamProjects(tracker));
+  const [projects, setProjects] = createSignal<TeamProject[]>([]);
   // The flat tree cursor: active project / session (-1 = project row) / window
   // (-1 = session or project row). Same shape the picker navigates.
   const [activeProject, setActiveProject] = createSignal(0);
@@ -157,6 +157,21 @@ render(() => {
   const [filterQuery, setFilterQuery] = createSignal("");
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [message, setMessage] = createSignal("");
+  /** What the last look said when tmux gave no list. */
+  let silence = "";
+  function refresh() {
+    try {
+      setProjects(listTeamProjects(tracker));
+    } catch (e) {
+      // The sessions can still be there: keep the last list, and say why.
+      silence = (e as Error).message.split("\n", 1)[0]!;
+      setMessage(silence);
+      return;
+    }
+    if (silence && message() === silence) setMessage("");
+    silence = "";
+  }
+  refresh();
   const dimensions = useTerminalDimensions();
 
   /** Visible projects: fuzzy-filtered while filtering, else all. */
@@ -205,7 +220,7 @@ render(() => {
         break;
       }
     }
-    const timer = setInterval(() => setProjects(listTeamProjects(tracker)), 2000);
+    const timer = setInterval(refresh, 2000);
     onCleanup(() => clearInterval(timer));
   });
 
@@ -355,7 +370,7 @@ render(() => {
         break;
     }
 
-    if (evt.name === "r") setProjects(listTeamProjects(tracker));
+    if (evt.name === "r") refresh();
   });
 
   /** Column text width available for a row's name after its glyph + indent. */
