@@ -11,10 +11,10 @@ Removed:
 App and CLI:
 
 - `tmux-ide app --detachable` no longer cuts you off from running sessions while tmux is paused or very busy (#1198). This also holds when that happens halfway through the start. It took every failure for "no app yet" and could start a second tmux server in the place of the first, whose sessions then ran on out of reach. It now stops, and says what to check. After a crash of tmux it starts as before.
-- The same now holds for `tmux-ide`, `start`, `restart`, `attach` and `worktree`, for the team screen when it makes or opens a session, and for an agent that `tmux-ide serve` starts in a new session (#1198).
+- `tmux-ide`, `start`, `restart`, `attach` and `worktree` no longer start a second tmux server in the place of a busy one either, nor do the team screen when it makes or opens a session, and `tmux-ide serve` when it starts an agent in a new session (#1198). While tmux is paused, `start`, `restart`, `stop`, `status` and some other commands can still wait until it goes on.
 - `tmux-ide start`, `attach` and `worktree` refuse a tmux server older than 3.2 as well, and say which version runs and how to end it. With such an old tmux on your PATH and a newer server, `attach` uses the tmux that comes with tmux-ide (#1198).
 - When the team screen can't open a session, it says why; until now it said nothing (#1198).
-- When tmux fails or isn't installed, a command ends with one message instead of a stack trace.
+- When tmux fails or isn't installed, a command ends with one message instead of a stack trace. One case is left: `tmux-ide team assign` on a server without sessions.
 - When `tmux-ide worktree create` can't open the session, it says that the worktree is ready and how to open it later.
 - `tmux-ide ls`, `team` and `worktree list` no longer say that no sessions run when tmux doesn't answer. They say what is wrong, and the team screen and the sidebar keep their last list (#1244). Without any tmux, these commands still give an empty list and exit code 0. With an old tmux they still list its sessions.
 - `tmux-ide send` no longer reports success when tmux refused the text or Enter. It ends with exit code 1, says what did arrive, and with `--json` gives `"ok": false`. When tmux doesn't answer within 10 seconds, it says that it isn't known whether the text arrived. It never sends the text again by itself (#1198).
