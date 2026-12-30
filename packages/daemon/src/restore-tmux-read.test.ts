@@ -5,8 +5,15 @@ import { join } from "node:path";
 import { _setExecutor, askTmux, TmuxError } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { savedSessions } from "./restore-marks.ts";
-import { endHoldSession, onServer, restoreWithoutConfig } from "./restore-server.ts";
+import {
+  endHoldSession,
+  HOLD_SESSION,
+  onServer,
+  restoreOnServer,
+  restoreWithoutConfig,
+} from "./restore-server.ts";
 import { readForRestore, serverStarted, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
+import type { RestoreOutcome } from "./restore.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
 vi.mock("@tmux-ide/tmux-bridge", async (original) => {
@@ -20,7 +27,8 @@ let dir = "";
 let socket = "";
 beforeEach(() => {
   dir = mkdtempSync("/tmp/restore-read-");
-  socket = join(dir, "s");
+  // Its own name: the real lsof is asked who has it, and others can have an "s".
+  socket = join(dir, `s${dir.slice(-6)}`);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -80,7 +88,8 @@ it("asks the server around the command only with -N", async () => {
 it("tells the question whether the server it started last has ended", async () => {
   const ended = () => vi.mocked(askTmux).mock.lastCall![3]!.serverEnded!();
   const answer = { answer: "no-server" } as const;
-  vi.mocked(askTmux).mockReturnValueOnce(answer).mockReturnValueOnce(answer);
+  vi.mocked(askTmux).mockReturnValue(answer);
+  onTestFinished(() => void vi.mocked(askTmux).mockReset());
   await withTmux([""], async () => {
     const server = spawn("/bin/sleep", ["60"]);
     serverStarted(server.pid!);
@@ -93,7 +102,57 @@ it("tells the question whether the server it started last has ended", async () =
     serverStarted(process.pid);
     ask();
     expect(ended()).toBe(false);
+    // Nor when the new one didn't say its pid.
+    serverStarted(server.pid!);
+    serverStarted(0);
+    ask();
+    expect(ended()).toBe(false);
   });
+});
+
+it("knows nothing about a server on another socket", async () => {
+  const ended = () => vi.mocked(askTmux).mock.lastCall![3]!.serverEnded!();
+  vi.mocked(askTmux).mockReturnValue({ answer: "no-server" });
+  onTestFinished(() => void vi.mocked(askTmux).mockReset());
+  const gone = spawn("/usr/bin/true");
+  await once(gone, "exit");
+  const on = (path: string, work: () => void) => onServer("tmux", path, async () => work());
+  await on(socket, () => {
+    serverStarted(gone.pid!);
+    ask();
+    expect(ended()).toBe(true);
+  });
+  await on(join(dir, "other"), () => {
+    ask();
+    expect(ended()).toBe(false);
+  });
+});
+
+it("remembers the server of a restore that was killed, where the start fails", async () => {
+  const server = spawn("/bin/sleep", ["60"]);
+  onTestFinished(() => void server.kill("SIGKILL"));
+  const program = join(dir, "tmux");
+  const answers = `case "$*" in
+  *new-session*) echo "duplicate session: ${HOLD_SESSION}" >&2; exit 1;;
+  *list-sessions*) echo ${HOLD_SESSION};;
+  *display-message*) echo ${server.pid};;
+esac`;
+  writeFileSync(program, `#!/bin/sh\n${answers}\n`, { mode: 0o755 });
+  const ended = () => vi.mocked(askTmux).mock.lastCall![3]!.serverEnded!();
+  await onServer(program, socket, () =>
+    restoreOnServer(
+      snapshot,
+      async () => {
+        ask();
+        expect(ended()).toBe(false);
+        server.kill("SIGKILL");
+        await once(server, "exit");
+        expect(ended()).toBe(true);
+        return {} as RestoreOutcome;
+      },
+      { userConfig: true },
+    ),
+  );
 });
 
 it("names the limit that was reached, also when it isn't restore's own", async () => {
@@ -122,4 +181,18 @@ it("never ends a server, or calls its sessions gone, when it can't read them", a
     /Restore stopped/u,
   );
   expect(calls().join("\n")).not.toMatch(/kill-server|new-session/u);
+});
+
+it("names what is wrong with the config on a tmux that can't say its pid without a session", async () => {
+  const program = join(dir, "tmux");
+  const answers = `case "$*" in
+  *show-options*) echo "destroy-unattached on"; echo "no current target" >&2; exit 1;;
+  *new-session*) echo ${process.pid};;
+  *list-sessions*) echo api;;
+esac`;
+  writeFileSync(program, `#!/bin/sh\n${answers}\n`, { mode: 0o755 });
+  const { note } = await onServer(program, socket, () =>
+    restoreWithoutConfig(snapshot, async () => ({}) as RestoreOutcome),
+  );
+  expect(note).toContain("destroy-unattached is on");
 });

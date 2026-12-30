@@ -609,7 +609,11 @@ it.skipIf(!ready)(
     const before = shapeUnnumbered();
     const old = join(dir, "tmux-old");
     const refuse = `[ "$3" = -N ] && { echo 'tmux: unknown option -- N' >&2; exit 1; }`;
-    writeFileSync(old, `#!/bin/sh\n${refuse}\nexec '${stock}' "$@"\n`, { mode: 0o755 });
+    // As 3.1c: display-message needs a session, and ends the whole line without one.
+    const needsSession = `case "$*" in *display-message*) '${stock}' -S "$2" -N has-session 2>/dev/null || { echo 'no current target' >&2; exit 1; };; esac`;
+    writeFileSync(old, `#!/bin/sh\n${refuse}\n${needsSession}\nexec '${stock}' "$@"\n`, {
+      mode: 0o755,
+    });
     const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
     const snapshotPath = join(dir, "snapshot.json");
     writeFileSync(snapshotPath, JSON.stringify(io.collect(bundled, socket)));
