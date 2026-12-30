@@ -3,10 +3,10 @@
  * the command with no subcommand land on?
  *
  * Three outcomes:
- *  - `"project"` — a single-project config is present here (and `--team`
- *    wasn't passed): launch that project, exactly as always (backward compatible).
- *  - `"app"` — when there's no declarative project to launch, bare `tmux-ide`
- *    opens the unified visual app: the default starts-anywhere entry.
+ *  - `"project"` — `start` or a path, and a project config is present there (and
+ *    `--team` wasn't passed): launch that project.
+ *  - `"app"` — bare `tmux-ide`, with or without a project config, and `start` or a
+ *    path without one: the unified visual app, the default starts-anywhere entry.
  *  - `"cockpit"` — the classic team cockpit: an explicit `--team`, or the
  *    global-config opt-out from the unified front door.
  *
@@ -31,8 +31,8 @@ export interface ResolveEntryOptions {
 }
 
 /**
- * PURE — resolve the bare-invocation target. `--team` wins (always the classic
- * cockpit); otherwise a present project config launches the project; otherwise the
+ * PURE — resolve the target. `--team` wins (always the classic cockpit);
+ * otherwise `start` or a path launches a present project config; otherwise the
  * front-door flag decides between the unified app (default) and the classic
  * cockpit (explicit opt-out).
  */

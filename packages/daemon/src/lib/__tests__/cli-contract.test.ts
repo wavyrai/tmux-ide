@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { stripVTControlCharacters } from "node:util";
 
 // These run the built bin/cli.js, which `test:unit` builds first.
 const cli = join(dirname(fileURLToPath(import.meta.url)), "../../../../../bin/cli.js");
@@ -82,6 +83,15 @@ describe("the built command line", () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(/Usage:/);
     expect(result.stdout).toMatch(/tmux-ide <path>/);
+    // What the plain command does: see "lists the projects for a plain --json" too.
+    const help = stripVTControlCharacters(result.stdout);
+    expect(help).toMatch(
+      /tmux-ide \[--json\] +Open the app, with or without a workspace config \(--json prints fleet state\)/,
+    );
+    expect(help).toMatch(
+      /tmux-ide opens the app on Home; tmux-ide start launches this folder's layout\./,
+    );
+    expect(help).not.toMatch(/no project config/);
     expect(result.stderr).not.toMatch(/tmux new-session/);
   });
 
@@ -397,7 +407,7 @@ describe("the built command line", () => {
 
       expect(result.status).not.toBe(0);
       expect(JSON.parse(result.stderr)).toEqual({
-        error: 'Session "test-session" is not running. Start it with: tmux-ide',
+        error: 'Session "test-session" is not running. Start it with: tmux-ide start',
         code: "NOT_RUNNING",
       });
     } finally {
