@@ -8926,8 +8926,8 @@ var init_pane_stream = __esm({
         }),
         reason: z53.string().min(1).max(240),
         retryable: z53.boolean()
-      }).strict()
-    }).strict().transform(({ error: { code: code2, retryable } }) => ({
+      })
+    }).transform(({ error: { code: code2, retryable } }) => ({
       status: "error",
       error: {
         code: "request-failed",
@@ -8937,7 +8937,8 @@ var init_pane_stream = __esm({
       }
     })))();
     PaneStreamIssueReadSchemaZ = /* @__PURE__ */ (() => z53.union([
-      PaneStreamIssueResultSchemaZ,
+      z53.object({ status: z53.literal("issued"), descriptor: PaneStreamIssueDescriptorSchemaZ }),
+      z53.object({ status: z53.literal("error"), error: PaneStreamIssueErrorSchemaZ.strip() }),
       LaterPaneStreamRefusalSchemaZ
     ]))();
     PaneStreamIssueMutationRequestSchemaZ = /* @__PURE__ */ (() => z53.object({
@@ -28864,7 +28865,10 @@ async function tryDispatchAction(name, input, options = {}) {
         details: { status: status2 }
       });
     }
-    const success = z101.object({ ok: z101.literal(true), result: contract.result }).safeParse(body);
+    const success = readIgnoringLaterFields(
+      z101.object({ ok: z101.literal(true), result: contract.result }),
+      body
+    );
     if (success.success) return success.data.result;
   }
   return null;
@@ -28900,6 +28904,7 @@ var init_cli_action_bridge = __esm({
     "use strict";
     init_runtime_namespace();
     init_development_build();
+    init_src2();
     init_contract();
     init_canonical_daemon();
     init_canonical_daemon_bootstrap();
@@ -119382,7 +119387,10 @@ async function restartCanonicalDaemon(options = {}, deps2 = defaults2) {
       )
     );
     const envelope = await wait(response3.json());
-    const accepted = ActionContractsZ["daemon.restart"].result.safeParse(envelope.result);
+    const accepted = readIgnoringLaterFields(
+      ActionContractsZ["daemon.restart"].result,
+      envelope.result
+    );
     if (!response3.ok || envelope.ok !== true || !accepted.success || accepted.data.instanceId !== prior.instanceId)
       throw failure2(
         "DAEMON_RESTART_REJECTED",
@@ -123456,7 +123464,8 @@ async function listTmuxServers(options) {
   );
 }
 async function registerTmuxServer(options, registration) {
-  return TmuxServerDescriptorSchemaZ.parse(
+  return parseIgnoringLaterFields(
+    TmuxServerDescriptorSchemaZ,
     await request2(
       options,
       TMUX_SERVERS_API_PATH,
@@ -123472,7 +123481,7 @@ async function removeTmuxServer(options, serverId) {
     void 0,
     "DELETE"
   );
-  if (!response3 || typeof response3 !== "object" || !("removed" in response3) || response3.removed !== true || Object.keys(response3).length !== 1)
+  if (!response3 || typeof response3 !== "object" || !("removed" in response3) || response3.removed !== true)
     throw new TypeError("Invalid server removal response");
 }
 function createTmuxServerClient(optionsInput, scopeInput) {
@@ -123546,7 +123555,7 @@ function createTmuxServerClient(optionsInput, scopeInput) {
         void 0,
         signal
       );
-      const response3 = TmuxAgentOpenResponseSchemaZ.safeParse(raw);
+      const response3 = readIgnoringLaterFields(TmuxAgentOpenResponseSchemaZ, raw);
       if (!response3.success) throw new TypeError("Invalid scoped agent-open response");
       assertScope(response3.data.server);
       if (response3.data.liveSessionId !== session)
@@ -123555,7 +123564,7 @@ function createTmuxServerClient(optionsInput, scopeInput) {
     },
     async openSession(liveSessionId) {
       const raw = await scopedRequest(`sessions/${encodeURIComponent(liveSessionId)}/open`, {});
-      if (!raw || typeof raw !== "object" || !("version" in raw) || raw.version !== 1 || !("server" in raw) || !("workspaceName" in raw) || typeof raw.workspaceName !== "string" || !raw.workspaceName || !("liveSessionId" in raw) || raw.liveSessionId !== liveSessionId || Object.keys(raw).length !== 4)
+      if (!raw || typeof raw !== "object" || !("version" in raw) || raw.version !== 1 || !("server" in raw) || !("workspaceName" in raw) || typeof raw.workspaceName !== "string" || !raw.workspaceName || !("liveSessionId" in raw) || raw.liveSessionId !== liveSessionId)
         throw new TypeError("Invalid scoped session-open response");
       assertScope(TmuxServerScopeSchemaZ.parse(raw.server));
       return {
@@ -123621,7 +123630,8 @@ function createTmuxServerClient(optionsInput, scopeInput) {
       const safeIntent = WorkspaceSessionCreateArgumentsSchemaZ.parse(intent);
       if (safeIntent.expectedDaemonInstanceId && safeIntent.expectedDaemonInstanceId !== scope2.generation)
         throw new TmuxServerClientError("scope-mismatch");
-      const result2 = WorkspaceSessionCreateResultSchemaZ.parse(
+      const result2 = parseIgnoringLaterFields(
+        WorkspaceSessionCreateResultSchemaZ,
         await scopedRequest("sessions/create", {
           operationId,
           expectedDaemonInstanceId: scope2.generation,
@@ -123638,7 +123648,8 @@ function createTmuxServerClient(optionsInput, scopeInput) {
         expectedDaemonInstanceId: scope2.generation,
         intent
       });
-      const result2 = WorkspacePaneCreateMutationResultSchemaZ.parse(
+      const result2 = parseIgnoringLaterFields(
+        WorkspacePaneCreateMutationResultSchemaZ,
         await scopedRequest(
           `panes/create?liveSessionId=${encodeURIComponent(liveSessionId)}`,
           body,
@@ -123658,7 +123669,8 @@ function createTmuxServerClient(optionsInput, scopeInput) {
         expectedDaemonInstanceId: scope2.generation,
         intent
       });
-      const result2 = WorkspaceMultiplexerMutationResultSchemaZ.parse(
+      const result2 = parseIgnoringLaterFields(
+        WorkspaceMultiplexerMutationResultSchemaZ,
         await scopedRequest(
           `mutations${liveSessionId ? `?liveSessionId=${encodeURIComponent(liveSessionId)}` : ""}`,
           body,
