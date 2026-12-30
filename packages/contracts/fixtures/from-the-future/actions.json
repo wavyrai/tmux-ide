@@ -1,5 +1,5 @@
 {
-  "about": "What a client asks a daemon to do (read by `daemon`), and what the daemon answers. Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` `values` has every value that the schema allows at a pointer today (#1197).",
+  "about": "What a client asks a daemon to do (read by `daemon`), and what the daemon answers. Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197). `values` has every fixed value that the schema allows at a pointer today, and `mayBe` where it takes null or no field. `echoes`: there the answer repeats what was asked, so a reader takes no other value.",
   "messages": [
     {
       "name": "session asked for",
@@ -51,6 +51,9 @@
       "readers": ["rust", "typescript"],
       "values": {
         "/outcome": ["created", "adopted", "replayed"]
+      },
+      "mayBe": {
+        "/liveSessionId": ["absent"]
       },
       "later": [
         {
@@ -280,6 +283,7 @@
       "readers": ["rust", "typescript"],
       "values": {
         "/outcome": ["applied", "unchanged", "replayed"],
+        "/verb": ["workspace.rename"],
         "/scope": ["session", "window", "pane"]
       },
       "later": [
@@ -348,7 +352,8 @@
       },
       "readers": ["rust", "typescript"],
       "values": {
-        "/outcome": ["applied", "unchanged", "replayed"]
+        "/outcome": ["applied", "unchanged", "replayed"],
+        "/verb": ["workspace.session.kill"]
       },
       "later": [
         {
@@ -467,7 +472,17 @@
       },
       "readers": ["rust", "typescript"],
       "values": {
-        "/outcome": ["created", "replayed"]
+        "/outcome": ["created", "replayed"],
+        "/resource/resourceVersion": [1],
+        "/resource/kind": ["terminal"],
+        "/resource/harnessProfileId": [null],
+        "/resource/role": [null],
+        "/resource/missionId": [null]
+      },
+      "mayBe": {
+        "/resource/harnessProfileId": ["null"],
+        "/resource/role": ["null"],
+        "/resource/missionId": ["null"]
       },
       "later": [
         {
@@ -520,8 +535,14 @@
       "readers": ["rust", "typescript"],
       "values": {
         "/outcome": ["created", "replayed"],
+        "/resource/resourceVersion": [1],
+        "/resource/kind": ["agent"],
         "/resource/role": ["manager", "implementer", "reviewer", "researcher", "validator"]
       },
+      "mayBe": {
+        "/resource/missionId": ["null"]
+      },
+      "echoes": ["/resource/role"],
       "later": [
         {
           "adds": "field of the answer",
@@ -656,6 +677,9 @@
       },
       "readers": ["rust", "typescript"],
       "values": {
+        "/status": ["issued"],
+        "/descriptor/protocolVersion": [2],
+        "/descriptor/subprotocol": ["tmux-ide-pane-stream.v2"],
         "/descriptor/effectiveViewerMode": ["interactive", "read-only"]
       },
       "later": [
@@ -700,6 +724,27 @@
         }
       },
       "readers": ["rust", "typescript"],
+      "values": {
+        "/status": ["error"],
+        "/error/code": [
+          "preview-only",
+          "renderer-origin-unavailable",
+          "daemon-unavailable",
+          "daemon-degraded",
+          "invalid-request",
+          "workspace-not-found",
+          "pane-not-found",
+          "pane-not-attachable",
+          "interactive-viewer-conflict",
+          "request-timeout",
+          "response-too-large",
+          "invalid-response",
+          "daemon-identity-mismatch",
+          "attachment-unavailable",
+          "request-failed",
+          "disposed"
+        ]
+      },
       "later": [
         {
           "adds": "code",
@@ -734,6 +779,7 @@
       },
       "readers": ["rust"],
       "values": {
+        "/status": ["ok"],
         "/upload/type": [
           "image/png",
           "image/jpeg",

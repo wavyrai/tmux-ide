@@ -1,5 +1,5 @@
 {
-  "about": "A list of saved machines written by a version that is newer than its reader: today's list with fields the contract does not have yet. Every reader must use the machines, and who writes the list again must keep the fields (#1190). `messages`: Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197).",
+  "about": "A list of saved machines written by a version that is newer than its reader: today's list with fields the contract does not have yet. Every reader must use the machines, and who writes the list again must keep the fields (#1190). `messages`: Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197). `values` and `mayBe` say what else its schema allows today.",
   "registry": {
     "version": 1,
     "machines": [
@@ -57,6 +57,14 @@
         }
       },
       "readers": ["rust", "typescript"],
+      "values": {
+        "/registry/version": [1]
+      },
+      "mayBe": {
+        "/daemon/environmentId": ["absent"],
+        "/registry/machines/0/expectedEnvironmentId": ["absent"],
+        "/registry/machines/0/enabled": ["absent"]
+      },
       "later": [
         {
           "adds": "field of the answer",

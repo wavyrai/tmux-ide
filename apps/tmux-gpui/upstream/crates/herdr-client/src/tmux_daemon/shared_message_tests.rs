@@ -29,6 +29,15 @@ fn discovered(identity: &Value) -> Result<LocalDaemon, Error> {
     worker.join().unwrap();
     daemon
 }
+/// The daemon of the example that sent `answer`: one without an environment id
+/// proves itself without one too.
+fn discovered_as(answer: &Value) -> LocalDaemon {
+    let mut probe = message("identity", "identity probe");
+    if answer.get("environmentId").is_none() {
+        probe.as_object_mut().unwrap().remove("environmentId");
+    }
+    discovered(&probe).unwrap()
+}
 #[test]
 fn a_later_daemon_proves_who_it_is() {
     check_reader(
@@ -50,18 +59,18 @@ fn a_later_daemon_proves_who_it_is() {
 }
 #[test]
 fn an_answer_says_exactly_which_daemon_it_is_from() {
-    let known = discovered(&message("identity", "identity probe")).unwrap();
     check_reader(ANSWER, "rust", |identity| {
         let event: Option<CatalogEventIdentity> = serde_json::from_value(identity.clone()).ok();
         let answer = serde_json::from_value(identity.clone()).ok();
         assert_eq!(event.is_some(), answer.is_some());
         let event = event?;
-        assert!(known.machine_identity(&answer?).is_ok());
+        assert!(discovered_as(identity).machine_identity(&answer?).is_ok());
         assert_eq!(event.protocol_version, WIRE_VERSION);
         assert_eq!(identity["productVersion"], event.product_version);
         assert_eq!(identity["instanceId"], event.instance_id);
         assert_eq!(identity["startedAt"], event.started_at);
-        assert_eq!(identity["environmentId"], event.environment_id.unwrap());
+        let environment = identity.get("environmentId").and_then(Value::as_str);
+        assert_eq!(environment, event.environment_id.as_deref());
         Some(())
     });
 }
@@ -82,16 +91,14 @@ fn an_offer_of_a_later_daemon_is_used_or_left() {
 }
 #[test]
 fn the_saved_machines_of_a_later_daemon_are_read() {
-    let known = discovered(&message("identity", "identity probe")).unwrap();
+    let read = |answer: &Value| -> Option<SavedMachineRegistry> {
+        let known = discovered_as(&answer["daemon"]);
+        known.machine_resource(answer.to_string().as_bytes()).ok()
+    };
     let name = ("saved-machines", "the daemon's answer");
-    check_reader(name, "rust", |answer| {
-        let read: Option<SavedMachineRegistry> =
-            known.machine_resource(answer.to_string().as_bytes()).ok();
-        // Every field of today is read: the app writes back the same list.
-        if let Some(read) = &read {
-            let today = &message(name.0, name.1)["registry"];
-            assert_eq!(&serde_json::to_value(read).unwrap(), today);
-        }
-        read
-    });
+    check_reader(name, "rust", read);
+    // Every field of today is read: the app writes back the same list.
+    let today = message(name.0, name.1);
+    let written = serde_json::to_value(read(&today).unwrap()).unwrap();
+    assert_eq!(written, today["registry"]);
 }

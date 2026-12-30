@@ -10,8 +10,12 @@ export interface SharedMessage {
   readonly name: string;
   readonly now: Record<string, unknown>;
   readonly readers: readonly string[];
-  /** By JSON pointer, every value that its schema allows there today. */
-  readonly values?: Record<string, readonly string[]>;
+  /** By JSON pointer, every fixed value that its schema allows there today. */
+  readonly values?: Record<string, readonly unknown[]>;
+  /** By JSON pointer, "absent" and "null" where its schema allows that today. */
+  readonly mayBe?: Record<string, readonly ("absent" | "null")[]>;
+  /** Where an answer repeats the request, so the Rust tests try no other value. */
+  readonly echoes?: readonly string[];
   readonly later: readonly {
     readonly adds: string;
     /** JSON pointers and the values a later version puts there. */
