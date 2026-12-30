@@ -297,7 +297,14 @@ export const PINNED_SYNC_TMUX_TIMEOUT_MS = 5_000;
 
 export function createPinnedWorkspaceTmuxRunner(
   authority: WorkspacePaneTmuxAuthority,
-  options: Readonly<{ timeoutMs?: number }> = {},
+  options: Readonly<{
+    timeoutMs?: number;
+    /**
+     * Its first `new-session` may start the server. Only after `askTmuxAsync`
+     * said "no-server": tmux takes a server that refuses for none (#1241).
+     */
+    mayStartServer?: boolean;
+  }> = {},
 ): (args: readonly string[], options?: WorkspaceTmuxRunOptions) => string {
   const executablePath = realpathSync(authority.executablePath);
   accessSync(executablePath, constants.X_OK);
@@ -328,14 +335,17 @@ export function createPinnedWorkspaceTmuxRunner(
     authority.socketSelector.kind === "name"
       ? createNamedSocketFence(authority, executablePath, environment)
       : null;
+  let mayStartServer = options.mayStartServer === true;
   return (args, runOptions) => {
+    const starts = mayStartServer && args[0] === "new-session";
+    if (starts) mayStartServer = false;
     const selector = socketIdentity
       ? ["-S", revalidateUnixSocketIdentity(socketIdentity)]
       : (namedFence?.resolve() ?? socketArgv);
     const output = String(
       // Machine-readable formats contain tabs and Unicode even under LC_ALL=C.
       // -u controls this client's output encoding without changing pane locale.
-      runTmuxBinary(executablePath, [...selector, "-u", ...args], {
+      runTmuxBinary(executablePath, [...selector, ...(starts ? [] : ["-N"]), "-u", ...args], {
         encoding: "utf8",
         env: environment,
         maxBuffer: TMUX_OUTPUT_BYTES,
@@ -347,7 +357,7 @@ export function createPinnedWorkspaceTmuxRunner(
         killSignal: "SIGKILL",
       }),
     );
-    // A cold named authority may create its first server with this command.
+    // This command can have started the first server of a cold named authority.
     if (namedFence && !namedFence.isPinned()) namedFence.resolve();
     return runOptions?.preserveTrailingNewlines ? output : output.replace(/(?:\r?\n)+$/u, "");
   };
@@ -398,7 +408,7 @@ export function createPinnedWorkspaceTmuxAsyncRunner(
       ? ["-S", revalidateUnixSocketIdentity(socketIdentity)]
       : socketArgv;
     const execute = (selector: string[]) =>
-      boundedTmuxRead(executablePath, [...selector, "-u", ...args], {
+      boundedTmuxRead(executablePath, [...selector, "-N", "-u", ...args], {
         env: environment,
         maxBuffer: outputBytes,
         timeoutMs,

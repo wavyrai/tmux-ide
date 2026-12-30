@@ -12,6 +12,7 @@ import {
   type WorkspaceOpenedResource,
 } from "@tmux-ide/contracts";
 import { TmuxError } from "@tmux-ide/tmux-bridge";
+import { TmuxNotAnsweringError } from "./session-creation-server.ts";
 
 import { resolveProjectConfigContext } from "./config-context.ts";
 import {
@@ -99,7 +100,9 @@ export class WorkspaceOpenError extends Error {
     cause?: unknown,
   ) {
     super(
-      REASON_MESSAGES[context.reason ?? ""] ?? ERROR_MESSAGES[code],
+      cause instanceof TmuxNotAnsweringError
+        ? cause.message
+        : (REASON_MESSAGES[context.reason ?? ""] ?? ERROR_MESSAGES[code]),
       cause === undefined ? undefined : { cause },
     );
     this.name = "WorkspaceOpenError";
@@ -1031,7 +1034,10 @@ export class WorkspaceOpenAuthority {
     if (error instanceof WorkspaceOpenError) return error;
     return new WorkspaceOpenError(
       "workspace_unavailable",
-      { operationId: request.operationId },
+      {
+        operationId: request.operationId,
+        ...(error instanceof TmuxNotAnsweringError && { reason: "tmux_not_answering" }),
+      },
       error,
     );
   }

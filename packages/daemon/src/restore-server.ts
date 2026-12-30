@@ -18,7 +18,7 @@ import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 export const HOLD_SESSION = "_tmux-ide-upgrade";
 
 /** Without a shell: two words run as they are, whatever default-command says. */
-const HOLD = ["new-session", "-d", "-s", HOLD_SESSION, "sleep", "600"];
+const HOLD = ["new-session", "-d", "-P", "-F", "#{pid}", "-s", HOLD_SESSION, "sleep", "600"];
 
 /**
  * Runs `work` with every `runTmux` going to this server, through this tmux.
@@ -72,36 +72,20 @@ export function configFaults(output: string): string[] {
   });
 }
 
-/**
- * Runs commands that can start a server, and remembers its process. tmux says
- * the pid first: the commands after it, or the user's config, can end it.
- */
-function startWith(options: string[], commands: string[], environment = process.env): string {
-  const pid = ["start-server", ";", "display-message", "-p", "#{pid}", ";"];
-  const remember = (output: string) => {
-    const [first = "", ...rest] = output.split("\n");
-    serverStarted(Number(first));
-    return rest.join("\n");
-  };
-  try {
-    return remember(runTmux([...options, ...pid, ...commands], { env: environment }).toString());
-  } catch (error) {
-    const { stdout } = ((error as Error).cause ?? {}) as { stdout?: unknown };
-    remember(String(stdout ?? ""));
-    throw error;
-  }
-}
-
 /** Loads the user's config without a session and names what is wrong with it. */
 function faultsOfNewServer(): string[] {
+  let output: string;
   try {
-    const output = startWith([], FAULTS_ARGV);
-    const command = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
-    const faults = configFaults(output);
-    return faults.length || !command ? faults : [`its default-command is ${command}`];
-  } catch {
-    return [];
+    const pid = ["display-message", "-p", "#{pid}"];
+    output = runTmux(["start-server", ";", ...FAULTS_ARGV, ";", ...pid]).toString();
+  } catch (error) {
+    // Before 3.2, tmux can't say the pid without a session, but the rest is there.
+    output = String(((error as Error).cause as { stdout?: unknown } | undefined)?.stdout ?? "");
   }
+  serverStarted(Number(output.trimEnd().split("\n").at(-1)));
+  const command = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
+  const faults = configFaults(output);
+  return faults.length || !command ? faults : [`its default-command is ${command}`];
 }
 
 /** Ends a server that has only tmux-ide's own hidden sessions, so a new one can start. */
@@ -137,13 +121,14 @@ function startServer(snapshot: FleetSnapshot, userConfig: boolean): void {
   try {
     // Explicitly, so a binary that can't start one throws here instead of
     // failing each session one by one.
-    startWith(userConfig ? [] : ["-f", "/dev/null"], HOLD, {
-      ...process.env,
-      [STARTED_BY]: nonce,
+    const pid = runTmux([...(userConfig ? [] : ["-f", "/dev/null"]), ...HOLD], {
+      env: { ...process.env, [STARTED_BY]: nonce },
     });
+    serverStarted(Number(pid));
   } catch (error) {
     // A restore that was killed left its hidden session.
     if (!sessionNames().includes(HOLD_SESSION)) throw error;
+    serverStarted(Number(readForRestore(["display-message", "-p", "#{pid}"])));
   }
   if (startedHere(nonce)) endConfigSessions(snapshot);
 }

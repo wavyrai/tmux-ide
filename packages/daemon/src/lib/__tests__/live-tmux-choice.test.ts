@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   chooseLiveTmux,
+  chooseOldTmux,
   chooseUpgradeTmux,
   liveTmuxLine,
   nameLiveTmux,
@@ -142,6 +143,35 @@ describe("the tmux of a live test run", () => {
     );
     expect(() =>
       chooseUpgradeTmux({ ...env, TMUX_IDE_TEST_STOCK_TMUX: join(root, "gone") }, none),
+    ).toThrow();
+  });
+
+  it("goes with a real tmux from before 3.6, or says why not", () => {
+    const old = fakeTmux("old", "3.4", false);
+    const places = { bundle, stock: [] };
+    const both = { ours: { executable: bundle }, old: { executable: old, version: "tmux 3.4" } };
+    expect(chooseOldTmux({ PATH: join(root, "old") }, places)).toMatchObject(both);
+    const named = { PATH: join(root, "stock"), TMUX_IDE_TEST_OLD_TMUX: old };
+    expect(chooseOldTmux(named, places)).toMatchObject(both);
+    expect(chooseOldTmux({ ...named, CI: "true" }, places)).toMatchObject(both);
+    expect(chooseOldTmux({ PATH: join(root, "stock") }, places)).toEqual({
+      skipped: expect.stringContaining("is tmux 3.8a, not older than 3.6"),
+    });
+    expect(chooseOldTmux({ PATH: "" }, places)).toEqual({
+      skipped: expect.stringContaining("no upstream tmux is installed"),
+    });
+  });
+
+  it("fails in CI when no tmux from before 3.6 is named", () => {
+    const env = { CI: "true", PATH: join(root, "stock") };
+    const places = { bundle, stock: [] };
+    const first36 = fakeTmux("first36", "3.6", false);
+    expect(() => chooseOldTmux(env, places)).toThrow(/must name a tmux older than 3\.6/u);
+    expect(() => chooseOldTmux({ ...env, TMUX_IDE_TEST_OLD_TMUX: first36 }, places)).toThrow(
+      /is tmux 3\.6, not older than 3\.6/u,
+    );
+    expect(() =>
+      chooseOldTmux({ ...env, TMUX_IDE_TEST_OLD_TMUX: join(root, "gone") }, places),
     ).toThrow();
   });
 

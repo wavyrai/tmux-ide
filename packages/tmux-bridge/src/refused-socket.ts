@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { inTurn, value, type Steps } from "./steps.ts";
 
 /**
  * What a refused connection means. tmux then says "no server running", but on
@@ -17,42 +18,82 @@ export interface RefusalProbe {
   readonly pause: (ms: number) => void;
 }
 
+/** {@link RefusalProbe} for the daemon, which must not wait: the same answers, later. */
+export interface AsyncRefusalProbe {
+  readonly platform: NodeJS.Platform;
+  readonly listSockets: () => string | Promise<string>;
+  readonly folderOf: (pid: number) => string | null | Promise<string | null>;
+  readonly pause: (ms: number) => void | Promise<void>;
+}
+
 const LSOF_LIMIT_MS = 2_000;
+const LSOF = "/usr/sbin/lsof";
+const lsofOptions = () => ({
+  encoding: "utf8" as const,
+  // Else it writes an accent as a code.
+  env: { ...process.env, LC_ALL: "en_US.UTF-8" },
+  timeout: LSOF_LIMIT_MS,
+  killSignal: "SIGKILL" as const,
+  maxBuffer: 8 * 1024 * 1024,
+});
 const lsof = (args: readonly string[]): string =>
-  execFileSync("/usr/sbin/lsof", ["-w", "-a", ...args], {
-    encoding: "utf8",
-    // Else it writes an accent as a code.
-    env: { ...process.env, LC_ALL: "en_US.UTF-8" },
+  execFileSync(LSOF, ["-w", "-a", ...args], {
+    ...lsofOptions(),
     stdio: ["ignore", "pipe", "ignore"],
-    timeout: LSOF_LIMIT_MS,
-    killSignal: "SIGKILL",
-    maxBuffer: 8 * 1024 * 1024,
   });
+const lsofAsync = (args: readonly string[]): Promise<string> =>
+  new Promise((resolve, reject) => {
+    execFile(LSOF, ["-w", "-a", ...args], lsofOptions(), (error, stdout) =>
+      error ? reject(error) : resolve(stdout),
+    );
+  });
+
+const socketsArgs = () => ["-U", "-u", String(process.getuid?.() ?? 0), "-Fpcn"];
+const folderArgs = (pid: number) => ["-p", String(pid), "-d", "cwd", "-Fn"];
+const folderIn = (listing: string) => nameFrom(/^n(\/.*)$/mu.exec(listing)?.[1] ?? "") || null;
+
+/** With an error the list can lack a server, so what it did print doesn't count. */
+function lsofFailed(cause: unknown): Error {
+  const { code, status, killed } = cause as {
+    code?: string | number | null;
+    status?: number | null;
+    killed?: boolean;
+  };
+  const exit = status ?? (typeof code === "number" ? code : undefined);
+  const why =
+    code === "ETIMEDOUT" || killed
+      ? `did not answer within ${LSOF_LIMIT_MS / 1000} s`
+      : `failed (${exit === undefined ? code : `exit code ${exit}`})`;
+  return new Error(`lsof ${why}`, { cause });
+}
 
 export const systemRefusalProbe: RefusalProbe = {
   platform: process.platform,
   listSockets: () => {
     try {
-      return lsof(["-U", "-u", String(process.getuid?.() ?? 0), "-Fpcn"]);
+      return lsof(socketsArgs());
     } catch (error) {
-      const { code, status } = error as { code?: string; status?: number | null };
-      // With an error the list can lack a server, so what it did print doesn't count.
-      const why =
-        code === "ETIMEDOUT"
-          ? `did not answer within ${LSOF_LIMIT_MS / 1000} s`
-          : `failed (${code ?? `exit code ${status}`})`;
-      throw new Error(`lsof ${why}`, { cause: error });
+      throw lsofFailed(error);
     }
   },
   folderOf: (pid) => {
     try {
-      const listing = lsof(["-p", String(pid), "-d", "cwd", "-Fn"]);
-      return nameFrom(/^n(\/.*)$/mu.exec(listing)?.[1] ?? "") || null;
+      return folderIn(lsof(folderArgs(pid)));
     } catch {
       return null;
     }
   },
   pause: (ms) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+};
+
+export const asyncRefusalProbe: AsyncRefusalProbe = {
+  platform: process.platform,
+  listSockets: () =>
+    lsofAsync(socketsArgs()).catch((error) => {
+      throw lsofFailed(error);
+    }),
+  folderOf: (pid) => lsofAsync(folderArgs(pid)).then(folderIn, () => null),
+  pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
 export interface SocketHolder {
@@ -85,14 +126,23 @@ const UNREADABLE: Unclear = { unclear: "its path has a control character" };
  * connection waits (unix_stream_connect in net/unix/af_unix.c, connect(2)).
  * lsof is often not installed there, so it is not asked.
  */
-export function socketHolder(path: string, probe: RefusalProbe): SocketHolder | "nobody" | Unclear {
+export const socketHolder = (
+  path: string,
+  probe: RefusalProbe,
+): SocketHolder | "nobody" | Unclear => inTurn(lookForHolder(path, probe));
+
+/** {@link socketHolder} in steps, for a caller that must not wait as well. */
+export function* lookForHolder(
+  path: string,
+  probe: AsyncRefusalProbe,
+): Steps<SocketHolder | "nobody" | Unclear> {
   if (probe.platform === "linux") return "nobody";
   const socket = fileAt(path);
   if (!socket) return { unclear: "the socket file is gone" };
   // lsof shows only this user's processes.
   if (socket.uid !== process.getuid?.()) return { unclear: "the socket is another user's" };
   if (CONTROL.test(path)) return UNREADABLE;
-  return holderIn(probe, path, (name) => {
+  return yield* holderIn(probe, path, (name) => {
     const other = fileAt(name);
     return other?.ino === socket.ino && other.dev === socket.dev;
   });
@@ -110,14 +160,14 @@ const inRealFolder = (path: string): string => {
  * Who still has a socket whose file is gone: macOS cleans up /tmp, and the
  * server goes on. Only its name is left to compare. Not looked for on Linux.
  */
-export function deletedSocketHolder(
+export function* lookForDeletedHolder(
   path: string,
-  probe: RefusalProbe,
-): SocketHolder | "nobody" | Unclear {
+  probe: AsyncRefusalProbe,
+): Steps<SocketHolder | "nobody" | Unclear> {
   if (probe.platform === "linux") return "nobody";
   if (CONTROL.test(path)) return UNREADABLE;
   const wanted = inRealFolder(path).normalize();
-  return holderIn(probe, path, (name) => inRealFolder(name).normalize() === wanted);
+  return yield* holderIn(probe, path, (name) => inRealFolder(name).normalize() === wanted);
 }
 
 const CODES: Readonly<Record<string, string>> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
@@ -139,14 +189,14 @@ function nameFrom(text: string): string | null {
   return known ? Buffer.from(name, "latin1").toString() : null;
 }
 
-function holderIn(
-  probe: RefusalProbe,
+function* holderIn(
+  probe: AsyncRefusalProbe,
   path: string,
   isSame: (name: string) => boolean,
-): SocketHolder | "nobody" | Unclear {
+): Steps<SocketHolder | "nobody" | Unclear> {
   let listing: string;
   try {
-    listing = probe.listSockets();
+    listing = yield* value(probe.listSockets());
   } catch (error) {
     return { unclear: (error as Error).message };
   }
@@ -156,20 +206,20 @@ function holderIn(
   let program = "";
   let first = true;
   for (const line of listing.split("\n")) {
-    const value = line.slice(1);
-    if (line[0] === "p") pid = Number(value);
-    else if (line[0] === "c") program = value;
-    else if (line[0] === "n" && value && !value.startsWith("->")) {
+    const text = line.slice(1);
+    if (line[0] === "p") pid = Number(text);
+    else if (line[0] === "c") program = text;
+    else if (line[0] === "n" && text && !text.startsWith("->")) {
       if (first) doubt = null;
       first = false;
-      const name = nameFrom(value);
+      const name = nameFrom(text);
       if (name === null) {
-        doubt ??= `process ${pid} (${program}) has a socket with an unreadable name, ${value}`;
+        doubt ??= `process ${pid} (${program}) has a socket with an unreadable name, ${text}`;
       } else if (isAbsolute(name)) {
         if (isSame(name)) return { pid, program };
       } else if (basename(name).normalize() === basename(path).normalize()) {
         // Relative to the folder where the process was when it opened the socket.
-        const folder = probe.folderOf(pid);
+        const folder = yield* value(probe.folderOf(pid));
         if (folder !== null && isSame(join(folder, name))) return { pid, program };
         // It can have gone to another folder since. For tmux that counts: its
         // sessions would be out of reach. Another program has none to lose, and

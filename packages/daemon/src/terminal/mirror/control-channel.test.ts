@@ -45,6 +45,7 @@ describe("retained control client attach policy", () => {
     ).toEqual([
       "-L",
       "isolated",
+      "-N",
       "-C",
       "attach",
       "-t",

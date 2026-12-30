@@ -151,6 +151,17 @@ export function chooseLiveTmux(
   return fromThisCheckout(describeTmux(choice));
 }
 
+/** Our build: the one the run was told to use, else this checkout's. */
+function ourTmux(
+  environment: NodeJS.ProcessEnv,
+  places: { readonly bundle?: string } = {},
+): LiveTmux {
+  const named = environment[LIVE_TMUX_CHOICE] ?? "";
+  return isAbsolute(named) && bundleManifest(realpathSync(named))
+    ? fromThisCheckout(describeTmux(named))
+    : chooseLiveTmux({ [LIVE_TMUX_CHOICE]: "bundled" }, places);
+}
+
 /**
  * Both tmux of a move from one to the other: an upstream one and ours. Without
  * them the result is null, for a skip. In CI that is an error, and the upstream
@@ -162,11 +173,7 @@ export function chooseUpgradeTmux(
   places: { readonly bundle?: string; readonly stock?: readonly string[] } = {},
 ): { readonly bundled: string; readonly stock: string } | null {
   try {
-    const named = environment[LIVE_TMUX_CHOICE] ?? "";
-    const bundled =
-      isAbsolute(named) && bundleManifest(realpathSync(named))
-        ? fromThisCheckout(describeTmux(named))
-        : chooseLiveTmux({ [LIVE_TMUX_CHOICE]: "bundled" }, places);
+    const bundled = ourTmux(environment, places);
     const wanted = environment.TMUX_IDE_TEST_STOCK_TMUX;
     const stock = findStockTmux(environment, places.stock ?? USUAL_STOCK_PLACES);
     if (environment.CI && (!wanted || realpathSync(wanted) !== stock.executable))
@@ -175,6 +182,40 @@ export function chooseUpgradeTmux(
   } catch (error) {
     if (environment.CI || error instanceof OtherBuildError) throw error;
     return null;
+  }
+}
+
+export const OLD_TMUX_CHOICE = "TMUX_IDE_TEST_OLD_TMUX";
+
+/**
+ * A real tmux from before 3.6 and ours: a server from 3.6 on drops such a client
+ * (#1246). The old one is the one named in TMUX_IDE_TEST_OLD_TMUX, else the
+ * upstream one of `stock`. Without both, `skipped` says why. In CI that is an
+ * error, and the old one must be named: the tmux of a newer CI image is no longer
+ * old, and nobody would notice that the test stopped running.
+ */
+export function chooseOldTmux(
+  environment: NodeJS.ProcessEnv = process.env,
+  places: { readonly bundle?: string; readonly stock?: readonly string[] } = {},
+): { readonly ours: LiveTmux; readonly old: LiveTmux } | { readonly skipped: string } {
+  try {
+    const wanted = environment[OLD_TMUX_CHOICE];
+    if (environment.CI && !wanted)
+      throw new Error(`In CI, ${OLD_TMUX_CHOICE} must name a tmux older than 3.6.`);
+    const ours = ourTmux(environment, places);
+    const old = wanted
+      ? describeTmux(wanted)
+      : findStockTmux(environment, places.stock ?? USUAL_STOCK_PLACES);
+    if (versionAtLeast(old.version, 3, 6) !== false)
+      throw new Error(
+        `${old.executable} is ${old.version}, not older than 3.6. Name an older one in ${OLD_TMUX_CHOICE}.`,
+      );
+    if (!versionAtLeast(ours.version, 3, 6))
+      throw new Error(`Ours is ${ours.version}, older than 3.6.`);
+    return { ours, old };
+  } catch (error) {
+    if (environment.CI || error instanceof OtherBuildError) throw error;
+    return { skipped: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -204,10 +245,14 @@ export const liveTmuxLine = (tmux: LiveTmux): string =>
   `[live tmux] ${tmux.version}, ${tmux.bundled ? "tmux-ide's build" : "upstream"}, ` +
   `sha256 ${tmux.sha256.slice(0, 12)}, ${tmux.executable}`;
 
-/** Whether the run's tmux (the first on PATH) is this release or a later one. */
-export function tmuxAtLeast(major: number, minor: number): boolean {
-  const found = /(\d+)\.(\d+)/u.exec(execFileSync("tmux", ["-V"], { encoding: "utf8" }));
-  if (!found) return false;
+/** Whether what `tmux -V` printed is this release or a later one; null when it names none. */
+function versionAtLeast(printed: string, major: number, minor: number): boolean | null {
+  const found = /(\d+)\.(\d+)/u.exec(printed);
+  if (!found) return null;
   const [foundMajor, foundMinor] = [Number(found[1]), Number(found[2])];
   return foundMajor > major || (foundMajor === major && foundMinor >= minor);
 }
+
+/** Whether the run's tmux (the first on PATH) is this release or a later one. */
+export const tmuxAtLeast = (major: number, minor: number): boolean =>
+  versionAtLeast(execFileSync("tmux", ["-V"], { encoding: "utf8" }), major, minor) ?? false;

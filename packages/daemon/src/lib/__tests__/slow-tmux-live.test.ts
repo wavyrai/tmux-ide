@@ -216,6 +216,9 @@ describe
             ]);
           }),
         );
+      // How long the longest wait is on this machine now, while tmux does answer.
+      const healthy = await othersWhile(Promise.all([catalog(), pause(3_000)]));
+      const limit = Math.min(900, Math.max(100, 5 * healthy.at(-1)!));
       process.kill(serverPid, "SIGSTOP");
       try {
         const room = await othersWhile(
@@ -228,8 +231,8 @@ describe
         const full = await othersWhile(ask());
         for (const waited of [room, full]) {
           expect(waited.length).toBeGreaterThan(0);
-          // The longest one: 26 ms at a load of 19, and seconds with a blocking read.
-          expect(waited.at(-1)).toBeLessThan(100);
+          // The longest one: 26 ms at a load of 19. A blocking read takes 1 s or more.
+          expect(waited.at(-1)).toBeLessThan(limit);
         }
       } finally {
         process.kill(serverPid, "SIGCONT");

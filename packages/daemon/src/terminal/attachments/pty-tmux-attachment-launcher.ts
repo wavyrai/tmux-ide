@@ -382,7 +382,7 @@ export class PtyTmuxAttachmentLauncher implements TmuxAttachmentClientTransport 
       process = this.#ptyAdapter.spawnSync(
         {
           shell: this.#tmuxExecutable,
-          args: [...this.#socketArgv, ...canonical.command.argv],
+          args: [...this.#socketArgv, "-N", ...canonical.command.argv],
           cwd: this.#trustedCwd,
           cols: request.viewport.cols,
           rows: request.viewport.rows,

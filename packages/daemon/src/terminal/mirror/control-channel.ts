@@ -1405,6 +1405,8 @@ export function mirrorControlAttachArgs(
   return [
     ...serverArgs(options),
     ...(options.configFile ? ["-f", options.configFile] : []),
+    // `attach` starts a server where none answers.
+    "-N",
     "-C",
     ...(expected
       ? [

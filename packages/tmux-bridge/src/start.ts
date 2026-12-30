@@ -2,14 +2,18 @@ import { execFile, execFileSync, type ExecFileSyncOptions } from "node:child_pro
 import { TmuxError } from "./errors.ts";
 import { tmuxArguments } from "./literal-argument.ts";
 import {
+  asyncRefusalProbe,
   deletedMessage,
-  deletedSocketHolder,
+  lookForDeletedHolder,
+  lookForHolder,
   refusalMessage,
   socketHolder,
   systemRefusalProbe,
+  type AsyncRefusalProbe,
   type RefusalProbe,
 } from "./refused-socket.ts";
 import { classifyTmuxError, logTmuxCommand } from "./runner.ts";
+import { inTurn, value, withoutWaiting, type Steps } from "./steps.ts";
 
 /**
  * The one entry that starts tmux (#1198). Every call names its server, ends
@@ -270,17 +274,43 @@ export function askTmux(
   probe: RefusalProbe = systemRefusalProbe,
   options: AskOptions = {},
 ): TmuxAnswer {
-  const first = ask(server, args, options, probe);
+  return inTurn(asking(server, args, probe, options, run));
+}
+
+/** {@link askTmux} without holding up the process: for the daemon. */
+export function askTmuxAsync(
+  server: TmuxServer,
+  args: readonly string[],
+  probe: AsyncRefusalProbe = asyncRefusalProbe,
+  options: AskOptions = {},
+): Promise<TmuxAnswer> {
+  return withoutWaiting(
+    asking(server, args, probe, options, (to, line, limitMs, mayStartServer) =>
+      changeTmuxAsync(to, line, { limitMs, mayStartServer }),
+    ),
+  );
+}
+
+type Run = (...given: Parameters<typeof run>) => string | Promise<string>;
+
+function* asking(
+  server: TmuxServer,
+  args: readonly string[],
+  probe: AsyncRefusalProbe,
+  options: AskOptions,
+  run: Run,
+): Steps<TmuxAnswer> {
+  const first = yield* ask(server, args, options, probe, run);
   if (!("refused" in first)) return first;
-  if (socketHolder(first.refused, probe) === "nobody") return { answer: "no-server" };
+  if ((yield* lookForHolder(first.refused, probe)) === "nobody") return { answer: "no-server" };
   for (let retry = 0; retry < RETRIES; retry += 1) {
-    probe.pause(RETRY_PAUSE_MS);
-    const next = ask(server, args, options, probe);
+    yield* value(probe.pause(RETRY_PAUSE_MS));
+    const next = yield* ask(server, args, options, probe, run);
     if (!("refused" in next)) return next;
   }
   // Not what it was at first: a server can have ended since, and one odd name
   // in the list makes the answer unclear only as long as it is there.
-  const holder = socketHolder(first.refused, probe);
+  const holder = yield* lookForHolder(first.refused, probe);
   if (holder === "nobody" || ("unclear" in holder && options.serverEnded?.()))
     return { answer: "no-server" };
   const message = refusalMessage(first.refused, holder);
@@ -290,24 +320,25 @@ export function askTmux(
   };
 }
 
-function ask(
+function* ask(
   server: TmuxServer,
   args: readonly string[],
-  options: AskOptions = {},
-  probe: RefusalProbe = systemRefusalProbe,
+  options: AskOptions,
+  probe: AsyncRefusalProbe,
+  run: Run,
   withoutN = false,
-): TmuxAnswer | { readonly refused: string; readonly error: TmuxError } {
+): Steps<TmuxAnswer | { readonly refused: string; readonly error: TmuxError }> {
   const { limitMs = READ_LIMIT_MS, deletedSocket, beforeNoStart, serverEnded } = options;
   try {
-    return { answer: "output", output: run(server, args, limitMs, withoutN) };
+    return { answer: "output", output: yield* value(run(server, args, limitMs, withoutN)) };
   } catch (error) {
     const failure = error as TmuxError;
     if (failure.code === "TMUX_TOO_OLD" && beforeNoStart)
-      return ask(server, args, { ...options, beforeNoStart: false }, probe, true);
+      return yield* ask(server, args, { ...options, beforeNoStart: false }, probe, run, true);
     if (failure.code === "SESSION_NOT_FOUND") return { answer: "no-session" };
     const missing = NO_SOCKET.exec(saidBy(failure))?.[1];
     if (missing !== undefined) {
-      const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
+      const holder = deletedSocket ? yield* lookForDeletedHolder(missing, probe) : "nobody";
       if (holder === "nobody" || ("unclear" in holder && serverEnded?.()))
         return { answer: "no-server" };
       const message = deletedMessage(missing, holder, server.executable);
