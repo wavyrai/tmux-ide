@@ -340,13 +340,19 @@ fn live_an_error_after_the_session_was_made_leads_to_no_second_one() {
     let state = window.until("the error", |s| s.request == 3 && failed(s));
     let why = state.create_session.unwrap().error.unwrap();
     eprintln!("tmux stopped: {why}");
-    assert!(why.contains("created") && !why.starts_with("Couldn't"), "{why}");
+    assert!(
+        why.contains("created") && !why.starts_with("Couldn't"),
+        "{why}"
+    );
     window.send(Command::CreateSession {
         request: 4,
         from: NewSessionFrom::Again,
     });
     let state = window.until("the second error", |s| s.request == 4 && failed(s));
-    eprintln!("still stopped: {}", state.create_session.unwrap().error.unwrap());
+    eprintln!(
+        "still stopped: {}",
+        state.create_session.unwrap().error.unwrap()
+    );
     drop(frozen);
     tmux(&["set-hook", "-gu", "after-new-session"]);
     assert_eq!(sessions(), before + 1);
