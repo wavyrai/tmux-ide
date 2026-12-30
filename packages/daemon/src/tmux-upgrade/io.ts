@@ -46,6 +46,7 @@ import { resolveRuntimeNamespace } from "../lib/runtime-namespace.ts";
 import { nativeCommands, type TmuxProbe } from "../lib/tmux-server-features.ts";
 import { COVERAGE_PANE_FORMAT } from "../restore-shape.ts";
 import { REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
+import { processAlive, processGone, processStart } from "../lib/process-identity.ts";
 import { takeUpgradeLock } from "./lock.ts";
 import type { ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
 import { SHELL_WORK_FORMAT, shellWorkByPane } from "./shell-work.ts";
@@ -329,15 +330,6 @@ export function writeWorkerResult(path: string, result: UpgradeResult): void {
   renameSync(temporary, path);
 }
 
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
 /** The processes of this tmux that name exactly this socket. */
 function processesOn(client: string, socket: string): number[] {
   const listing = execFileSync("/bin/ps", ["-axww", "-o", "pid=,command="], {
@@ -438,6 +430,8 @@ export interface UpgradeIoOptions {
 export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
   const socket = targetSocket(options.target);
   let directory: string | null = null;
+  /** When the process of the server that `kill` ends started. */
+  let started = "";
   const runDirectory = () => (directory ??= newUpgradeDirectory());
   const print = (text: string) => (options.json ? console.error(text) : console.log(text));
   return {
@@ -662,6 +656,7 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       }
     },
     kill(client, server) {
+      started = processStart(server.pid);
       // tmux checks the identity itself, so a newer server on the socket is never ended.
       let outcome: ReturnType<typeof killOutcome>;
       try {
@@ -680,6 +675,14 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
         } catch (error) {
           if (NO_SERVER.test(stderrOf(error))) return true;
         }
+        if (Date.now() > deadline) return false;
+        execFileSync("/bin/sleep", ["0.1"]);
+      }
+    },
+    processEnded({ pid }) {
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        if (processGone(pid, started)) return true;
         if (Date.now() > deadline) return false;
         execFileSync("/bin/sleep", ["0.1"]);
       }
@@ -722,7 +725,7 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
         },
       );
     },
-    async restore({ client, socket: at, snapshotPath, resumeAgents, userConfig }) {
+    async restore({ client, socket: at, snapshotPath, resumeAgents, userConfig, serverEnded }) {
       const snapshot = readSnapshot(snapshotPath);
       if (!snapshot) throw new Error(`the snapshot at ${snapshotPath} can't be read`);
       const restore = () =>
@@ -733,10 +736,14 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
           resumeAgents,
           resumeFromConfig: false,
         });
-      const { outcome, note } = await onServer(client, at, async () =>
-        userConfig
-          ? { outcome: await restoreOnServer(snapshot, restore, { userConfig }), note: null }
-          : await restoreWithoutConfig(snapshot, restore),
+      const { outcome, note } = await onServer(
+        client,
+        at,
+        async () =>
+          userConfig
+            ? { outcome: await restoreOnServer(snapshot, restore, { userConfig }), note: null }
+            : await restoreWithoutConfig(snapshot, restore),
+        { serverEnded },
       );
       const { restored, failed, others, problems } = outcome;
       return { restored, failed, others, problems, note };

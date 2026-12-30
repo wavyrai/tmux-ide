@@ -10,6 +10,7 @@ import { configureTmuxClientResolver, runTmux } from "@tmux-ide/tmux-bridge";
 import { withBundledTmuxResources } from "./lib/bundled-tmux.ts";
 import { isListableSession } from "./tui/team/sessions.ts";
 import { endConfigSessions, startedHere, STARTED_BY } from "./restore-marks.ts";
+import { readForRestore, readFrom, serverStarted, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
 import type { RestoreOutcome } from "./restore.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
@@ -19,20 +20,27 @@ export const HOLD_SESSION = "_tmux-ide-upgrade";
 /** Without a shell: two words run as they are, whatever default-command says. */
 const HOLD = ["new-session", "-d", "-s", HOLD_SESSION, "sleep", "600"];
 
-/** Runs `work` with every `runTmux` going to this server, through this tmux. */
+/**
+ * Runs `work` with every `runTmux` going to this server, through this tmux.
+ * `serverEnded`: the caller ended the server that was there and saw its process go.
+ */
 export async function onServer<T>(
   executable: string,
   socket: string,
   work: () => Promise<T>,
+  { serverEnded = false }: { serverEnded?: boolean } = {},
 ): Promise<T> {
   const release = configureTmuxClientResolver((environment) => ({
     executable,
     environment: withBundledTmuxResources(executable, environment),
     globalArgs: ["-S", socket],
   }));
+  const environment = withBundledTmuxResources(executable, process.env);
+  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] }, serverEnded);
   try {
     return await work();
   } finally {
+    releaseReads();
     release();
   }
 }
@@ -40,14 +48,10 @@ export async function onServer<T>(
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function sessionNames(): string[] {
-  try {
-    return runTmux(["list-sessions", "-F", "#{session_name}"]).toString().split("\n");
-  } catch {
-    return [];
-  }
+  return readForRestore(["list-sessions", "-F", "#{session_name}"]).split("\n");
 }
 
-/** Whether the server has a session of the user's. */
+/** Whether the server has a session of the user's. Throws when nobody can tell. */
 export const hasSessions = () => sessionNames().some((name) => name && isListableSession(name));
 
 /** Reads options and hooks; both are needed for {@link configFaults}. */
@@ -68,10 +72,30 @@ export function configFaults(output: string): string[] {
   });
 }
 
+/**
+ * Runs commands that can start a server, and remembers its process. tmux says
+ * the pid first: the commands after it, or the user's config, can end it.
+ */
+function startWith(options: string[], commands: string[], environment = process.env): string {
+  const pid = ["start-server", ";", "display-message", "-p", "#{pid}", ";"];
+  const remember = (output: string) => {
+    const [first = "", ...rest] = output.split("\n");
+    serverStarted(Number(first));
+    return rest.join("\n");
+  };
+  try {
+    return remember(runTmux([...options, ...pid, ...commands], { env: environment }).toString());
+  } catch (error) {
+    const { stdout } = ((error as Error).cause ?? {}) as { stdout?: unknown };
+    remember(String(stdout ?? ""));
+    throw error;
+  }
+}
+
 /** Loads the user's config without a session and names what is wrong with it. */
 function faultsOfNewServer(): string[] {
   try {
-    const output = runTmux(["start-server", ";", ...FAULTS_ARGV]).toString();
+    const output = startWith([], FAULTS_ARGV);
     const command = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
     const faults = configFaults(output);
     return faults.length || !command ? faults : [`its default-command is ${command}`];
@@ -98,9 +122,9 @@ async function endEmptyServer(): Promise<void> {
 /** Once there are sessions; also the one that a killed restore left. */
 export function endHoldSession(): void {
   try {
-    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`]);
+    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`], { timeout: TMUX_ANSWER_MS });
   } catch {
-    // Never started, or already gone.
+    // Never started, already gone, or tmux doesn't answer.
   }
 }
 
@@ -113,8 +137,9 @@ function startServer(snapshot: FleetSnapshot, userConfig: boolean): void {
   try {
     // Explicitly, so a binary that can't start one throws here instead of
     // failing each session one by one.
-    runTmux([...(userConfig ? [] : ["-f", "/dev/null"]), ...HOLD], {
-      env: { ...process.env, [STARTED_BY]: nonce },
+    startWith(userConfig ? [] : ["-f", "/dev/null"], HOLD, {
+      ...process.env,
+      [STARTED_BY]: nonce,
     });
   } catch (error) {
     // A restore that was killed left its hidden session.

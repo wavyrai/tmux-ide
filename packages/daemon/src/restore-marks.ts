@@ -17,6 +17,7 @@ import { basename } from "node:path";
 import { runTmux, tmuxTextArgument } from "@tmux-ide/tmux-bridge";
 import { sessionTarget } from "./lib/chrome-front-door.ts";
 import { IdeError } from "./lib/errors.ts";
+import { readForRestore } from "./restore-tmux-read.ts";
 import { processTicket, ticketRuns } from "./tmux-upgrade/lock.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
@@ -72,14 +73,7 @@ interface Live {
 /** Nobody attached to it, now or before. */
 const NEVER_ATTACHED = "#{&&:#{==:#{session_attached},0},#{?session_last_attached,0,1}}";
 
-const lines = (args: string[]): string[] => {
-  try {
-    return runTmux(args).toString().split("\n").filter(Boolean);
-  } catch {
-    // No server, or the session just ended.
-    return [];
-  }
-};
+const lines = (args: string[]): string[] => readForRestore(args).split("\n").filter(Boolean);
 
 /** The live sessions that have a name of the snapshot. */
 export function savedSessions(snapshot: FleetSnapshot): Map<string, Live> {
