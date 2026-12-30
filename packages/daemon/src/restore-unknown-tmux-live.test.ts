@@ -129,7 +129,8 @@ afterEach(() => {
     // The test ended it.
   }
   spawnSync("tmux", ["-S", socket, "kill-server"], { timeout: 30_000 });
-  rmSync(root, { recursive: true, force: true });
+  // The shells of the ended server can still write to their home for a moment.
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 const ways = [
