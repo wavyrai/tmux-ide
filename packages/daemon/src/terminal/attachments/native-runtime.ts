@@ -272,6 +272,8 @@ function defaultCommandExecutor(
     maxBuffer: options.maxBuffer,
     stdio: ["ignore", "pipe", "pipe"],
     timeout: options.timeoutMs,
+    // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
+    killSignal: "SIGKILL",
   });
 }
 

@@ -99,6 +99,8 @@ function tmux(client: string, socket: string, args: readonly string[]): string {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 10_000,
+    // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
+    killSignal: "SIGKILL",
     env: withBundledTmuxResources(client, process.env),
   });
 }

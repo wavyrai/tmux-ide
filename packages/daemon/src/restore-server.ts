@@ -106,7 +106,10 @@ async function endEmptyServer(): Promise<void> {
 /** Once there are sessions; also the one that a killed restore left. */
 export function endHoldSession(): void {
   try {
-    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`], { timeout: TMUX_ANSWER_MS });
+    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`], {
+      timeout: TMUX_ANSWER_MS,
+      killSignal: "SIGKILL",
+    });
   } catch {
     // Never started, already gone, or tmux doesn't answer.
   }
