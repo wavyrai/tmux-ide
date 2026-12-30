@@ -45706,7 +45706,10 @@ var init_fleet_agent_lifecycle = __esm({
 import { createHash as createHash19, randomUUID as randomUUID24 } from "node:crypto";
 import { isAbsolute as isAbsolute20, resolve as resolve22 } from "node:path";
 import { realpath as realpath3, stat } from "node:fs/promises";
-var MAX_REPLAY_OPERATIONS, sleep2, FleetLifecycleAuthorityError, FleetLifecycleAuthority;
+function liveSessionIdOf([pid, id2, at]) {
+  return pid && /^\d+$/u.test(pid) && id2 && /^\$\d+$/u.test(id2) && at && /^\d+$/u.test(at) ? liveSessionIdForNativeIdentity(pid, id2, at) : void 0;
+}
+var MAX_REPLAY_OPERATIONS, CREATED_BY_OPTION, IDENTITY_FORMAT, sleep2, FleetLifecycleAuthorityError, FleetLifecycleAuthority;
 var init_fleet_lifecycle_authority = __esm({
   "packages/daemon/src/lib/fleet-lifecycle-authority.ts"() {
     "use strict";
@@ -45719,8 +45722,11 @@ var init_fleet_lifecycle_authority = __esm({
     init_chrome_updater_owner();
     init_fleet_agent_lifecycle();
     init_respawn_pane_held();
+    init_tmux_server_presence();
     init_tmux_terminal_color();
     MAX_REPLAY_OPERATIONS = 128;
+    CREATED_BY_OPTION = "@tmux_ide_session_create_operation";
+    IDENTITY_FORMAT = "#{pid}	#{session_id}	#{session_created}";
     sleep2 = (milliseconds) => new Promise((resolve48) => setTimeout(resolve48, milliseconds));
     FleetLifecycleAuthorityError = class extends Error {
       constructor(code2, message2) {
@@ -45764,6 +45770,34 @@ var init_fleet_lifecycle_authority = __esm({
           (workspace) => workspace.name === identity4.workspaceName || workspace.sessionName === identity4.sessionName
         );
         let run2 = await this.#sessionServer();
+        const onServer2 = async (act) => {
+          try {
+            return act(run2);
+          } catch (error) {
+            const next = await this.#sessionServer().catch(() => run2);
+            if (next === run2) throw error;
+            run2 = next;
+            return act(run2);
+          }
+        };
+        const createdBy = `${operationId}/${identity4.workspaceName}`;
+        const made = await onServer2((run3) => this.#findCreated(run3, operationId));
+        if (made) {
+          if (made.createdBy !== createdBy)
+            throw new FleetLifecycleAuthorityError("operation_conflict", "Operation id was reused.");
+          this.#markCreated(run2, made.sessionName);
+          const result3 = {
+            operationId,
+            daemonInstanceId: this.#daemonInstanceId,
+            outcome: "replayed",
+            ...input.includeLiveSessionId ? { liveSessionId: made.liveSessionId } : {},
+            fleetSessionId: fleetSessionIdForName(made.sessionName),
+            workspaceName: this.#registerCreated(identity4.workspaceName, made.sessionName, cwd),
+            displayName: input.displayName
+          };
+          this.#remember(operationId, fingerprint3, result3);
+          return result3;
+        }
         if (existing) {
           let existingCwd;
           try {
@@ -45803,7 +45837,7 @@ var init_fleet_lifecycle_authority = __esm({
             "-d",
             "-P",
             "-F",
-            "#{pid}	#{session_id}	#{session_created}",
+            IDENTITY_FORMAT,
             ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
             "-s",
             identity4.sessionName,
@@ -45811,38 +45845,20 @@ var init_fleet_lifecycle_authority = __esm({
             "workspace",
             "-c",
             cwd,
-            TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND
+            TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND,
+            // In the same command, so there is never a session without it.
+            ";",
+            "set-option",
+            "-t",
+            exactName(identity4.sessionName),
+            CREATED_BY_OPTION,
+            createdBy
           ];
-          let createdId;
-          try {
-            createdId = run2(newSession2);
-          } catch (error) {
-            const next = await this.#sessionServer().catch(() => run2);
-            if (next === run2) throw error;
-            run2 = next;
-            createdId = run2(newSession2);
-          }
-          const [serverPid, sessionId, sessionCreated] = createdId.trim().split("	");
-          if (serverPid && /^\d+$/u.test(serverPid) && sessionId && /^\$\d+$/u.test(sessionId) && sessionCreated && /^\d+$/u.test(sessionCreated))
-            liveSessionId = liveSessionIdForNativeIdentity(serverPid, sessionId, sessionCreated);
+          const createdId = await onServer2((run3) => run3(newSession2));
+          liveSessionId = liveSessionIdOf(createdId.trim().split("	"));
           created = true;
-          prepareTmuxTruecolorEnvironment(run2, identity4.sessionName);
-          const target2 = this.#target(identity4.sessionName, run2);
-          run2(["set-environment", "-t", target2, "TMUX_IDE", "1"]);
-          run2(adoptMarkArgv(target2));
-          if (this.#ensureChromeUpdater) {
-            run2(startUpdaterArgv());
-          }
-          if (!existing)
-            this.#registry.add({
-              name: identity4.workspaceName,
-              sessionName: identity4.sessionName,
-              projectDir: cwd,
-              ideConfigPath: null,
-              configKind: "none",
-              configPath: null,
-              hasWorkspaceConfig: false
-            });
+          this.#markCreated(run2, identity4.sessionName);
+          if (!existing) this.#registerCreated(identity4.workspaceName, identity4.sessionName, cwd);
         } catch (error) {
           if (created)
             try {
@@ -45862,6 +45878,54 @@ var init_fleet_lifecycle_authority = __esm({
         };
         this.#remember(operationId, fingerprint3, result2);
         return result2;
+      }
+      /** The session that this request made, under whatever name it has now. */
+      #findCreated(run2, operationId) {
+        let listing;
+        try {
+          listing = run2([
+            "-u",
+            "list-sessions",
+            "-F",
+            `${IDENTITY_FORMAT}	#{${CREATED_BY_OPTION}}	#{session_name}`
+          ]);
+        } catch (error) {
+          if (serverNotRunning(error)) return null;
+          throw error;
+        }
+        for (const line of listing.split("\n")) {
+          const [pid, id2, at, createdBy, ...name] = line.split("	");
+          const liveSessionId = liveSessionIdOf([pid, id2, at]);
+          if (liveSessionId && createdBy?.startsWith(`${operationId}/`))
+            return { liveSessionId, createdBy, sessionName: name.join("	") };
+        }
+        return null;
+      }
+      #markCreated(run2, sessionName) {
+        prepareTmuxTruecolorEnvironment(run2, sessionName);
+        const target2 = this.#target(sessionName, run2);
+        run2(["set-environment", "-t", target2, "TMUX_IDE", "1"]);
+        run2(adoptMarkArgv(target2));
+        if (this.#ensureChromeUpdater) run2(startUpdaterArgv());
+      }
+      /** Returns the workspace of the session, which is made or follows its name. */
+      #registerCreated(name, sessionName, projectDir) {
+        const workspaces = this.#registry.list();
+        const known = workspaces.find((workspace) => workspace.sessionName === sessionName);
+        if (known) return known.name;
+        if (workspaces.some((workspace) => workspace.name === name))
+          this.#registry.renameSession(name, sessionName);
+        else
+          this.#registry.add({
+            name,
+            sessionName,
+            projectDir,
+            ideConfigPath: null,
+            configKind: "none",
+            configPath: null,
+            hasWorkspaceConfig: false
+          });
+        return name;
       }
       mutateAgent(operationId, generation, input) {
         return this.#exclusive(() => this.#mutateAgent(operationId, generation, input));
@@ -93664,16 +93728,17 @@ async function boundedJson(request3, limit = 64 * 1024) {
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
-function createdAnswer(operationId, daemonInstanceId2, created) {
-  const exact2 = WorkspaceSessionCreateResultSchemaZ.safeParse(created);
+function createdAnswer(contract, operationId, daemonInstanceId2, created) {
+  const exact2 = contract.safeParse(created);
   if (exact2.success) return exact2.data;
-  const read = readIgnoringLaterFields(WorkspaceSessionCreateResultSchemaZ, created);
-  logger.warn("tmux-server-routes", "a created session does not fit its contract", {
-    answered: read.success ? "without the unknown fields" : "uncertain",
+  const read2 = readIgnoringLaterFields(contract, created);
+  logger.warn("tmux-server-routes", "what was created does not fit its contract", {
+    created: contract === WorkspaceSessionCreateResultSchemaZ ? "session" : "pane",
+    answered: read2.success ? "without the unknown fields" : "uncertain",
     // Where and what kind, never a value.
     issues: exact2.error.issues.slice(0, 8).map(({ path, code: code2 }) => `${path.join(".") || "answer"}: ${code2}`)
   });
-  return read.success ? read.data : { operationId, daemonInstanceId: daemonInstanceId2, outcome: "uncertain" };
+  return read2.success ? read2.data : { operationId, daemonInstanceId: daemonInstanceId2, outcome: "uncertain" };
 }
 function failure(c, error) {
   if (error instanceof WindowSplitLayoutUnavailable)
@@ -93899,7 +93964,14 @@ function mountTmuxServerRoutes(app, options) {
         })
       );
       requestFleetFactsRead();
-      return c.json(createdAnswer(request3.operationId, server.generation, created));
+      return c.json(
+        createdAnswer(
+          WorkspaceSessionCreateResultSchemaZ,
+          request3.operationId,
+          server.generation,
+          created
+        )
+      );
     })
   );
   app.post(
@@ -94248,7 +94320,14 @@ function mountTmuxServerRoutes(app, options) {
         (owner) => owner.createSessionPane(liveSessionId, request3)
       );
       requestFleetFactsRead();
-      return c.json(created);
+      return c.json(
+        createdAnswer(
+          WorkspacePaneCreateMutationResultSchemaZ,
+          request3.operationId,
+          server.generation,
+          created
+        )
+      );
     })
   );
   app.post(
