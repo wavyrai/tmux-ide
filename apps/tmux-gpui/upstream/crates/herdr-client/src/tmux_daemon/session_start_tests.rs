@@ -412,3 +412,49 @@ fn a_later_daemon_offers_the_rename_as_today() {
         offered.unwrap().then_some(())
     });
 }
+/// #1197: what the app asks for a new session and for a rename, and how it
+/// reads the answer to a rename, from the examples of the daemon's own tests.
+/// A new session's answer is in `create_session_tests.rs`.
+#[test]
+fn the_app_and_a_later_daemon_agree_on_a_new_and_a_renamed_session() {
+    use crate::from_the_future::{check_reader, message, with_ids, with_values};
+    // The app makes its own operation id for a rename.
+    let example = |name: &str, operation: &str| {
+        let message = message("actions", name);
+        let its = message["operationId"].as_str().unwrap().to_owned();
+        let generation = message["expectedDaemonInstanceId"].as_str().unwrap();
+        let ours = server_scope().generation;
+        with_ids(&message, &[(generation, &ours), (&its, operation)])
+    };
+    let operation_id = uuid::Uuid::new_v4();
+    let plan = SessionPlan {
+        operation_id,
+        name: "One".into(),
+        cwd: Some("/usr".into()),
+    };
+    let created = vec![("/sessions/create", refused("400 Bad Request"))];
+    let (_, requests) = against(created, |client| client.create_session(&plan));
+    assert_eq!(
+        body(&requests),
+        example("session asked for", &operation_id.to_string())
+    );
+
+    let rename = |answer: &serde_json::Value| {
+        let mut open = message("actions", "session opened");
+        open["server"]["generation"] = server_scope().generation.into();
+        let replies = vec![
+            ("/open ", response(&open)),
+            ("/mutations", response(answer)),
+        ];
+        let (done, requests) = against(replies, |c| c.rename_session(LIVE, "my build"));
+        let sent = body(&requests);
+        let operation = sent["operationId"].as_str().unwrap();
+        assert_eq!(sent, example("rename asked for", operation));
+        done.ok()
+    };
+    let renamed = ("actions", "session renamed");
+    check_reader(renamed, "rust", rename);
+    for answer in with_values(renamed, "/outcome") {
+        assert!(rename(&answer).is_some(), "{answer}");
+    }
+}

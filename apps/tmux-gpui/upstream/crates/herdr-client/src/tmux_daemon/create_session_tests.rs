@@ -36,7 +36,6 @@ fn the_answer_of_a_later_daemon_is_read_as_the_example_says() {
         assert_eq!(answer["fleetSessionId"], made.fleet_session_id);
         assert_eq!(answer["workspaceName"], made.workspace_name);
         assert_eq!(answer["displayName"], made.display_name);
-        assert_eq!(made.outcome, CreateOutcome::Created);
         Some(made)
     };
     let sent = crate::from_the_future::message("actions", "session created");
@@ -52,4 +51,9 @@ fn the_answer_of_a_later_daemon_is_read_as_the_example_says() {
         let made = super::super::local_session::parse(bytes.as_bytes(), id, generation);
         read(&answer["result"], made)
     });
+    for answer in crate::from_the_future::with_values(scoped, "/outcome") {
+        let made = parse(answer.to_string().as_bytes(), id, generation).unwrap();
+        let outcome = format!("{:?}", made.outcome).to_lowercase();
+        assert_eq!(answer["outcome"], outcome);
+    }
 }

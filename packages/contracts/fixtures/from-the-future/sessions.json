@@ -120,6 +120,16 @@
         ]
       },
       "readers": ["rust"],
+      "values": {
+        "/sessions/0/favicon/mime": [
+          "image/png",
+          "image/svg+xml",
+          "image/x-icon",
+          "image/jpeg",
+          "image/webp",
+          "image/gif"
+        ]
+      },
       "later": [
         {
           "adds": "field of the list",
@@ -184,6 +194,16 @@
         ]
       },
       "readers": ["rust"],
+      "values": {
+        "/sessions/0/favicon/mime": [
+          "image/png",
+          "image/svg+xml",
+          "image/x-icon",
+          "image/jpeg",
+          "image/webp",
+          "image/gif"
+        ]
+      },
       "later": [
         {
           "adds": "field of the list",
