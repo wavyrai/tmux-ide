@@ -24,6 +24,8 @@ import {
   configureTmuxClientResolver,
   runTmuxBinary,
   runTmuxBinaryAsync,
+  stopAfterTmuxLimit,
+  withTmuxLimit,
 } from "./index.ts";
 
 let mockExec;
@@ -664,5 +666,84 @@ describe("runTmuxJoined", () => {
     });
     expect(() => runTmuxJoined([set("@a"), set("@b"), set("@c")])).toThrow("tmux command failed");
     expect(calls().slice(1)).toEqual([set("@a"), set("@b")]);
+  });
+});
+
+describe("withTmuxLimit", () => {
+  const late = () => Object.assign(new Error("spawnSync tmux ETIMEDOUT"), { code: "ETIMEDOUT" });
+  const code = async (work: () => unknown) => {
+    try {
+      await work();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+
+  it("gives each call the limit, and leaves none behind", async () => {
+    mockExec.mockImplementation(() => "x");
+    expect(withTmuxLimit(50, () => runTmux(["list-sessions"]))).toBe("x");
+    expect(await withTmuxLimit(50, async () => (await null, runTmux(["list-sessions"])))).toBe("x");
+    runTmux(["list-sessions"]);
+    const limits = mockExec.mock.calls.map(([, , options]) => options.timeout);
+    expect(limits).toEqual([50, 50, undefined]);
+  });
+
+  it("makes no call after the first that is too late, also when its failure is ignored", async () => {
+    mockExec.mockImplementation(() => {
+      throw late();
+    });
+    const ignoring = () => {
+      for (const command of ["kill-session", "list-sessions"])
+        try {
+          runTmux([command]);
+        } catch {
+          // The work goes on.
+        }
+    };
+    const said =
+      "tmux kill-session did not answer within 0.05 s. Nobody knows whether tmux still does it.";
+    for (const work of [ignoring, async () => (await null, ignoring())]) {
+      mockExec.mockClear();
+      const error = await code(() => withTmuxLimit(50, work));
+      expect(error).toMatchObject({ code: "TMUX_TIMEOUT", message: said });
+      expect(mockExec).toHaveBeenCalledTimes(1);
+    }
+    const reached: string[] = [];
+    await code(() =>
+      withTmuxLimit(50, () => {
+        ignoring();
+        stopAfterTmuxLimit();
+        reached.push("after");
+      }),
+    );
+    expect(reached).toEqual([]);
+    expect(() => stopAfterTmuxLimit()).not.toThrow();
+  });
+
+  it("only says that a question was late, and keeps what the work adds", async () => {
+    mockExec.mockImplementation(() => {
+      throw late();
+    });
+    const asked = await code(() => withTmuxLimit(50, () => runTmux(["-u", "list-panes"])));
+    expect(asked).toMatchObject({ message: "tmux list-panes did not answer within 0.05 s" });
+    const added = await code(() =>
+      withTmuxLimit(50, async () => {
+        try {
+          runTmux(["split-window"]);
+        } catch {
+          throw new TmuxError("with more", "TMUX_TIMEOUT");
+        }
+      }),
+    );
+    expect(added).toMatchObject({ message: "with more" });
+  });
+
+  it("leaves other failures as they are", async () => {
+    mockExec.mockImplementation(() => {
+      throw makeExecError("can't find session: x");
+    });
+    const error = await code(() => withTmuxLimit(50, () => runTmux(["kill-session"])));
+    expect(error).toMatchObject({ code: "SESSION_NOT_FOUND" });
   });
 });

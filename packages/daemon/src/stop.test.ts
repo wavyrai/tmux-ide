@@ -3,9 +3,11 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _setExecutor } from "@tmux-ide/tmux-bridge";
+import { sessionRunsOrStop } from "./lib/tmux-session-start.ts";
 import { stop } from "./stop.ts";
 import { useOwnStateHome } from "../test-support/own-state-home.ts";
 
+vi.mock("./lib/tmux-session-start.ts", () => ({ sessionRunsOrStop: vi.fn() }));
 useOwnStateHome();
 
 let mockExec;
@@ -14,6 +16,7 @@ let tmpDir;
 
 beforeEach(() => {
   mockExec = vi.fn();
+  vi.mocked(sessionRunsOrStop).mockReset().mockReturnValue(true);
   restoreExec = _setExecutor(mockExec);
   tmpDir = mkdtempSync(join(tmpdir(), "tmux-ide-stop-test-"));
 });
@@ -98,6 +101,31 @@ describe("stop", () => {
     } finally {
       console.log = origLog;
     }
+  });
+
+  it("changes nothing when the session doesn't run, or nobody knows", async () => {
+    writeIdeYml("my-app");
+    vi.mocked(sessionRunsOrStop).mockReturnValue(false);
+    await expect(stop(tmpDir)).rejects.toThrow('No active session "my-app" found');
+    vi.mocked(sessionRunsOrStop).mockImplementation(() => {
+      throw new Error("Nobody knows");
+    });
+    await expect(stop(tmpDir)).rejects.toThrow("Nobody knows");
+    expect(mockExec).not.toHaveBeenCalled();
+  });
+
+  it("doesn't say that the session is gone when tmux stops answering halfway", async () => {
+    writeIdeYml("my-app");
+    vi.mocked(sessionRunsOrStop)
+      .mockReturnValueOnce(true)
+      .mockImplementationOnce(() => {
+        throw new Error("Nobody knows");
+      });
+    mockExec.mockImplementation((_cmd, args) => {
+      if (args[0] === "kill-session") throw makeExecError("no server running on /tmp/x");
+      return "";
+    });
+    await expect(stop(tmpDir)).rejects.toThrow("Nobody knows");
   });
 
   it("throws IdeError when session not found", async () => {

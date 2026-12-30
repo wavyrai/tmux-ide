@@ -1,0 +1,256 @@
+/**
+ * The commands on a tmux that gives no answer (#1254): they stop within a fixed
+ * time, say why, and never say "no" for "nobody knows". A tmux that is only slow
+ * gets all the time it needs.
+ */
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createConnection, type Socket } from "node:net";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
+const repository = fileURLToPath(new URL("../../../../", import.meta.url));
+
+describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
+  vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
+
+  let root = "";
+  let project = "";
+  let pid = 0;
+  let env: Record<string, string> = {};
+  const waiting: Socket[] = [];
+
+  /** The test's own calls, past the stand-in. */
+  const tmux = (...args: string[]) =>
+    execFileSync("tmux", ["-f", "/dev/null", ...args], {
+      encoding: "utf8",
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  const sessions = () =>
+    tmux("list-sessions", "-F", "#{session_name}")
+      .split("\n")
+      .filter((name) => !name.startsWith("_"));
+
+  /** From now on tmux first runs `script`, for the command only. Gives the calls it got. */
+  function standIn(script: string) {
+    const [path, calls] = [join(root, "stand-in"), join(root, "calls")];
+    const real = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
+    writeFileSync(calls, "");
+    writeFileSync(
+      path,
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\n${script}\nexec '${real}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    env.TMUX_IDE_TMUX_BIN = path;
+    return () => readFileSync(calls, "utf8").split("\n").filter(Boolean);
+  }
+  /** The server stops right before it gets the first call of `command`. */
+  const freezeBefore = (command: string) =>
+    standIn(`case " $* " in *" ${command} "*) kill -STOP ${pid};; esac`);
+
+  beforeEach(() => {
+    // Short: a tmux socket's path has a small limit.
+    root = realpathSync(mkdtempSync("/tmp/tmux-ide-mute-"));
+    const state = join(root, "state");
+    mkdirSync(state, { mode: 0o700 });
+    env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        (entry): entry is [string, string] =>
+          entry[1] !== undefined &&
+          !entry[0].startsWith("TMUX_IDE_") &&
+          !["TMUX", "TMUX_PANE", "NODE_OPTIONS"].includes(entry[0]),
+      ),
+    );
+    Object.assign(env, {
+      HOME: root,
+      SHELL: "/bin/sh",
+      TERM: "xterm-256color",
+      TMUX_TMPDIR: root,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      TMUX_IDE_HOME: state,
+      TMUX_IDE_CONFIG: join(state, "config.json"),
+      TMUX_IDE_DAEMON_INFO_DIR: state,
+      TMUX_IDE_REGISTRY_DIR: state,
+      TMUX_IDE_SETTINGS_DIR: state,
+    });
+    project = join(root, "proj");
+    mkdirSync(project);
+    writeFileSync(
+      join(project, "ide.yml"),
+      "name: proj\nrows:\n  - panes:\n      - title: A\n      - title: B\n",
+    );
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: project, env });
+    git("init", "-q", "-b", "main");
+    const author = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+    git(...author, "commit", "-q", "--allow-empty", "-m", "x");
+    git("worktree", "add", "-q", "-b", "ready", join(root, "ready"));
+    tmux("new-session", "-d", "-s", "work", "cat");
+    pid = Number(tmux("display-message", "-p", "#{pid}"));
+    standIn("");
+  });
+
+  function wake() {
+    for (const socket of waiting.splice(0)) socket.destroy();
+    if (pid) process.kill(pid, "SIGCONT");
+  }
+  afterEach(() => {
+    wake();
+    pid = 0;
+    spawnSync("tmux", ["kill-server"], { env, stdio: "ignore" });
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function run(...command: string[]) {
+    const args = ["--import", import.meta.resolve("tsx"), join(repository, "bin/cli.ts")];
+    const started = Date.now();
+    return new Promise<{ code: unknown; out: string; err: string; seconds: number }>((resolve) => {
+      const options = { cwd: project, env, timeout: 90_000, killSignal: "SIGKILL" as const };
+      const child = execFile(process.execPath, [...args, ...command], options, (error, out, err) =>
+        resolve({ code: error?.code ?? 0, out, err, seconds: (Date.now() - started) / 1000 }),
+      );
+      child.stdin?.end();
+    });
+  }
+
+  const ALL = [
+    ["start"],
+    ["restart"],
+    ["stop"],
+    ["status"],
+    ["inspect"],
+    ["adopt", "work"],
+    ["sidebar-toggle", "--session", "work"],
+    ["worktree", "create", "new", "--plain"],
+    ["worktree", "open", "ready", "--plain"],
+    ["worktree", "remove", "ready"],
+  ];
+
+  /** All of them at once: each waits for its own limit, and they change nothing. */
+  async function allSayNobodyKnows(reason: string) {
+    const calls = standIn("");
+    const runs = await Promise.all(
+      ALL.map(async (command) => ({ command: command.join(" "), ...(await run(...command)) })),
+    );
+    for (const { command, code, out, err, seconds } of runs) {
+      const said = `${command}: ${out}${err}`;
+      expect(code, said).toBe(1);
+      expect(said).toContain(reason);
+      expect(said).not.toMatch(/No active session|Running: +no|^\s+at /mu);
+      expect(seconds, said).toBeLessThan(40);
+    }
+    // They only asked.
+    const asked = / (?:-V|list-sessions|has-session)\b/u;
+    expect(calls().filter((call) => !asked.test(` ${call}`))).toEqual([]);
+    wake();
+    await vi.waitFor(() => expect(sessions()).toEqual(["work"]), { timeout: 10_000 });
+    expect(Number(tmux("display-message", "-p", "#{pid}"))).toBe(pid);
+    expect(existsSync(join(root, "ready"))).toBe(true);
+  }
+
+  it("every command stops and says so when tmux is frozen", async () => {
+    process.kill(pid, "SIGSTOP");
+    await allSayNobodyKnows("did not answer within 5 s");
+  });
+
+  // Only macOS refuses a connection when the queue is full; Linux lets it wait.
+  it.skipIf(process.platform !== "darwin")(
+    "every command stops and says so when tmux refuses",
+    async () => {
+      const socket = tmux("display-message", "-p", "#{socket_path}");
+      process.kill(pid, "SIGSTOP");
+      for (let refused = false; !refused && waiting.length <= 128; ) {
+        const connection = createConnection(socket);
+        refused = await new Promise<boolean>((resolve) => {
+          connection.once("connect", () => resolve(false));
+          connection.on("error", () => resolve(true));
+        });
+        if (!refused) waiting.push(connection);
+      }
+      await allSayNobodyKnows(`process ${pid} (tmux) still has that socket`);
+    },
+  );
+
+  it.each([
+    [["status", "--json"], (data: Record<string, unknown>) => data],
+    [["inspect", "--json"], (data: Record<string, unknown>) => data.tmux],
+  ] as const)("gives null and the reason in %s", async (command, part) => {
+    process.kill(pid, "SIGSTOP");
+    const { code, out } = await run(...command);
+    expect(code).toBe(1);
+    expect(part(JSON.parse(out) as Record<string, unknown>)).toMatchObject({
+      running: null,
+      reason: expect.stringContaining("did not answer within 5 s"),
+      panes: [],
+    });
+  });
+
+  const NOBODY_KNOWS = "did not answer within 10 s. Nobody knows whether tmux still does it.";
+  const HALF = `tmux kill-session -t '=proj:'`;
+
+  it.each([
+    [["start"], "split-window", [HALF]],
+    [["restart"], "kill-session", []],
+    [["stop"], "kill-session", []],
+    [["adopt", "work"], "set-option", []],
+    [["sidebar-toggle", "--session", "work"], "split-window", []],
+    [
+      ["worktree", "create", "new", "--plain"],
+      "set-option",
+      ["tmux-ide worktree open 'new' --plain"],
+    ],
+  ] as const)("asks nothing more once tmux froze halfway: %j at %s", async (command, at, says) => {
+    if (at === "kill-session") expect((await run("start")).code).toBe(0);
+    const calls = freezeBefore(at);
+    const { code, out, err } = await run(...command);
+    expect(code, out + err).toBe(1);
+    expect(err).toContain(NOBODY_KNOWS);
+    for (const text of says) expect(err).toContain(text);
+    expect(err).not.toMatch(/^\s+at /mu);
+    expect(` ${calls().at(-1)} `).toContain(` ${at} `);
+    expect(calls().filter((call) => ` ${call} `.includes(` ${at} `))).toHaveLength(1);
+  });
+
+  it("lets a slow tmux take longer than the limit of one call", async () => {
+    const calls = standIn("sleep 0.2");
+    const { code, out, err, seconds } = await run("start");
+    expect(code, out + err).toBe(0);
+    expect(seconds).toBeGreaterThan(10);
+    expect(calls().length).toBeGreaterThan(40);
+    expect(sessions()).toEqual(["proj", "work"]);
+    expect(tmux("list-panes", "-s", "-t", "=proj:", "-F", "#{pane_title}").split("\n")).toEqual([
+      "A",
+      "B",
+    ]);
+    const known = await run("status");
+    expect(known).toMatchObject({ code: 0, out: expect.stringContaining("Running: yes") });
+  });
+
+  it("still says no when it is sure", async () => {
+    expect(await run("status")).toMatchObject({
+      code: 0,
+      out: expect.stringContaining("Running: no"),
+    });
+    expect(await run("stop")).toMatchObject({
+      code: 1,
+      err: expect.stringContaining('No active session "proj" found'),
+    });
+    tmux("kill-server");
+    pid = 0;
+    expect(await run("inspect")).toMatchObject({
+      code: 0,
+      out: expect.stringContaining("Running:   no"),
+    });
+    expect((await run("stop")).err).toContain('No active session "proj" found');
+  });
+});

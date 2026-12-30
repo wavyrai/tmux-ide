@@ -2,9 +2,10 @@ import { resolve } from "node:path";
 import { validateConfig } from "./validate.ts";
 import { outputError } from "./lib/output.ts";
 import { ConfigError } from "./lib/errors.ts";
-import { getSessionState, listPanes } from "@tmux-ide/tmux-bridge";
+import { listPanes } from "@tmux-ide/tmux-bridge";
 import type { IdeConfig } from "./types.ts";
 import type { ResolvedConfigKind } from "./lib/resolved-config.ts";
+import { sessionPresence } from "./lib/tmux-session-start.ts";
 import { resolveProjectConfigContext } from "./lib/config-context.ts";
 
 interface ResolvedPane {
@@ -40,7 +41,8 @@ interface Inspection {
   focus: { row: number; pane: number; title: string | null } | null;
   rows: ResolvedRow[];
   rawConfig: IdeConfig;
-  tmux: { running: boolean; panes: ReturnType<typeof listPanes> };
+  /** `running` is null, with a `reason`, when tmux gave no answer. */
+  tmux: { running: boolean | null; reason?: string; panes: ReturnType<typeof listPanes> };
 }
 
 export function buildInspection(
@@ -49,6 +51,7 @@ export function buildInspection(
     config,
     configPath,
     running,
+    reason,
     panes,
     configKind,
     ideConfigPath,
@@ -59,7 +62,8 @@ export function buildInspection(
     configKind: ResolvedConfigKind;
     ideConfigPath: string | null;
     session: string;
-    running: boolean;
+    running: boolean | null;
+    reason?: string;
     panes: ReturnType<typeof listPanes>;
   },
 ): Inspection {
@@ -112,6 +116,7 @@ export function buildInspection(
     rawConfig: config,
     tmux: {
       running,
+      ...(reason !== undefined && { reason }),
       panes,
     },
   };
@@ -147,15 +152,17 @@ export async function inspect(
     return;
   }
 
-  const state = getSessionState(session);
-  const panes = state.running ? listPanes(session) : [];
+  const { running, error } = sessionPresence(session);
+  if (error) process.exitCode = 1;
+  const panes = running ? listPanes(session) : [];
   const data = buildInspection(dir, {
     config,
     configPath,
     configKind,
     ideConfigPath: configKind === "legacy" ? configPath : null,
     session,
-    running: state.running,
+    running,
+    reason: error?.message,
     panes,
   });
 
@@ -169,7 +176,8 @@ export async function inspect(
   console.log(`Kind:      ${data.configKind}`);
   console.log(`Valid:     ${data.valid ? "yes" : "no"}`);
   console.log(`Session:   ${data.session}`);
-  console.log(`Running:   ${data.tmux.running ? "yes" : "no"}`);
+  console.log(`Running:   ${running === null ? "unknown" : running ? "yes" : "no"}`);
+  if (error) console.log(`Reason:    ${error.message}`);
   console.log(`Rows:      ${data.summary.rows}`);
   console.log(`Panes:     ${data.summary.panes}`);
   console.log(`Team:      ${data.team ? data.team.name : "disabled"}`);

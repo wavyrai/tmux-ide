@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
-import { getSessionState, isProcessAlive, listPanes } from "@tmux-ide/tmux-bridge";
+import { isProcessAlive, listPanes } from "@tmux-ide/tmux-bridge";
 import { probeCanonicalDaemonHealth, readCanonicalDaemonInfo } from "./lib/canonical-daemon.ts";
+import { sessionPresence } from "./lib/tmux-session-start.ts";
 import { resolveProjectConfigContext } from "./lib/config-context.ts";
 
 export async function status(
@@ -11,8 +12,8 @@ export async function status(
   const context = await resolveProjectConfigContext(dir);
   const session = context.sessionName;
 
-  const state = getSessionState(session);
-  const running = state.running;
+  const { running, error } = sessionPresence(session);
+  if (error) process.exitCode = 1;
   let panes: ReturnType<typeof listPanes> = [];
 
   if (running) panes = listPanes(session);
@@ -23,6 +24,7 @@ export async function status(
   const data = {
     session,
     running,
+    ...(error && { reason: error.message }),
     configExists: context.configExists,
     hasWorkspaceConfig: context.hasWorkspaceConfig,
     hasIdeYml: context.hasIdeYml,
@@ -43,7 +45,8 @@ export async function status(
   }
 
   console.log(`Session: ${session}`);
-  console.log(`Running: ${running ? "yes" : "no"}`);
+  console.log(`Running: ${running === null ? "unknown" : running ? "yes" : "no"}`);
+  if (error) console.log(`Reason:  ${error.message}`);
   console.log(
     `Config:  ${context.configExists ? `${context.configKind} config found` : "no config"}`,
   );

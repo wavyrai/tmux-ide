@@ -5,6 +5,7 @@ export {
   lostServer,
   runTmuxJoined,
   configureTmuxClientResolver,
+  stopAfterTmuxLimit,
   withTmuxLimit,
   runTmuxBinary,
   runTmuxBinaryAsync,
