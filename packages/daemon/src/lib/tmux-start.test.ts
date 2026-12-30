@@ -286,6 +286,18 @@ describe("a refused connection", () => {
     }
   });
 
+  it("is explained to a caller that only reads, with tmux's own words as the cause", () => {
+    const { tmux } = refusing(9, join(folder, "s.sock"));
+    writeFileSync(join(folder, "s.sock"), "");
+    const options = { probe: probe("darwin", held(join(folder, "s.sock"))) };
+    expect(() => readTmux(tmux, ["list-sessions"], options)).toThrow(
+      expect.objectContaining({
+        message: expect.stringContaining("42"),
+        cause: expect.objectContaining({ stderr: expect.stringContaining("no server running") }),
+      }),
+    );
+  });
+
   it.each([
     ["is missing or slow", null],
     ["lists nothing at all", ""],

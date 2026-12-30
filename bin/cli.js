@@ -491,7 +491,8 @@ function changeTmuxAsync(server, args, {
 function explained(failure4, probe, refused3 = refusedSocket(failure4)) {
   const holder = refused3 === null ? "nobody" : socketHolder(refused3, probe);
   if (refused3 === null || holder === "nobody") return failure4;
-  return new TmuxError(refusalMessage(refused3, holder), "TMUX_UNAVAILABLE", { cause: failure4 });
+  const { cause } = failure4;
+  return new TmuxError(refusalMessage(refused3, holder), "TMUX_UNAVAILABLE", { cause });
 }
 function openTmux(server, args, {
   limitMs,

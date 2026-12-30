@@ -187,7 +187,9 @@ function explained(
 ): TmuxError {
   const holder = refused === null ? "nobody" : socketHolder(refused, probe);
   if (refused === null || holder === "nobody") return failure;
-  return new TmuxError(refusalMessage(refused, holder), "TMUX_UNAVAILABLE", { cause: failure });
+  // With tmux's own words, for a caller that reads those.
+  const { cause } = failure;
+  return new TmuxError(refusalMessage(refused, holder), "TMUX_UNAVAILABLE", { cause });
 }
 
 /**

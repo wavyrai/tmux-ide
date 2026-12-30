@@ -316,7 +316,8 @@ export async function send(targetDir: string | undefined, opts: SendOptions): Pr
     if (!(error instanceof IdeError || error instanceof TmuxError)) throw error;
     // Without the cause: Node puts the whole command in it, with the message.
     // One of tmux itself comes from before the text: typing gives an IdeError.
-    const message = error instanceof TmuxError ? `Nothing was sent. ${error.message}` : error.message;
+    const message =
+      error instanceof TmuxError ? `Nothing was sent. ${error.message}` : error.message;
     throw new SendError(message, { code: error.code, exitCode: error.exitCode });
   }
 }
