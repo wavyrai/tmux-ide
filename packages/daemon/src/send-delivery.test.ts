@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   identity: vi.fn(),
   workspaces: vi.fn(),
+  loadWorkspaces: vi.fn(async () => {}),
   tmuxArgs: vi.fn(),
 }));
 vi.mock("./lib/runtime-namespace.ts", () => ({
@@ -39,7 +40,7 @@ vi.mock("./lib/canonical-daemon.ts", () => ({
 }));
 vi.mock("./lib/cli-action-bridge.ts", () => ({ tryDispatchAction: mocks.dispatch }));
 vi.mock("./lib/workspace-registry.ts", () => ({
-  getDefaultWorkspaceRegistry: () => ({ load: async () => {}, list: mocks.workspaces }),
+  getDefaultWorkspaceRegistry: () => ({ load: mocks.loadWorkspaces, list: mocks.workspaces }),
 }));
 import { deliverMessage, resolvePane, send } from "./send.ts";
 import type { PaneInfo } from "./widgets/lib/pane-comms.ts";
@@ -107,6 +108,8 @@ describe("send delivery authority", () => {
     });
     await run();
     expect(mocks.identity).toHaveBeenCalledTimes(3);
+    // The file is the daemon's: a command only reads it.
+    expect(mocks.loadWorkspaces).toHaveBeenCalledWith(undefined, { readOnly: true });
     expect(mocks.dispatch.mock.calls[0]![1]).toMatchObject({
       sourceSemanticPaneId: "pane.source",
       semanticPaneId: "pane.editor",

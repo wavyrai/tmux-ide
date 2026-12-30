@@ -2,7 +2,7 @@ import { needsId } from "@tmux-ide/tmux-bridge/session-target";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { WorkspaceCatalogLiveSessionIdSchemaZ } from "@tmux-ide/contracts";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { tmuxCommandLine } from "./tmux-command-line.ts";
 
 /** Session identity travels with the mutation lane, never in global mutable selection. */

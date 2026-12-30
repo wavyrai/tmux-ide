@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { tmuxCommandLine } from "./tmux-command-line.ts";
 import { SESSION_FORMAT } from "./workspace-promotion.ts";

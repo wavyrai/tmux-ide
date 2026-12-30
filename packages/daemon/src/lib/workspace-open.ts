@@ -111,6 +111,7 @@ export class WorkspaceOpenError extends Error {
 interface WorkspaceOpenRegistry {
   list(): Workspace[];
   add(input: AddWorkspaceInput): Workspace;
+  renameSession(name: string, sessionName: string): Workspace;
 }
 
 export interface WorkspaceOpenIo {
@@ -502,7 +503,7 @@ export class WorkspaceOpenAuthority {
       return this.#rememberFailure(request, fingerprint, this.#mapFailure(error, request));
     }
     this.#assertActive(request.operationId);
-    const identity = deriveWorkspaceOpenIdentity(canonicalRoot);
+    let identity = deriveWorkspaceOpenIdentity(canonicalRoot);
 
     let registryRecord: Workspace | null;
     try {
@@ -513,7 +514,13 @@ export class WorkspaceOpenAuthority {
 
     let createdRuntime: RuntimeIdentity | null = null;
     try {
-      const existingSession = this.#sessionByName(identity.sessionName);
+      // Its session can have another name by now: the marks on it stay.
+      const renamed = registryRecord && this.#sessionByMarks(identity);
+      if (renamed) identity = { ...identity, sessionName: renamed.sessionName };
+      const existingSession = renamed ?? this.#sessionByName(identity.sessionName);
+      // A session that ended took its other name with it.
+      if (registryRecord && registryRecord.sessionName !== identity.sessionName)
+        registryRecord = this.#registry.renameSession(registryRecord.name, identity.sessionName);
       let runtime: RuntimeIdentity;
       let outcome: "created" | "reopened";
       if (existingSession) {
@@ -613,8 +620,7 @@ export class WorkspaceOpenAuthority {
       const rootMatches = recordRoot === canonicalRoot;
       if (!nameMatches && !sessionMatches && !rootMatches) continue;
 
-      const exactMatch =
-        nameMatches && sessionMatches && rootMatches && registryRecordIsConfigFree(record);
+      const exactMatch = nameMatches && rootMatches && registryRecordIsConfigFree(record);
       if (!exactMatch || candidate) {
         throw new WorkspaceOpenError("workspace_conflict", {
           workspaceName: identity.workspaceName,
@@ -639,6 +645,15 @@ export class WorkspaceOpenAuthority {
 
   #sessionByName(sessionName: string): SessionRecord | null {
     return this.#listSessions().find((record) => record.sessionName === sessionName) ?? null;
+  }
+
+  /** The one session that was opened for this project, whatever its name is. */
+  #sessionByMarks(identity: DerivedIdentity): SessionRecord | null {
+    const marked = this.#listSessions().filter(
+      ({ projectKey, workspaceName }) =>
+        projectKey === identity.projectKey && workspaceName === identity.workspaceName,
+    );
+    return marked.length === 1 ? marked[0]! : null;
   }
 
   #compatibleRuntime(session: SessionRecord, identity: DerivedIdentity): RuntimeIdentity {
@@ -937,6 +952,8 @@ export class WorkspaceOpenAuthority {
     let registryRecord: Workspace | null;
     try {
       registryRecord = this.#compatibleRegistryRecord(existing.identity, existing.canonicalRoot);
+      if (registryRecord && registryRecord.sessionName !== existing.identity.sessionName)
+        throw new Error("The workspace has another session name now");
     } catch (cause) {
       throw new WorkspaceOpenError(
         "workspace_resource_changed",
