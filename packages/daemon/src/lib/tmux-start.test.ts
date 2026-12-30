@@ -393,6 +393,17 @@ describe("a refused connection", () => {
     });
   });
 
+  it("is unclear while a tmux has a socket of this name whose file is gone", () => {
+    const look = (listing: string) => messageOf(answerTo(join(folder, "s.sock"), listing));
+    // Its folder can have been renamed to this one.
+    const before = held(join(folder, "before/s.sock"));
+    expect(look(before)).toContain(
+      `has the socket ${folder}/before/s.sock, and that file is gone.`,
+    );
+    expect(look(before.replace("ctmux", "cnode"))).toBe("no-server");
+    expect(look(held(join(folder, "before/t.sock")))).toBe("no-server");
+  });
+
   it("is unclear for a code that lsof isn't known to write", () => {
     const answer = messageOf(answerTo(join(folder, "s.sock"), held("/tmp/a\\q")));
     expect(answer).toContain("process 42 (tmux) has a socket with an unreadable name, /tmp/a\\q.");

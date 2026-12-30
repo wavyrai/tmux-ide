@@ -94,9 +94,14 @@ export function socketHolder(path: string, probe: RefusalProbe): SocketHolder | 
   if (CONTROL.test(path)) return UNREADABLE;
   return holderIn(probe, path, (name) => {
     const other = fileAt(name);
+    // Its file or folder can have got another name since: this one, for example.
+    if (!other && sameEnd(name, path)) return "gone";
     return other?.ino === socket.ino && other.dev === socket.dev;
   });
 }
+
+const sameEnd = (name: string, path: string): boolean =>
+  basename(name).normalize() === basename(path).normalize();
 
 const inRealFolder = (path: string): string => {
   try {
@@ -142,7 +147,7 @@ function nameFrom(text: string): string | null {
 function holderIn(
   probe: RefusalProbe,
   path: string,
-  isSame: (name: string) => boolean,
+  isSame: (name: string) => boolean | "gone",
 ): SocketHolder | "nobody" | Unclear {
   let listing: string;
   try {
@@ -166,11 +171,15 @@ function holderIn(
       if (name === null) {
         doubt ??= `process ${pid} (${program}) has a socket with an unreadable name, ${value}`;
       } else if (isAbsolute(name)) {
-        if (isSame(name)) return { pid, program };
-      } else if (basename(name).normalize() === basename(path).normalize()) {
+        const same = isSame(name);
+        if (same === true) return { pid, program };
+        // Another program has no sessions to lose.
+        if (same === "gone" && /tmux/iu.test(program))
+          doubt ??= `process ${pid} (${program}) has the socket ${name}, and that file is gone`;
+      } else if (sameEnd(name, path)) {
         // Relative to the folder where the process was when it opened the socket.
         const folder = probe.folderOf(pid);
-        if (folder !== null && isSame(join(folder, name))) return { pid, program };
+        if (folder !== null && isSame(join(folder, name)) === true) return { pid, program };
         // It can have gone to another folder since. For tmux that counts: its
         // sessions would be out of reach. Another program has none to lose, and
         // else it would block every start for as long as it runs.
