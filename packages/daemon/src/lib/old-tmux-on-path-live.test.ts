@@ -100,7 +100,8 @@ afterEach(() => {
   spawnSync(ours, ["kill-server"], { env, stdio: "ignore" });
   terminal?.kill("SIGKILL");
   terminal = null;
-  rmSync(root, { recursive: true, force: true });
+  // On Linux a process that is just ending can still write here.
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 function launch(cwd: string, ...command: string[]) {
