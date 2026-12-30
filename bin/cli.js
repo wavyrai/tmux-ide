@@ -29474,20 +29474,7 @@ function createDetachedSession(session, cwd, { cols = 200, lines: lines2 = 50 } 
 }
 function sessionRuns(session) {
   refuseDevelopment();
-  return onSurroundingTmux((server) => {
-    try {
-      const target2 = exactTarget((question) => readTmux(server, question), session);
-      readTmux(server, ["has-session", "-t", target2]);
-      return true;
-    } catch (error) {
-      if (!(error instanceof TmuxError)) throw error;
-      if (error.code === "SESSION_NOT_FOUND") return false;
-      if (error.code !== "TMUX_UNAVAILABLE") throw error;
-      const now = askTmux(server, ["list-sessions"]);
-      if (now.answer === "no-server") return false;
-      throw now.answer === "unknown" ? now.error : error;
-    }
-  });
+  return sessionRunsHere(session);
 }
 function attachSession(session) {
   refuseDevelopment();
@@ -29504,6 +29491,7 @@ var init_tmux_session_start = __esm({
     init_src();
     init_session_target();
     init_runtime_namespace();
+    init_tmux_here();
     init_tmux_client_execution();
     withTrueColour = (server) => ({
       ...server,
@@ -128536,6 +128524,7 @@ async function runApp(appArgs) {
     { log: (message2) => process.stderr.write(`[tmux-ide] ${message2}
 `) }
   );
+  if (ssh === void 0 && values.server === void 0) surroundingTmuxServer();
   try {
     await (await Promise.resolve().then(() => (init_canonical_daemon_bootstrap(), canonical_daemon_bootstrap_exports))).ensureCanonicalDaemon({
       entryPath: nodeCliPath,

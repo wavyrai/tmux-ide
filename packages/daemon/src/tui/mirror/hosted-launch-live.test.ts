@@ -499,6 +499,8 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
       ["start", project],
       ["attach", project],
       ["status", project],
+      ["app"],
+      ["app", "--detachable"],
     ]) {
       const run = launch(...command);
       await stops(run);

@@ -540,7 +540,8 @@ describe("a command on a tmux that is too old", () => {
 
   it("attaches with ours, unless the server is too old itself", () => {
     setUp("echo 3.7c");
-    expect(sessionRuns("a")).toBe(true);
+    // The name in the stand-in's list.
+    expect(sessionRuns("done")).toBe(true);
     attachSession("a");
     setUp("echo 3.1c");
     expect(() => attachSession("a")).toThrow(/^The tmux server that runs is version 3\.1c/u);
@@ -715,10 +716,11 @@ describe("a session of a command", () => {
 
   it("runs, doesn't, or nobody can tell", () => {
     around();
+    standIn("printf 'other\\nproj\\n'");
     expect(sessionRuns("proj")).toBe(true);
+    // Not by the start of a name.
+    expect(sessionRuns("pro")).toBe(false);
     const say = (text: string) => standIn(`echo "${text}" >&2; exit 1`);
-    say("can't find session: proj");
-    expect(sessionRuns("proj")).toBe(false);
     say("error connecting to /tmp/s (No such file or directory)");
     expect(sessionRuns("proj")).toBe(false);
     say("error connecting to /tmp/s (Permission denied)");

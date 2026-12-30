@@ -24,6 +24,7 @@ import {
   resolveOrdinaryTmuxClient,
   newSession,
   onSurroundingTmux,
+  surroundingTmuxServer,
 } from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
@@ -749,6 +750,8 @@ async function runApp(appArgs: string[]): Promise<void> {
     },
     { log: (message) => process.stderr.write(`[tmux-ide] ${message}\n`) },
   );
+  // Without a tmux the daemon doesn't start either, and says so only after 15 s.
+  if (ssh === undefined && values.server === undefined) surroundingTmuxServer();
   // The app is a thin client. Establish the one persistent daemon generation
   // only after its renderer is known-runnable, then mount against that owner.
   try {
