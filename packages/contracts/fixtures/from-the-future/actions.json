@@ -1,6 +1,42 @@
 {
-  "about": "What a client asks a daemon to do (read by `daemon`), and what the daemon answers. Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197).",
+  "about": "What a client asks a daemon to do (read by `daemon`), and what the daemon answers. Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` `values` has every value that the schema allows at a pointer today (#1197).",
   "messages": [
+    {
+      "name": "session asked for",
+      "now": {
+        "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "expectedDaemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "intent": {
+          "displayName": "One",
+          "includeLiveSessionId": true,
+          "cwd": "/usr",
+          "expectedDaemonInstanceId": "12345678-1234-4234-8234-123456789abc"
+        }
+      },
+      "readers": ["daemon"],
+      "later": [
+        {
+          "adds": "field of the request",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        },
+        {
+          "adds": "field of the request",
+          "set": {
+            "/intent/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        }
+      ]
+    },
     {
       "name": "session created",
       "now": {
@@ -8,11 +44,14 @@
         "daemonInstanceId": "12345678-1234-4234-8234-123456789abc",
         "outcome": "created",
         "liveSessionId": "live-session.0123456789abcdef0123",
-        "fleetSessionId": "session.0123456789abcdef",
+        "fleetSessionId": "session.0123456789abcdef0123",
         "workspaceName": "one",
         "displayName": "One"
       },
       "readers": ["rust", "typescript"],
+      "values": {
+        "/outcome": ["created", "adopted", "replayed"]
+      },
       "later": [
         {
           "adds": "field of the answer",
@@ -43,7 +82,7 @@
           "daemonInstanceId": "12345678-1234-4234-8234-123456789abc",
           "outcome": "created",
           "liveSessionId": "live-session.0123456789abcdef0123",
-          "fleetSessionId": "session.0123456789abcdef",
+          "fleetSessionId": "session.0123456789abcdef0123",
           "workspaceName": "one",
           "displayName": "One"
         }
@@ -92,6 +131,243 @@
           },
           "refusedBy": ["rust", "typescript"],
           "because": "the rule in ARCHITECTURE.md"
+        }
+      ]
+    },
+    {
+      "name": "session attached",
+      "now": {
+        "version": 1,
+        "server": {
+          "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+          "generation": "12345678-1234-4234-8234-123456789abc"
+        },
+        "workspaceName": "one",
+        "liveSessionId": "live-session.0123456789abcdef0123",
+        "inventory": {
+          "workspaceName": "one",
+          "workspaceId": "workspace.894d731f69bb61966f9c",
+          "sessionId": "session.7692c3ad3540bb803c02",
+          "resourceRevision": 0,
+          "semanticPaneIds": ["pane.a", "pane.b"],
+          "windows": [
+            {
+              "semanticWindowId": "window.a",
+              "active": true,
+              "semanticPaneIds": ["pane.a", "pane.b"]
+            }
+          ]
+        },
+        "selection": {
+          "semanticWindowId": null,
+          "panes": ["pane.a", "pane.b"],
+          "selectedPane": "pane.a"
+        },
+        "issue": {
+          "status": "issued",
+          "descriptor": {
+            "protocolVersion": 2,
+            "webSocketUrl": "ws://127.0.0.1:4111/v2/tmux-servers/tmux-server.0123456789abcdef0123456789abcdef/12345678-1234-4234-8234-123456789abc/pane-streams/redeem",
+            "subprotocol": "tmux-ide-pane-stream.v2",
+            "redemptionTicket": "ps2_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "daemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+            "requestId": "0a1b2c3d-1234-4234-8234-123456789abc",
+            "expiresAt": 9999999999999,
+            "panes": ["pane.a", "pane.b"],
+            "effectiveViewerMode": "interactive"
+          }
+        }
+      },
+      "readers": ["rust"],
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "field of the inventory",
+          "set": {
+            "/inventory/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "field of the selection",
+          "set": {
+            "/selection/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "field of the stream",
+          "set": {
+            "/issue/descriptor/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust"],
+          "because": "exact, also for a later daemon: it says which panes, with which rights"
+        },
+        {
+          "adds": "version",
+          "set": {
+            "/version": 2
+          },
+          "refusedBy": ["rust"],
+          "because": "the rule in ARCHITECTURE.md"
+        }
+      ]
+    },
+    {
+      "name": "rename asked for",
+      "now": {
+        "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "expectedDaemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "intent": {
+          "verb": "workspace.rename",
+          "scope": "session",
+          "workspaceName": "one",
+          "name": "my build"
+        }
+      },
+      "readers": ["daemon"],
+      "later": [
+        {
+          "adds": "field of the request",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        },
+        {
+          "adds": "field of the request",
+          "set": {
+            "/intent/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        }
+      ]
+    },
+    {
+      "name": "session renamed",
+      "now": {
+        "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "daemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "outcome": "applied",
+        "workspaceName": "one",
+        "verb": "workspace.rename",
+        "scope": "session",
+        "name": "my build"
+      },
+      "readers": ["rust", "typescript"],
+      "values": {
+        "/outcome": ["applied", "unchanged", "replayed"],
+        "/scope": ["session", "window", "pane"]
+      },
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["typescript"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "outcome",
+          "set": {
+            "/outcome": "from_the_future"
+          },
+          "refusedBy": ["typescript"],
+          "because": "what happens today, not what we want: #1245"
+        }
+      ]
+    },
+    {
+      "name": "close asked for",
+      "now": {
+        "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "expectedDaemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "intent": {
+          "verb": "workspace.session.kill",
+          "workspaceName": "one"
+        }
+      },
+      "readers": ["daemon"],
+      "later": [
+        {
+          "adds": "field of the request",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        },
+        {
+          "adds": "field of the request",
+          "set": {
+            "/intent/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["daemon"],
+          "because": "the rule in ARCHITECTURE.md: a field left out could change what is done"
+        }
+      ]
+    },
+    {
+      "name": "session closed",
+      "now": {
+        "operationId": "0a1b2c3d-1234-4234-8234-123456789abc",
+        "daemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+        "outcome": "applied",
+        "workspaceName": "one",
+        "verb": "workspace.session.kill"
+      },
+      "readers": ["rust", "typescript"],
+      "values": {
+        "/outcome": ["applied", "unchanged", "replayed"]
+      },
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "outcome",
+          "set": {
+            "/outcome": "from_the_future"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
         }
       ]
     },
@@ -190,6 +466,9 @@
         }
       },
       "readers": ["rust", "typescript"],
+      "values": {
+        "/outcome": ["created", "replayed"]
+      },
       "later": [
         {
           "adds": "field of the answer",
@@ -239,6 +518,10 @@
         }
       },
       "readers": ["rust", "typescript"],
+      "values": {
+        "/outcome": ["created", "replayed"],
+        "/resource/role": ["manager", "implementer", "reviewer", "researcher", "validator"]
+      },
       "later": [
         {
           "adds": "field of the answer",
@@ -356,6 +639,57 @@
       ]
     },
     {
+      "name": "stream opened",
+      "now": {
+        "status": "issued",
+        "descriptor": {
+          "protocolVersion": 2,
+          "webSocketUrl": "ws://127.0.0.1:4111/v2/tmux-servers/tmux-server.0123456789abcdef0123456789abcdef/12345678-1234-4234-8234-123456789abc/pane-streams/redeem",
+          "subprotocol": "tmux-ide-pane-stream.v2",
+          "redemptionTicket": "ps2_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "daemonInstanceId": "12345678-1234-4234-8234-123456789abc",
+          "requestId": "0a1b2c3d-1234-4234-8234-123456789abc",
+          "expiresAt": 9999999999999,
+          "panes": ["pane.a", "pane.b"],
+          "effectiveViewerMode": "interactive"
+        }
+      },
+      "readers": ["rust", "typescript"],
+      "values": {
+        "/descriptor/effectiveViewerMode": ["interactive", "read-only"]
+      },
+      "later": [
+        {
+          "adds": "field of the stream",
+          "set": {
+            "/descriptor/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "exact, also for a later daemon: it says which panes, with which rights"
+        },
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        },
+        {
+          "adds": "version of the stream",
+          "set": {
+            "/descriptor/protocolVersion": 3
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the rule in ARCHITECTURE.md"
+        }
+      ]
+    },
+    {
       "name": "stream refused",
       "now": {
         "status": "error",
@@ -382,6 +716,56 @@
             }
           },
           "refusedBy": ["rust", "typescript"],
+          "because": "what happens today, not what we want: #1245"
+        }
+      ]
+    },
+    {
+      "name": "file uploaded",
+      "now": {
+        "status": "ok",
+        "upload": {
+          "id": "8fa8c4fa142e31a6b64ed2c55448baa1d526137f68ae4a5aab8ee243a2d9d92e",
+          "path": "/home/one/.tmux-ide/uploads/8fa8c4fa142e31a6b64ed2c55448baa1d526137f68ae4a5aab8ee243a2d9d92e.txt",
+          "bytes": 19,
+          "type": "application/octet-stream"
+        }
+      },
+      "readers": ["rust"],
+      "values": {
+        "/upload/type": [
+          "image/png",
+          "image/jpeg",
+          "image/gif",
+          "image/webp",
+          "application/octet-stream"
+        ]
+      },
+      "later": [
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the upload",
+          "set": {
+            "/upload/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "type",
+          "set": {
+            "/upload/type": "from_the_future"
+          },
+          "refusedBy": ["rust"],
           "because": "what happens today, not what we want: #1245"
         }
       ]

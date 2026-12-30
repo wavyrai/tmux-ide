@@ -97,7 +97,7 @@ fn receipt_nullable_fields_are_required_and_agent_details_are_exact() {
 /// exists (#1245).
 #[test]
 fn the_app_and_a_later_daemon_agree_on_a_new_pane() {
-    use crate::from_the_future::{check_reader, message};
+    use crate::from_the_future::{check_reader, message, with_values};
     let agent = NewPane::Agent {
         name: "Agent 1".into(),
         harness: AgentHarness::Codex,
@@ -123,5 +123,9 @@ fn the_app_and_a_later_daemon_agree_on_a_new_pane() {
             assert_eq!(made, message("actions", &created));
             Some(made)
         });
+        for answer in with_values(("actions", &created), "/outcome") {
+            let made = parse(answer.to_string().as_bytes(), op, generation, &c).unwrap();
+            assert_eq!(serde_json::to_value(made).unwrap(), answer);
+        }
     }
 }

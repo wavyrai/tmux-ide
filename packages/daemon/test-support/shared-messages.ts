@@ -10,6 +10,8 @@ export interface SharedMessage {
   readonly name: string;
   readonly now: Record<string, unknown>;
   readonly readers: readonly string[];
+  /** By JSON pointer, every value that its schema allows there today. */
+  readonly values?: Record<string, readonly string[]>;
   readonly later: readonly {
     readonly adds: string;
     /** JSON pointers and the values a later version puts there. */
@@ -22,6 +24,14 @@ interface SharedMessages {
   readonly examples?: readonly { readonly frame: unknown }[];
   readonly messages: readonly SharedMessage[];
   readonly streamRefusalCodes?: readonly string[];
+}
+
+/** What to do when a message is no longer as its example, for the failure itself. */
+export function changeExample(file: string): string {
+  return (
+    `the example no longer fits: change packages/contracts/fixtures/from-the-future/${file}.json, ` +
+    "then run the Rust tests (cargo test -p herdr-client in apps/tmux-gpui/upstream)"
+  );
 }
 
 export function sharedMessages(file: string): SharedMessages {

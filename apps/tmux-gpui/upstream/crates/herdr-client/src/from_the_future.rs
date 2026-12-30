@@ -67,6 +67,27 @@ pub(crate) fn with_extra_fields(value: &Value) -> Value {
 pub(crate) fn message(file: &str, name: &str) -> Value {
     shared(file, name)["now"].clone()
 }
+/// The message once with each value that its schema allows at `pointer` today.
+/// The daemon's tests keep that list complete (`values`).
+pub(crate) fn with_values((file, name): (&str, &str), pointer: &str) -> Vec<Value> {
+    let message = shared(file, name);
+    let values = message["values"][pointer].as_array().unwrap();
+    assert!(!values.is_empty());
+    (values.iter())
+        .map(|value| {
+            let mut frame = message["now"].clone();
+            *frame.pointer_mut(pointer).unwrap() = value.clone();
+            frame
+        })
+        .collect()
+}
+/// `message` with the ids of a test's own daemon in place of the example's.
+pub(crate) fn with_ids(message: &Value, ids: &[(&str, &str)]) -> Value {
+    let text = (ids.iter()).fold(message.to_string(), |text, (from, to)| {
+        text.replace(from, to)
+    });
+    serde_json::from_str(&text).unwrap()
+}
 fn shared(file: &str, name: &str) -> Value {
     let file = contracts(&format!("fixtures/from-the-future/{file}.json"));
     (file["messages"].as_array().unwrap().iter())

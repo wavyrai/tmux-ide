@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import {
@@ -11,17 +14,24 @@ import {
   TmuxServerSessionsResourceSchemaZ,
   TmuxServerSessionsResourceV2SchemaZ,
   TmuxServerSessionsResourceV3SchemaZ,
+  UploadResponseSchemaZ,
+  WorkspaceMultiplexerMutationRequestSchemaZ,
   WorkspacePaneCreateMutationRequestSchemaZ,
   WorkspacePaneCreateMutationResultSchemaZ,
+  WorkspaceRenameResultSchemaZ,
   WorkspaceSessionCreateResultSchemaZ,
+  WorkspaceSessionKillResultSchemaZ,
   isDaemonWireProtocolCompatible,
   type DaemonInstanceIdentity,
   type SavedMachineRegistry,
   type TmuxServerScope,
+  type WorkspaceMultiplexerIntent,
   type WorkspacePaneCreateArguments,
+  type WorkspaceSessionCreateArguments,
 } from "@tmux-ide/contracts";
 import { createTmuxServerClient, listTmuxServers } from "@tmux-ide/daemon-client";
 import {
+  changeExample,
   readingProblems,
   sharedExamples,
   sharedMessage,
@@ -29,9 +39,12 @@ import {
   type SharedMessage,
 } from "../../test-support/shared-messages.ts";
 import { probeSshDaemonIdentity } from "../lib/ssh-daemon-transport.ts";
+import { createNativeTmuxSessionCreator } from "../lib/tmux-server-session-create.ts";
+import { ActionError } from "./actions/errors.ts";
 import { mountSavedMachineRoute } from "./resources/saved-machine-route.ts";
 import { createApp } from "./server.ts";
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
+import { mountUploadRoute } from "./upload-route.ts";
 
 /**
  * The daemon sends the messages of today in the shared examples, and the
@@ -47,37 +60,82 @@ const FILES = ["identity", "capabilities", "sessions", "saved-machines", "action
 const daemon = sharedMessage("identity", "identity in an answer").now as DaemonInstanceIdentity;
 const scope = sharedMessage("sessions", "version 1").now.server as TmuxServerScope;
 const owner = { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" };
+const action = (name: string) => sharedMessage("actions", name).now;
 
-/** Paths of the fields the schema has and the message lacks. */
-function missing(schema: unknown, value: unknown, path = ""): string[] {
-  const { def } = (schema as { _zod: { def: Record<string, unknown> } })._zod;
-  if (value === null) return [];
-  switch (def.type) {
-    case "optional":
-    case "nullable":
-    case "default":
-      return missing(def.innerType, value, path);
-    case "array":
-      return (value as unknown[]).flatMap((item, at) =>
-        missing(def.element, item, `${path}/${at}`),
-      );
-    case "union": {
+/** `value` is what the example says; if not, the failure says what to do. */
+const same = (file: string, value: unknown, example: unknown) =>
+  expect(value, changeExample(file)).toEqual(example);
+
+/** Asks the routes of a server whose owner is `parts` for `path`, as the app does. */
+async function askServer(parts: Record<string, unknown>, path: string, body: unknown) {
+  const routes = new Hono();
+  mountTmuxServerRoutes(routes, {
+    ownerToken: OWNER,
+    owners: { withOwner: (_scope: unknown, act: (value: unknown) => unknown) => act(parts) },
+  } as unknown as Parameters<typeof mountTmuxServerRoutes>[1]);
+  const { issue } = body as { issue?: { requestId: string } };
+  return routes.request(`/api/v1/tmux-servers/${scope.serverId}/${scope.generation}/${path}`, {
+    method: "POST",
+    headers: {
+      ...owner,
+      Origin: "tmux-ide://app",
+      "X-Tmux-Ide-Expected-Daemon-Instance-Id": scope.generation,
+      "X-Tmux-Ide-Host-Client-Id": "test",
+      ...(issue ? { "X-Tmux-Ide-Request-Id": issue.requestId } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+}
+/** What really makes a session, on a tmux that says yes to everything. */
+const sessionCreator = () =>
+  createNativeTmuxSessionCreator({
+    generation: scope.generation,
+    registry: { list: () => [], add: () => {} } as unknown as Parameters<
+      typeof createNativeTmuxSessionCreator
+    >[0]["registry"],
+    run: ([command]) => (command === "new-session" ? "42\t$1\t1700000000" : ""),
+    assertOpen: () => {},
+  });
+/** The example, with the names that come from the folder and from tmux. */
+const createdHere = () => ({
+  ...action("session created"),
+  liveSessionId: expect.stringMatching(/^live-session\.[0-9a-f]{20}$/),
+  fleetSessionId: expect.stringMatching(/^session\.[0-9a-f]{20}$/),
+  workspaceName: expect.stringMatching(/^one-[0-9a-f]{20}$/),
+});
+
+/**
+ * What the schema has beside the message: the paths of fields that the message
+ * lacks, and by path every list of values that the schema allows there.
+ */
+function beside(schema: unknown, message: unknown) {
+  const missing: string[] = [];
+  const values: Record<string, readonly string[]> = {};
+  const visit = (at: unknown, value: unknown, path: string): void => {
+    const { def } = (at as { _zod: { def: Record<string, unknown> } })._zod;
+    if (def.type === "enum") values[path] = Object.values(def.entries as Record<string, string>);
+    if (def.type === "optional" || def.type === "nullable" || def.type === "default")
+      visit(def.innerType, value, path);
+    if (value === null) return;
+    if (def.type === "array")
+      (value as unknown[]).forEach((item, index) => visit(def.element, item, `${path}/${index}`));
+    if (def.type === "union") {
       const options = def.options as { safeParse(value: unknown): { success: boolean } }[];
-      return missing(
+      visit(
         options.find((option) => option.safeParse(value).success),
         value,
         path,
       );
     }
-    case "object":
-      return Object.entries(def.shape as Record<string, unknown>).flatMap(([key, field]) =>
-        key in (value as object)
-          ? missing(field, (value as Record<string, unknown>)[key], `${path}/${key}`)
-          : [`${path}/${key}`],
-      );
-    default:
-      return [];
-  }
+    if (def.type === "object")
+      for (const [key, field] of Object.entries(def.shape as Record<string, unknown>)) {
+        if (key in (value as object))
+          visit(field, (value as Record<string, unknown>)[key], `${path}/${key}`);
+        else missing.push(`${path}/${key}`);
+      }
+  };
+  visit(schema, message, "");
+  return { missing, values };
 }
 
 describe("the shared examples", () => {
@@ -115,16 +173,17 @@ describe("the daemon sends the example of today", () => {
 
   it("for who it is", async () => {
     const probe = sharedMessage("identity", "identity probe").now;
-    expect(await (await app.request("/identity")).json()).toEqual({ ...probe, pid: process.pid });
+    const sent = await (await app.request("/identity")).json();
+    same("identity", sent, { ...probe, pid: process.pid });
   });
 
   it("for what it offers", async () => {
     const none = sharedMessage("capabilities", "no offer asked for").now;
     const all = sharedMessage("capabilities", "every offer");
     const daemonNow = { ...daemon, protocolVersion: 4 };
-    expect(await capabilities("")).toEqual({ ...none, daemon: daemonNow });
+    same("capabilities", await capabilities(""), { ...none, daemon: daemonNow });
     const query = all.readers.map((offer) => `${offer}=1`).join("&");
-    expect(await capabilities(`?${query}`)).toEqual({ ...all.now, daemon: daemonNow });
+    same("capabilities", await capabilities(`?${query}`), { ...all.now, daemon: daemonNow });
   });
 
   it("for the saved machines", async () => {
@@ -136,29 +195,141 @@ describe("the daemon sends the example of today", () => {
       read: () => now.registry as SavedMachineRegistry,
     });
     const response = await routes.request("/api/resources/saved-machines", { headers: owner });
-    expect(await response.json()).toEqual(now);
-    expect(SavedMachineRegistrySchema.parse(now.registry)).toEqual(now.registry);
-    expect(missing(SavedMachineRegistrySchema, now.registry)).toEqual([]);
+    same("saved-machines", await response.json(), now);
+    const { data } = SavedMachineRegistrySchema.safeParse(now.registry);
+    same("saved-machines", data, now.registry);
+    same("saved-machines", beside(SavedMachineRegistrySchema, now.registry).missing, []);
   });
 
-  it("for an opened session", async () => {
-    const { now } = sharedMessage("actions", "session opened");
-    const routes = new Hono();
-    const openSession = async (liveSessionId: string) => ({ workspaceName: "one", liveSessionId });
-    mountTmuxServerRoutes(routes, {
-      ownerToken: OWNER,
-      owners: {
-        withOwner: (_scope: unknown, act: (value: unknown) => unknown) => act({ openSession }),
-      },
-    } as unknown as Parameters<typeof mountTmuxServerRoutes>[1]);
-    const response = await routes.request(
-      `/api/v1/tmux-servers/${scope.serverId}/${scope.generation}/sessions/${now.liveSessionId}/open`,
-      { method: "POST", headers: owner, body: "{}" },
+  it("for a new session, which this route sends without checking it", async () => {
+    const response = await askServer(
+      sessionCreator(),
+      "sessions/create",
+      action("session asked for"),
     );
-    expect(await response.json()).toEqual(now);
+    same("actions", await response.json(), createdHere());
   });
 
-  /** These routes send what the schema lets through, so the schema stands for them. */
+  it("for a new session of a daemon without a server, and for a refusal", async () => {
+    const { operationId, intent } = action("session asked for");
+    const create = async (createSession: () => Promise<unknown>) => {
+      const daemonWithout = createApp({
+        remoteAccess: { ownerToken: OWNER },
+        daemonIdentity: daemon,
+        fleetLifecycleBackend: { createSession } as unknown as NonNullable<
+          Parameters<typeof createApp>[0]
+        >["fleetLifecycleBackend"],
+      });
+      const response = await daemonWithout.request("/api/v2/action/workspace.session.create", {
+        method: "POST",
+        headers: {
+          ...owner,
+          "X-Tmux-Ide-Operation-Id": operationId as string,
+          "X-Tmux-Ide-Host-Client-Id": "test",
+        },
+        body: JSON.stringify(intent),
+      });
+      return response.json();
+    };
+    const made = await create(() =>
+      sessionCreator().createSession(
+        operationId as string,
+        intent as WorkspaceSessionCreateArguments,
+      ),
+    );
+    const first = action("session created by a daemon without a server");
+    same("actions", made, { ...first, result: createdHere() });
+    same("actions", first.result, action("session created"));
+
+    const refused = action("action refused");
+    const error = refused.error as ConstructorParameters<typeof ActionError>[0];
+    same("actions", await create(() => Promise.reject(new ActionError(error))), refused);
+  });
+
+  it("for an opened session, alone and with its stream", async () => {
+    const opened = action("session opened");
+    const attached = action("session attached");
+    const issue = action("stream asked for");
+    const { descriptor } = action("stream opened");
+    const live = opened.liveSessionId as string;
+    const pane = (semanticPaneId: string, active: boolean) => ({
+      windowId: "@1",
+      runtimePaneId: `%${semanticPaneId}`,
+      windowPaneCount: 2,
+      semanticPaneId,
+      windowStamp: "window.a",
+      index: 0,
+      title: "Shell",
+      currentCommand: "zsh",
+      active,
+      role: null,
+      name: null,
+      type: null,
+      missionStamp: null,
+    });
+    const workspace = { name: "one", sessionName: "one", projectDir: "/usr" };
+    const parts = {
+      openSession: async (liveSessionId: string) => ({ workspaceName: "one", liveSessionId }),
+      workspaceRegistry: { get: () => workspace },
+      terminalInventoryRuntime: {
+        discoverTerminalRuntimeSession: async () => ({
+          workspaceName: "one",
+          name: "one",
+          runtimeSessionId: "$1",
+          catalogIssue: null,
+          dir: "/usr",
+          panes: [pane("pane.a", true), pane("pane.b", false)],
+        }),
+      },
+      paneStreamRuntime: { coordinator: { issue: async () => descriptor } },
+    };
+    same("actions", await (await askServer(parts, `sessions/${live}/open`, {})).json(), opened);
+    const asked = { version: 1, preferredPane: null, maxPanes: 24, issue };
+    const answer = await (await askServer(parts, `sessions/${live}/attach`, asked)).json();
+    same("actions", answer, attached);
+    same("actions", attached.issue, action("stream opened"));
+  });
+
+  it.each([
+    ["rename asked for", "session renamed"],
+    ["close asked for", "session closed"],
+  ])("for %s", async (asked, done) => {
+    const parts = { multiplexerBackend: { mutate: async () => action(done) } };
+    const response = await askServer(parts, "mutations", action(asked));
+    same("actions", await response.json(), action(done));
+  });
+
+  it.each(["terminal", "agent"])("for a new %s", async (kind) => {
+    const parts = { createSessionPane: async () => action(`${kind} created`) };
+    const path = `panes/create?liveSessionId=${action("session opened").liveSessionId as string}`;
+    const response = await askServer(parts, path, action(`${kind} asked for`));
+    same("actions", await response.json(), action(`${kind} created`));
+  });
+
+  it("for an uploaded file", async () => {
+    const now = action("file uploaded") as { upload: { path: string } };
+    const dir = mkdtempSync(join(tmpdir(), "tmux-ide-example-upload-"));
+    try {
+      const routes = new Hono();
+      mountUploadRoute(routes, { ownerToken: OWNER, dir });
+      const response = await routes.request("/api/v2/uploads", {
+        method: "POST",
+        headers: { ...owner, "X-Tmux-Ide-Upload-Extension": "txt" },
+        // The Rust test holds the example to the same bytes.
+        body: "hello from the mac\n",
+      });
+      const path = join(dir, now.upload.path.split("/").pop()!);
+      same("actions", await response.json(), { ...now, upload: { ...now.upload, path } });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * The tests above compare what the routes really send. They can't show a
+   * field or a value that is optional and wasn't sent, so the schema is held to
+   * the example here: every field it has, and every value it lets through.
+   */
   it.each([
     // The proof is sent only to a client that asks for it.
     ["identity", "identity probe", DaemonIdentitySchema, ["/tmuxServerProof"]],
@@ -169,15 +340,19 @@ describe("the daemon sends the example of today", () => {
     ["actions", "session created", WorkspaceSessionCreateResultSchemaZ, []],
     ["actions", "terminal created", WorkspacePaneCreateMutationResultSchemaZ, []],
     ["actions", "agent created", WorkspacePaneCreateMutationResultSchemaZ, []],
+    ["actions", "session renamed", WorkspaceRenameResultSchemaZ, []],
+    ["actions", "session closed", WorkspaceSessionKillResultSchemaZ, []],
+    ["actions", "stream opened", PaneStreamIssueResultSchemaZ, []],
     ["actions", "stream refused", PaneStreamIssueResultSchemaZ, []],
-  ] as const)("%s: %s has exactly the fields of today", (file, name, schema, unsent) => {
-    const { now } = sharedMessage(file, name);
-    expect(schema.parse(now)).toEqual(now);
-    expect(missing(schema, now)).toEqual(unsent);
+    ["actions", "file uploaded", UploadResponseSchemaZ, []],
+  ] as const)("%s: %s has exactly the fields and values of today", (file, name, schema, unsent) => {
+    const { now, values } = sharedMessage(file, name);
+    same(file, schema.safeParse(now).data, now);
+    same(file, beside(schema, now), { missing: unsent, values: values ?? {} });
   });
 
   it("for every reason to refuse a stream", () => {
-    expect(sharedMessages("actions").streamRefusalCodes).toEqual([...TERMINAL_ISSUE_ERROR_CODES]);
+    same("actions", [...TERMINAL_ISSUE_ERROR_CODES], sharedMessages("actions").streamRefusalCodes);
   });
 });
 
@@ -206,9 +381,13 @@ describe("TypeScript reads a later version's message as the example says", () =>
       const identity = DaemonIdentitySchema.safeParse(frame).data;
       return identity && isDaemonWireProtocolCompatible(identity.protocolVersion) ? identity : null;
     };
-    expect(await problems(["identity", "identity probe"], "typescript", read)).toEqual([]);
+    same("identity", await problems(["identity", "identity probe"], "typescript", read), []);
     const answer = parsed(DaemonInstanceIdentitySchemaZ);
-    expect(await problems(["identity", "identity in an answer"], "typescript", answer)).toEqual([]);
+    same(
+      "identity",
+      await problems(["identity", "identity in an answer"], "typescript", answer),
+      [],
+    );
   });
 
   it("the capabilities answer of a machine over SSH", async () => {
@@ -224,12 +403,16 @@ describe("TypeScript reads a later version's message as the example says", () =>
         (await probeSshDaemonIdentity("http://127.0.0.1:1", expected, signal, answers)) || null
       );
     };
-    expect(await problems(["capabilities", "no offer asked for"], "typescript", probe)).toEqual([]);
+    same(
+      "capabilities",
+      await problems(["capabilities", "no offer asked for"], "typescript", probe),
+      [],
+    );
   });
 
   it("the sessions", async () => {
     const read = (frame: unknown) => taken(client(frame).sessions());
-    expect(await problems(["sessions", "version 1"], "typescript", read)).toEqual([]);
+    same("sessions", await problems(["sessions", "version 1"], "typescript", read), []);
   });
 
   it("the servers, where one unknown state costs no other server and has no address", async () => {
@@ -246,44 +429,50 @@ describe("TypeScript reads a later version's message as the example says", () =>
     const read = ({ registry }: Record<string, unknown>) =>
       parsed(SavedMachineRegistryReadSchema)(registry);
     const message = ["saved-machines", "the daemon's answer"] as const;
-    expect(await problems(message, "typescript", read)).toEqual([]);
+    same("saved-machines", await problems(message, "typescript", read), []);
   });
 
   it("the answers to actions", async () => {
-    const request = (name: string) => sharedMessage("actions", name).now;
-    const created = request("session created");
+    const created = action("session created");
     const operationId = created.operationId as string;
     const live = created.liveSessionId as string;
     const pane = (name: string) => (frame: unknown) =>
       taken(
         client(frame).createPane(
           operationId,
-          request(name).intent as WorkspacePaneCreateArguments,
+          action(name).intent as WorkspacePaneCreateArguments,
           live,
         ),
       );
+    const change = (name: string) => (frame: unknown) =>
+      taken(client(frame).mutate(operationId, action(name).intent as WorkspaceMultiplexerIntent));
+    const stream = (frame: unknown) => {
+      const asked = PaneStreamIssueMutationRequestSchemaZ.parse(action("stream asked for"));
+      return taken(client(frame).issuePaneStream(asked.requestId, asked.stream));
+    };
     const readers: Record<string, (frame: unknown) => Promise<unknown>> = {
       "session created": (frame) =>
         taken(client(frame).createSession(operationId, { displayName: "One" })),
       "session opened": (frame) => taken(client(frame).openSession(live)),
       "terminal created": pane("terminal asked for"),
       "agent created": pane("agent asked for"),
-      "stream refused": (frame) => {
-        const { requestId, stream } = PaneStreamIssueMutationRequestSchemaZ.parse(
-          request("stream asked for"),
-        );
-        return client(frame)
-          .issuePaneStream(requestId, stream)
-          .then((result) => result.status === "error" && { retryable: result.error.retryable })
-          .catch(() => null);
+      "session renamed": change("rename asked for"),
+      "session closed": change("close asked for"),
+      "stream opened": stream,
+      // What to do next is read as today; the code has become a general one.
+      "stream refused": async (frame) => {
+        const result = (await stream(frame)) as { error: { retryable: boolean } } | null;
+        return result && { retryable: result.error.retryable };
       },
     };
     const read = sharedMessages("actions").messages.filter(({ readers: all }: SharedMessage) =>
       all.includes("typescript"),
     );
     expect(read.map(({ name }) => name).sort()).toEqual(Object.keys(readers).sort());
-    for (const { name } of read)
-      expect(await problems(["actions", name], "typescript", readers[name]!), name).toEqual([]);
+    for (const { name } of read) {
+      const found = await problems(["actions", name], "typescript", readers[name]!);
+      expect(found, `${name}: ${changeExample("actions")}`).toEqual([]);
+    }
   });
 });
 
@@ -291,11 +480,30 @@ describe("the daemon takes what the app asks", () => {
   it.each([
     ["terminal asked for", WorkspacePaneCreateMutationRequestSchemaZ],
     ["agent asked for", WorkspacePaneCreateMutationRequestSchemaZ],
+    ["rename asked for", WorkspaceMultiplexerMutationRequestSchemaZ],
+    ["close asked for", WorkspaceMultiplexerMutationRequestSchemaZ],
     ["stream asked for", PaneStreamIssueMutationRequestSchemaZ],
   ] as const)("%s, and refuses a field it does not know", async (name, schema) => {
     const message = sharedMessage("actions", name);
     const read = (frame: unknown) => schema.safeParse(frame).data ?? null;
-    expect(read(message.now)).toEqual(message.now);
-    expect(await readingProblems(message, "daemon", read)).toEqual([]);
+    same("actions", read(message.now), message.now);
+    same("actions", await readingProblems(message, "daemon", read), []);
+  });
+
+  it("session asked for, and refuses a field it does not know", async () => {
+    const message = sharedMessage("actions", "session asked for");
+    const read = async (frame: unknown) => {
+      let asked: unknown = null;
+      const createSession = async (operationId: string, intent: unknown) => {
+        asked = { operationId, intent };
+        return action("session created");
+      };
+      const response = await askServer({ createSession }, "sessions/create", frame);
+      expect(response.status).toBe(asked ? 200 : 400);
+      return asked;
+    };
+    const { operationId, intent } = message.now;
+    same("actions", await read(message.now), { operationId, intent });
+    same("actions", await readingProblems(message, "daemon", read), []);
   });
 });

@@ -732,3 +732,42 @@ fn the_app_and_a_later_daemon_agree_on_a_stream() {
         assert!(!matches!(known, IssueCode::Later(_)), "{code}");
     }
 }
+/// #1197: an opened stream, from the example the daemon's own tests read too.
+/// Exact, also for a later daemon: it says which panes, with which rights.
+#[test]
+fn an_opened_stream_is_read_as_the_example_says() {
+    use crate::from_the_future::{check_reader, message, with_values};
+    let opened = ("actions", "stream opened");
+    let now = message(opened.0, opened.1);
+    let descriptor = &now["descriptor"];
+    let text = |field: &str| descriptor[field].as_str().unwrap().to_owned();
+    let mut scope = scope();
+    scope.generation = text("daemonInstanceId");
+    let origin = url::Url::parse("http://127.0.0.1:4111/").unwrap();
+    let read = |answer: &serde_json::Value| {
+        let mut selection = selection();
+        selection.visible_panes = vec!["pane.a".into(), "pane.b".into()];
+        let mode = &answer["descriptor"]["effectiveViewerMode"];
+        selection.mode = serde_json::from_value(mode.clone()).unwrap();
+        let bytes = answer.to_string();
+        let request = text("requestId");
+        let made = parse(bytes.as_bytes(), &selection, &scope, &request, &origin).ok()?;
+        // Every field of today is read.
+        Some(serde_json::json!({
+            "protocolVersion": made.protocol_version,
+            "webSocketUrl": made.web_socket_url,
+            "subprotocol": made.subprotocol,
+            "redemptionTicket": made.redemption_ticket,
+            "daemonInstanceId": made.daemon_instance_id,
+            "requestId": made.request_id,
+            "expiresAt": made.expires_at,
+            "panes": made.panes,
+            "effectiveViewerMode": mode,
+        }))
+    };
+    assert_eq!(read(&now).as_ref(), Some(descriptor));
+    check_reader(opened, "rust", read);
+    for answer in with_values(opened, "/descriptor/effectiveViewerMode") {
+        assert_eq!(read(&answer).as_ref(), Some(&answer["descriptor"]));
+    }
+}
