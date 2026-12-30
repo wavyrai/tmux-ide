@@ -32,7 +32,7 @@ const FOLDERS = [
   "server", // WebSocket routes. They open terminals and chats for a client.
   "widgets", // Panels in a pane. The interface opens them.
   "tui", // The terminal interface and the status line, on top of the core.
-  "ui", // Shared parts for screens. It takes from tui; nothing here needs it.
+  "ui", // Tests of the shared screen parts. They take from tui; nothing here needs them.
   ROOT_FOLDER, // Mostly the commands, which start all of the above. Also types.ts and canonical.ts.
   "control", // The local socket for agents. It runs commands and reads the fleet.
   "tmux-upgrade", // One command that uses other commands, such as restore.

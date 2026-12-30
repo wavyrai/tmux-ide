@@ -47051,7 +47051,6 @@ var init_tmux_server_session_open = __esm({
 });
 
 // packages/daemon/src/lib/workspace-state.ts
-import { createHash as createHash21 } from "node:crypto";
 import { isAbsolute as isAbsolute20, relative as relative9, resolve as resolve23, sep as sep11 } from "node:path";
 function requireProjectRoot(projectRoot) {
   const root = cleanRequiredText(projectRoot, 4096);
@@ -47082,7 +47081,6 @@ function cleanRequiredText(value, max) {
 var init_workspace_state2 = __esm({
   "packages/daemon/src/lib/workspace-state.ts"() {
     "use strict";
-    init_src2();
   }
 });
 
@@ -47642,7 +47640,7 @@ var init_tmux_server_owners = __esm({
 // packages/daemon/src/lib/tmux-server-registration.ts
 import { execFile as execFile10 } from "node:child_process";
 import { promisify as promisify3 } from "node:util";
-import { createHash as createHash22, randomUUID as randomUUID28 } from "node:crypto";
+import { createHash as createHash21, randomUUID as randomUUID28 } from "node:crypto";
 import {
   mkdirSync as mkdirSync25,
   readFileSync as readFileSync30,
@@ -47787,7 +47785,7 @@ function createDiagnosedTmuxServerProbe(executable) {
       tmuxServerProcesses.remember(nativeServerIdentity);
       return {
         nativeServerIdentity,
-        fingerprint: createHash22("sha256").update(JSON.stringify([socket.path, match[2], match[3]])).digest("hex"),
+        fingerprint: createHash21("sha256").update(JSON.stringify([socket.path, match[2], match[3]])).digest("hex"),
         authority: { executablePath, socketSelector: { kind: "path", path: socket.path } },
         valid: () => {
           try {
@@ -47865,7 +47863,7 @@ var init_daemon_tmux_server = __esm({
 
 // packages/daemon/src/lib/project-start.ts
 import { spawn as spawn7 } from "node:child_process";
-import { createHash as createHash23 } from "node:crypto";
+import { createHash as createHash22 } from "node:crypto";
 import { closeSync as closeSync11, fstatSync as fstatSync9, mkdirSync as mkdirSync26, openSync as openSync11, readSync as readSync5 } from "node:fs";
 import { join as join42 } from "node:path";
 function acceptProjectStarts() {
@@ -47920,7 +47918,7 @@ function signalGroup(pid, signal) {
   }
 }
 function openOutput(sessionName) {
-  const id2 = createHash23("sha256").update(sessionName).digest("hex").slice(0, 8);
+  const id2 = createHash22("sha256").update(sessionName).digest("hex").slice(0, 8);
   const name = `${encodeURIComponent(sessionName).slice(0, 80)}-${id2}.log`;
   try {
     const directory2 = runtimeOwnedPath(join42(resolveRuntimeNamespace().registryDir, "project-logs"));
@@ -68988,7 +68986,7 @@ var init_causal_cell_ledger = __esm({
 });
 
 // packages/daemon/src/terminal/graphics/kitty-graphics.ts
-import { createHash as createHash24 } from "node:crypto";
+import { createHash as createHash23 } from "node:crypto";
 import { deflateSync, inflateSync } from "node:zlib";
 function parseKittyCommand(body) {
   if (!body.startsWith("G")) return null;
@@ -69447,7 +69445,7 @@ var init_kitty_graphics = __esm({
           }
         } else return null;
         if (width < 1 || height < 1 || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE) return null;
-        const digest3 = createHash24("sha256").update(data).digest("hex").slice(0, 32);
+        const digest3 = createHash23("sha256").update(data).digest("hex").slice(0, 32);
         return { imageId, format, width, height, data, digest: digest3 };
       }
       /**
@@ -69497,7 +69495,7 @@ var init_kitty_graphics = __esm({
           ...image,
           format,
           data,
-          digest: createHash24("sha256").update(data).digest("hex").slice(0, 32)
+          digest: createHash23("sha256").update(data).digest("hex").slice(0, 32)
         });
         this.#bytes += data.byteLength;
         this.#used.set(imageId, this.#budget.nextTick());
@@ -77482,7 +77480,7 @@ var init_transport_binding = __esm({
 });
 
 // packages/daemon/src/terminal/attachments/admission-util.ts
-import { createHash as createHash25, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { createHash as createHash24, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 function canonicalOriginOrNull(value) {
   if (typeof value !== "string" || value.length < 4 || value.length > 2048 || value === "null" || value === "*" || /[\0\r\n\t ]/u.test(value)) {
     return null;
@@ -77530,7 +77528,7 @@ function safeCloseSocket(socket, code2, reason3) {
   }
 }
 function digestSecret(secret) {
-  return createHash25("sha256").update(secret, "utf8").digest();
+  return createHash24("sha256").update(secret, "utf8").digest();
 }
 function digestsEqual(left, right) {
   return left.byteLength === right.byteLength && timingSafeEqual2(left, right);
@@ -78486,7 +78484,7 @@ var init_tmux_view_executor = __esm({
 });
 
 // packages/daemon/src/terminal/attachments/lease-manager.ts
-import { createHash as createHash26, randomBytes as randomBytes7, randomUUID as randomUUID34, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { createHash as createHash25, randomBytes as randomBytes7, randomUUID as randomUUID34, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { z as z124 } from "zod";
 function positiveDuration(value, fallback, label4) {
   const resolved2 = value ?? fallback;
@@ -78496,7 +78494,7 @@ function positiveDuration(value, fallback, label4) {
   return resolved2;
 }
 function hashTicket(ticket) {
-  return createHash26("sha256").update(ticket, "utf8").digest();
+  return createHash25("sha256").update(ticket, "utf8").digest();
 }
 function constantTimeDigestMatch(left, right) {
   return left.byteLength === right.byteLength && timingSafeEqual3(left, right);
@@ -83330,7 +83328,7 @@ var init_agent_status_probe = __esm({
 });
 
 // packages/daemon/src/terminal/pane-stream/lease-manager.ts
-import { createHash as createHash27, randomBytes as randomBytes8, randomUUID as randomUUID36, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
+import { createHash as createHash26, randomBytes as randomBytes8, randomUUID as randomUUID36, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
 import { z as z127 } from "zod";
 function positiveDuration2(value, fallback, label4) {
   const resolved2 = value ?? fallback;
@@ -83340,7 +83338,7 @@ function positiveDuration2(value, fallback, label4) {
   return resolved2;
 }
 function hashTicket2(ticket) {
-  return createHash27("sha256").update(ticket, "utf8").digest();
+  return createHash26("sha256").update(ticket, "utf8").digest();
 }
 function digestsMatch(left, right) {
   return left.byteLength === right.byteLength && timingSafeEqual4(left, right);
@@ -88894,14 +88892,14 @@ var init_tmux_interaction_observation_handler = __esm({
 
 // packages/daemon/src/lib/tmux-server-owner.ts
 import { execFileSync as execFileSync19 } from "node:child_process";
-import { createHash as createHash28, randomUUID as randomUUID40 } from "node:crypto";
+import { createHash as createHash27, randomUUID as randomUUID40 } from "node:crypto";
 import { mkdirSync as mkdirSync27 } from "node:fs";
 import { z as z129 } from "zod";
 function discoveredWorkspaceName(registry, sessionName) {
   if (WorkspaceIdSchemaZ.safeParse(sessionName).success && !registry.has(sessionName))
     return sessionName;
   for (let suffix = 0; suffix <= registry.list().length; suffix += 1) {
-    const digest3 = createHash28("sha256").update(`tmux-ide.discovered-workspace.v1\0${sessionName}\0${suffix}`).digest("hex");
+    const digest3 = createHash27("sha256").update(`tmux-ide.discovered-workspace.v1\0${sessionName}\0${suffix}`).digest("hex");
     const name = `session-${digest3}`;
     if (!registry.has(name)) return name;
   }
@@ -89876,7 +89874,7 @@ var init_browser_origin_policy = __esm({
 });
 
 // packages/daemon/src/command-center/device-access.ts
-import { createHash as createHash29 } from "node:crypto";
+import { createHash as createHash28 } from "node:crypto";
 function deviceMayUseClientId(grant, hostClientId) {
   return hostClientId === void 0 || hostClientId === null || hostClientId.startsWith(`device:${grant.deviceId}:`);
 }
@@ -93757,7 +93755,7 @@ var init_tmux_servers = __esm({
 });
 
 // packages/daemon/src/command-center/fleet-push.ts
-import { createHash as createHash30 } from "node:crypto";
+import { createHash as createHash29 } from "node:crypto";
 function negotiatePush(requested, socket) {
   if (requested === null || socket.mode !== "semantic" || !socket.ownerAuthorized) return [];
   const asked = new Set(requested.split(",").map((token2) => token2.trim()));
@@ -93767,7 +93765,7 @@ function negotiatePush(requested, socket) {
   );
 }
 function faviconDigest(favicon) {
-  return createHash30("sha256").update(`${favicon.mime}\0${favicon.data}`).digest("hex").slice(0, 16);
+  return createHash29("sha256").update(`${favicon.mime}\0${favicon.data}`).digest("hex").slice(0, 16);
 }
 async function readFleetCatalogPush(source) {
   const servers = await source.owners.observe();
@@ -94092,13 +94090,13 @@ var init_saved_machines3 = __esm({
 });
 
 // packages/daemon/src/command-center/resources/saved-machine-watch.ts
-import { createHash as createHash31 } from "node:crypto";
+import { createHash as createHash30 } from "node:crypto";
 import { z as z134 } from "zod";
 function savedMachineSnapshot(value) {
   const registry = SavedMachineRegistrySchema.parse(value);
   return {
     registry,
-    revision: createHash31("sha256").update(JSON.stringify(registry)).digest("hex")
+    revision: createHash30("sha256").update(JSON.stringify(registry)).digest("hex")
   };
 }
 function newerSavedMachines(c, error) {
@@ -95315,7 +95313,7 @@ var init_catalog_fleet_read = __esm({
 });
 
 // packages/daemon/src/lib/workspace-open.ts
-import { createHash as createHash32 } from "node:crypto";
+import { createHash as createHash31 } from "node:crypto";
 import { realpathSync as realpathSync23, statSync as statSync22 } from "node:fs";
 import { basename as basename20, isAbsolute as isAbsolute27 } from "node:path";
 function boundedAuthorityLimit3(value, fallback) {
@@ -95336,7 +95334,7 @@ function safeBaseName2(projectDir) {
   return value || "workspace";
 }
 function deriveWorkspaceOpenIdentity(canonicalProjectDir3) {
-  const projectKey = createHash32("sha256").update("tmux-ide.workspace.open.v1\0", "utf8").update(canonicalProjectDir3, "utf8").digest("hex").slice(0, 32);
+  const projectKey = createHash31("sha256").update("tmux-ide.workspace.open.v1\0", "utf8").update(canonicalProjectDir3, "utf8").digest("hex").slice(0, 32);
   const name = `${safeBaseName2(canonicalProjectDir3).slice(0, 64)}-${projectKey}`;
   return Object.freeze({
     workspaceName: name,
@@ -105556,7 +105554,7 @@ var init_daemon_plugins = __esm({
 });
 
 // packages/daemon/src/lib/automation-operation-registry.ts
-import { createHash as createHash33, randomUUID as randomUUID48 } from "node:crypto";
+import { createHash as createHash32, randomUUID as randomUUID48 } from "node:crypto";
 var AUTOMATION_PANE_CAPACITY, AUTOMATION_PANE_GUARANTEE, AutomationOperationUnavailableError, AutomationOperationBusyError, AutomationOperationRegistry;
 var init_automation_operation_registry = __esm({
   "packages/daemon/src/lib/automation-operation-registry.ts"() {
@@ -105679,7 +105677,7 @@ var init_automation_operation_registry = __esm({
         this.#finished.delete(oldest);
       }
       #fingerprint(intent) {
-        return createHash33("sha256").update(intent).digest("hex");
+        return createHash32("sha256").update(intent).digest("hex");
       }
     };
   }
@@ -106216,7 +106214,7 @@ var init_saved_machine_route = __esm({
 });
 
 // packages/daemon/src/command-center/upload-route.ts
-import { createHash as createHash34, randomBytes as randomBytes12 } from "node:crypto";
+import { createHash as createHash33, randomBytes as randomBytes12 } from "node:crypto";
 import { constants as constants22, promises as fs2 } from "node:fs";
 import { dirname as dirname47, join as join62 } from "node:path";
 function sniffImage(head4) {
@@ -106310,7 +106308,7 @@ function mountUploadRoute(app, options) {
     const reader = body.getReader();
     try {
       await handle.chmod(384);
-      const hash = createHash34("sha256");
+      const hash = createHash33("sha256");
       let total = 0;
       let head4 = Buffer.alloc(0);
       for (; ; ) {
@@ -106637,7 +106635,7 @@ var init_schemas = __esm({
 });
 
 // packages/daemon/src/lib/workspace-config-lock.ts
-import { createHash as createHash35 } from "node:crypto";
+import { createHash as createHash34 } from "node:crypto";
 import { mkdirSync as mkdirSync35, realpathSync as realpathSync28 } from "node:fs";
 import { join as join65 } from "node:path";
 function configFolder(dir) {
@@ -106650,7 +106648,7 @@ function configFolder(dir) {
 async function withWorkspaceConfigLock(dir, change) {
   const locks = runtimeOwnedPath(join65(resolveRuntimeNamespace().registryDir, "config-locks"));
   mkdirSync35(locks, { recursive: true, mode: 448 });
-  const name = createHash35("sha256").update(configFolder(dir)).digest("hex");
+  const name = createHash34("sha256").update(configFolder(dir)).digest("hex");
   const release = await acquirePrivateOperationLock(join65(locks, name), WAIT_MS).catch((cause) => {
     const why = cause.message;
     throw new IdeError(
@@ -109262,9 +109260,9 @@ var init_project_onboard = __esm({
 });
 
 // packages/daemon/src/command-center/resources/workspace-resource-ids.ts
-import { createHash as createHash36 } from "node:crypto";
+import { createHash as createHash35 } from "node:crypto";
 function opaqueDigest(...parts) {
-  const hash = createHash36("sha256");
+  const hash = createHash35("sha256");
   for (const part of parts) {
     hash.update(part, "utf8");
     hash.update("\0");
@@ -111834,7 +111832,7 @@ var init_fleet_resource_route = __esm({
 });
 
 // packages/daemon/src/command-center/resources/agent-graph-overlay.ts
-import { createHash as createHash37 } from "node:crypto";
+import { createHash as createHash36 } from "node:crypto";
 function pairKey(a, b) {
   return a < b ? `${a}\0${b}` : `${b}\0${a}`;
 }
@@ -111850,7 +111848,7 @@ function nodeLabel(value) {
   return normalized.length > 0 ? normalized : null;
 }
 function groupId(missionId) {
-  const token2 = createHash37("sha256").update(missionId).digest("hex").slice(0, 32);
+  const token2 = createHash36("sha256").update(missionId).digest("hex").slice(0, 32);
   return `group.${token2}`;
 }
 function projectApplicationShellAgentGraphOverlay(input) {
@@ -112446,7 +112444,7 @@ __export(widget_asset_store_exports, {
   publishWidgetAsset: () => publishWidgetAsset,
   readWidgetAsset: () => readWidgetAsset
 });
-import { createHash as createHash38, randomUUID as randomUUID51 } from "node:crypto";
+import { createHash as createHash37, randomUUID as randomUUID51 } from "node:crypto";
 import {
   chmodSync as chmodSync9,
   existsSync as existsSync41,
@@ -112536,7 +112534,7 @@ function publishWidgetAsset(bytes2, options) {
     throw new WidgetAssetStoreError("unsupported-media", "The widget asset media type is unsafe.");
   }
   const root = ensureAssetRoot();
-  const assetId = createHash38("sha256").update(bytes2).digest("hex");
+  const assetId = createHash37("sha256").update(bytes2).digest("hex");
   const paths = assetPaths(root, assetId);
   const metadata = {
     version: 1,
@@ -112574,7 +112572,7 @@ function readWidgetAsset(assetIdInput) {
       return null;
     }
     const bytes2 = readFileSync43(paths.data);
-    if (createHash38("sha256").update(bytes2).digest("hex") !== parsedId.data) return null;
+    if (createHash37("sha256").update(bytes2).digest("hex") !== parsedId.data) return null;
     return { ...metadata, bytes: bytes2 };
   } catch {
     return null;
@@ -117190,9 +117188,9 @@ var init_sizes = __esm({
 
 // packages/daemon/src/lib/launch-plan.ts
 import { resolve as resolve33 } from "node:path";
-import { createHash as createHash39 } from "node:crypto";
+import { createHash as createHash38 } from "node:crypto";
 function semanticWindowIdForSession(session) {
-  const digest3 = createHash39("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
+  const digest3 = createHash38("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
   return `window.launch.${digest3}`;
 }
 function semanticPaneIdForPane(pane) {
@@ -117208,7 +117206,7 @@ function semanticPaneIdForPane(pane) {
       ([left], [right]) => left < right ? -1 : left > right ? 1 : 0
     )
   });
-  const digest3 = createHash39("sha256").update(metadata).digest("hex").slice(0, 16);
+  const digest3 = createHash38("sha256").update(metadata).digest("hex").slice(0, 16);
   const label4 = paneIdentityLabel(pane);
   return `pane-${label4}-${digest3}`;
 }
@@ -117611,7 +117609,7 @@ __export(launch_exports, {
 });
 import { resolve as resolve35 } from "node:path";
 import { execSync } from "node:child_process";
-import { createHash as createHash40 } from "node:crypto";
+import { createHash as createHash39 } from "node:crypto";
 function stripWidgetPanes(rows) {
   return rows.map((row) => ({
     ...row,
@@ -117622,7 +117620,7 @@ function sleepMs3(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function configHash(config2) {
-  return createHash40("sha256").update(JSON.stringify(config2)).digest("hex").slice(0, 12);
+  return createHash39("sha256").update(JSON.stringify(config2)).digest("hex").slice(0, 12);
 }
 function waitForPaneCommand(targetPane, expectedCommands, {
   attempts = 20,
@@ -118590,7 +118588,7 @@ var init_daemon_service_manager = __esm({
 });
 
 // packages/daemon/src/lib/daemon-service-plan.ts
-import { createHash as createHash41 } from "node:crypto";
+import { createHash as createHash40 } from "node:crypto";
 import { isAbsolute as isAbsolute40, join as join73 } from "node:path";
 function safeValue(value, name) {
   if (!value || [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
@@ -118621,7 +118619,7 @@ function planDaemonService(options) {
     throw new TypeError("Development instances own their lifecycle; use dev:instance instead");
   const home = absolute(options.home, "Home directory");
   const executable = absolute(options.executable, "Stable CLI executable");
-  const identity4 = createHash41("sha256").update(absolute(namespace.daemonInfoDir, "Daemon state directory")).digest("hex").slice(0, 24);
+  const identity4 = createHash40("sha256").update(absolute(namespace.daemonInfoDir, "Daemon state directory")).digest("hex").slice(0, 24);
   const supervisionId = `tmux-ide.${identity4}`;
   const stdoutPath = join73(namespace.daemonInfoDir, "service.stdout.log");
   const stderrPath = join73(namespace.daemonInfoDir, "service.stderr.log");
@@ -119170,7 +119168,7 @@ var init_layout = __esm({
 
 // packages/daemon/src/tmux-upgrade/lock.ts
 import { execFileSync as execFileSync25 } from "node:child_process";
-import { createHash as createHash42 } from "node:crypto";
+import { createHash as createHash41 } from "node:crypto";
 import { mkdirSync as mkdirSync39, readdirSync as readdirSync17, realpathSync as realpathSync37, rmSync as rmSync9, writeFileSync as writeFileSync32 } from "node:fs";
 import { basename as basename29, dirname as dirname54, join as join75 } from "node:path";
 function processStart(pid) {
@@ -119197,7 +119195,7 @@ function lockFolder(home, socket) {
     parent = realpathSync37(parent);
   } catch {
   }
-  const id2 = createHash42("sha256").update(join75(parent, basename29(socket))).digest("hex");
+  const id2 = createHash41("sha256").update(join75(parent, basename29(socket))).digest("hex");
   return join75(home, "upgrade-locks", id2.slice(0, 16));
 }
 function takeUpgradeLock(home, socket) {
@@ -119232,7 +119230,7 @@ var init_lock = __esm({
 
 // packages/daemon/src/restore-marks.ts
 import { execFileSync as execFileSync26 } from "node:child_process";
-import { createHash as createHash43 } from "node:crypto";
+import { createHash as createHash42 } from "node:crypto";
 import { basename as basename30 } from "node:path";
 function createMarked(create, name, token2) {
   if (/[:.]|^[$@%=]/u.test(name)) return create;
@@ -119400,7 +119398,7 @@ var init_restore_marks = __esm({
     init_lock();
     SESSION_MARK = "@tmux_ide_restore";
     STARTED_BY = "TMUX_IDE_RESTORE_START";
-    snapshotToken = (snapshot2) => createHash43("sha256").update(JSON.stringify(snapshot2)).digest("hex").slice(0, 16);
+    snapshotToken = (snapshot2) => createHash42("sha256").update(JSON.stringify(snapshot2)).digest("hex").slice(0, 16);
     own = "";
     ownTicket = () => own ||= processTicket(process.pid);
     NEVER_ATTACHED = "#{&&:#{==:#{session_attached},0},#{?session_last_attached,0,1}}";
