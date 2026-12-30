@@ -32,10 +32,10 @@ Daemon:
 - While tmux is paused or very busy, a request for the list of workspaces or sessions, or for one project and its panes, no longer makes the daemon stand still for everybody (#1238). Until now one such request held up all connected apps for 5 seconds or longer. The app that asks can itself still wait for about 10 seconds, and then hears that tmux can't be asked.
 - An older app that connects while tmux is paused or very busy is connected within a second. It first gets an empty list of sessions, and hears of the real one as soon as tmux answers (#1238).
 - The daemon stops within about 6 seconds when tmux is paused. That took more than 30 (#1238).
-- On Linux, a time limit on a tmux call now also holds while tmux is paused and its queue of connections is full (#1267). In nine places the daemon, the upgrade of tmux and the restore could wait there without end. Opening a terminal can still hold up the daemon for about 5 seconds when tmux falls silent at that moment.
+- On Linux, a time limit on a tmux call now also holds while tmux is paused and its queue of connections is full (#1267). In nine places the daemon, the upgrade of tmux and the restore could wait there without end.
 - The daemon starts when its tmux doesn't answer (#1257), and when it was given the path of a tmux socket and no server runs there (#1091). Until now it stopped in both cases. It takes the server in by itself once it answers or starts, also when it was ended and started again, and cleans up old terminal views then. While tmux doesn't answer, a new session is refused, and no second server is started.
 - `GET /api/v1/tmux-servers?reasons=1` says why a server is offline: `no-server` or `not-answering` (#1257).
-- Opening a terminal while tmux is paused or very busy no longer makes the daemon stand still for everybody either (#1238). The terminal itself still waits for tmux.
+- Opening a terminal while tmux is paused or very busy no longer makes the daemon stand still for everybody either (#1238). The terminal itself still waits for tmux. One case is left: when tmux falls silent while a client of the terminal attachment API connects, the daemon still stands still for about 5 seconds.
 - A WebSocket connection that is refused before it opens, or on `/ws/events` for a missing login, now ends within about a second, also when the client never closes its side (#1231). Until now such a client could keep most of these open without a login. A terminal connection whose ticket is refused after it opened still ends after about 30 seconds.
 
 ## 2.9.38
