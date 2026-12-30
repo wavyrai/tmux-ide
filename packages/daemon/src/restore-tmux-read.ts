@@ -24,8 +24,9 @@ let started: { readonly socket: string; readonly pid: number; readonly start: st
 
 /**
  * A line of the user's config can end this server at any moment, so its process
- * is remembered. Without a pid nobody knows whether it ended: a tmux before 3.2
- * doesn't say it when a hook ends the server at once.
+ * is remembered. Without a pid (0 or NaN) nobody knows whether it ended. A tmux
+ * before 3.2 never says it to `faultsOfNewServer`, which starts a server without
+ * a session, nor to `startServer` when a hook ends the server at once.
  */
 export function serverStarted(pid: number): void {
   if (chosen)

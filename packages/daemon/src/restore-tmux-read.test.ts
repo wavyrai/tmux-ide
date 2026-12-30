@@ -102,11 +102,13 @@ it("tells the question whether the server it started last has ended", async () =
     serverStarted(process.pid);
     ask();
     expect(ended()).toBe(false);
-    // Nor when the new one didn't say its pid.
-    serverStarted(server.pid!);
-    serverStarted(0);
-    ask();
-    expect(ended()).toBe(false);
+    // Nor when the new one didn't say its pid; a tmux before 3.2 gives NaN.
+    for (const pid of [0, NaN]) {
+      serverStarted(server.pid!);
+      serverStarted(pid);
+      ask();
+      expect(ended(), String(pid)).toBe(false);
+    }
   });
 });
 
@@ -195,4 +197,30 @@ esac`;
     restoreWithoutConfig(snapshot, async () => ({}) as RestoreOutcome),
   );
   expect(note).toContain("destroy-unattached is on");
+});
+
+it("forgets that an earlier server ended once it starts one to look for faults", async () => {
+  const gone = spawn("/usr/bin/true");
+  await once(gone, "exit");
+  const program = join(dir, "tmux");
+  const answers = `case "$*" in
+  *show-options*) echo "no current target" >&2; exit 1;;
+  *kill-server*) exit 1;;
+  *new-session*) echo ${process.pid};;
+esac`;
+  writeFileSync(program, `#!/bin/sh\n${answers}\n`, { mode: 0o755 });
+  const ended: boolean[] = [];
+  vi.mocked(askTmux).mockImplementation((_server, _args, _probe, options) => {
+    ended.push(options!.serverEnded!());
+    return { answer: "no-server" };
+  });
+  onTestFinished(() => void vi.mocked(askTmux).mockReset());
+  await onServer(program, socket, async () => {
+    serverStarted(gone.pid!);
+    ask();
+    expect(ended).toEqual([true]);
+    await restoreWithoutConfig(snapshot, async () => ({}) as RestoreOutcome);
+  });
+  expect(ended.length).toBeGreaterThan(1);
+  expect(ended.slice(1)).not.toContain(true);
 });
