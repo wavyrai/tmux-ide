@@ -14,9 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest together 1", ref: 9e90d7c4dffc0227cd982f6dbbaeb9e9141c1954, files: "src/lib/__tests__/deleted-socket-live.test.ts src/lib/__tests__/start-without-tmux-live.test.ts" }
-          - { name: "rest together 2", ref: 9e90d7c4dffc0227cd982f6dbbaeb9e9141c1954, files: "src/lib/__tests__/second-server-live.test.ts" }
-          - { name: "rest together 3", ref: 9e90d7c4dffc0227cd982f6dbbaeb9e9141c1954, files: "src/lib/__tests__/slow-tmux-live.test.ts" }
+          - { name: "rest no answer", ref: 002b20340a3746deaee50c72a2658ced5a70bda6, files: "src/lib/no-answer-commands-live.test.ts" }
+          - { name: "rest silent tmux", ref: 002b20340a3746deaee50c72a2658ced5a70bda6, files: "src/lib/silent-tmux-live.test.ts" }
+          - { name: "rest start, normal config", ref: 002b20340a3746deaee50c72a2658ced5a70bda6, files: "src/lib/tmux-start.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,4 +98,4 @@ jobs:
           LIMIT: ${{ startsWith(matrix.name, 'rest') && '1080' || '240' }}
         run: |
           (sleep $((LIMIT - 20)); echo "=== STILL RUNNING"; ps -eo pid,ppid,stat,wchan:30,etime,args --forest | grep -E 'tmux|vitest|node' | grep -v grep | cut -c1-260) &
-          for time in 1 ${{ contains(matrix.name, '3 times') && '2 3' || '' }}; do timeout -k 10 "$LIMIT" pnpm exec vitest run --config vitest.live.config.ts $FILES; done
+          for time in 1 ${{ contains(matrix.name, '3 times') && '2 3' || '' }}; do timeout -k 10 "$LIMIT" pnpm exec vitest run ${{ contains(matrix.name, 'normal config') && ' ' || '--config vitest.live.config.ts' }} $FILES; done
