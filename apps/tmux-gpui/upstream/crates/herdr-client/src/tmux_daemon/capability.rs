@@ -61,14 +61,15 @@ impl From<String> for LaterCode {
     }
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Refusal {
     code: IssueCode,
     reason: String,
     retryable: bool,
 }
+/// A later daemon may add a field, also to a refusal; it is left out (#1245).
+/// The descriptor itself stays exact.
 #[derive(Deserialize)]
-#[serde(tag = "status", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(tag = "status", rename_all = "lowercase")]
 enum Response {
     Issued { descriptor: IssuedDescriptor },
     Error { error: Refusal },

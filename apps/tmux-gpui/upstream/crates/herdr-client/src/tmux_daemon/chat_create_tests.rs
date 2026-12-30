@@ -272,9 +272,10 @@ fn a_receipt_that_does_not_read_is_uncertain() {
         bad["result"][field] = value.into();
         cases.push(bad);
     }
-    let mut extra = good.clone();
-    extra["result"]["cwd"] = "/private".into();
-    cases.push(extra);
+    // What a later daemon adds is left out (#1245).
+    let later = crate::from_the_future::with_extra_fields(&good);
+    let read = |value: &serde_json::Value| parse(&serde_json::to_vec(value).unwrap(), op).unwrap();
+    assert_eq!(read(&later), read(&good));
     let mut missing = good.clone();
     missing["result"]
         .as_object_mut()

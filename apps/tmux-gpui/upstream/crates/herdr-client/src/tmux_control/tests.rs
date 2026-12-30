@@ -695,7 +695,7 @@ fn intent_actual_ts_wire_vectors_and_exact_operation_receipts() {
     }
 }
 /// #1197: the end of a session, from the example the daemon's own tests read
-/// too. A later field or outcome is refused today (#1245).
+/// too. A later field is dropped; a later outcome is refused.
 #[test]
 fn a_later_daemon_closes_a_session_as_the_example_says() {
     use crate::from_the_future::{check_reader, message, with_ids, with_values};
@@ -714,11 +714,17 @@ fn a_later_daemon_closes_a_session_as_the_example_says() {
         result["workspaceName"] = json!("workspace");
         let ack = json!({"type":"semantic-intent-ack","operationId":REQUEST,"outcome":{"status":"applied","result":result}});
         let done = p.accept_json(&serde_json::to_vec(&ack).unwrap()).ok()?;
-        Some(done.intent.unwrap().current)
+        let done = done.intent.unwrap();
+        assert!(done.current);
+        // What is handed on has the fields of today only.
+        match done.outcome {
+            IntentOutcome::Applied { result } => result,
+            other => panic!("{other:?}"),
+        }
     };
     check_reader(closed, "rust", read);
     for answer in with_values(closed, "/outcome") {
-        assert_eq!(read(&answer), Some(true), "{answer}");
+        assert!(read(&answer).is_some(), "{answer}");
     }
 }
 #[test]

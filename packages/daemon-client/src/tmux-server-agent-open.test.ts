@@ -44,6 +44,13 @@ it("sends one authenticated detached admission request and validates result", as
   expect((await c.openAgent(session, target)).semanticPaneId).toBe("pane.promoted");
   expect(calls).toBe(1);
 });
+it("drops a field of a later daemon, and keeps the server exact (#1245)", async () => {
+  const later = { from_the_future: 1 };
+  const read = (answer: object) =>
+    client((async () => Response.json(answer)) as typeof fetch).openAgent(session, target);
+  expect(await read({ ...response(), ...later })).toEqual(await read(response()));
+  await expect(read({ ...response(), server: { ...server, ...later } })).rejects.toThrow();
+});
 it("rejects wrong session/scope, malformed results and never retries", async () => {
   for (const changed of [
     { ...response(), liveSessionId: `live-session.${"c".repeat(20)}` },

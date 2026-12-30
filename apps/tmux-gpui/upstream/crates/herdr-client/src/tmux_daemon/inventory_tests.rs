@@ -67,6 +67,15 @@ fn version_2_lists_each_window_with_its_panes() {
     let parsed = parse(&serde_json::to_vec(&partial).unwrap(), &scope(), "fixture").unwrap();
     assert_eq!(parsed.windows.unwrap().len(), 1);
 }
+/// #1245: what a later daemon adds is left out.
+#[test]
+fn later_fields_are_ignored() {
+    let read = |value: &serde_json::Value| {
+        parse(&serde_json::to_vec(value).unwrap(), &scope(), "fixture").unwrap()
+    };
+    let later = crate::from_the_future::with_extra_fields(&v2());
+    assert_eq!(read(&later), read(&v2()));
+}
 #[test]
 fn version_2_windows_cannot_invent_share_or_duplicate() {
     for windows in [
@@ -83,8 +92,6 @@ fn version_2_windows_cannot_invent_share_or_duplicate() {
         // An invalid window id, and an empty window.
         serde_json::json!([{"semanticWindowId":"@1","active":false,"semanticPaneIds":["pane.a"]}]),
         serde_json::json!([{"semanticWindowId":"window.one","active":false,"semanticPaneIds":[]}]),
-        // An unknown field.
-        serde_json::json!([{"semanticWindowId":"window.one","active":false,"semanticPaneIds":["pane.a"],"extra":1}]),
     ] {
         let mut bad = v2();
         bad["resource"]["windows"] = windows.clone();

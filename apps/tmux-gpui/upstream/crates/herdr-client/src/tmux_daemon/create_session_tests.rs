@@ -27,7 +27,7 @@ fn creation_names_cannot_be_options_or_control_sequences() {
     assert!(!valid_display(&"x".repeat(101)));
 }
 /// #1197: the answer from the example the daemon's own tests read too. A later
-/// field or outcome is refused today, although the session exists (#1245).
+/// field is dropped; a later outcome stays uncertain (#1245).
 #[test]
 fn the_answer_of_a_later_daemon_is_read_as_the_example_says() {
     let read = |answer: &serde_json::Value, bytes: Result<CreatedSession, Error>| {

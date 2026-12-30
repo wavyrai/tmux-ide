@@ -29,7 +29,11 @@ import {
   type WorkspacePaneCreateArguments,
   type WorkspaceSessionCreateArguments,
 } from "@tmux-ide/contracts";
-import { createTmuxServerClient, listTmuxServers } from "@tmux-ide/daemon-client";
+import {
+  createTmuxServerClient,
+  dispatchOwnerAction,
+  listTmuxServers,
+} from "@tmux-ide/daemon-client";
 import {
   changeExample,
   readingProblems,
@@ -453,6 +457,15 @@ describe("TypeScript reads a later version's message as the example says", () =>
     const readers: Record<string, (frame: unknown) => Promise<unknown>> = {
       "session created": (frame) =>
         taken(client(frame).createSession(operationId, { displayName: "One" })),
+      "session created by a daemon without a server": (frame) =>
+        dispatchOwnerAction({
+          baseUrl: "http://127.0.0.1:1",
+          ownerToken: OWNER,
+          name: "workspace.session.create",
+          input: { displayName: "One" },
+          operationId,
+          fetch: (async () => Response.json(frame)) as typeof fetch,
+        }),
       "session opened": (frame) => taken(client(frame).openSession(live)),
       "terminal created": pane("terminal asked for"),
       "agent created": pane("agent asked for"),

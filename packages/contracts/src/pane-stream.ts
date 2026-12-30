@@ -321,19 +321,14 @@ export type PaneStreamIssueResult = z.infer<typeof PaneStreamIssueResultSchemaZ>
 const LaterPaneStreamRefusalSchemaZ = z
   .object({
     status: z.literal("error"),
-    error: z
-      .object({
-        code: z
-          .string()
-          .refine((code) => !PaneStreamIssueErrorCodeSchemaZ.safeParse(code).success, {
-            abort: true,
-          }),
-        reason: z.string().min(1).max(240),
-        retryable: z.boolean(),
-      })
-      .strict(),
+    error: z.object({
+      code: z.string().refine((code) => !PaneStreamIssueErrorCodeSchemaZ.safeParse(code).success, {
+        abort: true,
+      }),
+      reason: z.string().min(1).max(240),
+      retryable: z.boolean(),
+    }),
   })
-  .strict()
   .transform(({ error: { code, retryable } }) => ({
     status: "error" as const,
     error: {
@@ -343,9 +338,14 @@ const LaterPaneStreamRefusalSchemaZ = z
       laterCode: /^[a-z0-9_-]{1,64}$/u.test(code) ? code : "unreadable",
     },
   }));
-/** What a client reads. The daemon sends `PaneStreamIssueResultSchemaZ`. */
+/**
+ * What a client reads. The daemon sends `PaneStreamIssueResultSchemaZ`. A field
+ * that a later daemon adds is left out, except in the descriptor: it says which
+ * panes, with which rights, and stays exact.
+ */
 export const PaneStreamIssueReadSchemaZ = z.union([
-  PaneStreamIssueResultSchemaZ,
+  z.object({ status: z.literal("issued"), descriptor: PaneStreamIssueDescriptorSchemaZ }),
+  z.object({ status: z.literal("error"), error: PaneStreamIssueErrorSchemaZ.strip() }),
   LaterPaneStreamRefusalSchemaZ,
 ]);
 export type ReadPaneStreamIssueResult = z.infer<typeof PaneStreamIssueReadSchemaZ>;

@@ -41,6 +41,7 @@ import {
   type WorkspaceMultiplexerIntent,
   type PaneStreamLeaseRequest,
   parseIgnoringLaterFields,
+  readIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 
 export interface TmuxServerClientOptions {
@@ -136,7 +137,8 @@ export async function registerTmuxServer(
   options: TmuxServerClientOptions,
   registration: TmuxServerRegistrationRequest,
 ) {
-  return TmuxServerDescriptorSchemaZ.parse(
+  return parseIgnoringLaterFields(
+    TmuxServerDescriptorSchemaZ,
     await request(
       options,
       TMUX_SERVERS_API_PATH,
@@ -159,8 +161,7 @@ export async function removeTmuxServer(
     !response ||
     typeof response !== "object" ||
     !("removed" in response) ||
-    response.removed !== true ||
-    Object.keys(response).length !== 1
+    response.removed !== true
   )
     throw new TypeError("Invalid server removal response");
 }
@@ -251,7 +252,7 @@ export function createTmuxServerClient(
         undefined,
         signal,
       );
-      const response = TmuxAgentOpenResponseSchemaZ.safeParse(raw);
+      const response = readIgnoringLaterFields(TmuxAgentOpenResponseSchemaZ, raw);
       if (!response.success) throw new TypeError("Invalid scoped agent-open response");
       assertScope(response.data.server);
       if (response.data.liveSessionId !== session)
@@ -270,8 +271,7 @@ export function createTmuxServerClient(
         typeof raw.workspaceName !== "string" ||
         !raw.workspaceName ||
         !("liveSessionId" in raw) ||
-        raw.liveSessionId !== liveSessionId ||
-        Object.keys(raw).length !== 4
+        raw.liveSessionId !== liveSessionId
       )
         throw new TypeError("Invalid scoped session-open response");
       assertScope(TmuxServerScopeSchemaZ.parse(raw.server));
@@ -380,7 +380,8 @@ export function createTmuxServerClient(
         safeIntent.expectedDaemonInstanceId !== scope.generation
       )
         throw new TmuxServerClientError("scope-mismatch");
-      const result = WorkspaceSessionCreateResultSchemaZ.parse(
+      const result = parseIgnoringLaterFields(
+        WorkspaceSessionCreateResultSchemaZ,
         await scopedRequest("sessions/create", {
           operationId,
           expectedDaemonInstanceId: scope.generation,
@@ -401,7 +402,8 @@ export function createTmuxServerClient(
         expectedDaemonInstanceId: scope.generation,
         intent,
       });
-      const result = WorkspacePaneCreateMutationResultSchemaZ.parse(
+      const result = parseIgnoringLaterFields(
+        WorkspacePaneCreateMutationResultSchemaZ,
         await scopedRequest(
           `panes/create?liveSessionId=${encodeURIComponent(liveSessionId)}`,
           body,
@@ -425,7 +427,8 @@ export function createTmuxServerClient(
         expectedDaemonInstanceId: scope.generation,
         intent,
       });
-      const result = WorkspaceMultiplexerMutationResultSchemaZ.parse(
+      const result = parseIgnoringLaterFields(
+        WorkspaceMultiplexerMutationResultSchemaZ,
         await scopedRequest(
           `mutations${liveSessionId ? `?liveSessionId=${encodeURIComponent(liveSessionId)}` : ""}`,
           body,

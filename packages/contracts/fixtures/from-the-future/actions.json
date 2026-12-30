@@ -60,8 +60,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "outcome",
@@ -69,7 +68,7 @@
             "/outcome": "from_the_future"
           },
           "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
         }
       ]
     },
@@ -87,7 +86,7 @@
           "displayName": "One"
         }
       },
-      "readers": ["rust"],
+      "readers": ["rust", "typescript"],
       "later": [
         {
           "adds": "field of the answer",
@@ -96,8 +95,24 @@
               "added": true
             }
           },
-          "refusedBy": ["rust"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the result",
+          "set": {
+            "/result/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "outcome",
+          "set": {
+            "/result/outcome": "from_the_future"
+          },
+          "refusedBy": ["rust", "typescript"],
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
         }
       ]
     },
@@ -121,8 +136,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "version",
@@ -187,8 +201,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of the inventory",
@@ -197,8 +210,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of the selection",
@@ -207,8 +219,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of the stream",
@@ -290,8 +301,7 @@
               "added": true
             }
           },
-          "refusedBy": ["typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "outcome",
@@ -299,7 +309,7 @@
             "/outcome": "from_the_future"
           },
           "refusedBy": ["typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
         }
       ]
     },
@@ -358,8 +368,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "outcome",
@@ -367,7 +376,7 @@
             "/outcome": "from_the_future"
           },
           "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
         }
       ]
     },
@@ -477,8 +486,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "outcome",
@@ -486,7 +494,7 @@
             "/outcome": "from_the_future"
           },
           "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
         },
         {
           "adds": "field of the pane",
@@ -495,8 +503,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         }
       ]
     },
@@ -530,8 +537,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "outcome",
@@ -539,7 +545,7 @@
             "/outcome": "from_the_future"
           },
           "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "because": "the rule in ARCHITECTURE.md: an unknown result stays uncertain, so that no action is repeated"
         },
         {
           "adds": "field of the pane",
@@ -548,8 +554,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         }
       ]
     },
@@ -676,8 +681,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "version of the stream",
@@ -715,8 +719,7 @@
               "added": true
             }
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         }
       ]
     },

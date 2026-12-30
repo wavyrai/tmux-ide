@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { readIgnoringLaterFields } from "@tmux-ide/contracts";
 import {
   ActionContractsZ,
   type ActionInput,
@@ -275,7 +276,10 @@ export async function tryDispatchAction<Name extends ActionName>(
       });
     }
 
-    const success = z.object({ ok: z.literal(true), result: contract.result }).safeParse(body);
+    const success = readIgnoringLaterFields<{ result: unknown }>(
+      z.object({ ok: z.literal(true), result: contract.result }),
+      body,
+    );
     if (success.success) return success.data.result as ActionResult<Name>;
     // A JSON body that does not satisfy either strict envelope may be a
     // truncated proxy response. Retry only the idempotent semantic mutation.

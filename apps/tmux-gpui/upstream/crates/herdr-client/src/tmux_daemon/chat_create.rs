@@ -171,8 +171,8 @@ pub(super) fn body(request: &ChatCreate) -> Result<Vec<u8>, ChatCreateError> {
     .map_err(|_| ChatCreateError::Input)
 }
 
+/// A later daemon may add a field, which is left out (#1245).
 #[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Envelope {
     ok: bool,
     #[serde(default)]
@@ -181,7 +181,7 @@ struct Envelope {
     error: Option<Refusal>,
 }
 #[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Receipt {
     chat_id: ChatId,
     semantic_pane_id: String,
