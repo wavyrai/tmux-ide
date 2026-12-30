@@ -328,6 +328,7 @@ function deletedMessage(path, holder) {
   if (holder === "unclear")
     return [
       `The socket file ${path} is gone, and it isn't clear whether a server still runs there.`,
+      "Running this command again can be enough. If it isn't:",
       "  See whether tmux runs:         ps -axo pid,stat,command | grep '[t]mux'",
       "  If it does:                    kill -USR1 <pid>   (tmux opens its socket again)",
       `  If no tmux runs, start one:    tmux -S ${quoted(path)} new-session -d -s for-restore`,
@@ -362,6 +363,7 @@ function refusalMessage(path, holder) {
   return [
     `tmux refuses connections on ${path}, and it isn't clear whether a server still runs there.`,
     start2,
+    "Running this command again can be enough. If it isn't:",
     "  See whether tmux runs:         ps -axo pid,stat,command | grep '[t]mux'",
     "  If it does and STAT has a T:   kill -CONT <pid>",
     `  If no tmux runs, the file is left over from a crash:   rm ${quoted(path)}`,
@@ -507,15 +509,14 @@ function openTmux(server, args, {
     throw now && "refused" in now ? explained(failure4, probe, now.refused) : failure4;
   }
 }
-function askTmux(server, args, probe = systemRefusalProbe, { limitMs, deletedSocket = false } = {}) {
-  const deleted = deletedSocket ? probe : null;
-  const first = ask(server, args, limitMs, deleted);
+function askTmux(server, args, probe = systemRefusalProbe, options = {}) {
+  const first = ask(server, args, options, probe);
   if (!("refused" in first)) return first;
   const holder = socketHolder(first.refused, probe);
   if (holder === "nobody") return { answer: "no-server" };
   for (let retry = 0; retry < RETRIES; retry += 1) {
     probe.pause(RETRY_PAUSE_MS);
-    const next = ask(server, args, limitMs, deleted);
+    const next = ask(server, args, options, probe);
     if (!("refused" in next)) return next;
   }
   const message2 = refusalMessage(first.refused, holder);
@@ -524,15 +525,17 @@ function askTmux(server, args, probe = systemRefusalProbe, { limitMs, deletedSoc
     error: new TmuxError(message2, "TMUX_UNAVAILABLE", { cause: first.error })
   };
 }
-function ask(server, args, limitMs, deleted = null) {
+function ask(server, args, { limitMs = READ_LIMIT_MS, deletedSocket = false, beforeNoStart = false } = {}, probe = systemRefusalProbe, withoutN = false) {
   try {
-    return { answer: "output", output: readTmux(server, args, { limitMs }) };
+    return { answer: "output", output: run(server, args, limitMs, withoutN) };
   } catch (error) {
     const failure4 = error;
+    if (failure4.code === "TMUX_TOO_OLD" && beforeNoStart)
+      return ask(server, args, { limitMs, deletedSocket }, probe, true);
     if (failure4.code === "SESSION_NOT_FOUND") return { answer: "no-session" };
     const missing = NO_SOCKET.exec(saidBy(failure4))?.[1];
     if (missing !== void 0) {
-      const holder = deleted ? deletedSocketHolder(missing, deleted) : "nobody";
+      const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
       if (holder === "nobody") return { answer: "no-server" };
       const message2 = deletedMessage(missing, holder);
       const error2 = new TmuxError(message2, "TMUX_UNAVAILABLE", { cause: failure4 });
@@ -119534,8 +119537,9 @@ function readFrom(server) {
     chosen = previous;
   };
 }
-function read(server, args) {
-  const ask2 = () => askTmux(server, args, void 0, { limitMs: TMUX_ANSWER_MS, deletedSocket: true });
+function read(server, args, beforeNoStart = false) {
+  const options = { limitMs: TMUX_ANSWER_MS, deletedSocket: true, beforeNoStart };
+  const ask2 = () => askTmux(server, args, void 0, options);
   let answer = ask2();
   if (answer.answer === "unknown" && /server exited|lost server/u.test(answer.error.message))
     answer = ask2();
@@ -119546,15 +119550,16 @@ function read(server, args) {
 }
 function readForRestore(args) {
   try {
-    return chosen ? read(chosen, args) : onSurroundingTmux((server) => read(server, args));
+    return chosen ? read(chosen, args, true) : onSurroundingTmux((server) => read(server, args));
   } catch (error) {
     if (!(error instanceof TmuxError)) throw error;
-    const why = error.code === "TMUX_TIMEOUT" ? `There was no answer in ${TMUX_ANSWER_MS / 1e3} seconds. Run this again when tmux answers.` : error.message;
-    throw new IdeError(
-      `Restore stopped: tmux doesn't say which sessions run, and they may all still be there.
-${why}`,
-      { code: "TMUX_UNKNOWN", exitCode: 1, cause: error }
-    );
+    const why = error.code === "TMUX_TIMEOUT" ? `${error.message}. Run this again when tmux answers.` : error.message;
+    throw new IdeError(`Restore stopped: tmux doesn't say which sessions run.
+${why}`, {
+      code: "TMUX_UNKNOWN",
+      exitCode: 1,
+      cause: error
+    });
   }
 }
 var TMUX_ANSWER_MS, chosen;
@@ -120183,15 +120188,25 @@ function ideBackedProjects() {
   return map;
 }
 async function restore2(options = {}) {
+  let begun = false;
+  try {
+    await restoreAndReport(options, () => begun = !options.dryRun);
+  } catch (error) {
+    if (error instanceof IdeError && error.code === "TMUX_UNKNOWN")
+      error.message += begun ? "\nSome sessions may already be back." : "\nThey may all still be there. Nothing was changed.";
+    throw error;
+  }
+}
+async function restoreAndReport(options, begin) {
   const { json: json3 = false, dryRun = false, socket } = options;
   const { outcome, note } = socket ? await pinned(socket, async () => {
-    const kept = await restoreKeeping(options);
+    const kept = await restoreKeeping(options, begin);
     if (!dryRun) {
       if (hasSessions()) endHoldSession();
       compareWithSnapshot(kept.outcome);
     }
     return kept;
-  }) : await restoreKeeping(options);
+  }) : await restoreKeeping(options, begin);
   reportPlan(outcome.plan, outcome.snapshot, { ...outcome, json: json3, dryRun });
   if (note) console.error(note);
   if (!outcome.failed.length) return;
@@ -120235,14 +120250,9 @@ function pinned(socket, work) {
   mkdirSync40(dirname56(socket), { recursive: true, mode: 448 });
   return onServer(resolveTmuxExecutable(), socket, work);
 }
-async function restoreKeeping(options) {
-  let startsServer;
-  try {
-    startsServer = !hasSessions() && !options.dryRun;
-  } catch (error) {
-    if (error instanceof IdeError) error.message += "\nNothing was changed.";
-    throw error;
-  }
+async function restoreKeeping(options, begin) {
+  const startsServer = !hasSessions() && !options.dryRun;
+  begin();
   const fleet = () => restoreFleet(options);
   const snapshot2 = readSnapshot(options.from);
   if (!startsServer || !snapshot2?.sessions.length) return { outcome: await fleet(), note: null };

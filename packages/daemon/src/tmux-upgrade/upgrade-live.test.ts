@@ -603,6 +603,32 @@ async function finishWith(client: string) {
 }
 
 it.skipIf(!ready)(
+  "brings every session back on the old tmux when ours fails, also one from before -N",
+  async () => {
+    const before = shapeUnnumbered();
+    const old = join(dir, "tmux-old");
+    const refuse = `[ "$3" = -N ] && { echo 'tmux: unknown option -- N' >&2; exit 1; }`;
+    writeFileSync(old, `#!/bin/sh\n${refuse}\nexec '${stock}' "$@"\n`, { mode: 0o755 });
+    const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+    const snapshotPath = join(dir, "snapshot.json");
+    writeFileSync(snapshotPath, JSON.stringify(io.collect(bundled, socket)));
+    const identity = io.identify(bundled)!;
+    const server = { ...identity, executable: old, host: "h", features: "stock" as const };
+    const rebuild = io.restore.bind(io);
+    io.restore = async (options) => {
+      if (options.client === bundled) throw new Error("ours can't start");
+      return rebuild(options);
+    };
+    const work = { server, client: bundled, snapshotPath, resumeAgents: false };
+    const result = await finishUpgrade(io, work);
+    expect(result.message).toMatch(/^Every session is back\. .*restored on .*tmux-old instead/u);
+    expect([...result.restored!].sort()).toEqual(["api", "notes"]);
+    expect(shapeUnnumbered()).toEqual(before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
   "rebuilds everything after the new server dies halfway through",
   async () => {
     growOldServer();

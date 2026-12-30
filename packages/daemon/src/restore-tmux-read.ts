@@ -21,9 +21,9 @@ export function readFrom(server: TmuxServer): () => void {
   };
 }
 
-function read(server: TmuxServer, args: readonly string[]): string {
-  const ask = () =>
-    askTmux(server, args, undefined, { limitMs: TMUX_ANSWER_MS, deletedSocket: true });
+function read(server: TmuxServer, args: readonly string[], beforeNoStart = false): string {
+  const options = { limitMs: TMUX_ANSWER_MS, deletedSocket: true, beforeNoStart };
+  const ask = () => askTmux(server, args, undefined, options);
   let answer = ask();
   // It ended during the question, for example by a line of the user's config.
   if (answer.answer === "unknown" && /server exited|lost server/u.test(answer.error.message))
@@ -40,16 +40,18 @@ function read(server: TmuxServer, args: readonly string[]): string {
  */
 export function readForRestore(args: readonly string[]): string {
   try {
-    return chosen ? read(chosen, args) : onSurroundingTmux((server) => read(server, args));
+    // An upgrade goes back to the user's own tmux when ours fails, however old that is.
+    return chosen ? read(chosen, args, true) : onSurroundingTmux((server) => read(server, args));
   } catch (error) {
     if (!(error instanceof TmuxError)) throw error;
     const why =
       error.code === "TMUX_TIMEOUT"
-        ? `There was no answer in ${TMUX_ANSWER_MS / 1_000} seconds. Run this again when tmux answers.`
+        ? `${error.message}. Run this again when tmux answers.`
         : error.message;
-    throw new IdeError(
-      `Restore stopped: tmux doesn't say which sessions run, and they may all still be there.\n${why}`,
-      { code: "TMUX_UNKNOWN", exitCode: 1, cause: error },
-    );
+    throw new IdeError(`Restore stopped: tmux doesn't say which sessions run.\n${why}`, {
+      code: "TMUX_UNKNOWN",
+      exitCode: 1,
+      cause: error,
+    });
   }
 }

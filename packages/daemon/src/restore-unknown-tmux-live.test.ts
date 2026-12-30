@@ -116,7 +116,7 @@ it.each(ways)(
     process.kill(serverPid, "SIGSTOP");
     const { status, output } = restore(...args());
     process.kill(serverPid, "SIGCONT");
-    expect(output).toContain("no answer in 10 seconds");
+    expect(output).toContain("did not answer within 10 s");
     expect(output).toContain("Nothing was changed.");
     expect(status).toBe(1);
     expect(running()).toBe(before);

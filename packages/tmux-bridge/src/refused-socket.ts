@@ -131,6 +131,7 @@ export function deletedMessage(path: string, holder: SocketHolder | "unclear"): 
   if (holder === "unclear")
     return [
       `The socket file ${path} is gone, and it isn't clear whether a server still runs there.`,
+      "Running this command again can be enough. If it isn't:",
       "  See whether tmux runs:         ps -axo pid,stat,command | grep '[t]mux'",
       "  If it does:                    kill -USR1 <pid>   (tmux opens its socket again)",
       `  If no tmux runs, start one:    tmux -S ${quoted(path)} new-session -d -s for-restore`,
@@ -167,6 +168,7 @@ export function refusalMessage(path: string, holder: SocketHolder | "unclear"): 
   return [
     `tmux refuses connections on ${path}, and it isn't clear whether a server still runs there.`,
     start,
+    "Running this command again can be enough. If it isn't:",
     "  See whether tmux runs:         ps -axo pid,stat,command | grep '[t]mux'",
     "  If it does and STAT has a T:   kill -CONT <pid>",
     `  If no tmux runs, the file is left over from a crash:   rm ${quoted(path)}`,

@@ -1,10 +1,16 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { _setExecutor, askTmux, TmuxError } from "@tmux-ide/tmux-bridge";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { savedSessions } from "./restore-marks.ts";
-import { onServer, restoreWithoutConfig } from "./restore-server.ts";
-import { readForRestore } from "./restore-tmux-read.ts";
+import { endHoldSession, onServer, restoreWithoutConfig } from "./restore-server.ts";
+import { readForRestore, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
+
+vi.mock("@tmux-ide/tmux-bridge", async (original) => {
+  const bridge = await original<typeof import("@tmux-ide/tmux-bridge")>();
+  return { ...bridge, askTmux: vi.fn(bridge.askTmux) };
+});
 
 const snapshot: FleetSnapshot = { version: 1, savedAt: "2026-11-10T09:00:00.000Z", sessions: [] };
 
@@ -56,6 +62,24 @@ it("stops on every other error, with tmux's words", async () => {
     code: "TMUX_UNKNOWN",
     message: expect.stringMatching(/^Restore stopped: [^]*Permission denied/u),
   });
+});
+
+it("names the limit that was reached, also when it isn't restore's own", async () => {
+  const late = new TmuxError("tmux display-message did not answer within 5 s", "TMUX_TIMEOUT");
+  vi.mocked(askTmux).mockReturnValueOnce({ answer: "unknown", error: late });
+  await expect(withTmux([""], ask)).rejects.toThrow(/within 5 s\. Run this again/u);
+  expect(vi.mocked(askTmux).mock.lastCall![3]).toMatchObject({ limitMs: TMUX_ANSWER_MS });
+});
+
+it("gives the end of the hidden session a limit as well", async () => {
+  const options: unknown[] = [];
+  const putBack = _setExecutor(((_file: string, _args: string[], given: unknown) => {
+    options.push(given);
+    return "";
+  }) as unknown as Parameters<typeof _setExecutor>[0]);
+  onTestFinished(putBack);
+  endHoldSession();
+  expect(options).toEqual([expect.objectContaining({ timeout: TMUX_ANSWER_MS })]);
 });
 
 it("never ends a server, or calls its sessions gone, when it can't read them", async () => {

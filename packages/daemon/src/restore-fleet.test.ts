@@ -228,10 +228,15 @@ describe("restoreFleet", () => {
   });
 
   it("calls no session missing when it can't read the panes afterwards (#1236)", async () => {
+    const run = () => restore({ from: file, socket: join(dir, "s"), json: true });
     failOn = (args) => args[0] === "list-panes" && args.includes("-a");
-    await expect(restore({ from: file, socket: join(dir, "s"), json: true })).rejects.toMatchObject(
-      { code: "TMUX_UNKNOWN" },
-    );
+    await expect(run()).rejects.toMatchObject({
+      code: "TMUX_UNKNOWN",
+      message: expect.stringMatching(/Some sessions may already be back\.$/u),
+    });
+    // Before anything was made.
+    failOn = (args) => args[0] === "list-sessions";
+    await expect(run()).rejects.toThrow(/Nothing was changed\.$/u);
   });
 
   it("says so when something else takes a saved name during the restore", async () => {

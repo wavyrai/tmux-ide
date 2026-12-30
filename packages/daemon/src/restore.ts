@@ -527,17 +527,31 @@ interface ResumedSession {
  * conversations via `claude --resume <id>`.
  */
 export async function restore(options: RestoreOptions = {}): Promise<void> {
+  let begun = false;
+  try {
+    await restoreAndReport(options, () => (begun = !options.dryRun));
+  } catch (error) {
+    if (error instanceof IdeError && error.code === "TMUX_UNKNOWN")
+      error.message += begun
+        ? "\nSome sessions may already be back."
+        : "\nThey may all still be there. Nothing was changed.";
+    throw error;
+  }
+}
+
+/** `begin` runs once it is known what runs, before anything changes. */
+async function restoreAndReport(options: RestoreOptions, begin: () => void): Promise<void> {
   const { json = false, dryRun = false, socket } = options;
   const { outcome, note } = socket
     ? await pinned(socket, async () => {
-        const kept = await restoreKeeping(options);
+        const kept = await restoreKeeping(options, begin);
         if (!dryRun) {
           if (hasSessions()) endHoldSession();
           compareWithSnapshot(kept.outcome);
         }
         return kept;
       })
-    : await restoreKeeping(options);
+    : await restoreKeeping(options, begin);
   reportPlan(outcome.plan, outcome.snapshot, { ...outcome, json, dryRun });
   if (note) console.error(note);
   if (!outcome.failed.length) return;
@@ -597,14 +611,9 @@ function pinned<T>(socket: string, work: () => Promise<T>): Promise<T> {
 }
 
 /** Restores; when the new server kept nothing, once more without the user's tmux config. */
-async function restoreKeeping(options: RestoreOptions): Promise<WithoutConfig> {
-  let startsServer: boolean;
-  try {
-    startsServer = !hasSessions() && !options.dryRun;
-  } catch (error) {
-    if (error instanceof IdeError) error.message += "\nNothing was changed.";
-    throw error;
-  }
+async function restoreKeeping(options: RestoreOptions, begin: () => void): Promise<WithoutConfig> {
+  const startsServer = !hasSessions() && !options.dryRun;
+  begin();
   const fleet = () => restoreFleet(options);
   const snapshot = readSnapshot(options.from);
   // `restoreFleet` says what is wrong with the snapshot.

@@ -285,6 +285,7 @@ describe("a refused connection", () => {
     expect(answer).toMatchObject({ answer: "unknown", error: { code: "TMUX_UNAVAILABLE" } });
     const { message } = (answer as { error: Error }).error;
     expect(message).toContain(`rm '${socket}'`);
+    expect(message).toContain("Running this command again can be enough");
     expect(message).toContain("ps -axo pid,stat,command");
     expect(calls()).toBe(1 + RETRIES);
     const waited = mac.pause.mock.calls.reduce((sum, [ms]) => sum + ms, 0);
@@ -332,6 +333,7 @@ describe("a refused connection", () => {
       const [message, looks] = look("darwin", listing, true);
       expect(message).toContain("it isn't clear");
       expect(message).toContain("kill -USR1 <pid>");
+      expect(message).toContain("Running this command again can be enough");
       expect(message).toContain(`tmux -S '${socket}' new-session -d`);
       expect(looks).toBe(1);
     }
@@ -343,11 +345,42 @@ describe("a refused connection", () => {
       ]);
   });
 
-  it("the time limit of a question can be longer or shorter", () => {
-    const answer = askTmux(standIn("exec sleep 30"), ["list-sessions"], undefined, {
-      limitMs: 200,
+  it("a socket file that is gone is found by a name with an accent, never by an unreadable one", () => {
+    const look = (name: string, listed: string) => {
+      const socket = join(folder, name);
+      const tmux = says(`error connecting to ${socket} (No such file or directory)`);
+      const system = probe("darwin", held(join(folder, listed)));
+      return messageOf(askTmux(tmux, ["list-sessions"], system, { deletedSocket: true }));
+    };
+    // One letter, and a letter with a separate accent.
+    expect(look("s\u00e9.sock", "se\u0301.sock")).toContain("kill -USR1 42");
+    expect(look("s\u0001.sock", "s^A.sock")).toContain("it isn't clear");
+  });
+
+  it("the time limit of a question can be longer or shorter, also when it asks again", () => {
+    const timeout = { answer: "unknown", error: { code: "TMUX_TIMEOUT" } };
+    const limit = { limitMs: 500 };
+    const asked = (tmux: TmuxServer) =>
+      askTmux(tmux, ["list-sessions"], probe("darwin", null), limit);
+    expect(asked(standIn("exec sleep 30"))).toMatchObject(timeout);
+    const once = join(folder, "once");
+    const socket = join(folder, "s.sock");
+    writeFileSync(socket, "");
+    const refusesOnce = `[ -e '${once}' ] && exec sleep 30\n: > '${once}'\n`;
+    const words = `echo "no server running on ${socket}" >&2; exit 1`;
+    expect(asked(standIn(refusesOnce + words))).toMatchObject(timeout);
+  });
+
+  it("asks a tmux from before -N without it only when told to", () => {
+    const old = standIn(
+      '[ "$3" = -N ] && { echo "tmux: unknown option -- N" >&2; exit 1; }\necho a',
+    );
+    const tooOld = { answer: "unknown", error: { code: "TMUX_TOO_OLD" } };
+    expect(askTmux(old, ["list-sessions"])).toMatchObject(tooOld);
+    expect(askTmux(old, ["list-sessions"], undefined, { beforeNoStart: true })).toEqual({
+      answer: "output",
+      output: "a\n",
     });
-    expect(answer).toMatchObject({ answer: "unknown", error: { code: "TMUX_TIMEOUT" } });
   });
 
   it("means no server when a program has another socket that is there", () => {
