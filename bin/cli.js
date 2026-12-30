@@ -45709,7 +45709,7 @@ import { realpath as realpath3, stat } from "node:fs/promises";
 function liveSessionIdOf([pid, id2, at]) {
   return pid && /^\d+$/u.test(pid) && id2 && /^\$\d+$/u.test(id2) && at && /^\d+$/u.test(at) ? liveSessionIdForNativeIdentity(pid, id2, at) : void 0;
 }
-var MAX_REPLAY_OPERATIONS, CREATED_BY_OPTION, IDENTITY_FORMAT, sleep2, FleetLifecycleAuthorityError, FleetLifecycleAuthority;
+var MAX_REPLAY_OPERATIONS, FOLDER_CODE_LENGTH, CREATED_BY_OPTION, FOLDER_FAULTS, IDENTITY_FORMAT, sleep2, FleetLifecycleAuthorityError, FleetLifecycleAuthority;
 var init_fleet_lifecycle_authority = __esm({
   "packages/daemon/src/lib/fleet-lifecycle-authority.ts"() {
     "use strict";
@@ -45725,7 +45725,9 @@ var init_fleet_lifecycle_authority = __esm({
     init_tmux_server_presence();
     init_tmux_terminal_color();
     MAX_REPLAY_OPERATIONS = 128;
+    FOLDER_CODE_LENGTH = 20;
     CREATED_BY_OPTION = "@tmux_ide_session_create_operation";
+    FOLDER_FAULTS = ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "ENAMETOOLONG"];
     IDENTITY_FORMAT = "#{pid}	#{session_id}	#{session_created}";
     sleep2 = (milliseconds) => new Promise((resolve48) => setTimeout(resolve48, milliseconds));
     FleetLifecycleAuthorityError = class extends Error {
@@ -45764,8 +45766,13 @@ var init_fleet_lifecycle_authority = __esm({
         const fingerprint3 = JSON.stringify(["create", input]);
         const replay = this.#replay(operationId, fingerprint3);
         if (replay) return { ...replay, outcome: "replayed" };
-        const cwd = await this.#canonicalDir(input.cwd ?? process.cwd());
-        const identity4 = this.#sessionIdentity(input.displayName, cwd);
+        const asked = input.cwd ?? process.cwd();
+        const cwd = await this.#canonicalDir(asked).catch((error) => {
+          const unusable = FOLDER_FAULTS.includes(error.code ?? "") || error.code === "invalid_path" && isAbsolute20(asked);
+          if (input.cwd === void 0 || !unusable) throw error;
+          return null;
+        });
+        const identity4 = this.#sessionIdentity(input.displayName, cwd ?? asked);
         const existing = this.#registry.list().find(
           (workspace) => workspace.name === identity4.workspaceName || workspace.sessionName === identity4.sessionName
         );
@@ -45783,7 +45790,8 @@ var init_fleet_lifecycle_authority = __esm({
         const createdBy = `${operationId}/${identity4.workspaceName}`;
         const made = await onServer2((run3) => this.#findCreated(run3, operationId));
         if (made) {
-          if (made.createdBy !== createdBy)
+          const same8 = cwd === null ? createdBy.slice(0, -FOLDER_CODE_LENGTH) : createdBy;
+          if (!made.createdBy.startsWith(same8))
             throw new FleetLifecycleAuthorityError("operation_conflict", "Operation id was reused.");
           this.#markCreated(run2, made.sessionName);
           const result3 = {
@@ -45792,12 +45800,18 @@ var init_fleet_lifecycle_authority = __esm({
             outcome: "replayed",
             ...input.includeLiveSessionId ? { liveSessionId: made.liveSessionId } : {},
             fleetSessionId: fleetSessionIdForName(made.sessionName),
-            workspaceName: this.#registerCreated(identity4.workspaceName, made.sessionName, cwd),
+            workspaceName: this.#registerCreated(
+              made.createdBy.slice(operationId.length + 1),
+              made.sessionName,
+              cwd ?? asked
+            ),
             displayName: input.displayName
           };
           this.#remember(operationId, fingerprint3, result3);
           return result3;
         }
+        if (cwd === null)
+          throw new FleetLifecycleAuthorityError("folder_unavailable", "The folder can't be used.");
         if (existing) {
           let existingCwd;
           try {
@@ -46233,7 +46247,7 @@ var init_fleet_lifecycle_authority = __esm({
       }
       #sessionIdentity(displayName, cwd) {
         const slug = displayName.normalize("NFKD").replace(/[\u0300-\u036f]/gu, "").toLowerCase().replace(/[^a-z0-9_-]+/gu, "-").replace(/-+/gu, "-").replace(/^[-_]+|[-_]+$/gu, "").slice(0, 56) || "session";
-        const key2 = createHash19("sha256").update("tmux-ide.workspace.session.create.v1\0", "utf8").update(displayName, "utf8").update("\0", "utf8").update(cwd, "utf8").digest("hex").slice(0, 20);
+        const key2 = createHash19("sha256").update("tmux-ide.workspace.session.create.v1\0", "utf8").update(displayName, "utf8").update("\0", "utf8").update(cwd, "utf8").digest("hex").slice(0, FOLDER_CODE_LENGTH);
         const workspaceName = `${slug}-${key2}`;
         return { workspaceName, sessionName: workspaceName };
       }
@@ -93754,6 +93768,8 @@ function failure(c, error) {
     return c.json({ error: { code: error.code } }, 409);
   if (error instanceof z133.ZodError || error instanceof SyntaxError || error instanceof TypeError)
     return c.json({ error: { code: "invalid-request" } }, 400);
+  if (error instanceof FleetLifecycleAuthorityError && error.code === "folder_unavailable")
+    return c.json({ error: { code: "folder-unavailable" } }, 422);
   if (error instanceof TooManyPanesError)
     return c.json(
       { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
@@ -94401,6 +94417,7 @@ var init_tmux_servers = __esm({
     init_tmux_server_owners();
     init_session_favicon();
     init_workspace_multiplexer_verbs();
+    init_fleet_lifecycle_authority();
     init_workspace_pane_creation2();
     init_workspace_promotion_inventory();
     init_owner_authority();
