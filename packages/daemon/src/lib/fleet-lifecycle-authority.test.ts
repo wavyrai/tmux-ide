@@ -17,6 +17,7 @@ import {
   FleetLifecycleAuthority,
   FleetLifecycleAuthorityError,
 } from "./fleet-lifecycle-authority.ts";
+import { TmuxNotAnsweringError } from "./session-creation-server.ts";
 
 const GENERATION = "3f1c9a2e-6d4b-4a1c-8e2f-0a1b2c3d4e5f";
 const OPERATION = "31dbe843-d1e8-42e6-b6d3-d994d9d3f5be";
@@ -360,6 +361,38 @@ describe("FleetLifecycleAuthority", () => {
       await expect(creation([refusing])).rejects.toThrow("server exited unexpectedly");
       expect(tries).toBe(1);
     });
+  });
+
+  it("makes an agent's new session on the server for new sessions, or says why not (#1241)", async () => {
+    const provision = (sessionServer: () => Promise<(args: readonly string[]) => string>) =>
+      new FleetLifecycleAuthority({
+        daemonInstanceId: GENERATION,
+        productVersion: "2.8.0",
+        startedAt: "2026-08-13T00:00:00.000Z",
+        registry: { list: () => [], add: (input) => input as Workspace },
+        readFleet: () => [],
+        runTmux: () => {
+          throw new Error("not the server for sessions");
+        },
+        sessionServer,
+      }).provisionAgent(OPERATION, GENERATION, {
+        expectedCatalogRevision: fleetCatalogRevisionForFacts([]),
+        command: "claude",
+        harness: "claude",
+        displayTitle: "Claude",
+        target: { kind: "new-session", displayName: "Review", cwd: root() },
+      });
+    const commands: string[] = [];
+    const run = (args: readonly string[]) => {
+      commands.push(args[0]!);
+      return args[0] === "new-session" ? "%9" : "";
+    };
+    // This fleet never shows the pane, so the session is taken away again: there too.
+    await expect(provision(async () => run)).rejects.toThrow("not confirmed");
+    expect(commands[0]).toBe("new-session");
+    expect(commands.at(-1)).toBe("kill-session");
+    const unknown = new TmuxNotAnsweringError(new Error("refused."));
+    await expect(provision(() => Promise.reject(unknown))).rejects.toBe(unknown);
   });
 
   it("rolls back a fresh session without persisting registry intent when decoration fails", async () => {

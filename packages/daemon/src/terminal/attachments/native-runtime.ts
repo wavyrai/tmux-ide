@@ -323,7 +323,7 @@ function pinnedRunner(
           : null;
         const stdout = execute(
           authority.executablePath,
-          [...currentSocketArgv(authority), ...(guarded?.argv ?? command.argv)],
+          [...currentSocketArgv(authority), "-N", ...(guarded?.argv ?? command.argv)],
           {
             cwd: authority.trustedCwd,
             env: authority.environment,

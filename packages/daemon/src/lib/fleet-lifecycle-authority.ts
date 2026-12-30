@@ -34,6 +34,7 @@ import {
   respawnArgs,
 } from "./fleet-agent-lifecycle.ts";
 import { respawnPaneHeld } from "./respawn-pane-held.ts";
+import { TmuxNotAnsweringError } from "./session-creation-server.ts";
 import {
   prepareTmuxTruecolorEnvironment,
   TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
@@ -172,7 +173,9 @@ export class FleetLifecycleAuthority {
         // The server can end between the answer above and this command, and
         // nothing was created on it then. The daemon's own server is never
         // asked twice; without one, whatever the socket has is asked once more.
-        const next = await this.#sessionServer().catch(() => run);
+        const next = await this.#sessionServer().catch((reason) => {
+          throw reason instanceof TmuxNotAnsweringError ? reason : error;
+        });
         if (next === run) throw error;
         run = next;
         createdId = run(newSession);
@@ -331,6 +334,7 @@ export class FleetLifecycleAuthority {
     let cwd: string;
     let paneId: string;
     let createdSession = false;
+    let run = this.#runTmux;
     if (input.target.kind === "new-session") {
       cwd = await this.#canonicalDir(input.target.cwd);
       const identity = this.#sessionIdentity(input.target.displayName, cwd);
@@ -341,7 +345,8 @@ export class FleetLifecycleAuthority {
           "workspace_conflict",
           "The requested session already exists.",
         );
-      paneId = this.#runTmux([
+      run = await this.#sessionServer();
+      paneId = run([
         "new-session",
         "-d",
         ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
@@ -355,9 +360,9 @@ export class FleetLifecycleAuthority {
         truecolorShellCommand(input.command),
       ]).trim();
       createdSession = true;
-      prepareTmuxTruecolorEnvironment(this.#runTmux, sessionName);
-      this.#runTmux(["set-environment", "-t", this.#target(sessionName), "TMUX_IDE", "1"]);
-      this.#runTmux(adoptMarkArgv(this.#target(sessionName)));
+      prepareTmuxTruecolorEnvironment(run, sessionName);
+      run(["set-environment", "-t", this.#target(sessionName, run), "TMUX_IDE", "1"]);
+      run(adoptMarkArgv(this.#target(sessionName, run)));
     } else {
       const target = input.target;
       const session = before.find(
@@ -369,7 +374,7 @@ export class FleetLifecycleAuthority {
           "Fleet session is no longer live.",
         );
       sessionName = session.name;
-      prepareTmuxTruecolorEnvironment(this.#runTmux, sessionName);
+      prepareTmuxTruecolorEnvironment(run, sessionName);
       workspaceName =
         this.#registry.list().find((workspace) => workspace.sessionName === sessionName)?.name ??
         sessionName;
@@ -383,7 +388,7 @@ export class FleetLifecycleAuthority {
         : await this.#canonicalDir(target.cwd ?? session.cwd);
       const command =
         target.placement === "window"
-          ? ["new-window", "-t", this.#target(sessionName), "-P", "-F", "#{pane_id}"]
+          ? ["new-window", "-t", this.#target(sessionName, run), "-P", "-F", "#{pane_id}"]
           : [
               "split-window",
               target.placement === "split-h" ? "-h" : "-v",
@@ -393,7 +398,7 @@ export class FleetLifecycleAuthority {
               "-F",
               "#{pane_id}",
             ];
-      paneId = this.#runTmux([
+      paneId = run([
         ...command,
         ...TMUX_TRUECOLOR_ENVIRONMENT_ARGS,
         "-c",
@@ -403,7 +408,7 @@ export class FleetLifecycleAuthority {
     }
 
     if (!/^%[0-9]+$/u.test(paneId)) {
-      if (createdSession) this.#tryKillSession(sessionName);
+      if (createdSession) this.#tryKillSession(sessionName, run);
       throw new FleetLifecycleAuthorityError(
         "spawn_failed",
         "tmux did not return a pane identity.",
@@ -412,25 +417,25 @@ export class FleetLifecycleAuthority {
     const semanticPaneId = `pane.agent.${randomUUID()}`;
     try {
       // The new pane names its session by id, whatever the session is called.
-      if (!createdSession) this.#runTmux(watchForAppArgv(paneId));
-      this.#runTmux(["set-option", "-p", "-t", paneId, "@tmux_ide_pane_id", semanticPaneId]);
-      this.#runTmux(["set-option", "-p", "-t", paneId, "@agent_launch", input.command]);
-      this.#runTmux(["set-option", "-p", "-t", paneId, "@agent_hint", input.harness]);
-      this.#runTmux(["select-pane", "-t", paneId, "-T", input.displayTitle]);
+      if (!createdSession) run(watchForAppArgv(paneId));
+      run(["set-option", "-p", "-t", paneId, "@tmux_ide_pane_id", semanticPaneId]);
+      run(["set-option", "-p", "-t", paneId, "@agent_launch", input.command]);
+      run(["set-option", "-p", "-t", paneId, "@agent_hint", input.harness]);
+      run(["select-pane", "-t", paneId, "-T", input.displayTitle]);
       if (this.#ensureChromeUpdater) {
-        this.#runTmux(startUpdaterArgv());
+        run(startUpdaterArgv());
       }
     } catch (error) {
-      if (createdSession) this.#tryKillSession(sessionName);
-      else this.#tryTmux(["kill-pane", "-t", paneId]);
+      if (createdSession) this.#tryKillSession(sessionName, run);
+      else this.#tryTmux(["kill-pane", "-t", paneId], run);
       throw error;
     }
     const after = this.#requireFleet();
     const sessionFacts = after.find((item) => item.name === sessionName);
     const paneFacts = sessionFacts?.panes.find((pane) => pane.semanticPaneId === semanticPaneId);
     if (!sessionFacts || !paneFacts) {
-      if (createdSession) this.#tryKillSession(sessionName);
-      else this.#tryTmux(["kill-pane", "-t", paneId]);
+      if (createdSession) this.#tryKillSession(sessionName, run);
+      else this.#tryTmux(["kill-pane", "-t", paneId], run);
       throw new FleetLifecycleAuthorityError(
         "spawn_unconfirmed",
         "Spawned pane was not confirmed.",
@@ -448,7 +453,7 @@ export class FleetLifecycleAuthority {
           hasWorkspaceConfig: false,
         });
       } catch (error) {
-        this.#tryKillSession(sessionName);
+        this.#tryKillSession(sessionName, run);
         throw error;
       }
     const result: FleetAgentProvisionResult = {
@@ -507,9 +512,9 @@ export class FleetLifecycleAuthority {
     }
     this.#operations.set(operationId, { fingerprint, result });
   }
-  #tryTmux(args: readonly string[]): void {
+  #tryTmux(args: readonly string[], run = this.#runTmux): void {
     try {
-      this.#runTmux(args);
+      run(args);
     } catch {
       /* pane disappearance is an ordinary race */
     }
@@ -558,9 +563,9 @@ export class FleetLifecycleAuthority {
   #target(sessionName: string, run = this.#runTmux): ExactTarget {
     return exactTarget((args) => run(args), sessionName);
   }
-  #tryKillSession(sessionName: string): void {
+  #tryKillSession(sessionName: string, run: (args: readonly string[]) => string): void {
     try {
-      this.#runTmux(["kill-session", "-t", this.#target(sessionName)]);
+      run(["kill-session", "-t", this.#target(sessionName, run)]);
     } catch {
       /* best effort rollback */
     }

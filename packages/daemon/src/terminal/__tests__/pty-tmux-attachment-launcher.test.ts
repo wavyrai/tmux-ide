@@ -133,7 +133,7 @@ describe("PtyTmuxAttachmentLauncher", () => {
     const canonical = planCanonicalTmuxAttachmentClientCommand(input(selectedPlan));
     expect(adapter.spawnLog[0]).toEqual({
       shell: "/trusted/bin/tmux",
-      args: ["-L", "owned-socket", ...canonical.argv],
+      args: ["-L", "owned-socket", "-N", ...canonical.argv],
       cwd: "/daemon/project",
       cols: 120,
       rows: 40,

@@ -83,7 +83,7 @@ describe.skipIf(!hasTmux)("named tmux authority replacement", () => {
     try {
       expect(await probe()).toBe(false);
       expect(() => run(["-N", "list-sessions"])).toThrow();
-      run(["-f", "/dev/null", "new-session", "-d", "-s", "owned", "exec sleep 300"]);
+      native(["-f", "/dev/null", "new-session", "-d", "-s", "owned", "exec sleep 300"]);
       ownedSocket = run(["display-message", "-p", "#{socket_path}"]);
       const firstPid = run(["display-message", "-p", "#{pid}"]);
       expect(await probe()).toBe(false);
