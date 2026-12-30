@@ -1,5 +1,5 @@
 import { saveBundledTmuxChecks } from "./bundled-tmux-check.ts";
-import { exactTarget, exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 import { createPaneReaderResolver } from "./tmux-pane-reader.ts";
 import { createNativeBrowserResolver } from "./tmux-native-browser.ts";
 import {
@@ -65,7 +65,6 @@ import {
 } from "../terminal/pane-stream/pane-stream-websocket.ts";
 import {
   captureTmuxServerProofAsync,
-  captureTmuxServerProof,
   captureUnboundTmuxSelectorProof,
   type TmuxServerProof,
 } from "./tmux-server-proof.ts";

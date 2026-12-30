@@ -32,10 +32,7 @@ import { shellEscape } from "./shell.ts";
 import { MissionRepository } from "./mission-repository.ts";
 import { resolveRuntimeNamespace, resolveTmuxServerIntent } from "./runtime-namespace.ts";
 import { prepareTmuxTruecolorEnvironment } from "./tmux-terminal-color.ts";
-import {
-  captureUnixSocketIdentity,
-  revalidateUnixSocketIdentity,
-} from "./unix-socket-authority.ts";
+import { captureUnixSocketIdentity } from "./unix-socket-authority.ts";
 
 const MAX_LIVE_OR_UNSAFE_OPERATIONS = 128;
 const MAX_REPLAYABLE_FAILURES = 64;

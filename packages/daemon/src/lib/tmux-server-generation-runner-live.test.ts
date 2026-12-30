@@ -149,7 +149,10 @@ it.skipIf(spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0)(
         );
         return { pid: pid!, startTime: startTime! };
       };
-      const asyncRun = createServerGenerationFencedTmuxAsyncRunner(authority, captureIdentity());
+      const asyncRun = createServerGenerationFencedTmuxAsyncRunner(
+        { ...authority },
+        captureIdentity(),
+      );
       writeFileSync(marker, "");
       await expect(asyncRun(["set-option", "-g", "@maintenance", "BAD"])).rejects.toThrow(
         "generation changed",
