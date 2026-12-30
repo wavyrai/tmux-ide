@@ -935,17 +935,6 @@ export function hashTerminalWidgetContent(id: string, args: unknown): string {
   return hashTerminalReplicaTombstone(`${id}:${JSON.stringify(args)}`);
 }
 
-export function resolveTerminalReplicaColor(
-  color: TerminalReplicaColor,
-  defaults: { readonly foreground: number; readonly background: number },
-  channel: "foreground" | "background",
-  indexedPalette: readonly number[],
-): number {
-  if (color.kind === "default") return defaults[channel];
-  if (color.kind === "rgb") return color.value;
-  return indexedPalette[color.index] ?? defaults[channel];
-}
-
 function blankRow(cols: number): TerminalReplicaRow {
   return Object.freeze({
     cells: Object.freeze(

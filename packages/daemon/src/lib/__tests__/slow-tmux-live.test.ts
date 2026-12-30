@@ -8,7 +8,13 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
+import {
+  PANE_STREAM_ISSUE_PATH,
+  PANE_STREAM_PROTOCOL_VERSION,
+  PaneStreamIssueResultSchemaZ,
+} from "@tmux-ide/contracts";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
 
@@ -61,6 +67,33 @@ describe
       throw new Error("the server's queue has no end");
     };
 
+    /** Asks for a terminal of the session, as the terminal interface does. */
+    const openTerminal = async () => {
+      const requestId = randomUUID();
+      const answer = await fetch(`${handle!.apiBaseUrl}${PANE_STREAM_ISSUE_PATH}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${ownerToken}`,
+          "Content-Type": "application/json",
+          Origin: "tmux-ide://app",
+          "X-Tmux-Ide-Request-Id": requestId,
+          "X-Tmux-Ide-Expected-Daemon-Instance-Id": handle!.instanceId,
+          "X-Tmux-Ide-Host-Client-Id": "embedded:slow-tmux",
+        },
+        body: JSON.stringify({
+          requestId,
+          expectedDaemonInstanceId: handle!.instanceId,
+          stream: {
+            protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+            workspaceName: "work",
+            panes: ["pane.one"],
+            viewerMode: "read-only",
+          },
+        }),
+      });
+      return PaneStreamIssueResultSchemaZ.parse(await answer.json());
+    };
+
     beforeAll(async () => {
       const env: Record<string, string | undefined> = {
         TMUX: undefined,
@@ -82,6 +115,7 @@ describe
         new WorkspaceRegistry({ dir: join(root, "registry"), listSessions: () => [] }),
       );
       tmux("new-session", "-d", "-s", "work", "-c", root, "exec sleep 300");
+      tmux("set-option", "-p", "-t", "=work:", "@tmux_ide_pane_id", "pane.one");
       serverPid = Number(tmux("display-message", "-p", "#{pid}"));
       handle = await startEmbeddedDaemon({
         sessionName: "work",
@@ -137,6 +171,80 @@ describe
       // A daemon that began to stop needs tmux for it, so it ends only now.
       await pause(6_000);
       expect(await runs()).toBe(true);
+    });
+
+    it("answers other clients while one waits for tmux (#1238)", async () => {
+      // Every request here may wait for tmux, but may not hold up another client.
+      const waitsForTmux = [
+        "/api/resources/workspace-catalog?version=2",
+        "/api/resources/workspace-catalog?version=3",
+      ];
+      const needsNoTmux = ["/health", "/api/workspaces", "/api/v1/tmux-servers"];
+      const sockets = await Promise.all(
+        [0, 1].map(async () => {
+          const socket = new WebSocket(
+            `${handle!.apiBaseUrl.replace(/^http/u, "ws")}/ws/events?mode=semantic`,
+            { headers: { Authorization: `Bearer ${ownerToken}` } },
+          );
+          await new Promise((open, fail) => socket.once("open", open).once("error", fail));
+          return socket;
+        }),
+      );
+      const othersWhile = async (first: Promise<unknown>) => {
+        const waited: number[] = [];
+        let busy = true;
+        const done = first.finally(() => (busy = false));
+        while (busy) {
+          for (const path of needsNoTmux) {
+            const asked = performance.now();
+            expect([path, (await get(path)).status]).toEqual([path, 200]);
+            waited.push(performance.now() - asked);
+          }
+          await pause(20);
+        }
+        await done;
+        return waited.sort((a, b) => a - b);
+      };
+      const ask = () =>
+        Promise.all(
+          waitsForTmux.map(async (path) => {
+            const answer = await get(path);
+            expect([path, answer.status, await answer.json()]).toMatchObject([
+              path,
+              503,
+              { code: "tmux-unavailable" },
+            ]);
+          }),
+        );
+      process.kill(serverPid, "SIGSTOP");
+      try {
+        const room = await othersWhile(
+          Promise.all([
+            ask(),
+            openTerminal().then((terminal) => expect(terminal.status).toBe("error")),
+          ]),
+        );
+        await fillQueue();
+        const full = await othersWhile(ask());
+        for (const waited of [room, full]) {
+          expect(waited.length).toBeGreaterThan(0);
+          // The longest one: 26 ms at a load of 19, and seconds with a blocking read.
+          expect(waited.at(-1)).toBeLessThan(100);
+        }
+      } finally {
+        process.kill(serverPid, "SIGCONT");
+        for (const client of waiting) client.destroy();
+        for (const socket of sockets) socket.terminate();
+      }
+      await vi.waitFor(async () => expect((await catalog()).status).toBe(200), { timeout: 15_000 });
+      const { liveSessions } = (await (await catalog()).json()) as {
+        liveSessions: { sessionName: string }[];
+      };
+      expect(liveSessions.map(({ sessionName }) => sessionName)).toEqual(["work"]);
+      await vi.waitFor(async () => expect((await openTerminal()).status).toBe("issued"), {
+        timeout: 15_000,
+      });
+      expect(Number(tmux("display-message", "-p", "#{pid}"))).toBe(serverPid);
     });
 
     it("still stops once the session has really ended", async () => {

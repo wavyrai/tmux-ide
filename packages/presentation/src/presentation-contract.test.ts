@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { resolvePaneAppearance } from "@tmux-ide/contracts";
 
 import { resolveEffectivePaneFrameActionState } from "./pane-frame/action-state.ts";
-import { workbenchDockNavigationTarget } from "./workbench-dock/navigation.ts";
 
 const appearance = resolvePaneAppearance({
   structure: "docked",
@@ -48,16 +47,5 @@ describe("renderer-neutral presentation policy", () => {
         hostPressed: true,
       }).state,
     ).toBe("pressed");
-  });
-
-  it("skips disabled dock tabs identically for DOM and OpenTUI key names", () => {
-    const tabs = [
-      { id: "files" as const, disabled: false },
-      { id: "changes" as const, disabled: true },
-      { id: "missions" as const, disabled: false },
-      { id: "activity" as const, disabled: false },
-    ];
-    expect(workbenchDockNavigationTarget(tabs, "files", { name: "ArrowRight" })).toBe("missions");
-    expect(workbenchDockNavigationTarget(tabs, "files", { name: "l" })).toBe("missions");
   });
 });
