@@ -78,8 +78,6 @@ describe
         'printf \'ENV:%s:%s:%s\\n\' "${NO_COLOR-unset}" "${COLORTERM-unset}" "$TERM"; ' +
         "printf '\\033[38;2;1;2;3mRGB\\033[0m\\n'; sleep 30";
       run([
-        "-f",
-        "/dev/null",
         "new-session",
         "-d",
         "-s",
