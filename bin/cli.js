@@ -128702,6 +128702,7 @@ async function runApp(appArgs) {
       );
     appArgs = [...appArgs, ...ssh.map((alias) => `--ssh=${alias}`)];
   }
+  if (ssh === void 0 && values.server === void 0) surroundingTmuxServer();
   await ensureTuiLaunchAvailable(
     {
       surface: "app",
@@ -128715,7 +128716,6 @@ async function runApp(appArgs) {
     { log: (message2) => process.stderr.write(`[tmux-ide] ${message2}
 `) }
   );
-  if (ssh === void 0 && values.server === void 0) surroundingTmuxServer();
   try {
     await (await Promise.resolve().then(() => (init_canonical_daemon_bootstrap(), canonical_daemon_bootstrap_exports))).ensureCanonicalDaemon({
       entryPath: nodeCliPath,

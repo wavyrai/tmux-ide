@@ -732,6 +732,9 @@ async function runApp(appArgs: string[]): Promise<void> {
       );
     appArgs = [...appArgs, ...ssh.map((alias) => `--ssh=${alias}`)];
   }
+  // Without a tmux the app has nothing to show, and the daemon says so only
+  // after 15 s. Ask before the download below.
+  if (ssh === undefined && values.server === undefined) surroundingTmuxServer();
   // A clean npm install has neither a checkout runtime nor Bun. Acquire the
   // exact-version OpenTUI release artifact on the first explicit app launch so
   // users never need a hidden setup command. This must complete before daemon
@@ -750,8 +753,6 @@ async function runApp(appArgs: string[]): Promise<void> {
     },
     { log: (message) => process.stderr.write(`[tmux-ide] ${message}\n`) },
   );
-  // Without a tmux the daemon doesn't start either, and says so only after 15 s.
-  if (ssh === undefined && values.server === undefined) surroundingTmuxServer();
   // The app is a thin client. Establish the one persistent daemon generation
   // only after its renderer is known-runnable, then mount against that owner.
   try {
