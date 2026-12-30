@@ -7,29 +7,19 @@ import { createSemanticThemeSnapshot, createTerminalPaletteProjection } from "..
 import { terminalDisplayWidth } from "../terminal-text.ts";
 import { expectFrameBounds, renderForTest } from "../testing/renderer-harness.test.ts";
 import { createKeyboardRouteOwner, KeyboardRouteProvider } from "../ui/keyboard-router.tsx";
-import { projectOpenTuiApplicationShell } from "../workspace/application-shell-controller.ts";
+import { shellProjection } from "../../../../test-support/application-shell-projection.ts";
 import { ApplicationShellView, applicationShellKeyAction } from "./application-shell-view.tsx";
 import { createHomeAgentSelectionOwner } from "./application-home-agent-selection.ts";
 import type { ApplicationHomeAgentPresentation } from "./application-home-agents-owner.ts";
 import type { HomeAgentRow, HomeAgentSnapshot } from "./application-home-agents.ts";
 
 function shellSemantic() {
-  return projectOpenTuiApplicationShell({
-    projectName: "tmux-ide",
-    rootLabel: "/workspace/tmux-ide",
+  return shellProjection({
     workspaceName: "main",
-    activeMode: "terminals",
-    dockMode: "collapsed",
-    activeDockTool: "missions",
-    focusZone: "terminal",
-    focusedPaneId: "pane.main",
-    terminalInputPaneId: "pane.main",
-    paletteOpen: false,
+    paneId: "pane.main",
     sessions: [{ name: "main", status: "working" }],
     activeSession: "main",
-    agents: [{ paneId: "pane.main", name: "Codex", kind: "codex", status: "working" }],
-    paneIdentities: [{ runtimePaneId: "pane.main", semanticPaneId: "pane.main" }],
-    notification: "ready",
+    agents: [{ paneId: "pane.main", name: "Codex", status: "working" }],
   });
 }
 

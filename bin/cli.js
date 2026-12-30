@@ -16636,7 +16636,6 @@ var require_package = __commonJS({
         format: "prettier --write .",
         "format:check": "prettier --check .",
         "build:workspace": "turbo run build",
-        "build:workbench-dock-web": "pnpm --filter @tmux-ide/presentation run typecheck",
         "build:pane-frame-web": "pnpm --filter @tmux-ide/presentation run typecheck",
         "typecheck:workspace": "turbo run typecheck",
         "docs:build": "turbo run build --filter=@tmux-ide/docs",

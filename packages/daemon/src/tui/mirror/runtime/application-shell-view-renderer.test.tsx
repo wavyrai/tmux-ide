@@ -20,7 +20,7 @@ import {
 import { expectFrameBounds, renderForTest } from "../testing/renderer-harness.test.ts";
 import { terminalDisplayWidth } from "../terminal-text.ts";
 import { projectApplicationShell } from "../workspace/application-shell.ts";
-import { projectOpenTuiApplicationShell } from "../workspace/application-shell-controller.ts";
+import { shellProjection } from "../../../../test-support/application-shell-projection.ts";
 import { windowTabBarLayout } from "../workspace/terminal-window-strip.tsx";
 import { createKeyboardRouteOwner, KeyboardRouteProvider } from "../ui/keyboard-router.tsx";
 import { createApplicationShellBinding } from "./application-shell-binding.ts";
@@ -337,25 +337,15 @@ function focusLayout() {
 }
 
 function semantic() {
-  return projectOpenTuiApplicationShell({
-    projectName: "tmux-ide",
-    rootLabel: "/workspace/tmux-ide",
+  return shellProjection({
     workspaceName: "main",
-    activeMode: "terminals",
-    dockMode: "collapsed",
-    activeDockTool: "missions",
-    focusZone: "terminal",
-    focusedPaneId: "pane.main",
-    terminalInputPaneId: "pane.main",
-    paletteOpen: false,
+    paneId: "pane.main",
     sessions: [
       { name: "main", status: "working" },
       { name: "website", status: "blocked" },
     ],
     activeSession: "main",
-    agents: [{ paneId: "pane.main", name: "Codex", kind: "codex", status: "working" }],
-    paneIdentities: [{ runtimePaneId: "pane.main", semanticPaneId: "pane.main" }],
-    notification: "ready",
+    agents: [{ paneId: "pane.main", name: "Codex", status: "working" }],
   });
 }
 
