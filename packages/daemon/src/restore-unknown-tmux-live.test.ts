@@ -191,7 +191,7 @@ it.skipIf(process.platform !== "darwin")(
       expect(error).toContain("it isn't clear whether a server still runs there");
       expect(existsSync(socket)).toBe(false);
       // The very line that it prints, in a shell.
-      // It lists servers, not the clients or other programs with tmux in their path.
+      // It lists tmux, not other programs with tmux in their path.
       const list = /ps -axo .+/u.exec(error)![0];
       const servers = () =>
         execFileSync("/bin/sh", ["-c", list], { encoding: "utf8" })

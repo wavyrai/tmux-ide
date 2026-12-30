@@ -329,8 +329,9 @@ function deletedMessage(path, holder, executable) {
     return [
       `The socket file ${path} is gone, and it isn't clear whether a server still runs there.`,
       "Run this command again: that can be enough. If it isn't:",
-      `  See which tmux servers run:     ${LIST_SERVERS}`,
-      "  Let each open its socket again: kill -CONT <pid>; kill -USR1 <pid>",
+      `  See whether a tmux server runs: ${LIST_TMUX}`,
+      `  ${WHICH_SERVER}`,
+      "  Let each server open its socket: kill -CONT <pid>; kill -USR1 <pid>",
       `  Only if the file is still gone: ${quoted(executable)} -S ${quoted(path)} new-session -d -s _tmux-ide-upgrade sleep 600`,
       "Then run this command again. If you start one while the old one runs, your sessions run twice."
     ].join("\n");
@@ -364,13 +365,14 @@ function refusalMessage(path, holder) {
     `tmux refuses connections on ${path}, and it isn't clear whether a server still runs there.`,
     start2,
     "Run this command again: that can be enough. If it isn't:",
-    `  See which tmux servers run:    ${LIST_SERVERS}`,
+    `  See whether a tmux server runs: ${LIST_TMUX}`,
+    `  ${WHICH_SERVER}`,
     "  If one has a T, it is paused:  kill -CONT <pid>",
     `  If no tmux runs, the file is left over from a crash:   rm ${quoted(path)}`,
     "Then run this command again."
   ].join("\n");
 }
-var systemRefusalProbe, fileAt, inRealFolder, quoted, LIST_SERVERS;
+var systemRefusalProbe, fileAt, inRealFolder, quoted, LIST_TMUX, WHICH_SERVER;
 var init_refused_socket = __esm({
   "packages/tmux-bridge/src/refused-socket.ts"() {
     "use strict";
@@ -409,7 +411,8 @@ var init_refused_socket = __esm({
       }
     };
     quoted = (path) => `'${path.replaceAll("'", "'\\''")}'`;
-    LIST_SERVERS = `ps -axo pid,ppid,stat,comm | awk '$2 == 1 && $NF ~ "(^|/)tmux$"'`;
+    LIST_TMUX = `ps -axo pid,ppid,stat,comm | awk '$0 ~ "[ /]tmux(: server)?$"' | sort -k2n`;
+    WHICH_SERVER = `A server has parent 1 (second column), is called "tmux: server", or was started with -D.`;
   }
 });
 

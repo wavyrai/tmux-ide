@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -294,6 +295,30 @@ describe("a refused connection", () => {
     expect(waited).toBeLessThanOrEqual(1_500);
   });
 
+  // tmux's own names on Linux: proc_start in proc.c, compat/setproctitle.c.
+  it.each([
+    [
+      "Linux, whatever its parent is",
+      ["  41   900 Ss   tmux: server", "  44     7 Ss   tmux: server"],
+      ["  42   300 S+   tmux: client", "  43     1 S    tmux-ide", "  45     1 S    systemd"],
+    ],
+    [
+      "macOS, also one with another parent",
+      ["  41     1 Ss   /opt/my tools/bin/tmux", "  44     1 T    tmux", "  46   300 S+   tmux"],
+      ["  43     1 S    /opt/tmux-ide/bin/node", "  45     1 S    /opt/tmux/bin/zsh"],
+    ],
+  ])("lists every server of %s, and no other program", (_, servers, others) => {
+    const { message } = (
+      askTmux(refusing(9).tmux, ["list-sessions"], probe("darwin", null)) as { error: Error }
+    ).error;
+    const line = /ps -axo .+/u.exec(message)![0];
+    const table = ["  PID  PPID STAT COMM", ...others, ...servers].join("\n");
+    writeFileSync(join(folder, "ps"), `#!/bin/sh\ncat <<'END'\n${table}\nEND\n`, { mode: 0o755 });
+    const env = { PATH: `${folder}:/usr/bin:/bin` };
+    const shown = execFileSync("/bin/sh", ["-c", line], { env, encoding: "utf8" });
+    expect(shown.trimEnd().split("\n").sort()).toEqual([...servers].sort());
+  });
+
   it("is forgotten when the server answers a moment later", () => {
     const { tmux, calls } = refusing(2);
     expect(askTmux(tmux, ["list-sessions"], probe("darwin", null))).toEqual({
@@ -339,7 +364,7 @@ describe("a refused connection", () => {
       expect(message).toContain(
         `'${tmux.executable}' -S '${socket}' new-session -d -s ${HOLD_SESSION} sleep 600\n`,
       );
-      expect(String(message).split("\n")).toHaveLength(6);
+      expect(String(message).split("\n")).toHaveLength(7);
       expect(looks).toBe(1);
     }
     // lsof names the real folder, or the one the server was given.
