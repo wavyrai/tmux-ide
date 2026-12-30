@@ -27,6 +27,7 @@ import {
   TmuxServerSessionsResourceV3SchemaZ,
   WorkspaceMultiplexerMutationRequestSchemaZ,
   WorkspacePaneCreateMutationRequestSchemaZ,
+  WorkspacePaneCreateMutationResultSchemaZ,
   WorkspaceSessionCreateArgumentsSchemaZ,
   WorkspaceSessionCreateResultSchemaZ,
   readIgnoringLaterFields,
@@ -103,16 +104,24 @@ async function boundedJson(request: Request, limit = 64 * 1024): Promise<unknown
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
 /**
- * The answer for a session that exists by now, so it is never an error: that
+ * The answer for a session or pane that exists by now, so it is never an error: that
  * would say that nothing was made. A field that the contract does not have is
  * left out. When something in it is missing or wrong, the outcome is one that no
  * client knows, and each takes that as uncertain (ARCHITECTURE.md, #1245).
  */
-function createdAnswer(operationId: string, daemonInstanceId: string, created: unknown) {
-  const exact = WorkspaceSessionCreateResultSchemaZ.safeParse(created);
+function createdAnswer(
+  contract:
+    | typeof WorkspaceSessionCreateResultSchemaZ
+    | typeof WorkspacePaneCreateMutationResultSchemaZ,
+  operationId: string,
+  daemonInstanceId: string,
+  created: unknown,
+) {
+  const exact = contract.safeParse(created);
   if (exact.success) return exact.data;
-  const read = readIgnoringLaterFields(WorkspaceSessionCreateResultSchemaZ, created);
-  logger.warn("tmux-server-routes", "a created session does not fit its contract", {
+  const read = readIgnoringLaterFields<object>(contract, created);
+  logger.warn("tmux-server-routes", "what was created does not fit its contract", {
+    created: contract === WorkspaceSessionCreateResultSchemaZ ? "session" : "pane",
     answered: read.success ? "without the unknown fields" : "uncertain",
     // Where and what kind, never a value.
     issues: exact.error.issues
@@ -400,7 +409,14 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
         }),
       );
       requestFleetFactsRead();
-      return c.json(createdAnswer(request.operationId, server.generation, created));
+      return c.json(
+        createdAnswer(
+          WorkspaceSessionCreateResultSchemaZ,
+          request.operationId,
+          server.generation,
+          created,
+        ),
+      );
     }),
   );
   app.post(
@@ -783,7 +799,14 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
         owner.createSessionPane(liveSessionId, request),
       );
       requestFleetFactsRead();
-      return c.json(created);
+      return c.json(
+        createdAnswer(
+          WorkspacePaneCreateMutationResultSchemaZ,
+          request.operationId,
+          server.generation,
+          created,
+        ),
+      );
     }),
   );
   app.post(

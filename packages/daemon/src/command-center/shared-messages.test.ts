@@ -92,6 +92,7 @@ async function askServer(parts: Record<string, unknown>, path: string, body: unk
     body: JSON.stringify(body),
   });
 }
+const panes = `panes/create?liveSessionId=live-session.${"a".repeat(20)}`;
 /** What really makes a session, on a tmux that says yes to everything. */
 const sessionCreator = () =>
   createNativeTmuxSessionCreator({
@@ -224,11 +225,15 @@ describe("the daemon sends the example of today", () => {
     same("actions", await response.json(), createdHere());
   });
 
-  it("for a new session that does not fit its contract, which is no error", async () => {
-    const created = action("session created");
+  it.each([
+    ["session", "session created", "sessions/create", "session asked for", "workspaceName"],
+    ["pane", "terminal created", panes, "terminal asked for", "resource"],
+  ])("for a new %s that does not fit its contract, which is no error", async (...row) => {
+    const [what, example, path, asked, required] = row;
+    const created = action(example);
     const answer = async (made: unknown) => {
-      const parts = { createSession: async () => made };
-      const response = await askServer(parts, "sessions/create", action("session asked for"));
+      const parts = { createSession: async () => made, createSessionPane: async () => made };
+      const response = await askServer(parts, path, action(asked));
       expect(response.status).toBe(200);
       return response.json();
     };
@@ -240,13 +245,13 @@ describe("the daemon sends the example of today", () => {
       same("actions", await answer(created), created);
       expect(warned).toEqual([]);
       same("actions", await answer({ ...created, from_the_future: "a value" }), created);
-      const { set } = sharedMessage("actions", "session created").later.find(
-        ({ adds }) => adds === "outcome of a session that the daemon can't describe",
+      const { set } = sharedMessage("actions", example).later.find(
+        ({ adds }) => adds === `outcome of a ${what} that the daemon can't describe`,
       )!;
       const { operationId, daemonInstanceId } = created;
       const uncertain = { operationId, daemonInstanceId, outcome: set["/outcome"] };
       for (const made of [
-        { ...created, workspaceName: undefined },
+        { ...created, [required]: undefined },
         { ...created, outcome: "a value" },
         null,
       ])
