@@ -20,7 +20,7 @@ pub struct TerminalSelection {
     /// to a daemon that knows window-scoped streams (`window_streams`).
     pub window: Option<String>,
 }
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum IssueCode {
     PreviewOnly,
@@ -40,6 +40,25 @@ pub enum IssueCode {
     AttachmentUnavailable,
     RequestFailed,
     Disposed,
+    /// A code this app doesn't know (#1245), kept for the logs.
+    #[serde(untagged)]
+    Later(LaterCode),
+}
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(from = "String")]
+pub struct LaterCode(String);
+impl std::fmt::Debug for LaterCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl From<String> for LaterCode {
+    /// Only what looks like a code reaches the logs, never other peer text.
+    fn from(code: String) -> Self {
+        let plain = |b: u8| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_');
+        let is_code = (1..=64).contains(&code.len()) && code.bytes().all(plain);
+        Self(if is_code { code } else { "unreadable".into() })
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

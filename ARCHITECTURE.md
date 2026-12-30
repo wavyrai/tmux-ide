@@ -171,7 +171,9 @@ the same version, so each side keeps to one rule:
 - **The reader is lenient.** It ignores a field it does not know, and gives a
   value it does not know a sensible meaning, never more access than it says. A
   row it cannot read is left out of the list and logged, and such a list never
-  proves that no server runs.
+  proves that no server runs. TypeScript keeps a server in an unknown state as
+  `unknown`; neither side acts on it. A refused terminal with an unknown code
+  gives a general reason, and the code goes to the logs.
 - **Exact on both sides** stay what a client sends, tickets, identity, sizes
   and limits, terminal contents, input rights, image data and answers to
   commands. Each of those places says why in the code.

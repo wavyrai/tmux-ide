@@ -1,4 +1,8 @@
-import type { CanonicalDaemonInfo, TmuxServerScope } from "@tmux-ide/contracts";
+import {
+  paneStreamRefusalCode,
+  type CanonicalDaemonInfo,
+  type TmuxServerScope,
+} from "@tmux-ide/contracts";
 import {
   openPaneStreamRuntimeClient,
   connectIssuedPaneStreamRuntimeClient,
@@ -154,6 +158,11 @@ export function createOpenTuiVerifiedRoutingContext(
           );
           assertCurrent(expected);
           if (scopedOptions.signal?.aborted) throw scopedOptions.signal.reason;
+          scopedOptions.onConnectionDiagnostic?.("issue-response", {
+            requestId: scopedOptions.requestId,
+            status: issued.status,
+            code: paneStreamRefusalCode(issued),
+          });
           if (issued.status === "error") throw new Error(issued.error.reason);
           return await connectIssuedPaneStreamRuntimeClient(scopedOptions, issued.descriptor);
         } finally {

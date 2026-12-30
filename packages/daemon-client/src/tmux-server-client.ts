@@ -34,7 +34,7 @@ import {
   type WorkspaceSessionCreateArguments,
   WorkspaceMultiplexerMutationResultSchemaZ,
   PaneStreamIssueMutationRequestSchemaZ,
-  PaneStreamIssueResultSchemaZ,
+  PaneStreamIssueReadSchemaZ,
   tmuxServerPaneStreamPath,
   tmuxServerScopedResourceKey,
   type TmuxServerScope,
@@ -453,7 +453,7 @@ export function createTmuxServerClient(
         expectedDaemonInstanceId: scope.generation,
         stream,
       });
-      const result = PaneStreamIssueResultSchemaZ.parse(
+      const result = PaneStreamIssueReadSchemaZ.parse(
         await scopedRequest(
           `pane-streams/issue${liveSessionId ? `?liveSessionId=${encodeURIComponent(liveSessionId)}` : ""}`,
           body,

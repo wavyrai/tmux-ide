@@ -272,7 +272,10 @@ describe("TypeScript reads a later version's message as the example says", () =>
         const { requestId, stream } = PaneStreamIssueMutationRequestSchemaZ.parse(
           request("stream asked for"),
         );
-        return taken(client(frame).issuePaneStream(requestId, stream));
+        return client(frame)
+          .issuePaneStream(requestId, stream)
+          .then((result) => result.status === "error" && { retryable: result.error.retryable })
+          .catch(() => null);
       },
     };
     const read = sharedMessages("actions").messages.filter(({ readers: all }: SharedMessage) =>

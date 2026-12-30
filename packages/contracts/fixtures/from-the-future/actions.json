@@ -372,8 +372,7 @@
           "set": {
             "/error/code": "from_the_future"
           },
-          "refusedBy": ["rust", "typescript"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         },
         {
           "adds": "field of the error",

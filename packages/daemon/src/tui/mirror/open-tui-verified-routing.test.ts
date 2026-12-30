@@ -223,7 +223,8 @@ it("routes scoped issuance to the selected owner and never the default issue rou
       sessionName: "alpha",
     }),
   ).toThrow("another daemon instance");
-  await expect(
+  const onConnectionDiagnostic = vi.fn();
+  const open = () =>
     context.openPaneStream(
       {
         daemonInstanceId: server.generation,
@@ -246,15 +247,24 @@ it("routes scoped issuance to the selected owner and never the default issue rou
           },
         },
         fetch: request,
+        onConnectionDiagnostic,
         createSocket: vi.fn(),
         onNegotiated: vi.fn(),
         onTerminalDelivery: vi.fn(),
       },
-    ),
-  ).rejects.toThrow();
+    );
+  await expect(open()).rejects.toThrow();
   expect(request).toHaveBeenCalledTimes(1);
   expect(String(request.mock.calls[0]![0])).toContain(
     `/api/v1/tmux-servers/${server.serverId}/${server.generation}/pane-streams/issue`,
+  );
+  // A refusal of a later daemon gives a general reason, and its code to the logs (#1245).
+  const error = { code: "from_the_future", reason: "private text", retryable: true };
+  request.mockResolvedValueOnce(Response.json({ status: "error", error }));
+  await expect(open()).rejects.toThrow("for a reason this version does not know");
+  expect(onConnectionDiagnostic).toHaveBeenCalledWith(
+    "issue-response",
+    expect.objectContaining({ status: "error", code: "from_the_future" }),
   );
   expect(defaultOpen).not.toHaveBeenCalled();
 });
