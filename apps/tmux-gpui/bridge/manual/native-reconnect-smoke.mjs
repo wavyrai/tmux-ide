@@ -1,7 +1,8 @@
 // Card #702: under the ignored Rust reconnect test, end the owned daemon's
 // terminal source, freeze the daemon for 10 s, resume it, then restart it. The
 // app must keep the frame on screen throughout and accept typing after each
-// step. Owned scratch tmux server (-L) and daemon only; never the developer's.
+// step. Owned scratch tmux server (behind the tests' tmux guard) and daemon
+// only; never the developer's.
 import assert from "node:assert/strict";
 import process from "node:process";
 import console from "node:console";

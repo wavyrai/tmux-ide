@@ -1,6 +1,7 @@
 //! #1081: a Home whose Mac runs no tmux server, with the window in front, in
 //! the background, and going from one to the other.
 use super::*;
+use crate::tmux_snapshot::browser::native_transport::local::tests::scratch_tmux::run as scratch_tmux;
 use herdr_client::tmux_daemon::{CatalogAction, Error as DaemonError, LocalSessionProof};
 use std::{
     io::{Read, Write},
@@ -845,18 +846,6 @@ fn live_window_without_a_tmux_server_comes_and_goes() {
         let name = format!("elsewhere-{count}");
         scratch_tmux(&["-f", "/dev/null", "new-session", "-d", "-s", &name]);
     });
-}
-/// The scratch server's own tmux, never the default one.
-fn scratch_tmux(args: &[&str]) -> String {
-    let socket = std::env::var("TMUX_IDE_TMUX_SOCKET_NAME").unwrap();
-    assert!(!socket.is_empty() && socket != "default");
-    let output = std::process::Command::new(std::env::var_os("TMUX_IDE_TMUX_BIN").unwrap())
-        .args(["-L", &socket])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{args:?}");
-    String::from_utf8(output.stdout).unwrap()
 }
 
 /// The daemon stops answering for a while on a Mac without a tmux server.

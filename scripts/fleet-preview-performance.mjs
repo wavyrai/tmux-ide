@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { privateTmuxSocket } from "./lib/private-tmux-socket.mjs";
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const directory = mkdtempSync(join(tmpdir(), "fleet-preview-perf-"));
 const state = join(directory, "state");
 mkdirSync(state);
-const socket = `fleet-preview-${process.pid}`;
+const socket = privateTmuxSocket(join(directory, "t.sock"));
 const tmux = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
 const env = {
   ...process.env,
@@ -16,10 +17,10 @@ const env = {
   TMUX_IDE_HOME: directory,
   TMUX_IDE_DAEMON_INFO_DIR: state,
   TMUX_IDE_REGISTRY_DIR: state,
-  TMUX_IDE_TMUX_SOCKET_NAME: socket,
+  TMUX_IDE_TMUX_SOCKET_PATH: socket,
   TMUX_IDE_TMUX_BIN: tmux,
 };
-delete env.TMUX_IDE_TMUX_SOCKET_PATH;
+delete env.TMUX_IDE_TMUX_SOCKET_NAME;
 const cli = (...args) =>
   execFileSync(process.execPath, [join(repo, "bin/cli.js"), ...args], {
     env,
@@ -31,7 +32,7 @@ try {
   execFileSync(
     tmux,
     [
-      "-L",
+      "-S",
       socket,
       "-f",
       "/dev/null",
@@ -105,7 +106,7 @@ try {
     }
   }
   try {
-    execFileSync(tmux, ["-L", socket, "kill-server"], { stdio: "ignore" });
+    execFileSync(tmux, ["-S", socket, "kill-server"], { stdio: "ignore" });
   } catch {
     // The private process may already have exited.
   }

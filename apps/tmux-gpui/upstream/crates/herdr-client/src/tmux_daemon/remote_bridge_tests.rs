@@ -591,7 +591,11 @@ fn a_live_daemon_reports_a_copy() {
         var("TMUX_IDE_BRIDGE_LIVE_SOCKET"),
         var("TMUX_IDE_BRIDGE_LIVE_TARGET"),
     );
-    assert!(!socket.starts_with("/private/tmp/tmux-") && !socket.starts_with("/tmp/tmux-"));
+    // The folder of the user's own tmux, also by way of a link.
+    let real = std::fs::canonicalize(&socket).unwrap();
+    for path in [socket.as_str(), real.to_str().unwrap()] {
+        assert!(!path.starts_with("/private/tmp/tmux-") && !path.starts_with("/tmp/tmux-"));
+    }
     let source = CatalogSource::Local(var("TMUX_IDE_BRIDGE_LIVE_RECORD").into());
     let worker = RemoteBridgeWorker::spawn(source, || {}).unwrap();
     until(|| worker.live().then_some(()));

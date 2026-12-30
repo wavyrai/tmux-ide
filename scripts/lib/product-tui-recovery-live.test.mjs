@@ -32,7 +32,9 @@ test(
     const termination = process.env.TMUX_IDE_TUI_RECOVERY_TERMINATION ?? "graceful";
     const namedSocket = process.env.TMUX_IDE_TUI_RECOVERY_SOCKET === "named";
     const coldStart = process.env.TMUX_IDE_TUI_RECOVERY_COLD === "1";
-    assert.ok(!coldStart || namedSocket, "cold startup requires an owned named namespace");
+    // The daemon looks for a named socket in the user's own tmux folder, and with
+    // a socket path it doesn't start without a server.
+    assert.ok(!coldStart, "a cold start can't run on a private socket before #1091");
     const cycles = Number(process.env.TMUX_IDE_TUI_RECOVERY_CYCLES ?? "1");
     assert.ok(Number.isInteger(cycles) && cycles >= 1 && cycles <= 5);
     assert.ok(

@@ -829,3 +829,5 @@ fn the_native_catalog_holds_frames_and_the_legacy_pipe_does_not() {
     );
     let _ = std::fs::remove_dir_all(root);
 }
+#[path = "scratch_tmux_tests.rs"]
+pub(super) mod scratch_tmux;
