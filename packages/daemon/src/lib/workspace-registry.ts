@@ -1,3 +1,4 @@
+import { readTmuxHere } from "./tmux-here.ts";
 import { runtimeOwnedPath } from "./runtime-namespace.ts";
 /**
  * Workspace registry — runtime list of projects the daemon is serving.
@@ -19,11 +20,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { WorkspaceSchemaZ, type Workspace } from "@tmux-ide/contracts";
-import {
-  resolveRuntimeNamespace,
-  runtimeTmuxArgs,
-  runtimeTmuxEnvironment,
-} from "./runtime-namespace.ts";
+import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import {
   arrangeWorkspaces,
   idsByName,
@@ -68,17 +65,6 @@ export type WorkspaceRegistryLoadResult =
   | { readonly status: "preserved"; readonly reason: "unavailable" | "ambiguous" };
 
 export const WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS = 2_000;
-
-type WorkspaceRegistryExecFileSync = (
-  file: string,
-  args: readonly string[],
-  options: {
-    readonly encoding: "utf-8";
-    readonly stdio: readonly ["ignore", "pipe", "pipe"];
-    readonly timeout: number;
-    readonly env: NodeJS.ProcessEnv;
-  },
-) => string;
 
 export interface WorkspaceRegistryOptions {
   /** Override registry dir for tests. Defaults to ~/.tmux-ide. */
@@ -555,31 +541,8 @@ export function readWorkspaceRegistrySessionInventory(
   }
 }
 
-export function listTmuxSessionsForWorkspaceRegistry(
-  run: WorkspaceRegistryExecFileSync,
-): WorkspaceRegistrySessionInventory {
-  try {
-    // Without -u tmux prints a tab as "_" when the locale isn't UTF-8.
-    const raw = run(
-      "tmux",
-      ["-u", ...runtimeTmuxArgs(["list-sessions", "-F", SESSION_INVENTORY_FORMAT])],
-      {
-        env: runtimeTmuxEnvironment(),
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS,
-      },
-    );
-    return sessionInventory(raw);
-  } catch (error) {
-    return workspaceRegistryInventoryFailure(error);
-  }
-}
-
 function defaultListSessions(): WorkspaceRegistrySessionInventory {
-  // Lazy import keeps tmux-bridge optional for test environments that
-  // don't have tmux available; tests inject a stub instead.
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
-  return listTmuxSessionsForWorkspaceRegistry(execFileSync as WorkspaceRegistryExecFileSync);
+  return readWorkspaceRegistrySessionInventory((args) =>
+    readTmuxHere(args, WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS),
+  );
 }

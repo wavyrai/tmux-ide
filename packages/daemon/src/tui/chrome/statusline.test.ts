@@ -57,7 +57,9 @@ const runTmux = vi.fn(namesOnly);
 vi.mock("@tmux-ide/tmux-bridge", () => ({
   runTmux: (...args: unknown[]) => runTmux(...(args as [])),
   runTmuxJoined: (commands: string[][]) => commands.forEach((args) => runTmux(args)),
+  withTmuxLimit: (_limitMs: number, work: () => void) => work(),
 }));
+vi.mock("../../lib/tmux-here.ts", () => ({ listTmuxHere: (args: string[]) => runTmux(args) }));
 vi.mock("./updater.ts", async (importActual) => ({
   ...(await importActual<typeof import("./updater.ts")>()),
   seedSessionStatus: () => {},
@@ -549,6 +551,20 @@ describe("adoptSession key binds", () => {
       expect(calls).toContainEqual(["set-option", "-u", "-t", "$1:", STATUS_OPTION]);
       expect(calls.filter((argv) => argv[0] === "unbind-key")).toEqual([]);
       expect(calls.filter((argv) => argv[0] === "set-option" && argv[1] === "-su")).toEqual([]);
+    } finally {
+      runTmux.mockImplementation(namesOnly);
+    }
+  });
+
+  it("keeps the server-wide binds when tmux doesn't say whether another session uses them", () => {
+    runTmux.mockImplementation(((args: string[]) => {
+      if (args[0] === "list-sessions" && args[2]?.includes("\t")) throw new Error("no answer");
+      return namesOnly(args);
+    }) as never);
+    try {
+      unadoptSession("web");
+      const calls = runTmux.mock.calls.map((c) => c[0] as string[]);
+      expect(calls.filter((argv) => argv[0] === "unbind-key")).toEqual([]);
     } finally {
       runTmux.mockImplementation(namesOnly);
     }

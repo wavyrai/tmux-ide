@@ -1,15 +1,16 @@
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { noInputMessage, PANE_NO_INPUT_FORMAT } from "../../lib/pane-no-input.ts";
-import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../../lib/runtime-namespace.ts";
-import { execFileSync } from "node:child_process";
+import { IdeError } from "../../lib/errors.ts";
+import { onTmuxHere } from "../../lib/tmux-here.ts";
+import { changeTmux, readTmux, TmuxError } from "@tmux-ide/tmux-bridge";
 import type { PaneInfo } from "@tmux-ide/contracts";
 
 export type { PaneInfo };
 
-type TmuxExecutor = (cmd: string, args: string[], options?: object) => string;
+type TmuxExecutor = (cmd: string, args: string[], options?: { change?: boolean }) => string;
 
-let _executor: TmuxExecutor = (cmd, args, options) =>
-  execFileSync(cmd, args, { encoding: "utf-8", ...options }).toString();
+let _executor: TmuxExecutor = (_cmd, args, { change = false } = {}) =>
+  onTmuxHere((server) => (change ? changeTmux : readTmux)(server, args));
 
 export function _setExecutor(fn: TmuxExecutor): () => void {
   const prev = _executor;
@@ -19,18 +20,38 @@ export function _setExecutor(fn: TmuxExecutor): () => void {
   };
 }
 
+/** Asks tmux something. Empty without the server or the session; never for a change. */
 function tmux(...args: string[]): string {
   try {
-    return _executor("tmux", ["-u", ...runtimeTmuxArgs(args)], {
-      env: runtimeTmuxEnvironment(),
-      stdio: ["pipe", "pipe", "pipe"],
-    }).trim();
+    return _executor("tmux", ["-u", ...args]).trim();
   } catch (error) {
-    const stderr = (error as { stderr?: Buffer | string })?.stderr?.toString() ?? "";
+    const { cause = error } = error as { cause?: unknown };
+    const stderr = String((cause as { stderr?: unknown })?.stderr ?? "");
     if (stderr.includes("no server running") || stderr.includes("can't find session")) {
       return "";
     }
     throw error;
+  }
+}
+
+/**
+ * Types into a pane, once. A call that ran into its limit isn't repeated: tmux
+ * can still carry it out when it goes on.
+ */
+function sendKeys(paneId: string, ...keys: string[]): void {
+  try {
+    _executor("tmux", ["-u", "send-keys", "-t", paneId, ...keys], { change: true });
+  } catch (error) {
+    const unknown = error instanceof TmuxError && error.code === "TMUX_TIMEOUT";
+    const what =
+      keys[0] === "Enter"
+        ? `The text is in pane ${paneId}, but ${unknown ? "it isn't known whether Enter arrived" : "Enter was not sent"}.`
+        : unknown
+          ? `It isn't known whether the text arrived in pane ${paneId}. It was not sent again.`
+          : `Nothing was sent to pane ${paneId}.`;
+    throw new IdeError(`${what}\n${(error as Error).message}`, {
+      code: unknown ? "PANE_INPUT_UNKNOWN" : "PANE_INPUT_FAILED",
+    });
   }
 }
 
@@ -146,7 +167,7 @@ export function paneNoInputMessage(paneId: string): string | null {
 }
 
 export function sendText(session: string, paneId: string, text: string): void {
-  tmux("send-keys", "-t", paneId, "-l", "--", text);
+  sendKeys(paneId, "-l", "--", text);
 }
 
 // tmux pane ids (e.g. %10) are GLOBAL — they don't take a session prefix.
@@ -154,24 +175,21 @@ export function sendText(session: string, paneId: string, text: string): void {
 // session prefix and then look up `%paneId` as a window inside that
 // session, which fails ("can't find window: %10"). Pass the bare pane id.
 export function sendLiteralToPane(_session: string, paneId: string, text: string): void {
-  tmux("send-keys", "-t", paneId, "-l", "--", text);
+  sendKeys(paneId, "-l", "--", text);
 }
 
 export function sendEnterToPane(_session: string, paneId: string): void {
-  tmux("send-keys", "-t", paneId, "Enter");
+  sendKeys(paneId, "Enter");
 }
 
 function sleepMs(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-export function sendCommand(session: string, paneId: string, command: string): boolean {
+/** Types a command and Enter. Throws, with what did arrive, when tmux doesn't take it. */
+export function sendCommand(session: string, paneId: string, command: string): void {
   const status = getPaneBusyStatus(session, paneId);
-  try {
-    tmux("send-keys", "-t", paneId, "-l", "--", command);
-  } catch {
-    return false;
-  }
+  sendKeys(paneId, "-l", "--", command);
   if (status === "agent") {
     // Claude Code shows a [Pasted text] preview for long input (roughly >200 chars).
     // Short commands land directly in the prompt — just need a brief delay for the
@@ -181,19 +199,25 @@ export function sendCommand(session: string, paneId: string, command: string): b
       sleepMs(150);
     } else {
       sleepMs(5000);
-      tmux("send-keys", "-t", paneId, "Enter");
+      sendKeys(paneId, "Enter");
       sleepMs(2000);
     }
-    tmux("send-keys", "-t", paneId, "Enter");
-    return true;
   }
-  tmux("send-keys", "-t", paneId, "Enter");
-  return true;
+  sendKeys(paneId, "Enter");
+}
+
+/** {@link sendCommand} for a panel, which has no place to show why it failed. */
+export function offerCommand(session: string, paneId: string, command: string): void {
+  try {
+    sendCommand(session, paneId, command);
+  } catch {
+    // The person sees that nothing came.
+  }
 }
 
 export function openFileInEditor(session: string, paneId: string, filePath: string): void {
   const editor = process.env.EDITOR ?? "vim";
-  sendCommand(session, paneId, `${editor} ${filePath}`);
+  offerCommand(session, paneId, `${editor} ${filePath}`);
 }
 
 export interface TargetOptions {
@@ -217,11 +241,7 @@ export function resolveTarget(session: string, opts: TargetOptions): string | nu
  */
 export function captureLastLine(paneId: string): string {
   try {
-    return _executor("tmux", runtimeTmuxArgs(["capture-pane", "-t", paneId, "-p", "-S", "-1"]), {
-      env: runtimeTmuxEnvironment(),
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    return _executor("tmux", ["capture-pane", "-t", paneId, "-p", "-S", "-1"]).trim();
   } catch {
     return "";
   }

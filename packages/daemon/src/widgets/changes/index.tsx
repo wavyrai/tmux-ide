@@ -20,7 +20,7 @@ import { getGitBranch } from "../lib/git.ts";
 import { watchDirectory } from "../lib/watcher.ts";
 import { matchGrammar } from "../lib/grammar.ts";
 import { HelpOverlay, type WidgetKey } from "../lib/help-overlay.tsx";
-import { findPaneByTitle, sendCommand, findPaneByPattern } from "../lib/pane-comms.ts";
+import { findPaneByTitle, offerCommand, findPaneByPattern } from "../lib/pane-comms.ts";
 
 /** Changes keys beyond the shared grammar — listed in the `?` overlay. */
 const WIDGET_KEYS: WidgetKey[] = [
@@ -402,7 +402,7 @@ render(
         const file = files[selected()];
         if (file) {
           const targetId = resolveTargetPane();
-          if (targetId) sendCommand(session, targetId, `read ${file.path}`);
+          if (targetId) offerCommand(session, targetId, `read ${file.path}`);
         }
         evt.preventDefault();
       } else if (evt.name === "r") {

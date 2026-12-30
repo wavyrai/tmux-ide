@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -10,11 +10,7 @@ import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { WorkspaceOpenAuthority } from "./workspace-open.ts";
 import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.ts";
-import {
-  listTmuxSessionsForWorkspaceRegistry,
-  readWorkspaceRegistrySessionInventory,
-  WorkspaceRegistry,
-} from "./workspace-registry.ts";
+import { readWorkspaceRegistrySessionInventory, WorkspaceRegistry } from "./workspace-registry.ts";
 
 /** Sessions that got another name without the daemon, on a private tmux (#1151). */
 
@@ -148,18 +144,6 @@ describe.skipIf(!executable).sequential("a session with another name, live tmux"
     await expect(r.act({ verb: "workspace.session.kill" })).rejects.toMatchObject({ code: "busy" });
     r.thaw();
     expect(r.names()).toEqual(["other", "work"]);
-  });
-
-  it("reads the sessions for a command in the C locale", async () => {
-    const r = await rig();
-    r.tmux("rename-session", "-t", "=work", "wörk");
-    const inventory = listTmuxSessionsForWorkspaceRegistry((_file, args, { timeout }) =>
-      execFileSync(executable, ["-S", join(r.dir, "t"), ...args], {
-        ...{ encoding: "utf8", timeout, env: { PATH: process.env.PATH, LC_ALL: "C" } },
-      }),
-    );
-    expect(inventory).toMatchObject({ status: "authoritative" });
-    expect([...(inventory as { sessions: string[] }).sessions].sort()).toEqual(["other", "wörk"]);
   });
 
   /** A registry that starts while tmux doesn't run yet, as after a restart. Then tmux is back. */
