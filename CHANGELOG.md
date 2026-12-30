@@ -22,7 +22,7 @@ App and CLI:
 - The status bar goes on after tmux was too busy to answer for more than about 10 seconds, and it keeps its buttons meanwhile (#1244).
 - With a tmux older than 3.2 on your PATH, `tmux-ide app --detachable` uses the tmux that comes with tmux-ide (#1198). It no longer works on a server that such an old tmux started; tmux-ide needs a server of 3.7 or newer. The message then says which version runs, and how to end it. If there is no other tmux, it says which one it found and what to do.
 - With tmux 3.2 to 3.5 on your PATH, `tmux-ide`, `start`, `attach`, `ls`, `worktree`, `adopt`, `send` and `app --detachable` work on a server of 3.6 or newer (#1246). Such a tmux can't talk to that server, so these commands failed with "server exited unexpectedly" as soon as a server ran. They now use the tmux that comes with tmux-ide. This holds for a tmux older than 3.2 as well. A tmux that you chose with `TMUX_IDE_TMUX_BIN` is never replaced; the message then names both versions. Some actions on the team screen and in the sidebar still fail with such a tmux.
-- The team screen says why it can't end a session or make a new one; until now it said nothing. There and in the sidebar, a failure is shown in tmux's own words (#1246).
+- The team screen says why it can't end a session or make a new one; until now it said nothing. When it can't read a session for the preview, it says that too, not "no live session". There and in the sidebar, a failure is shown in tmux's own words (#1246).
 - When your tmux is newer than the running server and can't attach to it, the message says so, and how to end that server. Until now it was "not a terminal" (#1246).
 
 Daemon:

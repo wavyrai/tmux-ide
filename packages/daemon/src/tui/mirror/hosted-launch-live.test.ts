@@ -597,29 +597,34 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
     expect(run.output).not.toContain("unknown option");
   });
 
-  it.skipIf(!hasBun)("says on the team screen why a session can't be ended or made", async () => {
-    pathTmux(
-      `case " $* " in *" kill-session "*|*" has-session "*) echo "lost server" >&2; exit 1;; esac`,
-    );
-    env.TMUX_IDE_TUI_SOURCE = "1";
-    delete env.TMUX_IDE_TUI_BIN;
-    const run = launch("team");
-    /** The screen draws only what changed, so a text can come in pieces. */
-    const shows = (text: string) =>
-      vi.waitFor(() => expect(stripVTControlCharacters(run.output)).toContain(text), {
-        timeout: 40_000,
-      });
-    await shows("work");
-    terminal!.write("n");
-    await shows("tmux command failed: lost server");
-    terminal!.write("x");
-    await shows("kill work? (y/n)");
-    terminal!.write("y");
-    await shows("work was not ended: tmux command failed: lost server");
-    expect(sessions()).toEqual(["work"]);
-    terminal!.write("q");
-    await vi.waitFor(() => expect(run.exitCode).toBe(0), { timeout: 10_000 });
-  });
+  it.skipIf(!hasBun)(
+    "says on the team screen why a session can't be ended, made or shown",
+    async () => {
+      pathTmux(
+        `case " $* " in *" kill-session "*|*" has-session "*|*" capture-pane "*) echo "lost server" >&2; exit 1;; esac`,
+      );
+      env.TMUX_IDE_TUI_SOURCE = "1";
+      delete env.TMUX_IDE_TUI_BIN;
+      const run = launch("team");
+      /** The screen draws only what changed, so a text can come in pieces. */
+      const shows = (text: string) =>
+        vi.waitFor(() => expect(stripVTControlCharacters(run.output)).toContain(text), {
+          timeout: 40_000,
+        });
+      await shows("work");
+      await shows("can't read this pane: tmux command failed: lost server");
+      expect(run.output).not.toContain("no live session");
+      terminal!.write("n");
+      await shows("tmux command failed: lost server");
+      terminal!.write("x");
+      await shows("kill work? (y/n)");
+      terminal!.write("y");
+      await shows("work was not ended: tmux command failed: lost server");
+      expect(sessions()).toEqual(["work"]);
+      terminal!.write("q");
+      await vi.waitFor(() => expect(run.exitCode).toBe(0), { timeout: 10_000 });
+    },
+  );
 
   it.skipIf(process.platform !== "darwin" || !hasBun)(
     "opens a session from the team screen, and leaves a server alone that gets busy right then",

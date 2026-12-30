@@ -25,6 +25,7 @@ import {
   runTmux,
   setSessionEnvironment,
   splitPane,
+  TmuxError,
 } from "@tmux-ide/tmux-bridge";
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { whyFailed } from "../../lib/why-failed.ts";
@@ -337,8 +338,11 @@ render(() => {
       const raw = capturePane(target, { lines: budget });
       setPreview(previewLines(raw, budget, width));
       setPreviewTitle(target);
-    } catch {
-      setPreview([]);
+    } catch (e) {
+      // Only a session that is gone is none; else it can still run.
+      const gone = e instanceof TmuxError && e.code === "SESSION_NOT_FOUND";
+      setPreview(gone ? [] : previewLines(`can't read this pane: ${whyFailed(e)}`, budget, width));
+      setPreviewTitle(gone ? "" : target);
     }
   }
 
