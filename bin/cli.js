@@ -22784,7 +22784,7 @@ function tmux2(...args) {
   } catch (error) {
     const { cause = error } = error;
     const stderr = String(cause?.stderr ?? "");
-    if (stderr.includes("no server running") || stderr.includes("can't find session")) {
+    if (NOT_THERE.test(stderr)) {
       return "";
     }
     throw error;
@@ -22879,7 +22879,7 @@ function sendCommand(session, paneId, command4) {
   }
   sendKeys2(paneId, "Enter");
 }
-var _executor2, SHELL_COMMANDS;
+var _executor2, NOT_THERE, SHELL_COMMANDS;
 var init_pane_comms = __esm({
   "packages/daemon/src/widgets/lib/pane-comms.ts"() {
     "use strict";
@@ -22889,6 +22889,7 @@ var init_pane_comms = __esm({
     init_tmux_here();
     init_src();
     _executor2 = (_cmd, args, { change = false } = {}) => onTmuxHere((server) => (change ? changeTmux : readTmux)(server, args));
+    NOT_THERE = /no server running|error connecting to .+ \(No such file or directory\)|can't find session/u;
     SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
   }
 });
