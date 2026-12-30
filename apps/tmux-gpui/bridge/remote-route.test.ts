@@ -220,6 +220,32 @@ test("ambiguous and absent server scopes are rejected with fixed guidance", asyn
   }
 });
 
+test("one server in an unknown state costs no other one, and alone it is not no server", async () => {
+  const later = (server: object) => ({
+    ...server,
+    serverId: `tmux-server.${"f".repeat(32)}`,
+    state: "from_the_future",
+  });
+  for (const alone of [false, true]) {
+    const f = fixture();
+    const opening = createRemotePreviewRoute(f.owner, {
+      request: async (url, init) =>
+        String(url).endsWith("/identity") || String(url).endsWith("/capabilities")
+          ? f.request(url, init)
+          : Response.json({
+              version: 1,
+              servers: alone ? [later(f.server)] : [later(f.server), f.server],
+            }),
+    });
+    if (alone) await assert.rejects(opening, { category: "unknown-server" });
+    else {
+      const route = await opening;
+      assert.equal(route.host.scope.serverId, f.server.serverId);
+      route.dispose();
+    }
+  }
+});
+
 test("private parser and network failures cannot escape route diagnostics", async () => {
   const f = fixture();
   await assert.rejects(

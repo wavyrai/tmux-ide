@@ -4,6 +4,7 @@ import {
   tmuxServerPaneStreamPath,
   isTmuxServerPaneStreamPath,
   TmuxServerDescriptorSchemaZ,
+  TmuxServersReadSchemaZ,
   TmuxServersResourceSchemaZ,
   TmuxServerPaneTargetSchemaZ,
   resolveTmuxServerScope,
@@ -12,6 +13,7 @@ import {
   type TmuxServerDescriptor,
 } from "../tmux-server-scope.ts";
 
+import { readIgnoringLaterFields } from "../later-fields.ts";
 import { PaneStreamLoopbackWebSocketUrlSchemaZ, PANE_STREAM_REDEEM_PATH } from "../pane-stream.ts";
 
 const a: TmuxServerScope = {
@@ -162,5 +164,34 @@ describe("server-scoped pane stream addresses", () => {
       `ws://127.0.0.1${path}`,
     ])
       expect(PaneStreamLoopbackWebSocketUrlSchemaZ.safeParse(url).success).toBe(false);
+  });
+});
+
+describe("a server in a state of a later daemon (#1245)", () => {
+  const read = (...servers: object[]) =>
+    readIgnoringLaterFields(TmuxServersReadSchemaZ, { version: 1, servers }).data?.servers;
+  const later = { ...b, label: "Work", state: "from_the_future", later: 1 };
+
+  it("stays in the list without a generation, and the others stay as they are", () => {
+    const unknown = { serverId: b.serverId, label: "Work", state: "unknown", generation: null };
+    expect(read(online(a), later)).toEqual([online(a), unknown]);
+    expect(read({ ...online(a), later: 1 }, later)).toEqual([online(a), unknown]);
+    expect(TmuxServersResourceSchemaZ.safeParse({ version: 1, servers: [later] }).success).toBe(
+      false,
+    );
+  });
+
+  it("excuses no broken server of today, no broken name and no second row", () => {
+    for (const broken of [
+      { ...online(b), generation: "stale" },
+      { ...online(b), generation: null },
+      { ...offline(b), generation: b.generation },
+      { ...later, serverId: "/tmp/socket" },
+      { ...later, label: "bad\nlabel" },
+      { ...later, state: 1 },
+      { ...later, state: undefined },
+      { ...later, serverId: a.serverId },
+    ])
+      expect(read(online(a), broken), JSON.stringify(broken)).toBeUndefined();
   });
 });

@@ -22,7 +22,7 @@ import {
   TmuxServerRegistrationRequestSchemaZ,
   type TmuxServerRegistrationRequest,
   TmuxServerScopeSchemaZ,
-  TmuxServersResourceSchemaZ,
+  TmuxServersReadSchemaZ,
   TmuxServerSessionsResourceSchemaZ,
   TerminalRuntimeInventoryProjectionV1SchemaZ,
   WorkspaceMultiplexerMutationRequestSchemaZ,
@@ -127,7 +127,7 @@ async function request(
 }
 export async function listTmuxServers(options: TmuxServerClientOptions) {
   return parseIgnoringLaterFields(
-    TmuxServersResourceSchemaZ,
+    TmuxServersReadSchemaZ,
     await request(options, TMUX_SERVERS_API_PATH),
   );
 }

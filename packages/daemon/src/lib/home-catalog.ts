@@ -5,10 +5,10 @@ import {
 } from "@tmux-ide/daemon-client/workspace-event-supervisor";
 
 import {
-  TmuxServersResourceSchemaZ,
+  TmuxServersReadSchemaZ,
   TmuxServerSessionsResourceSchemaZ,
   type TmuxServerScope,
-  type TmuxServerDescriptor,
+  type ReadTmuxServer,
   type CanonicalDaemonInfo,
   type WorkspaceCatalogResourceV3,
   parseIgnoringLaterFields,
@@ -26,7 +26,7 @@ export type HomeCatalogResource = {
   readonly kind: "live-catalog";
   readonly value?: WorkspaceCatalogResourceV3;
   readonly daemonInstanceId?: string;
-  readonly servers?: readonly TmuxServerDescriptor[];
+  readonly servers?: readonly ReadTmuxServer[];
   readonly scopedSessions?: readonly HomeCatalogSession[];
 };
 export interface HomeCatalogTarget {
@@ -54,7 +54,7 @@ export interface HomeCatalogSnapshot {
   readonly phase: "loading" | "live" | "unavailable";
   readonly daemonInstanceId: string | null;
   readonly sessions: readonly HomeCatalogSession[];
-  readonly servers?: readonly TmuxServerDescriptor[];
+  readonly servers?: readonly ReadTmuxServer[];
   readonly note: string | null;
 }
 
@@ -168,7 +168,7 @@ function createHomeCatalogAdapter(_onTransportRetired: () => void): HomeCatalogA
       };
       try {
         const inventory = parseIgnoringLaterFields(
-          TmuxServersResourceSchemaZ,
+          TmuxServersReadSchemaZ,
           await read("/api/v1/tmux-servers"),
         );
         const sessions = await Promise.allSettled(

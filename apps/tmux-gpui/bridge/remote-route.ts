@@ -25,6 +25,8 @@ const messages = {
   incompatible:
     "App and remote daemon protocols are incompatible. Check that this app and tmux-ide on the remote machine are up to date, then retry.",
   "no-server": "The machine has no online tmux server. Open a tmux session and refresh.",
+  "unknown-server":
+    "This version cannot read the state of the machine's tmux server. Update the app, then refresh.",
   "multiple-servers": "The machine has multiple online tmux servers. Select a server explicitly.",
   "server-changed":
     "The selected tmux server is no longer available. Refresh and select the session again.",
@@ -184,8 +186,11 @@ export async function createRemotePreviewRoute(
         )
       : online;
     if (scope && matches.length !== 1) throw new RemoteRouteError("server-changed");
-    if (!scope && online.length !== 1)
-      throw new RemoteRouteError(online.length ? "multiple-servers" : "no-server");
+    if (!scope && online.length > 1) throw new RemoteRouteError("multiple-servers");
+    if (!scope && online.length === 0)
+      throw new RemoteRouteError(
+        servers.some((server) => server.state === "unknown") ? "unknown-server" : "no-server",
+      );
     const remoteSocketOrigin = new URL(canonicalDaemonUrl("ws", daemon.bindHostname, daemon.port))
       .origin;
     const host = hostSchema.parse({

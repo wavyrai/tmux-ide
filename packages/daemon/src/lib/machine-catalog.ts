@@ -1,4 +1,4 @@
-import type { TmuxServerDescriptor } from "@tmux-ide/contracts";
+import type { ReadTmuxServer } from "@tmux-ide/contracts";
 import type { FleetCachedRoute } from "@tmux-ide/contracts/fleet-client-state";
 import { groupFleetEnvironments } from "@tmux-ide/daemon-client/fleet-environments";
 import {
@@ -27,7 +27,7 @@ export interface MachineCatalogGroup {
   readonly label: string;
   readonly state: "ready" | "connecting" | "disconnected";
   readonly sessions: readonly MachineCatalogSession[];
-  readonly servers?: readonly TmuxServerDescriptor[];
+  readonly servers?: readonly ReadTmuxServer[];
   readonly note: string | null;
   readonly diagnostic?: FleetConnectionStatus;
   readonly environmentId?: string | null;

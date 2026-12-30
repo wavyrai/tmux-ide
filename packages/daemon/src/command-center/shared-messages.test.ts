@@ -11,20 +11,19 @@ import {
   TmuxServerSessionsResourceSchemaZ,
   TmuxServerSessionsResourceV2SchemaZ,
   TmuxServerSessionsResourceV3SchemaZ,
-  TmuxServersResourceSchemaZ,
   WorkspacePaneCreateMutationRequestSchemaZ,
   WorkspacePaneCreateMutationResultSchemaZ,
   WorkspaceSessionCreateResultSchemaZ,
   isDaemonWireProtocolCompatible,
-  readIgnoringLaterFields,
   type DaemonInstanceIdentity,
   type SavedMachineRegistry,
   type TmuxServerScope,
   type WorkspacePaneCreateArguments,
 } from "@tmux-ide/contracts";
-import { createTmuxServerClient } from "@tmux-ide/daemon-client";
+import { createTmuxServerClient, listTmuxServers } from "@tmux-ide/daemon-client";
 import {
   readingProblems,
+  sharedExamples,
   sharedMessage,
   sharedMessages,
   type SharedMessage,
@@ -192,17 +191,14 @@ describe("TypeScript reads a later version's message as the example says", () =>
     read: (frame: Record<string, unknown>) => unknown,
   ) => readingProblems(sharedMessage(file, name), reader, read);
   /** The real client, answered with `frame`; null when it does not take the answer. */
-  const client = (frame: unknown) =>
-    createTmuxServerClient(
-      {
-        baseUrl: "http://127.0.0.1:1",
-        ownerToken: OWNER,
-        hostClientId: "test",
-        origin: "tmux-ide://app",
-        fetch: (async () => Response.json(frame)) as typeof fetch,
-      },
-      scope,
-    );
+  const clientOptions = (frame: unknown) => ({
+    baseUrl: "http://127.0.0.1:1",
+    ownerToken: OWNER,
+    hostClientId: "test",
+    origin: "tmux-ide://app",
+    fetch: (async () => Response.json(frame)) as typeof fetch,
+  });
+  const client = (frame: unknown) => createTmuxServerClient(clientOptions(frame), scope);
   const taken = (answer: Promise<unknown>) => answer.catch(() => null);
 
   it("who the daemon is", async () => {
@@ -236,17 +232,14 @@ describe("TypeScript reads a later version's message as the example says", () =>
     expect(await problems(["sessions", "version 1"], "typescript", read)).toEqual([]);
   });
 
-  it("the servers, where one unknown state still loses the whole list (#1245)", () => {
-    const read = (state: string) =>
-      readIgnoringLaterFields(TmuxServersResourceSchemaZ, {
-        version: 1,
-        servers: [
-          { ...scope, label: "Default", state: "online" },
-          { ...scope, serverId: `tmux-server.${"f".repeat(32)}`, label: "Work", state },
-        ],
-      }).success;
-    expect(read("online")).toBe(true);
-    expect(read("from_the_future")).toBe(false);
+  it("the servers, where one unknown state costs no other server and has no address", async () => {
+    const [{ frame }] = sharedExamples("servers") as [{ frame: { servers: object[] } }];
+    const [known, later] = frame.servers as [object, { serverId: string; label: string }];
+    const { serverId, label } = later;
+    expect((await listTmuxServers(clientOptions(frame))).servers).toEqual([
+      known,
+      { serverId, label, state: "unknown", generation: null },
+    ]);
   });
 
   it("the saved machines", async () => {

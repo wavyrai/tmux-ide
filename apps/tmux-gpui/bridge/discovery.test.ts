@@ -203,11 +203,32 @@ test("fixed discovery categories distinguish absent owner, unavailable peer and 
   });
 });
 
+test("one server in an unknown state costs no other one, and alone it is not no server", async () => {
+  await fixture(async (path, info) => {
+    const row = (state: string) => ({
+      serverId: `tmux-server.${randomUUID().replaceAll("-", "")}`,
+      generation: randomUUID(),
+      label: "local",
+      state,
+    });
+    const discover = (...servers: object[]) =>
+      discoverPreviewHost(path, async (url) =>
+        reply(String(url).endsWith("/identity") ? { ...info, ok: true } : { version: 1, servers }),
+      );
+    const online = row("online");
+    const { serverId, generation } = online;
+    const host = await discover(row("from_the_future"), online);
+    assert.deepEqual(host.scope, { serverId, generation });
+    await assert.rejects(discover(row("from_the_future")), { category: "unknown-server" });
+  });
+});
+
 test("all public discovery guidance fits the native status limit", () => {
   for (const category of [
     "no-daemon",
     "unavailable",
     "no-server",
+    "unknown-server",
     "multiple-servers",
     "identity-changed",
     "record-changed",

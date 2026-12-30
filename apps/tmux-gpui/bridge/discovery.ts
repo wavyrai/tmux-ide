@@ -61,6 +61,8 @@ const discoveryMessages = Object.freeze({
     "The local daemon could not be reached. Check the tmux-ide daemon, then Refresh sessions.",
   "no-server":
     "The daemon has no online tmux server. Open an ordinary tmux session, then Refresh sessions.",
+  "unknown-server":
+    "This version cannot read the state of the tmux server. Update the app, then Refresh sessions.",
   "multiple-servers":
     "Multiple tmux servers are online. Launch with an explicit private host file to select a server.",
   "identity-changed":
@@ -159,7 +161,10 @@ export async function discoverPreviewHost(
       )
     : online;
   if (scope && matches.length !== 1) throw new DaemonDiscoveryError("server-changed");
-  if (!scope && online.length === 0) throw new DaemonDiscoveryError("no-server");
+  if (!scope && online.length === 0)
+    throw new DaemonDiscoveryError(
+      servers.some((server) => server.state === "unknown") ? "unknown-server" : "no-server",
+    );
   if (!scope && online.length > 1) throw new DaemonDiscoveryError("multiple-servers");
   const current = inspectCanonicalDaemonInfoPath(path);
   if (current.status !== "valid" || JSON.stringify(current.info) !== JSON.stringify(info))
