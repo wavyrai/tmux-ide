@@ -4,6 +4,7 @@ export {
   runTmux,
   runTmuxJoined,
   configureTmuxClientResolver,
+  withTmuxLimit,
   runTmuxBinary,
   runTmuxBinaryAsync,
   classifyTmuxError,

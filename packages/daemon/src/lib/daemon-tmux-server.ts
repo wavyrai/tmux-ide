@@ -1,5 +1,6 @@
 import { configureTmuxClientResolver } from "@tmux-ide/tmux-bridge";
 import { bindPlainTmux, plainTmuxTarget } from "./runtime-namespace.ts";
+import { setDaemonTmuxExecutable } from "./tmux-here.ts";
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
 import { tmuxSelectorSocketPath } from "./tmux-server-registration.ts";
 import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
@@ -19,6 +20,7 @@ export function requireDaemonTmuxServer(): void {
 /** Send every tmux call of this process that names no server to the daemon's own one. */
 export function useDaemonTmuxServer(authority: WorkspacePaneTmuxAuthority): void {
   bindPlainTmux(authority.socketSelector);
+  setDaemonTmuxExecutable(authority.executablePath);
   configureTmuxClientResolver((source) => {
     const target = plainTmuxTarget(source)!;
     return {

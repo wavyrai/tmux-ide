@@ -2,7 +2,6 @@
  * `-L <name>` is looked up in TMUX_TMPDIR. A call of the daemon that passes its
  * own environment on can so reach another server of that name (#1150).
  */
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +14,7 @@ import { useDaemonTmuxServer } from "../daemon-tmux-server.ts";
 import { NativeJournalControlConnection } from "../native-journal-control-connection.ts";
 import { bindPlainTmux } from "../runtime-namespace.ts";
 import { waitForBlockingTmuxClient } from "../tmux-external-interaction-observer.ts";
-import { listTmuxSessionsForWorkspaceRegistry } from "../workspace-registry.ts";
+import { WorkspaceRegistry } from "../workspace-registry.ts";
 
 let root = "";
 let executable = "";
@@ -53,7 +52,7 @@ const own = { executablePath: "", socketSelector: { kind: "name" as const, name:
 it.each<[string, () => unknown]>([
   ["an agent's report", () => buildReport("%1")],
   ["the list of sessions", () => listTeamSessions()],
-  ["the workspace registry", () => listTmuxSessionsForWorkspaceRegistry(execFileSync as never)],
+  ["the workspace registry", () => new WorkspaceRegistry({ dir: join(root, "registry") }).load()],
   ["typing", () => sendText("", "%1", "x")],
   [
     "the wait for an interaction",
