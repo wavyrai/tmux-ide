@@ -9,6 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -34,6 +35,7 @@ import {
   onSurroundingTmux,
   onSurroundingTmuxAsync,
   resolveOrdinaryTmuxClient,
+  serverAnswers,
   surroundingTmuxServer,
   tmuxServerToStart,
 } from "./tmux-client-execution.ts";
@@ -542,7 +544,7 @@ describe("a refused connection", () => {
       const ask = (listing: string | null) =>
         messageOf(askTmux(tmux, ["list-sessions"], probe("darwin", listing), ended));
       expect(ask(null)).toBe("no-server");
-      expect(ask(held(socket))).toContain("42");
+      expect(ask(held(socket))).toContain("process 42 (tmux)");
     }
     // One that only was busy answers in the end.
     const busy = askTmux(refusing(2, socket).tmux, ["list-sessions"], probe("darwin", null), ended);
@@ -1095,6 +1097,19 @@ describe("a session of a command", () => {
     expect(calls()).toEqual(["attach -t =proj:"]);
   });
 });
+
+it("doesn't wait longer for a tmux that SIGTERM doesn't end, and takes it for a server", async () => {
+  const socket = join(folder, "s");
+  const listening = createServer().listen(socket);
+  await new Promise((resolve) => listening.once("listening", resolve));
+  try {
+    const started = Date.now();
+    expect(serverAnswers(socket, standIn("trap '' TERM; exec sleep 20").executable)).toBe(true);
+    expect(Date.now() - started).toBeLessThan(15_000);
+  } finally {
+    listening.close();
+  }
+}, 30_000);
 
 it("shows every call with --verbose", () => {
   const print = vi.spyOn(console, "error").mockImplementation(() => {});

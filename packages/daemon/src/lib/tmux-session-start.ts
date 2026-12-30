@@ -3,12 +3,16 @@ import {
   openTmux,
   readTmux,
   sanitizeTmuxClientEnvironment,
+  SESSION_NAMES,
+  sessionPresence,
+  type SessionPresence,
+  TmuxError,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
 import { exactTarget, type SessionName } from "@tmux-ide/tmux-bridge/session-target";
 import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
-import { sessionRunsHere } from "./tmux-here.ts";
-import { newSession, onSurroundingTmux } from "./tmux-client-execution.ts";
+import { listTmuxHere, sessionRunsHere } from "./tmux-here.ts";
+import { newSession, onSurroundingTmux, surroundingTmuxServer } from "./tmux-client-execution.ts";
 
 /** For the commands that always told tmux that the terminal shows true colour. */
 export const withTrueColour = (server: TmuxServer): TmuxServer => ({
@@ -49,6 +53,33 @@ export function createDetachedSession(
 export function sessionRuns(session: SessionName): boolean {
   refuseDevelopment();
   return sessionRunsHere(session);
+}
+
+/**
+ * Whether a session runs, for a command that tells the person: null, and why,
+ * when nobody knows. A tmux that is too old for the rest can still answer this.
+ * Throws when there is no tmux at all.
+ */
+export function askSessionPresence(session: SessionName): SessionPresence {
+  refuseDevelopment();
+  surroundingTmuxServer();
+  try {
+    const output = listTmuxHere(SESSION_NAMES, { anyTmux: true });
+    return sessionPresence(session, { answer: "output", output });
+  } catch (error) {
+    if (!(error instanceof TmuxError)) throw error;
+    return sessionPresence(session, { answer: "unknown", error });
+  }
+}
+
+/** The same for a command that does nothing when nobody knows: that is an error. */
+export function sessionRunsOrStop(session: SessionName): boolean {
+  const { running, error } = askSessionPresence(session);
+  if (running !== null) return running;
+  const { message, code, cause } = error;
+  throw new TmuxError(`Nobody knows whether session "${session}" runs: ${message}`, code, {
+    cause,
+  });
 }
 
 /** Shows the session in this terminal until the person leaves it. */

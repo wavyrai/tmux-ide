@@ -18,6 +18,7 @@ import {
   quoted,
   readTmux,
   TmuxError,
+  withTmuxLimit,
   type TmuxServer,
 } from "../packages/tmux-bridge/src/index.ts";
 import {
@@ -556,6 +557,13 @@ async function execBunWidget(
 const isTooOldTmux = (error: unknown): boolean =>
   error instanceof TmuxError && error.code === "TMUX_TOO_OLD";
 
+/** tmux gave no answer, so nothing is known about its sessions. */
+const nobodyKnows = (error: unknown): boolean =>
+  error instanceof TmuxError && ["TMUX_TIMEOUT", "TMUX_UNAVAILABLE"].includes(error.code);
+
+/** A command that stops when tmux doesn't answer one of its calls for 10 s. The slowest take 0.03 s. */
+const limited = <T>(work: () => T): T => withTmuxLimit(10_000, work);
+
 // The detachable cockpit (M23.2): instead of running the app in THIS terminal,
 // ensure the internal `_tmux-ide-app` session exists running it full-screen
 // (status off, window-size latest — see hostSetupArgvs), then attach here.
@@ -957,12 +965,8 @@ try {
         else await launchTeamCockpit();
         break;
       }
-      await (
-        await import("../packages/daemon/src/launch.ts")
-      ).launch(startTargetDir, {
-        json,
-        attach: canAttach(),
-      });
+      const { launch } = await import("../packages/daemon/src/launch.ts");
+      await limited(() => launch(startTargetDir, { json, attach: canAttach() }));
       break;
     }
 
@@ -972,9 +976,11 @@ try {
       ).init({ template: values.template, json });
       break;
 
-    case "stop":
-      await (await import("../packages/daemon/src/stop.ts")).stop(positionals[1], { json });
+    case "stop": {
+      const { stop } = await import("../packages/daemon/src/stop.ts");
+      await limited(() => stop(positionals[1], { json }));
       break;
+    }
 
     case "open": {
       const allowed = new Set(["json", "verbose", "session", "pane", "split", "size", "window"]);
@@ -1105,14 +1111,11 @@ try {
       );
       break;
     }
-    case "restart":
-      await (
-        await import("../packages/daemon/src/restart.ts")
-      ).restart(positionals[1], {
-        json,
-        attach: canAttach(),
-      });
+    case "restart": {
+      const { restart } = await import("../packages/daemon/src/restart.ts");
+      await limited(() => restart(positionals[1], { json, attach: canAttach() }));
       break;
+    }
 
     case "restore":
       await (
@@ -1220,13 +1223,17 @@ try {
       break;
     }
 
-    case "status":
-      await (await import("../packages/daemon/src/status.ts")).status(positionals[1], { json });
+    case "status": {
+      const { status } = await import("../packages/daemon/src/status.ts");
+      await limited(() => status(positionals[1], { json }));
       break;
+    }
 
-    case "inspect":
-      await (await import("../packages/daemon/src/inspect.ts")).inspect(positionals[1], { json });
+    case "inspect": {
+      const { inspect } = await import("../packages/daemon/src/inspect.ts");
+      await limited(() => inspect(positionals[1], { json }));
       break;
+    }
 
     case "validate":
       await (await import("../packages/daemon/src/validate.ts")).validate(positionals[1], { json });
@@ -1719,7 +1726,7 @@ try {
           break;
         }
         for (const name of targets) {
-          adoptSession(name);
+          limited(() => adoptSession(name));
           console.log(`adopted ${name}`);
         }
         break;
@@ -1729,7 +1736,10 @@ try {
         console.error("Usage: tmux-ide adopt <session> | tmux-ide adopt --all");
         process.exit(1);
       }
-      adoptSession(target);
+      const { sessionRunsOrStop } =
+        await import("../packages/daemon/src/lib/tmux-session-start.ts");
+      sessionRunsOrStop(target);
+      limited(() => adoptSession(target));
       console.log(`adopted ${target} — chrome row active (unadopt to remove)`);
       break;
     }
@@ -2177,7 +2187,8 @@ try {
       // M-b, via `run-shell` which expands `--session '#{session_name}'`). If a
       // sidebar pane already exists → close it; else split a full-height left
       // column running the sidebar widget. Runs inside tmux key dispatch, so it
-      // stays best-effort — a failure is a silent no-op, never a wedged bind.
+      // stays best-effort — a failure is a silent no-op, never a wedged bind. Only
+      // a tmux that is too old, or that gives no answer, is told.
       try {
         const {
           findSidebarPane,
@@ -2186,6 +2197,8 @@ try {
           resolveSidebarConfig,
           DEFAULT_SIDEBAR_WIDTH,
         } = await import("../packages/daemon/src/tui/chrome/sidebar.ts");
+        const { sessionRunsOrStop } =
+          await import("../packages/daemon/src/lib/tmux-session-start.ts");
         // Resolve the target session: the explicit --session, else the invoking
         // client's session via display-message.
         let session = typeof values.session === "string" ? values.session.trim() : "";
@@ -2196,13 +2209,15 @@ try {
             ).trim();
           } catch (error) {
             if (isTooOldTmux(error)) throw error;
+            sessionRunsOrStop(session);
             session = "";
           }
         }
         if (!session) break; // no session context — nothing to toggle
-        const existing = findSidebarPane(session);
+        if (!sessionRunsOrStop(session)) break;
+        const existing = limited(() => findSidebarPane(session));
         if (existing) {
-          closeSidebarPane(existing);
+          limited(() => closeSidebarPane(existing));
           break;
         }
         // Opening: resolve the session's cwd + best-effort sidebar width/theme
@@ -2210,8 +2225,9 @@ try {
         const { getSessionCwd } = await import("../packages/tmux-bridge/src/index.ts");
         let dir = process.cwd();
         try {
-          dir = getSessionCwd(session) ?? dir;
-        } catch {
+          dir = limited(() => getSessionCwd(session)) ?? dir;
+        } catch (error) {
+          if (nobodyKnows(error)) throw error;
           // no cwd — fall back to the CLI's cwd
         }
         let width = DEFAULT_SIDEBAR_WIDTH;
@@ -2227,9 +2243,9 @@ try {
         } catch {
           // no/invalid project config — defaults are fine
         }
-        openSidebarPane(session, dir, width, theme);
+        limited(() => openSidebarPane(session, dir, width, theme));
       } catch (error) {
-        if (isTooOldTmux(error)) throw error;
+        if (isTooOldTmux(error) || nobodyKnows(error)) throw error;
         // tmux unavailable / widget missing — silent no-op (fired from a bind)
       }
       break;
@@ -2263,10 +2279,9 @@ try {
         for (const [key, value] of Object.entries(env))
           if (value !== undefined) process.env[key] = value;
       }
-      const { createDetachedSession } =
+      const { createDetachedSession, sessionRunsOrStop } =
         await import("../packages/daemon/src/lib/tmux-session-start.ts");
-      const { getSessionCwd, hasSession, killSession } =
-        await import("../packages/tmux-bridge/src/index.ts");
+      const { getSessionCwd, killSession } = await import("../packages/tmux-bridge/src/index.ts");
 
       // The repo the command targets: the --session's cwd when invoked from the
       // menu (run-shell's own cwd is the tmux server's, not the pane's — verified
@@ -2275,12 +2290,10 @@ try {
       const sessionArg = typeof values.session === "string" ? values.session.trim() : "";
       let sessionCwd: string | null = null;
       if (sessionArg && !sessionArg.includes("#{")) {
-        try {
-          sessionCwd = getSessionCwd(sessionArg);
-          if (sessionCwd) repoDir = sessionCwd;
-        } catch {
-          // fall back to the CLI cwd
-        }
+        // Without an answer this could take the wrong repository.
+        sessionRunsOrStop(sessionArg);
+        sessionCwd = limited(() => getSessionCwd(sessionArg));
+        if (sessionCwd) repoDir = sessionCwd;
       }
       if (values["require-session"] && !sessionCwd) {
         throw new IdeError(`No tmux session ${sessionArg ? `"${sessionArg}"` : "given"}.`, {
@@ -2309,13 +2322,12 @@ try {
           await import("../packages/daemon/src/lib/config-context.ts")
         ).resolveProjectConfigContext(wtPath);
         if (worktreeContext.configKind !== "none" && values.plain !== true) {
-          await (
-            await import("../packages/daemon/src/launch.ts")
-          ).launch(wtPath, { attach: false, sessionName: name });
+          const { launch } = await import("../packages/daemon/src/launch.ts");
+          await limited(() => launch(wtPath, { attach: false, sessionName: name }));
         } else {
-          if (!hasSession(name)) createDetachedSession(name, wtPath);
+          if (!sessionRunsOrStop(name)) createDetachedSession(name, wtPath);
           const { adoptSession } = await import("../packages/daemon/src/tui/chrome/statusline.ts");
-          adoptSession(name);
+          limited(() => adoptSession(name));
         }
       }
 
@@ -2406,7 +2418,7 @@ try {
           );
         }
         const sessionName = worktreeSessionName(projectName, branch);
-        const already = hasSession(sessionName);
+        const already = sessionRunsOrStop(sessionName);
         if (!already) await openWorktreeSession(entry.path, sessionName);
         if (json) {
           console.log(
@@ -2439,9 +2451,11 @@ try {
         // session. Only after a clean removal do we kill ONLY this worktree's
         // own session (never the parent repo's or a user session — the name is
         // fully derived from the worktree's branch).
-        removeWorktree(repoDir, entry.path, { force: values.force === true });
         const sessionName = worktreeSessionName(projectName, branch);
-        const killed = hasSession(sessionName) ? killSession(sessionName).stopped : false;
+        // Asked before: without an answer the session would stay behind, without its folder.
+        const running = sessionRunsOrStop(sessionName);
+        removeWorktree(repoDir, entry.path, { force: values.force === true });
+        const killed = running && limited(() => killSession(sessionName)).stopped;
         if (json) {
           console.log(
             JSON.stringify({ branch, path: entry.path, sessionKilled: killed, removed: true }),

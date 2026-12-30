@@ -5,6 +5,7 @@ export {
   lostServer,
   runTmuxJoined,
   configureTmuxClientResolver,
+  stopAfterTmuxLimit,
   withTmuxLimit,
   runTmuxBinary,
   runTmuxBinaryAsync,
@@ -29,6 +30,9 @@ export { quoted, type AsyncRefusalProbe, type RefusalProbe } from "./refused-soc
 export {
   getSessionCwd,
   getSessionState,
+  SESSION_NAMES,
+  sessionPresence,
+  type SessionPresence,
   getSessionVariable,
   hasSession,
   killSession,

@@ -80,11 +80,24 @@ describe.skipIf(!real).sequential("a tmux that gives no answer", () => {
     await vi.waitFor(() => expect(screen()).toBe(typed));
   });
 
+  it("a send doesn't say that nothing arrived when the server goes away during it", () => {
+    standIn(
+      `case " $* " in *" send-keys "*) '${real}' "$@"; echo "server exited unexpectedly" >&2; exit 1;; esac`,
+    );
+    expect(() => sendCommand("work", "%0", "hello")).toThrow(
+      expect.objectContaining({
+        code: "PANE_INPUT_UNKNOWN",
+        message: expect.stringContaining("It isn't known whether the text arrived in pane %0"),
+      }),
+    );
+    expect(calls().filter((line) => line.includes("send-keys"))).toHaveLength(1);
+  });
+
   it("ends `unadopt` at the first call that takes too long", () => {
     tmux("split-window", "-t", "=work:", "cat");
     // The chip of each pane. `unadopt` ignores that one fails, and still makes no other call.
     standIn(`case " $* " in *" -upq "*) exec sleep 30;; esac`);
-    expect(() => unadoptSession("work")).toThrow("tmux did not answer within 10 s");
+    expect(() => unadoptSession("work")).toThrow("did not answer within 10 s");
     const made = calls().filter((line) => !line.includes("list-sessions"));
     expect(made.findIndex((line) => line.includes(" -upq "))).toBe(made.length - 1);
   });

@@ -134,6 +134,7 @@ All commands support `--json` for structured output.
 # Session status
 tmux-ide status --json
 # → { "session": "...", "running": true, "configExists": true, "panes": [...] }
+# "running": null with a "reason", and exit 1: tmux gave no answer. Not the same as false.
 
 # Validate config
 tmux-ide validate --json
