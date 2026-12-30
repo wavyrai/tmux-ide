@@ -137,6 +137,19 @@ describe("independent tmux server owners", () => {
     await f.owners.dispose();
   });
 
+  it("names the sockets of the servers that run, and only while each is still its own (#1259)", async () => {
+    const f = fixture();
+    const a = observation("a");
+    f.observations.set("a", a);
+    f.observations.set("b", observation("b"));
+    for (const name of ["a", "b", "offline"]) await f.register(name);
+    expect(f.owners.liveSockets()).toEqual(["/private/a", "/private/b"]);
+    // Another server has its place, or the file is gone.
+    a.valid.mockReturnValue(false);
+    expect(f.owners.liveSockets()).toEqual(["/private/b"]);
+    await f.owners.dispose();
+  });
+
   it("disposes an owner returned after shutdown without publishing it", async () => {
     const pending = deferred<{ dispose: ReturnType<typeof vi.fn<() => Promise<void>>> }>();
     const entered = deferred<void>();

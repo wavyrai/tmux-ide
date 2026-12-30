@@ -16,10 +16,14 @@ vi.mock("./tmux-server-registration.ts", () => ({
   unixSocketRefusesConnections: async () => false,
   tmuxServerProcessReplaced: async () => false,
 }));
+const authority = {
+  executablePath: "/fixture/tmux",
+  socketSelector: { kind: "path", path: "/fixture/socket" },
+};
 beforeEach(() => {
   mocks.createNative.mockReset();
   mocks.probe.mockReset();
-  mocks.probe.mockResolvedValue({ fingerprint: "verified", valid: () => true });
+  mocks.probe.mockResolvedValue({ fingerprint: "verified", authority, valid: () => true });
 });
 
 describe("embedded owner initialization cleanup", () => {
@@ -118,6 +122,7 @@ describe("embedded owner initialization cleanup", () => {
     const deadPid = 2 ** 22 - 3;
     const server = (pid: number, fingerprint = "verified", valid = true) => ({
       fingerprint,
+      authority,
       valid: () => valid,
       nativeServerIdentity: { pid: String(pid), startTime: "100" },
     });
@@ -234,6 +239,7 @@ describe("embedded owner initialization cleanup", () => {
     const timeout = { failure: "timeout", detail: "probe exceeded 500ms", durationMs: 500 };
     const verified = (pid: number) => ({
       fingerprint: "verified",
+      authority,
       valid: () => true,
       nativeServerIdentity: { pid: String(pid), startTime: "100" },
     });

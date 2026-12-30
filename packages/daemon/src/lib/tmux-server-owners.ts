@@ -268,6 +268,13 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
   registrations(): readonly TmuxServerRegistration[] {
     return [...this.#entries.values()].map((entry) => structuredClone(entry.registration));
   }
+  /** The socket files of the servers that run, each still the file of its own server. */
+  liveSockets(): readonly string[] {
+    return [...this.#entries.values()].flatMap(({ owner, observation }) => {
+      const socket = observation?.authority.socketSelector;
+      return owner && socket?.kind === "path" && observation!.valid() ? [socket.path] : [];
+    });
+  }
   #save(): void {
     this.options.persist?.(this.registrations());
   }
