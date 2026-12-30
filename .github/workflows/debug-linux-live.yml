@@ -14,9 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest old tmux 3 times", ref: 5ca5ef7ac3d05ec75e8e93da17a70884573b92c9, files: "src/lib/old-tmux-on-path-live.test.ts" }
-          - { name: "rest new start 1", ref: 10b273ada8c6ff1357371d474a81b917cc25893c, files: "src/lib/__tests__/start-without-tmux-live.test.ts src/terminal/session-runtime/semantic-mutation-rename-live.test.ts" }
-          - { name: "rest new start 2", ref: 10b273ada8c6ff1357371d474a81b917cc25893c, files: "src/lib/tmux-server-generation-runner-live.test.ts" }
+          - { name: "rest together 1", ref: 9e90d7c4dffc0227cd982f6dbbaeb9e9141c1954, files: "src/lib/__tests__/deleted-socket-live.test.ts src/lib/__tests__/start-without-tmux-live.test.ts" }
+          - { name: "rest together 2", ref: 9e90d7c4dffc0227cd982f6dbbaeb9e9141c1954, files: "src/lib/__tests__/second-server-live.test.ts" }
+          - { name: "rest together 3", ref: 9e90d7c4dffc0227cd982f6dbbaeb9e9141c1954, files: "src/lib/__tests__/slow-tmux-live.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
