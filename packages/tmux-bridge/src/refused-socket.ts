@@ -130,9 +130,10 @@ export const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''"
  * Shows every process that can be a tmux server; a server that is left out could
  * be started twice. On Linux tmux calls itself "tmux: server" or "tmux: client"
  * (proc_start in proc.c). On macOS both are "tmux": a server has parent 1, unless
- * it was started with -D, so clients are shown as well, after the servers.
+ * it was started with -D, so clients are shown as well, after the servers. The
+ * program can also have a version in its name, such as tmux-3.7.
  */
-const LIST_TMUX = `ps -axo pid,ppid,stat,comm | awk '$0 ~ "[ /]tmux(: server)?$"' | sort -k2n`;
+const LIST_TMUX = `ps -axo pid,ppid,stat,comm | awk '$0 ~ "[ /]tmux[^/]*$" && $0 !~ "[ /]tmux(-ide[^/]*|: client)$"' | sort -k2n`;
 const WHICH_SERVER = `A server has parent 1 (second column), is called "tmux: server", or was started with -D.`;
 
 /**

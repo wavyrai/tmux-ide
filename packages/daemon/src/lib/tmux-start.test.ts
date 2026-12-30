@@ -299,13 +299,22 @@ describe("a refused connection", () => {
   it.each([
     [
       "Linux, whatever its parent is",
-      ["  41   900 Ss   tmux: server", "  44     7 Ss   tmux: server"],
+      ["  41   900 Ss   tmux: server", "  44     7 Ss   tmux: server", "  47     1 Ss   tmux-3.7:"],
       ["  42   300 S+   tmux: client", "  43     1 S    tmux-ide", "  45     1 S    systemd"],
     ],
     [
       "macOS, also one with another parent",
-      ["  41     1 Ss   /opt/my tools/bin/tmux", "  44     1 T    tmux", "  46   300 S+   tmux"],
-      ["  43     1 S    /opt/tmux-ide/bin/node", "  45     1 S    /opt/tmux/bin/zsh"],
+      [
+        "  41     1 Ss   /opt/my tools/bin/tmux",
+        "  44     1 T    tmux",
+        "  46   300 S+   tmux",
+        "  47     1 Ss   /opt/tmux-ide/bin/tmux-3.7",
+      ],
+      [
+        "  43     1 S    /opt/tmux-ide/bin/node",
+        "  48     1 S    /opt/bin/tmux-ide",
+        "  45     1 S    /opt/tmux/bin/zsh",
+      ],
     ],
   ])("lists every server of %s, and no other program", (_, servers, others) => {
     const { message } = (

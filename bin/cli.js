@@ -411,7 +411,7 @@ var init_refused_socket = __esm({
       }
     };
     quoted = (path) => `'${path.replaceAll("'", "'\\''")}'`;
-    LIST_TMUX = `ps -axo pid,ppid,stat,comm | awk '$0 ~ "[ /]tmux(: server)?$"' | sort -k2n`;
+    LIST_TMUX = `ps -axo pid,ppid,stat,comm | awk '$0 ~ "[ /]tmux[^/]*$" && $0 !~ "[ /]tmux(-ide[^/]*|: client)$"' | sort -k2n`;
     WHICH_SERVER = `A server has parent 1 (second column), is called "tmux: server", or was started with -D.`;
   }
 });
