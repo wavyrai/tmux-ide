@@ -497,14 +497,7 @@ export async function startApplicationRoot(options: StartApplicationRootOptions 
           )
             return;
           if (componentKeyboardRoutes.route(event)) return;
-          if (
-            name === "n" &&
-            homeCatalog.phase() === "live" &&
-            homeCatalog.sessionNames().length === 0
-          ) {
-            void homeCatalog.createLocalSession();
-            return;
-          }
+          if (homeCatalog.handleCreateKey(name)) return;
           if (activeSurface() === "terminals" && interaction.routeWorkspaceKey(event)) return;
           if (
             activeSurface() === "terminals" &&

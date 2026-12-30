@@ -24,6 +24,13 @@ vi.mock("@tmux-ide/daemon-client/owner-action-client", async () => ({
   )),
   dispatchOwnerAction: ownerDispatch,
 }));
+// A new session without a server reads the list first (#1245).
+vi.mock("@tmux-ide/daemon-client/tmux-server-client", async () => ({
+  ...(await vi.importActual<typeof import("@tmux-ide/daemon-client/tmux-server-client")>(
+    "@tmux-ide/daemon-client/tmux-server-client",
+  )),
+  listTmuxServers: async () => ({ version: 1, servers: [] }),
+}));
 import { executeTuiAgentProvisioning } from "../agent-provisioning-executor.ts";
 import { executeTuiMultiplexerAction } from "../multiplexer-action-executor.ts";
 import {

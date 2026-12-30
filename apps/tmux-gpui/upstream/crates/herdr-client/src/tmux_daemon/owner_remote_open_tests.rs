@@ -652,7 +652,7 @@ fn a_refused_inventory_read_reports_a_changed_alias() {
 }
 
 /// #1197: the answer to an attach, from the example the daemon's own tests read
-/// too. A later field is refused today (#1245).
+/// too. A later field is dropped, except in the stream (#1245).
 #[test]
 fn an_attached_session_is_read_as_the_example_says() {
     use crate::from_the_future::{check_reader, message, with_ids};

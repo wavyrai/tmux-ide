@@ -2,8 +2,9 @@ use super::{Error, ServerClient};
 use crate::tmux_handoff::ServerScope;
 use serde::Deserialize;
 
+/// A later daemon may add a field, which is left out (#1245).
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Opened {
     version: u8,
     server: ServerScope,

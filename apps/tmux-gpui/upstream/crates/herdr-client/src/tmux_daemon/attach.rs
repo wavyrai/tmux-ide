@@ -24,8 +24,10 @@ pub struct Attached {
     pub inventory: WorkspaceInventory,
     pub stream: Option<Box<PreparedStream>>,
 }
+/// A later daemon may add a field, which is left out (#1245). The server and
+/// the issued stream stay exact.
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Answer {
     version: u8,
     server: crate::tmux_handoff::ServerScope,
@@ -36,7 +38,7 @@ struct Answer {
     issue: Option<Value>,
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Selection {
     semantic_window_id: Option<String>,
     panes: Vec<String>,

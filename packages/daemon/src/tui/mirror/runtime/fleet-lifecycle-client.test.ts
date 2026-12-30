@@ -5,8 +5,27 @@ const scoped = vi.hoisted(() => ({
   mutate: vi.fn(),
   dispose: vi.fn(),
   factory: vi.fn(),
+  list: vi.fn(async (_options: unknown): Promise<unknown> => ({ version: 1, servers: [] })),
+}));
+const LaterError = vi.hoisted(
+  () =>
+    class extends Error {
+      constructor(
+        readonly code: string,
+        readonly status?: number,
+      ) {
+        super(code);
+      }
+    },
+);
+const current = vi.hoisted(() => ({ handle: null as ReturnType<typeof handle> | null }));
+vi.mock("./application-daemon-authority.ts", () => ({
+  applicationDaemonEndpoint: () => current.handle!.endpoint(),
+  readApplicationDaemonInfo: () => current.handle!.read(),
 }));
 vi.mock("@tmux-ide/daemon-client/tmux-server-client", () => ({
+  listTmuxServers: scoped.list,
+  TmuxServerClientError: LaterError,
   createTmuxServerClient: (...args: unknown[]) => {
     scoped.factory(...args);
     return { createSession: scoped.create, mutate: scoped.mutate, dispose: scoped.dispose };
@@ -14,6 +33,7 @@ vi.mock("@tmux-ide/daemon-client/tmux-server-client", () => ({
 }));
 vi.mock("@tmux-ide/daemon-client/owner-action-client", () => ({ dispatchOwnerAction: dispatch }));
 import { createFleetSession, closeFleetSession } from "./fleet-lifecycle-client.ts";
+import { UNKNOWN_SERVER_NOTE } from "./application-home-catalog.ts";
 const daemonId = "11111111-1111-4111-8111-111111111111";
 function handle() {
   let epoch = 1;
@@ -121,5 +141,41 @@ it("closes a nondefault session with server generation and exact live-session id
       liveSessionId: "live-session.same",
       sessionName: "same",
     },
+  });
+});
+
+describe("a new session without a server (#1245)", () => {
+  const unknown = { version: 1, servers: [{ state: "online" }, { state: "unknown" }] };
+  const ways = {
+    "on a machine": (route: ReturnType<typeof handle>) =>
+      createFleetSession(route as never, "hello"),
+    "on the current machine": (route: ReturnType<typeof handle>) => {
+      current.handle = route;
+      return createFleetSession({ displayName: "hello" });
+    },
+  };
+  it.each(Object.entries(ways))(
+    "%s is not sent while a server is unknown",
+    async (_way, create) => {
+      dispatch.mockClear();
+      scoped.list.mockResolvedValueOnce(unknown);
+      await expect(create(handle())).rejects.toThrow(UNKNOWN_SERVER_NOTE);
+      scoped.list.mockRejectedValueOnce(new Error("not readable"));
+      await expect(create(handle())).rejects.toThrow("no session was started");
+      const route = handle();
+      scoped.list.mockImplementationOnce(async () => {
+        route.change();
+        return { version: 1, servers: [] };
+      });
+      expect(await create(route)).toBeNull();
+      expect(dispatch).not.toHaveBeenCalled();
+    },
+  );
+  it.each(Object.entries(ways))("%s is sent to a daemon without the list", async (_way, create) => {
+    dispatch.mockClear();
+    dispatch.mockResolvedValueOnce({ daemonInstanceId: daemonId, outcome: "created" });
+    scoped.list.mockRejectedValueOnce(new LaterError("request-failed", 404));
+    expect(await create(handle())).toMatchObject({ outcome: "created" });
+    expect(dispatch).toHaveBeenCalledOnce();
   });
 });

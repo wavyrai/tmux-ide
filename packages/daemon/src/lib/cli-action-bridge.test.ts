@@ -81,6 +81,44 @@ describe("CLI owner action bridge", () => {
     }
   });
 
+  it("drops a field of a later daemon and never takes an outcome it does not know (#1245)", async () => {
+    const result = {
+      verb: "workspace.session.kill",
+      outcome: "applied",
+      operationId: OPERATION,
+      daemonInstanceId: INSTANCE,
+      workspaceName: "workspace.alpha",
+    };
+    let sent: object = { ...result, from_the_future: 1 };
+    const restore = __setCliActionBridgeDepsForTests({
+      fetch: (async () => Response.json({ ok: true, result: sent })) as typeof fetch,
+      readCanonicalDaemonInfo: () => ({
+        pid: process.pid,
+        port: 6060,
+        protocolVersion: DAEMON_WIRE_PROTOCOL_VERSION,
+        productVersion: "2.8.0",
+        instanceId: INSTANCE,
+        startedAt: "2026-07-22T00:00:00.000Z",
+        bindHostname: "127.0.0.1",
+        authToken: "owner-only-token",
+      }),
+      isCanonicalDaemonAlive: async () => true,
+    });
+    const close = () =>
+      tryDispatchAction(
+        "workspace.session.kill",
+        { workspaceName: "workspace.alpha" },
+        { operationId: OPERATION, autostart: false },
+      );
+    try {
+      expect(await close()).toEqual(result);
+      sent = { ...result, outcome: "from_the_future" };
+      expect(await close()).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
   it("shares one overall deadline across same-operation retries", async () => {
     vi.useFakeTimers();
     const canonical: CanonicalDaemonInfo = {

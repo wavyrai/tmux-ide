@@ -12,8 +12,10 @@ struct Capabilities {
     #[serde(default)]
     native_surfaces: Option<Native>,
 }
+/// A later daemon may add a field here (#1245). Which daemon this is and the
+/// version stay exact, and a change in meaning has a new version.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 struct Native {
     supported: bool,
     #[serde(rename = "available")]
@@ -210,8 +212,7 @@ mod tests {
         assert!(!available(b"{}", &record));
         Ok(())
     }
-    /// #1197: the offer from the example the daemon's own tests read too. A
-    /// later field in it turns the offer off today (#1245).
+    /// #1197: the offer from the example the daemon's own tests read too.
     #[test]
     fn a_later_daemon_offers_native_surfaces_as_the_example_says() -> Result<(), serde_json::Error>
     {

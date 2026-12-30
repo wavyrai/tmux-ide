@@ -371,8 +371,8 @@ fn an_answer_that_fails_validation_is_malformed() {
         ("bad extension", |v, b| {
             v["upload"]["path"] = format!("/state/uploads/{}.p;ng", sha(b)).into()
         }),
-        ("unknown type", |v, _| {
-            v["upload"]["type"] = "text/html".into()
+        ("missing type", |v, _| {
+            v["upload"].as_object_mut().unwrap().remove("type");
         }),
         ("missing upload", |v, _| {
             v.as_object_mut().unwrap().remove("upload");
@@ -497,7 +497,7 @@ fn a_later_daemon_offers_uploads_as_today() {
     });
 }
 /// #1197: the answer to an upload, from the example the daemon's own tests read
-/// too. A later type is refused today, although the file is stored (#1245).
+/// too. A type that the app does not know is a plain file (#1245).
 #[test]
 fn a_later_daemon_stores_an_upload_as_the_example_says() {
     use crate::from_the_future::{check_reader, with_values};
@@ -510,8 +510,11 @@ fn a_later_daemon_stores_an_upload_as_the_example_says() {
             (&upload["id"], &upload["path"]),
             (&json!(read.id), &json!(read.path))
         );
+        let known = upload["type"] != crate::from_the_future::LATER;
+        let plain = json!("application/octet-stream");
+        let mime = if known { &upload["type"] } else { &plain };
         assert_eq!(
-            (&upload["bytes"], &upload["type"]),
+            (&upload["bytes"], mime),
             (&json!(read.bytes), &json!(read.mime))
         );
         Some(read)

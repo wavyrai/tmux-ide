@@ -610,7 +610,11 @@ export async function defaultPluginCliIo(): Promise<PluginCliIo> {
       const result = await tryDispatchAction(name as never, input as never, {
         reportGuardRefusal: true,
       });
-      if (result === null) throw new PluginCliError("The daemon did not run the command.");
+      // Null: no daemon was reached, or its answer could not be read.
+      if (result === null)
+        throw new PluginCliError(
+          "It is not known whether the command ran: no daemon gave an answer this version can read.",
+        );
       return result;
     },
     ask: async (question) => {

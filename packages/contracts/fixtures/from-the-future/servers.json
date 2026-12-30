@@ -1,5 +1,5 @@
 {
-  "about": "Server lists of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is one of today. Every reader must keep the rest of the list on all of them (#1190). TypeScript does not do that for a later state yet: it refuses the whole list (#1245).",
+  "about": "Server lists of a daemon that is newer than its reader. Each holds one value the contract does not have yet, `from_the_future`; with `now` in its place it is one of today. Every reader must keep the rest of the list on all of them (#1190). TypeScript lists that server as `unknown`, Rust leaves it out and logs it; no reader acts on it (#1245).",
   "examples": [
     {
       "adds": "state",

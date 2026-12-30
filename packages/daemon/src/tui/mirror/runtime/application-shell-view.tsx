@@ -1,3 +1,4 @@
+import type { ApplicationCatalogPhase } from "./application-home-catalog.ts";
 import { ApplicationNewAgentDialog } from "./application-new-agent-dialog.tsx";
 import type { createApplicationNewAgentOwner } from "./application-new-agent-owner.ts";
 import {
@@ -103,7 +104,7 @@ export interface ApplicationShellViewProps {
   readonly connectionFeedback?: Accessor<ApplicationConnectionFeedback | null>;
   readonly onCancelOpen?: () => void;
   readonly onCopyConnectionDetails?: () => void;
-  readonly catalogPhase?: Accessor<"loading" | "live" | "unavailable">;
+  readonly catalogPhase?: Accessor<ApplicationCatalogPhase>;
   readonly catalogNote?: Accessor<string | null>;
   readonly paletteOpen: Accessor<boolean>;
   readonly newAgentOwner?: ReturnType<typeof createApplicationNewAgentOwner>;

@@ -74,12 +74,13 @@ fn against<T>(replies: Vec<(&str, String)>, act: impl FnOnce(&ServerClient) -> T
             }
             let mut sent = vec![0; length];
             socket.read_exact(&mut sent).unwrap();
+            let sent = String::from_utf8(sent).unwrap();
             if asked.starts_with("STOP") {
                 return posted;
             }
             if asked.starts_with("POST") {
                 posted.push_str(&asked);
-                posted.push_str(&String::from_utf8(sent).unwrap());
+                posted.push_str(&sent);
                 posted.push('\n');
             }
             let reply = if asked.contains("/identity") {
@@ -90,6 +91,10 @@ fn against<T>(replies: Vec<(&str, String)>, act: impl FnOnce(&ServerClient) -> T
                 let at = replies.iter().position(|(path, _)| asked.contains(path));
                 replies.remove(at.unwrap()).1
             };
+            // The app makes the id of a rename itself, and the answer has it.
+            let body = serde_json::from_str::<serde_json::Value>(&sent).unwrap_or_default();
+            let its = body["operationId"].as_str().unwrap_or(ASKED);
+            let reply = reply.replace(ASKED, its);
             socket.get_mut().write_all(reply.as_bytes()).unwrap();
         }
         posted
@@ -228,16 +233,21 @@ fn a_session_that_was_there_already_can_still_be_opened() {
     let live = format!("live-session.{:020x}", 1);
     assert_eq!(created.live_session_id, Some(live));
 }
+/// In a reply: the operation id of the request. As long as a real one.
+const ASKED: &str = "the-operation-id-of-the-request-here";
 fn renamed() -> String {
-    response(&serde_json::json!({
-        "operationId": uuid::Uuid::new_v4().to_string(),
+    response(&renamed_answer())
+}
+fn renamed_answer() -> serde_json::Value {
+    serde_json::json!({
+        "operationId": ASKED,
         "daemonInstanceId": server_scope().generation,
         "workspaceName": "work-2",
         "verb": "workspace.rename",
         "outcome": "applied",
         "scope": "session",
         "name": "my build",
-    }))
+    })
 }
 /// A session that nobody opened yet has no workspace: opening gives one.
 fn opened() -> String {
@@ -269,6 +279,37 @@ fn a_rename_goes_to_the_session_by_its_workspace() {
             "name": "my build",
         })
     );
+}
+/// The daemon did something then, but nobody here knows what: not done, not
+/// failed, and not sent again.
+#[test]
+fn a_rename_with_another_answer_is_uncertain() {
+    for (field, other) in [
+        ("operationId", "12d14eac-0000-4000-8000-000000000009"),
+        ("daemonInstanceId", "12d14eac-0000-4000-8000-000000000009"),
+        ("workspaceName", "work-3"),
+        ("verb", "workspace.zoom"),
+        ("name", "other"),
+        ("outcome", "from_the_future"),
+        ("outcome", "refused"),
+        ("outcome", ""),
+    ] {
+        let mut answer = renamed_answer();
+        answer[field] = other.into();
+        let mut without = renamed_answer();
+        without.as_object_mut().unwrap().remove(field).unwrap();
+        for answer in [answer, without] {
+            let replies = vec![("/open ", opened()), ("/mutations", response(&answer))];
+            let (done, requests) = against(replies, |c| c.rename_session(LIVE, "my build"));
+            let sent = body(&requests)["operationId"].clone();
+            assert!(
+                matches!(&done, Err(Error::ActionUncertain { operation_id, .. })
+                    if sent == operation_id.to_string()),
+                "{answer}: {done:?}"
+            );
+            assert_eq!(requests.matches("/mutations ").count(), 1);
+        }
+    }
 }
 /// The window's own stream has just closed and the daemon still counts it.
 #[test]
@@ -442,9 +483,16 @@ fn the_app_and_a_later_daemon_agree_on_a_new_and_a_renamed_session() {
     let rename = |answer: &serde_json::Value| {
         let mut open = message("actions", "session opened");
         open["server"]["generation"] = server_scope().generation.into();
+        let today = message("actions", "session renamed");
+        let its = |field: &str| today[field].as_str().unwrap().to_owned();
+        let generation = server_scope().generation;
+        let ids = [
+            (&*its("operationId"), ASKED),
+            (&*its("daemonInstanceId"), &*generation),
+        ];
         let replies = vec![
             ("/open ", response(&open)),
-            ("/mutations", response(answer)),
+            ("/mutations", response(&with_ids(answer, &ids))),
         ];
         let (done, requests) = against(replies, |c| c.rename_session(LIVE, "my build"));
         let sent = body(&requests);

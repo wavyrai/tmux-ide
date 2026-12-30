@@ -1,15 +1,15 @@
 use super::{Error, ServerClient};
 use crate::{tmux_handoff::ServerScope, tmux_stream::valid_pane};
 use serde::Deserialize;
+/// A later daemon may add a field here and below, which is left out (#1245).
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Envelope {
     version: u8,
     server: ServerScope,
     resource: Inventory,
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Inventory {
     workspace_name: String,
     workspace_id: String,
@@ -21,7 +21,7 @@ struct Inventory {
     windows: Option<Vec<WireWindow>>,
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct WireWindow {
     semantic_window_id: String,
     active: bool,

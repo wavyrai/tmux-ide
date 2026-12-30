@@ -162,7 +162,6 @@ pub(super) fn parse(
         return Err(Error::ResourceFormat);
     }
     #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
     struct Envelope<'a> {
         ok: bool,
         #[serde(borrow)]

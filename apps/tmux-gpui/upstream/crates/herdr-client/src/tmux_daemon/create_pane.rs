@@ -28,8 +28,10 @@ pub struct PaneCreation {
     pub source_pane: String,
     pub kind: NewPane,
 }
+/// A later daemon may add a field, which is left out (#1245); a change in what
+/// was done has another `outcome`, and an unknown one stays uncertain.
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct CreatedPane {
     pub operation_id: String,
     pub daemon_instance_id: String,
@@ -49,7 +51,7 @@ pub enum PaneKind {
     Agent,
 }
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct CreatedPaneResource {
     pub resource_version: u8,
     pub workspace_name: String,

@@ -1,4 +1,4 @@
-import type { TmuxServerDescriptor } from "@tmux-ide/contracts";
+import type { ReadTmuxServer } from "@tmux-ide/contracts";
 import type { FleetCachedRoute } from "@tmux-ide/contracts/fleet-client-state";
 import { groupFleetEnvironments } from "@tmux-ide/daemon-client/fleet-environments";
 import {
@@ -27,7 +27,7 @@ export interface MachineCatalogGroup {
   readonly label: string;
   readonly state: "ready" | "connecting" | "disconnected";
   readonly sessions: readonly MachineCatalogSession[];
-  readonly servers?: readonly TmuxServerDescriptor[];
+  readonly servers?: readonly ReadTmuxServer[];
   readonly note: string | null;
   readonly diagnostic?: FleetConnectionStatus;
   readonly environmentId?: string | null;
@@ -304,6 +304,7 @@ export function createMachineCatalog(options: {
         group?.state === "ready" ? (entry?.snapshot.daemonInstanceId ?? null) : null,
       // Existing selected-session controls must not offer stale rows as live targets.
       sessions: group?.state === "ready" ? group.sessions : [],
+      servers: group?.servers,
       note: group?.note ?? null,
     };
   };

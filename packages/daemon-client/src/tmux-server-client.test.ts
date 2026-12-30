@@ -263,6 +263,25 @@ describe("server registration and adopted default", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
+  it("drops the fields of a later daemon from its answers to actions (#1245)", async () => {
+    const later = { from_the_future: { added: true } };
+    const answering = (body: object) => ({
+      ...base,
+      fetch: mock(async () => Response.json({ ...body, ...later })) as typeof fetch,
+    });
+    const registered = { ...scope, label: "remote", state: "online" as const };
+    expect(
+      await registerTmuxServer(answering(registered), {
+        label: "remote",
+        selector: { kind: "path", path: "/remote/socket" },
+      }),
+    ).toEqual(registered);
+    await removeTmuxServer(answering({ removed: true }), scope.serverId);
+    await expect(removeTmuxServer(answering({ removed: false }), scope.serverId)).rejects.toThrow(
+      "removal",
+    );
+  });
+
   it("accepts default redemption only with an exact generation and request echo", async () => {
     const response = issued();
     response.descriptor.webSocketUrl = `ws://127.0.0.1:4000${PANE_STREAM_REDEEM_PATH}`;

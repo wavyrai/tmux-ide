@@ -92,7 +92,8 @@ async function verify(path: string, request: typeof fetch, expected?: string) {
     origin: "tmux-ide://app",
     fetch: request,
   });
-  if (servers.some((server) => server.state === "online"))
+  // One in a state this version does not know may be running.
+  if (servers.some((server) => server.state !== "offline"))
     throw new Error("Server already available");
   const record = inspectCanonicalDaemonInfoPath(path);
   if (record.status !== "valid" || JSON.stringify(record.info) !== fingerprint)

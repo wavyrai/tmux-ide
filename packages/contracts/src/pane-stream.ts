@@ -313,6 +313,48 @@ export const PaneStreamIssueResultSchemaZ = z.discriminatedUnion("status", [
 ]);
 export type PaneStreamIssueResult = z.infer<typeof PaneStreamIssueResultSchemaZ>;
 
+/**
+ * A refusal with a code this version does not know (#1245): a general reason
+ * for the person, and the code for the logs. The daemon's own text is not
+ * passed on, because nothing here says what it is about.
+ */
+const LaterPaneStreamRefusalSchemaZ = z
+  .object({
+    status: z.literal("error"),
+    error: z.object({
+      code: z.string().refine((code) => !PaneStreamIssueErrorCodeSchemaZ.safeParse(code).success, {
+        abort: true,
+      }),
+      reason: z.string().min(1).max(240),
+      retryable: z.boolean(),
+    }),
+  })
+  .transform(({ error: { code, retryable } }) => ({
+    status: "error" as const,
+    error: {
+      code: "request-failed" as const,
+      reason: "The daemon did not open the terminal, for a reason this version does not know.",
+      retryable,
+      laterCode: /^[a-z0-9_-]{1,64}$/u.test(code) ? code : "unreadable",
+    },
+  }));
+/**
+ * What a client reads. The daemon sends `PaneStreamIssueResultSchemaZ`. A field
+ * that a later daemon adds is left out, except in the descriptor: it says which
+ * panes, with which rights, and stays exact.
+ */
+export const PaneStreamIssueReadSchemaZ = z.union([
+  z.object({ status: z.literal("issued"), descriptor: PaneStreamIssueDescriptorSchemaZ }),
+  z.object({ status: z.literal("error"), error: PaneStreamIssueErrorSchemaZ.strip() }),
+  LaterPaneStreamRefusalSchemaZ,
+]);
+export type ReadPaneStreamIssueResult = z.infer<typeof PaneStreamIssueReadSchemaZ>;
+/** The code of a refusal for the logs, also one this version does not know. */
+export function paneStreamRefusalCode(result: ReadPaneStreamIssueResult): string | undefined {
+  if (result.status !== "error") return undefined;
+  return "laterCode" in result.error ? result.error.laterCode : result.error.code;
+}
+
 /** Private Electron-main-to-daemon envelope; the renderer authors none of it. */
 export const PaneStreamIssueMutationRequestSchemaZ = z
   .object({

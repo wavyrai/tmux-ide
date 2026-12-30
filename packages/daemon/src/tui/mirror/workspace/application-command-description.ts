@@ -12,6 +12,8 @@ export interface FleetPaletteTarget {
   readonly hostLabel: string;
   readonly daemonInstanceId: string;
   readonly disabled?: boolean;
+  /** A server here has a state this version cannot read: name a server for a new session. */
+  readonly serverUnknown?: boolean;
   readonly favorite?: boolean;
   readonly recentRank?: number;
   readonly agentActivities?: readonly { paneId: string; attention: boolean; activity: string }[];
@@ -153,7 +155,11 @@ export function applicationCommandDescription(command: ApplicationPaletteCommand
           : []),
       ]),
       label: `${command.fleet.server ? "Server" : "Machine"} · ${command.label}`,
-      detail: command.fleet.disabled ? "Unavailable" : "Browse sessions or create on this host",
+      detail: command.fleet.disabled
+        ? "Unavailable"
+        : command.fleet.serverUnknown && !command.fleet.server
+          ? "Browse sessions"
+          : "Browse sessions or create on this host",
     };
   if (typeof command === "object") {
     const session = command.kind === "open-session";
