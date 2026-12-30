@@ -99,7 +99,7 @@ async function start(state: string) {
     const deadline = Date.now() + 30_000;
     while (!seen(output)) {
       if (run.exitCode !== null || Date.now() > deadline)
-        throw new Error(`exit ${run.exitCode}: ${JSON.stringify(output.slice(-3000))}`);
+        throw new Error(`exit ${run.exitCode}: ${Bun.stripANSI(output).slice(-2000)}`);
       await Bun.sleep(25);
     }
   };
