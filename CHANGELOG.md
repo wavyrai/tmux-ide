@@ -8,6 +8,11 @@ Removed:
 
 - The old command `tmux-ide server`, deprecated since 2.9.0, is gone. Use `tmux-ide --headless` instead. The parts only it and old scripts used went with it: the `/ws/pty` WebSocket, the actions `terminal.stop` and `terminal.respawn`, and `/api/project/:name/terminals`. No app or command of tmux-ide has used them since 2.6.0. A project's old `.tmux-ide/terminals.json` and the token file `~/.tmux-ide/server-token` stay where they are. Nothing uses them any more, so you can delete them.
 
+App and CLI:
+
+- `tmux-ide app --detachable` no longer cuts you off from running sessions while tmux is paused or very busy (#1198). This also holds when that happens halfway through the start. It took every failure for "no app yet" and could start a second tmux server in the place of the first, whose sessions then ran on out of reach. It now stops, and says what to check. After a crash of tmux it starts as before.
+- With a tmux older than 3.2 on your PATH, `tmux-ide app --detachable` uses the tmux that comes with tmux-ide (#1198). It no longer works on a server that such an old tmux started; tmux-ide needs a server of 3.7 or newer. The message then says which version runs, and how to end it. If there is no other tmux, it says which one it found and what to do.
+
 Daemon:
 
 - A WebSocket connection that is refused before it opens, or on `/ws/events` for a missing login, now ends within about a second, also when the client never closes its side (#1231). Until now such a client could keep most of these open without a login. A terminal connection whose ticket is refused after it opened still ends after about 30 seconds.

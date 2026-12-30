@@ -31,6 +31,11 @@ declare global {
   var __tmuxIdeVerbose: boolean | undefined;
 }
 
+/** `--verbose` shows every tmux command. */
+export function logTmuxCommand(args: readonly string[]): void {
+  if (DEBUG || globalThis.__tmuxIdeVerbose) console.error(`  [tmux] ${args.join(" ")}`);
+}
+
 type Executor = typeof execFileSync;
 type Spawner = typeof spawn;
 
@@ -150,9 +155,7 @@ export function runTmuxBinary(
   args: string[],
   options: ExecFileSyncOptions = {},
 ): string | Buffer {
-  if (DEBUG || globalThis.__tmuxIdeVerbose) {
-    console.error(`  [tmux] ${args.join(" ")}`);
-  }
+  logTmuxCommand(args);
 
   const execOptions: ExecFileSyncOptions = {
     stdio: ["ignore", "pipe", "pipe"],
@@ -178,9 +181,7 @@ export function runTmuxBinaryAsync(
   args: string[],
   options: ExecFileOptions & { readonly signal?: AbortSignal } = {},
 ): Promise<string> {
-  if (DEBUG || globalThis.__tmuxIdeVerbose) {
-    console.error(`  [tmux] ${args.join(" ")}`);
-  }
+  logTmuxCommand(args);
   return new Promise<string>((resolve, reject) => {
     execFile(
       executable,

@@ -1,37 +1,16 @@
 import { describe, expect, it } from "vitest";
-import {
-  applyTerminalReplicaUpdate,
-  blankTerminalReplicaSnapshot,
-  hashTerminalReplicaSnapshot,
-  type TerminalReplicaState,
-} from "@tmux-ide/core";
+import { applyTerminalReplicaUpdate, type TerminalReplicaState } from "@tmux-ide/core";
 import type { CanonicalTerminalReplicaUpdate } from "@tmux-ide/contracts";
 import { PaneMirror } from "../../../test-support/pane-mirror.ts";
 import { TerminalReplicaInterpreter } from "./terminal-replica-interpreter.ts";
-import {
-  projectTerminalReplicaForOpenTui,
-  projectTerminalReplicaForWeb,
-} from "./terminal-replica-shadow-projections.ts";
 
-describe("terminal replica shadow projections", () => {
-  it("projects one equal revision/hash without reparsing and themes defaults only", () => {
-    const snapshot = blankTerminalReplicaSnapshot(2, 1);
-    const web = projectTerminalReplicaForWeb(snapshot);
-    const tui = projectTerminalReplicaForOpenTui(snapshot, {
-      foreground: 0xeeeeee,
-      background: 0x111111,
-    });
-    expect(web[0]![0]!.foreground).toEqual({ kind: "default" });
-    expect(tui[0]![0]).toMatchObject({ fg: 0xeeeeee, bg: 0x111111 });
-    expect(hashTerminalReplicaSnapshot(snapshot)).toMatch(/^[0-9a-f]{16}$/u);
-  });
-
+describe("terminal replica interpreter beside PaneMirror", () => {
   it.each([
     ["flood", Array.from({ length: 80 }, (_, index) => `line-${index}`).join("\r\n")],
     ["alternate-screen", "normal\u001b[?1049hALT\u001b[?1049l"],
     ["history-clear", "one\r\ntwo\r\nthree\u001b[3Jafter"],
     ["split-utf8-csi", "界e\u0301\u001b[38;2;10;20;30mRGB\u001b[0m"],
-  ])("matches legacy PaneMirror in shadow for %s", async (_name, text) => {
+  ])("matches PaneMirror for %s", async (_name, text) => {
     const cols = 32;
     const rows = 6;
     const mirror = new PaneMirror(cols, rows);

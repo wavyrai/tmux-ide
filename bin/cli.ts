@@ -10,8 +10,19 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { configureTmuxClientResolver, tmuxArguments } from "../packages/tmux-bridge/src/index.ts";
-import { resolveOrdinaryTmuxClient } from "../packages/daemon/src/lib/tmux-client-execution.ts";
+import {
+  askTmux,
+  changeTmux,
+  configureTmuxClientResolver,
+  openTmux,
+  readTmux,
+  TmuxError,
+  type TmuxServer,
+} from "../packages/tmux-bridge/src/index.ts";
+import {
+  resolveOrdinaryTmuxClient,
+  onSurroundingTmux,
+} from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
 configureTmuxClientResolver(resolveOrdinaryTmuxClient);
@@ -537,6 +548,25 @@ async function execBunWidget(
   }
 }
 
+/** A failed tmux call ends the command with its message, not with a stack trace. */
+function showingTmuxErrors<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    if (!(error instanceof TmuxError)) throw error;
+    const { message, code, exitCode } = error;
+    throw new IdeError(message, { code, exitCode, cause: error });
+  }
+}
+
+/** For a key or menu that otherwise does nothing when tmux fails: tmux shows this message. */
+function showTooOldTmux(error: unknown): void {
+  if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD")
+    showingTmuxErrors(() => {
+      throw error;
+    });
+}
+
 // The detachable cockpit (M23.2): instead of running the app in THIS terminal,
 // ensure the internal `_tmux-ide-app` session exists running it full-screen
 // (status off, window-size latest — see hostSetupArgvs), then attach here.
@@ -561,13 +591,16 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
     );
   }
 
-  let exists = true;
-  try {
-    execFileSync("tmux", hostExistsArgv(), { stdio: "ignore" });
-  } catch {
-    exists = false; // also covers "no server yet" — new-session starts one
-  }
-  if (!exists) {
+  onSurroundingTmux((around, toStart) => showHostedApp(around, toStart, launch));
+}
+
+function showHostedApp(
+  around: TmuxServer,
+  toStart: () => TmuxServer,
+  launch: Exclude<ReturnType<typeof resolveTuiLaunch>, { mode: "unavailable" }>,
+): void {
+  let server = around;
+  const createHost = (mayStartServer: boolean) => {
     // Same cwd rule as execBunWidget: bun needs the repo root (bunfig preload),
     // the compiled binary must NOT run from it. The app's real env travels on
     // the pane command line — the tmux server's environment is not ours.
@@ -584,25 +617,37 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
         tuiBin: process.env.TMUX_IDE_TUI_BIN,
       }),
     );
-    execFileSync("tmux", tmuxArguments(hostCreateArgv({ cwd, commandLine })), { stdio: "ignore" });
+    changeTmux(server, hostCreateArgv({ cwd, commandLine }), { mayStartServer });
+  };
+  for (let firstTime = true; ; firstTime = false) {
+    const host = askTmux(server, hostExistsArgv());
+    // Only "not there" may start one. After a timeout the host can still run, and
+    // a new server would cut off the sessions of one that is only paused.
+    if (host.answer === "unknown") throw host.error;
+    if (host.answer === "output") break;
+    const mayStartServer = host.answer === "no-server";
+    if (mayStartServer) server = toStart();
+    try {
+      createHost(mayStartServer);
+      break;
+    } catch (error) {
+      // The server ended or got too busy after its answer, and did nothing. Ask again, once.
+      const refused = (error as { code?: unknown }).code === "TMUX_UNAVAILABLE";
+      if (!refused || mayStartServer || !firstTime) throw error;
+    }
   }
   // Setup runs on EVERY ensure, not just create (M25.5): the list is
   // idempotent, so this upgrades a host created by an older tmux-ide (no
   // resize hooks yet) and re-asserts `window-size latest` on a host a stray
   // `resize-window` flipped to manual — the measured way a cockpit gets stuck
   // at a departed client's size.
-  for (const args of hostSetupArgvs()) execFileSync("tmux", args, { stdio: "ignore" });
+  for (const args of hostSetupArgvs()) changeTmux(server, args);
   // Ctrl-Q must be resolved by tmux while the exact input client is still the
   // command context. The shared renderer pane cannot identify which of several
   // attached terminals supplied a key. Never replace a user-owned root bind:
   // tmux 3.0 has no single-key/formatted list-keys query, so classify its
   // bounded canonical root-table listing in-process.
-  const rootBindings = execFileSync("tmux", hostRootBindingsArgv(), {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-    timeout: 1_500,
-    maxBuffer: 1024 * 1024,
-  });
+  const rootBindings = readTmux(server, hostRootBindingsArgv(), { limitMs: 1_500 });
   const putAwayBinding = hostedPutAwayBindingState(rootBindings);
   if (putAwayBinding === "conflict") {
     throw new IdeError(
@@ -613,9 +658,9 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
     );
   }
   if (putAwayBinding !== "owned") {
-    execFileSync("tmux", hostPutAwayBindingArgv(), { stdio: "ignore" });
+    changeTmux(server, hostPutAwayBindingArgv());
   }
-  execFileSync("tmux", hostAttachArgv(Boolean(process.env.TMUX)), { stdio: "inherit" });
+  openTmux(server, hostAttachArgv(Boolean(process.env.TMUX)), { terminal: true });
 }
 
 // The scriptable control surface for the cockpit: print the fleet state as JSON
@@ -753,7 +798,7 @@ async function runApp(appArgs: string[]): Promise<void> {
         .app.detachable,
       hostedEnv: process.env[HOSTED_ENV] === "1",
     });
-  if (hosted) launchHostedApp(appScriptPath, appArgs);
+  if (hosted) showingTmuxErrors(() => launchHostedApp(appScriptPath, appArgs));
   else await execBunWidget("app", appScriptPath, appArgs, "app");
 }
 
@@ -1677,10 +1722,11 @@ try {
         await import("../packages/daemon/src/tui/chrome/statusline.ts");
       if (values.all) {
         // Adopt every live session that isn't internal (`_`-prefixed plumbing).
-        const raw = execFileSync("tmux", ["list-sessions", "-F", "#{session_name}"], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-        }).trim();
+        const raw = showingTmuxErrors(() =>
+          onSurroundingTmux((server) =>
+            readTmux(server, ["list-sessions", "-F", "#{session_name}"]),
+          ),
+        ).trim();
         const targets = raw ? adoptableSessionNames(raw.split("\n")) : [];
         if (targets.length === 0) {
           console.log("no adoptable sessions");
@@ -2046,11 +2092,7 @@ try {
         // (`display-message -p '#{client_name}'` from outside a client) could
         // block indefinitely and wedge the bind. `timeout` throws on expiry,
         // caught below → silent no-op.
-        const tmuxCap = {
-          encoding: "utf8" as const,
-          stdio: ["ignore", "pipe", "ignore"] as const,
-          timeout: 2000,
-        };
+        const tmuxCap = { limitMs: 2000 };
         // Resolve the target client. Prefer the `--client` the bind expanded; if
         // it's empty or an unexpanded `#{…}` literal, fall back to the
         // most-recently-active attached client (list-clients sorted by
@@ -2059,10 +2101,8 @@ try {
         const rawClient = typeof values.client === "string" ? values.client : "";
         let client = rawClient && !rawClient.includes("#{") ? rawClient : "";
         if (!client) {
-          const raw = execFileSync(
-            "tmux",
-            ["list-clients", "-F", "#{client_activity} #{client_name}"],
-            tmuxCap,
+          const raw = onSurroundingTmux((server) =>
+            readTmux(server, ["list-clients", "-F", "#{client_activity} #{client_name}"], tmuxCap),
           ).trim();
           const newest = raw
             .split("\n")
@@ -2101,8 +2141,10 @@ try {
           ...position,
           ...buildMenu(sessions, getAppConfig().theme, getUpdateStatus()),
         ];
-        execFileSync("tmux", tmuxArguments(args), { stdio: "ignore", timeout: 2000 });
-      } catch {
+        // The client waits while the menu is open. After 2 s only the client ends.
+        onSurroundingTmux((server) => openTmux(server, args, tmuxCap));
+      } catch (error) {
+        showTooOldTmux(error);
         // no client / tmux unavailable / a call timed out — nothing to show
       }
       break;
@@ -2132,11 +2174,9 @@ try {
       // renders and browses).
       let popupSession = "";
       try {
-        popupSession = execFileSync("tmux", ["display-message", "-p", "#{session_name}"], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          timeout: 2000,
-        }).trim();
+        popupSession = onSurroundingTmux((server) =>
+          readTmux(server, ["display-message", "-p", "#{session_name}"], { limitMs: 2000 }),
+        ).trim();
       } catch {
         // not inside a tmux client — leave session empty
       }
@@ -2165,12 +2205,11 @@ try {
         let session = typeof values.session === "string" ? values.session.trim() : "";
         if (!session || session.includes("#{")) {
           try {
-            session = execFileSync("tmux", ["display-message", "-p", "#{session_name}"], {
-              encoding: "utf8",
-              stdio: ["ignore", "pipe", "ignore"],
-              timeout: 2000,
-            }).trim();
-          } catch {
+            session = onSurroundingTmux((server) =>
+              readTmux(server, ["display-message", "-p", "#{session_name}"], { limitMs: 2000 }),
+            ).trim();
+          } catch (error) {
+            if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD") throw error;
             session = "";
           }
         }
@@ -2203,7 +2242,8 @@ try {
           // no/invalid project config — defaults are fine
         }
         openSidebarPane(session, dir, width, theme);
-      } catch {
+      } catch (error) {
+        showTooOldTmux(error);
         // tmux unavailable / widget missing — silent no-op (fired from a bind)
       }
       break;

@@ -1,0 +1,128 @@
+import { execFileSync } from "node:child_process";
+import { statSync } from "node:fs";
+import { basename, isAbsolute } from "node:path";
+
+/**
+ * What a refused connection means. tmux then says "no server running", but on
+ * macOS a server that is paused or very busy refuses as well, once its queue of
+ * waiting connections is full. Starting a server there puts a new socket in the
+ * place of the old one, and nobody can reach the sessions of the old server.
+ */
+export interface RefusalProbe {
+  readonly platform: NodeJS.Platform;
+  /** This user's Unix sockets as `lsof -Fpcn` prints them, or null when it can't say. */
+  readonly listSockets: () => string | null;
+  readonly pause: (ms: number) => void;
+}
+
+export const systemRefusalProbe: RefusalProbe = {
+  platform: process.platform,
+  listSockets: () => {
+    try {
+      const user = String(process.getuid?.() ?? 0);
+      return execFileSync("/usr/sbin/lsof", ["-w", "-a", "-U", "-u", user, "-Fpcn"], {
+        encoding: "utf8",
+        // Else it writes an accent as a code.
+        env: { ...process.env, LC_ALL: "en_US.UTF-8" },
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 2_000,
+        killSignal: "SIGKILL",
+        maxBuffer: 8 * 1024 * 1024,
+      });
+    } catch {
+      return null;
+    }
+  },
+  pause: (ms) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+};
+
+export interface SocketHolder {
+  readonly pid: number;
+  readonly program: string;
+}
+
+const fileAt = (path: string) => {
+  try {
+    return statSync(path);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Who still has the socket that refused: a process, nobody, or it is unclear.
+ *
+ * On Linux a refusal is enough. The kernel gives ECONNREFUSED only when no
+ * socket is bound to the file or that one doesn't listen; for a full queue the
+ * connection waits (unix_stream_connect in net/unix/af_unix.c, connect(2)).
+ * lsof is often not installed there, so it is not asked.
+ */
+export function socketHolder(
+  path: string,
+  probe: RefusalProbe,
+): SocketHolder | "nobody" | "unclear" {
+  if (probe.platform === "linux") return "nobody";
+  const socket = fileAt(path);
+  // lsof shows only this user's processes, and control characters as other text.
+  if (!socket || socket.uid !== process.getuid?.() || /\p{Cc}/u.test(path)) return "unclear";
+  const listing = probe.listSockets();
+  // Without a single socket the listing itself didn't work.
+  let clear = false;
+  let doubt = false;
+  let pid = 0;
+  let program = "";
+  for (const line of listing?.split("\n") ?? []) {
+    const value = line.slice(1);
+    if (line[0] === "p") pid = Number(value);
+    else if (line[0] === "c") program = value;
+    else if (line[0] === "n" && value && !value.startsWith("->")) {
+      clear = true;
+      // lsof doubles a backslash. A single one starts a code for some other character.
+      const readable = /^(?:[^\\]|\\\\)*$/u.test(value);
+      const name = value.replaceAll("\\\\", "\\");
+      if (!readable) doubt = true;
+      // Relative to a folder that lsof doesn't tell: this one, or another.
+      else if (!isAbsolute(name))
+        doubt ||= basename(name).normalize() === basename(path).normalize();
+      else {
+        const other = fileAt(name);
+        if (other?.ino === socket.ino && other.dev === socket.dev) return { pid, program };
+      }
+    }
+  }
+  return clear && !doubt ? "nobody" : "unclear";
+}
+
+/** For a line that a person can paste into a shell. */
+export const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
+
+/** What to tell a person, with what to do next. */
+export function refusalMessage(path: string, holder: SocketHolder | "unclear"): string {
+  const start = "No new server was started, because it would take the place of the old one.";
+  if (holder !== "unclear") {
+    const { pid, program } = holder;
+    if (program !== "tmux")
+      return [
+        `tmux refuses connections on ${path}, and process ${pid} (${program}) has that socket.`,
+        "That isn't tmux. No tmux server was started, because it would take its place.",
+        `  See what it is:   ps -o pid,stat,command -p ${pid}`,
+        "Stop that program, or set TMUX_TMPDIR to another folder. Then run this command again.",
+      ].join("\n");
+    return [
+      `tmux refuses connections on ${path}, but process ${pid} (${program}) still has that socket.`,
+      `Your sessions can still be there. ${start}`,
+      `  See how it is:                 ps -o pid,stat,command -p ${pid}`,
+      `  T under STAT means paused:     kill -CONT ${pid}`,
+      `  If tmux still refuses then:    kill -USR1 ${pid}   (tmux opens its socket again)`,
+      "Then run this command again.",
+    ].join("\n");
+  }
+  return [
+    `tmux refuses connections on ${path}, and it isn't clear whether a server still runs there.`,
+    start,
+    "  See whether tmux runs:         ps -axo pid,stat,command | grep '[t]mux'",
+    "  If it does and STAT has a T:   kill -CONT <pid>",
+    `  If no tmux runs, the file is left over from a crash:   rm ${quoted(path)}`,
+    "Then run this command again.",
+  ].join("\n");
+}

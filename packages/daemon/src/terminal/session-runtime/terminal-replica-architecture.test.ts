@@ -32,13 +32,6 @@ describe("terminal replica architecture", () => {
     expect(imports).toEqual([]);
   });
 
-  it("keeps shadow projections out of production GUI/OpenTUI imports", () => {
-    const consumers = productionSources
-      .filter(({ text }) => text.includes("terminal-replica-shadow-projections"))
-      .map(({ file }) => file);
-    expect(consumers).toEqual([]);
-  });
-
   it("pins the reviewed fork asset and its machine-readable provenance", () => {
     const packageJson = JSON.parse(readFileSync(join(daemonRoot, "package.json"), "utf8"));
     const provenance = JSON.parse(
