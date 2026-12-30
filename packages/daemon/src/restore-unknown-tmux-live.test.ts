@@ -7,6 +7,8 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  constants,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -71,6 +73,30 @@ async function fillQueue(): Promise<void> {
     if (!connected) return;
   }
   throw new Error("the server's queue has no end");
+}
+
+/**
+ * A shell line for a program that is called `name` and opens these sockets in
+ * the folder `elsewhere`. It is node: the tests let nobody start a tmux by a
+ * relative path. Prints a line once it listens, and writes its pid to `pid`.
+ */
+function listener(name: string, sockets: readonly string[]): string {
+  const elsewhere = join(root, "elsewhere");
+  mkdirSync(elsewhere);
+  // A copy: lsof gives the name of the real file, not of a link to it.
+  copyFileSync(process.execPath, join(elsewhere, name), constants.COPYFILE_FICLONE);
+  writeFileSync(
+    join(elsewhere, "listen.cjs"),
+    `const { createServer } = require("node:net");
+const next = ([path, ...rest]) => {
+  if (path !== undefined) return createServer().listen(path, () => next(rest));
+  require("node:fs").writeFileSync("pid", String(process.pid));
+  console.log("ready");
+};
+next(${JSON.stringify(sockets)});
+`,
+  );
+  return `cd '${elsewhere}' && exec './${name}' listen.cjs`;
 }
 
 beforeEach(() => {
@@ -180,11 +206,8 @@ it.skipIf(process.platform !== "darwin")(
   async () => {
     process.kill(serverPid, "SIGKILL");
     rmSync(socket);
-    // Another program with a socket of the same name, in a folder that lsof doesn't tell.
-    const elsewhere = join(root, "elsewhere");
-    mkdirSync(elsewhere);
-    const listen = "require('net').createServer().listen('s', () => console.log('ready'))";
-    const other = spawn(process.execPath, ["-e", listen], { cwd: elsewhere });
+    // Another tmux with a socket of the same name, relative to a folder that nobody can be sure of.
+    const other = spawn("/bin/sh", ["-c", listener("tmux", ["s"])]);
     try {
       await once(other.stdout, "data");
       const stopped = restore("--socket-path", socket);
@@ -193,13 +216,13 @@ it.skipIf(process.platform !== "darwin")(
       expect(error).toContain("it isn't clear whether a server still runs there");
       expect(existsSync(socket)).toBe(false);
       // The very line that it prints, in a shell.
-      // It lists tmux, not other programs with tmux in their path.
+      expect(error).toContain(`process ${other.pid} (tmux) has a socket called s`);
       const list = /ps -axo .+/u.exec(error)![0];
       const servers = () =>
         execFileSync("/bin/sh", ["-c", list], { encoding: "utf8" })
           .split("\n")
           .map((row) => Number.parseInt(row, 10));
-      expect(servers()).not.toContain(other.pid);
+      expect(servers()).toContain(other.pid);
       const line = /'.+' -S .+ new-session .+/u.exec(error)![0];
       // No tmux on the PATH: the line names the one that restore uses.
       execFileSync("/bin/sh", ["-c", line], {
@@ -226,14 +249,12 @@ it.skipIf(process.platform !== "darwin")(
   "knows that the server it started itself has ended",
   () => {
     tmux("kill-server");
-    const elsewhere = join(root, "elsewhere");
-    mkdirSync(elsewhere);
-    const listen =
-      "require('net').createServer().listen('s',()=>require('fs').writeFileSync('pid',String(process.pid)))";
+    // Something called tmux with a relative name. The first load of the config starts it.
+    const pid = join(root, "elsewhere", "pid");
+    const line = listener("tmux", ["s"]);
     writeFileSync(
       join(root, "other.sh"),
-      `cd '${elsewhere}'\n[ -e pid ] && exit\n'${process.execPath}' -e "${listen}" >/dev/null 2>&1 &\n` +
-        "while [ ! -s pid ]; do sleep 0.05; done\n",
+      `[ -e '${pid}' ] && exit\n(${line}) >/dev/null 2>&1 &\nwhile [ ! -s '${pid}' ]; do sleep 0.05; done\n`,
     );
     writeFileSync(
       join(root, "home", ".tmux.conf"),
@@ -250,9 +271,27 @@ it.skipIf(process.platform !== "darwin")(
         "work",
       ]);
       // It was in the way all the time.
-      process.kill(Number(readFileSync(join(elsewhere, "pid"), "utf8")), 0);
+      process.kill(Number(readFileSync(pid, "utf8")), 0);
     } finally {
-      process.kill(Number(readFileSync(join(elsewhere, "pid"), "utf8")), "SIGKILL");
+      process.kill(Number(readFileSync(pid, "utf8")), "SIGKILL");
+    }
+  },
+  90_000,
+);
+
+// Not a tmux: a program with such a name, or one that is hard to print, blocked every start.
+it.skipIf(process.platform !== "darwin")(
+  "isn't stopped by the sockets of other programs",
+  async () => {
+    process.kill(serverPid, "SIGKILL");
+    const odd = join(root, "elsewhere", "a\u200b\nb");
+    const other = spawn("/bin/sh", ["-c", listener("other", ["s", odd])]);
+    try {
+      await once(other.stdout, "data");
+      const { status, output } = restore("--socket-path", socket);
+      expect([status, output]).toEqual([0, expect.stringContaining('"problems": []')]);
+    } finally {
+      other.kill("SIGKILL");
     }
   },
   90_000,

@@ -637,7 +637,7 @@ it.skipIf(!ready)(
     // What the real one does with an lsof that takes 5 s: it stops waiting after 2.
     const slow = vi.spyOn(systemRefusalProbe, "listSockets").mockImplementation(() => {
       spawnSync("/bin/sleep", ["5"], { timeout: 2_000 });
-      return null;
+      throw new Error("lsof did not answer within 2 s");
     });
     onTestFinished(() => slow.mockRestore());
     const result = await finishWith(trapped(":"));

@@ -246,7 +246,7 @@ export function askTmux(
   // Not what it was at first: a server can have ended since, and one odd name
   // in the list makes the answer unclear only as long as it is there.
   const holder = socketHolder(first.refused, probe);
-  if (holder === "nobody" || (holder === "unclear" && options.serverEnded?.()))
+  if (holder === "nobody" || ("unclear" in holder && options.serverEnded?.()))
     return { answer: "no-server" };
   const message = refusalMessage(first.refused, holder);
   return {
@@ -273,7 +273,7 @@ function ask(
     const missing = NO_SOCKET.exec(saidBy(failure))?.[1];
     if (missing !== undefined) {
       const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
-      if (holder === "nobody" || (holder === "unclear" && serverEnded?.()))
+      if (holder === "nobody" || ("unclear" in holder && serverEnded?.()))
         return { answer: "no-server" };
       const message = deletedMessage(missing, holder, server.executable);
       const error = new TmuxError(message, "TMUX_UNAVAILABLE", { cause: failure });

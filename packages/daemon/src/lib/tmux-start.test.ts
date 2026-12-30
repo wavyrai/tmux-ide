@@ -230,13 +230,22 @@ describe("a refused connection", () => {
     const tmux = standIn(
       `echo call >> '${calls}'\n` +
         `[ $(wc -l < '${calls}') -gt ${refused} ] && exit 0\n` +
-        `echo "no server running on ${socket}" >&2; exit 1`,
+        `printf '%s\\n' 'no server running on ${socket}' >&2; exit 1`,
     );
     return { tmux, socket, calls: () => readFileSync(calls, "utf8").split("\n").length - 1 };
   }
-  const probe = (platform: NodeJS.Platform, listing: string | null) => ({
+  /** Without a listing, lsof fails. */
+  const probe = (
+    platform: NodeJS.Platform,
+    listing: string | null,
+    folderOf: string | null = null,
+  ) => ({
     platform,
-    listSockets: vi.fn(() => listing),
+    listSockets: vi.fn((): string => {
+      if (listing === null) throw new Error("lsof did not answer within 2 s");
+      return listing;
+    }),
+    folderOf: vi.fn((_pid: number) => folderOf),
     pause: vi.fn(),
   });
   const held = (name: string) => `p1\ncother\nn/tmp/other\np42\nctmux\nf6\nn${name}\n`;
@@ -279,14 +288,15 @@ describe("a refused connection", () => {
   });
 
   it.each([
-    ["is missing or slow", null],
-    ["lists nothing at all", ""],
-  ])("proves nothing on macOS when lsof %s, and says what to do", (_, listing) => {
+    ["is missing or slow", null, "lsof did not answer within 2 s"],
+    ["lists nothing at all", "", "lsof listed no socket at all"],
+  ])("proves nothing on macOS when lsof %s, and says what to do", (_, listing, why) => {
     const { tmux, socket, calls } = refusing(9);
     const mac = probe("darwin", listing);
     const answer = askTmux(tmux, ["list-sessions"], mac);
     expect(answer).toMatchObject({ answer: "unknown", error: { code: "TMUX_UNAVAILABLE" } });
     const { message } = (answer as { error: Error }).error;
+    expect(message).toContain(`whether a server still runs there: ${why}.\n`);
     expect(message).toContain(`rm '${socket}'`);
     expect(message).toContain("Run this command again: that can be enough");
     expect(message).toContain("ps -axo pid,ppid,stat,comm | awk");
@@ -330,11 +340,14 @@ describe("a refused connection", () => {
   });
 
   it("means no server when that is clear a moment later", () => {
-    for (const first of [null, held("s.sock"), held("/tmp/\\xc3\\xa9.sock"), "own"]) {
+    // At first lsof fails, or lists nothing, or the server is just ending.
+    for (const first of [null, "", "own"]) {
       const { tmux, socket } = refusing(9);
       const mac = probe("darwin", OTHERS);
-      mac.listSockets.mockReturnValueOnce(first === "own" ? held(socket) : first);
+      if (first === null) mac.listSockets.mockImplementationOnce(probe("darwin", null).listSockets);
+      else mac.listSockets.mockReturnValueOnce(first && held(socket));
       expect(askTmux(tmux, ["list-sessions"], mac), String(first)).toEqual({ answer: "no-server" });
+      expect(mac.listSockets).toHaveBeenCalledTimes(2);
     }
   });
 
@@ -352,13 +365,49 @@ describe("a refused connection", () => {
   const messageOf = (answer: ReturnType<typeof askTmux>) =>
     answer.answer === "unknown" ? answer.error.message : answer.answer;
 
-  it("is understood for a path with an accent or a backslash", () => {
-    for (const name of ["s\u00e9.sock", "s\\x.sock"]) {
-      const socket = join(folder, name);
-      expect(answerTo(socket, OTHERS), name).toEqual({ answer: "no-server" });
-      const listed = held(socket.replaceAll("\\", "\\\\"));
-      expect(messageOf(answerTo(socket, listed)), name).toContain("kill -USR1 42");
-    }
+  // As lsof writes them on macOS: measured with real sockets.
+  it.each([
+    ["s\u00e9.sock", "s\u00e9.sock"],
+    ["s\\x41.sock", "s\\\\x41.sock"],
+    ["s\u200b.sock", "s\\xe2\\x80\\x8b.sock"],
+  ])("is understood for a path with an odd character: %j", (name, written) => {
+    const socket = join(folder, name);
+    expect(answerTo(socket, OTHERS)).toEqual({ answer: "no-server" });
+    expect(messageOf(answerTo(socket, held(join(folder, written))))).toContain("kill -USR1 42");
+    // The odd name of another program says nothing about this socket.
+    expect(answerTo(join(folder, "s.sock"), held(join(folder, written)))).toEqual({
+      answer: "no-server",
+    });
+  });
+
+  it("is unclear for a code that lsof isn't known to write", () => {
+    const answer = messageOf(answerTo(join(folder, "s.sock"), held("/tmp/a\\q")));
+    expect(answer).toContain("process 42 (tmux) has a socket with an unreadable name, /tmp/a\\q.");
+  });
+
+  it("a relative name is ours or not by the folder of its process", () => {
+    const node = held("s.sock").replace("ctmux", "cnode");
+    const look = (listing: string, folderOf: string | null) => {
+      const system = probe("darwin", listing, folderOf);
+      return messageOf(askTmux(refusing(9).tmux, ["list-sessions"], system));
+    };
+    expect(look(node, "/tmp")).toBe("no-server");
+    expect(look(node, folder)).toContain("process 42 (node) has that socket");
+    expect(look(held("s.sock"), folder)).toContain("process 42 (tmux) still has that socket");
+    // A tmux can be somewhere else now, and a process without a folder can be anywhere.
+    expect(look(held("s.sock"), "/tmp")).toContain("process 42 (tmux) has a socket called s.sock");
+    expect(look(node, null)).toContain("process 42 (node) has a socket called s.sock");
+    // Another name can't be this socket, so nobody asks for its folder.
+    const other = probe("darwin", held("t.sock"));
+    expect(askTmux(refusing(9).tmux, ["list-sessions"], other)).toEqual({ answer: "no-server" });
+    expect(other.folderOf).not.toHaveBeenCalled();
+  });
+
+  it("says when the socket file went away between the refusal and the look", () => {
+    const { tmux, socket } = refusing(9);
+    rmSync(socket);
+    const answer = askTmux(tmux, ["list-sessions"], probe("darwin", OTHERS));
+    expect(messageOf(answer)).toContain("the socket file is gone.");
   });
 
   it("a server whose socket file is gone is looked for only when asked, on macOS", () => {
@@ -374,7 +423,7 @@ describe("a refused connection", () => {
     expect(look("linux", held(socket), true)).toEqual(["no-server", 0]);
     expect(look("darwin", OTHERS, true)).toEqual(["no-server", 1]);
     // Nobody has the socket, or nobody can tell: there is no file to remove, so it says how to go on.
-    for (const listing of [null, held("./gone.sock"), held("/tmp/\\xc3\\xa9.sock")]) {
+    for (const listing of [null, held("./gone.sock"), held("/tmp/\\q.sock")]) {
       const [message, looks] = look("darwin", listing, true);
       expect(message).toContain("it isn't clear");
       expect(message).toContain("kill -USR1 <pid>");
@@ -478,15 +527,14 @@ describe("a refused connection", () => {
   it.each([
     ["the socket belongs to another user", OTHERS, true],
     ["lsof lists only connections without a name", "p1\ncother\nn->0x1\nn->0x2\n", false],
-    ["lsof writes a name with a code", held("/tmp/\\xc3\\xa9.sock"), false],
     ["a program has a relative path with the same name", held("./s.sock"), false],
-  ])("proves nothing, and names no process, when %s", (_, listing, someoneElses) => {
+  ])("proves nothing, and says to signal no process, when %s", (_, listing, someoneElses) => {
     const own = process.getuid!();
     const user = vi.spyOn(process, "getuid").mockReturnValue(someoneElses ? own + 1 : own);
     try {
       const message = messageOf(answerTo(join(folder, "s.sock"), listing));
       expect(message).toContain("it isn't clear whether a server still runs there");
-      expect(message).not.toContain("42");
+      expect(message).not.toContain("kill -USR1 42");
     } finally {
       user.mockRestore();
     }

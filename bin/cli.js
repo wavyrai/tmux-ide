@@ -291,43 +291,68 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 function socketHolder(path, probe) {
   if (probe.platform === "linux") return "nobody";
   const socket = fileAt(path);
-  if (!socket || socket.uid !== process.getuid?.() || new RegExp("\\p{Cc}", "u").test(path)) return "unclear";
-  return holderIn(probe.listSockets(), path, (name) => {
+  if (!socket) return { unclear: "the socket file is gone" };
+  if (socket.uid !== process.getuid?.()) return { unclear: "the socket is another user's" };
+  if (CONTROL.test(path)) return UNREADABLE;
+  return holderIn(probe, path, (name) => {
     const other = fileAt(name);
     return other?.ino === socket.ino && other.dev === socket.dev;
   });
 }
 function deletedSocketHolder(path, probe) {
   if (probe.platform === "linux") return "nobody";
-  if (new RegExp("\\p{Cc}", "u").test(path)) return "unclear";
+  if (CONTROL.test(path)) return UNREADABLE;
   const wanted = inRealFolder(path).normalize();
-  return holderIn(probe.listSockets(), path, (name) => inRealFolder(name).normalize() === wanted);
+  return holderIn(probe, path, (name) => inRealFolder(name).normalize() === wanted);
 }
-function holderIn(listing, path, isSame) {
-  let clear = false;
-  let doubt = false;
+function nameFrom(text2) {
+  let known = true;
+  const bytes2 = Buffer.from(text2).toString("latin1");
+  const name = bytes2.replace(/\\(x[0-9a-f]{2}|[^]|$)/gu, (_, code2) => {
+    if (code2.length === 3) return String.fromCharCode(Number.parseInt(code2.slice(1), 16));
+    const character = code2 === "\\" ? code2 : CODES[code2];
+    known &&= character !== void 0;
+    return character ?? "";
+  });
+  return known ? Buffer.from(name, "latin1").toString() : null;
+}
+function holderIn(probe, path, isSame) {
+  let listing;
+  try {
+    listing = probe.listSockets();
+  } catch (error) {
+    return { unclear: error.message };
+  }
+  let doubt = "lsof listed no socket at all";
   let pid = 0;
   let program = "";
-  for (const line of listing?.split("\n") ?? []) {
+  let first = true;
+  for (const line of listing.split("\n")) {
     const value = line.slice(1);
     if (line[0] === "p") pid = Number(value);
     else if (line[0] === "c") program = value;
     else if (line[0] === "n" && value && !value.startsWith("->")) {
-      clear = true;
-      const readable = /^(?:[^\\]|\\\\)*$/u.test(value);
-      const name = value.replaceAll("\\\\", "\\");
-      if (!readable) doubt = true;
-      else if (!isAbsolute(name))
-        doubt ||= basename(name).normalize() === basename(path).normalize();
-      else if (isSame(name)) return { pid, program };
+      if (first) doubt = null;
+      first = false;
+      const name = nameFrom(value);
+      if (name === null) {
+        doubt ??= `process ${pid} (${program}) has a socket with an unreadable name, ${value}`;
+      } else if (isAbsolute(name)) {
+        if (isSame(name)) return { pid, program };
+      } else if (basename(name).normalize() === basename(path).normalize()) {
+        const folder = probe.folderOf(pid);
+        if (folder !== null && isSame(join(folder, name))) return { pid, program };
+        if (folder === null || /tmux/iu.test(program))
+          doubt ??= `process ${pid} (${program}) has a socket called ${name}, in a folder that lsof doesn't tell`;
+      }
     }
   }
-  return clear && !doubt ? "nobody" : "unclear";
+  return doubt === null ? "nobody" : { unclear: doubt };
 }
 function deletedMessage(path, holder, executable) {
-  if (holder === "unclear")
+  if ("unclear" in holder)
     return [
-      `The socket file ${path} is gone, and it isn't clear whether a server still runs there.`,
+      `The socket file ${path} is gone, and it isn't clear whether a server still runs there: ${holder.unclear}.`,
       "Run this command again: that can be enough. If it isn't:",
       `  See whether a tmux server runs: ${LIST_TMUX}`,
       `  ${WHICH_SERVER}`,
@@ -343,7 +368,7 @@ function deletedMessage(path, holder, executable) {
 }
 function refusalMessage(path, holder) {
   const start2 = "No new server was started, because it would take the place of the old one.";
-  if (holder !== "unclear") {
+  if (!("unclear" in holder)) {
     const { pid, program } = holder;
     if (program !== "tmux")
       return [
@@ -362,7 +387,7 @@ function refusalMessage(path, holder) {
     ].join("\n");
   }
   return [
-    `tmux refuses connections on ${path}, and it isn't clear whether a server still runs there.`,
+    `tmux refuses connections on ${path}, and it isn't clear whether a server still runs there: ${holder.unclear}.`,
     start2,
     "Run this command again: that can be enough. If it isn't:",
     `  See whether a tmux server runs: ${LIST_TMUX}`,
@@ -372,24 +397,35 @@ function refusalMessage(path, holder) {
     "Then run this command again."
   ].join("\n");
 }
-var systemRefusalProbe, fileAt, inRealFolder, quoted, LIST_TMUX, WHICH_SERVER;
+var LSOF_LIMIT_MS, lsof, systemRefusalProbe, fileAt, CONTROL, UNREADABLE, inRealFolder, CODES, quoted, LIST_TMUX, WHICH_SERVER;
 var init_refused_socket = __esm({
   "packages/tmux-bridge/src/refused-socket.ts"() {
     "use strict";
+    LSOF_LIMIT_MS = 2e3;
+    lsof = (args) => execFileSync2("/usr/sbin/lsof", ["-w", "-a", ...args], {
+      encoding: "utf8",
+      // Else it writes an accent as a code.
+      env: { ...process.env, LC_ALL: "en_US.UTF-8" },
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: LSOF_LIMIT_MS,
+      killSignal: "SIGKILL",
+      maxBuffer: 8 * 1024 * 1024
+    });
     systemRefusalProbe = {
       platform: process.platform,
       listSockets: () => {
         try {
-          const user = String(process.getuid?.() ?? 0);
-          return execFileSync2("/usr/sbin/lsof", ["-w", "-a", "-U", "-u", user, "-Fpcn"], {
-            encoding: "utf8",
-            // Else it writes an accent as a code.
-            env: { ...process.env, LC_ALL: "en_US.UTF-8" },
-            stdio: ["ignore", "pipe", "ignore"],
-            timeout: 2e3,
-            killSignal: "SIGKILL",
-            maxBuffer: 8 * 1024 * 1024
-          });
+          return lsof(["-U", "-u", String(process.getuid?.() ?? 0), "-Fpcn"]);
+        } catch (error) {
+          const { code: code2, status: status2 } = error;
+          const why = code2 === "ETIMEDOUT" ? `did not answer within ${LSOF_LIMIT_MS / 1e3} s` : `failed (${code2 ?? `exit code ${status2}`})`;
+          throw new Error(`lsof ${why}`, { cause: error });
+        }
+      },
+      folderOf: (pid) => {
+        try {
+          const listing = lsof(["-p", String(pid), "-d", "cwd", "-Fn"]);
+          return nameFrom(/^n(\/.*)$/mu.exec(listing)?.[1] ?? "") || null;
         } catch {
           return null;
         }
@@ -403,6 +439,8 @@ var init_refused_socket = __esm({
         return null;
       }
     };
+    CONTROL = new RegExp("\\p{Cc}", "u");
+    UNREADABLE = { unclear: "its path has a control character" };
     inRealFolder = (path) => {
       try {
         return join(realpathSync(dirname(path)), basename(path));
@@ -410,6 +448,7 @@ var init_refused_socket = __esm({
         return path;
       }
     };
+    CODES = { b: "\b", f: "\f", n: "\n", r: "\r", t: "	" };
     quoted = (path) => `'${path.replaceAll("'", "'\\''")}'`;
     LIST_TMUX = `ps -axo pid,ppid,stat,comm | awk '$0 ~ "[ /]tmux[^/]*$" && $0 !~ "[ /]tmux(-ide[^/]*|: client)$"' | sort -k2n`;
     WHICH_SERVER = `A server has parent 1 (second column), is called "tmux: server", or was started with -D.`;
@@ -523,7 +562,7 @@ function askTmux(server, args, probe = systemRefusalProbe, options = {}) {
     if (!("refused" in next)) return next;
   }
   const holder = socketHolder(first.refused, probe);
-  if (holder === "nobody" || holder === "unclear" && options.serverEnded?.())
+  if (holder === "nobody" || "unclear" in holder && options.serverEnded?.())
     return { answer: "no-server" };
   const message2 = refusalMessage(first.refused, holder);
   return {
@@ -543,7 +582,7 @@ function ask(server, args, options = {}, probe = systemRefusalProbe, withoutN = 
     const missing = NO_SOCKET.exec(saidBy(failure4))?.[1];
     if (missing !== void 0) {
       const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
-      if (holder === "nobody" || holder === "unclear" && serverEnded2?.())
+      if (holder === "nobody" || "unclear" in holder && serverEnded2?.())
         return { answer: "no-server" };
       const message2 = deletedMessage(missing, holder, server.executable);
       const error2 = new TmuxError(message2, "TMUX_UNAVAILABLE", { cause: failure4 });
@@ -120961,14 +121000,14 @@ function procExePath(link3) {
 function processExecutable(pid) {
   try {
     if (process.platform === "linux") return procExePath(readlinkSync7(`/proc/${pid}/exe`));
-    const lsof = executableFromLsof(
+    const lsof2 = executableFromLsof(
       execFileSync29("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
         timeout: 5e3
       })
     );
-    if (lsof) return lsof;
+    if (lsof2) return lsof2;
   } catch {
   }
   try {
