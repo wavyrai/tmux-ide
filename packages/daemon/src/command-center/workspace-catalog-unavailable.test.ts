@@ -66,7 +66,9 @@ describe("workspace catalog when tmux cannot be asked (#753)", () => {
     registry.add({ name: "later", sessionName: "later", projectDir: dir, ideConfigPath: null });
     answer([]);
     const { intents } = await (await asked).json();
-    expect(intents).toMatchObject([{ workspaceName: "later" }]);
+    // The projects of whoever runs this test are in the list too.
+    const workspaces = intents.filter(({ source }: { source: string }) => source === "workspace");
+    expect(workspaces).toMatchObject([{ workspaceName: "later" }]);
   });
 
   it("doesn't take a socket that another server has now for no sessions", async () => {

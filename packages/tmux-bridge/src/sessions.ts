@@ -23,10 +23,6 @@ export function getSessionState(session: SessionName): SessionState {
   }
 }
 
-export function attachSession(session: SessionName): void {
-  runTmux(["attach", "-t", exact(session)], { stdio: "inherit" });
-}
-
 export function hasSession(session: SessionName): boolean {
   try {
     runTmux(["has-session", "-t", exact(session)]);
@@ -77,41 +73,6 @@ export function killSession(session: SessionName): { stopped: boolean; reason: s
     }
     throw error;
   }
-}
-
-export function createDetachedSession(
-  session: SessionName,
-  cwd: string,
-  { cols, lines }: { cols?: number; lines?: number } = {},
-): string {
-  const paneId = (
-    runTmux(
-      [
-        "new-session",
-        "-d",
-        "-P",
-        "-F",
-        "#{pane_id}",
-        "-s",
-        session,
-        "-c",
-        cwd,
-        "-x",
-        String(cols ?? 200),
-        "-y",
-        String(lines ?? 50),
-        "exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' \"${SHELL:-/bin/sh}\" -l",
-      ],
-      { encoding: "utf-8" },
-    ) as string
-  ).trim();
-  // new-session cannot express removal with `-e`; persist tmux's removal
-  // tombstone immediately after the first shell has cleared it itself.
-  const target = exact(session);
-  runTmux(["set-environment", "-r", "-t", target, "NO_COLOR"]);
-  runTmux(["set-environment", "-t", target, "COLORTERM", "truecolor"]);
-  runTmux(["set-environment", "-t", target, "COLORFGBG", "15;0"]);
-  return paneId;
 }
 
 export function setSessionEnvironment(

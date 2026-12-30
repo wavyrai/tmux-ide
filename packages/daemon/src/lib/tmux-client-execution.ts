@@ -2,7 +2,14 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
-import { askTmux, quoted, TmuxError, type TmuxServer } from "@tmux-ide/tmux-bridge";
+import {
+  askTmux,
+  changeTmux,
+  changeTmuxAsync,
+  quoted,
+  TmuxError,
+  type TmuxServer,
+} from "@tmux-ide/tmux-bridge";
 import { plainTmuxTarget, resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import {
   resolveBundledTmux,
@@ -36,7 +43,17 @@ export function resolveTmuxExecutable(): string {
       // Continue to the next daemon-start candidate.
     }
   }
-  throw new Error("tmux_executable_unavailable");
+  throw noTmux(configured);
+}
+
+/** Every command shows this message as it is. */
+function noTmux(configured: string | undefined): TmuxError {
+  return new TmuxError(
+    configured
+      ? `TMUX_IDE_TMUX_BIN names no tmux that can run: ${configured}\nSet it to the full path of one, or unset it.`
+      : "No tmux was found. Install tmux, or set TMUX_IDE_TMUX_BIN to its full path.",
+    "TMUX_NOT_FOUND",
+  );
 }
 
 const SAFE_TERMINAL_VALUE = /^(?:xterm|screen|tmux|rxvt|vt100|ansi)[A-Za-z0-9+._-]{0,58}$/u;
@@ -190,7 +207,7 @@ export function resolveOrdinaryTmuxClient(
   }
   if (executable && options.startsNoServer) return { executable, environment };
   if (!executable && !configured) executable = bundled() ?? undefined;
-  if (!executable) throw new Error("tmux_executable_unavailable");
+  if (!executable) throw noTmux(configured);
   return { executable, environment: withBundledTmuxResources(executable, environment) };
 }
 
@@ -217,14 +234,67 @@ export function onSurroundingTmux<T>(run: (server: TmuxServer, toStart: () => Tm
   try {
     return run(server, tmuxServerToStart);
   } catch (error) {
-    if (!(error instanceof TmuxError) || error.code !== "TMUX_TOO_OLD") throw error;
     const own = withOwnTmux(server, error);
     return run(own, () => own);
   }
 }
 
-/** The same server through our own tmux, unless that server is too old itself. */
-function withOwnTmux(server: TmuxServer, tooOld: TmuxError): TmuxServer {
+/** {@link onSurroundingTmux} for work that doesn't hold up the process. */
+export async function onSurroundingTmuxAsync<T>(
+  run: (server: TmuxServer, toStart: () => TmuxServer) => Promise<T>,
+): Promise<T> {
+  const server = surroundingTmuxServer();
+  try {
+    return await run(server, tmuxServerToStart);
+  } catch (error) {
+    const own = withOwnTmux(server, error);
+    return run(own, () => own);
+  }
+}
+
+/**
+ * `new-session`, which starts a server only when there surely is none. tmux is
+ * asked about that only after it refused, so a server that runs gets one call.
+ */
+export function newSession(
+  server: TmuxServer,
+  toStart: () => TmuxServer,
+  args: readonly string[],
+): { readonly server: TmuxServer; readonly output: string } {
+  try {
+    return { server, output: changeTmux(server, args) };
+  } catch (error) {
+    const next = afterRefusal(server, toStart, error);
+    return { server: next.server, output: changeTmux(next.server, args, next) };
+  }
+}
+
+/** {@link newSession} without holding up the process, except for the check after a refusal. */
+export async function newSessionAsync(
+  server: TmuxServer,
+  toStart: () => TmuxServer,
+  args: readonly string[],
+): Promise<string> {
+  try {
+    return await changeTmuxAsync(server, args);
+  } catch (error) {
+    const next = afterRefusal(server, toStart, error);
+    return changeTmuxAsync(next.server, args, next);
+  }
+}
+
+/** How to repeat a call that did nothing, because tmux refused it. */
+function afterRefusal(server: TmuxServer, toStart: () => TmuxServer, error: unknown) {
+  if (!(error instanceof TmuxError) || error.code !== "TMUX_UNAVAILABLE") throw error;
+  const now = askTmux(server, ["list-sessions"]);
+  if (now.answer === "unknown") throw now.error;
+  const mayStartServer = now.answer === "no-server";
+  return { server: mayStartServer ? toStart() : server, mayStartServer };
+}
+
+/** After `tooOld`: the same server through our own tmux, unless that server is too old itself. */
+function withOwnTmux(server: TmuxServer, tooOld: unknown): TmuxServer {
+  if (!(tooOld instanceof TmuxError) || tooOld.code !== "TMUX_TOO_OLD") throw tooOld;
   // A tmux that a person chose is never replaced.
   if (server.environment.TMUX_IDE_TMUX_BIN) throw tooOld;
   let executable: string | null = null;
@@ -271,16 +341,8 @@ function serverAround(options: OrdinaryTmuxClientOptions): TmuxServer {
   }
   // As tmux reads it: up to the first comma.
   const socket = environment.TMUX?.split(",", 1)[0];
-  try {
-    return {
-      ...resolveOrdinaryTmuxClient(environment, undefined, options),
-      select: socket ? ["-S", socket] : ["-L", "default"],
-    };
-  } catch (error) {
-    throw new TmuxError(
-      "No tmux was found. Install tmux, or set TMUX_IDE_TMUX_BIN to its full path.",
-      "TMUX_NOT_FOUND",
-      { cause: error },
-    );
-  }
+  return {
+    ...resolveOrdinaryTmuxClient(environment, undefined, options),
+    select: socket ? ["-S", socket] : ["-L", "default"],
+  };
 }

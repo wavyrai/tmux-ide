@@ -456,7 +456,7 @@ var init_refused_socket = __esm({
 });
 
 // packages/tmux-bridge/src/start.ts
-import { execFileSync as execFileSync3 } from "node:child_process";
+import { execFile as execFile2, execFileSync as execFileSync3 } from "node:child_process";
 function tooOldMessage({ executable, environment }) {
   let version = "an old tmux";
   try {
@@ -481,12 +481,12 @@ function commandLine(server, args, mayStartServer = false) {
 }
 function startError(server, args, limitMs, error) {
   const name = commandName(args);
-  const { code: code2, stderr } = error;
-  if (code2 === "ENOBUFS")
+  const { code: code2, killed, stderr } = error;
+  if (code2 === "ENOBUFS" || code2 === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
     return new TmuxError(`${name} gave more than 1 MiB of output`, "TMUX_OUTPUT_TOO_LARGE", {
       cause: error
     });
-  if (code2 === "ETIMEDOUT")
+  if (code2 === "ETIMEDOUT" || killed === true)
     return new TmuxError(`${name} did not answer within ${limitMs / 1e3} s`, "TMUX_TIMEOUT", {
       cause: error
     });
@@ -502,13 +502,8 @@ function run(server, args, limitMs, mayStartServer = false) {
   const line = commandLine(server, args, mayStartServer);
   try {
     return execFileSync3(server.executable, line, {
-      env: server.environment,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      maxBuffer: MAX_OUTPUT,
-      timeout: limitMs,
-      // The limit must hold for a client that doesn't react to SIGTERM as well.
-      killSignal: "SIGKILL"
+      ...callOptions(server, limitMs),
+      stdio: ["ignore", "pipe", "pipe"]
     });
   } catch (error) {
     throw startError(server, args, limitMs, error);
@@ -522,12 +517,25 @@ function changeTmux(server, args, {
   probe = systemRefusalProbe
 } = {}) {
   try {
-    run(server, args, mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS, mayStartServer);
+    return run(server, args, mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS, mayStartServer);
   } catch (error) {
     throw explained(error, probe);
   }
 }
-function explained(failure4, probe, refused3 = refusedSocket(failure4)) {
+function changeTmuxAsync(server, args, {
+  mayStartServer = false,
+  limitMs = mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS
+} = {}) {
+  const line = commandLine(server, args, mayStartServer);
+  return new Promise((resolve48, reject) => {
+    execFile2(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
+      if (error) reject(startError(server, args, limitMs, Object.assign(error, { stderr })));
+      else resolve48(stdout);
+    });
+  });
+}
+function explained(failure4, probe) {
+  const refused3 = refusedSocket(failure4);
   const holder = refused3 === null ? "nobody" : socketHolder(refused3, probe);
   if (refused3 === null || holder === "nobody") return failure4;
   return new TmuxError(refusalMessage(refused3, holder), "TMUX_UNAVAILABLE", { cause: failure4 });
@@ -540,7 +548,8 @@ function openTmux(server, args, {
   const line = commandLine(server, args);
   const options = {
     env: server.environment,
-    stdio: terminal ? "inherit" : ["ignore", "ignore", "pipe"],
+    // tmux draws on the first two only. What it says on the third goes into the error.
+    stdio: terminal ? ["inherit", "inherit", "pipe"] : ["ignore", "ignore", "pipe"],
     ...limitMs === void 0 ? {} : { timeout: limitMs, killSignal: "SIGKILL" }
   };
   try {
@@ -548,8 +557,7 @@ function openTmux(server, args, {
   } catch (error) {
     const failure4 = startError(server, args, limitMs ?? 0, error);
     if (failure4.code === "TMUX_TIMEOUT") return;
-    const now = terminal && failure4.code === "TMUX_ERROR" ? ask(server, ["list-sessions"]) : null;
-    throw now && "refused" in now ? explained(failure4, probe, now.refused) : failure4;
+    throw terminal ? explained(failure4, probe) : failure4;
   }
 }
 function askTmux(server, args, probe = systemRefusalProbe, options = {}) {
@@ -593,7 +601,7 @@ function ask(server, args, options = {}, probe = systemRefusalProbe, withoutN = 
     return { answer: "unknown", error: failure4 };
   }
 }
-var READ_LIMIT_MS, CHANGE_LIMIT_MS, START_LIMIT_MS, MAX_OUTPUT, NO_SUCH_OPTION, commandName, NO_SOCKET, REFUSED, saidBy, refusedSocket, RETRIES, RETRY_PAUSE_MS;
+var READ_LIMIT_MS, CHANGE_LIMIT_MS, START_LIMIT_MS, MAX_OUTPUT, NO_SUCH_OPTION, commandName, callOptions, NO_SOCKET, REFUSED, saidBy, refusedSocket, RETRIES, RETRY_PAUSE_MS;
 var init_start = __esm({
   "packages/tmux-bridge/src/start.ts"() {
     "use strict";
@@ -607,6 +615,14 @@ var init_start = __esm({
     MAX_OUTPUT = 1024 * 1024;
     NO_SUCH_OPTION = /option -- '?N\b/u;
     commandName = (args) => `tmux ${args[0] ?? ""}`.trim();
+    callOptions = (server, limitMs) => ({
+      env: server.environment,
+      encoding: "utf8",
+      maxBuffer: MAX_OUTPUT,
+      timeout: limitMs,
+      // The limit must hold for a client that doesn't react to SIGTERM as well.
+      killSignal: "SIGKILL"
+    });
     NO_SOCKET = /^error connecting to (.+) \(No such file or directory\)$/mu;
     REFUSED = /^no server running on (.+)$/mu;
     saidBy = (failure4) => String(failure4.cause?.stderr ?? "");
@@ -661,9 +677,6 @@ function getSessionState(session) {
     throw error;
   }
 }
-function attachSession(session) {
-  runTmux(["attach", "-t", exact(session)], { stdio: "inherit" });
-}
 function hasSession(session) {
   try {
     runTmux(["has-session", "-t", exact(session)]);
@@ -701,32 +714,6 @@ function killSession(session) {
     }
     throw error;
   }
-}
-function createDetachedSession(session, cwd, { cols, lines: lines2 } = {}) {
-  const paneId = runTmux(
-    [
-      "new-session",
-      "-d",
-      "-P",
-      "-F",
-      "#{pane_id}",
-      "-s",
-      session,
-      "-c",
-      cwd,
-      "-x",
-      String(cols ?? 200),
-      "-y",
-      String(lines2 ?? 50),
-      `exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' "\${SHELL:-/bin/sh}" -l`
-    ],
-    { encoding: "utf-8" }
-  ).trim();
-  const target2 = exact(session);
-  runTmux(["set-environment", "-r", "-t", target2, "NO_COLOR"]);
-  runTmux(["set-environment", "-t", target2, "COLORTERM", "truecolor"]);
-  runTmux(["set-environment", "-t", target2, "COLORFGBG", "15;0"]);
-  return paneId;
 }
 function setSessionEnvironment(session, key2, value) {
   runTmux(["set-environment", "-t", exact(session), key2, String(value)]);
@@ -980,13 +967,12 @@ __export(src_exports, {
   _setExecutor: () => _setExecutor,
   _setSpawner: () => _setSpawner,
   askTmux: () => askTmux,
-  attachSession: () => attachSession,
   capturePane: () => capturePane,
   captureRecent: () => captureRecent,
   changeTmux: () => changeTmux,
+  changeTmuxAsync: () => changeTmuxAsync,
   classifyTmuxError: () => classifyTmuxError,
   configureTmuxClientResolver: () => configureTmuxClientResolver,
-  createDetachedSession: () => createDetachedSession,
   getPaneCurrentCommand: () => getPaneCurrentCommand,
   getSessionCwd: () => getSessionCwd,
   getSessionState: () => getSessionState,
@@ -2149,7 +2135,14 @@ function resolveTmuxExecutable() {
     } catch {
     }
   }
-  throw new Error("tmux_executable_unavailable");
+  throw noTmux(configured);
+}
+function noTmux(configured) {
+  return new TmuxError(
+    configured ? `TMUX_IDE_TMUX_BIN names no tmux that can run: ${configured}
+Set it to the full path of one, or unset it.` : "No tmux was found. Install tmux, or set TMUX_IDE_TMUX_BIN to its full path.",
+    "TMUX_NOT_FOUND"
+  );
 }
 function tmuxClientEnvironment(source, executable) {
   const environment = {
@@ -2234,7 +2227,7 @@ function resolveOrdinaryTmuxClient(environment, cwd, options = {}) {
   }
   if (executable && options.startsNoServer) return { executable, environment };
   if (!executable && !configured) executable = bundled() ?? void 0;
-  if (!executable) throw new Error("tmux_executable_unavailable");
+  if (!executable) throw noTmux(configured);
   return { executable, environment: withBundledTmuxResources(executable, environment) };
 }
 function onSurroundingTmux(run2) {
@@ -2242,12 +2235,44 @@ function onSurroundingTmux(run2) {
   try {
     return run2(server, tmuxServerToStart);
   } catch (error) {
-    if (!(error instanceof TmuxError) || error.code !== "TMUX_TOO_OLD") throw error;
     const own2 = withOwnTmux(server, error);
     return run2(own2, () => own2);
   }
 }
+async function onSurroundingTmuxAsync(run2) {
+  const server = surroundingTmuxServer();
+  try {
+    return await run2(server, tmuxServerToStart);
+  } catch (error) {
+    const own2 = withOwnTmux(server, error);
+    return run2(own2, () => own2);
+  }
+}
+function newSession(server, toStart, args) {
+  try {
+    return { server, output: changeTmux(server, args) };
+  } catch (error) {
+    const next = afterRefusal(server, toStart, error);
+    return { server: next.server, output: changeTmux(next.server, args, next) };
+  }
+}
+async function newSessionAsync(server, toStart, args) {
+  try {
+    return await changeTmuxAsync(server, args);
+  } catch (error) {
+    const next = afterRefusal(server, toStart, error);
+    return changeTmuxAsync(next.server, args, next);
+  }
+}
+function afterRefusal(server, toStart, error) {
+  if (!(error instanceof TmuxError) || error.code !== "TMUX_UNAVAILABLE") throw error;
+  const now = askTmux(server, ["list-sessions"]);
+  if (now.answer === "unknown") throw now.error;
+  const mayStartServer = now.answer === "no-server";
+  return { server: mayStartServer ? toStart() : server, mayStartServer };
+}
 function withOwnTmux(server, tooOld) {
+  if (!(tooOld instanceof TmuxError) || tooOld.code !== "TMUX_TOO_OLD") throw tooOld;
   if (server.environment.TMUX_IDE_TMUX_BIN) throw tooOld;
   let executable = null;
   try {
@@ -2290,18 +2315,10 @@ function serverAround(options) {
     return { executable, environment, select: ["-S", tmuxSocket.path] };
   }
   const socket = environment.TMUX?.split(",", 1)[0];
-  try {
-    return {
-      ...resolveOrdinaryTmuxClient(environment, void 0, options),
-      select: socket ? ["-S", socket] : ["-L", "default"]
-    };
-  } catch (error) {
-    throw new TmuxError(
-      "No tmux was found. Install tmux, or set TMUX_IDE_TMUX_BIN to its full path.",
-      "TMUX_NOT_FOUND",
-      { cause: error }
-    );
-  }
+  return {
+    ...resolveOrdinaryTmuxClient(environment, void 0, options),
+    select: socket ? ["-S", socket] : ["-L", "default"]
+  };
 }
 var SAFE_TERMINAL_VALUE, SAFE_LOCALE_VALUE, answering, ownTmux, surroundingTmuxServer, tmuxServerToStart;
 var init_tmux_client_execution = __esm({
@@ -17060,7 +17077,7 @@ var init_registry = __esm({
 });
 
 // packages/daemon/src/lib/project-resolver.ts
-import { execFile as execFile2 } from "node:child_process";
+import { execFile as execFile3 } from "node:child_process";
 import { createHash as createHash7 } from "node:crypto";
 import { existsSync as existsSync7, realpathSync as realpathSync10 } from "node:fs";
 import { basename as basename4, dirname as dirname15, isAbsolute as isAbsolute8, join as join17, relative as relative5, resolve as resolve8, sep as sep6 } from "node:path";
@@ -17246,7 +17263,7 @@ var init_project_resolver = __esm({
       exists: existsSync7,
       realpath: realpathSync10,
       runGit: (args, cwd) => new Promise((resolveResult) => {
-        execFile2(
+        execFile3(
           "git",
           ["-C", cwd, ...args],
           {
@@ -17554,7 +17571,7 @@ var init_agent_resolution = __esm({
 });
 
 // packages/daemon/src/tui/detect/process-tree.ts
-import { execFile as execFile3, execFileSync as execFileSync8 } from "node:child_process";
+import { execFile as execFile4, execFileSync as execFileSync8 } from "node:child_process";
 function parsePsOutput(raw) {
   const entries = [];
   for (const line of raw.split("\n")) {
@@ -17622,7 +17639,7 @@ function readProcessTable(limits = { timeout: 2e3 }) {
 }
 function readProcessTableAsync(signal) {
   return new Promise((resolve48) => {
-    execFile3(
+    execFile4(
       "ps",
       ["-axo", "pid=,ppid=,command="],
       {
@@ -23525,7 +23542,7 @@ var init_contract = __esm({
 });
 
 // packages/daemon/src/lib/bounded-tmux-read.ts
-import { execFile as execFile4 } from "node:child_process";
+import { execFile as execFile5 } from "node:child_process";
 function boundedTmuxRead(executable, args, options) {
   if (options.signal?.aborted) return Promise.reject(new Error("Tmux read cancelled"));
   return new Promise((resolve48, reject) => {
@@ -23533,7 +23550,7 @@ function boundedTmuxRead(executable, args, options) {
     let errorOutput = "";
     let failure4 = null;
     let escalation = null;
-    const child = execFile4(
+    const child = execFile5(
       executable,
       tmuxArguments(args),
       {
@@ -23757,7 +23774,7 @@ var init_project_readiness = __esm({
 });
 
 // packages/daemon/src/lib/project-readiness-probe.ts
-import { execFile as execFile5 } from "node:child_process";
+import { execFile as execFile6 } from "node:child_process";
 import { accessSync as accessSync5, constants as constants9, existsSync as existsSync22, realpathSync as realpathSync14, statSync as statSync11 } from "node:fs";
 import { delimiter as delimiter2, isAbsolute as isAbsolute12, basename as basename10, resolve as resolve16, sep as sep7 } from "node:path";
 function errorCode(error) {
@@ -24097,7 +24114,7 @@ var init_project_readiness_probe = __esm({
         }
       },
       runCommand: (executable, argv, options) => new Promise((resolveResult) => {
-        execFile5(
+        execFile6(
           executable,
           [...argv],
           {
@@ -29470,6 +29487,73 @@ var init_agent_lifecycle = __esm({
   }
 });
 
+// packages/daemon/src/lib/tmux-session-start.ts
+var tmux_session_start_exports = {};
+__export(tmux_session_start_exports, {
+  attachSession: () => attachSession,
+  createDetachedSession: () => createDetachedSession,
+  sessionRuns: () => sessionRuns,
+  withTrueColour: () => withTrueColour
+});
+function refuseDevelopment() {
+  if (resolveRuntimeNamespace().development)
+    throw new Error("Development tmux operations require an explicitly pinned namespace runner");
+}
+function createDetachedSession(session, cwd, { cols = 200, lines: lines2 = 50 } = {}) {
+  refuseDevelopment();
+  const args = ["new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-c", cwd];
+  args.push("-x", String(cols), "-y", String(lines2));
+  args.push(`exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' "\${SHELL:-/bin/sh}" -l`);
+  return onSurroundingTmux((around, toStart) => {
+    const start2 = () => withTrueColour(toStart());
+    const { server, output } = newSession(withTrueColour(around), start2, args);
+    const target2 = exactTarget((question) => readTmux(server, question), session);
+    changeTmux(server, ["set-environment", "-r", "-t", target2, "NO_COLOR"]);
+    changeTmux(server, ["set-environment", "-t", target2, "COLORTERM", "truecolor"]);
+    changeTmux(server, ["set-environment", "-t", target2, "COLORFGBG", "15;0"]);
+    return output.trim();
+  });
+}
+function sessionRuns(session) {
+  refuseDevelopment();
+  return onSurroundingTmux((server) => {
+    try {
+      const target2 = exactTarget((question) => readTmux(server, question), session);
+      readTmux(server, ["has-session", "-t", target2]);
+      return true;
+    } catch (error) {
+      if (!(error instanceof TmuxError)) throw error;
+      if (error.code === "SESSION_NOT_FOUND") return false;
+      if (error.code !== "TMUX_UNAVAILABLE") throw error;
+      const now = askTmux(server, ["list-sessions"]);
+      if (now.answer === "no-server") return false;
+      throw now.answer === "unknown" ? now.error : error;
+    }
+  });
+}
+function attachSession(session) {
+  refuseDevelopment();
+  onSurroundingTmux((around) => {
+    const server = withTrueColour(around);
+    const target2 = exactTarget((question) => readTmux(server, question), session);
+    openTmux(server, ["attach", "-t", target2], { terminal: true });
+  });
+}
+var withTrueColour;
+var init_tmux_session_start = __esm({
+  "packages/daemon/src/lib/tmux-session-start.ts"() {
+    "use strict";
+    init_src();
+    init_session_target();
+    init_runtime_namespace();
+    init_tmux_client_execution();
+    withTrueColour = (server) => ({
+      ...server,
+      environment: sanitizeTmuxClientEnvironment(server.environment)
+    });
+  }
+});
+
 // packages/daemon/src/lib/respawn-pane-held.ts
 async function respawnPaneHeld(run2, paneId, respawn) {
   const held = /* @__PURE__ */ new Map();
@@ -29540,16 +29624,15 @@ var init_respawn_pane_held = __esm({
 });
 
 // packages/daemon/src/control/lifecycle.ts
-import { execFile as execFile6 } from "node:child_process";
 function tmuxRun(args) {
-  return new Promise((resolve48, reject) => {
-    execFile6(
-      "tmux",
-      runtimeTmuxArgs(args),
-      { env: sanitizeTmuxClientEnvironment(runtimeTmuxEnvironment()) },
-      (err, stdout) => err ? reject(err) : resolve48(stdout.trimEnd())
-    );
-  });
+  return onSurroundingTmuxAsync((server) => changeTmuxAsync(withTrueColour(server), args)).then(
+    (stdout) => stdout.trimEnd()
+  );
+}
+function tmuxNewSession(args) {
+  return onSurroundingTmuxAsync(
+    (server, toStart) => newSessionAsync(withTrueColour(server), () => withTrueColour(toStart()), args)
+  ).then((stdout) => stdout.trimEnd());
 }
 async function prepareSessionColorEnvironment(session) {
   const target2 = await exactTargetAsync(tmuxRun, session);
@@ -29575,7 +29658,8 @@ async function spawnAgent(params) {
   const [subcommand, ...rest] = argv;
   let paneId;
   try {
-    paneId = await tmuxRun([subcommand, "-P", "-F", "#{pane_id}", ...rest]);
+    const run2 = params.session ? tmuxRun : tmuxNewSession;
+    paneId = await run2([subcommand, "-P", "-F", "#{pane_id}", ...rest]);
   } catch (err) {
     throw new ControlVerbError("not-found", `tmux refused to spawn: ${err.message}`);
   }
@@ -29636,12 +29720,13 @@ var sleep;
 var init_lifecycle = __esm({
   "packages/daemon/src/control/lifecycle.ts"() {
     "use strict";
-    init_runtime_namespace();
     init_src();
     init_session_target();
     init_agent_lifecycle();
     init_manifest_loader();
     init_dispatch();
+    init_tmux_client_execution();
+    init_tmux_session_start();
     init_respawn_pane_held();
     init_tmux_terminal_color();
     sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45667,7 +45752,7 @@ var init_fleet_lifecycle_authority = __esm({
         let created = false;
         let liveSessionId;
         try {
-          const newSession = [
+          const newSession2 = [
             "new-session",
             "-d",
             "-P",
@@ -45684,12 +45769,12 @@ var init_fleet_lifecycle_authority = __esm({
           ];
           let createdId;
           try {
-            createdId = run2(newSession);
+            createdId = run2(newSession2);
           } catch (error) {
             const next = await this.#sessionServer().catch(() => run2);
             if (next === run2) throw error;
             run2 = next;
-            createdId = run2(newSession);
+            createdId = run2(newSession2);
           }
           const [serverPid, sessionId, sessionCreated] = createdId.trim().split("	");
           if (serverPid && /^\d+$/u.test(serverPid) && sessionId && /^\$\d+$/u.test(sessionId) && sessionCreated && /^\d+$/u.test(sessionCreated))
@@ -118290,6 +118375,7 @@ var init_launch = __esm({
   "packages/daemon/src/launch.ts"() {
     "use strict";
     init_config_context();
+    init_tmux_session_start();
     init_sizes();
     init_output();
     init_launch_plan();
@@ -118887,8 +118973,7 @@ import { resolve as resolve39 } from "node:path";
 async function attach(targetDir, { json: _json } = {}) {
   const dir = resolve39(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
-  const state = getSessionState(session);
-  if (!state.running) {
+  if (!sessionRuns(session)) {
     outputError(`Session "${session}" is not running. Start it with: tmux-ide`, "NOT_RUNNING");
     return;
   }
@@ -118898,8 +118983,8 @@ var init_attach = __esm({
   "packages/daemon/src/attach.ts"() {
     "use strict";
     init_output();
-    init_src();
     init_config_context();
+    init_tmux_session_start();
   }
 });
 
@@ -128488,21 +128573,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
     throw error;
   }
 }
-function showingTmuxErrors(run2) {
-  try {
-    return run2();
-  } catch (error) {
-    if (!(error instanceof TmuxError)) throw error;
-    const { message: message2, code: code2, exitCode } = error;
-    throw new IdeError(message2, { code: code2, exitCode, cause: error });
-  }
-}
-function showTooOldTmux(error) {
-  if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD")
-    showingTmuxErrors(() => {
-      throw error;
-    });
-}
+var isTooOldTmux = (error) => error instanceof TmuxError && error.code === "TMUX_TOO_OLD";
 function launchHostedApp(scriptPath, appArgs) {
   const launch2 = resolveTuiLaunch({
     surface: "app",
@@ -128524,7 +128595,9 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
 }
 function showHostedApp(around, toStart, launch2) {
   let server = around;
-  const createHost = (mayStartServer) => {
+  const host = askTmux(server, hostExistsArgv());
+  if (host.answer === "unknown") throw host.error;
+  if (host.answer !== "output") {
     const cwd = launch2.mode === "bun" ? resolve47(__dirname4, "..") : ensureCompiledTuiRuntimeDir();
     const commandLine2 = hostedCommandLine(
       launch2.bin,
@@ -128538,21 +128611,11 @@ function showHostedApp(around, toStart, launch2) {
         tuiBin: process.env.TMUX_IDE_TUI_BIN
       })
     );
-    changeTmux(server, hostCreateArgv({ cwd, commandLine: commandLine2 }), { mayStartServer });
-  };
-  for (let firstTime = true; ; firstTime = false) {
-    const host = askTmux(server, hostExistsArgv());
-    if (host.answer === "unknown") throw host.error;
-    if (host.answer === "output") break;
-    const mayStartServer = host.answer === "no-server";
-    if (mayStartServer) server = toStart();
-    try {
-      createHost(mayStartServer);
-      break;
-    } catch (error) {
-      const refused3 = error.code === "TMUX_UNAVAILABLE";
-      if (!refused3 || mayStartServer || !firstTime) throw error;
-    }
+    const args = hostCreateArgv({ cwd, commandLine: commandLine2 });
+    if (host.answer === "no-server") {
+      server = toStart();
+      changeTmux(server, args, { mayStartServer: true });
+    } else ({ server } = newSession(server, toStart, args));
   }
   for (const args of hostSetupArgvs()) changeTmux(server, args);
   const rootBindings = readTmux(server, hostRootBindingsArgv(), { limitMs: 1500 });
@@ -128663,7 +128726,7 @@ async function runApp(appArgs) {
     configDetachable: (await Promise.resolve().then(() => (init_app_config(), app_config_exports))).loadAppConfig().app.detachable,
     hostedEnv: process.env[HOSTED_ENV] === "1"
   });
-  if (hosted) showingTmuxErrors(() => launchHostedApp(appScriptPath, appArgs));
+  if (hosted) launchHostedApp(appScriptPath, appArgs);
   else await execBunWidget("app", appScriptPath, appArgs, "app");
 }
 function launchApp() {
@@ -129381,10 +129444,8 @@ try {
     case "adopt": {
       const { adoptSession: adoptSession2, adoptableSessionNames: adoptableSessionNames2 } = await Promise.resolve().then(() => (init_statusline(), statusline_exports));
       if (values.all) {
-        const raw = showingTmuxErrors(
-          () => onSurroundingTmux(
-            (server) => readTmux(server, ["list-sessions", "-F", "#{session_name}"])
-          )
+        const raw = onSurroundingTmux(
+          (server) => readTmux(server, ["list-sessions", "-F", "#{session_name}"])
         ).trim();
         const targets = raw ? adoptableSessionNames2(raw.split("\n")) : [];
         if (targets.length === 0) {
@@ -129713,7 +129774,7 @@ install failed: ${e.message}`);
         ];
         onSurroundingTmux((server) => openTmux(server, args, tmuxCap));
       } catch (error) {
-        showTooOldTmux(error);
+        if (isTooOldTmux(error)) throw error;
       }
       break;
     }
@@ -129756,7 +129817,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
               (server) => readTmux(server, ["display-message", "-p", "#{session_name}"], { limitMs: 2e3 })
             ).trim();
           } catch (error) {
-            if (error instanceof TmuxError && error.code === "TMUX_TOO_OLD") throw error;
+            if (isTooOldTmux(error)) throw error;
             session = "";
           }
         }
@@ -129784,7 +129845,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         }
         openSidebarPane2(session, dir, width, theme);
       } catch (error) {
-        showTooOldTmux(error);
+        if (isTooOldTmux(error)) throw error;
       }
       break;
     }
@@ -129821,7 +129882,8 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         for (const [key2, value] of Object.entries(env))
           if (value !== void 0) process.env[key2] = value;
       }
-      const { getSessionCwd: getSessionCwd3, hasSession: hasSession2, killSession: killSession2, createDetachedSession: createDetachedSession2 } = await Promise.resolve().then(() => (init_src(), src_exports));
+      const { createDetachedSession: createDetachedSession2 } = await Promise.resolve().then(() => (init_tmux_session_start(), tmux_session_start_exports));
+      const { getSessionCwd: getSessionCwd3, hasSession: hasSession2, killSession: killSession2 } = await Promise.resolve().then(() => (init_src(), src_exports));
       let repoDir = process.cwd();
       const sessionArg = typeof values.session === "string" ? values.session.trim() : "";
       let sessionCwd = null;
@@ -129874,7 +129936,18 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         }
         const sessionName = worktreeSessionName2(projectName, branch);
         if (!values["no-session"]) {
-          await openWorktreeSession(wtPath, sessionName);
+          try {
+            await openWorktreeSession(wtPath, sessionName);
+          } catch (error) {
+            if (!(error instanceof TmuxError)) throw error;
+            const { message: message2, code: code2, exitCode, cause } = error;
+            const plain = values.plain === true ? " --plain" : "";
+            const next = `The worktree is ready: ${wtPath}
+Open its session when tmux works again:  tmux-ide worktree open ${quoted(branch)}${plain}`;
+            const rest = message2.replace(/\n?Then run this command again\.$/u, "");
+            throw new TmuxError(`${rest}
+${next}`, code2, { cause, exitCode });
+          }
         }
         if (json2) {
           console.log(
@@ -130262,6 +130335,11 @@ Run "tmux-ide help" for usage.`, {
 } catch (error) {
   if (error instanceof IdeError) {
     printCommandError(error, { json: json2 });
+  } else if (error instanceof TmuxError) {
+    const said = String(error.cause?.stderr ?? "").trim();
+    const detail = error.message.includes("\n") || error.message.includes(said) ? "" : `: ${said}`;
+    const { code: code2, exitCode, cause } = error;
+    printCommandError(new TmuxError(error.message + detail, code2, { cause, exitCode }), { json: json2 });
   } else {
     throw error;
   }
