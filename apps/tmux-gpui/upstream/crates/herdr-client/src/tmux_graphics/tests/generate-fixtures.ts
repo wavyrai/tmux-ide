@@ -1,4 +1,4 @@
-import {writeFileSync} from 'node:fs';
+import { writeExample } from "../../../../../../../../scripts/lib/example-file.mjs";
 import {createHash} from 'node:crypto';
 import {blankTerminalReplicaSnapshot} from '../../../../../../../../packages/core/src/terminal-replica.ts';
 import {encodeCompactSemanticTerminalUpdate} from '../../../../../../../../packages/core/src/terminal-delivery.ts';
@@ -18,4 +18,4 @@ for(const kind of ['merged','high-byte','unknown']){
  const state=TerminalGraphicsStateSchemaZ.parse({revision:1,images:[registry],placements:[],cellPixels:true,preciseCellPixels:true});
  cases.push({kind,wire:Buffer.from(encodeCompactSemanticTerminalUpdate({frame:'seed',revision:1,snapshot:actual})).toString(),state,expected:resolveKittyImagePlacements(actual.grid,state),bytes:bytes.toString('base64')});
 }
-writeFileSync(new URL('./vectors.json',import.meta.url),JSON.stringify({source:'Production TS compact encoder, terminal graphics schema and Kitty placeholder resolver',cases},null,2)+'\n');
+writeExample(new URL('./vectors.json',import.meta.url),JSON.stringify({source:'Production TS compact encoder, terminal graphics schema and Kitty placeholder resolver',cases},null,2)+'\n');

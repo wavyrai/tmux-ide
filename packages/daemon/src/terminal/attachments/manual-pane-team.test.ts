@@ -21,14 +21,16 @@ describe("explicit team membership", () => {
   });
   it("targets only the explicit socket and exact pane, without sending agent input", () => {
     const calls: string[][] = [];
-    assignPaneTeam({ paneId: "%7", name: "Release crew", socketPath: "/tmp/test.sock" }, (args) => {
-      calls.push(args);
+    const run = (kind: string, args: string[], select: readonly string[] = []) => {
+      calls.push([kind, ...select, ...args]);
       return "42\n";
-    });
+    };
+    assignPaneTeam({ paneId: "%7", name: "Release crew", socketPath: "/tmp/test.sock" }, run);
     expect(calls).toHaveLength(2);
+    const server = ["-S", "/tmp/test.sock"];
     expect(calls[0]).toEqual([
-      "-S",
-      "/tmp/test.sock",
+      "read",
+      ...server,
       "display-message",
       "-p",
       "-t",
@@ -36,8 +38,8 @@ describe("explicit team membership", () => {
       "#{pane_pid}",
     ]);
     expect(calls[1]!.slice(0, -1)).toEqual([
-      "-S",
-      "/tmp/test.sock",
+      "change",
+      ...server,
       "set-option",
       "-p",
       "-t",

@@ -386,3 +386,16 @@ fn a_local_daemon_is_refused() {
         Err(Error::RemoteRouteRequired)
     ));
 }
+/// #1197: a refusal from the example the daemon's own tests read too.
+#[test]
+fn a_refusal_of_a_later_daemon_is_told_as_today() {
+    crate::from_the_future::check_reader(("actions", "action refused"), "rust", |answer| {
+        match refusal(answer.to_string().as_bytes())? {
+            Error::ActionRefused(message) => {
+                assert_eq!(answer["error"]["message"], message);
+                Some(message)
+            }
+            error => panic!("{error}"),
+        }
+    });
+}

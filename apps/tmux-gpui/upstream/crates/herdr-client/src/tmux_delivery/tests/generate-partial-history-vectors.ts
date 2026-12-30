@@ -3,9 +3,7 @@
 // root of a checkout with capability 122:
 //   node --import tsx apps/tmux-gpui/upstream/crates/herdr-client/src/tmux_delivery/tests/generate-partial-history-vectors.ts
 // It writes partial-history-vectors.json beside this file.
-import { writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { writeExample } from "../../../../../../../../scripts/lib/example-file.mjs";
 import {
   blankTerminalReplicaSnapshot,
   encodeBinarySemanticTerminalUpdate,
@@ -127,7 +125,7 @@ for (const encoding of ["semantic-compact-v1", "semantic-binary-v1"] as const) {
   );
   out[encoding] = steps;
 }
-writeFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), "partial-history-vectors.json"),
+writeExample(
+  new URL("partial-history-vectors.json", import.meta.url),
   `${JSON.stringify(out, null, 1)}\n`,
 );

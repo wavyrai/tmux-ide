@@ -2,8 +2,7 @@ import { TextDecoder } from "node:util";
 import { URL } from "node:url";
 // Run with node --import tsx apps/tmux-gpui/bridge/direct-terminal-vectors.mjs.
 // Independent cross-language vectors: production TS encoder and canonical hash.
-import { writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { writeExample } from "../../../scripts/lib/example-file.mjs";
 import {
   encodeCompactSemanticTerminalUpdate,
   hashTerminalDeliveryRepresentation,
@@ -102,4 +101,4 @@ const destination = new URL(
   "../upstream/crates/herdr-client/src/tmux_delivery/tests/vectors.json",
   import.meta.url,
 );
-writeFileSync(fileURLToPath(destination), JSON.stringify(vectors, null, 2) + "\n");
+writeExample(destination, JSON.stringify(vectors, null, 2) + "\n");

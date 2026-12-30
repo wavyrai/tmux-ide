@@ -1,14 +1,13 @@
 import {
-  askTmux,
   changeTmux,
   openTmux,
   readTmux,
   sanitizeTmuxClientEnvironment,
-  TmuxError,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
 import { exactTarget, type SessionName } from "@tmux-ide/tmux-bridge/session-target";
 import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
+import { sessionRunsHere } from "./tmux-here.ts";
 import { newSession, onSurroundingTmux } from "./tmux-client-execution.ts";
 
 /** For the commands that always told tmux that the terminal shows true colour. */
@@ -49,20 +48,7 @@ export function createDetachedSession(
 /** Whether the session runs. Throws when tmux doesn't say it: the session can still be there. */
 export function sessionRuns(session: SessionName): boolean {
   refuseDevelopment();
-  return onSurroundingTmux((server) => {
-    try {
-      const target = exactTarget((question) => readTmux(server, question), session);
-      readTmux(server, ["has-session", "-t", target]);
-      return true;
-    } catch (error) {
-      if (!(error instanceof TmuxError)) throw error;
-      if (error.code === "SESSION_NOT_FOUND") return false;
-      if (error.code !== "TMUX_UNAVAILABLE") throw error;
-      const now = askTmux(server, ["list-sessions"]);
-      if (now.answer === "no-server") return false;
-      throw now.answer === "unknown" ? now.error : error;
-    }
-  });
+  return sessionRunsHere(session);
 }
 
 /** Shows the session in this terminal until the person leaves it. */

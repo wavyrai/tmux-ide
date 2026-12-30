@@ -165,8 +165,8 @@ export function groupSessions(
 /**
  * Assemble the two-level project view from the live registry + tmux.
  *
- * Wraps the registry and tmux reads so any failure degrades to a sane partial
- * (an empty registry, or empty sessions) rather than throwing at the TUI.
+ * A registry that can't be read counts as empty. Without an answer from tmux it
+ * throws, as {@link listTeamSessions} does: the sessions can still be there.
  *
  * @param opts.viewed Forwarded to {@link listTeamSessions} to acknowledge the
  *   currently-attached session's pending `done`.
@@ -175,7 +175,7 @@ export function groupSessions(
  */
 export function listTeamProjects(
   tracker: StatusTracker,
-  opts: Pick<ListTeamSessionsOpts, "viewed" | "onPane"> = {},
+  opts: Pick<ListTeamSessionsOpts, "viewed" | "onPane" | "anyTmux"> = {},
 ): TeamProject[] {
   let projects: ProjectInput[];
   try {
@@ -184,12 +184,7 @@ export function listTeamProjects(
     projects = [];
   }
 
-  let sessions: TeamSession[];
-  try {
-    sessions = listTeamSessions(tracker, opts);
-  } catch {
-    sessions = [];
-  }
+  const sessions = listTeamSessions(tracker, opts);
 
   const cwd = (name: string): string | null => {
     try {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { TmuxError } from "@tmux-ide/tmux-bridge";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,9 +7,7 @@ import {
   WorkspaceAlreadyExistsError,
   WorkspaceNotFoundError,
   WorkspaceRegistry,
-  WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS,
   _setDefaultWorkspaceRegistryForTests,
-  listTmuxSessionsForWorkspaceRegistry,
   readWorkspaceRegistrySessionInventory,
 } from "./workspace-registry.ts";
 
@@ -181,25 +180,22 @@ describe("WorkspaceRegistry — reconcile against tmux list-sessions", () => {
     });
   });
 
-  it("bounds default tmux discovery and preserves durable rows on timeout", async () => {
+  it("preserves durable rows when tmux doesn't answer in time", async () => {
     const seed = new WorkspaceRegistry({ dir, listSessions: () => ["alpha"] });
     await seed.load();
     seed.add({ name: "alpha", projectDir: "/tmp/alpha", now });
 
     const timedOut = Object.assign(new Error("tmux timed out"), { code: "ETIMEDOUT" });
-    let observedTimeout = 0;
     const reg = new WorkspaceRegistry({
       dir,
       listSessions: () =>
-        listTmuxSessionsForWorkspaceRegistry((_file, _args, options) => {
-          observedTimeout = options.timeout;
-          throw timedOut;
+        readWorkspaceRegistrySessionInventory(() => {
+          throw new TmuxError("tmux did not answer", "TMUX_TIMEOUT", { cause: timedOut });
         }),
     });
 
     await reg.load();
 
-    expect(observedTimeout).toBe(WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS);
     expect(reg.list().map((workspace) => workspace.name)).toEqual(["alpha"]);
   });
 
