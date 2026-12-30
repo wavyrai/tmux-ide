@@ -21,6 +21,8 @@ App and CLI:
 - `tmux-ide send` and `unadopt` no longer wait forever for a tmux that doesn't answer. `send` and `agent explain` give that as the reason, not "is not running" or "No pane found" (#1198).
 - The status bar goes on after tmux was too busy to answer for more than about 10 seconds, and it keeps its buttons meanwhile (#1244).
 - With a tmux older than 3.2 on your PATH, `tmux-ide app --detachable` uses the tmux that comes with tmux-ide (#1198). It no longer works on a server that such an old tmux started; tmux-ide needs a server of 3.7 or newer. The message then says which version runs, and how to end it. If there is no other tmux, it says which one it found and what to do.
+- With tmux 3.2 to 3.5 on your PATH, `tmux-ide`, `start`, `attach`, `ls`, `worktree`, `adopt`, `send` and `app --detachable` work on a server of 3.6 or newer (#1246). Such a tmux can't talk to that server, so these commands failed with "server exited unexpectedly" as soon as a server ran. They now use the tmux that comes with tmux-ide. This holds for a tmux older than 3.2 as well. A tmux that you chose with `TMUX_IDE_TMUX_BIN` is never replaced; the message then names both versions.
+- When your tmux is newer than the running server and can't attach to it, the message says so, and how to end that server. Until now it was "not a terminal" (#1246).
 
 Daemon:
 

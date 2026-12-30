@@ -21,6 +21,7 @@ import {
   type TmuxServer,
 } from "../packages/tmux-bridge/src/index.ts";
 import {
+  insteadOfOrdinaryClient,
   resolveOrdinaryTmuxClient,
   newSession,
   onSurroundingTmux,
@@ -28,7 +29,7 @@ import {
 } from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
-configureTmuxClientResolver(resolveOrdinaryTmuxClient);
+configureTmuxClientResolver(resolveOrdinaryTmuxClient, insteadOfOrdinaryClient);
 
 // The plugin host process the daemon supervises (packages/daemon/src/plugins).
 // Handled before anything else so it starts fast and prints nothing.

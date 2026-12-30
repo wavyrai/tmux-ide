@@ -75,16 +75,41 @@ type TmuxClientResolver = (
   globalArgs?: readonly string[];
 };
 
+/**
+ * After {@link lostServer}: the client to run the same command with, or the
+ * error to show, thrown. Only when the first one surely never delivered it.
+ */
+type TmuxClientReplacement = (
+  used: ReturnType<TmuxClientResolver>,
+  lost: TmuxError,
+) => ReturnType<TmuxClientResolver>;
+
 let clientResolver: TmuxClientResolver | undefined;
+let clientReplacement: TmuxClientReplacement | undefined;
 
 /** Configure ordinary clients at the host composition root; pinned runners are unaffected. */
-export function configureTmuxClientResolver(resolver: TmuxClientResolver): () => void {
-  const previous = clientResolver;
+export function configureTmuxClientResolver(
+  resolver: TmuxClientResolver,
+  replacement?: TmuxClientReplacement,
+): () => void {
+  const previous = [clientResolver, clientReplacement] as const;
   clientResolver = resolver;
+  clientReplacement = replacement;
   return () => {
-    clientResolver = previous;
+    [clientResolver, clientReplacement] = previous;
   };
 }
+
+/**
+ * tmux lost its server during the command. These words alone don't say whether
+ * the command was carried out: a server that dies gives them, and so does one
+ * that never understood this client (#1246).
+ */
+export const lostServer = (error: unknown): error is TmuxError =>
+  error instanceof TmuxError &&
+  /^server exited unexpectedly$/mu.test(
+    String((error.cause as { stderr?: unknown } | undefined)?.stderr ?? ""),
+  );
 
 let limited: { readonly limitMs: number; over: boolean } | undefined;
 
@@ -124,13 +149,20 @@ export function runTmux(args: string[], options: ExecFileSyncOptions = {}): stri
     throw new Error("Development tmux operations require an explicitly pinned namespace runner");
   }
   const resolved = clientResolver?.(options.env ?? process.env, options.cwd);
-  return runLimited((limit) =>
-    runTmuxBinary(
-      resolved?.executable ?? "tmux",
-      resolved?.globalArgs?.length ? [...resolved.globalArgs, ...args] : args,
-      { ...limit, ...options, ...(resolved && { env: resolved.environment }) },
-    ),
-  );
+  const runWith = (client: typeof resolved) =>
+    runLimited((limit) =>
+      runTmuxBinary(
+        client?.executable ?? "tmux",
+        client?.globalArgs?.length ? [...client.globalArgs, ...args] : args,
+        { ...limit, ...options, ...(client && { env: client.environment }) },
+      ),
+    );
+  try {
+    return runWith(resolved);
+  } catch (error) {
+    if (!resolved || !clientReplacement || !lostServer(error)) throw error;
+    return runWith(clientReplacement(resolved, error));
+  }
 }
 
 /** tmux refuses a message of 16 KB; this leaves room for what it adds. */

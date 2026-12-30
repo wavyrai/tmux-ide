@@ -6,8 +6,10 @@ import {
   askTmux,
   changeTmux,
   changeTmuxAsync,
+  lostServer,
   quoted,
   TmuxError,
+  tmuxProgramVersion,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
 import { plainTmuxTarget, resolveRuntimeNamespace } from "./runtime-namespace.ts";
@@ -16,7 +18,7 @@ import {
   bundledTmuxResourceEnvironment,
   withBundledTmuxResources,
 } from "./bundled-tmux.ts";
-import { requireSupportedTmuxVersion } from "./tmux-version.ts";
+import { isTmux3OrNewer } from "./tmux-version.ts";
 
 export function resolveTmuxExecutable(): string {
   if (resolveRuntimeNamespace().development) return resolveBundledTmux()!;
@@ -146,6 +148,17 @@ export interface OrdinaryTmuxClientOptions {
 }
 
 /**
+ * The tmux on the PATH that can't talk to the server, and ours that took its
+ * place (#1246). Until this process ends: finding it out takes three calls.
+ */
+let switched: { readonly from: string; readonly to: string } | undefined;
+
+function switchTo(own: TmuxServer, from: TmuxServer): TmuxServer {
+  switched = { from: from.executable, to: own.executable };
+  return own;
+}
+
+/**
  * Ordinary CLI commands retain PATH selection for a running server. When no
  * server runs, the next command starts one, so bundled tmux goes first: a
  * Homebrew client must not start a reduced-feature server (#766).
@@ -205,7 +218,8 @@ export function resolveOrdinaryTmuxClient(
       /* Try the next ordinary PATH candidate. */
     }
   }
-  if (executable && options.startsNoServer) return { executable, environment };
+  if (!configured && switched && executable === switched.from) executable = switched.to;
+  else if (executable && options.startsNoServer) return { executable, environment };
   if (!executable && !configured) executable = bundled() ?? undefined;
   if (!executable) throw noTmux(configured);
   return { executable, environment: withBundledTmuxResources(executable, environment) };
@@ -226,7 +240,8 @@ export const tmuxServerToStart = (): TmuxServer => serverAround({});
 
 /**
  * Run a command on the server around it. When the tmux on the PATH is too old,
- * it runs again with ours. That is safe: the old one refused the first call.
+ * it runs again with ours. That is safe: the old one refused the first call, or
+ * the server never got it.
  * `toStart` gives the server with the tmux that may start it.
  */
 export function onSurroundingTmux<T>(run: (server: TmuxServer, toStart: () => TmuxServer) => T): T {
@@ -234,7 +249,7 @@ export function onSurroundingTmux<T>(run: (server: TmuxServer, toStart: () => Tm
   try {
     return run(server, tmuxServerToStart);
   } catch (error) {
-    const own = withOwnTmux(server, error);
+    const own = otherTmux(server, error);
     return run(own, () => own);
   }
 }
@@ -247,7 +262,7 @@ export async function onSurroundingTmuxAsync<T>(
   try {
     return await run(server, tmuxServerToStart);
   } catch (error) {
-    const own = withOwnTmux(server, error);
+    const own = otherTmux(server, error);
     return run(own, () => own);
   }
 }
@@ -292,41 +307,130 @@ function afterRefusal(server: TmuxServer, toStart: () => TmuxServer, error: unkn
   return { server: mayStartServer ? toStart() : server, mayStartServer };
 }
 
-/** After `tooOld`: the same server through our own tmux, unless that server is too old itself. */
-function withOwnTmux(server: TmuxServer, tooOld: unknown): TmuxServer {
-  if (!(tooOld instanceof TmuxError) || tooOld.code !== "TMUX_TOO_OLD") throw tooOld;
-  // A tmux that a person chose is never replaced.
-  if (server.environment.TMUX_IDE_TMUX_BIN) throw tooOld;
-  let executable: string | null = null;
+/** The same server through our own tmux when that can help. Else it throws what to show. */
+function otherTmux(server: TmuxServer, error: unknown): TmuxServer {
+  if (lostServer(error)) return insteadOfLost(server, error);
+  if (!(error instanceof TmuxError)) throw error;
+  if (error.code === "TMUX_TOO_OLD") return insteadOfTooOld(server, error);
+  if (NOT_A_TERMINAL.test(error.message)) throw whyNotATerminal(server, error);
+  throw error;
+}
+
+/** For `runTmux`, which knows only the program: the same decision as {@link onSurroundingTmux}. */
+export function insteadOfOrdinaryClient(
+  used: { readonly executable: string; readonly environment: NodeJS.ProcessEnv },
+  lost: TmuxError,
+): { executable: string; environment: NodeJS.ProcessEnv } {
+  const { executable, environment } = insteadOfLost(
+    { ...used, select: selectAround(used.environment) },
+    lost,
+  );
+  return { executable, environment };
+}
+
+function throughOwnTmux(server: TmuxServer): TmuxServer | null {
   try {
-    executable = ownTmux(server.environment);
+    const executable = ownTmux(server.environment);
+    if (!executable) return null;
+    const environment = withBundledTmuxResources(executable, server.environment);
+    return { ...server, executable, environment };
   } catch {
     // An invalid bundle is no help here.
+    return null;
   }
-  if (!executable) throw tooOld;
-  const environment = withBundledTmuxResources(executable, server.environment);
-  const own = { ...server, executable, environment };
-  const running = askTmux(own, ["display-message", "-p", "#{version}"]);
+}
+
+const askVersion = (server: TmuxServer) => askTmux(server, ["display-message", "-p", "#{version}"]);
+
+function serverTooOld(server: TmuxServer, version: string, why: string, cause: TmuxError) {
+  const end = [quoted(server.executable), server.select[0], quoted(server.select[1])].join(" ");
+  return new TmuxError(
+    [
+      `The tmux server that runs is version ${version || "unknown"}, and tmux-ide needs 3.7 or newer.`,
+      why,
+      "  End the server when you're done with its sessions, because this closes them:",
+      `    ${end} kill-server`,
+      "Then run this command again. It starts the tmux that comes with tmux-ide.",
+    ].join("\n"),
+    "TMUX_TOO_OLD",
+    { cause },
+  );
+}
+
+/** A tmux from before 3.2 refused the call. Ours, unless the server is too old itself. */
+function insteadOfTooOld(server: TmuxServer, tooOld: TmuxError): TmuxServer {
+  // A tmux that a person chose is never replaced.
+  if (server.environment.TMUX_IDE_TMUX_BIN) throw tooOld;
+  const own = throughOwnTmux(server);
+  if (!own) throw tooOld;
+  const running = askVersion(own);
   if (running.answer === "unknown") throw running.error;
-  if (running.answer !== "output") return own;
+  if (running.answer !== "output") return switchTo(own, server);
   const version = running.output.trim();
-  try {
-    requireSupportedTmuxVersion(version);
-  } catch {
-    const end = [quoted(server.executable), server.select[0], quoted(server.select[1])].join(" ");
+  if (isTmux3OrNewer(7, version)) return switchTo(own, server);
+  const why = `The tmux on your PATH is too old as well: ${server.executable}`;
+  throw serverTooOld(server, version, why, tooOld);
+}
+
+/**
+ * tmux 3.6 changed the messages between client and server. A server from then on
+ * drops an older client before it gets the command, and the client says only
+ * that the server exited (#1246). A server that dies halfway gives the same
+ * words, and then the command can have been carried out. So it runs again only
+ * when both versions are known, and are on both sides of that change.
+ */
+function insteadOfLost(server: TmuxServer, lost: TmuxError): TmuxServer {
+  const program = tmuxProgramVersion(server);
+  const clientIsNew = isTmux3OrNewer(6, program);
+  if (clientIsNew) throw lost;
+  const own = throughOwnTmux(server);
+  const running = own && askVersion(own);
+  if (running?.answer === "no-server") throw lost;
+  const version = running?.answer === "output" ? running.output.trim() : null;
+  const serverIsNew = isTmux3OrNewer(6, version);
+  if (serverIsNew === false) throw lost;
+  const configured = server.environment.TMUX_IDE_TMUX_BIN;
+  if (clientIsNew === false && serverIsNew && own) {
+    if (!configured) return switchTo(own, server);
     throw new TmuxError(
       [
-        `The tmux server that runs is version ${version || "unknown"}, and tmux-ide needs 3.7 or newer.`,
-        `The tmux on your PATH is too old as well: ${server.executable}`,
-        "  End the server when you're done with its sessions, because this closes them:",
-        `    ${end} kill-server`,
-        "Then run this command again. It starts the tmux that comes with tmux-ide.",
+        `${server.executable} is ${program}. It can't talk to the tmux server that runs, which is version ${version}.`,
+        "Unset TMUX_IDE_TMUX_BIN, or set it to the full path of tmux 3.7 or newer. Then run this command again.",
       ].join("\n"),
       "TMUX_TOO_OLD",
-      { cause: tooOld },
+      { cause: lost.cause },
     );
   }
-  return own;
+  throw new TmuxError(
+    [
+      `${server.executable} (${program ?? "version unknown"}) lost the tmux server during a command: server exited unexpectedly`,
+      own
+        ? `${own.executable} could not read the version of that server.`
+        : "There is no other tmux to read the version of that server with.",
+      "A tmux older than 3.6 can't talk to a server of 3.6 or newer. Install tmux 3.7 or newer, or set TMUX_IDE_TMUX_BIN to its full path.",
+      "The command was not repeated, because it can have been carried out.",
+    ].join("\n"),
+    lost.code,
+    { cause: lost.cause },
+  );
+}
+
+const NOT_A_TERMINAL = /open terminal failed: not a terminal/u;
+
+/** A tmux from 3.6 on can't attach to an older server, and then says only that. */
+function whyNotATerminal(server: TmuxServer, failure: TmuxError): TmuxError {
+  const running = askVersion(server);
+  const version = running.answer === "output" ? running.output.trim() : null;
+  const program = tmuxProgramVersion(server);
+  if (isTmux3OrNewer(6, version) !== false || !isTmux3OrNewer(6, program)) return failure;
+  const why = `${server.executable} is ${program}, which can't attach to it.`;
+  return serverTooOld(server, version!, why, failure);
+}
+
+/** The server that tmux picks itself. As tmux reads $TMUX: up to the first comma. */
+function selectAround(environment: NodeJS.ProcessEnv): TmuxServer["select"] {
+  const socket = environment.TMUX?.split(",", 1)[0];
+  return socket ? ["-S", socket] : ["-L", "default"];
 }
 
 function serverAround(options: OrdinaryTmuxClientOptions): TmuxServer {
@@ -339,10 +443,8 @@ function serverAround(options: OrdinaryTmuxClientOptions): TmuxServer {
     const executable = resolveTmuxExecutable();
     return { executable, environment, select: ["-S", tmuxSocket.path] };
   }
-  // As tmux reads it: up to the first comma.
-  const socket = environment.TMUX?.split(",", 1)[0];
   return {
     ...resolveOrdinaryTmuxClient(environment, undefined, options),
-    select: socket ? ["-S", socket] : ["-L", "default"],
+    select: selectAround(environment),
   };
 }
