@@ -33356,7 +33356,7 @@ function buildProjectDetail(info, device) {
     panes: info.panes.map(({ semanticPaneId: _semanticPaneId, ...pane }) => pane)
   };
 }
-var _tmuxRunner, LIVE_SESSIONS_ARGS, ADOPTED_SESSIONS_ARGS, FLEET_FIELD_SEPARATOR, FLEET_LINE_SENTINEL, FLEET_PANE_FORMAT, FLEET_PANES_ARGS, SESSION_FIELD_SEPARATOR, SESSION_FIELDS, SESSIONS_ARGS, readSessions;
+var PLAIN_TMUX_LIMIT_MS, _tmuxRunner, LIVE_SESSIONS_ARGS, ADOPTED_SESSIONS_ARGS, FLEET_FIELD_SEPARATOR, FLEET_LINE_SENTINEL, FLEET_PANE_FORMAT, FLEET_PANES_ARGS, SESSION_FIELD_SEPARATOR, SESSION_FIELDS, SESSIONS_ARGS, readSessions;
 var init_discovery = __esm({
   "packages/daemon/src/command-center/discovery.ts"() {
     "use strict";
@@ -33370,10 +33370,13 @@ var init_discovery = __esm({
     init_runtime_namespace();
     init_workspace_registry();
     init_chrome_front_door();
+    PLAIN_TMUX_LIMIT_MS = 5e3;
     _tmuxRunner = (args) => execFileSync15("tmux", ["-u", ...runtimeTmuxArgs(args)], {
       env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       maxBuffer: 1024 * 1024,
+      timeout: PLAIN_TMUX_LIMIT_MS,
+      killSignal: "SIGKILL",
       // Keep stderr on the error: it is how a caller tells "no server running"
       // from a server it could not reach. Nothing is printed either way.
       stdio: ["ignore", "pipe", "pipe"]
