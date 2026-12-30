@@ -573,12 +573,26 @@ fn an_answer_that_does_not_read_is_no_failure_to_create() {
     fails(&mut local, lost(DaemonError::ResourceFormat));
     assert_eq!(
         why(&local),
-        "tmux-ide's service did not say whether the session was created."
+        "It isn't clear whether the session was created. Look for it in the list, or try again."
     );
     lists(&mut local, &scope(), vec![]);
     click(&mut local, NewSessionFrom::Again);
     let (plan, again) = sends(&local);
     assert_eq!((plan.operation_id, again), (operation, true));
+}
+#[test]
+fn on_another_machine_an_unclear_answer_names_it() {
+    let (mut local, _events) = home();
+    local.machine_id = "build".into();
+    local.machine_label = "Build".into();
+    lists(&mut local, &scope(), vec![]);
+    local.start_on_catalog(scope()).unwrap();
+    planned(&mut local, "calm-falcon");
+    fails(&mut local, lost(DaemonError::RequestStatus(503)));
+    assert_eq!(
+        why(&local),
+        "It isn't clear whether the session was created on Build. Look for it in the list, or try again."
+    );
 }
 /// A failure belongs to a click: asking for the list ends it.
 #[test]

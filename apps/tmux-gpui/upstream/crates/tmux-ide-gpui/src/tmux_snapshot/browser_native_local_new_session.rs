@@ -14,7 +14,15 @@ use herdr_client::tmux_daemon::{CreatedSession, EditorTarget, Error as DaemonErr
 const TRIES: usize = 5;
 const NO_SERVER: &str = "Couldn't create a session: tmux on this machine doesn't answer.";
 const MAYBE_MADE: &str = "tmux-ide's service restarted. The session may have been created.";
-const NOT_SAID: &str = "tmux-ide's service did not say whether the session was created.";
+/// The service answered, but not whether there is a session. Not that a second
+/// one can't come: services up to 2.9.38 can still make one after a restart
+/// and another name.
+pub(super) fn not_said(machine: Option<&str>) -> String {
+    let there = machine.map_or(String::new(), |machine| format!(" on {machine}"));
+    format!(
+        "It isn't clear whether the session was created{there}. Look for it in the list, or try again."
+    )
+}
 /// "Try again" waits for the server that was asked.
 const NOT_BACK: &str =
     "The tmux server that was asked doesn't answer. The session may have been created.";
@@ -435,6 +443,8 @@ impl Local {
             _ => return Ok(()),
         };
         const FAILED: &str = "Couldn't create the session.";
+        let far = (self.machine_id != "local").then_some(self.machine_label.as_str());
+        let not_said = not_said(far);
         let (before, why, then) = match error {
             DaemonError::ActionUncertain { source, .. } => match *source {
                 // A daemon also says this when its server changed after it
@@ -446,7 +456,7 @@ impl Local {
                 // answer that can't be read says there is one, but not which.
                 DaemonError::RequestStatus(_)
                 | DaemonError::FolderUnavailable
-                | DaemonError::ResourceFormat => (before, NOT_SAID, Then::Read),
+                | DaemonError::ResourceFormat => (before, &*not_said, Then::Read),
                 source => (
                     before,
                     "The connection dropped. The session may have been created.",
