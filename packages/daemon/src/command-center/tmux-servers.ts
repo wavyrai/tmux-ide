@@ -20,6 +20,7 @@ import {
   TMUX_SERVERS_API_PATH,
   PANE_STREAM_ISSUE_PATH,
   TmuxServerIdSchemaZ,
+  type TmuxServerOfflineReason,
   TmuxServerScopeSchemaZ,
   TmuxServersResourceSchemaZ,
   TmuxServerSessionsResourceSchemaZ,
@@ -66,6 +67,8 @@ import {
 export interface TmuxServerRoutesOptions {
   readonly ownerToken: string | null;
   readonly owners: TmuxServerOwners<NativeTmuxServerOwner>;
+  /** Why each offline server is offline, by its id: for `reasons=1` only (#1257). */
+  readonly offlineReasons?: () => Promise<ReadonlyMap<string, TmuxServerOfflineReason>>;
   /** Project favicon lookup for the version 2 sessions resource. */
   readonly resolveSessionFavicon?: (sessionPath: string) => Promise<SessionFavicon | null>;
 }
@@ -288,11 +291,22 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
     });
   app.get(
     base,
-    route(async (c) =>
-      c.json(
-        TmuxServersResourceSchemaZ.parse({ version: 1, servers: await options.owners.observe() }),
-      ),
-    ),
+    route(async (c) => {
+      const servers = await options.owners.observe();
+      const why =
+        c.req.query("reasons") === "1" && servers.some(({ state }) => state === "offline")
+          ? await options.offlineReasons?.()
+          : undefined;
+      return c.json(
+        TmuxServersResourceSchemaZ.parse({
+          version: 1,
+          servers: servers.map((server) => {
+            const reason = server.state === "offline" && why?.get(server.serverId);
+            return reason ? { ...server, reason } : server;
+          }),
+        }),
+      );
+    }),
   );
   app.post(
     base,

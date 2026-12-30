@@ -11,14 +11,19 @@ import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
 // later in that generation must inherit its first server, not repin a new one.
 const states = new WeakMap<WorkspacePaneTmuxAuthority, { identity: UnixSocketIdentity | null }>();
 
-export function createNamedSocketFence(
+/**
+ * Which socket a command goes to. Until a server answered there, whatever has
+ * the name or the path; from then on that server's socket alone, and a command
+ * fails once another one has its place. Nothing has to run when this is made:
+ * tmux can start after the daemon, and a crashed one leaves its file (#1091).
+ */
+export function createTmuxSocketFence(
   authority: WorkspacePaneTmuxAuthority,
   executable: string,
   environment: NodeJS.ProcessEnv,
 ) {
-  if (authority.socketSelector.kind !== "name")
-    throw new TypeError("Expected named tmux authority");
-  const nameArgs = ["-L", authority.socketSelector.name];
+  const { socketSelector: selector } = authority;
+  const nameArgs = selector.kind === "name" ? ["-L", selector.name] : [];
   const query = [...nameArgs, "-N", "display-message", "-p", "#{socket_path}"];
   let state = states.get(authority);
   if (!state) {
@@ -26,31 +31,40 @@ export function createNamedSocketFence(
     states.set(authority, state);
   }
   const shared = state;
-  const argv = () =>
-    shared.identity ? ["-S", revalidateUnixSocketIdentity(shared.identity)] : nameArgs;
+  const pinned = () => ["-S", revalidateUnixSocketIdentity(shared.identity!)];
   const accept = (path: string) => {
     if (!shared.identity) shared.identity = captureUnixSocketIdentity(path.trimEnd());
-    return argv();
+    return pinned();
+  };
+  const unpinnedPath = (path: string): string[] => {
+    try {
+      return ["-S", captureUnixSocketIdentity(path).path];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return ["-S", path];
+      throw error;
+    }
   };
   const options = { encoding: "utf8" as const, env: environment, timeout: 1_000, maxBuffer: 8_192 };
-  return {
+  const fence = {
     observe(identity: UnixSocketIdentity): void {
       revalidateUnixSocketIdentity(identity);
       if (!shared.identity) shared.identity = identity;
       revalidateUnixSocketIdentity(shared.identity);
     },
     resolve(): string[] {
-      if (shared.identity) return argv();
+      if (shared.identity) return pinned();
+      if (selector.kind === "path") return unpinnedPath(selector.path);
       let path: string;
       try {
         path = execFileSync(executable, query, { ...options, stdio: ["ignore", "pipe", "pipe"] });
       } catch {
-        return argv();
+        return nameArgs;
       }
       return accept(path);
     },
     async resolveAsync(signal?: AbortSignal): Promise<string[]> {
-      if (shared.identity) return argv();
+      if (shared.identity) return pinned();
+      if (selector.kind === "path") return unpinnedPath(selector.path);
       let path: string;
       try {
         path = await boundedTmuxRead(executable, query, {
@@ -61,15 +75,26 @@ export function createNamedSocketFence(
         });
       } catch {
         if (signal?.aborted) signal.throwIfAborted();
-        return argv();
+        return nameArgs;
       }
       return accept(path);
     },
-    isPinned: () => shared.identity !== null,
+    /** After a command that a server answered: it can have started that server. */
+    answered(): void {
+      if (shared.identity) return;
+      if (selector.kind === "path") accept(selector.path);
+      else fence.resolve();
+    },
+    async answeredAsync(signal?: AbortSignal): Promise<void> {
+      if (shared.identity) return;
+      if (selector.kind === "path") accept(selector.path);
+      else await fence.resolveAsync(signal);
+    },
   };
+  return fence;
 }
 
 /** True only before this exact authority has observed any live socket. */
-export function isNamedSocketAuthorityUnbound(authority: WorkspacePaneTmuxAuthority): boolean {
-  return authority.socketSelector.kind === "name" && !states.get(authority)?.identity;
+export function isTmuxSocketUnbound(authority: WorkspacePaneTmuxAuthority): boolean {
+  return !states.get(authority)?.identity;
 }

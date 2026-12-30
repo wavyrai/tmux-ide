@@ -13,7 +13,7 @@ import {
 } from "@tmux-ide/contracts";
 import { runTmuxBinary, TmuxError } from "@tmux-ide/tmux-bridge";
 import { exactTarget, type ExactTarget } from "@tmux-ide/tmux-bridge/session-target";
-import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
+import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
 import {
   resolveTmuxExecutable as resolvePinnedTmuxExecutable,
   tmuxClientEnvironment,
@@ -272,6 +272,11 @@ export function resolveWorkspacePaneTmuxAuthority(): WorkspacePaneTmuxAuthority 
   return Object.freeze({ executablePath, socketSelector: namespace.tmuxSocket });
 }
 
+function assertTmuxSocketSelector(selector: WorkspacePaneTmuxAuthority["socketSelector"]): void {
+  if (selector.kind === "name" && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u.test(selector.name))
+    throw new TypeError("Pinned tmux socket is invalid.");
+}
+
 /** Execute mutations only through the daemon-generation-pinned tmux authority. */
 export interface WorkspaceTmuxRunOptions {
   /** Capture responses retain tmux's exact trailing newline bytes. */
@@ -317,31 +322,14 @@ export function createPinnedWorkspaceTmuxRunner(
   ) {
     throw new TypeError("Pinned tmux timeout is invalid.");
   }
-  const socketIdentity =
-    authority.socketSelector.kind === "path"
-      ? captureUnixSocketIdentity(authority.socketSelector.path)
-      : null;
-  if (
-    socketIdentity === null &&
-    (authority.socketSelector.kind !== "name" ||
-      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u.test(authority.socketSelector.name))
-  )
-    throw new TypeError("Pinned tmux socket is invalid.");
-  const socketArgv = socketIdentity
-    ? ["-S", socketIdentity.path]
-    : ["-L", authority.socketSelector.kind === "name" ? authority.socketSelector.name : ""];
+  assertTmuxSocketSelector(authority.socketSelector);
   const environment = Object.freeze(tmuxClientEnvironment(process.env, executablePath));
-  const namedFence =
-    authority.socketSelector.kind === "name"
-      ? createNamedSocketFence(authority, executablePath, environment)
-      : null;
+  const fence = createTmuxSocketFence(authority, executablePath, environment);
   let mayStartServer = options.mayStartServer === true;
   return (args, runOptions) => {
     const starts = mayStartServer && args[0] === "new-session";
     if (starts) mayStartServer = false;
-    const selector = socketIdentity
-      ? ["-S", revalidateUnixSocketIdentity(socketIdentity)]
-      : (namedFence?.resolve() ?? socketArgv);
+    const selector = fence.resolve();
     const output = String(
       // Machine-readable formats contain tabs and Unicode even under LC_ALL=C.
       // -u controls this client's output encoding without changing pane locale.
@@ -357,8 +345,7 @@ export function createPinnedWorkspaceTmuxRunner(
         killSignal: "SIGKILL",
       }),
     );
-    // This command can have started the first server of a cold named authority.
-    if (namedFence && !namedFence.isPinned()) namedFence.resolve();
+    fence.answered();
     return runOptions?.preserveTrailingNewlines ? output : output.replace(/(?:\r?\n)+$/u, "");
   };
 }
@@ -380,33 +367,15 @@ export function createPinnedWorkspaceTmuxAsyncRunner(
   if (!isAbsolute(executablePath) || !statSync(executablePath).isFile()) {
     throw new TypeError("Pinned tmux executable is invalid.");
   }
-  const socketIdentity =
-    authority.socketSelector.kind === "path"
-      ? captureUnixSocketIdentity(authority.socketSelector.path)
-      : null;
-  if (
-    socketIdentity === null &&
-    (authority.socketSelector.kind !== "name" ||
-      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u.test(authority.socketSelector.name))
-  )
-    throw new TypeError("Pinned tmux socket is invalid.");
-  const socketArgv = socketIdentity
-    ? ["-S", socketIdentity.path]
-    : ["-L", authority.socketSelector.kind === "name" ? authority.socketSelector.name : ""];
+  assertTmuxSocketSelector(authority.socketSelector);
   const environment = Object.freeze(tmuxClientEnvironment(process.env, executablePath));
-  const namedFence =
-    authority.socketSelector.kind === "name"
-      ? createNamedSocketFence(authority, executablePath, environment)
-      : null;
+  const fence = createTmuxSocketFence(authority, executablePath, environment);
   return (args, signal, runOptions) => {
     const maxBuffer = runOptions?.maxOutputBytes ?? TMUX_OUTPUT_BYTES;
     const preserveTrailingNewlines = runOptions?.preserveTrailingNewlines === true;
     if (!Number.isSafeInteger(maxBuffer) || maxBuffer < 1 || maxBuffer > TMUX_OUTPUT_BYTES + 2050)
       throw new TypeError("Pinned async tmux output bound is invalid.");
     const outputBytes = runOptions?.inventory === true ? TMUX_INVENTORY_OUTPUT_BYTES : maxBuffer;
-    const selector = socketIdentity
-      ? ["-S", revalidateUnixSocketIdentity(socketIdentity)]
-      : socketArgv;
     const execute = (selector: string[]) =>
       boundedTmuxRead(executablePath, [...selector, "-N", "-u", ...args], {
         env: environment,
@@ -415,12 +384,11 @@ export function createPinnedWorkspaceTmuxAsyncRunner(
         signal,
         input: runOptions?.input,
       }).then((stdout) => (preserveTrailingNewlines ? stdout : stdout.replace(/(?:\r?\n)+$/u, "")));
-    if (!namedFence) return execute(selector);
-    return namedFence
+    return fence
       .resolveAsync(signal)
       .then(execute)
       .then(async (output) => {
-        if (!namedFence.isPinned()) await namedFence.resolveAsync(signal);
+        await fence.answeredAsync(signal);
         return output;
       });
   };

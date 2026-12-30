@@ -2,7 +2,14 @@ import type { LocalImageOwner } from "../terminal/graphics/local-image-owner.ts"
 import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { tmuxServerPaneStreamPath, type TmuxServerScope } from "@tmux-ide/contracts";
+import {
+  tmuxServerPaneStreamPath,
+  type TmuxServerOfflineReason,
+  type TmuxServerScope,
+} from "@tmux-ide/contracts";
+import { askTmuxAsync } from "@tmux-ide/tmux-bridge";
+import { createSharedRead } from "./shared-read.ts";
+import { tmuxClientEnvironment } from "./tmux-client-execution.ts";
 import {
   TmuxServerOwners,
   MAX_TMUX_SERVER_OWNERS,
@@ -40,6 +47,9 @@ import {
 
 /** Startup decides once whether the default owner is adopted, so a slow first answer is asked again. */
 export const DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS = 3;
+
+/** How long a client that asks why a server is offline waits for tmux itself. */
+const OFFLINE_REASON_LIMIT_MS = 1_000;
 
 /** How often the background liveness check looks at sockets and server pids (no subprocess). */
 export const OWNER_SWEEP_INTERVAL_MS = 2_000;
@@ -92,16 +102,20 @@ export async function createEmbeddedTmuxServerOwners(options: {
 }) {
   const path = join(options.stateDirectory, "tmux-servers.json");
   const persisted = readTmuxServerRegistrations(path);
-  const probe = createDiagnosedTmuxServerProbe(options.defaultAuthority.executablePath);
+  const executable = options.defaultAuthority.executablePath;
+  const probe = createDiagnosedTmuxServerProbe(executable);
   // A missed answer here would leave the default owner unadopted, and the
   // next server list would then replace it and drop its streams.
   let defaultProbe: TmuxServerProbeResult = null;
-  for (let attempt = 1; attempt <= DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS; attempt += 1) {
+  // Without a server that answered at the start, nothing is asked here (#1257).
+  const attempts =
+    options.expectedDefaultProofDigest === null ? 0 : DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     defaultProbe = await probe(options.defaultAuthority.socketSelector);
     if (isTmuxServerObservation(defaultProbe) || defaultProbe?.failure === "no-server") break;
     logger.warn("tmux-server-owners", "default server probe failed at startup", {
       attempt,
-      attempts: DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS,
+      attempts,
       ...(defaultProbe ?? { failure: "unknown" }),
     });
   }
@@ -111,16 +125,15 @@ export async function createEmbeddedTmuxServerOwners(options: {
       JSON.stringify(entry.selector) === JSON.stringify(options.defaultAuthority.socketSelector),
   );
   if (!established && defaultObservation) {
-    for (const entry of persisted) {
-      const observation = await probe(entry.selector);
-      if (
+    // At once, so that several servers that don't answer cost one time limit.
+    const observations = await Promise.all(persisted.map(({ selector }) => probe(selector)));
+    established = persisted.find((_, index) => {
+      const observation = observations[index] ?? null;
+      return (
         isTmuxServerObservation(observation) &&
         observation.fingerprint === defaultObservation.fingerprint
-      ) {
-        established = entry;
-        break;
-      }
-    }
+      );
+    });
   }
   const defaultRegistration: TmuxServerRegistration = established ?? {
     serverId: `tmux-server.${randomUUID().replaceAll("-", "")}`,
@@ -255,32 +268,30 @@ export async function createEmbeddedTmuxServerOwners(options: {
       defaultObservation &&
       defaultObservation.fingerprint === options.expectedDefaultProofDigest
     ) {
-      await options.onDefaultScope?.({
+      const scope = {
         serverId: defaultRegistration.serverId,
         generation: options.defaultGeneration,
-      });
-      defaultAdopted = true;
-      owners.adopt(
-        defaultRegistration,
-        { serverId: defaultRegistration.serverId, generation: options.defaultGeneration },
-        defaultObservation,
-        {
+      };
+      try {
+        await options.onDefaultScope?.(scope);
+        defaultAdopted = true;
+      } catch (error) {
+        // tmux can stop answering halfway. What was built is given up, and the
+        // sweep builds an owner of its own once the server answers.
+        logger.warn("tmux-server-owners", "the daemon starts without its tmux server", {
+          step: "default-owner",
+          error: error instanceof Error ? error.message : String(error),
+        });
+        void retireDefault("server-gone").catch(() => undefined);
+      }
+      if (defaultAdopted)
+        owners.adopt(defaultRegistration, scope, defaultObservation, {
           ...options.defaultOwner,
-          serverId: defaultRegistration.serverId,
-          generation: options.defaultGeneration,
+          ...scope,
           dispose: retireDefault,
-        },
-      );
+        });
     }
-    if (
-      !defaultObservation ||
-      defaultObservation.fingerprint !== options.expectedDefaultProofDigest
-    )
-      await owners.register(defaultRegistration);
-    for (const registration of persisted) {
-      if (registration.serverId !== defaultRegistration.serverId)
-        await owners.register(registration);
-    }
+    owners.restore(defaultRegistration, persisted);
     writeTmuxServerRegistrations(path, owners.registrations());
   } catch (error) {
     await Promise.allSettled([owners.dispose(), retireDefault()]);
@@ -353,7 +364,36 @@ export async function createEmbeddedTmuxServerOwners(options: {
             isCurrent(owner),
           ),
         );
+      // The start asked none of the servers that it didn't adopt.
+      void owners.sweep().catch(() => undefined);
     },
+    /**
+     * Why each offline server is offline, by its id, for a client that asks.
+     * Only a certain answer says that none runs: a full queue refuses like a
+     * dead server (#1241).
+     */
+    offlineReasons: createSharedRead(async () => {
+      const offline = new Set(
+        owners.list().flatMap(({ state, serverId }) => (state === "offline" ? [serverId] : [])),
+      );
+      const asked = owners.registrations().filter(({ serverId }) => offline.has(serverId));
+      const reasons = await Promise.all(
+        asked.map(async ({ serverId, selector }) => {
+          const { answer } = await askTmuxAsync(
+            {
+              executable,
+              environment: tmuxClientEnvironment(process.env, executable),
+              select: selector.kind === "path" ? ["-S", selector.path] : ["-L", selector.name],
+            },
+            ["display-message", "-p", ""],
+            undefined,
+            { limitMs: OFFLINE_REASON_LIMIT_MS },
+          );
+          return [serverId, answer === "no-server" ? "no-server" : "not-answering"] as const;
+        }),
+      );
+      return new Map<string, TmuxServerOfflineReason>(reasons);
+    }),
     async dispose(retirement: "shutdown" | "generation-restart" = "shutdown") {
       clearInterval(sweepTimer);
       socketWatch.close();

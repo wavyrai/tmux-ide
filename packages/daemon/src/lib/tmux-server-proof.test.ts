@@ -1,4 +1,4 @@
-import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
+import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
 import { captureUnixSocketIdentity } from "./unix-socket-authority.ts";
 import { createServer } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -33,7 +33,7 @@ describe("tmux server proof", () => {
           socketSelector: { kind: "name", name: "other" },
         }),
       ).not.toEqual(commitment);
-      createNamedSocketFence(authority, process.execPath, {}).observe(
+      createTmuxSocketFence(authority, process.execPath, {}).observe(
         captureUnixSocketIdentity(socket),
       );
       expect(captureUnboundTmuxSelectorProof(authority)).toBeNull();
