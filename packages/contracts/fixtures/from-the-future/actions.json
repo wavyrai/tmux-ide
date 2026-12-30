@@ -822,8 +822,7 @@
           "set": {
             "/upload/type": "from_the_future"
           },
-          "refusedBy": ["rust"],
-          "because": "what happens today, not what we want: #1245"
+          "refusedBy": []
         }
       ]
     }
