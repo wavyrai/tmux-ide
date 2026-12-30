@@ -5,7 +5,7 @@ import { describe, expect, it } from "bun:test";
 import { createSemanticThemeSnapshot } from "../theme.ts";
 import { renderForTest } from "../testing/renderer-harness.test.ts";
 import { projectApplicationShell } from "../workspace/application-shell.ts";
-import { projectOpenTuiApplicationShell } from "../workspace/application-shell-controller.ts";
+import { shellProjection } from "../../../../test-support/application-shell-projection.ts";
 import {
   ApplicationShellSidebar,
   type ApplicationSidebarIntent,
@@ -13,20 +13,12 @@ import {
 
 describe("connected sidebar live catalog", () => {
   it("shows and opens beta when the connected shell only knows alpha", async () => {
-    const semantic = projectOpenTuiApplicationShell({
+    const semantic = shellProjection({
       projectName: "Project",
       rootLabel: "/project",
       workspaceName: "alpha",
-      activeMode: "terminals",
-      dockMode: "collapsed",
-      activeDockTool: "missions",
-      focusZone: "terminal",
-      focusedPaneId: null,
-      terminalInputPaneId: null,
-      paletteOpen: false,
       sessions: [{ name: "alpha", status: "idle" }],
       activeSession: "alpha",
-      agents: [],
     });
     const shell = projectApplicationShell({
       width: 80,
