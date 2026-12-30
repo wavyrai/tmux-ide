@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   askTmux,
+  askTmuxAsync,
   changeTmux,
   changeTmuxAsync,
   configureTmuxClientResolver,
@@ -430,6 +431,39 @@ describe("a refused connection", () => {
     const other = probe("darwin", held("t.sock"));
     expect(askTmux(refusing(9).tmux, ["list-sessions"], other)).toEqual({ answer: "no-server" });
     expect(other.folderOf).not.toHaveBeenCalled();
+  });
+
+  it("means the same to the daemon, which isn't held up by the question", async () => {
+    const socket = join(folder, "s.sock");
+    const both = async (tmux: () => TmuxServer, listing: string | null, folderOf?: string) => {
+      const now = askTmux(tmux(), ["list-sessions"], probe("darwin", listing, folderOf));
+      const mac = probe("darwin", listing, folderOf);
+      const later = await askTmuxAsync(tmux(), ["list-sessions"], {
+        platform: mac.platform,
+        listSockets: async () => mac.listSockets(),
+        folderOf: async (pid) => mac.folderOf(pid),
+        pause: async () => mac.pause(),
+      });
+      expect(messageOf(later)).toBe(messageOf(now));
+      return later.answer;
+    };
+    const refuses = (times: number) => () => refusing(times).tmux;
+    expect(await both(refuses(0), OTHERS)).toBe("output");
+    expect(await both(refuses(9), OTHERS)).toBe("no-server");
+    expect(await both(refuses(2), held(socket))).toBe("output");
+    expect(await both(refuses(9), held(socket))).toBe("unknown");
+    expect(await both(refuses(9), held("s.sock"), folder)).toBe("unknown");
+    expect(await both(refuses(9), null)).toBe("unknown");
+    expect(await both(() => says("can't find session: a"), OTHERS)).toBe("no-session");
+
+    let turns = 0;
+    const clock = setInterval(() => (turns += 1), 10);
+    const slow = await askTmuxAsync(standIn("sleep 5"), ["list-sessions"], undefined, {
+      limitMs: 300,
+    });
+    clearInterval(clock);
+    expect(slow).toMatchObject({ answer: "unknown", error: { code: "TMUX_TIMEOUT" } });
+    expect(turns).toBeGreaterThan(3);
   });
 
   it("says when the socket file went away between the refusal and the look", () => {

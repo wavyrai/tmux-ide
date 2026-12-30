@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSessionCreationServer } from "./session-creation-server.ts";
+import { TmuxError, type TmuxAnswer } from "@tmux-ide/tmux-bridge";
+import { createSessionCreationServer, TmuxNotAnsweringError } from "./session-creation-server.ts";
 
 const named = { executablePath: "/fixture/tmux", socketSelector: { kind: "name", name: "x" } };
 const atPath = { executablePath: "/fixture/tmux", socketSelector: { kind: "path", path: "/x" } };
@@ -10,20 +11,44 @@ function rig(authority: object = named) {
   const answer = vi.fn((_args: readonly string[]) => "");
   const fresh = vi.fn((_args: readonly string[]) => "");
   const isOther = vi.fn(async () => state.other);
+  const ask = vi.fn(async (): Promise<TmuxAnswer> => ({ answer: "no-server" }));
+  const made = vi.fn((_options: { readonly mayStartServer: boolean }) => fresh);
   const server = createSessionCreationServer(authority as Authority, {
     alive: () => state.alive,
     isOther,
     delay: async () => void (state.waits += 1),
-    fresh: () => fresh,
+    ask,
+    fresh: made,
   });
   const use = () => server.use({ identity: { pid: "7", startTime: "1" }, run: answer });
-  return { state, answer, fresh, isOther, server, use };
+  return { state, answer, ask, made, fresh, isOther, server, use };
 }
 
 describe("where a new session goes (#1089)", () => {
   it("goes to whatever the daemon's socket has while it knows no server", async () => {
     const r = rig();
     expect(await r.server.runner()).toBe(r.fresh);
+  });
+
+  it("may start a server only where certainly none runs (#1241)", async () => {
+    for (const own of [false, true]) {
+      const r = rig();
+      if (own) r.use();
+      r.state.alive = false;
+      await r.server.runner();
+      expect(r.made).toHaveBeenLastCalledWith({ mayStartServer: true });
+      r.ask.mockResolvedValue({ answer: "output", output: "" });
+      await r.server.runner();
+      expect(r.made).toHaveBeenLastCalledWith({ mayStartServer: false });
+      const error = new TmuxError("process 42 still has that socket.\nmore", "TMUX_UNAVAILABLE");
+      r.ask.mockResolvedValue({ answer: "unknown", error });
+      const refused = r.server.runner();
+      await expect(refused).rejects.toBeInstanceOf(TmuxNotAnsweringError);
+      await expect(refused).rejects.toThrow(
+        "tmux does not answer, so nothing was started: process 42 still has that socket. Your sessions can still be there.",
+      );
+      expect(r.made).toHaveBeenCalledTimes(2);
+    }
   });
 
   it("goes to the daemon's own server while that answers", async () => {

@@ -8,6 +8,7 @@ import type {
 } from "@tmux-ide/contracts";
 
 import { FleetLifecycleAuthorityError } from "../../../lib/fleet-lifecycle-authority.ts";
+import { TmuxNotAnsweringError } from "../../../lib/session-creation-server.ts";
 import { ActionError } from "../errors.ts";
 import type { ActionExecutionContext } from "../registry.ts";
 
@@ -48,11 +49,15 @@ async function mapAuthority<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
-    if (!(error instanceof FleetLifecycleAuthorityError)) throw error;
+    const code =
+      error instanceof TmuxNotAnsweringError
+        ? "tmux_not_answering"
+        : error instanceof FleetLifecycleAuthorityError && error.code;
+    if (!code) throw error;
     throw new ActionError({
       code: "workspace_unavailable",
-      message: error.message,
-      details: { lifecycleCode: error.code },
+      message: (error as Error).message,
+      details: { lifecycleCode: code },
       cause: error,
     });
   }
