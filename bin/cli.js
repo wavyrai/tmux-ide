@@ -45982,7 +45982,7 @@ var init_fleet_lifecycle_authority = __esm({
           } catch {
           }
         }
-        let created = null;
+        let sessionId;
         let liveSessionId;
         let sessionName;
         let workspaceName;
@@ -46006,15 +46006,15 @@ var init_fleet_lifecycle_authority = __esm({
           ];
           const createdId = (await onServer2((run3) => run3(newSession2))).trim().split("	");
           liveSessionId = liveSessionIdOf(createdId);
-          created = exactId(createdId[1] ?? "");
-          this.#markCreated(run2, created);
-          sessionName = run2(["-u", "display-message", "-p", "-t", created, "#{session_name}"]);
-          sessionName = sessionName.replace(/\n$/u, "");
+          sessionId = createdId[1] ?? "";
+          this.#markCreated(run2, exactId(sessionId));
+          const named = ["-u", "display-message", "-p", "-t", exactId(sessionId), "#{session_name}"];
+          sessionName = run2(named).replace(/\n$/u, "");
           workspaceName = this.#registerCreated(identity4.workspaceName, sessionName, cwd);
         } catch (error) {
-          if (created)
+          if (sessionId)
             try {
-              run2(["kill-session", "-t", created]);
+              run2(["kill-session", "-t", exactId(sessionId)]);
             } catch {
             }
           throw error;
