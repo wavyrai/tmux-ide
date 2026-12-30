@@ -6,6 +6,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import type { IncomingMessage } from "node:http";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import {
@@ -286,16 +288,37 @@ describe
     });
 
     it("asks tmux once for everybody who waits", async () => {
-      for (const [path, format] of [
-        ["/api/resources/workspace-catalog?version=3", "#{session_created}\t#{session_name}"],
-        ["/api/sessions", "tmux-ide-session-field"],
+      // Each matches only its own question. Another read of the daemon asks for
+      // the same as the first and more, so there the end of the line counts.
+      for (const [path, question] of [
+        [
+          "/api/resources/workspace-catalog?version=3",
+          / list-panes -a -F #\{pid\}\t#\{session_id\}\t#\{session_created\}\t#\{session_name\}$/u,
+        ],
+        ["/api/sessions", /\|tmux-ide-session-field-v1\|/u],
       ] as const) {
-        const { processes } = await tmuxProcesses.during(() =>
-          Promise.all(Array.from({ length: 10 }, () => get(path))),
-        );
-        const reads = processes.filter((line) => line.includes(format)).length;
+        let arrived = 0;
+        const onRequest = (message: unknown) => {
+          if ((message as { request: IncomingMessage }).request.url === path) arrived += 1;
+        };
+        const { processes } = await tmuxProcesses.during(async () => {
+          subscribe("http.server.request.start", onRequest);
+          // Frozen until all ten wait, so that it doesn't matter how fast tmux or this machine is.
+          process.kill(serverPid, "SIGSTOP");
+          let answers: Promise<Response[]>;
+          try {
+            answers = Promise.all(Array.from({ length: 10 }, () => get(path)));
+            await vi.waitFor(() => expect(arrived).toBe(10), { timeout: 3_000 });
+            await pause(200);
+          } finally {
+            process.kill(serverPid, "SIGCONT");
+            unsubscribe("http.server.request.start", onRequest);
+          }
+          expect((await answers).map(({ status }) => status)).toEqual(Array(10).fill(200));
+        });
+        const reads = processes.filter((line) => question.test(line)).length;
         // The first question starts one, and the nine that come during it share the next.
-        expect([path, reads >= 1 && reads <= 3, reads]).toEqual([path, true, reads]);
+        expect([path, reads]).toEqual([path, 2]);
       }
     });
 
