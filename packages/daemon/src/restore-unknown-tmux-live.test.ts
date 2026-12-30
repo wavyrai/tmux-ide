@@ -191,12 +191,23 @@ it.skipIf(process.platform !== "darwin")(
       expect(error).toContain("it isn't clear whether a server still runs there");
       expect(existsSync(socket)).toBe(false);
       // The very line that it prints, in a shell.
-      const line = /tmux -S .+ new-session .+/u.exec(error)![0];
-      execFileSync("/bin/sh", ["-c", line], { cwd: root, timeout: 30_000 });
+      // It lists servers, not the clients or other programs with tmux in their path.
+      const list = /ps -axo .+/u.exec(error)![0];
+      const servers = () =>
+        execFileSync("/bin/sh", ["-c", list], { encoding: "utf8" })
+          .split("\n")
+          .map((row) => Number.parseInt(row, 10));
+      expect(servers()).not.toContain(other.pid);
+      const line = /'.+' -S .+ new-session .+/u.exec(error)![0];
+      // No tmux on the PATH: the line names the one that restore uses.
+      execFileSync("/bin/sh", ["-c", line], {
+        ...{ cwd: root, timeout: 30_000 },
+        env: { PATH: "/usr/bin:/bin", HOME: join(root, "home"), LANG: "en_US.UTF-8" },
+      });
+      expect(servers()).toContain(Number(tmux("display-message", "-p", "#{pid}")));
       const { status, output } = restore("--socket-path", socket);
       expect([status, output]).toEqual([0, expect.stringContaining('"problems": []')]);
       expect(tmux("list-sessions", "-F", "#{session_name}").split("\n").sort()).toEqual([
-        "for-restore",
         "gone",
         "work",
       ]);

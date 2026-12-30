@@ -324,15 +324,15 @@ function holderIn(listing, path, isSame) {
   }
   return clear && !doubt ? "nobody" : "unclear";
 }
-function deletedMessage(path, holder) {
+function deletedMessage(path, holder, executable) {
   if (holder === "unclear")
     return [
       `The socket file ${path} is gone, and it isn't clear whether a server still runs there.`,
-      "Running this command again can be enough. If it isn't:",
-      "  See whether tmux runs:         ps -axo pid,stat,command | grep '[t]mux'",
-      "  If it does:                    kill -USR1 <pid>   (tmux opens its socket again)",
-      `  If no tmux runs, start one:    tmux -S ${quoted(path)} new-session -d -s for-restore`,
-      "Then run this command again."
+      "Run this command again: that can be enough. If it isn't:",
+      `  See which tmux servers run:     ${LIST_SERVERS}`,
+      "  Let each open its socket again: kill -CONT <pid>; kill -USR1 <pid>",
+      `  Only if the file is still gone: ${quoted(executable)} -S ${quoted(path)} new-session -d -s _tmux-ide-upgrade sleep 600`,
+      "Then run this command again. If you start one while the old one runs, your sessions run twice."
     ].join("\n");
   const { pid, program } = holder;
   return [
@@ -363,14 +363,14 @@ function refusalMessage(path, holder) {
   return [
     `tmux refuses connections on ${path}, and it isn't clear whether a server still runs there.`,
     start2,
-    "Running this command again can be enough. If it isn't:",
-    "  See whether tmux runs:         ps -axo pid,stat,command | grep '[t]mux'",
-    "  If it does and STAT has a T:   kill -CONT <pid>",
+    "Run this command again: that can be enough. If it isn't:",
+    `  See which tmux servers run:    ${LIST_SERVERS}`,
+    "  If one has a T, it is paused:  kill -CONT <pid>",
     `  If no tmux runs, the file is left over from a crash:   rm ${quoted(path)}`,
     "Then run this command again."
   ].join("\n");
 }
-var systemRefusalProbe, fileAt, inRealFolder, quoted;
+var systemRefusalProbe, fileAt, inRealFolder, quoted, LIST_SERVERS;
 var init_refused_socket = __esm({
   "packages/tmux-bridge/src/refused-socket.ts"() {
     "use strict";
@@ -409,6 +409,7 @@ var init_refused_socket = __esm({
       }
     };
     quoted = (path) => `'${path.replaceAll("'", "'\\''")}'`;
+    LIST_SERVERS = `ps -axo pid,ppid,stat,comm | awk '$2 == 1 && $NF ~ "(^|/)tmux$"'`;
   }
 });
 
@@ -537,7 +538,7 @@ function ask(server, args, { limitMs = READ_LIMIT_MS, deletedSocket = false, bef
     if (missing !== void 0) {
       const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
       if (holder === "nobody") return { answer: "no-server" };
-      const message2 = deletedMessage(missing, holder);
+      const message2 = deletedMessage(missing, holder, server.executable);
       const error2 = new TmuxError(message2, "TMUX_UNAVAILABLE", { cause: failure4 });
       return { answer: "unknown", error: error2 };
     }

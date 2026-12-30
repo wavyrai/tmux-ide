@@ -126,16 +126,29 @@ function holderIn(
 /** For a line that a person can paste into a shell. */
 export const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
 
-/** What to tell a person when the socket's file is gone. */
-export function deletedMessage(path: string, holder: SocketHolder | "unclear"): string {
+/**
+ * Shows the tmux servers of this Mac, and nothing else: SIGUSR1 ends most other
+ * programs, also a tmux client. A server has process 1 as its parent.
+ */
+const LIST_SERVERS = `ps -axo pid,ppid,stat,comm | awk '$2 == 1 && $NF ~ "(^|/)tmux$"'`;
+
+/**
+ * What to tell a person when the socket's file is gone. The session in the last
+ * line is the one that restore ends by itself, HOLD_SESSION in restore-server.ts.
+ */
+export function deletedMessage(
+  path: string,
+  holder: SocketHolder | "unclear",
+  executable: string,
+): string {
   if (holder === "unclear")
     return [
       `The socket file ${path} is gone, and it isn't clear whether a server still runs there.`,
-      "Running this command again can be enough. If it isn't:",
-      "  See whether tmux runs:         ps -axo pid,stat,command | grep '[t]mux'",
-      "  If it does:                    kill -USR1 <pid>   (tmux opens its socket again)",
-      `  If no tmux runs, start one:    tmux -S ${quoted(path)} new-session -d -s for-restore`,
-      "Then run this command again.",
+      "Run this command again: that can be enough. If it isn't:",
+      `  See which tmux servers run:     ${LIST_SERVERS}`,
+      "  Let each open its socket again: kill -CONT <pid>; kill -USR1 <pid>",
+      `  Only if the file is still gone: ${quoted(executable)} -S ${quoted(path)} new-session -d -s _tmux-ide-upgrade sleep 600`,
+      "Then run this command again. If you start one while the old one runs, your sessions run twice.",
     ].join("\n");
   const { pid, program } = holder;
   return [
@@ -168,9 +181,9 @@ export function refusalMessage(path: string, holder: SocketHolder | "unclear"): 
   return [
     `tmux refuses connections on ${path}, and it isn't clear whether a server still runs there.`,
     start,
-    "Running this command again can be enough. If it isn't:",
-    "  See whether tmux runs:         ps -axo pid,stat,command | grep '[t]mux'",
-    "  If it does and STAT has a T:   kill -CONT <pid>",
+    "Run this command again: that can be enough. If it isn't:",
+    `  See which tmux servers run:    ${LIST_SERVERS}`,
+    "  If one has a T, it is paused:  kill -CONT <pid>",
     `  If no tmux runs, the file is left over from a crash:   rm ${quoted(path)}`,
     "Then run this command again.",
   ].join("\n");

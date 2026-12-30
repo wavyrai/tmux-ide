@@ -264,7 +264,7 @@ function ask(
     if (missing !== undefined) {
       const holder = deletedSocket ? deletedSocketHolder(missing, probe) : "nobody";
       if (holder === "nobody") return { answer: "no-server" };
-      const message = deletedMessage(missing, holder);
+      const message = deletedMessage(missing, holder, server.executable);
       const error = new TmuxError(message, "TMUX_UNAVAILABLE", { cause: failure });
       return { answer: "unknown", error };
     }

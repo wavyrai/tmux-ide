@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askTmux, changeTmux, openTmux, readTmux, type TmuxServer } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HOLD_SESSION } from "../restore-server.ts";
 import { writeSlowTmux } from "../../test-support/slow-tmux.ts";
 import { resolveDevelopmentInstance } from "./development-instance.ts";
 import { bindPlainTmux, developmentNamespaceEnvironment } from "./runtime-namespace.ts";
@@ -285,8 +286,8 @@ describe("a refused connection", () => {
     expect(answer).toMatchObject({ answer: "unknown", error: { code: "TMUX_UNAVAILABLE" } });
     const { message } = (answer as { error: Error }).error;
     expect(message).toContain(`rm '${socket}'`);
-    expect(message).toContain("Running this command again can be enough");
-    expect(message).toContain("ps -axo pid,stat,command");
+    expect(message).toContain("Run this command again: that can be enough");
+    expect(message).toContain("ps -axo pid,ppid,stat,comm | awk");
     expect(calls()).toBe(1 + RETRIES);
     const waited = mac.pause.mock.calls.reduce((sum, [ms]) => sum + ms, 0);
     expect(waited).toBeGreaterThanOrEqual(1_000);
@@ -333,8 +334,12 @@ describe("a refused connection", () => {
       const [message, looks] = look("darwin", listing, true);
       expect(message).toContain("it isn't clear");
       expect(message).toContain("kill -USR1 <pid>");
-      expect(message).toContain("Running this command again can be enough");
-      expect(message).toContain(`tmux -S '${socket}' new-session -d`);
+      expect(message).toContain("Run this command again: that can be enough");
+      // The session that restore ends by itself, and the tmux that restore uses.
+      expect(message).toContain(
+        `'${tmux.executable}' -S '${socket}' new-session -d -s ${HOLD_SESSION} sleep 600\n`,
+      );
+      expect(String(message).split("\n")).toHaveLength(6);
       expect(looks).toBe(1);
     }
     // lsof names the real folder, or the one the server was given.
