@@ -93460,6 +93460,17 @@ async function boundedJson(request3, limit = 64 * 1024) {
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
+function createdAnswer(operationId, daemonInstanceId2, created) {
+  const exact2 = WorkspaceSessionCreateResultSchemaZ.safeParse(created);
+  if (exact2.success) return exact2.data;
+  const read = readIgnoringLaterFields(WorkspaceSessionCreateResultSchemaZ, created);
+  logger.warn("tmux-server-routes", "a created session does not fit its contract", {
+    answered: read.success ? "without the unknown fields" : "uncertain",
+    // Where and what kind, never a value.
+    issues: exact2.error.issues.slice(0, 8).map(({ path, code: code2 }) => `${path.join(".") || "answer"}: ${code2}`)
+  });
+  return read.success ? read.data : { operationId, daemonInstanceId: daemonInstanceId2, outcome: "uncertain" };
+}
 function failure(c, error) {
   if (error instanceof WindowSplitLayoutUnavailable)
     return c.json({ error: { code: "split-layout-stale" } }, 409);
@@ -93684,7 +93695,7 @@ function mountTmuxServerRoutes(app, options) {
         })
       );
       requestFleetFactsRead();
-      return c.json(created);
+      return c.json(createdAnswer(request3.operationId, server.generation, created));
     })
   );
   app.post(
