@@ -1,5 +1,5 @@
 // node --import tsx apps/tmux-gpui/upstream/crates/herdr-client/src/tmux_control/tests/generate-vectors.mjs
-import { writeFileSync } from "node:fs";
+import { writeExample } from "../../../../../../../../scripts/lib/example-file.mjs";
 import {
   PaneStreamClientFrameSchemaZ,
   PaneStreamServerFrameSchemaZ,
@@ -75,7 +75,7 @@ const servers = [
     authorityLease: lease("geometry", 2),
   },
 ].map((v) => PaneStreamServerFrameSchemaZ.parse(v));
-writeFileSync(
+writeExample(
   new URL("vectors.json", import.meta.url),
   JSON.stringify({ clients, servers }, null, 2) + "\n",
 );
@@ -95,7 +95,7 @@ const results = [
   { remainingWindowCount: 1 },
   {},
 ];
-writeFileSync(new URL("intent-vectors.json", import.meta.url), JSON.stringify(intents.map((intent, i) => ({
+writeExample(new URL("intent-vectors.json", import.meta.url), JSON.stringify(intents.map((intent, i) => ({
   command: PaneStreamClientFrameSchemaZ.parse({ type: "semantic-intent", operationId: requestId, intent: { ...intent, workspaceName: "workspace" } }),
   ack: PaneStreamServerFrameSchemaZ.parse({ type: "semantic-intent-ack", operationId: requestId, outcome: { status: "applied", result: { ...results[i], verb: intent.verb, operationId: requestId, daemonInstanceId: generation, workspaceName: "workspace", outcome: "applied" } } }),
 })), null, 2) + "\n");
@@ -111,7 +111,7 @@ const extra = [
   [{ verb: "workspace.pane.swap", sourceSemanticPaneId: "pane.one", targetSemanticPaneId: "pane.two" }, { sourceSemanticPaneId: "pane.one", targetSemanticPaneId: "pane.two" }],
   [{ verb: "workspace.window.split.resize", target }, { target, axis: "cols", boundary: 45, successor }],
 ];
-writeFileSync(new URL("extra-intent-vectors.json", import.meta.url), JSON.stringify({ resource, vectors: extra.map(([intent, result]) => ({
+writeExample(new URL("extra-intent-vectors.json", import.meta.url), JSON.stringify({ resource, vectors: extra.map(([intent, result]) => ({
   command: PaneStreamClientFrameSchemaZ.parse({ type: "semantic-intent", operationId: requestId, intent: { ...intent, workspaceName: "workspace" } }),
   ack: PaneStreamServerFrameSchemaZ.parse({ type: "semantic-intent-ack", operationId: requestId, outcome: { status: "applied", result: { ...result, verb: intent.verb, operationId: requestId, daemonInstanceId: generation, workspaceName: "workspace", outcome: "applied" } } }),
 })) }, null, 2) + "\n");
