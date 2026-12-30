@@ -60,3 +60,91 @@ pub(crate) fn with_extra_fields(value: &Value) -> Value {
         other => other.clone(),
     }
 }
+
+/// A message of today from an example file that lists what a later version may
+/// change in it (#1197). The daemon's tests hold the TypeScript side to the
+/// same ones (`command-center/shared-messages.test.ts`).
+pub(crate) fn message(file: &str, name: &str) -> Value {
+    shared(file, name)["now"].clone()
+}
+/// The message once with each value that its schema allows at `pointer` today.
+/// The daemon's tests keep that list complete (`values`).
+pub(crate) fn with_values((file, name): (&str, &str), pointer: &str) -> Vec<Value> {
+    let message = shared(file, name);
+    let values = message["values"][pointer].as_array().unwrap();
+    assert!(!values.is_empty());
+    (values.iter())
+        .map(|value| {
+            let mut frame = message["now"].clone();
+            *frame.pointer_mut(pointer).unwrap() = value.clone();
+            frame
+        })
+        .collect()
+}
+/// `message` with the ids of a test's own daemon in place of the example's.
+pub(crate) fn with_ids(message: &Value, ids: &[(&str, &str)]) -> Value {
+    let text = (ids.iter()).fold(message.to_string(), |text, (from, to)| {
+        text.replace(from, to)
+    });
+    serde_json::from_str(&text).unwrap()
+}
+fn shared(file: &str, name: &str) -> Value {
+    let file = contracts(&format!("fixtures/from-the-future/{file}.json"));
+    (file["messages"].as_array().unwrap().iter())
+        .find(|message| message["name"] == name)
+        .unwrap_or_else(|| panic!("no message {name}"))
+        .clone()
+}
+/// Checks that `reader` does with every later form of the message what the
+/// file says: reads it as it reads today's, or refuses it (`None`). Where the
+/// file names #1245, that is what happens today, not what we want.
+pub(crate) fn check_reader<T: PartialEq + std::fmt::Debug>(
+    (file, name): (&str, &str),
+    reader: &str,
+    read: impl Fn(&Value) -> Option<T>,
+) {
+    let message = shared(file, name);
+    let named = |list: &Value| list.as_array().unwrap().iter().any(|v| v == reader);
+    assert!(named(&message["readers"]), "{name}: {reader} is no reader");
+    let today = read(&message["now"]);
+    assert!(today.is_some(), "{name}: {reader} refuses today's message");
+    // What else the schema of today allows (`values` and `mayBe`, which the
+    // daemon's tests keep complete): the reader takes that too.
+    let absent = json!("absent");
+    for (field, null) in [("values", None), ("mayBe", Some(Value::Null))] {
+        for (pointer, forms) in message[field].as_object().into_iter().flatten() {
+            let echoes = message["echoes"].as_array();
+            if echoes.is_some_and(|all| all.contains(&json!(pointer))) {
+                continue;
+            }
+            let (holder, key) = pointer.rsplit_once('/').unwrap();
+            for form in forms.as_array().unwrap() {
+                let mut frame = message["now"].clone();
+                let holder = frame.pointer_mut(holder).unwrap();
+                if null.is_some() && *form == absent {
+                    holder.as_object_mut().unwrap().remove(key).unwrap();
+                } else {
+                    holder[key] = null.clone().unwrap_or_else(|| form.clone());
+                }
+                assert!(read(&frame).is_some(), "{name}: {reader}, {pointer} {form}");
+            }
+        }
+    }
+    let later = message["later"].as_array().unwrap();
+    assert!(!later.is_empty());
+    for change in later {
+        let mut frame = message["now"].clone();
+        for (pointer, value) in change["set"].as_object().unwrap() {
+            let (holder, key) = pointer.rsplit_once('/').unwrap();
+            let holder = frame.pointer_mut(holder).unwrap();
+            holder[key] = value.clone();
+        }
+        let expected = if named(&change["refusedBy"]) {
+            &None
+        } else {
+            &today
+        };
+        let adds = &change["adds"];
+        assert_eq!(&read(&frame), expected, "{name}: {reader}, a later {adds}");
+    }
+}
