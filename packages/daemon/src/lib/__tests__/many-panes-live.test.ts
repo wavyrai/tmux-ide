@@ -14,7 +14,7 @@ import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../work
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 const OTHERS = 200;
 /** A long name gives each pane as much text as the options of an agent's pane do. */
-const other = (index: number) => `other-${index}-${"n".repeat(230)}`;
+const other = (index: number) => `other-${index}-${"n".repeat(300)}`;
 /** The text that stood between the fields before, and a tab: a person can use both. */
 const TITLE = "a|tmux-ide-session-field-v1|b ö";
 const FOLDER = "fold\ter ö";
@@ -118,5 +118,59 @@ describe
       client.terminate();
       expect(frames[0]).toMatchObject({ type: "hello" });
       expect(frames[0]!.sessions).toEqual([{ name: "work", dir: folder }]);
+    });
+
+    it("lists the fleet, and finds an agent in it to act on", async () => {
+      tmux("set-option", "-p", "-t", "=work:", "@agent_state", "working:1");
+      const { status, body } = await get("/api/resources/fleet-catalog");
+      const sessions = body.sessions as { sessionId: string; agents: { agentId: string }[] }[];
+      expect([status, sessions?.length, sessions?.[0]?.agents.length]).toEqual([200, 1, 1]);
+      const answer = await fetch(`${handle!.apiBaseUrl}/api/v2/action/fleet.agent.mutate`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${ownerToken}`,
+          "Content-Type": "application/json",
+          "X-Tmux-Ide-Operation-Id": randomUUID(),
+          "X-Tmux-Ide-Expected-Daemon-Instance-Id": handle!.instanceId,
+          "X-Tmux-Ide-Host-Client-Id": "embedded:many-panes",
+        },
+        body: JSON.stringify({
+          fleetSessionId: sessions[0]!.sessionId,
+          agentId: sessions[0]!.agents[0]!.agentId,
+          // Of an older list, so that nothing happens to the pane.
+          expectedCatalogRevision: String(body.catalogRevision).replace(/.$/u, (last) =>
+            last === "0" ? "1" : "0",
+          ),
+          mutation: "stop",
+        }),
+      });
+      expect(await answer.json()).toMatchObject({
+        error: { details: { lifecycleCode: "catalog_changed" } },
+      });
+    });
+
+    it("tells a client of a new session", async () => {
+      const { client, frames } = await listen();
+      const interests = [{ resource: "fleet-catalog", workspaceName: null }];
+      client.send(
+        JSON.stringify({ type: "subscribe", sessions: [], interests, interestRevision: 1 }),
+      );
+      // The first look at tmux has been taken: the later ones are compared with it.
+      await vi.waitFor(
+        () =>
+          expect(frames).toContainEqual(
+            expect.objectContaining({ type: "resource.interests-ack", unavailableInterests: [] }),
+          ),
+        { timeout: 10_000 },
+      );
+      frames.length = 0;
+      tmux("new-session", "-d", "-s", "late", "-c", root, "exec sleep 300");
+      try {
+        await vi.waitFor(() => expect(frames).toContainEqual({ type: "sessions.changed" }), {
+          timeout: 10_000,
+        });
+      } finally {
+        client.terminate();
+      }
     });
   });

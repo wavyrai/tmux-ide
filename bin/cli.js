@@ -27364,7 +27364,7 @@ function createPinnedWorkspaceTmuxRunner(authority2, options = {}) {
       runTmuxBinary(executablePath, [...selector, ...starts ? [] : ["-N"], "-u", ...args], {
         encoding: "utf8",
         env: environment,
-        maxBuffer: TMUX_OUTPUT_BYTES,
+        maxBuffer: runOptions?.inventory ? TMUX_INVENTORY_OUTPUT_BYTES : TMUX_OUTPUT_BYTES,
         ...runOptions?.input === void 0 ? { stdio: ["ignore", "pipe", "pipe"] } : { input: runOptions.input, stdio: "pipe" },
         timeout: options.timeoutMs ?? PINNED_SYNC_TMUX_TIMEOUT_MS,
         // A client that ignores TERM must not outlive the bound.
@@ -47018,14 +47018,14 @@ function createTmuxSessionMutationFence() {
       return context.getStore() !== void 0;
     },
     wrap(run2) {
-      return (args) => {
+      return (args, options) => {
         const selected = context.getStore();
-        if (!selected) return run2(args);
+        if (!selected) return run2(args, options);
         if (args.every((arg) => arg === "-u" || arg === "-N"))
           throw new Error("Missing tmux command");
         const sentinel = `tmux-session-stale.${randomUUID25()}`;
         const begin = args.findIndex((arg) => arg !== "-u" && arg !== "-N");
-        const output = run2([
+        const command4 = [
           ...args.slice(0, begin),
           "if-shell",
           "-t",
@@ -47035,7 +47035,8 @@ function createTmuxSessionMutationFence() {
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
           tmuxCommandLine(args.slice(begin)),
           `display-message -p '${sentinel}'`
-        ]);
+        ];
+        const output = run2(command4, options);
         if (output.trim() === sentinel)
           throw new Error("Selected live tmux session changed before mutation");
         return output;
@@ -90875,7 +90876,7 @@ async function createNativeTmuxServerOwner(options) {
     /** #979: this server's fleet facts (`list-panes -a`), read-only. */
     readFleetFacts: (signal) => {
       assertOpen();
-      return generationRunAsync(FLEET_FACTS_TMUX_ARGS, signal);
+      return generationRunAsync(FLEET_FACTS_TMUX_ARGS, signal, { inventory: true });
     },
     resolveNativeSurfaceContext: createNativeSurfaceContextResolver({
       generation,
@@ -116389,7 +116390,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       registry: workspaceRegistry,
       runTmux: nativeGenerationTmuxRunner,
       sessionServer: () => sessionCreationServer.runner(),
-      readFleet: () => readAdoptedFleet(workspaceRegistry, catalogTmuxRunner)
+      readFleet: () => readAdoptedFleet(workspaceRegistry, (args) => catalogTmuxRunner(args, { inventory: true }))
     });
     const appWindowMutation = new AppWindowMutationAuthority({
       daemonInstanceId: instanceId,
@@ -116990,7 +116991,7 @@ async function startEmbeddedDaemonGeneration(opts) {
         stateDirectory: resolveRuntimeNamespace().runtimeDir,
         webSocketBaseUrl: canonicalDaemonUrl("ws", bindHostname, port),
         defaultOwner: {
-          readFleetFacts: (signal) => fleetFactsTmuxRunner(FLEET_FACTS_TMUX_ARGS, signal),
+          readFleetFacts: (signal) => fleetFactsTmuxRunner(FLEET_FACTS_TMUX_ARGS, signal, { inventory: true }),
           readServerVersion: async (signal) => {
             const assertCurrent = () => {
               if (defaultEditorContextRetired || serverOwners?.defaultRetired || !initialNativeServerIdentity)
@@ -117224,9 +117225,12 @@ async function startEmbeddedDaemonGeneration(opts) {
           }
         }
       });
-      setFleetFactsTmuxRunner((args, signal) => eventsServer.runAsync(args, signal), {
-        server: () => eventsServer.identity
-      });
+      setFleetFactsTmuxRunner(
+        (args, signal) => eventsServer.runAsync(args, signal, { inventory: true }),
+        {
+          server: () => eventsServer.identity
+        }
+      );
       const pushOwners = serverOwners.owners;
       const pushServerOwners = serverOwners;
       ownServerRemoved = () => pushServerOwners.defaultRemoved;
@@ -117292,8 +117296,8 @@ async function startEmbeddedDaemonGeneration(opts) {
             workspaceRegistry,
             {
               fence: sessionMutationFence,
-              fencedSync: nativeGenerationTmuxRunner,
-              generationFencedAsync: (args) => fleetFactsTmuxRunner(args)
+              fencedSync: (args) => nativeGenerationTmuxRunner(args, { inventory: true }),
+              generationFencedAsync: (args) => fleetFactsTmuxRunner(args, void 0, { inventory: true })
             },
             endpoint,
             epoch
