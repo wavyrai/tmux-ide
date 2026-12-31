@@ -67,6 +67,20 @@ describe("where a new session goes (#1089)", () => {
     expect(r.state.waits).toBe(0);
   });
 
+  it("says how to get the socket of its own server back when the file is gone (#1259)", async () => {
+    const r = rig();
+    r.use();
+    r.answer.mockImplementation(() => {
+      throw new Error("error connecting to /x (No such file or directory)");
+    });
+    const error = new TmuxError('its file is gone. Run "kill -USR1 7".', "TMUX_UNAVAILABLE");
+    r.ask.mockResolvedValue({ answer: "unknown", error });
+    await expect(r.server.runner()).rejects.toThrow(
+      'nothing was started: its file is gone. Run "kill -USR1 7". ',
+    );
+    expect(r.made).not.toHaveBeenCalled();
+  });
+
   it("goes to a new server once the own one is gone, without asking it", async () => {
     const r = rig();
     r.use();

@@ -391,11 +391,16 @@ function* lookForHolder(path, probe) {
     return other?.ino === socket.ino && other.dev === socket.dev;
   });
 }
-function* lookForDeletedHolder(path, probe) {
+function* lookForDeletedHolder(path, probe, certain = false) {
   if (probe.platform === "linux") return "nobody";
-  if (CONTROL.test(path)) return UNREADABLE;
+  if (CONTROL.test(path)) return certain ? "nobody" : UNREADABLE;
   const wanted = inRealFolder(path).normalize();
-  return yield* holderIn(probe, path, (name) => inRealFolder(name).normalize() === wanted);
+  const holder = yield* holderIn(
+    certain ? { ...probe, folderOf: () => null } : probe,
+    path,
+    (name) => inRealFolder(name).normalize() === wanted
+  );
+  return certain && typeof holder === "object" && "unclear" in holder ? "nobody" : holder;
 }
 function nameFrom(text2) {
   let known = true;
@@ -453,10 +458,8 @@ function deletedMessage(path, holder, executable) {
       "Then run this command again. If you start one while the old one runs, your sessions run twice."
     ].join("\n");
   const { pid, program } = holder;
-  return [
-    `a server still runs on ${path}, but the file of its socket is gone: process ${pid} (${program}).`,
-    ...program === "tmux" ? [`  To open its socket again:   kill -USR1 ${pid}`] : []
-  ].join("\n");
+  const why = `a server still runs on ${path}, but the file of its socket is gone: process ${pid} (${program}).`;
+  return program === "tmux" ? `${why} To open its socket again, run "kill -USR1 ${pid}" in a terminal.` : why;
 }
 function refusalMessage(path, holder) {
   const start2 = "No new server was started, because it would take the place of the old one.";
@@ -738,7 +741,7 @@ function* ask(server, args, options, probe, run2, withoutN2 = false) {
     if (failure4.code === "SESSION_NOT_FOUND") return { answer: "no-session" };
     const missing = NO_SOCKET.exec(saidBy(failure4))?.[1];
     if (missing !== void 0) {
-      const holder = deletedSocket ? yield* lookForDeletedHolder(missing, probe) : "nobody";
+      const holder = deletedSocket ? yield* lookForDeletedHolder(missing, probe, deletedSocket === "certain") : "nobody";
       if (holder === "nobody" || "unclear" in holder && serverEnded?.())
         return { answer: "no-server" };
       const message2 = deletedMessage(missing, holder, server.executable);
@@ -2453,7 +2456,7 @@ async function newSessionAsync(server, toStart, args) {
 }
 function afterRefusal(server, toStart, error) {
   if (!(error instanceof TmuxError) || error.code !== "TMUX_UNAVAILABLE") throw error;
-  const now = askTmux(server, ["list-sessions"]);
+  const now = askTmux(server, ["list-sessions"], void 0, { deletedSocket: "certain" });
   if (now.answer === "unknown") throw now.error;
   const mayStartServer = now.answer === "no-server";
   return { server: mayStartServer ? toStart() : server, mayStartServer };
@@ -33089,12 +33092,19 @@ function createSessionCreationServer(authority2, options = {}) {
       environment: tmuxClientEnvironment(process.env, executable),
       select: socket.kind === "path" ? ["-S", socket.path] : ["-L", socket.name]
     },
-    ["display-message", "-p", ""]
+    ["display-message", "-p", ""],
+    void 0,
+    { deletedSocket: "certain" }
   ));
   const onSocket = async () => {
     const now = await ask3();
     if (now.answer === "unknown") throw new TmuxNotAnsweringError(now.error);
     return fresh({ mayStartServer: now.answer === "no-server" });
+  };
+  const whyNot = async (error) => {
+    if (!/no such file or directory/iu.test(String(error.message))) return error;
+    const now = await ask3();
+    return now.answer === "unknown" ? now.error : error;
   };
   let own2 = null;
   const creationServer = {
@@ -33121,7 +33131,7 @@ function createSessionCreationServer(authority2, options = {}) {
           for (let waited = 0; alive(server.identity.pid); waited += ENDING_POLL_MS) {
             if (own2 !== server) return creationServer.runner();
             if (waited === 0 && await isOther(server.identity) === true) break;
-            if (waited >= ENDING_WAIT_MS) throw new TmuxNotAnsweringError(error);
+            if (waited >= ENDING_WAIT_MS) throw new TmuxNotAnsweringError(await whyNot(error));
             await delay5(ENDING_POLL_MS);
           }
         }
@@ -48604,6 +48614,13 @@ var init_tmux_server_owners = __esm({
       }
       registrations() {
         return [...this.#entries.values()].map((entry) => structuredClone(entry.registration));
+      }
+      /** The socket files of the servers that run, each still the file of its own server. */
+      liveSockets() {
+        return [...this.#entries.values()].flatMap(({ owner, observation: observation2 }) => {
+          const socket = observation2?.authority.socketSelector;
+          return owner && socket?.kind === "path" && observation2.valid() ? [socket.path] : [];
+        });
       }
       #save() {
         this.options.persist?.(this.registrations());
@@ -91426,6 +91443,61 @@ var init_upgrade_routes = __esm({
   }
 });
 
+// packages/daemon/src/lib/tmux-socket-keeper.ts
+import { execFile as execFile16 } from "node:child_process";
+import { lstatSync as lstatSync16 } from "node:fs";
+function touch(path, failed) {
+  const child = execFile16(
+    "/usr/bin/touch",
+    ["-a", "-h", path],
+    { env: {}, timeout: 5e3, killSignal: "SIGKILL" },
+    (error) => error && failed(error)
+  );
+  child.unref();
+  return child;
+}
+function createTmuxSocketKeeper(options = {}) {
+  const { platform: platform2 = process.platform, now = Date.now, renew = touch } = options;
+  const warn = options.warn ?? ((path, error) => logger.warn("tmux-socket", "a socket file could not be kept young", {
+    path,
+    error: error.message
+  }));
+  const renewed = /* @__PURE__ */ new Map();
+  let warned2 = false;
+  const failed = (path, error) => {
+    if (!warned2) warn(path, error);
+    warned2 = true;
+  };
+  return {
+    /** With the sockets of the servers that run now. */
+    keep(sockets) {
+      if (platform2 !== "darwin") return;
+      for (const path of renewed.keys()) if (!sockets.includes(path)) renewed.delete(path);
+      const time2 = now();
+      for (const path of sockets) {
+        const age = time2 - (renewed.get(path) ?? Number.NEGATIVE_INFINITY);
+        if (age >= 0 && age < RENEW_EVERY_MS) continue;
+        renewed.set(path, time2);
+        try {
+          const file = lstatSync16(path);
+          if (file.isSocket() && file.uid === process.getuid?.())
+            renew(path, (error) => failed(path, error));
+        } catch (error) {
+          failed(path, error);
+        }
+      }
+    }
+  };
+}
+var RENEW_EVERY_MS;
+var init_tmux_socket_keeper = __esm({
+  "packages/daemon/src/lib/tmux-socket-keeper.ts"() {
+    "use strict";
+    init_log();
+    RENEW_EVERY_MS = 6 * 60 * 60 * 1e3;
+  }
+});
+
 // packages/daemon/src/lib/tmux-socket-watch.ts
 import { statSync as statSync21, watch } from "node:fs";
 import { basename as basename19, dirname as dirname39 } from "node:path";
@@ -92121,6 +92193,7 @@ async function createEmbeddedTmuxServerOwners(options) {
     look: sweep
   });
   socketWatch.update();
+  const socketKeeper = createTmuxSocketKeeper();
   const sweepTimer = setInterval(() => {
     try {
       options.onSweep?.();
@@ -92130,6 +92203,7 @@ async function createEmbeddedTmuxServerOwners(options) {
       });
     }
     socketWatch.update();
+    socketKeeper.keep(owners.liveSockets());
     sweep();
   }, OWNER_SWEEP_INTERVAL_MS);
   sweepTimer.unref?.();
@@ -92235,6 +92309,7 @@ var init_embedded_tmux_server_owners = __esm({
     init_upgrade_routes();
     init_log();
     init_tmux_server_registration();
+    init_tmux_socket_keeper();
     init_tmux_socket_watch();
     init_tmux_server_owner();
     init_tmux_server_places();
@@ -92820,8 +92895,8 @@ var init_runtime_trace_writer = __esm({
 });
 
 // packages/daemon/src/lib/tmux-authority-replacement.ts
-import { execFile as execFile16 } from "node:child_process";
-import { lstatSync as lstatSync16 } from "node:fs";
+import { execFile as execFile17 } from "node:child_process";
+import { lstatSync as lstatSync17 } from "node:fs";
 import { dirname as dirname41 } from "node:path";
 import { promisify as promisify4 } from "node:util";
 function serverBaseline(raw) {
@@ -92832,8 +92907,8 @@ function serverBaseline(raw) {
   const identity4 = captureUnixSocketIdentity(match[1]);
   return {
     identity: identity4,
-    initial: lstatSync16(identity4.path),
-    parent: lstatSync16(dirname41(identity4.path)),
+    initial: lstatSync17(identity4.path),
+    parent: lstatSync17(dirname41(identity4.path)),
     pid,
     startTime: match[3]
   };
@@ -92894,8 +92969,8 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
     }
     try {
       const next = captureUnixSocketIdentity(identity4.path);
-      const nextStat = lstatSync16(next.path);
-      const nextParent = lstatSync16(dirname41(next.path));
+      const nextStat = lstatSync17(next.path);
+      const nextParent = lstatSync17(dirname41(next.path));
       if (nextStat.uid !== initial.uid || nextParent.dev !== parent.dev || nextParent.ino !== parent.ino)
         return false;
       const { stdout } = await execFileAsync(
@@ -92926,7 +93001,7 @@ var init_tmux_authority_replacement = __esm({
     init_unix_socket_authority();
     init_tmux_socket_fence();
     init_tmux_server_registration();
-    execFileAsync = promisify4(execFile16);
+    execFileAsync = promisify4(execFile17);
     SERVER_FORMAT = "#{socket_path}|#{pid}|#{start_time}";
   }
 });
@@ -102109,7 +102184,7 @@ ${signedOut}` : `Agent error: ${message2}`
 });
 
 // packages/daemon/src/chat/claude-agent-command.ts
-import { execFile as execFile17, spawn as spawn11 } from "node:child_process";
+import { execFile as execFile18, spawn as spawn11 } from "node:child_process";
 import {
   existsSync as existsSync31,
   mkdirSync as mkdirSync31,
@@ -102220,7 +102295,7 @@ function claudeCandidates(env) {
 }
 function runVersion(path, env, timeoutMs) {
   return new Promise((settle) => {
-    execFile17(path, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
+    execFile18(path, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
       settle(error && stdout === "" ? null : stdout);
     });
   });
@@ -102774,7 +102849,7 @@ import { execFileSync as execFileSync19 } from "node:child_process";
 import {
   closeSync as closeSync14,
   fstatSync as fstatSync12,
-  lstatSync as lstatSync17,
+  lstatSync as lstatSync18,
   openSync as openSync14,
   readdirSync as readdirSync9,
   readlinkSync as readlinkSync5,
@@ -103139,7 +103214,7 @@ ${tail2.subarray(0, tailRead).toString("utf8")}`;
 function observeLogFile(path) {
   let stat3;
   try {
-    stat3 = lstatSync17(path);
+    stat3 = lstatSync18(path);
   } catch {
     return null;
   }
@@ -103872,7 +103947,7 @@ import { randomBytes as randomBytes11, timingSafeEqual as timingSafeEqual7 } fro
 import {
   chmodSync as chmodSync8,
   existsSync as existsSync32,
-  lstatSync as lstatSync18,
+  lstatSync as lstatSync19,
   mkdirSync as mkdirSync33,
   readFileSync as readFileSync36,
   renameSync as renameSync22,
@@ -103890,7 +103965,7 @@ function chatKeyPath(socketPath) {
   return join56(dirname45(socketPath), "chat.key");
 }
 function assertPrivateChatDir(dir) {
-  const stat3 = lstatSync18(dir);
+  const stat3 = lstatSync19(dir);
   const uid = process.getuid?.();
   if (!stat3.isDirectory() || stat3.isSymbolicLink() || uid !== void 0 && stat3.uid !== uid || (stat3.mode & 63) !== 0) {
     throw new IdeError(`${dir} must be a directory only this user can access.`, {
@@ -104123,7 +104198,7 @@ var init_chat_viewer_socket = __esm({
 });
 
 // packages/daemon/src/chat/chat-runtime.ts
-import { execFile as execFile18, execFileSync as execFileSync20 } from "node:child_process";
+import { execFile as execFile19, execFileSync as execFileSync20 } from "node:child_process";
 import { homedir as homedir6 } from "node:os";
 import { basename as basename22, isAbsolute as isAbsolute31 } from "node:path";
 import { promisify as promisify5 } from "node:util";
@@ -104816,7 +104891,7 @@ var init_chat_runtime = __esm({
         await released;
       }
     };
-    execFileAsync2 = promisify5(execFile18);
+    execFileAsync2 = promisify5(execFile19);
     SHELL_START_MS = 3e3;
     PANE_ENV_KEYS = [
       "PATH",
@@ -110746,7 +110821,7 @@ var init_workspace_resource_ids = __esm({
 });
 
 // packages/daemon/src/command-center/resources/workspace-files-authority.ts
-import { lstatSync as lstatSync19, readdirSync as readdirSync13, readFileSync as readFileSync42, realpathSync as realpathSync31 } from "node:fs";
+import { lstatSync as lstatSync20, readdirSync as readdirSync13, readFileSync as readFileSync42, realpathSync as realpathSync31 } from "node:fs";
 import { basename as basename26, dirname as dirname52, resolve as resolvePath, sep as sep14 } from "node:path";
 import ignore from "ignore";
 function extensionOf(name) {
@@ -110960,7 +111035,7 @@ var init_workspace_files_authority = __esm({
         }
         let dirents;
         try {
-          const stat3 = lstatSync19(absReal);
+          const stat3 = lstatSync20(absReal);
           if (!stat3.isDirectory()) {
             return this.catalogUnavailable("directory-not-found", "The resource is not a directory.");
           }
@@ -111046,7 +111121,7 @@ var init_workspace_files_authority = __esm({
         }
         let dirents;
         try {
-          if (!lstatSync19(realRoot).isDirectory()) return null;
+          if (!lstatSync20(realRoot).isDirectory()) return null;
           dirents = readdirSync13(realRoot, { withFileTypes: true });
         } catch {
           return null;
@@ -111074,7 +111149,7 @@ var init_workspace_files_authority = __esm({
         const abs = resolvePath(realRoot, relPath);
         let stat3;
         try {
-          stat3 = lstatSync19(abs);
+          stat3 = lstatSync20(abs);
         } catch (error) {
           const code2 = error.code;
           if (code2 === "EACCES" || code2 === "EPERM") {
@@ -111424,7 +111499,7 @@ import {
   closeSync as closeSync16,
   constants as constants23,
   fstatSync as fstatSync14,
-  lstatSync as lstatSync20,
+  lstatSync as lstatSync21,
   openSync as openSync16,
   readFileSync as readFileSync43,
   readlinkSync as readlinkSync6,
@@ -111685,7 +111760,7 @@ var init_workspace_changes_authority = __esm({
         let buffer;
         let file = null;
         try {
-          if (lstatSync20(absPath).isSymbolicLink()) {
+          if (lstatSync21(absPath).isSymbolicLink()) {
             buffer = readlinkSync6(absPath, { encoding: "buffer" });
           } else {
             file = openSync16(absPath, constants23.O_RDONLY | constants23.O_NOFOLLOW | constants23.O_NONBLOCK);
@@ -113877,7 +113952,7 @@ import { createHash as createHash37, randomUUID as randomUUID51 } from "node:cry
 import {
   chmodSync as chmodSync9,
   existsSync as existsSync41,
-  lstatSync as lstatSync21,
+  lstatSync as lstatSync22,
   mkdirSync as mkdirSync37,
   readFileSync as readFileSync44,
   readdirSync as readdirSync14,
@@ -113935,7 +114010,7 @@ function pruneAssets(root, now = Date.now()) {
   const metadataFiles = readdirSync14(root).filter((name) => /^[0-9a-f]{64}\.json$/u.test(name)).map((name) => {
     const path = join69(root, name);
     try {
-      const stat3 = lstatSync21(path);
+      const stat3 = lstatSync22(path);
       return stat3.isFile() && !stat3.isSymbolicLink() ? { name, mtimeMs: stat3.mtimeMs } : null;
     } catch {
       return null;
@@ -113991,8 +114066,8 @@ function readWidgetAsset(assetIdInput) {
   const root = assetRoot();
   const paths = assetPaths(root, parsedId.data);
   try {
-    const metadataStat = lstatSync21(paths.metadata);
-    const dataStat = lstatSync21(paths.data);
+    const metadataStat = lstatSync22(paths.metadata);
+    const dataStat = lstatSync22(paths.data);
     if (metadataStat.isSymbolicLink() || dataStat.isSymbolicLink() || !metadataStat.isFile() || !dataStat.isFile() || dataStat.size < 1 || dataStat.size > WIDGET_ASSET_MAX_BYTES) {
       return null;
     }
@@ -119939,7 +120014,7 @@ var init_attach = __esm({
 });
 
 // packages/daemon/src/lib/daemon-service-manager.ts
-import { execFile as execFile19 } from "node:child_process";
+import { execFile as execFile20 } from "node:child_process";
 function createDaemonServiceManager(plan, run2 = runCommand2) {
   const launchd = plan.manager === "launchd";
   const file = launchd ? "/bin/launchctl" : "systemctl";
@@ -120036,7 +120111,7 @@ var init_daemon_service_manager = __esm({
   "packages/daemon/src/lib/daemon-service-manager.ts"() {
     "use strict";
     runCommand2 = (file, args) => new Promise((resolve48) => {
-      execFile19(
+      execFile20(
         file,
         [...args],
         {

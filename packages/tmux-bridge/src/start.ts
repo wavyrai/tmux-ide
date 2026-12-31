@@ -274,7 +274,7 @@ const RETRIES = 3;
 const RETRY_PAUSE_MS = 350;
 
 interface AskOptions extends Limit {
-  readonly deletedSocket?: boolean;
+  readonly deletedSocket?: boolean | "certain";
   readonly beforeNoStart?: boolean;
   readonly serverEnded?: () => boolean;
 }
@@ -282,7 +282,9 @@ interface AskOptions extends Limit {
 /**
  * {@link readTmux} for a caller that must tell "not there" from "no answer".
  * With `deletedSocket`, a server whose socket file was deleted is "unknown" as
- * well. That takes a call of lsof on macOS, so it is not for every new start.
+ * well. That takes a call of lsof on macOS, about 30 ms. Before a new start it
+ * is "certain": only a process with that exact path counts, and a doubt doesn't.
+ * Else a forgotten server somewhere else would block every start (#1251).
  *
  * With `beforeNoStart`, a tmux from before `-N` is asked again without it. Only
  * for a question that starts no server by itself, such as `list-sessions`.
@@ -361,7 +363,9 @@ function* ask(
     if (failure.code === "SESSION_NOT_FOUND") return { answer: "no-session" };
     const missing = NO_SOCKET.exec(saidBy(failure))?.[1];
     if (missing !== undefined) {
-      const holder = deletedSocket ? yield* lookForDeletedHolder(missing, probe) : "nobody";
+      const holder = deletedSocket
+        ? yield* lookForDeletedHolder(missing, probe, deletedSocket === "certain")
+        : "nobody";
       if (holder === "nobody" || ("unclear" in holder && serverEnded?.()))
         return { answer: "no-server" };
       const message = deletedMessage(missing, holder, server.executable);
