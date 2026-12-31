@@ -10,6 +10,7 @@ import {
   WorkspaceOpenError,
   type WorkspaceOpenIo,
 } from "../workspace-open.ts";
+import { TmuxNotAnsweringError } from "../session-creation-server.ts";
 
 const DAEMON = "20000000-0000-4000-8000-000000000002";
 const OPERATION = "10000000-0000-4000-8000-000000000001";
@@ -62,6 +63,12 @@ class MemoryRegistry {
       addedAt: "2026-07-22T00:00:00.000Z",
     };
     this.workspaces.push(workspace);
+    return workspace;
+  }
+
+  renameSession(name: string, sessionName: string): Workspace {
+    const workspace = this.get(name)!;
+    workspace.sessionName = sessionName;
     return workspace;
   }
 }
@@ -436,6 +443,31 @@ describe("WorkspaceOpenAuthority", () => {
     expect(tmux.calls.some((call) => call[0] === "kill-session")).toBe(false);
   });
 
+  it("opens the project's own session when that has another name now", async () => {
+    const { authority, registry, tmux } = rig();
+    await authority.open(request());
+    tmux.session!.name = "later";
+    // The registry knows it already, or it doesn't.
+    for (const known of ["later", registry.workspaces[0]!.name]) {
+      registry.workspaces[0]!.sessionName = known;
+      const again = await authority.open(request({ operationId: crypto.randomUUID() }));
+      expect(again.outcome).toBe("reopened");
+      expect(registry.workspaces).toMatchObject([{ sessionName: "later" }]);
+    }
+    expect(tmux.creations).toBe(1);
+  });
+
+  it("starts the project under its own name when the renamed session ended", async () => {
+    const { authority, identity, registry, tmux } = rig();
+    await authority.open(request());
+    registry.workspaces[0]!.sessionName = "later";
+    tmux.session = null;
+    const again = await authority.open(request({ operationId: crypto.randomUUID() }));
+    expect(again.outcome).toBe("created");
+    expect(tmux.session!.name).toBe(identity.sessionName);
+    expect(registry.workspaces).toMatchObject([{ sessionName: identity.sessionName }]);
+  });
+
   it("re-proves exact registry membership and mapping before replay", async () => {
     const deleted = rig();
     await deleted.authority.open(request());
@@ -785,6 +817,16 @@ describe("the tmux server of an open (#1149)", () => {
       context: { operationId: OPERATION },
     });
     expect(await authority.open(request())).toMatchObject({ outcome: "created" });
+  });
+
+  it("names a tmux that doesn't answer as the reason (#1241)", async () => {
+    const frozen = new TmuxNotAnsweringError(new Error("refused."));
+    const { authority } = rig({ server: () => Promise.reject(frozen) });
+    await expect(authority.open(request())).rejects.toMatchObject({
+      code: "workspace_unavailable",
+      message: frozen.message,
+      context: { operationId: OPERATION, reason: "tmux_not_answering" },
+    });
   });
 
   it("gets no session when the daemon stopped while it was looked for", async () => {

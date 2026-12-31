@@ -9,6 +9,15 @@ use bezel_ui::widgets::{ButtonStyle, Buttons as _};
 /// "Earlier" collects what came before versions were listed.
 pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
     (
+        "0.1.31",
+        &[
+            "tmux-ide keeps working while tmux is busy, and says so when tmux doesn't answer.",
+            "Try again after a failed New session no longer makes a second one.",
+            "The list of sessions keeps working with more than 125 panes open.",
+            "Update tmux-ide to 2.9.39 with this version, also on the machines you connect to.",
+        ],
+    ),
+    (
         "0.1.30",
         &[
             "A security fix: another program on this Mac can no longer stop tmux-ide in the background.",

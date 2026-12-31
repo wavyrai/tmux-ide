@@ -28,28 +28,29 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { cors } from "hono/cors";
 import {
-  discoverSessions,
-  readSessions,
+  readSessions as readPlainSessions,
+  shownSessions,
+  type SessionInfo,
+  type SessionsReader,
   readLiveSessionSummaries,
+  type LiveSessionSummary,
   buildOverviews,
   buildProjectDetail,
   type FleetSessionFacts,
   type SessionOverview,
 } from "./discovery.ts";
 import {
-  listSessionPanes,
-  sendCommand,
-  sendEnterToPane,
-  sendLiteralToPane,
-  sendText,
-  getPaneBusyStatus,
-  paneNoInputMessage,
-} from "../widgets/lib/pane-comms.ts";
+  createDaemonPaneInput,
+  type DaemonPaneInput,
+  type PaneInput,
+} from "../lib/daemon-pane-input.ts";
 import { resolvePane } from "../send.ts";
-import { getSessionState, killSession, stopSessionMonitor } from "@tmux-ide/tmux-bridge";
+import { TmuxError } from "@tmux-ide/tmux-bridge";
+import { daemonSessionPresence, endDaemonSession, stopUnknown } from "../lib/daemon-sessions.ts";
 import { IdeError } from "../lib/errors.ts";
 import {
   alreadyStarting,
+  beforeProjectStart,
   projectIsStarting,
   runProjectCommand,
   stopProjectStart,
@@ -99,22 +100,7 @@ import {
   type DaemonWorkspacesResponse,
 } from "@tmux-ide/contracts";
 import { sendCommandSchema } from "./schemas.ts";
-import {
-  createScriptTerminalId,
-  terminalCreateRequestSchema,
-  terminalRenameRequestSchema,
-  type Terminal,
-  type TerminalListResponse,
-  type TerminalRuntime,
-} from "@tmux-ide/contracts";
-import {
-  deleteTerminal as deleteTerminalRecord,
-  loadTerminals,
-  renameTerminal as renameTerminalRecord,
-  upsertTerminal as upsertTerminalRecord,
-} from "../lib/terminals-store.ts";
-import { defaultPtyBridgeRegistry } from "../server/ws-route.ts";
-import { broadcastConfigChanged, broadcastTerminalsChanged } from "./ws-events.ts";
+import { broadcastConfigChanged } from "./ws-events.ts";
 import { withWorkspaceConfigLock } from "../lib/workspace-config-lock.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import { authMiddleware } from "../lib/auth/middleware.ts";
@@ -203,6 +189,7 @@ import {
 } from "./resources/startup-readiness-route.ts";
 import { readWidgetAsset } from "../lib/widget-asset-store.ts";
 export interface CreateAppOptions {
+  tmuxServerOfflineReasons?: import("./tmux-servers.ts").TmuxServerRoutesOptions["offlineReasons"];
   tmuxServerOwners?: import("../lib/tmux-server-owners.ts").TmuxServerOwners<
     import("../lib/tmux-server-owner.ts").NativeTmuxServerOwner
   >;
@@ -277,12 +264,13 @@ export interface CreateAppOptions {
    * Null when tmux could not be asked; an empty list only for no sessions.
    */
   catalogLiveSessions?: () =>
-    | readonly {
-        readonly liveSessionId: `live-session.${string}`;
-        readonly sessionName: string;
-        readonly paneCount: number;
-      }[]
-    | null;
+    | readonly LiveSessionSummary[]
+    | null
+    | Promise<readonly LiveSessionSummary[] | null>;
+  /** Every session of the daemon's server; without it, those of a plain `tmux`. */
+  readSessions?: SessionsReader;
+  /** For tests: what types into a pane for `/inject` and `/send`. */
+  paneInput?: DaemonPaneInput;
   /** Injectable daemon-generation-pinned adopted fleet projection. */
   catalogFleet?: () => FleetSessionFacts[] | null | Promise<FleetSessionFacts[] | null>;
   fleetPreviewCapture?: (
@@ -473,8 +461,6 @@ const GATED_ACTIONS: Readonly<Record<ActionName, "owner" | "owner-and-operation-
   "project.restart": "owner",
   "project.activate": "owner",
   "project.openTerminal": "owner",
-  "terminal.respawn": "owner",
-  "terminal.stop": "owner",
   "config.set": "owner",
   "config.addPane": "owner",
   "config.removePane": "owner",
@@ -589,7 +575,7 @@ function freezePayload<T>(payload: T): T {
   return payload;
 }
 
-type DiscoveredSession = ReturnType<typeof discoverSessions>[number];
+type DiscoveredSession = SessionInfo;
 
 function buildProjectStreamSnapshot(session: DiscoveredSession, device: DeviceGrant | null) {
   return {
@@ -659,15 +645,18 @@ function sandboxResolveDir(rawDir: string): SandboxResolveOk | SandboxResolveErr
 }
 
 export function createApp(options: CreateAppOptions = {}): Hono {
+  const readSessions = options.readSessions ?? readPlainSessions;
   /**
    * The running session a /api/project/:name route acts on. "unavailable" when
    * tmux could not be asked: the session may well still run, so the routes
    * answer 503 tmux-unavailable, not 404 (#753).
    */
-  const lookupSession = (name: string): DiscoveredSession | "not-found" | "unavailable" => {
-    const sessions = readSessions();
+  const lookupSession = async (
+    name: string,
+  ): Promise<DiscoveredSession | "not-found" | "unavailable"> => {
+    const sessions = await readSessions();
     if (sessions === null) return "unavailable";
-    return sessions.find((session) => session.name === name) ?? "not-found";
+    return shownSessions(sessions).find((session) => session.name === name) ?? "not-found";
   };
   const sessionMissing = (c: Context, missing: "not-found" | "unavailable") =>
     missing === "unavailable"
@@ -718,6 +707,9 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     mountTmuxServerRoutes(app, {
       ownerToken: options.remoteAccess?.ownerToken ?? null,
       owners: options.tmuxServerOwners,
+      ...(options.tmuxServerOfflineReasons && {
+        offlineReasons: options.tmuxServerOfflineReasons,
+      }),
     });
   }
 
@@ -1044,15 +1036,15 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     });
   });
 
-  app.get("/api/sessions", (c) => {
-    const sessions = readSessions();
+  app.get("/api/sessions", async (c) => {
+    const sessions = await readSessions();
     // An empty list would tell the TUI the sessions are gone while they run (#753).
     if (sessions === null)
       return c.json(
         { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
         503,
       );
-    const overviews = buildOverviews(sessions, deviceOf(c));
+    const overviews = buildOverviews(shownSessions(sessions), deviceOf(c));
     return c.json({ sessions: overviews } satisfies DaemonSessionsResponse);
   });
 
@@ -1081,13 +1073,25 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   // protect. V2 live rows carry the daemon-minted opaque Fleet session id;
   // additive V3 also carries the tmux-incarnation identity used by long-lived
   // Home selection without changing V2 for existing clients.
-  app.get("/api/resources/workspace-catalog", (c) => {
+  app.get("/api/resources/workspace-catalog", async (c) => {
     const registry = getDefaultWorkspaceRegistry();
     const requestedCatalogVersion = c.req.query("version");
     if (
       requestedCatalogVersion === String(WORKSPACE_CATALOG_RESOURCE_V2_VERSION) ||
       requestedCatalogVersion === String(WORKSPACE_CATALOG_RESOURCE_V3_VERSION)
     ) {
+      // First, because it can take a while: the workspaces below are those of the
+      // moment that tmux answered.
+      const observedSessions = options.catalogLiveSessions
+        ? await options.catalogLiveSessions()
+        : readLiveSessionSummaries();
+      // As for the fleet catalog: an unreachable tmux must not replace the
+      // client's last known sessions with a successful empty list (#753).
+      if (observedSessions === null)
+        return c.json(
+          { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
+          503,
+        );
       const workspaceIntents = registry.list().map(({ name, sessionName }) => ({
         workspaceName: name,
         sessionName,
@@ -1107,16 +1111,6 @@ export function createApp(options: CreateAppOptions = {}): Hono {
               },
             ],
       );
-      const observedSessions = options.catalogLiveSessions
-        ? options.catalogLiveSessions()
-        : readLiveSessionSummaries();
-      // As for the fleet catalog: an unreachable tmux must not replace the
-      // client's last known sessions with a successful empty list (#753).
-      if (observedSessions === null)
-        return c.json(
-          { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
-          503,
-        );
       const liveSessions = observedSessions.map(({ sessionName, paneCount }) => ({
         sessionName,
         fleetSessionId: fleetSessionIdForName(sessionName),
@@ -1205,9 +1199,9 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
   });
 
-  app.get("/api/project/:name", (c) => {
+  app.get("/api/project/:name", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     const detail = buildProjectDetail(session, deviceOf(c));
     return c.json({ ...detail } satisfies DaemonProjectResponse);
@@ -1339,7 +1333,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const backend = options.applicationShellInventoryBackend;
     if (!backend) {
       if (requestedVersion === String(APPLICATION_SHELL_RESOURCE_V1_VERSION)) {
-        const standaloneSession = lookupSession(name);
+        const standaloneSession = await lookupSession(name);
         if (typeof standaloneSession === "string") return sessionMissing(c, standaloneSession);
         markV1Compatibility();
         return c.json({
@@ -1431,23 +1425,14 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     attachmentRuntime: options.startupReadinessAttachmentBackend ?? null,
   });
 
-  app.get("/api/project/:name/panes", (c) => {
+  app.get("/api/project/:name/panes", async (c) => {
     const name = c.req.param("name");
-    let panes: ReturnType<typeof listSessionPanes>;
-    try {
-      panes = listSessionPanes(name);
-    } catch {
-      // A missing session, or a tmux that could not be asked (#753).
-      const session = lookupSession(name);
-      return sessionMissing(c, typeof session === "string" ? session : "not-found");
-    }
-    if (panes.length === 0) {
-      // Verify the session actually exists before returning empty
-      const session = lookupSession(name);
-      if (typeof session === "string") return sessionMissing(c, session);
-    }
+    // Also of a session that is not registered.
+    const sessions = await readSessions();
+    const session = sessions?.find((candidate) => candidate.name === name);
+    if (!session) return sessionMissing(c, sessions ? "not-found" : "unavailable");
     return c.json({
-      panes: panes.map((p) => ({
+      panes: session.panes.map((p) => ({
         id: p.id,
         index: p.index,
         title: p.title,
@@ -1462,132 +1447,20 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     } satisfies DaemonPanesResponse);
   });
 
-  app.get("/api/project/:name/terminals", async (c) => {
-    const name = c.req.param("name");
-    const session = lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
-    const records = loadTerminals(session.dir);
-    const terminals = records.map((t) => {
-      const bridge = defaultPtyBridgeRegistry.peek(t.id) as
-        | (Parameters<typeof defaultPtyBridgeRegistry.peek>[0] extends never ? never : null)
-        | (Record<string, unknown> & {
-            running?: boolean;
-            cols?: number | null;
-            rows?: number | null;
-            getReplayBuffer?: () => Buffer;
-          })
-        | null;
-      let runtime: TerminalRuntime = { running: false };
-      if (bridge) {
-        const cols = typeof bridge.cols === "number" ? bridge.cols : undefined;
-        const rows = typeof bridge.rows === "number" ? bridge.rows : undefined;
-        const replay =
-          typeof bridge.getReplayBuffer === "function"
-            ? bridge.getReplayBuffer().byteLength
-            : undefined;
-        runtime = {
-          running: bridge.running !== false,
-          ...(cols !== undefined ? { cols } : {}),
-          ...(rows !== undefined ? { rows } : {}),
-          ...(replay !== undefined ? { replayBytes: replay } : {}),
-        };
-      }
-      return { ...t, runtime };
-    });
-    return c.json({ terminals } satisfies TerminalListResponse);
-  });
-
-  app.post(
-    "/api/project/:name/terminals",
-    zValidator("json", terminalCreateRequestSchema),
-    async (c) => {
-      const name = c.req.param("name");
-      const session = lookupSession(name);
-      if (typeof session === "string") return sessionMissing(c, session);
-      const body = c.req.valid("json");
-      // Pick the id: explicit > deterministic (when script provided) >
-      // UUID. The script-derived id collapse is the load-bearing bit
-      // for "two callers asking for the same run-script tab share a
-      // bridge + scrollback".
-      let id = body.id;
-      let scripted = false;
-      const kind = body.kind ?? "shell";
-      if (!id && body.script) {
-        id = await createScriptTerminalId({
-          projectId: name,
-          scopeId: body.scopeId,
-          kind,
-          script: body.script,
-        });
-        scripted = true;
-      }
-      if (!id) id = randomUUID();
-      try {
-        const upsertInput: Parameters<typeof upsertTerminalRecord>[1] = {
-          id,
-          projectId: name,
-          scopeId: body.scopeId,
-          name: body.name,
-          kind,
-        };
-        if (scripted) upsertInput.scripted = true;
-        const record = upsertTerminalRecord(session.dir, upsertInput);
-        broadcastTerminalsChanged(name);
-        return c.json({ ok: true, terminal: record satisfies Terminal });
-      } catch (err) {
-        return c.json({ error: (err as Error).message }, 400);
-      }
-    },
-  );
-
-  app.post(
-    "/api/project/:name/terminals/:id/rename",
-    zValidator("json", terminalRenameRequestSchema),
-    async (c) => {
-      const name = c.req.param("name");
-      const id = c.req.param("id");
-      const session = lookupSession(name);
-      if (typeof session === "string") return sessionMissing(c, session);
-      try {
-        const record = renameTerminalRecord(session.dir, id, c.req.valid("json").name);
-        if (!record) return c.json({ error: "Terminal not found" }, 404);
-        broadcastTerminalsChanged(name);
-        return c.json({ ok: true, terminal: record satisfies Terminal });
-      } catch (err) {
-        return c.json({ error: (err as Error).message }, 400);
-      }
-    },
-  );
-
-  app.delete("/api/project/:name/terminals/:id", async (c) => {
-    const name = c.req.param("name");
-    const id = c.req.param("id");
-    const session = lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
-    const removedRecord = deleteTerminalRecord(session.dir, id);
-    // Kill the live bridge too — keep store + registry consistent.
-    const killed = defaultPtyBridgeRegistry.delete(id);
-    if (!removedRecord && !killed) {
-      return c.json({ error: "Terminal not found" }, 404);
-    }
-    broadcastTerminalsChanged(name);
-    return c.json({ ok: true });
-  });
-
   // --- Project event/stream endpoints ---
   // The orchestrator/task event feed moved out of tmux-ide (now in sfora.ai),
   // so these surfaces only carry the live pane/project snapshot.
 
-  app.get("/api/project/:name/events", (c) => {
+  app.get("/api/project/:name/events", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     return c.json({ events: [] });
   });
 
-  app.get("/api/project/:name/stream", (c) => {
+  app.get("/api/project/:name/stream", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
     const device = deviceOf(c);
@@ -1619,7 +1492,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         writeChanges(session);
         while (!closed) {
           await stream.sleep(250);
-          const current = lookupSession(name);
+          const current = await lookupSession(name);
           if (current === "not-found") break;
           // tmux could not be asked: the session may still run; ask again (#753).
           if (current !== "unavailable") writeChanges(current);
@@ -1636,9 +1509,41 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     });
   });
 
+  const paneInput = options.paneInput ?? createDaemonPaneInput();
+  /** The answer, or why tmux gave none. */
+  const ifKnown = <T>(asked: Promise<T>): Promise<T | TmuxError> =>
+    asked.catch((error: unknown) => {
+      if (error instanceof TmuxError) return error;
+      throw error;
+    });
+  /** Types into a pane once, or gives the answer that says what did and didn't arrive. */
+  const typeInto = async (c: Context, since: number, input: Omit<PaneInput, "caller">) => {
+    const sent = await ifKnown(
+      paneInput.send({ ...input, caller: { signal: c.req.raw.signal, since } }),
+    );
+    if (sent instanceof TmuxError) return tmuxGaveNoAnswer(c, sent);
+    switch (sent.result) {
+      case "sent":
+        return sent;
+      case "no-pane":
+        return c.json({ error: "Pane not found" }, 404);
+      case "no-input":
+        return c.json({ error: sent.message }, 409);
+      case "caller-left":
+        return c.json({ error: "Nothing was sent: the caller left before its turn" }, 408);
+      case "nothing-sent":
+        return c.json({ error: sent.error.message }, 500);
+      case "unknown":
+        return c.json({ error: sent.error.message, code: "outcome-unknown" }, 409);
+      case "without-enter":
+        return c.json({ error: sent.error.message, code: "sent-without-enter" }, 409);
+    }
+  };
+
   app.post("/api/project/:name/inject", async (c) => {
+    const since = performance.now();
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
     let body: unknown;
@@ -1666,7 +1571,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "sendEnter must be a boolean" }, 400);
     }
 
-    const panes = listSessionPanes(name);
+    const panes = await ifKnown(paneInput.panes(name));
+    if (panes instanceof TmuxError) return tmuxGaveNoAnswer(c, panes);
     const pane = paneId
       ? panes.find((candidate) => candidate.id === paneId)
       : panes.find((p) => p.active);
@@ -1674,23 +1580,28 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "Pane not found" }, 404);
     }
 
-    const noInput = paneNoInputMessage(pane.id);
-    if (noInput) return c.json({ error: noInput }, 409);
-    sendLiteralToPane(name, pane.id, text);
-    if (sendEnter) sendEnterToPane(name, pane.id);
+    const sent = await typeInto(c, since, {
+      session: name,
+      paneId: pane.id,
+      text,
+      enter: !!sendEnter,
+    });
+    if (sent instanceof Response) return sent;
 
     return c.json({ ok: true });
   });
 
   // Send message to a pane by name/title/role/ID
   app.post("/api/project/:name/send", zValidator("json", sendCommandSchema), async (c) => {
+    const since = performance.now();
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
     const { target, message, noEnter } = c.req.valid("json");
 
-    const panes = listSessionPanes(name);
+    const panes = await ifKnown(paneInput.panes(name));
+    if (panes instanceof TmuxError) return tmuxGaveNoAnswer(c, panes);
     const pane = resolvePane(panes, target);
     if (!pane) {
       const available = panes.map((p) => ({
@@ -1702,18 +1613,14 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "Pane not found", target, available }, 404);
     }
 
-    const noInput = paneNoInputMessage(pane.id);
-    if (noInput) return c.json({ error: noInput }, 409);
-    const busyStatus = getPaneBusyStatus(name, pane.id);
-
-    // Collapse multiline for agent panes
-    const prepared = busyStatus === "agent" ? message.replace(/\n+/g, " ").trim() : message;
-
-    if (noEnter) {
-      sendText(name, pane.id, prepared);
-    } else {
-      sendCommand(name, pane.id, prepared);
-    }
+    const sent = await typeInto(c, since, {
+      session: name,
+      paneId: pane.id,
+      text: message,
+      enter: !noEnter,
+      message: true,
+    });
+    if (sent instanceof Response) return sent;
 
     return c.json({
       ok: true,
@@ -1724,7 +1631,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         title: pane.title,
         role: pane.role,
       },
-      busyStatus,
+      busyStatus: sent.busyStatus,
     });
   });
 
@@ -1732,7 +1639,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   // the v2 Config editor to hydrate the form.
   app.get("/api/project/:name/config", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     try {
       const resolved = await resolveConfig(session.dir);
@@ -1759,7 +1666,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   // config so the client can re-hydrate without a follow-up GET.
   app.post("/api/project/:name/config", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     let body: unknown;
     try {
@@ -1800,11 +1707,28 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   const startStatus = (error: unknown) =>
     error instanceof IdeError && error.code === "PROJECT_STARTING" ? 409 : 500;
 
+  /** Not "not running": then nobody knows whether the session runs. */
+  const tmuxGaveNoAnswer = (c: Context, { message }: TmuxError) =>
+    c.json({ error: "tmux gave no answer", code: "tmux-unavailable", detail: message }, 503);
+
+  /** The session to start again, or the answer that says why it can't be. */
+  const sessionToStart = async (
+    c: Context,
+    name: string,
+  ): Promise<DiscoveredSession | Response> => {
+    const refusal = () =>
+      projectIsStarting(name) ? c.json({ error: alreadyStarting(name) }, 409) : null;
+    const before = refusal();
+    if (before) return before;
+    const session = await beforeProjectStart(lookupSession(name));
+    // Another start can have begun meanwhile, and a restart ends the session first.
+    return refusal() ?? (typeof session === "string" ? sessionMissing(c, session) : session);
+  };
+
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
-    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
-    const session = lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
+    const session = await sessionToStart(c, name);
+    if (session instanceof Response) return session;
     try {
       await runProjectCommand(session.dir, "restart");
       return c.json({ ok: true, session: name, status: "restarted" });
@@ -1816,13 +1740,13 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   app.post("/api/project/:name/launch", async (c) => {
     const name = c.req.param("name");
-    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
-    const session = lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
+    const session = await sessionToStart(c, name);
+    if (session instanceof Response) return session;
 
-    // Check if already running
-    const state = getSessionState(name);
-    if (state.running) {
+    // Also finds what a start that was cut off left behind, so there is never a second one.
+    const { running, error } = await beforeProjectStart(daemonSessionPresence(name));
+    if (running === null) return tmuxGaveNoAnswer(c, error);
+    if (running) {
       return c.json({ ok: true, session: name, status: "already_running" });
     }
 
@@ -1839,22 +1763,23 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   app.post("/api/project/:name/stop", async (c) => {
     const name = c.req.param("name");
     const prevented = await stopProjectStart(name);
-    if (prevented && !getSessionState(name).running)
-      return c.json({ ok: true, session: name, status: "stopped" });
-    const session = lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
-
-    const state = getSessionState(name);
-    if (!state.running) {
-      return c.json({ ok: true, session: name, status: "not_running" });
+    if (!prevented) {
+      const session = await lookupSession(name);
+      if (typeof session === "string") return sessionMissing(c, session);
     }
-
-    stopSessionMonitor(name);
-    const result = killSession(name);
-    if (result.stopped) {
-      return c.json({ ok: true, session: name, status: "stopped" });
+    const end = await endDaemonSession(name);
+    switch (end.result) {
+      case "ended":
+        return c.json({ ok: true, session: name, status: "stopped" });
+      case "not-running":
+        return c.json({ ok: true, session: name, status: prevented ? "stopped" : "not_running" });
+      case "not-asked":
+        return tmuxGaveNoAnswer(c, end.error);
+      case "unknown": {
+        const error = stopUnknown(name, end.error);
+        return c.json({ error, code: "outcome-unknown", detail: end.error.message }, 409);
+      }
     }
-    return c.json({ error: "Stop failed", reason: result.reason }, 500);
   });
 
   // SSE endpoint — cursor-based event streaming with orchestrator state
@@ -1863,13 +1788,13 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     return streamSSE(c, async (stream) => {
       let prevOverviews: SessionOverview[] = [];
 
-      const poll = () => {
-        const sessions = readSessions();
+      const poll = async () => {
+        const sessions = await readSessions();
         // tmux could not be asked: the sessions may well still run. Diffing an
         // empty list would announce every one as removed, then added (#753).
         // Keep the last answer and wait for the next poll.
         if (sessions === null) return;
-        const overviews = buildOverviews(sessions, device);
+        const overviews = buildOverviews(shownSessions(sessions), device);
 
         const prevNames = new Set(prevOverviews.map((s) => s.name));
         const currNames = new Set(overviews.map((s) => s.name));
@@ -1892,10 +1817,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         prevOverviews = overviews;
       };
 
-      poll();
-      while (true) {
+      await poll();
+      while (!stream.aborted) {
         await stream.sleep(2000);
-        poll();
+        await poll();
       }
     });
   });

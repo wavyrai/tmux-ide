@@ -1,3 +1,4 @@
+import type { ApplicationCatalogPhase } from "./application-home-catalog.ts";
 import {
   ApplicationMachineSidebar,
   type ApplicationMachineSidebarModel,
@@ -45,7 +46,7 @@ export interface ApplicationCatalogShellProps {
   readonly connectionFeedback?: Accessor<ApplicationConnectionFeedback | null>;
   readonly onCancelOpen?: () => void;
   readonly onCopyConnectionDetails?: () => void;
-  readonly catalogPhase?: Accessor<"loading" | "live" | "unavailable">;
+  readonly catalogPhase?: Accessor<ApplicationCatalogPhase>;
   readonly catalogNote?: Accessor<string | null>;
   readonly paletteOpen: Accessor<boolean>;
   readonly paletteSelection?: Accessor<number>;
@@ -90,7 +91,7 @@ const CATALOG_VIEWS: readonly ShellChromeView[] = [
 ] as const;
 
 function CatalogTerminalSurface(props: {
-  readonly phase: "loading" | "live" | "unavailable";
+  readonly phase: ApplicationCatalogPhase;
   readonly sessionCount: number;
   readonly machineColor?: string;
   readonly machineLabel?: string | null;
@@ -109,6 +110,7 @@ function CatalogTerminalSurface(props: {
     if (props.connection?.failed) return "Terminal connection needs attention";
     if (props.phase === "loading") return "Finding tmux sessions…";
     if (props.phase === "unavailable") return "Reconnecting to tmux-ide…";
+    if (props.phase === "unknown") return "tmux-ide needs an update";
     if (props.sessionCount === 0) return "No tmux sessions are running";
     return `${props.sessionCount} tmux ${props.sessionCount === 1 ? "session" : "sessions"} available`;
   };
@@ -201,7 +203,7 @@ function CatalogTerminalSurface(props: {
 function CatalogStatusStrip(props: {
   readonly width: number;
   readonly surface: ApplicationCatalogSurface;
-  readonly phase: "loading" | "live" | "unavailable";
+  readonly phase: ApplicationCatalogPhase;
   readonly sessionCount: number;
   readonly note: string | null;
   readonly theme: SemanticThemeSnapshot;
@@ -213,6 +215,7 @@ function CatalogStatusStrip(props: {
     if (props.note && !props.note.startsWith("Discovering live tmux sessions")) return props.note;
     if (props.phase === "loading") return "Finding tmux sessions";
     if (props.phase === "unavailable") return "Reconnecting to daemon";
+    if (props.phase === "unknown") return "tmux-ide needs an update";
     return props.sessionCount === 0
       ? "No sessions running"
       : `${props.sessionCount} ${props.sessionCount === 1 ? "session" : "sessions"} live`;
@@ -230,7 +233,7 @@ function CatalogStatusStrip(props: {
         <StatusBarSegment
           theme={props.theme}
           label={message()}
-          tone={props.phase === "unavailable" ? "blocked" : undefined}
+          tone={props.phase === "unavailable" || props.phase === "unknown" ? "blocked" : undefined}
         />
       </StatusBarGroup>
       <StatusBarGroup width={actionWidth()} align="end">
@@ -275,17 +278,19 @@ export function ApplicationCatalogShell(props: ApplicationCatalogShellProps): JS
   // once a workspace needs every column, but is cryptic before one exists.
   const catalogChromeVariant = () =>
     chrome().variant === "compact" ? ("standard" as const) : chrome().variant;
-  const phase = (): "loading" | "live" | "unavailable" =>
+  const phase = (): ApplicationCatalogPhase =>
     props.catalogPhase?.() ?? (sessions().length > 0 ? "live" : "loading");
   const note = () => props.bootstrapNote() ?? props.catalogNote?.() ?? null;
   const homeStatus = () => {
     if (phase() === "loading") return "finding sessions";
     if (phase() === "unavailable") return "reconnecting";
+    if (phase() === "unknown") return "needs an update";
     return sessions().length === 0 ? "ready" : `${sessions().length} available`;
   };
   const topStatus = () => {
     if (phase() === "loading") return " ○ finding sessions ";
     if (phase() === "unavailable") return " ! reconnecting ";
+    if (phase() === "unknown") return " ! needs an update ";
     return sessions().length === 0 ? " ○ no sessions " : ` ● ${sessions().length} live `;
   };
   const showCatalogSidebar = () =>
@@ -366,7 +371,7 @@ export function ApplicationCatalogShell(props: ApplicationCatalogShellProps): JS
           {
             id: "catalog-status",
             label: topStatus(),
-            attention: phase() === "unavailable",
+            attention: phase() === "unavailable" || phase() === "unknown",
             context: phase() === "loading",
           },
         ]}

@@ -1,7 +1,7 @@
 import { assertQualifiedDevelopmentLaunch } from "../../lib/runtime-namespace.ts";
+import { attachSession, createDetachedSession } from "../../lib/tmux-session-start.ts";
 // Installed CLI fallbacks are not an isolated development launch.
 assertQualifiedDevelopmentLaunch();
-import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
 /**
  * The team TUI — a cockpit over every tmux session.
  *
@@ -20,14 +20,15 @@ import { RGBA, TextAttributes, type MouseEvent } from "@opentui/core";
 import { createSignal, createEffect, onMount, onCleanup, For, Show } from "solid-js";
 import {
   capturePane,
-  createDetachedSession,
   hasSession,
   killSession,
   runTmux,
   setSessionEnvironment,
   splitPane,
+  TmuxError,
 } from "@tmux-ide/tmux-bridge";
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { whyFailed } from "../../lib/why-failed.ts";
 import { createTheme } from "../../widgets/lib/theme.ts";
 import { getAppConfig } from "../../lib/app-config.ts";
 import { adoptSession } from "../chrome/statusline.ts";
@@ -195,7 +196,7 @@ render(() => {
   // terminal to a full-screen child and take it back afterwards.
   const renderer = useRenderer();
 
-  const [projects, setProjects] = createSignal<TeamProject[]>(listTeamProjects(tracker));
+  const [projects, setProjects] = createSignal<TeamProject[]>([]);
   // The two shell cursors: the active PROJECT (index into the visible project
   // list — filtered while filtering, else all) and the active SESSION (index
   // into the active project's sessions, default 0).
@@ -268,8 +269,20 @@ render(() => {
     setActiveWindow(next.wi);
   }
 
+  /** What the last look said when tmux gave no list. */
+  let silence = "";
   function refresh(viewed?: string) {
-    const next = listTeamProjects(tracker, viewed ? { viewed } : {});
+    let next: TeamProject[];
+    try {
+      next = listTeamProjects(tracker, viewed ? { viewed } : {});
+    } catch (e) {
+      // The sessions can still be there: keep the last list, and say why.
+      silence = (e as Error).message.split("\n", 1)[0]!;
+      setMessage(silence);
+      return;
+    }
+    if (silence && message() === silence) setMessage("");
+    silence = "";
     setProjects(next);
     // Clamp both cursors against the freshly-loaded lists so neither dangles.
     const vis = filterMode()
@@ -286,6 +299,7 @@ render(() => {
   }
 
   onMount(() => {
+    refresh();
     const timer = setInterval(refresh, 2000);
     onCleanup(() => clearInterval(timer));
   });
@@ -324,8 +338,11 @@ render(() => {
       const raw = capturePane(target, { lines: budget });
       setPreview(previewLines(raw, budget, width));
       setPreviewTitle(target);
-    } catch {
-      setPreview([]);
+    } catch (e) {
+      // Only a session that is gone is none; else it can still run.
+      const gone = e instanceof TmuxError && e.code === "SESSION_NOT_FOUND";
+      setPreview(gone ? [] : previewLines(`can't read this pane: ${whyFailed(e)}`, budget, width));
+      setPreviewTitle(gone ? "" : target);
     }
   }
 
@@ -358,17 +375,14 @@ render(() => {
 
   /**
    * Attach the terminal to a session by name; returns to the cockpit after the
-   * user detaches (prefix+d) rather than exiting. A missing session or a normal
-   * detach both just return from `execFileSync`, so both land back here.
+   * user detaches (prefix+d) rather than exiting. A failure is told there.
    */
   function attachSessionName(name: string) {
     withSuspendedTerminal(() => {
       try {
-        execFileSync("tmux", runtimeTmuxArgs(["attach", "-t", exactTarget(runTmux, name)]), {
-          stdio: "inherit",
-        });
-      } catch {
-        // detached or session gone — fall through
+        attachSession(name);
+      } catch (e) {
+        setMessage(whyFailed(e));
       }
     });
     // Back in the cockpit: acknowledge the session we just viewed (clears any
@@ -423,7 +437,7 @@ render(() => {
           panelPopupCli(widget),
         ]);
       } catch (e) {
-        setMessage(String((e as { message?: string })?.message ?? e));
+        setMessage(whyFailed(e));
       }
       return;
     }
@@ -451,7 +465,7 @@ render(() => {
       args.push("-t", exactTarget(runTmux, sessionName));
       runTmux(args);
     } catch (e) {
-      setMessage(String((e as { message?: string })?.message ?? e));
+      setMessage(whyFailed(e));
       return;
     }
     process.exit(0);
@@ -477,7 +491,7 @@ render(() => {
       import("../../launch.ts")
         .then(({ launch }) => launch(dir, { attach: false }))
         .then(() => pickerSwitch(project.name))
-        .catch((e) => setMessage(String((e as { message?: string })?.message ?? e)));
+        .catch((e) => setMessage(whyFailed(e)));
       return;
     }
     try {
@@ -488,7 +502,7 @@ render(() => {
       } catch {}
       bestEffortAdopt(project.name);
     } catch (e) {
-      setMessage(String((e as { message?: string })?.message ?? e));
+      setMessage(whyFailed(e));
       return;
     }
     pickerSwitch(project.name);
@@ -550,7 +564,7 @@ render(() => {
       bestEffortAdopt(project.name);
       setMessage(`launched ${project.name}`);
     } catch (e) {
-      setMessage(String((e as { message?: string })?.message ?? e));
+      setMessage(whyFailed(e));
     }
     refresh();
   }
@@ -653,6 +667,20 @@ render(() => {
     launchProject(proj);
   }
 
+  /** End these sessions, up to the first one that can't be ended, and say why. */
+  function endSessions(names: readonly string[]) {
+    for (const name of names) {
+      try {
+        const { reason } = killSession(name);
+        if (reason !== "TMUX_UNAVAILABLE") continue;
+        setMessage(`${name} was not ended: tmux can't be reached`);
+      } catch (e) {
+        setMessage(`${name} was not ended: ${whyFailed(e)}`);
+      }
+      return;
+    }
+  }
+
   /** Gate a kill behind a y/n confirm: the active session, or a running project's sessions. */
   function requestKill() {
     const proj = activeProj();
@@ -663,7 +691,7 @@ render(() => {
       setConfirm({
         message: `kill ${sess.name}? (y/n)`,
         onYes: () => {
-          killSession(sess.name);
+          endSessions([sess.name]);
           refresh();
         },
       });
@@ -675,7 +703,7 @@ render(() => {
       setConfirm({
         message: `kill ${proj.name}? (y/n)`,
         onYes: () => {
-          for (const s of proj.sessions) killSession(s.name);
+          endSessions(proj.sessions.map((s) => s.name));
           refresh();
         },
       });
@@ -690,7 +718,7 @@ render(() => {
       unregisterProject(proj.name);
       setMessage(`unregistered ${proj.name}`);
     } catch (e) {
-      setMessage(String((e as { message?: string })?.message ?? e));
+      setMessage(whyFailed(e));
     }
     refresh();
   }
@@ -708,7 +736,11 @@ render(() => {
     const dir = (proj ? proj.dir : null) ?? invokeCwd;
     setNewSessionDir(dir);
     setMessage("");
-    setPrompt({ kind: "newSession", value: suggestSessionName(base, hasSession) });
+    try {
+      setPrompt({ kind: "newSession", value: suggestSessionName(base, hasSession) });
+    } catch (e) {
+      setMessage(whyFailed(e));
+    }
   }
 
   /** Open the rename prompt when the active session resolves to a live session. */
@@ -729,7 +761,7 @@ render(() => {
       splitPane(target, "horizontal", dir, 50);
       setMessage(`split ${target}`);
     } catch (e) {
-      setMessage(String((e as { message?: string })?.message ?? e));
+      setMessage(whyFailed(e));
     }
     refresh();
   }
@@ -746,7 +778,7 @@ render(() => {
           setMessage("registered");
           refresh();
         })
-        .catch((e) => setMessage(String((e as { message?: string })?.message ?? e)));
+        .catch((e) => setMessage(whyFailed(e)));
       return;
     }
     if (p.kind === "newSession") {
@@ -764,7 +796,7 @@ render(() => {
         bestEffortAdopt(name);
         setMessage(`created ${name}`);
       } catch (e) {
-        setMessage(String((e as { message?: string })?.message ?? e));
+        setMessage(whyFailed(e));
       }
       setPrompt(null);
       refresh();
@@ -781,7 +813,7 @@ render(() => {
       runTmux(["rename-session", "-t", exactTarget(runTmux, oldName), newName]);
       setMessage(`renamed ${oldName} → ${newName}`);
     } catch (e) {
-      setMessage(String((e as { message?: string })?.message ?? e));
+      setMessage(whyFailed(e));
     }
     setPrompt(null);
     refresh();

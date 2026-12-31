@@ -74,12 +74,13 @@ fn against<T>(replies: Vec<(&str, String)>, act: impl FnOnce(&ServerClient) -> T
             }
             let mut sent = vec![0; length];
             socket.read_exact(&mut sent).unwrap();
+            let sent = String::from_utf8(sent).unwrap();
             if asked.starts_with("STOP") {
                 return posted;
             }
             if asked.starts_with("POST") {
                 posted.push_str(&asked);
-                posted.push_str(&String::from_utf8(sent).unwrap());
+                posted.push_str(&sent);
                 posted.push('\n');
             }
             let reply = if asked.contains("/identity") {
@@ -90,6 +91,10 @@ fn against<T>(replies: Vec<(&str, String)>, act: impl FnOnce(&ServerClient) -> T
                 let at = replies.iter().position(|(path, _)| asked.contains(path));
                 replies.remove(at.unwrap()).1
             };
+            // The app makes the id of a rename itself, and the answer has it.
+            let body = serde_json::from_str::<serde_json::Value>(&sent).unwrap_or_default();
+            let its = body["operationId"].as_str().unwrap_or(ASKED);
+            let reply = reply.replace(ASKED, its);
             socket.get_mut().write_all(reply.as_bytes()).unwrap();
         }
         posted
@@ -228,16 +233,21 @@ fn a_session_that_was_there_already_can_still_be_opened() {
     let live = format!("live-session.{:020x}", 1);
     assert_eq!(created.live_session_id, Some(live));
 }
+/// In a reply: the operation id of the request. As long as a real one.
+const ASKED: &str = "the-operation-id-of-the-request-here";
 fn renamed() -> String {
-    response(&serde_json::json!({
-        "operationId": uuid::Uuid::new_v4().to_string(),
+    response(&renamed_answer())
+}
+fn renamed_answer() -> serde_json::Value {
+    serde_json::json!({
+        "operationId": ASKED,
         "daemonInstanceId": server_scope().generation,
         "workspaceName": "work-2",
         "verb": "workspace.rename",
         "outcome": "applied",
         "scope": "session",
         "name": "my build",
-    }))
+    })
 }
 /// A session that nobody opened yet has no workspace: opening gives one.
 fn opened() -> String {
@@ -269,6 +279,37 @@ fn a_rename_goes_to_the_session_by_its_workspace() {
             "name": "my build",
         })
     );
+}
+/// The daemon did something then, but nobody here knows what: not done, not
+/// failed, and not sent again.
+#[test]
+fn a_rename_with_another_answer_is_uncertain() {
+    for (field, other) in [
+        ("operationId", "12d14eac-0000-4000-8000-000000000009"),
+        ("daemonInstanceId", "12d14eac-0000-4000-8000-000000000009"),
+        ("workspaceName", "work-3"),
+        ("verb", "workspace.zoom"),
+        ("name", "other"),
+        ("outcome", "from_the_future"),
+        ("outcome", "refused"),
+        ("outcome", ""),
+    ] {
+        let mut answer = renamed_answer();
+        answer[field] = other.into();
+        let mut without = renamed_answer();
+        without.as_object_mut().unwrap().remove(field).unwrap();
+        for answer in [answer, without] {
+            let replies = vec![("/open ", opened()), ("/mutations", response(&answer))];
+            let (done, requests) = against(replies, |c| c.rename_session(LIVE, "my build"));
+            let sent = body(&requests)["operationId"].clone();
+            assert!(
+                matches!(&done, Err(Error::ActionUncertain { operation_id, .. })
+                    if sent == operation_id.to_string()),
+                "{answer}: {done:?}"
+            );
+            assert_eq!(requests.matches("/mutations ").count(), 1);
+        }
+    }
 }
 /// The window's own stream has just closed and the daemon still counts it.
 #[test]
@@ -400,5 +441,113 @@ fn a_name_that_a_daemon_cannot_open_is_not_sent() {
     for name in [";", "a.b"] {
         assert!(session_name_fault(name).is_some());
         assert_eq!(session_cannot_open(name), None);
+    }
+}
+/// #1197: the offer from the example the daemon's own tests read too.
+#[test]
+fn a_later_daemon_offers_the_rename_as_today() {
+    let offers = ("capabilities", "every offer");
+    crate::from_the_future::check_reader(offers, "sessionRename", |answer| {
+        let replies = vec![("/capabilities?sessionRename=1", response(answer))];
+        let (offered, _) = against(replies, ServerClient::renames_while_open);
+        offered.unwrap().then_some(())
+    });
+}
+/// #1256: only this answer says that the folder is why, and that there is no
+/// session. The same status with anything else, and every other status, leave
+/// open whether one was made.
+#[test]
+fn only_one_answer_says_that_the_folder_cannot_be_used() {
+    use crate::from_the_future::{check_reader, message};
+    let plan = plan(Some("/srv/gone"));
+    let answer = |status: &str, body: &str| {
+        let length = body.len();
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+        );
+        let replies = vec![("/sessions/create", reply)];
+        let (done, _) = against(replies, |client| client.create_session(&plan));
+        match done {
+            Err(Error::ActionUncertain {
+                operation_id,
+                source,
+            }) => {
+                assert_eq!(operation_id, plan.operation_id);
+                *source
+            }
+            done => panic!("{done:?}"),
+        }
+    };
+    check_reader(("actions", "folder refused"), "rust", |refusal| {
+        let said = answer("422 Unprocessable", &refusal.to_string());
+        matches!(said, Error::FolderUnavailable).then_some(())
+    });
+    let refusal = message("actions", "folder refused").to_string();
+    for (status, body) in [
+        ("422 Unprocessable", "{}"),
+        ("422 Unprocessable", ""),
+        ("400 Bad Request", &*refusal),
+        ("500 Internal", &*refusal),
+        ("503 Unavailable", &*refusal),
+    ] {
+        let said = answer(status, body);
+        let number: u16 = status[..3].parse().unwrap();
+        assert!(
+            matches!(said, Error::RequestStatus(status) if status == number),
+            "{status} {body}: {said:?}"
+        );
+    }
+}
+/// #1197: what the app asks for a new session and for a rename, and how it
+/// reads the answer to a rename, from the examples of the daemon's own tests.
+/// A new session's answer is in `create_session_tests.rs`.
+#[test]
+fn the_app_and_a_later_daemon_agree_on_a_new_and_a_renamed_session() {
+    use crate::from_the_future::{check_reader, message, with_ids, with_values};
+    // The app makes its own operation id for a rename.
+    let example = |name: &str, operation: &str| {
+        let message = message("actions", name);
+        let its = message["operationId"].as_str().unwrap().to_owned();
+        let generation = message["expectedDaemonInstanceId"].as_str().unwrap();
+        let ours = server_scope().generation;
+        with_ids(&message, &[(generation, &ours), (&its, operation)])
+    };
+    let operation_id = uuid::Uuid::new_v4();
+    let plan = SessionPlan {
+        operation_id,
+        name: "One".into(),
+        cwd: Some("/usr".into()),
+    };
+    let created = vec![("/sessions/create", refused("400 Bad Request"))];
+    let (_, requests) = against(created, |client| client.create_session(&plan));
+    assert_eq!(
+        body(&requests),
+        example("session asked for", &operation_id.to_string())
+    );
+
+    let rename = |answer: &serde_json::Value| {
+        let mut open = message("actions", "session opened");
+        open["server"]["generation"] = server_scope().generation.into();
+        let today = message("actions", "session renamed");
+        let its = |field: &str| today[field].as_str().unwrap().to_owned();
+        let generation = server_scope().generation;
+        let ids = [
+            (&*its("operationId"), ASKED),
+            (&*its("daemonInstanceId"), &*generation),
+        ];
+        let replies = vec![
+            ("/open ", response(&open)),
+            ("/mutations", response(&with_ids(answer, &ids))),
+        ];
+        let (done, requests) = against(replies, |c| c.rename_session(LIVE, "my build"));
+        let sent = body(&requests);
+        let operation = sent["operationId"].as_str().unwrap();
+        assert_eq!(sent, example("rename asked for", operation));
+        done.ok()
+    };
+    let renamed = ("actions", "session renamed");
+    check_reader(renamed, "rust", rename);
+    for answer in with_values(renamed, "/outcome") {
+        assert!(rename(&answer).is_some(), "{answer}");
     }
 }

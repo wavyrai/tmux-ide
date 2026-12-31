@@ -949,6 +949,24 @@ describe("semantic pane-stream runtime client", () => {
     ).resolves.toBeDefined();
   });
 
+  it("gives a general reason for a refusal it does not know, and logs the code (#1245)", async () => {
+    const onConnectionDiagnostic = mock();
+    const error = { code: "from_the_future", reason: "private text", retryable: true };
+    await expect(
+      openPaneStreamRuntimeClient(
+        options(new FakeSocket(), {
+          onConnectionDiagnostic,
+          fetch: (async () => Response.json({ status: "error", error })) as unknown as typeof fetch,
+        }),
+      ),
+    ).rejects.toThrow("for a reason this version does not know");
+    expect(onConnectionDiagnostic).toHaveBeenCalledWith("issue-response", {
+      requestId: REQUEST,
+      status: "error",
+      code: "from_the_future",
+    });
+  });
+
   it("names malformed, duplicate, and unavailable calibration replies exactly once", async () => {
     const cases = [
       {

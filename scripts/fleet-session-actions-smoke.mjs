@@ -5,13 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { privateTmuxSocket } from "./lib/private-tmux-socket.mjs";
 import assert from "node:assert/strict";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const directory = mkdtempSync(join(tmpdir(), "fleet-actions-smoke-"));
 const state = join(directory, "state");
 mkdirSync(state);
-const socket = `fleet-actions-${process.pid}-${Date.now()}`;
+const socket = privateTmuxSocket(join(directory, "t.sock"));
 const tmux = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
 const env = {
   ...process.env,
@@ -19,12 +20,12 @@ const env = {
   TMUX_IDE_HOME: directory,
   TMUX_IDE_DAEMON_INFO_DIR: state,
   TMUX_IDE_REGISTRY_DIR: state,
-  TMUX_IDE_TMUX_SOCKET_NAME: socket,
+  TMUX_IDE_TMUX_SOCKET_PATH: socket,
   TMUX_IDE_TMUX_BIN: tmux,
 };
-delete env.TMUX_IDE_TMUX_SOCKET_PATH;
+delete env.TMUX_IDE_TMUX_SOCKET_NAME;
 const runTmux = (...args) =>
-  execFileSync(tmux, ["-L", socket, ...args], {
+  execFileSync(tmux, ["-S", socket, ...args], {
     env,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],

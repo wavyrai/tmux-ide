@@ -7,7 +7,6 @@ import {
   hasSession,
   killSession,
   listPanes,
-  createDetachedSession,
   splitPane,
   sendLiteral,
   getSessionVariable,
@@ -19,13 +18,15 @@ import {
   selectPane,
   getPaneCurrentCommand,
   setSessionEnvironment,
-  attachSession,
   runSessionCommand,
   runTmux,
   runTmuxJoined,
   configureTmuxClientResolver,
   runTmuxBinary,
   runTmuxBinaryAsync,
+  sessionPresence,
+  stopAfterTmuxLimit,
+  withTmuxLimit,
 } from "./index.ts";
 
 let mockExec;
@@ -176,45 +177,6 @@ describe("listPanes", () => {
     // With pipe in title, index=0, title="A", width=NaN (from "B"), ...
     expect(panes[0].index).toBe(0);
     expect(panes[0].title).toBe("A");
-  });
-});
-
-// --- createDetachedSession ---
-
-describe("createDetachedSession", () => {
-  it("returns trimmed pane ID", () => {
-    mockExec.mockImplementation(() => "  %0\n");
-    const id = createDetachedSession("proj", "/workspace");
-    expect(id).toBe("%0");
-    expect(mockExec.mock.calls.map((call) => call[1])).toContainEqual([
-      "set-environment",
-      "-r",
-      "-t",
-      "=proj:",
-      "NO_COLOR",
-    ]);
-  });
-
-  it("uses default dimensions when not specified", () => {
-    mockExec.mockImplementation(() => "%0\n");
-    createDetachedSession("proj", "/workspace");
-    const args = mockExec.mock.calls[0][1];
-    expect(args.includes("200")).toBeTruthy(); // default cols
-    expect(args.includes("50")).toBeTruthy(); // default lines
-    expect(args.at(-1)).toBe(
-      "exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' \"${SHELL:-/bin/sh}\" -l",
-    );
-  });
-
-  it("passes custom dimensions", () => {
-    mockExec.mockImplementation(() => "%0\n");
-    createDetachedSession("proj", "/workspace", { cols: 300, lines: 80 });
-    const args = mockExec.mock.calls[0][1];
-    expect(args.includes("300")).toBeTruthy();
-    expect(args.includes("80")).toBeTruthy();
-    expect(args.at(-1)).toBe(
-      "exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' \"${SHELL:-/bin/sh}\" -l",
-    );
   });
 });
 
@@ -416,15 +378,6 @@ describe("setSessionEnvironment", () => {
     mockExec.mockImplementation(() => "");
     setSessionEnvironment("proj", "PORT", 3000);
     expect(mockExec.mock.calls[0][1]).toEqual(["set-environment", "-t", "=proj:", "PORT", "3000"]);
-  });
-});
-
-describe("attachSession", () => {
-  it("calls attach with correct args and stdio inherit", () => {
-    mockExec.mockImplementation(() => "");
-    attachSession("proj");
-    expect(mockExec.mock.calls[0][1]).toEqual(["attach", "-t", "=proj:"]);
-    expect(mockExec.mock.calls[0][2].stdio).toBe("inherit");
   });
 });
 
@@ -714,5 +667,95 @@ describe("runTmuxJoined", () => {
     });
     expect(() => runTmuxJoined([set("@a"), set("@b"), set("@c")])).toThrow("tmux command failed");
     expect(calls().slice(1)).toEqual([set("@a"), set("@b")]);
+  });
+});
+
+describe("withTmuxLimit", () => {
+  const late = () => Object.assign(new Error("spawnSync tmux ETIMEDOUT"), { code: "ETIMEDOUT" });
+  const code = async (work: () => unknown) => {
+    try {
+      await work();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+
+  it("gives each call the limit, and leaves none behind", async () => {
+    mockExec.mockImplementation(() => "x");
+    expect(withTmuxLimit(50, () => runTmux(["list-sessions"]))).toBe("x");
+    expect(await withTmuxLimit(50, async () => (await null, runTmux(["list-sessions"])))).toBe("x");
+    runTmux(["list-sessions"]);
+    const limits = mockExec.mock.calls.map(([, , options]) => options.timeout);
+    expect(limits).toEqual([50, 50, undefined]);
+  });
+
+  it("makes no call after the first that is too late, also when its failure is ignored", async () => {
+    mockExec.mockImplementation(() => {
+      throw late();
+    });
+    const ignoring = () => {
+      for (const command of ["kill-session", "list-sessions"])
+        try {
+          runTmux([command]);
+        } catch {
+          // The work goes on.
+        }
+    };
+    const said =
+      "tmux kill-session did not answer within 0.05 s. Nobody knows whether tmux still does it.";
+    for (const work of [ignoring, async () => (await null, ignoring())]) {
+      mockExec.mockClear();
+      const error = await code(() => withTmuxLimit(50, work));
+      expect(error).toMatchObject({ code: "TMUX_TIMEOUT", message: said });
+      expect(mockExec).toHaveBeenCalledTimes(1);
+    }
+    const reached: string[] = [];
+    await code(() =>
+      withTmuxLimit(50, () => {
+        ignoring();
+        stopAfterTmuxLimit();
+        reached.push("after");
+      }),
+    );
+    expect(reached).toEqual([]);
+    expect(() => stopAfterTmuxLimit()).not.toThrow();
+  });
+
+  it("only says that a question was late, and keeps what the work adds", async () => {
+    mockExec.mockImplementation(() => {
+      throw late();
+    });
+    const asked = await code(() => withTmuxLimit(50, () => runTmux(["-u", "list-panes"])));
+    expect(asked).toMatchObject({ message: "tmux list-panes did not answer within 0.05 s" });
+    const added = await code(() =>
+      withTmuxLimit(50, async () => {
+        try {
+          runTmux(["split-window"]);
+        } catch {
+          throw new TmuxError("with more", "TMUX_TIMEOUT");
+        }
+      }),
+    );
+    expect(added).toMatchObject({ message: "with more" });
+  });
+
+  it("leaves other failures as they are", async () => {
+    mockExec.mockImplementation(() => {
+      throw makeExecError("can't find session: x");
+    });
+    const error = await code(() => withTmuxLimit(50, () => runTmux(["kill-session"])));
+    expect(error).toMatchObject({ code: "SESSION_NOT_FOUND" });
+  });
+});
+
+describe("sessionPresence", () => {
+  it("says yes or no only when tmux gave an answer, and only for that exact name", () => {
+    const list = { answer: "output", output: "web\nweb-2\n" } as const;
+    expect(sessionPresence("web", list)).toEqual({ running: true });
+    expect(sessionPresence("we", list)).toEqual({ running: false });
+    expect(sessionPresence("web", { answer: "no-server" })).toEqual({ running: false });
+    const error = new TmuxError("no answer", "TMUX_TIMEOUT");
+    expect(sessionPresence("web", { answer: "unknown", error })).toEqual({ running: null, error });
   });
 });

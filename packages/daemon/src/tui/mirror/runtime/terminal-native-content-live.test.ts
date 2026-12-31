@@ -1,9 +1,10 @@
 import { projectTerminalTextRow } from "../semantic-pane-render-source.ts";
 import { retainNativeTerminalBacking } from "../terminal-viewport.ts";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { CanonicalTerminalReplicaUpdate, TerminalReplicaSnapshot } from "@tmux-ide/contracts";
 import { createTerminalFastLane } from "@tmux-ide/daemon-client/terminal-fast-lane";
@@ -11,7 +12,10 @@ import { tmuxAtLeast } from "../../../../test-support/live-tmux.ts";
 import { TerminalFastLaneRendererAdapter } from "./terminal-fast-lane-renderer-adapter.ts";
 import { applyTerminalReplicaPatch } from "@tmux-ide/core";
 import { createTerminalScrollback } from "../workspace/terminal-scrollback.ts";
-import { reflowNativeRows, type NativeReflowRow } from "../terminal-native-reflow.ts";
+import {
+  reflowNativeRows,
+  type NativeReflowRow,
+} from "../../../terminal/mirror/native-grid-reflow.ts";
 import {
   clampTerminalViewportOrigin,
   terminalLiveViewportOrigin,
@@ -47,6 +51,18 @@ const tmux = (...args: string[]) =>
     encoding: "utf8",
     env: { ...process.env, TMUX: "" },
   }).trimEnd();
+/**
+ * The same without blocking. The daemon code runs in this process: a check that
+ * blocks it on every poll keeps it from reading tmux's captures in time.
+ */
+const askTmux = async (...args: string[]) => {
+  const { stdout } = await promisify(execFile)("tmux", ["-L", socket, "-f", "/dev/null", ...args], {
+    encoding: "utf8",
+    env: { ...process.env, TMUX: "" },
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return stdout.trimEnd();
+};
 afterAll(() => {
   spawnSync("tmux", ["-L", socket, "kill-server"], { stdio: "ignore" });
   rmSync(directory, { recursive: true, force: true });
@@ -1521,9 +1537,10 @@ describe.skipIf(!available)("native history authority", () => {
           revision = update.revision;
           observe({ event: update.type, history: snapshot?.history.length, revision });
         });
-        await vi.waitFor(() => {
+        await vi.waitFor(async () => {
           expect(snapshot).not.toBeNull();
-          expect(text()).toBe(tmux("capture-pane", "-p", "-S", "-", "-t", target));
+          const native = await askTmux("capture-pane", "-p", "-S", "-", "-t", target);
+          expect(text()).toBe(native);
         });
         expect(
           Number(tmux("display-message", "-p", "-t", target, "#{history_size}")),
@@ -1534,12 +1551,12 @@ describe.skipIf(!available)("native history authority", () => {
         // the expected batch while the assertion races further redraws.
         else tmux("send-keys", "-t", target, "-l", "x");
         await vi.waitFor(
-          () => {
+          async () => {
             if (mode !== "clear") expect(text()).toContain(`DONE-${batch * 2}`);
-            expect(snapshot!.history.length).toBe(
-              Number(tmux("display-message", "-p", "-t", target, "#{history_size}")),
-            );
-            expect(text()).toBe(tmux("capture-pane", "-p", "-S", "-", "-t", target));
+            const size = await askTmux("display-message", "-p", "-t", target, "#{history_size}");
+            expect(snapshot!.history.length).toBe(Number(size));
+            const native = await askTmux("capture-pane", "-p", "-S", "-", "-t", target);
+            expect(text()).toBe(native);
           },
           { timeout: 2500 },
         );

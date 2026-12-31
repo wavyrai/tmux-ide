@@ -182,7 +182,8 @@ describe("config changes at the same moment", () => {
   /** As the command up to 2.9.35 did it: by the daemon, in the daemon's folder. */
   const action = async (title: string) => {
     const { status, text } = await post("/api/v2/action/config.addPane", { rowIndex: 0, title });
-    return status === 200 || `${status}: ${text}`;
+    // A refused action answers 200 too, with `ok: false`.
+    return (status === 200 && JSON.parse(text).ok === true) || `${status}: ${text}`;
   };
   const post = async (path: string, body: object) => {
     const { port, authToken } = daemonInfo();

@@ -31,6 +31,12 @@ export function exactName(name: SessionName): ExactTarget {
   return `=${name}:` as ExactTarget;
 }
 
+/** The target of the session with this id, which it keeps under any name. */
+export function exactId(id: string): ExactTarget {
+  if (!/^\$\d+$/u.test(id)) throw notFound(id);
+  return `${id}:` as ExactTarget;
+}
+
 const LIST_IDS = ["-u", "list-sessions", "-F", "#{session_id} #{session_name}"];
 
 function idTarget(listing: string, name: string): ExactTarget {

@@ -1,7 +1,7 @@
 import type { TestRendererOptions, TestRendererSetup } from "@opentui/core/testing";
 import { testRender, type JSX } from "@opentui/solid";
 import { expect } from "bun:test";
-import { terminalDisplayWidth } from "../panel-host.ts";
+import stringWidth from "string-width";
 import { openTuiTestRendererRegistry } from "../../../../test-support/opentui-renderer-preload.ts";
 
 const activeRenderers = openTuiTestRendererRegistry();
@@ -47,5 +47,5 @@ export function stableFrame(frame: string): string {
 export function expectFrameBounds(frame: string, width: number, height: number): void {
   const lines = frameLines(frame);
   expect(lines).toHaveLength(height);
-  for (const line of lines) expect(terminalDisplayWidth(line)).toBeLessThanOrEqual(width);
+  for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(width);
 }

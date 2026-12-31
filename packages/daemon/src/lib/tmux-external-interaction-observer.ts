@@ -69,6 +69,9 @@ export interface HookHealthcheckSchedule {
   readonly maxMs: number;
 }
 
+/** As long as one call to a tmux that doesn't answer can take. */
+const RETIRE_LIMIT_MS = 5_000;
+
 export const DEFAULT_HOOK_HEALTHCHECK_SCHEDULE: HookHealthcheckSchedule = Object.freeze({
   baseMs: 1_000,
   // A healthy idle server is checked 12 times an hour, not 120. Since daemons
@@ -485,10 +488,7 @@ export class TmuxExternalInteractionObserver {
     try {
       await this.install();
     } catch (error) {
-      await this.#serializeTmux(async () => {
-        await this.#removeOwnedHooks();
-        await this.#deleteRetention();
-      });
+      await this.#retire();
       if (!isTmuxServerUnavailable(error)) {
         this.#active = false;
         liveLocalObservers.delete(this.#bufferName);
@@ -501,10 +501,7 @@ export class TmuxExternalInteractionObserver {
       this.#setInstalled(false);
     }
     if (!this.#active || this.#abort.signal.aborted) {
-      await this.#serializeTmux(async () => {
-        await this.#removeOwnedHooks();
-        await this.#deleteRetention();
-      });
+      await this.#retire();
       liveLocalObservers.delete(this.#bufferName);
       throw new Error("tmux external interaction observer was disposed during startup");
     }
@@ -575,9 +572,19 @@ export class TmuxExternalInteractionObserver {
     this.#hookHealthcheck = null;
     await Promise.allSettled([starting, this.#loop]);
     this.#loop = null;
-    await this.#serializeTmux(async () => {
-      await this.#removeOwnedHooks();
-      await this.#deleteRetention();
+    await this.#retire();
+  }
+
+  /**
+   * Takes this observer's hooks and data out of tmux, within one limit for all
+   * of it: a tmux that doesn't answer must not hold up a stop once per call.
+   * The next daemon clears what then stays behind (see {@link #removeOwnedHooks}).
+   */
+  #retire(): Promise<void> {
+    return this.#serializeTmux(async () => {
+      const limit = AbortSignal.timeout(RETIRE_LIMIT_MS);
+      await this.#removeOwnedHooks(limit);
+      await this.#deleteRetention(limit);
     });
   }
 
@@ -1009,11 +1016,11 @@ export class TmuxExternalInteractionObserver {
     }
   }
 
-  async #deleteRetention(): Promise<void> {
+  async #deleteRetention(signal: AbortSignal): Promise<void> {
     const option = tmuxInteractionOption(this.#bufferName);
-    await this.#deleteOption(option);
-    await this.#deleteOption(`${option}-drain`);
-    await this.#deleteBuffer(this.#bufferName);
+    await this.#deleteOption(option, signal);
+    await this.#deleteOption(`${option}-drain`, signal);
+    await this.#deleteBuffer(this.#bufferName, signal);
   }
 
   async #deleteOwnedBuffers(

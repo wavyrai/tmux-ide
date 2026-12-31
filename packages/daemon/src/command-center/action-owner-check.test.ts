@@ -8,8 +8,6 @@ const BYPASS = "bypass-token";
 
 /** What the CLI and plugins call with the owner token and nothing else. */
 const WITHOUT_OPERATION_ID: readonly ActionName[] = [
-  "terminal.respawn",
-  "terminal.stop",
   "config.set",
   "config.addPane",
   "config.removePane",

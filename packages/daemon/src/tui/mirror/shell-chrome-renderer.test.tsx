@@ -3,7 +3,6 @@ import { MouseButtons, type TestRendererSetup } from "@opentui/core/testing";
 import { useKeyboard } from "@opentui/solid";
 import { createSignal, onCleanup } from "solid-js";
 import { describe, expect, it } from "bun:test";
-import { buildHostedPanelViews } from "./panel-host.ts";
 import {
   ContextStatusBar,
   ShellCompositeLeafChrome,
@@ -16,6 +15,7 @@ import {
   shellSidebarHint,
   shellSurfaceTabs,
   shellVisualPalette,
+  type ShellChromeView,
 } from "./shell-chrome.ts";
 import {
   createSemanticThemeSnapshot,
@@ -23,7 +23,6 @@ import {
   type ResolvedThemeMode,
   type ThemeModeSource,
 } from "./theme.ts";
-import { Surface, SelectableRow, InputShell } from "./recipe-components.tsx";
 import { colorToThemeBytes } from "./theme.ts";
 import {
   expectFrameBounds,
@@ -36,13 +35,13 @@ type TestSetup = TestRendererSetup;
 
 let setup: TestSetup | null = null;
 
-const views = buildHostedPanelViews([
-  { id: "home", title: "Home", panel: "home" },
-  { id: "terminal", title: "Terminal", panel: "terminals" },
-  { id: "files", title: "Files", panel: "files" },
-  { id: "diff", title: "Diff", panel: "diff" },
-  { id: "missions", title: "Missions", panel: "missions" },
-]);
+const views: readonly ShellChromeView[] = [
+  { id: "home", title: "Home", glyph: "⌂", shortcut: { key: "f1", label: "F1" } },
+  { id: "terminal", title: "Terminal", glyph: "❯", shortcut: { key: "f2", label: "F2" } },
+  { id: "files", title: "Files", glyph: "▤", shortcut: { key: "f3", label: "F3" } },
+  { id: "diff", title: "Diff", glyph: "±", shortcut: { key: "f4", label: "F4" } },
+  { id: "missions", title: "Missions", glyph: "◆", shortcut: { key: "f6", label: "F6" } },
+];
 
 function colorKey(color: Parameters<typeof colorToThemeBytes>[0]): string {
   return colorToThemeBytes(color).join(",");
@@ -166,36 +165,8 @@ function ShellChromeHarness(props: { width: number; height: number; mode?: Resol
           ]}
         />
         <box flexDirection="column" flexGrow={1} overflow="hidden">
-          <Surface
-            theme={theme}
-            title={`${layout().variant} workspace`}
-            focused
-            width={layout().main.width}
-            height={Math.max(4, layout().main.height - 1)}
-          >
-            <SelectableRow
-              theme={theme}
-              label="Active view and keyboard focus are selected"
-              meta={active()}
-              width={Math.max(1, layout().main.width - 2)}
-              selected
-            />
-            <SelectableRow
-              theme={theme}
-              label="Agent attention keeps blocked status"
-              meta="blocked"
-              width={Math.max(1, layout().main.width - 2)}
-              attention
-              status="blocked"
-              tone="blocked"
-            />
-            <SelectableRow
-              theme={theme}
-              label="Pointer hover is a separate surface"
-              meta="hover"
-              width={Math.max(1, layout().main.width - 2)}
-              hovered
-            />
+          <box flexDirection="column" flexGrow={1} overflow="hidden">
+            <text>{`${layout().variant} workspace`}</text>
             <ShellCompositeLeafChrome
               theme={theme}
               title="Terminal"
@@ -204,14 +175,7 @@ function ShellChromeHarness(props: { width: number; height: number; mode?: Resol
               focused
               terminalFocused
             />
-            <InputShell
-              theme={theme}
-              value=""
-              placeholder="Palette query…"
-              width={Math.min(36, layout().main.width - 2)}
-              focused
-            />
-          </Surface>
+          </box>
           <ContextStatusBar
             theme={theme}
             layout={layout()}
@@ -405,7 +369,6 @@ describe("ShellChrome OpenTUI renderer", () => {
   it("captures distinct semantic chrome spans", async () => {
     await renderShell(120, 40);
     const theme = createSemanticThemeSnapshot({ mode: "dark" });
-    const attentionPalette = shellVisualPalette(theme, { attention: true });
     const selectedAttention = shellVisualPalette(theme, { selected: true, attention: true });
     const spans = setup!.captureSpans();
     const contextChip = spans.lines
@@ -419,14 +382,6 @@ describe("ShellChrome OpenTUI renderer", () => {
     expect(tabAttentionMarker).toBeDefined();
     expect(colorKey(tabAttentionMarker!.fg)).toBe(colorKey(theme.roles.statusTone.warning));
     expect(colorKey(tabAttentionMarker!.bg)).toBe(colorKey(selectedAttention.bg));
-
-    const attentionLine = spans.lines.find((line) =>
-      line.spans.some((span) => span.text.includes("Agent attention")),
-    );
-    expect(attentionLine).toBeDefined();
-    const marker = attentionLine!.spans.find((span) => span.text === "!")!;
-    expect(marker).toBeDefined();
-    expect(colorKey(marker.bg)).toBe(colorKey(attentionPalette.bg));
   });
 
   it("updates shell colors from renderer theme_mode without rebuilding an input owner", async () => {

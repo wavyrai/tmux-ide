@@ -207,6 +207,8 @@ function productionProofRunner(
       maxBuffer: MAX_PROOF_OUTPUT_BYTES,
       stdio: ["ignore", "pipe", "pipe"],
       timeout: options.timeoutMs,
+      // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
+      killSignal: "SIGKILL",
     }),
   timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
 ): TmuxAttachmentCommandRunner {
@@ -214,7 +216,7 @@ function productionProofRunner(
     run(command) {
       if (command.executable !== "tmux") return { status: "failed" };
       try {
-        const stdout = execute(tmuxExecutable, command.argv, {
+        const stdout = execute(tmuxExecutable, ["-u", ...command.argv], {
           cwd: trustedCwd,
           env: { ...environment },
           timeoutMs,
@@ -382,7 +384,8 @@ export class PtyTmuxAttachmentLauncher implements TmuxAttachmentClientTransport 
       process = this.#ptyAdapter.spawnSync(
         {
           shell: this.#tmuxExecutable,
-          args: [...this.#socketArgv, ...canonical.command.argv],
+          // `-u`: the terminal shows UTF-8, whatever the locale of the daemon.
+          args: [...this.#socketArgv, "-N", "-u", ...canonical.command.argv],
           cwd: this.#trustedCwd,
           cols: request.viewport.cols,
           rows: request.viewport.rows,

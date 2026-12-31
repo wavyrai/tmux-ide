@@ -3,10 +3,11 @@ import type { Socket } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
 import { TERMINAL_SURFACE_MAX_CONTROL_BYTES } from "@tmux-ide/contracts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { refuseUpgrade } from "../lib/refuse-upgrade.ts";
 import { onUpgrade } from "./upgrade-routes.ts";
 import type { NativeSurfaceProviderRegistry } from "../terminal/graphics/native-surface-provider.ts";
 import { NativeSurfaceProviderChannel } from "../terminal/graphics/native-surface-provider-channel.ts";
-import { acceptUpgrade } from "./accept-upgrade.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 
 export const NATIVE_SURFACE_PROVIDER_PATH = "/v1/terminal/native-surface-provider";
 const PROTOCOL = "tmux-ide-native-surface-provider-v1";
@@ -49,10 +50,7 @@ export function attachNativeSurfaceProvider(
               request.headers["sec-websocket-protocol"] !== PROTOCOL
             ? 400
             : 0;
-    if (status) {
-      socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-      return;
-    }
+    if (status) return refuseUpgrade(socket, status);
     acceptUpgrade(wss, request, socket, head, (ws) => {
       active = ws;
       const owner = new NativeSurfaceProviderChannel(

@@ -10,11 +10,27 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { configureTmuxClientResolver, tmuxArguments } from "../packages/tmux-bridge/src/index.ts";
-import { resolveOrdinaryTmuxClient } from "../packages/daemon/src/lib/tmux-client-execution.ts";
+import {
+  askTmux,
+  changeTmux,
+  configureTmuxClientResolver,
+  openTmux,
+  quoted,
+  readTmux,
+  TmuxError,
+  withTmuxLimit,
+  type TmuxServer,
+} from "../packages/tmux-bridge/src/index.ts";
+import {
+  insteadOfOrdinaryClient,
+  resolveOrdinaryTmuxClient,
+  newSession,
+  onSurroundingTmux,
+  surroundingTmuxServer,
+} from "../packages/daemon/src/lib/tmux-client-execution.ts";
 
 // Resolve only when an ordinary bridge command executes; help/version stay inert.
-configureTmuxClientResolver(resolveOrdinaryTmuxClient);
+configureTmuxClientResolver(resolveOrdinaryTmuxClient, insteadOfOrdinaryClient);
 
 // The plugin host process the daemon supervises (packages/daemon/src/plugins).
 // Handled before anything else so it starts fast and prints nothing.
@@ -98,7 +114,7 @@ const { positionals, values } = parseArgs({
     port: { type: "string" },
     // command-center: the bind host (loopback only)
     host: { type: "string" },
-    // server: the deprecated PTY server starts only with this flag
+    // server: gone, but a script that still passes this flag gets the reason
     "allow-deprecated": { type: "boolean" },
     // setup command flags
     edit: { type: "boolean" },
@@ -285,7 +301,7 @@ function printHelp() {
   console.log(`${bold("tmux-ide")} — Terminal IDE powered by tmux
 
 ${bold("Usage:")}
-  ${cyan("tmux-ide")}                    ${dim("Open the visual tmux app (workspace config is optional)")}
+  ${cyan("tmux-ide")} [--json]           ${dim("Open the app, with or without a workspace config (--json prints fleet state)")}
   ${cyan("tmux-ide start")} [path]       ${dim("Explicitly launch the declarative project layout")}
   ${cyan("tmux-ide --headless")}         ${dim("Run the canonical daemon in this foreground process")}
   ${cyan("tmux-ide <path>")}             ${dim("Open a configured workspace, or visually manage tmux from that folder")}
@@ -385,10 +401,9 @@ ${bold("Pane Messaging:")}
 ${bold("Server:")}
   ${cyan("tmux-ide serve")} [socket-path]         ${dim("Foreground owner-only local NDJSON control socket")}
   ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; this machine only; token required")}
-  ${cyan("tmux-ide server")} --allow-deprecated [--port N]  ${dim("Deprecated loopback PTY server; token required")}
 
 ${bold("Discover (in the TUI):")}
-  ${dim("Bare")} ${cyan("tmux-ide")} ${dim("with no project config opens the HOME cockpit — the fleet home screen.")}
+  ${cyan("tmux-ide")} ${dim("opens the app on Home;")} ${cyan("tmux-ide start")} ${dim("launches this folder's layout.")}
   ${dim("Once a session is adopted, the whole UI is one keystroke away:")}
   ${cyan("⌥h")}  ${dim("home cockpit from anywhere    ")}${cyan("⌥p")}  ${dim("switch session")}
   ${cyan("⌥k")}  ${dim("cheat sheet (all keys)        ")}${cyan("⌥m")}  ${dim("actions menu (or right-click any pane / the bar)")}
@@ -538,6 +553,17 @@ async function execBunWidget(
   }
 }
 
+/** For a key or menu, which otherwise does nothing when tmux fails: tmux shows this message. */
+const isTooOldTmux = (error: unknown): boolean =>
+  error instanceof TmuxError && error.code === "TMUX_TOO_OLD";
+
+/** tmux gave no answer, so nothing is known about its sessions. */
+const nobodyKnows = (error: unknown): boolean =>
+  error instanceof TmuxError && ["TMUX_TIMEOUT", "TMUX_UNAVAILABLE"].includes(error.code);
+
+/** A command that stops when tmux doesn't answer one of its calls for 10 s. The slowest take 0.03 s. */
+const limited = <T>(work: () => T): T => withTmuxLimit(10_000, work);
+
 // The detachable cockpit (M23.2): instead of running the app in THIS terminal,
 // ensure the internal `_tmux-ide-app` session exists running it full-screen
 // (status off, window-size latest — see hostSetupArgvs), then attach here.
@@ -562,13 +588,19 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
     );
   }
 
-  let exists = true;
-  try {
-    execFileSync("tmux", hostExistsArgv(), { stdio: "ignore" });
-  } catch {
-    exists = false; // also covers "no server yet" — new-session starts one
-  }
-  if (!exists) {
+  onSurroundingTmux((around, toStart) => showHostedApp(around, toStart, launch));
+}
+
+function showHostedApp(
+  around: TmuxServer,
+  toStart: () => TmuxServer,
+  launch: Exclude<ReturnType<typeof resolveTuiLaunch>, { mode: "unavailable" }>,
+): void {
+  let server = around;
+  const host = askTmux(server, hostExistsArgv());
+  // After a timeout the host can still run.
+  if (host.answer === "unknown") throw host.error;
+  if (host.answer !== "output") {
     // Same cwd rule as execBunWidget: bun needs the repo root (bunfig preload),
     // the compiled binary must NOT run from it. The app's real env travels on
     // the pane command line — the tmux server's environment is not ours.
@@ -585,25 +617,24 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
         tuiBin: process.env.TMUX_IDE_TUI_BIN,
       }),
     );
-    execFileSync("tmux", tmuxArguments(hostCreateArgv({ cwd, commandLine })), { stdio: "ignore" });
+    const args = hostCreateArgv({ cwd, commandLine });
+    if (host.answer === "no-server") {
+      server = toStart();
+      changeTmux(server, args, { mayStartServer: true });
+    } else ({ server } = newSession(server, toStart, args));
   }
   // Setup runs on EVERY ensure, not just create (M25.5): the list is
   // idempotent, so this upgrades a host created by an older tmux-ide (no
   // resize hooks yet) and re-asserts `window-size latest` on a host a stray
   // `resize-window` flipped to manual — the measured way a cockpit gets stuck
   // at a departed client's size.
-  for (const args of hostSetupArgvs()) execFileSync("tmux", args, { stdio: "ignore" });
+  for (const args of hostSetupArgvs()) changeTmux(server, args);
   // Ctrl-Q must be resolved by tmux while the exact input client is still the
   // command context. The shared renderer pane cannot identify which of several
   // attached terminals supplied a key. Never replace a user-owned root bind:
   // tmux 3.0 has no single-key/formatted list-keys query, so classify its
   // bounded canonical root-table listing in-process.
-  const rootBindings = execFileSync("tmux", hostRootBindingsArgv(), {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-    timeout: 1_500,
-    maxBuffer: 1024 * 1024,
-  });
+  const rootBindings = readTmux(server, hostRootBindingsArgv(), { limitMs: 1_500 });
   const putAwayBinding = hostedPutAwayBindingState(rootBindings);
   if (putAwayBinding === "conflict") {
     throw new IdeError(
@@ -614,20 +645,21 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
     );
   }
   if (putAwayBinding !== "owned") {
-    execFileSync("tmux", hostPutAwayBindingArgv(), { stdio: "ignore" });
+    changeTmux(server, hostPutAwayBindingArgv());
   }
-  execFileSync("tmux", hostAttachArgv(Boolean(process.env.TMUX)), { stdio: "inherit" });
+  openTmux(server, hostAttachArgv(Boolean(process.env.TMUX)), { terminal: true });
 }
 
 // The scriptable control surface for the cockpit: print the fleet state as JSON
 // and exit without spawning the (bun/OpenTUI) TUI. Shared by `tmux-ide team
-// --json` and bare `tmux-ide --json` when there's no project config to launch. Dynamic
+// --json` and bare `tmux-ide --json`, with or without a project config. Dynamic
 // imports keep the interactive path free of the data-layer modules.
 async function printFleetJson(): Promise<void> {
   const { createStatusTracker } = await import("../packages/daemon/src/tui/detect/classify.ts");
   const { listTeamProjects } = await import("../packages/daemon/src/tui/team/projects.ts");
   const { toFleetJson } = await import("../packages/daemon/src/tui/team/report.ts");
-  console.log(JSON.stringify(toFleetJson(listTeamProjects(createStatusTracker())), null, 2));
+  const projects = listTeamProjects(createStatusTracker(), { anyTmux: true });
+  console.log(JSON.stringify(toFleetJson(projects), null, 2));
 }
 
 // The `--socket[=path]` opt-in (undeclared in parseArgs on purpose: bare
@@ -709,6 +741,9 @@ async function runApp(appArgs: string[]): Promise<void> {
       );
     appArgs = [...appArgs, ...ssh.map((alias) => `--ssh=${alias}`)];
   }
+  // Without a tmux the app has nothing to show, and the daemon says so only
+  // after 15 s. Ask before the download below.
+  if (ssh === undefined && values.server === undefined) surroundingTmuxServer();
   // A clean npm install has neither a checkout runtime nor Bun. Acquire the
   // exact-version OpenTUI release artifact on the first explicit app launch so
   // users never need a hidden setup command. This must complete before daemon
@@ -759,8 +794,7 @@ async function runApp(appArgs: string[]): Promise<void> {
 }
 
 // The unified app as the front door (M22.6): bare `tmux-ide` opens `tmux-ide
-// app`'s HOME panel when `app.frontDoor` is on and there's nothing else to
-// launch. Same entry as the explicit `app` command with no session positional
+// app`'s HOME panel when `app.frontDoor` is on. Same entry as the explicit `app` command with no session positional
 // — including the hosted flip when `app.detachable` is set (M23.2).
 function launchApp(): Promise<void> {
   return runApp([]);
@@ -908,8 +942,8 @@ try {
         await import("../packages/daemon/src/lib/config-context.ts")
       ).resolveProjectConfigContext(targetDir);
       // M22.6 — the front-door decision. `--team` always means the classic
-      // cockpit; a present project config still auto-launches the project; otherwise
-      // `app.frontDoor` flips the default no-project entry to the unified app.
+      // cockpit; `start` or a path launches a present project config; otherwise, and
+      // for bare `tmux-ide` always, `app.frontDoor` picks the unified app.
       const entry = resolveEntry({
         bareInvocation: firstPositional === undefined,
         configKind: configContext.configKind,
@@ -930,12 +964,8 @@ try {
         else await launchTeamCockpit();
         break;
       }
-      await (
-        await import("../packages/daemon/src/launch.ts")
-      ).launch(startTargetDir, {
-        json,
-        attach: canAttach(),
-      });
+      const { launch } = await import("../packages/daemon/src/launch.ts");
+      await limited(() => launch(startTargetDir, { json, attach: canAttach() }));
       break;
     }
 
@@ -945,9 +975,11 @@ try {
       ).init({ template: values.template, json });
       break;
 
-    case "stop":
-      await (await import("../packages/daemon/src/stop.ts")).stop(positionals[1], { json });
+    case "stop": {
+      const { stop } = await import("../packages/daemon/src/stop.ts");
+      await limited(() => stop(positionals[1], { json }));
       break;
+    }
 
     case "open": {
       const allowed = new Set(["json", "verbose", "session", "pane", "split", "size", "window"]);
@@ -1078,14 +1110,11 @@ try {
       );
       break;
     }
-    case "restart":
-      await (
-        await import("../packages/daemon/src/restart.ts")
-      ).restart(positionals[1], {
-        json,
-        attach: canAttach(),
-      });
+    case "restart": {
+      const { restart } = await import("../packages/daemon/src/restart.ts");
+      await limited(() => restart(positionals[1], { json, attach: canAttach() }));
       break;
+    }
 
     case "restore":
       await (
@@ -1193,13 +1222,17 @@ try {
       break;
     }
 
-    case "status":
-      await (await import("../packages/daemon/src/status.ts")).status(positionals[1], { json });
+    case "status": {
+      const { status } = await import("../packages/daemon/src/status.ts");
+      await limited(() => status(positionals[1], { json }));
       break;
+    }
 
-    case "inspect":
-      await (await import("../packages/daemon/src/inspect.ts")).inspect(positionals[1], { json });
+    case "inspect": {
+      const { inspect } = await import("../packages/daemon/src/inspect.ts");
+      await limited(() => inspect(positionals[1], { json }));
       break;
+    }
 
     case "validate":
       await (await import("../packages/daemon/src/validate.ts")).validate(positionals[1], { json });
@@ -1665,7 +1698,12 @@ try {
         const { listTeamProjects } = await import("../packages/daemon/src/tui/team/projects.ts");
         const { buildStatusline } = await import("../packages/daemon/src/tui/chrome/statusline.ts");
         const { getAppConfig } = await import("../packages/daemon/src/lib/app-config.ts");
-        const projects = listTeamProjects(createStatusTracker());
+        let projects: ReturnType<typeof listTeamProjects> = [];
+        try {
+          projects = listTeamProjects(createStatusTracker());
+        } catch {
+          // The buttons work without the sessions.
+        }
         console.log(buildStatusline(projects, values.active ?? null, 12, getAppConfig().theme));
       } catch {
         console.log("#[fg=colour75,bold] tmux-ide #[default]");
@@ -1678,17 +1716,16 @@ try {
         await import("../packages/daemon/src/tui/chrome/statusline.ts");
       if (values.all) {
         // Adopt every live session that isn't internal (`_`-prefixed plumbing).
-        const raw = execFileSync("tmux", ["list-sessions", "-F", "#{session_name}"], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-        }).trim();
+        const raw = onSurroundingTmux((server) =>
+          readTmux(server, ["list-sessions", "-F", "#{session_name}"]),
+        ).trim();
         const targets = raw ? adoptableSessionNames(raw.split("\n")) : [];
         if (targets.length === 0) {
           console.log("no adoptable sessions");
           break;
         }
         for (const name of targets) {
-          adoptSession(name);
+          limited(() => adoptSession(name));
           console.log(`adopted ${name}`);
         }
         break;
@@ -1698,7 +1735,10 @@ try {
         console.error("Usage: tmux-ide adopt <session> | tmux-ide adopt --all");
         process.exit(1);
       }
-      adoptSession(target);
+      const { sessionRunsOrStop } =
+        await import("../packages/daemon/src/lib/tmux-session-start.ts");
+      sessionRunsOrStop(target);
+      limited(() => adoptSession(target));
       console.log(`adopted ${target} — chrome row active (unadopt to remove)`);
       break;
     }
@@ -2047,11 +2087,7 @@ try {
         // (`display-message -p '#{client_name}'` from outside a client) could
         // block indefinitely and wedge the bind. `timeout` throws on expiry,
         // caught below → silent no-op.
-        const tmuxCap = {
-          encoding: "utf8" as const,
-          stdio: ["ignore", "pipe", "ignore"] as const,
-          timeout: 2000,
-        };
+        const tmuxCap = { limitMs: 2000 };
         // Resolve the target client. Prefer the `--client` the bind expanded; if
         // it's empty or an unexpanded `#{…}` literal, fall back to the
         // most-recently-active attached client (list-clients sorted by
@@ -2060,10 +2096,8 @@ try {
         const rawClient = typeof values.client === "string" ? values.client : "";
         let client = rawClient && !rawClient.includes("#{") ? rawClient : "";
         if (!client) {
-          const raw = execFileSync(
-            "tmux",
-            ["list-clients", "-F", "#{client_activity} #{client_name}"],
-            tmuxCap,
+          const raw = onSurroundingTmux((server) =>
+            readTmux(server, ["list-clients", "-F", "#{client_activity} #{client_name}"], tmuxCap),
           ).trim();
           const newest = raw
             .split("\n")
@@ -2102,8 +2136,10 @@ try {
           ...position,
           ...buildMenu(sessions, getAppConfig().theme, getUpdateStatus()),
         ];
-        execFileSync("tmux", tmuxArguments(args), { stdio: "ignore", timeout: 2000 });
-      } catch {
+        // The client waits while the menu is open. After 2 s only the client ends.
+        onSurroundingTmux((server) => openTmux(server, args, tmuxCap));
+      } catch (error) {
+        if (isTooOldTmux(error)) throw error;
         // no client / tmux unavailable / a call timed out — nothing to show
       }
       break;
@@ -2133,11 +2169,9 @@ try {
       // renders and browses).
       let popupSession = "";
       try {
-        popupSession = execFileSync("tmux", ["display-message", "-p", "#{session_name}"], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          timeout: 2000,
-        }).trim();
+        popupSession = onSurroundingTmux((server) =>
+          readTmux(server, ["display-message", "-p", "#{session_name}"], { limitMs: 2000 }),
+        ).trim();
       } catch {
         // not inside a tmux client — leave session empty
       }
@@ -2152,7 +2186,8 @@ try {
       // M-b, via `run-shell` which expands `--session '#{session_name}'`). If a
       // sidebar pane already exists → close it; else split a full-height left
       // column running the sidebar widget. Runs inside tmux key dispatch, so it
-      // stays best-effort — a failure is a silent no-op, never a wedged bind.
+      // stays best-effort — a failure is a silent no-op, never a wedged bind. Only
+      // a tmux that is too old, or that gives no answer, is told.
       try {
         const {
           findSidebarPane,
@@ -2161,24 +2196,27 @@ try {
           resolveSidebarConfig,
           DEFAULT_SIDEBAR_WIDTH,
         } = await import("../packages/daemon/src/tui/chrome/sidebar.ts");
+        const { sessionRunsOrStop } =
+          await import("../packages/daemon/src/lib/tmux-session-start.ts");
         // Resolve the target session: the explicit --session, else the invoking
         // client's session via display-message.
         let session = typeof values.session === "string" ? values.session.trim() : "";
         if (!session || session.includes("#{")) {
           try {
-            session = execFileSync("tmux", ["display-message", "-p", "#{session_name}"], {
-              encoding: "utf8",
-              stdio: ["ignore", "pipe", "ignore"],
-              timeout: 2000,
-            }).trim();
-          } catch {
+            session = onSurroundingTmux((server) =>
+              readTmux(server, ["display-message", "-p", "#{session_name}"], { limitMs: 2000 }),
+            ).trim();
+          } catch (error) {
+            if (isTooOldTmux(error)) throw error;
+            sessionRunsOrStop(session);
             session = "";
           }
         }
         if (!session) break; // no session context — nothing to toggle
-        const existing = findSidebarPane(session);
+        if (!sessionRunsOrStop(session)) break;
+        const existing = limited(() => findSidebarPane(session));
         if (existing) {
-          closeSidebarPane(existing);
+          limited(() => closeSidebarPane(existing));
           break;
         }
         // Opening: resolve the session's cwd + best-effort sidebar width/theme
@@ -2186,8 +2224,9 @@ try {
         const { getSessionCwd } = await import("../packages/tmux-bridge/src/index.ts");
         let dir = process.cwd();
         try {
-          dir = getSessionCwd(session) ?? dir;
-        } catch {
+          dir = limited(() => getSessionCwd(session)) ?? dir;
+        } catch (error) {
+          if (nobodyKnows(error)) throw error;
           // no cwd — fall back to the CLI's cwd
         }
         let width = DEFAULT_SIDEBAR_WIDTH;
@@ -2203,8 +2242,9 @@ try {
         } catch {
           // no/invalid project config — defaults are fine
         }
-        openSidebarPane(session, dir, width, theme);
-      } catch {
+        limited(() => openSidebarPane(session, dir, width, theme));
+      } catch (error) {
+        if (isTooOldTmux(error) || nobodyKnows(error)) throw error;
         // tmux unavailable / widget missing — silent no-op (fired from a bind)
       }
       break;
@@ -2238,8 +2278,9 @@ try {
         for (const [key, value] of Object.entries(env))
           if (value !== undefined) process.env[key] = value;
       }
-      const { getSessionCwd, hasSession, killSession, createDetachedSession } =
-        await import("../packages/tmux-bridge/src/index.ts");
+      const { createDetachedSession, howToEnd, sessionRunsOrStop, unfinishedSession } =
+        await import("../packages/daemon/src/lib/tmux-session-start.ts");
+      const { getSessionCwd, killSession } = await import("../packages/tmux-bridge/src/index.ts");
 
       // The repo the command targets: the --session's cwd when invoked from the
       // menu (run-shell's own cwd is the tmux server's, not the pane's — verified
@@ -2248,12 +2289,10 @@ try {
       const sessionArg = typeof values.session === "string" ? values.session.trim() : "";
       let sessionCwd: string | null = null;
       if (sessionArg && !sessionArg.includes("#{")) {
-        try {
-          sessionCwd = getSessionCwd(sessionArg);
-          if (sessionCwd) repoDir = sessionCwd;
-        } catch {
-          // fall back to the CLI cwd
-        }
+        // Without an answer this could take the wrong repository.
+        sessionRunsOrStop(sessionArg);
+        sessionCwd = limited(() => getSessionCwd(sessionArg));
+        if (sessionCwd) repoDir = sessionCwd;
       }
       if (values["require-session"] && !sessionCwd) {
         throw new IdeError(`No tmux session ${sessionArg ? `"${sessionArg}"` : "given"}.`, {
@@ -2282,13 +2321,19 @@ try {
           await import("../packages/daemon/src/lib/config-context.ts")
         ).resolveProjectConfigContext(wtPath);
         if (worktreeContext.configKind !== "none" && values.plain !== true) {
-          await (
-            await import("../packages/daemon/src/launch.ts")
-          ).launch(wtPath, { attach: false, sessionName: name });
+          const { launch } = await import("../packages/daemon/src/launch.ts");
+          await limited(() => launch(wtPath, { attach: false, sessionName: name }));
         } else {
-          if (!hasSession(name)) createDetachedSession(name, wtPath);
           const { adoptSession } = await import("../packages/daemon/src/tui/chrome/statusline.ts");
-          adoptSession(name);
+          const runs = sessionRunsOrStop(name);
+          let made = false;
+          try {
+            if (!runs) createDetachedSession(name, wtPath);
+            made = !runs;
+            limited(() => adoptSession(name));
+          } catch (error) {
+            throw runs ? error : unfinishedSession(error, { session: name, made });
+          }
         }
       }
 
@@ -2333,7 +2378,17 @@ try {
 
         const sessionName = worktreeSessionName(projectName, branch);
         if (!values["no-session"]) {
-          await openWorktreeSession(wtPath, sessionName);
+          try {
+            await openWorktreeSession(wtPath, sessionName);
+          } catch (error) {
+            if (!(error instanceof TmuxError)) throw error;
+            // The worktree is there now, so the same command would fail.
+            const { message, code, exitCode, cause } = error;
+            const plain = values.plain === true ? " --plain" : "";
+            const next = `The worktree is ready: ${wtPath}\nOpen its session when tmux works again:  tmux-ide worktree open ${quoted(branch)}${plain}`;
+            const rest = message.replace(/\n?Then run this command again\.$/u, "");
+            throw new TmuxError(`${rest}\n${next}`, code, { cause, exitCode });
+          }
         }
 
         if (json) {
@@ -2369,7 +2424,7 @@ try {
           );
         }
         const sessionName = worktreeSessionName(projectName, branch);
-        const already = hasSession(sessionName);
+        const already = sessionRunsOrStop(sessionName);
         if (!already) await openWorktreeSession(entry.path, sessionName);
         if (json) {
           console.log(
@@ -2402,9 +2457,19 @@ try {
         // session. Only after a clean removal do we kill ONLY this worktree's
         // own session (never the parent repo's or a user session — the name is
         // fully derived from the worktree's branch).
-        removeWorktree(repoDir, entry.path, { force: values.force === true });
         const sessionName = worktreeSessionName(projectName, branch);
-        const killed = hasSession(sessionName) ? killSession(sessionName).stopped : false;
+        // Asked before: without an answer the session would stay behind, without its folder.
+        const running = sessionRunsOrStop(sessionName, { anyTmux: true });
+        removeWorktree(repoDir, entry.path, { force: values.force === true });
+        let killed = false;
+        try {
+          killed = running && limited(() => killSession(sessionName)).stopped;
+        } catch (error) {
+          if (!(error instanceof TmuxError)) throw error;
+          const { told, code, exitCode, cause } = error;
+          const next = `The worktree is removed: ${entry.path}\nIts session "${sessionName}" can still run. When tmux answers, look with tmux-ide ls, and end it with:\n${howToEnd(sessionName)}`;
+          throw new TmuxError(`${told}\n${next}`, code, { cause, exitCode });
+        }
         if (json) {
           console.log(
             JSON.stringify({ branch, path: entry.path, sessionKilled: killed, removed: true }),
@@ -2418,7 +2483,7 @@ try {
       // sub === "list"
       const { createStatusTracker } = await import("../packages/daemon/src/tui/detect/classify.ts");
       const { listTeamSessions } = await import("../packages/daemon/src/tui/team/sessions.ts");
-      const sessions = listTeamSessions(createStatusTracker());
+      const sessions = listTeamSessions(createStatusTracker(), { anyTmux: true });
       const rows = worktrees.map((wt) => {
         const isPrimary = wt.path === mainPath;
         const candidates: string[] = [];
@@ -2797,32 +2862,11 @@ try {
       break;
     }
 
-    case "server": {
-      // The deprecated server decides for itself whether it may start: it
-      // refuses without --allow-deprecated (see startDeprecatedServer).
-      const { deprecatedServerArgv, deprecatedServerOptions } =
-        await import("../packages/daemon/src/server/deprecated-server-args.ts");
-      if ("bun" in process.versions) {
-        const scriptPath = resolve(__dirname, "../packages/daemon/src/server/standalone.ts");
-        execFileSync(
-          "node",
-          ["--experimental-strip-types", scriptPath, ...deprecatedServerArgv(values)],
-          { stdio: "inherit" },
-        );
-      } else {
-        const { DeprecatedServerRefusedError, startDeprecatedServer } =
-          await import("../packages/daemon/src/server/index.ts");
-        try {
-          await startDeprecatedServer(deprecatedServerOptions(values));
-        } catch (error) {
-          if (error instanceof DeprecatedServerRefusedError) {
-            throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });
-          }
-          throw error;
-        }
-      }
-      break;
-    }
+    case "server":
+      throw new IdeError("`tmux-ide server` was removed. Use `tmux-ide --headless` instead.", {
+        code: "USAGE",
+        exitCode: 1,
+      });
 
     case "help":
       printHelp();
@@ -2837,6 +2881,9 @@ try {
 } catch (error) {
   if (error instanceof IdeError) {
     printCommandError(error, { json });
+  } else if (error instanceof TmuxError) {
+    const { told, code, exitCode, cause } = error;
+    printCommandError(new TmuxError(told, code, { cause, exitCode }), { json });
   } else {
     throw error;
   }

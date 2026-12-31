@@ -292,7 +292,7 @@ describe("WorkspacePaneCreationAuthority", () => {
     const second = await listen();
     try {
       expect(() => sync(["display-message"])).toThrow(/changed before use/u);
-      expect(() => asyncRunner(["display-message"])).toThrow(/changed before use/u);
+      await expect(asyncRunner(["display-message"])).rejects.toThrow(/changed before use/u);
     } finally {
       await new Promise<void>((resolve) => second.close(() => resolve()));
     }
@@ -832,8 +832,8 @@ describe("WorkspacePaneCreationAuthority", () => {
       options: { env?: NodeJS.ProcessEnv },
     ) => {
       captured.push({ executable, environment: { ...(options.env ?? {}) } });
-      expect(args[2]).toBe("-u");
-      return fake.run(args.slice(3));
+      expect(args.slice(2, 4)).toEqual(["-N", "-u"]);
+      return fake.run(args.slice(4));
     }) as Parameters<typeof _setExecutor>[0]);
     const hostileEnvironment: NodeJS.ProcessEnv = {
       TERM: "screen-256color",

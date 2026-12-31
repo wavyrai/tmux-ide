@@ -1,4 +1,6 @@
 import { defineConfig, mergeConfig } from "vitest/config";
+import { liveReporters } from "./test-support/live-record.ts";
+import { LIVE_TESTS } from "./test-support/live-tests.ts";
 import live from "./vitest.live.config.ts";
 
 /**
@@ -9,12 +11,7 @@ import live from "./vitest.live.config.ts";
 process.env.TMUX_IDE_LIVE_TMUX ||= "stock";
 
 const config = mergeConfig(live, defineConfig({}));
-config.test!.include = [
-  "src/terminal/**/*-live.test.ts",
-  "src/tui/mirror/**/*-live.test.ts",
-  "src/lib/tmux-*-live.test.ts",
-  "src/lib/pane-read-mark-live.test.ts",
-  "src/lib/__tests__/{daemon-terminal-attachment,workspace-*}-live.test.ts",
-];
+config.test!.include = LIVE_TESTS["live-stock"];
+Object.assign(config.test!, liveReporters("live-stock"));
 
 export default config;

@@ -7,24 +7,10 @@
  * crash leaves no lock. Two that start at the same moment may both stop; never
  * both go on, because each writes its ticket before it looks.
  */
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-
-/** When a process started, as `ps` writes it; "" when it doesn't run. */
-export function processStart(pid: number): string {
-  try {
-    return execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 3000,
-      env: { LC_ALL: "C" },
-    }).trim();
-  } catch {
-    return "";
-  }
-}
+import { processStart } from "../lib/process-identity.ts";
 
 const ticketName = (pid: number, start: string) => `${pid}-${start.replace(/\W+/gu, "_")}`;
 

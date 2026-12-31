@@ -2,7 +2,7 @@ import { needsId } from "@tmux-ide/tmux-bridge/session-target";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { WorkspaceCatalogLiveSessionIdSchemaZ } from "@tmux-ide/contracts";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { tmuxCommandLine } from "./tmux-command-line.ts";
 
 /** Session identity travels with the mutation lane, never in global mutable selection. */
@@ -16,16 +16,16 @@ export function createTmuxSessionMutationFence() {
     get active() {
       return context.getStore() !== undefined;
     },
-    wrap(run: (args: readonly string[]) => string) {
-      return (args: readonly string[]) => {
+    wrap<Options>(run: (args: readonly string[], options?: Options) => string) {
+      return (args: readonly string[], options?: Options) => {
         const selected = context.getStore();
-        if (!selected) return run(args);
+        if (!selected) return run(args, options);
         if (args.every((arg) => arg === "-u" || arg === "-N"))
           throw new Error("Missing tmux command");
         const sentinel = `tmux-session-stale.${randomUUID()}`;
         // Options of tmux itself stay in front: in the quotes they are no command.
         const begin = args.findIndex((arg) => arg !== "-u" && arg !== "-N");
-        const output = run([
+        const command = [
           ...args.slice(0, begin),
           "if-shell",
           "-t",
@@ -35,7 +35,8 @@ export function createTmuxSessionMutationFence() {
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
           tmuxCommandLine(args.slice(begin)),
           `display-message -p '${sentinel}'`,
-        ]);
+        ];
+        const output = run(command, options);
         if (output.trim() === sentinel)
           throw new Error("Selected live tmux session changed before mutation");
         return output;

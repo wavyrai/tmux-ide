@@ -31,7 +31,7 @@ import {
 import { createNativeTmuxSessionCreator } from "./tmux-server-session-create.ts";
 import type { WorkspacePaneCreateMutationRequest } from "@tmux-ide/contracts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
-import { oncePerTurn } from "./once-per-turn.ts";
+import { createTmuxSocketPath } from "./tmux-socket-path.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
@@ -53,7 +53,7 @@ import { createPaneStreamRuntime } from "../terminal/pane-stream/runtime.ts";
 import { createNativeOwnerTeardown } from "./tmux-server-owner-teardown.ts";
 import type { TrackTeardownStep } from "./daemon-stop-progress.ts";
 import { readSessionKeys } from "../terminal/session-runtime/session-key.ts";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import { SessionRuntimeRegistry } from "../terminal/session-runtime/registry.ts";
 import { createSessionRuntimeMultiplexerBackend } from "../terminal/session-runtime/multiplexer-backend.ts";
 import { TmuxExternalInteractionObserver } from "./tmux-external-interaction-observer.ts";
@@ -120,7 +120,7 @@ export interface NativeLiveSessionSummary extends LiveSessionSummary {
   readonly sessionPath: string;
 }
 
-/** Refresh discovered live membership without changing durable workspace intent or aliases. */
+/** Refresh discovered live membership. A durable workspace only follows its session's name. */
 export function createNativeTmuxServerCatalog(
   workspaceRegistry: WorkspaceRegistry,
   run: (
@@ -131,6 +131,7 @@ export function createNativeTmuxServerCatalog(
   assertOpen: () => void = () => undefined,
   /** Told when the server has no sessions or does not answer; never awaited. */
   onTrouble?: (kind: "no-sessions" | "unanswered") => unknown,
+  timeoutMs = 2_000,
 ): () => Promise<NativeLiveSessionSummary[]> {
   return async (): Promise<NativeLiveSessionSummary[]> => {
     assertOpen();
@@ -141,6 +142,7 @@ export function createNativeTmuxServerCatalog(
         /* A watcher never decides the catalog. */
       }
     };
+    const before = workspaceRegistry.sessionNames();
     const raw = await run(
       [
         "-N",
@@ -158,7 +160,7 @@ export function createNativeTmuxServerCatalog(
           .map(shellEscape)
           .join(" "),
       ],
-      AbortSignal.timeout(2_000),
+      AbortSignal.timeout(timeoutMs),
       { inventory: true },
     ).catch((error: unknown) => {
       tell("unanswered");
@@ -211,6 +213,10 @@ export function createNativeTmuxServerCatalog(
       row.panes.add(pane);
       rows.set(liveSessionId, row);
     }
+    workspaceRegistry.followSessions(
+      [...rows.values()].map(({ summary }) => summary),
+      before,
+    );
     const names = new Set([...rows.values()].map(({ summary }) => summary.sessionName));
     for (const workspace of workspaceRegistry.list())
       if (workspaceRegistry.isVolatile(workspace.name) && !names.has(workspace.sessionName))
@@ -457,9 +463,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       }),
       executable: authority.executablePath,
       socketPath,
-      resolveSocketPath: oncePerTurn(() =>
-        generationRun(["display-message", "-p", "#{socket_path}"]),
-      ),
+      resolveSocketPath: createTmuxSocketPath(authority),
       nativeServerIdentity,
       internalReadHookEmission: (pane, marker) => observer.internalReadHookEmission(pane, marker),
     },
@@ -699,7 +703,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     /** #979: this server's fleet facts (`list-panes -a`), read-only. */
     readFleetFacts: (signal?: AbortSignal) => {
       assertOpen();
-      return generationRunAsync(FLEET_FACTS_TMUX_ARGS, signal);
+      return generationRunAsync(FLEET_FACTS_TMUX_ARGS, signal, { inventory: true });
     },
     resolveNativeSurfaceContext: createNativeSurfaceContextResolver({
       generation,

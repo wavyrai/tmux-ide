@@ -8,7 +8,7 @@
  * dashboard release. New codes go at the bottom of the union.
  */
 
-import { TerminalCwdError, type TerminalCwdErrorReason } from "../../server/pty-bridge.ts";
+import { TerminalCwdError, type TerminalCwdErrorReason } from "../../lib/terminal-cwd.ts";
 
 export type ActionErrorCode =
   | "project_not_found"

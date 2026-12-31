@@ -1,18 +1,22 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DAEMON_WIRE_PROTOCOL_VERSION,
   PANE_STREAM_WEBSOCKET_SUBPROTOCOL,
+  TERMINAL_ATTACHMENT_REDEEM_PATH,
+  TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL,
 } from "@tmux-ide/contracts";
 import { WebSocketServer, type WebSocket } from "ws";
 import { attachWebSockets } from "../lib/daemon-embed.ts";
+import type { TerminalAttachmentAdmissionCoordinator } from "../terminal/attachments/direct-websocket.ts";
 import type { PaneStreamAdmissionCoordinator } from "../terminal/pane-stream/pane-stream-websocket.ts";
-import { acceptUpgrade } from "./accept-upgrade.ts";
-import { start } from "./index.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 import { attachPaneStreamWebSocket } from "./pane-stream-upgrade.ts";
+import { attachTerminalAttachmentWebSocket } from "./terminal-attachment-upgrade.ts";
+import { answerUnclaimedUpgrades } from "./upgrade-routes.ts";
 
 const OWNER = "owner-credential-0123456789-0123456789";
 const cleanups: (() => unknown)[] = [];
@@ -33,7 +37,7 @@ function uncaught(): Error[] {
   return errors;
 }
 
-async function listen(attach: (server: ReturnType<typeof createServer>) => () => unknown) {
+async function listen(attach: (server: Server) => () => unknown) {
   const server = createServer();
   const detach = attach(server);
   // As the daemon does for every connection.
@@ -99,33 +103,50 @@ function daemonSockets() {
         startedAt: new Date(0).toISOString(),
       },
     });
+    answerUnclaimedUpgrades(server);
     return () => sockets.closeServers();
   });
 }
 
 describe("a client that breaks the protocol", () => {
-  it.each(["/ws/events", "/ws/pty/any"])("ends only its own refused socket on %s", async (path) => {
+  it("ends only its own refused socket on /ws/events", async () => {
     const errors = uncaught();
-    expect(await breakProtocol(await daemonSockets(), path)).toBe("101");
+    expect(await breakProtocol(await daemonSockets(), "/ws/events")).toBe("101");
     expect(errors).toEqual([]);
   });
 
-  it("ends only its own socket after a route took its listeners off", async () => {
+  it.each([
+    [
+      "/v2/terminal/pane-streams/redeem",
+      PANE_STREAM_WEBSOCKET_SUBPROTOCOL,
+      (server: Server, coordinator: unknown) =>
+        attachPaneStreamWebSocket(server, coordinator as PaneStreamAdmissionCoordinator),
+    ],
+    [
+      TERMINAL_ATTACHMENT_REDEEM_PATH,
+      TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL,
+      (server: Server, coordinator: unknown) =>
+        attachTerminalAttachmentWebSocket(
+          server,
+          coordinator as TerminalAttachmentAdmissionCoordinator,
+        ),
+    ],
+  ])("ends only its own socket after %s took its listeners off", async (path, protocol, attach) => {
     const errors = uncaught();
     const bind = vi.fn((ws: WebSocket) => ws.close(1008, "redemption-rejected"));
     const port = await listen((server) => {
-      const boundary = attachPaneStreamWebSocket(server, {
+      const boundary = attach(server, {
         reserveUpgrade: () => ({
           accepted: true,
           admission: { bind, cancelBeforeBind: vi.fn(), redeemFromUpgrade: vi.fn() },
         }),
         shutdown: async () => undefined,
-      } as unknown as PaneStreamAdmissionCoordinator);
+      });
       return () => boundary.close();
     });
-    const status = await breakProtocol(port, "/v2/terminal/pane-streams/redeem", [
+    const status = await breakProtocol(port, path, [
       "Origin: tmux-ide://app",
-      `Sec-WebSocket-Protocol: ${PANE_STREAM_WEBSOCKET_SUBPROTOCOL}`,
+      `Sec-WebSocket-Protocol: ${protocol}`,
     ]);
     expect(status).toBe("101");
     expect(bind).toHaveBeenCalledOnce();
@@ -148,60 +169,10 @@ describe("a client that breaks the protocol", () => {
   });
 });
 
-it("refuses a terminal id that is no valid URL text", async () => {
+it.each(["http://[::1", "/ws/pty/%E0%A4%A"])("answers the malformed target %s", async (target) => {
   const errors = uncaught();
-  const answer = await breakProtocol(await daemonSockets(), "/ws/pty/%E0%A4%A", [
-    `Authorization: Bearer ${OWNER}`,
-  ]);
-  expect(answer).toBe("400");
+  expect(await breakProtocol(await daemonSockets(), target)).toBe("404");
   expect(errors).toEqual([]);
-});
-
-describe("the deprecated server", () => {
-  async function startServer() {
-    const quiet = [vi.spyOn(console, "log"), vi.spyOn(console, "warn")];
-    for (const spy of quiet) spy.mockImplementation(() => undefined);
-    const probe = createServer();
-    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-    const { port } = probe.address() as AddressInfo;
-    await new Promise<void>((resolve) => probe.close(() => resolve()));
-    const started = await start(port, { token: OWNER });
-    const sockets: Socket[] = [];
-    started.server.on("upgrade", (_request, socket) => sockets.push(socket as Socket));
-    cleanups.push(async () => {
-      for (const socket of sockets) socket.destroy();
-      await started.close();
-      for (const spy of quiet) spy.mockRestore();
-    });
-    return { port, sockets };
-  }
-
-  it("keeps running after a target no URL parser takes", async () => {
-    const errors = uncaught();
-    const { port } = await startServer();
-    expect(await breakProtocol(port, "http://[::1")).toBe("");
-    expect(errors).toEqual([]);
-  });
-
-  it("refuses a terminal id that is no valid URL text", async () => {
-    const errors = uncaught();
-    const { port } = await startServer();
-    const answer = await breakProtocol(port, "/ws/pty/%E0%A4%A", [
-      `Authorization: Bearer ${OWNER}`,
-    ]);
-    expect(answer).toBe("400");
-    expect(errors).toEqual([]);
-  });
-
-  it("keeps running when a refused client resets the connection", async () => {
-    const errors = uncaught();
-    const { port, sockets } = await startServer();
-    expect(await breakProtocol(port, "/ws/pty/any")).toBe("401");
-    // The same event a reset gives, at a moment we choose.
-    sockets[0]!.destroy(new Error("read ECONNRESET"));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(errors).toEqual([]);
-  });
 });
 
 it("is the only place that accepts an upgrade", () => {
@@ -212,5 +183,5 @@ it("is the only place that accepts an upgrade", () => {
       !/\.test\.tsx?$/u.test(file) &&
       readFileSync(`${src}/${file}`, "utf8").includes(".handleUpgrade("),
   );
-  expect(callers).toEqual(["server/accept-upgrade.ts"]);
+  expect(callers).toEqual(["lib/accept-upgrade.ts"]);
 });

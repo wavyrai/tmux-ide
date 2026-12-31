@@ -650,3 +650,41 @@ fn a_refused_inventory_read_reports_a_changed_alias() {
         Err(Error::ServerChanged)
     ));
 }
+
+/// #1197: the answer to an attach, from the example the daemon's own tests read
+/// too. A later field is dropped, except in the stream (#1245).
+#[test]
+fn an_attached_session_is_read_as_the_example_says() {
+    use crate::from_the_future::{check_reader, message, with_ids};
+    let attached = ("actions", "session attached");
+    let now = message(attached.0, attached.1);
+    let text = |pointer: &str| now.pointer(pointer).unwrap().as_str().unwrap().to_owned();
+    let (server, generation) = (text("/server/serverId"), text("/server/generation"));
+    let request = text("/issue/descriptor/requestId");
+    check_reader(attached, "rust", |answer| {
+        let (answer, server) = (answer.clone(), server.clone());
+        let (generation, request) = (generation.clone(), request.clone());
+        let (route, _requests, _bodies) = attaching(move |body| {
+            let asked = body["issue"]["requestId"].as_str().unwrap();
+            let ids = [
+                (server.as_str(), scope().server_id),
+                (&generation, INSTANCE.to_owned()),
+                (&request, asked.to_owned()),
+            ];
+            let ids = ids.each_ref().map(|(from, to)| (*from, to.as_str()));
+            with_ids(&answer, &ids)
+        });
+        let read = Remote::new(route).attach_session(LIVE, None, 24).ok()?;
+        assert_eq!(now["workspaceName"], read.workspace_name);
+        assert_eq!(
+            now["inventory"]["semanticPaneIds"],
+            json!(read.inventory.panes)
+        );
+        let stream = read.stream.unwrap();
+        assert_eq!(
+            now["selection"],
+            json!({"semanticWindowId": stream.window, "panes": stream.panes, "selectedPane": stream.selected})
+        );
+        Some(())
+    });
+}

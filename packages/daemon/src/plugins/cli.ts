@@ -1,7 +1,7 @@
 /**
  * `tmux-ide lua …` and `tmux-ide plugin …`.
  */
-import { execFileSync } from "node:child_process";
+import { readTmuxHere } from "../lib/tmux-here.ts";
 import {
   closeSync,
   existsSync,
@@ -594,14 +594,9 @@ export async function defaultPluginCliIo(): Promise<PluginCliIo> {
     tmuxPane: () => process.env.TMUX_PANE || undefined,
     tmuxSession: (pane) => {
       try {
-        const name = execFileSync(
-          "tmux",
+        const name = readTmuxHere(
           ["display-message", "-p", "-t", pane, "#{session_name}"],
-          {
-            encoding: "utf8",
-            timeout: 2000,
-            stdio: ["ignore", "pipe", "ignore"],
-          },
+          2_000,
         ).trim();
         return name || undefined;
       } catch {
@@ -615,7 +610,11 @@ export async function defaultPluginCliIo(): Promise<PluginCliIo> {
       const result = await tryDispatchAction(name as never, input as never, {
         reportGuardRefusal: true,
       });
-      if (result === null) throw new PluginCliError("The daemon did not run the command.");
+      // Null: no daemon was reached, or its answer could not be read.
+      if (result === null)
+        throw new PluginCliError(
+          "It is not known whether the command ran: no daemon gave an answer this version can read.",
+        );
       return result;
     },
     ask: async (question) => {

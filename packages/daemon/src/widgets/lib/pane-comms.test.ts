@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, expect } from "vitest";
+import { describe, it, beforeEach, afterEach, expect, vi } from "vitest";
 import {
   _setExecutor,
   listSessionPanes,
@@ -9,6 +9,7 @@ import {
   getPaneBusyStatus,
   paneNoInputMessage,
   resolveTarget,
+  sendCommand,
 } from "./pane-comms.ts";
 
 let restoreExec: () => void;
@@ -55,7 +56,51 @@ const THREE_PANES = [
   "%2\t2\tShell\tzsh\t80\t24\t0",
 ].join("\n");
 
+describe("sendCommand", () => {
+  it.each([
+    ["%0", 250, ["Enter"]],
+    ["%1", 199, [150, "Enter"]],
+    ["%1", 200, [5000, "Enter", 2000, "Enter"]],
+  ])("gives %s, for %i characters, its time before Enter", (pane, length, after) => {
+    setMockPanes(TWO_PANES);
+    const done: unknown[] = [];
+    const restore = _setExecutor((_cmd, args) => {
+      if (args.includes("send-keys")) done.push(args.at(-1));
+      return args.includes("list-panes") ? TWO_PANES : "$1\twork";
+    });
+    const wait = vi.spyOn(Atomics, "wait").mockImplementation((...given: unknown[]) => {
+      done.push(given[3]);
+      return "timed-out";
+    });
+    try {
+      sendCommand("work", pane, "x".repeat(length));
+    } finally {
+      wait.mockRestore();
+      restore();
+    }
+    expect(done).toEqual(["x".repeat(length), ...after]);
+  });
+});
+
 describe("listSessionPanes", () => {
+  it.each([
+    ["no server running on /tmp/s", []],
+    ["error connecting to /tmp/s (No such file or directory)", []],
+    ["error connecting to /tmp/s (Permission denied)", null],
+    ["server exited unexpectedly", null],
+  ])("is empty only without a server, not after: %s", (stderr, panes) => {
+    const restore = _setExecutor((_cmd, args) => {
+      if (args.includes("list-panes")) throw Object.assign(new Error("failed"), { stderr });
+      return "$1\twork";
+    });
+    try {
+      if (panes) expect(listSessionPanes("work")).toEqual(panes);
+      else expect(() => listSessionPanes("work")).toThrow("failed");
+    } finally {
+      restore();
+    }
+  });
+
   it("parses tmux list-panes output correctly", () => {
     setMockPanes(TWO_PANES);
     const panes = listSessionPanes("test-session");

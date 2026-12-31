@@ -18,10 +18,9 @@ import {
   _stopFleetFactsObserverForTests,
   handleWsEventsConnection,
 } from "./ws-events.ts";
-import { _setExecutor, type PaneInfo } from "../widgets/lib/pane-comms.ts";
 import { _setTmuxRunner } from "./discovery.ts";
 import { createApp } from "./server.ts";
-import { makePane } from "../__tests__/support.ts";
+import { sessionRows } from "../../test-support/session-rows.ts";
 import type { ServerFrame } from "../schemas/ws-events.ts";
 
 const REGISTRY_DIR_ENV = "TMUX_IDE_REGISTRY_DIR";
@@ -68,7 +67,6 @@ let registryHome: string;
 let projectDir: string;
 let sandboxRoot: string;
 let originalHomeOverride: string | undefined;
-let restorePane: () => void;
 let restoreTmux: () => void;
 
 beforeEach(() => {
@@ -82,23 +80,8 @@ beforeEach(() => {
   process.env[REGISTRY_DIR_ENV] = registryHome;
   _resetCacheForTests();
 
-  // Mock pane + tmux helpers so createApp() runs cleanly without real tmux.
-  const mockPanes: PaneInfo[] = [makePane({ id: "%1", index: 0, title: "Shell", active: true })];
-  restorePane = _setExecutor((_cmd: string, args: string[]) => {
-    if (args[0] === "list-panes") {
-      return mockPanes
-        .map(
-          (p) =>
-            `${p.id}\t${p.index}\t${p.title}\t${p.currentCommand}\t${p.width}\t${p.height}\t${p.active ? "1" : "0"}\t${p.role ?? ""}\t${p.name ?? ""}\t${p.type ?? ""}`,
-        )
-        .join("\n");
-    }
-    return "";
-  });
-  restoreTmux = _setTmuxRunner((args: string[]) => {
-    if (args[0] === "list-sessions") return "";
-    return "";
-  });
+  // So createApp() runs cleanly without real tmux.
+  restoreTmux = _setTmuxRunner(() => "");
   _setFleetFactsReadersForTests({
     readSessions: async () => ({ sessions: [], adopted: [] }),
     readAgents: async () => new Map(),
@@ -115,7 +98,6 @@ afterEach(() => {
   rmSync(registryHome, { recursive: true, force: true });
   rmSync(projectDir, { recursive: true, force: true });
   _resetCacheForTests();
-  restorePane?.();
   restoreTmux?.();
   _stopFleetFactsObserverForTests();
   _setFleetFactsReadersForTests(null);
@@ -266,11 +248,7 @@ describe("REST /api/projects", () => {
       writeFileSync(join(appDir, "ide.yml"), "name: api\nrows:\n  - panes:\n      - title: API\n");
       const originalLegacy = readFileSync(join(appDir, "ide.yml"), "utf-8");
       restoreTmux();
-      restoreTmux = _setTmuxRunner((args: string[]) => {
-        if (args[0] === "list-sessions") return "api";
-        if (args[0] === "display-message") return nestedCwd;
-        return "";
-      });
+      restoreTmux = _setTmuxRunner(() => sessionRows({ name: "api", dir: nestedCwd }));
 
       const app = createApp();
       const res = await app.request("/api/project/api/config", {

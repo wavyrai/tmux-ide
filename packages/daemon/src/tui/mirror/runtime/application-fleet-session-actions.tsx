@@ -5,6 +5,7 @@ import type { SemanticThemeSnapshot } from "../theme.ts";
 import type { ApplicationPaletteCommand } from "./application-palette-input.ts";
 import { applicationMachineAuthorityManager as manager } from "./application-machine-authority.ts";
 import { fetchCanonicalLiveWorkspaceRouting } from "../canonical-workspace-routing.ts";
+import { UNKNOWN_SERVER_NOTE } from "./application-home-catalog.ts";
 import { createFleetSession, closeFleetSession } from "./fleet-lifecycle-client.ts";
 import { TuiButton } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -51,6 +52,11 @@ export function ApplicationFleetSessionActions(props: {
         ])
       : null;
   };
+  // Without a server the daemon chooses one, and it could be one nobody can read.
+  const serverUnknown = () => {
+    const fleet = selected()?.fleet;
+    return Boolean(fleet?.serverUnknown && !fleet.server);
+  };
   const [mode, setMode] = createSignal<"create" | "close" | null>(null);
   const [value, setValue] = createSignal("");
   const [busy, setBusy] = createSignal(false);
@@ -87,6 +93,10 @@ export function ApplicationFleetSessionActions(props: {
     )
       return;
     cancel();
+    if (next === "create" && serverUnknown()) {
+      setMessage(UNKNOWN_SERVER_NOTE);
+      return;
+    }
     setMessage("");
     setMode(next);
     if (next === "create") setValue(props.initialName ?? "");
@@ -98,6 +108,10 @@ export function ApplicationFleetSessionActions(props: {
     if (!props.active || !command || !action || busy()) return;
     const text = value().trim();
     if (action === "close" ? text.toLowerCase() !== "yes" : !text) return;
+    if (action === "create" && serverUnknown()) {
+      setMessage(UNKNOWN_SERVER_NOTE);
+      return;
+    }
     const target = command.fleet!;
     const key = identity();
     const token = ++revision;
@@ -187,7 +201,7 @@ export function ApplicationFleetSessionActions(props: {
             theme={props.theme}
             size="compact"
             label={selected()?.fleet?.server ? "New on server ^N" : "New on host ^N"}
-            disabled={!props.active || selected()?.fleet?.disabled || busy()}
+            disabled={!props.active || selected()?.fleet?.disabled || serverUnknown() || busy()}
             onPress={() => begin("create")}
           />
           <TuiButton

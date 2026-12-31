@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readCatalogFleet } from "./catalog-fleet-read.ts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
-import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 
 // #709 round 2: which runner the catalog fleet read uses is part of the tmux
 // server-generation contract, so both branches are pinned here.

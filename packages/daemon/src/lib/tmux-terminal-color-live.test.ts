@@ -60,10 +60,13 @@ describe
       process.env.NO_COLOR = "1";
       delete process.env.COLORTERM;
       process.env.TERM = "dumb";
-      const run = createPinnedWorkspaceTmuxRunner({
-        executablePath: tmuxExecutable(),
-        socketSelector: { kind: "name", name: socket },
-      });
+      const run = createPinnedWorkspaceTmuxRunner(
+        {
+          executablePath: tmuxExecutable(),
+          socketSelector: { kind: "name", name: socket },
+        },
+        { mayStartServer: true },
+      );
       if (previous.NO_COLOR === undefined) delete process.env.NO_COLOR;
       else process.env.NO_COLOR = previous.NO_COLOR;
       if (previous.COLORTERM === undefined) delete process.env.COLORTERM;
@@ -75,8 +78,6 @@ describe
         'printf \'ENV:%s:%s:%s\\n\' "${NO_COLOR-unset}" "${COLORTERM-unset}" "$TERM"; ' +
         "printf '\\033[38;2;1;2;3mRGB\\033[0m\\n'; sleep 30";
       run([
-        "-f",
-        "/dev/null",
         "new-session",
         "-d",
         "-s",

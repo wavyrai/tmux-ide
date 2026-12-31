@@ -30,7 +30,6 @@ export default [
       "apps/**/scripts/**/*.{js,mjs}",
       "packages/*/scripts/**/*.{js,mjs}",
       "native/ghostty/**/*.{js,mjs,cjs}",
-      "src/**/*.{js,mjs}",
       "*.{js,mjs}",
     ],
     languageOptions: {
@@ -50,7 +49,6 @@ export default [
     files: [
       "bin/**/*.ts",
       "scripts/**/*.{ts,tsx}",
-      "src/**/*.ts",
       "packages/contracts/src/**/*.ts",
       "packages/core/src/**/*.ts",
       "packages/daemon-client/src/**/*.ts",
@@ -239,8 +237,6 @@ export default [
                 "**/mirror/pane-mirror.ts",
                 "../control-client.ts",
                 "**/mirror/control-client.ts",
-                "../missions-workspace.ts",
-                "**/mirror/missions-workspace.ts",
                 "**/command-center/**",
                 "**/server/**",
                 "**/lib/**",

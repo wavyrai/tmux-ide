@@ -227,6 +227,11 @@ pub enum Error {
     ResourceFormat,
     #[error("Daemon owner request failed with HTTP {0}")]
     RequestStatus(u16),
+    /// The daemon can't use the folder for a new session, and has none that
+    /// this request made. Daemons up to 2.9.38 never say so: they answer 503,
+    /// as when tmux doesn't answer (#1256).
+    #[error("The folder can't be used for a session")]
+    FolderUnavailable,
     /// A daemon that renames no session while something else works in it.
     #[error("The session is open in another window or on another device")]
     OpenElsewhere,
@@ -499,6 +504,12 @@ impl LocalDaemon {
             .build()
             .send(body)
             .map_err(|error| self.failed(Error::Network(error)))?;
+        if response.status().as_u16() == 422 {
+            let body = response.body_mut().with_config().limit(4096).read_to_vec();
+            if body.is_ok_and(|body| create_session::folder_refused(&body)) {
+                return Err(Error::FolderUnavailable);
+            }
+        }
         if response.status().as_u16() != 200 {
             return Err(self.failed(Error::RequestStatus(response.status().as_u16())));
         }

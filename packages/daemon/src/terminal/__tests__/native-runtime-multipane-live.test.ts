@@ -77,7 +77,7 @@ describe.skipIf(!hasTmux)("m41 attach-2 multi-pane live acceptance", () => {
   const heldClients: PtyProcess[] = [];
 
   const run = (argv: readonly string[]): string =>
-    execFileSync(executablePath, ["-L", socketName, ...argv], {
+    execFileSync(executablePath, ["-u", "-L", socketName, ...argv], {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 256 * 1024,

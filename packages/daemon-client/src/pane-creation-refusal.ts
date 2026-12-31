@@ -24,17 +24,11 @@ export async function readPaneCreationRefusal(
       offset += chunk.byteLength;
     }
     const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    if (
-      !value ||
-      typeof value !== "object" ||
-      Object.keys(value).length !== 1 ||
-      !("error" in value)
-    )
-      return undefined;
+    // Fields from a later daemon are dropped: only the code leaves this file.
+    if (!value || typeof value !== "object" || !("error" in value)) return undefined;
     const error = value.error;
     return error &&
       typeof error === "object" &&
-      Object.keys(error).length === 1 &&
       "code" in error &&
       error.code === "harness_unavailable"
       ? "harness_unavailable"

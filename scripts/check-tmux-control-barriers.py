@@ -19,12 +19,12 @@ import subprocess
 import sys
 import tempfile
 import time
-import uuid
 
 
 def qualify(binary, output, case):
     root = Path(tempfile.mkdtemp(prefix="tmux-control-barrier-"))
-    socket = "zz-control-barrier-" + uuid.uuid4().hex[:12]
+    # -S, not a name: tmux keeps named sockets in the folder of the user's own server.
+    socket = str(root / "s")
     env = {**os.environ, "TMUX": ""}
     control = None
     passive = None
@@ -34,7 +34,7 @@ def qualify(binary, output, case):
 
     def tm(*args):
         return subprocess.check_output(
-            [str(binary), "-L", socket, "-f", "/dev/null", *args],
+            [str(binary), "-S", socket, "-f", "/dev/null", *args],
             env=env, stderr=subprocess.PIPE, timeout=4,
         ).decode().rstrip()
 
@@ -83,14 +83,14 @@ def qualify(binary, output, case):
             wait(lambda pane=pane: "BEFORE" in tm("capture-pane", "-p", "-t", pane), "producer ready")
         flags = ["-f", "ignore-size"]
         control = subprocess.Popen(
-            [str(binary), "-L", socket, "-C", "attach", "-t", "test", *flags],
+            [str(binary), "-S", socket, "-C", "attach", "-t", "test", *flags],
             env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         # A no-output client explicitly keeps native PTY consumption enabled
         # even when the tested control reader is stalled. Without it tmux may
         # correctly stop the producer before DONE, invalidating that fence.
         passive = subprocess.Popen(
-            [str(binary), "-L", socket, "-C", "attach", "-t", "test", "-f", "no-output,ignore-size"],
+            [str(binary), "-S", socket, "-C", "attach", "-t", "test", "-f", "no-output,ignore-size"],
             env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         )
         drain(.15)
@@ -155,7 +155,7 @@ def qualify(binary, output, case):
             pass
     finally:
         try:
-            subprocess.run([str(binary), "-L", socket, "kill-server"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            subprocess.run([str(binary), "-S", socket, "kill-server"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
         except subprocess.TimeoutExpired:
             # A barrier-loop regression can make the server stop dispatching
             # commands. This PID was captured from this private server before
@@ -174,7 +174,7 @@ def qualify(binary, output, case):
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.communicate(timeout=2)
-        absent = subprocess.run([str(binary), "-L", socket, "has-session"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 1
+        absent = subprocess.run([str(binary), "-S", socket, "has-session"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 1
         result["serverAbsent"] = absent
         result["passed"] = result["passed"] and absent
         shutil.rmtree(root)

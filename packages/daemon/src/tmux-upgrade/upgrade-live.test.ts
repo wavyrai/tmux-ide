@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { systemRefusalProbe } from "../../../tmux-bridge/src/refused-socket.ts";
 import { chooseUpgradeTmux } from "../../test-support/live-tmux.ts";
 import { serverAnswers } from "../lib/tmux-client-execution.ts";
 import { nativeCommands } from "../lib/tmux-server-features.ts";
@@ -346,7 +347,7 @@ it.skipIf(!ready)(
     expect(() => io.kill(bundled, { ...server, pid: facts.pid + 1 })).toThrow(/another server/);
     expect(serverPid()).toBe(String(facts.pid));
     io.kill(bundled, server);
-    expect(io.serverGone(bundled, socket)).toBe(true);
+    expect(io.serverGone(bundled, server)).toBe(true);
   },
   LIVE_TIMEOUT_MS,
 );
@@ -585,7 +586,7 @@ it.skipIf(!ready || !floats)(
  * The bundled tmux behind a script that runs `trap` for each such `call`: one that
  * opens a window on the real socket, so the trial run (on its own socket) succeeds.
  */
-function trapped(trap: string, call = `${socket} new-window`): string {
+function trapped(trap: string, call = `${socket} -N -u new-window`): string {
   const path = join(dir, "tmux-trapped");
   writeFileSync(
     path,
@@ -601,6 +602,74 @@ async function finishWith(client: string) {
   const server = { ...io.identify(bundled)!, host: "h", features: "stock" as const };
   return finishUpgrade(io, { server, client, snapshotPath, resumeAgents: false });
 }
+
+it.skipIf(!ready)(
+  "brings every session back on the old tmux when ours fails, also one from before -N",
+  async () => {
+    const before = shapeUnnumbered();
+    const old = join(dir, "tmux-old");
+    const refuse = `[ "$3" = -N ] && { echo 'tmux: unknown option -- N' >&2; exit 1; }`;
+    // As 3.1c: display-message needs a session, and ends the whole line without one.
+    const needsSession = `case "$*" in *display-message*) '${stock}' -S "$2" -N has-session 2>/dev/null || { echo 'no current target' >&2; exit 1; };; esac`;
+    writeFileSync(old, `#!/bin/sh\n${refuse}\n${needsSession}\nexec '${stock}' "$@"\n`, {
+      mode: 0o755,
+    });
+    const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+    const snapshotPath = join(dir, "snapshot.json");
+    writeFileSync(snapshotPath, JSON.stringify(io.collect(bundled, socket)));
+    const identity = io.identify(bundled)!;
+    const server = { ...identity, executable: old, host: "h", features: "stock" as const };
+    const rebuild = io.restore.bind(io);
+    io.restore = async (options) => {
+      if (options.client === bundled) throw new Error("ours can't start");
+      return rebuild(options);
+    };
+    const work = { server, client: bundled, snapshotPath, resumeAgents: false };
+    const result = await finishUpgrade(io, work);
+    expect(result.message).toMatch(/^Every session is back\. .*restored on .*tmux-old instead/u);
+    expect([...result.restored!].sort()).toEqual(["api", "notes"]);
+    expect(shapeUnnumbered()).toEqual(before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "brings every session back when lsof is too slow to say who has the socket",
+  async () => {
+    conf("set -g default-command 'exec /no/such/shell'\n");
+    const before = shape();
+    // What the real one does with an lsof that takes 5 s: it stops waiting after 2.
+    const slow = vi.spyOn(systemRefusalProbe, "listSockets").mockImplementation(() => {
+      spawnSync("/bin/sleep", ["5"], { timeout: 2_000 });
+      throw new Error("lsof did not answer within 2 s");
+    });
+    onTestFinished(() => slow.mockRestore());
+    const result = await finishWith(trapped(":"));
+    expect(result.message).toMatch(/^Every session is back\. Your tmux config is not loaded/u);
+    expect(shape()).toEqual(before);
+    // Linux needs no lsof.
+    if (process.platform === "darwin") expect(slow).toHaveBeenCalled();
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "sees the old server's process end, and no other process in its place",
+  () => {
+    const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+    const server = { ...io.identify(bundled)!, host: "h", features: "stock" as const };
+    // It still runs: after its wait, that is no end.
+    process.kill(server.pid, "SIGSTOP");
+    expect(io.processEnded(server)).toBe(false);
+    process.kill(server.pid, "SIGCONT");
+    io.kill(bundled, server);
+    expect(io.serverGone(bundled, server)).toBe(true);
+    expect(io.processEnded(server)).toBe(true);
+    // Another process has the number now: this one.
+    expect(io.processEnded({ ...server, pid: process.pid })).toBe(true);
+  },
+  LIVE_TIMEOUT_MS,
+);
 
 it.skipIf(!ready)(
   "rebuilds everything after the new server dies halfway through",
@@ -1090,7 +1159,7 @@ it.skipIf(!ready)(
     const kill = io.kill.bind(io);
     io.kill = (client, target) => {
       kill(client, target);
-      expect(io.serverGone(client, socket)).toBe(true);
+      expect(io.serverGone(client, target)).toBe(true);
       run(stock, ["new-session", "-d", "-s", "zz-other"]);
       expect(sessions()).toEqual(["api", "zz-other"]);
     };
@@ -1288,6 +1357,246 @@ it.skipIf(!ready)(
     expect(late.code, late.text).toBe(1);
     expect(late.text).toMatch(/session api came back with 1 panes, the snapshot has 2/u);
     expect(sessions()).toEqual(["api", "notes"]);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+/** The command in a message that says that nobody knows. It stands at the end. */
+const safeCommand = (message: string) =>
+  /safe either way: .*doesn't answer: (tmux-ide restore .+)$/u.exec(message)?.[1] ?? "";
+/** Right before the call that ends the old server. The trial's servers end without this guard. */
+const ENDS = "kill-server display-message -p identity-mismatch";
+/**
+ * Sends the call with a small environment. tmux sends that first, and on macOS a
+ * paused server takes some 8 KB in all: with more, the command never leaves the
+ * client, and the server doesn't end when it goes on.
+ */
+const SENDS = `exec /usr/bin/env -i PATH=/usr/bin:/bin TERM=xterm-256color '${bundled}' "$@"`;
+const lives = (pid: string) => {
+  try {
+    return Boolean(process.kill(Number(pid), 0));
+  } catch {
+    return false;
+  }
+};
+const wake = (pid: string) => lives(pid) && process.kill(Number(pid), "SIGCONT");
+
+/**
+ * A shell line that stops the server and fills its queue, and what frees the queue
+ * again. `pid` can be a variable of that shell; then `free` needs the number.
+ */
+function fullQueue(pid: string) {
+  const [script, full, filler] = ["fill.mjs", "full", "filler"].map((name) => join(dir, name));
+  writeFileSync(
+    script!,
+    `import { connect } from "node:net";
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(filler)}, String(process.pid));
+const held = [];
+for (let refused = false; !refused && held.length < 600; ) {
+  const socket = connect(${JSON.stringify(socket)});
+  refused = await new Promise((resolve) => {
+    socket.once("connect", () => resolve(false));
+    socket.on("error", () => resolve(true));
+  });
+  if (!refused) held.push(socket);
+}
+writeFileSync(${JSON.stringify(full)}, "");
+setInterval(() => {}, 1000);
+`,
+  );
+  return {
+    fill: `kill -STOP ${pid}; '${process.execPath}' '${script}' >/dev/null 2>&1 & until [ -e '${full}' ]; do sleep .05; done`,
+    async free(paused = pid) {
+      process.kill(Number(readFileSync(filler!, "utf8")), "SIGKILL");
+      wake(paused);
+      await vi.waitFor(() => expect(sessions()).toEqual(["api", "notes"]), WAIT);
+    },
+  };
+}
+
+it.skipIf(!ready)(
+  "says that nobody knows whether a frozen server ended, with a command that is safe either way",
+  async () => {
+    const before = shape();
+    const pid = serverPid();
+    onTestFinished(() => void wake(pid));
+    const result = await finishWith(trapped(`kill -STOP ${pid}; ${SENDS}`, ENDS));
+    expect(result.status).toBe("failed");
+    expect(result.message).toMatch(
+      /^tmux if-shell did not answer within 10 s\. Nobody knows whether the old server ended\. It can still end later, together with its sessions\. Snapshot: /u,
+    );
+    expect(result.message).not.toMatch(/still running|refused/u);
+    const line = safeCommand(result.message);
+
+    // While it is frozen, neither the command nor another upgrade changes anything.
+    const stopped = paste(line);
+    expect(stopped.code, stopped.text).toBe(1);
+    expect(stopped.text).toMatch(/Nothing was changed/u);
+    const refused = upgrade("--yes", "--end-running-agents");
+    expect(refused.code).toBe(1);
+    expect(`${refused.stdout}${refused.stderr}`).toMatch(
+      /Could not read the server at .*did not answer within 10 s\. Nothing was stopped\./u,
+    );
+    expect(lives(pid)).toBe(true);
+
+    // It goes on, and carries out what it was told.
+    wake(pid);
+    await vi.waitFor(() => expect(lives(pid)).toBe(false), WAIT);
+    const none = upgrade("--yes", "--end-running-agents");
+    expect(none.code).toBe(1);
+    expect(`${none.stdout}${none.stderr}`).toMatch(/No tmux server is running here/u);
+    const back = paste(line);
+    expect(back.code, back.text).toBe(0);
+    expect(shape()).toEqual(before);
+    expect(upgrade("--yes").status).toBe("already-full");
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "goes on by itself when the old server ends just after the limit",
+  async () => {
+    const before = shape();
+    const pid = serverPid();
+    onTestFinished(() => void wake(pid));
+    const late = `kill -STOP ${pid}; (sleep 12; kill -CONT ${pid}) >/dev/null 2>&1 & ${SENDS}`;
+    const result = await finishWith(trapped(late, ENDS));
+    expect(result.status, result.message).toBe("upgraded");
+    expect(shape()).toEqual(before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "doesn't take a full queue for a server that ended, and leaves its sessions alone",
+  async () => {
+    const before = shape();
+    const pid = serverPid();
+    onTestFinished(() => void wake(pid));
+    const queue = fullQueue(pid);
+    // A restore knows the sessions of the snapshot by their age, in whole seconds.
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    const result = await finishWith(trapped(queue.fill, ENDS));
+    expect(result.status).toBe("failed");
+    expect(result.message).toMatch(/Nobody knows whether the old server ended\./u);
+    expect(result.message).not.toMatch(/still running|did not come back|No session/u);
+
+    await queue.free();
+    // The server never got it, so the command finds everything there.
+    const again = paste(safeCommand(result.message));
+    expect(again.code, again.text).toBe(0);
+    expect(again.text).toMatch(/skipped api, notes \(already running\)/u);
+    expect(serverPid()).toBe(pid);
+    expect(shape()).toEqual(before);
+    expect(upgrade("--yes", "--end-running-agents").status).toBe("upgraded");
+    expect(shape()).toEqual(before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready).each(["paused", "paused, with a full queue"])(
+  "starts no second server when the new one is %s once the sessions are back",
+  async (how) => {
+    // A restore knows the sessions of the snapshot by their age, in whole seconds.
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    const before = shape();
+    const old = serverPid();
+    const rebuilt = join(dir, "rebuilt");
+    const queue = fullQueue("$new");
+    const freeze = how === "paused" ? "kill -STOP $new" : queue.fill;
+    // The hidden session ends when the rebuild is done; the next list is the look at it.
+    const client = trapped(
+      `case "$*" in *"kill-session -t =_tmux-ide-upgrade"*) : > '${rebuilt}';; *list-panes*) if [ -e '${rebuilt}' ] && [ ! -e '${rebuilt}-seen' ]; then new=$('${bundled}' -S '${socket}' display-message -p '#{pid}'); echo $new > '${rebuilt}-seen'; ${freeze}; fi;; esac`,
+      socket,
+    );
+    const result = await finishWith(client);
+    const pid = readFileSync(`${rebuilt}-seen`, "utf8").trim();
+    onTestFinished(() => void wake(pid));
+    expect(pid).not.toBe(old);
+    expect(result.status, result.message).toBe("failed");
+    expect(result.message).toMatch(
+      /Nobody knows which of your sessions are back on the new one\./u,
+    );
+    const line = safeCommand(result.message);
+
+    if (how === "paused") wake(pid);
+    else await queue.free(pid);
+    expect(serverPid()).toBe(pid);
+    expect(shape()).toEqual(before);
+    const again = paste(line);
+    expect(again.code, again.text).toBe(0);
+    expect(serverPid()).toBe(pid);
+    expect(shape()).toEqual(before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "stops when the new server goes silent halfway, and the printed command finishes it",
+  async () => {
+    const frozen = join(dir, "frozen");
+    const { before, exited, now } = await workerWith(
+      `new=$('${bundled}' -S '${socket}' display-message -p '#{pid}'); echo $new > '${frozen}'; kill -STOP $new`,
+    );
+    const code = await exited;
+    const pid = readFileSync(frozen, "utf8").trim();
+    onTestFinished(() => void wake(pid));
+    expect(code).toBe(1);
+    const folder = join(dir, "state", "upgrades", "t");
+    const said = readdirSync(folder)
+      .map((name) => readFileSync(join(folder, name), "utf8"))
+      .join("\n");
+    expect(said).toMatch(/tmux new-window did not answer within 10 s\./u);
+    expect(said).toMatch(/Nobody knows which of your sessions are back on the new one\./u);
+    wake(pid);
+    const again = paste(`tmux-ide ${restoreArgs("--resume-agents").join(" ")}`);
+    expect(again.code, again.text).toBe(0);
+    expect(now()).toEqual(before);
+    expect(serverPid()).toBe(pid);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)("tells a stock server from one that it can't read", () => {
+  const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+  expect(io.features(bundled, socket)).toBe("stock");
+});
+
+it.skipIf(!ready)(
+  "doesn't say that no server runs when its queue is full",
+  async () => {
+    const pid = serverPid();
+    onTestFinished(() => void wake(pid));
+    const queue = fullQueue(pid);
+    spawnSync("/bin/sh", ["-c", queue.fill], { env, stdio: "ignore", timeout: COMMAND_MS });
+    const result = upgrade("--yes", "--end-running-agents");
+    expect(result.code).toBe(1);
+    const said = `${result.stdout}${result.stderr}`;
+    expect(said).toMatch(/Could not read the server at .*\. Nothing was stopped\./su);
+    expect(said).not.toMatch(/No tmux server is running/u);
+    await queue.free();
+    expect(serverPid()).toBe(pid);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "upgrades and restores in a locale without UTF-8 too",
+  () => {
+    run(stock, ["-u", "rename-session", "-t", "=notes", "w\u00f6rk"]);
+    delete env.LANG;
+    env.LC_ALL = "C";
+    const names = () =>
+      run(bundled, ["-u", "list-sessions", "-F", "#{session_name}"]).trim().split("\n").sort();
+    const before = shape();
+    const result = upgrade("--yes", "--end-running-agents");
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe("upgraded");
+    expect([names(), shape()]).toEqual([["api", "w\u00f6rk"], before]);
+    run(bundled, ["kill-server"]);
+    const back = paste(`tmux-ide ${restoreArgs().join(" ")}`);
+    expect(back.code, back.text).toBe(0);
+    expect([names(), shape()]).toEqual([["api", "w\u00f6rk"], before]);
   },
   LIVE_TIMEOUT_MS,
 );

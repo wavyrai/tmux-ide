@@ -177,10 +177,8 @@ describe.sequential("a settings file with remote access on", () => {
       expect((await call(path, SHARED, body)).status, path).toBe(401);
       expect((await call(path, owner, body)).status, path).not.toBe(401);
     }
-    for (const path of ["/ws/events", "/ws/pty/removed-token"]) {
-      expect(await upgradeCloseCode(port, path, SHARED), path).toBe(1008);
-      expect(await upgradeCloseCode(port, path, owner), path).toBeNull();
-    }
+    expect(await upgradeCloseCode(port, "/ws/events", SHARED)).toBe(1008);
+    expect(await upgradeCloseCode(port, "/ws/events", owner)).toBeNull();
   });
 });
 

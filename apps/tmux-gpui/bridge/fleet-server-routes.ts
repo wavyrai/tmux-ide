@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { TmuxServerDescriptor } from "../../../packages/contracts/src/tmux-server-scope.ts";
+import type { ReadTmuxServer } from "../../../packages/contracts/src/tmux-server-scope.ts";
 import type {
   MachineConnectionHandle,
   MachineConnectionManager,
@@ -36,7 +36,7 @@ export function createFleetServerRoutes(manager: MachineConnectionManager) {
       machineId: string,
       machineLabel: string,
       enabled: boolean,
-      servers: readonly TmuxServerDescriptor[] = [],
+      servers: readonly ReadTmuxServer[] = [],
     ) {
       const visible = servers.slice(0, Math.min(32, remaining));
       remaining -= visible.length;
@@ -80,7 +80,8 @@ export function createFleetServerRoutes(manager: MachineConnectionManager) {
         return {
           id: server.serverId,
           label: server.label,
-          state: server.state,
+          // The app knows two states; without a selection it offers no action.
+          state: server.state === "online" ? "online" : "offline",
           generation: server.generation,
           selection,
         };

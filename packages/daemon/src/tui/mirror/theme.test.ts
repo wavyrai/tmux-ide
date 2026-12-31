@@ -26,7 +26,6 @@ import {
   type ResolvedThemeMode,
   type ThemeModeSource,
 } from "./theme.ts";
-import { THEME_PRESETS } from "./settings-model.ts";
 import { parseAppConfig } from "../../lib/app-config.ts";
 import { XTERM_PALETTE } from "./ansi-palette.ts";
 
@@ -416,21 +415,10 @@ describe("semantic theme snapshots", () => {
 
   it("audits the completed live-theme boundary and retired aliases", () => {
     const themeSource = readFileSync(fileURLToPath(new URL("./theme.ts", import.meta.url)), "utf8");
-    const sidebarSource = readFileSync(
-      fileURLToPath(new URL("./sidebar.tsx", import.meta.url)),
-      "utf8",
-    );
-    const missionsSource = readFileSync(
-      fileURLToPath(new URL("./missions-surface.tsx", import.meta.url)),
-      "utf8",
-    );
     expect(themeSource).not.toContain("CARD_22_3B_LIVE_THEME_WIRING_DEFERRALS");
     expect(themeSource).not.toMatch(
       /export const (SIDEBAR_BG|FOCUS_BORDER_FG|BUTTON_HOVER_BG|CHIP_ATTN_BG)/u,
     );
-    expect(sidebarSource).not.toContain("props.theme ?? DARK_THEME");
-    expect(missionsSource).not.toContain("semanticTheme");
-    expect(missionsSource).not.toContain("MissionSurfaceTheme");
   });
 
   it("normalizes color bytes without confusing real normalized channels and browser-shim bytes", () => {
@@ -555,8 +543,8 @@ describe("semantic theme snapshots", () => {
   });
 
   it("keeps focus collision-safe for every curated accent against resolved status colors", () => {
-    for (const preset of THEME_PRESETS) {
-      const snapshot = createSemanticThemeSnapshot({ mode: "dark", accent: preset.accent });
+    for (const color of [75, 114, 80, 111, 183, 216, 221, 203]) {
+      const snapshot = createSemanticThemeSnapshot({ mode: "dark", accent: `colour${color}` });
       const statusColors = Object.values(snapshot.colors.status).map(rgbaKey);
       expect(snapshot.colors.accent).toBeDefined();
       expect(statusColors).not.toContain(rgbaKey(snapshot.colors.focus));

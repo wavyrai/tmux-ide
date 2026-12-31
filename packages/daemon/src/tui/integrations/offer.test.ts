@@ -4,14 +4,15 @@
  * dir via `TMUX_IDE_HOME` so the real `~/.tmux-ide/integration-offered` marker
  * is never read or written.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildOfferText,
   integrationOfferMarkerPath,
   markIntegrationOffered,
+  maybeOfferIntegrationPopup,
   shouldOfferIntegration,
 } from "./offer.ts";
 
@@ -82,4 +83,24 @@ describe("buildOfferText", () => {
     expect(text).toContain("[y]");
     expect(text).toContain("[N]");
   });
+});
+
+it("lets the command go on when there is no tmux on the PATH (#1274)", async () => {
+  // `which` finds everything here, and there is no tmux.
+  writeFileSync(join(home, "which"), "#!/bin/sh\n", { mode: 0o755 });
+  vi.stubEnv("PATH", home);
+  vi.stubEnv("TMUX", join(home, "s.sock,1,0"));
+  vi.stubEnv("HOME", home);
+  const crashed = vi.fn();
+  process.once("uncaughtException", crashed);
+  try {
+    maybeOfferIntegrationPopup();
+    expect(existsSync(integrationOfferMarkerPath())).toBe(true);
+    // The start fails later than the call.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(crashed).not.toHaveBeenCalled();
+  } finally {
+    process.off("uncaughtException", crashed);
+    vi.unstubAllEnvs();
+  }
 });

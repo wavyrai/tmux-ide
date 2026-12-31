@@ -33,8 +33,6 @@ import { projectActivateHandler } from "./handlers/project-activate.ts";
 import { projectLaunchHandler } from "./handlers/project-launch.ts";
 import { projectStopHandler } from "./handlers/project-stop.ts";
 import { projectRestartHandler } from "./handlers/project-restart.ts";
-import { terminalRespawnHandler } from "./handlers/terminal-respawn.ts";
-import { terminalStopHandler } from "./handlers/terminal-stop.ts";
 import {
   configAddPaneHandler,
   configAddRowHandler,
@@ -156,16 +154,6 @@ export const actionRegistry: RegistryShape = {
     inputSchema: ActionContractsZ["project.activate"].input,
     resultSchema: ActionContractsZ["project.activate"].result,
     handler: projectActivateHandler,
-  },
-  "terminal.respawn": {
-    inputSchema: ActionContractsZ["terminal.respawn"].input,
-    resultSchema: ActionContractsZ["terminal.respawn"].result,
-    handler: terminalRespawnHandler,
-  },
-  "terminal.stop": {
-    inputSchema: ActionContractsZ["terminal.stop"].input,
-    resultSchema: ActionContractsZ["terminal.stop"].result,
-    handler: terminalStopHandler,
   },
   "config.set": {
     inputSchema: ActionContractsZ["config.set"].input,

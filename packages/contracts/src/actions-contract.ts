@@ -155,36 +155,6 @@ export const ProjectActivateResultZ = z.object({
 });
 
 // ---------------------------------------------------------------------------
-// terminal.respawn
-// ---------------------------------------------------------------------------
-
-export const TerminalRespawnInputZ = z.object({
-  sessionName: z.string().min(1),
-  terminalId: z.string().min(1),
-  /**
-   * Optional cwd override. Omit to respawn at the bridge's current cwd
-   * (re-using the `lastCwd` recorded by the PTY bridge).
-   */
-  cwd: z.string().min(1).optional(),
-});
-export const TerminalRespawnResultZ = z.object({
-  respawned: z.literal(true),
-  cwd: z.string().min(1),
-});
-
-// ---------------------------------------------------------------------------
-// terminal.stop
-// ---------------------------------------------------------------------------
-
-export const TerminalStopInputZ = z.object({
-  sessionName: z.string().min(1),
-  terminalId: z.string().min(1),
-});
-export const TerminalStopResultZ = z.object({
-  stopped: z.literal(true),
-});
-
-// ---------------------------------------------------------------------------
 // config.*
 // ---------------------------------------------------------------------------
 
@@ -357,14 +327,6 @@ export const ActionContractsZ = {
   "project.activate": {
     input: ProjectActivateInputZ,
     result: ProjectActivateResultZ,
-  },
-  "terminal.respawn": {
-    input: TerminalRespawnInputZ,
-    result: TerminalRespawnResultZ,
-  },
-  "terminal.stop": {
-    input: TerminalStopInputZ,
-    result: TerminalStopResultZ,
   },
   "config.set": {
     input: ConfigSetInputZ,

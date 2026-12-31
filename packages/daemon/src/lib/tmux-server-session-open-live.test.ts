@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createNativeTmuxServerOwner, type NativeTmuxServerOwner } from "./tmux-server-owner.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
+import { ownSessionName } from "./workspace-session-names.ts";
 import { createServerGenerationFencedTmuxAsyncRunner } from "./tmux-server-generation-runner.ts";
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => {
@@ -130,6 +131,30 @@ describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => 
       selected.liveSessionId,
     );
   }, 20000);
+  it.each([true, false])(
+    "opens a session that got the name of an ended one (listed in between: %s)",
+    async (listed) => {
+      const [first, second] = [`api-${listed}`, `api-${listed}-2`];
+      for (const name of [first, second]) run(["new-session", "-d", "-s", name, "exec sleep 300"]);
+      const live = async (name: string) =>
+        (await owner.catalog()).find((entry) => entry.sessionName === name)!.liveSessionId;
+      const ended = await owner.openSession(await live(first));
+      const id = await live(second);
+      const opened = await owner.openSession(id);
+      run(["kill-session", "-t", `=${first}`]);
+      if (listed) await owner.catalog();
+      run(["rename-session", "-t", `=${second}`, first]);
+      expect(await live(first)).toBe(id);
+      expect(await owner.openSession(id)).toEqual(opened);
+      expect(owner.workspaceRegistry.get(opened.workspaceName)?.sessionName).toBe(first);
+      // The ended one stays, as before, but not with this session.
+      const { workspaceRegistry } = owner;
+      expect(workspaceRegistry.list().filter((w) => w.sessionName === first)).toHaveLength(1);
+      expect(ownSessionName(workspaceRegistry.get(ended.workspaceName)!)).toBe(first);
+      run(["kill-session", "-t", `=${first}`]);
+    },
+    20000,
+  );
   it("refuses replacement between selection validation and the first stamping command", async () => {
     run(["new-session", "-d", "-s", "race", "exec sleep 300"]);
     const selected = (await owner.catalog()).find((s) => s.sessionName === "race")!;
@@ -485,8 +510,7 @@ describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => 
       { executablePath, socketSelector: { kind: "path", path: socketB } },
       { pid: pid!, startTime: startTime! },
     );
-    const { liveSessionIdForNativeIdentity } =
-      await import("../terminal/protocol/live-session-identity.ts");
+    const { liveSessionIdForNativeIdentity } = await import("./live-session-identity.ts");
     const created = runB(["display-message", "-p", "-t", session!, "#{session_created}"]);
     let again: string[] = [];
     const opener = createNativeTmuxSessionOpener({

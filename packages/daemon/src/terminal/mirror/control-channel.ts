@@ -8,6 +8,7 @@ import { TEXT_REPLY_STUCK, TextReplyEnd, watchTextReplyEnd } from "./text-reply-
 import { tmuxArguments } from "../../lib/tmux-command-line.ts";
 import { boundedTmuxRead } from "../../lib/bounded-tmux-read.ts";
 import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
+import { resolveTmuxExecutable } from "../../lib/tmux-client-execution.ts";
 /**
  * The MirrorService's tmux control-mode channel (m43 card 1).
  *
@@ -1326,7 +1327,7 @@ export interface MirrorControlChannelOptions {
   socketName?: string;
   /** `tmux -S <path>` — an explicit socket authority (wins over socketName). */
   socketPath?: string;
-  /** Absolute tmux executable; defaults to `tmux` on PATH. */
+  /** Absolute tmux executable; defaults to the one that the daemon would use. */
   executable?: string;
   /** `tmux -f <file>` (server config, only honored when the server is born
    *  from this attach) — tests pass /dev/null. */
@@ -1405,6 +1406,10 @@ export function mirrorControlAttachArgs(
   return [
     ...serverArgs(options),
     ...(options.configFile ? ["-f", options.configFile] : []),
+    // `attach` starts a server where none answers.
+    "-N",
+    // Not left to the empty TMUX below, which tmux happens to take for UTF-8.
+    "-u",
     "-C",
     ...(expected
       ? [
@@ -1493,11 +1498,15 @@ export class MirrorControlChannel implements MirrorChannelIo {
       // Only tmux can say the id, so this one name costs a client of its own.
       const lookup = (this.lookup = new AbortController());
       const run = (args: string[]) =>
-        boundedTmuxRead(this.opts.executable ?? "tmux", [...serverArgs(options), ...args], {
-          env: { ...process.env, TMUX: "" },
-          signal: lookup.signal,
-          timeoutMs: ID_LOOKUP_TIMEOUT_MS,
-        });
+        boundedTmuxRead(
+          this.opts.executable ?? resolveTmuxExecutable(),
+          [...serverArgs(options), ...args],
+          {
+            env: { ...process.env, TMUX: "" },
+            signal: lookup.signal,
+            timeoutMs: ID_LOOKUP_TIMEOUT_MS,
+          },
+        );
       return exactTargetAsync(run, options.session).then((target) => {
         if (this.exited || lookup.signal.aborted)
           throw new Error("Control channel ended before it attached");
@@ -1511,9 +1520,10 @@ export class MirrorControlChannel implements MirrorChannelIo {
   private attach(options: MirrorControlChannelOptions, target?: ExactTarget): Promise<void> {
     const pauseAfter = this.opts.pauseAfterSeconds ?? DEFAULT_PAUSE_AFTER_SECONDS;
     const args = mirrorControlAttachArgs(options, pauseAfter, target);
-    const proc = spawn(this.opts.executable ?? "tmux", tmuxArguments(args), {
+    const executable = this.opts.executable ?? resolveTmuxExecutable();
+    const proc = spawn(executable, tmuxArguments(args), {
       stdio: ["pipe", "pipe", "pipe"],
-      env: withBundledTmuxResources(this.opts.executable, { ...process.env, TMUX: "" }),
+      env: withBundledTmuxResources(executable, { ...process.env, TMUX: "" }),
     });
     this.proc = proc;
     // A control client whose session is killed exits while we may still be

@@ -9,6 +9,6 @@ intent; they own no tmux connection of their own.
 Imports flow adapter → core only. `tui/mirror` and the widget surfaces import
 from here; nothing here (nor anywhere else under `terminal/`, `command-center/`,
 `lib/`, or `server/`) may import from `tui/` or `widgets/`. That direction is
-enforced by `src/__tests__/engine-import-dag.test.ts`, which also carries the
-ledger of pre-existing inversions still awaiting relocation — a list that may
-only shrink.
+enforced by `src/architecture/backward-imports.test.ts`. The imports that still go
+the other way stand in `src/architecture/backward-imports.txt`, a list that may
+only get shorter.

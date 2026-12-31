@@ -45,8 +45,8 @@ The component API follows the same principles as a shadcn-style library:
 - the terminal framebuffer is an opaque pane body and is never repainted by
   chrome components.
 
-Existing `recipe-components.tsx` remains a compatibility facade while callers
-move to `ui/*`. It must not gain new component families.
+The earlier `recipe-components.tsx` facade is gone; `ui/*` is the only component
+layer.
 
 ## Production V2 inventory
 

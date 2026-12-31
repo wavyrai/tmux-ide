@@ -91,17 +91,12 @@ const suites = [
     workspace: "@tmux-ide/daemon",
     files: [
       "src/tui/mirror/performance-events.test.ts",
-      "src/tui/mirror/features/performance-hud/session.test.ts",
-      "src/tui/mirror/runtime/performance-hud-optional-feature.test.ts",
       "src/tui/mirror/semantic-pane-render-source.test.ts",
-      "src/tui/mirror/frame-coalescer.test.ts",
       "src/tui/mirror/theme.test.ts",
       "src/tui/mirror/pane-mirror.test.ts",
     ],
     assertions: [
-      "the HUD remains demand-loaded and installs no polling loop",
       "terminal delivery metrics publish only after retained state applies",
-      "frame requests coalesce",
       "idle panes do not advance content work",
       "full ANSI, truecolor, and explicit black terminal backgrounds remain protocol-faithful",
     ],

@@ -1,5 +1,6 @@
 import { requireSupportedTmuxVersion } from "./lib/tmux-version.ts";
-import { resolveTmuxExecutable } from "./lib/tmux-client-execution.ts";
+import { askTmux, changeTmux, readTmux, TmuxError, type TmuxServer } from "@tmux-ide/tmux-bridge";
+import { resolveTmuxExecutable, surroundingTmuxServer } from "./lib/tmux-client-execution.ts";
 import { TMUX_SOCKET_PATH_ENV } from "./lib/runtime-namespace.ts";
 import { execSync, execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -466,24 +467,28 @@ export function bundledTmuxFilesRow(anchors?: readonly string[]): CheckResult | 
   }
 }
 
-/** The `-S`/`-L` arguments that name the server doctor reads. */
-function doctorTmuxServer(): string[] {
+const DOCTOR_LIMIT = { limitMs: 3_000 };
+
+/** The server doctor reads: the one that was set, else the one around the command. */
+function doctorTmuxServer(): TmuxServer {
   const socketPath = process.env[TMUX_SOCKET_PATH_ENV];
   const socketName = process.env.TMUX_IDE_TMUX_SOCKET_NAME;
-  return socketPath ? ["-S", socketPath] : socketName ? ["-L", socketName] : [];
+  return {
+    executable: resolveTmuxExecutable(),
+    environment: process.env,
+    select: socketPath
+      ? ["-S", socketPath]
+      : socketName
+        ? ["-L", socketName]
+        : surroundingTmuxServer().select,
+  };
 }
 
 /** `#{start_time}` of the server doctor reads, or null when it cannot be asked. */
 function liveServerStartMs(): number | null {
   try {
-    const server = doctorTmuxServer();
-    const seconds = Number(
-      execFileSync(resolveTmuxExecutable(), [...server, "display-message", "-p", "#{start_time}"], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 3000,
-      }).trim(),
-    );
+    const args = ["display-message", "-p", "#{start_time}"];
+    const seconds = Number(readTmux(doctorTmuxServer(), args, DOCTOR_LIMIT).trim());
     return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null;
   } catch {
     return null;
@@ -491,57 +496,56 @@ function liveServerStartMs(): number | null {
 }
 
 /** The sessions the snapshot should hold, on the server doctor reads; null when unreadable. */
-function liveListableSessions(): string[] | null {
+export function liveListableSessions(): string[] | null {
+  const args = ["list-sessions", "-F", "#{session_name}"];
   try {
-    const server = doctorTmuxServer();
-    return execFileSync(
-      resolveTmuxExecutable(),
-      [...server, "list-sessions", "-F", "#{session_name}"],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3000 },
-    )
+    return readTmux(doctorTmuxServer(), args, DOCTOR_LIMIT)
       .split("\n")
       .filter((name) => name && isListableSession(name));
   } catch (error) {
-    const text = String((error as { stderr?: unknown }).stderr ?? "");
-    return /no server running|error connecting/u.test(text) ? [] : null;
+    if (!(error instanceof TmuxError) || error.code !== "TMUX_UNAVAILABLE") return null;
+    // It says so for a server that is too busy as well.
+    return askTmux(doctorTmuxServer(), args).answer === "no-server" ? [] : null;
   }
 }
 
-function runTmuxFeatureProbes(executable: string): CheckResult {
-  const run =
-    (prefix: readonly string[]): TmuxProbe =>
-    (args) =>
-      execFileSync(executable, [...prefix, ...args], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 3000,
-      });
-  const socketPath = process.env[TMUX_SOCKET_PATH_ENV];
-  const socketName = process.env.TMUX_IDE_TMUX_SOCKET_NAME;
-  const server = socketPath ? ["-S", socketPath] : socketName ? ["-L", socketName] : [];
+/** A probe reads tmux's own words from the error. */
+const probeOn =
+  (server: TmuxServer): TmuxProbe =>
+  (args) => {
+    try {
+      return readTmux(server, args, DOCTOR_LIMIT);
+    } catch (error) {
+      throw (error as TmuxError).cause ?? error;
+    }
+  };
+
+function runTmuxFeatureProbes(): CheckResult {
   const cleanups: (() => void)[] = [];
-  const probeBinary: TmuxProbe = (() => {
-    let scratch: { dir: string; prefix: readonly string[] } | null = null;
-    return (args) => {
-      scratch ??= (() => {
-        const dir = mkdtempSync(join(tmpdir(), "tmi-doctor-"));
-        const prefix = ["-S", join(dir, "s"), "-f", "/dev/null"];
-        cleanups.push(() => {
-          try {
-            run(prefix)(["kill-server"]);
-          } catch {
-            // The server is already gone.
-          }
-          rmSync(dir, { recursive: true, force: true });
-        });
-        run(prefix)(["new-session", "-d", "-s", "probe"]);
-        return { dir, prefix };
-      })();
-      return run(scratch.prefix)(args);
-    };
-  })();
+  const server = doctorTmuxServer();
+  let scratch: TmuxServer | null = null;
+  const probeBinary: TmuxProbe = (args) => {
+    if (!scratch) {
+      const dir = mkdtempSync(join(tmpdir(), "tmi-doctor-"));
+      const own: TmuxServer = { ...server, select: ["-S", join(dir, "s")] };
+      cleanups.push(() => {
+        try {
+          changeTmux(own, ["kill-server"], DOCTOR_LIMIT);
+        } catch {
+          // The server is already gone.
+        }
+        rmSync(dir, { recursive: true, force: true });
+      });
+      changeTmux(own, ["-f", "/dev/null", "new-session", "-d", "-s", "probe"], {
+        ...DOCTOR_LIMIT,
+        mayStartServer: true,
+      });
+      scratch = own;
+    }
+    return probeOn(scratch)(args);
+  };
   try {
-    return tmuxFeaturesRow(run(server), probeBinary);
+    return tmuxFeaturesRow(probeOn(server), probeBinary);
   } finally {
     for (const cleanup of cleanups) cleanup();
   }
@@ -656,7 +660,7 @@ export async function doctor({
   );
 
   try {
-    checks.push(runTmuxFeatureProbes(resolveTmuxExecutable()));
+    checks.push(runTmuxFeatureProbes());
   } catch {
     // The tmux version row above already reports a missing executable.
   }

@@ -508,7 +508,7 @@ fn an_answer_that_says_nothing_can_be_tried_again() {
     home.lists(&[]);
     assert_eq!(
         home.notice(),
-        "Build did not say whether the session was created."
+        "It isn't clear whether the session was created on Build. Look for it in the list, or try again."
     );
     home.again_action();
 }

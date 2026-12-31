@@ -1,6 +1,9 @@
 import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
+const created = vi.hoisted(() => vi.fn(async (_input: unknown) => null));
+vi.mock("./fleet-lifecycle-client.ts", () => ({ createFleetSession: created }));
+import { UNKNOWN_SERVER_NOTE } from "./application-home-catalog.ts";
 import type {
   ApplicationHomeCatalog,
   ApplicationHomeCatalogSnapshot,
@@ -107,6 +110,47 @@ describe("application Home catalog owner", () => {
     expect(owner.handleKey("enter")).toBe(true);
     expect(startGeneration).toHaveBeenCalledWith("beta");
     expect(owner.handleKey("x")).toBe(false);
+    disposeRoot();
+  });
+
+  it("N starts the first session, but not while a server is unknown (#1245)", async () => {
+    const rig = catalogRig(snapshot("loading", []));
+    const notes: (string | null)[] = [];
+    let disposeRoot!: () => void;
+    const owner = createRoot((dispose) => {
+      disposeRoot = dispose;
+      return createApplicationHomeCatalogOwner({
+        lifecycle: { registerCloser: () => () => undefined },
+        automaticOpen: false,
+        startGeneration: vi.fn(async () => undefined),
+        setNote: (note) => notes.push(note),
+        catalog: rig.catalog,
+      });
+    });
+    const server = {
+      serverId: `tmux-server.${"a".repeat(32)}`,
+      generation: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      label: "Default",
+      state: "online",
+    } as const;
+    const later = { ...server, label: "Work", state: "unknown", generation: null } as const;
+    expect(owner.handleCreateKey("n")).toBe(false);
+    for (const servers of [[later], [server, later]]) {
+      rig.publish({ ...snapshot("live", []), servers });
+      expect(owner.phase()).toBe("unknown");
+      expect(owner.handleCreateKey("n")).toBe(true);
+      await owner.createLocalSession();
+      expect(notes).toEqual([UNKNOWN_SERVER_NOTE, UNKNOWN_SERVER_NOTE]);
+      notes.length = 0;
+    }
+    expect(created).not.toHaveBeenCalled();
+    rig.publish({ ...snapshot("live", ["main"]), servers: [server, later] });
+    expect(owner.phase()).toBe("live");
+    expect(owner.handleCreateKey("n")).toBe(false);
+    rig.publish({ ...snapshot("live", []), servers: [server] });
+    expect(owner.handleCreateKey("x")).toBe(false);
+    expect(owner.handleCreateKey("n")).toBe(true);
+    expect(created).toHaveBeenCalledOnce();
     disposeRoot();
   });
 });

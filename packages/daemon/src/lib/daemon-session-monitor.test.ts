@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   DaemonSessionMonitor,
+  classifySessionInspectionError,
   isConfirmedMissingTmuxTarget,
   type DaemonSessionMonitorBackend,
 } from "./daemon-session-monitor.ts";
@@ -186,6 +187,25 @@ describe("DaemonSessionMonitor", () => {
     expect(isConfirmedMissingTmuxTarget(new Error("can't find pane: %9"))).toBe(true);
     expect(isConfirmedMissingTmuxTarget(new Error("no such session: gone"))).toBe(true);
     expect(isConfirmedMissingTmuxTarget(new Error("temporary tmux pipe failure"))).toBe(false);
+  });
+
+  it.each([
+    ["a timeout", new Error("Tmux read cancelled or deadline exceeded"), false, "unknown"],
+    ["a client that did not start", new Error("spawn tmux EMFILE"), false, "unknown"],
+    ["a frozen server that refuses", new Error("no server running on /tmp/s"), false, "unknown"],
+    ["a server that is gone", new Error("no server running on /tmp/s"), true, "no"],
+    ["a session that is gone", new Error("can't find session: alpha"), false, "no"],
+    [
+      "a session that only an id can name",
+      Object.assign(new Error('No tmux session is named exactly "a:b"'), {
+        code: "SESSION_NOT_FOUND",
+      }),
+      false,
+      "no",
+    ],
+  ])("ends the daemon's session only when it is known to be gone: %s", async (...row) => {
+    const [, error, absent, state] = row;
+    expect(await classifySessionInspectionError(error, async () => absent)).toBe(state);
   });
 
   it("keeps recurring tmux IO off synchronous child-process APIs", () => {

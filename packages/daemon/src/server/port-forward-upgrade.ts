@@ -12,9 +12,10 @@ import {
 } from "@tmux-ide/contracts";
 import type { DeviceGrant } from "../command-center/device-access.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import { refuseUpgrade } from "../lib/refuse-upgrade.ts";
 import { onUpgrade } from "./upgrade-routes.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
-import { acceptUpgrade } from "./accept-upgrade.ts";
+import { acceptUpgrade } from "../lib/accept-upgrade.ts";
 
 /** The only hosts this route ever dials, in order. Never a name: no DNS, nothing to rebind. */
 const LOOPBACK = ["127.0.0.1", "::1"] as const;
@@ -49,30 +50,11 @@ export interface PortForwardBoundary {
   stats(): { readonly connections: number; readonly refused: number };
 }
 
-type Refusal = 400 | 403 | 410 | 429 | 502;
-const PHRASES: Record<Refusal, string> = {
-  400: "Bad Request",
-  403: "Forbidden",
-  410: "Gone",
-  429: "Too Many Requests",
-  502: "Bad Gateway",
-};
-
 function headerCount(request: IncomingMessage, name: string): number {
   let count = 0;
   for (let index = 0; index < request.rawHeaders.length; index += 2)
     if (request.rawHeaders[index]?.toLowerCase() === name) count += 1;
   return count;
-}
-
-function reject(socket: Socket, status: Refusal): void {
-  try {
-    socket.end(
-      `HTTP/1.1 ${status} ${PHRASES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
-    );
-  } catch {
-    socket.destroy();
-  }
 }
 
 /** `?port=N` and nothing else: one parameter, decimal, 1..65535. */
@@ -208,19 +190,19 @@ export function attachPortForward(
       device !== null ||
       (headerCount(request, "authorization") === 1 &&
         ownerBearerMatches(request.headers.authorization, options.ownerToken));
-    if (!authorized) return reject(socket, 403);
-    if (closed || !options.enabled()) return reject(socket, 410);
+    if (!authorized) return refuseUpgrade(socket, 403);
+    if (closed || !options.enabled()) return refuseUpgrade(socket, 410);
     const port = requestedPort(url);
     if (
       port === null ||
       headerCount(request, "sec-websocket-protocol") !== 1 ||
       request.headers["sec-websocket-protocol"] !== PORT_FORWARD_SUBPROTOCOL
     )
-      return reject(socket, 400);
-    if (new Set(options.reservedPorts()).has(port)) return reject(socket, 403);
+      return refuseUpgrade(socket, 400);
+    if (new Set(options.reservedPorts()).has(port)) return refuseUpgrade(socket, 403);
     if (!admit()) {
       refused += 1;
-      return reject(socket, 429);
+      return refuseUpgrade(socket, 429);
     }
     const entry: { ws: WebSocket | null; target: Socket | null; upgrade: Socket } = {
       ws: null,
@@ -246,7 +228,7 @@ export function attachPortForward(
       socket.off("close", leave);
       if (!target) {
         live.delete(entry);
-        return reject(socket, 502);
+        return refuseUpgrade(socket, 502);
       }
       entry.target = target;
       const release = (): void => {
@@ -260,7 +242,7 @@ export function attachPortForward(
       });
       if (gone || closed || !options.enabled()) {
         target.destroy();
-        return reject(socket, 410);
+        return refuseUpgrade(socket, 410);
       }
       try {
         acceptUpgrade(wss, request, socket, head, (ws) => {

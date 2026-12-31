@@ -463,6 +463,41 @@ describe("SSH forwarded daemon identity", () => {
       });
     }
   });
+  it("takes what a newer daemon adds, but never without the exact identity (#1245)", async () => {
+    const { protocolVersion, productVersion, instanceId, startedAt } = daemon;
+    const identity = { protocolVersion, productVersion, instanceId, startedAt };
+    const probe = (answer: object) => {
+      let calls = 0;
+      return probeSshDaemonIdentity(
+        "http://127.0.0.1:43210",
+        daemon,
+        new AbortController().signal,
+        (async () =>
+          Response.json(calls++ === 0 ? { ok: true, ...daemon } : answer)) as typeof fetch,
+      );
+    };
+    const later = {
+      status: "ok",
+      later: 1,
+      capabilities: { appWindowMutation: { available: false, reason: "no", later: 1 }, later: {} },
+    };
+    expect(await probe({ ...later, daemon: identity })).toBe(true);
+    for (const wrong of [
+      undefined,
+      null,
+      {},
+      { ...identity, later: 1 },
+      { ...identity, instanceId: undefined },
+      { ...identity, instanceId: "22222222-2222-4222-8222-222222222222" },
+      { ...identity, startedAt: "2020-01-01T00:00:00.000Z" },
+      { ...identity, productVersion: "0.0.1" },
+      { ...identity, protocolVersion: protocolVersion + 1 },
+      { ...identity, environmentId: "22222222-2222-4222-8222-222222222222" },
+    ])
+      expect(await probe({ ...later, daemon: wrong }), JSON.stringify(wrong)).toBe(false);
+    expect(await probe({ ...later, daemon: identity, status: "later" })).toBe(false);
+    expect(await probe({ ...later, daemon: identity, capabilities: {} })).toBe(false);
+  });
   it("caps credential-free response before any bearer request", async () => {
     let calls = 0;
     const request = (async () => {

@@ -1,4 +1,3 @@
-import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
 /**
  * The SIDEBAR — the app's persistent nav column.
  *
@@ -21,12 +20,13 @@ import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
  * `tmux-ide sidebar-toggle` / the `sidebar: true` ide.yml sugar.
  */
 import { parseArgs } from "node:util";
-import { execFileSync } from "node:child_process";
 import { render, useKeyboard, useTerminalDimensions } from "@opentui/solid";
 import { RGBA, TextAttributes, type MouseEvent } from "@opentui/core";
 import { createSignal, createEffect, onMount, onCleanup, For, Show } from "solid-js";
 import { runTmux } from "@tmux-ide/tmux-bridge";
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { readTmuxHere } from "../../lib/tmux-here.ts";
+import { whyFailed } from "../../lib/why-failed.ts";
 import { createTheme } from "../lib/theme.ts";
 import { getAppConfig } from "../../lib/app-config.ts";
 import { matchGrammar } from "../lib/grammar.ts";
@@ -110,10 +110,7 @@ function resolveCurrentSession(): string {
   const fromEnv = process.env.TMUX_IDE_SESSION?.trim();
   if (fromEnv) return fromEnv;
   try {
-    return execFileSync("tmux", runtimeTmuxArgs(["display-message", "-p", "#{session_name}"]), {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    return readTmuxHere(["display-message", "-p", "#{session_name}"]).trim();
   } catch {
     return "";
   }
@@ -147,7 +144,7 @@ render(() => {
   const tracker = createStatusTracker();
   const currentSession = resolveCurrentSession();
 
-  const [projects, setProjects] = createSignal<TeamProject[]>(listTeamProjects(tracker));
+  const [projects, setProjects] = createSignal<TeamProject[]>([]);
   // The flat tree cursor: active project / session (-1 = project row) / window
   // (-1 = session or project row). Same shape the picker navigates.
   const [activeProject, setActiveProject] = createSignal(0);
@@ -157,6 +154,21 @@ render(() => {
   const [filterQuery, setFilterQuery] = createSignal("");
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [message, setMessage] = createSignal("");
+  /** What the last look said when tmux gave no list. */
+  const [silence, setSilence] = createSignal("");
+  function refresh() {
+    try {
+      setProjects(listTeamProjects(tracker));
+    } catch (e) {
+      // The sessions can still be there: keep the last list, and say why.
+      setSilence((e as Error).message.split("\n", 1)[0]!);
+      setMessage(silence());
+      return;
+    }
+    if (silence() && message() === silence()) setMessage("");
+    setSilence("");
+  }
+  refresh();
   const dimensions = useTerminalDimensions();
 
   /** Visible projects: fuzzy-filtered while filtering, else all. */
@@ -205,7 +217,7 @@ render(() => {
         break;
       }
     }
-    const timer = setInterval(() => setProjects(listTeamProjects(tracker)), 2000);
+    const timer = setInterval(refresh, 2000);
     onCleanup(() => clearInterval(timer));
   });
 
@@ -235,7 +247,7 @@ render(() => {
       runTmux(args);
       setMessage("");
     } catch (e) {
-      setMessage(String((e as { message?: string })?.message ?? e));
+      setMessage(whyFailed(e));
     }
   }
 
@@ -355,7 +367,7 @@ render(() => {
         break;
     }
 
-    if (evt.name === "r") setProjects(listTeamProjects(tracker));
+    if (evt.name === "r") refresh();
   });
 
   /** Column text width available for a row's name after its glyph + indent. */
@@ -388,7 +400,9 @@ render(() => {
             when={visibleProjects().length > 0}
             fallback={
               <box paddingLeft={1}>
-                <text fg={toRGBA(theme.fgMuted)}>{filterMode() ? "no match" : "no sessions"}</text>
+                <text fg={toRGBA(theme.fgMuted)}>
+                  {filterMode() ? "no match" : silence() || "no sessions"}
+                </text>
               </box>
             }
           >
@@ -511,7 +525,7 @@ render(() => {
         </box>
 
         {/* transient status line */}
-        <Show when={message().length > 0}>
+        <Show when={message() && (message() !== silence() || visibleProjects().length > 0)}>
           <box paddingLeft={1} paddingRight={1}>
             <text fg={toRGBA(theme.fgMuted)}>{trunc(message(), dimensions().width - 2)}</text>
           </box>

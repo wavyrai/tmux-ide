@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createFleetServerRoutes } from "./fleet-server-routes.ts";
 import type { MachineConnectionManager } from "../../../packages/daemon/src/lib/machine-connection-manager.ts";
-import type { TmuxServerDescriptor } from "../../../packages/contracts/src/tmux-server-scope.ts";
+import type { ReadTmuxServer } from "../../../packages/contracts/src/tmux-server-scope.ts";
 
 function fixture() {
   let epoch = 1;
@@ -17,13 +17,13 @@ function fixture() {
   const routes = createFleetServerRoutes({
     getMachine: () => currentHandle,
   } as unknown as MachineConnectionManager);
-  const server: TmuxServerDescriptor = {
+  const server = {
     serverId: `tmux-server.${randomUUID().replaceAll("-", "")}`,
     generation: randomUUID(),
     label: "Same label",
-    state: "online",
+    state: "online" as const,
   };
-  const project = (servers: TmuxServerDescriptor[], enabled = true) => {
+  const project = (servers: ReadTmuxServer[], enabled = true) => {
     routes.begin();
     const result = routes.project("local", "Local", enabled, servers);
     routes.finish();
@@ -60,6 +60,13 @@ test("empty online servers have distinct exact routes despite duplicate labels; 
   selected.descriptor.serverId = "caller mutation";
   assert.equal(f.routes.resolve(rows[1]!.selection!).descriptor.serverId, other.serverId);
   assert.equal(JSON.stringify(rows).includes("startedAt"), false);
+});
+
+test("a server in an unknown state has no route and is shown as offline", () => {
+  const f = fixture();
+  const unknown = { ...f.server, state: "unknown" as const, generation: null };
+  const [row] = f.project([unknown]).servers;
+  assert.deepEqual([row!.state, row!.generation, row!.selection], ["offline", null, null]);
 });
 
 test("server route refuses generation/endpoint/daemon/handle replacement and removed/offline scopes", () => {

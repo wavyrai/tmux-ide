@@ -2,21 +2,19 @@
  * `-L <name>` is looked up in TMUX_TMPDIR. A call of the daemon that passes its
  * own environment on can so reach another server of that name (#1150).
  */
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { buildReport } from "../../agent-explain.ts";
-import { stopAgent } from "../../control/lifecycle.ts";
 import { listTeamSessions } from "../../tui/team/sessions.ts";
 import { sendText } from "../../widgets/lib/pane-comms.ts";
 import { useDaemonTmuxServer } from "../daemon-tmux-server.ts";
 import { NativeJournalControlConnection } from "../native-journal-control-connection.ts";
 import { bindPlainTmux } from "../runtime-namespace.ts";
 import { waitForBlockingTmuxClient } from "../tmux-external-interaction-observer.ts";
-import { listTmuxSessionsForWorkspaceRegistry } from "../workspace-registry.ts";
+import { WorkspaceRegistry } from "../workspace-registry.ts";
 
 let root = "";
 let executable = "";
@@ -53,9 +51,8 @@ afterEach(() => {
 const own = { executablePath: "", socketSelector: { kind: "name" as const, name: "own" } };
 it.each<[string, () => unknown]>([
   ["an agent's report", () => buildReport("%1")],
-  ["the end of an agent", () => stopAgent("%1")],
   ["the list of sessions", () => listTeamSessions()],
-  ["the workspace registry", () => listTmuxSessionsForWorkspaceRegistry(execFileSync as never)],
+  ["the workspace registry", () => new WorkspaceRegistry({ dir: join(root, "registry") }).load()],
   ["typing", () => sendText("", "%1", "x")],
   [
     "the wait for an interaction",

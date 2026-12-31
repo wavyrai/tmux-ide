@@ -1,6 +1,6 @@
 {
   "name": "@tmux-ide/daemon",
-  "version": "2.9.38",
+  "version": "2.9.39",
   "private": true,
   "description": "Singleton background daemon for tmux-ide — embeddable workspace registry, command-center API, and chat/codex orchestration.",
   "type": "module",
@@ -57,14 +57,15 @@
   "scripts": {
     "build": "pnpm run build:tsc",
     "build:tsc": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit && pnpm run typecheck:workbench-dock-opentui",
-    "typecheck:workbench-dock-opentui": "tsc --noEmit -p tsconfig.workbench-dock-opentui.json",
+    "typecheck": "tsc --noEmit",
     "prepack": "pnpm run build",
     "dev": "tsx --watch src/lib/daemon.ts",
     "start": "node dist/lib/daemon.js",
     "lint": "eslint src",
     "test": "vitest run && vitest run --config vitest.live.config.ts",
     "test:vitest": "vitest run && vitest run --config vitest.live.config.ts",
+    "test:hermetic": "vitest run",
+    "test:live": "vitest run --config vitest.live.config.ts",
     "test:live-stock": "vitest run --config vitest.live-stock.config.ts"
   },
   "dependencies": {

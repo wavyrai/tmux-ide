@@ -1,0 +1,208 @@
+{
+  "about": "What a daemon offers. The Mac app asks for each offer by name, and each offer has its own reader there; the TypeScript check of a machine over SSH asks for none. Each message is one of today (`now`) and lists what a later version may change in it (`later`): `set` puts values at JSON pointers, and every one of `readers` that is not in `refusedBy` reads it as it reads `now` (#1197).",
+  "messages": [
+    {
+      "name": "no offer asked for",
+      "now": {
+        "status": "ok",
+        "daemon": {
+          "protocolVersion": 4,
+          "productVersion": "9.0.0",
+          "instanceId": "12345678-1234-4234-8234-123456789abc",
+          "startedAt": "2026-12-28T10:00:00.000Z",
+          "environmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc"
+        },
+        "capabilities": {
+          "appWindowMutation": {
+            "available": false,
+            "reason": "This daemon generation has no AppWindow mutation backend."
+          }
+        }
+      },
+      "readers": ["typescript"],
+      "later": [
+        {
+          "adds": "offer nobody asked for",
+          "set": {
+            "/capabilities/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the daemon's identity",
+          "set": {
+            "/daemon/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["typescript"],
+          "because": "the rule in ARCHITECTURE.md: it says which daemon this is"
+        }
+      ]
+    },
+    {
+      "name": "every offer",
+      "now": {
+        "status": "ok",
+        "daemon": {
+          "protocolVersion": 4,
+          "productVersion": "9.0.0",
+          "instanceId": "12345678-1234-4234-8234-123456789abc",
+          "startedAt": "2026-12-28T10:00:00.000Z",
+          "environmentId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc"
+        },
+        "capabilities": {
+          "nativeSurfaces": {
+            "supported": true,
+            "available": true,
+            "protocolVersion": 116
+          },
+          "manyPane": {
+            "supported": true,
+            "protocolVersion": 126
+          },
+          "chatLane": {
+            "version": 1,
+            "path": "/api/v2/chat",
+            "features": ["subscribe", "commands"]
+          },
+          "remoteBridge": {
+            "version": 1,
+            "path": "/api/v2/bridge",
+            "features": ["clipboard-write"]
+          },
+          "portForward": {
+            "version": 1,
+            "path": "/api/v2/port"
+          },
+          "sessionRename": {
+            "version": 1,
+            "whileOpen": true
+          },
+          "uploads": {
+            "version": 1,
+            "path": "/api/v2/uploads",
+            "maxBytes": 33554432
+          },
+          "appWindowMutation": {
+            "available": false,
+            "reason": "This daemon generation has no AppWindow mutation backend."
+          }
+        }
+      },
+      "readers": [
+        "nativeSurfaces",
+        "manyPane",
+        "chatLane",
+        "remoteBridge",
+        "portForward",
+        "sessionRename",
+        "uploads"
+      ],
+      "later": [
+        {
+          "adds": "offer nobody asked for",
+          "set": {
+            "/capabilities/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the answer",
+          "set": {
+            "/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of the native surfaces offer",
+          "set": {
+            "/capabilities/nativeSurfaces/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "field of every other offer",
+          "set": {
+            "/capabilities/manyPane/from_the_future": {
+              "added": true
+            },
+            "/capabilities/chatLane/from_the_future": {
+              "added": true
+            },
+            "/capabilities/remoteBridge/from_the_future": {
+              "added": true
+            },
+            "/capabilities/portForward/from_the_future": {
+              "added": true
+            },
+            "/capabilities/sessionRename/from_the_future": {
+              "added": true
+            },
+            "/capabilities/uploads/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "feature",
+          "set": {
+            "/capabilities/chatLane/features": ["subscribe", "commands", "from_the_future"],
+            "/capabilities/remoteBridge/features": ["clipboard-write", "from_the_future"]
+          },
+          "refusedBy": []
+        },
+        {
+          "adds": "version of every offer",
+          "set": {
+            "/capabilities/nativeSurfaces/protocolVersion": 999,
+            "/capabilities/manyPane/protocolVersion": 999,
+            "/capabilities/chatLane/version": 999,
+            "/capabilities/remoteBridge/version": 999,
+            "/capabilities/portForward/version": 999,
+            "/capabilities/sessionRename/version": 999,
+            "/capabilities/uploads/version": 999
+          },
+          "refusedBy": [
+            "nativeSurfaces",
+            "manyPane",
+            "chatLane",
+            "remoteBridge",
+            "portForward",
+            "sessionRename",
+            "uploads"
+          ],
+          "because": "the rule in ARCHITECTURE.md: the offer is not used"
+        },
+        {
+          "adds": "field of the daemon's identity",
+          "set": {
+            "/daemon/from_the_future": {
+              "added": true
+            }
+          },
+          "refusedBy": ["nativeSurfaces"],
+          "because": "the rule in ARCHITECTURE.md: it says which daemon this is"
+        }
+      ]
+    }
+  ]
+}

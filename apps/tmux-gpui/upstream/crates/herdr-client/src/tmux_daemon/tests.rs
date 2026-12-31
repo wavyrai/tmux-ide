@@ -699,6 +699,8 @@ fn creation_is_sent_once_and_bad_receipt_stays_uncertain() {
 
 #[path = "session_start_tests.rs"]
 mod session_start_tests;
+#[path = "shared_message_tests.rs"]
+mod shared_message_tests;
 #[path = "worker_tests.rs"]
 mod worker_tests;
 

@@ -3,13 +3,22 @@
  * tmux config can end every session as soon as it exists, so a restore that
  * kept nothing is done again on a server without that config.
  *
- * Every call goes through `runTmux`: the caller chooses the server.
+ * Only the two calls of `startForRestore` can start a server.
  */
 import { randomUUID } from "node:crypto";
-import { configureTmuxClientResolver, runTmux } from "@tmux-ide/tmux-bridge";
+import { configureTmuxClientResolver } from "@tmux-ide/tmux-bridge";
 import { withBundledTmuxResources } from "./lib/bundled-tmux.ts";
 import { isListableSession } from "./tui/team/sessions.ts";
 import { endConfigSessions, startedHere, STARTED_BY } from "./restore-marks.ts";
+import {
+  changeForRestore,
+  readForRestore,
+  readFrom,
+  restoreStopped,
+  serverStarted,
+  startForRestore,
+  unlessStopped,
+} from "./restore-tmux-read.ts";
 import type { RestoreOutcome } from "./restore.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
@@ -17,22 +26,29 @@ import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 export const HOLD_SESSION = "_tmux-ide-upgrade";
 
 /** Without a shell: two words run as they are, whatever default-command says. */
-const HOLD = ["new-session", "-d", "-s", HOLD_SESSION, "sleep", "600"];
+const HOLD = ["new-session", "-d", "-P", "-F", "#{pid}", "-s", HOLD_SESSION, "sleep", "600"];
 
-/** Runs `work` with every `runTmux` going to this server, through this tmux. */
+/**
+ * Runs `work` with every call of tmux going to this server, through this tmux.
+ * `serverEnded`: the caller ended the server that was there and saw its process go.
+ */
 export async function onServer<T>(
   executable: string,
   socket: string,
   work: () => Promise<T>,
+  { serverEnded = false }: { serverEnded?: boolean } = {},
 ): Promise<T> {
   const release = configureTmuxClientResolver((environment) => ({
     executable,
     environment: withBundledTmuxResources(executable, environment),
     globalArgs: ["-S", socket],
   }));
+  const environment = withBundledTmuxResources(executable, process.env);
+  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] }, serverEnded);
   try {
     return await work();
   } finally {
+    releaseReads();
     release();
   }
 }
@@ -40,14 +56,10 @@ export async function onServer<T>(
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function sessionNames(): string[] {
-  try {
-    return runTmux(["list-sessions", "-F", "#{session_name}"]).toString().split("\n");
-  } catch {
-    return [];
-  }
+  return readForRestore(["list-sessions", "-F", "#{session_name}"]).split("\n");
 }
 
-/** Whether the server has a session of the user's. */
+/** Whether the server has a session of the user's. Throws when nobody can tell. */
 export const hasSessions = () => sessionNames().some((name) => name && isListableSession(name));
 
 /** Reads options and hooks; both are needed for {@link configFaults}. */
@@ -70,14 +82,19 @@ export function configFaults(output: string): string[] {
 
 /** Loads the user's config without a session and names what is wrong with it. */
 function faultsOfNewServer(): string[] {
+  let output: string;
   try {
-    const output = runTmux(["start-server", ";", ...FAULTS_ARGV]).toString();
-    const command = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
-    const faults = configFaults(output);
-    return faults.length || !command ? faults : [`its default-command is ${command}`];
-  } catch {
-    return [];
+    const pid = ["display-message", "-p", "#{pid}"];
+    output = startForRestore(["start-server", ";", ...FAULTS_ARGV, ";", ...pid]);
+  } catch (error) {
+    unlessStopped(error);
+    // Before 3.2, tmux can't say the pid without a session, but the rest is there.
+    output = String(((error as Error).cause as { stdout?: unknown } | undefined)?.stdout ?? "");
   }
+  serverStarted(Number(output.trimEnd().split("\n").at(-1)));
+  const command = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
+  const faults = configFaults(output);
+  return faults.length || !command ? faults : [`its default-command is ${command}`];
 }
 
 /** Ends a server that has only tmux-ide's own hidden sessions, so a new one can start. */
@@ -87,8 +104,9 @@ async function endEmptyServer(): Promise<void> {
     if (names.some((name) => !name.startsWith("_tmux-ide"))) return;
     try {
       // Refused when none runs; that is what this waits for.
-      runTmux(["kill-server"]);
-    } catch {
+      changeForRestore(["kill-server"]);
+    } catch (error) {
+      unlessStopped(error);
       return;
     }
     await pause(100);
@@ -98,8 +116,9 @@ async function endEmptyServer(): Promise<void> {
 /** Once there are sessions; also the one that a killed restore left. */
 export function endHoldSession(): void {
   try {
-    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`]);
-  } catch {
+    changeForRestore(["kill-session", "-t", `=${HOLD_SESSION}`]);
+  } catch (error) {
+    unlessStopped(error);
     // Never started, or already gone.
   }
 }
@@ -113,12 +132,15 @@ function startServer(snapshot: FleetSnapshot, userConfig: boolean): void {
   try {
     // Explicitly, so a binary that can't start one throws here instead of
     // failing each session one by one.
-    runTmux([...(userConfig ? [] : ["-f", "/dev/null"]), ...HOLD], {
-      env: { ...process.env, [STARTED_BY]: nonce },
+    const pid = startForRestore([...(userConfig ? [] : ["-f", "/dev/null"]), ...HOLD], {
+      [STARTED_BY]: nonce,
     });
+    serverStarted(Number(pid));
   } catch (error) {
+    unlessStopped(error);
     // A restore that was killed left its hidden session.
     if (!sessionNames().includes(HOLD_SESSION)) throw error;
+    serverStarted(Number(readForRestore(["display-message", "-p", "#{pid}"])));
   }
   if (startedHere(nonce)) endConfigSessions(snapshot);
 }
@@ -130,13 +152,21 @@ export async function restoreOnServer(
   { userConfig }: { userConfig: boolean },
 ): Promise<RestoreOutcome> {
   if (!userConfig) await endEmptyServer();
-  try {
-    startServer(snapshot, userConfig);
-    return await restore();
-  } finally {
+  const done = async () => {
     endHoldSession();
     await pause(1_000);
+  };
+  let outcome: RestoreOutcome;
+  try {
+    startServer(snapshot, userConfig);
+    outcome = await restore();
+  } catch (error) {
+    // Else the hidden session ends by itself, after its 10 minutes.
+    if (!restoreStopped(error)) await done();
+    throw error;
   }
+  await done();
+  return outcome;
 }
 
 /** What to tell when the sessions came back without the user's config. */

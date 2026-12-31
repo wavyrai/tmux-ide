@@ -671,3 +671,103 @@ fn many_pane_is_offered_and_asked_for_only_by_the_daemons_grant() {
     ));
     assert_eq!(MANY_PANE_CAPABILITY_PATH, "api/v2/capabilities?manyPane=1");
 }
+/// #1197: what the app asks and a refusal, from the examples the daemon's own
+/// tests read too. A code the app does not know is a refusal like any other,
+/// and stays readable for the logs (#1245).
+#[test]
+fn the_app_and_a_later_daemon_agree_on_a_stream() {
+    use crate::from_the_future::{check_reader, contracts, message};
+    let asked = message("actions", "stream asked for");
+    let text = |field: &str| asked[field].as_str().unwrap().to_owned();
+    let mut selection = selection();
+    selection.workspace_name = "one".into();
+    selection.visible_panes = vec!["pane.a".into(), "pane.b".into()];
+    selection.window = Some("window.a".into());
+    let (request, generation) = (text("requestId"), text("expectedDaemonInstanceId"));
+    let sent = issue_body(
+        &request,
+        &generation,
+        &selection,
+        &[1, MANY_PANE],
+        Some("9.0.0"),
+        true,
+    );
+    let sent: serde_json::Value = serde_json::from_str(&sent.unwrap()).unwrap();
+    assert_eq!(sent, asked);
+
+    let origin = url::Url::parse("http://127.0.0.1:4321/").unwrap();
+    let read = |answer: &serde_json::Value| {
+        let bytes = answer.to_string();
+        match parse(bytes.as_bytes(), &selection, &scope(), &request, &origin) {
+            Err(error @ Error::StreamRefused { .. }) => Some(error),
+            Err(Error::ResourceFormat) => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    let refused = message("actions", "stream refused");
+    let told = |code: &str| {
+        let mut refused = refused.clone();
+        refused["error"]["code"] = code.into();
+        read(&refused).map(|error| error.to_string())
+    };
+    let words = |code: &str| Some(format!("Native terminal capability was refused ({code})"));
+    assert_eq!(told("daemon-unavailable"), words("DaemonUnavailable"));
+    assert_eq!(told("from_the_future"), words("Later(\"from_the_future\")"));
+    for text in ["", "Bearer secret", "ps2_Private", &"a".repeat(65)] {
+        assert_eq!(told(text), words("Later(\"unreadable\")"), "{text}");
+    }
+    check_reader(("actions", "stream refused"), "rust", |answer| {
+        let Error::StreamRefused { retryable, .. } = read(answer)? else {
+            return None;
+        };
+        Some(retryable)
+    });
+    let codes = contracts("fixtures/from-the-future/actions.json");
+    for code in codes["streamRefusalCodes"].as_array().unwrap() {
+        let mut refused = refused.clone();
+        refused["error"]["code"] = code.clone();
+        let Some(Error::StreamRefused { code: known, .. }) = read(&refused) else {
+            panic!("{code}");
+        };
+        assert!(!matches!(known, IssueCode::Later(_)), "{code}");
+    }
+}
+/// #1197: an opened stream, from the example the daemon's own tests read too.
+/// Exact, also for a later daemon: it says which panes, with which rights.
+#[test]
+fn an_opened_stream_is_read_as_the_example_says() {
+    use crate::from_the_future::{check_reader, message, with_values};
+    let opened = ("actions", "stream opened");
+    let now = message(opened.0, opened.1);
+    let descriptor = &now["descriptor"];
+    let text = |field: &str| descriptor[field].as_str().unwrap().to_owned();
+    let mut scope = scope();
+    scope.generation = text("daemonInstanceId");
+    let origin = url::Url::parse("http://127.0.0.1:4111/").unwrap();
+    let read = |answer: &serde_json::Value| {
+        let mut selection = selection();
+        selection.visible_panes = vec!["pane.a".into(), "pane.b".into()];
+        let mode = &answer["descriptor"]["effectiveViewerMode"];
+        selection.mode = serde_json::from_value(mode.clone()).unwrap();
+        let bytes = answer.to_string();
+        let request = text("requestId");
+        let made = parse(bytes.as_bytes(), &selection, &scope, &request, &origin).ok()?;
+        // Every field of today is read.
+        Some(serde_json::json!({
+            "protocolVersion": made.protocol_version,
+            "webSocketUrl": made.web_socket_url,
+            "subprotocol": made.subprotocol,
+            "redemptionTicket": made.redemption_ticket,
+            "daemonInstanceId": made.daemon_instance_id,
+            "requestId": made.request_id,
+            "expiresAt": made.expires_at,
+            "panes": made.panes,
+            "effectiveViewerMode": mode,
+        }))
+    };
+    assert_eq!(read(&now).as_ref(), Some(descriptor));
+    check_reader(opened, "rust", read);
+    for answer in with_values(opened, "/descriptor/effectiveViewerMode") {
+        assert_eq!(read(&answer).as_ref(), Some(&answer["descriptor"]));
+    }
+}

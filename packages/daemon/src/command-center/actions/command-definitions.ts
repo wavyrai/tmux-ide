@@ -20,8 +20,6 @@ const ACTION_COMMAND_METADATA: Record<ActionName, ActionCommandMetadata> = {
   "project.stop": { label: "Stop project", category: "project", dangerous: true },
   "project.restart": { label: "Restart project", category: "project", dangerous: true },
   "project.activate": { label: "Activate project", category: "project" },
-  "terminal.respawn": { label: "Respawn terminal", category: "terminal" },
-  "terminal.stop": { label: "Stop terminal", category: "terminal", dangerous: true },
   "config.set": { label: "Set configuration value", category: "configuration" },
   "config.addPane": { label: "Add configuration pane", category: "configuration" },
   "config.removePane": {

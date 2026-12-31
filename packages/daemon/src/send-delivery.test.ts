@@ -15,13 +15,8 @@ const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   identity: vi.fn(),
   workspaces: vi.fn(),
-  tmuxArgs: vi.fn(),
+  loadWorkspaces: vi.fn(async () => {}),
 }));
-vi.mock("./lib/runtime-namespace.ts", () => ({
-  runtimeTmuxArgs: mocks.tmuxArgs,
-  runtimeTmuxEnvironment: () => process.env,
-}));
-vi.mock("@tmux-ide/tmux-bridge", () => ({ getSessionState: mocks.state }));
 vi.mock("./widgets/lib/pane-comms.ts", () => ({
   listSessionPanes: mocks.panes,
   getPaneBusyStatus: mocks.busy,
@@ -29,7 +24,10 @@ vi.mock("./widgets/lib/pane-comms.ts", () => ({
   sendText: mocks.text,
   paneNoInputMessage: mocks.noInput,
 }));
-vi.mock("node:child_process", () => ({ execFileSync: mocks.identity }));
+vi.mock("./lib/tmux-here.ts", () => ({
+  readTmuxHere: mocks.identity,
+  sessionRunsHere: mocks.state,
+}));
 vi.mock("./lib/config-context.ts", () => ({
   resolveProjectConfigContext: async () => ({ sessionName: "work" }),
 }));
@@ -39,8 +37,9 @@ vi.mock("./lib/canonical-daemon.ts", () => ({
 }));
 vi.mock("./lib/cli-action-bridge.ts", () => ({ tryDispatchAction: mocks.dispatch }));
 vi.mock("./lib/workspace-registry.ts", () => ({
-  getDefaultWorkspaceRegistry: () => ({ load: async () => {}, list: mocks.workspaces }),
+  getDefaultWorkspaceRegistry: () => ({ load: mocks.loadWorkspaces, list: mocks.workspaces }),
 }));
+import { type IdeError, TmuxError } from "./lib/errors.ts";
 import { deliverMessage, resolvePane, send } from "./send.ts";
 import type { PaneInfo } from "./widgets/lib/pane-comms.ts";
 
@@ -59,14 +58,12 @@ const pane: PaneInfo = {
 let dir: string;
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.tmuxArgs.mockImplementation((args: string[]) => args);
   vi.stubEnv("TMUX_PANE", "");
   vi.spyOn(console, "log").mockImplementation(() => {});
   dir = mkdtempSync(join(tmpdir(), "tmux-ide-delivery-"));
-  mocks.state.mockReturnValue({ running: true });
+  mocks.state.mockReturnValue(true);
   mocks.panes.mockReturnValue([pane]);
   mocks.busy.mockReturnValue("idle");
-  mocks.command.mockReturnValue(true);
   mocks.daemon.mockReturnValue({ pid: 123 });
   mocks.alive.mockResolvedValue(true);
   mocks.identity.mockReturnValue("pane.editor\n");
@@ -87,8 +84,18 @@ describe("send delivery authority", () => {
     "reports a failed direct write without retry or success output",
     async (message) => {
       mocks.daemon.mockReturnValue(null);
-      mocks.command.mockReturnValue(false);
-      await expect(run(message)).rejects.toMatchObject({ code: "PANE_INPUT_FAILED", exitCode: 1 });
+      const cause = new Error(`Command failed: tmux send-keys ${message}`);
+      const refused = new TmuxError("No answer", "TMUX_TIMEOUT", { cause });
+      mocks.command.mockImplementation(() => {
+        throw refused;
+      });
+      const error = (await run(message).catch((e: unknown) => e)) as IdeError;
+      expect(error.exitCode).toBe(1);
+      expect(error.toJSON()).toEqual({
+        ok: false,
+        error: "Nothing was sent. No answer",
+        code: "TMUX_TIMEOUT",
+      });
       expect(mocks.command).toHaveBeenCalledTimes(1);
       expect(mocks.text).not.toHaveBeenCalled();
       expect(console.log).not.toHaveBeenCalled();
@@ -97,9 +104,7 @@ describe("send delivery authority", () => {
 
   it("scopes target stamps, source identity and credentials through delivery authority", async () => {
     vi.stubEnv("TMUX_PANE", "%7");
-    mocks.tmuxArgs.mockImplementation((args: string[]) => ["-S", "/isolated/tmux.sock", ...args]);
-    mocks.identity.mockImplementation((_binary, args: string[]) => {
-      expect(args.slice(0, 2)).toEqual(["-S", "/isolated/tmux.sock"]);
+    mocks.identity.mockImplementation((args: string[]) => {
       const format = args.at(-1)!;
       if (format.includes("source_credential")) return "a".repeat(43);
       if (format.includes("session_name")) return "work\tpane.source";
@@ -107,6 +112,8 @@ describe("send delivery authority", () => {
     });
     await run();
     expect(mocks.identity).toHaveBeenCalledTimes(3);
+    // The file is the daemon's: a command only reads it.
+    expect(mocks.loadWorkspaces).toHaveBeenCalledWith(undefined, { readOnly: true });
     expect(mocks.dispatch.mock.calls[0]![1]).toMatchObject({
       sourceSemanticPaneId: "pane.source",
       semanticPaneId: "pane.editor",
@@ -207,11 +214,18 @@ describe("send delivery authority", () => {
     },
   );
   it("rejects absent sessions and targets without sending", () => {
-    mocks.state.mockReturnValue({ running: false });
+    mocks.panes.mockReturnValue([]);
+    mocks.state.mockReturnValue(false);
     expect(() => deliverMessage({ session: "work", target: "editor", message: "hi" })).toThrow(
       'Session "work" is not running',
     );
-    mocks.state.mockReturnValue({ running: true });
+    mocks.state.mockImplementation(() => {
+      throw new Error("tmux doesn't answer");
+    });
+    expect(() => deliverMessage({ session: "work", target: "editor", message: "hi" })).toThrow(
+      "tmux doesn't answer",
+    );
+    mocks.state.mockReturnValue(true);
     expect(() => deliverMessage({ session: "work", target: "%99", message: "hi" })).toThrow(
       'Pane "%99" not found',
     );

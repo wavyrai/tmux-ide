@@ -31,6 +31,11 @@ declare global {
   var __tmuxIdeVerbose: boolean | undefined;
 }
 
+/** `--verbose` shows every tmux command. */
+export function logTmuxCommand(args: readonly string[]): void {
+  if (DEBUG || globalThis.__tmuxIdeVerbose) console.error(`  [tmux] ${args.join(" ")}`);
+}
+
 type Executor = typeof execFileSync;
 type Spawner = typeof spawn;
 
@@ -70,15 +75,106 @@ type TmuxClientResolver = (
   globalArgs?: readonly string[];
 };
 
+/**
+ * After {@link lostServer}: the client to run the same command with, or the
+ * error to show, thrown. Only when the first one surely never delivered it.
+ */
+type TmuxClientReplacement = (
+  used: ReturnType<TmuxClientResolver>,
+  lost: TmuxError,
+) => ReturnType<TmuxClientResolver>;
+
 let clientResolver: TmuxClientResolver | undefined;
+let clientReplacement: TmuxClientReplacement | undefined;
 
 /** Configure ordinary clients at the host composition root; pinned runners are unaffected. */
-export function configureTmuxClientResolver(resolver: TmuxClientResolver): () => void {
-  const previous = clientResolver;
+export function configureTmuxClientResolver(
+  resolver: TmuxClientResolver,
+  replacement?: TmuxClientReplacement,
+): () => void {
+  const previous = [clientResolver, clientReplacement] as const;
   clientResolver = resolver;
+  clientReplacement = replacement;
   return () => {
-    clientResolver = previous;
+    [clientResolver, clientReplacement] = previous;
   };
+}
+
+/**
+ * tmux lost its server during the command. These words alone don't say whether
+ * the command was carried out: a server that dies gives them, and so does one
+ * that never understood this client (#1246).
+ */
+export const lostServer = (error: unknown): error is TmuxError =>
+  error instanceof TmuxError &&
+  /^server exited unexpectedly$/mu.test(
+    String((error.cause as { stderr?: unknown } | undefined)?.stderr ?? ""),
+  );
+
+let limited: { readonly limitMs: number; stopped: TmuxError | null } | undefined;
+
+/** The tmux commands that change nothing. After any other, a limit leaves open whether it was done. */
+const QUESTION = /^(?:has-session|list-|show-|capture-pane|display-message)/u;
+
+/**
+ * Runs `work` with a limit on each `runTmux` in it, not on all of them together:
+ * a slow tmux that goes on answering can take as long as it needs. After one that
+ * ran into the limit, the others fail at once and so does `work`, also when it
+ * ignores failures. Nothing is repeated.
+ *
+ * With work that waits, the limit holds for everything in this process until it
+ * is done. So that is for a command, and not for the daemon.
+ */
+export function withTmuxLimit<T>(limitMs: number, work: () => T): T {
+  const previous = limited;
+  const current = { limitMs, stopped: null as TmuxError | null };
+  const done = <R>(result: R): R => {
+    limited = previous;
+    if (current.stopped) throw current.stopped;
+    return result;
+  };
+  const failed = (error: unknown): never => {
+    limited = previous;
+    // The work can have added to the message what the person needs to know.
+    const added = error instanceof TmuxError && error.code === "TMUX_TIMEOUT";
+    throw added ? error : (current.stopped ?? error);
+  };
+  limited = current;
+  let result: T;
+  try {
+    result = work();
+  } catch (error) {
+    return failed(error);
+  }
+  return result instanceof Promise ? (result.then(done, failed) as T) : done(result);
+}
+
+/** Inside {@link withTmuxLimit}: stop here when a call ran into the limit, also one whose failure was ignored. */
+export function stopAfterTmuxLimit(): void {
+  if (limited?.stopped) throw limited.stopped;
+}
+
+function runLimited(
+  args: readonly string[],
+  run: (limit: ExecFileSyncOptions) => string | Buffer,
+): string | Buffer {
+  const current = limited;
+  if (!current) return run({});
+  stopAfterTmuxLimit();
+  try {
+    return run({ timeout: current.limitMs, killSignal: "SIGKILL" });
+  } catch (error) {
+    const { cause } = error as { cause?: { code?: unknown } };
+    if (cause?.code !== "ETIMEDOUT") throw error;
+    const name = args.find((arg) => !arg.startsWith("-")) ?? "";
+    const late = `tmux ${name} did not answer within ${current.limitMs / 1000} s`;
+    current.stopped = new TmuxError(
+      QUESTION.test(name) ? late : `${late}. Nobody knows whether tmux still does it.`,
+      "TMUX_TIMEOUT",
+      { cause },
+    );
+    throw current.stopped;
+  }
 }
 
 export function runTmux(args: string[], options: ExecFileSyncOptions = {}): string | Buffer {
@@ -86,11 +182,20 @@ export function runTmux(args: string[], options: ExecFileSyncOptions = {}): stri
     throw new Error("Development tmux operations require an explicitly pinned namespace runner");
   }
   const resolved = clientResolver?.(options.env ?? process.env, options.cwd);
-  return runTmuxBinary(
-    resolved?.executable ?? "tmux",
-    resolved?.globalArgs?.length ? [...resolved.globalArgs, ...args] : args,
-    resolved ? { ...options, env: resolved.environment } : options,
-  );
+  const runWith = (client: typeof resolved) =>
+    runLimited(args, (limit) =>
+      runTmuxBinary(
+        client?.executable ?? "tmux",
+        client?.globalArgs?.length ? [...client.globalArgs, ...args] : args,
+        { ...limit, ...options, ...(client && { env: client.environment }) },
+      ),
+    );
+  try {
+    return runWith(resolved);
+  } catch (error) {
+    if (!resolved || !clientReplacement || !lostServer(error)) throw error;
+    return runWith(clientReplacement(resolved, error));
+  }
 }
 
 /** tmux refuses a message of 16 KB; this leaves room for what it adds. */
@@ -150,9 +255,7 @@ export function runTmuxBinary(
   args: string[],
   options: ExecFileSyncOptions = {},
 ): string | Buffer {
-  if (DEBUG || globalThis.__tmuxIdeVerbose) {
-    console.error(`  [tmux] ${args.join(" ")}`);
-  }
+  logTmuxCommand(args);
 
   const execOptions: ExecFileSyncOptions = {
     stdio: ["ignore", "pipe", "pipe"],
@@ -178,9 +281,7 @@ export function runTmuxBinaryAsync(
   args: string[],
   options: ExecFileOptions & { readonly signal?: AbortSignal } = {},
 ): Promise<string> {
-  if (DEBUG || globalThis.__tmuxIdeVerbose) {
-    console.error(`  [tmux] ${args.join(" ")}`);
-  }
+  logTmuxCommand(args);
   return new Promise<string>((resolve, reject) => {
     execFile(
       executable,

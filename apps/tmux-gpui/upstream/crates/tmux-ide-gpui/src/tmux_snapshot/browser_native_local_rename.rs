@@ -38,6 +38,21 @@ impl Gate {
 }
 const GONE: &str = "This session isn't there any more.";
 const OTHER_WINDOW: &str = "Another window is renaming it.";
+/// What a person reads when the daemon didn't say that it is done.
+fn not_renamed(error: &DaemonError) -> &'static str {
+    match error {
+        DaemonError::ServerChanged => GONE,
+        DaemonError::ActionInput => "Use another name.",
+        DaemonError::OpenElsewhere => crate::tmux_snapshot::session_edit::OPEN_ELSEWHERE,
+        // It is busy, or the session is changing.
+        DaemonError::RequestStatus(409) => "Try again.",
+        DaemonError::RequestStatus(_) => "Couldn't rename it. Is the name taken?",
+        DaemonError::ActionUncertain { .. } => {
+            "tmux-ide couldn't read the answer. The name may have changed."
+        }
+        _ => "The connection dropped. The name may have changed.",
+    }
+}
 
 impl Local {
     /// `id` is the session's key in the published fleet.
@@ -177,20 +192,7 @@ impl Local {
             Err(_) if taken => RenamePhase::Failed(OTHER_WINDOW.into()),
             Err(error) => {
                 eprintln!("tmux-ide: renaming a session failed: {error}");
-                RenamePhase::Failed(
-                    match error {
-                        DaemonError::ServerChanged => GONE,
-                        DaemonError::ActionInput => "Use another name.",
-                        DaemonError::OpenElsewhere => {
-                            crate::tmux_snapshot::session_edit::OPEN_ELSEWHERE
-                        }
-                        // It is busy, or the session is changing.
-                        DaemonError::RequestStatus(409) => "Try again.",
-                        DaemonError::RequestStatus(_) => "Couldn't rename it. Is the name taken?",
-                        _ => "The connection dropped. The name may have changed.",
-                    }
-                    .into(),
-                )
+                RenamePhase::Failed(not_renamed(&error).into())
             }
         };
         self.sessions.renames.outcome = Some(outcome);

@@ -71,7 +71,7 @@ interaction while preserving TUI information hierarchy and daemon-owned geometry
 
 Use these current implementations as source references:
 
-- `packages/daemon/src/tui/mirror/home-surface.tsx` and `home-surface-model.ts`
+- `packages/daemon/src/tui/mirror/runtime/application-shell-home.tsx`
   for Home projections and navigation hierarchy.
 - `packages/daemon/src/tui/mirror/runtime/application-terminal-workspace.tsx`
   and `terminal-layout-projection.ts` for tmux pane geometry and workspace layout.

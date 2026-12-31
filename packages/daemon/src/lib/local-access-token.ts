@@ -5,9 +5,9 @@ import { runtimeOwnedPath } from "./runtime-namespace.ts";
 import { stateHome } from "./state-home.ts";
 
 /**
- * Access tokens for the standalone servers (`tmux-ide command-center`,
- * `tmux-ide server`). A token is never printed: it is written to a file only
- * this user can read, and the command prints the file's path.
+ * The access token of the standalone server `tmux-ide command-center`. A token
+ * is never printed: it is written to a file only this user can read, and the
+ * command prints the file's path.
  */
 
 export function generateAccessToken(): string {

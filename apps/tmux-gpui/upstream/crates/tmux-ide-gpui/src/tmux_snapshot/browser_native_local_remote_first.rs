@@ -215,10 +215,7 @@ impl Local {
                     // The daemon answered, but not whether there is a session.
                     DaemonError::RequestStatus(_)
                     | DaemonError::ResourceFormat
-                    | DaemonError::ServerChanged => (
-                        format!("{machine} did not say whether the session was created."),
-                        None,
-                    ),
+                    | DaemonError::ServerChanged => (new_session::not_said(Some(&machine)), None),
                     source => (
                         format!(
                             "The connection to {machine} dropped. The session may have been created."

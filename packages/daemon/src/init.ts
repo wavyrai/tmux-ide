@@ -186,7 +186,7 @@ export async function init({
     } else {
       console.log(`Detected ${desc}. Created .tmux-ide/workspace.yml for "${name}".`);
       printLayout(config);
-      console.log("Edit it to customize, then run: tmux-ide");
+      console.log("Edit it to customize, then run: tmux-ide start");
     }
   } else {
     // Fallback to default template
@@ -203,7 +203,7 @@ export async function init({
     } else {
       console.log(`Created .tmux-ide/workspace.yml for "${name}"`);
       printLayout(config);
-      console.log("Edit it to configure your workspace, then run: tmux-ide");
+      console.log("Edit it to configure your workspace, then run: tmux-ide start");
     }
   }
 

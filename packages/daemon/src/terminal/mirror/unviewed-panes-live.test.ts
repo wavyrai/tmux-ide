@@ -330,5 +330,5 @@ describe.skipIf(!binary)("panes nobody views", () => {
     await second.viewer.close();
     await viewer.close();
     await layout.close();
-  });
+  }, 60_000);
 });

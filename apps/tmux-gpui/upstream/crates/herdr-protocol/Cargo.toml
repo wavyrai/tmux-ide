@@ -10,6 +10,8 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
+# Only serde is used. The pinned lock file in integrations/pixel lists the others;
+# drop them here and there together.
 base64.workspace     = true
 bincode.workspace    = true
 serde.workspace      = true

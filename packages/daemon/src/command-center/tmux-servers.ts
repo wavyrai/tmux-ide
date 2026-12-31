@@ -20,6 +20,7 @@ import {
   TMUX_SERVERS_API_PATH,
   PANE_STREAM_ISSUE_PATH,
   TmuxServerIdSchemaZ,
+  type TmuxServerOfflineReason,
   TmuxServerScopeSchemaZ,
   TmuxServersResourceSchemaZ,
   TmuxServerSessionsResourceSchemaZ,
@@ -27,7 +28,10 @@ import {
   TmuxServerSessionsResourceV3SchemaZ,
   WorkspaceMultiplexerMutationRequestSchemaZ,
   WorkspacePaneCreateMutationRequestSchemaZ,
+  WorkspacePaneCreateMutationResultSchemaZ,
   WorkspaceSessionCreateArgumentsSchemaZ,
+  WorkspaceSessionCreateResultSchemaZ,
+  readIgnoringLaterFields,
 } from "@tmux-ide/contracts";
 import {
   TmuxServerOwners,
@@ -37,6 +41,7 @@ import {
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import { createSessionFaviconResolver, type SessionFavicon } from "../lib/session-favicon.ts";
 import { WorkspaceMultiplexerError } from "../lib/workspace-multiplexer-verbs.ts";
+import { FleetLifecycleAuthorityError } from "../lib/fleet-lifecycle-authority.ts";
 import { WorkspacePaneCreationError } from "../lib/workspace-pane-creation.ts";
 import { WorkspacePromotionError } from "../lib/workspace-promotion-inventory.ts";
 import { handRequestOver, requestHasAuthority } from "./owner-authority.ts";
@@ -62,6 +67,8 @@ import {
 export interface TmuxServerRoutesOptions {
   readonly ownerToken: string | null;
   readonly owners: TmuxServerOwners<NativeTmuxServerOwner>;
+  /** Why each offline server is offline, by its id: for `reasons=1` only (#1257). */
+  readonly offlineReasons?: () => Promise<ReadonlyMap<string, TmuxServerOfflineReason>>;
   /** Project favicon lookup for the version 2 sessions resource. */
   readonly resolveSessionFavicon?: (sessionPath: string) => Promise<SessionFavicon | null>;
 }
@@ -100,6 +107,33 @@ async function boundedJson(request: Request, limit = 64 * 1024): Promise<unknown
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
+/**
+ * The answer for a session or pane that exists by now, so it is never an error: that
+ * would say that nothing was made. A field that the contract does not have is
+ * left out. When something in it is missing or wrong, the outcome is one that no
+ * client knows, and each takes that as uncertain (ARCHITECTURE.md, #1245).
+ */
+function createdAnswer(
+  contract:
+    | typeof WorkspaceSessionCreateResultSchemaZ
+    | typeof WorkspacePaneCreateMutationResultSchemaZ,
+  operationId: string,
+  daemonInstanceId: string,
+  created: unknown,
+) {
+  const exact = contract.safeParse(created);
+  if (exact.success) return exact.data;
+  const read = readIgnoringLaterFields<object>(contract, created);
+  logger.warn("tmux-server-routes", "what was created does not fit its contract", {
+    created: contract === WorkspaceSessionCreateResultSchemaZ ? "session" : "pane",
+    answered: read.success ? "without the unknown fields" : "uncertain",
+    // Where and what kind, never a value.
+    issues: exact.error.issues
+      .slice(0, 8)
+      .map(({ path, code }) => `${path.join(".") || "answer"}: ${code}`),
+  });
+  return read.success ? read.data : { operationId, daemonInstanceId, outcome: "uncertain" };
+}
 function failure(c: Context, error: unknown): Response {
   if (error instanceof WindowSplitLayoutUnavailable)
     return c.json({ error: { code: "split-layout-stale" } }, 409);
@@ -114,6 +148,9 @@ function failure(c: Context, error: unknown): Response {
     return c.json({ error: { code: error.code } }, 409);
   if (error instanceof z.ZodError || error instanceof SyntaxError || error instanceof TypeError)
     return c.json({ error: { code: "invalid-request" } }, 400);
+  // The one refusal of a new session that says that none was made (#1256).
+  if (error instanceof FleetLifecycleAuthorityError && error.code === "folder_unavailable")
+    return c.json({ error: { code: "folder-unavailable" } }, 422);
   if (error instanceof TooManyPanesError)
     return c.json(
       { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
@@ -254,11 +291,22 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
     });
   app.get(
     base,
-    route(async (c) =>
-      c.json(
-        TmuxServersResourceSchemaZ.parse({ version: 1, servers: await options.owners.observe() }),
-      ),
-    ),
+    route(async (c) => {
+      const servers = await options.owners.observe();
+      const why =
+        c.req.query("reasons") === "1" && servers.some(({ state }) => state === "offline")
+          ? await options.offlineReasons?.()
+          : undefined;
+      return c.json(
+        TmuxServersResourceSchemaZ.parse({
+          version: 1,
+          servers: servers.map((server) => {
+            const reason = server.state === "offline" && why?.get(server.serverId);
+            return reason ? { ...server, reason } : server;
+          }),
+        }),
+      );
+    }),
   );
   app.post(
     base,
@@ -379,7 +427,14 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
         }),
       );
       requestFleetFactsRead();
-      return c.json(created);
+      return c.json(
+        createdAnswer(
+          WorkspaceSessionCreateResultSchemaZ,
+          request.operationId,
+          server.generation,
+          created,
+        ),
+      );
     }),
   );
   app.post(
@@ -762,7 +817,14 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
         owner.createSessionPane(liveSessionId, request),
       );
       requestFleetFactsRead();
-      return c.json(created);
+      return c.json(
+        createdAnswer(
+          WorkspacePaneCreateMutationResultSchemaZ,
+          request.operationId,
+          server.generation,
+          created,
+        ),
+      );
     }),
   );
   app.post(

@@ -12,14 +12,13 @@
  * open a terminal.
  */
 
-import { hasSession as hasSessionDefault } from "@tmux-ide/tmux-bridge";
-import { runProjectCommand } from "../../../lib/project-start.ts";
+import { beforeProjectStart, runProjectCommand } from "../../../lib/project-start.ts";
 import { activateProject as activateProjectDefault } from "../../../lib/active-projects.ts";
-import { assertValidCwd, TerminalCwdError } from "../../../server/pty-bridge.ts";
+import { assertValidCwd, TerminalCwdError } from "../../../lib/terminal-cwd.ts";
 import type { Stats } from "node:fs";
 import { ActionError, actionErrorFromCwdError } from "../errors.ts";
 import { type ActionInput, type ActionResult } from "../contract.ts";
-import { resolveProject, type ProjectResolverDeps } from "./_resolve-project.ts";
+import { resolveProject, sessionRuns, type ProjectResolverDeps } from "./_resolve-project.ts";
 
 const TERMINAL_TAB_ID_PREFIX = "terminal";
 const TERMINAL_TAB_ID_SUFFIX = "default";
@@ -34,7 +33,6 @@ export function defaultTerminalTabId(sessionName: string): string {
 }
 
 export interface ProjectOpenTerminalDeps extends ProjectResolverDeps {
-  hasSession?: (session: string) => boolean;
   launch?: (dir: string) => Promise<void>;
   statCwd?: (cwd: string) => Stats;
   activateProject?: (name: string) => Promise<void>;
@@ -44,9 +42,9 @@ export async function projectOpenTerminalHandler(
   input: ActionInput<"project.openTerminal">,
   deps: ProjectOpenTerminalDeps = {},
 ): Promise<ActionResult<"project.openTerminal">> {
-  const project = resolveProject(input.name, deps);
+  const project = await beforeProjectStart(resolveProject(input.name, deps));
   const activateProject = deps.activateProject ?? activateProjectDefault;
-  await activateProject(project.name);
+  await beforeProjectStart(activateProject(project.name));
 
   // Always validate cwd up-front. A missing/broken project dir is the most
   // common cause of the bugs this slice exists to eliminate.
@@ -59,11 +57,10 @@ export async function projectOpenTerminalHandler(
     throw err;
   }
 
-  const hasSession = deps.hasSession ?? hasSessionDefault;
   const launch = deps.launch ?? ((dir) => runProjectCommand(dir, "launch"));
 
   let launched = false;
-  if (!hasSession(project.sessionName)) {
+  if (!(await beforeProjectStart(sessionRuns(project.sessionName, deps)))) {
     try {
       await launch(project.dir);
       launched = true;

@@ -1,3 +1,4 @@
+import { writeSlowTmux } from "../../../test-support/slow-tmux.ts";
 import { paneReadOf } from "../../../test-support/tmux-shared-pane-read.ts";
 import { EventEmitter } from "node:events";
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -43,6 +44,13 @@ import {
   createSessionRuntimeObservability,
 } from "../session-runtime/runtime-observability.ts";
 import { MockPtyAdapter } from "./MockPtyAdapter.ts";
+
+/** What a call says to tmux, after the socket and the `-N` that starts no server. */
+const withoutSocket = (argv: readonly string[]) => {
+  const start = argv[2] === "-N" ? 3 : 2;
+  expect(argv[start]).toBe("-u");
+  return argv.slice(start + 1);
+};
 
 const INSTANCE_ID = "daemon-instance-a1";
 const REQUEST_ID = "25f3e0c9-00eb-434a-9c90-d59f6f62facf";
@@ -733,7 +741,7 @@ class RuntimeTmuxModel {
 
   execute: NativeTerminalAttachmentCommandExecutor = (_executable, rawArgv, options) => {
     this.environments.push({ ...options.env });
-    const argv = rawArgv.slice(2);
+    const argv = withoutSocket(rawArgv);
     const serialized = argv.join(" ");
     if (argv[0] === "has-session") {
       if (!this.viewExists) throw new TmuxError("missing", "SESSION_NOT_FOUND");
@@ -788,7 +796,7 @@ class StartupReconciliationTmuxModel {
   }
 
   execute: NativeTerminalAttachmentCommandExecutor = (_executable, rawArgv) => {
-    const argv = rawArgv.slice(2);
+    const argv = withoutSocket(rawArgv);
     const targetIndex = argv.indexOf("-t");
     const target = targetIndex < 0 ? "" : (argv[targetIndex + 1] ?? "");
     if (argv[0] === "list-sessions") {
@@ -837,10 +845,11 @@ describe("async terminal inventory reads", () => {
       registry,
       tmuxAuthority: {
         ...authority(root),
-        namedSocketFence: {
+        socketFence: {
           resolve,
           resolveAsync,
-          isPinned: () => true,
+          answered: () => undefined,
+          answeredAsync: async () => undefined,
           observe: () => undefined,
         },
       },
@@ -853,7 +862,12 @@ describe("async terminal inventory reads", () => {
       expect(runtime.runner.run(command).status).toBe("ok");
       expect((await runtime.readRunner.run(command)).status).toBe("ok");
       expect(resolveAsync).toHaveBeenCalled();
-      expect(executeRead.mock.calls[0]?.[1]).toEqual(["-S", "/owned/socket", "list-sessions"]);
+      expect(executeRead.mock.calls[0]?.[1]).toEqual([
+        "-S",
+        "/owned/socket",
+        "-u",
+        "list-sessions",
+      ]);
       execute.mockClear();
       executeRead.mockClear();
       replaced = true;
@@ -867,9 +881,29 @@ describe("async terminal inventory reads", () => {
   });
 
   const syncStartup = (_executable: string, rawArgv: readonly string[]) => {
-    const argv = rawArgv.slice(2);
+    const argv = withoutSocket(rawArgv);
     return argv[0] === "list-sessions" ? "" : "";
   };
+
+  it("never takes a tmux that answers too late for one without sessions", async () => {
+    const { registry, root } = createRegistry("workspace.alpha", "runtime:session");
+    const adopted = vi.fn();
+    const runtime = new WorkspaceTerminalInventoryRuntime({
+      registry,
+      tmuxAuthority: { ...authority(root), executablePath: writeSlowTmux(root) },
+      commandExecutor: syncStartup,
+      onInventory: adopted,
+    });
+    try {
+      await runtime.whenReady();
+      await expect(runtime.discoverTerminalInventory()).rejects.toMatchObject({
+        code: "discovery-failed",
+      });
+      expect(adopted).not.toHaveBeenCalled();
+    } finally {
+      runtime.dispose();
+    }
+  }, 20_000);
 
   it("retries one transient pre-publication orphan enumeration and remains fail closed", async () => {
     const { registry, root } = createRegistry("workspace.alpha", "runtime:session");
@@ -878,7 +912,7 @@ describe("async terminal inventory reads", () => {
       registry,
       tmuxAuthority: authority(root),
       commandExecutor: (_executable, rawArgv) => {
-        const argv = rawArgv.slice(2);
+        const argv = withoutSocket(rawArgv);
         if (argv[0] !== "list-sessions") return "";
         enumerations += 1;
         if (enumerations === 1) throw new Error("transient cold contender timeout");
@@ -959,7 +993,7 @@ describe("async terminal inventory reads", () => {
       options: { timeoutMs: number; env: NodeJS.ProcessEnv; signal?: AbortSignal },
     ) => {
       calls.push({ executable, argv: [...rawArgv], options });
-      const argv = rawArgv.slice(2);
+      const argv = withoutSocket(rawArgv);
       if (argv[0] === "list-sessions")
         return [sessionName, "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR) + "\n";
       if (argv[0] === "list-panes")
@@ -1188,7 +1222,7 @@ describe("async terminal inventory reads", () => {
       tmuxAuthority: authority(root),
       commandExecutor: syncStartup,
       readCommandExecutor: async (_executable, rawArgv) => {
-        const argv = rawArgv.slice(2);
+        const argv = withoutSocket(rawArgv);
         if (argv[0] === "list-sessions")
           return ["runtime:session", "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR) + "\n";
         if (argv[0] === "list-panes") {
@@ -1236,7 +1270,7 @@ describe("async terminal inventory reads", () => {
           }),
         );
       }
-      const argv = rawArgv.slice(2);
+      const argv = withoutSocket(rawArgv);
       if (argv[0] === "list-sessions")
         return ["runtime:session", "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR) + "\n";
       return `${applicationShellPaneWire("runtime:session", { windowStamp: "window.promoted.abc123" })}\n`;
@@ -1383,7 +1417,7 @@ describe("async terminal inventory reads", () => {
       })
       .join("\n");
     const read = vi.fn(async (_exe: string, raw: readonly string[]) => {
-      const args = raw.slice(2);
+      const args = withoutSocket(raw);
       if (args[0] === "list-sessions")
         return (
           [
@@ -1607,7 +1641,7 @@ describe("async terminal inventory reads", () => {
         tmuxAuthority: authority(root),
         commandExecutor: syncStartup,
         readCommandExecutor: async (_exe: string, raw: readonly string[]) => {
-          const args = raw.slice(2);
+          const args = withoutSocket(raw);
           if (args[0] === "list-sessions")
             return `${["runtime:session", "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR)}\n`;
           return args[0] === "list-panes" ? paneReadOf(args, () => rows.join("\n")) : "";
@@ -2505,7 +2539,7 @@ describe("async terminal inventory reads", () => {
             }),
           );
         }
-        const argv = rawArgv.slice(2);
+        const argv = withoutSocket(rawArgv);
         if (argv[0] === "list-sessions")
           return ["runtime:session", "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR) + "\n";
         return `${applicationShellPaneWire("runtime:session", { windowStamp: "window.promoted.abc123" })}\n`;
@@ -2605,7 +2639,7 @@ describe("native terminal attachment runtime lifecycle", () => {
     });
     const retireSession = vi.fn(async () => undefined);
     const execute: NativeTerminalAttachmentCommandExecutor = (_executable, rawArgv) => {
-      const argv = rawArgv.slice(2);
+      const argv = withoutSocket(rawArgv);
       if (argv[0] === "list-sessions" && argv.at(-1)?.includes("tmux-ide-session-v2")) {
         return (
           [discoveredSessionName, "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR) + "\n"
@@ -2693,7 +2727,7 @@ describe("native terminal attachment runtime lifecycle", () => {
     let semanticPaneId = "";
     let semanticWindowId = "";
     const execute: NativeTerminalAttachmentCommandExecutor = (_executable, rawArgv) => {
-      const argv = rawArgv.slice(2);
+      const argv = withoutSocket(rawArgv);
       if (argv[0] === "list-sessions" && argv.at(-1)?.includes("tmux-ide-session-v2")) {
         return ["runtime:session", "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR) + "\n";
       }
@@ -2741,7 +2775,7 @@ describe("native terminal attachment runtime lifecycle", () => {
     let paneCwd = "/repo";
     const execute: NativeTerminalAttachmentCommandExecutor = (executable, rawArgv, options) => {
       calls.push({ executable, argv: [...rawArgv], timeoutMs: options.timeoutMs });
-      const argv = rawArgv.slice(2);
+      const argv = withoutSocket(rawArgv);
       if (argv[0] === "list-sessions" && argv.at(-1)?.includes("tmux-ide-session-v2")) {
         return ["runtime:session", "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR) + "\n";
       }
@@ -2810,7 +2844,7 @@ describe("native terminal attachment runtime lifecycle", () => {
     const { registry, root } = createRegistry("workspace.alpha", "runtime:session");
     const probed: Array<{ sessionId: string; panes: readonly { runtimePaneId: string }[] }> = [];
     const execute: NativeTerminalAttachmentCommandExecutor = (_executable, rawArgv) => {
-      const argv = rawArgv.slice(2);
+      const argv = withoutSocket(rawArgv);
       if (argv[0] === "list-sessions" && argv.at(-1)?.includes("tmux-ide-session-v2")) {
         return ["runtime:session", "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR) + "\n";
       }
@@ -2881,6 +2915,8 @@ describe("native terminal attachment runtime lifecycle", () => {
       [
         "-L",
         "default",
+        "-N",
+        "-u",
         "list-sessions",
         "-F",
         "#{session_name}|tmux-ide-view-field-v1|#{session_id}",
@@ -3243,7 +3279,7 @@ describe("native terminal attachment runtime lifecycle", () => {
             }),
           );
         }
-        const argv = rawArgv.slice(2);
+        const argv = withoutSocket(rawArgv);
         if (argv[0] === "list-sessions") {
           return registry
             .list()

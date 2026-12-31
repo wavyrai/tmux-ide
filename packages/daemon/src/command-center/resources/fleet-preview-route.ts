@@ -1,7 +1,7 @@
 import { exactTargetAsync } from "@tmux-ide/tmux-bridge/session-target";
 import type { BackgroundNativeCaptureRequest } from "../../lib/background-native-capture.ts";
 import { nativePaneIdentity } from "../../lib/native-pane-identity.ts";
-import { liveSessionIdForNativeIdentity } from "../../terminal/protocol/live-session-identity.ts";
+import { liveSessionIdForNativeIdentity } from "../../lib/live-session-identity.ts";
 import type { NativeOperationSessionGuard } from "../../lib/native-operation-command.ts";
 import type { Hono } from "hono";
 import type { DaemonInstanceIdentity } from "@tmux-ide/contracts";

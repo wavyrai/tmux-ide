@@ -18,9 +18,10 @@ pub(super) const GAP: f32 = crate::lattice::SNUG;
 /// How far the card stays inside the window.
 pub(super) const MARGIN: f32 = crate::lattice::GAP;
 /// The room below the button the card needs before it flips above: its height
-/// with a title of two lines and the longest of its texts, which is six. macOS
-/// 26 sets the same card 2 points higher than macOS 27, so there is a little
-/// more than the sum of its parts.
+/// with a title of two lines and the longest of its texts, which is six.
+/// Without glass (Reduce Transparency, Increase Contrast, an opaque window or
+/// theme) the card also has a border of 1 point on every side; `TIGHT` leaves
+/// room for it.
 pub(super) const FLIP_BELOW: f32 = crate::lattice::TIGHT
     + 2. * crate::lattice::BLOCK
     + 2. * typography::HEADING.line()

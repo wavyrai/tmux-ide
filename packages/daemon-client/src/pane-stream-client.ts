@@ -12,7 +12,8 @@ import {
   PANE_STREAM_PROTOCOL_VERSION,
   PaneStreamClientFrameSchemaZ,
   PaneStreamIssueMutationRequestSchemaZ,
-  PaneStreamIssueResultSchemaZ,
+  PaneStreamIssueReadSchemaZ,
+  paneStreamRefusalCode,
   PaneStreamRedeemFrameSchemaZ,
   PaneStreamServerFrameSchemaZ,
   SessionRuntimeTerminalInputSchemaZ,
@@ -477,10 +478,11 @@ export async function openPaneStreamRuntimeClient(
     cache: "no-store",
     signal: options.signal,
   });
-  const issued = PaneStreamIssueResultSchemaZ.parse(await response.json());
+  const issued = PaneStreamIssueReadSchemaZ.parse(await response.json());
   options.onConnectionDiagnostic?.("issue-response", {
     requestId: options.requestId,
     status: issued.status,
+    code: paneStreamRefusalCode(issued),
   });
   if (issued.status === "error") throw new Error(issued.error.reason);
   if (

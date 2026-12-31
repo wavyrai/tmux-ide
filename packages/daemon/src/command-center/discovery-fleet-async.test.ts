@@ -108,6 +108,15 @@ describe("asynchronous fleet catalog read (#709)", () => {
     }
   });
 
+  it("doesn't list the sessions without their panes when only the panes can't be read", async () => {
+    const answer = (args: readonly string[]) => {
+      if (args[0] === "list-sessions") return output(args, SESSIONS, SESSIONS);
+      throw new Error("Tmux read cancelled or deadline exceeded");
+    };
+    expect(readAdoptedFleet(registry, answer)).toBeNull();
+    expect(await readAdoptedFleetAsync(registry, async (args) => answer(args))).toBeNull();
+  });
+
   it("keeps the event loop free while tmux answers", async () => {
     let ticks = 0;
     const timer = setInterval(() => ticks++, 1);

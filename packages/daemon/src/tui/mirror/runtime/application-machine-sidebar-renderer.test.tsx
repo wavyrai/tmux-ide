@@ -781,6 +781,44 @@ it("shows duplicate server labels separately and clicks the exact session row", 
   expect(setup.captureCharFrame()).not.toContain("work ·");
 });
 
+it("shows a server in an unknown state as unavailable and does not select it", async () => {
+  const serverId = `tmux-server.${"a".repeat(32)}`;
+  const servers: string[] = [];
+  const setup = await renderForTest(
+    () => (
+      <ApplicationMachineSidebar
+        width={42}
+        height={12}
+        theme={createSemanticThemeSnapshot({ mode: "light" })}
+        model={{
+          groups: () => [
+            {
+              id: "local",
+              label: "Local",
+              state: "ready",
+              sessions: [],
+              servers: [{ serverId, label: "Work", state: "unknown", generation: null }],
+            },
+          ],
+          activeMachineId: () => "local",
+          activeSessionName: () => "same",
+          onOpen: () => {},
+          onSelectMachine: () => {},
+          onSelectServer: (_machine, server) => servers.push(server.serverId),
+        }}
+      />
+    ),
+    { width: 42, height: 12 },
+  );
+  await setup.renderOnce();
+  expect(setup.captureCharFrame()).toContain("unavailable");
+  const row = setup.renderer.root.findDescendantById(
+    `ui-navigation-row:machine:${JSON.stringify(["local", "server", serverId])}`,
+  )!;
+  await setup.mockMouse.click(row.x + 6, row.y, MouseButtons.LEFT);
+  expect(servers).toEqual([]);
+});
+
 it("uses shortcut-first buttons for sidebar actions with isolated clicks", async () => {
   const actions: string[] = [];
   const setup = await renderForTest(

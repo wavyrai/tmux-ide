@@ -7,17 +7,15 @@
  * leaves the start to the `tmux-ide` command beside the daemon.
  */
 
-import { hasSession as hasSessionDefault } from "@tmux-ide/tmux-bridge";
-import { runProjectCommand } from "../../../lib/project-start.ts";
+import { beforeProjectStart, runProjectCommand } from "../../../lib/project-start.ts";
 import { ActionError } from "../errors.ts";
 import { type ActionInput, type ActionResult } from "../contract.ts";
-import { resolveProject, type ProjectResolverDeps } from "./_resolve-project.ts";
+import { resolveProject, sessionRuns, type ProjectResolverDeps } from "./_resolve-project.ts";
 import { getDefaultWorkspaceRegistry } from "../../../lib/workspace-registry.ts";
 import { resolveProjectConfigContext } from "../../../lib/config-context.ts";
 import { isProjectVolatile } from "../../../lib/project-registry.ts";
 
 export interface ProjectLaunchDeps extends ProjectResolverDeps {
-  hasSession?: (session: string) => boolean;
   launch?: (dir: string) => Promise<void>;
 }
 
@@ -57,10 +55,10 @@ export async function projectLaunchHandler(
   input: ActionInput<"project.launch">,
   deps: ProjectLaunchDeps = {},
 ): Promise<ActionResult<"project.launch">> {
-  const project = resolveProject(input.name, deps);
-  const hasSession = deps.hasSession ?? hasSessionDefault;
+  const project = await beforeProjectStart(resolveProject(input.name, deps));
 
-  if (hasSession(project.sessionName)) {
+  // This also finds what a start that was cut off left behind, so there is never a second one.
+  if (await beforeProjectStart(sessionRuns(project.sessionName, deps))) {
     // Session already running — but the workspace registry may still be
     // stale (e.g. tmux session created via curl, or daemon restarted).
     // Sync before returning so /api/project/:name resolves.

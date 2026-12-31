@@ -1,4 +1,4 @@
-import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "./lib/runtime-namespace.ts";
+import { listTmuxHere } from "./lib/tmux-here.ts";
 /**
  * `tmux-ide agent explain <pane>` — the detection debugger.
  *
@@ -14,7 +14,6 @@ import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "./lib/runtime-namespace
  * This is READ-ONLY: it captures and inspects, it never sends keys or mutates
  * the target pane.
  */
-import { execFileSync } from "node:child_process";
 import { explain, type DetectedState, type ManifestConfidence } from "./tui/detect/manifest.ts";
 import {
   classifyInstant,
@@ -73,17 +72,8 @@ export interface ExplainReport {
   bottomLines: string[];
 }
 
-function tmux(args: string[]): string {
-  try {
-    return execFileSync("tmux", runtimeTmuxArgs(args), {
-      env: runtimeTmuxEnvironment(),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {
-    return "";
-  }
-}
+/** Empty when the pane isn't there. Without an answer from tmux it can still be: that throws. */
+const tmux = (args: string[]): string => listTmuxHere(args).trim();
 
 /**
  * Resolve a target to a concrete pane's fields. `%N` is a pane id; anything

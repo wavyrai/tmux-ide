@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSessionCreationServer } from "./session-creation-server.ts";
+import { classifyTmuxError, TmuxError, type TmuxAnswer } from "@tmux-ide/tmux-bridge";
+import { createSessionCreationServer, TmuxNotAnsweringError } from "./session-creation-server.ts";
 
 const named = { executablePath: "/fixture/tmux", socketSelector: { kind: "name", name: "x" } };
 const atPath = { executablePath: "/fixture/tmux", socketSelector: { kind: "path", path: "/x" } };
@@ -10,14 +11,17 @@ function rig(authority: object = named) {
   const answer = vi.fn((_args: readonly string[]) => "");
   const fresh = vi.fn((_args: readonly string[]) => "");
   const isOther = vi.fn(async () => state.other);
+  const ask = vi.fn(async (): Promise<TmuxAnswer> => ({ answer: "no-server" }));
+  const made = vi.fn((_options: { readonly mayStartServer: boolean }) => fresh);
   const server = createSessionCreationServer(authority as Authority, {
     alive: () => state.alive,
     isOther,
     delay: async () => void (state.waits += 1),
-    fresh: () => fresh,
+    ask,
+    fresh: made,
   });
   const use = () => server.use({ identity: { pid: "7", startTime: "1" }, run: answer });
-  return { state, answer, fresh, isOther, server, use };
+  return { state, answer, ask, made, fresh, isOther, server, use };
 }
 
 describe("where a new session goes (#1089)", () => {
@@ -26,11 +30,55 @@ describe("where a new session goes (#1089)", () => {
     expect(await r.server.runner()).toBe(r.fresh);
   });
 
+  it("may start a server only where certainly none runs (#1241)", async () => {
+    for (const own of [false, true]) {
+      const r = rig();
+      if (own) r.use();
+      r.state.alive = false;
+      await r.server.runner();
+      expect(r.made).toHaveBeenLastCalledWith({ mayStartServer: true });
+      r.ask.mockResolvedValue({ answer: "output", output: "" });
+      await r.server.runner();
+      expect(r.made).toHaveBeenLastCalledWith({ mayStartServer: false });
+      const error = new TmuxError("process 42 still has that socket.\nmore", "TMUX_UNAVAILABLE");
+      r.ask.mockResolvedValue({ answer: "unknown", error });
+      const refused = r.server.runner();
+      await expect(refused).rejects.toBeInstanceOf(TmuxNotAnsweringError);
+      await expect(refused).rejects.toThrow(
+        "tmux does not answer, so nothing was started: process 42 still has that socket. Your sessions can still be there.",
+      );
+      expect(r.made).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it.each([
+    ["spawnSync tmux ETIMEDOUT", "started: spawnSync tmux ETIMEDOUT. Your sessions can"],
+    [classifyTmuxError(new Error("odd")).message, "started. Your sessions can"],
+    [classifyTmuxError(new Error("no server running on /x")).message, "started. Your sessions can"],
+  ])("gives the reason %s as a sentence of its own, or not at all", (why, said) => {
+    const { message } = new TmuxNotAnsweringError(new Error(why));
+    expect(message).toContain(`tmux does not answer, so nothing was ${said}`);
+  });
+
   it("goes to the daemon's own server while that answers", async () => {
     const r = rig();
     r.use();
     expect(await r.server.runner()).toBe(r.answer);
     expect(r.state.waits).toBe(0);
+  });
+
+  it("says how to get the socket of its own server back when the file is gone (#1259)", async () => {
+    const r = rig();
+    r.use();
+    r.answer.mockImplementation(() => {
+      throw new Error("error connecting to /x (No such file or directory)");
+    });
+    const error = new TmuxError('its file is gone. Run "kill -USR1 7".', "TMUX_UNAVAILABLE");
+    r.ask.mockResolvedValue({ answer: "unknown", error });
+    await expect(r.server.runner()).rejects.toThrow(
+      'nothing was started: its file is gone. Run "kill -USR1 7". ',
+    );
+    expect(r.made).not.toHaveBeenCalled();
   });
 
   it("goes to a new server once the own one is gone, without asking it", async () => {
@@ -57,7 +105,9 @@ describe("where a new session goes (#1089)", () => {
     r.answer.mockImplementation(() => {
       throw new Error("timed out");
     });
-    await expect(r.server.runner()).rejects.toThrow("timed out");
+    const refused = r.server.runner();
+    await expect(refused).rejects.toBeInstanceOf(TmuxNotAnsweringError);
+    await expect(refused).rejects.toThrow("so nothing was started: timed out.");
     expect(r.state.waits).toBe(50);
     r.state.other = null; // Nobody can tell whether it is another process.
     await expect(r.server.runner()).rejects.toThrow("timed out");

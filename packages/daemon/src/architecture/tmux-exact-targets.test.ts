@@ -15,7 +15,7 @@ const ID_NAME = /(?:(?:pane|window|session|runtime)Id|pane)$/iu;
 /** The fixed names of our own sessions. */
 const CONSTANT = /^[A-Z][A-Z_]+$/u;
 const EXACT_CALL =
-  /^(?:exactName|exactTarget|exactTargetAsync|sessionTarget|#target|exact|nameTarget)$/u;
+  /^(?:exactId|exactName|exactTarget|exactTargetAsync|sessionTarget|#target|exact|nameTarget)$/u;
 
 /**
  * Targets the rule below cannot see are exact. The first group is by hand:
@@ -312,7 +312,7 @@ describe("tmux targets name one session exactly", () => {
   }, 60_000);
 
   it("holds for every call in the product", async () => {
-    const roots = ["packages", "bin", "src"].map((root) => join(REPO, root));
+    const roots = ["packages", "bin"].map((root) => join(REPO, root));
     const found: Record<string, string[]> = {};
     const twice: string[] = [];
     for (const path of (await Promise.all(roots.map(sourceFiles))).flat()) {

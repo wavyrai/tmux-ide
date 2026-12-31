@@ -1,10 +1,28 @@
 import type { SessionState } from "@tmux-ide/contracts";
 import { TmuxError } from "./errors.ts";
+import type { TmuxAnswer } from "./start.ts";
 import { runTmux } from "./runner.ts";
 import { exactTarget, type ExactTarget, type SessionName } from "./session-target.ts";
 
 /** The target of the session named exactly `session`. */
 const exact = (session: SessionName): ExactTarget => exactTarget(runTmux, session);
+
+/** Whether a session runs. `running` is null when nobody knows, and `error` says why. */
+export type SessionPresence =
+  | { readonly running: boolean; readonly error?: undefined }
+  | { readonly running: null; readonly error: TmuxError };
+
+/** The question that {@link sessionPresence} reads the answer of. Ask it with `-u`, which keeps names as they are. */
+export const SESSION_NAMES = ["list-sessions", "-F", "#{session_name}"] as const;
+
+/**
+ * What tmux's answer to {@link SESSION_NAMES} says about the session with exactly
+ * this name. For a command and for the daemon, which ask in different ways.
+ */
+export function sessionPresence(session: SessionName, asked: TmuxAnswer): SessionPresence {
+  if (asked.answer === "unknown") return { running: null, error: asked.error };
+  return { running: asked.answer === "output" && asked.output.split("\n").includes(session) };
+}
 
 export function getSessionState(session: SessionName): SessionState {
   try {
@@ -21,10 +39,6 @@ export function getSessionState(session: SessionName): SessionState {
     }
     throw error;
   }
-}
-
-export function attachSession(session: SessionName): void {
-  runTmux(["attach", "-t", exact(session)], { stdio: "inherit" });
 }
 
 export function hasSession(session: SessionName): boolean {
@@ -77,41 +91,6 @@ export function killSession(session: SessionName): { stopped: boolean; reason: s
     }
     throw error;
   }
-}
-
-export function createDetachedSession(
-  session: SessionName,
-  cwd: string,
-  { cols, lines }: { cols?: number; lines?: number } = {},
-): string {
-  const paneId = (
-    runTmux(
-      [
-        "new-session",
-        "-d",
-        "-P",
-        "-F",
-        "#{pane_id}",
-        "-s",
-        session,
-        "-c",
-        cwd,
-        "-x",
-        String(cols ?? 200),
-        "-y",
-        String(lines ?? 50),
-        "exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' \"${SHELL:-/bin/sh}\" -l",
-      ],
-      { encoding: "utf-8" },
-    ) as string
-  ).trim();
-  // new-session cannot express removal with `-e`; persist tmux's removal
-  // tombstone immediately after the first shell has cleared it itself.
-  const target = exact(session);
-  runTmux(["set-environment", "-r", "-t", target, "NO_COLOR"]);
-  runTmux(["set-environment", "-t", target, "COLORTERM", "truecolor"]);
-  runTmux(["set-environment", "-t", target, "COLORFGBG", "15;0"]);
-  return paneId;
 }
 
 export function setSessionEnvironment(

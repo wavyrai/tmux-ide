@@ -12,13 +12,15 @@ Commands that list `--json` print JSON; interactive commands do not.
 
 ## Open tmux-ide
 
-<CommandEntry signature="tmux-ide [--team]">
-Opens the visual app, whether or not the folder has a workspace config. To
-launch a folder's layout, run `tmux-ide start` or `tmux-ide <path>`.
+<CommandEntry signature="tmux-ide [--team] [--json]">
+Opens the visual app, whether or not the folder has a workspace config. With
+`--json` it opens nothing and prints the fleet state, as `tmux-ide team --json`
+does. To launch a folder's layout, run `tmux-ide start` or `tmux-ide <path>`.
 
 | Flag     | Description                            |
 | -------- | -------------------------------------- |
 | `--team` | Open the fleet home instead of the app |
+| `--json` | Print the fleet state as JSON          |
 
 </CommandEntry>
 
@@ -160,7 +162,10 @@ Lists the tmux sessions.
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide status [session] [--json]">
-Shows the session's status.
+Shows the session's status. When tmux gives no answer it says `Running: unknown`
+with the reason, and exits 1. With `--json`, `running` is then `null` and there is
+a `reason`. A script that tests `!running` takes that for "not running"; test for
+`false` instead.
 
 | Flag     | Description              |
 | -------- | ------------------------ |
@@ -204,7 +209,9 @@ Opens the interactive setup wizard.
 <CommandEntry signature="tmux-ide settings">Opens the standalone config manager.</CommandEntry>
 
 <CommandEntry signature="tmux-ide inspect [path] [--json]">
-Shows the effective config and the live runtime state.
+Shows the effective config and the live runtime state. When tmux gives no answer,
+it says so as `status` does; with `--json`, `running` and `reason` are in `tmux`.
+There too, `null` doesn't mean "not running": test for `false`.
 
 | Flag     | Description        |
 | -------- | ------------------ |
@@ -925,18 +932,6 @@ The API is then at `http://127.0.0.1:4000` on that computer, with the same token
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide server --allow-deprecated [--port N]">
-The deprecated loopback PTY server; use `--headless` instead. Each start
-writes a new token to `~/.tmux-ide/server-token` (mode 0600), and every
-`/ws/pty` upgrade must send it as `Authorization: Bearer <token>`.
-
-| Flag                 | Description                      |
-| -------------------- | -------------------------------- |
-| `--allow-deprecated` | Required: it starts only with it |
-| `--port N`           | The port to listen on            |
-
-</CommandEntry>
-
 ## Global flags
 
 | Flag              | Description                                                    |
@@ -948,7 +943,7 @@ writes a new token to `~/.tmux-ide/server-token` (mode 0600), and every
 
 ## Version history
 
-This page describes `2.9.38`. Version `2.9.21` added the `plugin`, `action`
+This page describes `2.9.39`. Version `2.9.21` added the `plugin`, `action`
 and `lua` commands and `worktree create --plain`. Version `2.9.22` added
 `servers upgrade`, `restore --from` and Markdown files in `tmux-ide open`.
 Versions `2.9.23` to `2.9.29` add no commands you run yourself; `2.9.30` adds
@@ -957,7 +952,8 @@ Versions `2.9.23` to `2.9.29` add no commands you run yourself; `2.9.30` adds
 Version `2.9.32` adds no commands, and `2.9.33` limits
 `tmux-ide command-center --host` to addresses of this machine. Versions
 `2.9.34` to `2.9.36` add no commands, and `2.9.37` adds `--socket-path` and
-`--socket-name` to `restore`. Version `2.9.38` adds no commands.
+`--socket-name` to `restore`. Version `2.9.38` adds no commands, and
+`2.9.39` removes `tmux-ide server`; use `tmux-ide --headless` instead.
 See the [release notes](/changelog).
 
 ## See also

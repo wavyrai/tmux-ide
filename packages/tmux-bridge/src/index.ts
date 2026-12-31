@@ -2,8 +2,11 @@ export { TmuxError } from "./errors.ts";
 export { separatesCommands, tmuxArguments, tmuxTextArgument } from "./literal-argument.ts";
 export {
   runTmux,
+  lostServer,
   runTmuxJoined,
   configureTmuxClientResolver,
+  stopAfterTmuxLimit,
+  withTmuxLimit,
   runTmuxBinary,
   runTmuxBinaryAsync,
   classifyTmuxError,
@@ -13,10 +16,24 @@ export {
   _getSpawner,
 } from "./runner.ts";
 export {
-  attachSession,
-  createDetachedSession,
+  askTmux,
+  askTmuxAsync,
+  changeTmux,
+  changeTmuxAsync,
+  openTmux,
+  openTmuxAside,
+  readTmux,
+  tmuxProgramVersion,
+  type TmuxAnswer,
+  type TmuxServer,
+} from "./start.ts";
+export { quoted, type AsyncRefusalProbe, type RefusalProbe } from "./refused-socket.ts";
+export {
   getSessionCwd,
   getSessionState,
+  SESSION_NAMES,
+  sessionPresence,
+  type SessionPresence,
   getSessionVariable,
   hasSession,
   killSession,
@@ -40,5 +57,10 @@ export {
   type SendKeysOptions,
   type TmuxPaneInfo,
 } from "./panes.ts";
-export { isProcessAlive, startSessionMonitor, stopSessionMonitor } from "./monitor.ts";
+export {
+  isProcessAlive,
+  signalSessionMonitor,
+  startSessionMonitor,
+  stopSessionMonitor,
+} from "./monitor.ts";
 export { resolveTarget, type ResolvedPane, type TmuxPaneTarget } from "./targeting.ts";

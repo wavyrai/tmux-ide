@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   unlinkSync,
@@ -39,7 +38,6 @@ import {
   openTuiLaunchEnvironment,
 } from "../tui/compiled.ts";
 import { resolveWorkspacePaneTmuxAuthority } from "../lib/workspace-pane-creation.ts";
-import { loadTerminals, upsertTerminal } from "../lib/terminals-store.ts";
 
 const roots: string[] = [];
 function fixture() {
@@ -192,18 +190,8 @@ it("routes all common consumers and project terminal receipts through the select
   mkdirSync(instance.stateHome, { recursive: true, mode: 0o700 });
   writeFileSync(appConfigPath(), JSON.stringify({ updates: { check: false } }));
   expect(getAppConfig().updates.check).toBe(false);
-  upsertTerminal(f.tree, {
-    id: "one",
-    projectId: "project",
-    scopeId: "scope",
-    name: "terminal",
-    kind: "shell",
-  });
-  expect(loadTerminals(f.tree)).toHaveLength(1);
-  expect(existsSync(join(f.tree, ".tmux-ide", "terminals.json"))).toBe(false);
   const other = resolveDevelopmentInstance({ ...f, worktree: f.tree, name: "other" });
   activate(other);
-  expect(loadTerminals(f.tree)).toEqual([]);
   expect(getAppConfig().updates.check).toBe(true);
   expect(ns.namespaceId).not.toBe(resolveRuntimeNamespace().namespaceId);
 });

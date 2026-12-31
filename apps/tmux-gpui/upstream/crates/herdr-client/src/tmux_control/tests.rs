@@ -694,6 +694,39 @@ fn intent_actual_ts_wire_vectors_and_exact_operation_receipts() {
         assert!(outcome.intent.unwrap().current);
     }
 }
+/// #1197: the end of a session, from the example the daemon's own tests read
+/// too. A later field is dropped; a later outcome is refused.
+#[test]
+fn a_later_daemon_closes_a_session_as_the_example_says() {
+    use crate::from_the_future::{check_reader, message, with_ids, with_values};
+    let closed = ("actions", "session closed");
+    let now = message(closed.0, closed.1);
+    let id = |field: &str| now[field].as_str().unwrap();
+    let read = |answer: &serde_json::Value| {
+        let mut p = geometry_granted();
+        let sent = p.submit_intent(REQUEST, Intent::KillSession, 0).unwrap();
+        let sent: serde_json::Value = serde_json::from_str(sent.as_str()).unwrap();
+        let mut asked = message("actions", "close asked for")["intent"].clone();
+        asked["workspaceName"] = json!("workspace");
+        assert_eq!(sent["intent"], asked);
+        let ids = [(id("operationId"), REQUEST), (id("daemonInstanceId"), GEN)];
+        let mut result = with_ids(answer, &ids);
+        result["workspaceName"] = json!("workspace");
+        let ack = json!({"type":"semantic-intent-ack","operationId":REQUEST,"outcome":{"status":"applied","result":result}});
+        let done = p.accept_json(&serde_json::to_vec(&ack).unwrap()).ok()?;
+        let done = done.intent.unwrap();
+        assert!(done.current);
+        // What is handed on has the fields of today only.
+        match done.outcome {
+            IntentOutcome::Applied { result } => result,
+            other => panic!("{other:?}"),
+        }
+    };
+    check_reader(closed, "rust", read);
+    for answer in with_values(closed, "/outcome") {
+        assert!(read(&answer).is_some(), "{answer}");
+    }
+}
 #[test]
 fn intent_wrong_generation_target_verb_or_operation_retires() {
     let vectors: Vec<serde_json::Value> =
@@ -810,6 +843,8 @@ fn split_requires_observed_layout_and_successor_exact_window_axis_boundary() {
         "missing-split",
         "duplicate-pane",
         "outside-window",
+        "extra-in-successor",
+        "extra-in-resource",
     ] {
         let mut p = topology_policy();
         p.submit_intent(REQUEST, vector_intent(vector), 0).unwrap();
@@ -823,6 +858,8 @@ fn split_requires_observed_layout_and_successor_exact_window_axis_boundary() {
             "duplicate-pane" => {
                 result["successor"]["resource"]["panes"][1]["semanticPaneId"] = json!("pane.one")
             }
+            "extra-in-successor" => result["successor"]["added"] = json!(true),
+            "extra-in-resource" => result["successor"]["resource"]["added"] = json!(true),
             _ => result["successor"]["resource"]["panes"][0]["width"] = json!(4096),
         }
         assert!(

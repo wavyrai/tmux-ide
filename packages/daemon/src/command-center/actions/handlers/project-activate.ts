@@ -12,7 +12,7 @@ export async function projectActivateHandler(
   input: ActionInput<"project.activate">,
   deps: ProjectActivateDeps = {},
 ): Promise<ActionResult<"project.activate">> {
-  const project = resolveProject(input.name, deps);
+  const project = await resolveProject(input.name, deps);
   const activateProject = deps.activateProject ?? activateProjectDefault;
 
   try {

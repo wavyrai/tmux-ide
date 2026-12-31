@@ -1,32 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { projectAgentTerminalCanvas } from "./agent-terminal-canvas.ts";
 import {
   applicationShellHitTest,
   projectApplicationShell,
   type ApplicationShellInput,
 } from "./application-shell.ts";
-import { projectOpenTuiApplicationShell } from "./application-shell-controller.ts";
-import { projectWorkbenchShell } from "./workbench-shell.ts";
+import { shellProjection } from "../../../../test-support/application-shell-projection.ts";
 
 function semantic() {
-  return projectOpenTuiApplicationShell({
-    projectName: "tmux-ide",
-    rootLabel: "/workspace/tmux-ide",
+  return shellProjection({
     workspaceName: "web",
-    activeMode: "terminals",
     dockMode: "open",
-    activeDockTool: "missions",
     focusZone: "canvas",
-    focusedPaneId: null,
-    terminalInputPaneId: null,
-    paletteOpen: false,
     sessions: [
       { name: "web", status: "working" },
       { name: "api", status: "blocked" },
     ],
     activeSession: "web",
-    agents: [],
-    notification: "live",
+    message: "live",
   });
 }
 
@@ -67,31 +57,10 @@ describe("application shell projection", () => {
   ] as const)(
     "subtracts the %sx%s status row exactly once from terminal truth",
     (width, height) => {
-      const shell = projectApplicationShell(input({ width, height }));
-      const workbench = projectWorkbenchShell({
-        width: shell.content.width,
-        height: shell.content.height,
-        dockMode: shell.semantic.bottomDock.mode,
-        persistedDockHeight: null,
-        activeDockTab: shell.semantic.bottomDock.activeTool,
-        focusZone: "canvas",
-        dockTools: shell.semantic.bottomDock.tools,
-      });
-      const terminal = projectAgentTerminalCanvas({
-        width: workbench.canvasBody.width,
-        height: workbench.canvasBody.height,
-        chromeRows: 2,
-        footerRows: 0,
-      });
+      const { content, layout } = projectApplicationShell(input({ width, height }));
 
-      expect(workbench.height).toBe(
-        height - shell.layout.tabbar.height - shell.layout.status.height,
-      );
-      expect(workbench.canvas.height + workbench.dock.height).toBe(shell.content.height);
-      expect(terminal.framebuffer.height + terminal.chrome.height + terminal.footer.height).toBe(
-        workbench.canvasBody.height,
-      );
-      expect(terminal.tmuxSize?.rows).toBe(terminal.framebuffer.height);
+      expect(content.height).toBe(height - layout.tabbar.height - layout.status.height);
+      expect(content.y + content.height).toBe(layout.status.y);
     },
   );
 

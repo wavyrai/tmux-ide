@@ -5,10 +5,10 @@ import {
 } from "@tmux-ide/daemon-client/workspace-event-supervisor";
 
 import {
-  TmuxServersResourceSchemaZ,
+  TmuxServersReadSchemaZ,
   TmuxServerSessionsResourceSchemaZ,
   type TmuxServerScope,
-  type TmuxServerDescriptor,
+  type ReadTmuxServer,
   type CanonicalDaemonInfo,
   type WorkspaceCatalogResourceV3,
   parseIgnoringLaterFields,
@@ -26,7 +26,7 @@ export type HomeCatalogResource = {
   readonly kind: "live-catalog";
   readonly value?: WorkspaceCatalogResourceV3;
   readonly daemonInstanceId?: string;
-  readonly servers?: readonly TmuxServerDescriptor[];
+  readonly servers?: readonly ReadTmuxServer[];
   readonly scopedSessions?: readonly HomeCatalogSession[];
 };
 export interface HomeCatalogTarget {
@@ -54,8 +54,20 @@ export interface HomeCatalogSnapshot {
   readonly phase: "loading" | "live" | "unavailable";
   readonly daemonInstanceId: string | null;
   readonly sessions: readonly HomeCatalogSession[];
-  readonly servers?: readonly TmuxServerDescriptor[];
+  readonly servers?: readonly ReadTmuxServer[];
   readonly note: string | null;
+}
+
+export const UNKNOWN_SERVER_NOTE =
+  "A tmux server has a state this version cannot read. Update tmux-ide.";
+
+/**
+ * Whether a tmux server is in a state from a later version (#1245). Then a new
+ * session goes only to a server that is named and online: without one, it
+ * could start on the server nobody here can read.
+ */
+export function hasUnknownServer(servers: readonly ReadTmuxServer[] | undefined): boolean {
+  return servers?.some(({ state }) => state === "unknown") ?? false;
 }
 
 export interface HomeCatalog {
@@ -168,7 +180,7 @@ function createHomeCatalogAdapter(_onTransportRetired: () => void): HomeCatalogA
       };
       try {
         const inventory = parseIgnoringLaterFields(
-          TmuxServersResourceSchemaZ,
+          TmuxServersReadSchemaZ,
           await read("/api/v1/tmux-servers"),
         );
         const sessions = await Promise.allSettled(
@@ -446,7 +458,9 @@ export function createHomeCatalog(overrides: Partial<HomeCatalogDependencies> = 
               servers: slot.resource.servers,
               note: slot.resource.scopedSessions?.length
                 ? null
-                : "No live tmux sessions yet. This list updates automatically.",
+                : hasUnknownServer(slot.resource.servers)
+                  ? UNKNOWN_SERVER_NOTE
+                  : "No live tmux sessions yet. This list updates automatically.",
             },
       );
       return;

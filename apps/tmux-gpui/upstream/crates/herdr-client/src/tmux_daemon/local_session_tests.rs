@@ -37,8 +37,11 @@ fn receipt_requires_success_envelope_and_exact_operation_and_owner() {
     value["ok"] = false.into();
     assert!(parse(&serde_json::to_vec(&value).unwrap(), operation, &generation).is_err());
     value["ok"] = true.into();
+    let made = parse(&bytes, operation, &generation).unwrap();
+    // A field that a later daemon adds is left out (#1245).
     value["unexpected"] = true.into();
-    assert!(parse(&serde_json::to_vec(&value).unwrap(), operation, &generation).is_err());
+    let later = parse(&serde_json::to_vec(&value).unwrap(), operation, &generation).unwrap();
+    assert_eq!(later, made);
     assert!(parse(&vec![b' '; 256 * 1024 + 1], operation, &generation).is_err());
 }
 #[test]

@@ -15,12 +15,13 @@ const OFFERED_PATH: &str = "/api/v2/uploads";
 const VERSION: u64 = 1;
 const EXTENSION_HEADER: &str = "X-Tmux-Ide-Upload-Extension";
 const MAX_PATH_BYTES: usize = 4096;
+const PLAIN_FILE: &str = "application/octet-stream";
 const TYPES: [&str; 5] = [
     "image/png",
     "image/jpeg",
     "image/gif",
     "image/webp",
-    "application/octet-stream",
+    PLAIN_FILE,
 ];
 
 /// The most the app uploads at once, whatever a daemon offers.
@@ -161,16 +162,22 @@ fn validate(answer: &[u8], sent: &[u8]) -> Option<Uploaded> {
     let valid = status == "ok"
         && upload.id == id
         && upload.bytes == sent.len() as u64
-        && TYPES.contains(&upload.mime.as_str())
         && upload.path.starts_with('/')
         && upload.path.len() <= MAX_PATH_BYTES
         && !upload.path.chars().any(char::is_control)
         && valid_extension(extension);
+    // The file is stored, also when a later daemon names a type that this app
+    // does not know (#1245): it is a plain file then.
+    let known = TYPES.contains(&upload.mime.as_str());
     valid.then_some(Uploaded {
         id: upload.id,
         path: upload.path,
         bytes: upload.bytes,
-        mime: upload.mime,
+        mime: if known {
+            upload.mime
+        } else {
+            PLAIN_FILE.into()
+        },
     })
 }
 

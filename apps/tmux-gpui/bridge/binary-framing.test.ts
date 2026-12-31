@@ -201,7 +201,6 @@ test("deterministic random fragmentation and corruption stay bounded and make pr
 
 test("shared framed JSON/image/publication vectors match transport headers", async () => {
   const { readFileSync } = await import("node:fs");
-  const { decodeBinaryCellPublication } = await import("./binary-cell-rows.ts");
   const vectors = JSON.parse(
     readFileSync(new URL("./binary-vectors.json", import.meta.url), "utf8"),
   );
@@ -214,12 +213,12 @@ test("shared framed JSON/image/publication vectors match transport headers", asy
       const parser = createBinaryFrameParser((frame) => {
         assert.equal(frame.type, kind);
         if (kind === 1) assert.deepEqual(decodeBinaryJson(frame.payload), entry.value);
-        else if (kind === 2)
-          assert.deepEqual(decodeBinaryCellPublication(frame.payload), {
-            publication: entry.publication,
-            frame: entry.frame,
-          });
-        else {
+        else if (kind === 2) {
+          // The Rust tests decode the cells; here the header and outer metadata.
+          const body = Buffer.from(frame.payload);
+          const outer = body.subarray(4, 4 + body.readUInt32BE(0));
+          assert.deepEqual(JSON.parse(outer.toString("utf8")), entry.publication);
+        } else {
           const image = decodeBinaryImage(frame.payload);
           assert.deepEqual(image.metadata, entry.metadata);
           assert.equal(Buffer.from(image.data).toString("hex"), entry.dataHex);

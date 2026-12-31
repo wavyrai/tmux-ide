@@ -1,12 +1,9 @@
 # src/server/
 
-Two things live here: the WebSocket upgrades of the canonical daemon, and the
-deprecated `tmux-ide server`.
-
-## Upgrades of the canonical daemon
+The WebSocket upgrades of the canonical daemon.
 
 `lib/daemon-embed.ts` attaches these to the daemon that `tmux-ide --headless`
-starts. It also handles `/ws/events` and `/ws/pty/:id` itself.
+starts. It also handles `/ws/events` itself.
 
 | File                                 | Path                                              | Carries                                               |
 | ------------------------------------ | ------------------------------------------------- | ----------------------------------------------------- |
@@ -19,6 +16,9 @@ starts. It also handles `/ws/events` and `/ws/pty/:id` itself.
 
 `websocket-heartbeat.ts` pings sockets and closes the ones that stop answering.
 
+A path that no route claims gets 404, or 403 for a paired device
+(`answerUnclaimedUpgrades`). The native surface route exists on macOS only.
+
 The pane-stream upgrade reads two optional headers, and repeats each in the 101
 answer when it takes effect:
 
@@ -29,17 +29,3 @@ answer when it takes effect:
 
 "Pane streams" in `ARCHITECTURE.md` describes the protocol. The wire schemas are
 in `packages/contracts/src/pane-stream.ts`.
-
-## The deprecated `tmux-ide server`
-
-A loopback-only server with `GET /`, `GET /health` and the WebSocket
-`/ws/pty/:id`, which starts a shell through node-pty for a local, non-browser
-client. It refuses any request a browser sends (one with `Origin` or
-`Sec-Fetch-Site`). Every upgrade needs the token generated for that start, written
-to `<state home>/server-token` (mode 0600). It starts only with
-`--allow-deprecated`. New integrations use the canonical daemon.
-
-- `index.ts`: the Hono app and startup; `standalone.ts` is its process entry and
-  `deprecated-server-args.ts` reads its options
-- `ws-route.ts`: the `/ws/pty/:id` protocol, also used by the canonical daemon
-- `pty-bridge.ts`: spawn, write, resize, lifecycle and cleanup of the shell

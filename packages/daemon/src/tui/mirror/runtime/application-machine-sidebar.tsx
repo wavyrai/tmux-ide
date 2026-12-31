@@ -6,7 +6,7 @@ import type { InteractionPaneEndpoint } from "@tmux-ide/contracts";
 import type { PaneInteractionEvent } from "../ui/pane-interaction-presentation.ts";
 import { CHROME_ACTIONS, SIDEBAR_ACTIONS } from "../workspace/application-action-descriptions.ts";
 import { AgentRow } from "../ui/agent-row.tsx";
-import type { TmuxServerDescriptor, TmuxServerScope } from "@tmux-ide/contracts";
+import type { ReadTmuxServer, TmuxServerScope } from "@tmux-ide/contracts";
 import { fleetHostColor } from "./fleet-presentation.ts";
 import type { SessionRowModel } from "../ui/session-row.tsx";
 /* @jsxImportSource @opentui/solid */
@@ -55,7 +55,7 @@ export interface ApplicationMachineGroup {
   readonly id: string;
   readonly label: string;
   readonly state: "ready" | "connecting" | "disconnected";
-  readonly servers?: readonly TmuxServerDescriptor[];
+  readonly servers?: readonly ReadTmuxServer[];
   readonly sessions: readonly {
     readonly id: string;
     readonly server?: TmuxServerScope;
@@ -108,7 +108,7 @@ type Row = {
   session?: ApplicationMachineGroup["sessions"][number];
   agent?: ApplicationMachineAgent;
   serverHeading?: string;
-  server?: TmuxServerDescriptor;
+  server?: ReadTmuxServer;
 };
 /** Pure machine navigation. All connection and session authority stays with the caller. */
 export function ApplicationMachineSidebar(props: {
@@ -576,7 +576,9 @@ export function ApplicationMachineSidebar(props: {
                         row.server
                           ? row.server.state === "offline"
                             ? "offline"
-                            : "empty"
+                            : row.server.state === "unknown"
+                              ? "unavailable"
+                              : "empty"
                           : row.session
                             ? row.group.state !== "ready" || row.session.disabled
                               ? "unavailable"

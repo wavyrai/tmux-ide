@@ -14,19 +14,8 @@ import {
   currentResourceRevision,
   handleWsEventsConnection,
 } from "../../command-center/ws-events.ts";
-import { _setTmuxRunner } from "../../command-center/discovery.ts";
-
-// This suite exercises only the client-frame protocol, never live session
-// discovery. `handleWsEventsConnection` eagerly calls `discoverSessions()`
-// (hello + sessions poller), which by default spawns `tmux` against the
-// caller's real default socket. Under parallel test load those synchronous
-// subprocess spawns block the worker long enough to trip the test timeout,
-// and they reach into the user's real tmux server — both forbidden. Pin a
-// runner that returns no sessions so discovery is instant and hermetic.
-let restoreTmuxRunner: (() => void) | null = null;
 
 beforeAll(() => {
-  restoreTmuxRunner = _setTmuxRunner(() => "");
   _setFleetFactsReadersForTests({
     readSessions: async () => ({ sessions: [], adopted: [] }),
     readAgents: async () => new Map(),
@@ -34,8 +23,6 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  restoreTmuxRunner?.();
-  restoreTmuxRunner = null;
   _setFleetFactsReadersForTests(null);
 });
 
@@ -336,27 +323,18 @@ describe("/ws/events client frame protocol", () => {
   });
 
   it("keeps semantic hello and delivery free of real path-bearing session facts", () => {
-    const tmuxRunner = vi.fn((args: readonly string[]) => {
-      if (args[0] === "list-sessions") return "secret";
-      if (args[0] === "display-message") return "/Users/private/secret-project";
-      return "";
-    });
-    const restore = _setTmuxRunner(tmuxRunner);
-    try {
-      const socket = new ProtocolWebSocket();
-      handleWsEventsConnection(socket, daemonIdentity, { mode: "semantic" });
-      expect(frames(socket)[0]).toMatchObject({ type: "hello", sessions: [] });
-      expect(tmuxRunner).not.toHaveBeenCalled();
-      socket.receive(
-        JSON.stringify({ type: "subscribe", sessions: ["secret"], legacyEvents: true }),
-      );
-      expect(JSON.stringify(frames(socket))).not.toContain("/Users/private/secret-project");
-      expect(JSON.stringify(frames(socket))).not.toContain("projectDir");
-      expect(frames(socket).some(({ type }) => type === "snapshot")).toBe(false);
-      socket.disconnect();
-    } finally {
-      restore();
-    }
+    const readSessions = vi.fn(async () => [
+      { name: "secret", dir: "/Users/private/secret-project", panes: [] },
+    ]);
+    const socket = new ProtocolWebSocket();
+    handleWsEventsConnection(socket, daemonIdentity, { mode: "semantic", readSessions });
+    expect(frames(socket)[0]).toMatchObject({ type: "hello", sessions: [] });
+    socket.receive(JSON.stringify({ type: "subscribe", sessions: ["secret"], legacyEvents: true }));
+    expect(JSON.stringify(frames(socket))).not.toContain("/Users/private/secret-project");
+    expect(JSON.stringify(frames(socket))).not.toContain("projectDir");
+    expect(frames(socket).some(({ type }) => type === "snapshot")).toBe(false);
+    expect(readSessions).not.toHaveBeenCalled();
+    socket.disconnect();
   });
 
   it("binds the initial hello to the supplied daemon generation", () => {
