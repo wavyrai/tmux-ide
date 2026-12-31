@@ -14,9 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest frozen", ref: a6eec72e0013231074fa9934c3e2cb9aa0dced77, files: "src/lib/__tests__/project-actions-frozen-tmux-live.test.ts src/lib/__tests__/slow-tmux-live.test.ts src/lib/late-rename-live.test.ts " }
-          - { name: "rest sessions", ref: a6eec72e0013231074fa9934c3e2cb9aa0dced77, files: "src/lib/__tests__/deleted-socket-live.test.ts src/lib/__tests__/fleet-session-create-identity-live.test.ts src/lib/__tests__/second-server-live.test.ts src/lib/__tests__/workspace-open-live.test.ts " }
-          - { name: "rest units 3 times normal config", ref: a6eec72e0013231074fa9934c3e2cb9aa0dced77, files: "src/lib/__tests__/workspace-open.test.ts src/lib/fleet-lifecycle-authority.test.ts src/lib/session-creation-server.test.ts src/lib/tmux-server-session-create.test.ts " }
+          - { name: "rest live 3 times", ref: 4195486d76d7142fccbffe02e2e93e7757a6a7b4, files: "src/lib/__tests__/first-server-live.test.ts " }
+          - { name: "rest units normal config", ref: 4195486d76d7142fccbffe02e2e93e7757a6a7b4, files: "src/lib/__tests__/workspace-open.test.ts src/lib/fleet-lifecycle-authority.test.ts src/lib/pinned-runner-no-start.test.ts " }
     steps:
       - uses: actions/checkout@v4
         with:
