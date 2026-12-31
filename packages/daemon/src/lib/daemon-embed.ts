@@ -2542,7 +2542,7 @@ async function startEmbeddedDaemonGeneration(
       );
       const readSessions = createSharedRead(() =>
         readSessionsOf(
-          (args) => eventsServer.runAsync(args, sessionReads.signal),
+          (args) => eventsServer.runAsync(args, sessionReads.signal, { inventory: true }),
           serverPresence.absent,
         ),
       );

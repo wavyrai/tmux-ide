@@ -295,7 +295,7 @@ describe
           "/api/resources/workspace-catalog?version=3",
           / list-panes -a -F #\{pid\}\t#\{session_id\}\t#\{session_created\}\t#\{session_name\}$/u,
         ],
-        ["/api/sessions", /\|tmux-ide-session-field-v1\|/u],
+        ["/api/sessions", /#\{qa:session_name\}.{1,8}#\{window_active\}/u],
       ] as const) {
         let arrived = 0;
         const onRequest = (message: unknown) => {

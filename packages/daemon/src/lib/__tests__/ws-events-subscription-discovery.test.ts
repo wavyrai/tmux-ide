@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionInfo } from "../../command-center/discovery.ts";
@@ -94,6 +98,25 @@ function connect() {
 }
 const change = (resource: "fleet-catalog" | "workspace-catalog") =>
   broadcastResourceChanged({ workspaceName: null, resource }, identity.instanceId);
+
+it("names no session in the first message that the person didn't open", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "tmux-ide-hello-"));
+  const registry = new WorkspaceRegistry({ dir: folder, listSessions: () => [] });
+  await registry.load();
+  registry.add({ name: "alpha", projectDir: folder });
+  _setDefaultWorkspaceRegistryForTests(registry);
+  try {
+    const { socket, answers } = connect();
+    answers[0]!([ALPHA, { ...ALPHA, name: "private" }]);
+    await settled();
+    expect(frames(socket)).toMatchObject([{ type: "hello", sessions: [{ name: "alpha" }] }]);
+    expect(socket.sent.join()).not.toContain("private");
+    socket.disconnect();
+  } finally {
+    _setDefaultWorkspaceRegistryForTests(null);
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
 
 it("names the sessions in the first message, and nothing overtakes it", async () => {
   const { socket, answers } = connect();

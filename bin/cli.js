@@ -33535,7 +33535,7 @@ var init_discovery = __esm({
       FLEET_LINE_SENTINEL
     ].join(FLEET_FIELD_SEPARATOR);
     FLEET_PANES_ARGS = ["list-panes", "-a", "-F", FLEET_PANE_FORMAT];
-    SESSION_FIELD_SEPARATOR = "|tmux-ide-session-field-v1|";
+    SESSION_FIELD_SEPARATOR = "	";
     SESSION_FIELDS = [
       "#{qa:session_name}",
       "#{window_active}",
@@ -117243,7 +117243,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       );
       const readSessions2 = createSharedRead(
         () => readSessionsOf(
-          (args) => eventsServer.runAsync(args, sessionReads.signal),
+          (args) => eventsServer.runAsync(args, sessionReads.signal, { inventory: true }),
           serverPresence.absent
         )
       );
