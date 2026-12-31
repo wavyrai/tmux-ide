@@ -8,12 +8,12 @@ export const RENEW_EVERY_MS = 6 * 60 * 60 * 1_000;
 /**
  * Sets when the file was last read, and nothing else. When it was last changed
  * has to stay, because the daemon knows a server's socket by it, and Node can't
- * leave it exactly as it was. `-c` never makes a file, `-h` follows no link.
+ * leave it exactly as it was. `-h` follows no link and, as `-c` does, makes no file.
  */
 export function touch(path: string, failed: (error: Error) => void) {
   const child = execFile(
     "/usr/bin/touch",
-    ["-a", "-c", "-h", path],
+    ["-a", "-h", path],
     { env: {}, timeout: 5_000, killSignal: "SIGKILL" },
     (error) => error && failed(error),
   );

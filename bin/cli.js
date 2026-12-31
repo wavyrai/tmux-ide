@@ -91456,7 +91456,7 @@ import { lstatSync as lstatSync16 } from "node:fs";
 function touch(path, failed) {
   const child = execFile16(
     "/usr/bin/touch",
-    ["-a", "-c", "-h", path],
+    ["-a", "-h", path],
     { env: {}, timeout: 5e3, killSignal: "SIGKILL" },
     (error) => error && failed(error)
   );
