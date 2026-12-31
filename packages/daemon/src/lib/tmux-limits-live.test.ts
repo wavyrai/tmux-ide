@@ -20,7 +20,7 @@ const OPEN = program("open-terminal-on-silent-tmux");
 /** What our code says of a tmux that gave no answer. */
 const SAID = {
   fence: /^"-L default"$/u,
-  restore: /^"nothing"$/u,
+  restore: /^"Restore stopped: tmux kill-session did not answer within 10 s\. Nobody knows /u,
   // Where the full queue refuses the connection, it takes that for "no server".
   upgrade:
     process.platform === "darwin"
@@ -71,9 +71,9 @@ describe.skipIf(!hasTmux)("a synchronous tmux call with a time limit", () => {
   });
 
   /** All of them at once, each in its own process. */
-  async function allEnd(executable: string) {
+  async function allEnd(executable: string, said: Partial<typeof SAID> = {}) {
     const results = await Promise.all(
-      Object.entries(SAID).map(
+      Object.entries({ ...SAID, ...said }).map(
         ([which, expected]) =>
           new Promise<{ which: string; expected: RegExp; ended: boolean; said: string }>((done) => {
             const args = ["--import", import.meta.resolve("tsx"), CALL, which, executable, socket];
@@ -113,7 +113,8 @@ describe.skipIf(!hasTmux)("a synchronous tmux call with a time limit", () => {
 
   it("ends when tmux is frozen and its queue is full", async () => {
     await freezeWithFullQueue();
-    await allEnd(realTmux());
+    // A refused connection is no timeout: this step takes it for a session that is gone.
+    await allEnd(realTmux(), process.platform === "darwin" ? { restore: /^"nothing"$/u } : {});
   });
 
   /** What became of a terminal that was opened while tmux fell silent. */
