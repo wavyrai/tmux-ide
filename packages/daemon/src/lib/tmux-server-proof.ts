@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from "node:fs";
-import { isNamedSocketAuthorityUnbound } from "./tmux-named-socket-fence.ts";
+import { isTmuxSocketUnbound } from "./tmux-socket-fence.ts";
 import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
 import { createHash } from "node:crypto";
 import {
@@ -9,6 +9,7 @@ import {
 
 export interface TmuxServerProof {
   readonly version: 1;
+  /** "unbound-name" is also said of a socket path without a server: older clients know no other word. */
   readonly kind: "live" | "unbound-name";
   readonly digest: string;
 }
@@ -64,8 +65,7 @@ export async function captureTmuxServerProofAsync(
 export function captureUnboundTmuxSelectorProof(
   authority: WorkspacePaneTmuxAuthority,
 ): TmuxServerProof | null {
-  if (!isNamedSocketAuthorityUnbound(authority) || authority.socketSelector.kind !== "name")
-    return null;
+  if (!isTmuxSocketUnbound(authority)) return null;
   try {
     const executable = realpathSync(authority.executablePath);
     const stat = statSync(executable, { bigint: true });
@@ -84,7 +84,9 @@ export function captureUnboundTmuxSelectorProof(
             String(stat.mtimeNs),
             String(stat.size),
             uid,
-            authority.socketSelector.name,
+            authority.socketSelector.kind === "name"
+              ? authority.socketSelector.name
+              : ["path", authority.socketSelector.path],
           ]),
         )
         .digest("hex"),

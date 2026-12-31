@@ -15,6 +15,8 @@ import { createConnection } from "node:net";
 import { z } from "zod";
 import { tmuxServerProcesses } from "./tmux-server-process.ts";
 import { tmuxClientEnvironment } from "./tmux-client-execution.ts";
+import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
+import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
 import {
   captureUnixSocketIdentity,
   revalidateUnixSocketIdentity,
@@ -265,12 +267,17 @@ export function createDiagnosedTmuxServerProbe(
       revalidateUnixSocketIdentity(socket);
       const nativeServerIdentity = { pid: match[2]!, startTime: match[3]! };
       tmuxServerProcesses.remember(nativeServerIdentity);
+      const authority: WorkspacePaneTmuxAuthority = {
+        executablePath,
+        socketSelector: { kind: "path", path: socket.path },
+      };
+      createTmuxSocketFence(authority, executablePath, env).observe(socket);
       return {
         nativeServerIdentity,
         fingerprint: createHash("sha256")
           .update(JSON.stringify([socket.path, match[2], match[3]]))
           .digest("hex"),
-        authority: { executablePath, socketSelector: { kind: "path", path: socket.path } },
+        authority,
         valid: () => {
           try {
             revalidateUnixSocketIdentity(socket);

@@ -207,6 +207,8 @@ function productionProofRunner(
       maxBuffer: MAX_PROOF_OUTPUT_BYTES,
       stdio: ["ignore", "pipe", "pipe"],
       timeout: options.timeoutMs,
+      // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
+      killSignal: "SIGKILL",
     }),
   timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
 ): TmuxAttachmentCommandRunner {

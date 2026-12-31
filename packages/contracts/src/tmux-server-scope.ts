@@ -31,16 +31,29 @@ const descriptorShape = {
       "server label contains control characters",
     ),
 };
-export const TmuxServerDescriptorSchemaZ = z.discriminatedUnion("state", [
-  z
-    .object({
-      ...descriptorShape,
-      state: z.literal("online"),
-      generation: TmuxServerGenerationSchemaZ,
-    })
-    .strict(),
-  z.object({ ...descriptorShape, state: z.literal("offline"), generation: z.null() }).strict(),
-]);
+/**
+ * Why a server is offline (#1257). `not-answering`: a tmux runs there, or can
+ * still run, but doesn't answer, so its sessions can be there. Sent only to a
+ * client that asks with `reasons=1`: an older one refuses a field that it
+ * doesn't know.
+ */
+export const TmuxServerOfflineReasonSchemaZ = z.enum(["no-server", "not-answering"]);
+const online = z
+  .object({
+    ...descriptorShape,
+    state: z.literal("online"),
+    generation: TmuxServerGenerationSchemaZ,
+  })
+  .strict();
+const offline = z
+  .object({
+    ...descriptorShape,
+    state: z.literal("offline"),
+    generation: z.null(),
+    reason: TmuxServerOfflineReasonSchemaZ.optional(),
+  })
+  .strict();
+export const TmuxServerDescriptorSchemaZ = z.discriminatedUnion("state", [online, offline]);
 
 /** Explicitly versioned endpoint; this is not an additive field on legacy wire resources. */
 export const TMUX_SERVERS_API_PATH = "/api/v1/tmux-servers" as const;
@@ -90,7 +103,16 @@ const UnknownTmuxServerSchemaZ = z
 export const TmuxServersReadSchemaZ = z
   .object({
     version: z.literal(1),
-    servers: z.array(z.union([TmuxServerDescriptorSchemaZ, UnknownTmuxServerSchemaZ])),
+    servers: z.array(
+      z.union([
+        z.discriminatedUnion("state", [
+          online,
+          // A reason this version doesn't know leaves the server offline.
+          offline.extend({ reason: TmuxServerOfflineReasonSchemaZ.optional().catch(undefined) }),
+        ]),
+        UnknownTmuxServerSchemaZ,
+      ]),
+    ),
   })
   .strict()
   .superRefine(uniqueServers);
@@ -111,6 +133,7 @@ export type TmuxServerId = z.infer<typeof TmuxServerIdSchemaZ>;
 export type TmuxServerGeneration = z.infer<typeof TmuxServerGenerationSchemaZ>;
 export type TmuxServerScope = z.infer<typeof TmuxServerScopeSchemaZ>;
 export type TmuxServerDescriptor = z.infer<typeof TmuxServerDescriptorSchemaZ>;
+export type TmuxServerOfflineReason = z.infer<typeof TmuxServerOfflineReasonSchemaZ>;
 export type TmuxServersResource = z.infer<typeof TmuxServersResourceSchemaZ>;
 export type ReadTmuxServer = z.infer<typeof TmuxServersReadSchemaZ>["servers"][number];
 export type TmuxServerSessionTarget = z.infer<typeof TmuxServerSessionTargetSchemaZ>;

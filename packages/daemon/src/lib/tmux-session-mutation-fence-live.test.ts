@@ -59,6 +59,11 @@ it.skipIf(spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0)(
         const saved = execFileSync(executable, ["-S", socket, "save-buffer", "-b", "text", "-"]);
         expect(saved.toString("utf8")).toBe(value);
       }
+      // A list that is longer than an ordinary answer may be, in both fences as well (#1238).
+      native(["set-option", "-g", "@long", "x".repeat(10_000)]);
+      const long = ["display-message", "-p", "#{@long}".repeat(8)];
+      await expect(execute(async () => run(long))).rejects.toThrow();
+      expect(await execute(async () => run(long, { inventory: true }))).toHaveLength(80_000);
       await expect(
         execute(async () => {
           native(["kill-session", "-t", "=owned"]);

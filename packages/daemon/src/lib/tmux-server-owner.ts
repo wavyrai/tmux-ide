@@ -703,7 +703,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     /** #979: this server's fleet facts (`list-panes -a`), read-only. */
     readFleetFacts: (signal?: AbortSignal) => {
       assertOpen();
-      return generationRunAsync(FLEET_FACTS_TMUX_ARGS, signal);
+      return generationRunAsync(FLEET_FACTS_TMUX_ARGS, signal, { inventory: true });
     },
     resolveNativeSurfaceContext: createNativeSurfaceContextResolver({
       generation,

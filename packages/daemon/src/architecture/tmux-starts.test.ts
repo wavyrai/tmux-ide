@@ -3,7 +3,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { sourceFiles } from "../../test-support/folder-imports.ts";
-import { processStarts, startListProblems } from "../../test-support/process-starts.ts";
+import {
+  processStarts,
+  softTmuxLimits,
+  startListProblems,
+} from "../../test-support/process-starts.ts";
 
 /**
  * Every place in the product that starts tmux itself stands in tmux-starts.txt:
@@ -172,6 +176,41 @@ describe("programs that the product starts", () => {
       ),
     ];
     expect(problems.join("\n")).toBe("");
+  });
+});
+
+/** Time limits in files that start tmux, of calls that never connect to a tmux server. */
+const NO_SERVER_ASKED = [
+  // Asks programs, tmux among them, for their version.
+  "packages/daemon/src/lib/project-readiness-probe.ts: runCommand, timeout options.timeoutMs",
+  // `ps`.
+  "packages/daemon/src/tmux-upgrade/io.ts: processTable, timeout 5_000",
+];
+
+describe("a tmux call with a time limit", () => {
+  // On Linux, a tmux that waits for a full queue doesn't end on SIGTERM, and Node waits on (#1267).
+  it("ends with SIGKILL", { timeout: 60_000 }, () => {
+    const listed = readFileSync(LIST, "utf8").split("\n");
+    const starts = (file: string) =>
+      file === ENTRY || listed.some((line) => line.startsWith(`${file}: `));
+    const soft = productFiles().flatMap((file) =>
+      softTmuxLimits(file, readFileSync(join(REPO, file), "utf8"), starts(file)),
+    );
+    expect(soft, 'Add `killSignal: "SIGKILL"`.').toEqual(NO_SERVER_ASKED);
+  });
+
+  it.each([
+    ["a call", "execFile(tmux, args, { timeout: 5 })", true, 1],
+    ["another signal", 'execFile(tmux, args, { timeout: 5, killSignal: "SIGTERM" })', true, 1],
+    ["options in a variable", "const options = { timeout: 5 };", true, 1],
+    ["a short property", "const run = (timeout) => execFile(tmux, args, { timeout });", true, 1],
+    ["a wrapper, in any file", "runTmux(args, { timeout: 5 })", false, 1],
+    ["SIGKILL", 'execFile(tmux, args, { timeout: 5, killSignal: "SIGKILL" })', true, 0],
+    ["another program", 'execFile("/bin/ps", args, { timeout: 5 })', true, 0],
+    ["the version", 'execFile(tmux, ["-V"], { timeout: 5 })', true, 0],
+    ["a file without tmux", "execFile(git, args, { timeout: 5 })", false, 0],
+  ])("is judged right: %s", (_, call, starts, count) => {
+    expect(softTmuxLimits("a.ts", `function f() { ${call} }`, starts)).toHaveLength(count);
   });
 });
 

@@ -499,12 +499,21 @@ describe("TypeScript reads a later version's message as the example says", () =>
   });
 
   it("the servers, where one unknown state costs no other server and has no address", async () => {
-    const [{ frame }] = sharedExamples("servers") as [{ frame: { servers: object[] } }];
+    const [{ frame }, reason] = sharedExamples("servers") as [
+      { frame: { servers: object[] } },
+      { frame: { servers: object[] } },
+    ];
     const [known, later] = frame.servers as [object, { serverId: string; label: string }];
     const { serverId, label } = later;
     expect((await listTmuxServers(clientOptions(frame))).servers).toEqual([
       known,
       { serverId, label, state: "unknown", generation: null },
+    ]);
+    // A later reason for "offline" is left out, and the server stays offline (#1257).
+    const [first, offline] = reason.frame.servers as [object, object];
+    expect((await listTmuxServers(clientOptions(reason.frame))).servers).toEqual([
+      first,
+      { ...offline, reason: undefined },
     ]);
   });
 

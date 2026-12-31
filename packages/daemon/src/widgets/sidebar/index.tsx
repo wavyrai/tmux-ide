@@ -159,18 +159,18 @@ render(() => {
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [message, setMessage] = createSignal("");
   /** What the last look said when tmux gave no list. */
-  let silence = "";
+  const [silence, setSilence] = createSignal("");
   function refresh() {
     try {
       setProjects(listTeamProjects(tracker));
     } catch (e) {
       // The sessions can still be there: keep the last list, and say why.
-      silence = (e as Error).message.split("\n", 1)[0]!;
-      setMessage(silence);
+      setSilence((e as Error).message.split("\n", 1)[0]!);
+      setMessage(silence());
       return;
     }
-    if (silence && message() === silence) setMessage("");
-    silence = "";
+    if (silence() && message() === silence()) setMessage("");
+    setSilence("");
   }
   refresh();
   const dimensions = useTerminalDimensions();
@@ -404,7 +404,9 @@ render(() => {
             when={visibleProjects().length > 0}
             fallback={
               <box paddingLeft={1}>
-                <text fg={toRGBA(theme.fgMuted)}>{filterMode() ? "no match" : "no sessions"}</text>
+                <text fg={toRGBA(theme.fgMuted)}>
+                  {filterMode() ? "no match" : silence() || "no sessions"}
+                </text>
               </box>
             }
           >
@@ -527,7 +529,7 @@ render(() => {
         </box>
 
         {/* transient status line */}
-        <Show when={message().length > 0}>
+        <Show when={message() && (message() !== silence() || visibleProjects().length > 0)}>
           <box paddingLeft={1} paddingRight={1}>
             <text fg={toRGBA(theme.fgMuted)}>{trunc(message(), dimensions().width - 2)}</text>
           </box>

@@ -20,8 +20,16 @@ import {
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import {
+  askTmux,
+  changeTmux,
+  TmuxError,
+  type TmuxAnswer,
+  type TmuxServer,
+} from "@tmux-ide/tmux-bridge";
 import { z } from "zod";
 import { restoreFleet } from "../restore.ts";
+import { lastServerEnded, restoreStopped } from "../restore-tmux-read.ts";
 import {
   configFaults,
   FAULTS_ARGV,
@@ -43,12 +51,18 @@ import { isListableSession } from "../tui/team/sessions.ts";
 import { resolveBundledTmux, withBundledTmuxResources } from "../lib/bundled-tmux.ts";
 import { IdeError } from "../lib/errors.ts";
 import { resolveRuntimeNamespace } from "../lib/runtime-namespace.ts";
-import { nativeCommands, type TmuxProbe } from "../lib/tmux-server-features.ts";
+import { nativeCommands, stderrOf, type TmuxProbe } from "../lib/tmux-server-features.ts";
 import { COVERAGE_PANE_FORMAT } from "../restore-shape.ts";
 import { REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
 import { processAlive, processGone, processStart } from "../lib/process-identity.ts";
 import { takeUpgradeLock } from "./lock.ts";
-import type { ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
+import {
+  NO_ANSWER,
+  type ServerFacts,
+  type UpgradeIo,
+  type UpgradeResult,
+  type WorkerState,
+} from "./run.ts";
 import { SHELL_WORK_FORMAT, shellWorkByPane } from "./shell-work.ts";
 
 /** With room for a busy machine: a pane this list misses holds up `--yes`. */
@@ -94,19 +108,41 @@ function sameFile(a: string, b: string): boolean {
   }
 }
 
-function tmux(client: string, socket: string, args: readonly string[]): string {
-  return execFileSync(client, ["-S", socket, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 10_000,
-    env: withBundledTmuxResources(client, process.env),
-  });
+const TMUX_LIMIT_MS = 10_000;
+
+const noAnswer = (error: Error, what = "") =>
+  new IdeError(`${what}${sentence(error.message)}`, { code: NO_ANSWER, exitCode: 1, cause: error });
+const serverAt = (client: string, socket: string): TmuxServer => ({
+  executable: client,
+  environment: withBundledTmuxResources(client, process.env),
+  select: ["-S", socket],
+});
+
+/** Throws {@link NO_ANSWER} when the time is over: tmux can still do it then. */
+function tmux(
+  client: string,
+  socket: string,
+  args: readonly string[],
+  mayStartServer = false,
+): string {
+  try {
+    const options = { limitMs: TMUX_LIMIT_MS, mayStartServer };
+    return changeTmux(serverAt(client, socket), args, options);
+  } catch (error) {
+    if (error instanceof TmuxError && error.code === "TMUX_TIMEOUT") throw noAnswer(error);
+    throw error;
+  }
 }
 
-function stderrOf(error: unknown): string {
-  const failure = error as { stderr?: unknown; message?: string };
-  return String(failure.stderr ?? failure.message ?? "");
-}
+/** A question that tells "no server" from "nobody knows" (#1271). */
+const ask = (
+  client: string,
+  socket: string,
+  args: readonly string[],
+  options: { deletedSocket?: boolean; serverEnded?: () => boolean } = {},
+): TmuxAnswer =>
+  askTmux(serverAt(client, socket), args, undefined, { limitMs: TMUX_LIMIT_MS, ...options });
+const sentence = (text: string) => (/[.!?]$/u.test(text) ? text : `${text}.`);
 
 const NO_SERVER = /no server running|error connecting|failed to connect|connection refused/u;
 
@@ -458,21 +494,11 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
     },
     configuredBinary: () => process.env.TMUX_IDE_TMUX_BIN || undefined,
     identify(client): ServerFacts | null {
-      let line: string;
-      try {
-        line =
-          tmux(client, socket, [
-            "list-sessions",
-            "-F",
-            "#{socket_path}\t#{pid}\t#{start_time}\t#{version}",
-          ]).split("\n")[0] ?? "";
-      } catch (error) {
-        if (NO_SERVER.test(stderrOf(error))) return null;
-        throw new IdeError(`Could not read the server at ${socket}: ${stderrOf(error).trim()}`, {
-          code: "SERVER_UNREADABLE",
-          exitCode: 1,
-        });
-      }
+      const format = "#{socket_path}\t#{pid}\t#{start_time}\t#{version}";
+      const now = ask(client, socket, ["list-sessions", "-F", format], { deletedSocket: true });
+      if (now.answer === "unknown")
+        throw noAnswer(now.error, `Could not read the server at ${socket}: `);
+      const line = now.answer === "output" ? (now.output.split("\n")[0] ?? "") : "";
       const [socketPath = "", pid = "", startTime = "", version = ""] = line.split("\t");
       if (!/^\d+$/u.test(pid) || !/^\d+$/u.test(startTime)) return null;
       return {
@@ -492,7 +518,8 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       withScratchServer(client, "tmi-upgrade-", async ({ socket: at }) => {
         try {
           // No config and no shell: neither may run anything of the user's.
-          tmux(client, at, ["-f", "/dev/null", "new-session", "-d", "-s", "probe", "sleep", "600"]);
+          const probe = ["-f", "/dev/null", "new-session", "-d", "-s", "probe", "sleep", "600"];
+          tmux(client, at, probe, true);
           const answer = nativeCommands((args) => tmux(client, at, args));
           return answer === "no-server" ? "unknown" : answer;
         } catch {
@@ -555,10 +582,15 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       const panes = tmux(client, at, ["list-panes", "-a", "-F", SHELL_WORK_FORMAT]);
       return shellWorkByPane(panes.split("\n").filter(Boolean), table);
     },
-    listPanes: (client, at) =>
-      tmux(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT])
-        .split("\n")
-        .filter(Boolean),
+    listPanes(client, at, { serverEnded = false } = {}) {
+      const now = ask(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT], {
+        // A restore knows the process of the server it started, also when lsof is slow.
+        serverEnded: () => lastServerEnded(at, serverEnded),
+      });
+      if (now.answer === "unknown") throw noAnswer(now.error);
+      if (now.answer !== "output") throw new Error("No tmux server is running here any more.");
+      return now.output.split("\n").filter(Boolean);
+    },
     collect: (client, at): FleetSnapshot =>
       // Strict: any tmux error throws, so a partial listing never becomes the snapshot.
       collectFleetSnapshot({
@@ -662,20 +694,22 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       try {
         outcome = killOutcome({ stdout: tmux(client, server.socketPath, killGuardArgs(server)) });
       } catch (error) {
+        if (error instanceof IdeError) throw error;
         outcome = killOutcome({ stderr: stderrOf(error) });
       }
       if (outcome === "mismatch") throw new Error("another server now answers on that socket");
       if (typeof outcome === "object") throw new Error(outcome.error);
     },
-    serverGone(client, at) {
+    serverGone(client, { socketPath, pid }) {
       const deadline = Date.now() + 5000;
+      const serverEnded = () => processGone(pid, started);
       for (;;) {
-        try {
-          tmux(client, at, ["list-sessions", "-F", "#{pid}"]);
-        } catch (error) {
-          if (NO_SERVER.test(stderrOf(error))) return true;
+        const now = ask(client, socketPath, ["list-sessions", "-F", "#{pid}"], { serverEnded });
+        if (now.answer === "no-server") return true;
+        if (Date.now() > deadline) {
+          if (now.answer !== "unknown") return false;
+          throw noAnswer(now.error);
         }
-        if (Date.now() > deadline) return false;
         execFileSync("/bin/sleep", ["0.1"]);
       }
     },
@@ -701,11 +735,12 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
             writeFileSync(copy, JSON.stringify({ ...snapshot, sessions }), { mode: 0o600 });
             // No user config, and no shell of the user's: neither may run anything
             // twice. The first pane has none; tmux runs the others' command in sh.
-            tmux(client, at, [
+            const hold = [
               ...["-f", "/dev/null", "new-session", "-d", "-s", HOLD_SESSION, "sleep", "600", ";"],
               ...["set-option", "-g", "default-shell", "/bin/sh", ";"],
               ...["set-option", "-g", "default-command", "exec sleep 600"],
-            ]);
+            ];
+            tmux(client, at, hold, true);
             const outcome = await onServer(client, at, () =>
               restoreFleet({
                 from: copy,
@@ -744,7 +779,9 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
             ? { outcome: await restoreOnServer(snapshot, restore, { userConfig }), note: null }
             : await restoreWithoutConfig(snapshot, restore),
         { serverEnded },
-      );
+      ).catch((error: unknown) => {
+        throw restoreStopped(error) ? noAnswer(error) : error;
+      });
       const { restored, failed, others, problems } = outcome;
       return { restored, failed, others, problems, note };
     },

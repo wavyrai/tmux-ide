@@ -12,13 +12,14 @@ import {
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 
 import {
   birthtimeIdentifiesFile,
   captureUnixSocketIdentity,
   revalidateUnixSocketIdentity,
   unixSocketPathLimit,
+  unixSocketPlace,
   UnixSocketPathTooLongError,
 } from "./unix-socket-authority.ts";
 
@@ -231,5 +232,22 @@ describe("Unix socket authority", () => {
         });
       },
     );
+  });
+});
+
+describe("where a socket really is", () => {
+  it("follows links, also while the socket's file isn't there", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "socket-place-")));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    mkdirSync(join(root, "real"));
+    symlinkSync(join(root, "real"), join(root, "link"));
+    expect(unixSocketPlace(join(root, "link", "s"))).toBe(join(root, "real", "s"));
+    writeFileSync(join(root, "real", "s"), "");
+    expect(unixSocketPlace(join(root, "link", "s"))).toBe(join(root, "real", "s"));
+    symlinkSync(join(root, "real", "s"), join(root, "file"));
+    expect(unixSocketPlace(join(root, "file"))).toBe(join(root, "real", "s"));
+    expect(unixSocketPlace(join(root, "none", "s"))).toBeNull();
+    symlinkSync(join(root, "none"), join(root, "dangling"));
+    expect(unixSocketPlace(join(root, "dangling"))).toBeNull();
   });
 });

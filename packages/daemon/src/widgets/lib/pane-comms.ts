@@ -2,7 +2,7 @@ import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { noInputMessage, PANE_NO_INPUT_FORMAT } from "../../lib/pane-no-input.ts";
 import { IdeError } from "../../lib/errors.ts";
 import { onTmuxHere } from "../../lib/tmux-here.ts";
-import { changeTmux, readTmux, TmuxError } from "@tmux-ide/tmux-bridge";
+import { changeTmux, lostServer, readTmux } from "@tmux-ide/tmux-bridge";
 import type { PaneInfo } from "@tmux-ide/contracts";
 
 export type { PaneInfo };
@@ -46,7 +46,9 @@ function sendKeys(paneId: string, ...keys: string[]): void {
   try {
     _executor("tmux", ["-u", "send-keys", "-t", paneId, ...keys], { change: true });
   } catch (error) {
-    const unknown = error instanceof TmuxError && error.code === "TMUX_TIMEOUT";
+    const { code } = error as { code?: unknown };
+    // Also when the server went away during the call. Only a tmux that is too old never delivered it.
+    const unknown = code === "TMUX_TIMEOUT" || (code !== "TMUX_TOO_OLD" && lostServer(error));
     const what =
       keys[0] === "Enter"
         ? `The text is in pane ${paneId}, but ${unknown ? "it isn't known whether Enter arrived" : "Enter was not sent"}.`
