@@ -11,6 +11,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createConnection, type Socket } from "node:net";
@@ -209,10 +210,17 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
     [
       ["worktree", "create", "new", "--plain"],
       "set-option",
-      ["tmux-ide worktree open 'new' --plain"],
+      ["tmux-ide worktree open 'new' --plain", "tmux kill-session -t '=proj@new:'"],
+    ],
+    [
+      ["worktree", "remove", "ready"],
+      "kill-session",
+      ["The worktree is removed: ", "tmux kill-session -t '=proj@ready:'"],
     ],
   ] as const)("asks nothing more once tmux froze halfway: %j at %s", async (command, at, says) => {
-    if (at === "kill-session") expect((await run("start")).code).toBe(0);
+    if (at === "kill-session")
+      for (const make of [["start"], ["worktree", "open", "ready", "--plain"]])
+        expect((await run(...make)).code).toBe(0);
     const calls = freezeBefore(at);
     const { code, out, err } = await run(...command);
     expect(code, out + err).toBe(1);
@@ -221,6 +229,95 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
     expect(err).not.toMatch(/^\s+at /mu);
     expect(` ${calls().at(-1)} `).toContain(` ${at} `);
     expect(calls().filter((call) => ` ${call} `.includes(` ${at} `))).toHaveLength(1);
+  });
+
+  it("says how to end a new session that only an id can name", async () => {
+    writeFileSync(join(project, "ide.yml"), 'name: "a:b"\nrows:\n  - panes: [{ title: A }]\n');
+    freezeBefore("set-environment");
+    const { code, err } = await run("start");
+    expect(code, err).toBe(1);
+    expect(err).toContain("did not answer within");
+    expect(err).toContain(`Session "a:b" can be there, but not complete.`);
+    expect(err).toContain(`tmux kill-session -t '<id>:'`);
+    expect(err).not.toContain("No tmux session is named");
+  });
+
+  it("says after a new session without an answer that it can be there", async () => {
+    freezeBefore("new-session");
+    const { code, err } = await run("worktree", "create", "new", "--plain");
+    expect(code, err).toBe(1);
+    expect(err).toContain(`Session "proj@new" can be there, but not complete.`);
+    expect(err).toContain("The worktree is ready: ");
+  });
+
+  it.each(["status", "inspect"])("knows nothing when tmux froze at the panes: %s", async (name) => {
+    expect((await run("start")).code).toBe(0);
+    freezeBefore("list-panes");
+    const { code, out } = await run(name, "--json");
+    expect(code).toBe(1);
+    const data = JSON.parse(out);
+    expect(name === "status" ? data : data.tmux).toMatchObject({
+      running: null,
+      reason: expect.stringContaining("did not answer within 10 s"),
+      panes: [],
+    });
+  });
+
+  it("doesn't attach when tmux froze while it got the status bar", async () => {
+    const calls = freezeBefore("@tmux_ide_adopted");
+    // `start` attaches only in a terminal, so this calls what it calls there.
+    const from = (path: string) => JSON.stringify(join(repository, "packages", path));
+    const script = `
+      const { configureTmuxClientResolver, withTmuxLimit } =
+        await import(${from("tmux-bridge/src/index.ts")});
+      const { resolveOrdinaryTmuxClient } =
+        await import(${from("daemon/src/lib/tmux-client-execution.ts")});
+      configureTmuxClientResolver(resolveOrdinaryTmuxClient);
+      const { launch } = await import(${from("daemon/src/launch.ts")});
+      await withTmuxLimit(10_000, () => launch(${JSON.stringify(project)}, { attach: true }));`;
+    const file = join(root, "launch.mjs");
+    writeFileSync(file, script);
+    const args = ["--import", import.meta.resolve("tsx"), file];
+    const options = { cwd: project, env, timeout: 60_000, killSignal: "SIGKILL" as const };
+    const err = await new Promise<string>((resolve) =>
+      execFile(process.execPath, args, options, (_error, _out, said) => resolve(said)),
+    );
+    expect(err).toContain(NOBODY_KNOWS);
+    expect(calls().at(-1)).toContain("@tmux_ide_adopted");
+  });
+
+  it("takes no other repository when nobody knows whether the session runs", async () => {
+    standIn(`echo "error connecting to x (Permission denied)" >&2; exit 1`);
+    const { code, out, err } = await run(
+      ...["worktree", "create", "new", "--no-session", "--session", "work"],
+    );
+    expect(code, out + err).toBe(1);
+    expect(err).toContain("Permission denied");
+    const branches = execFileSync("git", ["branch", "--list", "new"], { cwd: project, env });
+    expect(branches.toString()).toBe("");
+  });
+
+  it("removes a worktree where no tmux is installed", async () => {
+    // Beside this test's own PATH there can be one: so a folder with only git.
+    const git = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    mkdirSync(join(root, "bin"));
+    symlinkSync(git, join(root, "bin", "git"));
+    delete env.TMUX_IDE_TMUX_BIN;
+    env.PATH = join(root, "bin");
+    const { code, out, err } = await run("worktree", "remove", "ready");
+    expect([code, err]).toEqual([0, ""]);
+    expect(out).toContain("Removed worktree");
+    expect(existsSync(join(root, "ready"))).toBe(false);
+  });
+
+  it("doesn't leave the caller's output with a paused server", async () => {
+    const calls = freezeBefore("send-keys");
+    writeFileSync(join(project, "ide.yml"), "name: proj\nrows:\n  - panes: [{ command: cat }]\n");
+    const { code, seconds } = await run("start", "--json");
+    expect(code).toBe(1);
+    expect(calls().at(-1)).toContain("send-keys");
+    // execFile waits until nobody has the output any more; the server is still paused.
+    expect(seconds).toBeLessThan(40);
   });
 
   it("lets a slow tmux take longer than the limit of one call", async () => {

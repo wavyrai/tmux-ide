@@ -2,7 +2,13 @@ import { resolve } from "node:path";
 import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { resolveProjectConfigContext, type ProjectConfigContext } from "./lib/config-context.ts";
-import { attachSession, createDetachedSession, sessionRuns } from "./lib/tmux-session-start.ts";
+import {
+  attachSession,
+  createDetachedSession,
+  sessionRuns,
+  type Unfinished,
+  unfinishedSession,
+} from "./lib/tmux-session-start.ts";
 import { computeSizes, toSplitPercents } from "./lib/sizes.ts";
 import { outputError } from "./lib/output.ts";
 import {
@@ -22,10 +28,9 @@ import {
   setSessionEnvironment,
   splitPane,
   stopAfterTmuxLimit,
-  TmuxError,
   runTmux,
 } from "@tmux-ide/tmux-bridge";
-import { exactName, exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { validateConfig } from "./validate.ts";
 import { resolveSidebarConfig } from "./tui/chrome/sidebar.ts";
 import { resolveWidgetCommand } from "./widgets/resolve.ts";
@@ -206,12 +211,6 @@ interface LaunchOptions {
   sessionName?: string;
 }
 
-/** The new session, until everything in it is there. `made` when tmux said so. */
-interface Unfinished {
-  session?: string;
-  made?: boolean;
-}
-
 export async function launch(
   targetDir: string | undefined,
   options: LaunchOptions = {},
@@ -220,15 +219,7 @@ export async function launch(
   try {
     await launchProject(targetDir, options, unfinished);
   } catch (error) {
-    const { session, made } = unfinished;
-    if (!session || !(error instanceof TmuxError)) throw error;
-    if (!made && error.code !== "TMUX_TIMEOUT") throw error;
-    const { told, code, exitCode, cause } = error;
-    const next = [
-      `Session "${session}" ${made ? "is" : "can be"} there, but not complete. To make it again, first end it when tmux answers:`,
-      `  tmux kill-session -t '${exactName(session)}'`,
-    ].join("\n");
-    throw new TmuxError(`${told}\n${next}`, code, { cause, exitCode });
+    throw unfinishedSession(error, unfinished);
   }
 }
 

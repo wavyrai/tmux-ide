@@ -57,7 +57,8 @@ export interface UpgradeIo {
   /** One upgrade per server at a time; throws when another one runs. */
   lock(socket: string): UpgradeLock;
   /** Throws when no server runs, and {@link NO_ANSWER}. */
-  listPanes(client: string, socket: string): string[];
+  /** `serverEnded`: the server that was there before was seen to end. */
+  listPanes(client: string, socket: string, options?: { serverEnded?: boolean }): string[];
   /** Panes of sessions the snapshot skips (`_…`, `zz-…`), with what they run. */
   endingPanes(client: string, socket: string): EndingPane[];
   /** Every pane in which a shell runs a script or a command, with that. */
@@ -414,20 +415,14 @@ async function stopAndRestore(
       error.message,
     );
   }
-  /**
-   * Why the last look at the new server told nothing. Restore knows more: that a
-   * server it started has ended. So the next try goes on, or stops by itself.
-   */
-  let silent: string | null = null;
   /** What the server lacks of the snapshot; everything when no server answers. */
   const compare = () => {
     let listing: string[] = [];
-    silent = null;
     try {
-      listing = io.listPanes(client, server.socketPath);
+      listing = io.listPanes(client, server.socketPath, { serverEnded });
     } catch (error) {
+      if (isNoAnswer(error)) throw error;
       // Any other error: no server.
-      if (isNoAnswer(error)) silent = error.message;
     }
     return sameShape(snapshot, listing);
   };
@@ -437,7 +432,11 @@ async function stopAndRestore(
   let outcome: RestoreCounts = { restored: [], failed: [], problems: [] };
   let others: OtherSession[] = [];
   let shape: string[] = [];
-  /** Rebuilds what is missing. False when this tmux could not start a server. */
+  /**
+   * Rebuilds what is missing. False when this tmux could not start a server.
+   * Throws when the new server doesn't say what it has: everything can be back,
+   * and another try could start a second server beside it.
+   */
   const rebuild = async (executable: string, userConfig: boolean): Promise<boolean> => {
     try {
       const again = await io.restore({
@@ -482,13 +481,11 @@ async function stopAndRestore(
     }
   } catch (error) {
     if (!isNoAnswer(error)) throw error;
-    silent = error.message;
-  }
-  if (silent !== null)
     return nobodyKnows(
       "The old server ended. Nobody knows which of your sessions are back on the new one.",
-      silent,
+      error.message,
     );
+  }
   if (nothing()) {
     const why = [...new Set([...(startError ? [startError] : []), ...outcome.problems])];
     return {

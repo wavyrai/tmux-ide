@@ -1381,7 +1381,10 @@ const lives = (pid: string) => {
 };
 const wake = (pid: string) => lives(pid) && process.kill(Number(pid), "SIGCONT");
 
-/** A shell line that stops the server and fills its queue, and what frees the queue again. */
+/**
+ * A shell line that stops the server and fills its queue, and what frees the queue
+ * again. `pid` can be a variable of that shell; then `free` needs the number.
+ */
 function fullQueue(pid: string) {
   const [script, full, filler] = ["fill.mjs", "full", "filler"].map((name) => join(dir, name));
   writeFileSync(
@@ -1404,9 +1407,9 @@ setInterval(() => {}, 1000);
   );
   return {
     fill: `kill -STOP ${pid}; '${process.execPath}' '${script}' >/dev/null 2>&1 & until [ -e '${full}' ]; do sleep .05; done`,
-    async free() {
+    async free(paused = pid) {
       process.kill(Number(readFileSync(filler!, "utf8")), "SIGKILL");
-      wake(pid);
+      wake(paused);
       await vi.waitFor(() => expect(sessions()).toEqual(["api", "notes"]), WAIT);
     },
   };
@@ -1491,6 +1494,48 @@ it.skipIf(!ready)(
   },
   LIVE_TIMEOUT_MS,
 );
+
+it.skipIf(!ready).each(["paused", "paused, with a full queue"])(
+  "starts no second server when the new one is %s once the sessions are back",
+  async (how) => {
+    // A restore knows the sessions of the snapshot by their age, in whole seconds.
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    const before = shape();
+    const old = serverPid();
+    const rebuilt = join(dir, "rebuilt");
+    const queue = fullQueue("$new");
+    const freeze = how === "paused" ? "kill -STOP $new" : queue.fill;
+    // The hidden session ends when the rebuild is done; the next list is the look at it.
+    const client = trapped(
+      `case "$*" in *"kill-session -t =_tmux-ide-upgrade"*) : > '${rebuilt}';; *list-panes*) if [ -e '${rebuilt}' ] && [ ! -e '${rebuilt}-seen' ]; then new=$('${bundled}' -S '${socket}' display-message -p '#{pid}'); echo $new > '${rebuilt}-seen'; ${freeze}; fi;; esac`,
+      socket,
+    );
+    const result = await finishWith(client);
+    const pid = readFileSync(`${rebuilt}-seen`, "utf8").trim();
+    onTestFinished(() => void wake(pid));
+    expect(pid).not.toBe(old);
+    expect(result.status, result.message).toBe("failed");
+    expect(result.message).toMatch(
+      /Nobody knows which of your sessions are back on the new one\./u,
+    );
+    const line = safeCommand(result.message);
+
+    if (how === "paused") wake(pid);
+    else await queue.free(pid);
+    expect(serverPid()).toBe(pid);
+    expect(shape()).toEqual(before);
+    const again = paste(line);
+    expect(again.code, again.text).toBe(0);
+    expect(serverPid()).toBe(pid);
+    expect(shape()).toEqual(before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)("tells a stock server from one that it can't read", () => {
+  const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+  expect(io.features(bundled, socket)).toBe("stock");
+});
 
 it.skipIf(!ready)(
   "doesn't say that no server runs when its queue is full",

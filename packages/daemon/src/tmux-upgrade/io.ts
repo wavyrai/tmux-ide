@@ -29,7 +29,7 @@ import {
 } from "@tmux-ide/tmux-bridge";
 import { z } from "zod";
 import { restoreFleet } from "../restore.ts";
-import { restoreStopped } from "../restore-tmux-read.ts";
+import { lastServerEnded, restoreStopped } from "../restore-tmux-read.ts";
 import {
   configFaults,
   FAULTS_ARGV,
@@ -51,7 +51,7 @@ import { isListableSession } from "../tui/team/sessions.ts";
 import { resolveBundledTmux, withBundledTmuxResources } from "../lib/bundled-tmux.ts";
 import { IdeError } from "../lib/errors.ts";
 import { resolveRuntimeNamespace } from "../lib/runtime-namespace.ts";
-import { nativeCommands, type TmuxProbe } from "../lib/tmux-server-features.ts";
+import { nativeCommands, stderrOf, type TmuxProbe } from "../lib/tmux-server-features.ts";
 import { COVERAGE_PANE_FORMAT } from "../restore-shape.ts";
 import { REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
 import { processAlive, processGone, processStart } from "../lib/process-identity.ts";
@@ -143,12 +143,6 @@ const ask = (
 ): TmuxAnswer =>
   askTmux(serverAt(client, socket), args, undefined, { limitMs: TMUX_LIMIT_MS, ...options });
 const sentence = (text: string) => (/[.!?]$/u.test(text) ? text : `${text}.`);
-
-function stderrOf(error: unknown): string {
-  const cause = error instanceof TmuxError ? error.cause : error;
-  const failure = cause as { stderr?: unknown; message?: string };
-  return String(failure.stderr ?? failure.message ?? "");
-}
 
 const NO_SERVER = /no server running|error connecting|failed to connect|connection refused/u;
 
@@ -588,8 +582,11 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       const panes = tmux(client, at, ["list-panes", "-a", "-F", SHELL_WORK_FORMAT]);
       return shellWorkByPane(panes.split("\n").filter(Boolean), table);
     },
-    listPanes(client, at) {
-      const now = ask(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]);
+    listPanes(client, at, { serverEnded = false } = {}) {
+      const now = ask(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT], {
+        // A restore knows the process of the server it started, also when lsof is slow.
+        serverEnded: () => lastServerEnded(at, serverEnded),
+      });
       if (now.answer === "unknown") throw noAnswer(now.error);
       if (now.answer !== "output") throw new Error("No tmux server is running here any more.");
       return now.output.split("\n").filter(Boolean);

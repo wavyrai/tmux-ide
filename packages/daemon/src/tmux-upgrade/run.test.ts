@@ -783,7 +783,9 @@ describe("a tmux that gives no answer (#1271)", () => {
   it("doesn't say that no session came back when it can't read the new server", async () => {
     const f = fake();
     const { restore } = f.io;
+    let tries = 0;
     f.io.restore = async (input) => {
+      tries += 1;
       f.io.listPanes = silent;
       return restore(input);
     };
@@ -791,6 +793,8 @@ describe("a tmux that gives no answer (#1271)", () => {
     expect(result.status).toBe("failed");
     expect(result.message).toMatch(/Nobody knows which of your sessions are back/u);
     expect(result.message).not.toMatch(/No session came back|did not come back/u);
+    // Everything can be back, and another try could start a second server.
+    expect(tries).toBe(1);
     expect(result.message.endsWith(SAFE)).toBe(true);
   });
 });
