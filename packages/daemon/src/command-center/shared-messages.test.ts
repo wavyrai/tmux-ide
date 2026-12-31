@@ -101,7 +101,7 @@ const sessionCreator = () =>
     registry: { list: () => [], add: () => {} } as unknown as Parameters<
       typeof createNativeTmuxSessionCreator
     >[0]["registry"],
-    run: ([command]) => (command === "new-session" ? "42\t$1\t1700000000" : ""),
+    run: async ([command]) => (command === "new-session" ? "42\t$1\t1700000000" : ""),
     assertOpen: () => {},
   });
 /** The example, with the names that come from the folder and from tmux. */

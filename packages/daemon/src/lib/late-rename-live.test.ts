@@ -170,7 +170,7 @@ describe.skipIf(!executable).sequential("a session with another name, live tmux"
         const generation = randomUUID();
         const authority = new WorkspaceOpenAuthority({
           ...{ daemonInstanceId: generation, registry },
-          io: { runTmux: (args) => r.tmux(...args) },
+          io: { runTmux: async (args) => r.tmux(...args) },
         });
         return async (projectDir: string) =>
           (

@@ -367,12 +367,35 @@ describe
           "/api/resources/workspace-catalog?version=3",
         ];
         let answered = 0;
-        const answers = Promise.all(
-          asked.map(async (path) => {
+        const changes: [action: string, body: object][] = [
+          ["workspace.open", { projectDir: root }],
+          ["workspace.session.create", { displayName: "New", cwd: root }],
+        ];
+        const { apiBaseUrl, instanceId } = handle;
+        const answers = Promise.all([
+          ...asked.map(async (path) => {
             expect([path, (await get(path)).status]).toEqual([path, 503]);
             answered = performance.now();
           }),
-        );
+          ...changes.map(async ([action, body]) => {
+            const answer = await fetch(`${apiBaseUrl}/api/v2/action/${action}`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${ownerToken}`,
+                "Content-Type": "application/json",
+                "X-Tmux-Ide-Operation-Id": randomUUID(),
+                "X-Tmux-Ide-Expected-Daemon-Instance-Id": instanceId,
+                "X-Tmux-Ide-Host-Client-Id": "embedded:slow-tmux",
+              },
+              body: JSON.stringify(body),
+            });
+            expect(await answer.json()).toMatchObject({
+              ok: false,
+              error: { code: "workspace_unavailable" },
+            });
+            answered = performance.now();
+          }),
+        ]);
         await pause(300);
         const began = performance.now();
         await handle.stop({ gracefulMs: 100 });

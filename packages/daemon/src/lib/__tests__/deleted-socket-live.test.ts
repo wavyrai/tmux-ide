@@ -95,7 +95,7 @@ describe
         pids.pop();
         rmSync(socket, { force: true });
       };
-      runner(args);
+      await runner(args);
       started();
       // The commands.
       newSession(server, () => server, args);
