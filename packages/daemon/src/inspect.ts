@@ -2,10 +2,10 @@ import { resolve } from "node:path";
 import { validateConfig } from "./validate.ts";
 import { outputError } from "./lib/output.ts";
 import { ConfigError } from "./lib/errors.ts";
-import { listPanes } from "@tmux-ide/tmux-bridge";
+import type { listPanes } from "@tmux-ide/tmux-bridge";
 import type { IdeConfig } from "./types.ts";
 import type { ResolvedConfigKind } from "./lib/resolved-config.ts";
-import { askSessionPresence } from "./lib/tmux-session-start.ts";
+import { askSessionPanes } from "./lib/tmux-session-start.ts";
 import { resolveProjectConfigContext } from "./lib/config-context.ts";
 
 interface ResolvedPane {
@@ -152,9 +152,8 @@ export async function inspect(
     return;
   }
 
-  const { running, error } = askSessionPresence(session);
+  const { running, error, panes } = askSessionPanes(session);
   if (error) process.exitCode = 1;
-  const panes = running ? listPanes(session) : [];
   const data = buildInspection(dir, {
     config,
     configPath,

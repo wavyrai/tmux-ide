@@ -8,8 +8,15 @@ import {
   type SessionPresence,
   TmuxError,
   type TmuxServer,
+  listPanes,
+  withTmuxLimit,
 } from "@tmux-ide/tmux-bridge";
-import { exactTarget, type SessionName } from "@tmux-ide/tmux-bridge/session-target";
+import {
+  exactName,
+  exactTarget,
+  needsId,
+  type SessionName,
+} from "@tmux-ide/tmux-bridge/session-target";
 import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import { listTmuxHere, sessionRunsHere } from "./tmux-here.ts";
 import { newSession, onSurroundingTmux, surroundingTmuxServer } from "./tmux-client-execution.ts";
@@ -63,6 +70,10 @@ export function sessionRuns(session: SessionName): boolean {
 export function askSessionPresence(session: SessionName): SessionPresence {
   refuseDevelopment();
   surroundingTmuxServer();
+  return presence(session);
+}
+
+function presence(session: SessionName): SessionPresence {
   try {
     const output = listTmuxHere(SESSION_NAMES, { anyTmux: true });
     return sessionPresence(session, { answer: "output", output });
@@ -72,14 +83,54 @@ export function askSessionPresence(session: SessionName): SessionPresence {
   }
 }
 
-/** The same for a command that does nothing when nobody knows: that is an error. */
-export function sessionRunsOrStop(session: SessionName): boolean {
-  const { running, error } = askSessionPresence(session);
+/** {@link askSessionPresence} with the panes, which are a second question. */
+export function askSessionPanes(
+  session: SessionName,
+): SessionPresence & { panes: ReturnType<typeof listPanes> } {
+  const known = askSessionPresence(session);
+  if (!known.running) return { ...known, panes: [] };
+  try {
+    return { ...known, panes: withTmuxLimit(10_000, () => listPanes(session)) };
+  } catch (error) {
+    if (!(error instanceof TmuxError) || error.code !== "TMUX_TIMEOUT") throw error;
+    return { running: null, error, panes: [] };
+  }
+}
+
+/**
+ * The same for a command that does nothing when nobody knows: that is an error.
+ * With `anyTmux`, no session runs where no tmux is installed.
+ */
+export function sessionRunsOrStop(session: SessionName, { anyTmux = false } = {}): boolean {
+  if (anyTmux) refuseDevelopment();
+  const { running, error } = anyTmux ? presence(session) : askSessionPresence(session);
   if (running !== null) return running;
   const { message, code, cause } = error;
   throw new TmuxError(`Nobody knows whether session "${session}" runs: ${message}`, code, {
     cause,
   });
+}
+
+/** How a person ends this very session. tmux takes some names only by their id. */
+export function howToEnd(session: SessionName): string {
+  if (needsId(session))
+    return "  tmux list-sessions -F '#{session_id} #{session_name}'   (gives its id, such as $3)\n  tmux kill-session -t '<id>:'";
+  return `  tmux kill-session -t '${exactName(session.replaceAll("'", "'\\''"))}'`;
+}
+
+/** A new session, until everything in it is there. `made` when tmux said so. */
+export interface Unfinished {
+  session?: string;
+  made?: boolean;
+}
+
+/** The error to show for one that stopped the making of a session: also says what is left. */
+export function unfinishedSession(error: unknown, { session, made }: Unfinished): unknown {
+  if (!session || !(error instanceof TmuxError)) return error;
+  if (!made && error.code !== "TMUX_TIMEOUT") return error;
+  const { told, code, exitCode, cause } = error;
+  const next = `Session "${session}" ${made ? "is" : "can be"} there, but not complete. To make it again, first end it when tmux answers:\n${howToEnd(session)}`;
+  return new TmuxError(`${told}\n${next}`, code, { cause, exitCode });
 }
 
 /** Shows the session in this terminal until the person leaves it. */

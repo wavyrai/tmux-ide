@@ -2279,7 +2279,7 @@ try {
         for (const [key, value] of Object.entries(env))
           if (value !== undefined) process.env[key] = value;
       }
-      const { createDetachedSession, sessionRunsOrStop } =
+      const { createDetachedSession, howToEnd, sessionRunsOrStop, unfinishedSession } =
         await import("../packages/daemon/src/lib/tmux-session-start.ts");
       const { getSessionCwd, killSession } = await import("../packages/tmux-bridge/src/index.ts");
 
@@ -2325,9 +2325,16 @@ try {
           const { launch } = await import("../packages/daemon/src/launch.ts");
           await limited(() => launch(wtPath, { attach: false, sessionName: name }));
         } else {
-          if (!sessionRunsOrStop(name)) createDetachedSession(name, wtPath);
           const { adoptSession } = await import("../packages/daemon/src/tui/chrome/statusline.ts");
-          limited(() => adoptSession(name));
+          const runs = sessionRunsOrStop(name);
+          let made = false;
+          try {
+            if (!runs) createDetachedSession(name, wtPath);
+            made = !runs;
+            limited(() => adoptSession(name));
+          } catch (error) {
+            throw runs ? error : unfinishedSession(error, { session: name, made });
+          }
         }
       }
 
@@ -2453,9 +2460,17 @@ try {
         // fully derived from the worktree's branch).
         const sessionName = worktreeSessionName(projectName, branch);
         // Asked before: without an answer the session would stay behind, without its folder.
-        const running = sessionRunsOrStop(sessionName);
+        const running = sessionRunsOrStop(sessionName, { anyTmux: true });
         removeWorktree(repoDir, entry.path, { force: values.force === true });
-        const killed = running && limited(() => killSession(sessionName)).stopped;
+        let killed = false;
+        try {
+          killed = running && limited(() => killSession(sessionName)).stopped;
+        } catch (error) {
+          if (!(error instanceof TmuxError)) throw error;
+          const { told, code, exitCode, cause } = error;
+          const next = `The worktree is removed: ${entry.path}\nIts session "${sessionName}" can still run. When tmux answers, look with tmux-ide ls, and end it with:\n${howToEnd(sessionName)}`;
+          throw new TmuxError(`${told}\n${next}`, code, { cause, exitCode });
+        }
         if (json) {
           console.log(
             JSON.stringify({ branch, path: entry.path, sessionKilled: killed, removed: true }),
