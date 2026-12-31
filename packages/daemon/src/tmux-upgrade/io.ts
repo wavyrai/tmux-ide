@@ -20,6 +20,7 @@ import {
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { askTmux, type TmuxAnswer } from "@tmux-ide/tmux-bridge";
 import { z } from "zod";
 import { restoreFleet } from "../restore.ts";
 import {
@@ -48,7 +49,13 @@ import { COVERAGE_PANE_FORMAT } from "../restore-shape.ts";
 import { REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
 import { processAlive, processGone, processStart } from "../lib/process-identity.ts";
 import { takeUpgradeLock } from "./lock.ts";
-import type { ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
+import {
+  NO_ANSWER,
+  type ServerFacts,
+  type UpgradeIo,
+  type UpgradeResult,
+  type WorkerState,
+} from "./run.ts";
 import { SHELL_WORK_FORMAT, shellWorkByPane } from "./shell-work.ts";
 
 /** With room for a busy machine: a pane this list misses holds up `--yes`. */
@@ -94,16 +101,51 @@ function sameFile(a: string, b: string): boolean {
   }
 }
 
+const TMUX_LIMIT_MS = 10_000;
+
+const noAnswer = (reason: string, cause: Error) =>
+  new IdeError(reason, { code: NO_ANSWER, exitCode: 1, cause });
+
+/** Throws {@link NO_ANSWER} when the time is over: tmux can still do it then. */
 function tmux(client: string, socket: string, args: readonly string[]): string {
-  return execFileSync(client, ["-S", socket, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 10_000,
-    // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
-    killSignal: "SIGKILL",
-    env: withBundledTmuxResources(client, process.env),
-  });
+  try {
+    // Without -u, tmux prints a tab as "_" when the locale isn't UTF-8.
+    return execFileSync(client, ["-S", socket, "-u", ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: TMUX_LIMIT_MS,
+      // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
+      killSignal: "SIGKILL",
+      env: withBundledTmuxResources(client, process.env),
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ETIMEDOUT") throw error;
+    const command = args.find((arg) => /^[a-z]/u.test(arg)) ?? "";
+    throw noAnswer(
+      `tmux ${command} did not answer within ${TMUX_LIMIT_MS / 1000} s.`,
+      error as Error,
+    );
+  }
 }
+
+/** A question that tells "no server" from "nobody knows" (#1271). */
+const ask = (
+  client: string,
+  socket: string,
+  args: readonly string[],
+  options: { deletedSocket?: boolean; serverEnded?: () => boolean } = {},
+): TmuxAnswer =>
+  askTmux(
+    {
+      executable: client,
+      environment: withBundledTmuxResources(client, process.env),
+      select: ["-S", socket],
+    },
+    ["-u", ...args],
+    undefined,
+    { limitMs: TMUX_LIMIT_MS, ...options },
+  );
+const sentence = (text: string) => (/[.!?]$/u.test(text) ? text : `${text}.`);
 
 function stderrOf(error: unknown): string {
   const failure = error as { stderr?: unknown; message?: string };
@@ -460,21 +502,14 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
     },
     configuredBinary: () => process.env.TMUX_IDE_TMUX_BIN || undefined,
     identify(client): ServerFacts | null {
-      let line: string;
-      try {
-        line =
-          tmux(client, socket, [
-            "list-sessions",
-            "-F",
-            "#{socket_path}\t#{pid}\t#{start_time}\t#{version}",
-          ]).split("\n")[0] ?? "";
-      } catch (error) {
-        if (NO_SERVER.test(stderrOf(error))) return null;
-        throw new IdeError(`Could not read the server at ${socket}: ${stderrOf(error).trim()}`, {
-          code: "SERVER_UNREADABLE",
-          exitCode: 1,
-        });
-      }
+      const format = "#{socket_path}\t#{pid}\t#{start_time}\t#{version}";
+      const now = ask(client, socket, ["list-sessions", "-F", format], { deletedSocket: true });
+      if (now.answer === "unknown")
+        throw noAnswer(
+          `Could not read the server at ${socket}: ${sentence(now.error.message)}`,
+          now.error,
+        );
+      const line = now.answer === "output" ? (now.output.split("\n")[0] ?? "") : "";
       const [socketPath = "", pid = "", startTime = "", version = ""] = line.split("\t");
       if (!/^\d+$/u.test(pid) || !/^\d+$/u.test(startTime)) return null;
       return {
@@ -557,10 +592,12 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       const panes = tmux(client, at, ["list-panes", "-a", "-F", SHELL_WORK_FORMAT]);
       return shellWorkByPane(panes.split("\n").filter(Boolean), table);
     },
-    listPanes: (client, at) =>
-      tmux(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT])
-        .split("\n")
-        .filter(Boolean),
+    listPanes(client, at) {
+      const now = ask(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]);
+      if (now.answer === "unknown") throw noAnswer(sentence(now.error.message), now.error);
+      if (now.answer !== "output") throw new Error("No tmux server is running here any more.");
+      return now.output.split("\n").filter(Boolean);
+    },
     collect: (client, at): FleetSnapshot =>
       // Strict: any tmux error throws, so a partial listing never becomes the snapshot.
       collectFleetSnapshot({
@@ -664,20 +701,22 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       try {
         outcome = killOutcome({ stdout: tmux(client, server.socketPath, killGuardArgs(server)) });
       } catch (error) {
+        if (error instanceof IdeError) throw error;
         outcome = killOutcome({ stderr: stderrOf(error) });
       }
       if (outcome === "mismatch") throw new Error("another server now answers on that socket");
       if (typeof outcome === "object") throw new Error(outcome.error);
     },
-    serverGone(client, at) {
+    serverGone(client, { socketPath, pid }) {
       const deadline = Date.now() + 5000;
+      const serverEnded = () => processGone(pid, started);
       for (;;) {
-        try {
-          tmux(client, at, ["list-sessions", "-F", "#{pid}"]);
-        } catch (error) {
-          if (NO_SERVER.test(stderrOf(error))) return true;
+        const now = ask(client, socketPath, ["list-sessions", "-F", "#{pid}"], { serverEnded });
+        if (now.answer === "no-server") return true;
+        if (Date.now() > deadline) {
+          if (now.answer !== "unknown") return false;
+          throw noAnswer(sentence(now.error.message), now.error);
         }
-        if (Date.now() > deadline) return false;
         execFileSync("/bin/sleep", ["0.1"]);
       }
     },

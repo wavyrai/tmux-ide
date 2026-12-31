@@ -54,7 +54,8 @@ function read(
   pinned: { beforeNoStart?: boolean; serverEnded?: () => boolean } = {},
 ): string {
   const options = { limitMs: TMUX_ANSWER_MS, deletedSocket: true, ...pinned };
-  const ask = () => askTmux(server, args, undefined, options);
+  // Without -u, tmux prints a tab as "_" when the locale isn't UTF-8 (#1271).
+  const ask = () => askTmux(server, ["-u", ...args], undefined, options);
   let answer = ask();
   // It ended during the question, for example by a line of the user's config.
   if (answer.answer === "unknown" && /server exited|lost server/u.test(answer.error.message))

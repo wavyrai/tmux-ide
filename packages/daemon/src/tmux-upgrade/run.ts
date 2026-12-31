@@ -47,7 +47,7 @@ export interface UpgradeIo {
   /** The validated bundled tmux, or null. Throws when the bundle is damaged. */
   bundled(): { executable: string; version: string } | null;
   configuredBinary(): string | undefined;
-  /** The target server as `client` reaches it; null when none runs. */
+  /** The target server as `client` reaches it; null when none runs. Throws {@link NO_ANSWER}. */
   identify(client: string): ServerFacts | null;
   features(client: string, socket: string): ServerFeatures;
   /** Start a throwaway server from `client` on a private socket and probe it. */
@@ -56,6 +56,7 @@ export interface UpgradeIo {
   configFaults(client: string, socket: string): string[];
   /** One upgrade per server at a time; throws when another one runs. */
   lock(socket: string): UpgradeLock;
+  /** Throws when no server runs, and {@link NO_ANSWER}. */
   listPanes(client: string, socket: string): string[];
   /** Panes of sessions the snapshot skips (`_…`, `zz-…`), with what they run. */
   endingPanes(client: string, socket: string): EndingPane[];
@@ -75,10 +76,10 @@ export interface UpgradeIo {
   startWorker(state: WorkerState): WorkerHandle;
   /** Wait for the worker's result; null when it exited without one or timed out. */
   waitForWorker(handle: WorkerHandle): Promise<UpgradeResult | null>;
-  /** Kill exactly this server (guarded by pid and start time). */
+  /** Kill exactly this server (guarded by pid and start time). Throws {@link NO_ANSWER}. */
   kill(client: string, server: ServerIdentity): void;
-  /** Wait briefly; true once no server answers on the socket. */
-  serverGone(client: string, socket: string): boolean;
+  /** Wait briefly; true once no server has the socket. Throws {@link NO_ANSWER}. */
+  serverGone(client: string, server: ServerIdentity): boolean;
   /** Wait briefly; true once the process that {@link kill} ended is gone, and not only silent. */
   processEnded(server: ServerIdentity): boolean;
   /**
@@ -145,6 +146,11 @@ export interface UpgradeResult {
   failed?: string[];
 }
 
+/** The code of an error that says why nobody knows what runs, or whether tmux still does something. */
+export const NO_ANSWER = "TMUX_NO_ANSWER";
+const isNoAnswer = (error: unknown): error is IdeError =>
+  error instanceof IdeError && error.code === NO_ANSWER;
+
 const nothingChanged = (message: string, code: string) =>
   new IdeError(`${message} Nothing was stopped.`, { code, exitCode: 1 });
 
@@ -179,6 +185,16 @@ export async function upgradeServer(
   io: UpgradeIo,
   options: UpgradeOptions,
 ): Promise<UpgradeResult> {
+  try {
+    return await checkAndUpgrade(io, options);
+  } catch (error) {
+    // The worker ends the server, and reports by itself. Here nothing ended yet.
+    if (isNoAnswer(error)) throw nothingChanged(error.message, NO_ANSWER);
+    throw error;
+  }
+}
+
+async function checkAndUpgrade(io: UpgradeIo, options: UpgradeOptions): Promise<UpgradeResult> {
   const configured = io.configuredBinary();
   const bundled = io.bundled();
   if (!bundled)
@@ -317,6 +333,18 @@ async function askAndStart(
 
 /** The detached worker's entry: confirm it is still the same server, then finish. */
 export async function finishUpgrade(io: UpgradeIo, work: WorkerState): Promise<UpgradeResult> {
+  let ready: FleetSnapshot | UpgradeResult;
+  try {
+    ready = await lastCheck(io, work);
+  } catch (error) {
+    if (!isNoAnswer(error)) throw error;
+    return { status: "failed", message: `${error.message} Nothing was stopped.` };
+  }
+  return "status" in ready ? ready : stopAndRestore(io, work, ready);
+}
+
+/** The snapshot, when the server can end now; else why not. */
+async function lastCheck(io: UpgradeIo, work: WorkerState): Promise<FleetSnapshot | UpgradeResult> {
   const facts = io.identify(work.client);
   if (!facts || facts.pid !== work.server.pid || facts.startTime !== work.server.startTime)
     return {
@@ -333,7 +361,7 @@ export async function finishUpgrade(io: UpgradeIo, work: WorkerState): Promise<U
       status: "failed",
       message: "The snapshot no longer covers the server. Nothing was stopped.",
     };
-  return stopAndRestore(io, work, snapshot);
+  return snapshot;
 }
 
 async function stopAndRestore(
@@ -344,35 +372,59 @@ async function stopAndRestore(
   const { server, client, snapshotPath, resumeAgents } = work;
   const line = retryCommand(snapshotPath, server.socketPath, resumeAgents);
   const retry = `Snapshot: ${snapshotPath}. Retry with: ${line}`;
+  const nobodyKnows = (what: string, reason: string): UpgradeResult => ({
+    status: "failed",
+    message: `${reason} ${what} Snapshot: ${snapshotPath}. This command is safe either way: it brings back only what is missing, and changes nothing while tmux doesn't answer: ${line}`,
+  });
   io.beforeKill?.();
+  let serverEnded: boolean;
   try {
-    io.kill(client, server);
+    try {
+      io.kill(client, server);
+    } catch (error) {
+      if (!isNoAnswer(error))
+        return {
+          status: "failed",
+          message: `The kill failed (${(error as Error).message}); the server is still running. ${retry}`,
+        };
+      // tmux may have done it all the same, just later.
+      if (!io.processEnded(server)) throw error;
+    }
+    let gone = io.serverGone(client, server);
+    if (!gone) {
+      // Something answers on the socket. The same server: it did not end. Another
+      // server (someone started one in the gap): rebuild into it; live names are skipped.
+      const now = io.identify(client);
+      if (now && now.pid === server.pid && now.startTime === server.startTime)
+        return {
+          status: "failed",
+          message: `The server is still running after the kill. ${retry}`,
+        };
+      if (now)
+        io.print(`Another server (pid ${now.pid}) now answers on the socket; restoring into it.`);
+      else gone = true;
+    }
+    serverEnded = gone && io.processEnded(server);
   } catch (error) {
-    return {
-      status: "failed",
-      message: `The kill failed (${(error as Error).message}); the server is still running. ${retry}`,
-    };
+    if (!isNoAnswer(error)) throw error;
+    return nobodyKnows(
+      io.processEnded(server)
+        ? "The old server ended, but nobody knows what runs on its socket now."
+        : "Nobody knows whether the old server ended. It can still end later, together with its sessions.",
+      error.message,
+    );
   }
-  const gone = io.serverGone(client, server.socketPath);
-  const serverEnded = gone && io.processEnded(server);
-  if (!gone) {
-    // Something answers on the socket. The same server: it did not end. Another
-    // server (someone started one in the gap): rebuild into it; live names are skipped.
-    const now = io.identify(client);
-    if (!now || (now.pid === server.pid && now.startTime === server.startTime))
-      return {
-        status: "failed",
-        message: `The server is still running after the kill. ${retry}`,
-      };
-    io.print(`Another server (pid ${now.pid}) now answers on the socket; restoring into it.`);
-  }
+  /** Why the last look at the new server told nothing. */
+  let silent: string | null = null;
   /** What the server lacks of the snapshot; everything when no server answers. */
   const compare = () => {
     let listing: string[] = [];
+    silent = null;
     try {
       listing = io.listPanes(client, server.socketPath);
-    } catch {
-      // No server.
+    } catch (error) {
+      // Any other error: no server.
+      if (isNoAnswer(error)) silent = error.message;
     }
     return sameShape(snapshot, listing);
   };
@@ -422,6 +474,11 @@ async function stopAndRestore(
     await rebuild(oldTmux, true);
     if (nothing()) await rebuild(oldTmux, false);
   }
+  if (silent !== null)
+    return nobodyKnows(
+      "The old server ended. Nobody knows which of your sessions are back on the new one.",
+      silent,
+    );
   if (nothing()) {
     const why = [...new Set([...(startError ? [startError] : []), ...outcome.problems])];
     return {

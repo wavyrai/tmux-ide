@@ -32,7 +32,8 @@ vi.mock("@tmux-ide/tmux-bridge", async (original) => {
     },
   };
 });
-fake.runTmux = (args) => {
+fake.runTmux = (all) => {
+  const args = all[0] === "-u" ? all.slice(1) : all;
   calls.push(args);
   if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
   if (args.includes("#{session_id} #{session_name}")) return liveSessions;

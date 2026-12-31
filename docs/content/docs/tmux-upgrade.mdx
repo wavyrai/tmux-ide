@@ -195,22 +195,24 @@ No. Wait until the agents are idle, or pass `--yes --end-running-agents`.
 
 ## When something fails
 
-| What fails                                           | What happens                                                                                                                                                  |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No server, or no tmux-ide tmux on this machine       | Exits 1. Nothing is stopped.                                                                                                                                  |
-| The snapshot can't be written, read or checked       | Exits 1 and names the problem. Nothing is stopped.                                                                                                            |
-| You answer No                                        | Exits 0. Nothing is stopped.                                                                                                                                  |
-| The server won't end                                 | Exits 1 with the snapshot path and the restore line. The old server keeps running.                                                                            |
-| Another server answers on the socket after the end   | Rebuilds the sessions into that server. For a name it already has, says so, prints a line that renames that session and restores yours, and exits 1.          |
-| The background process does not report back          | Exits 1 with its log path and the restore line.                                                                                                               |
-| tmux-ide's tmux can't start the new server           | Restores your sessions on the old tmux when it can, says so and exits 1.                                                                                      |
-| The trial run can't rebuild everything               | Exits 1 and names what is missing, for example a window with a floating pane. Nothing is stopped.                                                             |
-| No session stays under your tmux config              | Rebuilds them on a server without your config, says so and exits 1.                                                                                           |
-| Another upgrade of this server is running            | Exits 1 and names its process. Nothing is stopped.                                                                                                            |
-| The new server ends halfway through                  | Rebuilds the missing sessions once more.                                                                                                                      |
-| Part of a session fails to rebuild                   | Keeps what it could build, names what is missing and exits 1. The snapshot stays. The message says how to end the incomplete session, if you want it rebuilt. |
-| The background process is killed halfway             | Exits 1 with its log path and the restore line. That line rebuilds the half-built sessions, unless someone opened one or something runs in it.                |
-| The new server lacks features, or they can't be read | Keeps the sessions, reports it and exits 1.                                                                                                                   |
+| What fails                                           | What happens                                                                                                                                                                             |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No server, or no tmux-ide tmux on this machine       | Exits 1. Nothing is stopped.                                                                                                                                                             |
+| The snapshot can't be written, read or checked       | Exits 1 and names the problem. Nothing is stopped.                                                                                                                                       |
+| You answer No                                        | Exits 0. Nothing is stopped.                                                                                                                                                             |
+| The server won't end                                 | Exits 1 with the snapshot path and the restore line. The old server keeps running.                                                                                                       |
+| tmux doesn't answer before the end                   | Exits 1 with the reason. Nothing is stopped.                                                                                                                                             |
+| tmux doesn't answer when the server should end       | Goes on if the server ended after all. Else exits 1 and says that nobody knows whether it ended: it can still end later, with its sessions. The printed restore line is safe either way. |
+| Another server answers on the socket after the end   | Rebuilds the sessions into that server. For a name it already has, says so, prints a line that renames that session and restores yours, and exits 1.                                     |
+| The background process does not report back          | Exits 1 with its log path and the restore line.                                                                                                                                          |
+| tmux-ide's tmux can't start the new server           | Restores your sessions on the old tmux when it can, says so and exits 1.                                                                                                                 |
+| The trial run can't rebuild everything               | Exits 1 and names what is missing, for example a window with a floating pane. Nothing is stopped.                                                                                        |
+| No session stays under your tmux config              | Rebuilds them on a server without your config, says so and exits 1.                                                                                                                      |
+| Another upgrade of this server is running            | Exits 1 and names its process. Nothing is stopped.                                                                                                                                       |
+| The new server ends halfway through                  | Rebuilds the missing sessions once more.                                                                                                                                                 |
+| Part of a session fails to rebuild                   | Keeps what it could build, names what is missing and exits 1. The snapshot stays. The message says how to end the incomplete session, if you want it rebuilt.                            |
+| The background process is killed halfway             | Exits 1 with its log path and the restore line. That line rebuilds the half-built sessions, unless someone opened one or something runs in it.                                           |
+| The new server lacks features, or they can't be read | Keeps the sessions, reports it and exits 1.                                                                                                                                              |
 
 ## Running it from inside the server
 
@@ -289,6 +291,11 @@ alone and rebuilds missing and half-built ones. At the end it compares the serve
 with the snapshot. If anything differs, it names it, says what to do and exits 1.
 That is also so when you closed a window or a pane yourself since. It never ends
 a session that someone opened or that runs something.
+
+If the upgrade says that nobody knows whether the old server ended, run the same
+line. While tmux doesn't answer, it changes nothing and exits 1: run it again
+later. If the server ended, it brings your sessions back. If the server still
+runs, it leaves your sessions alone, and you can start the upgrade again.
 
 Preview first with `--dry-run`. Without a socket flag, sessions that are already
 running are skipped, and

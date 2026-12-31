@@ -82,7 +82,7 @@ it("asks the server around the command only with -N", async () => {
   expect(ask).toThrow(/needs tmux 3\.7 or newer/u);
   const asked = calls().filter((line) => line.includes("list-sessions"));
   expect(asked).toHaveLength(1);
-  expect(asked[0]).toContain(" -N list-sessions");
+  expect(asked[0]).toContain(" -N -u list-sessions");
 });
 
 it("tells the question whether the server it started last has ended", async () => {
