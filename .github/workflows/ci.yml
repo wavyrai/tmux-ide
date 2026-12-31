@@ -34,9 +34,10 @@ jobs:
       - name: Native installer script tests
         run: npm run test:installer-native
 
-  cli:
-    name: CLI checks (Node 24)
+  checks:
+    name: Checks without the live tests
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -92,10 +93,105 @@ jobs:
       - name: Build
         run: pnpm build
 
-      # The live tests run on the tmux we ship (packages/daemon/test-support/
-      # live-tmux.ts). It stays outside the checkout: the packing steps below
-      # must not find a bundled tmux.
+      # Every tmux call a daemon test makes goes through the guard in
+      # packages/daemon/test-support/tmux-isolation.ts. It records each call
+      # that named no private server, with the test file behind it; the record
+      # is kept below. A call to a shared socket path, or one from a test that
+      # did not declare a daemon without a server, fails the run.
+      - name: Run test suite without the live tests
+        env:
+          TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
+        run: pnpm test:unit-without-live
+
+      - name: Run comparative benchmark contract tests
+        run: pnpm test:benchmark-comparative
+
+      - name: Run the tmux bridge tests
+        env:
+          TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
+        run: pnpm test:tmux-bridge
+
+      - name: Run the tests beside the packages
+        run: pnpm test:scripts
+
+      - name: Run TUI renderer suite
+        env:
+          TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
+        run: pnpm test:tui-renderer
+
+      - name: Keep the tmux guard records
+        if: always()
+        uses: ./.github/actions/tmux-guard-records
+        with:
+          name: tmux-guard-node-24
+
+      - name: Validate isolated production-component gallery
+        run: |
+          pnpm typecheck:tui-gallery
+          pnpm exec eslint scripts/tui-gallery
+          pnpm test:tui-gallery
+
+      - name: Validate package contents
+        run: pnpm pack:check
+
+      - name: Install tarball and smoke canonical headless ownership
+        env:
+          TMUX_IDE_PACK_NATIVE_MODE: system-fallback
+        run: pnpm test:pack-installed
+
+      - name: Installed tarball starts its own chat agent
+        run: pnpm test:pack-chat-agent
+
+  # The live tests measure time, so each part has a machine of its own and runs
+  # one file at a time. That also keeps them off each other's tmux servers, ports
+  # and terminals. test-support/live-parts.ts decides which file goes where.
+  live:
+    name: Live tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      # The other parts still say what they found.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 1 of 4, id: live-1, lane: live, shard: 1/4 }
+          - { name: 2 of 4, id: live-2, lane: live, shard: 2/4 }
+          - { name: 3 of 4, id: live-3, lane: live, shard: 3/4 }
+          - { name: 4 of 4, id: live-4, lane: live, shard: 4/4 }
+          - { name: on tmux 3.8a, id: live-stock-1, lane: live-stock, shard: 1/1 }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: ".bun-version"
+
+      - name: Install supported tmux
+        uses: ./.github/actions/setup-tmux
+        with:
+          test-node-version: 24
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      # The live tests run on the tmux we ship
+      # (packages/daemon/test-support/live-tmux.ts).
       - name: Build the tmux we ship for the live tests
+        if: matrix.lane == 'live'
         run: >-
           node scripts/build-bundled-tmux.mjs
           --source "$RUNNER_TEMP/tmux-supported-source"
@@ -123,6 +219,7 @@ jobs:
       # on drops such a client. This is what Ubuntu 24.04 packages; the package of
       # the image we run on is newer, so it is built here.
       - name: Build upstream tmux 3.4
+        if: matrix.lane == 'live'
         env:
           OLD_TMUX_COMMIT: 9ae69c3795ab5ef6b4d760f6398cd9281151f632
         run: |
@@ -137,91 +234,74 @@ jobs:
           make install
           test "$("$RUNNER_TEMP/tmux-old/bin/tmux" -V)" = "tmux 3.4"
 
-      # Every tmux call a daemon test makes goes through the guard in
-      # packages/daemon/test-support/tmux-isolation.ts. It records each call
-      # that named no private server, with the test file behind it; the record
-      # is kept below. A call to a shared socket path, or one from a test that
-      # did not declare a daemon without a server, fails the run.
-      - name: Run test suite
+      - name: Run the live tests
+        if: matrix.lane == 'live'
         env:
+          TMUX_IDE_LIVE_RECORD: ${{ runner.temp }}/live-records/${{ matrix.id }}.json
           TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
           TMUX_IDE_LIVE_TMUX: ${{ runner.temp }}/live-tmux-bundle/tmux
           TMUX_IDE_TEST_STOCK_TMUX: ${{ runner.temp }}/tmux-upstream/bin/tmux
           TMUX_IDE_TEST_OLD_TMUX: ${{ runner.temp }}/tmux-old/bin/tmux
-        run: pnpm test:unit
+        run: pnpm --filter @tmux-ide/daemon run test:live --shard=${{ matrix.shard }}
 
       - name: Run the tmux-dependent live tests on upstream tmux 3.8a
+        if: matrix.lane == 'live-stock'
         env:
+          TMUX_IDE_LIVE_RECORD: ${{ runner.temp }}/live-records/${{ matrix.id }}.json
           TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
           TMUX_IDE_LIVE_TMUX: ${{ runner.temp }}/tmux-upstream/bin/tmux
-        run: pnpm --filter @tmux-ide/daemon run test:live-stock
+        run: pnpm --filter @tmux-ide/daemon run test:live-stock --shard=${{ matrix.shard }}
 
-      - name: Run comparative benchmark contract tests
-        run: pnpm test:benchmark-comparative
-
-      - name: Run the tmux bridge tests
-        env:
-          TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
-        run: pnpm test:tmux-bridge
-
-      - name: Run the tests beside the packages
-        run: pnpm test:scripts
-
-      - name: Run TUI renderer suite
-        env:
-          TMUX_IDE_TEST_TMUX_GUARD_REPORT: ${{ runner.temp }}/tmux-guard
-        run: pnpm test:tui-renderer
-
-      - name: Summarize tmux guard records
+      - name: Keep the tmux guard records
         if: always()
-        run: |
-          dir="$RUNNER_TEMP/tmux-guard"
-          mkdir -p "$dir"
-          refused=$(cat "$dir"/*-refused.log 2>/dev/null | grep -c . || true)
-          undeclared=$(cat "$dir"/*-undeclared.log 2>/dev/null | grep -c . || true)
-          declared=$(cat "$dir"/*-redirected.log 2>/dev/null | grep -c . || true)
-          named=$(cat "$dir"/*-named.log 2>/dev/null | grep -c . || true)
-          lane=$(cat "$dir"/*-lane.log 2>/dev/null | grep -c . || true)
-          {
-            echo "### tmux guard"
-            echo "Calls to a shared tmux socket path, refused: $refused"
-            echo "Calls with no private server from tests that did not declare it: $undeclared"
-            echo "Calls of tests that declared a daemon without a server: $declared"
-            echo "Calls to a server the test named itself (-L), placed in the private namespace: $named"
-            echo "Calls with no server in the Bun lanes (listed, not failing): $lane"
-            if [ "$undeclared" != 0 ]; then
-              echo '```'
-              cat "$dir"/*-undeclared.log | sed -E 's/ args=.*//' | sort | uniq -c | head -40
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          test "$refused" = 0 && test "$undeclared" = 0
+        uses: ./.github/actions/tmux-guard-records
+        with:
+          name: tmux-guard-${{ matrix.id }}
 
-      - name: Upload tmux guard records
+      - name: Keep the record of what ran
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tmux-guard-node-24
-          path: ${{ runner.temp }}/tmux-guard
+          name: live-record-${{ matrix.id }}
+          path: ${{ runner.temp }}/live-records
           if-no-files-found: ignore
           retention-days: 14
+          # A job that is run again replaces its record.
+          overwrite: true
 
-      - name: Validate isolated production-component gallery
-        run: |
-          pnpm typecheck:tui-gallery
-          pnpm exec eslint scripts/tui-gallery
-          pnpm test:tui-gallery
-
-      - name: Validate package contents
-        run: pnpm pack:check
-
-      - name: Install tarball and smoke canonical headless ownership
+  # The required check. GitHub counts a skipped check as passed, and a failed or
+  # cancelled job skips the jobs that need it, so this one always runs.
+  cli:
+    name: CLI checks (Node 24)
+    if: always()
+    needs: [checks, live]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Every job before this one succeeded
         env:
-          TMUX_IDE_PACK_NATIVE_MODE: system-fallback
-        run: pnpm test:pack-installed
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq -e 'length == 2 and all(.[]; .result == "success")' <<< "$JOBS"
 
-      - name: Installed tarball starts its own chat agent
-        run: pnpm test:pack-chat-agent
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Get the records of what ran
+        uses: actions/download-artifact@v4
+        with:
+          pattern: live-record-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/live-records
+
+      - name: Every live test file ran in exactly one job
+        run: node scripts/check-live-parts.mjs "$RUNNER_TEMP/live-records"
 
   opentui_package_qualification:
     name: OpenTUI package qualification (Linux)

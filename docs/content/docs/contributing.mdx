@@ -100,7 +100,8 @@ performance ranking. Run it without concurrent builds or tests.
 
 GitHub Actions validates:
 
-- CLI checks on Node 24: lint, format, the test suites and the installed-package smoke
+- CLI checks on Node 24: lint, format, the test suites and the installed-package smoke. The live tests
+  run beside them on several machines, and this check waits for all of them
 - the docs production build
 - package contents, installed OpenTUI qualification, coverage and performance contract checks
 
