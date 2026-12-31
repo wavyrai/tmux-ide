@@ -160,8 +160,10 @@ import {
 } from "./workspace-pane-creation.ts";
 import {
   readLiveSessionSummariesOf,
+  readSessionsOf,
   readAdoptedFleet,
   type FleetSessionFacts,
+  type SessionsReader,
 } from "../command-center/discovery.ts";
 import { readCatalogFleet } from "./catalog-fleet-read.ts";
 import { WorkspaceOpenAuthority, WorkspaceOpenError } from "./workspace-open.ts";
@@ -542,6 +544,7 @@ export function attachWebSockets(
     bindHostname?: string | null;
     daemonIdentity: DaemonInstanceIdentity;
     ownerToken?: string | null;
+    readSessions?: SessionsReader;
   },
 ): {
   closeClients: () => void;
@@ -613,6 +616,7 @@ export function attachWebSockets(
           ownerAuthorized,
           ...(push.length > 0 ? { push } : {}),
           ...(device && { device }),
+          ...(opts.readSessions && { readSessions: opts.readSessions }),
         });
       });
     },
@@ -949,6 +953,7 @@ async function startHttpServer({
   peekTerminalAttachmentRuntime,
   paneStreamRuntime,
   catalogLiveSessions,
+  readSessions,
   catalogFleet,
   fleetPreviewCapture,
   sessionRuntimeRegistry,
@@ -992,6 +997,7 @@ async function startHttpServer({
   peekTerminalAttachmentRuntime: () => NativeTerminalAttachmentRuntime | null;
   paneStreamRuntime: PaneStreamRuntime;
   catalogLiveSessions: () => ReturnType<typeof readLiveSessionSummariesOf>;
+  readSessions: SessionsReader;
   catalogFleet: () =>
     | ReturnType<typeof readAdoptedFleet>
     | Promise<ReturnType<typeof readAdoptedFleet>>;
@@ -1072,6 +1078,7 @@ async function startHttpServer({
     applicationShellInventoryBackend: terminalInventoryRuntime,
     startupReadinessAttachmentBackend: terminalInventoryRuntime,
     catalogLiveSessions,
+    readSessions,
     catalogFleet,
     fleetPreviewCapture,
     pluginBackend,
@@ -1115,6 +1122,7 @@ async function startHttpServer({
       ...daemonIdentity,
     }),
     ownerToken: localBypassToken,
+    readSessions,
   });
   const terminalAttachmentBoundary = attachTerminalAttachmentWebSocket(
     server,
@@ -1369,6 +1377,8 @@ async function startEmbeddedDaemonGeneration(
       readonly identity: BuiltTmuxServerOwner["tmux"]["identity"] | undefined;
     } = { identity: initialNativeServerIdentity, runAsync: fleetFactsTmuxRunner };
     const serverPresence = createTmuxServerPresence({ server: () => eventsServer.identity });
+    /** Aborted when the daemon stops, which must not wait for a tmux that doesn't answer. */
+    const sessionReads = new AbortController();
     // The daemon's own server: a predecessor killed without a stop may have
     // left control clients attached to it.
     const defaultServerOrphanWatch = createOrphanedControlClientWatch({
@@ -2528,7 +2538,16 @@ async function startEmbeddedDaemonGeneration(
             : null,
       });
       const catalogLiveSessions = createSharedRead(() =>
-        readLiveSessionSummariesOf((args) => catalogTmuxAsyncRunner(args), serverPresence.absent),
+        readLiveSessionSummariesOf(
+          (args) => catalogTmuxAsyncRunner(args, sessionReads.signal),
+          serverPresence.absent,
+        ),
+      );
+      const readSessions = createSharedRead(() =>
+        readSessionsOf(
+          (args) => eventsServer.runAsync(args, sessionReads.signal),
+          serverPresence.absent,
+        ),
       );
       startedServer = await startHttpServer({
         serverOwners,
@@ -2567,6 +2586,7 @@ async function startEmbeddedDaemonGeneration(
         peekTerminalAttachmentRuntime,
         paneStreamRuntime,
         catalogLiveSessions,
+        readSessions,
         catalogFleet: async () => {
           const endpoint = (sessionName: string, pane: FleetSessionFacts["panes"][number]) =>
             pane.semanticPaneId
@@ -2671,6 +2691,7 @@ async function startEmbeddedDaemonGeneration(
       );
     };
     const abortStartedServer = async (): Promise<void> => {
+      sessionReads.abort();
       await pluginSupervisor?.stop().catch(() => {});
       await serverOwners?.dispose();
       await chatRuntime?.dispose().catch(() => {});
@@ -2961,6 +2982,7 @@ async function startEmbeddedDaemonGeneration(
           try {
             stopped = true;
             stopProgress.begin();
+            sessionReads.abort();
             await capture("project-starts", stopProjectStarts);
             await capture("plugins", () => pluginSupervisor?.stop());
             await capture("activation-backend", () => setActivationBackend(null));

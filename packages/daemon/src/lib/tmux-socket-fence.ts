@@ -44,7 +44,13 @@ export function createTmuxSocketFence(
       throw error;
     }
   };
-  const options = { encoding: "utf8" as const, env: environment, timeout: 1_000, maxBuffer: 8_192 };
+  const options = {
+    encoding: "utf8" as const,
+    env: environment,
+    timeout: 1_000,
+    killSignal: "SIGKILL" as const,
+    maxBuffer: 8_192,
+  };
   const fence = {
     observe(identity: UnixSocketIdentity): void {
       revalidateUnixSocketIdentity(identity);

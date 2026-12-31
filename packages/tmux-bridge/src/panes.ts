@@ -63,9 +63,13 @@ export function splitPane(
   ).trim();
 }
 
+/*
+ * None of these gives tmux the caller's own output: the server keeps it open, so a
+ * paused one would hold up `$(tmux-ide start)` long after the command ended.
+ */
 export function sendLiteral(targetPane: string, text: string): void {
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", text], { stdio: "inherit" });
-  runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text]);
+  runTmux(["send-keys", "-t", targetPane, "Enter"]);
 }
 
 export interface SendKeysOptions {
@@ -79,9 +83,9 @@ export interface SendKeysOptions {
  */
 export function sendKeys(targetPane: string, text: string, options: SendKeysOptions = {}): void {
   const { enter = true } = options;
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", text], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text]);
   if (enter) {
-    runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
+    runTmux(["send-keys", "-t", targetPane, "Enter"]);
   }
 }
 
@@ -125,11 +129,11 @@ export function getPaneCurrentCommand(targetPane: string): string {
 }
 
 export function selectPane(targetPane: string): void {
-  runTmux(["select-pane", "-t", targetPane], { stdio: "inherit" });
+  runTmux(["select-pane", "-t", targetPane]);
 }
 
 export function setPaneTitle(targetPane: string, title: string): void {
-  runTmux(["select-pane", "-t", targetPane, "-T", title], { stdio: "inherit" });
+  runTmux(["select-pane", "-t", targetPane, "-T", title]);
 }
 
 export function setPaneOption(targetPane: string, option: string, value: string): void {

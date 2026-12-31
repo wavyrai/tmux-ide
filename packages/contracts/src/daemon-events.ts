@@ -109,6 +109,7 @@ export const DaemonEventHelloFrameSchemaZ = z
   .object({
     type: z.literal("hello"),
     daemon: DaemonInstanceIdentitySchemaZ,
+    /** Empty also when tmux hasn't answered yet; `sessions.changed` follows when it has. */
     sessions: z.array(DaemonSessionOverviewSchemaZ),
     /** Current head of the generation-scoped resource-event journal. */
     eventSequence: z.number().int().nonnegative().optional(),

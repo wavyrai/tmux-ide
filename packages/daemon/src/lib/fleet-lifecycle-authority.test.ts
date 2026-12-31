@@ -604,7 +604,8 @@ describe("FleetLifecycleAuthority", () => {
 
   // #1089: closing the last session ends the server, and a click can fall right in between.
   describe("a server that ends while a session is created", () => {
-    const creation = (servers: ((args: readonly string[]) => string)[]) => {
+    type Run = (args: readonly string[]) => string;
+    const creation = (servers: Run[], refusal?: Error) => {
       let asked = 0;
       const authority = new FleetLifecycleAuthority({
         daemonInstanceId: GENERATION,
@@ -614,7 +615,10 @@ describe("FleetLifecycleAuthority", () => {
         runTmux: () => {
           throw new Error("not the server for sessions");
         },
-        sessionServer: async () => servers[Math.min(asked++, servers.length - 1)]!,
+        sessionServer: async () => {
+          if (refusal && asked >= servers.length) throw refusal;
+          return servers[Math.min(asked++, servers.length - 1)]!;
+        },
       });
       return authority.createSession(OPERATION, GENERATION, { displayName: "New", cwd: root() });
     };
@@ -634,22 +638,12 @@ describe("FleetLifecycleAuthority", () => {
       expect(commands).toContain("set-environment");
     });
 
-    it("says that tmux doesn't answer rather than what the command said (#1241)", async () => {
-      let asked = 0;
-      const authority = new FleetLifecycleAuthority({
-        daemonInstanceId: GENERATION,
-        productVersion: "2.8.0",
-        startedAt: "2026-08-13T00:00:00.000Z",
-        registry: { list: () => [], add: (input) => input as Workspace },
-        runTmux: ending,
-        sessionServer: async () => {
-          if (asked++ === 0) return ending;
-          throw new TmuxNotAnsweringError(new Error("tmux command timed out"));
-        },
-      });
-      await expect(
-        authority.createSession(OPERATION, GENERATION, { displayName: "New", cwd: root() }),
-      ).rejects.toBeInstanceOf(TmuxNotAnsweringError);
+    it("says that tmux doesn't answer when that is why there is no next one (#1241)", async () => {
+      const frozen = new TmuxNotAnsweringError(new Error("refused."));
+      await expect(creation([ending], frozen)).rejects.toBe(frozen);
+      // Any other reason says less than the command's own error.
+      const other = new Error("no idea");
+      await expect(creation([ending], other)).rejects.toThrow("server exited unexpectedly");
     });
 
     it("does not ask the same server twice", async () => {

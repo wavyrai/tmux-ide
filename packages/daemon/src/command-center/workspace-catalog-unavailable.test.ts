@@ -7,9 +7,9 @@ import {
   WorkspaceRegistry,
   _setDefaultWorkspaceRegistryForTests,
 } from "../lib/workspace-registry.ts";
-import { _setTmuxRunner, readLiveSessionSummariesOf } from "./discovery.ts";
+import { _setTmuxRunner, readLiveSessionSummariesOf, readSessionsOf } from "./discovery.ts";
 import { createApp } from "./server.ts";
-import { setFleetFactsTmuxRunner } from "./ws-events.ts";
+import { sessionRows } from "../../test-support/session-rows.ts";
 
 let dir: string;
 let registry: WorkspaceRegistry;
@@ -144,27 +144,18 @@ describe("workspace catalog when tmux cannot be asked (#753)", () => {
       [false, 200, 404],
     ])("goes by the server's process when tmux refuses: alive %s", async (alive, list, one) => {
       registry.add({ name: "alpha", projectDir: "/tmp/alpha" });
-      restore = failing("no server running on /tmp/t.sock\n");
-      setFleetFactsTmuxRunner(() => "", {
-        server: () => ({ pid: "41", startTime: "1" }),
-        alive: () => alive,
-        isOther: async () => false,
-      });
-      try {
-        expect((await createApp().request("/api/sessions")).status).toBe(list);
-        expect((await createApp().request("/api/project/alpha")).status).toBe(one);
-      } finally {
-        setFleetFactsTmuxRunner(null);
-      }
+      const refuse = async () => {
+        throw Object.assign(new Error("tmux failed"), { stderr: "no server running on /tmp/s\n" });
+      };
+      const app = createApp({ readSessions: () => readSessionsOf(refuse, async () => !alive) });
+      expect((await app.request("/api/sessions")).status).toBe(list);
+      expect((await app.request("/api/project/alpha")).status).toBe(one);
+      expect((await app.request("/api/project/alpha/panes")).status).toBe(one);
     });
 
     it("lists the sessions tmux reports", async () => {
       registry.add({ name: "alpha", projectDir: "/tmp/alpha" });
-      restore = _setTmuxRunner((args) => {
-        if (args[0] === "list-sessions") return "alpha";
-        if (args[0] === "display-message") return "/tmp/alpha";
-        return "";
-      });
+      restore = _setTmuxRunner(() => sessionRows({ name: "alpha", dir: "/tmp/alpha" }));
       const response = await createApp().request("/api/sessions");
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ sessions: [{ name: "alpha", dir: "/tmp/alpha" }] });
@@ -172,7 +163,7 @@ describe("workspace catalog when tmux cannot be asked (#753)", () => {
   });
 });
 
-// The legacy event stream diffed discoverSessions() every 2 s: an unreadable
+// The legacy event stream compares the sessions every 2 s: an unreadable
 // socket announced every running session as removed, and as added again once
 // tmux answered (#753, review of 5f4c6694).
 describe("the legacy event stream, /api/events, when tmux cannot be asked", () => {
@@ -187,14 +178,12 @@ describe("the legacy event stream, /api/events, when tmux cannot be asked", () =
     vi.useFakeTimers();
     registry.add({ name: "alpha", projectDir: "/tmp/alpha" });
     let reachable = true;
-    restore = _setTmuxRunner((args) => {
+    restore = _setTmuxRunner(() => {
       if (!reachable)
         throw Object.assign(new Error("Command failed: tmux"), {
           stderr: "error connecting to /tmp/t.sock (Permission denied)\n",
         });
-      if (args[0] === "list-sessions") return "alpha";
-      if (args[0] === "display-message") return "/tmp/alpha";
-      return "";
+      return sessionRows({ name: "alpha", dir: "/tmp/alpha" });
     });
     const response = await createApp().request("/api/events");
     const reader = response.body!.getReader();

@@ -13,12 +13,19 @@ type Run = (args: readonly string[]) => string;
 const ENDING_WAIT_MS = 1_000;
 const ENDING_POLL_MS = 20;
 
+/** What the shared tmux runner says when it knows no reason: nothing for a person to read. */
+const NO_REASON = new Set([
+  "tmux command failed",
+  "tmux is unavailable or its socket is inaccessible",
+]);
+
 /** A server runs, or can still run, but nobody gets an answer from it. */
 export class TmuxNotAnsweringError extends Error {
   constructor(cause: unknown) {
-    const [why] = String((cause as Error).message).split("\n");
+    const [why = ""] = String((cause as Error).message).split("\n");
+    const reason = !why || NO_REASON.has(why) ? "" : `: ${why.replace(/\.$/u, "")}`;
     super(
-      `tmux does not answer, so nothing was started: ${why} Your sessions can still be there. Try again when tmux answers.`,
+      `tmux does not answer, so nothing was started${reason}. Your sessions can still be there. Try again when tmux answers.`,
       { cause },
     );
     this.name = "TmuxNotAnsweringError";

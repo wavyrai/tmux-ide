@@ -14,10 +14,12 @@ import { createBoundedControlWriter } from "./bounded-control-writer.ts";
 
 import type { RawData, WebSocket } from "ws";
 import {
-  discoverSessions,
+  shownSessions,
+  type SessionInfo,
+  type SessionOverview,
+  type SessionsReader,
   buildOverviews,
   buildProjectDetail,
-  setTmuxServerRunning,
 } from "./discovery.ts";
 import type { AgentTurnCompletion } from "./agent-status-watch.ts";
 import {
@@ -54,7 +56,6 @@ import {
   type InteractionReceipt,
   type InteractionOrigin,
   type InteractionSafeSummary,
-  type DaemonSessionSnapshot,
   type Workspace,
 } from "@tmux-ide/contracts";
 import {
@@ -613,7 +614,6 @@ export function setFleetFactsTmuxRunner(
   const readers = runTmux
     ? createSharedFleetFactsReaders(presence.observe(runTmux), presence.absent)
     : null;
-  setTmuxServerRunning(runTmux ? presence.running : null);
   sessionCompositionReaderOverride = readers?.readSessions ?? null;
   agentStateReaderOverride = readers?.readAgents ?? null;
 }
@@ -789,17 +789,17 @@ function rawDataToText(data: RawData | string): string {
 }
 
 /**
- * Build the snapshot payload pushed to a client when they subscribe to a
- * session — the live project + pane state.
+ * How long the first message waits for tmux. The clients in use give the whole
+ * handshake 1.5 s, and take a socket that needs longer for one that fails.
  */
-export function buildSessionSnapshot(
-  sessionName: string,
-  device: DeviceGrant | null,
-): DaemonSessionSnapshot | null {
-  const session = discoverSessions().find((s) => s.name === sessionName);
-  if (!session) return null;
-  return { project: buildProjectDetail(session, device) };
-}
+const SESSIONS_IN_HELLO_LIMIT_MS = 500;
+/** Between two questions to a tmux that didn't answer. */
+const SESSIONS_RETRY_MS = 1_000;
+
+const pause = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms).unref?.();
+  });
 
 /**
  * Wire a single WebSocket connection. Tracks per-session subscriptions and
@@ -815,6 +815,8 @@ export function handleWsEventsConnection(
     readonly push?: readonly DaemonEventPushGrant[];
     /** The paired device behind this socket; it gets only the frames it may read. */
     readonly device?: DeviceGrant | null;
+    /** Every session of the daemon's server. Without it, the socket names none. */
+    readonly readSessions?: SessionsReader;
   } = {},
 ): void {
   useResourceEventGeneration(daemonIdentity.instanceId);
@@ -856,14 +858,42 @@ export function handleWsEventsConnection(
       /* already closed */
     }
   });
+  // `hello` is the first message, and it can wait for tmux. What happens until
+  // then waits here, for SESSIONS_IN_HELLO_LIMIT_MS at most, and comes after it.
+  let untilHello: DaemonEventServerFrame[] | null = [];
+  const helloSequence = resourceEventSequence;
   const send = (frame: DaemonEventServerFrame): void => {
     if (closed || ws.readyState !== WS_OPEN) return;
+    if (untilHello) {
+      untilHello.push(frame);
+      return;
+    }
     if (device && !decisionAllows(EVENT_FRAME_ACCESS[frame.type], device.rights)) return;
     try {
       writer.send(JSON.stringify(frame));
     } catch {
       /* Malformed frame must not break healthy-peer fanout. */
     }
+  };
+  const sendHello = (sessions: SessionOverview[]): void => {
+    const waiting = untilHello ?? [];
+    untilHello = null;
+    send({ type: "hello", daemon: daemonIdentity, sessions, eventSequence: helloSequence });
+    for (const frame of waiting) send(frame);
+  };
+
+  const askSessions = async (): Promise<SessionInfo[] | null> => {
+    const sessions = await options.readSessions!().catch(() => null);
+    return sessions && shownSessions(sessions);
+  };
+  /** The sessions as soon as tmux answers; null when the socket closed first. */
+  const sessionsOnceKnown = async (asked = askSessions()): Promise<SessionInfo[] | null> => {
+    for (let sessions = await asked; !closed; sessions = await askSessions()) {
+      if (sessions) return sessions;
+      await pause(SESSIONS_RETRY_MS);
+      if (closed) break;
+    }
+    return null;
   };
 
   const broadcastSessionsChanged = (): void => {
@@ -997,16 +1027,14 @@ export function handleWsEventsConnection(
   const subscribe = (sessionName: string, sendInitialSnapshot: boolean): void => {
     if (subscriptions.has(sessionName)) return;
     subscriptions.add(sessionName);
-    if (sendInitialSnapshot && legacyDeliveryEnabled) {
-      // Semantic subscriptions use resource interests, not legacy snapshots.
-      // Avoid a synchronous full-fleet scan for every subscribed session.
-      const session = discoverSessions().find((s) => s.name === sessionName);
-      if (!session) return;
-      const data = buildSessionSnapshot(sessionName, device);
-      if (data) {
-        send({ type: "snapshot", sessionName, data });
-      }
-    }
+    // Semantic subscriptions use resource interests, not legacy snapshots.
+    if (!sendInitialSnapshot || !legacyDeliveryEnabled || !options.readSessions) return;
+    void sessionsOnceKnown().then((sessions) => {
+      const session = sessions?.find(({ name }) => name === sessionName);
+      if (!session || !legacyDeliveryEnabled || !subscriptions.has(sessionName)) return;
+      const data = { project: buildProjectDetail(session, device) };
+      send({ type: "snapshot", sessionName, data });
+    });
   };
 
   const unsubscribe = (sessionName: string): void => {
@@ -1214,24 +1242,19 @@ export function handleWsEventsConnection(
   ws.on("close", cleanup);
   ws.on("error", cleanup);
 
-  // Send the initial hello — caller knows which sessions exist without
-  // a separate REST round-trip.
-  try {
-    const sessions = options.mode === "semantic" ? [] : discoverSessions();
-    send({
-      type: "hello",
-      daemon: daemonIdentity,
-      sessions: options.mode === "semantic" ? [] : buildOverviews(sessions, device),
-      eventSequence: resourceEventSequence,
-    });
-  } catch {
-    send({
-      type: "hello",
-      daemon: daemonIdentity,
-      sessions: [],
-      eventSequence: resourceEventSequence,
-    });
+  // The hello names the sessions, so that a client needs no request for them.
+  if (options.mode === "semantic" || !options.readSessions) sendHello([]);
+  else void helloWithSessions();
+
+  async function helloWithSessions(): Promise<void> {
+    const asked = askSessions();
+    const inTime = await Promise.race([asked, pause(SESSIONS_IN_HELLO_LIMIT_MS).then(() => null)]);
+    sendHello(inTime ? buildOverviews(inTime, device) : []);
+    // The versions in use refuse a hello that says "not known yet". So this list
+    // is empty, and the client asks again when tmux answers.
+    if (!inTime && (await sessionsOnceKnown(asked))) broadcastSessionsChanged();
   }
+
   if (push.has("machines")) startMachinesPush();
 
   function startMachinesPush(): void {

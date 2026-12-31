@@ -14,8 +14,11 @@ export interface OpenTuiHostLocalTmuxAdapter {
 
 function runTmux(args: readonly string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile("tmux", runtimeTmuxArgs([...args]), { timeout: 1_500 }, (error) =>
-      error ? reject(error) : resolve(),
+    execFile(
+      "tmux",
+      runtimeTmuxArgs([...args]),
+      { timeout: 1_500, killSignal: "SIGKILL" },
+      (error) => (error ? reject(error) : resolve()),
     );
   });
 }

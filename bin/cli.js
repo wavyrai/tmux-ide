@@ -154,27 +154,46 @@ function configureTmuxClientResolver(resolver, replacement) {
 }
 function withTmuxLimit(limitMs, work) {
   const previous = limited;
-  const current = limited = { limitMs, over: false };
-  try {
-    work();
-  } catch (error) {
-    if (!current.over) throw error;
-  } finally {
+  const current = { limitMs, stopped: null };
+  const done = (result3) => {
     limited = previous;
+    if (current.stopped) throw current.stopped;
+    return result3;
+  };
+  const failed = (error) => {
+    limited = previous;
+    const added = error instanceof TmuxError && error.code === "TMUX_TIMEOUT";
+    throw added ? error : current.stopped ?? error;
+  };
+  limited = current;
+  let result2;
+  try {
+    result2 = work();
+  } catch (error) {
+    return failed(error);
   }
-  if (current.over)
-    throw new TmuxError(`tmux did not answer within ${limitMs / 1e3} s`, "TMUX_TIMEOUT");
+  return result2 instanceof Promise ? result2.then(done, failed) : done(result2);
 }
-function runLimited(run2) {
+function stopAfterTmuxLimit() {
+  if (limited?.stopped) throw limited.stopped;
+}
+function runLimited(args, run2) {
   const current = limited;
   if (!current) return run2({});
-  if (current.over) throw new TmuxError("tmux did not answer before", "TMUX_TIMEOUT");
+  stopAfterTmuxLimit();
   try {
     return run2({ timeout: current.limitMs, killSignal: "SIGKILL" });
   } catch (error) {
     const { cause } = error;
-    current.over = cause?.code === "ETIMEDOUT";
-    throw error;
+    if (cause?.code !== "ETIMEDOUT") throw error;
+    const name = args.find((arg) => !arg.startsWith("-")) ?? "";
+    const late = `tmux ${name} did not answer within ${current.limitMs / 1e3} s`;
+    current.stopped = new TmuxError(
+      QUESTION.test(name) ? late : `${late}. Nobody knows whether tmux still does it.`,
+      "TMUX_TIMEOUT",
+      { cause }
+    );
+    throw current.stopped;
   }
 }
 function runTmux(args, options = {}) {
@@ -183,6 +202,7 @@ function runTmux(args, options = {}) {
   }
   const resolved2 = clientResolver?.(options.env ?? process.env, options.cwd);
   const runWith = (client) => runLimited(
+    args,
     (limit) => runTmuxBinary(
       client?.executable ?? "tmux",
       client?.globalArgs?.length ? [...client.globalArgs, ...args] : args,
@@ -290,7 +310,7 @@ function getErrorDetail(error) {
   if (Buffer.isBuffer(stderr) && stderr.length > 0) return stderr.toString("utf-8");
   return error?.message ?? "";
 }
-var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver, clientReplacement, lostServer, limited, JOINED_BYTES;
+var DEBUG, SESSION_NOT_FOUND_PATTERNS, ENVIRONMENT_VARIABLE_NOT_FOUND_PATTERNS, TMUX_UNAVAILABLE_PATTERNS, _executor, _spawner, clientResolver, clientReplacement, lostServer, limited, QUESTION, JOINED_BYTES;
 var init_runner = __esm({
   "packages/tmux-bridge/src/runner.ts"() {
     "use strict";
@@ -316,6 +336,7 @@ var init_runner = __esm({
     lostServer = (error) => error instanceof TmuxError && /^server exited unexpectedly$/mu.test(
       String(error.cause?.stderr ?? "")
     );
+    QUESTION = /^(?:has-session|list-|show-|capture-pane|display-message)/u;
     JOINED_BYTES = 8e3;
   }
 });
@@ -570,8 +591,8 @@ function tooOldMessage(server) {
     "Upgrade it, or set TMUX_IDE_TMUX_BIN to the full path of a newer tmux. Then run this command again."
   ].join("\n");
 }
-function commandLine(server, args, mayStartServer = false) {
-  const line = [...server.select, ...mayStartServer ? [] : ["-N"], ...tmuxArguments(args)];
+function commandLine(server, args, own2) {
+  const line = [...server.select, ...own2, ...tmuxArguments(args)];
   logTmuxCommand(line);
   return line;
 }
@@ -595,7 +616,7 @@ function startError(server, args, limitMs, error) {
   return new TmuxError(`${name} failed: ${said}`, classifyTmuxError(error).code, { cause: error });
 }
 function run(server, args, limitMs, mayStartServer = false) {
-  const line = commandLine(server, args, mayStartServer);
+  const line = commandLine(server, args, readable(mayStartServer));
   try {
     return execFileSync3(server.executable, line, {
       ...callOptions(server, limitMs),
@@ -630,7 +651,7 @@ function changeTmuxAsync(server, args, {
   mayStartServer = false,
   limitMs = mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS
 } = {}) {
-  const line = commandLine(server, args, mayStartServer);
+  const line = commandLine(server, args, readable(mayStartServer));
   return new Promise((resolve48, reject) => {
     execFile3(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
       if (error) reject(startError(server, args, limitMs, Object.assign(error, { stderr })));
@@ -650,7 +671,7 @@ function openTmux(server, args, {
   terminal = false,
   probe = systemRefusalProbe
 } = {}) {
-  const line = commandLine(server, args);
+  const line = commandLine(server, args, ["-N"]);
   const options = {
     env: server.environment,
     // tmux draws on the first two only. What it says on the third goes into the error.
@@ -697,10 +718,10 @@ function* asking(server, args, probe, options, run2) {
     error: new TmuxError(message2, "TMUX_UNAVAILABLE", { cause: first.error })
   };
 }
-function* ask(server, args, options, probe, run2, withoutN = false) {
-  const { limitMs = READ_LIMIT_MS, deletedSocket, beforeNoStart, serverEnded: serverEnded2 } = options;
+function* ask(server, args, options, probe, run2, withoutN2 = false) {
+  const { limitMs = READ_LIMIT_MS, deletedSocket, beforeNoStart, serverEnded } = options;
   try {
-    return { answer: "output", output: yield* value(run2(server, args, limitMs, withoutN)) };
+    return { answer: "output", output: yield* value(run2(server, args, limitMs, withoutN2)) };
   } catch (error) {
     const failure4 = error;
     if (failure4.code === "TMUX_TOO_OLD" && beforeNoStart)
@@ -709,7 +730,7 @@ function* ask(server, args, options, probe, run2, withoutN = false) {
     const missing = NO_SOCKET.exec(saidBy(failure4))?.[1];
     if (missing !== void 0) {
       const holder = deletedSocket ? yield* lookForDeletedHolder(missing, probe) : "nobody";
-      if (holder === "nobody" || "unclear" in holder && serverEnded2?.())
+      if (holder === "nobody" || "unclear" in holder && serverEnded?.())
         return { answer: "no-server" };
       const message2 = deletedMessage(missing, holder, server.executable);
       const error2 = new TmuxError(message2, "TMUX_UNAVAILABLE", { cause: failure4 });
@@ -720,7 +741,7 @@ function* ask(server, args, options, probe, run2, withoutN = false) {
     return { answer: "unknown", error: failure4 };
   }
 }
-var READ_LIMIT_MS, CHANGE_LIMIT_MS, START_LIMIT_MS, MAX_OUTPUT, NO_SUCH_OPTION, commandName, callOptions, NO_SOCKET, REFUSED, saidBy, refusedSocket, RETRIES, RETRY_PAUSE_MS;
+var READ_LIMIT_MS, CHANGE_LIMIT_MS, START_LIMIT_MS, MAX_OUTPUT, NO_SUCH_OPTION, commandName, readable, callOptions, NO_SOCKET, REFUSED, saidBy, refusedSocket, RETRIES, RETRY_PAUSE_MS;
 var init_start = __esm({
   "packages/tmux-bridge/src/start.ts"() {
     "use strict";
@@ -735,6 +756,7 @@ var init_start = __esm({
     MAX_OUTPUT = 1024 * 1024;
     NO_SUCH_OPTION = /option -- '?N\b/u;
     commandName = (args) => `tmux ${args.find((arg) => !arg.startsWith("-")) ?? ""}`.trim();
+    readable = (mayStartServer) => mayStartServer ? ["-u"] : ["-N", "-u"];
     callOptions = (server, limitMs) => ({
       env: server.environment,
       encoding: "utf8",
@@ -785,6 +807,10 @@ var init_session_target = __esm({
 });
 
 // packages/tmux-bridge/src/sessions.ts
+function sessionPresence(session, asked) {
+  if (asked.answer === "unknown") return { running: null, error: asked.error };
+  return { running: asked.answer === "output" && asked.output.split("\n").includes(session) };
+}
 function getSessionState(session) {
   try {
     runTmux(["has-session", "-t", exact(session)]);
@@ -858,7 +884,7 @@ function setSessionVariable(session, name, value2) {
 function runSessionCommand(args) {
   runTmux(args, { stdio: "inherit" });
 }
-var exact;
+var exact, SESSION_NAMES;
 var init_sessions = __esm({
   "packages/tmux-bridge/src/sessions.ts"() {
     "use strict";
@@ -866,6 +892,7 @@ var init_sessions = __esm({
     init_runner();
     init_session_target();
     exact = (session) => exactTarget(runTmux, session);
+    SESSION_NAMES = ["list-sessions", "-F", "#{session_name}"];
   }
 });
 
@@ -912,14 +939,14 @@ function splitPane(targetPane, direction, cwd, percent) {
   ).trim();
 }
 function sendLiteral(targetPane, text2) {
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2], { stdio: "inherit" });
-  runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2]);
+  runTmux(["send-keys", "-t", targetPane, "Enter"]);
 }
 function sendKeys(targetPane, text2, options = {}) {
   const { enter = true } = options;
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2]);
   if (enter) {
-    runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
+    runTmux(["send-keys", "-t", targetPane, "Enter"]);
   }
 }
 function capturePane(targetPane, options = {}) {
@@ -940,10 +967,10 @@ function getPaneCurrentCommand(targetPane) {
   }).trim();
 }
 function selectPane(targetPane) {
-  runTmux(["select-pane", "-t", targetPane], { stdio: "inherit" });
+  runTmux(["select-pane", "-t", targetPane]);
 }
 function setPaneTitle(targetPane, title) {
-  runTmux(["select-pane", "-t", targetPane, "-T", title], { stdio: "inherit" });
+  runTmux(["select-pane", "-t", targetPane, "-T", title]);
 }
 function setPaneOption(targetPane, option, value2) {
   runTmux(["set-option", "-pqt", targetPane, option, value2]);
@@ -1086,6 +1113,7 @@ var init_targeting = __esm({
 // packages/tmux-bridge/src/index.ts
 var src_exports = {};
 __export(src_exports, {
+  SESSION_NAMES: () => SESSION_NAMES,
   TmuxError: () => TmuxError,
   _getSpawner: () => _getSpawner,
   _setExecutor: () => _setExecutor,
@@ -1121,6 +1149,7 @@ __export(src_exports, {
   sendKeys: () => sendKeys,
   sendLiteral: () => sendLiteral,
   separatesCommands: () => separatesCommands,
+  sessionPresence: () => sessionPresence,
   setPaneOption: () => setPaneOption,
   setPaneTitle: () => setPaneTitle,
   setSessionEnvironment: () => setSessionEnvironment,
@@ -1128,6 +1157,7 @@ __export(src_exports, {
   setWindowOption: () => setWindowOption,
   splitPane: () => splitPane,
   startSessionMonitor: () => startSessionMonitor,
+  stopAfterTmuxLimit: () => stopAfterTmuxLimit,
   stopSessionMonitor: () => stopSessionMonitor,
   tmuxArguments: () => tmuxArguments,
   tmuxProgramVersion: () => tmuxProgramVersion,
@@ -2306,6 +2336,9 @@ function serverAnswers(socket, probe) {
     execFileSync6(probe, ["-S", socket, "list-sessions", "-F", "#{pid}"], {
       stdio: ["ignore", "ignore", "pipe"],
       timeout: 3e3,
+      // On Linux a client waits in connect() for a frozen server whose queue is
+      // full, and SIGTERM doesn't end it there.
+      killSignal: "SIGKILL",
       env: withBundledTmuxResources(probe, process.env)
     });
   } catch (error) {
@@ -11906,6 +11939,7 @@ var init_daemon_events = __esm({
     DaemonEventHelloFrameSchemaZ = /* @__PURE__ */ (() => z71.object({
       type: z71.literal("hello"),
       daemon: DaemonInstanceIdentitySchemaZ,
+      /** Empty also when tmux hasn't answered yet; `sessions.changed` follows when it has. */
       sessions: z71.array(DaemonSessionOverviewSchemaZ),
       /** Current head of the generation-scoped resource-event journal. */
       eventSequence: z71.number().int().nonnegative().optional()
@@ -13006,7 +13040,7 @@ var init_visual_theme_presets = __esm({
           alpha: 255
         });
         const background = color3(p.bg);
-        const readable = (hex, surface) => {
+        const readable2 = (hex, surface) => {
           const candidate = color3(hex);
           const backdrop = color3(surface);
           const target2 = readableForeground(backdrop, color3("#000000"), color3("#ffffff"));
@@ -13039,7 +13073,7 @@ var init_visual_theme_presets = __esm({
               bright: color3(p.textBright),
               // A preset may name its own link and info hues (ANSI blue and cyan);
               // otherwise both follow the focused border.
-              link: readable("link" in p ? p.link : p.borderFocused, p.panel)
+              link: readable2("link" in p ? p.link : p.borderFocused, p.panel)
             },
             borders: {
               default: color3(p.border),
@@ -17817,7 +17851,7 @@ function onTmuxHere(run2) {
 }
 function listTmuxHere(args, { anyTmux = false } = {}) {
   const read2 = (server, beforeNoStart = false) => {
-    const now = askTmux(server, ["-u", ...args], void 0, { beforeNoStart });
+    const now = askTmux(server, args, void 0, { beforeNoStart });
     if (now.answer === "unknown") throw now.error;
     return now.answer === "output" ? now.output : "";
   };
@@ -17843,7 +17877,7 @@ var init_tmux_here = __esm({
     init_runtime_namespace();
     init_tmux_client_execution();
     daemonExecutable = "";
-    readTmuxHere = (args, limitMs) => onTmuxHere((server) => readTmux(server, ["-u", ...args], { limitMs }));
+    readTmuxHere = (args, limitMs) => onTmuxHere((server) => readTmux(server, args, { limitMs }));
     changeTmuxHere = (args) => onTmuxHere((server) => changeTmux(server, args));
     sessionRunsHere = (session) => listTmuxHere(["list-sessions", "-F", "#{session_name}"]).split("\n").includes(session);
   }
@@ -19535,10 +19569,10 @@ function updaterPanes(run2) {
 }
 function awaitUpdaterRecord(run2, spawn19 = updaterSpawnArgv(), limitMs = 3e3) {
   const deadline = Date.now() + limitMs;
-  const pause3 = new Int32Array(new SharedArrayBuffer(4));
+  const pause4 = new Int32Array(new SharedArrayBuffer(4));
   while (updaterPanes(run2).some((pane) => !pane.recorded && !pane.start.includes(spawn19.at(-1)))) {
     if (Date.now() >= deadline) return;
-    Atomics.wait(pause3, 0, 0, 50);
+    Atomics.wait(pause4, 0, 0, 50);
   }
 }
 function replaceOtherUpdater(run2, version, spawn19 = updaterSpawnArgv()) {
@@ -22928,7 +22962,8 @@ function sendKeys2(paneId, ...keys) {
   try {
     _executor2("tmux", ["-u", "send-keys", "-t", paneId, ...keys], { change: true });
   } catch (error) {
-    const unknown = error instanceof TmuxError && error.code === "TMUX_TIMEOUT";
+    const { code: code2 } = error;
+    const unknown = code2 === "TMUX_TIMEOUT" || code2 !== "TMUX_TOO_OLD" && lostServer(error);
     const what = keys[0] === "Enter" ? `The text is in pane ${paneId}, but ${unknown ? "it isn't known whether Enter arrived" : "Enter was not sent"}.` : unknown ? `It isn't known whether the text arrived in pane ${paneId}. It was not sent again.` : `Nothing was sent to pane ${paneId}.`;
     throw new IdeError(`${what}
 ${error.message}`, {
@@ -23022,7 +23057,7 @@ var init_pane_comms = __esm({
     init_errors2();
     init_tmux_here();
     init_src();
-    _executor2 = (_cmd, args, { change = false } = {}) => onTmuxHere((server) => (change ? changeTmux : readTmux)(server, args));
+    _executor2 = (_cmd, args, { change: change2 = false } = {}) => onTmuxHere((server) => (change2 ? changeTmux : readTmux)(server, args));
     NOT_THERE = /no server running|error connecting to .+ \(No such file or directory\)|can't find session/u;
     SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
   }
@@ -23943,7 +23978,13 @@ function createTmuxSocketFence(authority2, executable, environment) {
       throw error;
     }
   };
-  const options = { encoding: "utf8", env: environment, timeout: 1e3, maxBuffer: 8192 };
+  const options = {
+    encoding: "utf8",
+    env: environment,
+    timeout: 1e3,
+    killSignal: "SIGKILL",
+    maxBuffer: 8192
+  };
   const fence = {
     observe(identity4) {
       revalidateUnixSocketIdentity(identity4);
@@ -29793,9 +29834,14 @@ var init_agent_lifecycle = __esm({
 // packages/daemon/src/lib/tmux-session-start.ts
 var tmux_session_start_exports = {};
 __export(tmux_session_start_exports, {
+  askSessionPanes: () => askSessionPanes,
+  askSessionPresence: () => askSessionPresence,
   attachSession: () => attachSession,
   createDetachedSession: () => createDetachedSession,
+  howToEnd: () => howToEnd,
   sessionRuns: () => sessionRuns,
+  sessionRunsOrStop: () => sessionRunsOrStop,
+  unfinishedSession: () => unfinishedSession,
   withTrueColour: () => withTrueColour
 });
 function refuseDevelopment() {
@@ -29820,6 +29866,53 @@ function createDetachedSession(session, cwd, { cols = 200, lines: lines2 = 50 } 
 function sessionRuns(session) {
   refuseDevelopment();
   return sessionRunsHere(session);
+}
+function askSessionPresence(session) {
+  refuseDevelopment();
+  surroundingTmuxServer();
+  return presence(session);
+}
+function presence(session) {
+  try {
+    const output = listTmuxHere(SESSION_NAMES, { anyTmux: true });
+    return sessionPresence(session, { answer: "output", output });
+  } catch (error) {
+    if (!(error instanceof TmuxError)) throw error;
+    return sessionPresence(session, { answer: "unknown", error });
+  }
+}
+function askSessionPanes(session) {
+  const known = askSessionPresence(session);
+  if (!known.running) return { ...known, panes: [] };
+  try {
+    return { ...known, panes: withTmuxLimit(1e4, () => listPanes(session)) };
+  } catch (error) {
+    if (!(error instanceof TmuxError) || error.code !== "TMUX_TIMEOUT") throw error;
+    return { running: null, error, panes: [] };
+  }
+}
+function sessionRunsOrStop(session, { anyTmux = false } = {}) {
+  if (anyTmux) refuseDevelopment();
+  const { running: running2, error } = anyTmux ? presence(session) : askSessionPresence(session);
+  if (running2 !== null) return running2;
+  const { message: message2, code: code2, cause } = error;
+  throw new TmuxError(`Nobody knows whether session "${session}" runs: ${message2}`, code2, {
+    cause
+  });
+}
+function howToEnd(session) {
+  if (needsId(session))
+    return "  tmux list-sessions -F '#{session_id} #{session_name}'   (gives its id, such as $3)\n  tmux kill-session -t '<id>:'";
+  return `  tmux kill-session -t '${exactName(session.replaceAll("'", "'\\''"))}'`;
+}
+function unfinishedSession(error, { session, made }) {
+  if (!session || !(error instanceof TmuxError)) return error;
+  if (!made && error.code !== "TMUX_TIMEOUT") return error;
+  const { told, code: code2, exitCode, cause } = error;
+  const next = `Session "${session}" ${made ? "is" : "can be"} there, but not complete. To make it again, first end it when tmux answers:
+${howToEnd(session)}`;
+  return new TmuxError(`${told}
+${next}`, code2, { cause, exitCode });
 }
 function attachSession(session) {
   refuseDevelopment();
@@ -32980,7 +33073,7 @@ function createSessionCreationServer(authority2, options = {}) {
   const delay5 = options.delay ?? ((milliseconds) => new Promise((resolve48) => setTimeout(resolve48, milliseconds)));
   const fresh = options.fresh ?? ((given) => createPinnedWorkspaceTmuxRunner({ ...authority2 }, given));
   const { executablePath: executable, socketSelector: socket } = authority2;
-  const ask2 = options.ask ?? (() => askTmuxAsync(
+  const ask3 = options.ask ?? (() => askTmuxAsync(
     {
       executable,
       environment: tmuxClientEnvironment(process.env, executable),
@@ -32989,7 +33082,7 @@ function createSessionCreationServer(authority2, options = {}) {
     ["display-message", "-p", ""]
   ));
   const onSocket = async () => {
-    const now = await ask2();
+    const now = await ask3();
     if (now.answer === "unknown") throw new TmuxNotAnsweringError(now.error);
     return fresh({ mayStartServer: now.answer === "no-server" });
   };
@@ -33028,7 +33121,7 @@ function createSessionCreationServer(authority2, options = {}) {
   };
   return creationServer;
 }
-var ENDING_WAIT_MS, ENDING_POLL_MS, TmuxNotAnsweringError;
+var ENDING_WAIT_MS, ENDING_POLL_MS, NO_REASON, TmuxNotAnsweringError;
 var init_session_creation_server = __esm({
   "packages/daemon/src/lib/session-creation-server.ts"() {
     "use strict";
@@ -33038,11 +33131,16 @@ var init_session_creation_server = __esm({
     init_workspace_pane_creation2();
     ENDING_WAIT_MS = 1e3;
     ENDING_POLL_MS = 20;
+    NO_REASON = /* @__PURE__ */ new Set([
+      "tmux command failed",
+      "tmux is unavailable or its socket is inaccessible"
+    ]);
     TmuxNotAnsweringError = class extends Error {
       constructor(cause) {
-        const [why] = String(cause.message).split("\n");
+        const [why = ""] = String(cause.message).split("\n");
+        const reason3 = !why || NO_REASON.has(why) ? "" : `: ${why.replace(/\.$/u, "")}`;
         super(
-          `tmux does not answer, so nothing was started: ${why} Your sessions can still be there. Try again when tmux answers.`,
+          `tmux does not answer, so nothing was started${reason3}. Your sessions can still be there. Try again when tmux answers.`,
           { cause }
         );
         this.name = "TmuxNotAnsweringError";
@@ -33068,7 +33166,6 @@ function createTmuxServerPresence(options = {}) {
   const alive = options.alive ?? serverProcessAlive;
   const isOther = options.isOther ?? tmuxServerProcesses.isOther;
   let seenPid = null;
-  let ended = null;
   return {
     /** `run` for `FLEET_FACTS_TMUX_ARGS`, whose rows name the server's process. */
     observe(run2) {
@@ -33078,20 +33175,6 @@ function createTmuxServerPresence(options = {}) {
         if (seen && /^[1-9][0-9]*$/u.test(seen)) seenPid = seen;
         return raw;
       };
-    },
-    /**
-     * Whether the server is known and has its process, for a caller that can't
-     * wait. That another process has its number shows from the next call on.
-     */
-    running() {
-      const server = options.server?.() ?? null;
-      if (server === null) return false;
-      const key2 = `${server.pid}:${server.startTime}`;
-      if (key2 === ended || !alive(server.pid)) return false;
-      void isOther(server).then((other) => {
-        if (other === true) ended = key2;
-      });
-      return true;
     },
     /** Asked only about a read that failed. */
     async absent(error) {
@@ -33159,45 +33242,6 @@ var init_native_pane_identity = __esm({
 // packages/daemon/src/command-center/discovery.ts
 import { execFileSync as execFileSync15 } from "node:child_process";
 import { basename as basename14 } from "node:path";
-function setTmuxServerRunning(check2) {
-  _serverRunning = check2 ?? (() => false);
-}
-function tmuxSilentIn(session, args) {
-  try {
-    return _tmuxRunner(args(exactTarget(_tmuxRunner, session)));
-  } catch {
-    return "";
-  }
-}
-function semanticPaneIds(session) {
-  const raw = tmuxSilentIn(session, (target2) => [
-    "list-panes",
-    "-t",
-    target2,
-    "-F",
-    "#{pane_id}	#{@tmux_ide_pane_id}"
-  ]);
-  const result2 = /* @__PURE__ */ new Map();
-  if (!raw) return result2;
-  for (const line of raw.split("\n")) {
-    const separator = line.indexOf("	");
-    if (separator < 0) continue;
-    const runtimePaneId = line.slice(0, separator);
-    const semanticPaneId3 = line.slice(separator + 1);
-    if (!/^%[0-9]+$/u.test(runtimePaneId) || semanticPaneId3.length === 0) continue;
-    result2.set(runtimePaneId, semanticPaneId3);
-  }
-  return result2;
-}
-function readTmuxSessions() {
-  let raw;
-  try {
-    raw = _tmuxRunner(["list-sessions", "-F", "#{session_name}"]);
-  } catch (error) {
-    return serverNotRunning(error) && !_serverRunning() ? [] : null;
-  }
-  return raw.split("\n").filter(Boolean);
-}
 function discoverLiveSessionSummaries(runTmux2 = _tmuxRunner) {
   return readLiveSessionSummaries(runTmux2) ?? [];
 }
@@ -33236,15 +33280,6 @@ function parseLiveSessionSummaries(raw) {
     });
   }
   return [...sessions.values()];
-}
-function getSessionCwd2(session) {
-  return tmuxSilentIn(session, (target2) => [
-    "display-message",
-    "-t",
-    target2,
-    "-p",
-    "#{pane_current_path}"
-  ]);
 }
 function isVisibleFleetSession(name) {
   return !name.startsWith("_") && !name.startsWith("zz-");
@@ -33374,32 +33409,48 @@ function assembleAdoptedFleet(adopted, panesRaw, registry, nativeEpoch, resolveI
     };
   });
 }
-function discoverSessions() {
-  return readSessions() ?? [];
-}
-function readSessions() {
-  const sessionNames2 = readTmuxSessions();
-  if (sessionNames2 === null) return null;
-  const results = [];
-  const registry = getDefaultWorkspaceRegistry();
-  const enforceRegistry = registry._isLoaded();
-  const registeredSessionNames = enforceRegistry ? new Set(registry.list().map(({ sessionName }) => sessionName)) : null;
-  for (const name of sessionNames2) {
-    if (registeredSessionNames && !registeredSessionNames.has(name)) continue;
-    const dir = getSessionCwd2(name);
-    if (!dir) continue;
-    let panes = [];
-    try {
-      const semanticIds = semanticPaneIds(name);
-      panes = listSessionPanes(name).map((pane) => ({
-        ...pane,
-        semanticPaneId: semanticIds.get(pane.id) ?? null
-      }));
-    } catch {
-    }
-    results.push({ name, dir, panes });
+async function readSessionsOf(runTmux2, serverAbsent) {
+  let raw;
+  try {
+    raw = await runTmux2(SESSIONS_ARGS);
+  } catch (error) {
+    return serverNotRunning(error) && await serverAbsent(error) ? [] : null;
   }
-  return results;
+  return parseSessions(raw);
+}
+function parseSessions(raw) {
+  const sessions = /* @__PURE__ */ new Map();
+  for (const line of raw.split("\n")) {
+    const fields = line.split(SESSION_FIELD_SEPARATOR);
+    if (fields.length !== SESSION_FIELDS.length) continue;
+    const [name, windowActive, id2, index, title, currentCommand, width, height] = fields.map(
+      decodeTmuxArgument
+    );
+    const [active3, role, paneName, type, semanticPaneId3, path] = fields.slice(8).map(decodeTmuxArgument);
+    if (windowActive !== "1" || !/^%[0-9]+$/u.test(id2)) continue;
+    let session = sessions.get(name);
+    if (!session) sessions.set(name, session = { name, dir: "", panes: [] });
+    if (active3 === "1") session.dir = path;
+    session.panes.push({
+      id: id2,
+      index: parseInt(index, 10),
+      title,
+      currentCommand,
+      width: parseInt(width, 10),
+      height: parseInt(height, 10),
+      active: active3 === "1",
+      role: role || null,
+      name: paneName || null,
+      type: type || null,
+      semanticPaneId: semanticPaneId3 || null
+    });
+  }
+  return [...sessions.values()];
+}
+function shownSessions(sessions) {
+  const registry = getDefaultWorkspaceRegistry();
+  const registered = registry._isLoaded() ? new Set(registry.list().map(({ sessionName }) => sessionName)) : null;
+  return sessions.filter(({ name, dir }) => dir && (registered?.has(name) ?? true));
 }
 function folderShownTo(device, dir) {
   return device?.rights === "read-only" ? basename14(dir) : dir;
@@ -33417,7 +33468,7 @@ function buildProjectDetail(info, device) {
     panes: info.panes.map(({ semanticPaneId: _semanticPaneId, ...pane }) => pane)
   };
 }
-var _tmuxRunner, _serverRunning, LIVE_SESSIONS_ARGS, ADOPTED_SESSIONS_ARGS, FLEET_FIELD_SEPARATOR, FLEET_LINE_SENTINEL, FLEET_PANE_FORMAT, FLEET_PANES_ARGS;
+var PLAIN_TMUX_LIMIT_MS, _tmuxRunner, LIVE_SESSIONS_ARGS, ADOPTED_SESSIONS_ARGS, FLEET_FIELD_SEPARATOR, FLEET_LINE_SENTINEL, FLEET_PANE_FORMAT, FLEET_PANES_ARGS, SESSION_FIELD_SEPARATOR, SESSION_FIELDS, SESSIONS_ARGS, readSessions;
 var init_discovery = __esm({
   "packages/daemon/src/command-center/discovery.ts"() {
     "use strict";
@@ -33429,18 +33480,19 @@ var init_discovery = __esm({
     init_native_pane_identity();
     init_live_session_identity();
     init_runtime_namespace();
-    init_pane_comms();
     init_workspace_registry();
     init_chrome_front_door();
+    PLAIN_TMUX_LIMIT_MS = 5e3;
     _tmuxRunner = (args) => execFileSync15("tmux", ["-u", ...runtimeTmuxArgs(args)], {
       env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       maxBuffer: 1024 * 1024,
+      timeout: PLAIN_TMUX_LIMIT_MS,
+      killSignal: "SIGKILL",
       // Keep stderr on the error: it is how a caller tells "no server running"
       // from a server it could not reach. Nothing is printed either way.
       stdio: ["ignore", "pipe", "pipe"]
     }).trim();
-    _serverRunning = () => false;
     LIVE_SESSIONS_ARGS = [
       "list-panes",
       "-a",
@@ -33471,6 +33523,33 @@ var init_discovery = __esm({
       FLEET_LINE_SENTINEL
     ].join(FLEET_FIELD_SEPARATOR);
     FLEET_PANES_ARGS = ["list-panes", "-a", "-F", FLEET_PANE_FORMAT];
+    SESSION_FIELD_SEPARATOR = "|tmux-ide-session-field-v1|";
+    SESSION_FIELDS = [
+      "#{qa:session_name}",
+      "#{window_active}",
+      "#{pane_id}",
+      "#{pane_index}",
+      "#{qa:pane_title}",
+      "#{qa:pane_current_command}",
+      "#{pane_width}",
+      "#{pane_height}",
+      "#{pane_active}",
+      "#{qa:@ide_role}",
+      "#{qa:@ide_name}",
+      "#{qa:@ide_type}",
+      "#{qa:@tmux_ide_pane_id}",
+      "#{qa:pane_current_path}"
+    ];
+    SESSIONS_ARGS = [
+      "list-panes",
+      "-a",
+      "-F",
+      SESSION_FIELDS.join(SESSION_FIELD_SEPARATOR)
+    ];
+    readSessions = () => readSessionsOf(
+      async (args) => _tmuxRunner([...args]),
+      async () => true
+    );
   }
 });
 
@@ -33936,7 +34015,7 @@ function ownedHooks(output, hookName) {
   }
   return hooks;
 }
-var HOOK_MARKER, OWNED_HOOK_MARKER, OWNER_NAME, OWNER_RECORD, liveLocalObservers, FIELD_SEPARATOR, EVENT_SEPARATOR2, RUNTIME_PANE, RETRY_MS, DEFAULT_HOOK_HEALTHCHECK_SCHEDULE, BLOCKING_CLIENT_KILL_GRACE_MS, TmuxExternalInteractionObserver;
+var HOOK_MARKER, OWNED_HOOK_MARKER, OWNER_NAME, OWNER_RECORD, liveLocalObservers, FIELD_SEPARATOR, EVENT_SEPARATOR2, RUNTIME_PANE, RETRY_MS, RETIRE_LIMIT_MS, DEFAULT_HOOK_HEALTHCHECK_SCHEDULE, BLOCKING_CLIENT_KILL_GRACE_MS, TmuxExternalInteractionObserver;
 var init_tmux_external_interaction_observer = __esm({
   "packages/daemon/src/lib/tmux-external-interaction-observer.ts"() {
     "use strict";
@@ -33957,6 +34036,7 @@ var init_tmux_external_interaction_observer = __esm({
     EVENT_SEPARATOR2 = "|tmux-ide-input-event-v1|";
     RUNTIME_PANE = /^%[0-9]+$/u;
     RETRY_MS = 1e3;
+    RETIRE_LIMIT_MS = 5e3;
     DEFAULT_HOOK_HEALTHCHECK_SCHEDULE = Object.freeze({
       baseMs: 1e3,
       // A healthy idle server is checked 12 times an hour, not 120. Since daemons
@@ -34049,10 +34129,7 @@ var init_tmux_external_interaction_observer = __esm({
         try {
           await this.install();
         } catch (error) {
-          await this.#serializeTmux(async () => {
-            await this.#removeOwnedHooks();
-            await this.#deleteRetention();
-          });
+          await this.#retire();
           if (!isTmuxServerUnavailable(error)) {
             this.#active = false;
             liveLocalObservers.delete(this.#bufferName);
@@ -34061,10 +34138,7 @@ var init_tmux_external_interaction_observer = __esm({
           this.#setInstalled(false);
         }
         if (!this.#active || this.#abort.signal.aborted) {
-          await this.#serializeTmux(async () => {
-            await this.#removeOwnedHooks();
-            await this.#deleteRetention();
-          });
+          await this.#retire();
           liveLocalObservers.delete(this.#bufferName);
           throw new Error("tmux external interaction observer was disposed during startup");
         }
@@ -34127,9 +34201,18 @@ var init_tmux_external_interaction_observer = __esm({
         this.#hookHealthcheck = null;
         await Promise.allSettled([starting2, this.#loop]);
         this.#loop = null;
-        await this.#serializeTmux(async () => {
-          await this.#removeOwnedHooks();
-          await this.#deleteRetention();
+        await this.#retire();
+      }
+      /**
+       * Takes this observer's hooks and data out of tmux, within one limit for all
+       * of it: a tmux that doesn't answer must not hold up a stop once per call.
+       * The next daemon clears what then stays behind (see {@link #removeOwnedHooks}).
+       */
+      #retire() {
+        return this.#serializeTmux(async () => {
+          const limit = AbortSignal.timeout(RETIRE_LIMIT_MS);
+          await this.#removeOwnedHooks(limit);
+          await this.#deleteRetention(limit);
         });
       }
       /** Install the hook once. Public for hermetic lifecycle tests. */
@@ -34477,11 +34560,11 @@ var init_tmux_external_interaction_observer = __esm({
         } catch {
         }
       }
-      async #deleteRetention() {
+      async #deleteRetention(signal) {
         const option = tmuxInteractionOption(this.#bufferName);
-        await this.#deleteOption(option);
-        await this.#deleteOption(`${option}-drain`);
-        await this.#deleteBuffer(this.#bufferName);
+        await this.#deleteOption(option, signal);
+        await this.#deleteOption(`${option}-drain`, signal);
+        await this.#deleteBuffer(this.#bufferName, signal);
       }
       async #deleteOwnedBuffers(signal, live) {
         if (live === null) return;
@@ -37751,8 +37834,8 @@ var init_unviewed_panes = __esm({
       #batch = null;
       #pause;
       #schedule;
-      constructor(pause3, schedule = unrefTimer) {
-        this.#pause = pause3;
+      constructor(pause4, schedule = unrefTimer) {
+        this.#pause = pause4;
         this.#schedule = schedule;
       }
       /** The pane has no viewer from now on; an earlier wait starts again. */
@@ -39583,8 +39666,8 @@ var init_session_channel = __esm({
         const feedEpoch = sub.feed.reseedEpoch();
         const current = () => !this.disposed && !sub.closed && !sub.frozen && sub.pane === pane && this.panesByRuntime.get(runtimeId) === pane && pane.incarnation === incarnation && pane.windowRuntimeId === windowRuntimeId && !this.recoveries.has(runtimeId) && !this.outputHeld(pane) && sub.feed.currentState() === "live" && sub.feed.reseedEpoch() === feedEpoch;
         const native2 = sub.nativeBootstrap && !this.nativeBootstrapUnavailable;
-        const ask2 = native2 ? "commandListBoundedInline" : "commandListTextInline";
-        if (!this.io[ask2] || !current()) return false;
+        const ask3 = native2 ? "commandListBoundedInline" : "commandListTextInline";
+        if (!this.io[ask3] || !current()) return false;
         const limit = this.opts.historyLines;
         const rows = Math.max(
           0,
@@ -40879,20 +40962,20 @@ var init_session_channel = __esm({
           return;
         }
         if (name === "layout-change") {
-          const change = parseLayoutChange(rest);
-          if (!change) {
+          const change2 = parseLayoutChange(rest);
+          if (!change2) {
             this.windowIdentityOrdinal += 1;
             return;
           }
-          const parsed = parseLayout(change.visible);
+          const parsed = parseLayout(change2.visible);
           if (!parsed) {
             this.windowIdentityOrdinal += 1;
             this.scheduleSync();
             return;
           }
-          this.layoutNotificationOrdinals.set(change.windowId, this.windowAuthorityOrdinal);
+          this.layoutNotificationOrdinals.set(change2.windowId, this.windowAuthorityOrdinal);
           for (const pane of this.panesByRuntime.values()) {
-            if (pane.windowRuntimeId !== change.windowId) continue;
+            if (pane.windowRuntimeId !== change2.windowId) continue;
             const recovery2 = this.recoveries.get(pane.runtimeId);
             if (recovery2?.lease && !recovery2.lease.retired) {
               if (recovery2.lease.attemptCharged) {
@@ -40905,14 +40988,14 @@ var init_session_channel = __esm({
           }
           const pendingLayout = {
             ...parsed,
-            zoomed: change.zoomed,
-            unzoomed: parseLayout(change.layout) ?? void 0,
-            rawLayout: change.layout
+            zoomed: change2.zoomed,
+            unzoomed: parseLayout(change2.layout) ?? void 0,
+            rawLayout: change2.layout
           };
-          const previousLayout = this.pendingLayoutOutput.get(change.windowId)?.layout ?? this.layoutByWindow.get(change.windowId);
+          const previousLayout = this.pendingLayoutOutput.get(change2.windowId)?.layout ?? this.layoutByWindow.get(change2.windowId);
           if (!pendingLayout.unzoomed || !previousLayout || !layoutIdentitiesEqual(previousLayout, pendingLayout))
             this.windowIdentityOrdinal += 1;
-          const membership = change.zoomed ? parseLayout(change.layout) : parsed;
+          const membership = change2.zoomed ? parseLayout(change2.layout) : parsed;
           if (!membership) {
             this.scheduleSync();
             return;
@@ -40920,25 +41003,25 @@ var init_session_channel = __esm({
           const leafIds = new Set(membership.leaves.map((leaf) => leaf.id));
           const floatingIds2 = new Set((membership.floating ?? []).map((leaf) => leaf.id));
           const knownPaneVanished = [...this.panesByRuntime.values()].some(
-            (pane) => pane.windowRuntimeId === change.windowId && !leafIds.has(pane.runtimeId) && !floatingIds2.has(pane.runtimeId)
+            (pane) => pane.windowRuntimeId === change2.windowId && !leafIds.has(pane.runtimeId) && !floatingIds2.has(pane.runtimeId)
           );
           if ([...leafIds, ...floatingIds2].some((id2) => !this.panesByRuntime.has(id2)) || knownPaneVanished) {
             this.scheduleSync();
           }
-          const held = this.pendingLayoutOutput.get(change.windowId);
+          const held = this.pendingLayoutOutput.get(change2.windowId);
           if (held) held.layout = pendingLayout;
           else
-            this.pendingLayoutOutput.set(change.windowId, {
+            this.pendingLayoutOutput.set(change2.windowId, {
               layout: pendingLayout,
               panes: /* @__PURE__ */ new Map()
             });
           this.io.commandInline(
-            `display-message -p -t ${change.windowId} "#{pane-border-status}"`,
+            `display-message -p -t ${change2.windowId} "#{pane-border-status}"`,
             (reply) => {
-              if (this.disposed || this.pendingLayoutOutput.get(change.windowId)?.layout !== pendingLayout)
+              if (this.disposed || this.pendingLayoutOutput.get(change2.windowId)?.layout !== pendingLayout)
                 return;
               const border = tiledPaneBorderStatus(reply.lines[0]);
-              const window2 = this.windowsByRuntime.get(change.windowId);
+              const window2 = this.windowsByRuntime.get(change2.windowId);
               if (!reply.ok || !window2 || border === null) {
                 this.scheduleSync();
                 return;
@@ -40946,25 +41029,25 @@ var init_session_channel = __esm({
               if (window2.paneBorderStatus !== border) {
                 this.io.send("refresh-client -B 'tmux-ide-pane-borders:@*:#{pane-border-status}'");
               }
-              this.windowsByRuntime.set(change.windowId, { ...window2, paneBorderStatus: border });
-              this.layoutByWindow.set(change.windowId, pendingLayout);
-              this.releasePendingLayout(change.windowId);
+              this.windowsByRuntime.set(change2.windowId, { ...window2, paneBorderStatus: border });
+              this.layoutByWindow.set(change2.windowId, pendingLayout);
+              this.releasePendingLayout(change2.windowId);
               this.emitLayoutAuthority();
             }
           );
           return;
         }
         if (name === "window-pane-changed") {
-          const change = parseWindowPaneChanged(rest);
-          if (!change) return;
-          this.activePaneByWindow.set(change.windowId, change.paneId);
+          const change2 = parseWindowPaneChanged(rest);
+          if (!change2) return;
+          this.activePaneByWindow.set(change2.windowId, change2.paneId);
           for (const pane of this.panesByRuntime.values()) {
-            if (pane.windowRuntimeId === change.windowId)
-              pane.active = pane.runtimeId === change.paneId;
+            if (pane.windowRuntimeId === change2.windowId)
+              pane.active = pane.runtimeId === change2.paneId;
           }
-          this.emitLayout(change.windowId);
+          this.emitLayout(change2.windowId);
           this.emitLayoutAuthority();
-          if (this.windowsByRuntime.has(change.windowId) && !this.panesByRuntime.has(change.paneId))
+          if (this.windowsByRuntime.has(change2.windowId) && !this.panesByRuntime.has(change2.paneId))
             this.scheduleSync();
           return;
         }
@@ -40973,13 +41056,13 @@ var init_session_channel = __esm({
             this.scheduleSync();
             return;
           }
-          const change = parseSessionWindowChanged(rest);
-          if (!change) return;
+          const change2 = parseSessionWindowChanged(rest);
+          if (!change2) return;
           const previous = this.currentWindow;
-          this.currentWindow = change.windowId;
-          if (previous === change.windowId) return;
+          this.currentWindow = change2.windowId;
+          if (previous === change2.windowId) return;
           if (previous) this.emitLayout(previous);
-          this.emitLayout(change.windowId);
+          this.emitLayout(change2.windowId);
           this.emitLayoutAuthority();
           return;
         }
@@ -49179,11 +49262,17 @@ async function stopProjectStarts() {
   await Promise.all([...starting.values()].map((start2) => end(start2, "the daemon stopped")));
 }
 async function stopProjectStart(sessionName) {
-  await Promise.allSettled(lookups);
+  while (lookups.size > 0) await Promise.allSettled(lookups);
   const start2 = starting.get(sessionName);
   if (!start2) return false;
   await end(start2, "the project was stopped");
   return !await start2.done;
+}
+function beforeProjectStart(lookup2) {
+  const ended = () => void lookups.delete(lookup2);
+  lookups.add(lookup2);
+  lookup2.then(ended, ended);
+  return lookup2;
 }
 async function end(start2, reason3) {
   start2.stopped ??= reason3;
@@ -51183,10 +51272,10 @@ var init_mirror_service = __esm({
        * asks tmux even inside a hold after failed recoveries. A session without a
        * channel has no hold to lift.
        */
-      liftRecoveryHolds(session, semanticPaneIds2) {
+      liftRecoveryHolds(session, semanticPaneIds) {
         const entry = this.channels.get(session);
         if (!entry || entry.retired) return;
-        for (const semanticPaneId3 of semanticPaneIds2) entry.channel.liftRecoveryHold(semanticPaneId3);
+        for (const semanticPaneId3 of semanticPaneIds) entry.channel.liftRecoveryHold(semanticPaneId3);
       }
       async subscribe(request3) {
         const entry = await this.acquire(request3.session);
@@ -51632,7 +51721,13 @@ var init_mirror_service = __esm({
                   execFile13(
                     executable,
                     ["-N", "-u", "-S", socket, ...args],
-                    { timeout: 5e3, maxBuffer: 65536, encoding: "utf8", env: environment },
+                    {
+                      timeout: 5e3,
+                      killSignal: "SIGKILL",
+                      maxBuffer: 65536,
+                      encoding: "utf8",
+                      env: environment
+                    },
                     (error, stdout) => {
                       const status2 = !error ? 0 : typeof error.code === "number" && !error.killed ? error.code : null;
                       resolve48({ status: status2, stdout });
@@ -51985,7 +52080,7 @@ function semanticMutationResourceChanges(raw) {
     changes.push({ ...base2, workspaceName: null, resource: "fleet-catalog" });
     changes.push({ ...base2, workspaceName: null, resource: "workspace-catalog" });
   }
-  return Object.freeze(changes.map((change) => Object.freeze(change)));
+  return Object.freeze(changes.map((change2) => Object.freeze(change2)));
 }
 var init_semantic_mutation_resource_changes = __esm({
   "packages/daemon/src/terminal/session-runtime/semantic-mutation-resource-changes.ts"() {
@@ -52636,9 +52731,9 @@ var init_semantic_mutation_executor = __esm({
           origin,
           interactionContext
         );
-        for (const change of semanticMutationResourceChanges(result2)) {
+        for (const change2 of semanticMutationResourceChanges(result2)) {
           try {
-            this.#options.publishResourceChange?.(change);
+            this.#options.publishResourceChange?.(change2);
           } catch {
           }
         }
@@ -55230,12 +55325,12 @@ function applyTerminalReplicaPatchProfiled(current, patch, profile, instrumentat
   const seen = /* @__PURE__ */ new Set();
   const preparedRows = [];
   const prepareStarted = readProfileClock(instrumentation);
-  for (const change of patch.rows) {
-    if (change.index >= rows || terminalReplicaRowWidth(change.row) !== cols || seen.has(change.index)) {
+  for (const change2 of patch.rows) {
+    if (change2.index >= rows || terminalReplicaRowWidth(change2.row) !== cols || seen.has(change2.index)) {
       throw new TypeError("Malformed terminal replica row patch");
     }
-    seen.add(change.index);
-    preparedRows.push({ index: change.index, row: validateAndFreezeRow(change.row, profile) });
+    seen.add(change2.index);
+    preparedRows.push({ index: change2.index, row: validateAndFreezeRow(change2.row, profile) });
   }
   addProfileDuration(profile, "rowValidationFreeze", prepareStarted, instrumentation);
   if (profile) profile.counts.patchedRows += preparedRows.length;
@@ -55275,12 +55370,12 @@ function applyTerminalReplicaPatchProfiled(current, patch, profile, instrumentat
   if (preparedRows.length > 0) {
     const next = [...grid];
     let changed = false;
-    for (const change of preparedRows) {
+    for (const change2 of preparedRows) {
       const equalityStarted = readProfileClock(instrumentation);
-      const equal = terminalReplicaRowsEqualProfiled(next[change.index], change.row, profile);
+      const equal = terminalReplicaRowsEqualProfiled(next[change2.index], change2.row, profile);
       addProfileDuration(profile, "rowEquality", equalityStarted, instrumentation);
       if (!equal) {
-        next[change.index] = change.row;
+        next[change2.index] = change2.row;
         changed = true;
       }
     }
@@ -56742,8 +56837,8 @@ async function writeTerminalProjectionRowCooperatively(writer, row, cols, option
         runs2.push(encoded);
         prior = encoded;
       }
-      const pause3 = checkpoint(cell.grapheme.length);
-      if (pause3) await pause3;
+      const pause4 = checkpoint(cell.grapheme.length);
+      if (pause4) await pause4;
     }
   }
   writer.array(2);
@@ -56751,8 +56846,8 @@ async function writeTerminalProjectionRowCooperatively(writer, row, cols, option
   writer.array(runs2.length);
   for (const run2 of runs2) {
     writer.value(run2);
-    const pause3 = checkpoint(run2[1].length);
-    if (pause3) await pause3;
+    const pause4 = checkpoint(run2[1].length);
+    if (pause4) await pause4;
   }
   if (owned) validatedOwnedEncodingRows.add(row);
 }
@@ -57022,21 +57117,21 @@ var init_app_window_identity = __esm({
 });
 
 // packages/core/src/saved-machines.ts
-function changeSavedMachines(value2, change) {
+function changeSavedMachines(value2, change2) {
   const registry = SavedMachineRegistryKeepSchema.parse(value2);
-  if (change.type === "add") {
+  if (change2.type === "add") {
     return SavedMachineRegistryKeepSchema.parse({
       ...registry,
-      machines: [...registry.machines, change.machine]
+      machines: [...registry.machines, change2.machine]
     });
   }
-  const id2 = SavedMachineIdSchema.parse(change.id);
+  const id2 = SavedMachineIdSchema.parse(change2.id);
   if (!registry.machines.some((machine) => machine.id === id2))
     throw new Error("Saved machine not found");
   return SavedMachineRegistryKeepSchema.parse({
     ...registry,
-    machines: change.type === "remove" ? registry.machines.filter((machine) => machine.id !== id2) : registry.machines.map(
-      (machine) => machine.id === id2 ? { ...machine, ...change.patch, id: id2 } : machine
+    machines: change2.type === "remove" ? registry.machines.filter((machine) => machine.id !== id2) : registry.machines.map(
+      (machine) => machine.id === id2 ? { ...machine, ...change2.patch, id: id2 } : machine
     )
   });
 }
@@ -57098,33 +57193,33 @@ var init_fleet_client_state = __esm({
 function emptyFleetClientState() {
   return { version: 1, favorites: [], collapsed: [], recent: [], catalog: [] };
 }
-function changeFleetClientState(state, change) {
+function changeFleetClientState(state, change2) {
   const membership = (values2, key2, enabled, max) => (enabled ? [...values2.filter((value2) => value2 !== key2), key2] : values2.filter((value2) => value2 !== key2)).slice(-max);
-  switch (change.type) {
+  switch (change2.type) {
     case "cache": {
-      const previous = state.catalog.find((route) => route.routeId === change.route.routeId);
-      if (previous && previous.seenAt > change.route.seenAt) return state;
+      const previous = state.catalog.find((route) => route.routeId === change2.route.routeId);
+      if (previous && previous.seenAt > change2.route.seenAt) return state;
       return FleetClientStateSchema.parse({
         ...state,
         catalog: [
-          ...state.catalog.filter((route) => route.routeId !== change.route.routeId),
-          change.route
+          ...state.catalog.filter((route) => route.routeId !== change2.route.routeId),
+          change2.route
         ].slice(-64)
       });
     }
     case "favorite":
-      return { ...state, favorites: membership(state.favorites, change.key, change.enabled, 128) };
+      return { ...state, favorites: membership(state.favorites, change2.key, change2.enabled, 128) };
     case "collapse":
-      return { ...state, collapsed: membership(state.collapsed, change.key, change.enabled, 64) };
+      return { ...state, collapsed: membership(state.collapsed, change2.key, change2.enabled, 64) };
     case "visit":
       return {
         ...state,
-        recent: [change.key, ...state.recent.filter((key2) => key2 !== change.key)].slice(0, 64)
+        recent: [change2.key, ...state.recent.filter((key2) => key2 !== change2.key)].slice(0, 64)
       };
     case "forget-route":
       return {
         ...state,
-        catalog: state.catalog.filter((route) => route.routeId !== change.routeId)
+        catalog: state.catalog.filter((route) => route.routeId !== change2.routeId)
       };
   }
 }
@@ -65773,9 +65868,9 @@ ${stackTraceFormattedLines.join("\n")}
        * Switch screens. tmux has one scroll region for both, and ends the wrap from
        * the history into the screen.
        */
-      _switchTmuxScreen(change) {
+      _switchTmuxScreen(change2) {
         const { scrollTop, scrollBottom } = this._activeBuffer;
-        change();
+        change2();
         this._activeBuffer.scrollTop = scrollTop;
         this._activeBuffer.scrollBottom = scrollBottom;
         const { normal } = this._bufferService.buffers;
@@ -78395,12 +78490,12 @@ var init_transport_binding = __esm({
        * it, and every execution handle is rebuilt from the amended set.
        * All-or-nothing: an invalid pane id changes nothing.
        */
-      amendPaneGrant(change) {
+      amendPaneGrant(change2) {
         this.#assertOpen();
-        const added = change.added.map(
+        const added = change2.added.map(
           (paneId) => TerminalAttachmentSemanticPaneIdSchemaZ.parse(paneId)
         );
-        const removed = change.removed.map(
+        const removed = change2.removed.map(
           (paneId) => TerminalAttachmentSemanticPaneIdSchemaZ.parse(paneId)
         );
         for (const paneId of removed) {
@@ -82003,7 +82098,9 @@ function productionProofRunner(tmuxExecutable, trustedCwd, environment, execute2
   env: options.env,
   maxBuffer: MAX_PROOF_OUTPUT_BYTES,
   stdio: ["ignore", "pipe", "pipe"],
-  timeout: options.timeoutMs
+  timeout: options.timeoutMs,
+  // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
+  killSignal: "SIGKILL"
 }), timeoutMs = DEFAULT_READINESS_TIMEOUT_MS) {
   return {
     run(command4) {
@@ -82557,7 +82654,9 @@ function defaultCommandExecutor(executable, argv, options) {
     env: options.env,
     maxBuffer: options.maxBuffer,
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: options.timeoutMs
+    timeout: options.timeoutMs,
+    // On Linux, SIGTERM doesn't end a tmux that waits for the connection (#1267).
+    killSignal: "SIGKILL"
   });
 }
 function defaultReadCommandExecutor(executable, argv, options) {
@@ -89384,7 +89483,7 @@ var init_daemon_fleet_facts_observer = __esm({
           return null;
         }
         let done;
-        let timedOut = false;
+        let timedOut2 = false;
         const cancelled = new Promise((resolve48) => {
           done = () => resolve48(null);
         });
@@ -89395,7 +89494,7 @@ var init_daemon_fleet_facts_observer = __esm({
         };
         signal.addEventListener("abort", abort, { once: true });
         const timer = setTimeout(() => {
-          timedOut = true;
+          timedOut2 = true;
           abort();
         }, this.#options.readTimeoutMs ?? 6e3);
         timer.unref?.();
@@ -89413,7 +89512,7 @@ var init_daemon_fleet_facts_observer = __esm({
         try {
           const value2 = await Promise.race([pending, cancelled]);
           if (generation !== this.#generation || signal.aborted) return null;
-          if (value2 === null) mark2(timedOut ? "deadline" : "failed");
+          if (value2 === null) mark2(timedOut2 ? "deadline" : "failed");
           return value2;
         } finally {
           clearTimeout(timer);
@@ -92630,7 +92729,13 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
   const readServer = async (args) => (await execFileAsync(
     authority2.executablePath,
     [...args, "-N", "display-message", "-p", SERVER_FORMAT],
-    { encoding: "utf8", timeout: 1e3, maxBuffer: 8192, env: { TERM: "xterm-256color" } }
+    {
+      encoding: "utf8",
+      timeout: 1e3,
+      killSignal: "SIGKILL",
+      maxBuffer: 8192,
+      env: { TERM: "xterm-256color" }
+    }
   )).stdout.trimEnd();
   let baseline = null;
   try {
@@ -92679,7 +92784,13 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
       const { stdout } = await execFileAsync(
         authority2.executablePath,
         ["-S", next.path, "display-message", "-p", "#{pid}"],
-        { encoding: "utf8", timeout: 1e3, maxBuffer: 1024, env: { TERM: "xterm-256color" } }
+        {
+          encoding: "utf8",
+          timeout: 1e3,
+          killSignal: "SIGKILL",
+          maxBuffer: 1024,
+          env: { TERM: "xterm-256color" }
+        }
       );
       revalidateUnixSocketIdentity(next);
       const nextPid = Number(stdout.trim());
@@ -93340,7 +93451,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
     throw error;
   }
   return streamSSE(c, async (stream) => {
-    let stopped = false;
+    let stopped2 = false;
     let wake = null;
     let dirty = true;
     let cursor2 = after;
@@ -93351,7 +93462,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
           assertCurrent();
           journal.read(cursor2);
         } catch {
-          stopped = true;
+          stopped2 = true;
           stream.abort();
         }
       }
@@ -93359,7 +93470,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
       wake?.();
     };
     stream.onAbort(() => {
-      stopped = true;
+      stopped2 = true;
       notify();
     });
     const unsubscribe = journal.subscribe(notify);
@@ -93394,7 +93505,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
       const initialStatus = observation2.getSnapshot();
       let statusFingerprint = JSON.stringify(initialStatus);
       await write3({ version: 1, server, type: "ready", after, observationStatus: initialStatus });
-      while (!stopped) {
+      while (!stopped2) {
         dirty = false;
         assertCurrent();
         const status2 = observation2.getSnapshot();
@@ -93422,12 +93533,12 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
         }
         await new Promise((resolve48) => {
           wake = resolve48;
-          if (dirty || stopped) resolve48();
+          if (dirty || stopped2) resolve48();
         });
         wake = null;
       }
     } catch {
-      if (!stopped) await write3({ version: 1, server, type: "retired" }).catch(() => void 0);
+      if (!stopped2) await write3({ version: 1, server, type: "retired" }).catch(() => void 0);
     } finally {
       unsubscribe();
       unsubscribeStatus();
@@ -94655,7 +94766,7 @@ function mountTmuxServerRoutes(app, options) {
       });
       const workspace = owner.workspaceRegistry.get(workspaceName);
       return streamSSE2(c, async (stream) => {
-        let stopped = false;
+        let stopped2 = false;
         let wake = null;
         let revision = 0;
         const dirty = () => {
@@ -94663,7 +94774,7 @@ function mountTmuxServerRoutes(app, options) {
           wake?.();
         };
         stream.onAbort(() => {
-          stopped = true;
+          stopped2 = true;
           wake?.();
         });
         const identity4 = await owner.sessionRuntimeRegistry.describeSessionAuthority(
@@ -94707,17 +94818,17 @@ function mountTmuxServerRoutes(app, options) {
           });
           let sent = revision;
           let nextIdentityCheck = Date.now() + 5e3;
-          while (!stopped) {
+          while (!stopped2) {
             await new Promise((resolve48) => {
               const timer = setTimeout(resolve48, 1e3);
               wake = () => {
                 clearTimeout(timer);
                 resolve48();
               };
-              if (stopped || revision !== sent) wake();
+              if (stopped2 || revision !== sent) wake();
             });
             wake = null;
-            if (stopped) break;
+            if (stopped2) break;
             if (sessionReplaced) throw new TmuxServerScopeError("stale-generation");
             options.owners.current(server);
             if (Date.now() >= nextIdentityCheck) {
@@ -94740,7 +94851,7 @@ function mountTmuxServerRoutes(app, options) {
               });
           }
         } catch {
-          if (!stopped)
+          if (!stopped2)
             await stream.writeSSE({ data: JSON.stringify({ version: 1, server, type: "retired", revision }) }).catch(() => void 0);
         } finally {
           await subscription.close();
@@ -95019,10 +95130,10 @@ var init_fleet_push = __esm({
           server = source.owners.current(scope2).nativeServerIdentity;
         } catch {
         }
-        const presence = createTmuxServerPresence({ server: () => server });
+        const presence2 = createTmuxServerPresence({ server: () => server });
         const readers = createSharedFleetFactsReaders(
-          presence.observe((_args, signal) => source.owners.current(scope2).readFleetFacts(signal)),
-          presence.absent
+          presence2.observe((_args, signal) => source.owners.current(scope2).readFleetFacts(signal)),
+          presence2.absent
         );
         let queued = false;
         const changed = () => {
@@ -95108,11 +95219,11 @@ function refuseNewer(saved) {
     throw new NewerSavedMachinesError();
 }
 function watchSavedMachines(onChange, onError, path = savedMachinesPath()) {
-  let stopped = false;
+  let stopped2 = false;
   let pending = null;
   const refresh = () => {
     pending = null;
-    if (stopped) return;
+    if (stopped2) return;
     try {
       onChange(loadSavedMachines(path));
     } catch {
@@ -95121,7 +95232,7 @@ function watchSavedMachines(onChange, onError, path = savedMachinesPath()) {
   };
   mkdirSync28(dirname41(path), { recursive: true, mode: 448 });
   const watcher = watch2(dirname41(path), (_event, file) => {
-    if (stopped || file !== null && file.toString() !== basename20(path)) return;
+    if (stopped2 || file !== null && file.toString() !== basename20(path)) return;
     if (pending) clearTimeout(pending);
     pending = setTimeout(refresh, 50);
     pending.unref();
@@ -95131,13 +95242,13 @@ function watchSavedMachines(onChange, onError, path = savedMachinesPath()) {
   pending = setTimeout(refresh, 0);
   pending.unref();
   return () => {
-    stopped = true;
+    stopped2 = true;
     if (pending) clearTimeout(pending);
     watcher.close();
   };
 }
-function updateSavedMachines(change, path = savedMachinesPath()) {
-  const registry = changeSavedMachines(readSavedMachines(path), change);
+function updateSavedMachines(change2, path = savedMachinesPath()) {
+  const registry = changeSavedMachines(readSavedMachines(path), change2);
   return persistSavedMachines(registry, path);
 }
 function persistSavedMachines(registry, path) {
@@ -95336,24 +95447,24 @@ function resourceRevisionKey(workspaceName, resource3) {
 function resourceInterestKey(interest) {
   return resourceRevisionKey(interest.workspaceName, interest.resource);
 }
-function broadcastResourceChanged(change, daemonInstanceId2) {
+function broadcastResourceChanged(change2, daemonInstanceId2) {
   useResourceEventGeneration(daemonInstanceId2);
-  const key2 = resourceRevisionKey(change.workspaceName, change.resource);
-  const revisionKey = change.resource === "terminal-runtime-inventory" ? resourceRevisionKey(null, change.resource) : key2;
+  const key2 = resourceRevisionKey(change2.workspaceName, change2.resource);
+  const revisionKey = change2.resource === "terminal-runtime-inventory" ? resourceRevisionKey(null, change2.resource) : key2;
   const previousRevision = resourceRevisions.get(revisionKey) ?? 0;
-  const revision = Math.max(previousRevision + 1, change.revision ?? 0);
+  const revision = Math.max(previousRevision + 1, change2.revision ?? 0);
   const frame = DaemonEventResourceChangedFrameSchemaZ.parse({
     type: "resource.changed",
     sequence: resourceEventSequence + 1,
-    workspaceName: change.workspaceName,
-    resource: change.resource,
+    workspaceName: change2.workspaceName,
+    resource: change2.resource,
     revision,
-    causeOperationId: change.causeOperationId ?? null
+    causeOperationId: change2.causeOperationId ?? null
   });
   resourceEventSequence = frame.sequence;
   resourceRevisions.set(revisionKey, revision);
   resourceEventJournal.push(frame);
-  const agentCaused = change.agentCaused === true && frame.resource === "fleet-catalog";
+  const agentCaused = change2.agentCaused === true && frame.resource === "fleet-catalog";
   if (agentCaused) agentCausedSequences.add(frame.sequence);
   trimResourceEventJournal();
   for (const client of allClients) client.broadcastResourceChanged(frame);
@@ -95613,9 +95724,8 @@ function setFleetFactsObserverDiagnostics(diagnostics) {
 }
 function setFleetFactsTmuxRunner(runTmux2, server) {
   stopFleetFactsObserver();
-  const presence = createTmuxServerPresence(server);
-  const readers = runTmux2 ? createSharedFleetFactsReaders(presence.observe(runTmux2), presence.absent) : null;
-  setTmuxServerRunning(runTmux2 ? presence.running : null);
+  const presence2 = createTmuxServerPresence(server);
+  const readers = runTmux2 ? createSharedFleetFactsReaders(presence2.observe(runTmux2), presence2.absent) : null;
   sessionCompositionReaderOverride = readers?.readSessions ?? null;
   agentStateReaderOverride = readers?.readAgents ?? null;
 }
@@ -95743,11 +95853,6 @@ function rawDataToText(data) {
   if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
   return Buffer.from(data).toString("utf8");
 }
-function buildSessionSnapshot(sessionName, device) {
-  const session = discoverSessions().find((s) => s.name === sessionName);
-  if (!session) return null;
-  return { project: buildProjectDetail(session, device) };
-}
 function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
   useResourceEventGeneration(daemonIdentity.instanceId);
   const ws = socket;
@@ -95777,13 +95882,37 @@ function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
     } catch {
     }
   });
+  let untilHello = [];
+  const helloSequence = resourceEventSequence;
   const send2 = (frame) => {
     if (closed || ws.readyState !== WS_OPEN4) return;
+    if (untilHello) {
+      untilHello.push(frame);
+      return;
+    }
     if (device && !decisionAllows(EVENT_FRAME_ACCESS[frame.type], device.rights)) return;
     try {
       writer.send(JSON.stringify(frame));
     } catch {
     }
+  };
+  const sendHello = (sessions) => {
+    const waiting = untilHello ?? [];
+    untilHello = null;
+    send2({ type: "hello", daemon: daemonIdentity, sessions, eventSequence: helloSequence });
+    for (const frame of waiting) send2(frame);
+  };
+  const askSessions = async () => {
+    const sessions = await options.readSessions().catch(() => null);
+    return sessions && shownSessions(sessions);
+  };
+  const sessionsOnceKnown = async (asked = askSessions()) => {
+    for (let sessions = await asked; !closed; sessions = await askSessions()) {
+      if (sessions) return sessions;
+      await pause(SESSIONS_RETRY_MS);
+      if (closed) break;
+    }
+    return null;
   };
   const broadcastSessionsChanged = () => {
     if (!legacyDeliveryEnabled) return;
@@ -95882,14 +96011,13 @@ function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
   const subscribe = (sessionName, sendInitialSnapshot) => {
     if (subscriptions.has(sessionName)) return;
     subscriptions.add(sessionName);
-    if (sendInitialSnapshot && legacyDeliveryEnabled) {
-      const session = discoverSessions().find((s) => s.name === sessionName);
-      if (!session) return;
-      const data = buildSessionSnapshot(sessionName, device);
-      if (data) {
-        send2({ type: "snapshot", sessionName, data });
-      }
-    }
+    if (!sendInitialSnapshot || !legacyDeliveryEnabled || !options.readSessions) return;
+    void sessionsOnceKnown().then((sessions) => {
+      const session = sessions?.find(({ name }) => name === sessionName);
+      if (!session || !legacyDeliveryEnabled || !subscriptions.has(sessionName)) return;
+      const data = { project: buildProjectDetail(session, device) };
+      send2({ type: "snapshot", sessionName, data });
+    });
   };
   const unsubscribe = (sessionName) => {
     subscriptions.delete(sessionName);
@@ -96073,21 +96201,13 @@ function handleWsEventsConnection(socket, daemonIdentity, options = {}) {
   });
   ws.on("close", cleanup);
   ws.on("error", cleanup);
-  try {
-    const sessions = options.mode === "semantic" ? [] : discoverSessions();
-    send2({
-      type: "hello",
-      daemon: daemonIdentity,
-      sessions: options.mode === "semantic" ? [] : buildOverviews(sessions, device),
-      eventSequence: resourceEventSequence
-    });
-  } catch {
-    send2({
-      type: "hello",
-      daemon: daemonIdentity,
-      sessions: [],
-      eventSequence: resourceEventSequence
-    });
+  if (options.mode === "semantic" || !options.readSessions) sendHello([]);
+  else void helloWithSessions();
+  async function helloWithSessions() {
+    const asked = askSessions();
+    const inTime = await Promise.race([asked, pause(SESSIONS_IN_HELLO_LIMIT_MS).then(() => null)]);
+    sendHello(inTime ? buildOverviews(inTime, device) : []);
+    if (!inTime && await sessionsOnceKnown(asked)) broadcastSessionsChanged();
   }
   if (push.has("machines")) startMachinesPush();
   function startMachinesPush() {
@@ -96150,7 +96270,7 @@ async function shutdownWsEventObservation() {
   workspaceResourceObserver = null;
   await observer?.dispose();
 }
-var WS_OPEN4, KEEPALIVE_INTERVAL_MS, allClients, RESOURCE_EVENT_JOURNAL_LIMIT, resourceEventGeneration, resourceEventSequence, resourceEventJournal, resourceRevisions, agentCausedSequences, fleetPushSource, catalogPushTimer, catalogPushRunning, catalogPushAgain, catalogPushCoalesceMs, agentPushes, serverFleetObservers, savedMachinesOverride, projectRegistryListener, workspaceRegistryListenerReleases, fleetFactsObserver, fleetFactsDiagnostics, fleetFactsReaderOverride, sessionCompositionReaderOverride, agentStateReaderOverride, sessionsObserverRefs, projectRegistryObserverRefs, agentStatusObserverRefs, fleetObserverRefs, workspaceResourceObserver, resourceObservationOverride;
+var WS_OPEN4, KEEPALIVE_INTERVAL_MS, allClients, RESOURCE_EVENT_JOURNAL_LIMIT, resourceEventGeneration, resourceEventSequence, resourceEventJournal, resourceRevisions, agentCausedSequences, fleetPushSource, catalogPushTimer, catalogPushRunning, catalogPushAgain, catalogPushCoalesceMs, agentPushes, serverFleetObservers, savedMachinesOverride, projectRegistryListener, workspaceRegistryListenerReleases, fleetFactsObserver, fleetFactsDiagnostics, fleetFactsReaderOverride, sessionCompositionReaderOverride, agentStateReaderOverride, sessionsObserverRefs, projectRegistryObserverRefs, agentStatusObserverRefs, fleetObserverRefs, workspaceResourceObserver, resourceObservationOverride, SESSIONS_IN_HELLO_LIMIT_MS, SESSIONS_RETRY_MS, pause;
 var init_ws_events = __esm({
   "packages/daemon/src/command-center/ws-events.ts"() {
     "use strict";
@@ -96216,6 +96336,11 @@ var init_ws_events = __esm({
     fleetObserverRefs = 0;
     workspaceResourceObserver = null;
     resourceObservationOverride = null;
+    SESSIONS_IN_HELLO_LIMIT_MS = 500;
+    SESSIONS_RETRY_MS = 1e3;
+    pause = (ms) => new Promise((resolve48) => {
+      setTimeout(resolve48, ms).unref?.();
+    });
   }
 });
 
@@ -100739,8 +100864,8 @@ var init_chat_transcript = __esm({
       announce() {
         this.commit({ seq: this.lastSeq + 1, type: "chat.state", status: this.current });
       }
-      setStatus(change) {
-        const next = { ...this.current, ...change };
+      setStatus(change2) {
+        const next = { ...this.current, ...change2 };
         if (JSON.stringify(next) === JSON.stringify(this.current)) return;
         this.current = next;
         this.commit({ seq: this.lastSeq + 1, type: "chat.state", status: next });
@@ -100757,12 +100882,12 @@ var init_chat_transcript = __esm({
         this.commit({ seq: item.seq, type: "item.upsert", item });
         return item;
       }
-      update(id2, type, change) {
+      update(id2, type, change2) {
         const item = this.find(id2, type);
         if (item === null) return;
         const next = {
           ...item,
-          ...change,
+          ...change2,
           revision: item.revision + 1,
           seq: this.lastSeq + 1
         };
@@ -103988,10 +104113,10 @@ async function psStoppedChildAsync(pid) {
         grew = true;
       }
   }
-  const stopped = rows.find(
+  const stopped2 = rows.find(
     ([, child = "", , stat3 = ""]) => child !== pid && below.has(child) && stat3.startsWith("T")
   );
-  return stopped ? basename22((stopped[4] ?? "").trim()) || "a program" : null;
+  return stopped2 ? basename22((stopped2[4] ?? "").trim()) || "a program" : null;
 }
 function psCommandLine(pid) {
   try {
@@ -104529,9 +104654,9 @@ var init_chat_runtime = __esm({
         }
         const group = this.options.foregroundGroup ? this.options.foregroundGroup(shellPid) : await psForegroundGroupAsync(shellPid);
         if (group === null || group !== shellPid) return busy;
-        const stopped = this.options.stoppedChild ? this.options.stoppedChild(panePid) : await psStoppedChildAsync(panePid);
-        if (stopped === void 0) return "a program";
-        return stopped;
+        const stopped2 = this.options.stoppedChild ? this.options.stoppedChild(panePid) : await psStoppedChildAsync(panePid);
+        if (stopped2 === void 0) return "a program";
+        return stopped2;
       }
       /**
        * The one pane in `sessionName` stamped `semanticPaneId`. The session is
@@ -104989,9 +105114,9 @@ async function runPluginExec(raw, deps2) {
     });
     const stdout = new Capture();
     const stderr = new Capture();
-    let timedOut = false;
+    let timedOut2 = false;
     const timer = setTimeout(() => {
-      timedOut = true;
+      timedOut2 = true;
       killGroup(child);
     }, prepared.timeoutMs);
     child.stdout?.on("data", (chunk) => stdout.add(chunk));
@@ -105012,7 +105137,7 @@ async function runPluginExec(raw, deps2) {
         signal,
         stdout: redactText(stdout.text(), secrets2),
         stderr: redactText(stderr.text(), secrets2),
-        timed_out: timedOut,
+        timed_out: timedOut2,
         truncated: stdout.truncated || stderr.truncated
       });
     });
@@ -107278,14 +107403,14 @@ function mountSavedMachineRoute(app, options) {
     if (!parsed.success) return c.json({ error: "Invalid machine mutation" }, 400);
     if (parsed.data.expectedInstanceId !== options.daemon.instanceId)
       return c.json({ error: "Daemon generation changed" }, 409);
-    const change = parsed.data.change;
-    const { id: id2, operation } = change;
+    const change2 = parsed.data.change;
+    const { id: id2, operation } = change2;
     try {
       const registry = (options.update ?? updateSavedMachines)(
         operation === "remove" ? { type: "remove", id: id2 } : {
           type: "update",
           id: id2,
-          patch: change.operation === "edit" ? change.patch : { enabled: operation === "enable" }
+          patch: change2.operation === "edit" ? change2.patch : { enabled: operation === "enable" }
         }
       );
       return c.json({ daemon: options.daemon, registry });
@@ -107511,10 +107636,10 @@ function loadFleetClientState(path = fleetClientStatePath()) {
     closeSync15(fd);
   }
 }
-function updateFleetClientState(change, path = fleetClientStatePath()) {
+function updateFleetClientState(change2, path = fleetClientStatePath()) {
   const state = changeFleetClientState(
     loadFleetClientState(path),
-    FleetClientStateChangeSchema.parse(change)
+    FleetClientStateChangeSchema.parse(change2)
   );
   const contents = JSON.stringify(state);
   if (Buffer.byteLength(contents) > MAX_BYTES3)
@@ -107753,7 +107878,7 @@ function configFolder(dir) {
     return join66(realpathSync29.native(dir), ".tmux-ide");
   }
 }
-async function withWorkspaceConfigLock(dir, change) {
+async function withWorkspaceConfigLock(dir, change2) {
   const locks = runtimeOwnedPath(join66(resolveRuntimeNamespace().registryDir, "config-locks"));
   mkdirSync35(locks, { recursive: true, mode: 448 });
   const name = createHash34("sha256").update(configFolder(dir)).digest("hex");
@@ -107765,7 +107890,7 @@ async function withWorkspaceConfigLock(dir, change) {
     );
   });
   try {
-    return change();
+    return change2();
   } finally {
     release();
   }
@@ -108416,9 +108541,9 @@ async function config(targetDir, { json: json3, action, args } = {}) {
     );
   }
   const configDir = configContext.configWriteRoot;
-  const change = CHANGES[action ?? ""];
-  if (!change) return dumpConfig(configDir, { json: json3 });
-  await withWorkspaceConfigLock(configDir, () => change(configDir, args ?? [], { json: json3 }));
+  const change2 = CHANGES[action ?? ""];
+  if (!change2) return dumpConfig(configDir, { json: json3 });
+  await withWorkspaceConfigLock(configDir, () => change2(configDir, args ?? [], { json: json3 }));
   await reportConfigChanged(configContext.sessionName);
 }
 function dumpConfig(dir, { json: json3 }) {
@@ -109783,9 +109908,9 @@ function createActionDispatcher(deps2 = {}) {
       }
     }
     if (deps2.daemonInstanceId) {
-      for (const change of resourceChangesForAction(actionName, outputParsed.data)) {
+      for (const change2 of resourceChangesForAction(actionName, outputParsed.data)) {
         try {
-          broadcastResource(change, deps2.daemonInstanceId);
+          broadcastResource(change2, deps2.daemonInstanceId);
         } catch (err) {
           console.error("[actions] resource invalidation broadcast failed:", err);
         }
@@ -113977,10 +114102,11 @@ function sandboxResolveDir(rawDir) {
   return { canonical };
 }
 function createApp(options = {}) {
-  const lookupSession = (name) => {
-    const sessions = readSessions();
+  const readSessions2 = options.readSessions ?? readSessions;
+  const lookupSession = async (name) => {
+    const sessions = await readSessions2();
     if (sessions === null) return "unavailable";
-    return sessions.find((session) => session.name === name) ?? "not-found";
+    return shownSessions(sessions).find((session) => session.name === name) ?? "not-found";
   };
   const sessionMissing = (c, missing) => missing === "unavailable" ? c.json({ error: "Tmux session discovery is unavailable", code: "tmux-unavailable" }, 503) : c.json({ error: "Session not found" }, 404);
   const authConfig = options.authConfig ?? { method: "none", token_expiry: 86400 };
@@ -114265,14 +114391,14 @@ function createApp(options = {}) {
       ...daemonIdentity.environmentId !== void 0 ? { environmentId: daemonIdentity.environmentId } : {}
     });
   });
-  app.get("/api/sessions", (c) => {
-    const sessions = readSessions();
+  app.get("/api/sessions", async (c) => {
+    const sessions = await readSessions2();
     if (sessions === null)
       return c.json(
         { error: "Tmux session discovery is unavailable", code: "tmux-unavailable" },
         503
       );
-    const overviews = buildOverviews(sessions, deviceOf(c));
+    const overviews = buildOverviews(shownSessions(sessions), deviceOf(c));
     return c.json({ sessions: overviews });
   });
   app.get("/api/workspaces", (c) => {
@@ -114385,9 +114511,9 @@ function createApp(options = {}) {
       throw err;
     }
   });
-  app.get("/api/project/:name", (c) => {
+  app.get("/api/project/:name", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     const detail = buildProjectDetail(session, deviceOf(c));
     return c.json({ ...detail });
@@ -114496,7 +114622,7 @@ function createApp(options = {}) {
     const backend2 = options.applicationShellInventoryBackend;
     if (!backend2) {
       if (requestedVersion === String(APPLICATION_SHELL_RESOURCE_V1_VERSION)) {
-        const standaloneSession = lookupSession(name);
+        const standaloneSession = await lookupSession(name);
         if (typeof standaloneSession === "string") return sessionMissing(c, standaloneSession);
         markV1Compatibility();
         return c.json({
@@ -114560,21 +114686,13 @@ function createApp(options = {}) {
     registry: options.workspaceRegistry ?? getDefaultWorkspaceRegistry(),
     attachmentRuntime: options.startupReadinessAttachmentBackend ?? null
   });
-  app.get("/api/project/:name/panes", (c) => {
+  app.get("/api/project/:name/panes", async (c) => {
     const name = c.req.param("name");
-    let panes;
-    try {
-      panes = listSessionPanes(name);
-    } catch {
-      const session = lookupSession(name);
-      return sessionMissing(c, typeof session === "string" ? session : "not-found");
-    }
-    if (panes.length === 0) {
-      const session = lookupSession(name);
-      if (typeof session === "string") return sessionMissing(c, session);
-    }
+    const sessions = await readSessions2();
+    const session = sessions?.find((candidate) => candidate.name === name);
+    if (!session) return sessionMissing(c, sessions ? "not-found" : "unavailable");
     return c.json({
-      panes: panes.map((p) => ({
+      panes: session.panes.map((p) => ({
         id: p.id,
         index: p.index,
         title: p.title,
@@ -114588,15 +114706,15 @@ function createApp(options = {}) {
       }))
     });
   });
-  app.get("/api/project/:name/events", (c) => {
+  app.get("/api/project/:name/events", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     return c.json({ events: [] });
   });
-  app.get("/api/project/:name/stream", (c) => {
+  app.get("/api/project/:name/stream", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     const device = deviceOf(c);
     return streamSSE3(c, async (stream) => {
@@ -114624,7 +114742,7 @@ function createApp(options = {}) {
         writeChanges(session);
         while (!closed) {
           await stream.sleep(250);
-          const current = lookupSession(name);
+          const current = await lookupSession(name);
           if (current === "not-found") break;
           if (current !== "unavailable") writeChanges(current);
           const now = Date.now();
@@ -114641,7 +114759,7 @@ function createApp(options = {}) {
   });
   app.post("/api/project/:name/inject", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     let body;
     try {
@@ -114677,7 +114795,7 @@ function createApp(options = {}) {
   });
   app.post("/api/project/:name/send", zValidator("json", sendCommandSchema), async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     const { target: target2, message: message2, noEnter } = c.req.valid("json");
     const panes = listSessionPanes(name);
@@ -114714,7 +114832,7 @@ function createApp(options = {}) {
   });
   app.get("/api/project/:name/config", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     try {
       const resolved2 = await resolveConfig(session.dir);
@@ -114737,7 +114855,7 @@ function createApp(options = {}) {
   });
   app.post("/api/project/:name/config", async (c) => {
     const name = c.req.param("name");
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     let body;
     try {
@@ -114773,11 +114891,17 @@ function createApp(options = {}) {
     return c.json({ ok: true });
   });
   const startStatus = (error) => error instanceof IdeError && error.code === "PROJECT_STARTING" ? 409 : 500;
+  const sessionToStart = async (c, name) => {
+    const refusal3 = () => projectIsStarting(name) ? c.json({ error: alreadyStarting(name) }, 409) : null;
+    const before = refusal3();
+    if (before) return before;
+    const session = await beforeProjectStart(lookupSession(name));
+    return refusal3() ?? (typeof session === "string" ? sessionMissing(c, session) : session);
+  };
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
-    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
-    const session = lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
+    const session = await sessionToStart(c, name);
+    if (session instanceof Response) return session;
     try {
       await runProjectCommand(session.dir, "restart");
       return c.json({ ok: true, session: name, status: "restarted" });
@@ -114788,9 +114912,8 @@ function createApp(options = {}) {
   });
   app.post("/api/project/:name/launch", async (c) => {
     const name = c.req.param("name");
-    if (projectIsStarting(name)) return c.json({ error: alreadyStarting(name) }, 409);
-    const session = lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
+    const session = await sessionToStart(c, name);
+    if (session instanceof Response) return session;
     const state = getSessionState(name);
     if (state.running) {
       return c.json({ ok: true, session: name, status: "already_running" });
@@ -114808,7 +114931,7 @@ function createApp(options = {}) {
     const prevented = await stopProjectStart(name);
     if (prevented && !getSessionState(name).running)
       return c.json({ ok: true, session: name, status: "stopped" });
-    const session = lookupSession(name);
+    const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     const state = getSessionState(name);
     if (!state.running) {
@@ -114825,10 +114948,10 @@ function createApp(options = {}) {
     const device = deviceOf(c);
     return streamSSE3(c, async (stream) => {
       let prevOverviews = [];
-      const poll = () => {
-        const sessions = readSessions();
+      const poll = async () => {
+        const sessions = await readSessions2();
         if (sessions === null) return;
-        const overviews = buildOverviews(sessions, device);
+        const overviews = buildOverviews(shownSessions(sessions), device);
         const prevNames = new Set(prevOverviews.map((s) => s.name));
         const currNames = new Set(overviews.map((s) => s.name));
         for (const overview of overviews) {
@@ -114846,10 +114969,10 @@ function createApp(options = {}) {
         }
         prevOverviews = overviews;
       };
-      poll();
-      while (true) {
+      await poll();
+      while (!stream.aborted) {
         await stream.sleep(2e3);
-        poll();
+        await poll();
       }
     });
   });
@@ -115415,7 +115538,8 @@ function attachWebSockets(server, opts) {
           mode,
           ownerAuthorized,
           ...push.length > 0 ? { push } : {},
-          ...device && { device }
+          ...device && { device },
+          ...opts.readSessions && { readSessions: opts.readSessions }
         });
       });
     }
@@ -115687,6 +115811,7 @@ async function startHttpServer({
   peekTerminalAttachmentRuntime,
   paneStreamRuntime,
   catalogLiveSessions,
+  readSessions: readSessions2,
   catalogFleet,
   fleetPreviewCapture,
   sessionRuntimeRegistry,
@@ -115754,6 +115879,7 @@ async function startHttpServer({
     applicationShellInventoryBackend: terminalInventoryRuntime,
     startupReadinessAttachmentBackend: terminalInventoryRuntime,
     catalogLiveSessions,
+    readSessions: readSessions2,
     catalogFleet,
     fleetPreviewCapture,
     pluginBackend,
@@ -115788,7 +115914,8 @@ async function startHttpServer({
       protocolVersion: DAEMON_WIRE_PROTOCOL_VERSION,
       ...daemonIdentity
     }),
-    ownerToken: localBypassToken
+    ownerToken: localBypassToken,
+    readSessions: readSessions2
   });
   const terminalAttachmentBoundary = attachTerminalAttachmentWebSocket(
     server,
@@ -115991,6 +116118,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     const fleetFactsTmuxRunner = initialNativeServerIdentity ? createServerGenerationFencedTmuxAsyncRunner(tmuxAuthority, initialNativeServerIdentity) : createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority);
     let eventsServer = { identity: initialNativeServerIdentity, runAsync: fleetFactsTmuxRunner };
     const serverPresence = createTmuxServerPresence({ server: () => eventsServer.identity });
+    const sessionReads = new AbortController();
     const defaultServerOrphanWatch = createOrphanedControlClientWatch({
       selector: tmuxAuthority.socketSelector,
       serverId: null
@@ -116423,7 +116551,7 @@ async function startEmbeddedDaemonGeneration(opts) {
             receipt,
             (draft) => broadcastInteractionReceipt(draft, instanceId)
           ),
-          publishResourceChange: (change) => broadcastResourceChanged(change, instanceId)
+          publishResourceChange: (change2) => broadcastResourceChanged(change2, instanceId)
         },
         mirror: {
           // #764 diagnostics (draft only): the window-ownership guard.
@@ -116985,7 +117113,16 @@ async function startEmbeddedDaemonGeneration(opts) {
         defaultScope: () => defaultFleetScope && !pushServerOwners.defaultRetired && pushServerOwners.isDefaultCurrent() ? defaultFleetScope : null
       });
       const catalogLiveSessions = createSharedRead(
-        () => readLiveSessionSummariesOf((args) => catalogTmuxAsyncRunner(args), serverPresence.absent)
+        () => readLiveSessionSummariesOf(
+          (args) => catalogTmuxAsyncRunner(args, sessionReads.signal),
+          serverPresence.absent
+        )
+      );
+      const readSessions2 = createSharedRead(
+        () => readSessionsOf(
+          (args) => eventsServer.runAsync(args, sessionReads.signal),
+          serverPresence.absent
+        )
       );
       startedServer = await startHttpServer({
         serverOwners,
@@ -117019,6 +117156,7 @@ async function startEmbeddedDaemonGeneration(opts) {
         peekTerminalAttachmentRuntime,
         paneStreamRuntime,
         catalogLiveSessions,
+        readSessions: readSessions2,
         catalogFleet: async () => {
           const endpoint = (sessionName2, pane) => pane.semanticPaneId ? interactionEvidence?.captureInventoryEndpoint(
             sessionName2,
@@ -117109,6 +117247,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       );
     };
     const abortStartedServer = async () => {
+      sessionReads.abort();
       await pluginSupervisor?.stop().catch(() => {
       });
       await serverOwners?.dispose();
@@ -117207,7 +117346,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     void pluginSupervisor?.start().catch((error) => {
       console.warn(`[daemon] plugins failed to start: ${error.message}`);
     });
-    let stopped = false;
+    let stopped2 = false;
     let stopping = null;
     const releaseCanonicalPublication = () => {
       try {
@@ -117348,7 +117487,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       abandon: () => releaseCanonicalPublication(),
       stop: async ({ gracefulMs = DEFAULT_GRACEFUL_MS, restarting = false } = {}) => {
         if (stopping) return stopping;
-        if (stopped) return;
+        if (stopped2) return;
         stopping = (async () => {
           const failures = [];
           const capture = async (stage, operation) => {
@@ -117359,8 +117498,9 @@ async function startEmbeddedDaemonGeneration(opts) {
             }
           };
           try {
-            stopped = true;
+            stopped2 = true;
             stopProgress.begin();
+            sessionReads.abort();
             await capture("project-starts", stopProjectStarts);
             await capture("plugins", () => pluginSupervisor?.stop());
             await capture("activation-backend", () => setActivationBackend(null));
@@ -117988,7 +118128,7 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
       });
     }
     let resolveStopped;
-    const stopped = new Promise((resolve48) => {
+    const stopped2 = new Promise((resolve48) => {
       resolveStopped = resolve48;
     });
     let stopFailure;
@@ -118130,7 +118270,7 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
     }, 1e3) : null;
     timer?.unref();
     try {
-      await stopped;
+      await stopped2;
     } finally {
       if (timer) clearInterval(timer);
     }
@@ -118830,6 +118970,7 @@ async function bestEffortAdopt(session) {
     adoptSession2(session);
   } catch {
   }
+  stopAfterTmuxLimit();
 }
 function runBeforeHook(command4, dir) {
   console.log(`Running: ${command4}`);
@@ -118844,11 +118985,15 @@ function runBeforeHook(command4, dir) {
 function launchRuntimeDir(context) {
   return context.configWriteRoot;
 }
-async function launch(targetDir, {
-  json: json3 = false,
-  attach: attach2 = true,
-  sessionName
-} = {}) {
+async function launch(targetDir, options = {}) {
+  const unfinished = {};
+  try {
+    await launchProject(targetDir, options, unfinished);
+  } catch (error) {
+    throw unfinishedSession(error, unfinished);
+  }
+}
+async function launchProject(targetDir, { json: json3 = false, attach: attach2 = true, sessionName }, unfinished) {
   const inputDir = resolve35(targetDir ?? ".");
   const context = await resolveProjectConfigContext(inputDir);
   const dir = launchRuntimeDir(context);
@@ -118859,7 +119004,7 @@ async function launch(targetDir, {
   const theme = config2.theme ?? {};
   const team = config2.team ?? null;
   if (config2.before) runBeforeHook(config2.before, dir);
-  if (hasSession(session)) {
+  if (sessionRuns(session)) {
     const currentHash = configHash(config2);
     const storedHash = getSessionVariable(session, "@config_hash");
     const configChanged = Boolean(storedHash && currentHash !== storedHash);
@@ -118879,7 +119024,9 @@ async function launch(targetDir, {
   }
   const cols = process.stdout.columns ?? 200;
   const lines2 = process.stdout.rows ?? 50;
+  unfinished.session = session;
   const rootPaneId = createDetachedSession(session, dir, { cols, lines: lines2 });
+  unfinished.made = true;
   if (team) {
     setSessionEnvironment(session, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "1");
   }
@@ -118961,6 +119108,7 @@ async function launch(targetDir, {
   } catch {
   }
   await bestEffortAdopt(session);
+  delete unfinished.session;
   if (attach2) {
     attachSession(session);
   }
@@ -119188,9 +119336,9 @@ import { resolve as resolve36 } from "node:path";
 async function stop(targetDir, { json: json3 } = {}) {
   const dir = resolve36(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
-  stopSessionMonitor(session);
-  const result2 = killSession(session);
-  if (result2.stopped) {
+  const running2 = sessionRunsOrStop(session);
+  if (running2) stopSessionMonitor(session);
+  if (running2 && killSession(session).stopped) {
     if (json3) {
       console.log(JSON.stringify({ stopped: session }));
     } else {
@@ -119198,6 +119346,7 @@ async function stop(targetDir, { json: json3 } = {}) {
     }
     return;
   }
+  if (running2) sessionRunsOrStop(session);
   outputError(`No active session "${session}" found`, "NOT_RUNNING");
 }
 var init_stop = __esm({
@@ -119205,6 +119354,7 @@ var init_stop = __esm({
     "use strict";
     init_output();
     init_src();
+    init_tmux_session_start();
     init_config_context();
   }
 });
@@ -120009,13 +120159,13 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
     }
     if (action === "remove") {
       if (service.loaded) await manager.stop();
-      let stopped = await inspectManager();
+      let stopped2 = await inspectManager();
       const stopDeadline = Date.now() + deps2.waitMs;
-      while ((stopped.active || stopped.pid !== null) && Date.now() < stopDeadline) {
+      while ((stopped2.active || stopped2.pid !== null) && Date.now() < stopDeadline) {
         await new Promise((resolve48) => setTimeout(resolve48, 100));
-        stopped = await inspectManager();
+        stopped2 = await inspectManager();
       }
-      if (stopped.active || stopped.pid !== null)
+      if (stopped2.active || stopped2.pid !== null)
         refused("Service manager has not confirmed the daemon stopped; reservation retained");
       assertFiles(allowMissingUnit);
       const removalRecord = JSON.stringify({ ...record3, removing: true }) + "\n";
@@ -120230,9 +120380,9 @@ import { resolve as resolve40 } from "node:path";
 async function restart(targetDir, { json: json3, attach: attach2 } = {}) {
   const dir = resolve40(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
-  stopSessionMonitor(session);
-  const result2 = killSession(session);
-  if (result2.stopped) {
+  const running2 = sessionRunsOrStop(session);
+  if (running2) stopSessionMonitor(session);
+  if (running2 && killSession(session).stopped) {
     console.log(`Stopped session "${session}"`);
   }
   await launch(dir, { json: json3, attach: attach2 });
@@ -120241,6 +120391,7 @@ var init_restart = __esm({
   "packages/daemon/src/restart.ts"() {
     "use strict";
     init_config_context();
+    init_tmux_session_start();
     init_launch();
     init_src();
   }
@@ -120329,27 +120480,30 @@ var init_process_identity = __esm({
 });
 
 // packages/daemon/src/restore-tmux-read.ts
+function unlessStopped(error) {
+  if (restoreStopped(error)) throw error;
+}
 function serverStarted(pid) {
   if (chosen)
     started = { socket: chosen.server.select[1], pid, start: pid > 0 ? processStart(pid) : "" };
 }
-function serverEnded({ server, serverEnded: before }) {
-  if (started?.socket !== server.select[1]) return before;
+function lastServerEnded(socket, before) {
+  if (started?.socket !== socket) return before;
   return started.pid > 0 && processGone(started.pid, started.start);
 }
-function readFrom(server, serverEnded2 = false) {
+function readFrom(server, serverEnded = false) {
   const previous = chosen;
-  chosen = { server, serverEnded: serverEnded2 };
+  chosen = { server, serverEnded };
   return () => {
     chosen = previous;
   };
 }
 function read(server, args, pinned2 = {}) {
   const options = { limitMs: TMUX_ANSWER_MS, deletedSocket: true, ...pinned2 };
-  const ask2 = () => askTmux(server, args, void 0, options);
-  let answer = ask2();
+  const ask3 = () => askTmux(server, args, void 0, options);
+  let answer = ask3();
   if (answer.answer === "unknown" && /server exited|lost server/u.test(answer.error.message))
-    answer = ask2();
+    answer = ask3();
   if (answer.answer === "output") return answer.output;
   if (answer.answer === "unknown" && answer.error.code !== "ENVIRONMENT_VARIABLE_NOT_FOUND")
     throw answer.error;
@@ -120358,19 +120512,59 @@ function read(server, args, pinned2 = {}) {
 function readForRestore(args) {
   try {
     const now = chosen;
-    return now ? read(now.server, args, { beforeNoStart: true, serverEnded: () => serverEnded(now) }) : onSurroundingTmux((server) => read(server, args));
+    return now ? read(now.server, args, {
+      beforeNoStart: true,
+      serverEnded: () => lastServerEnded(now.server.select[1], now.serverEnded)
+    }) : onSurroundingTmux((server) => read(server, args));
   } catch (error) {
     if (!(error instanceof TmuxError)) throw error;
-    const why = error.code === "TMUX_TIMEOUT" ? `${error.message}. Run this again when tmux answers.` : error.message;
-    throw new IdeError(`Restore stopped: tmux doesn't say which sessions run.
-${why}`, {
-      code: "TMUX_UNKNOWN",
-      exitCode: 1,
-      cause: error
-    });
+    throw stopped(`tmux doesn't say which sessions run.
+${error.message}`, error);
   }
 }
-var TMUX_ANSWER_MS, chosen, started;
+function change(server, args, mayStart) {
+  const limitMs = mayStart ? TMUX_START_MS : TMUX_ANSWER_MS;
+  const environment = sanitizeTmuxClientEnvironment(server.environment);
+  const run2 = (mayStartServer) => changeTmux({ ...server, environment }, args, { limitMs, mayStartServer });
+  const old = () => chosen !== null && withoutN === server.executable;
+  try {
+    return run2(mayStart || old());
+  } catch (error) {
+    if (!(error instanceof TmuxError) || error.code !== "TMUX_TOO_OLD" || !chosen) throw error;
+    withoutN = server.executable;
+    return run2(true);
+  }
+}
+function changeForRestore(args) {
+  try {
+    return chosen ? change(chosen.server, args, false) : onSurroundingTmux((server) => change(server, args, false));
+  } catch (error) {
+    throw afterChange(error);
+  }
+}
+function startForRestore(args, env = {}) {
+  if (!chosen) throw new Error("A restore starts a server only on a chosen socket");
+  const now = chosen;
+  const running2 = askTmux(now.server, ["list-sessions"], void 0, {
+    limitMs: TMUX_ANSWER_MS,
+    deletedSocket: true,
+    beforeNoStart: true,
+    serverEnded: () => lastServerEnded(now.server.select[1], now.serverEnded)
+  });
+  if (running2.answer === "unknown")
+    throw stopped(
+      `tmux doesn't say whether a server runs.
+${running2.error.message}`,
+      running2.error
+    );
+  const server = { ...now.server, environment: { ...now.server.environment, ...env } };
+  try {
+    return change(server, args, running2.answer === "no-server");
+  } catch (error) {
+    throw afterChange(error);
+  }
+}
+var TMUX_ANSWER_MS, TMUX_START_MS, restoreStopped, chosen, started, stopped, afterChange, withoutN;
 var init_restore_tmux_read = __esm({
   "packages/daemon/src/restore-tmux-read.ts"() {
     "use strict";
@@ -120379,8 +120573,16 @@ var init_restore_tmux_read = __esm({
     init_tmux_client_execution();
     init_process_identity();
     TMUX_ANSWER_MS = 1e4;
+    TMUX_START_MS = 3e4;
+    restoreStopped = (error) => error instanceof IdeError && error.code === "TMUX_UNKNOWN";
     chosen = null;
     started = null;
+    stopped = (why, cause) => new IdeError(`Restore stopped: ${why}`, { code: "TMUX_UNKNOWN", exitCode: 1, cause });
+    afterChange = (error) => error instanceof TmuxError && error.code === "TMUX_TIMEOUT" ? stopped(
+      `${error.message.replace(/\. Nobody knows.*$/su, "")}. Nobody knows whether tmux still does this step.`,
+      error
+    ) : error;
+    withoutN = "";
   }
 });
 
@@ -120444,9 +120646,24 @@ function createMarked(create, name, token2) {
 }
 function markSession(name, token2, state) {
   try {
-    runTmux(["set-option", "-t", sessionTarget(runTmux, name), SESSION_MARK, `${token2}:${state}`]);
-  } catch {
+    const now = state === "started" ? `${STARTED}${ownTicket()}` : state;
+    const mark2 = [SESSION_MARK, `${token2}:${now}`];
+    changeForRestore(["set-option", "-t", sessionTarget(readForRestore, name), ...mark2]);
+  } catch (error) {
+    unlessStopped(error);
   }
+}
+function changeIfThere(args) {
+  try {
+    changeForRestore(args);
+  } catch (error) {
+    unlessStopped(error);
+  }
+}
+function stateOf(mark2) {
+  if (mark2 === "done") return "restored";
+  if (mark2 === "partial" || mark2 === "kept") return mark2;
+  return mark2.startsWith(STARTED) ? "started" : "unfinished";
 }
 function savedSessions(snapshot2) {
   const token2 = snapshotToken(snapshot2);
@@ -120461,7 +120678,7 @@ function savedSessions(snapshot2) {
     listing.flatMap((line) => {
       const [id2 = "", started2 = "", created = "", mark2 = "", name = ""] = line.split("	");
       if (!saved.has(name)) return [];
-      const state = mark2 === `${token2}:done` ? "restored" : mark2.startsWith(`${token2}:`) ? "unfinished" : (
+      const state = mark2.startsWith(`${token2}:`) ? stateOf(mark2.slice(token2.length + 1)) : (
         // On the server the snapshot was taken of. tmux gives whole seconds: when the
         // server started in that very one, it counts as another, which is reported.
         (Number(started2) + 1) * 1e3 <= taken && Number(created) * 1e3 <= taken ? "original" : "other"
@@ -120472,7 +120689,7 @@ function savedSessions(snapshot2) {
 }
 function startedHere(nonce) {
   if (lines(["show-environment", "-g", STARTED_BY])[0] !== `${STARTED_BY}=${nonce}`) return false;
-  lines(["set-environment", "-gu", STARTED_BY]);
+  changeIfThere(["set-environment", "-gu", STARTED_BY]);
   return true;
 }
 function waitsAtPrompt(table2, pid, defaultShell = "") {
@@ -120512,13 +120729,13 @@ async function comesToNothing(id2) {
   for (let looks = 0; looks < 30 + IDLE_LOOKS; looks += 1) {
     idle = runsNothing(id2) ? idle + 1 : 0;
     if (idle === IDLE_LOOKS) return true;
-    await pause(100);
+    await pause2(100);
   }
   return false;
 }
 function endUntouched({ id: id2, mark: mark2 }) {
   const same8 = `#{&&:#{==:#{${SESSION_MARK}},${mark2}},${NEVER_ATTACHED}}`;
-  lines(["if-shell", "-F", "-t", `${id2}:`, same8, `kill-session -t '${id2}'`]);
+  changeIfThere(["if-shell", "-F", "-t", `${id2}:`, same8, `kill-session -t '${id2}'`]);
 }
 function endConfigSessions(snapshot2) {
   const fromClient = lines(["show-options", "-gv", "update-environment"]).filter(
@@ -120533,7 +120750,7 @@ function endConfigSessions(snapshot2) {
     if (!variables.some((name) => fromClient.includes(name))) endUntouched(session);
   }
 }
-async function endUnfinished(snapshot2) {
+async function endUnfinished(snapshot2, { finish, dryRun }) {
   const live = savedSessions(snapshot2);
   const token2 = snapshotToken(snapshot2);
   const units = /* @__PURE__ */ new Map();
@@ -120543,24 +120760,36 @@ async function endUnfinished(snapshot2) {
     const key2 = group === void 0 ? `session ${name}` : `group ${group}`;
     units.set(key2, [...units.get(key2) ?? [], session]);
   }
-  const unfinished = [...units.values()].filter(
-    (unit) => unit.some(({ state }) => state === "unfinished")
-  );
-  for (const { mark: mark2, name } of unfinished.flat()) {
-    const ticket = mark2.slice(token2.length + 1);
-    if (ticket !== ownTicket() && ticketRuns(ticket))
+  const again = ({ state }) => state === "unfinished" || finish && state === "partial";
+  const runs2 = ({ mark: mark2, state }) => {
+    if (state !== "unfinished" && state !== "started") return null;
+    const ticket = mark2.slice(token2.length + 1).replace(STARTED, "");
+    return ticket !== ownTicket() && ticketRuns(ticket) ? Number.parseInt(ticket, 10) : null;
+  };
+  if (!dryRun)
+    for (const session of live.values()) {
+      const pid = runs2(session);
+      if (pid === null) continue;
       throw new IdeError(
-        `Process ${Number.parseInt(ticket, 10)} is still rebuilding ${name}. Run this again when it has finished.`,
+        `Process ${pid} is still rebuilding ${session.name}. Run this again when it has finished.`,
         { code: "RESTORE_RUNNING", exitCode: 1 }
       );
-  }
-  for (const unit of unfinished) {
-    if (unit.some(({ state, id: id2 }) => state === "other" || state === "original" || wasAttached(id2)))
+    }
+  const ended = [];
+  for (const unit of units.values()) {
+    if (!unit.some(again)) continue;
+    if (unit.some((one) => one.state === "other" || one.state === "original" || runs2(one) !== null))
       continue;
+    const goes = unit.filter(again);
+    const alone = goes.length < unit.length;
+    if (goes.some(({ id: id2 }) => wasAttached(id2))) continue;
     let idle = true;
-    for (const { id: id2 } of unit) idle &&= await comesToNothing(id2);
-    if (idle) for (const session of unit) endUntouched(session);
+    if (!alone) for (const { id: id2 } of goes) idle &&= await comesToNothing(id2);
+    if (!idle) continue;
+    if (!dryRun) for (const session of goes) endUntouched(session);
+    ended.push(...goes.map(({ name }) => name));
   }
+  return ended;
 }
 function otherSession(name, snapshot2) {
   const listing = lines(["list-sessions", "-F", "#{session_id}	#{start_time}	#{session_name}"]);
@@ -120594,7 +120823,7 @@ function incompleteAdvice(incomplete, { client, socketPath }) {
   );
   return `What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first (${ends.join(" && ")}).`;
 }
-var SESSION_MARK, STARTED_BY, snapshotToken, own, ownTicket, NEVER_ATTACHED, lines, SHELL2, pause, IDLE_LOOKS, wasAttached, quoted2, retryCommand, target, literal, otherProblem;
+var SESSION_MARK, STARTED_BY, snapshotToken, STARTED, own, ownTicket, NEVER_ATTACHED, lines, SHELL2, pause2, IDLE_LOOKS, wasAttached, quoted2, retryCommand, target, literal, otherProblem;
 var init_restore_marks = __esm({
   "packages/daemon/src/restore-marks.ts"() {
     "use strict";
@@ -120606,12 +120835,13 @@ var init_restore_marks = __esm({
     SESSION_MARK = "@tmux_ide_restore";
     STARTED_BY = "TMUX_IDE_RESTORE_START";
     snapshotToken = (snapshot2) => createHash42("sha256").update(JSON.stringify(snapshot2)).digest("hex").slice(0, 16);
+    STARTED = "started-";
     own = "";
     ownTicket = () => own ||= processTicket(process.pid);
     NEVER_ATTACHED = "#{&&:#{==:#{session_attached},0},#{?session_last_attached,0,1}}";
     lines = (args) => readForRestore(args).split("\n").filter(Boolean);
     SHELL2 = /^(zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu)$/u;
-    pause = (ms) => new Promise((resolve48) => setTimeout(resolve48, ms));
+    pause2 = (ms) => new Promise((resolve48) => setTimeout(resolve48, ms));
     IDLE_LOOKS = 10;
     wasAttached = (id2) => lines(["display-message", "-p", "-t", `${id2}:`, NEVER_ATTACHED])[0] !== "1";
     quoted2 = (text2) => /^[\w@%+:,./-]+$/u.test(text2) ? text2 : `'${text2.replaceAll("'", "'\\''")}'`;
@@ -120629,14 +120859,14 @@ var init_restore_marks = __esm({
 
 // packages/daemon/src/restore-server.ts
 import { randomUUID as randomUUID55 } from "node:crypto";
-async function onServer(executable, socket, work, { serverEnded: serverEnded2 = false } = {}) {
+async function onServer(executable, socket, work, { serverEnded = false } = {}) {
   const release = configureTmuxClientResolver((environment2) => ({
     executable,
     environment: withBundledTmuxResources(executable, environment2),
     globalArgs: ["-S", socket]
   }));
   const environment = withBundledTmuxResources(executable, process.env);
-  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] }, serverEnded2);
+  const releaseReads = readFrom({ executable, environment, select: ["-S", socket] }, serverEnded);
   try {
     return await work();
   } finally {
@@ -120659,8 +120889,9 @@ function faultsOfNewServer() {
   let output;
   try {
     const pid = ["display-message", "-p", "#{pid}"];
-    output = runTmux(["start-server", ";", ...FAULTS_ARGV, ";", ...pid]).toString();
+    output = startForRestore(["start-server", ";", ...FAULTS_ARGV, ";", ...pid]);
   } catch (error) {
+    unlessStopped(error);
     output = String(error.cause?.stdout ?? "");
   }
   serverStarted(Number(output.trimEnd().split("\n").at(-1)));
@@ -120673,27 +120904,30 @@ async function endEmptyServer() {
     const names = sessionNames().filter(Boolean);
     if (names.some((name) => !name.startsWith("_tmux-ide"))) return;
     try {
-      runTmux(["kill-server"]);
-    } catch {
+      changeForRestore(["kill-server"]);
+    } catch (error) {
+      unlessStopped(error);
       return;
     }
-    await pause2(100);
+    await pause3(100);
   }
 }
 function endHoldSession() {
   try {
-    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`], { timeout: TMUX_ANSWER_MS });
-  } catch {
+    changeForRestore(["kill-session", "-t", `=${HOLD_SESSION}`]);
+  } catch (error) {
+    unlessStopped(error);
   }
 }
 function startServer(snapshot2, userConfig) {
   const nonce = randomUUID55();
   try {
-    const pid = runTmux([...userConfig ? [] : ["-f", "/dev/null"], ...HOLD], {
-      env: { ...process.env, [STARTED_BY]: nonce }
+    const pid = startForRestore([...userConfig ? [] : ["-f", "/dev/null"], ...HOLD], {
+      [STARTED_BY]: nonce
     });
     serverStarted(Number(pid));
   } catch (error) {
+    unlessStopped(error);
     if (!sessionNames().includes(HOLD_SESSION)) throw error;
     serverStarted(Number(readForRestore(["display-message", "-p", "#{pid}"])));
   }
@@ -120701,13 +120935,20 @@ function startServer(snapshot2, userConfig) {
 }
 async function restoreOnServer(snapshot2, restore3, { userConfig }) {
   if (!userConfig) await endEmptyServer();
+  const done = async () => {
+    endHoldSession();
+    await pause3(1e3);
+  };
+  let outcome;
   try {
     startServer(snapshot2, userConfig);
-    return await restore3();
-  } finally {
-    endHoldSession();
-    await pause2(1e3);
+    outcome = await restore3();
+  } catch (error) {
+    if (!restoreStopped(error)) await done();
+    throw error;
   }
+  await done();
+  return outcome;
 }
 function configNote(faults) {
   const why = faults.length ? `: ${faults.join("; ")}` : "";
@@ -120718,7 +120959,7 @@ async function restoreWithoutConfig(snapshot2, restore3) {
   const outcome = await restoreOnServer(snapshot2, restore3, { userConfig: false });
   return { outcome, note: hasSessions() ? configNote(faults) : null };
 }
-var HOLD_SESSION, HOLD, pause2, hasSessions, FAULTS_ARGV, KILLING_HOOK;
+var HOLD_SESSION, HOLD, pause3, hasSessions, FAULTS_ARGV, KILLING_HOOK;
 var init_restore_server = __esm({
   "packages/daemon/src/restore-server.ts"() {
     "use strict";
@@ -120729,7 +120970,7 @@ var init_restore_server = __esm({
     init_restore_tmux_read();
     HOLD_SESSION = "_tmux-ide-upgrade";
     HOLD = ["new-session", "-d", "-P", "-F", "#{pid}", "-s", HOLD_SESSION, "sleep", "600"];
-    pause2 = (ms) => new Promise((resolve48) => setTimeout(resolve48, ms));
+    pause3 = (ms) => new Promise((resolve48) => setTimeout(resolve48, ms));
     hasSessions = () => sessionNames().some((name) => name && isListableSession(name));
     FAULTS_ARGV = ["show-options", "-g", ";", "show-hooks", "-g"];
     KILLING_HOOK = /^(session-created|window-linked|after-new-session|after-new-window|after-split-window)(?:\[\d+\])? .*\b(kill-server|kill-session)\b/u;
@@ -120846,21 +121087,20 @@ function readRestorePrefs() {
   return loadAppConfig().restore;
 }
 function tmuxCapture(args) {
-  return runTmux(args, { encoding: "utf-8" }).toString().trim();
+  return changeForRestore(args).trim();
 }
 function reason2(error) {
   const { cause, message: message2 } = error;
   return String(cause?.stderr || message2 || error).trim().split("\n")[0];
 }
 function rebuildSession(session, opts) {
-  const rebuilt = { resumed: [], problems: [] };
+  const rebuilt = { resumed: [], problems: [], starts: [] };
   const windows = session.windows;
   if (windows.length === 0) {
     const create = ["new-session", "-d", "-s", session.name, "-c", session.cwd];
-    runTmux(createMarked(create, session.name, opts.token));
+    changeForRestore(createMarked(create, session.name, opts.token));
     return rebuilt;
   }
-  const starts = [];
   let activeId = null;
   windows.forEach((window2, w) => {
     const windowCwd = window2.panes[0]?.cwd || session.cwd;
@@ -120872,36 +121112,52 @@ function rebuildSession(session, opts) {
           ["new-session", ...open5, "-s", session.name, "-c", windowCwd],
           session.name,
           opts.token
-        ) : ["new-window", ...open5, "-t", exactTarget(runTmux, session.name), "-c", windowCwd]
+        ) : [
+          "new-window",
+          ...open5,
+          "-t",
+          exactTarget(readForRestore, session.name),
+          "-c",
+          windowCwd
+        ]
       );
     } catch (error) {
       if (w === 0) throw error;
+      unlessStopped(error);
       rebuilt.problems.push(`window ${session.name}:${window2.index} is missing (${reason2(error)})`);
       return;
     }
     if (window2.active) activeId = windowId;
-    starts.push(...rebuildWindow(session, window2, windowId, windowCwd, opts, rebuilt));
+    rebuilt.starts.push(...rebuildWindow(session, window2, windowId, windowCwd, opts, rebuilt));
   });
   if (activeId) {
     try {
-      runTmux(["select-window", "-t", activeId]);
+      changeForRestore(["select-window", "-t", activeId]);
     } catch (error) {
+      unlessStopped(error);
       rebuilt.problems.push(`session ${session.name} shows another window (${reason2(error)})`);
     }
   }
-  for (const start2 of starts) start2();
   return rebuilt;
 }
 function joinGroup(session, leader, token2) {
-  const rebuilt = { resumed: [], problems: [] };
-  const create = ["new-session", "-d", "-s", session.name, "-t", exactTarget(runTmux, leader)];
-  runTmux(createMarked(create, session.name, token2));
+  const rebuilt = { resumed: [], problems: [], starts: [] };
+  const create = [
+    "new-session",
+    "-d",
+    "-s",
+    session.name,
+    "-t",
+    exactTarget(readForRestore, leader)
+  ];
+  changeForRestore(createMarked(create, session.name, token2));
   try {
-    const target2 = exactTarget(runTmux, session.name);
+    const target2 = exactTarget(readForRestore, session.name);
     const ids = tmuxCapture(["list-windows", "-t", target2, "-F", "#{window_id}"]);
     const active3 = ids.split("\n")[session.windows.findIndex((window2) => window2.active)];
-    if (active3) runTmux(["select-window", "-t", `${target2}${active3}`]);
+    if (active3) changeForRestore(["select-window", "-t", `${target2}${active3}`]);
   } catch (error) {
+    unlessStopped(error);
     rebuilt.problems.push(`session ${session.name} shows another window (${reason2(error)})`);
   }
   return rebuilt;
@@ -120912,6 +121168,7 @@ function rebuildWindow(session, window2, windowId, windowCwd, { runCommands, res
     try {
       step();
     } catch (error) {
+      unlessStopped(error);
       problems.push(`${label4} ${what} (${reason2(error)})`);
     }
   };
@@ -120923,17 +121180,27 @@ function rebuildWindow(session, window2, windowId, windowCwd, { runCommands, res
   });
   if (window2.layout) attempt("lost its layout", () => selectLayout(windowId, window2.layout));
   if (window2.name)
-    attempt("lost its name", () => runTmux(["rename-window", "-t", windowId, "--", window2.name]));
+    attempt(
+      "lost its name",
+      () => changeForRestore(["rename-window", "-t", windowId, "--", window2.name])
+    );
   return window2.panes.flatMap((pane, p) => {
     const paneId = paneIds[p];
     if (!paneId) return [];
     attempt(`lost a title or an agent in pane ${pane.index}`, () => {
-      if (pane.title) runTmux(["select-pane", "-t", paneId, "-T", pane.title]);
+      if (pane.title) changeForRestore(["select-pane", "-t", paneId, "-T", pane.title]);
       if (pane.agentSessionId) {
-        runTmux(["set-option", "-p", "-t", paneId, "@agent_session_id", pane.agentSessionId]);
+        changeForRestore([
+          "set-option",
+          "-p",
+          "-t",
+          paneId,
+          "@agent_session_id",
+          pane.agentSessionId
+        ]);
       }
       if (pane.agent) {
-        runTmux(["set-option", "-p", "-t", paneId, "@agent_hint", pane.agent]);
+        changeForRestore(["set-option", "-p", "-t", paneId, "@agent_hint", pane.agent]);
       }
     });
     const resumeCmd = paneResumeCommand(pane, { resumeAgents });
@@ -120942,10 +121209,11 @@ function rebuildWindow(session, window2, windowId, windowCwd, { runCommands, res
     const command4 = resumeCmd ?? (runCommands ? pane.command : null);
     if (!command4) return [];
     const cwd = pane.cwd || windowCwd;
-    return () => attempt(`did not start ${command4} in pane ${pane.index}`, () => {
+    return (typing) => attempt(`did not start ${command4} in pane ${pane.index}`, () => {
       if (!canEnter(cwd)) throw new Error(`its folder ${cwd} can't be opened`);
-      runTmux(["send-keys", "-t", paneId, "-l", "--", command4]);
-      runTmux(["send-keys", "-t", paneId, "Enter"]);
+      typing();
+      changeForRestore(["send-keys", "-t", paneId, "-l", "--", command4]);
+      changeForRestore(["send-keys", "-t", paneId, "Enter"]);
       if (resumeCmd) resumed.push(pane.title || paneId);
     });
   });
@@ -120962,21 +121230,23 @@ function splitAfter(paneId, windowId, cwd) {
   const args = ["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", paneId, "-c", cwd];
   try {
     return tmuxCapture(args);
-  } catch {
-    runTmux(["select-layout", "-t", windowId, "tiled"]);
+  } catch (error) {
+    unlessStopped(error);
+    changeForRestore(["select-layout", "-t", windowId, "tiled"]);
     return tmuxCapture(args);
   }
 }
 function selectLayout(windowId, layout) {
   try {
-    runTmux(["select-layout", "-t", windowId, layout]);
+    changeForRestore(["select-layout", "-t", windowId, layout]);
   } catch (error) {
+    unlessStopped(error);
     const text2 = textLayout(layout);
     if (!text2) {
       if (!layout.startsWith("{")) throw error;
       throw new Error("a newer tmux wrote it, and this one can't show the same", { cause: error });
     }
-    runTmux(["select-layout", "-t", windowId, text2]);
+    changeForRestore(["select-layout", "-t", windowId, text2]);
   }
 }
 function ideBackedProjects() {
@@ -120996,8 +121266,15 @@ async function restore2(options = {}) {
     await restoreAndReport(options, () => begun = !options.dryRun);
   } catch (error) {
     if (error instanceof IdeError && error.code === "TMUX_UNKNOWN")
-      error.message = `${begun ? "Some sessions may already be back." : "Your sessions may all still be there. Nothing was changed."}
-${error.message}`;
+      error.message = begun ? [
+        "Some sessions may already be back.",
+        error.message,
+        "When tmux answers again, run the same command again. It finishes the sessions that restore left half built, makes none twice, and types no command twice."
+      ].join("\n") : [
+        "Your sessions may all still be there. Nothing was changed.",
+        error.message,
+        ...timedOut(error) ? ["Run this again when tmux answers."] : []
+      ].join("\n");
     throw error;
   }
 }
@@ -121087,10 +121364,11 @@ async function restoreFleet({
     );
   }
   const resume = resumeAgents || resumeFromConfig && readRestorePrefs().resumeAgents;
-  if (finish && !dryRun) await endUnfinished(snapshot2);
+  const ended = await endUnfinished(snapshot2, { finish, dryRun });
   const plan = buildRestorePlan(
     snapshot2,
-    liveSessions(),
+    // With `dryRun` they are still there. Else a name can be taken again by now.
+    dryRun ? liveSessions().filter((name) => !ended.includes(name)) : liveSessions(),
     snapshotOnly ? /* @__PURE__ */ new Map() : ideBackedProjects()
   );
   const outcome = {
@@ -121109,8 +121387,8 @@ async function restoreFleet({
     if (panes.length) outcome.resumed.push({ session, panes });
   };
   const leaders = /* @__PURE__ */ new Map();
-  const lead = ({ name, group }) => {
-    if (group && !leaders.has(group)) leaders.set(group, name);
+  const lead = ({ name, group }, mark2) => {
+    if (group && !leaders.has(group)) leaders.set(group, { name, mark: mark2 });
   };
   const token2 = snapshotToken(snapshot2);
   const isOther = (name) => {
@@ -121119,37 +121397,58 @@ async function restoreFleet({
     if (other) outcome.others.push(other);
     outcome.problems.push(otherProblem(name));
   };
-  const live = finish ? savedSessions(snapshot2) : null;
+  const live = savedSessions(snapshot2);
   for (const action of plan.actions) {
     if (action.kind !== "skip") continue;
-    const state = live?.get(action.session)?.state;
-    if (state === "other") {
+    const state = live.get(action.session)?.state;
+    if (finish && state === "other") {
       isOther(action.session);
       continue;
     }
-    if (state === "unfinished") {
+    if (state === "unfinished" || finish && (state === "partial" || state === "kept")) {
       outcome.failed.push(action.session);
       outcome.problems.push(`session ${action.session} is only partly rebuilt`);
     }
-    lead(snapshot2.sessions.find((s) => s.name === action.session));
+    if (state === "started") {
+      outcome.failed.push(action.session);
+      outcome.problems.push(
+        `session ${action.session} is back, but an earlier restore stopped while it typed the commands: see in its panes which ones ran`
+      );
+      markSession(action.session, token2, "done");
+    }
+    const mark2 = state === "partial" || state === "kept" ? state : "done";
+    lead(
+      snapshot2.sessions.find((s) => s.name === action.session),
+      state === "unfinished" ? "partial" : mark2
+    );
   }
   const opened = /* @__PURE__ */ new Set();
   const rebuild = (session) => {
     let rebuilt;
     const leader = session.group && leaders.get(session.group);
     try {
-      rebuilt = leader ? joinGroup(session, leader, token2) : rebuildSession(session, { runCommands, resumeAgents: resume, opened, token: token2 });
-      lead(session);
+      rebuilt = leader ? joinGroup(session, leader.name, token2) : rebuildSession(session, { runCommands, resumeAgents: resume, opened, token: token2 });
     } catch (error) {
+      unlessStopped(error);
       if (finish && savedSessions(snapshot2).get(session.name)?.state === "other")
         return isOther(session.name);
       outcome.failed.push(session.name);
       outcome.problems.push(`session ${session.name} is missing (${reason2(error)})`);
       return;
     }
-    recordResumed(session.name, rebuilt.resumed);
     if (session.adopted) safeAdopt(session);
-    markSession(session.name, token2, rebuilt.problems.length ? "partial" : "done");
+    let typed = false;
+    for (const start2 of rebuilt.starts)
+      start2(() => {
+        if (!typed) markSession(session.name, token2, "started");
+        typed = true;
+      });
+    recordResumed(session.name, rebuilt.resumed);
+    const incomplete = typed ? "kept" : "partial";
+    const windows = leader ? leader.mark : "done";
+    const mark2 = rebuilt.problems.length && windows === "done" ? incomplete : windows;
+    markSession(session.name, token2, mark2);
+    lead(session, mark2);
     outcome.problems.push(...rebuilt.problems);
     (rebuilt.problems.length ? outcome.failed : outcome.restored).push(session.name);
   };
@@ -121157,7 +121456,7 @@ async function restoreFleet({
     await checkpoint?.();
     if (action.kind === "skip") continue;
     if (action.kind === "launch") {
-      const ok2 = await launchProject(action.dir, json3);
+      const ok2 = await launchProject2(action, json3);
       if (ok2) {
         const snap = snapshot2.sessions.find((s) => s.name === action.session);
         if (snap?.app) safeWatchForApp(snap.name);
@@ -121175,22 +121474,29 @@ async function restoreFleet({
 function safeAdopt(session) {
   try {
     if (session.chrome === false || session.app)
-      runTmux(adoptMarkArgv(sessionTarget(runTmux, session.name)));
-    if (session.chrome === false) {
-      startUpdaterIfNeeded();
-    } else adoptSession(session.name);
-  } catch {
+      changeForRestore(adoptMarkArgv(sessionTarget(readForRestore, session.name)));
+    withTmuxLimit(
+      TMUX_ANSWER_MS,
+      () => session.chrome === false ? startUpdaterIfNeeded() : void adoptSession(session.name)
+    );
+  } catch (error) {
+    unlessStopped(afterChange(error));
   }
 }
-async function launchProject(dir, json3) {
+async function launchProject2({ dir, session }, json3) {
   const restoreLog = console.log;
   if (json3) console.log = () => {
   };
   try {
     const { launch: launch2 } = await Promise.resolve().then(() => (init_launch(), launch_exports));
-    await launch2(dir, { attach: false });
+    await withTmuxLimit(TMUX_ANSWER_MS, () => launch2(dir, { attach: false }));
     return true;
-  } catch {
+  } catch (error) {
+    const known = afterChange(error);
+    if (restoreStopped(known))
+      known.message = `${known.message.split("\n")[0]}
+The next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted2(session)}`;
+    unlessStopped(known);
     return false;
   } finally {
     console.log = restoreLog;
@@ -121198,8 +121504,9 @@ async function launchProject(dir, json3) {
 }
 function safeWatchForApp(name) {
   try {
-    runTmux(watchForAppArgv(sessionTarget(runTmux, name)));
-  } catch {
+    changeForRestore(watchForAppArgv(sessionTarget(readForRestore, name)));
+  } catch (error) {
+    unlessStopped(error);
   }
 }
 function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, resumed, resumeAgents, failed, problems }) {
@@ -121263,7 +121570,7 @@ function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, 
   console.log(parts.length ? `Restored: ${parts.join("; ")}` : "Nothing to restore.");
   for (const problem of problems) console.log(`  ${problem}`);
 }
-var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS, liveSessions;
+var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS, liveSessions, timedOut;
 var init_restore = __esm({
   "packages/daemon/src/restore.ts"() {
     "use strict";
@@ -121293,21 +121600,26 @@ var init_restore = __esm({
     };
     DEFAULT_RESTORE_PREFS = { resumeAgents: false };
     liveSessions = () => readForRestore(["list-sessions", "-F", "#{session_name}"]).split("\n").filter(Boolean);
+    timedOut = ({ cause }) => cause instanceof TmuxError && cause.code === "TMUX_TIMEOUT";
   }
 });
 
 // packages/daemon/src/lib/tmux-server-features.ts
+function stderrOf(error) {
+  const cause = error instanceof TmuxError ? error.cause : error;
+  const failure4 = cause;
+  return String(failure4?.stderr ?? failure4?.message ?? "");
+}
 function nativeCommands(probe) {
-  const ask2 = (command4) => {
+  const ask3 = (command4) => {
     try {
       return { output: probe([command4, "-V"]) };
     } catch (error) {
-      const failure4 = error;
-      return { failure: String(failure4.stderr ?? failure4.message ?? "") };
+      return { failure: stderrOf(error) };
     }
   };
-  const split = ask2("tmux-ide-resize-split");
-  const events = ask2("tmux-ide-events");
+  const split = ask3("tmux-ide-resize-split");
+  const events = ask3("tmux-ide-events");
   const failures = [split.failure, events.failure].filter((text2) => text2 !== void 0);
   if (failures.some((text2) => /no server running|error connecting/u.test(text2)))
     return "no-server";
@@ -121330,6 +121642,7 @@ var UNKNOWN;
 var init_tmux_server_features = __esm({
   "packages/daemon/src/lib/tmux-server-features.ts"() {
     "use strict";
+    init_src();
     init_native_split_resize();
     UNKNOWN = (command4) => new RegExp(`^unknown command: ${command4}$`, "mu");
   }
@@ -121581,6 +121894,355 @@ var init_plan = __esm({
   }
 });
 
+// packages/daemon/src/tmux-upgrade/run.ts
+function pinnedSnapshot(io, client, socket) {
+  const snapshot2 = io.collect(client, socket);
+  let path;
+  try {
+    path = io.saveSnapshot(snapshot2);
+  } catch (error) {
+    throw nothingChanged(
+      `The snapshot could not be written: ${error.message}.`,
+      "SNAPSHOT_WRITE"
+    );
+  }
+  const saved = io.loadSnapshot(path);
+  if (!saved)
+    throw nothingChanged(`The snapshot at ${path} could not be read back.`, "SNAPSHOT_READ");
+  const covered = coverage(saved, io.listPanes(client, socket));
+  if (!covered.ok)
+    throw nothingChanged(
+      `The snapshot does not cover the server: ${covered.problems.join("; ")}.`,
+      "SNAPSHOT_COVERAGE"
+    );
+  return { snapshot: saved, path, notRestored: covered.notRestored };
+}
+async function upgradeServer(io, options) {
+  try {
+    return await checkAndUpgrade(io, options);
+  } catch (error) {
+    if (isNoAnswer(error)) throw nothingChanged(error.message, NO_ANSWER);
+    throw error;
+  }
+}
+async function checkAndUpgrade(io, options) {
+  const configured = io.configuredBinary();
+  const bundled = io.bundled();
+  if (!bundled)
+    throw nothingChanged(
+      "No bundled tmux found for this machine. Reinstall tmux-ide.",
+      "NO_BUNDLED_TMUX"
+    );
+  if (configured && configured !== bundled.executable)
+    throw nothingChanged(
+      `TMUX_IDE_TMUX_BIN names ${configured}, not tmux-ide's own tmux. Unset it first.`,
+      "TMUX_BIN_OVERRIDE"
+    );
+  const client = bundled.executable;
+  const facts = io.identify(client);
+  if (!facts)
+    throw new IdeError("No tmux server is running here.", { code: "NO_SERVER", exitCode: 1 });
+  const server = {
+    ...facts,
+    host: io.host(),
+    features: io.features(client, facts.socketPath)
+  };
+  if (server.features === "full")
+    return {
+      status: "already-full",
+      message: `${server.host} (${server.socketPath}) already runs tmux-ide's own tmux.`
+    };
+  const faults = io.configFaults(client, facts.socketPath);
+  if (faults.length)
+    throw nothingChanged(
+      `Your tmux settings would end every session on the new server: ${faults.join("; ")}. Take that out of your tmux config and out of the running server (\`tmux set -gu OPTION\`, \`tmux set-hook -gu HOOK\`), then try again.`,
+      "CONFIG_ENDS_SESSIONS"
+    );
+  const scratch = await io.scratchFeatures(client);
+  if (scratch !== "full")
+    throw nothingChanged(
+      `A scratch server from the bundled tmux reports "${scratch}", not full features.`,
+      "BUNDLE_NOT_FULL"
+    );
+  const lock = options.dryRun || options.json && !options.yes ? null : io.lock(facts.socketPath);
+  try {
+    return await askAndStart(io, options, { server, bundled, lock });
+  } finally {
+    lock?.release();
+  }
+}
+async function askAndStart(io, options, {
+  server,
+  bundled,
+  lock
+}) {
+  const client = bundled.executable;
+  const { resumeAgents } = options;
+  const selfPane = io.ownPane(client, server.socketPath);
+  const look = () => {
+    const { snapshot: snapshot2, path, notRestored } = pinnedSnapshot(io, client, server.socketPath);
+    return buildUpgradePlan({
+      server,
+      bundled,
+      snapshot: snapshot2,
+      snapshotPath: path,
+      notRestored,
+      ending: io.endingPanes(client, server.socketPath),
+      shellWork: io.shellWork(client, server.socketPath),
+      selfPane,
+      resumeAgents,
+      nowSec: io.nowSec()
+    });
+  };
+  let plan = look();
+  for (let attempt = 0; ; attempt++) {
+    const { snapshotPath: snapshotPath2 } = plan;
+    const missing = await io.rehearse({ client, snapshotPath: snapshotPath2 });
+    if (missing.length)
+      throw nothingChanged(
+        `${rehearsalFailure(bundled.version, missing)} This server (tmux ${server.version}) keeps running as it is.`,
+        "REBUILD_REHEARSAL"
+      );
+    const decision = confirmation({ ...options, risk: atRisk(plan) });
+    if (decision.kind === "preview") return { status: "preview", message: renderPlan(plan), plan };
+    if (decision.kind === "refuse") {
+      if (!options.json) io.print(renderPlan(plan));
+      return { status: "refused", message: decision.reason, plan };
+    }
+    if (decision.kind === "ask") {
+      io.print(renderPlan(plan));
+      if (!await io.confirm("Restart the server and restore? [y/N] "))
+        return { status: "declined", message: "Nothing was stopped.", plan };
+    }
+    const now = look();
+    const changes = options.yes && options.endRunningAgents ? [] : newSince(plan, now, selfPane);
+    plan = now;
+    if (changes.length) {
+      if (attempt >= 2)
+        throw nothingChanged(
+          "The server keeps changing; try again in a moment.",
+          "SERVER_CHANGING"
+        );
+      io.print(`The server changed since the snapshot: ${changes.join("; ")}. Taking a new one.`);
+      continue;
+    }
+    const retry = retryCommand(snapshotPath2, server.socketPath, resumeAgents);
+    io.print(`Snapshot saved: ${snapshotPath2}
+If the sessions do not come back, run: ${retry}`);
+    const inside2 = io.insideTarget(client, server.socketPath);
+    const worker = io.startWorker({ server, client, snapshotPath: snapshotPath2, resumeAgents });
+    lock?.share(worker.pid);
+    io.print(`The restart runs in the background. Log: ${worker.log}`);
+    if (inside2)
+      return {
+        status: "handed-off",
+        message: `This terminal runs inside that server and closes in a moment. Reopen tmux-ide or run \`tmux attach\` in a few seconds. Log: ${worker.log}`,
+        plan
+      };
+    const result2 = await io.waitForWorker(worker);
+    if (!result2)
+      return {
+        status: "failed",
+        message: `The background restart did not report back. Read ${worker.log}. If the sessions are missing, run: ${retry}`,
+        plan
+      };
+    return { ...result2, plan };
+  }
+}
+async function finishUpgrade(io, work) {
+  let ready;
+  try {
+    ready = await lastCheck(io, work);
+  } catch (error) {
+    if (!isNoAnswer(error)) throw error;
+    return { status: "failed", message: `${error.message} Nothing was stopped.` };
+  }
+  return "status" in ready ? ready : stopAndRestore(io, work, ready);
+}
+async function lastCheck(io, work) {
+  const facts = io.identify(work.client);
+  if (!facts || facts.pid !== work.server.pid || facts.startTime !== work.server.startTime)
+    return {
+      status: "failed",
+      message: "The server changed since the prompt. Nothing was stopped."
+    };
+  const missing = await io.rehearse({ client: work.client, snapshotPath: work.snapshotPath });
+  if (missing.length)
+    return { status: "failed", message: `${rehearsalFailure("", missing)} Nothing was stopped.` };
+  const snapshot2 = io.loadSnapshot(work.snapshotPath);
+  if (!snapshot2 || !coverage(snapshot2, io.listPanes(work.client, work.server.socketPath)).ok)
+    return {
+      status: "failed",
+      message: "The snapshot no longer covers the server. Nothing was stopped."
+    };
+  return snapshot2;
+}
+async function stopAndRestore(io, work, snapshot2) {
+  const { server, client, snapshotPath: snapshotPath2, resumeAgents } = work;
+  const line = retryCommand(snapshotPath2, server.socketPath, resumeAgents);
+  const retry = `Snapshot: ${snapshotPath2}. Retry with: ${line}`;
+  const nobodyKnows2 = (what, reason3) => ({
+    status: "failed",
+    message: `${reason3} ${what} Snapshot: ${snapshotPath2}. This command is safe either way: it brings back only what is missing, and changes nothing while tmux doesn't answer: ${line}`
+  });
+  io.beforeKill?.();
+  let serverEnded;
+  try {
+    try {
+      io.kill(client, server);
+    } catch (error) {
+      if (!isNoAnswer(error))
+        return {
+          status: "failed",
+          message: `The kill failed (${error.message}); the server is still running. ${retry}`
+        };
+      if (!io.processEnded(server)) throw error;
+    }
+    let gone = io.serverGone(client, server);
+    if (!gone) {
+      const now = io.identify(client);
+      if (now && now.pid === server.pid && now.startTime === server.startTime)
+        return {
+          status: "failed",
+          message: `The server is still running after the kill. ${retry}`
+        };
+      if (now)
+        io.print(`Another server (pid ${now.pid}) now answers on the socket; restoring into it.`);
+      else gone = true;
+    }
+    serverEnded = gone && io.processEnded(server);
+  } catch (error) {
+    if (!isNoAnswer(error)) throw error;
+    return nobodyKnows2(
+      io.processEnded(server) ? "The old server ended, but nobody knows what runs on its socket now." : "Nobody knows whether the old server ended. It can still end later, together with its sessions.",
+      error.message
+    );
+  }
+  const compare = () => {
+    let listing = [];
+    try {
+      listing = io.listPanes(client, server.socketPath, { serverEnded });
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+    }
+    return sameShape(snapshot2, listing);
+  };
+  const names = snapshot2.sessions.map(({ name }) => name);
+  const absent = () => names.filter((name) => shape.includes(`session ${name} did not come back`));
+  let startError2 = null;
+  let outcome = { restored: [], failed: [], problems: [] };
+  let others = [];
+  let shape = [];
+  const rebuild = async (executable, userConfig) => {
+    try {
+      const again = await io.restore({
+        socket: server.socketPath,
+        snapshotPath: snapshotPath2,
+        resumeAgents,
+        client: executable,
+        userConfig,
+        serverEnded
+      });
+      const failed = outcome.failed.filter((name) => !again.restored.includes(name));
+      outcome = {
+        restored: [.../* @__PURE__ */ new Set([...outcome.restored, ...again.restored])],
+        failed: [.../* @__PURE__ */ new Set([...failed, ...again.failed])],
+        problems: [.../* @__PURE__ */ new Set([...outcome.problems, ...again.problems])],
+        note: again.note
+      };
+      others = again.others ?? [];
+      shape = compare();
+      return true;
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      startError2 = error.message;
+      shape = compare();
+      return false;
+    }
+  };
+  const nothing = () => names.length > 0 && absent().length === names.length;
+  let oldTmux = "";
+  try {
+    const started2 = await rebuild(client, true);
+    if (started2 && absent().length) await rebuild(client, true);
+    if (!started2 || nothing()) await rebuild(client, false);
+    if (nothing() && server.executable) {
+      oldTmux = server.executable;
+      await rebuild(oldTmux, true);
+      if (nothing()) await rebuild(oldTmux, false);
+    }
+  } catch (error) {
+    if (!isNoAnswer(error)) throw error;
+    return nobodyKnows2(
+      "The old server ended. Nobody knows which of your sessions are back on the new one.",
+      error.message
+    );
+  }
+  if (nothing()) {
+    const why = [.../* @__PURE__ */ new Set([...startError2 ? [startError2] : [], ...outcome.problems])];
+    return {
+      status: "failed",
+      message: `No session came back${why.length ? ` (${why.join("; ")})` : ""}. ${retry}`,
+      restored: [],
+      failed: names
+    };
+  }
+  const missing = absent();
+  const isOther = (name) => others.some((other) => other.name === name);
+  const incomplete = outcome.failed.filter((name) => !missing.includes(name));
+  const restored = outcome.restored.filter((name) => !missing.includes(name) && !isOther(name));
+  const features = oldTmux ? null : io.features(client, server.socketPath);
+  const problems = [
+    ...outcome.problems.filter(
+      (line2) => incomplete.some(
+        (name) => line2.startsWith(`session ${name} `) || line2.startsWith(`window ${name}:`)
+      )
+    ),
+    ...shape.filter((line2) => !incomplete.some((name) => line2.startsWith(`session ${name} `))),
+    ...features === null || features === "full" ? [] : [`the new server reports "${features}", not full features`]
+  ];
+  const notes = [
+    ...oldTmux ? [
+      `tmux-ide's tmux could not keep a session${startError2 ? ` (${startError2})` : ""}; your sessions were restored on ${oldTmux} instead.`
+    ] : [],
+    ...outcome.note ? [outcome.note] : []
+  ];
+  if (problems.length || notes.length) {
+    const target2 = { client: oldTmux || client, socketPath: server.socketPath, retry: line };
+    const partial = incomplete.filter((name) => !isOther(name));
+    const first = partial.length ? [incompleteAdvice(partial, target2)] : [];
+    const again = others.length ? `Snapshot: ${snapshotPath2}. ${othersAdvice(others, target2)}` : retry;
+    const back = problems.length ? [`${problems.join("; ")}.`] : ["Every session is back."];
+    return {
+      status: "failed",
+      message: [...back, ...notes, ...first, ...problems.length ? [again] : []].join(" "),
+      restored,
+      failed: outcome.failed
+    };
+  }
+  io.print(`Restored ${restored.length} sessions. tmux features: bundled tmux: full features.`);
+  return {
+    status: "upgraded",
+    message: `${server.host} (${server.socketPath}) now runs tmux-ide's own tmux.`,
+    restored,
+    failed: outcome.failed
+  };
+}
+var NO_ANSWER, isNoAnswer, nothingChanged, rehearsalFailure;
+var init_run = __esm({
+  "packages/daemon/src/tmux-upgrade/run.ts"() {
+    "use strict";
+    init_errors2();
+    init_restore_marks();
+    init_restore_shape();
+    init_plan();
+    NO_ANSWER = "TMUX_NO_ANSWER";
+    isNoAnswer = (error) => error instanceof IdeError && error.code === NO_ANSWER;
+    nothingChanged = (message2, code2) => new IdeError(`${message2} Nothing was stopped.`, { code: code2, exitCode: 1 });
+    rehearsalFailure = (version, missing) => `A trial run on tmux-ide's own tmux${version ? ` (${version})` : ""} could not rebuild everything: ${missing.join("; ")}.`;
+  }
+});
+
 // packages/daemon/src/tmux-upgrade/shell-work.ts
 function runs(commandLine2) {
   const [program = "", ...words] = commandLine2.trim().split(/\s+/u);
@@ -121687,17 +122349,14 @@ function sameFile2(a, b) {
     return a === b;
   }
 }
-function tmux5(client, socket, args) {
-  return execFileSync25(client, ["-S", socket, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 1e4,
-    env: withBundledTmuxResources(client, process.env)
-  });
-}
-function stderrOf(error) {
-  const failure4 = error;
-  return String(failure4.stderr ?? failure4.message ?? "");
+function tmux5(client, socket, args, mayStartServer = false) {
+  try {
+    const options = { limitMs: TMUX_LIMIT_MS, mayStartServer };
+    return changeTmux(serverAt(client, socket), args, options);
+  } catch (error) {
+    if (error instanceof TmuxError && error.code === "TMUX_TIMEOUT") throw noAnswer(error);
+    throw error;
+  }
 }
 function executableFromLsof(output) {
   const line = output.split("\n").find((entry) => entry.startsWith("n/"));
@@ -121921,20 +122580,11 @@ function createUpgradeIo(options) {
     },
     configuredBinary: () => process.env.TMUX_IDE_TMUX_BIN || void 0,
     identify(client) {
-      let line;
-      try {
-        line = tmux5(client, socket, [
-          "list-sessions",
-          "-F",
-          "#{socket_path}	#{pid}	#{start_time}	#{version}"
-        ]).split("\n")[0] ?? "";
-      } catch (error) {
-        if (NO_SERVER2.test(stderrOf(error))) return null;
-        throw new IdeError(`Could not read the server at ${socket}: ${stderrOf(error).trim()}`, {
-          code: "SERVER_UNREADABLE",
-          exitCode: 1
-        });
-      }
+      const format = "#{socket_path}	#{pid}	#{start_time}	#{version}";
+      const now = ask2(client, socket, ["list-sessions", "-F", format], { deletedSocket: true });
+      if (now.answer === "unknown")
+        throw noAnswer(now.error, `Could not read the server at ${socket}: `);
+      const line = now.answer === "output" ? now.output.split("\n")[0] ?? "" : "";
       const [socketPath = "", pid = "", startTime = "", version = ""] = line.split("	");
       if (!/^\d+$/u.test(pid) || !/^\d+$/u.test(startTime)) return null;
       return {
@@ -121952,7 +122602,8 @@ function createUpgradeIo(options) {
     },
     scratchFeatures: (client) => withScratchServer(client, "tmi-upgrade-", async ({ socket: at }) => {
       try {
-        tmux5(client, at, ["-f", "/dev/null", "new-session", "-d", "-s", "probe", "sleep", "600"]);
+        const probe = ["-f", "/dev/null", "new-session", "-d", "-s", "probe", "sleep", "600"];
+        tmux5(client, at, probe, true);
         const answer = nativeCommands((args) => tmux5(client, at, args));
         return answer === "no-server" ? "unknown" : answer;
       } catch {
@@ -122010,7 +122661,15 @@ function createUpgradeIo(options) {
       const panes = tmux5(client, at, ["list-panes", "-a", "-F", SHELL_WORK_FORMAT]);
       return shellWorkByPane(panes.split("\n").filter(Boolean), table2);
     },
-    listPanes: (client, at) => tmux5(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT]).split("\n").filter(Boolean),
+    listPanes(client, at, { serverEnded = false } = {}) {
+      const now = ask2(client, at, ["list-panes", "-a", "-F", COVERAGE_PANE_FORMAT], {
+        // A restore knows the process of the server it started, also when lsof is slow.
+        serverEnded: () => lastServerEnded(at, serverEnded)
+      });
+      if (now.answer === "unknown") throw noAnswer(now.error);
+      if (now.answer !== "output") throw new Error("No tmux server is running here any more.");
+      return now.output.split("\n").filter(Boolean);
+    },
     collect: (client, at) => (
       // Strict: any tmux error throws, so a partial listing never becomes the snapshot.
       collectFleetSnapshot({
@@ -122110,20 +122769,22 @@ The restart continues in the background. Log: ${handle.log}`);
       try {
         outcome = killOutcome({ stdout: tmux5(client, server.socketPath, killGuardArgs(server)) });
       } catch (error) {
+        if (error instanceof IdeError) throw error;
         outcome = killOutcome({ stderr: stderrOf(error) });
       }
       if (outcome === "mismatch") throw new Error("another server now answers on that socket");
       if (typeof outcome === "object") throw new Error(outcome.error);
     },
-    serverGone(client, at) {
+    serverGone(client, { socketPath, pid }) {
       const deadline = Date.now() + 5e3;
+      const serverEnded = () => processGone(pid, started2);
       for (; ; ) {
-        try {
-          tmux5(client, at, ["list-sessions", "-F", "#{pid}"]);
-        } catch (error) {
-          if (NO_SERVER2.test(stderrOf(error))) return true;
+        const now = ask2(client, socketPath, ["list-sessions", "-F", "#{pid}"], { serverEnded });
+        if (now.answer === "no-server") return true;
+        if (Date.now() > deadline) {
+          if (now.answer !== "unknown") return false;
+          throw noAnswer(now.error);
         }
-        if (Date.now() > deadline) return false;
         execFileSync25("/bin/sleep", ["0.1"]);
       }
     },
@@ -122146,11 +122807,12 @@ The restart continues in the background. Log: ${handle.log}`);
             const copy = join77(folder, "snapshot.json");
             const sessions = snapshot2.sessions.map((session) => ({ ...session, adopted: false }));
             writeFileSync33(copy, JSON.stringify({ ...snapshot2, sessions }), { mode: 384 });
-            tmux5(client, at, [
+            const hold = [
               ...["-f", "/dev/null", "new-session", "-d", "-s", HOLD_SESSION, "sleep", "600", ";"],
               ...["set-option", "-g", "default-shell", "/bin/sh", ";"],
               ...["set-option", "-g", "default-command", "exec sleep 600"]
-            ]);
+            ];
+            tmux5(client, at, hold, true);
             const outcome = await onServer(
               client,
               at,
@@ -122170,7 +122832,7 @@ The restart continues in the background. Log: ${handle.log}`);
         }
       );
     },
-    async restore({ client, socket: at, snapshotPath: snapshotPath2, resumeAgents, userConfig, serverEnded: serverEnded2 }) {
+    async restore({ client, socket: at, snapshotPath: snapshotPath2, resumeAgents, userConfig, serverEnded }) {
       const snapshot2 = readSnapshot(snapshotPath2);
       if (!snapshot2) throw new Error(`the snapshot at ${snapshotPath2} can't be read`);
       const restore3 = () => restoreFleet({
@@ -122184,8 +122846,10 @@ The restart continues in the background. Log: ${handle.log}`);
         client,
         at,
         async () => userConfig ? { outcome: await restoreOnServer(snapshot2, restore3, { userConfig }), note: null } : await restoreWithoutConfig(snapshot2, restore3),
-        { serverEnded: serverEnded2 }
-      );
+        { serverEnded }
+      ).catch((error) => {
+        throw restoreStopped(error) ? noAnswer(error) : error;
+      });
       const { restored, failed, others, problems } = outcome;
       return { restored, failed, others, problems, note };
     },
@@ -122193,11 +122857,13 @@ The restart continues in the background. Log: ${handle.log}`);
     nowSec: () => Math.floor(Date.now() / 1e3)
   };
 }
-var processTable2, NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ, SIGNALS;
+var processTable2, TMUX_LIMIT_MS, noAnswer, serverAt, ask2, sentence, NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ, SIGNALS;
 var init_io = __esm({
   "packages/daemon/src/tmux-upgrade/io.ts"() {
     "use strict";
+    init_src();
     init_restore();
+    init_restore_tmux_read();
     init_restore_server();
     init_snapshot2();
     init_process_tree();
@@ -122210,8 +122876,18 @@ var init_io = __esm({
     init_plan();
     init_process_identity();
     init_lock();
+    init_run();
     init_shell_work();
     processTable2 = () => readProcessTable({ timeout: 5e3, maxBuffer: 64 * 1024 * 1024 });
+    TMUX_LIMIT_MS = 1e4;
+    noAnswer = (error, what = "") => new IdeError(`${what}${sentence(error.message)}`, { code: NO_ANSWER, exitCode: 1, cause: error });
+    serverAt = (client, socket) => ({
+      executable: client,
+      environment: withBundledTmuxResources(client, process.env),
+      select: ["-S", socket]
+    });
+    ask2 = (client, socket, args, options = {}) => askTmux(serverAt(client, socket), args, void 0, { limitMs: TMUX_LIMIT_MS, ...options });
+    sentence = (text2) => /[.!?]$/u.test(text2) ? text2 : `${text2}.`;
     NO_SERVER2 = /no server running|error connecting|failed to connect|connection refused/u;
     ServerIdentitySchemaZ = z156.object({
       host: z156.string(),
@@ -123787,308 +124463,6 @@ var init_remote_daemon_info = __esm({
   }
 });
 
-// packages/daemon/src/tmux-upgrade/run.ts
-function pinnedSnapshot(io, client, socket) {
-  const snapshot2 = io.collect(client, socket);
-  let path;
-  try {
-    path = io.saveSnapshot(snapshot2);
-  } catch (error) {
-    throw nothingChanged(
-      `The snapshot could not be written: ${error.message}.`,
-      "SNAPSHOT_WRITE"
-    );
-  }
-  const saved = io.loadSnapshot(path);
-  if (!saved)
-    throw nothingChanged(`The snapshot at ${path} could not be read back.`, "SNAPSHOT_READ");
-  const covered = coverage(saved, io.listPanes(client, socket));
-  if (!covered.ok)
-    throw nothingChanged(
-      `The snapshot does not cover the server: ${covered.problems.join("; ")}.`,
-      "SNAPSHOT_COVERAGE"
-    );
-  return { snapshot: saved, path, notRestored: covered.notRestored };
-}
-async function upgradeServer(io, options) {
-  const configured = io.configuredBinary();
-  const bundled = io.bundled();
-  if (!bundled)
-    throw nothingChanged(
-      "No bundled tmux found for this machine. Reinstall tmux-ide.",
-      "NO_BUNDLED_TMUX"
-    );
-  if (configured && configured !== bundled.executable)
-    throw nothingChanged(
-      `TMUX_IDE_TMUX_BIN names ${configured}, not tmux-ide's own tmux. Unset it first.`,
-      "TMUX_BIN_OVERRIDE"
-    );
-  const client = bundled.executable;
-  const facts = io.identify(client);
-  if (!facts)
-    throw new IdeError("No tmux server is running here.", { code: "NO_SERVER", exitCode: 1 });
-  const server = {
-    ...facts,
-    host: io.host(),
-    features: io.features(client, facts.socketPath)
-  };
-  if (server.features === "full")
-    return {
-      status: "already-full",
-      message: `${server.host} (${server.socketPath}) already runs tmux-ide's own tmux.`
-    };
-  const faults = io.configFaults(client, facts.socketPath);
-  if (faults.length)
-    throw nothingChanged(
-      `Your tmux settings would end every session on the new server: ${faults.join("; ")}. Take that out of your tmux config and out of the running server (\`tmux set -gu OPTION\`, \`tmux set-hook -gu HOOK\`), then try again.`,
-      "CONFIG_ENDS_SESSIONS"
-    );
-  const scratch = await io.scratchFeatures(client);
-  if (scratch !== "full")
-    throw nothingChanged(
-      `A scratch server from the bundled tmux reports "${scratch}", not full features.`,
-      "BUNDLE_NOT_FULL"
-    );
-  const lock = options.dryRun || options.json && !options.yes ? null : io.lock(facts.socketPath);
-  try {
-    return await askAndStart(io, options, { server, bundled, lock });
-  } finally {
-    lock?.release();
-  }
-}
-async function askAndStart(io, options, {
-  server,
-  bundled,
-  lock
-}) {
-  const client = bundled.executable;
-  const { resumeAgents } = options;
-  const selfPane = io.ownPane(client, server.socketPath);
-  const look = () => {
-    const { snapshot: snapshot2, path, notRestored } = pinnedSnapshot(io, client, server.socketPath);
-    return buildUpgradePlan({
-      server,
-      bundled,
-      snapshot: snapshot2,
-      snapshotPath: path,
-      notRestored,
-      ending: io.endingPanes(client, server.socketPath),
-      shellWork: io.shellWork(client, server.socketPath),
-      selfPane,
-      resumeAgents,
-      nowSec: io.nowSec()
-    });
-  };
-  let plan = look();
-  for (let attempt = 0; ; attempt++) {
-    const { snapshotPath: snapshotPath2 } = plan;
-    const missing = await io.rehearse({ client, snapshotPath: snapshotPath2 });
-    if (missing.length)
-      throw nothingChanged(
-        `${rehearsalFailure(bundled.version, missing)} This server (tmux ${server.version}) keeps running as it is.`,
-        "REBUILD_REHEARSAL"
-      );
-    const decision = confirmation({ ...options, risk: atRisk(plan) });
-    if (decision.kind === "preview") return { status: "preview", message: renderPlan(plan), plan };
-    if (decision.kind === "refuse") {
-      if (!options.json) io.print(renderPlan(plan));
-      return { status: "refused", message: decision.reason, plan };
-    }
-    if (decision.kind === "ask") {
-      io.print(renderPlan(plan));
-      if (!await io.confirm("Restart the server and restore? [y/N] "))
-        return { status: "declined", message: "Nothing was stopped.", plan };
-    }
-    const now = look();
-    const changes = options.yes && options.endRunningAgents ? [] : newSince(plan, now, selfPane);
-    plan = now;
-    if (changes.length) {
-      if (attempt >= 2)
-        throw nothingChanged(
-          "The server keeps changing; try again in a moment.",
-          "SERVER_CHANGING"
-        );
-      io.print(`The server changed since the snapshot: ${changes.join("; ")}. Taking a new one.`);
-      continue;
-    }
-    const retry = retryCommand(snapshotPath2, server.socketPath, resumeAgents);
-    io.print(`Snapshot saved: ${snapshotPath2}
-If the sessions do not come back, run: ${retry}`);
-    const inside2 = io.insideTarget(client, server.socketPath);
-    const worker = io.startWorker({ server, client, snapshotPath: snapshotPath2, resumeAgents });
-    lock?.share(worker.pid);
-    io.print(`The restart runs in the background. Log: ${worker.log}`);
-    if (inside2)
-      return {
-        status: "handed-off",
-        message: `This terminal runs inside that server and closes in a moment. Reopen tmux-ide or run \`tmux attach\` in a few seconds. Log: ${worker.log}`,
-        plan
-      };
-    const result2 = await io.waitForWorker(worker);
-    if (!result2)
-      return {
-        status: "failed",
-        message: `The background restart did not report back. Read ${worker.log}. If the sessions are missing, run: ${retry}`,
-        plan
-      };
-    return { ...result2, plan };
-  }
-}
-async function finishUpgrade(io, work) {
-  const facts = io.identify(work.client);
-  if (!facts || facts.pid !== work.server.pid || facts.startTime !== work.server.startTime)
-    return {
-      status: "failed",
-      message: "The server changed since the prompt. Nothing was stopped."
-    };
-  const missing = await io.rehearse({ client: work.client, snapshotPath: work.snapshotPath });
-  if (missing.length)
-    return { status: "failed", message: `${rehearsalFailure("", missing)} Nothing was stopped.` };
-  const snapshot2 = io.loadSnapshot(work.snapshotPath);
-  if (!snapshot2 || !coverage(snapshot2, io.listPanes(work.client, work.server.socketPath)).ok)
-    return {
-      status: "failed",
-      message: "The snapshot no longer covers the server. Nothing was stopped."
-    };
-  return stopAndRestore(io, work, snapshot2);
-}
-async function stopAndRestore(io, work, snapshot2) {
-  const { server, client, snapshotPath: snapshotPath2, resumeAgents } = work;
-  const line = retryCommand(snapshotPath2, server.socketPath, resumeAgents);
-  const retry = `Snapshot: ${snapshotPath2}. Retry with: ${line}`;
-  io.beforeKill?.();
-  try {
-    io.kill(client, server);
-  } catch (error) {
-    return {
-      status: "failed",
-      message: `The kill failed (${error.message}); the server is still running. ${retry}`
-    };
-  }
-  const gone = io.serverGone(client, server.socketPath);
-  const serverEnded2 = gone && io.processEnded(server);
-  if (!gone) {
-    const now = io.identify(client);
-    if (!now || now.pid === server.pid && now.startTime === server.startTime)
-      return {
-        status: "failed",
-        message: `The server is still running after the kill. ${retry}`
-      };
-    io.print(`Another server (pid ${now.pid}) now answers on the socket; restoring into it.`);
-  }
-  const compare = () => {
-    let listing = [];
-    try {
-      listing = io.listPanes(client, server.socketPath);
-    } catch {
-    }
-    return sameShape(snapshot2, listing);
-  };
-  const names = snapshot2.sessions.map(({ name }) => name);
-  const absent = () => names.filter((name) => shape.includes(`session ${name} did not come back`));
-  let startError2 = null;
-  let outcome = { restored: [], failed: [], problems: [] };
-  let others = [];
-  let shape = [];
-  const rebuild = async (executable, userConfig) => {
-    try {
-      const again = await io.restore({
-        socket: server.socketPath,
-        snapshotPath: snapshotPath2,
-        resumeAgents,
-        client: executable,
-        userConfig,
-        serverEnded: serverEnded2
-      });
-      const failed = outcome.failed.filter((name) => !again.restored.includes(name));
-      outcome = {
-        restored: [.../* @__PURE__ */ new Set([...outcome.restored, ...again.restored])],
-        failed: [.../* @__PURE__ */ new Set([...failed, ...again.failed])],
-        problems: [.../* @__PURE__ */ new Set([...outcome.problems, ...again.problems])],
-        note: again.note
-      };
-      others = again.others ?? [];
-      return true;
-    } catch (error) {
-      startError2 = error.message;
-      return false;
-    } finally {
-      shape = compare();
-    }
-  };
-  const nothing = () => names.length > 0 && absent().length === names.length;
-  const started2 = await rebuild(client, true);
-  if (started2 && absent().length) await rebuild(client, true);
-  if (!started2 || nothing()) await rebuild(client, false);
-  let oldTmux = "";
-  if (nothing() && server.executable) {
-    oldTmux = server.executable;
-    await rebuild(oldTmux, true);
-    if (nothing()) await rebuild(oldTmux, false);
-  }
-  if (nothing()) {
-    const why = [.../* @__PURE__ */ new Set([...startError2 ? [startError2] : [], ...outcome.problems])];
-    return {
-      status: "failed",
-      message: `No session came back${why.length ? ` (${why.join("; ")})` : ""}. ${retry}`,
-      restored: [],
-      failed: names
-    };
-  }
-  const missing = absent();
-  const isOther = (name) => others.some((other) => other.name === name);
-  const incomplete = outcome.failed.filter((name) => !missing.includes(name));
-  const restored = outcome.restored.filter((name) => !missing.includes(name) && !isOther(name));
-  const features = oldTmux ? null : io.features(client, server.socketPath);
-  const problems = [
-    ...outcome.problems.filter(
-      (line2) => incomplete.some(
-        (name) => line2.startsWith(`session ${name} `) || line2.startsWith(`window ${name}:`)
-      )
-    ),
-    ...shape.filter((line2) => !incomplete.some((name) => line2.startsWith(`session ${name} `))),
-    ...features === null || features === "full" ? [] : [`the new server reports "${features}", not full features`]
-  ];
-  const notes = [
-    ...oldTmux ? [
-      `tmux-ide's tmux could not keep a session${startError2 ? ` (${startError2})` : ""}; your sessions were restored on ${oldTmux} instead.`
-    ] : [],
-    ...outcome.note ? [outcome.note] : []
-  ];
-  if (problems.length || notes.length) {
-    const target2 = { client: oldTmux || client, socketPath: server.socketPath, retry: line };
-    const partial = incomplete.filter((name) => !isOther(name));
-    const first = partial.length ? [incompleteAdvice(partial, target2)] : [];
-    const again = others.length ? `Snapshot: ${snapshotPath2}. ${othersAdvice(others, target2)}` : retry;
-    const back = problems.length ? [`${problems.join("; ")}.`] : ["Every session is back."];
-    return {
-      status: "failed",
-      message: [...back, ...notes, ...first, ...problems.length ? [again] : []].join(" "),
-      restored,
-      failed: outcome.failed
-    };
-  }
-  io.print(`Restored ${restored.length} sessions. tmux features: bundled tmux: full features.`);
-  return {
-    status: "upgraded",
-    message: `${server.host} (${server.socketPath}) now runs tmux-ide's own tmux.`,
-    restored,
-    failed: outcome.failed
-  };
-}
-var nothingChanged, rehearsalFailure;
-var init_run = __esm({
-  "packages/daemon/src/tmux-upgrade/run.ts"() {
-    "use strict";
-    init_errors2();
-    init_restore_marks();
-    init_restore_shape();
-    init_plan();
-    nothingChanged = (message2, code2) => new IdeError(`${message2} Nothing was stopped.`, { code: code2, exitCode: 1 });
-    rehearsalFailure = (version, missing) => `A trial run on tmux-ide's own tmux${version ? ` (${version})` : ""} could not rebuild everything: ${missing.join("; ")}.`;
-  }
-});
-
 // packages/daemon/src/tmux-upgrade/cli.ts
 var cli_exports = {};
 __export(cli_exports, {
@@ -124711,8 +125085,8 @@ async function saveMachineProfiles(machines2) {
   const registry = SavedMachineRegistrySchema.parse({ version: 1, machines: machines2 });
   return writeLocalMachineRegistry("POST", { registry });
 }
-async function mutateMachineProfile(change) {
-  return writeLocalMachineRegistry("PATCH", { change: SavedMachineMutationSchema.parse(change) });
+async function mutateMachineProfile(change2) {
+  return writeLocalMachineRegistry("PATCH", { change: SavedMachineMutationSchema.parse(change2) });
 }
 async function writeLocalMachineRegistry(method, payload) {
   const daemon = readCanonicalDaemonInfo();
@@ -124839,7 +125213,7 @@ async function machines(command4, argument, options) {
     const match = current.machines.find((machine) => machine.id === key2) ?? current.machines.find((machine) => machine.label.normalize("NFKC").toLowerCase() === key2);
     if (!match)
       throw new Error("Saved machine not found; use machines ls to select its ID or label.");
-    const change = SavedMachineMutationSchema.parse(
+    const change2 = SavedMachineMutationSchema.parse(
       command4 === "edit" ? {
         id: match.id,
         operation: command4,
@@ -124854,12 +125228,12 @@ async function machines(command4, argument, options) {
       command4 === "remove" ? { type: "remove", id: match.id } : {
         type: "update",
         id: match.id,
-        patch: change.operation === "edit" ? change.patch : { enabled: command4 === "enable" }
+        patch: change2.operation === "edit" ? change2.patch : { enabled: command4 === "enable" }
       }
     );
     return {
       written: options.write === true,
-      registry: options.write ? await mutateMachineProfile(change) : preview2,
+      registry: options.write ? await mutateMachineProfile(change2) : preview2,
       ...!options.write ? {
         note: "Repeat with --write to change this saved profile. Remote sessions and daemons are preserved."
       } : {}
@@ -124957,15 +125331,14 @@ async function status(targetDir, { json: json3 } = {}) {
   const dir = resolve43(targetDir ?? ".");
   const context = await resolveProjectConfigContext(dir);
   const session = context.sessionName;
-  const state = getSessionState(session);
-  const running2 = state.running;
-  let panes = [];
-  if (running2) panes = listPanes(session);
+  const { running: running2, error, panes } = askSessionPanes(session);
+  if (error) process.exitCode = 1;
   const daemonInfo = readCanonicalDaemonInfo();
   const healthy = daemonInfo ? await probeCanonicalDaemonHealth(daemonInfo) !== null : false;
   const data = {
     session,
     running: running2,
+    ...error && { reason: error.message },
     configExists: context.configExists,
     hasWorkspaceConfig: context.hasWorkspaceConfig,
     hasIdeYml: context.hasIdeYml,
@@ -124984,7 +125357,8 @@ async function status(targetDir, { json: json3 } = {}) {
     return;
   }
   console.log(`Session: ${session}`);
-  console.log(`Running: ${running2 ? "yes" : "no"}`);
+  console.log(`Running: ${running2 === null ? "unknown" : running2 ? "yes" : "no"}`);
+  if (error) console.log(`Reason:  ${error.message}`);
   console.log(
     `Config:  ${context.configExists ? `${context.configKind} config found` : "no config"}`
   );
@@ -125007,6 +125381,7 @@ var init_status = __esm({
     "use strict";
     init_src();
     init_canonical_daemon();
+    init_tmux_session_start();
     init_config_context();
   }
 });
@@ -125022,6 +125397,7 @@ function buildInspection(dir, {
   config: config2,
   configPath,
   running: running2,
+  reason: reason3,
   panes,
   configKind,
   ideConfigPath,
@@ -125070,6 +125446,7 @@ function buildInspection(dir, {
     rawConfig: config2,
     tmux: {
       running: running2,
+      ...reason3 !== void 0 && { reason: reason3 },
       panes
     }
   };
@@ -125091,23 +125468,24 @@ async function inspect(targetDir, { json: json3 } = {}) {
     configPath = resolved2.path;
     configKind = resolved2.kind;
     session = context.sessionName;
-  } catch (error) {
-    if (error instanceof ConfigError) {
-      outputError(error.message, error.code ?? "READ_ERROR");
+  } catch (error2) {
+    if (error2 instanceof ConfigError) {
+      outputError(error2.message, error2.code ?? "READ_ERROR");
       return;
     }
-    outputError(`Cannot read workspace config: ${error.message}`, "READ_ERROR");
+    outputError(`Cannot read workspace config: ${error2.message}`, "READ_ERROR");
     return;
   }
-  const state = getSessionState(session);
-  const panes = state.running ? listPanes(session) : [];
+  const { running: running2, error, panes } = askSessionPanes(session);
+  if (error) process.exitCode = 1;
   const data = buildInspection(dir, {
     config: config2,
     configPath,
     configKind,
     ideConfigPath: configKind === "legacy" ? configPath : null,
     session,
-    running: state.running,
+    running: running2,
+    reason: error?.message,
     panes
   });
   if (json3) {
@@ -125119,7 +125497,8 @@ async function inspect(targetDir, { json: json3 } = {}) {
   console.log(`Kind:      ${data.configKind}`);
   console.log(`Valid:     ${data.valid ? "yes" : "no"}`);
   console.log(`Session:   ${data.session}`);
-  console.log(`Running:   ${data.tmux.running ? "yes" : "no"}`);
+  console.log(`Running:   ${running2 === null ? "unknown" : running2 ? "yes" : "no"}`);
+  if (error) console.log(`Reason:    ${error.message}`);
   console.log(`Rows:      ${data.summary.rows}`);
   console.log(`Panes:     ${data.summary.panes}`);
   console.log(`Team:      ${data.team ? data.team.name : "disabled"}`);
@@ -125130,8 +125509,8 @@ async function inspect(targetDir, { json: json3 } = {}) {
   }
   if (!data.valid) {
     console.log("\nValidation Errors:");
-    for (const error of data.errors) {
-      console.log(`  - ${error}`);
+    for (const error2 of data.errors) {
+      console.log(`  - ${error2}`);
     }
   }
   console.log("\nResolved Layout:");
@@ -125161,7 +125540,7 @@ var init_inspect2 = __esm({
     init_validate();
     init_output();
     init_errors2();
-    init_src();
+    init_tmux_session_start();
     init_config_context();
   }
 });
@@ -127119,7 +127498,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS;
   const now = opts.now ?? Date.now;
   const started2 = now();
-  const timedOut = () => ({
+  const timedOut2 = () => ({
     ok: false,
     session,
     want,
@@ -127145,7 +127524,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
         probeTimer.unref?.();
       })
     ]);
-    if (alive === null || remaining() === 0) return timedOut();
+    if (alive === null || remaining() === 0) return timedOut2();
     if (!alive) return null;
   } catch {
     return null;
@@ -127197,7 +127576,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
       }
       if (lastStatus === want) settle({ ok: true, session, want, status: want });
     };
-    deadlineTimer = setTimeout(() => settle({ ...timedOut(), status: lastStatus }), remaining());
+    deadlineTimer = setTimeout(() => settle({ ...timedOut2(), status: lastStatus }), remaining());
     deadlineTimer.unref?.();
     connectTimer = setTimeout(() => settle(null), connectTimeoutMs);
     connectTimer.unref?.();
@@ -128205,15 +128584,15 @@ async function runChatViewer(options) {
   const reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_MS;
   const chatId = options.chatId;
   let socket = null;
-  let stopped = false;
+  let stopped2 = false;
   let wakeStop = () => {
   };
   const stopPromise = new Promise((resolve48) => {
     wakeStop = resolve48;
   });
   const stop3 = () => {
-    if (stopped) return;
-    stopped = true;
+    if (stopped2) return;
+    stopped2 = true;
     socket?.destroy();
     wakeStop();
   };
@@ -128356,9 +128735,9 @@ async function runChatViewer(options) {
     });
   });
   let exitCode = 0;
-  while (!stopped) {
+  while (!stopped2) {
     const refused3 = await connectOnce();
-    if (stopped) break;
+    if (stopped2) break;
     if (refused3 === "bad_hello") {
       printer.line("-- the daemon refused this viewer (bad hello)");
       exitCode = 1;
@@ -129174,6 +129553,8 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   }
 }
 var isTooOldTmux = (error) => error instanceof TmuxError && error.code === "TMUX_TOO_OLD";
+var nobodyKnows = (error) => error instanceof TmuxError && ["TMUX_TIMEOUT", "TMUX_UNAVAILABLE"].includes(error.code);
+var limited2 = (work) => withTmuxLimit(1e4, work);
 function launchHostedApp(scriptPath, appArgs) {
   const launch2 = resolveTuiLaunch({
     surface: "app",
@@ -129459,18 +129840,18 @@ try {
         else await launchTeamCockpit();
         break;
       }
-      await (await Promise.resolve().then(() => (init_launch(), launch_exports))).launch(startTargetDir, {
-        json: json2,
-        attach: canAttach()
-      });
+      const { launch: launch2 } = await Promise.resolve().then(() => (init_launch(), launch_exports));
+      await limited2(() => launch2(startTargetDir, { json: json2, attach: canAttach() }));
       break;
     }
     case "init":
       await (await Promise.resolve().then(() => (init_init(), init_exports))).init({ template: values.template, json: json2 });
       break;
-    case "stop":
-      await (await Promise.resolve().then(() => (init_stop(), stop_exports))).stop(positionals[1], { json: json2 });
+    case "stop": {
+      const { stop: stop3 } = await Promise.resolve().then(() => (init_stop(), stop_exports));
+      await limited2(() => stop3(positionals[1], { json: json2 }));
       break;
+    }
     case "open": {
       const allowed = /* @__PURE__ */ new Set(["json", "verbose", "session", "pane", "split", "size", "window"]);
       const unsupported = Object.keys(values).find((key2) => !allowed.has(key2));
@@ -129577,12 +129958,11 @@ try {
       );
       break;
     }
-    case "restart":
-      await (await Promise.resolve().then(() => (init_restart(), restart_exports))).restart(positionals[1], {
-        json: json2,
-        attach: canAttach()
-      });
+    case "restart": {
+      const { restart: restart2 } = await Promise.resolve().then(() => (init_restart(), restart_exports));
+      await limited2(() => restart2(positionals[1], { json: json2, attach: canAttach() }));
       break;
+    }
     case "restore":
       await (await Promise.resolve().then(() => (init_restore(), restore_exports))).restore({
         json: json2,
@@ -129675,12 +130055,16 @@ try {
 `);
       break;
     }
-    case "status":
-      await (await Promise.resolve().then(() => (init_status(), status_exports))).status(positionals[1], { json: json2 });
+    case "status": {
+      const { status: status2 } = await Promise.resolve().then(() => (init_status(), status_exports));
+      await limited2(() => status2(positionals[1], { json: json2 }));
       break;
-    case "inspect":
-      await (await Promise.resolve().then(() => (init_inspect2(), inspect_exports))).inspect(positionals[1], { json: json2 });
+    }
+    case "inspect": {
+      const { inspect: inspect2 } = await Promise.resolve().then(() => (init_inspect2(), inspect_exports));
+      await limited2(() => inspect2(positionals[1], { json: json2 }));
       break;
+    }
     case "validate":
       await (await Promise.resolve().then(() => (init_validate(), validate_exports))).validate(positionals[1], { json: json2 });
       break;
@@ -130059,7 +130443,7 @@ try {
           break;
         }
         for (const name of targets) {
-          adoptSession2(name);
+          limited2(() => adoptSession2(name));
           console.log(`adopted ${name}`);
         }
         break;
@@ -130069,7 +130453,9 @@ try {
         console.error("Usage: tmux-ide adopt <session> | tmux-ide adopt --all");
         process.exit(1);
       }
-      adoptSession2(target2);
+      const { sessionRunsOrStop: sessionRunsOrStop2 } = await Promise.resolve().then(() => (init_tmux_session_start(), tmux_session_start_exports));
+      sessionRunsOrStop2(target2);
+      limited2(() => adoptSession2(target2));
       console.log(`adopted ${target2} \u2014 chrome row active (unadopt to remove)`);
       break;
     }
@@ -130416,6 +130802,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
           resolveSidebarConfig: resolveSidebarConfig2,
           DEFAULT_SIDEBAR_WIDTH: DEFAULT_SIDEBAR_WIDTH2
         } = await Promise.resolve().then(() => (init_sidebar(), sidebar_exports));
+        const { sessionRunsOrStop: sessionRunsOrStop2 } = await Promise.resolve().then(() => (init_tmux_session_start(), tmux_session_start_exports));
         let session = typeof values.session === "string" ? values.session.trim() : "";
         if (!session || session.includes("#{")) {
           try {
@@ -130424,20 +130811,23 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
             ).trim();
           } catch (error) {
             if (isTooOldTmux(error)) throw error;
+            sessionRunsOrStop2(session);
             session = "";
           }
         }
         if (!session) break;
-        const existing = findSidebarPane2(session);
+        if (!sessionRunsOrStop2(session)) break;
+        const existing = limited2(() => findSidebarPane2(session));
         if (existing) {
-          closeSidebarPane2(existing);
+          limited2(() => closeSidebarPane2(existing));
           break;
         }
-        const { getSessionCwd: getSessionCwd3 } = await Promise.resolve().then(() => (init_src(), src_exports));
+        const { getSessionCwd: getSessionCwd2 } = await Promise.resolve().then(() => (init_src(), src_exports));
         let dir = process.cwd();
         try {
-          dir = getSessionCwd3(session) ?? dir;
-        } catch {
+          dir = limited2(() => getSessionCwd2(session)) ?? dir;
+        } catch (error) {
+          if (nobodyKnows(error)) throw error;
         }
         let width = DEFAULT_SIDEBAR_WIDTH2;
         let theme = null;
@@ -130449,9 +130839,9 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
           if (sb.enabled) width = sb.width;
         } catch {
         }
-        openSidebarPane2(session, dir, width, theme);
+        limited2(() => openSidebarPane2(session, dir, width, theme));
       } catch (error) {
-        if (isTooOldTmux(error)) throw error;
+        if (isTooOldTmux(error) || nobodyKnows(error)) throw error;
       }
       break;
     }
@@ -130488,17 +130878,15 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         for (const [key2, value2] of Object.entries(env))
           if (value2 !== void 0) process.env[key2] = value2;
       }
-      const { createDetachedSession: createDetachedSession2 } = await Promise.resolve().then(() => (init_tmux_session_start(), tmux_session_start_exports));
-      const { getSessionCwd: getSessionCwd3, hasSession: hasSession2, killSession: killSession2 } = await Promise.resolve().then(() => (init_src(), src_exports));
+      const { createDetachedSession: createDetachedSession2, howToEnd: howToEnd2, sessionRunsOrStop: sessionRunsOrStop2, unfinishedSession: unfinishedSession2 } = await Promise.resolve().then(() => (init_tmux_session_start(), tmux_session_start_exports));
+      const { getSessionCwd: getSessionCwd2, killSession: killSession2 } = await Promise.resolve().then(() => (init_src(), src_exports));
       let repoDir = process.cwd();
       const sessionArg = typeof values.session === "string" ? values.session.trim() : "";
       let sessionCwd = null;
       if (sessionArg && !sessionArg.includes("#{")) {
-        try {
-          sessionCwd = getSessionCwd3(sessionArg);
-          if (sessionCwd) repoDir = sessionCwd;
-        } catch {
-        }
+        sessionRunsOrStop2(sessionArg);
+        sessionCwd = limited2(() => getSessionCwd2(sessionArg));
+        if (sessionCwd) repoDir = sessionCwd;
       }
       if (values["require-session"] && !sessionCwd) {
         throw new IdeError(`No tmux session ${sessionArg ? `"${sessionArg}"` : "given"}.`, {
@@ -130512,11 +130900,19 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
       async function openWorktreeSession(wtPath, name) {
         const worktreeContext = await (await Promise.resolve().then(() => (init_config_context(), config_context_exports))).resolveProjectConfigContext(wtPath);
         if (worktreeContext.configKind !== "none" && values.plain !== true) {
-          await (await Promise.resolve().then(() => (init_launch(), launch_exports))).launch(wtPath, { attach: false, sessionName: name });
+          const { launch: launch2 } = await Promise.resolve().then(() => (init_launch(), launch_exports));
+          await limited2(() => launch2(wtPath, { attach: false, sessionName: name }));
         } else {
-          if (!hasSession2(name)) createDetachedSession2(name, wtPath);
           const { adoptSession: adoptSession2 } = await Promise.resolve().then(() => (init_statusline(), statusline_exports));
-          adoptSession2(name);
+          const runs2 = sessionRunsOrStop2(name);
+          let made = false;
+          try {
+            if (!runs2) createDetachedSession2(name, wtPath);
+            made = !runs2;
+            limited2(() => adoptSession2(name));
+          } catch (error) {
+            throw runs2 ? error : unfinishedSession2(error, { session: name, made });
+          }
         }
       }
       if (sub === "create") {
@@ -130587,7 +130983,7 @@ ${next}`, code2, { cause, exitCode });
           );
         }
         const sessionName = worktreeSessionName2(projectName, branch);
-        const already = hasSession2(sessionName);
+        const already = sessionRunsOrStop2(sessionName);
         if (!already) await openWorktreeSession(entry.path, sessionName);
         if (json2) {
           console.log(
@@ -130614,9 +131010,21 @@ ${next}`, code2, { cause, exitCode });
             exitCode: 1
           });
         }
-        removeWorktree2(repoDir, entry.path, { force: values.force === true });
         const sessionName = worktreeSessionName2(projectName, branch);
-        const killed = hasSession2(sessionName) ? killSession2(sessionName).stopped : false;
+        const running2 = sessionRunsOrStop2(sessionName, { anyTmux: true });
+        removeWorktree2(repoDir, entry.path, { force: values.force === true });
+        let killed = false;
+        try {
+          killed = running2 && limited2(() => killSession2(sessionName)).stopped;
+        } catch (error) {
+          if (!(error instanceof TmuxError)) throw error;
+          const { told, code: code2, exitCode, cause } = error;
+          const next = `The worktree is removed: ${entry.path}
+Its session "${sessionName}" can still run. When tmux answers, look with tmux-ide ls, and end it with:
+${howToEnd2(sessionName)}`;
+          throw new TmuxError(`${told}
+${next}`, code2, { cause, exitCode });
+        }
         if (json2) {
           console.log(
             JSON.stringify({ branch, path: entry.path, sessionKilled: killed, removed: true })

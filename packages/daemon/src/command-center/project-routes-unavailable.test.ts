@@ -10,10 +10,11 @@ import {
 import { _setExecutor } from "../widgets/lib/pane-comms.ts";
 import { _setTmuxRunner } from "./discovery.ts";
 import { createApp } from "./server.ts";
+import { sessionRows } from "../../test-support/session-rows.ts";
 
 /**
- * #753 follow-up: the /api/project/:name routes found their session in
- * discoverSessions(), which is empty when tmux cannot be asked. They then
+ * #753 follow-up: the /api/project/:name routes found their session in a list
+ * that was empty when tmux could not be asked. They then
  * answered 404 "Session not found" for a session that was still running.
  */
 let dir: string;
@@ -82,11 +83,7 @@ describe("project routes when tmux cannot be asked (#753)", () => {
   it.each(["/api/project/alpha", "/api/project/alpha/events"])(
     "GET %s still finds a session tmux reports",
     async (path) => {
-      restore = _setTmuxRunner((args) => {
-        if (args[0] === "list-sessions") return "alpha";
-        if (args[0] === "display-message") return dir;
-        return "";
-      });
+      restore = _setTmuxRunner(() => sessionRows({ name: "alpha", dir }));
       const response = await request("GET", path);
       expect(response.status).toBe(200);
     },
@@ -101,9 +98,7 @@ describe("project routes that type into a pane", () => {
   ])("%s refuses a pane in a tmux mode and sends nothing", async (path, body) => {
     let state = "pane_in_mode";
     const sent: string[][] = [];
-    const restoreRunner = _setTmuxRunner((args) =>
-      args[0] === "list-sessions" ? "alpha" : args[0] === "display-message" ? dir : "",
-    );
+    const restoreRunner = _setTmuxRunner(() => sessionRows({ name: "alpha", dir }));
     const restoreExecutor = _setExecutor((_command, args) => {
       if (args.at(-1)?.includes("pane_in_mode")) return `%1 ${state}`;
       if (args.includes("list-panes")) return "%1\t0\tShell\tzsh\t80\t24\t1\t\t\t";

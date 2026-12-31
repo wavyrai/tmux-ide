@@ -11,7 +11,6 @@ import { liveSessionIdForNativeIdentity } from "../lib/live-session-identity.ts"
 import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespace.ts";
 import { execFileSync } from "node:child_process";
 import { basename } from "node:path";
-import { listSessionPanes } from "../widgets/lib/pane-comms.ts";
 import type { PaneInfo } from "@tmux-ide/contracts";
 import type { DeviceGrant } from "./device-access.ts";
 import { getDefaultWorkspaceRegistry } from "../lib/workspace-registry.ts";
@@ -41,11 +40,19 @@ export interface ProjectDetail {
 
 type TmuxRunner = (args: string[]) => string;
 
+/**
+ * Linux never refuses a connection to a frozen tmux whose queue is full: the
+ * client waits, and this runner blocks. Without a limit that would be for good.
+ */
+const PLAIN_TMUX_LIMIT_MS = 5_000;
+
 let _tmuxRunner: TmuxRunner = (args) =>
   execFileSync("tmux", ["-u", ...runtimeTmuxArgs(args)], {
     env: runtimeTmuxEnvironment(),
     encoding: "utf-8",
     maxBuffer: 1024 * 1024,
+    timeout: PLAIN_TMUX_LIMIT_MS,
+    killSignal: "SIGKILL",
     // Keep stderr on the error: it is how a caller tells "no server running"
     // from a server it could not reach. Nothing is printed either way.
     stdio: ["ignore", "pipe", "pipe"],
@@ -59,13 +66,6 @@ export function _setTmuxRunner(fn: TmuxRunner): () => void {
   };
 }
 
-let _serverRunning: () => boolean = () => false;
-
-/** What says whether the server that a plain `tmux` reaches runs; null when nobody knows. */
-export function setTmuxServerRunning(check: (() => boolean) | null): void {
-  _serverRunning = check ?? (() => false);
-}
-
 /** Reads from the session named exactly `session`, or nothing. */
 function tmuxSilentIn(session: string, args: (target: string) => string[]): string {
   try {
@@ -73,46 +73,6 @@ function tmuxSilentIn(session: string, args: (target: string) => string[]): stri
   } catch {
     return "";
   }
-}
-
-function semanticPaneIds(session: string): ReadonlyMap<string, string> {
-  const raw = tmuxSilentIn(session, (target) => [
-    "list-panes",
-    "-t",
-    target,
-    "-F",
-    "#{pane_id}\t#{@tmux_ide_pane_id}",
-  ]);
-  const result = new Map<string, string>();
-  if (!raw) return result;
-  for (const line of raw.split("\n")) {
-    const separator = line.indexOf("\t");
-    if (separator < 0) continue;
-    const runtimePaneId = line.slice(0, separator);
-    const semanticPaneId = line.slice(separator + 1);
-    if (!/^%[0-9]+$/u.test(runtimePaneId) || semanticPaneId.length === 0) continue;
-    result.set(runtimePaneId, semanticPaneId);
-  }
-  return result;
-}
-
-export function listTmuxSessions(): string[] {
-  return readTmuxSessions() ?? [];
-}
-
-/**
- * {@link listTmuxSessions}, but null when tmux could not be asked. Only a
- * server that is not running has no sessions (#753). A frozen one can refuse
- * with the same words, so its process counts too when it is known.
- */
-export function readTmuxSessions(): string[] | null {
-  let raw: string;
-  try {
-    raw = _tmuxRunner(["list-sessions", "-F", "#{session_name}"]);
-  } catch (error) {
-    return serverNotRunning(error) && !_serverRunning() ? [] : null;
-  }
-  return raw.split("\n").filter(Boolean);
 }
 
 export interface LiveSessionSummary {
@@ -125,7 +85,7 @@ export interface LiveSessionSummary {
  * Enumerate observed tmux truth without consulting the workspace registry.
  *
  * The V2 workspace catalog deliberately separates durable workspace intent
- * from live tmux sessions. Reusing {@link discoverSessions} here would erase
+ * from live tmux sessions. Reusing {@link shownSessions} here would erase
  * every ordinary, not-yet-promoted tmux session as soon as the registry has
  * loaded, making the configless app unable to discover its own front door.
  * Production passes the daemon-generation-pinned runner; the default keeps
@@ -526,46 +486,104 @@ function assembleAdoptedFleet(
   });
 }
 
-export function discoverSessions(): SessionInfo[] {
-  return readSessions() ?? [];
+// The panes of every session in one answer. `qa` quotes what a person or a
+// program chose, so a tab or a new line in it can't be taken for the format's.
+const SESSION_FIELD_SEPARATOR = "|tmux-ide-session-field-v1|";
+const SESSION_FIELDS = [
+  "#{qa:session_name}",
+  "#{window_active}",
+  "#{pane_id}",
+  "#{pane_index}",
+  "#{qa:pane_title}",
+  "#{qa:pane_current_command}",
+  "#{pane_width}",
+  "#{pane_height}",
+  "#{pane_active}",
+  "#{qa:@ide_role}",
+  "#{qa:@ide_name}",
+  "#{qa:@ide_type}",
+  "#{qa:@tmux_ide_pane_id}",
+  "#{qa:pane_current_path}",
+] as const;
+export const SESSIONS_ARGS: readonly string[] = [
+  "list-panes",
+  "-a",
+  "-F",
+  SESSION_FIELDS.join(SESSION_FIELD_SEPARATOR),
+];
+
+/** Every session with the panes of its current window; null when tmux could not be asked. */
+export type SessionsReader = () => Promise<SessionInfo[] | null>;
+
+/**
+ * Every session of a server that the caller knows, with the panes of its
+ * current window, in one call that doesn't block. Null when tmux could not be
+ * asked (#753); for `serverAbsent` see {@link readLiveSessionSummariesOf}.
+ * Which of them a client sees is for {@link shownSessions}.
+ */
+export async function readSessionsOf(
+  runTmux: (args: readonly string[]) => Promise<string>,
+  serverAbsent: (error: unknown) => Promise<boolean>,
+): Promise<SessionInfo[] | null> {
+  let raw: string;
+  try {
+    raw = await runTmux(SESSIONS_ARGS);
+  } catch (error) {
+    return serverNotRunning(error) && (await serverAbsent(error)) ? [] : null;
+  }
+  return parseSessions(raw);
 }
 
-/** {@link discoverSessions}, but null when tmux could not be asked (#753). */
-export function readSessions(): SessionInfo[] | null {
-  const sessionNames = readTmuxSessions();
-  if (sessionNames === null) return null;
-  const results: SessionInfo[] = [];
+/** For a host that knows no server: {@link readSessionsOf} the one that a plain `tmux` reaches. */
+export const readSessions: SessionsReader = () =>
+  readSessionsOf(
+    async (args) => _tmuxRunner([...args]),
+    async () => true,
+  );
 
-  // Once the workspace registry is loaded (post daemon-embed startup),
-  // discovery is gated by registry membership: only registered workspaces
-  // are visible. Pre-load (e.g. unit tests that bypass daemon-embed) we
-  // fall through to the legacy "any tmux session with a cwd" behavior.
+function parseSessions(raw: string): SessionInfo[] {
+  const sessions = new Map<string, SessionInfo>();
+  for (const line of raw.split("\n")) {
+    const fields = line.split(SESSION_FIELD_SEPARATOR);
+    if (fields.length !== SESSION_FIELDS.length) continue;
+    const [name, windowActive, id, index, title, currentCommand, width, height] = fields.map(
+      decodeTmuxArgument,
+    ) as [string, string, string, string, string, string, string, string];
+    const [active, role, paneName, type, semanticPaneId, path] = fields
+      .slice(8)
+      .map(decodeTmuxArgument) as [string, string, string, string, string, string];
+    if (windowActive !== "1" || !/^%[0-9]+$/u.test(id)) continue;
+    let session = sessions.get(name);
+    if (!session) sessions.set(name, (session = { name, dir: "", panes: [] }));
+    if (active === "1") session.dir = path;
+    session.panes.push({
+      id,
+      index: parseInt(index, 10),
+      title,
+      currentCommand,
+      width: parseInt(width, 10),
+      height: parseInt(height, 10),
+      active: active === "1",
+      role: (role || null) as PaneInfo["role"],
+      name: paneName || null,
+      type: type || null,
+      semanticPaneId: semanticPaneId || null,
+    });
+  }
+  return [...sessions.values()];
+}
+
+/**
+ * The sessions a client sees. Once the workspace registry is loaded (after the
+ * daemon's start) those are the registered ones; before that (unit tests that
+ * bypass the daemon) every session with a folder.
+ */
+export function shownSessions(sessions: readonly SessionInfo[]): SessionInfo[] {
   const registry = getDefaultWorkspaceRegistry();
-  const enforceRegistry = registry._isLoaded();
-  const registeredSessionNames = enforceRegistry
+  const registered = registry._isLoaded()
     ? new Set(registry.list().map(({ sessionName }) => sessionName))
     : null;
-
-  for (const name of sessionNames) {
-    if (registeredSessionNames && !registeredSessionNames.has(name)) continue;
-    const dir = getSessionCwd(name);
-    if (!dir) continue;
-
-    let panes: DiscoveredPaneInfo[] = [];
-    try {
-      const semanticIds = semanticPaneIds(name);
-      panes = listSessionPanes(name).map((pane) => ({
-        ...pane,
-        semanticPaneId: semanticIds.get(pane.id) ?? null,
-      }));
-    } catch {
-      // session may have vanished
-    }
-
-    results.push({ name, dir, panes });
-  }
-
-  return results;
+  return sessions.filter(({ name, dir }) => dir && (registered?.has(name) ?? true));
 }
 
 /** A Read-only device learns what a folder is called, not where it is on this host. */

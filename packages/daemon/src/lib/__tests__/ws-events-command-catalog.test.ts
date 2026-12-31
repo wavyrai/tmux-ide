@@ -1,16 +1,10 @@
 import { EventEmitter } from "node:events";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import {
   broadcastResourceChanged,
   handleWsEventsConnection,
   _resetResourceEventJournalForTests,
 } from "../../command-center/ws-events.ts";
-
-vi.mock("../../command-center/discovery.ts", () => ({
-  discoverSessions: vi.fn(() => []),
-  buildOverviews: vi.fn(() => []),
-  buildProjectDetail: vi.fn(() => null),
-}));
 
 const identity = {
   protocolVersion: 1,

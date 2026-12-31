@@ -1,4 +1,12 @@
+import { TmuxError } from "@tmux-ide/tmux-bridge";
 import { nativeSplitCapability } from "../terminal/protocol/native-split-resize.ts";
+
+/** What tmux itself said about a call that failed. The shared entry keeps that in the cause. */
+export function stderrOf(error: unknown): string {
+  const cause = error instanceof TmuxError ? error.cause : error;
+  const failure = cause as { stderr?: unknown; message?: string } | undefined;
+  return String(failure?.stderr ?? failure?.message ?? "");
+}
 
 /** Runs one tmux command against a server and returns its stdout; throws with stderr. */
 export type TmuxProbe = (args: readonly string[]) => string;
@@ -12,8 +20,7 @@ export function nativeCommands(probe: TmuxProbe): NativeAnswer {
     try {
       return { output: probe([command, "-V"]) };
     } catch (error) {
-      const failure = error as { stderr?: unknown; message?: string };
-      return { failure: String(failure.stderr ?? failure.message ?? "") };
+      return { failure: stderrOf(error) };
     }
   };
   const split = ask("tmux-ide-resize-split");

@@ -2,7 +2,13 @@ import { resolve } from "node:path";
 import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { resolveProjectConfigContext, type ProjectConfigContext } from "./lib/config-context.ts";
-import { attachSession, createDetachedSession } from "./lib/tmux-session-start.ts";
+import {
+  attachSession,
+  createDetachedSession,
+  sessionRuns,
+  type Unfinished,
+  unfinishedSession,
+} from "./lib/tmux-session-start.ts";
 import { computeSizes, toSplitPercents } from "./lib/sizes.ts";
 import { outputError } from "./lib/output.ts";
 import {
@@ -15,13 +21,13 @@ import { buildSessionOptions } from "./lib/session-options.ts";
 import {
   getPaneCurrentCommand,
   getSessionVariable,
-  hasSession,
   runTmuxJoined,
   selectPane,
   sendLiteral,
   setWindowOption,
   setSessionEnvironment,
   splitPane,
+  stopAfterTmuxLimit,
   runTmux,
 } from "@tmux-ide/tmux-bridge";
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
@@ -179,6 +185,8 @@ async function bestEffortAdopt(session: string): Promise<void> {
   } catch {
     // chrome is optional — never let it block the session
   }
+  // Except when tmux stopped answering: then nothing after this works either.
+  stopAfterTmuxLimit();
 }
 
 function runBeforeHook(command: string, dir: string): void {
@@ -197,13 +205,28 @@ export function launchRuntimeDir(context: ProjectConfigContext): string {
   return context.configWriteRoot;
 }
 
+interface LaunchOptions {
+  json?: boolean;
+  attach?: boolean;
+  sessionName?: string;
+}
+
 export async function launch(
   targetDir: string | undefined,
-  {
-    json = false,
-    attach = true,
-    sessionName,
-  }: { json?: boolean; attach?: boolean; sessionName?: string } = {},
+  options: LaunchOptions = {},
+): Promise<void> {
+  const unfinished: Unfinished = {};
+  try {
+    await launchProject(targetDir, options, unfinished);
+  } catch (error) {
+    throw unfinishedSession(error, unfinished);
+  }
+}
+
+async function launchProject(
+  targetDir: string | undefined,
+  { json = false, attach = true, sessionName }: LaunchOptions,
+  unfinished: Unfinished,
 ): Promise<void> {
   const inputDir = resolve(targetDir ?? ".");
   const context = await resolveProjectConfigContext(inputDir);
@@ -223,7 +246,7 @@ export async function launch(
   if (config.before) runBeforeHook(config.before, dir);
 
   // If session already exists, check for config drift and attach
-  if (hasSession(session)) {
+  if (sessionRuns(session)) {
     const currentHash = configHash(config);
     const storedHash = getSessionVariable(session, "@config_hash");
     const configChanged = Boolean(storedHash && currentHash !== storedHash);
@@ -250,7 +273,9 @@ export async function launch(
   const lines = process.stdout.rows ?? 50;
 
   // Create session with first pane
+  unfinished.session = session;
   const rootPaneId = createDetachedSession(session, dir, { cols, lines });
+  unfinished.made = true;
 
   // Set agent teams env var if team config is present
   if (team) {
@@ -371,6 +396,7 @@ export async function launch(
 
   // Adopt into the native chrome so the new session shows the tmux-ide bar.
   await bestEffortAdopt(session);
+  delete unfinished.session;
 
   // Attach
   if (attach) {

@@ -88,6 +88,11 @@ a call names no private one:
 node packages/daemon/test-support/with-tmux-guard.ts <command> [arguments]
 ```
 
+A probe of the daemon that runs outside Vitest and without that guard may reach tmux
+only with `-S` and a path in a temporary folder of its own; give the daemon that path
+in `TMUX_IDE_TMUX_SOCKET_PATH`. Setting `TMUX_TMPDIR` is not enough: the daemon's
+runner drops it, so a named or default socket is one in your own `/tmp/tmux-<uid>`.
+
 For a manual smoke test, prepare the patched native bundle and pinned Bun using
 the worktree guide, then create a named development instance:
 
