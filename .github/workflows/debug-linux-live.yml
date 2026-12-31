@@ -14,7 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest typing 3 times", ref: 7f8fe376dd36a6d4b034991a5e99b38a23a0ef73, files: "src/lib/__tests__/project-actions-frozen-tmux-live.test.ts" }
+          - { name: "rest frozen", ref: 954e0c8d8bfaebd0bc00ad4f8190b436de233a73, files: "src/lib/__tests__/second-server-live.test.ts src/lib/__tests__/slow-tmux-live.test.ts src/lib/no-answer-commands-live.test.ts src/lib/tmux-limits-live.test.ts " }
+          - { name: "rest restore", ref: 954e0c8d8bfaebd0bc00ad4f8190b436de233a73, files: "src/lib/__tests__/start-without-tmux-live.test.ts src/restore-late-tmux-live.test.ts src/restore-unknown-tmux-live.test.ts src/tmux-upgrade/upgrade-live.test.ts " }
+          - { name: "rest others", ref: 954e0c8d8bfaebd0bc00ad4f8190b436de233a73, files: "src/lib/__tests__/workspace-multiplexer-verbs-live.test.ts src/lib/tmux-authority-replacement-live.test.ts src/terminal/__tests__/geometry-ownership-live.test.ts " }
+          - { name: "rest clean-up 3 times normal config", ref: 954e0c8d8bfaebd0bc00ad4f8190b436de233a73, files: "src/lib/end-test-server.test.ts " }
     steps:
       - uses: actions/checkout@v4
         with:
