@@ -3,7 +3,7 @@
  * It says which of the two it is, starts no second server, and takes the server
  * in once that answers. A client that was connected gets the list by itself.
  */
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -12,6 +12,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createConnection, type Socket } from "node:net";
@@ -60,7 +61,8 @@ describe.skipIf(!executable).sequential("a start without tmux", { timeout: 90_00
     const calls = join(root, "calls");
     writeFileSync(calls, "");
     const program = join(root, "tmux");
-    // `slow` makes each call take 1.5 s, `freeze` stops the server at the view cleanup.
+    // `slow` makes each call take 1.5 s, `freeze` stops the server at the view cleanup;
+    // with `thaw` it does so once, and the next question which server it is wakes it.
     writeFileSync(
       program,
       `#!/bin/sh
@@ -68,7 +70,8 @@ echo "$*" >> '${calls}'
 case "$*" in *"/tmp/tmux-$(id -u)/"*) [ -z "\${1##*${root}*}\${2##*${root}*}" ] || exit 97;; esac
 export HOME='${root}' TMUX_TMPDIR='${root}'
 [ "$1" != -V ] && [ -f '${root}/slow' ] && sleep 1.5
-case "$*" in *tmux-ide-view-field*) [ -f '${root}/freeze' ] && kill -STOP "$(cat '${root}/freeze')";; esac
+case "$*" in *tmux-ide-view-field*) [ -f '${root}/freeze' ] && kill -STOP "$(cat '${root}/freeze')" && [ -f '${root}/thaw' ] && rm '${root}/freeze';; esac
+case "$*" in *'|#{pid}|#{start_time}') [ -f '${root}/thaw' ] && kill -CONT "$(cat '${root}/thaw')";; esac
 exec '${executable}' "$@"
 `,
       { mode: 0o755 },
@@ -179,6 +182,39 @@ exec '${executable}' "$@"
         }, 1_000);
         onTestFinished(() => clearInterval(timer));
         return handle;
+      },
+      /** What a command does first: it joins the daemon, or says why not. `inside` is the server it runs in. */
+      join(inside?: { pid: number; socket?: string }) {
+        const client = `
+          const { ensureCanonicalDaemon } = await import(process.argv[1]);
+          await ensureCanonicalDaemon({ entryPath: "/nonexistent", cwd: "/" }).then(
+            ({ candidate }) => console.log("joined " + candidate.instanceId),
+            (error) => console.log(error.message),
+          );
+          process.exit(0);`;
+        const bootstrap = new URL("../canonical-daemon-bootstrap.ts", import.meta.url).href;
+        const env = { ...process.env };
+        if (inside) {
+          delete env.TMUX_IDE_TMUX_SOCKET_PATH;
+          delete env.TMUX_IDE_TMUX_SOCKET_NAME;
+          env.TMUX = `${inside.socket ?? socket},${inside.pid},0`;
+        }
+        return new Promise<string>((resolve, reject) => {
+          execFile(
+            process.execPath,
+            [
+              "--import",
+              import.meta.resolve("tsx"),
+              "--input-type=module",
+              "-e",
+              client,
+              bootstrap,
+            ],
+            { encoding: "utf8", env, timeout: 30_000 },
+            (error, stdout, stderr) =>
+              error ? reject(new Error(stderr, { cause: error })) : resolve(stdout.trim()),
+          );
+        });
       },
       async create() {
         const response = await fetch(
@@ -295,6 +331,8 @@ exec '${executable}' "$@"
         process.kill(pid, "SIGSTOP");
         if (queue === "a full queue") await own.fillQueue();
         await own.start(6_000);
+        // One question, and none about sessions or panes after it (#1257).
+        expect(own.calls().filter((call) => /list-sessions|list-panes/u.test(call))).toEqual([]);
         expect(await own.list("?reasons=1")).toEqual([
           expect.objectContaining({ state: "offline", reason: "not-answering" }),
         ]);
@@ -348,6 +386,93 @@ exec '${executable}' "$@"
       expect(own.tmux("list-sessions")).not.toContain(view);
     });
   });
+
+  it("gives a server that froze during the start an owner of its own, also when it is back at once", async () => {
+    const own = machine("path");
+    const pid = String(own.startServer("work"));
+    writeFileSync(join(own.root, "freeze"), pid);
+    writeFileSync(join(own.root, "thaw"), pid);
+    const handle = await own.start(20_000);
+    expect(existsSync(join(own.root, "freeze"))).toBe(false);
+    await vi.waitFor(async () => expect((await own.list())[0]!.state).toBe("online"), {
+      timeout: 10_000,
+    });
+    // What the start built for it is incomplete, so that must not go on.
+    expect((await own.list())[0]!.generation).not.toBe(handle.instanceId);
+  });
+
+  it("keeps the id of its saved server, saved by another path, when tmux is slow (#1269)", async () => {
+    const own = machine("path");
+    own.startServer("work");
+    const link = join(own.root, "link");
+    symlinkSync(join(own.socket, ".."), link);
+    process.env.TMUX_IDE_TMUX_SOCKET_PATH = join(link, "own");
+    const first = await own.start(5_000);
+    const [{ serverId }] = (await own.list()) as [Row];
+    await first.stop({ gracefulMs: 100 });
+    process.env.TMUX_IDE_TMUX_SOCKET_PATH = own.socket;
+    writeFileSync(join(own.root, "slow"), "");
+    await own.start(6_000);
+    expect(await own.list()).toEqual([expect.objectContaining({ serverId, state: "offline" })]);
+    rmSync(join(own.root, "slow"));
+    await vi.waitFor(async () => expect((await own.list())[0]!.state).toBe("online"), {
+      timeout: 10_000,
+    });
+    expect((await own.list()).map((row) => row.serverId)).toEqual([serverId]);
+    // With its own path: the link can lead to another server later.
+    const file = ["home/runtime/tmux-servers.json", "home/tmux-servers.json"]
+      .map((path) => join(own.root, path))
+      .find(existsSync);
+    expect(JSON.parse(readFileSync(file!, "utf8")).servers).toMatchObject([
+      { serverId, selector: { kind: "path", path: own.socket } },
+    ]);
+  });
+
+  // #1268: the app showed the second server, and commands from inside it were refused.
+  it.each([
+    ["path", "without"],
+    ["name", "without"],
+    ["path", "beside"],
+  ] as const)(
+    "lets a command join after a tmux by %s was replaced, started %s one",
+    async (kind, start) => {
+      const own = machine(kind);
+      let pid = start === "beside" ? own.startServer("first") : 0;
+      const { instanceId } = await own.start(5_000);
+      const joined = `joined ${instanceId}`;
+      const state = (expected: string) =>
+        vi.waitFor(async () => expect((await own.list())[0]!.state).toBe(expected), {
+          timeout: 10_000,
+        });
+      const end = async () => {
+        own.tmux("kill-server");
+        await state("offline");
+      };
+      if (start === "without") {
+        expect(await own.join()).toBe(joined);
+        pid = own.startServer("first");
+      }
+      await state("online");
+      expect(await own.join(kind === "path" ? { pid } : undefined)).toBe(joined);
+      await end();
+      expect(await own.join()).toBe(joined);
+      // With one server from the start, the next one restarts the daemon.
+      if (start === "beside") return;
+      const second = own.startServer("second");
+      await state("online");
+      expect(await own.join(kind === "path" ? { pid: second } : undefined)).toBe(joined);
+      const other = join(own.root, "other.sock");
+      const elsewhere = own.startServer("elsewhere", other);
+      expect(await own.join({ pid: elsewhere, socket: other })).toMatch(/different tmux server/u);
+      process.kill(second, "SIGSTOP");
+      // Which of the two it says depends on which side gives up first.
+      expect(await own.join()).toMatch(
+        /^(?:Cannot prove the requested tmux server|The canonical daemon control plane did not become ready)/u,
+      );
+      own.wake(second);
+      expect(await own.join()).toBe(joined);
+    },
+  );
 
   it("doesn't wait for another saved server that is frozen", async () => {
     const own = machine("path");

@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createServer } from "node:http";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS,
   OWNER_SWEEP_INTERVAL_MS,
@@ -86,6 +87,30 @@ describe("embedded owner initialization cleanup", () => {
     expect(embedded.defaultRemoved).toBe(false);
     await embedded.owners.remove(embedded.owners.registrations()[0]!.serverId);
     expect(embedded.defaultRemoved).toBe(seen);
+    await embedded.dispose();
+  });
+  it("looks for its servers as soon as it listens, not a sweep later (#1257)", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    mocks.probe.mockResolvedValue({ failure: "no-server" });
+    const embedded = await createEmbeddedTmuxServerOwners({
+      environmentId: "00000000-0000-4000-8000-000000000001",
+      defaultAuthority: {
+        executablePath: "/fixture/tmux",
+        socketSelector: { kind: "path", path: "/fixture/socket" },
+      },
+      defaultGeneration: "00000000-0000-4000-8000-000000000002",
+      expectedDefaultProofDigest: null,
+      defaultOwner: { dispose: async () => {} } as Parameters<
+        typeof createEmbeddedTmuxServerOwners
+      >[0]["defaultOwner"],
+      stateDirectory: "/fixture",
+      webSocketBaseUrl: "ws://localhost:1234",
+    });
+    expect(mocks.probe).not.toHaveBeenCalled();
+    embedded.attach(createServer());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.probe).toHaveBeenCalledTimes(1);
     await embedded.dispose();
   });
   it("starts without the default, retired exactly once, if its scope fails before adoption (#1257)", async () => {
