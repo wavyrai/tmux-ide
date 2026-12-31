@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+App and CLI:
+
+- When tmux doesn't say its version, `tmux-ide doctor` names the program and gives the reason in plain words, not `spawnSync … ETIMEDOUT` (#1198). A tmux that doesn't react to the request to stop no longer holds up doctor, the start of the background service or `servers upgrade` at that question.
+
 ## 2.9.39
 
 Removed:

@@ -21,8 +21,11 @@ import {
   openTmux,
   openTmuxAside,
   readTmux,
+  readTmuxVersion,
+  readTmuxVersionAsync,
   runTmux,
   TmuxError,
+  tmuxProgramVersion,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -986,6 +989,43 @@ describe("a call that doesn't hold up the process", () => {
       code: "TMUX_TIMEOUT",
     });
     expect(Date.now() - begun).toBeLessThan(2_000);
+  });
+});
+
+describe("the version of the program", () => {
+  const ways: [string, typeof readTmuxVersionAsync][] = [
+    ["", async (...given) => readTmuxVersion(...given)],
+    [", without holding up the process", readTmuxVersionAsync],
+  ];
+
+  it.each(ways)("is asked without a server%s", async (_, version) => {
+    expect(await version(standIn('echo "tmux 9.9 [$*] $OWN"'))).toBe("tmux 9.9 [-V]");
+    const environment = { ...process.env, OWN: "set" };
+    const { executable } = standIn('echo "tmux 9.9 [$*] $OWN"');
+    expect(await version({ executable, environment })).toBe("tmux 9.9 [-V] set");
+  });
+
+  it.each(ways)("ends at its limit, or says why there is none%s", async (_, version) => {
+    const deaf = standIn("trap '' TERM\nfor i in 1 2 3 4 5 6; do sleep 0.5; done");
+    const begun = Date.now();
+    await expect(version(deaf, { limitMs: 300 })).rejects.toMatchObject({
+      code: "TMUX_TIMEOUT",
+      message: `${deaf.executable} -V did not answer within 0.3 s`,
+    });
+    expect(Date.now() - begun).toBeLessThan(2_000);
+    await expect(version(says("wrong system"))).rejects.toMatchObject({
+      message: `${deaf.executable} -V failed: wrong system`,
+    });
+    const none = server(join(folder, "none"));
+    await expect(version(none)).rejects.toMatchObject({ code: "TMUX_NOT_FOUND" });
+    expect(tmuxProgramVersion(none)).toBeNull();
+  });
+
+  it.each(ways)("is asked once of a program that refuses that as well%s", async (_, version) => {
+    const calls = join(folder, "calls");
+    const refuses = standIn(`echo call >> '${calls}'\necho 'unknown option -- N' >&2; exit 1`);
+    await expect(version(refuses)).rejects.toMatchObject({ code: "TMUX_ERROR" });
+    expect(readFileSync(calls, "utf8")).toBe("call\n");
   });
 });
 

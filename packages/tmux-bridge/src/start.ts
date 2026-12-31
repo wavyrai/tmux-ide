@@ -54,23 +54,46 @@ interface Limit {
 /** What a tmux before 3.2 says to `-N`. */
 const NO_SUCH_OPTION = /option -- '?N\b/u;
 
-/** What the program itself says, such as "tmux 3.4", or null. Only after a failure: it is a call more. */
-export function tmuxProgramVersion({ executable, environment }: TmuxServer): string | null {
+/** The program alone: its version is asked without a server. */
+type TmuxProgram = Omit<TmuxServer, "select">;
+
+const VERSION = ["-V"];
+const VERSION_LIMIT_MS = 3_000;
+
+/** What the program itself says, such as "tmux 3.4". */
+export function readTmuxVersion(
+  program: TmuxProgram,
+  { limitMs = VERSION_LIMIT_MS }: Limit = {},
+): string {
   try {
-    return execFileSync(executable, ["-V"], {
-      env: environment,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2_000,
-      killSignal: "SIGKILL",
+    return execFileSync(program.executable, VERSION, {
+      ...callOptions(program, limitMs),
+      stdio: ["ignore", "pipe", "pipe"],
     }).trim();
+  } catch (error) {
+    throw startError(program, VERSION, limitMs, error);
+  }
+}
+
+/** {@link readTmuxVersion} without holding up the process: for the daemon. */
+export function readTmuxVersionAsync(
+  program: TmuxProgram,
+  { limitMs = VERSION_LIMIT_MS }: Limit = {},
+): Promise<string> {
+  return started(program, VERSION, VERSION, limitMs).then((version) => version.trim());
+}
+
+/** {@link readTmuxVersion}, or null. Only after a failure: it is a call more. */
+export function tmuxProgramVersion(program: TmuxProgram): string | null {
+  try {
+    return readTmuxVersion(program, { limitMs: 2_000 });
   } catch {
     return null;
   }
 }
 
 /** Which tmux it is, and what to do. */
-function tooOldMessage(server: TmuxServer): string {
+function tooOldMessage(server: TmuxProgram): string {
   const version = tmuxProgramVersion(server) ?? "an old tmux";
   return [
     `${server.executable} is ${version}, and tmux-ide needs tmux 3.7 or newer.`,
@@ -90,12 +113,13 @@ function commandLine(server: TmuxServer, args: readonly string[], own: readonly 
 
 /** What went wrong, from Node's error. The command's arguments stay out of the message. */
 function startError(
-  server: TmuxServer,
+  server: TmuxProgram,
   args: readonly string[],
   limitMs: number,
   error: unknown,
 ): TmuxError {
-  const name = commandName(args);
+  // For a version, which program it is says the most.
+  const name = args === VERSION ? `${server.executable} -V` : commandName(args);
   const { code, killed, stderr } = error as { code?: unknown; killed?: unknown; stderr?: unknown };
   if (code === "ENOBUFS" || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
     return new TmuxError(`${name} gave more than 1 MiB of output`, "TMUX_OUTPUT_TOO_LARGE", {
@@ -108,7 +132,8 @@ function startError(
   if (code === "ENOENT")
     return new TmuxError("The tmux program was not found", "TMUX_NOT_FOUND", { cause: error });
   const said = String(stderr ?? "").trim();
-  if (NO_SUCH_OPTION.test(said))
+  // The message for that asks the version, so a failed question for it must not come here.
+  if (args !== VERSION && NO_SUCH_OPTION.test(said))
     return new TmuxError(tooOldMessage(server), "TMUX_TOO_OLD", { cause: error });
   if (!said) return new TmuxError(`${name} failed`, "TMUX_ERROR", { cause: error });
   return new TmuxError(`${name} failed: ${said}`, classifyTmuxError(error).code, { cause: error });
@@ -116,7 +141,7 @@ function startError(
 
 const readable = (mayStartServer: boolean) => (mayStartServer ? ["-u"] : ["-N", "-u"]);
 
-const callOptions = (server: TmuxServer, limitMs: number) => ({
+const callOptions = (server: TmuxProgram, limitMs: number) => ({
   env: server.environment,
   encoding: "utf8" as const,
   maxBuffer: MAX_OUTPUT,
@@ -187,7 +212,16 @@ export function changeTmuxAsync(
     limitMs = mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS,
   }: Limit & { readonly mayStartServer?: boolean } = {},
 ): Promise<string> {
-  const line = commandLine(server, args, readable(mayStartServer));
+  return started(server, args, commandLine(server, args, readable(mayStartServer)), limitMs);
+}
+
+/** Starts it with `line`; an error names `args`. */
+function started(
+  server: TmuxProgram,
+  args: readonly string[],
+  line: readonly string[],
+  limitMs: number,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
       // Bun leaves what tmux printed out of the error.

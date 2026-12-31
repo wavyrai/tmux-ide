@@ -30,6 +30,7 @@ interface FakeIoOptions {
   inspectExecutable?: (path: string) => ReadinessExecutableKind;
   isExecutable?: (path: string) => Availability;
   runCommand?: (call: CommandCall) => Promise<ReadinessCommandResult>;
+  readTmuxVersion?: (executable: string) => Promise<string>;
 }
 
 function defaultCommand(call: CommandCall): ReadinessCommandResult {
@@ -43,15 +44,17 @@ function defaultCommand(call: CommandCall): ReadinessCommandResult {
   if (binary === "git" && call.argv.includes("--is-inside-work-tree")) {
     return { status: "failure", stderr: "fatal: not a git repository", exitCode: 128 };
   }
-  const version =
-    binary === "tmux" ? "tmux 3.5a" : binary === "git" ? "git version 2.50.0" : `${binary} 1.0.0`;
+  if (binary === "tmux") throw new Error("Only the shared entry starts tmux");
+  const version = binary === "git" ? "git version 2.50.0" : `${binary} 1.0.0`;
   return { status: "success", stdout: `${version}\n`, exitCode: 0 };
 }
 
 function createFakeIo(options: FakeIoOptions = {}): {
   io: ProjectReadinessProbeIo;
   calls: CommandCall[];
+  tmuxCalls: string[];
 } {
+  const tmuxCalls: string[] = [];
   const calls: CommandCall[] = [];
   const executables = new Set([
     "/usr/bin/git",
@@ -79,8 +82,12 @@ function createFakeIo(options: FakeIoOptions = {}): {
       calls.push(call);
       return options.runCommand ? options.runCommand(call) : defaultCommand(call);
     },
+    readTmuxVersion: async (executable) => {
+      tmuxCalls.push(executable);
+      return options.readTmuxVersion ? options.readTmuxVersion(executable) : "tmux 3.5a";
+    },
   };
-  return { io, calls };
+  return { io, calls, tmuxCalls };
 }
 
 function gitWorktreeCommand(call: CommandCall): ReadinessCommandResult {
@@ -302,16 +309,13 @@ describe("project readiness probe adapter", () => {
   });
 
   it.each([
-    ["failed", { status: "failure", stdout: "tmux error", exitCode: 1 }],
-    ["timed out", { status: "timeout" }],
-    ["returned no version", { status: "success", stdout: "\n\0\t" }],
-  ] as const)("blocks tmux when its bounded version probe %s", async (_label, tmuxResult) => {
-    const { io } = createFakeIo({
-      runCommand: async (call) =>
-        call.executable === "/usr/bin/tmux" ? tmuxResult : defaultCommand(call),
-    });
+    ["failed", () => Promise.reject(new Error("tmux -V failed"))],
+    ["never ended", () => new Promise<string>(() => {})],
+    ["returned no version", () => Promise.resolve("\n\0\t")],
+  ])("blocks tmux when its bounded version probe %s", async (_label, readTmuxVersion) => {
+    const { io } = createFakeIo({ readTmuxVersion });
 
-    const result = await assessProjectReadiness("/project", { io });
+    const result = await assessProjectReadiness("/project", { io, timeoutMs: 100 });
 
     expect(result.capabilities.tmux).toBe("unverified");
     expect(result.blockingIssues.map((issue) => issue.code)).toContain("TMUX_UNVERIFIED");
@@ -319,7 +323,7 @@ describe("project readiness probe adapter", () => {
   });
 
   it("does not treat an executable directory as an installed tool", async () => {
-    const { io, calls } = createFakeIo({
+    const { io, tmuxCalls } = createFakeIo({
       inspectExecutable: (path) => (path === "/usr/bin/tmux" ? "other" : "file"),
     });
 
@@ -327,7 +331,7 @@ describe("project readiness probe adapter", () => {
 
     expect(result.capabilities.tmux).toBe("missing");
     expect(result.blockingIssues.map((issue) => issue.code)).toContain("TMUX_MISSING");
-    expect(calls.some((call) => call.executable === "/usr/bin/tmux")).toBe(false);
+    expect(tmuxCalls).toEqual([]);
   });
 
   it("rejects padded executable tokens instead of checking and launching different identities", async () => {
