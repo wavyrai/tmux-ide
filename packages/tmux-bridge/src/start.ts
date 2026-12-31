@@ -236,8 +236,9 @@ interface AsyncOptions extends Limit {
 
 /**
  * {@link changeTmux}, or a question, without holding up the process. A refusal isn't explained.
- * It settles when the client is gone, but doesn't wait for a program that the client left behind
- * with its output open (#839). The cause of a failure has what the client printed.
+ * It settles when the client is gone and its output is closed. For a program that the client left
+ * behind with that output open it waits until the limit or `signal`, never longer (#839). The cause
+ * of a failure has what the client printed.
  */
 export function changeTmuxAsync(
   server: TmuxServer,

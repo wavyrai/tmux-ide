@@ -991,6 +991,15 @@ describe("a call that doesn't hold up the process", () => {
     });
     expect(Date.now() - begun).toBeLessThan(2_000);
   });
+
+  it("lives when tmux ends without reading its input", async () => {
+    // More than a pipe holds, so writing it fails after the client is gone.
+    const input = "x".repeat(3 * 1024 * 1024);
+    const outcome = (body: string) =>
+      changeTmuxAsync(standIn(body), ["load-buffer", "-"], { input });
+    await expect(outcome("exit 0")).resolves.toBe("");
+    await expect(outcome("echo no >&2; exit 1")).rejects.toThrow("tmux load-buffer failed: no");
+  });
 });
 
 /** What is left of the system's reason. Linux gives a file that isn't a program to a shell, which fails. */
