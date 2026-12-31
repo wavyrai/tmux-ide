@@ -16,6 +16,11 @@ vi.setConfig({ testTimeout: 5 * COMMAND_LIMIT_MS });
 // Nothing here may find the person's own daemon, settings or tmux server.
 const own = mkdtempSync(join(tmpdir(), "tmux-ide-cli-own-"));
 const ownEnvironment = {
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !name.startsWith("TMUX_IDE_") && !["TMUX", "TMUX_PANE"].includes(name),
+    ),
+  ),
   HOME: own,
   TMUX_IDE_HOME: join(own, "state"),
   TMUX_IDE_CLI_NO_AUTOSTART: "1",
@@ -46,7 +51,7 @@ function runCli(
   // spawnSync leaves out what is undefined.
   const result = spawnSync(process.execPath, ["--no-warnings", cli, ...args], {
     cwd,
-    env: { ...process.env, ...ownEnvironment, ...env },
+    env: { ...ownEnvironment, ...env },
     encoding: "utf-8",
     timeout: COMMAND_LIMIT_MS,
     killSignal: "SIGKILL",
