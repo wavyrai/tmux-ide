@@ -1407,6 +1407,8 @@ export function mirrorControlAttachArgs(
     ...(options.configFile ? ["-f", options.configFile] : []),
     // `attach` starts a server where none answers.
     "-N",
+    // Not left to the empty TMUX below, which tmux happens to take for UTF-8.
+    "-u",
     "-C",
     ...(expected
       ? [

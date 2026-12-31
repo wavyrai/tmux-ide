@@ -16,7 +16,7 @@ it("the built CLI creates an isolated browser pane with literal argv and its own
   for (const key of Object.keys(env))
     if (key.startsWith("TMUX") || key.startsWith("PIXEL_")) delete env[key];
   const run = (...args: string[]) =>
-    execFileSync(tmux, ["-S", socket, ...args], { env, encoding: "utf8" }).trim();
+    execFileSync(tmux, ["-u", "-S", socket, ...args], { env, encoding: "utf8" }).trim();
   writeFileSync(
     browser,
     `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(report)},JSON.stringify({args:process.argv.slice(2),pane:process.env.TMUX_PANE,tmux:process.env.TMUX,browserTmux:process.env.TMUX_IDE_BROWSER_TMUX,cwd:process.cwd()}));setInterval(()=>{},1000);`,

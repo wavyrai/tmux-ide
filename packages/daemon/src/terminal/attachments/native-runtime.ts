@@ -330,7 +330,8 @@ function pinnedRunner(
           : null;
         const stdout = execute(
           authority.executablePath,
-          [...currentSocketArgv(authority), "-N", ...(guarded?.argv ?? command.argv)],
+          // `-u`: without it, tmux prints tabs and accents as "_" when no UTF-8 locale is set.
+          [...currentSocketArgv(authority), "-N", "-u", ...(guarded?.argv ?? command.argv)],
           {
             cwd: authority.trustedCwd,
             env: authority.environment,
@@ -420,6 +421,7 @@ function pinnedReadRunner(
             ...(authority.socketFence
               ? await authority.socketFence.resolveAsync(signal)
               : currentSocketArgv(authority)),
+            "-u",
             ...(guarded?.argv ?? command.argv),
           ],
           {

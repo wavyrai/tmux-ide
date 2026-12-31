@@ -214,7 +214,7 @@ export class TmuxAttachmentOperationSerializer {
 const productionRunner: TmuxAttachmentCommandRunner = {
   run(command) {
     try {
-      const stdout = runTmux([...command.argv], {
+      const stdout = runTmux(["-u", ...command.argv], {
         encoding: "utf8",
         maxBuffer: MAX_TMUX_OUTPUT_BYTES,
         stdio: ["ignore", "pipe", "pipe"],
