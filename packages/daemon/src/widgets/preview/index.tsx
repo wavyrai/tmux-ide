@@ -1,14 +1,12 @@
-import { runTmux } from "@tmux-ide/tmux-bridge";
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
-import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
 import { parseArgs } from "node:util";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { extname, basename, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
 import { render, useKeyboard, useTerminalDimensions } from "@opentui/solid";
 import { RGBA, TextAttributes } from "@opentui/core";
 import { createSignal, createMemo, onCleanup, Show, For } from "solid-js";
 import { createTheme, type WidgetTheme } from "../lib/theme.ts";
+import { readTmuxHere } from "../../lib/tmux-here.ts";
 import { getAppConfig } from "../../lib/app-config.ts";
 import { getFileDiff } from "../lib/git.ts";
 
@@ -66,22 +64,8 @@ function toRGBA(c: { r: number; g: number; b: number; a: number }): RGBA {
 function getPreviewFile(): string | null {
   if (!session) return null;
   try {
-    return (
-      execFileSync(
-        "tmux",
-        runtimeTmuxArgs([
-          "show-option",
-          "-t",
-          exactTarget(runTmux, session),
-          "-v",
-          "@preview_file",
-        ]),
-        {
-          encoding: "utf-8",
-          stdio: ["ignore", "pipe", "ignore"],
-        },
-      ).trim() || null
-    );
+    const target = exactTarget(readTmuxHere, session);
+    return readTmuxHere(["show-option", "-t", target, "-v", "@preview_file"]).trim() || null;
   } catch {
     return null;
   }

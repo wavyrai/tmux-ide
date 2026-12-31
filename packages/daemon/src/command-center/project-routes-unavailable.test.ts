@@ -1,13 +1,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TmuxError, type TmuxAnswer } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   WorkspaceRegistry,
   _setDefaultWorkspaceRegistryForTests,
 } from "../lib/workspace-registry.ts";
-import { _setExecutor } from "../widgets/lib/pane-comms.ts";
+import { createDaemonPaneInput } from "../lib/daemon-pane-input.ts";
 import { _setTmuxRunner } from "./discovery.ts";
 import { createApp } from "./server.ts";
 import { sessionRows } from "../../test-support/session-rows.ts";
@@ -91,30 +92,122 @@ describe("project routes when tmux cannot be asked (#753)", () => {
 });
 
 describe("project routes that type into a pane", () => {
-  it.each([
-    ["/api/project/alpha/send", { target: "%1", message: "x" }],
-    ["/api/project/alpha/send", { target: "%1", message: "x", noEnter: true }],
-    ["/api/project/alpha/inject", { paneId: "%1", text: "x", sendEnter: true }],
-  ])("%s refuses a pane in a tmux mode and sends nothing", async (path, body) => {
-    let state = "pane_in_mode";
-    const sent: string[][] = [];
-    const restoreRunner = _setTmuxRunner(() => sessionRows({ name: "alpha", dir }));
-    const restoreExecutor = _setExecutor((_command, args) => {
-      if (args.at(-1)?.includes("pane_in_mode")) return `%1 ${state}`;
-      if (args.includes("list-panes")) return "%1\t0\tShell\tzsh\t80\t24\t1\t\t\t";
-      if (args.includes("send-keys")) sent.push(args);
-      return "";
-    });
-    restore = () => {
-      restoreRunner();
-      restoreExecutor();
+  const PANE = "%1\t0\tShell\tzsh\t80\t24\t1\tlead\tMain\t";
+  const typing: [path: string, body: object, answer: object][] = [
+    [
+      "/api/project/alpha/send",
+      { target: "Main", message: "x" },
+      {
+        ok: true,
+        session: "alpha",
+        target: { paneId: "%1", name: "Main", title: "Shell", role: "lead" },
+        busyStatus: "idle",
+      },
+    ],
+    ["/api/project/alpha/inject", { text: "x", sendEnter: true }, { ok: true }],
+  ];
+  /** The routes, with a tmux that answers to `send-keys` what `next` gives. */
+  function rig() {
+    const state = {
+      noInput: "",
+      panes: null as TmuxAnswer | null,
+      next: [] as TmuxAnswer[],
+      wait: 0,
     };
-    const refused = await request("POST", path, body);
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toEqual({ error: expect.stringContaining("Nothing was sent") });
+    const sent: string[] = [];
+    const paneInput = createDaemonPaneInput({
+      ask: async (args) => {
+        if (args.includes("list-panes"))
+          return state.panes ?? { answer: "output", output: `${PANE}\t${state.noInput}\n` };
+        sent.push(args.at(-1)!);
+        return state.next.shift() ?? { answer: "output", output: "" };
+      },
+    });
+    const app = createApp({
+      paneInput,
+      readSessions: async () => {
+        await new Promise((resolve) => setTimeout(resolve, state.wait));
+        return [{ name: "alpha", dir, panes: [] }];
+      },
+    });
+    const post = async (path: string, body: object, signal?: AbortSignal) => {
+      const headers = { "content-type": "application/json" };
+      const init = { method: "POST", body: JSON.stringify(body), headers, signal };
+      const answer = await app.request(path, init);
+      return { status: answer.status, body: await answer.json() };
+    };
+    return { state, sent, post };
+  }
+  const ok: TmuxAnswer = { answer: "output", output: "" };
+  const failed = (code: "TMUX_TIMEOUT" | "TMUX_UNAVAILABLE"): TmuxAnswer => ({
+    answer: "unknown",
+    error: new TmuxError("tmux said so", code),
+  });
+
+  it.each(typing)("%s answers as before, and refuses a pane in a tmux mode", async (...given) => {
+    const [path, body, answer] = given;
+    const { state, sent, post } = rig();
+    expect(await post(path, body)).toEqual({ status: 200, body: answer });
+    expect(sent.splice(0)).toEqual(["x", "Enter"]);
+    state.noInput = "pane_in_mode";
+    expect(await post(path, body)).toEqual({
+      status: 409,
+      body: { error: expect.stringContaining("Nothing was sent") },
+    });
     expect(sent).toEqual([]);
-    state = "";
-    expect((await request("POST", path, body)).status).toBe(200);
-    expect(sent.length).toBeGreaterThan(0);
+  });
+
+  it.each(typing)("%s says what did and didn't arrive", async (path, body) => {
+    const { state, sent, post } = rig();
+    const said = async (...next: TmuxAnswer[]) => {
+      state.next = next;
+      const { status, body: got } = await post(path, body);
+      return [status, (got as { code?: string }).code, (got as { error: string }).error];
+    };
+    const text = (part: string) => expect.stringContaining(part);
+    expect(await said(failed("TMUX_TIMEOUT"))).toEqual([
+      409,
+      "outcome-unknown",
+      text("text arrived"),
+    ]);
+    expect(await said(ok, failed("TMUX_TIMEOUT"))).toEqual([
+      ...[409, "outcome-unknown"],
+      text("whether Enter arrived"),
+    ]);
+    expect(await said(ok, failed("TMUX_UNAVAILABLE"))).toEqual([
+      ...[409, "sent-without-enter"],
+      text("Enter was not sent"),
+    ]);
+    expect(await said(failed("TMUX_UNAVAILABLE"))).toEqual([
+      500,
+      undefined,
+      text("Nothing was sent"),
+    ]);
+    expect(sent).toEqual(["x", "x", "Enter", "x", "Enter", "x"]);
+  });
+
+  it.each(typing)("%s doesn't call a pane gone when tmux can't say it", async (path, body) => {
+    const { state, sent, post } = rig();
+    state.panes = failed("TMUX_TIMEOUT");
+    expect(await post(path, body)).toMatchObject({
+      status: 503,
+      body: { code: "tmux-unavailable" },
+    });
+    state.panes = { answer: "no-session" };
+    expect(await post(path, body)).toMatchObject({
+      status: 404,
+      body: { error: "Pane not found" },
+    });
+    expect(sent).toEqual([]);
+  });
+
+  it.each(typing)("%s types for a caller who left, unless it waited long", async (path, body) => {
+    const { state, sent, post } = rig();
+    expect((await post(path, body, AbortSignal.abort())).status).toBe(200);
+    expect(sent.splice(0)).toEqual(["x", "Enter"]);
+    // Also when it waited for something else than its turn.
+    state.wait = 1_100;
+    expect((await post(path, body, AbortSignal.abort())).status).toBe(408);
+    expect(sent).toEqual([]);
   });
 });

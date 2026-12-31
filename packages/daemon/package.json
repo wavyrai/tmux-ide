@@ -1,6 +1,6 @@
 {
   "name": "@tmux-ide/daemon",
-  "version": "2.9.38",
+  "version": "2.9.39",
   "private": true,
   "description": "Singleton background daemon for tmux-ide — embeddable workspace registry, command-center API, and chat/codex orchestration.",
   "type": "module",
@@ -64,6 +64,8 @@
     "lint": "eslint src",
     "test": "vitest run && vitest run --config vitest.live.config.ts",
     "test:vitest": "vitest run && vitest run --config vitest.live.config.ts",
+    "test:hermetic": "vitest run",
+    "test:live": "vitest run --config vitest.live.config.ts",
     "test:live-stock": "vitest run --config vitest.live-stock.config.ts"
   },
   "dependencies": {

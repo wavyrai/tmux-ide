@@ -1,7 +1,4 @@
-import { runTmux } from "@tmux-ide/tmux-bridge";
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
-import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
-import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { relative } from "node:path";
 import { render, useKeyboard, useTerminalDimensions } from "@opentui/solid";
@@ -20,6 +17,7 @@ import { createIgnoreFilter } from "../lib/files.ts";
 import { getGitStatusMap, getGitBranch, isGitRepo } from "../lib/git.ts";
 import { watchDirectory, watchGitHead } from "../lib/watcher.ts";
 import { createTheme } from "../lib/theme.ts";
+import { changeTmuxHere, readTmuxHere } from "../../lib/tmux-here.ts";
 import { getAppConfig } from "../../lib/app-config.ts";
 import { matchGrammar } from "../lib/grammar.ts";
 import { HelpOverlay, type WidgetKey } from "../lib/help-overlay.tsx";
@@ -64,64 +62,26 @@ function toRGBA(c: { r: number; g: number; b: number; a: number }): RGBA {
 function getTmuxOption(key: string): string | null {
   if (!session) return null;
   try {
-    return (
-      execFileSync(
-        "tmux",
-        runtimeTmuxArgs(["show-option", "-t", exactTarget(runTmux, session), "-v", key]),
-        {
-          encoding: "utf-8",
-          stdio: ["ignore", "pipe", "ignore"],
-        },
-      ).trim() || null
-    );
+    const target = exactTarget(readTmuxHere, session);
+    return readTmuxHere(["show-option", "-t", target, "-v", key]).trim() || null;
   } catch {
     return null;
   }
 }
 
-function setTmuxOption(key: string, value: string): void {
+/** Null takes the option away. */
+function setTmuxOption(key: string, value: string | null): void {
   if (!session) return;
   try {
-    execFileSync(
-      "tmux",
-      runtimeTmuxArgs(["set-option", "-t", exactTarget(runTmux, session), key, value]),
-      {
-        stdio: "ignore",
-      },
-    );
-  } catch {}
-}
-
-function setPreviewFile(filePath: string | null): void {
-  if (!session) return;
-  try {
-    if (filePath) {
-      execFileSync(
-        "tmux",
-        runtimeTmuxArgs([
-          "set-option",
-          "-t",
-          exactTarget(runTmux, session),
-          "@preview_file",
-          filePath,
-        ]),
-        {
-          stdio: "ignore",
-        },
-      );
-    } else {
-      execFileSync(
-        "tmux",
-        runtimeTmuxArgs(["set-option", "-t", exactTarget(runTmux, session), "-u", "@preview_file"]),
-        {
-          stdio: "ignore",
-        },
-      );
-    }
+    const change = value === null ? ["-u", key] : [key, value];
+    changeTmuxHere(["set-option", "-t", exactTarget(readTmuxHere, session), ...change]);
   } catch {
     // tmux not available or session doesn't exist
   }
 }
+
+const setPreviewFile = (filePath: string | null): void =>
+  setTmuxOption("@preview_file", filePath || null);
 
 render(
   () => {

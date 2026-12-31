@@ -1,11 +1,19 @@
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { noInputMessage, PANE_NO_INPUT_FORMAT } from "../../lib/pane-no-input.ts";
-import { IdeError } from "../../lib/errors.ts";
 import { onTmuxHere } from "../../lib/tmux-here.ts";
-import { changeTmux, lostServer, readTmux } from "@tmux-ide/tmux-bridge";
+import { changeTmux, readTmux } from "@tmux-ide/tmux-bridge";
 import type { PaneInfo } from "@tmux-ide/contracts";
+import {
+  paneBusyStatus,
+  paneInputError,
+  parseSessionPanes,
+  pausesBeforeEnter,
+  SESSION_PANE_FORMAT,
+  SHELL_COMMANDS,
+  type PaneBusyStatus,
+} from "../../lib/session-panes.ts";
 
-export type { PaneInfo };
+export type { PaneBusyStatus, PaneInfo };
 
 type TmuxExecutor = (cmd: string, args: string[], options?: { change?: boolean }) => string;
 
@@ -46,62 +54,19 @@ function sendKeys(paneId: string, ...keys: string[]): void {
   try {
     _executor("tmux", ["-u", "send-keys", "-t", paneId, ...keys], { change: true });
   } catch (error) {
-    const { code } = error as { code?: unknown };
-    // Also when the server went away during the call. Only a tmux that is too old never delivered it.
-    const unknown = code === "TMUX_TIMEOUT" || (code !== "TMUX_TOO_OLD" && lostServer(error));
-    const what =
-      keys[0] === "Enter"
-        ? `The text is in pane ${paneId}, but ${unknown ? "it isn't known whether Enter arrived" : "Enter was not sent"}.`
-        : unknown
-          ? `It isn't known whether the text arrived in pane ${paneId}. It was not sent again.`
-          : `Nothing was sent to pane ${paneId}.`;
-    throw new IdeError(`${what}\n${(error as Error).message}`, {
-      code: unknown ? "PANE_INPUT_UNKNOWN" : "PANE_INPUT_FAILED",
-    });
+    throw paneInputError(paneId, keys[0] === "Enter" ? "Enter" : "text", error);
   }
 }
 
 export function listSessionPanes(session: string): PaneInfo[] {
-  const format = [
-    "#{pane_id}",
-    "#{pane_index}",
-    "#{pane_title}",
-    "#{pane_current_command}",
-    "#{pane_width}",
-    "#{pane_height}",
-    "#{pane_active}",
-    "#{@ide_role}",
-    "#{@ide_name}",
-    "#{@ide_type}",
-  ].join("\t");
-
   let target: string;
   try {
     target = exactTarget((args) => tmux(...args), session);
   } catch {
     return []; // no session has exactly this name
   }
-  const output = tmux("list-panes", "-t", target, "-F", format);
-  if (!output) return [];
-
-  return output
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [id, index, title, cmd, width, height, active, role, name, type] = line.split("\t");
-      return {
-        id: id!,
-        index: parseInt(index!, 10),
-        title: title!,
-        currentCommand: cmd!,
-        width: parseInt(width!, 10),
-        height: parseInt(height!, 10),
-        active: active === "1",
-        role: (role || null) as PaneInfo["role"],
-        name: name || null,
-        type: type || null,
-      };
-    });
+  const output = tmux("list-panes", "-t", target, "-F", SESSION_PANE_FORMAT);
+  return parseSessionPanes(output);
 }
 
 export function findPaneByTitle(session: string, title: string): string | null {
@@ -140,10 +105,6 @@ const BUSY_COMMANDS = new Set([
   "man",
 ]);
 
-const SHELL_COMMANDS = new Set(["zsh", "bash", "sh", "fish"]);
-
-export type PaneBusyStatus = "idle" | "busy" | "agent";
-
 export function isPaneBusy(session: string, paneId: string): boolean {
   const panes = listSessionPanes(session);
   const pane = panes.find((p) => p.id === paneId);
@@ -155,13 +116,7 @@ export function isPaneBusy(session: string, paneId: string): boolean {
 }
 
 export function getPaneBusyStatus(session: string, paneId: string): PaneBusyStatus {
-  const panes = listSessionPanes(session);
-  const pane = panes.find((p) => p.id === paneId);
-  if (!pane) return "busy";
-  const cmd = pane.currentCommand.toLowerCase();
-  if (cmd.startsWith("claude") || cmd.startsWith("codex")) return "agent";
-  if (SHELL_COMMANDS.has(cmd)) return "idle";
-  return "busy";
+  return paneBusyStatus(listSessionPanes(session).find((pane) => pane.id === paneId));
 }
 
 /** Why the pane takes no input now, or null. tmux drops it then, and reports success. */
@@ -196,20 +151,10 @@ function sleepMs(ms: number): void {
 export function sendCommand(session: string, paneId: string, command: string): void {
   const status = getPaneBusyStatus(session, paneId);
   sendKeys(paneId, "-l", "--", command);
-  if (status === "agent") {
-    // Claude Code shows a [Pasted text] preview for long input (roughly >200 chars).
-    // Short commands land directly in the prompt — just need a brief delay for the
-    // TUI to register the input. Long commands trigger the paste preview which needs
-    // two Enters: one to confirm the preview, one to submit the prompt.
-    if (command.length < 200) {
-      sleepMs(150);
-    } else {
-      sleepMs(5000);
-      sendKeys(paneId, "Enter");
-      sleepMs(2000);
-    }
+  for (const ms of pausesBeforeEnter(status, command)) {
+    if (ms > 0) sleepMs(ms);
+    sendKeys(paneId, "Enter");
   }
-  sendKeys(paneId, "Enter");
 }
 
 /** {@link sendCommand} for a panel, which has no place to show why it failed. */

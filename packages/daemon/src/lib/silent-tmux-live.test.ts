@@ -187,4 +187,39 @@ describe.skipIf(!real).sequential("a tmux that gives no answer", () => {
       outer("kill-server");
     }
   });
+
+  it.skipIf(!hasBun)(
+    "the preview uses our tmux, not one that is first on the PATH (#1258)",
+    async () => {
+      writeFileSync(join(root, "note.txt"), "the text to preview\n");
+      tmux("set-option", "-t", "=work:", "@preview_file", "note.txt");
+      const other = `#!/bin/sh\necho used >> '${root}/other'\nexit 1\n`;
+      writeFileSync(join(root, "tmux"), other, { mode: 0o755 });
+      const outer = (...args: string[]) =>
+        execFileSync(real, ["-S", join(root, "outer"), "-f", "/dev/null", ...args], {
+          encoding: "utf8",
+          cwd: REPO,
+        });
+      const environment = {
+        TMUX: `${socket},1,0`,
+        TMUX_IDE_TMUX_BIN: real,
+        PATH: `${root}:${process.env.PATH}`,
+      };
+      const line = ["env", "-u", "TMUX_PANE"];
+      line.push(...Object.entries(environment).map(([key, value]) => `${key}=${value}`));
+      line.push("bun", "packages/daemon/src/widgets/preview/index.tsx");
+      line.push("--session", "work", "--dir", root);
+      outer("new-session", "-d", "-x", "110", "-y", "26", "-c", REPO, "cat");
+      outer("respawn-pane", "-k", "-c", REPO, line.map((word) => `'${word}'`).join(" "));
+      try {
+        await vi.waitFor(
+          () => expect(outer("capture-pane", "-p")).toContain("the text to preview"),
+          { timeout: 30_000 },
+        );
+        expect(existsSync(join(root, "other"))).toBe(false);
+      } finally {
+        outer("kill-server");
+      }
+    },
+  );
 });

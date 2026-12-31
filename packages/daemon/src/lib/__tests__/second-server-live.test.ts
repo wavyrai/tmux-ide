@@ -1,11 +1,12 @@
 /**
  * A daemon that starts beside a frozen tmux doesn't know that server. It must
  * not start a second one in its place: once the first wakes up, nobody could
- * reach its sessions any more (#1241).
+ * reach its sessions any more (#1241). The same goes for one that lost its
+ * socket file: macOS deletes those of servers that run (#1259).
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -17,7 +18,10 @@ const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.tri
 
 describe
   .skipIf(!executable)
-  .sequential("a daemon that started beside a frozen tmux", { timeout: 60_000 }, () => {
+  .sequential.each(process.platform === "darwin" ? (["frozen", "deleted"] as const) : ["frozen"])(
+  "a daemon that started beside a tmux whose server or socket file is %s",
+  { timeout: 60_000 },
+  (problem) => {
     const root = mkdtempSync("/tmp/tmux-second-");
     const project = join(root, "project");
     const socketName = `second-${randomUUID().slice(0, 8)}`;
@@ -93,8 +97,14 @@ describe
       serverPid = Number(tmux("display-message", "-p", "#{pid}"));
       servers.push(testServer(serverPid));
       socketPath = tmux("display-message", "-p", "#{socket_path}");
-      process.kill(serverPid, "SIGSTOP");
-      await fillQueue();
+      if (problem === "deleted") {
+        // The guard of these tests has to keep this away from the user's own folder.
+        if (/^(?:\/private)?\/tmp\/tmux-\d+\//u.test(socketPath)) throw new Error(socketPath);
+        rmSync(socketPath);
+      } else {
+        process.kill(serverPid, "SIGSTOP");
+        await fillQueue();
+      }
       handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
     }, 60_000);
 
@@ -115,13 +125,23 @@ describe
 
     it("starts no server in its place, and says why", async () => {
       const refused = [await newSession(), await openFolder()];
-      process.kill(serverPid, "SIGCONT");
+      if (problem === "deleted") {
+        expect(existsSync(socketPath)).toBe(false);
+        // What the message says that the person has to do.
+        process.kill(serverPid, "SIGUSR1");
+      } else process.kill(serverPid, "SIGCONT");
       for (const client of waiting) client.destroy();
+      const why =
+        problem === "deleted"
+          ? `the file of its socket is gone: process ${serverPid} \\(tmux\\)\\. To open its socket again, run "kill -USR1 ${serverPid}"`
+          : "";
       for (const { ok, error } of refused) {
         expect(ok).toBe(false);
         expect(error).toMatchObject({
           code: "workspace_unavailable",
-          message: expect.stringMatching(/^tmux does not answer, so nothing was started[.:] /u),
+          message: expect.stringMatching(
+            new RegExp(`^tmux does not answer, so nothing was started[.:] .*${why}`, "u"),
+          ),
         });
       }
       // The socket still leads to the first server, with its session.
@@ -138,4 +158,5 @@ describe
       expect(names.some((name) => name.startsWith("second-"))).toBe(true);
       expect(Number(tmux("display-message", "-p", "#{pid}"))).toBe(serverPid);
     });
-  });
+  },
+);

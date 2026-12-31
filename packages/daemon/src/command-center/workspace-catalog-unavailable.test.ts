@@ -207,4 +207,19 @@ describe("the legacy event stream, /api/events, when tmux cannot be asked", () =
     expect(text).not.toContain("session_added");
     await reader.cancel();
   });
+
+  it("asks tmux no more once the client has left", async () => {
+    vi.useFakeTimers();
+    const readSessions = vi.fn(async () => []);
+    const response = await createApp({ readSessions }).request("/api/events");
+    const reader = response.body!.getReader();
+    await vi.advanceTimersByTimeAsync(2_010);
+    expect(readSessions).toHaveBeenCalledTimes(2);
+    await reader.cancel();
+    // The one that it was already waiting to do.
+    await vi.advanceTimersByTimeAsync(2_000);
+    const after = readSessions.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(readSessions).toHaveBeenCalledTimes(after);
+  });
 });

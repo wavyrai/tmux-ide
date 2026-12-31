@@ -5,7 +5,6 @@ command-center/resources/application-shell.ts -> tui/detect/agent-resolution.ts
 command-center/resources/application-shell.ts -> tui/detect/classify.ts
 command-center/resources/startup-readiness-route.ts -> canonical.ts
 command-center/server.ts -> send.ts
-command-center/server.ts -> widgets/lib/pane-comms.ts
 command-center/server.ts -> widgets/resolve.ts
 lib/agent-discovery.ts -> tui/integrations/claude.ts
 lib/agent-discovery.ts -> tui/integrations/opencode.ts

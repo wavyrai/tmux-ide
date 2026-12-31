@@ -1,0 +1,73 @@
+---
+title: tmux-ide 2.9.39
+metaTitle: "What's new in 2.9.39"
+description: "tmux-ide keeps working when tmux is paused or very busy, restores sessions more safely, and handles many panes."
+---
+
+`2.9.39` is about what happens when tmux doesn't answer. Until now one paused or very busy tmux
+server could hold up tmux-ide for everybody, or make it say something that wasn't true. Mac app
+0.1.31 comes with it.
+
+## When tmux doesn't answer
+
+- **Commands stop and say so.** `start`, `stop`, `restart`, `status`, `inspect`, `worktree` and
+  others no longer wait without end. After about 10 seconds without an answer they stop, and say
+  what they know and what they don't. They never repeat a change by themselves.
+- **The daemon goes on for everybody else.** Lists of sessions, launching and stopping a project,
+  and messages to an agent no longer hold up the other apps and machines.
+- **No second tmux server.** tmux-ide no longer starts one in the place of a server that is only
+  busy. Your running sessions stay within reach.
+
+If you use `status --json` or `inspect --json` in a script: `running` can now be `null`, with a
+`reason`. That means "nobody knows", not "not running". Test for `false`.
+
+## Restoring sessions
+
+- `tmux-ide restore` stops when tmux falls silent. Run it again, and it finishes what was half
+  built, makes no session twice and types no command twice.
+- `tmux-ide servers upgrade` says honestly when nobody knows how a step ended, and which command is
+  safe to run next.
+
+## On a Mac with a nearly full disk
+
+macOS can then delete the file that connects you to a running tmux server, when nobody used it for
+three days. The sessions still ran, but nothing could reach them. While the daemon runs, it now
+keeps that file. If it is gone anyway, tmux-ide starts no second server and gives you the command
+that brings your sessions back.
+
+## Also fixed
+
+- The list of sessions works with many panes. From about 125 panes in all, the daemon said that
+  tmux couldn't be reached.
+- The daemon starts when its tmux isn't there yet or doesn't answer, and takes it in later.
+- Commands inside tmux work again after that tmux was replaced while the daemon ran.
+- Terminals open when the daemon runs without a UTF-8 locale, as in many containers.
+- With tmux 3.2 to 3.5 on your PATH, the commands use the tmux that comes with tmux-ide when a
+  newer server runs.
+
+## Removed
+
+`tmux-ide server`, deprecated since 2.9.0, is gone. Use `tmux-ide --headless`. The `/ws/pty`
+connection and a few old API parts that only it used went with it.
+
+## Known limits
+
+- When tmux falls silent while you open a terminal, create a session or open a folder, the daemon
+  can still stand still for some seconds.
+- One rare case can still start a second tmux server on a Mac: the file above is gone, macOS doesn't
+  say in time which program has it, and the daemon doesn't know the first server yet.
+- `tmux-ide restore` doesn't finish a half-built session that a project's config builds. It names
+  the session and says how to end it, so it can be built again.
+- With a machine that runs an older tmux-ide, "Try again" after a failed new session can still make
+  a second one.
+
+The [known limits of 2.9.37](/docs/release-2-9-37#known-limits) still apply, too.
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer, on each machine that runs
+tmux. A running older daemon restarts on 2.9.39 by itself; your tmux sessions
+keep running.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).

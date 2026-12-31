@@ -1,6 +1,6 @@
 {
   "name": "tmux-ide",
-  "version": "2.9.38",
+  "version": "2.9.39",
   "description": "The open-source workspace for coding agents: run Claude Code, Codex and other agents in tmux with live status",
   "type": "module",
   "bin": {
@@ -51,6 +51,7 @@
     "dev:pilotty": "node scripts/pilotty-dev.mjs",
     "test": "pnpm run test:unit",
     "test:unit": "pnpm run build:cli && pnpm -r --workspace-concurrency=1 --filter @tmux-ide/daemon --filter @tmux-ide/contracts --filter @tmux-ide/core --filter @tmux-ide/daemon-client --filter @tmux-ide/sdk --filter @tmux-ide/presentation run test",
+    "test:unit-without-live": "pnpm run build:cli && pnpm --filter @tmux-ide/daemon run test:hermetic && pnpm -r --workspace-concurrency=1 --filter @tmux-ide/contracts --filter @tmux-ide/core --filter @tmux-ide/daemon-client --filter @tmux-ide/sdk --filter @tmux-ide/presentation run test",
     "test:tmux-bridge": "bun test --preload ./packages/daemon/test-support/tmux-isolation-bun-preload.ts ./packages/tmux-bridge/src",
     "test:scripts": "node scripts/test-scripts.mjs",
     "check:test-gates": "node scripts/check-test-gates.mjs",

@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 2.9.39
 
 Removed:
 
@@ -37,7 +37,14 @@ App and CLI:
 Daemon:
 
 - While tmux is paused or very busy, a request for the list of workspaces or sessions, or for one project and its panes, no longer makes the daemon stand still for everybody (#1238). Until now one such request held up all connected apps for 5 seconds or longer. The app that asks can itself still wait for about 10 seconds, and then hears that tmux can't be asked.
+- Launching, stopping, restarting or opening a project while tmux is paused no longer stops the daemon for everybody (#1238). When tmux doesn't say whether the project runs, nothing is started or stopped, and the answer says so; until now a stop could say "stopped" then. When tmux falls silent during a stop, the answer is that nobody knows whether it was carried out, and the daemon doesn't repeat it.
+- `POST /api/project/:name/send` and `/inject` no longer stop the daemon for everybody (#1238). A message of 200 characters or more to an agent did that for 7 seconds, and a paused tmux for longer. Messages to one pane now go one after the other, each whole. When tmux doesn't say whether the text or Enter arrived, the answer is 409 with `outcome-unknown`, and when only Enter is missing `sent-without-enter`; that was 500. Nothing is typed twice. A caller who doesn't wait for the answer still gets its message typed, but not one who left after the message had waited longer than a second: they may have sent it again.
+- On a Mac, stopping or launching a project whose tmux lost its socket file no longer says that the project isn't running (#1259). It says how to get the socket back.
+- Launching a project where no `tmux` is on the PATH no longer reports a failure after the session was made (#1258). That happened when the welcome card or the offer for Claude Code was due. The explorer, preview and sidebar panels now use the same tmux as the rest of tmux-ide, too.
 - An older app that connects while tmux is paused or very busy is connected within a second. It first gets an empty list of sessions, and hears of the real one as soon as tmux answers (#1238).
+- On a Mac, your sessions no longer get out of reach when the disk is nearly full (#1259). macOS then deletes files in `/tmp` that nobody touched for three days, and also the socket of a tmux that runs. While the daemon runs, it now keeps the sockets of its tmux servers from getting that old.
+- When that socket is gone while tmux still runs, a new session no longer starts a second tmux beside it, from the app or from a command (#1259). The message gives the command that brings the first one back. One case is left: when macOS doesn't say within 2 seconds which program has the socket, and the daemon doesn't know the first tmux yet, a second one can still start.
+- The list of sessions and their agents keeps working with many panes open (#1238). From about 125 panes in all sessions together, the daemon said that tmux couldn't be reached.
 - The daemon stops within about 6 seconds when tmux is paused. That took more than 30 (#1238).
 - On Linux, a time limit on a tmux call now also holds while tmux is paused and its queue of connections is full (#1267). In nine places the daemon, the upgrade of tmux and the restore could wait there without end.
 - The daemon starts when its tmux doesn't answer (#1257), and when it was given the path of a tmux socket and no server runs there (#1091). Until now it stopped in both cases. It takes the server in by itself once it answers or starts, also when it was ended and started again, and cleans up old terminal views then. While tmux doesn't answer, a new session is refused, and no second server is started.
@@ -46,6 +53,13 @@ Daemon:
 - `GET /api/v1/tmux-servers?reasons=1` says why a server is offline: `no-server` or `not-answering` (#1257).
 - Opening a terminal while tmux is paused or very busy no longer makes the daemon stand still for everybody either (#1238). The terminal itself still waits for tmux. One case is left: when tmux falls silent while a client of the terminal attachment API connects, the daemon still stands still for about 5 seconds.
 - A WebSocket connection that is refused before it opens, or on `/ws/events` for a missing login, now ends within about a second, also when the client never closes its side (#1231). Until now such a client could keep most of these open without a login. A terminal connection whose ticket is refused after it opened still ends after about 30 seconds.
+
+Mac app 0.1.31:
+
+- When it isn't clear whether a new session was made, the app says so and what to do. "Try again" then never makes a second one, as long as the daemon keeps running and is this version (#1256).
+- When the app can't tell whether a rename worked, it says that the name may have changed. It no longer shows such a rename as done (#1245).
+- A click on "Set up Tmux IDE" is no longer lost when the app is still starting (#1220).
+- The app keeps working with a later version of the daemon that adds something to its answers. Until now it could then say that a new session failed, although it was there (#1245).
 
 ## 2.9.38
 

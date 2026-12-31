@@ -1,4 +1,13 @@
-import { askTmux, changeTmux, readTmux, TmuxError, type TmuxServer } from "@tmux-ide/tmux-bridge";
+import {
+  askTmux,
+  askTmuxAsync,
+  changeTmux,
+  openTmuxAside,
+  readTmux,
+  type TmuxAnswer,
+  TmuxError,
+  type TmuxServer,
+} from "@tmux-ide/tmux-bridge";
 import type { SessionName } from "@tmux-ide/tmux-bridge/session-target";
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
 import { plainTmuxTarget } from "./runtime-namespace.ts";
@@ -31,8 +40,34 @@ export function onTmuxHere<T>(run: (server: TmuxServer) => T): T {
 export const readTmuxHere = (args: readonly string[], limitMs?: number): string =>
   onTmuxHere((server) => readTmux(server, args, { limitMs }));
 
+/**
+ * {@link askTmux} without holding up the process: for what the daemon does itself.
+ * A server that lost its socket file still runs, so that is no "no server" (#1259).
+ */
+export const askTmuxHereAsync = async (
+  args: readonly string[],
+  limitMs?: number,
+): Promise<TmuxAnswer> =>
+  askTmuxAsync(daemonTmuxServer() ?? surroundingTmuxServer(), args, undefined, {
+    limitMs,
+    deletedSocket: "certain",
+  });
+
 export const changeTmuxHere = (args: readonly string[]): string =>
   onTmuxHere((server) => changeTmux(server, args));
+
+/**
+ * Float a popup on the person's tmux client. It runs `command`, and it is an
+ * extra: when it can't open, nothing else fails.
+ */
+export function openPopupHere(width: number, height: number, command: string): void {
+  const size = ["-w", String(width), "-h", String(height)];
+  try {
+    onTmuxHere((server) => openTmuxAside(server, ["display-popup", "-E", ...size, command]));
+  } catch {
+    // There is no tmux to open it with.
+  }
+}
 
 /**
  * A list, empty only when tmux surely has none (#1244). Throws when nobody can

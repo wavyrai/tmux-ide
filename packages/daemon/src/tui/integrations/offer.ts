@@ -19,9 +19,10 @@ import { resolveRuntimeNamespace, runtimeTmuxEnvironment } from "../../lib/runti
  * helpers and {@link maybeOfferIntegrationPopup} wire the io. It NEVER fails an
  * adopt — every io path is best-effort.
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { openPopupHere } from "../../lib/tmux-here.ts";
 import { getAppConfig } from "../../lib/app-config.ts";
 import { claudeIntegrationStatus } from "./claude.ts";
 
@@ -98,8 +99,8 @@ export function buildOfferText(): string {
  * (the next in-tmux adopt still offers).
  *
  * The popup runs `tmux-ide integration offer`, which reads one key and installs
- * on `y` (see bin/cli.ts). It's spawned DETACHED and unref'd so it never blocks
- * the adopt. The marker is written immediately after the spawn attempt so a
+ * on `y` (see bin/cli.ts). The adopt doesn't wait for it, and goes on
+ * when it can't open. The marker is written immediately after the attempt so a
  * rapid `adopt --all` offers exactly once, not once per session — matching the
  * welcome card's one-shot discipline.
  */
@@ -119,18 +120,7 @@ export function maybeOfferIntegrationPopup(): void {
   }
   if (!offer) return;
   if (!runtimeTmuxEnvironment().TMUX) return;
-  try {
-    const child = spawn(
-      "tmux",
-      ["display-popup", "-E", "-w", "64", "-h", "12", "tmux-ide integration offer"],
-      { stdio: "ignore", detached: true },
-    );
-    // Reported later than this call, for example when there is no tmux on the PATH.
-    child.on("error", () => {});
-    child.unref();
-  } catch {
-    // tmux missing / no client — best-effort, still mark so we don't retry forever
-  }
+  openPopupHere(64, 12, "tmux-ide integration offer");
   markIntegrationOffered();
 }
 

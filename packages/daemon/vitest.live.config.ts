@@ -2,6 +2,9 @@ import { fileURLToPath } from "node:url";
 import solid from "vite-plugin-solid";
 import { defineConfig } from "vitest/config";
 import { CI_LIMITS } from "./test-support/ci-limits.ts";
+import { LivePartsSequencer } from "./test-support/live-parts.ts";
+import { liveReporters } from "./test-support/live-record.ts";
+import { LIVE_TESTS } from "./test-support/live-tests.ts";
 
 /**
  * Process-isolated acceptance lane for tests that own real tmux sockets,
@@ -22,7 +25,10 @@ export default defineConfig({
     globalSetup: ["./test-support/live-tmux-global.ts"],
     setupFiles: ["./test-support/tmux-isolation-setup.ts"],
     maxWorkers: 1,
-    include: ["src/**/*-live.test.ts", "src/lib/__tests__/headless-cli-entrypoint.test.ts"],
+    // CI runs these on several machines, one part on each: `--shard=1/4`.
+    sequence: { sequencer: LivePartsSequencer },
+    ...liveReporters("live"),
+    include: LIVE_TESTS.live,
     exclude: ["**/node_modules/**", "**/dist/**"],
   },
 });

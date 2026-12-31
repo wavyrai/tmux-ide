@@ -280,13 +280,13 @@ export interface WorkspaceTmuxRunOptions {
   readonly preserveTrailingNewlines?: boolean;
   /** What a command such as `load-buffer -` reads. */
   readonly input?: string;
+  /** The output grows with the panes: allow {@link TMUX_INVENTORY_OUTPUT_BYTES}. */
+  readonly inventory?: boolean;
 }
 
 /** Async capture may include two bounded private metadata lines before terminal output. */
 export interface WorkspaceTmuxAsyncRunOptions extends WorkspaceTmuxRunOptions {
   readonly maxOutputBytes?: number;
-  /** The output grows with the session's panes: allow {@link TMUX_INVENTORY_OUTPUT_BYTES}. */
-  readonly inventory?: boolean;
 }
 
 /**
@@ -333,7 +333,7 @@ export function createPinnedWorkspaceTmuxRunner(
       runTmuxBinary(executablePath, [...selector, ...(starts ? [] : ["-N"]), "-u", ...args], {
         encoding: "utf8",
         env: environment,
-        maxBuffer: TMUX_OUTPUT_BYTES,
+        maxBuffer: runOptions?.inventory ? TMUX_INVENTORY_OUTPUT_BYTES : TMUX_OUTPUT_BYTES,
         ...(runOptions?.input === undefined
           ? { stdio: ["ignore", "pipe", "pipe"] }
           : { input: runOptions.input, stdio: "pipe" }),

@@ -159,15 +159,23 @@ const inRealFolder = (path: string): string => {
 /**
  * Who still has a socket whose file is gone: macOS cleans up /tmp, and the
  * server goes on. Only its name is left to compare. Not looked for on Linux.
+ *
+ * With `certain`, only a process that lsof lists with that absolute path counts.
  */
 export function* lookForDeletedHolder(
   path: string,
   probe: AsyncRefusalProbe,
+  certain = false,
 ): Steps<SocketHolder | "nobody" | Unclear> {
   if (probe.platform === "linux") return "nobody";
-  if (CONTROL.test(path)) return UNREADABLE;
+  if (CONTROL.test(path)) return certain ? "nobody" : UNREADABLE;
   const wanted = inRealFolder(path).normalize();
-  return yield* holderIn(probe, path, (name) => inRealFolder(name).normalize() === wanted);
+  const holder = yield* holderIn(
+    certain ? { ...probe, folderOf: () => null } : probe,
+    path,
+    (name) => inRealFolder(name).normalize() === wanted,
+  );
+  return certain && typeof holder === "object" && "unclear" in holder ? "nobody" : holder;
 }
 
 const CODES: Readonly<Record<string, string>> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
@@ -265,10 +273,11 @@ export function deletedMessage(
       "Then run this command again. If you start one while the old one runs, your sessions run twice.",
     ].join("\n");
   const { pid, program } = holder;
-  return [
-    `a server still runs on ${path}, but the file of its socket is gone: process ${pid} (${program}).`,
-    ...(program === "tmux" ? [`  To open its socket again:   kill -USR1 ${pid}`] : []),
-  ].join("\n");
+  const why = `a server still runs on ${path}, but the file of its socket is gone: process ${pid} (${program}).`;
+  // In one line: the daemon passes on only the first.
+  return program === "tmux"
+    ? `${why} To open its socket again, run "kill -USR1 ${pid}" in a terminal.`
+    : why;
 }
 
 /** What to tell a person, with what to do next. */
