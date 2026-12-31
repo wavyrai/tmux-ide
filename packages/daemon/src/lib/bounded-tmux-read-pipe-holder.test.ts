@@ -1,19 +1,75 @@
-import { describe, expect, it } from "vitest";
-import { BOUNDED_TMUX_KILL_GRACE_MS, boundedTmuxRead } from "./bounded-tmux-read.ts";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { boundedTmuxRead, tmuxCallOf, TmuxReadStopped } from "./bounded-tmux-read.ts";
+
+const folder = mkdtempSync(join(tmpdir(), "bounded-tmux-read-"));
+afterAll(() => rmSync(folder, { recursive: true, force: true }));
+/** A program in the place of tmux. */
+function standIn(script: string): string {
+  const path = join(folder, "tmux");
+  writeFileSync(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  return path;
+}
+const line = ["-S", "/tmp/private/one.sock", "-N", "-u", "list-sessions"];
 
 const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
 
 describe("bounded tmux read", () => {
   it("returns the output of a client that finishes in time", async () => {
     await expect(
-      boundedTmuxRead("/bin/sh", ["-c", "printf ready"], { env, timeoutMs: 5_000 }),
+      boundedTmuxRead(standIn("printf ready"), line, { env, timeoutMs: 5_000 }),
     ).resolves.toBe("ready");
   });
 
   it("rejects a failing client", async () => {
     await expect(
-      boundedTmuxRead("/bin/sh", ["-c", "exit 3"], { env, timeoutMs: 5_000 }),
+      boundedTmuxRead(standIn("exit 3"), line, { env, timeoutMs: 5_000 }),
     ).rejects.toThrow();
+  });
+
+  it("names its server once, and starts one only for a line without -N", async () => {
+    const echo = standIn('echo "$*"');
+    const read = (...given: string[]) => boundedTmuxRead(echo, given, { env });
+    expect(await read(...line)).toBe("-S /tmp/private/one.sock -N -u list-sessions\n");
+    expect(await read("-L", "own", "-N", "list-sessions")).toBe("-L own -N -u list-sessions\n");
+    expect(await read("-S", "/s", "-f", "/dev/null", "new-session")).toBe(
+      "-S /s -u -f /dev/null new-session\n",
+    );
+    expect(await read("-N", "list-sessions")).toBe("-L default -N -u list-sessions\n");
+    expect(tmuxCallOf(["-S", "/s", "send-keys", "-N"])).toEqual({
+      select: ["-S", "/s"],
+      args: ["send-keys", "-N"],
+      mayStartServer: true,
+    });
+  });
+
+  it("gives its input, and what the client wrote before it failed", async () => {
+    expect(await boundedTmuxRead(standIn("cat"), line, { env, input: "wörk" })).toBe("wörk");
+    // Without input the client reads the end at once.
+    expect(await boundedTmuxRead(standIn("cat"), line, { env, timeoutMs: 3_000 })).toBe("");
+    const fails = standIn('echo out; echo "can\'t find pane" >&2; exit 3');
+    await expect(boundedTmuxRead(fails, line, { env })).rejects.toMatchObject({
+      code: 3,
+      stdout: "out\n",
+      stderr: "can't find pane\n",
+    });
+    await expect(
+      boundedTmuxRead(standIn("echo 123456789"), line, { env, maxBuffer: 4 }),
+    ).rejects.toMatchObject({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" });
+    await expect(boundedTmuxRead(join(folder, "none"), line, { env })).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("doesn't start a client after it was cancelled", async () => {
+    const marker = join(folder, "ran");
+    const signal = AbortSignal.abort();
+    await expect(
+      boundedTmuxRead(standIn(`touch '${marker}'`), line, { env, signal }),
+    ).rejects.toBeInstanceOf(TmuxReadStopped);
+    expect(existsSync(marker)).toBe(false);
   });
 
   // #839: every daemon teardown stage that talks to tmux relies on this bound.
@@ -21,17 +77,17 @@ describe("bounded tmux read", () => {
     const started = performance.now();
     await expect(
       // The shell ignores TERM and leaves a sleeper holding stdout and stderr.
-      boundedTmuxRead("/bin/sh", ["-c", "trap '' TERM; sleep 30 & wait"], {
+      boundedTmuxRead(standIn("trap '' TERM; sleep 30 & wait"), line, {
         env,
         timeoutMs: 100,
       }),
     ).rejects.toThrow("deadline exceeded");
-    expect(performance.now() - started).toBeLessThan(100 + BOUNDED_TMUX_KILL_GRACE_MS * 2 + 2_000);
+    expect(performance.now() - started).toBeLessThan(2_000);
   }, 10_000);
 
   it("is bounded the same way when cancelled by its signal", async () => {
     const abort = new AbortController();
-    const reading = boundedTmuxRead("/bin/sh", ["-c", "trap '' TERM; sleep 30 & wait"], {
+    const reading = boundedTmuxRead(standIn("trap '' TERM; sleep 30 & wait"), line, {
       env,
       timeoutMs: 60_000,
       signal: abort.signal,

@@ -167,8 +167,8 @@ describe("terminal inventory read boundary", () => {
       source.indexOf("function defaultReadCommandExecutor"),
       source.indexOf("function pinnedRunner"),
     );
-    expect(asyncExecutor).toMatch(/\bexecFile\s*\(/u);
-    expect(asyncExecutor).not.toMatch(/\bexecFileSync\s*\(/u);
+    expect(asyncExecutor).toMatch(/\bchangeTmuxAsync\s*\(/u);
+    expect(asyncExecutor).not.toMatch(/\b(?:\w+Sync|\w+Tmux|runTmuxBinary)\s*\(/u);
     expect(source).not.toContain("#inventorySnapshot");
   });
 });

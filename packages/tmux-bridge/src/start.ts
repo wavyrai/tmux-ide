@@ -98,7 +98,7 @@ function startError(
   const name = commandName(args);
   const { code, killed, stderr } = error as { code?: unknown; killed?: unknown; stderr?: unknown };
   if (code === "ENOBUFS" || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
-    return new TmuxError(`${name} gave more than 1 MiB of output`, "TMUX_OUTPUT_TOO_LARGE", {
+    return new TmuxError(`${name} gave too much output`, "TMUX_OUTPUT_TOO_LARGE", {
       cause: error,
     });
   if (code === "ETIMEDOUT" || killed === true)
@@ -116,10 +116,10 @@ function startError(
 
 const readable = (mayStartServer: boolean) => (mayStartServer ? ["-u"] : ["-N", "-u"]);
 
-const callOptions = (server: TmuxServer, limitMs: number) => ({
+const callOptions = (server: TmuxServer, limitMs: number, maxOutput = MAX_OUTPUT) => ({
   env: server.environment,
   encoding: "utf8" as const,
-  maxBuffer: MAX_OUTPUT,
+  maxBuffer: maxOutput,
   timeout: limitMs,
   // The limit must hold for a client that doesn't react to SIGTERM as well.
   killSignal: "SIGKILL" as const,
@@ -178,22 +178,60 @@ export function changeTmux(
   }
 }
 
-/** {@link changeTmux}, or a question, without holding up the process. A refusal isn't explained. */
+interface AsyncOptions extends Limit {
+  readonly mayStartServer?: boolean;
+  /** Stops the client. As after a limit, tmux can still carry out a change. */
+  readonly signal?: AbortSignal;
+  /** For the client's standard input; without it that is empty. */
+  readonly input?: string;
+  /** In bytes. */
+  readonly maxOutput?: number;
+  readonly cwd?: string;
+}
+
+/**
+ * {@link changeTmux}, or a question, without holding up the process. A refusal isn't explained.
+ * It settles when the client is gone, but doesn't wait for a program that the client left behind
+ * with its output open (#839). The cause of a failure has what the client printed.
+ */
 export function changeTmuxAsync(
   server: TmuxServer,
   args: readonly string[],
   {
     mayStartServer = false,
     limitMs = mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS,
-  }: Limit & { readonly mayStartServer?: boolean } = {},
+    signal,
+    input,
+    maxOutput,
+    cwd,
+  }: AsyncOptions = {},
 ): Promise<string> {
   const line = commandLine(server, args, readable(mayStartServer));
+  const cancelled = (cause?: unknown) =>
+    new TmuxError(`${commandName(args)} was cancelled`, "TMUX_CANCELLED", { cause });
+  if (signal?.aborted) return Promise.reject(cancelled());
   return new Promise((resolve, reject) => {
-    execFile(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
+    let stopped = false;
+    const options = { ...callOptions(server, limitMs, maxOutput), cwd };
+    const child = execFile(server.executable, line, options, (error, stdout, stderr) => {
+      signal?.removeEventListener("abort", stop);
       // Bun leaves what tmux printed out of the error.
-      if (error) reject(startError(server, args, limitMs, Object.assign(error, { stderr })));
+      const cause = error && Object.assign(error, { stdout, stderr });
+      if (stopped) reject(cancelled(cause));
+      else if (cause) reject(startError(server, args, limitMs, cause));
       else resolve(stdout);
     });
+    // As Node does at the limit. Its own `signal` settles before the client is gone.
+    const stop = () => {
+      stopped = true;
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.kill("SIGKILL");
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+    // The client can end without reading it; its exit says what happened.
+    child.stdin?.once("error", () => undefined);
+    child.stdin?.end(input);
   });
 }
 
