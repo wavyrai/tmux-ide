@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -992,6 +993,9 @@ describe("a call that doesn't hold up the process", () => {
   });
 });
 
+/** What is left of the system's reason. Linux gives a file that isn't a program to a shell, which fails. */
+const notAProgram = process.platform === "darwin" ? "the system could not start it (ENOEXEC)" : "";
+
 describe("the version of the program", () => {
   const ways: [string, typeof readTmuxVersionAsync][] = [
     ["", async (...given) => readTmuxVersion(...given)],
@@ -1019,6 +1023,39 @@ describe("the version of the program", () => {
     const none = server(join(folder, "none"));
     await expect(version(none)).rejects.toMatchObject({ code: "TMUX_NOT_FOUND" });
     expect(tmuxProgramVersion(none)).toBeNull();
+  });
+
+  it.each(ways)("says which program the system can't start, and why%s", async (_, version) => {
+    const path = join(folder, "tmux");
+    const { executable } = standIn("exit 0");
+    writeFileSync(path, "\0not a program");
+    await expect(version(server(executable))).rejects.toMatchObject({
+      name: "TmuxError",
+      code: "TMUX_ERROR",
+      message: expect.stringContaining(`${path} -V failed: ${notAProgram}`),
+    });
+    chmodSync(path, 0o644);
+    await expect(version(server(executable))).rejects.toMatchObject({
+      message: `${path} -V failed: the system could not start it (EACCES)`,
+    });
+    chmodSync(path, 0o755);
+    writeFileSync(path, "#!/no/such/shell\n");
+    await expect(version(server(executable))).rejects.toMatchObject({
+      code: "TMUX_NOT_FOUND",
+      message: expect.stringContaining(`${path} was not found, or it is a script`),
+    });
+    await expect(version(standIn("kill -9 $$"))).rejects.toMatchObject({
+      message: `${path} -V failed: SIGKILL ended it`,
+    });
+  });
+
+  it("fails with a TmuxError in any call to a file that isn't a program", async () => {
+    const broken = standIn("exit 0");
+    writeFileSync(broken.executable, "\0not a program");
+    const message = expect.stringContaining(`tmux list-sessions failed: ${notAProgram}`);
+    const failure = { name: "TmuxError", code: "TMUX_ERROR", message };
+    await expect(changeTmuxAsync(broken, ["list-sessions"])).rejects.toMatchObject(failure);
+    expect(() => readTmux(broken, ["list-sessions"])).toThrow(expect.objectContaining(failure));
   });
 
   it.each(ways)("is asked once of a program that refuses that as well%s", async (_, version) => {

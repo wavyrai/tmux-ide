@@ -120,7 +120,12 @@ function startError(
 ): TmuxError {
   // For a version, which program it is says the most.
   const name = args === VERSION ? `${server.executable} -V` : commandName(args);
-  const { code, killed, stderr } = error as { code?: unknown; killed?: unknown; stderr?: unknown };
+  const { code, killed, signal, stderr } = error as {
+    code?: unknown;
+    killed?: unknown;
+    signal?: unknown;
+    stderr?: unknown;
+  };
   if (code === "ENOBUFS" || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
     return new TmuxError(`${name} gave more than 1 MiB of output`, "TMUX_OUTPUT_TOO_LARGE", {
       cause: error,
@@ -129,13 +134,28 @@ function startError(
     return new TmuxError(`${name} did not answer within ${limitMs / 1000} s`, "TMUX_TIMEOUT", {
       cause: error,
     });
-  if (code === "ENOENT")
-    return new TmuxError("The tmux program was not found", "TMUX_NOT_FOUND", { cause: error });
+  if (code === "ENOENT") {
+    // The system says the same for a script whose first line names a program that isn't there.
+    const missing =
+      args === VERSION
+        ? `${server.executable} was not found, or it is a script and the program that runs it was not`
+        : "The tmux program was not found";
+    return new TmuxError(missing, "TMUX_NOT_FOUND", { cause: error });
+  }
   const said = String(stderr ?? "").trim();
   // The message for that asks the version, so a failed question for it must not come here.
   if (args !== VERSION && NO_SUCH_OPTION.test(said))
     return new TmuxError(tooOldMessage(server), "TMUX_TOO_OLD", { cause: error });
-  if (!said) return new TmuxError(`${name} failed`, "TMUX_ERROR", { cause: error });
+  if (!said) {
+    // Text is the system's code, for a program that it can't start. A number is the program's own.
+    const why =
+      typeof code === "string"
+        ? `: the system could not start it (${code})`
+        : signal
+          ? `: ${String(signal)} ended it`
+          : "";
+    return new TmuxError(`${name} failed${why}`, "TMUX_ERROR", { cause: error });
+  }
   return new TmuxError(`${name} failed: ${said}`, classifyTmuxError(error).code, { cause: error });
 }
 
@@ -223,11 +243,17 @@ function started(
   limitMs: number,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
-      // Bun leaves what tmux printed out of the error.
-      if (error) reject(startError(server, args, limitMs, Object.assign(error, { stderr })));
-      else resolve(stdout);
-    });
+    const failed = (error: unknown) => reject(startError(server, args, limitMs, error));
+    try {
+      execFile(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
+        // Bun leaves what tmux printed out of the error.
+        if (error) failed(Object.assign(error, { stderr }));
+        else resolve(stdout);
+      });
+    } catch (error) {
+      // Thrown at once for a file that the system can't run.
+      failed(error);
+    }
   });
 }
 

@@ -608,7 +608,7 @@ function commandLine(server, args, own2) {
 }
 function startError(server, args, limitMs, error) {
   const name = args === VERSION ? `${server.executable} -V` : commandName(args);
-  const { code: code2, killed, stderr } = error;
+  const { code: code2, killed, signal, stderr } = error;
   if (code2 === "ENOBUFS" || code2 === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
     return new TmuxError(`${name} gave more than 1 MiB of output`, "TMUX_OUTPUT_TOO_LARGE", {
       cause: error
@@ -617,12 +617,17 @@ function startError(server, args, limitMs, error) {
     return new TmuxError(`${name} did not answer within ${limitMs / 1e3} s`, "TMUX_TIMEOUT", {
       cause: error
     });
-  if (code2 === "ENOENT")
-    return new TmuxError("The tmux program was not found", "TMUX_NOT_FOUND", { cause: error });
+  if (code2 === "ENOENT") {
+    const missing = args === VERSION ? `${server.executable} was not found, or it is a script and the program that runs it was not` : "The tmux program was not found";
+    return new TmuxError(missing, "TMUX_NOT_FOUND", { cause: error });
+  }
   const said = String(stderr ?? "").trim();
   if (args !== VERSION && NO_SUCH_OPTION.test(said))
     return new TmuxError(tooOldMessage(server), "TMUX_TOO_OLD", { cause: error });
-  if (!said) return new TmuxError(`${name} failed`, "TMUX_ERROR", { cause: error });
+  if (!said) {
+    const why = typeof code2 === "string" ? `: the system could not start it (${code2})` : signal ? `: ${String(signal)} ended it` : "";
+    return new TmuxError(`${name} failed${why}`, "TMUX_ERROR", { cause: error });
+  }
   return new TmuxError(`${name} failed: ${said}`, classifyTmuxError(error).code, { cause: error });
 }
 function run(server, args, limitMs, mayStartServer = false) {
@@ -665,10 +670,15 @@ function changeTmuxAsync(server, args, {
 }
 function started(server, args, line, limitMs) {
   return new Promise((resolve48, reject) => {
-    execFile3(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
-      if (error) reject(startError(server, args, limitMs, Object.assign(error, { stderr })));
-      else resolve48(stdout);
-    });
+    const failed = (error) => reject(startError(server, args, limitMs, error));
+    try {
+      execFile3(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
+        if (error) failed(Object.assign(error, { stderr }));
+        else resolve48(stdout);
+      });
+    } catch (error) {
+      failed(error);
+    }
   });
 }
 function explained(failure4, probe) {

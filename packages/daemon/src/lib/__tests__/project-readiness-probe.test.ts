@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
   assessProjectReadiness as publicAssessProjectReadiness,
   probeProjectReadiness as publicProbeProjectReadiness,
@@ -320,6 +323,27 @@ describe("project readiness probe adapter", () => {
     expect(result.capabilities.tmux).toBe("unverified");
     expect(result.blockingIssues.map((issue) => issue.code)).toContain("TMUX_UNVERIFIED");
     expect(result.recommendedLaunchPlan.mode).toBe("unavailable");
+  });
+
+  it("asks the tmux on the project's PATH itself, in its environment and within the limit", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "readiness-tmux-"));
+    try {
+      const tmux = join(folder, "tmux");
+      const script = (body: string) => writeFileSync(tmux, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      const io = { environment: () => ({ PATH: folder, OWN: "own" }) };
+      script('echo "tmux 9.9 $* $OWN"');
+      const probe = await probeProjectReadiness(folder, { io });
+      expect(probe.tmux).toEqual({ availability: "available", version: "tmux 9.9 -V own" });
+
+      script(`echo $$ > '${folder}/pid'; exec /bin/sleep 20`);
+      const slow = await probeProjectReadiness(folder, { io, timeoutMs: 500 });
+      expect(slow.tmux).toEqual({ availability: "unknown", version: null });
+      const pid = Number(readFileSync(join(folder, "pid"), "utf8"));
+      // The program ends with the limit too, not only the wait for it.
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 1_000 });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("does not treat an executable directory as an installed tool", async () => {
