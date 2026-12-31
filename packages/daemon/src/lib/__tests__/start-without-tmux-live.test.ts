@@ -184,6 +184,17 @@ exec '${executable}' "$@"
         onTestFinished(() => clearInterval(timer));
         return handle;
       },
+      /** What the daemon itself says of its tmux, whatever a command makes of that. */
+      async proves(): Promise<string | null> {
+        const response = await fetch(`${handle!.apiBaseUrl}/identity?tmuxServerProof=1`, {
+          headers: authorization,
+        });
+        expect(response.ok).toBe(true);
+        const { tmuxServerProof } = (await response.json()) as {
+          tmuxServerProof?: { kind: string } | null;
+        };
+        return tmuxServerProof?.kind ?? null;
+      },
       /** What a command does first: it joins the daemon, or says why not. `inside` is the server it runs in. */
       join(inside?: { pid: number; socket?: string }) {
         const client = `
@@ -388,6 +399,47 @@ exec '${executable}' "$@"
     });
   });
 
+  describe.each(kinds)("after a late start, with a socket %s", (kind) => {
+    const taken = async () => {
+      const own = machine(kind);
+      await own.start(5_000);
+      expect(await own.proves()).toBe("unbound-name");
+      const pid = own.startServer("first");
+      await vi.waitFor(async () => expect((await own.list())[0]!.state).toBe("online"), {
+        timeout: 10_000,
+      });
+      expect(await own.proves()).toBe("live");
+      return { own, pid };
+    };
+
+    it("proves nothing while its server is frozen or has no socket file (#1268)", async () => {
+      const { own, pid } = await taken();
+      process.kill(pid, "SIGSTOP");
+      expect(await own.proves()).toBeNull();
+      own.wake(pid);
+      await vi.waitFor(async () => expect(await own.proves()).toBe("live"), { timeout: 10_000 });
+      unlinkSync(own.socket);
+      expect(await own.proves()).toBeNull();
+      // tmux makes its file again, and the daemon goes on with it.
+      process.kill(pid, "SIGUSR1");
+      await vi.waitFor(async () => expect(await own.proves()).toBe("live"), { timeout: 15_000 });
+    });
+
+    it.each(["room in its queue", "a full queue"])(
+      "proves nothing while the next server is frozen with %s (#1268)",
+      async (queue) => {
+        const { own } = await taken();
+        own.tmux("kill-server");
+        const next = own.startServer("second");
+        process.kill(next, "SIGSTOP");
+        if (queue === "a full queue") await own.fillQueue();
+        expect(await own.proves()).toBeNull();
+        own.wake(next);
+        await vi.waitFor(async () => expect(await own.proves()).toBe("live"), { timeout: 15_000 });
+      },
+    );
+  });
+
   it.each([
     ["the same link", "with a healthy tmux", "link"],
     ["the same link", "with a slow tmux", "link"],
@@ -507,6 +559,7 @@ exec '${executable}' "$@"
       const elsewhere = own.startServer("elsewhere", other);
       expect(await own.join({ pid: elsewhere, socket: other })).toMatch(/different tmux server/u);
       process.kill(second, "SIGSTOP");
+      expect(await own.proves()).toBeNull();
       // Which of the two it says depends on which side gives up first.
       expect(await own.join()).toMatch(
         /^(?:Cannot prove the requested tmux server|The canonical daemon control plane did not become ready)/u,

@@ -86,8 +86,9 @@ describe("which tmux server the daemon proves to a command", () => {
     expect(await own.proof()).toEqual(own.unbound);
   });
 
-  it("proves nothing while its server's process is there", async () => {
-    const own = daemon(silent("11"));
+  // After a late start the daemon's own authority never saw a server (#1268).
+  it.each([true, false])("proves nothing while its server's process is there: %s", async (seen) => {
+    const own = daemon(silent("11"), seen);
     own.ended.mockResolvedValue(false);
     expect(await own.proof()).toBeNull();
   });

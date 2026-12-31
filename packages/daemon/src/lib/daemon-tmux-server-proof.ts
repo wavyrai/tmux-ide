@@ -51,8 +51,9 @@ export function createDaemonTmuxServerProof(options: {
     const deadline = AbortSignal.timeout(PROOF_LIMIT_MS);
     const live = await captureTmuxServerProofAsync((args) => server.runAsync(args, deadline));
     if (live) return live;
-    const first = captureUnboundTmuxSelectorProof(authority);
-    if (first || !server.identity) return first;
+    // Nobody else knows of a server that the daemon took in later: its authority
+    // stays as it was before the first one, so only the identity counts here.
+    if (!server.identity) return captureUnboundTmuxSelectorProof(authority);
     // Its server ended. Until the next one starts, that is as before the first
     // one, but only when both are certain: a frozen server is still there (#1268).
     if (!(await options.ended(null)) || (await ask()).answer !== "no-server") return null;
