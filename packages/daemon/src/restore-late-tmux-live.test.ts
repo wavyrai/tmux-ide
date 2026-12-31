@@ -303,6 +303,38 @@ it("builds only the second session of a group again, not the first with its comm
   expect(ran()).toEqual(RAN);
 }, 120_000);
 
+it("runs no command twice when the first session of a group ended after the second joined it", async () => {
+  change((gone, sessions) => {
+    withCommands(gone);
+    gone.group = "g";
+    gone.adopted = true;
+    // Shows the second window, which the stopped restore had not selected yet.
+    const windows = gone.windows.map((window, at) => ({ ...window, active: at === 1 }));
+    sessions.push({ ...gone, name: "view", windows });
+  });
+  const args = ["--run-commands"];
+  const client = stopsBefore("list-windows -t =view:", false);
+  expectStopped(restore(client, args), "list-windows");
+  process.kill(pids[0]!, "SIGCONT");
+  await vi.waitFor(() => expect(ran()).toEqual(RAN), { timeout: 20_000 });
+  tmux("kill-session", "-t", "=gone:");
+  // What was typed has ended by now, so the panes look unused.
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  const view = () => tmux("list-panes", "-s", "-t", "=view:", "-F", "#{session_id} #{pane_id}");
+  const before = view();
+
+  const again = restore(client, args);
+  expect(again.status, again.output).toBe(0);
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  expect(ran()).toEqual(RAN);
+  expect(view()).toBe(before);
+  expect(shape().filter((line) => line.startsWith("gone "))).toHaveLength(3);
+  // The steps that were left for the second session are done now.
+  expect(tmux("display-message", "-p", "-t", "=view:", "#{window_name}")).toBe("logs");
+  expect(tmux("show-options", "-qv", "-t", "=view:", "@tmux_ide_adopted")).toBe("1");
+  expect(tmux("show-options", "-qv", "-t", "=view:", "@tmux_ide_restore")).toMatch(/:done$/u);
+}, 120_000);
+
 it.each([["done"], ["partial"]])(
   "leaves a finished session of a group alone when an earlier one that joined it is %s",
   async (joined) => {

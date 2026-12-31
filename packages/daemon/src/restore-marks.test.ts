@@ -28,6 +28,9 @@ it("says how to end what stayed incomplete", () => {
   expect(incompleteAdvice(["api", "web"], target)).toMatch(
     /end them first \('\/opt\/my tmux\/tmux' -S \/tmp\/s kill-session -t '=api' && .+ -t '=web'\)\.$/u,
   );
+  expect(incompleteAdvice(["api", "web"], target, ["web"])).toMatch(
+    /\)\. That ends what the commands started in web, .+ runs all of them again\.$/u,
+  );
   // Without the escape, tmux would end the session `api`.
   expect(incompleteAdvice(["api;"], target)).toContain("kill-session -t '=api\\;')");
 });

@@ -40,6 +40,7 @@ import {
   createMarked,
   endUnfinished,
   incompleteAdvice,
+  joinedWindows,
   markSession,
   otherProblem,
   otherSession,
@@ -48,6 +49,7 @@ import {
   retryCommand,
   savedSessions,
   snapshotToken,
+  wasAttached,
   type FinalMark,
   type OtherSession,
 } from "./restore-marks.ts";
@@ -344,8 +346,14 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
   return rebuilt;
 }
 
+/** A session of a group that is there already, and how its windows ended. */
+interface Leader {
+  name: string;
+  mark: FinalMark;
+}
+
 /** A session that shares the windows of `leader`, which is there already. */
-function joinGroup(session: SessionSnapshot, leader: string, token: string): Rebuilt {
+function joinGroup(session: SessionSnapshot, leader: Leader, token: string): Rebuilt {
   const rebuilt: Rebuilt = { resumed: [], problems: [], starts: [] };
   const create = [
     "new-session",
@@ -353,9 +361,17 @@ function joinGroup(session: SessionSnapshot, leader: string, token: string): Reb
     "-s",
     session.name,
     "-t",
-    exactTarget(readForRestore, leader),
+    exactTarget(readForRestore, leader.name),
   ];
-  changeForRestore(createMarked(create, session.name, token));
+  // `partial`: no command was typed in these windows, so the group can go as a whole.
+  const first = leader.mark === "partial" ? "" : (`joined-${leader.mark}` as const);
+  changeForRestore(createMarked(create, session.name, token, first));
+  showActive(session, rebuilt);
+  return rebuilt;
+}
+
+/** Selects the window that a session of a group showed. */
+function showActive(session: SessionSnapshot, rebuilt: Rebuilt): void {
   try {
     // By place: the numbers can differ from the snapshot's (base-index, gaps).
     const target = exactTarget(readForRestore, session.name);
@@ -366,7 +382,6 @@ function joinGroup(session: SessionSnapshot, leader: string, token: string): Reb
     unlessStopped(error);
     rebuilt.problems.push(`session ${session.name} shows another window (${reason(error)})`);
   }
-  return rebuilt;
 }
 
 /**
@@ -547,6 +562,8 @@ export interface RestoreOutcome {
   failed: string[];
   /** With `finish`: names that another session has. They are in `failed` too. */
   others: OtherSession[];
+  /** Names where an earlier restore stopped while it typed the commands. In `failed` too. */
+  halfTyped: string[];
   /** What is missing or incomplete, one line each. */
   problems: string[];
   resumeAgents: boolean;
@@ -636,7 +653,7 @@ function compareWithSnapshot(outcome: RestoreOutcome): void {
 
 /** What to run for the sessions a restore on a chosen server could not bring back. */
 function repairAdvice(
-  { failed, others, snapshot }: RestoreOutcome,
+  { failed, others, halfTyped, snapshot }: RestoreOutcome,
   { from, socket = "", resumeAgents = false }: RestoreOptions,
 ): string[] {
   const target = {
@@ -649,7 +666,7 @@ function repairAdvice(
     (name) => !others.some((other) => other.name === name) && live.has(name),
   );
   return [
-    ...(incomplete.length ? [incompleteAdvice(incomplete, target)] : []),
+    ...(incomplete.length ? [incompleteAdvice(incomplete, target, halfTyped)] : []),
     ...(others.length ? [othersAdvice(others, target)] : []),
   ];
 }
@@ -723,6 +740,7 @@ export async function restoreFleet({
     resumed: [],
     failed: [],
     others: [],
+    halfTyped: [],
     problems: [],
     resumeAgents: resume,
   };
@@ -732,7 +750,7 @@ export async function restoreFleet({
     if (panes.length) outcome.resumed.push({ session, panes });
   };
   // The first session of each group that is there; the others share its windows.
-  const leaders = new Map<string, { name: string; mark: FinalMark }>();
+  const leaders = new Map<string, Leader>();
   const lead = ({ name, group }: SessionSnapshot, mark: FinalMark) => {
     if (group && !leaders.has(group)) leaders.set(group, { name, mark });
   };
@@ -743,10 +761,27 @@ export async function restoreFleet({
     if (other) outcome.others.push(other);
     outcome.problems.push(otherProblem(name));
   };
+  // The last steps of a session that joined finished windows. Where one fails, the
+  // session keeps its first mark, and the next restore tries again.
+  const finishJoined = (session: SessionSnapshot, windows: "done" | "kept", problems: string[]) => {
+    if (session.adopted) safeAdopt(session);
+    markSession(session.name, token, problems.length ? `joined-${windows}` : windows);
+  };
   const live = savedSessions(snapshot);
   for (const action of plan.actions) {
     if (action.kind !== "skip") continue;
-    const state = live.get(action.session)?.state;
+    const there = live.get(action.session);
+    let state = there?.state;
+    if (there && state === "joined") {
+      const session = snapshot.sessions.find((s) => s.name === action.session)!;
+      const rebuilt: Rebuilt = { resumed: [], problems: [], starts: [] };
+      // Not under a person who looks at it, or chose a window.
+      if (!wasAttached(there.id)) showActive(session, rebuilt);
+      finishJoined(session, joinedWindows(there), rebuilt.problems);
+      if (rebuilt.problems.length) outcome.failed.push(session.name);
+      outcome.problems.push(...rebuilt.problems);
+      state = joinedWindows(there) === "kept" ? "kept" : "restored";
+    }
     if (finish && state === "other") {
       isOther(action.session);
       continue;
@@ -760,6 +795,7 @@ export async function restoreFleet({
       outcome.problems.push(
         `session ${action.session} is back, but an earlier restore stopped while it typed the commands: see in its panes which ones ran`,
       );
+      outcome.halfTyped.push(action.session);
       // Said once: what is left is up to the person.
       markSession(action.session, token, "done");
     }
@@ -775,7 +811,7 @@ export async function restoreFleet({
     const leader = session.group && leaders.get(session.group);
     try {
       rebuilt = leader
-        ? joinGroup(session, leader.name, token)
+        ? joinGroup(session, leader, token)
         : rebuildSession(session, { runCommands, resumeAgents: resume, opened, token });
     } catch (error) {
       unlessStopped(error);
@@ -784,6 +820,12 @@ export async function restoreFleet({
         return isOther(session.name);
       outcome.failed.push(session.name);
       outcome.problems.push(`session ${session.name} is missing (${reason(error)})`);
+      return;
+    }
+    if (leader && leader.mark !== "partial") {
+      finishJoined(session, leader.mark, rebuilt.problems);
+      outcome.problems.push(...rebuilt.problems);
+      (rebuilt.problems.length ? outcome.failed : outcome.restored).push(session.name);
       return;
     }
     // Before the commands: when this stops, the session can still be built again.
@@ -797,8 +839,7 @@ export async function restoreFleet({
     recordResumed(session.name, rebuilt.resumed);
     const incomplete = typed ? "kept" : "partial";
     // One that joined a group has the windows of the others, with what they miss.
-    const windows = leader ? leader.mark : "done";
-    const mark = rebuilt.problems.length && windows === "done" ? incomplete : windows;
+    const mark = leader ? leader.mark : rebuilt.problems.length ? incomplete : "done";
     markSession(session.name, token, mark);
     lead(session, mark);
     outcome.problems.push(...rebuilt.problems);
@@ -862,10 +903,19 @@ async function launchProject(
     await withTmuxLimit(TMUX_ANSWER_MS, () => launch(dir, { attach: false }));
     return true;
   } catch (error) {
-    const known = afterChange(error);
+    let known = afterChange(error);
+    let why = restoreStopped(known) ? known.message.split("\n")[0] : "";
+    if (!why)
+      try {
+        // The words of a frozen tmux can be those of one that doesn't run.
+        readForRestore(["list-sessions"]);
+      } catch (unclear) {
+        known = unclear;
+        why = (unclear as Error).message;
+      }
     // Launch doesn't mark what it makes, so a later restore can't tell that it is half built.
     if (restoreStopped(known))
-      known.message = `${known.message.split("\n")[0]}\nThe next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted(session)}`;
+      known.message = `${why}\nThe next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted(session)}`;
     unlessStopped(known);
     return false;
   } finally {

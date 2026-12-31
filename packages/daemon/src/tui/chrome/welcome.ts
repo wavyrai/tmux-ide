@@ -117,6 +117,8 @@ export function maybeShowWelcomePopup(): void {
       ["display-popup", "-E", "-w", "60", "-h", "12", "tmux-ide welcome"],
       { stdio: "ignore", detached: true },
     );
+    // Reported later than this call, for example when there is no tmux on the PATH.
+    child.on("error", () => {});
     child.unref();
   } catch {
     // tmux missing / no client — best-effort, still mark so we don't retry forever
