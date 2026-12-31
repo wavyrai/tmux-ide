@@ -1183,6 +1183,21 @@ it("doesn't wait longer for a tmux that SIGTERM doesn't end, and takes it for a 
   }
 }, 30_000);
 
+it("takes a socket for a server's unless tmux and the system agree that nobody has it", async () => {
+  const socket = join(folder, "s");
+  const says = (words: string) => standIn(`cat >&2 <<'END'\n${words}\nEND\nexit 1`).executable;
+  const refused = `no server running on ${socket}`;
+  expect(serverAnswers(socket, says(refused))).toBe(false);
+  const listening = createServer().listen(socket);
+  await new Promise((resolve) => listening.once("listening", resolve));
+  try {
+    // On Linux a full queue makes tmux wait, so there a refusal is certain.
+    expect(serverAnswers(socket, says(refused))).toBe(process.platform === "darwin");
+  } finally {
+    listening.close();
+  }
+}, 30_000);
+
 it("shows every call with --verbose", () => {
   const print = vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubGlobal("__tmuxIdeVerbose", true);

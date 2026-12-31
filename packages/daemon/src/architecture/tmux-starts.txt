@@ -5,7 +5,6 @@ packages/daemon/src/lib/native-journal-control-connection.ts: #open, spawn this.
 packages/daemon/src/lib/project-readiness-probe.ts: runCommand, execFile executable
 packages/daemon/src/lib/tmux-authority-replacement.ts: createTmuxAuthorityReplacementProbe, execFileAsync authority.executablePath
 packages/daemon/src/lib/tmux-authority-replacement.ts: readServer, execFileAsync authority.executablePath
-packages/daemon/src/lib/tmux-client-execution.ts: serverAnswers, execFileSync probe
 packages/daemon/src/lib/tmux-external-interaction-observer.ts: waitForBlockingTmuxClient, execFile executable
 packages/daemon/src/lib/tmux-server-owner.ts: createNativeTmuxServerOwner, execFileSync authority.executablePath
 packages/daemon/src/lib/tmux-server-registration.ts: read, exec executablePath

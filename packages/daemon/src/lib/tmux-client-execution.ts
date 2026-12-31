@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
@@ -100,8 +99,9 @@ const answering = new Set<string>();
 
 /**
  * Does a server answer on this socket? A socket file alone is not enough: a
- * server that crashed leaves one behind. `probe` asks with `list-sessions`,
- * which never starts a server. A running server is remembered for the process.
+ * server that crashed leaves one behind. Only when nobody has the socket there
+ * is none: a server that is too busy to answer, or that this client can't talk
+ * to, runs. So it is remembered, for this process.
  */
 export function serverAnswers(socket: string, probe: string): boolean {
   if (answering.has(socket)) return true;
@@ -110,22 +110,11 @@ export function serverAnswers(socket: string, probe: string): boolean {
   } catch {
     return false;
   }
-  try {
-    execFileSync(probe, ["-S", socket, "list-sessions", "-F", "#{pid}"], {
-      stdio: ["ignore", "ignore", "pipe"],
-      timeout: 3000,
-      // On Linux a client waits in connect() for a frozen server whose queue is
-      // full, and SIGTERM doesn't end it there.
-      killSignal: "SIGKILL",
-      env: withBundledTmuxResources(probe, process.env),
-    });
-  } catch (error) {
-    const stderr = String((error as { stderr?: unknown }).stderr ?? "");
-    // A refused connection is a stale socket. Anything else (a protocol
-    // mismatch, a timeout) means something is there: keep the PATH client.
-    if (/no server running|error connecting|connection refused|no such file/iu.test(stderr))
-      return false;
-  }
+  const environment = withBundledTmuxResources(probe, process.env);
+  const server: TmuxServer = { executable: probe, environment, select: ["-S", socket] };
+  const options = { limitMs: 3_000, beforeNoStart: true };
+  const { answer } = askTmux(server, ["list-sessions", "-F", "#{pid}"], undefined, options);
+  if (answer === "no-server") return false;
   answering.add(socket);
   return true;
 }
