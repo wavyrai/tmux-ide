@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest limits 3 times", ref: 5f1f7c9d6f1b7629f6477ad1702de4d04fd07ec4, files: "src/lib/tmux-limits-live.test.ts" }
+          - { name: "rest locale 3 times", ref: 8e0024735fd179fd312a0a3d027a8d53fc26b971, files: " src/lib/__tests__/daemon-terminal-attachment-live.test.ts src/open-browser-live.test.ts src/terminal/__tests__/native-runtime-live.test.ts src/terminal/__tests__/native-runtime-multipane-live.test.ts src/terminal/__tests__/tmux-view-executor-live.test.ts " }
     steps:
       - uses: actions/checkout@v4
         with:
