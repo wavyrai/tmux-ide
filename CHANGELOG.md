@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 2.9.39
 
 Removed:
 
@@ -53,6 +53,13 @@ Daemon:
 - `GET /api/v1/tmux-servers?reasons=1` says why a server is offline: `no-server` or `not-answering` (#1257).
 - Opening a terminal while tmux is paused or very busy no longer makes the daemon stand still for everybody either (#1238). The terminal itself still waits for tmux. One case is left: when tmux falls silent while a client of the terminal attachment API connects, the daemon still stands still for about 5 seconds.
 - A WebSocket connection that is refused before it opens, or on `/ws/events` for a missing login, now ends within about a second, also when the client never closes its side (#1231). Until now such a client could keep most of these open without a login. A terminal connection whose ticket is refused after it opened still ends after about 30 seconds.
+
+Mac app 0.1.31:
+
+- When it isn't clear whether a new session was made, the app says so and what to do. "Try again" then never makes a second one, as long as the daemon keeps running and is this version (#1256).
+- When the app can't tell whether a rename worked, it says that the name may have changed. It no longer shows such a rename as done (#1245).
+- A click on "Set up Tmux IDE" is no longer lost when the app is still starting (#1220).
+- The app keeps working with a later version of the daemon that adds something to its answers. Until now it could then say that a new session failed, although it was there (#1245).
 
 ## 2.9.38
 
