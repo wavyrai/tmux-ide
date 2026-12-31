@@ -246,6 +246,8 @@ describe("where a socket really is", () => {
     expect(unixSocketPlace(join(root, "link", "s"))).toBe(join(root, "real", "s"));
     symlinkSync(join(root, "real", "s"), join(root, "file"));
     expect(unixSocketPlace(join(root, "file"))).toBe(join(root, "real", "s"));
-    expect(unixSocketPlace(join(root, "none", "s"))).toBe(join(root, "none", "s"));
+    expect(unixSocketPlace(join(root, "none", "s"))).toBeNull();
+    symlinkSync(join(root, "none"), join(root, "dangling"));
+    expect(unixSocketPlace(join(root, "dangling"))).toBeNull();
   });
 });

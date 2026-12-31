@@ -13,6 +13,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createConnection, type Socket } from "node:net";
@@ -386,6 +387,47 @@ exec '${executable}' "$@"
       expect(own.tmux("list-sessions")).not.toContain(view);
     });
   });
+
+  it.each([
+    ["the same link", "with a healthy tmux", "link"],
+    ["the same link", "with a slow tmux", "link"],
+    ["its own path", "with a healthy tmux", "direct"],
+    ["its own path", "with a slow tmux", "direct"],
+    ["its own path", "with a slow tmux and a list from an older version", "direct"],
+  ])(
+    "doesn't give a saved id to the server that the link leads to now, by %s, %s (#1269)",
+    async (_, speed, way) => {
+      const own = machine("path");
+      own.startServer("work");
+      const link = join(own.root, "link");
+      symlinkSync(join(own.socket, ".."), link);
+      process.env.TMUX_IDE_TMUX_SOCKET_PATH = join(link, "own");
+      const first = await own.start(5_000);
+      const [{ serverId }] = (await own.list()) as [Row];
+      await first.stop({ gracefulMs: 100 });
+      if (speed.includes("older")) {
+        const file = ["home/runtime", "home"]
+          .map((path) => join(own.root, path, "tmux-server-places.json"))
+          .find(existsSync);
+        rmSync(file!);
+      }
+      const elsewhere = join(own.root, "elsewhere");
+      mkdirSync(elsewhere, { mode: 0o700 });
+      own.startServer("another", join(elsewhere, "own"));
+      unlinkSync(link);
+      symlinkSync(elsewhere, link);
+      if (way === "direct") process.env.TMUX_IDE_TMUX_SOCKET_PATH = join(elsewhere, "own");
+      if (speed.includes("slow")) writeFileSync(join(own.root, "slow"), "");
+      await own.start(6_000);
+      rmSync(join(own.root, "slow"), { force: true });
+      await vi.waitFor(
+        async () =>
+          expect((await own.list()).filter(({ state }) => state === "online")).toHaveLength(1),
+        { timeout: 10_000 },
+      );
+      expect((await own.list()).map((row) => row.serverId)).not.toContain(serverId);
+    },
+  );
 
   it("gives a server that froze during the start an owner of its own, also when it is back at once", async () => {
     const own = machine("path");
