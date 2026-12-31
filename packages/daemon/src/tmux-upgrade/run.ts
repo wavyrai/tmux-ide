@@ -414,7 +414,10 @@ async function stopAndRestore(
       error.message,
     );
   }
-  /** Why the last look at the new server told nothing. */
+  /**
+   * Why the last look at the new server told nothing. Restore knows more: that a
+   * server it started has ended. So the next try goes on, or stops by itself.
+   */
   let silent: string | null = null;
   /** What the server lacks of the snapshot; everything when no server answers. */
   const compare = () => {
@@ -453,26 +456,33 @@ async function stopAndRestore(
         note: again.note,
       };
       others = again.others ?? [];
+      shape = compare();
       return true;
     } catch (error) {
+      // The next try would wait for the same tmux, and could do a step twice.
+      if (isNoAnswer(error)) throw error;
       startError = (error as Error).message;
-      return false;
-    } finally {
       shape = compare();
+      return false;
     }
   };
   const nothing = () => names.length > 0 && absent().length === names.length;
 
-  const started = await rebuild(client, true);
-  // The new server ended halfway, or refused a session: once more for the missing ones.
-  if (started && absent().length) await rebuild(client, true);
-  // A line in the user's config can end every session: then without the config.
-  if (!started || nothing()) await rebuild(client, false);
   let oldTmux = "";
-  if (nothing() && server.executable) {
-    oldTmux = server.executable;
-    await rebuild(oldTmux, true);
-    if (nothing()) await rebuild(oldTmux, false);
+  try {
+    const started = await rebuild(client, true);
+    // The new server ended halfway, or refused a session: once more for the missing ones.
+    if (started && absent().length) await rebuild(client, true);
+    // A line in the user's config can end every session: then without the config.
+    if (!started || nothing()) await rebuild(client, false);
+    if (nothing() && server.executable) {
+      oldTmux = server.executable;
+      await rebuild(oldTmux, true);
+      if (nothing()) await rebuild(oldTmux, false);
+    }
+  } catch (error) {
+    if (!isNoAnswer(error)) throw error;
+    silent = error.message;
   }
   if (silent !== null)
     return nobodyKnows(

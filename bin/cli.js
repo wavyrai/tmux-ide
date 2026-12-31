@@ -718,10 +718,10 @@ function* asking(server, args, probe, options, run2) {
     error: new TmuxError(message2, "TMUX_UNAVAILABLE", { cause: first.error })
   };
 }
-function* ask(server, args, options, probe, run2, withoutN = false) {
+function* ask(server, args, options, probe, run2, withoutN2 = false) {
   const { limitMs = READ_LIMIT_MS, deletedSocket, beforeNoStart, serverEnded: serverEnded2 } = options;
   try {
-    return { answer: "output", output: yield* value(run2(server, args, limitMs, withoutN)) };
+    return { answer: "output", output: yield* value(run2(server, args, limitMs, withoutN2)) };
   } catch (error) {
     const failure4 = error;
     if (failure4.code === "TMUX_TOO_OLD" && beforeNoStart)
@@ -23057,7 +23057,7 @@ var init_pane_comms = __esm({
     init_errors2();
     init_tmux_here();
     init_src();
-    _executor2 = (_cmd, args, { change = false } = {}) => onTmuxHere((server) => (change ? changeTmux : readTmux)(server, args));
+    _executor2 = (_cmd, args, { change: change2 = false } = {}) => onTmuxHere((server) => (change2 ? changeTmux : readTmux)(server, args));
     NOT_THERE = /no server running|error connecting to .+ \(No such file or directory\)|can't find session/u;
     SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
   }
@@ -40931,20 +40931,20 @@ var init_session_channel = __esm({
           return;
         }
         if (name === "layout-change") {
-          const change = parseLayoutChange(rest);
-          if (!change) {
+          const change2 = parseLayoutChange(rest);
+          if (!change2) {
             this.windowIdentityOrdinal += 1;
             return;
           }
-          const parsed = parseLayout(change.visible);
+          const parsed = parseLayout(change2.visible);
           if (!parsed) {
             this.windowIdentityOrdinal += 1;
             this.scheduleSync();
             return;
           }
-          this.layoutNotificationOrdinals.set(change.windowId, this.windowAuthorityOrdinal);
+          this.layoutNotificationOrdinals.set(change2.windowId, this.windowAuthorityOrdinal);
           for (const pane of this.panesByRuntime.values()) {
-            if (pane.windowRuntimeId !== change.windowId) continue;
+            if (pane.windowRuntimeId !== change2.windowId) continue;
             const recovery2 = this.recoveries.get(pane.runtimeId);
             if (recovery2?.lease && !recovery2.lease.retired) {
               if (recovery2.lease.attemptCharged) {
@@ -40957,14 +40957,14 @@ var init_session_channel = __esm({
           }
           const pendingLayout = {
             ...parsed,
-            zoomed: change.zoomed,
-            unzoomed: parseLayout(change.layout) ?? void 0,
-            rawLayout: change.layout
+            zoomed: change2.zoomed,
+            unzoomed: parseLayout(change2.layout) ?? void 0,
+            rawLayout: change2.layout
           };
-          const previousLayout = this.pendingLayoutOutput.get(change.windowId)?.layout ?? this.layoutByWindow.get(change.windowId);
+          const previousLayout = this.pendingLayoutOutput.get(change2.windowId)?.layout ?? this.layoutByWindow.get(change2.windowId);
           if (!pendingLayout.unzoomed || !previousLayout || !layoutIdentitiesEqual(previousLayout, pendingLayout))
             this.windowIdentityOrdinal += 1;
-          const membership = change.zoomed ? parseLayout(change.layout) : parsed;
+          const membership = change2.zoomed ? parseLayout(change2.layout) : parsed;
           if (!membership) {
             this.scheduleSync();
             return;
@@ -40972,25 +40972,25 @@ var init_session_channel = __esm({
           const leafIds = new Set(membership.leaves.map((leaf) => leaf.id));
           const floatingIds2 = new Set((membership.floating ?? []).map((leaf) => leaf.id));
           const knownPaneVanished = [...this.panesByRuntime.values()].some(
-            (pane) => pane.windowRuntimeId === change.windowId && !leafIds.has(pane.runtimeId) && !floatingIds2.has(pane.runtimeId)
+            (pane) => pane.windowRuntimeId === change2.windowId && !leafIds.has(pane.runtimeId) && !floatingIds2.has(pane.runtimeId)
           );
           if ([...leafIds, ...floatingIds2].some((id2) => !this.panesByRuntime.has(id2)) || knownPaneVanished) {
             this.scheduleSync();
           }
-          const held = this.pendingLayoutOutput.get(change.windowId);
+          const held = this.pendingLayoutOutput.get(change2.windowId);
           if (held) held.layout = pendingLayout;
           else
-            this.pendingLayoutOutput.set(change.windowId, {
+            this.pendingLayoutOutput.set(change2.windowId, {
               layout: pendingLayout,
               panes: /* @__PURE__ */ new Map()
             });
           this.io.commandInline(
-            `display-message -p -t ${change.windowId} "#{pane-border-status}"`,
+            `display-message -p -t ${change2.windowId} "#{pane-border-status}"`,
             (reply) => {
-              if (this.disposed || this.pendingLayoutOutput.get(change.windowId)?.layout !== pendingLayout)
+              if (this.disposed || this.pendingLayoutOutput.get(change2.windowId)?.layout !== pendingLayout)
                 return;
               const border = tiledPaneBorderStatus(reply.lines[0]);
-              const window2 = this.windowsByRuntime.get(change.windowId);
+              const window2 = this.windowsByRuntime.get(change2.windowId);
               if (!reply.ok || !window2 || border === null) {
                 this.scheduleSync();
                 return;
@@ -40998,25 +40998,25 @@ var init_session_channel = __esm({
               if (window2.paneBorderStatus !== border) {
                 this.io.send("refresh-client -B 'tmux-ide-pane-borders:@*:#{pane-border-status}'");
               }
-              this.windowsByRuntime.set(change.windowId, { ...window2, paneBorderStatus: border });
-              this.layoutByWindow.set(change.windowId, pendingLayout);
-              this.releasePendingLayout(change.windowId);
+              this.windowsByRuntime.set(change2.windowId, { ...window2, paneBorderStatus: border });
+              this.layoutByWindow.set(change2.windowId, pendingLayout);
+              this.releasePendingLayout(change2.windowId);
               this.emitLayoutAuthority();
             }
           );
           return;
         }
         if (name === "window-pane-changed") {
-          const change = parseWindowPaneChanged(rest);
-          if (!change) return;
-          this.activePaneByWindow.set(change.windowId, change.paneId);
+          const change2 = parseWindowPaneChanged(rest);
+          if (!change2) return;
+          this.activePaneByWindow.set(change2.windowId, change2.paneId);
           for (const pane of this.panesByRuntime.values()) {
-            if (pane.windowRuntimeId === change.windowId)
-              pane.active = pane.runtimeId === change.paneId;
+            if (pane.windowRuntimeId === change2.windowId)
+              pane.active = pane.runtimeId === change2.paneId;
           }
-          this.emitLayout(change.windowId);
+          this.emitLayout(change2.windowId);
           this.emitLayoutAuthority();
-          if (this.windowsByRuntime.has(change.windowId) && !this.panesByRuntime.has(change.paneId))
+          if (this.windowsByRuntime.has(change2.windowId) && !this.panesByRuntime.has(change2.paneId))
             this.scheduleSync();
           return;
         }
@@ -41025,13 +41025,13 @@ var init_session_channel = __esm({
             this.scheduleSync();
             return;
           }
-          const change = parseSessionWindowChanged(rest);
-          if (!change) return;
+          const change2 = parseSessionWindowChanged(rest);
+          if (!change2) return;
           const previous = this.currentWindow;
-          this.currentWindow = change.windowId;
-          if (previous === change.windowId) return;
+          this.currentWindow = change2.windowId;
+          if (previous === change2.windowId) return;
           if (previous) this.emitLayout(previous);
-          this.emitLayout(change.windowId);
+          this.emitLayout(change2.windowId);
           this.emitLayoutAuthority();
           return;
         }
@@ -52049,7 +52049,7 @@ function semanticMutationResourceChanges(raw) {
     changes.push({ ...base2, workspaceName: null, resource: "fleet-catalog" });
     changes.push({ ...base2, workspaceName: null, resource: "workspace-catalog" });
   }
-  return Object.freeze(changes.map((change) => Object.freeze(change)));
+  return Object.freeze(changes.map((change2) => Object.freeze(change2)));
 }
 var init_semantic_mutation_resource_changes = __esm({
   "packages/daemon/src/terminal/session-runtime/semantic-mutation-resource-changes.ts"() {
@@ -52700,9 +52700,9 @@ var init_semantic_mutation_executor = __esm({
           origin,
           interactionContext
         );
-        for (const change of semanticMutationResourceChanges(result2)) {
+        for (const change2 of semanticMutationResourceChanges(result2)) {
           try {
-            this.#options.publishResourceChange?.(change);
+            this.#options.publishResourceChange?.(change2);
           } catch {
           }
         }
@@ -55294,12 +55294,12 @@ function applyTerminalReplicaPatchProfiled(current, patch, profile, instrumentat
   const seen = /* @__PURE__ */ new Set();
   const preparedRows = [];
   const prepareStarted = readProfileClock(instrumentation);
-  for (const change of patch.rows) {
-    if (change.index >= rows || terminalReplicaRowWidth(change.row) !== cols || seen.has(change.index)) {
+  for (const change2 of patch.rows) {
+    if (change2.index >= rows || terminalReplicaRowWidth(change2.row) !== cols || seen.has(change2.index)) {
       throw new TypeError("Malformed terminal replica row patch");
     }
-    seen.add(change.index);
-    preparedRows.push({ index: change.index, row: validateAndFreezeRow(change.row, profile) });
+    seen.add(change2.index);
+    preparedRows.push({ index: change2.index, row: validateAndFreezeRow(change2.row, profile) });
   }
   addProfileDuration(profile, "rowValidationFreeze", prepareStarted, instrumentation);
   if (profile) profile.counts.patchedRows += preparedRows.length;
@@ -55339,12 +55339,12 @@ function applyTerminalReplicaPatchProfiled(current, patch, profile, instrumentat
   if (preparedRows.length > 0) {
     const next = [...grid];
     let changed = false;
-    for (const change of preparedRows) {
+    for (const change2 of preparedRows) {
       const equalityStarted = readProfileClock(instrumentation);
-      const equal = terminalReplicaRowsEqualProfiled(next[change.index], change.row, profile);
+      const equal = terminalReplicaRowsEqualProfiled(next[change2.index], change2.row, profile);
       addProfileDuration(profile, "rowEquality", equalityStarted, instrumentation);
       if (!equal) {
-        next[change.index] = change.row;
+        next[change2.index] = change2.row;
         changed = true;
       }
     }
@@ -57086,21 +57086,21 @@ var init_app_window_identity = __esm({
 });
 
 // packages/core/src/saved-machines.ts
-function changeSavedMachines(value2, change) {
+function changeSavedMachines(value2, change2) {
   const registry = SavedMachineRegistryKeepSchema.parse(value2);
-  if (change.type === "add") {
+  if (change2.type === "add") {
     return SavedMachineRegistryKeepSchema.parse({
       ...registry,
-      machines: [...registry.machines, change.machine]
+      machines: [...registry.machines, change2.machine]
     });
   }
-  const id2 = SavedMachineIdSchema.parse(change.id);
+  const id2 = SavedMachineIdSchema.parse(change2.id);
   if (!registry.machines.some((machine) => machine.id === id2))
     throw new Error("Saved machine not found");
   return SavedMachineRegistryKeepSchema.parse({
     ...registry,
-    machines: change.type === "remove" ? registry.machines.filter((machine) => machine.id !== id2) : registry.machines.map(
-      (machine) => machine.id === id2 ? { ...machine, ...change.patch, id: id2 } : machine
+    machines: change2.type === "remove" ? registry.machines.filter((machine) => machine.id !== id2) : registry.machines.map(
+      (machine) => machine.id === id2 ? { ...machine, ...change2.patch, id: id2 } : machine
     )
   });
 }
@@ -57162,33 +57162,33 @@ var init_fleet_client_state = __esm({
 function emptyFleetClientState() {
   return { version: 1, favorites: [], collapsed: [], recent: [], catalog: [] };
 }
-function changeFleetClientState(state, change) {
+function changeFleetClientState(state, change2) {
   const membership = (values2, key2, enabled, max) => (enabled ? [...values2.filter((value2) => value2 !== key2), key2] : values2.filter((value2) => value2 !== key2)).slice(-max);
-  switch (change.type) {
+  switch (change2.type) {
     case "cache": {
-      const previous = state.catalog.find((route) => route.routeId === change.route.routeId);
-      if (previous && previous.seenAt > change.route.seenAt) return state;
+      const previous = state.catalog.find((route) => route.routeId === change2.route.routeId);
+      if (previous && previous.seenAt > change2.route.seenAt) return state;
       return FleetClientStateSchema.parse({
         ...state,
         catalog: [
-          ...state.catalog.filter((route) => route.routeId !== change.route.routeId),
-          change.route
+          ...state.catalog.filter((route) => route.routeId !== change2.route.routeId),
+          change2.route
         ].slice(-64)
       });
     }
     case "favorite":
-      return { ...state, favorites: membership(state.favorites, change.key, change.enabled, 128) };
+      return { ...state, favorites: membership(state.favorites, change2.key, change2.enabled, 128) };
     case "collapse":
-      return { ...state, collapsed: membership(state.collapsed, change.key, change.enabled, 64) };
+      return { ...state, collapsed: membership(state.collapsed, change2.key, change2.enabled, 64) };
     case "visit":
       return {
         ...state,
-        recent: [change.key, ...state.recent.filter((key2) => key2 !== change.key)].slice(0, 64)
+        recent: [change2.key, ...state.recent.filter((key2) => key2 !== change2.key)].slice(0, 64)
       };
     case "forget-route":
       return {
         ...state,
-        catalog: state.catalog.filter((route) => route.routeId !== change.routeId)
+        catalog: state.catalog.filter((route) => route.routeId !== change2.routeId)
       };
   }
 }
@@ -65837,9 +65837,9 @@ ${stackTraceFormattedLines.join("\n")}
        * Switch screens. tmux has one scroll region for both, and ends the wrap from
        * the history into the screen.
        */
-      _switchTmuxScreen(change) {
+      _switchTmuxScreen(change2) {
         const { scrollTop, scrollBottom } = this._activeBuffer;
-        change();
+        change2();
         this._activeBuffer.scrollTop = scrollTop;
         this._activeBuffer.scrollBottom = scrollBottom;
         const { normal } = this._bufferService.buffers;
@@ -78459,12 +78459,12 @@ var init_transport_binding = __esm({
        * it, and every execution handle is rebuilt from the amended set.
        * All-or-nothing: an invalid pane id changes nothing.
        */
-      amendPaneGrant(change) {
+      amendPaneGrant(change2) {
         this.#assertOpen();
-        const added = change.added.map(
+        const added = change2.added.map(
           (paneId) => TerminalAttachmentSemanticPaneIdSchemaZ.parse(paneId)
         );
-        const removed = change.removed.map(
+        const removed = change2.removed.map(
           (paneId) => TerminalAttachmentSemanticPaneIdSchemaZ.parse(paneId)
         );
         for (const paneId of removed) {
@@ -89452,7 +89452,7 @@ var init_daemon_fleet_facts_observer = __esm({
           return null;
         }
         let done;
-        let timedOut = false;
+        let timedOut2 = false;
         const cancelled = new Promise((resolve48) => {
           done = () => resolve48(null);
         });
@@ -89463,7 +89463,7 @@ var init_daemon_fleet_facts_observer = __esm({
         };
         signal.addEventListener("abort", abort, { once: true });
         const timer = setTimeout(() => {
-          timedOut = true;
+          timedOut2 = true;
           abort();
         }, this.#options.readTimeoutMs ?? 6e3);
         timer.unref?.();
@@ -89481,7 +89481,7 @@ var init_daemon_fleet_facts_observer = __esm({
         try {
           const value2 = await Promise.race([pending, cancelled]);
           if (generation !== this.#generation || signal.aborted) return null;
-          if (value2 === null) mark2(timedOut ? "deadline" : "failed");
+          if (value2 === null) mark2(timedOut2 ? "deadline" : "failed");
           return value2;
         } finally {
           clearTimeout(timer);
@@ -93420,7 +93420,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
     throw error;
   }
   return streamSSE(c, async (stream) => {
-    let stopped = false;
+    let stopped2 = false;
     let wake = null;
     let dirty = true;
     let cursor2 = after;
@@ -93431,7 +93431,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
           assertCurrent();
           journal.read(cursor2);
         } catch {
-          stopped = true;
+          stopped2 = true;
           stream.abort();
         }
       }
@@ -93439,7 +93439,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
       wake?.();
     };
     stream.onAbort(() => {
-      stopped = true;
+      stopped2 = true;
       notify();
     });
     const unsubscribe = journal.subscribe(notify);
@@ -93474,7 +93474,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
       const initialStatus = observation2.getSnapshot();
       let statusFingerprint = JSON.stringify(initialStatus);
       await write3({ version: 1, server, type: "ready", after, observationStatus: initialStatus });
-      while (!stopped) {
+      while (!stopped2) {
         dirty = false;
         assertCurrent();
         const status2 = observation2.getSnapshot();
@@ -93502,12 +93502,12 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
         }
         await new Promise((resolve48) => {
           wake = resolve48;
-          if (dirty || stopped) resolve48();
+          if (dirty || stopped2) resolve48();
         });
         wake = null;
       }
     } catch {
-      if (!stopped) await write3({ version: 1, server, type: "retired" }).catch(() => void 0);
+      if (!stopped2) await write3({ version: 1, server, type: "retired" }).catch(() => void 0);
     } finally {
       unsubscribe();
       unsubscribeStatus();
@@ -94735,7 +94735,7 @@ function mountTmuxServerRoutes(app, options) {
       });
       const workspace = owner.workspaceRegistry.get(workspaceName);
       return streamSSE2(c, async (stream) => {
-        let stopped = false;
+        let stopped2 = false;
         let wake = null;
         let revision = 0;
         const dirty = () => {
@@ -94743,7 +94743,7 @@ function mountTmuxServerRoutes(app, options) {
           wake?.();
         };
         stream.onAbort(() => {
-          stopped = true;
+          stopped2 = true;
           wake?.();
         });
         const identity4 = await owner.sessionRuntimeRegistry.describeSessionAuthority(
@@ -94787,17 +94787,17 @@ function mountTmuxServerRoutes(app, options) {
           });
           let sent = revision;
           let nextIdentityCheck = Date.now() + 5e3;
-          while (!stopped) {
+          while (!stopped2) {
             await new Promise((resolve48) => {
               const timer = setTimeout(resolve48, 1e3);
               wake = () => {
                 clearTimeout(timer);
                 resolve48();
               };
-              if (stopped || revision !== sent) wake();
+              if (stopped2 || revision !== sent) wake();
             });
             wake = null;
-            if (stopped) break;
+            if (stopped2) break;
             if (sessionReplaced) throw new TmuxServerScopeError("stale-generation");
             options.owners.current(server);
             if (Date.now() >= nextIdentityCheck) {
@@ -94820,7 +94820,7 @@ function mountTmuxServerRoutes(app, options) {
               });
           }
         } catch {
-          if (!stopped)
+          if (!stopped2)
             await stream.writeSSE({ data: JSON.stringify({ version: 1, server, type: "retired", revision }) }).catch(() => void 0);
         } finally {
           await subscription.close();
@@ -95188,11 +95188,11 @@ function refuseNewer(saved) {
     throw new NewerSavedMachinesError();
 }
 function watchSavedMachines(onChange, onError, path = savedMachinesPath()) {
-  let stopped = false;
+  let stopped2 = false;
   let pending = null;
   const refresh = () => {
     pending = null;
-    if (stopped) return;
+    if (stopped2) return;
     try {
       onChange(loadSavedMachines(path));
     } catch {
@@ -95201,7 +95201,7 @@ function watchSavedMachines(onChange, onError, path = savedMachinesPath()) {
   };
   mkdirSync28(dirname41(path), { recursive: true, mode: 448 });
   const watcher = watch2(dirname41(path), (_event, file) => {
-    if (stopped || file !== null && file.toString() !== basename20(path)) return;
+    if (stopped2 || file !== null && file.toString() !== basename20(path)) return;
     if (pending) clearTimeout(pending);
     pending = setTimeout(refresh, 50);
     pending.unref();
@@ -95211,13 +95211,13 @@ function watchSavedMachines(onChange, onError, path = savedMachinesPath()) {
   pending = setTimeout(refresh, 0);
   pending.unref();
   return () => {
-    stopped = true;
+    stopped2 = true;
     if (pending) clearTimeout(pending);
     watcher.close();
   };
 }
-function updateSavedMachines(change, path = savedMachinesPath()) {
-  const registry = changeSavedMachines(readSavedMachines(path), change);
+function updateSavedMachines(change2, path = savedMachinesPath()) {
+  const registry = changeSavedMachines(readSavedMachines(path), change2);
   return persistSavedMachines(registry, path);
 }
 function persistSavedMachines(registry, path) {
@@ -95416,24 +95416,24 @@ function resourceRevisionKey(workspaceName, resource3) {
 function resourceInterestKey(interest) {
   return resourceRevisionKey(interest.workspaceName, interest.resource);
 }
-function broadcastResourceChanged(change, daemonInstanceId2) {
+function broadcastResourceChanged(change2, daemonInstanceId2) {
   useResourceEventGeneration(daemonInstanceId2);
-  const key2 = resourceRevisionKey(change.workspaceName, change.resource);
-  const revisionKey = change.resource === "terminal-runtime-inventory" ? resourceRevisionKey(null, change.resource) : key2;
+  const key2 = resourceRevisionKey(change2.workspaceName, change2.resource);
+  const revisionKey = change2.resource === "terminal-runtime-inventory" ? resourceRevisionKey(null, change2.resource) : key2;
   const previousRevision = resourceRevisions.get(revisionKey) ?? 0;
-  const revision = Math.max(previousRevision + 1, change.revision ?? 0);
+  const revision = Math.max(previousRevision + 1, change2.revision ?? 0);
   const frame = DaemonEventResourceChangedFrameSchemaZ.parse({
     type: "resource.changed",
     sequence: resourceEventSequence + 1,
-    workspaceName: change.workspaceName,
-    resource: change.resource,
+    workspaceName: change2.workspaceName,
+    resource: change2.resource,
     revision,
-    causeOperationId: change.causeOperationId ?? null
+    causeOperationId: change2.causeOperationId ?? null
   });
   resourceEventSequence = frame.sequence;
   resourceRevisions.set(revisionKey, revision);
   resourceEventJournal.push(frame);
-  const agentCaused = change.agentCaused === true && frame.resource === "fleet-catalog";
+  const agentCaused = change2.agentCaused === true && frame.resource === "fleet-catalog";
   if (agentCaused) agentCausedSequences.add(frame.sequence);
   trimResourceEventJournal();
   for (const client of allClients) client.broadcastResourceChanged(frame);
@@ -100833,8 +100833,8 @@ var init_chat_transcript = __esm({
       announce() {
         this.commit({ seq: this.lastSeq + 1, type: "chat.state", status: this.current });
       }
-      setStatus(change) {
-        const next = { ...this.current, ...change };
+      setStatus(change2) {
+        const next = { ...this.current, ...change2 };
         if (JSON.stringify(next) === JSON.stringify(this.current)) return;
         this.current = next;
         this.commit({ seq: this.lastSeq + 1, type: "chat.state", status: next });
@@ -100851,12 +100851,12 @@ var init_chat_transcript = __esm({
         this.commit({ seq: item.seq, type: "item.upsert", item });
         return item;
       }
-      update(id2, type, change) {
+      update(id2, type, change2) {
         const item = this.find(id2, type);
         if (item === null) return;
         const next = {
           ...item,
-          ...change,
+          ...change2,
           revision: item.revision + 1,
           seq: this.lastSeq + 1
         };
@@ -104082,10 +104082,10 @@ async function psStoppedChildAsync(pid) {
         grew = true;
       }
   }
-  const stopped = rows.find(
+  const stopped2 = rows.find(
     ([, child = "", , stat3 = ""]) => child !== pid && below.has(child) && stat3.startsWith("T")
   );
-  return stopped ? basename22((stopped[4] ?? "").trim()) || "a program" : null;
+  return stopped2 ? basename22((stopped2[4] ?? "").trim()) || "a program" : null;
 }
 function psCommandLine(pid) {
   try {
@@ -104623,9 +104623,9 @@ var init_chat_runtime = __esm({
         }
         const group = this.options.foregroundGroup ? this.options.foregroundGroup(shellPid) : await psForegroundGroupAsync(shellPid);
         if (group === null || group !== shellPid) return busy;
-        const stopped = this.options.stoppedChild ? this.options.stoppedChild(panePid) : await psStoppedChildAsync(panePid);
-        if (stopped === void 0) return "a program";
-        return stopped;
+        const stopped2 = this.options.stoppedChild ? this.options.stoppedChild(panePid) : await psStoppedChildAsync(panePid);
+        if (stopped2 === void 0) return "a program";
+        return stopped2;
       }
       /**
        * The one pane in `sessionName` stamped `semanticPaneId`. The session is
@@ -105083,9 +105083,9 @@ async function runPluginExec(raw, deps2) {
     });
     const stdout = new Capture();
     const stderr = new Capture();
-    let timedOut = false;
+    let timedOut2 = false;
     const timer = setTimeout(() => {
-      timedOut = true;
+      timedOut2 = true;
       killGroup(child);
     }, prepared.timeoutMs);
     child.stdout?.on("data", (chunk) => stdout.add(chunk));
@@ -105106,7 +105106,7 @@ async function runPluginExec(raw, deps2) {
         signal,
         stdout: redactText(stdout.text(), secrets2),
         stderr: redactText(stderr.text(), secrets2),
-        timed_out: timedOut,
+        timed_out: timedOut2,
         truncated: stdout.truncated || stderr.truncated
       });
     });
@@ -107372,14 +107372,14 @@ function mountSavedMachineRoute(app, options) {
     if (!parsed.success) return c.json({ error: "Invalid machine mutation" }, 400);
     if (parsed.data.expectedInstanceId !== options.daemon.instanceId)
       return c.json({ error: "Daemon generation changed" }, 409);
-    const change = parsed.data.change;
-    const { id: id2, operation } = change;
+    const change2 = parsed.data.change;
+    const { id: id2, operation } = change2;
     try {
       const registry = (options.update ?? updateSavedMachines)(
         operation === "remove" ? { type: "remove", id: id2 } : {
           type: "update",
           id: id2,
-          patch: change.operation === "edit" ? change.patch : { enabled: operation === "enable" }
+          patch: change2.operation === "edit" ? change2.patch : { enabled: operation === "enable" }
         }
       );
       return c.json({ daemon: options.daemon, registry });
@@ -107605,10 +107605,10 @@ function loadFleetClientState(path = fleetClientStatePath()) {
     closeSync15(fd);
   }
 }
-function updateFleetClientState(change, path = fleetClientStatePath()) {
+function updateFleetClientState(change2, path = fleetClientStatePath()) {
   const state = changeFleetClientState(
     loadFleetClientState(path),
-    FleetClientStateChangeSchema.parse(change)
+    FleetClientStateChangeSchema.parse(change2)
   );
   const contents = JSON.stringify(state);
   if (Buffer.byteLength(contents) > MAX_BYTES3)
@@ -107847,7 +107847,7 @@ function configFolder(dir) {
     return join66(realpathSync29.native(dir), ".tmux-ide");
   }
 }
-async function withWorkspaceConfigLock(dir, change) {
+async function withWorkspaceConfigLock(dir, change2) {
   const locks = runtimeOwnedPath(join66(resolveRuntimeNamespace().registryDir, "config-locks"));
   mkdirSync35(locks, { recursive: true, mode: 448 });
   const name = createHash34("sha256").update(configFolder(dir)).digest("hex");
@@ -107859,7 +107859,7 @@ async function withWorkspaceConfigLock(dir, change) {
     );
   });
   try {
-    return change();
+    return change2();
   } finally {
     release();
   }
@@ -108510,9 +108510,9 @@ async function config(targetDir, { json: json3, action, args } = {}) {
     );
   }
   const configDir = configContext.configWriteRoot;
-  const change = CHANGES[action ?? ""];
-  if (!change) return dumpConfig(configDir, { json: json3 });
-  await withWorkspaceConfigLock(configDir, () => change(configDir, args ?? [], { json: json3 }));
+  const change2 = CHANGES[action ?? ""];
+  if (!change2) return dumpConfig(configDir, { json: json3 });
+  await withWorkspaceConfigLock(configDir, () => change2(configDir, args ?? [], { json: json3 }));
   await reportConfigChanged(configContext.sessionName);
 }
 function dumpConfig(dir, { json: json3 }) {
@@ -109877,9 +109877,9 @@ function createActionDispatcher(deps2 = {}) {
       }
     }
     if (deps2.daemonInstanceId) {
-      for (const change of resourceChangesForAction(actionName, outputParsed.data)) {
+      for (const change2 of resourceChangesForAction(actionName, outputParsed.data)) {
         try {
-          broadcastResource(change, deps2.daemonInstanceId);
+          broadcastResource(change2, deps2.daemonInstanceId);
         } catch (err) {
           console.error("[actions] resource invalidation broadcast failed:", err);
         }
@@ -116520,7 +116520,7 @@ async function startEmbeddedDaemonGeneration(opts) {
             receipt,
             (draft) => broadcastInteractionReceipt(draft, instanceId)
           ),
-          publishResourceChange: (change) => broadcastResourceChanged(change, instanceId)
+          publishResourceChange: (change2) => broadcastResourceChanged(change2, instanceId)
         },
         mirror: {
           // #764 diagnostics (draft only): the window-ownership guard.
@@ -117315,7 +117315,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     void pluginSupervisor?.start().catch((error) => {
       console.warn(`[daemon] plugins failed to start: ${error.message}`);
     });
-    let stopped = false;
+    let stopped2 = false;
     let stopping = null;
     const releaseCanonicalPublication = () => {
       try {
@@ -117456,7 +117456,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       abandon: () => releaseCanonicalPublication(),
       stop: async ({ gracefulMs = DEFAULT_GRACEFUL_MS, restarting = false } = {}) => {
         if (stopping) return stopping;
-        if (stopped) return;
+        if (stopped2) return;
         stopping = (async () => {
           const failures = [];
           const capture = async (stage, operation) => {
@@ -117467,7 +117467,7 @@ async function startEmbeddedDaemonGeneration(opts) {
             }
           };
           try {
-            stopped = true;
+            stopped2 = true;
             stopProgress.begin();
             sessionReads.abort();
             await capture("project-starts", stopProjectStarts);
@@ -118097,7 +118097,7 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
       });
     }
     let resolveStopped;
-    const stopped = new Promise((resolve48) => {
+    const stopped2 = new Promise((resolve48) => {
       resolveStopped = resolve48;
     });
     let stopFailure;
@@ -118239,7 +118239,7 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
     }, 1e3) : null;
     timer?.unref();
     try {
-      await stopped;
+      await stopped2;
     } finally {
       if (timer) clearInterval(timer);
     }
@@ -120134,13 +120134,13 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
     }
     if (action === "remove") {
       if (service.loaded) await manager.stop();
-      let stopped = await inspectManager();
+      let stopped2 = await inspectManager();
       const stopDeadline = Date.now() + deps2.waitMs;
-      while ((stopped.active || stopped.pid !== null) && Date.now() < stopDeadline) {
+      while ((stopped2.active || stopped2.pid !== null) && Date.now() < stopDeadline) {
         await new Promise((resolve48) => setTimeout(resolve48, 100));
-        stopped = await inspectManager();
+        stopped2 = await inspectManager();
       }
-      if (stopped.active || stopped.pid !== null)
+      if (stopped2.active || stopped2.pid !== null)
         refused("Service manager has not confirmed the daemon stopped; reservation retained");
       assertFiles(allowMissingUnit);
       const removalRecord = JSON.stringify({ ...record3, removing: true }) + "\n";
@@ -120455,6 +120455,9 @@ var init_process_identity = __esm({
 });
 
 // packages/daemon/src/restore-tmux-read.ts
+function unlessStopped(error) {
+  if (restoreStopped(error)) throw error;
+}
 function serverStarted(pid) {
   if (chosen)
     started = { socket: chosen.server.select[1], pid, start: pid > 0 ? processStart(pid) : "" };
@@ -120487,16 +120490,53 @@ function readForRestore(args) {
     return now ? read(now.server, args, { beforeNoStart: true, serverEnded: () => serverEnded(now) }) : onSurroundingTmux((server) => read(server, args));
   } catch (error) {
     if (!(error instanceof TmuxError)) throw error;
-    const why = error.code === "TMUX_TIMEOUT" ? `${error.message}. Run this again when tmux answers.` : error.message;
-    throw new IdeError(`Restore stopped: tmux doesn't say which sessions run.
-${why}`, {
-      code: "TMUX_UNKNOWN",
-      exitCode: 1,
-      cause: error
-    });
+    throw stopped(`tmux doesn't say which sessions run.
+${error.message}`, error);
   }
 }
-var TMUX_ANSWER_MS, chosen, started;
+function change(server, args, mayStart) {
+  const limitMs = mayStart ? TMUX_START_MS : TMUX_ANSWER_MS;
+  const environment = sanitizeTmuxClientEnvironment(server.environment);
+  const run2 = (mayStartServer) => changeTmux({ ...server, environment }, args, { limitMs, mayStartServer });
+  const old = () => chosen !== null && withoutN === server.executable;
+  try {
+    return run2(mayStart || old());
+  } catch (error) {
+    if (!(error instanceof TmuxError) || error.code !== "TMUX_TOO_OLD" || !chosen) throw error;
+    withoutN = server.executable;
+    return run2(true);
+  }
+}
+function changeForRestore(args) {
+  try {
+    return chosen ? change(chosen.server, args, false) : onSurroundingTmux((server) => change(server, args, false));
+  } catch (error) {
+    throw afterChange(error);
+  }
+}
+function startForRestore(args, env = {}) {
+  if (!chosen) throw new Error("A restore starts a server only on a chosen socket");
+  const now = chosen;
+  const running2 = askTmux(now.server, ["list-sessions"], void 0, {
+    limitMs: TMUX_ANSWER_MS,
+    deletedSocket: true,
+    beforeNoStart: true,
+    serverEnded: () => serverEnded(now)
+  });
+  if (running2.answer === "unknown")
+    throw stopped(
+      `tmux doesn't say whether a server runs.
+${running2.error.message}`,
+      running2.error
+    );
+  const server = { ...now.server, environment: { ...now.server.environment, ...env } };
+  try {
+    return change(server, args, running2.answer === "no-server");
+  } catch (error) {
+    throw afterChange(error);
+  }
+}
+var TMUX_ANSWER_MS, TMUX_START_MS, restoreStopped, chosen, started, stopped, afterChange, withoutN;
 var init_restore_tmux_read = __esm({
   "packages/daemon/src/restore-tmux-read.ts"() {
     "use strict";
@@ -120505,8 +120545,16 @@ var init_restore_tmux_read = __esm({
     init_tmux_client_execution();
     init_process_identity();
     TMUX_ANSWER_MS = 1e4;
+    TMUX_START_MS = 3e4;
+    restoreStopped = (error) => error instanceof IdeError && error.code === "TMUX_UNKNOWN";
     chosen = null;
     started = null;
+    stopped = (why, cause) => new IdeError(`Restore stopped: ${why}`, { code: "TMUX_UNKNOWN", exitCode: 1, cause });
+    afterChange = (error) => error instanceof TmuxError && error.code === "TMUX_TIMEOUT" ? stopped(
+      `${error.message.replace(/\. Nobody knows.*$/su, "")}. Nobody knows whether tmux still does this step.`,
+      error
+    ) : error;
+    withoutN = "";
   }
 });
 
@@ -120570,8 +120618,17 @@ function createMarked(create, name, token2) {
 }
 function markSession(name, token2, state) {
   try {
-    runTmux(["set-option", "-t", sessionTarget(runTmux, name), SESSION_MARK, `${token2}:${state}`]);
-  } catch {
+    const mark2 = [SESSION_MARK, `${token2}:${state}`];
+    changeForRestore(["set-option", "-t", sessionTarget(readForRestore, name), ...mark2]);
+  } catch (error) {
+    unlessStopped(error);
+  }
+}
+function changeIfThere(args) {
+  try {
+    changeForRestore(args);
+  } catch (error) {
+    unlessStopped(error);
   }
 }
 function savedSessions(snapshot2) {
@@ -120598,7 +120655,7 @@ function savedSessions(snapshot2) {
 }
 function startedHere(nonce) {
   if (lines(["show-environment", "-g", STARTED_BY])[0] !== `${STARTED_BY}=${nonce}`) return false;
-  lines(["set-environment", "-gu", STARTED_BY]);
+  changeIfThere(["set-environment", "-gu", STARTED_BY]);
   return true;
 }
 function waitsAtPrompt(table2, pid, defaultShell = "") {
@@ -120644,7 +120701,7 @@ async function comesToNothing(id2) {
 }
 function endUntouched({ id: id2, mark: mark2 }) {
   const same8 = `#{&&:#{==:#{${SESSION_MARK}},${mark2}},${NEVER_ATTACHED}}`;
-  lines(["if-shell", "-F", "-t", `${id2}:`, same8, `kill-session -t '${id2}'`]);
+  changeIfThere(["if-shell", "-F", "-t", `${id2}:`, same8, `kill-session -t '${id2}'`]);
 }
 function endConfigSessions(snapshot2) {
   const fromClient = lines(["show-options", "-gv", "update-environment"]).filter(
@@ -120785,8 +120842,9 @@ function faultsOfNewServer() {
   let output;
   try {
     const pid = ["display-message", "-p", "#{pid}"];
-    output = runTmux(["start-server", ";", ...FAULTS_ARGV, ";", ...pid]).toString();
+    output = startForRestore(["start-server", ";", ...FAULTS_ARGV, ";", ...pid]);
   } catch (error) {
+    unlessStopped(error);
     output = String(error.cause?.stdout ?? "");
   }
   serverStarted(Number(output.trimEnd().split("\n").at(-1)));
@@ -120799,8 +120857,9 @@ async function endEmptyServer() {
     const names = sessionNames().filter(Boolean);
     if (names.some((name) => !name.startsWith("_tmux-ide"))) return;
     try {
-      runTmux(["kill-server"]);
-    } catch {
+      changeForRestore(["kill-server"]);
+    } catch (error) {
+      unlessStopped(error);
       return;
     }
     await pause3(100);
@@ -120808,21 +120867,20 @@ async function endEmptyServer() {
 }
 function endHoldSession() {
   try {
-    runTmux(["kill-session", "-t", `=${HOLD_SESSION}`], {
-      timeout: TMUX_ANSWER_MS,
-      killSignal: "SIGKILL"
-    });
-  } catch {
+    changeForRestore(["kill-session", "-t", `=${HOLD_SESSION}`]);
+  } catch (error) {
+    unlessStopped(error);
   }
 }
 function startServer(snapshot2, userConfig) {
   const nonce = randomUUID55();
   try {
-    const pid = runTmux([...userConfig ? [] : ["-f", "/dev/null"], ...HOLD], {
-      env: { ...process.env, [STARTED_BY]: nonce }
+    const pid = startForRestore([...userConfig ? [] : ["-f", "/dev/null"], ...HOLD], {
+      [STARTED_BY]: nonce
     });
     serverStarted(Number(pid));
   } catch (error) {
+    unlessStopped(error);
     if (!sessionNames().includes(HOLD_SESSION)) throw error;
     serverStarted(Number(readForRestore(["display-message", "-p", "#{pid}"])));
   }
@@ -120830,13 +120888,20 @@ function startServer(snapshot2, userConfig) {
 }
 async function restoreOnServer(snapshot2, restore3, { userConfig }) {
   if (!userConfig) await endEmptyServer();
-  try {
-    startServer(snapshot2, userConfig);
-    return await restore3();
-  } finally {
+  const done = async () => {
     endHoldSession();
     await pause3(1e3);
+  };
+  let outcome;
+  try {
+    startServer(snapshot2, userConfig);
+    outcome = await restore3();
+  } catch (error) {
+    if (!restoreStopped(error)) await done();
+    throw error;
   }
+  await done();
+  return outcome;
 }
 function configNote(faults) {
   const why = faults.length ? `: ${faults.join("; ")}` : "";
@@ -120975,7 +121040,7 @@ function readRestorePrefs() {
   return loadAppConfig().restore;
 }
 function tmuxCapture(args) {
-  return runTmux(args, { encoding: "utf-8" }).toString().trim();
+  return changeForRestore(args).trim();
 }
 function reason2(error) {
   const { cause, message: message2 } = error;
@@ -120986,7 +121051,7 @@ function rebuildSession(session, opts) {
   const windows = session.windows;
   if (windows.length === 0) {
     const create = ["new-session", "-d", "-s", session.name, "-c", session.cwd];
-    runTmux(createMarked(create, session.name, opts.token));
+    changeForRestore(createMarked(create, session.name, opts.token));
     return rebuilt;
   }
   const starts = [];
@@ -121001,10 +121066,18 @@ function rebuildSession(session, opts) {
           ["new-session", ...open5, "-s", session.name, "-c", windowCwd],
           session.name,
           opts.token
-        ) : ["new-window", ...open5, "-t", exactTarget(runTmux, session.name), "-c", windowCwd]
+        ) : [
+          "new-window",
+          ...open5,
+          "-t",
+          exactTarget(readForRestore, session.name),
+          "-c",
+          windowCwd
+        ]
       );
     } catch (error) {
       if (w === 0) throw error;
+      unlessStopped(error);
       rebuilt.problems.push(`window ${session.name}:${window2.index} is missing (${reason2(error)})`);
       return;
     }
@@ -121013,8 +121086,9 @@ function rebuildSession(session, opts) {
   });
   if (activeId) {
     try {
-      runTmux(["select-window", "-t", activeId]);
+      changeForRestore(["select-window", "-t", activeId]);
     } catch (error) {
+      unlessStopped(error);
       rebuilt.problems.push(`session ${session.name} shows another window (${reason2(error)})`);
     }
   }
@@ -121023,14 +121097,22 @@ function rebuildSession(session, opts) {
 }
 function joinGroup(session, leader, token2) {
   const rebuilt = { resumed: [], problems: [] };
-  const create = ["new-session", "-d", "-s", session.name, "-t", exactTarget(runTmux, leader)];
-  runTmux(createMarked(create, session.name, token2));
+  const create = [
+    "new-session",
+    "-d",
+    "-s",
+    session.name,
+    "-t",
+    exactTarget(readForRestore, leader)
+  ];
+  changeForRestore(createMarked(create, session.name, token2));
   try {
-    const target2 = exactTarget(runTmux, session.name);
+    const target2 = exactTarget(readForRestore, session.name);
     const ids = tmuxCapture(["list-windows", "-t", target2, "-F", "#{window_id}"]);
     const active3 = ids.split("\n")[session.windows.findIndex((window2) => window2.active)];
-    if (active3) runTmux(["select-window", "-t", `${target2}${active3}`]);
+    if (active3) changeForRestore(["select-window", "-t", `${target2}${active3}`]);
   } catch (error) {
+    unlessStopped(error);
     rebuilt.problems.push(`session ${session.name} shows another window (${reason2(error)})`);
   }
   return rebuilt;
@@ -121041,6 +121123,7 @@ function rebuildWindow(session, window2, windowId, windowCwd, { runCommands, res
     try {
       step();
     } catch (error) {
+      unlessStopped(error);
       problems.push(`${label4} ${what} (${reason2(error)})`);
     }
   };
@@ -121052,17 +121135,27 @@ function rebuildWindow(session, window2, windowId, windowCwd, { runCommands, res
   });
   if (window2.layout) attempt("lost its layout", () => selectLayout(windowId, window2.layout));
   if (window2.name)
-    attempt("lost its name", () => runTmux(["rename-window", "-t", windowId, "--", window2.name]));
+    attempt(
+      "lost its name",
+      () => changeForRestore(["rename-window", "-t", windowId, "--", window2.name])
+    );
   return window2.panes.flatMap((pane, p) => {
     const paneId = paneIds[p];
     if (!paneId) return [];
     attempt(`lost a title or an agent in pane ${pane.index}`, () => {
-      if (pane.title) runTmux(["select-pane", "-t", paneId, "-T", pane.title]);
+      if (pane.title) changeForRestore(["select-pane", "-t", paneId, "-T", pane.title]);
       if (pane.agentSessionId) {
-        runTmux(["set-option", "-p", "-t", paneId, "@agent_session_id", pane.agentSessionId]);
+        changeForRestore([
+          "set-option",
+          "-p",
+          "-t",
+          paneId,
+          "@agent_session_id",
+          pane.agentSessionId
+        ]);
       }
       if (pane.agent) {
-        runTmux(["set-option", "-p", "-t", paneId, "@agent_hint", pane.agent]);
+        changeForRestore(["set-option", "-p", "-t", paneId, "@agent_hint", pane.agent]);
       }
     });
     const resumeCmd = paneResumeCommand(pane, { resumeAgents });
@@ -121073,8 +121166,8 @@ function rebuildWindow(session, window2, windowId, windowCwd, { runCommands, res
     const cwd = pane.cwd || windowCwd;
     return () => attempt(`did not start ${command4} in pane ${pane.index}`, () => {
       if (!canEnter(cwd)) throw new Error(`its folder ${cwd} can't be opened`);
-      runTmux(["send-keys", "-t", paneId, "-l", "--", command4]);
-      runTmux(["send-keys", "-t", paneId, "Enter"]);
+      changeForRestore(["send-keys", "-t", paneId, "-l", "--", command4]);
+      changeForRestore(["send-keys", "-t", paneId, "Enter"]);
       if (resumeCmd) resumed.push(pane.title || paneId);
     });
   });
@@ -121091,21 +121184,23 @@ function splitAfter(paneId, windowId, cwd) {
   const args = ["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", paneId, "-c", cwd];
   try {
     return tmuxCapture(args);
-  } catch {
-    runTmux(["select-layout", "-t", windowId, "tiled"]);
+  } catch (error) {
+    unlessStopped(error);
+    changeForRestore(["select-layout", "-t", windowId, "tiled"]);
     return tmuxCapture(args);
   }
 }
 function selectLayout(windowId, layout) {
   try {
-    runTmux(["select-layout", "-t", windowId, layout]);
+    changeForRestore(["select-layout", "-t", windowId, layout]);
   } catch (error) {
+    unlessStopped(error);
     const text2 = textLayout(layout);
     if (!text2) {
       if (!layout.startsWith("{")) throw error;
       throw new Error("a newer tmux wrote it, and this one can't show the same", { cause: error });
     }
-    runTmux(["select-layout", "-t", windowId, text2]);
+    changeForRestore(["select-layout", "-t", windowId, text2]);
   }
 }
 function ideBackedProjects() {
@@ -121125,8 +121220,15 @@ async function restore2(options = {}) {
     await restoreAndReport(options, () => begun = !options.dryRun);
   } catch (error) {
     if (error instanceof IdeError && error.code === "TMUX_UNKNOWN")
-      error.message = `${begun ? "Some sessions may already be back." : "Your sessions may all still be there. Nothing was changed."}
-${error.message}`;
+      error.message = begun ? [
+        "Some sessions may already be back.",
+        error.message,
+        "When tmux answers again, run the same command again. It finishes what is half built, and makes no session twice."
+      ].join("\n") : [
+        "Your sessions may all still be there. Nothing was changed.",
+        error.message,
+        ...timedOut(error) ? ["Run this again when tmux answers."] : []
+      ].join("\n");
     throw error;
   }
 }
@@ -121216,7 +121318,7 @@ async function restoreFleet({
     );
   }
   const resume = resumeAgents || resumeFromConfig && readRestorePrefs().resumeAgents;
-  if (finish && !dryRun) await endUnfinished(snapshot2);
+  if (!dryRun) await endUnfinished(snapshot2);
   const plan = buildRestorePlan(
     snapshot2,
     liveSessions(),
@@ -121248,11 +121350,11 @@ async function restoreFleet({
     if (other) outcome.others.push(other);
     outcome.problems.push(otherProblem(name));
   };
-  const live = finish ? savedSessions(snapshot2) : null;
+  const live = savedSessions(snapshot2);
   for (const action of plan.actions) {
     if (action.kind !== "skip") continue;
-    const state = live?.get(action.session)?.state;
-    if (state === "other") {
+    const state = live.get(action.session)?.state;
+    if (finish && state === "other") {
       isOther(action.session);
       continue;
     }
@@ -121270,6 +121372,7 @@ async function restoreFleet({
       rebuilt = leader ? joinGroup(session, leader, token2) : rebuildSession(session, { runCommands, resumeAgents: resume, opened, token: token2 });
       lead(session);
     } catch (error) {
+      unlessStopped(error);
       if (finish && savedSessions(snapshot2).get(session.name)?.state === "other")
         return isOther(session.name);
       outcome.failed.push(session.name);
@@ -121286,7 +121389,7 @@ async function restoreFleet({
     await checkpoint?.();
     if (action.kind === "skip") continue;
     if (action.kind === "launch") {
-      const ok2 = await launchProject2(action.dir, json3);
+      const ok2 = await launchProject2(action, json3);
       if (ok2) {
         const snap = snapshot2.sessions.find((s) => s.name === action.session);
         if (snap?.app) safeWatchForApp(snap.name);
@@ -121304,22 +121407,29 @@ async function restoreFleet({
 function safeAdopt(session) {
   try {
     if (session.chrome === false || session.app)
-      runTmux(adoptMarkArgv(sessionTarget(runTmux, session.name)));
-    if (session.chrome === false) {
-      startUpdaterIfNeeded();
-    } else adoptSession(session.name);
-  } catch {
+      changeForRestore(adoptMarkArgv(sessionTarget(readForRestore, session.name)));
+    withTmuxLimit(
+      TMUX_ANSWER_MS,
+      () => session.chrome === false ? startUpdaterIfNeeded() : void adoptSession(session.name)
+    );
+  } catch (error) {
+    unlessStopped(afterChange(error));
   }
 }
-async function launchProject2(dir, json3) {
+async function launchProject2({ dir, session }, json3) {
   const restoreLog = console.log;
   if (json3) console.log = () => {
   };
   try {
     const { launch: launch2 } = await Promise.resolve().then(() => (init_launch(), launch_exports));
-    await launch2(dir, { attach: false });
+    await withTmuxLimit(TMUX_ANSWER_MS, () => launch2(dir, { attach: false }));
     return true;
-  } catch {
+  } catch (error) {
+    const known = afterChange(error);
+    if (restoreStopped(known))
+      known.message += `
+The next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted2(session)}`;
+    unlessStopped(known);
     return false;
   } finally {
     console.log = restoreLog;
@@ -121327,8 +121437,9 @@ async function launchProject2(dir, json3) {
 }
 function safeWatchForApp(name) {
   try {
-    runTmux(watchForAppArgv(sessionTarget(runTmux, name)));
-  } catch {
+    changeForRestore(watchForAppArgv(sessionTarget(readForRestore, name)));
+  } catch (error) {
+    unlessStopped(error);
   }
 }
 function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, resumed, resumeAgents, failed, problems }) {
@@ -121392,7 +121503,7 @@ function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, 
   console.log(parts.length ? `Restored: ${parts.join("; ")}` : "Nothing to restore.");
   for (const problem of problems) console.log(`  ${problem}`);
 }
-var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS, liveSessions;
+var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS, liveSessions, timedOut;
 var init_restore = __esm({
   "packages/daemon/src/restore.ts"() {
     "use strict";
@@ -121422,6 +121533,7 @@ var init_restore = __esm({
     };
     DEFAULT_RESTORE_PREFS = { resumeAgents: false };
     liveSessions = () => readForRestore(["list-sessions", "-F", "#{session_name}"]).split("\n").filter(Boolean);
+    timedOut = ({ cause }) => cause instanceof TmuxError && cause.code === "TMUX_TIMEOUT";
   }
 });
 
@@ -121969,23 +122081,29 @@ async function stopAndRestore(io, work, snapshot2) {
         note: again.note
       };
       others = again.others ?? [];
+      shape = compare();
       return true;
     } catch (error) {
+      if (isNoAnswer(error)) throw error;
       startError2 = error.message;
-      return false;
-    } finally {
       shape = compare();
+      return false;
     }
   };
   const nothing = () => names.length > 0 && absent().length === names.length;
-  const started2 = await rebuild(client, true);
-  if (started2 && absent().length) await rebuild(client, true);
-  if (!started2 || nothing()) await rebuild(client, false);
   let oldTmux = "";
-  if (nothing() && server.executable) {
-    oldTmux = server.executable;
-    await rebuild(oldTmux, true);
-    if (nothing()) await rebuild(oldTmux, false);
+  try {
+    const started2 = await rebuild(client, true);
+    if (started2 && absent().length) await rebuild(client, true);
+    if (!started2 || nothing()) await rebuild(client, false);
+    if (nothing() && server.executable) {
+      oldTmux = server.executable;
+      await rebuild(oldTmux, true);
+      if (nothing()) await rebuild(oldTmux, false);
+    }
+  } catch (error) {
+    if (!isNoAnswer(error)) throw error;
+    silent = error.message;
   }
   if (silent !== null)
     return nobodyKnows2(
@@ -122663,7 +122781,9 @@ The restart continues in the background. Log: ${handle.log}`);
         at,
         async () => userConfig ? { outcome: await restoreOnServer(snapshot2, restore3, { userConfig }), note: null } : await restoreWithoutConfig(snapshot2, restore3),
         { serverEnded: serverEnded2 }
-      );
+      ).catch((error) => {
+        throw restoreStopped(error) ? noAnswer(error) : error;
+      });
       const { restored, failed, others, problems } = outcome;
       return { restored, failed, others, problems, note };
     },
@@ -122677,6 +122797,7 @@ var init_io = __esm({
     "use strict";
     init_src();
     init_restore();
+    init_restore_tmux_read();
     init_restore_server();
     init_snapshot2();
     init_process_tree();
@@ -124898,8 +125019,8 @@ async function saveMachineProfiles(machines2) {
   const registry = SavedMachineRegistrySchema.parse({ version: 1, machines: machines2 });
   return writeLocalMachineRegistry("POST", { registry });
 }
-async function mutateMachineProfile(change) {
-  return writeLocalMachineRegistry("PATCH", { change: SavedMachineMutationSchema.parse(change) });
+async function mutateMachineProfile(change2) {
+  return writeLocalMachineRegistry("PATCH", { change: SavedMachineMutationSchema.parse(change2) });
 }
 async function writeLocalMachineRegistry(method, payload) {
   const daemon = readCanonicalDaemonInfo();
@@ -125026,7 +125147,7 @@ async function machines(command4, argument, options) {
     const match = current.machines.find((machine) => machine.id === key2) ?? current.machines.find((machine) => machine.label.normalize("NFKC").toLowerCase() === key2);
     if (!match)
       throw new Error("Saved machine not found; use machines ls to select its ID or label.");
-    const change = SavedMachineMutationSchema.parse(
+    const change2 = SavedMachineMutationSchema.parse(
       command4 === "edit" ? {
         id: match.id,
         operation: command4,
@@ -125041,12 +125162,12 @@ async function machines(command4, argument, options) {
       command4 === "remove" ? { type: "remove", id: match.id } : {
         type: "update",
         id: match.id,
-        patch: change.operation === "edit" ? change.patch : { enabled: command4 === "enable" }
+        patch: change2.operation === "edit" ? change2.patch : { enabled: command4 === "enable" }
       }
     );
     return {
       written: options.write === true,
-      registry: options.write ? await mutateMachineProfile(change) : preview2,
+      registry: options.write ? await mutateMachineProfile(change2) : preview2,
       ...!options.write ? {
         note: "Repeat with --write to change this saved profile. Remote sessions and daemons are preserved."
       } : {}
@@ -127315,7 +127436,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS;
   const now = opts.now ?? Date.now;
   const started2 = now();
-  const timedOut = () => ({
+  const timedOut2 = () => ({
     ok: false,
     session,
     want,
@@ -127341,7 +127462,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
         probeTimer.unref?.();
       })
     ]);
-    if (alive === null || remaining() === 0) return timedOut();
+    if (alive === null || remaining() === 0) return timedOut2();
     if (!alive) return null;
   } catch {
     return null;
@@ -127393,7 +127514,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
       }
       if (lastStatus === want) settle({ ok: true, session, want, status: want });
     };
-    deadlineTimer = setTimeout(() => settle({ ...timedOut(), status: lastStatus }), remaining());
+    deadlineTimer = setTimeout(() => settle({ ...timedOut2(), status: lastStatus }), remaining());
     deadlineTimer.unref?.();
     connectTimer = setTimeout(() => settle(null), connectTimeoutMs);
     connectTimer.unref?.();
@@ -128401,15 +128522,15 @@ async function runChatViewer(options) {
   const reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_MS;
   const chatId = options.chatId;
   let socket = null;
-  let stopped = false;
+  let stopped2 = false;
   let wakeStop = () => {
   };
   const stopPromise = new Promise((resolve48) => {
     wakeStop = resolve48;
   });
   const stop3 = () => {
-    if (stopped) return;
-    stopped = true;
+    if (stopped2) return;
+    stopped2 = true;
     socket?.destroy();
     wakeStop();
   };
@@ -128552,9 +128673,9 @@ async function runChatViewer(options) {
     });
   });
   let exitCode = 0;
-  while (!stopped) {
+  while (!stopped2) {
     const refused3 = await connectOnce();
-    if (stopped) break;
+    if (stopped2) break;
     if (refused3 === "bad_hello") {
       printer.line("-- the daemon refused this viewer (bad hello)");
       exitCode = 1;

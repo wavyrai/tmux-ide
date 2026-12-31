@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { _setExecutor, askTmux, TmuxError } from "@tmux-ide/tmux-bridge";
+import { askTmux, changeTmux, TmuxError } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { savedSessions } from "./restore-marks.ts";
 import {
@@ -12,13 +12,23 @@ import {
   restoreOnServer,
   restoreWithoutConfig,
 } from "./restore-server.ts";
-import { readForRestore, serverStarted, TMUX_ANSWER_MS } from "./restore-tmux-read.ts";
+import {
+  changeForRestore,
+  readForRestore,
+  serverStarted,
+  startForRestore,
+  TMUX_ANSWER_MS,
+} from "./restore-tmux-read.ts";
 import type { RestoreOutcome } from "./restore.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
 vi.mock("@tmux-ide/tmux-bridge", async (original) => {
   const bridge = await original<typeof import("@tmux-ide/tmux-bridge")>();
-  return { ...bridge, askTmux: vi.fn(bridge.askTmux) };
+  return {
+    ...bridge,
+    askTmux: vi.fn(bridge.askTmux),
+    changeTmux: vi.fn(bridge.changeTmux),
+  };
 });
 
 const snapshot: FleetSnapshot = { version: 1, savedAt: "2026-11-10T09:00:00.000Z", sessions: [] };
@@ -160,19 +170,121 @@ esac`;
 it("names the limit that was reached, also when it isn't restore's own", async () => {
   const late = new TmuxError("tmux display-message did not answer within 5 s", "TMUX_TIMEOUT");
   vi.mocked(askTmux).mockReturnValueOnce({ answer: "unknown", error: late });
-  await expect(withTmux([""], ask)).rejects.toThrow(/within 5 s\. Run this again/u);
+  await expect(withTmux([""], ask)).rejects.toThrow(/within 5 s$/u);
   expect(vi.mocked(askTmux).mock.lastCall![3]).toMatchObject({ limitMs: TMUX_ANSWER_MS });
 });
 
 it("gives the end of the hidden session a limit as well", async () => {
-  const options: unknown[] = [];
-  const putBack = _setExecutor(((_file: string, _args: string[], given: unknown) => {
-    options.push(given);
-    return "";
-  }) as unknown as Parameters<typeof _setExecutor>[0]);
-  onTestFinished(putBack);
-  endHoldSession();
-  expect(options).toEqual([expect.objectContaining({ timeout: TMUX_ANSWER_MS })]);
+  vi.mocked(changeTmux).mockReturnValueOnce("");
+  await withTmux([""], endHoldSession);
+  expect(vi.mocked(changeTmux).mock.lastCall![2]).toMatchObject({ limitMs: TMUX_ANSWER_MS });
+});
+
+const GONE = "error connecting to it (No such file or directory)";
+/** A tmux that notes its calls, without the server's name. */
+function noted(answers: string): string {
+  const program = join(dir, "tmux");
+  writeFileSync(
+    program,
+    `#!/bin/sh\nshift 2\necho "$*|$COLORTERM/$NO_COLOR/$MARK" >> '${dir}/calls'\n${answers}\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(join(dir, "calls"), "");
+  return program;
+}
+const late = () =>
+  vi.mocked(changeTmux).mockImplementationOnce(() => {
+    throw new TmuxError("tmux new-window did not answer within 10 s", "TMUX_TIMEOUT");
+  });
+
+it("changes with -N, and starts a server only after tmux said that there is none", async () => {
+  vi.stubEnv("NO_COLOR", "1");
+  vi.stubEnv("COLORTERM", undefined);
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const start = () => startForRestore(["new-session"], { MARK: "me" });
+  await onServer(noted(""), socket, async () => {
+    changeForRestore(["rename-window"]);
+    start();
+  });
+  // In colours, whatever the terminal of the restore says: a new server keeps these.
+  expect(calls()).toEqual([
+    "-N -u rename-window|truecolor//",
+    "-N -u list-sessions|/1/",
+    "-N -u new-session|truecolor//me",
+  ]);
+  const none = noted(`case "$*" in *list-sessions*) echo "${GONE}" >&2; exit 1;; esac`);
+  await onServer(none, socket, async () => start());
+  expect(calls().at(-1)).toBe("-u new-session|truecolor//me");
+  const silent = noted(`echo "error connecting to it (Permission denied)" >&2; exit 1`);
+  await expect(onServer(silent, socket, async () => start())).rejects.toThrow(
+    /^Restore stopped: tmux doesn't say whether a server runs/u,
+  );
+  expect(calls()).toHaveLength(1);
+});
+
+it("changes a server of a tmux from before -N too, and asks it for that once", async () => {
+  const old = noted(`[ "$1" = -N ] && { echo "tmux: unknown option -- N" >&2; exit 1; }\necho %1`);
+  await onServer(old, socket, async () => {
+    for (const command of ["split-window", "select-pane"])
+      expect(changeForRestore([command])).toBe("%1\n");
+  });
+  expect(calls().filter((line) => /window|pane/u.test(line))).toEqual([
+    "-N -u split-window|truecolor//",
+    "-u split-window|truecolor//",
+    "-u select-pane|truecolor//",
+  ]);
+});
+
+it("stops at every step of a start without an answer, and does nothing after it", async () => {
+  const program = noted(`case "$*" in
+  *new-session*) echo "$TMUX_IDE_RESTORE_START" > '${dir}/nonce'; echo 1;;
+  *show-environment*) echo "TMUX_IDE_RESTORE_START=$(cat '${dir}/nonce')";;
+  *list-sessions*) echo ${HOLD_SESSION};;
+  *kill-server*) [ ! -e '${dir}/ended' ] || exit 1; : > '${dir}/ended';;
+esac`);
+  const { changeTmux: real } =
+    await vi.importActual<typeof import("@tmux-ide/tmux-bridge")>("@tmux-ide/tmux-bridge");
+  let steps: string[] = [];
+  const run = async (lateAt: number) => {
+    steps = [];
+    rmSync(join(dir, "ended"), { force: true });
+    vi.mocked(changeTmux).mockImplementation((server, args, options) => {
+      steps.push(args.find((arg) => /^[a-z]+-/u.test(arg))!);
+      if (steps.length === lateAt) throw new TmuxError("tmux x did not answer", "TMUX_TIMEOUT");
+      return real(server, args, options);
+    });
+    await onServer(program, socket, () =>
+      restoreWithoutConfig(snapshot, async () => ({}) as RestoreOutcome),
+    );
+  };
+  onTestFinished(() => void vi.mocked(changeTmux).mockReset().mockImplementation(real));
+  await run(0);
+  const all = [...steps];
+  expect(all).toEqual([
+    ...["start-server", "kill-server", "kill-server", "new-session"],
+    ...["set-environment", "kill-session"],
+  ]);
+  for (let step = 1; step <= all.length; step += 1) {
+    await expect(run(step), all[step - 1]).rejects.toMatchObject({ code: "TMUX_UNKNOWN" });
+    expect(steps).toEqual(all.slice(0, step));
+  }
+});
+
+it("stops at a change without an answer, does nothing after it, and leaves the hidden session", async () => {
+  await onServer(noted("echo 1"), socket, async () => {
+    const restore = async () => {
+      late();
+      changeForRestore(["new-window"]);
+      return {} as RestoreOutcome;
+    };
+    await expect(restoreOnServer(snapshot, restore, { userConfig: true })).rejects.toMatchObject({
+      code: "TMUX_UNKNOWN",
+      message:
+        "Restore stopped: tmux new-window did not answer within 10 s. Nobody knows whether tmux still does this step.",
+    });
+  });
+  expect(calls().at(-1)).toMatch(/show-environment/u);
+  expect(calls().join("\n")).not.toMatch(/kill-session/u);
 });
 
 it("never ends a server, or calls its sessions gone, when it can't read them", async () => {
@@ -221,6 +333,8 @@ esac`;
     expect(ended).toEqual([true]);
     await restoreWithoutConfig(snapshot, async () => ({}) as RestoreOutcome);
   });
-  expect(ended.length).toBeGreaterThan(1);
-  expect(ended.slice(1)).not.toContain(true);
+  // The question before the start is still about the earlier one.
+  expect(ended[1]).toBe(true);
+  expect(ended.length).toBeGreaterThan(2);
+  expect(ended.slice(2)).not.toContain(true);
 });

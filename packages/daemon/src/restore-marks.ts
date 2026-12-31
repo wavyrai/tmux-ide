@@ -9,15 +9,15 @@
  * session is its own unfinished work, or came from the config of the server it
  * started itself, and nobody has used it since.
  *
- * Every call goes through `runTmux`: the caller chooses the server.
+ * Every call goes to the server that the restore works on.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import { runTmux, tmuxTextArgument } from "@tmux-ide/tmux-bridge";
+import { tmuxTextArgument } from "@tmux-ide/tmux-bridge";
 import { sessionTarget } from "./lib/chrome-front-door.ts";
 import { IdeError } from "./lib/errors.ts";
-import { readForRestore } from "./restore-tmux-read.ts";
+import { changeForRestore, readForRestore, unlessStopped } from "./restore-tmux-read.ts";
 import { processTicket, ticketRuns } from "./tmux-upgrade/lock.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
@@ -46,8 +46,10 @@ export function createMarked(create: string[], name: string, token: string): str
 /** Marks a session once nothing more is done to it. */
 export function markSession(name: string, token: string, state: "partial" | "done"): void {
   try {
-    runTmux(["set-option", "-t", sessionTarget(runTmux, name), SESSION_MARK, `${token}:${state}`]);
-  } catch {
+    const mark = [SESSION_MARK, `${token}:${state}`];
+    changeForRestore(["set-option", "-t", sessionTarget(readForRestore, name), ...mark]);
+  } catch (error) {
+    unlessStopped(error);
     // It ended already; a comparison with the snapshot shows that.
   }
 }
@@ -72,6 +74,15 @@ interface Live {
 
 /** Nobody attached to it, now or before. */
 const NEVER_ATTACHED = "#{&&:#{==:#{session_attached},0},#{?session_last_attached,0,1}}";
+
+/** For a change whose failure means that its session or server ended meanwhile. */
+function changeIfThere(args: string[]): void {
+  try {
+    changeForRestore(args);
+  } catch (error) {
+    unlessStopped(error);
+  }
+}
 
 const lines = (args: string[]): string[] => readForRestore(args).split("\n").filter(Boolean);
 
@@ -107,7 +118,7 @@ export function savedSessions(snapshot: FleetSnapshot): Map<string, Live> {
 /** After a start with `nonce` in its environment: whether that start made this server. */
 export function startedHere(nonce: string): boolean {
   if (lines(["show-environment", "-g", STARTED_BY])[0] !== `${STARTED_BY}=${nonce}`) return false;
-  lines(["set-environment", "-gu", STARTED_BY]);
+  changeIfThere(["set-environment", "-gu", STARTED_BY]);
   return true;
 }
 
@@ -185,7 +196,7 @@ async function comesToNothing(id: string): Promise<boolean> {
 /** Ends a session if it still has this mark and nobody attached to it; tmux checks both. */
 function endUntouched({ id, mark }: Live): void {
   const same = `#{&&:#{==:#{${SESSION_MARK}},${mark}},${NEVER_ATTACHED}}`;
-  lines(["if-shell", "-F", "-t", `${id}:`, same, `kill-session -t '${id}'`]);
+  changeIfThere(["if-shell", "-F", "-t", `${id}:`, same, `kill-session -t '${id}'`]);
 }
 
 const wasAttached = (id: string) =>
@@ -247,7 +258,7 @@ export async function endUnfinished(snapshot: FleetSnapshot): Promise<void> {
   }
 }
 
-const quoted = (text: string) =>
+export const quoted = (text: string) =>
   /^[\w@%+:,./-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 
 /** The line that rebuilds the sessions by hand, from this snapshot and on this server. */

@@ -586,7 +586,7 @@ it.skipIf(!ready || !floats)(
  * The bundled tmux behind a script that runs `trap` for each such `call`: one that
  * opens a window on the real socket, so the trial run (on its own socket) succeeds.
  */
-function trapped(trap: string, call = `${socket} new-window`): string {
+function trapped(trap: string, call = `${socket} -N -u new-window`): string {
   const path = join(dir, "tmux-trapped");
   writeFileSync(
     path,

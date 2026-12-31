@@ -5,12 +5,18 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TmuxError } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { watchForAppArgv } from "./lib/chrome-updater-owner.ts";
+import { snapshotToken } from "./restore-marks.ts";
+import { processTicket } from "./tmux-upgrade/lock.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
 const calls: string[][] = [];
 let failOn: ((args: string[]) => boolean) | null = null;
+/** How many changes were made, and which of them gets no answer. */
+let changes = 0;
+let lateAt = 0;
 let prefs = { resumeAgents: false };
 let liveSessions = "";
 /** What `savedSessions` lists: id, server start, creation time, mark and name. */
@@ -29,6 +35,13 @@ vi.mock("@tmux-ide/tmux-bridge", async (original) => {
         const failure = new bridge.TmuxError((error as Error).message, "TMUX_ERROR");
         return { answer: "unknown", error: failure };
       }
+    },
+    changeTmux: (_server: unknown, args: string[]) => {
+      const output = fake.runTmux(args);
+      changes += 1;
+      if (changes === lateAt)
+        throw new bridge.TmuxError("tmux x did not answer within 10 s", "TMUX_TIMEOUT");
+      return output;
     },
   };
 });
@@ -53,14 +66,20 @@ vi.mock("./lib/app-config.ts", async (original) => ({
   loadAppConfig: () => ({ restore: prefs }),
 }));
 const adopted: string[] = [];
+let adoptLate = false;
 vi.mock("./tui/chrome/statusline.ts", () => ({
-  adoptSession: (session: string) => adopted.push(session),
+  adoptSession: (session: string) => {
+    if (adoptLate) throw new TmuxError("tmux x did not answer within 10 s", "TMUX_TIMEOUT");
+    adopted.push(session);
+  },
 }));
 vi.mock("./tui/chrome/updater.ts", () => ({ startUpdaterIfNeeded: () => {} }));
 const launched: string[] = [];
+let launchLate = false;
 vi.mock("./launch.ts", () => ({
   launch: async (dir: string) => {
     launched.push(dir);
+    if (launchLate) throw new TmuxError("tmux x did not answer within 10 s", "TMUX_TIMEOUT");
   },
 }));
 
@@ -113,6 +132,10 @@ beforeEach(() => {
   launched.length = 0;
   adopted.length = 0;
   failOn = null;
+  changes = 0;
+  lateAt = 0;
+  adoptLate = false;
+  launchLate = false;
   savedListing = "";
   liveSessions = "$1 api\n$2 web\n";
   prefs = { resumeAgents: false };
@@ -127,6 +150,72 @@ afterEach(() => {
 
 const resumes = () =>
   calls.filter((args) => args[0] === "send-keys" && args.some((a) => a.includes("--resume")));
+
+describe("a change that tmux doesn't answer", () => {
+  /** With a session that its project starts, two windows, a newer tmux's layout and a group. */
+  const run = () => {
+    const [api, web] = fleet().sessions;
+    const window = web!.windows[0]!;
+    const windows = [window, { ...window, index: 1, active: false, layout: '{"new":1}' }];
+    const sessions = [
+      { ...api!, app: true },
+      { ...web!, windows, adopted: true, group: "g" },
+      { ...web!, name: "view", windows, group: "g" },
+    ];
+    writeFileSync(file, JSON.stringify({ ...fleet(), sessions }));
+    return restoreFleet({ from: file, resumeAgents: true });
+  };
+
+  it("ends the restore at that very step, whichever it is", async () => {
+    await run();
+    const steps = changes;
+    expect(steps).toBeGreaterThan(20);
+    for (let step = 1; step <= steps; step += 1) {
+      calls.length = 0;
+      changes = 0;
+      lateAt = step;
+      await expect(run(), `step ${step}`).rejects.toMatchObject({ code: "TMUX_UNKNOWN" });
+      expect(changes, `step ${step}: ${calls.at(-1)?.join(" ")}`).toBe(step);
+    }
+  });
+
+  it("ends the restore when the status bar gets no answer", async () => {
+    adoptLate = true;
+    await expect(run()).rejects.toMatchObject({ code: "TMUX_UNKNOWN" });
+    expect(calls.at(-1)![0]).not.toBe("set-option");
+    expect(calls.some((args) => args.includes("view"))).toBe(false);
+  });
+
+  it("looks for half-built sessions in every restore, and leaves those of one that runs", async () => {
+    const mark = `${snapshotToken(fleet())}:${processTicket(process.ppid)}`;
+    savedListing = `$1\t1\t1\t${mark}\tapi\n`;
+    const options = { from: file, snapshotOnly: true };
+    await expect(restoreFleet(options)).rejects.toMatchObject({ code: "RESTORE_RUNNING" });
+    expect(changes).toBe(0);
+    await expect(restoreFleet({ ...options, dryRun: true })).resolves.toBeDefined();
+  });
+
+  it("doesn't build a project's session itself when its start got no answer", async () => {
+    launchLate = true;
+    await expect(run()).rejects.toMatchObject({
+      code: "TMUX_UNKNOWN",
+      message: expect.stringMatching(/leaves api as it is[^]*tmux-ide stop api$/u),
+    });
+    expect(changes).toBe(0);
+  });
+
+  it("says what is known, and what to do next", async () => {
+    vi.stubEnv("TMUX", "/tmp/s,1,0");
+    lateAt = 1;
+    await expect(restore({ from: file, snapshotOnly: true, dryRun: false })).rejects.toThrow(
+      [
+        "Some sessions may already be back.",
+        "Restore stopped: tmux x did not answer within 10 s. Nobody knows whether tmux still does this step.",
+        "When tmux answers again, run the same command again. It finishes what is half built, and makes no session twice.",
+      ].join("\n"),
+    );
+  });
+});
 
 describe("restoreFleet", () => {
   it("relaunches a config-backed session from its config unless snapshotOnly", async () => {

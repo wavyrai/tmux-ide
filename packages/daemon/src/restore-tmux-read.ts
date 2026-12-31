@@ -1,15 +1,34 @@
 /**
- * How a restore asks tmux what runs (#1236). Only a server that is surely not
- * there has no sessions. After an answer that proves nothing they may all still
- * run, so the restore stops.
+ * How a restore asks tmux what runs (#1236), and changes it (#1198). Only a
+ * server that is surely not there has no sessions. After an answer that proves
+ * nothing they may all still run, so the restore stops. It also stops at the
+ * first change without an answer: tmux can still carry that out.
  */
-import { askTmux, TmuxError, type TmuxServer } from "@tmux-ide/tmux-bridge";
+import {
+  askTmux,
+  changeTmux,
+  sanitizeTmuxClientEnvironment,
+  TmuxError,
+  type TmuxAnswer,
+  type TmuxServer,
+} from "@tmux-ide/tmux-bridge";
 import { IdeError } from "./lib/errors.ts";
 import { onSurroundingTmux } from "./lib/tmux-client-execution.ts";
 import { processGone, processStart } from "./lib/process-identity.ts";
 
 /** Far more than a busy server takes; a frozen one never answers. */
 export const TMUX_ANSWER_MS = 10_000;
+/** A start also loads the user's config. */
+const TMUX_START_MS = 30_000;
+
+/** After this nobody knows what runs, so nothing more may be done. */
+export const restoreStopped = (error: unknown): error is IdeError =>
+  error instanceof IdeError && error.code === "TMUX_UNKNOWN";
+
+/** First in a `catch` that goes on after a failed step. */
+export function unlessStopped(error: unknown): void {
+  if (restoreStopped(error)) throw error;
+}
 
 interface Chosen {
   readonly server: TmuxServer;
@@ -78,14 +97,75 @@ export function readForRestore(args: readonly string[]): string {
       : onSurroundingTmux((server) => read(server, args));
   } catch (error) {
     if (!(error instanceof TmuxError)) throw error;
-    const why =
-      error.code === "TMUX_TIMEOUT"
-        ? `${error.message}. Run this again when tmux answers.`
-        : error.message;
-    throw new IdeError(`Restore stopped: tmux doesn't say which sessions run.\n${why}`, {
-      code: "TMUX_UNKNOWN",
-      exitCode: 1,
-      cause: error,
-    });
+    throw stopped(`tmux doesn't say which sessions run.\n${error.message}`, error);
+  }
+}
+
+const stopped = (why: string, cause: Error) =>
+  new IdeError(`Restore stopped: ${why}`, { code: "TMUX_UNKNOWN", exitCode: 1, cause });
+
+/** The error to go on with after a change: a stop when tmux didn't answer it. */
+export const afterChange = (error: unknown): unknown =>
+  error instanceof TmuxError && error.code === "TMUX_TIMEOUT"
+    ? stopped(
+        `${error.message.replace(/\. Nobody knows.*$/su, "")}. Nobody knows whether tmux still does this step.`,
+        error,
+      )
+    : error;
+
+/** A tmux from before 3.2: it refuses `-N`, and then did nothing. */
+let withoutN = "";
+
+/** `mayStart` only when there surely is no server. */
+function change(server: TmuxServer, args: readonly string[], mayStart: boolean): string {
+  const limitMs = mayStart ? TMUX_START_MS : TMUX_ANSWER_MS;
+  const environment = sanitizeTmuxClientEnvironment(server.environment);
+  const run = (mayStartServer: boolean) =>
+    changeTmux({ ...server, environment }, args, { limitMs, mayStartServer });
+  // Only an upgrade that goes back to the user's own tmux comes here with such an old one.
+  const old = () => chosen !== null && withoutN === server.executable;
+  try {
+    return run(mayStart || old());
+  } catch (error) {
+    if (!(error instanceof TmuxError) || error.code !== "TMUX_TOO_OLD" || !chosen) throw error;
+    withoutN = server.executable;
+    return run(true);
+  }
+}
+
+/**
+ * Changes something on the server that the questions go to, and gives what tmux
+ * printed. Never starts a server. A refusal is a `TmuxError`.
+ */
+export function changeForRestore(args: readonly string[]): string {
+  try {
+    return chosen
+      ? change(chosen.server, args, false)
+      : onSurroundingTmux((server) => change(server, args, false));
+  } catch (error) {
+    throw afterChange(error);
+  }
+}
+
+/** {@link changeForRestore} on the chosen server, which this starts when there surely is none. */
+export function startForRestore(args: readonly string[], env: NodeJS.ProcessEnv = {}): string {
+  if (!chosen) throw new Error("A restore starts a server only on a chosen socket");
+  const now = chosen;
+  const running: TmuxAnswer = askTmux(now.server, ["list-sessions"], undefined, {
+    limitMs: TMUX_ANSWER_MS,
+    deletedSocket: true,
+    beforeNoStart: true,
+    serverEnded: () => serverEnded(now),
+  });
+  if (running.answer === "unknown")
+    throw stopped(
+      `tmux doesn't say whether a server runs.\n${running.error.message}`,
+      running.error,
+    );
+  const server = { ...now.server, environment: { ...now.server.environment, ...env } };
+  try {
+    return change(server, args, running.answer === "no-server");
+  } catch (error) {
+    throw afterChange(error);
   }
 }

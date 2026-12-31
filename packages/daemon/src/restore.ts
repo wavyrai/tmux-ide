@@ -26,7 +26,7 @@
  */
 import { accessSync, constants, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { runTmux } from "@tmux-ide/tmux-bridge";
+import { TmuxError, withTmuxLimit } from "@tmux-ide/tmux-bridge";
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
@@ -44,6 +44,7 @@ import {
   otherProblem,
   otherSession,
   othersAdvice,
+  quoted,
   retryCommand,
   savedSessions,
   snapshotToken,
@@ -58,7 +59,14 @@ import {
   type WithoutConfig,
 } from "./restore-server.ts";
 import { COVERAGE_PANE_FORMAT, sameShape } from "./restore-shape.ts";
-import { readForRestore } from "./restore-tmux-read.ts";
+import {
+  afterChange,
+  changeForRestore,
+  readForRestore,
+  restoreStopped,
+  TMUX_ANSWER_MS,
+  unlessStopped,
+} from "./restore-tmux-read.ts";
 import { ordinaryTargetSocket, resolveTmuxExecutable } from "./lib/tmux-client-execution.ts";
 import {
   readSnapshot,
@@ -240,7 +248,7 @@ export function readRestorePrefs(): RestorePrefs {
 // ---------------------------------------------------------------------------
 
 function tmuxCapture(args: string[]): string {
-  return runTmux(args, { encoding: "utf-8" }).toString().trim();
+  return changeForRestore(args).trim();
 }
 
 /** Options for one raw rebuild (see {@link rebuildSession}). */
@@ -284,7 +292,7 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
   const windows = session.windows;
   if (windows.length === 0) {
     const create = ["new-session", "-d", "-s", session.name, "-c", session.cwd];
-    runTmux(createMarked(create, session.name, opts.token));
+    changeForRestore(createMarked(create, session.name, opts.token));
     return rebuilt;
   }
 
@@ -303,10 +311,18 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
               session.name,
               opts.token,
             )
-          : ["new-window", ...open, "-t", exactTarget(runTmux, session.name), "-c", windowCwd],
+          : [
+              "new-window",
+              ...open,
+              "-t",
+              exactTarget(readForRestore, session.name),
+              "-c",
+              windowCwd,
+            ],
       );
     } catch (error) {
       if (w === 0) throw error;
+      unlessStopped(error);
       rebuilt.problems.push(`window ${session.name}:${window.index} is missing (${reason(error)})`);
       return;
     }
@@ -317,8 +333,9 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
   // By id: the new indexes can differ from the snapshot's (base-index, gaps).
   if (activeId) {
     try {
-      runTmux(["select-window", "-t", activeId]);
+      changeForRestore(["select-window", "-t", activeId]);
     } catch (error) {
+      unlessStopped(error);
       rebuilt.problems.push(`session ${session.name} shows another window (${reason(error)})`);
     }
   }
@@ -329,15 +346,23 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
 /** A session that shares the windows of `leader`, which is there already. */
 function joinGroup(session: SessionSnapshot, leader: string, token: string): Rebuilt {
   const rebuilt: Rebuilt = { resumed: [], problems: [] };
-  const create = ["new-session", "-d", "-s", session.name, "-t", exactTarget(runTmux, leader)];
-  runTmux(createMarked(create, session.name, token));
+  const create = [
+    "new-session",
+    "-d",
+    "-s",
+    session.name,
+    "-t",
+    exactTarget(readForRestore, leader),
+  ];
+  changeForRestore(createMarked(create, session.name, token));
   try {
     // By place: the numbers can differ from the snapshot's (base-index, gaps).
-    const target = exactTarget(runTmux, session.name);
+    const target = exactTarget(readForRestore, session.name);
     const ids = tmuxCapture(["list-windows", "-t", target, "-F", "#{window_id}"]);
     const active = ids.split("\n")[session.windows.findIndex((window) => window.active)];
-    if (active) runTmux(["select-window", "-t", `${target}${active}`]);
+    if (active) changeForRestore(["select-window", "-t", `${target}${active}`]);
   } catch (error) {
+    unlessStopped(error);
     rebuilt.problems.push(`session ${session.name} shows another window (${reason(error)})`);
   }
   return rebuilt;
@@ -364,6 +389,7 @@ function rebuildWindow(
     try {
       step();
     } catch (error) {
+      unlessStopped(error);
       problems.push(`${label} ${what} (${reason(error)})`);
     }
   };
@@ -378,7 +404,9 @@ function rebuildWindow(
   });
   if (window.layout) attempt("lost its layout", () => selectLayout(windowId, window.layout));
   if (window.name)
-    attempt("lost its name", () => runTmux(["rename-window", "-t", windowId, "--", window.name]));
+    attempt("lost its name", () =>
+      changeForRestore(["rename-window", "-t", windowId, "--", window.name]),
+    );
 
   // Restore per-pane titles (and optionally replay commands). Titles are
   // paired by creation order, which matches the snapshot's index order.
@@ -386,14 +414,21 @@ function rebuildWindow(
     const paneId = paneIds[p];
     if (!paneId) return [];
     attempt(`lost a title or an agent in pane ${pane.index}`, () => {
-      if (pane.title) runTmux(["select-pane", "-t", paneId, "-T", pane.title]);
+      if (pane.title) changeForRestore(["select-pane", "-t", paneId, "-T", pane.title]);
       // Re-stamp agent identity so the next snapshot keeps it and 0037's
       // agent-resume can find the conversation to revive.
       if (pane.agentSessionId) {
-        runTmux(["set-option", "-p", "-t", paneId, "@agent_session_id", pane.agentSessionId]);
+        changeForRestore([
+          "set-option",
+          "-p",
+          "-t",
+          paneId,
+          "@agent_session_id",
+          pane.agentSessionId,
+        ]);
       }
       if (pane.agent) {
-        runTmux(["set-option", "-p", "-t", paneId, "@agent_hint", pane.agent]);
+        changeForRestore(["set-option", "-p", "-t", paneId, "@agent_hint", pane.agent]);
       }
     });
     // Resume the agent conversation if eligible; that takes precedence over
@@ -408,8 +443,8 @@ function rebuildWindow(
       attempt(`did not start ${command} in pane ${pane.index}`, () => {
         // tmux opened the pane in the home folder instead: no place for this command.
         if (!canEnter(cwd)) throw new Error(`its folder ${cwd} can't be opened`);
-        runTmux(["send-keys", "-t", paneId, "-l", "--", command]);
-        runTmux(["send-keys", "-t", paneId, "Enter"]);
+        changeForRestore(["send-keys", "-t", paneId, "-l", "--", command]);
+        changeForRestore(["send-keys", "-t", paneId, "Enter"]);
         if (resumeCmd) resumed.push(pane.title || paneId);
       });
   });
@@ -430,8 +465,9 @@ function splitAfter(paneId: string, windowId: string, cwd: string): string {
   const args = ["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", paneId, "-c", cwd];
   try {
     return tmuxCapture(args);
-  } catch {
-    runTmux(["select-layout", "-t", windowId, "tiled"]);
+  } catch (error) {
+    unlessStopped(error);
+    changeForRestore(["select-layout", "-t", windowId, "tiled"]);
     return tmuxCapture(args);
   }
 }
@@ -439,14 +475,15 @@ function splitAfter(paneId: string, windowId: string, cwd: string): string {
 /** Applies a recorded layout, in the older text form when this tmux can't read it. */
 function selectLayout(windowId: string, layout: string): void {
   try {
-    runTmux(["select-layout", "-t", windowId, layout]);
+    changeForRestore(["select-layout", "-t", windowId, layout]);
   } catch (error) {
+    unlessStopped(error);
     const text = textLayout(layout);
     if (!text) {
       if (!layout.startsWith("{")) throw error;
       throw new Error("a newer tmux wrote it, and this one can't show the same", { cause: error });
     }
-    runTmux(["select-layout", "-t", windowId, text]);
+    changeForRestore(["select-layout", "-t", windowId, text]);
   }
 }
 
@@ -492,8 +529,8 @@ export interface RestoreOptions {
   /** Restore on this server, not the one an ordinary tmux command reaches; implies `snapshotOnly`. */
   socket?: string;
   /**
-   * The server must end up with the saved sessions: rebuild half-built ones, and
-   * report other sessions that have their names. Else a live name is skipped.
+   * The server must end up with the saved sessions: report other sessions that
+   * have their names. Else those are skipped.
    */
   finish?: boolean;
 }
@@ -532,14 +569,23 @@ export async function restore(options: RestoreOptions = {}): Promise<void> {
     await restoreAndReport(options, () => (begun = !options.dryRun));
   } catch (error) {
     if (error instanceof IdeError && error.code === "TMUX_UNKNOWN")
-      error.message = `${
-        begun
-          ? "Some sessions may already be back."
-          : "Your sessions may all still be there. Nothing was changed."
-      }\n${error.message}`;
+      error.message = begun
+        ? [
+            "Some sessions may already be back.",
+            error.message,
+            "When tmux answers again, run the same command again. It finishes what is half built, and makes no session twice.",
+          ].join("\n")
+        : [
+            "Your sessions may all still be there. Nothing was changed.",
+            error.message,
+            ...(timedOut(error) ? ["Run this again when tmux answers."] : []),
+          ].join("\n");
     throw error;
   }
 }
+
+const timedOut = ({ cause }: IdeError) =>
+  cause instanceof TmuxError && cause.code === "TMUX_TIMEOUT";
 
 /** `begin` runs once it is known what runs, before anything changes. */
 async function restoreAndReport(options: RestoreOptions, begin: () => void): Promise<void> {
@@ -659,7 +705,8 @@ export async function restoreFleet({
 
   // The flag forces resume on; config makes it the default. No negative flag.
   const resume = resumeAgents || (resumeFromConfig && readRestorePrefs().resumeAgents);
-  if (finish && !dryRun) await endUnfinished(snapshot);
+  // Also what an earlier run left when tmux stopped answering, or it was killed.
+  if (!dryRun) await endUnfinished(snapshot);
   const plan = buildRestorePlan(
     snapshot,
     liveSessions(),
@@ -693,11 +740,11 @@ export async function restoreFleet({
     if (other) outcome.others.push(other);
     outcome.problems.push(otherProblem(name));
   };
-  const live = finish ? savedSessions(snapshot) : null;
+  const live = savedSessions(snapshot);
   for (const action of plan.actions) {
     if (action.kind !== "skip") continue;
-    const state = live?.get(action.session)?.state;
-    if (state === "other") {
+    const state = live.get(action.session)?.state;
+    if (finish && state === "other") {
       isOther(action.session);
       continue;
     }
@@ -717,6 +764,7 @@ export async function restoreFleet({
         : rebuildSession(session, { runCommands, resumeAgents: resume, opened, token });
       lead(session);
     } catch (error) {
+      unlessStopped(error);
       // Started since the plan was made, for example by a plugin of the config.
       if (finish && savedSessions(snapshot).get(session.name)?.state === "other")
         return isOther(session.name);
@@ -734,7 +782,7 @@ export async function restoreFleet({
     await checkpoint?.();
     if (action.kind === "skip") continue;
     if (action.kind === "launch") {
-      const ok = await launchProject(action.dir, json);
+      const ok = await launchProject(action, json);
       if (ok) {
         const snap = snapshot.sessions.find((s) => s.name === action.session);
         if (snap?.app) safeWatchForApp(snap.name);
@@ -760,28 +808,39 @@ function safeAdopt(session: SessionSnapshot): void {
   try {
     // Watched before it is drawn in: so `adopt` can tell that the app has it.
     if (session.chrome === false || session.app)
-      runTmux(adoptMarkArgv(sessionTarget(runTmux, session.name)));
-    if (session.chrome === false) {
-      startUpdaterIfNeeded();
-    } else adoptSession(session.name);
-  } catch {
+      changeForRestore(adoptMarkArgv(sessionTarget(readForRestore, session.name)));
+    // These have their own calls of tmux.
+    withTmuxLimit(TMUX_ANSWER_MS, () =>
+      session.chrome === false ? startUpdaterIfNeeded() : void adoptSession(session.name),
+    );
+  } catch (error) {
+    unlessStopped(afterChange(error));
     // chrome is optional — the session is already rebuilt
   }
 }
 
 /**
  * Relaunch a project from its resolved workspace/project config. Returns
- * false on any failure so the caller can fall back to a raw rebuild. Launch's
- * own stdout is swallowed in `--json` mode so the report stays parseable.
+ * false on any failure so the caller can fall back to a raw rebuild, except when
+ * tmux stopped answering. Launch's own stdout is swallowed in `--json` mode so
+ * the report stays parseable.
  */
-async function launchProject(dir: string, json: boolean): Promise<boolean> {
+async function launchProject(
+  { dir, session }: { dir: string; session: string },
+  json: boolean,
+): Promise<boolean> {
   const restoreLog = console.log;
   if (json) console.log = () => {};
   try {
     const { launch } = await import("./launch.ts");
-    await launch(dir, { attach: false });
+    await withTmuxLimit(TMUX_ANSWER_MS, () => launch(dir, { attach: false }));
     return true;
-  } catch {
+  } catch (error) {
+    const known = afterChange(error);
+    // Launch doesn't mark what it makes, so a later restore can't tell that it is half built.
+    if (restoreStopped(known))
+      known.message += `\nThe next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted(session)}`;
+    unlessStopped(known);
     return false;
   } finally {
     console.log = restoreLog;
@@ -794,8 +853,9 @@ async function launchProject(dir: string, json: boolean): Promise<boolean> {
  */
 function safeWatchForApp(name: string): void {
   try {
-    runTmux(watchForAppArgv(sessionTarget(runTmux, name)));
-  } catch {
+    changeForRestore(watchForAppArgv(sessionTarget(readForRestore, name)));
+  } catch (error) {
+    unlessStopped(error);
     // the label only matters to a later `unadopt`
   }
 }

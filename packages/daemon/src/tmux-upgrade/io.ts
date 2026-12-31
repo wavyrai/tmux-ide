@@ -29,6 +29,7 @@ import {
 } from "@tmux-ide/tmux-bridge";
 import { z } from "zod";
 import { restoreFleet } from "../restore.ts";
+import { restoreStopped } from "../restore-tmux-read.ts";
 import {
   configFaults,
   FAULTS_ARGV,
@@ -109,7 +110,7 @@ function sameFile(a: string, b: string): boolean {
 
 const TMUX_LIMIT_MS = 10_000;
 
-const noAnswer = (error: TmuxError, what = "") =>
+const noAnswer = (error: Error, what = "") =>
   new IdeError(`${what}${sentence(error.message)}`, { code: NO_ANSWER, exitCode: 1, cause: error });
 const serverAt = (client: string, socket: string): TmuxServer => ({
   executable: client,
@@ -781,7 +782,9 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
             ? { outcome: await restoreOnServer(snapshot, restore, { userConfig }), note: null }
             : await restoreWithoutConfig(snapshot, restore),
         { serverEnded },
-      );
+      ).catch((error: unknown) => {
+        throw restoreStopped(error) ? noAnswer(error) : error;
+      });
       const { restored, failed, others, problems } = outcome;
       return { restored, failed, others, problems, note };
     },
