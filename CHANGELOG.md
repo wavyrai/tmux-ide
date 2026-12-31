@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+App and CLI:
+
+- Making a new session or opening a folder no longer makes the daemon stand still for everybody (#1238). That took a moment each time, and while tmux was paused 5 seconds or longer. When tmux doesn't answer, nothing is started, and the answer says so. When tmux falls silent halfway, the answer is that nobody knows whether the session was made. The daemon doesn't make a second one: open the same folder again, or make a session with the same name in the same folder, and you get the one that is there, finished.
+
 ## 2.9.39
 
 Removed:

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { liveSessionIdForNativeIdentity } from "./live-session-identity.ts";
 import {
   chmodSync,
@@ -25,7 +26,13 @@ import {
   FleetLifecycleAuthority,
   FleetLifecycleAuthorityError,
 } from "./fleet-lifecycle-authority.ts";
-import { TmuxNotAnsweringError } from "./session-creation-server.ts";
+import { TmuxError } from "@tmux-ide/tmux-bridge";
+import { TmuxReadStopped } from "./bounded-tmux-read.ts";
+import {
+  TmuxNotAnsweringError,
+  TmuxSessionUnknownError,
+  type SessionTmuxRun,
+} from "./session-creation-server.ts";
 
 const GENERATION = "3f1c9a2e-6d4b-4a1c-8e2f-0a1b2c3d4e5f";
 const OPERATION = "31dbe843-d1e8-42e6-b6d3-d994d9d3f5be";
@@ -46,6 +53,9 @@ function ownRequest(listing: string, target: string): string {
   const row = listing.split("\n").find((line) => `${line.split("\t")[1]}:` === target)!;
   return `TERM=screen\nTMUX_IDE_SESSION_REQUEST=${row.split("\t")[3]}\n`;
 }
+
+const absent = (name: string) =>
+  new TmuxError(`tmux session was not found: ${name}`, "SESSION_NOT_FOUND");
 
 function rig(answer: (args: readonly string[]) => string | null = () => null) {
   const workspaces: Workspace[] = [];
@@ -98,7 +108,7 @@ function rig(answer: (args: readonly string[]) => string | null = () => null) {
       if (args[1] === "display-message") return `${newest}\n`;
       if (args[0] === "has-session") {
         const target = args[2]?.replace(/^=(.*):$/u, "$1");
-        if (!target || !liveSessions.has(target)) throw new Error("session absent");
+        if (!target || !liveSessions.has(target)) throw absent(target ?? "");
       }
       return "";
     },
@@ -229,6 +239,27 @@ describe("FleetLifecycleAuthority", () => {
       const again = await authority.createSession(OPERATION, GENERATION, { ...input, cwd });
       expect(again.outcome).toBe("created");
       expect(made()).toBe(1);
+    });
+
+    // #1238: tmux finished it after we stopped waiting, and somebody asks again.
+    it("finishes the session that another request made for the same name and folder", async () => {
+      const cwd = root();
+      const asked = { ...input, cwd };
+      const { workspaceName: name } = await rig().authority.createSession(
+        OPERATION,
+        GENERATION,
+        asked,
+      );
+      const listing = `900\t$42\t1234567890\t${OPERATION}/${name}\t${name}\n`;
+      const { authority, calls, workspaces } = rig((args) => {
+        if (args[1] === "list-sessions") return listing;
+        return args[1] === "show-environment" ? ownRequest(listing, args[3]!) : null;
+      });
+      const again = await authority.createSession(randomUUID(), GENERATION, asked);
+      expect(again).toMatchObject({ outcome: "adopted", workspaceName: name });
+      expect(workspaces).toMatchObject([{ name, sessionName: name }]);
+      expect(calls).toContainEqual(["set-environment", "-t", "$42:", "TMUX_IDE", "1"]);
+      expect(calls.some(([command]) => command === "new-session")).toBe(false);
     });
 
     it("takes no session that only shows tmux's global value (#1256)", async () => {
@@ -367,6 +398,20 @@ describe("FleetLifecycleAuthority", () => {
     );
     expect(reopened).toMatchObject({ outcome: "created", workspaceName: created.workspaceName });
     expect(calls.filter((args) => args[0] === "new-session")).toHaveLength(beforeRecreate + 1);
+  });
+
+  it("makes no second session when tmux doesn't say whether the first is there", async () => {
+    const input = { displayName: "Review Team", cwd: root() };
+    let slow = false;
+    const { authority, calls } = rig((args) => {
+      if (slow && args[0] === "has-session") throw new TmuxReadStopped();
+      return null;
+    });
+    await authority.createSession(OPERATION, GENERATION, input);
+    slow = true;
+    const again = authority.createSession(randomUUID(), GENERATION, input);
+    await expect(again).rejects.toThrow("tmux does not answer, so nothing was started. ");
+    expect(calls.filter((args) => args[0] === "new-session")).toHaveLength(1);
   });
 
   it("rejects stale generations and relative paths before tmux", async () => {
@@ -604,7 +649,7 @@ describe("FleetLifecycleAuthority", () => {
 
   // #1089: closing the last session ends the server, and a click can fall right in between.
   describe("a server that ends while a session is created", () => {
-    type Run = (args: readonly string[]) => string;
+    type Run = SessionTmuxRun;
     const creation = (servers: Run[], refusal?: Error) => {
       let asked = 0;
       const authority = new FleetLifecycleAuthority({
@@ -622,14 +667,14 @@ describe("FleetLifecycleAuthority", () => {
       });
       return authority.createSession(OPERATION, GENERATION, { displayName: "New", cwd: root() });
     };
-    const ending = (args: readonly string[]) => {
+    const ending = async (args: readonly string[]) => {
       if (args[0] === "new-session") throw new Error("server exited unexpectedly");
       return "";
     };
 
     it("creates it on the next server, with every later command", async () => {
       const commands: string[] = [];
-      const next = (args: readonly string[]) => {
+      const next = async (args: readonly string[]) => {
         commands.push(args[0]!);
         return args[0] === "new-session" ? "901\t$0\t1234567890\n" : "";
       };
@@ -648,17 +693,73 @@ describe("FleetLifecycleAuthority", () => {
 
     it("does not ask the same server twice", async () => {
       let tries = 0;
-      const refusing = (args: readonly string[]) => {
+      const refusing = async (args: readonly string[]) => {
         if (args[0] === "new-session") tries += 1;
         return ending(args);
       };
       await expect(creation([refusing])).rejects.toThrow("server exited unexpectedly");
       expect(tries).toBe(1);
     });
+
+    // #1238: tmux can still make a session after we stopped waiting for it.
+    it("asks nobody for a second session when tmux doesn't answer in time", async () => {
+      const commands: string[] = [];
+      const slow = async ([command]: readonly string[]) => {
+        commands.push(command!);
+        if (command === "new-session") throw new TmuxReadStopped();
+        return "";
+      };
+      const next = vi.fn(async () => "");
+      const refused = creation([slow, next]);
+      await expect(refused).rejects.toBeInstanceOf(TmuxSessionUnknownError);
+      await expect(refused).rejects.toThrow("nobody knows whether the new session was made");
+      expect(commands).toEqual(["-u", "new-session"]);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["set-environment", new TmuxReadStopped()],
+      ["set-environment", new TmuxError("no server running on /x", "TMUX_UNAVAILABLE")],
+    ])("keeps a new session when %s fails with %s", async (command, failure) => {
+      const commands: string[] = [];
+      const freezing = async (args: readonly string[]) => {
+        commands.push(args[0]!);
+        if (args[0] === command) throw failure;
+        return args[0] === "new-session" ? "901\t$0\t1234567890\n" : "";
+      };
+      await expect(creation([freezing])).rejects.toBeInstanceOf(TmuxSessionUnknownError);
+      expect(commands).not.toContain("kill-session");
+    });
+
+    it("takes a refusal for no sessions only when the server is asked again", async () => {
+      const refusing = async ([command]: readonly string[]) => {
+        expect(command).not.toBe("new-session");
+        throw new TmuxError("no server running on /x", "TMUX_UNAVAILABLE");
+      };
+      const frozen = new TmuxNotAnsweringError(new Error("refused."));
+      await expect(creation([refusing], frozen)).rejects.toBe(frozen);
+      // It ended: the next runner may start one.
+      const empty = async ([command, second]: readonly string[]) => {
+        if (second === "list-sessions")
+          throw new TmuxError("no server running on /x", "TMUX_UNAVAILABLE");
+        return command === "new-session" ? "901\t$0\t1234567890\n" : "";
+      };
+      await expect(creation([refusing, empty])).resolves.toMatchObject({ outcome: "created" });
+      // The server goes on: the question is for the same one again, and its answer counts.
+      let refusals = 1;
+      const goesOn = async ([command, second]: readonly string[]) => {
+        if (refusals-- > 0) throw new TmuxError("no server running on /x", "TMUX_UNAVAILABLE");
+        expect(command).not.toBe("new-session");
+        const mark = `${OPERATION}/new-0`;
+        if (second === "list-sessions") return `9\t$1\t1234567890\t${mark}\tnew`;
+        return second === "show-environment" ? `TMUX_IDE_SESSION_REQUEST=${mark}` : "";
+      };
+      await expect(creation([goesOn])).rejects.toMatchObject({ code: "operation_conflict" });
+    });
   });
 
   it("makes an agent's new session on the server for new sessions, or says why not (#1241)", async () => {
-    const provision = (sessionServer: () => Promise<(args: readonly string[]) => string>) =>
+    const provision = (sessionServer: () => Promise<SessionTmuxRun>) =>
       new FleetLifecycleAuthority({
         daemonInstanceId: GENERATION,
         productVersion: "2.8.0",
@@ -677,7 +778,7 @@ describe("FleetLifecycleAuthority", () => {
         target: { kind: "new-session", displayName: "Review", cwd: root() },
       });
     const commands: string[] = [];
-    const run = (args: readonly string[]) => {
+    const run = async (args: readonly string[]) => {
       commands.push(args[0]!);
       return args[0] === "new-session" ? "%9" : "";
     };
@@ -687,6 +788,54 @@ describe("FleetLifecycleAuthority", () => {
     expect(commands.at(-1)).toBe("kill-session");
     const unknown = new TmuxNotAnsweringError(new Error("refused."));
     await expect(provision(() => Promise.reject(unknown))).rejects.toBe(unknown);
+  });
+
+  it("keeps an agent's new session that the catalog found while it was made (#1238)", async () => {
+    const found: Workspace[] = [];
+    const panes: FleetSessionFacts["panes"][number][] = [];
+    const authority = new FleetLifecycleAuthority({
+      daemonInstanceId: GENERATION,
+      productVersion: "2.8.0",
+      startedAt: "2026-08-13T00:00:00.000Z",
+      registry: {
+        list: () => found,
+        add: () => {
+          throw new Error("already exists");
+        },
+        renameSession: () => found[0]!,
+        persist: () => found[0]!,
+      },
+      readFleet: () =>
+        found.map(({ sessionName }) => ({
+          ...{ name: sessionName, appCreated: true, cwd: "/", panes },
+        })),
+      runTmux: () => "",
+      sessionServer: async () => async (args) => {
+        if (args[0] === "new-session") {
+          const name = args[args.indexOf("-s") + 1]!;
+          found.push({
+            name,
+            sessionName: name,
+            projectDir: "/",
+            ideConfigPath: null,
+            addedAt: "",
+          });
+          return "%9";
+        }
+        if (args.at(-2) === "@tmux_ide_pane_id")
+          panes.push({ runtimePaneId: "%9", semanticPaneId: args.at(-1)! } as (typeof panes)[0]);
+        expect(args[0]).not.toBe("kill-session");
+        return "";
+      },
+    });
+    const made = await authority.provisionAgent(OPERATION, GENERATION, {
+      expectedCatalogRevision: fleetCatalogRevisionForFacts([]),
+      command: "claude",
+      harness: "claude",
+      displayTitle: "Claude",
+      target: { kind: "new-session", displayName: "Review", cwd: root() },
+    });
+    expect(made).toMatchObject({ outcome: "created", workspaceName: found[0]!.name });
   });
 
   it("rolls back a fresh session without persisting registry intent when decoration fails", async () => {

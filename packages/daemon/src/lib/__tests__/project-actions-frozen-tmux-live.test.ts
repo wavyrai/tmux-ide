@@ -43,11 +43,14 @@ describe
     const calls = join(root, "calls.log");
     /**
      * While one of these files is there, tmux freezes before a `kill-session`,
-     * after a `new-session`, before a text is typed, or before Enter.
+     * after a `new-session`, before one, before a new session gets its last
+     * mark, before a text is typed, or before Enter.
      */
     const freezeAt = {
       end: join(root, "freeze-end"),
       start: join(root, "freeze-start"),
+      ask: join(root, "freeze-ask"),
+      mark: join(root, "freeze-mark"),
       text: join(root, "freeze-text"),
       enter: join(root, "freeze-enter"),
     };
@@ -72,13 +75,18 @@ describe
       readFileSync(calls, "utf8")
         .split("\n")
         .filter((line) => line.includes(` ${command} `)).length;
-    const post = async (path: string, body: object = {}) => {
+    /** The same quoted, in a command that checks its server first. The updater has its own one. */
+    const asked = (command: string) =>
+      readFileSync(calls, "utf8")
+        .split("\n")
+        .filter((line) => line.includes(command) && !line.includes("_tmux-ide")).length;
+    const post = async (path: string, body: object = {}, operation: string = randomUUID()) => {
       const answer = await fetch(`${handle!.apiBaseUrl}${path}`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${ownerToken}`,
           "Content-Type": "application/json",
-          "X-Tmux-Ide-Operation-Id": randomUUID(),
+          "X-Tmux-Ide-Operation-Id": operation,
           "X-Tmux-Ide-Expected-Daemon-Instance-Id": handle!.instanceId,
           "X-Tmux-Ide-Host-Client-Id": "embedded:frozen-project",
         },
@@ -144,7 +152,9 @@ case " $* " in
 *" kill-session "*) [ -f '${freezeAt.end}' ] && kill -STOP $(cat '${root}/pid') ;;
 *" send-keys "*" Enter "*) [ -f '${freezeAt.enter}' ] && kill -STOP $(cat '${root}/pid') ;;
 *" send-keys "*) [ -f '${freezeAt.text}' ] && kill -STOP $(cat '${root}/pid') ;;
-*" new-session "*)
+*if-shell*set-option*@tmux_ide_workspace_name*|*if-shell*set-option*@tmux_ide_adopted*) [ -f '${freezeAt.mark}' ] && kill -STOP $(cat '${root}/pid') ;;
+*if-shell*new-session*|*" new-session "*)
+  [ -f '${freezeAt.ask}' ] && kill -STOP $(cat '${root}/pid')
   if [ -f '${freezeAt.start}' ]; then
     '${executable}' "$@"; result=$?
     kill -STOP $(cat '${root}/pid')
@@ -241,6 +251,84 @@ exec '${executable}' "$@"
         await pause(500);
         expect(sessions()).toEqual(before);
         expect([called("new-session"), called("kill-session")]).toEqual(done);
+      });
+    });
+
+    describe("a new session", () => {
+      let count = 0;
+      /** A folder and a name that no other test uses. */
+      const wanted = (action: string): [path: string, body: object] => {
+        const folder = join(root, `new-${(count += 1)}`);
+        mkdirSync(folder);
+        const body =
+          action === "workspace.open"
+            ? { projectDir: folder }
+            : { displayName: `New ${count}`, cwd: folder };
+        return [`/api/v2/action/${action}`, body];
+      };
+      // The daemon's own updater can start beside it.
+      const added = (before: string[]) =>
+        sessions().filter((line) => !before.includes(line) && !line.startsWith("_tmux-ide"));
+      const unavailable = (message: RegExp) => ({
+        ok: false,
+        error: { code: "workspace_unavailable", message: expect.stringMatching(message) },
+      });
+
+      describe.each(["workspace.open", "workspace.session.create"])("%s", (action) => {
+        it.each([
+          ["room", async () => {}],
+          ["no room", fillQueue],
+        ])("starts nothing when the queue has %s, and says so", async (_, fill) => {
+          const [path, body] = wanted(action);
+          const before = sessions();
+          const made = asked("new-session");
+          freeze();
+          await fill();
+          const answer = await besideOthers(post(path, body));
+          goOn();
+          expect(answer.body).toMatchObject(
+            unavailable(/^tmux does not answer, so nothing was started/u),
+          );
+          await pause(500);
+          expect(sessions()).toEqual(before);
+          expect(asked("new-session")).toBe(made);
+          expect((await post(path, body)).body).toMatchObject({ result: { outcome: "created" } });
+          expect(added(before)).toHaveLength(1);
+        });
+
+        it.each([
+          ["is asked for it", freezeAt.ask, true, "replayed"],
+          ["is asked for it", freezeAt.ask, false, "adopted"],
+          ["made it", freezeAt.start, false, "adopted"],
+          ["has nearly finished it", freezeAt.mark, false, "adopted"],
+        ])("makes one when tmux freezes once it %s (%#)", async (_, file, same, outcome) => {
+          const [path, body] = wanted(action);
+          const before = sessions();
+          const made = asked("new-session");
+          const operation = randomUUID();
+          writeFileSync(file, "");
+          thawLater();
+          const answer = await besideOthers(post(path, body, operation));
+          expect(answer.body).toMatchObject(
+            unavailable(/^tmux stopped answering, so nobody knows whether the new session/u),
+          );
+          rmSync(file);
+          goOn();
+          const [left] = await vi.waitFor(() => {
+            expect(added(before)).toHaveLength(1);
+            return added(before);
+          });
+          // The same request again, or the next click.
+          const result = { outcome: action === "workspace.open" ? "reopened" : outcome };
+          const again = await post(path, body, same ? operation : undefined);
+          expect(again.body).toMatchObject({ ok: true, result });
+          expect(added(before)).toEqual([left]);
+          expect(asked("new-session")).toBe(made + 1);
+          const [name] = left!.split(" ");
+          const mark =
+            action === "workspace.open" ? "@tmux_ide_workspace_name" : "@tmux_ide_adopted";
+          expect(tmux("show-options", "-v", "-t", `=${name}:`, mark)).not.toBe("");
+        });
       });
     });
 

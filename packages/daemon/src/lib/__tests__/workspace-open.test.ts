@@ -10,6 +10,7 @@ import {
   WorkspaceOpenError,
   type WorkspaceOpenIo,
 } from "../workspace-open.ts";
+import { TmuxReadStopped } from "../bounded-tmux-read.ts";
 import { TmuxNotAnsweringError } from "../session-creation-server.ts";
 
 const DAEMON = "20000000-0000-4000-8000-000000000002";
@@ -66,6 +67,17 @@ class MemoryRegistry {
     return workspace;
   }
 
+  readonly volatile = new Set<string>();
+
+  isVolatile(name: string): boolean {
+    return this.volatile.has(name);
+  }
+
+  remove(name: string): void {
+    this.volatile.delete(name);
+    this.workspaces.splice(this.workspaces.indexOf(this.get(name)!), 1);
+  }
+
   renameSession(name: string, sessionName: string): Workspace {
     const workspace = this.get(name)!;
     workspace.sessionName = sessionName;
@@ -78,6 +90,7 @@ interface FakeSession {
   id: string;
   paneId: string;
   windowId: string;
+  environment?: string;
   options: Map<string, string>;
   paneOptions: Map<string, string>;
   windowOptions: Map<string, string>;
@@ -94,6 +107,8 @@ interface FakeSession {
 
 class FakeTmux {
   readonly calls: string[][] = [];
+  /** The answer of this call (counted from here on) never comes, whether tmux does it or not. */
+  silent: { after: number; done: boolean } | null = null;
   session: FakeSession | null = null;
   creations = 0;
   failOption: string | null = null;
@@ -123,7 +138,18 @@ class FakeTmux {
     };
   }
 
-  run = (input: readonly string[]): string => {
+  run = async (input: readonly string[]): Promise<string> => {
+    if (this.silent && this.silent.after-- === 0) {
+      const { done } = this.silent;
+      if (done) await this.answer(input);
+      else this.calls.push([...input]);
+      this.silent = { after: 0, done: false };
+      throw new TmuxReadStopped();
+    }
+    return this.answer(input);
+  };
+
+  private async answer(input: readonly string[]): Promise<string> {
     const args = [...input];
     this.calls.push(args);
     switch (args[0]) {
@@ -148,6 +174,7 @@ class FakeTmux {
           id: `$${this.creations}`,
           paneId: `%${this.creations}`,
           windowId: `@${this.creations}`,
+          environment: args[args.indexOf("-e") + 1]!,
           options: new Map(),
           paneOptions: new Map(),
           windowOptions: new Map(),
@@ -157,6 +184,8 @@ class FakeTmux {
         };
         return `${this.session.id}\t${this.session.paneId}\t${this.session.windowId}`;
       }
+      case "show-environment":
+        return `TERM=screen\n${this.session?.environment ?? ""}\n`;
       case "set-environment":
         if (!this.session) throw new Error("missing target");
         return "";
@@ -187,6 +216,17 @@ class FakeTmux {
           }
           return lines.join("\n");
         }
+        if (args.at(-1) === "#{session_id}\t#{pane_id}\t#{window_id}")
+          return [
+            ...this.session.extraPanes.map((pane) => [
+              this.session!.id,
+              pane.paneId,
+              pane.windowId,
+            ]),
+            [this.session.id, this.session.paneId, this.session.windowId],
+          ]
+            .map((row) => row.join("\t"))
+            .join("\n");
         const windowCount = 1 + new Set(this.session.extraPanes.map((pane) => pane.windowId)).size;
         const row = (
           paneId: string,
@@ -259,7 +299,7 @@ class FakeTmux {
       default:
         throw new Error(`unexpected tmux command: ${String(args[0])}`);
     }
-  };
+  }
 }
 
 function rig(
@@ -280,7 +320,7 @@ function rig(
     canonicalRegisteredProjectDir: (path) => path,
     runTmux: tmux.run,
     isMissingTmuxTarget: (error) => (error as Error).message.includes("missing"),
-    isTmuxUnavailable: () => false,
+    isTmuxUnavailable: (error) => (error as Error).message.startsWith("no server running"),
   };
   const authority = new WorkspaceOpenAuthority({
     daemonInstanceId: DAEMON,
@@ -329,6 +369,8 @@ describe("WorkspaceOpenAuthority", () => {
       "-P",
       "-F",
       "#{session_id}\t#{pane_id}\t#{window_id}",
+      "-e",
+      `TMUX_IDE_WORKSPACE_OPEN=${identity.projectKey}`,
       "-s",
       identity.sessionName,
       "-c",
@@ -337,20 +379,8 @@ describe("WorkspaceOpenAuthority", () => {
       "Terminal",
       "exec env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' \"${SHELL:-/bin/sh}\" -l",
     ]);
-    expect(tmux.calls).toContainEqual([
-      "set-environment",
-      "-r",
-      "-t",
-      `=${identity.sessionName}:`,
-      "NO_COLOR",
-    ]);
-    expect(tmux.calls).toContainEqual([
-      "set-environment",
-      "-t",
-      `=${identity.sessionName}:`,
-      "COLORTERM",
-      "truecolor",
-    ]);
+    expect(tmux.calls).toContainEqual(["set-environment", "-r", "-t", "$1:", "NO_COLOR"]);
+    expect(tmux.calls).toContainEqual(["set-environment", "-t", "$1:", "COLORTERM", "truecolor"]);
     expect(tmux.session?.options.get("@tmux_ide_workspace_open_operation")).toBe(OPERATION);
     expect(tmux.session?.paneOptions.get("@tmux_ide_pane_id")).toBe(identity.initialPaneId);
     expect(tmux.session?.windowOptions.get("@tmux_ide_window_id")).toBe(identity.initialWindowId);
@@ -842,6 +872,139 @@ describe("the tmux server of an open (#1149)", () => {
     await expect(opening).rejects.toMatchObject({ context: { reason: "authority_disposed" } });
     await disposed;
     expect(tmux.calls).toEqual([]);
+  });
+});
+
+// #1238
+describe("a tmux that stops answering while a folder is opened", () => {
+  const said = (error: unknown) => (error as WorkspaceOpenError).context.reason;
+
+  it.each([true, false])(
+    "leaves one whole session, whichever answer didn't come (done: %s)",
+    async (done) => {
+      const whole = rig();
+      await whole.authority.open(request());
+      const total = whole.tmux.calls.length;
+      expect(total).toBeGreaterThan(12);
+      for (let after = 0; after < total; after += 1) {
+        const { authority, registry, tmux, identity } = rig();
+        tmux.silent = { after, done };
+        const at = `${after}: ${whole.tmux.calls[after]![0]}`;
+        const refused = await authority.open(request()).catch((error: unknown) => error);
+        expect(errorCode(refused), at).toBe("workspace_unavailable");
+        expect(said(refused), at).toBe("tmux_not_answering");
+        expect((refused as Error).message, at).toContain(
+          after === 0 ? "nothing was started" : "nobody knows whether the new session was made",
+        );
+        expect(registry.workspaces, at).toEqual([]);
+        // The catalog finds it before somebody opens the folder again.
+        if (tmux.session) {
+          const { sessionName } = identity;
+          registry.add({ name: sessionName, sessionName, projectDir: CANONICAL_ROOT });
+          registry.volatile.add(sessionName);
+        }
+        tmux.silent = null;
+        const made = tmux.session !== null;
+        // The same operation, or the next click.
+        const operationId = after % 2 ? OPERATION : crypto.randomUUID();
+        const result = await authority.open(request({ operationId }));
+        expect(result.outcome, at).toBe(made ? "reopened" : "created");
+        expect(tmux.creations, at).toBe(1);
+        expect(tmux.calls.some(([command]) => command === "kill-session")).toBe(false);
+        expect(tmux.session, at).toMatchObject({
+          paneOptions: whole.tmux.session!.paneOptions,
+          windowOptions: whole.tmux.session!.windowOptions,
+          title: "Terminal",
+        });
+        expect(registry.workspaces, at).toMatchObject([
+          { name: identity.workspaceName, configKind: "none" },
+        ]);
+        expect(registry.volatile.size, at).toBe(0);
+      }
+    },
+  );
+
+  it("finishes only a session that it made itself", async () => {
+    const { authority, tmux, identity } = rig();
+    tmux.install(identity);
+    tmux.session!.options.clear();
+    await expect(authority.open(request())).rejects.toMatchObject({ code: "session_conflict" });
+    expect(tmux.calls.some(([command]) => command === "set-option")).toBe(false);
+  });
+
+  it("gives the marks to the first pane when there are more by now", async () => {
+    const { authority, tmux, identity } = rig({ stampPanes: async () => undefined });
+    tmux.silent = { after: 1, done: true };
+    await expect(authority.open(request())).rejects.toThrow("nobody knows");
+    tmux.silent = null;
+    tmux.session!.extraPanes = [
+      {
+        paneId: "%12",
+        windowId: "@12",
+        title: "later",
+        paneOptions: new Map(),
+        windowOptions: new Map(),
+      },
+    ];
+    await authority.open(request());
+    const mark = ["@tmux_ide_pane_id", identity.initialPaneId];
+    expect(tmux.calls).toContainEqual(["set-option", "-p", "-t", "%1", ...mark]);
+  });
+
+  it("doesn't take a refusal for no sessions, or a renamed session for an ended one", async () => {
+    const tmux = new FakeTmux();
+    const frozen = new TmuxNotAnsweringError(new Error("refused."));
+    let refuses = false;
+    const run: WorkspaceOpenIo["runTmux"] = async (args) => {
+      if (refuses) throw new Error("no server running on /x");
+      return tmux.run(args);
+    };
+    let asked = 0;
+    const server = async () => {
+      if (refuses && asked++ > 0) throw frozen;
+      return run;
+    };
+    const { authority, registry } = rig({ tmux, server });
+    await authority.open(request());
+    tmux.session!.name = registry.workspaces[0]!.sessionName = "later";
+    refuses = true;
+    await expect(
+      authority.open(request({ operationId: crypto.randomUUID() })),
+    ).rejects.toMatchObject({ code: "workspace_unavailable", message: frozen.message });
+    expect(registry.workspaces).toMatchObject([{ sessionName: "later" }]);
+    expect(tmux.creations).toBe(1);
+  });
+
+  it("doesn't say that a finished open changed when tmux is only slow", async () => {
+    const { authority, tmux } = rig();
+    await authority.open(request());
+    for (const after of [0, 1, 2]) {
+      tmux.silent = { after, done: true };
+      await expect(authority.open(request())).rejects.toMatchObject({
+        code: "workspace_unavailable",
+        context: { reason: "tmux_not_answering" },
+      });
+      tmux.silent = null;
+      expect(await authority.open(request())).toMatchObject({ outcome: "replayed" });
+    }
+  });
+
+  it("registers a session that the catalog found while it was made", async () => {
+    const { registry, tmux, identity } = rig();
+    const answer = tmux.run;
+    tmux.run = async (args) => {
+      const output = await answer(args);
+      if (args[0] === "new-session") {
+        const { sessionName } = identity;
+        registry.add({ name: sessionName, sessionName, projectDir: CANONICAL_ROOT });
+        registry.volatile.add(sessionName);
+      }
+      return output;
+    };
+    const { authority } = rig({ registry, tmux });
+    expect(await authority.open(request())).toMatchObject({ outcome: "created" });
+    expect(registry.workspaces).toMatchObject([{ configKind: "none" }]);
+    expect(registry.volatile.size).toBe(0);
   });
 });
 

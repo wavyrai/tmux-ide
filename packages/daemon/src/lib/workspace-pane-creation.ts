@@ -350,12 +350,17 @@ export function createPinnedWorkspaceTmuxRunner(
 /** Execute read-only observer work without blocking the daemon event loop. */
 export function createPinnedWorkspaceTmuxAsyncRunner(
   authority: WorkspacePaneTmuxAuthority,
-  options: Readonly<{ timeoutMs?: number }> = {},
+  options: Readonly<{
+    timeoutMs?: number;
+    /** As for {@link createPinnedWorkspaceTmuxRunner}. */
+    mayStartServer?: boolean;
+  }> = {},
 ): (
   args: readonly string[],
   signal?: AbortSignal,
   runOptions?: WorkspaceTmuxAsyncRunOptions,
 ) => Promise<string> {
+  let mayStartServer = options.mayStartServer === true;
   const timeoutMs = options.timeoutMs ?? 5_000;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000)
     throw new TypeError("Pinned async tmux timeout is invalid.");
@@ -373,8 +378,10 @@ export function createPinnedWorkspaceTmuxAsyncRunner(
     if (!Number.isSafeInteger(maxBuffer) || maxBuffer < 1 || maxBuffer > TMUX_OUTPUT_BYTES + 2050)
       throw new TypeError("Pinned async tmux output bound is invalid.");
     const outputBytes = runOptions?.inventory === true ? TMUX_INVENTORY_OUTPUT_BYTES : maxBuffer;
+    const starts = mayStartServer && args[0] === "new-session";
+    if (starts) mayStartServer = false;
     const execute = (selector: string[]) =>
-      boundedTmuxRead(executablePath, [...selector, "-N", "-u", ...args], {
+      boundedTmuxRead(executablePath, [...selector, ...(starts ? [] : ["-N"]), "-u", ...args], {
         env: environment,
         maxBuffer: outputBytes,
         timeoutMs,

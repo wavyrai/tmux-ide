@@ -604,7 +604,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
   const sessionCreator = createNativeTmuxSessionCreator({
     generation,
     registry: workspaceRegistry,
-    run: generationRun,
+    run: generationRunAsync,
     assertOpen,
   });
   const sessionOpener = createNativeTmuxSessionOpener({
