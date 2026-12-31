@@ -58,6 +58,17 @@ describe("typing into a pane of the daemon's server (#1238)", () => {
     expect(r.typed.slice(5)).toEqual(["%1 Enter", "%1 c d", "%1 Enter"]);
   });
 
+  it("forgets a pane once nothing waits for it", async () => {
+    const r = rig("zsh");
+    const forget = vi.spyOn(Map.prototype, "delete");
+    try {
+      await Promise.all([r.send("a"), r.send("b")]);
+      await vi.waitFor(() => expect(forget.mock.calls).toEqual([["%1"]]));
+    } finally {
+      forget.mockRestore();
+    }
+  });
+
   it("lets another pane go on meanwhile", async () => {
     const r = rig();
     const first = r.send(LONG);
@@ -87,11 +98,12 @@ describe("typing into a pane of the daemon's server (#1238)", () => {
     expect(r.typed).toEqual(["%1 a", "%1 Enter"]);
   });
 
-  it("types nothing for a caller who left, but ends what it began", async () => {
+  it("types nothing for a caller who gave up, but ends what it began", async () => {
     const r = rig();
     const [one, two] = [new AbortController(), new AbortController()];
-    const first = r.send("a", { signal: one.signal });
-    const second = r.send("b", { signal: two.signal });
+    const since = performance.now() - 1_100;
+    const first = r.send("a", { caller: { signal: one.signal, since } });
+    const second = r.send("b", { caller: { signal: two.signal, since } });
     await vi.waitFor(() => expect(r.pauses).toHaveLength(1));
     one.abort();
     two.abort();
@@ -99,6 +111,23 @@ describe("typing into a pane of the daemon's server (#1238)", () => {
     expect(await first).toMatchObject({ result: "sent" });
     expect(await second).toEqual({ result: "caller-left" });
     expect(r.typed).toEqual(["%1 a", "%1 Enter"]);
+  });
+
+  it("types for a caller who left at once, without waiting for the answer", async () => {
+    const r = rig("zsh");
+    const caller = { signal: AbortSignal.abort(), since: performance.now() };
+    expect(await r.send("a", { caller })).toMatchObject({ result: "sent" });
+    expect(r.typed).toEqual(["%1 a", "%1 Enter"]);
+  });
+
+  it("gives a text the time that it can need, and passes one like -l as text", async () => {
+    const r = rig("zsh");
+    await r.send("-l");
+    const typing = r.ask.mock.calls.filter(([args]) => args.includes("send-keys"));
+    expect(typing).toEqual([
+      [["-u", "send-keys", "-t", "%1", "-l", "--", "-l"], 10_000],
+      [["-u", "send-keys", "-t", "%1", "Enter"], 10_000],
+    ]);
   });
 
   it("says what is known after a failure, and types nothing again", async () => {

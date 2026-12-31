@@ -108,7 +108,12 @@ describe("project routes that type into a pane", () => {
   ];
   /** The routes, with a tmux that answers to `send-keys` what `next` gives. */
   function rig() {
-    const state = { noInput: "", panes: null as TmuxAnswer | null, next: [] as TmuxAnswer[] };
+    const state = {
+      noInput: "",
+      panes: null as TmuxAnswer | null,
+      next: [] as TmuxAnswer[],
+      wait: 0,
+    };
     const sent: string[] = [];
     const paneInput = createDaemonPaneInput({
       ask: async (args) => {
@@ -120,7 +125,10 @@ describe("project routes that type into a pane", () => {
     });
     const app = createApp({
       paneInput,
-      readSessions: async () => [{ name: "alpha", dir, panes: [] }],
+      readSessions: async () => {
+        await new Promise((resolve) => setTimeout(resolve, state.wait));
+        return [{ name: "alpha", dir, panes: [] }];
+      },
     });
     const post = async (path: string, body: object, signal?: AbortSignal) => {
       const headers = { "content-type": "application/json" };
@@ -193,8 +201,12 @@ describe("project routes that type into a pane", () => {
     expect(sent).toEqual([]);
   });
 
-  it.each(typing)("%s types nothing for a caller who left", async (path, body) => {
-    const { sent, post } = rig();
+  it.each(typing)("%s types for a caller who left, unless it waited long", async (path, body) => {
+    const { state, sent, post } = rig();
+    expect((await post(path, body, AbortSignal.abort())).status).toBe(200);
+    expect(sent.splice(0)).toEqual(["x", "Enter"]);
+    // Also when it waited for something else than its turn.
+    state.wait = 1_100;
     expect((await post(path, body, AbortSignal.abort())).status).toBe(408);
     expect(sent).toEqual([]);
   });

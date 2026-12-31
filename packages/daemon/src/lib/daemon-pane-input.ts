@@ -15,6 +15,8 @@ import {
 import { askTmuxHereAsync } from "./tmux-here.ts";
 
 const TYPE_LIMIT_MS = 10_000;
+/** A caller who left within this time sent a text without waiting for the answer. */
+const GAVE_UP_AFTER_MS = 1_000;
 
 export interface PaneInput {
   readonly session: SessionName;
@@ -23,8 +25,11 @@ export interface PaneInput {
   readonly enter: boolean;
   /** For an agent: on one line, and with the time that it needs before Enter. */
   readonly message?: boolean;
-  /** Ended when the caller left. Then nothing is typed, unless that has begun. */
-  readonly signal?: AbortSignal;
+  /**
+   * Who asked for it, and since when (`performance.now()`). When they left and
+   * the text waited long, they gave up and may send it again, so it isn't typed.
+   */
+  readonly caller?: { readonly signal: AbortSignal; readonly since: number };
 }
 
 export type PaneInputResult =
@@ -71,7 +76,7 @@ export function createDaemonPaneInput(
   };
 
   const send = async (input: PaneInput): Promise<PaneInputResult> => {
-    const { session, paneId, enter, message = false, signal } = input;
+    const { session, paneId, enter, message = false, caller } = input;
     // It can have waited for its turn, so what the caller saw of the pane is old.
     const { lines, panes } = await look(session);
     const pane = panes.find(({ id }) => id === paneId);
@@ -79,7 +84,8 @@ export function createDaemonPaneInput(
     const row = lines.split("\n").find((line) => line.startsWith(`${paneId}\t`));
     const noInput = noInputMessage(row?.split("\t").at(-1));
     if (noInput) return { result: "no-input", message: noInput };
-    if (signal?.aborted) return { result: "caller-left" };
+    if (caller?.signal.aborted && performance.now() - caller.since > GAVE_UP_AFTER_MS)
+      return { result: "caller-left" };
 
     const busyStatus = paneBusyStatus(pane);
     const oneLine = message && busyStatus === "agent";

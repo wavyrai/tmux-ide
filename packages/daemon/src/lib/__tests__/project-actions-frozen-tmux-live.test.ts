@@ -337,6 +337,27 @@ exec '${executable}' "$@"
         await vi.waitFor(() => expect(read()).toMatch(/^(once)?\n+next\n$/u));
       });
 
+      it("types for clients that send a message and leave at once", async () => {
+        record("other");
+        const { hostname, port } = new URL(handle!.apiBaseUrl);
+        for (const [message, leave] of [
+          ["closed", (client: Socket) => client.destroySoon()],
+          ["half", (client: Socket) => client.end()],
+        ] as const) {
+          const body = JSON.stringify({ target: pane, message });
+          const client = createConnection({ host: hostname, port: Number(port) });
+          client.on("error", () => undefined).resume();
+          client.write(
+            `POST /api/project/work/send HTTP/1.1\r\nHost: ${hostname}:${port}\r\n` +
+              `Authorization: Bearer ${ownerToken}\r\nContent-Type: application/json\r\n` +
+              `Content-Length: ${body.length}\r\n\r\n${body}`,
+            () => leave(client),
+          );
+          await vi.waitFor(() => expect(read()).toContain(`${message}\n`), { timeout: 5_000 });
+        }
+        expect(read()).toBe("closed\nhalf\n");
+      });
+
       it("keeps two long messages to an agent whole and in order, and answers others", async () => {
         record("claude");
         const [one, two] = ["1", "2"].map((digit) => digit.repeat(250));

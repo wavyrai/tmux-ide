@@ -108011,14 +108011,15 @@ function createDaemonPaneInput(options = {}) {
     return paneInputError(paneId, key2, now.answer === "unknown" ? now.error : gone);
   };
   const send2 = async (input) => {
-    const { session, paneId, enter, message: message2 = false, signal } = input;
+    const { session, paneId, enter, message: message2 = false, caller } = input;
     const { lines: lines2, panes } = await look(session);
     const pane = panes.find(({ id: id2 }) => id2 === paneId);
     if (!pane) return { result: "no-pane" };
     const row = lines2.split("\n").find((line) => line.startsWith(`${paneId}	`));
     const noInput = noInputMessage(row?.split("	").at(-1));
     if (noInput) return { result: "no-input", message: noInput };
-    if (signal?.aborted) return { result: "caller-left" };
+    if (caller?.signal.aborted && performance.now() - caller.since > GAVE_UP_AFTER_MS)
+      return { result: "caller-left" };
     const busyStatus = paneBusyStatus(pane);
     const oneLine = message2 && busyStatus === "agent";
     const text2 = oneLine ? input.text.replace(/\n+/g, " ").trim() : input.text;
@@ -108046,7 +108047,7 @@ function createDaemonPaneInput(options = {}) {
     }
   };
 }
-var TYPE_LIMIT_MS;
+var TYPE_LIMIT_MS, GAVE_UP_AFTER_MS;
 var init_daemon_pane_input = __esm({
   "packages/daemon/src/lib/daemon-pane-input.ts"() {
     "use strict";
@@ -108056,6 +108057,7 @@ var init_daemon_pane_input = __esm({
     init_session_panes();
     init_tmux_here();
     TYPE_LIMIT_MS = 1e4;
+    GAVE_UP_AFTER_MS = 1e3;
   }
 });
 
@@ -115109,8 +115111,10 @@ function createApp(options = {}) {
     if (error instanceof TmuxError) return error;
     throw error;
   });
-  const typeInto = async (c, input) => {
-    const sent = await ifKnown(paneInput.send({ ...input, signal: c.req.raw.signal }));
+  const typeInto = async (c, since, input) => {
+    const sent = await ifKnown(
+      paneInput.send({ ...input, caller: { signal: c.req.raw.signal, since } })
+    );
     if (sent instanceof TmuxError) return tmuxGaveNoAnswer2(c, sent);
     switch (sent.result) {
       case "sent":
@@ -115130,6 +115134,7 @@ function createApp(options = {}) {
     }
   };
   app.post("/api/project/:name/inject", async (c) => {
+    const since = performance.now();
     const name = c.req.param("name");
     const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
@@ -115160,11 +115165,17 @@ function createApp(options = {}) {
     if (!pane) {
       return c.json({ error: "Pane not found" }, 404);
     }
-    const sent = await typeInto(c, { session: name, paneId: pane.id, text: text2, enter: !!sendEnter });
+    const sent = await typeInto(c, since, {
+      session: name,
+      paneId: pane.id,
+      text: text2,
+      enter: !!sendEnter
+    });
     if (sent instanceof Response) return sent;
     return c.json({ ok: true });
   });
   app.post("/api/project/:name/send", zValidator("json", sendCommandSchema), async (c) => {
+    const since = performance.now();
     const name = c.req.param("name");
     const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
@@ -115181,7 +115192,7 @@ function createApp(options = {}) {
       }));
       return c.json({ error: "Pane not found", target: target2, available }, 404);
     }
-    const sent = await typeInto(c, {
+    const sent = await typeInto(c, since, {
       session: name,
       paneId: pane.id,
       text: message2,

@@ -1517,8 +1517,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       throw error;
     });
   /** Types into a pane once, or gives the answer that says what did and didn't arrive. */
-  const typeInto = async (c: Context, input: Omit<PaneInput, "signal">) => {
-    const sent = await ifKnown(paneInput.send({ ...input, signal: c.req.raw.signal }));
+  const typeInto = async (c: Context, since: number, input: Omit<PaneInput, "caller">) => {
+    const sent = await ifKnown(
+      paneInput.send({ ...input, caller: { signal: c.req.raw.signal, since } }),
+    );
     if (sent instanceof TmuxError) return tmuxGaveNoAnswer(c, sent);
     switch (sent.result) {
       case "sent":
@@ -1539,6 +1541,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   };
 
   app.post("/api/project/:name/inject", async (c) => {
+    const since = performance.now();
     const name = c.req.param("name");
     const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
@@ -1577,7 +1580,12 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "Pane not found" }, 404);
     }
 
-    const sent = await typeInto(c, { session: name, paneId: pane.id, text, enter: !!sendEnter });
+    const sent = await typeInto(c, since, {
+      session: name,
+      paneId: pane.id,
+      text,
+      enter: !!sendEnter,
+    });
     if (sent instanceof Response) return sent;
 
     return c.json({ ok: true });
@@ -1585,6 +1593,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   // Send message to a pane by name/title/role/ID
   app.post("/api/project/:name/send", zValidator("json", sendCommandSchema), async (c) => {
+    const since = performance.now();
     const name = c.req.param("name");
     const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
@@ -1604,7 +1613,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "Pane not found", target, available }, 404);
     }
 
-    const sent = await typeInto(c, {
+    const sent = await typeInto(c, since, {
       session: name,
       paneId: pane.id,
       text: message,
