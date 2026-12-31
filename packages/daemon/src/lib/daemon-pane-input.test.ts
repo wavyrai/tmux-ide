@@ -139,8 +139,19 @@ describe("typing into a pane of the daemon's server (#1238)", () => {
     const error = new TmuxError("no answer", "TMUX_TIMEOUT");
     r.ask.mockResolvedValue({ answer: "unknown", error });
     await expect(r.input.panes("work")).rejects.toBe(error);
-    await expect(r.send("a")).rejects.toBe(error);
+    const [first, second] = [r.send("a"), r.send("b", { message: false })];
+    await expect(first).rejects.toBe(error);
+    await expect(second).rejects.toBe(error);
     expect(r.typed).toEqual([]);
+  });
+
+  it("goes on with the next one when the one before it couldn't look", async () => {
+    const r = rig("zsh");
+    r.ask.mockResolvedValueOnce({ answer: "unknown", error: new TmuxError("no", "TMUX_TIMEOUT") });
+    const [first, second] = [r.send("a"), r.send("b")];
+    await expect(first).rejects.toThrow("no");
+    expect(await second).toMatchObject({ result: "sent" });
+    expect(r.typed).toEqual(["%1 b", "%1 Enter"]);
   });
 
   it("types a text as it is, also into an agent", async () => {

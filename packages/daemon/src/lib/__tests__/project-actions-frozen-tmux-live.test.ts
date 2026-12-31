@@ -94,8 +94,9 @@ describe
       while (busy) {
         const from = performance.now();
         expect((await fetch(`${handle!.apiBaseUrl}/healthz`)).status).toBe(200);
-        waited.push(performance.now() - from);
         await pause(20);
+        // The pause counts too: the daemon is in this process, so it holds that up as well.
+        waited.push(performance.now() - from);
       }
       expect(waited.length).toBeGreaterThan(0);
       // A call that blocks the daemon takes 5 s here, or as long as tmux is frozen.
