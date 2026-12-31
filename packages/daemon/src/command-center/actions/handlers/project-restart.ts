@@ -5,7 +5,7 @@
  * is meaningful whether or not a session was previously running.
  */
 
-import { runProjectCommand } from "../../../lib/project-start.ts";
+import { beforeProjectStart, runProjectCommand } from "../../../lib/project-start.ts";
 import { ActionError } from "../errors.ts";
 import { type ActionInput, type ActionResult } from "../contract.ts";
 import { resolveProject, type ProjectResolverDeps } from "./_resolve-project.ts";
@@ -18,7 +18,7 @@ export async function projectRestartHandler(
   input: ActionInput<"project.restart">,
   deps: ProjectRestartDeps = {},
 ): Promise<ActionResult<"project.restart">> {
-  const project = resolveProject(input.name, deps);
+  const project = await beforeProjectStart(resolveProject(input.name, deps));
   const restart = deps.restart ?? ((dir) => runProjectCommand(dir, "restart"));
 
   try {

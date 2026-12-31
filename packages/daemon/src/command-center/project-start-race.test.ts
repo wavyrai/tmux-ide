@@ -6,12 +6,18 @@ import {
   WorkspaceRegistry,
   _setDefaultWorkspaceRegistryForTests,
 } from "../lib/workspace-registry.ts";
+import type { RegisteredProject } from "../schemas/registry.ts";
+import { projectLaunchHandler } from "./actions/handlers/project-launch.ts";
+import { projectOpenTerminalHandler } from "./actions/handlers/project-open-terminal.ts";
+import { projectStopHandler } from "./actions/handlers/project-stop.ts";
 import type { SessionInfo } from "./discovery.ts";
 import { createApp } from "./server.ts";
 
-vi.mock("@tmux-ide/tmux-bridge", async (original) => ({
+const presence = vi.hoisted(() => vi.fn());
+vi.mock("../lib/daemon-sessions.ts", async (original) => ({
   ...(await original<object>()),
-  getSessionState: () => ({ running: false }),
+  daemonSessionPresence: presence,
+  endDaemonSession: async () => ({ result: "not-running" }),
 }));
 // A start that goes on until it is stopped.
 vi.mock("../lib/cli-command.ts", async (original) => ({
@@ -21,6 +27,7 @@ vi.mock("../lib/cli-command.ts", async (original) => ({
 
 let dir: string;
 beforeEach(async () => {
+  presence.mockResolvedValue({ running: false });
   dir = mkdtempSync(join(tmpdir(), "tmux-ide-start-race-"));
   writeFileSync(join(dir, "ide.yml"), "name: alpha\nrows:\n  - panes:\n      - title: Shell\n");
   vi.stubEnv("TMUX_IDE_REGISTRY_DIR", dir);
@@ -49,3 +56,44 @@ it.each(["launch", "restart"])("a Stop ends a %s that still waits for tmux", asy
     detail: expect.stringContaining("the project was stopped"),
   });
 });
+
+it("a Stop ends a launch that waits for tmux to say whether the session runs", async () => {
+  let answer = (_: { running: boolean }): void => undefined;
+  presence.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+  const app = createApp({ readSessions: async () => [{ name: "alpha", dir, panes: [] }] });
+  const post = (what: string) => app.request(`/api/project/alpha/${what}`, { method: "POST" });
+  const started = post("launch");
+  await vi.waitFor(() => expect(presence).toHaveBeenCalled());
+  const stopped = post("stop");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  answer({ running: false });
+  expect(await (await stopped).json()).toMatchObject({ ok: true, status: "stopped" });
+  expect(await (await started).json()).toMatchObject({
+    detail: expect.stringContaining("the project was stopped"),
+  });
+});
+
+it.each(["project.launch", "project.openTerminal"])(
+  "a Stop ends a %s that waits for tmux",
+  async (action) => {
+    let answer = (_: { running: boolean }): void => undefined;
+    presence.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const getProject = () => ({ name: "alpha", dir }) as RegisteredProject;
+    const started = (
+      action === "project.launch"
+        ? projectLaunchHandler({ name: "alpha" }, { getProject })
+        : projectOpenTerminalHandler(
+            { name: "alpha" },
+            { getProject, activateProject: async () => undefined },
+          )
+    ).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(presence).toHaveBeenCalled());
+    const stopped = projectStopHandler({ name: "alpha" }, { getProject });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    answer({ running: false });
+    expect(await stopped).toMatchObject({ stopped: true });
+    expect(await started).toMatchObject({
+      message: expect.stringContaining("the project was stopped"),
+    });
+  },
+);

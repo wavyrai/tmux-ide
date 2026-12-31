@@ -57,26 +57,28 @@ export function startSessionMonitor(
 
 export function stopSessionMonitor(session: SessionName): void {
   try {
-    const pid = (
+    signalSessionMonitor(
       runTmux(["show-option", "-qvt", exactTarget(runTmux, session), "@monitor_pid"], {
         encoding: "utf-8",
-      }) as string
-    ).trim();
-    if (pid) {
-      const numPid = parseInt(pid, 10);
-      // Kill the process group (negative PID) to catch any children
-      try {
-        process.kill(-numPid, "SIGTERM");
-      } catch {
-        // Process group kill failed — try direct kill
-        try {
-          process.kill(numPid, "SIGTERM");
-        } catch {
-          /* already gone */
-        }
-      }
-    }
+      }) as string,
+    );
   } catch {
     /* session or process already gone */
+  }
+}
+
+/** End the monitor whose process id tmux gave: `@monitor_pid`, empty when there is none. */
+export function signalSessionMonitor(monitorPid: string): void {
+  const pid = Number(monitorPid.trim());
+  // To kill(), 0 and -1 mean every process of this group, and every process of the user.
+  if (!Number.isSafeInteger(pid) || pid <= 1) return;
+  // The process group (negative PID) catches any children.
+  for (const target of [-pid, pid]) {
+    try {
+      process.kill(target, "SIGTERM");
+      return;
+    } catch {
+      // No such group: try the process itself, which can be gone as well.
+    }
   }
 }

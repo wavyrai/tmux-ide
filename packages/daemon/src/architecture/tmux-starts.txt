@@ -18,8 +18,6 @@ packages/daemon/src/terminal/attachments/pty-tmux-attachment-launcher.ts: produc
 packages/daemon/src/terminal/mirror/control-channel.ts: attach, spawn this.opts.executable ?? "tmux"
 packages/daemon/src/terminal/mirror/mirror-service.ts: executeWindowLinkGuard, execFile executable
 packages/daemon/src/tmux-upgrade/io.ts: bundled, execFileSync executable
-packages/daemon/src/tui/chrome/welcome.ts: maybeShowWelcomePopup, spawn "tmux"
-packages/daemon/src/tui/integrations/offer.ts: maybeOfferIntegrationPopup, spawn "tmux"
 packages/daemon/src/tui/mirror/runtime/host-local-tmux-adapter.ts: runTmux, execFile "tmux"
 packages/daemon/src/widgets/explorer/index.tsx: getTmuxOption, execFileSync "tmux"
 packages/daemon/src/widgets/explorer/index.tsx: setPreviewFile, execFileSync "tmux"

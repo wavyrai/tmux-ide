@@ -19,7 +19,7 @@ export async function resolveProjectContext(
   deps: ProjectContextDeps = {},
 ): Promise<ProjectContext> {
   if (input.projectName) {
-    const project = resolveProject(input.projectName, deps);
+    const project = await resolveProject(input.projectName, deps);
     return { dir: project.dir, sessionName: project.sessionName };
   }
 

@@ -49,7 +49,8 @@ import {
   paneNoInputMessage,
 } from "../widgets/lib/pane-comms.ts";
 import { resolvePane } from "../send.ts";
-import { getSessionState, killSession, stopSessionMonitor } from "@tmux-ide/tmux-bridge";
+import type { TmuxError } from "@tmux-ide/tmux-bridge";
+import { daemonSessionPresence, endDaemonSession, stopUnknown } from "../lib/daemon-sessions.ts";
 import { IdeError } from "../lib/errors.ts";
 import {
   alreadyStarting,
@@ -1674,6 +1675,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   const startStatus = (error: unknown) =>
     error instanceof IdeError && error.code === "PROJECT_STARTING" ? 409 : 500;
 
+  /** Not "not running": then nobody knows whether the session runs. */
+  const tmuxGaveNoAnswer = (c: Context, { message }: TmuxError) =>
+    c.json({ error: "tmux gave no answer", code: "tmux-unavailable", detail: message }, 503);
+
   /** The session to start again, or the answer that says why it can't be. */
   const sessionToStart = async (
     c: Context,
@@ -1706,9 +1711,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const session = await sessionToStart(c, name);
     if (session instanceof Response) return session;
 
-    // Check if already running
-    const state = getSessionState(name);
-    if (state.running) {
+    // Also finds what a start that was cut off left behind, so there is never a second one.
+    const { running, error } = await beforeProjectStart(daemonSessionPresence(name));
+    if (running === null) return tmuxGaveNoAnswer(c, error);
+    if (running) {
       return c.json({ ok: true, session: name, status: "already_running" });
     }
 
@@ -1725,22 +1731,23 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   app.post("/api/project/:name/stop", async (c) => {
     const name = c.req.param("name");
     const prevented = await stopProjectStart(name);
-    if (prevented && !getSessionState(name).running)
-      return c.json({ ok: true, session: name, status: "stopped" });
-    const session = await lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
-
-    const state = getSessionState(name);
-    if (!state.running) {
-      return c.json({ ok: true, session: name, status: "not_running" });
+    if (!prevented) {
+      const session = await lookupSession(name);
+      if (typeof session === "string") return sessionMissing(c, session);
     }
-
-    stopSessionMonitor(name);
-    const result = killSession(name);
-    if (result.stopped) {
-      return c.json({ ok: true, session: name, status: "stopped" });
+    const end = await endDaemonSession(name);
+    switch (end.result) {
+      case "ended":
+        return c.json({ ok: true, session: name, status: "stopped" });
+      case "not-running":
+        return c.json({ ok: true, session: name, status: prevented ? "stopped" : "not_running" });
+      case "not-asked":
+        return tmuxGaveNoAnswer(c, end.error);
+      case "unknown": {
+        const error = stopUnknown(name, end.error);
+        return c.json({ error, code: "outcome-unknown", detail: end.error.message }, 409);
+      }
     }
-    return c.json({ error: "Stop failed", reason: result.reason }, 500);
   });
 
   // SSE endpoint — cursor-based event streaming with orchestrator state

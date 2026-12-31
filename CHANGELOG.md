@@ -35,6 +35,8 @@ App and CLI:
 Daemon:
 
 - While tmux is paused or very busy, a request for the list of workspaces or sessions, or for one project and its panes, no longer makes the daemon stand still for everybody (#1238). Until now one such request held up all connected apps for 5 seconds or longer. The app that asks can itself still wait for about 10 seconds, and then hears that tmux can't be asked.
+- Launching, stopping, restarting or opening a project while tmux is paused no longer stops the daemon for everybody (#1238). When tmux doesn't say whether the project runs, nothing is started or stopped, and the answer says so; until now a stop could say "stopped" then. When tmux falls silent during a stop, the answer is that nobody knows whether it was carried out, and the daemon doesn't repeat it.
+- Launching a project where no `tmux` is on the PATH no longer reports a failure after the session was made (#1258). That happened when the welcome card or the offer for Claude Code was due.
 - An older app that connects while tmux is paused or very busy is connected within a second. It first gets an empty list of sessions, and hears of the real one as soon as tmux answers (#1238).
 - The daemon stops within about 6 seconds when tmux is paused. That took more than 30 (#1238).
 - On Linux, a time limit on a tmux call now also holds while tmux is paused and its queue of connections is full (#1267). In nine places the daemon, the upgrade of tmux and the restore could wait there without end.

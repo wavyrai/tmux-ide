@@ -1,0 +1,302 @@
+/**
+ * Someone launches, stops or opens a project while tmux is frozen (#1238). The
+ * daemon goes on for everybody else, nothing starts or ends, and nobody hears
+ * that something isn't there or was done when tmux never said so.
+ */
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createConnection, type Socket } from "node:net";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
+import { registerProject } from "../project-registry.ts";
+import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+
+const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
+const BUILT_CLI = fileURLToPath(new URL("../../../../../bin/cli.js", import.meta.url));
+vi.mock("../cli-command.ts", () => ({ resolveCliCommand: () => [process.execPath, BUILT_CLI] }));
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** `work` and `idle` are projects, and only `work` runs. `loose` runs and is no project. */
+const ACTIONS: readonly [path: string, body: object][] = [
+  ["/api/project/work/launch", {}],
+  ["/api/project/work/restart", {}],
+  ["/api/project/work/stop", {}],
+  ["/api/v2/action/project.launch", { name: "idle" }],
+  ["/api/v2/action/project.openTerminal", { name: "idle" }],
+  ["/api/v2/action/project.stop", { name: "work" }],
+  ["/api/v2/action/project.restart", { name: "loose" }],
+  ["/api/v2/action/project.activate", { name: "loose" }],
+  ["/api/v2/action/config.set", { projectName: "loose", path: "name", value: "other" }],
+];
+
+describe
+  .skipIf(!executable)
+  .sequential("a project beside a frozen tmux", { timeout: 90_000 }, () => {
+    const root = realpathSync(mkdtempSync("/tmp/tmux-frozen-project-"));
+    const socket = join(root, "s");
+    const calls = join(root, "calls.log");
+    /** While this file is there, tmux freezes before a `kill-session`, or after a `new-session`. */
+    const freezeAt = { end: join(root, "freeze-end"), start: join(root, "freeze-start") };
+    const ownerToken = `fixture-${randomUUID()}`;
+    const saved = new Map<string, string | undefined>();
+    const waiting: Socket[] = [];
+    let handle: EmbeddedDaemonHandle | null = null;
+    let serverPid = 0;
+    let thaw: ChildProcess | null = null;
+
+    const tmux = (...args: string[]) =>
+      execFileSync(executable, ["-S", socket, "-f", "/dev/null", ...args], {
+        cwd: root,
+        env: { ...process.env, TMUX: "" },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trimEnd();
+    const sessions = () =>
+      tmux("list-panes", "-a", "-F", "#{session_name} #{pane_pid}").split("\n").sort();
+    const names = () => tmux("list-sessions", "-F", "#{session_name}").split("\n").sort();
+    const called = (command: string) =>
+      readFileSync(calls, "utf8")
+        .split("\n")
+        .filter((line) => line.includes(` ${command} `)).length;
+    const post = async (path: string, body: object = {}) => {
+      const answer = await fetch(`${handle!.apiBaseUrl}${path}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${ownerToken}`,
+          "Content-Type": "application/json",
+          "X-Tmux-Ide-Operation-Id": randomUUID(),
+          "X-Tmux-Ide-Expected-Daemon-Instance-Id": handle!.instanceId,
+          "X-Tmux-Ide-Host-Client-Id": "embedded:frozen-project",
+        },
+        body: JSON.stringify(body),
+      });
+      return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
+    };
+    /** The answer to `asked`, while somebody else asks for the daemon's health all the time. */
+    const besideOthers = async <T>(asked: Promise<T>): Promise<T> => {
+      let busy = true;
+      const done = asked.finally(() => (busy = false));
+      const waited: number[] = [];
+      while (busy) {
+        const from = performance.now();
+        expect((await fetch(`${handle!.apiBaseUrl}/healthz`)).status).toBe(200);
+        waited.push(performance.now() - from);
+        await pause(20);
+      }
+      expect(waited.length).toBeGreaterThan(0);
+      // A call that blocks the daemon takes 5 s here, or as long as tmux is frozen.
+      expect(Math.max(...waited)).toBeLessThan(1_000);
+      return done;
+    };
+
+    /** tmux goes on by itself after a while, or a daemon that waits for it would stop this test too. */
+    const thawLater = () => {
+      const line = `sleep 40; kill -CONT ${serverPid}`;
+      thaw = spawn("/bin/sh", ["-c", line], { stdio: "ignore", detached: true });
+    };
+    const freeze = () => {
+      thawLater();
+      process.kill(serverPid, "SIGSTOP");
+    };
+    const goOn = () => {
+      if (thaw?.pid) process.kill(-thaw.pid, "SIGKILL");
+      thaw = null;
+      if (serverPid) process.kill(serverPid, "SIGCONT");
+      for (const client of waiting.splice(0)) client.destroy();
+    };
+    /** Connects until the system refuses. On Linux the next client waits, on macOS it is refused. */
+    const fillQueue = async () => {
+      for (let count = 0; count < 1_000; count += 1) {
+        const client = createConnection({ path: socket });
+        waiting.push(client);
+        const connected = await new Promise<boolean>((resolve) => {
+          client.once("connect", () => resolve(true));
+          client.on("error", () => resolve(false));
+        });
+        if (!connected) return;
+      }
+      throw new Error("the server's queue has no end");
+    };
+
+    beforeAll(async () => {
+      const wrapper = join(root, "tmux");
+      writeFileSync(calls, "");
+      writeFileSync(
+        wrapper,
+        `#!/bin/sh
+echo " $* " >> '${calls}'
+case " $* " in
+*" kill-session "*) [ -f '${freezeAt.end}' ] && kill -STOP $(cat '${root}/pid') ;;
+*" new-session "*)
+  if [ -f '${freezeAt.start}' ]; then
+    '${executable}' "$@"; result=$?
+    kill -STOP $(cat '${root}/pid')
+    exit $result
+  fi ;;
+esac
+exec '${executable}' "$@"
+`,
+      );
+      chmodSync(wrapper, 0o755);
+      const env: Record<string, string | undefined> = {
+        TMUX: undefined,
+        TMUX_PANE: undefined,
+        HOME: root,
+        TMUX_IDE_HOME: join(root, "home"),
+        TMUX_IDE_REGISTRY_DIR: join(root, "registry"),
+        TMUX_IDE_DAEMON_INFO_DIR: join(root, "daemon"),
+        TMUX_IDE_SETTINGS_DIR: join(root, "settings"),
+        TMUX_IDE_CONFIG: join(root, "config.json"),
+        TMUX_IDE_TMUX_SOCKET_PATH: socket,
+        TMUX_IDE_TMUX_SOCKET_NAME: undefined,
+        TMUX_IDE_SESSION: undefined,
+        TMUX_IDE_TMUX_BIN: wrapper,
+        TMUX_IDE_PORT_FORWARD: "off",
+      };
+      for (const [key, value] of Object.entries(env)) {
+        saved.set(key, process.env[key]);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      const registry = new WorkspaceRegistry({
+        dir: join(root, "registry"),
+        listSessions: () => [],
+      });
+      _setDefaultWorkspaceRegistryForTests(registry);
+      for (const name of ["work", "idle", "loose"]) {
+        const folder = join(root, name);
+        mkdirSync(join(folder, ".tmux-ide"), { recursive: true });
+        writeFileSync(
+          join(folder, ".tmux-ide", "workspace.yml"),
+          `version: 1\nname: ${name}\nterminal:\n  rows:\n    - panes:\n        - title: Fresh\n          command: cat\n`,
+        );
+        if (name !== "loose") await registerProject({ dir: folder, name });
+      }
+      tmux("new-session", "-d", "-s", "loose", "-c", join(root, "loose"), "exec cat");
+      serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+      writeFileSync(join(root, "pid"), String(serverPid));
+      handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
+      if (!registry.has("work"))
+        registry.add({ name: "work", sessionName: "work", projectDir: join(root, "work") });
+    }, 30_000);
+
+    beforeEach(() => {
+      if (!names().includes("work"))
+        tmux("new-session", "-d", "-s", "work", "-c", join(root, "work"), "exec cat");
+      if (names().includes("idle")) tmux("kill-session", "-t", "=idle:");
+    });
+
+    afterEach(() => {
+      for (const file of Object.values(freezeAt)) rmSync(file, { force: true });
+      goOn();
+    });
+
+    afterAll(async () => {
+      await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
+      spawnSync(executable, ["-S", socket, "kill-server"], { stdio: "ignore" });
+      _setDefaultWorkspaceRegistryForTests(null);
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    describe.each([
+      ["room", async () => {}],
+      ["no room", fillQueue],
+    ])("whose queue has %s", (_, fill) => {
+      it.each(ACTIONS)("%s %j does nothing and says why", async (path, body) => {
+        const before = sessions();
+        const done = [called("new-session"), called("kill-session")];
+        freeze();
+        await fill();
+        const answer = await besideOthers(post(path, body));
+        goOn();
+        if (path.includes("/action/")) {
+          const message = expect.stringMatching(/nobody knows whether session/iu);
+          expect(answer.body).toMatchObject({
+            ok: false,
+            error: { code: "workspace_unavailable", message },
+          });
+        } else expect(answer).toMatchObject({ status: 503, body: { code: "tmux-unavailable" } });
+        // Also not later, when tmux handles what waited for it.
+        await pause(500);
+        expect(sessions()).toEqual(before);
+        expect([called("new-session"), called("kill-session")]).toEqual(done);
+      });
+    });
+
+    it.each([
+      ["/api/project/work/stop", { status: 409, body: { code: "outcome-unknown" } }],
+      [
+        "/api/v2/action/project.stop",
+        { status: 200, body: { ok: false, error: { code: "outcome_unknown" } } },
+      ],
+    ])("%s says that nobody knows when tmux freezes at the end", async (path, expected) => {
+      const before = called("kill-session");
+      writeFileSync(freezeAt.end, "");
+      thawLater();
+      const answer = await besideOthers(post(path, { name: "work" }));
+      expect(answer).toMatchObject(expected);
+      expect(JSON.stringify(answer.body)).toMatch(/Nobody knows whether session .*work/u);
+      goOn();
+      await pause(500);
+      // tmux may have ended it or not. The daemon doesn't ask for it again.
+      expect(called("kill-session")).toBe(before + 1);
+      expect(names()).toContain("loose");
+    });
+
+    it("makes no second session after a launch that was cut off halfway", async () => {
+      writeFileSync(freezeAt.start, "");
+      thawLater();
+      const first = await besideOthers(post("/api/v2/action/project.launch", { name: "idle" }));
+      expect(first.body).toMatchObject({ ok: false, error: { code: "launch_failed" } });
+      expect(existsSync(freezeAt.start)).toBe(true);
+      rmSync(freezeAt.start);
+      goOn();
+      const left = await vi.waitFor(() => {
+        const found = sessions().filter((line) => line.startsWith("idle "));
+        expect(found).toHaveLength(1);
+        return found;
+      });
+      const made = called("new-session");
+      const next = await post("/api/v2/action/project.launch", { name: "idle" });
+      expect(next.body).toMatchObject({
+        ok: true,
+        result: { sessionName: "idle", started: false },
+      });
+      expect(called("new-session")).toBe(made);
+      expect(sessions().filter((line) => line.startsWith("idle"))).toEqual(left);
+    });
+
+    it("launches where no tmux is on the PATH, with and without the first cards (#1258)", async () => {
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      for (const folder of ["/bin", "/usr/bin"])
+        for (const name of readdirSync(folder))
+          if (name !== "tmux" && !existsSync(join(bin, name)))
+            symlinkSync(join(folder, name), join(bin, name));
+      // The second card is for people who have it.
+      if (!existsSync(join(bin, "claude"))) symlinkSync("/bin/sh", join(bin, "claude"));
+      for (const marker of ["welcomed", "integration-offered"])
+        rmSync(join(root, "home", marker), { force: true });
+      const path = process.env.PATH;
+      process.env.PATH = bin;
+      try {
+        for (const cards of [2, 0]) {
+          const before = called("-N display-popup");
+          const answer = await post("/api/v2/action/project.launch", { name: "idle" });
+          expect(answer.body).toMatchObject({ ok: true, result: { started: true } });
+          await vi.waitFor(() => expect(called("-N display-popup") - before).toBe(cards));
+          tmux("kill-session", "-t", "=idle:");
+        }
+      } finally {
+        process.env.PATH = path;
+      }
+    });
+  });

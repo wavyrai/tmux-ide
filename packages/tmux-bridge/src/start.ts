@@ -1,4 +1,4 @@
-import { execFile, execFileSync, type ExecFileSyncOptions } from "node:child_process";
+import { execFile, execFileSync, spawn, type ExecFileSyncOptions } from "node:child_process";
 import { TmuxError } from "./errors.ts";
 import { tmuxArguments } from "./literal-argument.ts";
 import {
@@ -235,6 +235,21 @@ export function openTmux(
     if (failure.code === "TMUX_TIMEOUT") return;
     throw terminal ? explained(failure, probe) : failure;
   }
+}
+
+/**
+ * {@link openTmux} without waiting for it, for a menu that is only an extra: it
+ * stays when this process ends, and nothing says so when it can't open.
+ */
+export function openTmuxAside(server: TmuxServer, args: readonly string[]): void {
+  const child = spawn(server.executable, commandLine(server, args, ["-N"]), {
+    env: server.environment,
+    stdio: "ignore",
+    detached: true,
+  });
+  // Without a listener a missing program would end this process (#1258).
+  child.once("error", () => undefined);
+  child.unref();
 }
 
 /**

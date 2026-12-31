@@ -21,6 +21,7 @@ export {
   changeTmux,
   changeTmuxAsync,
   openTmux,
+  openTmuxAside,
   readTmux,
   tmuxProgramVersion,
   type TmuxAnswer,
@@ -56,5 +57,10 @@ export {
   type SendKeysOptions,
   type TmuxPaneInfo,
 } from "./panes.ts";
-export { isProcessAlive, startSessionMonitor, stopSessionMonitor } from "./monitor.ts";
+export {
+  isProcessAlive,
+  signalSessionMonitor,
+  startSessionMonitor,
+  stopSessionMonitor,
+} from "./monitor.ts";
 export { resolveTarget, type ResolvedPane, type TmuxPaneTarget } from "./targeting.ts";
