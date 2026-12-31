@@ -60,6 +60,10 @@ const OTHER_PROGRAMS: readonly (readonly [start: string, runs: string])[] = [
     "launchctl or systemctl.",
   ],
   [
+    "packages/daemon/src/lib/daemon-session-monitor.ts: execMonitorCommandAsync, execFile executable",
+    "lsof and ps.",
+  ],
+  [
     "packages/daemon/src/lib/development-app.ts: launchDevelopmentApp, spawn admittedLaunch.bin",
     "A screen of our own.",
   ],

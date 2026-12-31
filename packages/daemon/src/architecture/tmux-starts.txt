@@ -1,7 +1,6 @@
 packages/daemon/src/doctor.ts: doctor, execFileSync executable
 packages/daemon/src/lib/bounded-tmux-read.ts: boundedTmuxRead, execFile executable
 packages/daemon/src/lib/daemon-embed.ts: startEmbeddedDaemonGeneration, execFileSync tmuxAuthority.executablePath
-packages/daemon/src/lib/daemon-session-monitor.ts: execMonitorCommandAsync, execFile executable
 packages/daemon/src/lib/native-journal-control-connection.ts: #open, spawn this.#authority.executablePath
 packages/daemon/src/lib/project-readiness-probe.ts: runCommand, execFile executable
 packages/daemon/src/lib/tmux-authority-replacement.ts: createTmuxAuthorityReplacementProbe, execFileAsync authority.executablePath
