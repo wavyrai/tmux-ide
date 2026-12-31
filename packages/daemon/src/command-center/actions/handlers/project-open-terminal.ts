@@ -44,7 +44,7 @@ export async function projectOpenTerminalHandler(
 ): Promise<ActionResult<"project.openTerminal">> {
   const project = await beforeProjectStart(resolveProject(input.name, deps));
   const activateProject = deps.activateProject ?? activateProjectDefault;
-  await activateProject(project.name);
+  await beforeProjectStart(activateProject(project.name));
 
   // Always validate cwd up-front. A missing/broken project dir is the most
   // common cause of the bugs this slice exists to eliminate.

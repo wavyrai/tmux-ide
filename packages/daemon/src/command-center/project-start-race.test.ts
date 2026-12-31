@@ -9,15 +9,18 @@ import {
 import type { RegisteredProject } from "../schemas/registry.ts";
 import { projectLaunchHandler } from "./actions/handlers/project-launch.ts";
 import { projectOpenTerminalHandler } from "./actions/handlers/project-open-terminal.ts";
+import { projectRestartHandler } from "./actions/handlers/project-restart.ts";
 import { projectStopHandler } from "./actions/handlers/project-stop.ts";
 import { projectIsStarting } from "../lib/project-start.ts";
 import type { SessionInfo } from "./discovery.ts";
 import { createApp } from "./server.ts";
 
 const presence = vi.hoisted(() => vi.fn());
+const folderOf = vi.hoisted(() => vi.fn());
 vi.mock("../lib/daemon-sessions.ts", async (original) => ({
   ...(await original<object>()),
   daemonSessionPresence: presence,
+  daemonSessionCwd: folderOf,
   endDaemonSession: async () => ({ result: "not-running" }),
 }));
 // A start that goes on until it is stopped.
@@ -28,7 +31,8 @@ vi.mock("../lib/cli-command.ts", async (original) => ({
 
 let dir: string;
 beforeEach(async () => {
-  presence.mockResolvedValue({ running: false });
+  presence.mockReset().mockResolvedValue({ running: false });
+  folderOf.mockReset();
   dir = mkdtempSync(join(tmpdir(), "tmux-ide-start-race-"));
   writeFileSync(join(dir, "ide.yml"), "name: alpha\nrows:\n  - panes:\n      - title: Shell\n");
   vi.stubEnv("TMUX_IDE_REGISTRY_DIR", dir);
@@ -98,6 +102,53 @@ it.each(["project.launch", "project.openTerminal"])(
     });
   },
 );
+
+const start = {
+  "project.launch": () => projectLaunchHandler({ name: "alpha" }, { getProject: () => null }),
+  "project.openTerminal": () =>
+    projectOpenTerminalHandler(
+      { name: "alpha" },
+      { getProject: () => null, activateProject: async () => undefined },
+    ),
+  "project.restart": () => projectRestartHandler({ name: "alpha" }, { getProject: () => null }),
+};
+it.each(["project.launch", "project.openTerminal", "project.restart"] as const)(
+  "a Stop ends a %s that still looks for the folder of its session",
+  async (action) => {
+    // It runs while its folder is asked for, and has ended after that.
+    presence.mockResolvedValueOnce({ running: true });
+    let answer = (_: string): void => undefined;
+    folderOf.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const started = start[action]().catch((error: unknown) => error);
+    await vi.waitFor(() => expect(folderOf).toHaveBeenCalled());
+    const getProject = () => ({ name: "alpha", dir }) as RegisteredProject;
+    const stopped = projectStopHandler({ name: "alpha" }, { getProject });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    answer(dir);
+    expect(await stopped).toMatchObject({ stopped: true });
+    expect(await started).toMatchObject({
+      message: expect.stringContaining("the project was stopped"),
+    });
+  },
+);
+
+it("a Stop ends a project.openTerminal whose project is still being activated", async () => {
+  let answer = (): void => undefined;
+  const activateProject = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
+  const getProject = () => ({ name: "alpha", dir }) as RegisteredProject;
+  const started = projectOpenTerminalHandler(
+    { name: "alpha" },
+    { getProject, activateProject },
+  ).catch((error: unknown) => error);
+  await vi.waitFor(() => expect(activateProject).toHaveBeenCalled());
+  const stopped = projectStopHandler({ name: "alpha" }, { getProject });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  answer();
+  expect(await stopped).toMatchObject({ stopped: true });
+  expect(await started).toMatchObject({
+    message: expect.stringContaining("the project was stopped"),
+  });
+});
 
 describe.each(["launch", "restart"])("a %s while the project already starts", (command) => {
   const starting = { error: expect.stringContaining('"alpha" is already starting') };

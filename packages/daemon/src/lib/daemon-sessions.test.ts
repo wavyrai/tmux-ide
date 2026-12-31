@@ -38,6 +38,8 @@ it("ends exactly this session, after its monitor", async () => {
   expect(await endDaemonSession("work")).toEqual({ result: "ended" });
   expect(commands()).toEqual(["list-sessions", "show-option", "kill-session"]);
   expect(asked.at(-1)).toEqual(["kill-session", "-t", "=work:"]);
+  // A session with many programs takes longer to end than a question to answer.
+  expect(vi.mocked(askTmuxHereAsync).mock.calls.at(-1)![1]).toBe(10_000);
   expect(kill.mock.calls).toEqual([[-4321, "SIGTERM"]]);
 });
 

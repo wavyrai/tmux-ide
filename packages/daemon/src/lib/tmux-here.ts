@@ -40,12 +40,18 @@ export function onTmuxHere<T>(run: (server: TmuxServer) => T): T {
 export const readTmuxHere = (args: readonly string[], limitMs?: number): string =>
   onTmuxHere((server) => readTmux(server, args, { limitMs }));
 
-/** {@link askTmux} without holding up the process: for what the daemon does itself. */
+/**
+ * {@link askTmux} without holding up the process: for what the daemon does itself.
+ * A server that lost its socket file still runs, so that is no "no server" (#1259).
+ */
 export const askTmuxHereAsync = async (
   args: readonly string[],
   limitMs?: number,
 ): Promise<TmuxAnswer> =>
-  askTmuxAsync(daemonTmuxServer() ?? surroundingTmuxServer(), args, undefined, { limitMs });
+  askTmuxAsync(daemonTmuxServer() ?? surroundingTmuxServer(), args, undefined, {
+    limitMs,
+    deletedSocket: "certain",
+  });
 
 export const changeTmuxHere = (args: readonly string[]): string =>
   onTmuxHere((server) => changeTmux(server, args));

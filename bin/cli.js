@@ -17905,7 +17905,10 @@ var init_tmux_here = __esm({
     init_tmux_client_execution();
     daemonExecutable = "";
     readTmuxHere = (args, limitMs) => onTmuxHere((server) => readTmux(server, args, { limitMs }));
-    askTmuxHereAsync = async (args, limitMs) => askTmuxAsync(daemonTmuxServer() ?? surroundingTmuxServer(), args, void 0, { limitMs });
+    askTmuxHereAsync = async (args, limitMs) => askTmuxAsync(daemonTmuxServer() ?? surroundingTmuxServer(), args, void 0, {
+      limitMs,
+      deletedSocket: "certain"
+    });
     changeTmuxHere = (args) => onTmuxHere((server) => changeTmux(server, args));
     sessionRunsHere = (session) => listTmuxHere(["list-sessions", "-F", "#{session_name}"]).split("\n").includes(session);
   }
@@ -108528,7 +108531,7 @@ function defaultTerminalTabId(sessionName) {
 async function projectOpenTerminalHandler(input, deps2 = {}) {
   const project = await beforeProjectStart(resolveProject2(input.name, deps2));
   const activateProject2 = deps2.activateProject ?? activateProject;
-  await activateProject2(project.name);
+  await beforeProjectStart(activateProject2(project.name));
   try {
     assertValidCwd2(project.dir, deps2.statCwd);
   } catch (err) {

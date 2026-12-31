@@ -6,7 +6,7 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
-import { readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -262,6 +262,31 @@ exec '${executable}' "$@"
       expect(called("kill-session")).toBe(before + 1);
       expect(names()).toContain("loose");
     });
+
+    // macOS deletes it when the disk is nearly full (#1259).
+    it.skipIf(process.platform !== "darwin")(
+      "doesn't call a session gone when only the socket file is",
+      async () => {
+        const away = join(root, "away");
+        renameSync(socket, away);
+        try {
+          for (const action of ["project.stop", "project.launch"]) {
+            const { body } = await post(`/api/v2/action/${action}`, { name: "work" });
+            expect(body).toMatchObject({
+              ok: false,
+              error: {
+                code: "workspace_unavailable",
+                message: expect.stringContaining(`kill -USR1 ${serverPid}`),
+              },
+            });
+          }
+          expect(existsSync(socket)).toBe(false);
+        } finally {
+          renameSync(away, socket);
+        }
+        expect(names()).toContain("work");
+      },
+    );
 
     describe("typing into a pane", () => {
       const typed = join(root, "typed");
