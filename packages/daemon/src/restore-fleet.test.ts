@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { watchForAppArgv } from "./lib/chrome-updater-owner.ts";
 import { snapshotToken } from "./restore-marks.ts";
 import { processTicket } from "./tmux-upgrade/lock.ts";
-import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
+import { readSnapshot, type FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
 const calls: string[][] = [];
 let failOn: ((args: string[]) => boolean) | null = null;
@@ -21,6 +21,8 @@ let prefs = { resumeAgents: false };
 let liveSessions = "";
 /** What `savedSessions` lists: id, server start, creation time, mark and name. */
 let savedListing = "";
+/** Whether nobody attached to the live sessions. */
+let untouched = false;
 
 const fake = vi.hoisted(() => ({ runTmux: (_args: string[]): string => "" }));
 vi.mock("@tmux-ide/tmux-bridge", async (original) => {
@@ -56,6 +58,7 @@ fake.runTmux = (all) => {
   if (args[0] === "list-sessions")
     return args.includes("#{session_name}") ? savedListing.replace(/^.*\t/gmu, "") : "";
   if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
+  if (args.some((arg) => arg.includes("session_last_attached"))) return untouched ? "1" : "0";
   if (args[0] === "display-message") return "%1";
   return "";
 };
@@ -138,6 +141,7 @@ beforeEach(() => {
   adoptLate = false;
   launchLate = false;
   savedListing = "";
+  untouched = false;
   liveSessions = "$1 api\n$2 web\n";
   prefs = { resumeAgents: false };
   dir = mkdtempSync(join(tmpdir(), "restore-fleet-"));
@@ -211,6 +215,9 @@ describe("a change that tmux doesn't answer", () => {
     ["partial", true, ["api"]],
     ["kept", false, []],
     ["kept", true, ["api"]],
+    ["joined-done-1-x", true, []],
+    ["joined-kept-1-x", false, []],
+    ["joined-kept-1-x", true, ["api"]],
   ])("a session with the mark %s, with finish %s", async (mark, finish, failed) => {
     savedListing = `$1\t1\t1\t${snapshotToken(fleet())}:${mark}\tapi\n`;
     const outcome = await restoreFleet({ from: file, snapshotOnly: true, finish });
@@ -239,14 +246,91 @@ describe("a change that tmux doesn't answer", () => {
     expect(last().map((mark) => mark.split(":")[1])).toEqual(["done", "done"]);
   });
 
-  it("looks for half-built sessions in every restore, and leaves those of one that runs", async () => {
-    const mark = `${snapshotToken(fleet())}:${processTicket(process.ppid)}`;
-    savedListing = `$1\t1\t1\t${mark}\tapi\n`;
-    const options = { from: file, snapshotOnly: true };
-    await expect(restoreFleet(options)).rejects.toMatchObject({ code: "RESTORE_RUNNING" });
-    expect(changes).toBe(0);
-    await expect(restoreFleet({ ...options, dryRun: true })).resolves.toBeDefined();
+  /** "api" and "web" share their windows; the live ones have these marks. */
+  const group = (marks: Record<string, string>) => {
+    const sessions = fleet().sessions.map((session) => ({ ...session, adopted: true, group: "g" }));
+    writeFileSync(file, JSON.stringify({ ...fleet(), sessions }));
+    const token = snapshotToken(readSnapshot(file)!);
+    savedListing = Object.entries(marks)
+      .map(([name, mark], at) => `$${at + 1}\t1\t1\t${token}:${mark}\t${name}\n`)
+      .join("");
+    liveSessions = "$1 api\n$2 web\n";
+  };
+  const marksOf = (name: string) =>
+    calls
+      .filter(
+        (args) =>
+          args.includes("@tmux_ide_restore") &&
+          // The target of the mark: the last one, after that of a `new-session`.
+          [`=${name}:`, name === "api" ? "$1:" : "$2:"].includes(args[args.lastIndexOf("-t") + 1]!),
+      )
+      .map((args) =>
+        args
+          .at(-1)!
+          .split(":")[1]!
+          .replace(/-?\d+-.*/u, ""),
+      );
+
+  it("tells a session that it joins finished windows, until its own steps are done", async () => {
+    group({ api: "done" });
+    await restoreFleet({ from: file, snapshotOnly: true });
+    expect(marksOf("web")).toEqual(["joined-done", "done"]);
+    // One step failed: the next restore tries that again, and leaves the windows alone.
+    calls.length = 0;
+    failOn = (args) => args[0] === "select-window" || args[0] === "list-windows";
+    const failed = await restoreFleet({ from: file, snapshotOnly: true });
+    expect(failed.failed).toEqual(["web"]);
+    expect(marksOf("web")).toEqual(["joined-done", "joined-done"]);
   });
+
+  it("never ends a session that joined finished windows, also when it is the last one", async () => {
+    group({ web: "joined-done-1-x" });
+    untouched = true;
+    const outcome = await restoreFleet({ from: file, snapshotOnly: true, finish: true });
+    expect(outcome.failed).toEqual([]);
+    expect(calls.flat().join(" ")).not.toContain("kill-session");
+    expect(marksOf("web")).toEqual(["done"]);
+    expect(marksOf("api")).toEqual(["joined-done", "done"]);
+    expect(adopted).toEqual(["web", "api"]);
+    const looked = () => calls.filter(([command]) => command === "list-windows").length;
+    expect(looked()).toBe(2);
+    // Somebody attached to it: the window that it shows stays.
+    calls.length = 0;
+    untouched = false;
+    await restoreFleet({ from: file, snapshotOnly: true, finish: true });
+    expect(looked()).toBe(1);
+  });
+
+  it("calls a session incomplete that joins half-built windows", async () => {
+    // Somebody attached to it, so it stays.
+    group({ api: "1-x" });
+    await restoreFleet({ from: file, snapshotOnly: true });
+    expect(marksOf("web")).toEqual(["", "partial"]);
+  });
+
+  it("ends a half-built group only when nothing runs in it", async () => {
+    // The fake lists no panes, which counts as busy.
+    untouched = true;
+    group({ api: "1-x", web: "1-x" });
+    await restoreFleet({ from: file, snapshotOnly: true });
+    expect(calls.flat().join(" ")).not.toContain("kill-session");
+    // The windows of this one stay with the other session.
+    group({ api: "done", web: "1-x" });
+    await restoreFleet({ from: file, snapshotOnly: true });
+    expect(calls.flat().join(" ")).toContain("kill-session -t '$2'");
+  }, 15_000);
+
+  it.each([[""], ["started-"], ["joined-done-"]])(
+    "leaves the sessions of a restore that runs (%s)",
+    async (state) => {
+      const mark = `${snapshotToken(fleet())}:${state}${processTicket(process.ppid)}`;
+      savedListing = `$1\t1\t1\t${mark}\tapi\n`;
+      const options = { from: file, snapshotOnly: true };
+      await expect(restoreFleet(options)).rejects.toMatchObject({ code: "RESTORE_RUNNING" });
+      expect(changes).toBe(0);
+      await expect(restoreFleet({ ...options, dryRun: true })).resolves.toBeDefined();
+    },
+  );
 
   it("doesn't build a project's session itself when its start got no answer", async () => {
     launchLate = true;

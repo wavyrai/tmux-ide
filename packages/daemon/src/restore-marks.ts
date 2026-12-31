@@ -25,7 +25,9 @@ import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 /**
  * On a session, after `<snapshot>:`, first the ticket of the process that builds
  * it. Once that types commands, `started-` and the ticket. At the end `done`, or
- * with a problem `partial`; `kept` when commands were typed in it as well.
+ * with a problem `partial`; `kept` when commands were typed in it as well. One that
+ * joins the finished windows of its group starts with `joined-`, how those ended,
+ * and the ticket: commands were typed in there, whatever becomes of the others.
  */
 export const SESSION_MARK = "@tmux_ide_restore";
 /** In the environment of the client that starts the server; tmux copies it to the server. */
@@ -36,6 +38,7 @@ export const snapshotToken = (snapshot: FleetSnapshot) =>
   createHash("sha256").update(JSON.stringify(snapshot)).digest("hex").slice(0, 16);
 
 const STARTED = "started-";
+const JOINED = /^joined-(done|kept)-/u;
 
 let own = "";
 const ownTicket = () => (own ||= processTicket(process.pid));
@@ -45,18 +48,33 @@ const ownTicket = () => (own ||= processTicket(process.pid));
  * kill in between would leave one that nobody can tell from another's. A name
  * that `=name:` can't address, as tmux 3.8 allows, gets no mark until the end.
  */
-export function createMarked(create: string[], name: string, token: string): string[] {
+export function createMarked(
+  create: string[],
+  name: string,
+  token: string,
+  first: "" | JoinedMark = "",
+): string[] {
   if (/[:.]|^[$@%=]/u.test(name)) return create;
-  return [...create, ";", "set-option", "-t", `=${name}:`, SESSION_MARK, `${token}:${ownTicket()}`];
+  const mark = `${token}:${first && `${first}-`}${ownTicket()}`;
+  return [...create, ";", "set-option", "-t", `=${name}:`, SESSION_MARK, mark];
 }
 
 /** What a session keeps once nothing more is done to it. */
 export type FinalMark = "partial" | "kept" | "done";
+/** Of a session that joined windows which are finished, until it is itself. */
+export type JoinedMark = "joined-done" | "joined-kept";
 
 /** Marks a session before the first command in it, and once nothing more is done to it. */
-export function markSession(name: string, token: string, state: "started" | FinalMark): void {
+export function markSession(
+  name: string,
+  token: string,
+  state: "started" | JoinedMark | FinalMark,
+): void {
   try {
-    const now = state === "started" ? `${STARTED}${ownTicket()}` : state;
+    const now =
+      state === "started" || state === "joined-done" || state === "joined-kept"
+        ? `${state}-${ownTicket()}`
+        : state;
     const mark = [SESSION_MARK, `${token}:${now}`];
     changeForRestore(["set-option", "-t", sessionTarget(readForRestore, name), ...mark]);
   } catch (error) {
@@ -73,6 +91,8 @@ export type SavedSession =
   | "unfinished"
   /** This snapshot's, with all its windows; restore stopped while it typed the commands. */
   | "started"
+  /** This snapshot's, in a group whose windows are finished; its own last steps are left. */
+  | "joined"
   /** This snapshot's, finished with a problem. */
   | "partial"
   /** The same, and commands were typed in it. */
@@ -106,8 +126,13 @@ const lines = (args: string[]): string[] => readForRestore(args).split("\n").fil
 function stateOf(mark: string): SavedSession {
   if (mark === "done") return "restored";
   if (mark === "partial" || mark === "kept") return mark;
+  if (JOINED.test(mark)) return "joined";
   return mark.startsWith(STARTED) ? "started" : "unfinished";
 }
+
+/** How the windows ended that a session joined. */
+export const joinedWindows = ({ mark }: { mark: string }): "done" | "kept" =>
+  mark.includes(":joined-kept-") ? "kept" : "done";
 
 /** The live sessions that have a name of the snapshot. */
 export function savedSessions(snapshot: FleetSnapshot): Map<string, Live> {
@@ -219,7 +244,7 @@ function endUntouched({ id, mark }: Live): void {
   changeIfThere(["if-shell", "-F", "-t", `${id}:`, same, `kill-session -t '${id}'`]);
 }
 
-const wasAttached = (id: string) =>
+export const wasAttached = (id: string) =>
   lines(["display-message", "-p", "-t", `${id}:`, NEVER_ATTACHED])[0] !== "1";
 
 /**
@@ -250,7 +275,8 @@ export function endConfigSessions(snapshot: FleetSnapshot): void {
  *
  * The sessions of a group show the same windows, whichever of them got those
  * first. So when one of them is complete, only the others go and the windows stay,
- * with the commands that were typed there; else the group goes as one.
+ * with the commands that were typed there; else the group goes as one. One that
+ * joined finished windows never goes: it may be the last that has them.
  */
 export async function endUnfinished(
   snapshot: FleetSnapshot,
@@ -267,8 +293,11 @@ export async function endUnfinished(
   }
   const again = ({ state }: Live) => state === "unfinished" || (finish && state === "partial");
   const runs = ({ mark, state }: Live) => {
-    if (state !== "unfinished" && state !== "started") return null;
-    const ticket = mark.slice(token.length + 1).replace(STARTED, "");
+    if (state !== "unfinished" && state !== "started" && state !== "joined") return null;
+    const ticket = mark
+      .slice(token.length + 1)
+      .replace(STARTED, "")
+      .replace(JOINED, "");
     return ticket !== ownTicket() && ticketRuns(ticket) ? Number.parseInt(ticket, 10) : null;
   };
   if (!dryRun)
