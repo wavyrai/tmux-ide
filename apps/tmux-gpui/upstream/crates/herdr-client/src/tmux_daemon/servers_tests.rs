@@ -44,12 +44,16 @@ fn rejects_duplicates_and_a_list_of_only_unreadable_rows() {
 fn a_row_of_a_later_daemon_is_left_out_and_later_fields_are_ignored() {
     use crate::from_the_future::{with_extra_fields, with_today};
     for (adds, list, today) in with_today("servers") {
-        assert_eq!(adds, "state", "say here what a later {adds} does");
         let read = |list: &serde_json::Value| parse(list.to_string().as_bytes()).unwrap();
         let both = read(&today);
         assert_eq!(both.len(), 2);
         assert_eq!(read(&with_extra_fields(&today)), both);
-        assert_eq!(read(&list), both[..1]);
+        match adds.as_str() {
+            "state" => assert_eq!(read(&list), both[..1]),
+            // Why a server is offline (#1257) changes nothing about its row.
+            "reason" => assert_eq!(read(&list), both),
+            _ => panic!("say here what a later {adds} does"),
+        }
     }
     for (key, value) in [
         ("generation", serde_json::json!("stale")),

@@ -137,8 +137,6 @@ jobs:
           make install
           test "$("$RUNNER_TEMP/tmux-old/bin/tmux" -V)" = "tmux 3.4"
 
-      # test:unit is scoped to src/cli.test.ts only (integration.test.ts
-      # needs a real tmux session and is excluded by path).
       # Every tmux call a daemon test makes goes through the guard in
       # packages/daemon/test-support/tmux-isolation.ts. It records each call
       # that named no private server, with the test file behind it; the record

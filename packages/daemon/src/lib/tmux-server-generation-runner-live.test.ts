@@ -98,7 +98,8 @@ it.skipIf(spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0)(
       writeFileSync(marker, "");
       unguarded(["rename-window", "-t", "shared:0", "WRONG"]);
       expect(native(["display-message", "-p", "-t", "shared:0", "#{window_name}"])).toBe("WRONG");
-      run = createServerGenerationFencedTmuxRunner(authority);
+      // A later generation has an authority of its own: this one keeps its first server.
+      run = createServerGenerationFencedTmuxRunner({ ...authority });
       writeFileSync(marker, "");
       expect(() => run(["rename-window", "-t", "shared:0", "WRONG_AGAIN"])).toThrow(
         "generation changed",
@@ -148,7 +149,10 @@ it.skipIf(spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0)(
         );
         return { pid: pid!, startTime: startTime! };
       };
-      const asyncRun = createServerGenerationFencedTmuxAsyncRunner(authority, captureIdentity());
+      const asyncRun = createServerGenerationFencedTmuxAsyncRunner(
+        { ...authority },
+        captureIdentity(),
+      );
       writeFileSync(marker, "");
       await expect(asyncRun(["set-option", "-g", "@maintenance", "BAD"])).rejects.toThrow(
         "generation changed",

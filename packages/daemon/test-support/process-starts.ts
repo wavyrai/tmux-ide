@@ -218,3 +218,52 @@ export function startListProblems(
       .map((line) => `Not in order: ${line}`),
   ];
 }
+
+/**
+ * The tmux calls in a file with a time limit that ends them with another signal
+ * than SIGKILL: the default is SIGTERM. `starts` says that the file starts tmux
+ * itself. Then every time limit in it counts, unless it stands in a call that
+ * names another program or only asks for the version. In other files the limits
+ * of `runTmux…` calls count.
+ *
+ * Not seen: options that another file puts together, and a limit that ends the
+ * call through an abort signal.
+ */
+export function softTmuxLimits(file: string, source: string, starts: boolean): string[] {
+  if (!/\btimeout\b/u.test(source)) return [];
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const found: string[] = [];
+  const isVersion = (node: ts.Expression | undefined): boolean =>
+    Boolean(
+      node &&
+      ts.isArrayLiteralExpression(node) &&
+      node.elements.length === 1 &&
+      ts.isStringLiteralLike(node.elements[0]!) &&
+      node.elements[0].text === "-V",
+    );
+  const counts = (options: ts.ObjectLiteralExpression): boolean => {
+    const call = options.parent;
+    if (!ts.isCallExpression(call)) return starts;
+    if (/(?:^|\.)runTmux\w*$/u.test(call.expression.getText(tree))) return true;
+    return starts && programOf(call.arguments[0]) !== "other" && !isVersion(call.arguments[1]);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isObjectLiteralExpression(node)) {
+      const value = (name: string) => {
+        const property = node.properties.find((item) => item.name?.getText(tree) === name);
+        return property && ts.isPropertyAssignment(property)
+          ? property.initializer.getText(tree)
+          : property?.getText(tree);
+      };
+      if (
+        value("timeout") !== undefined &&
+        !/^"SIGKILL"(?: as const)?$/u.test(value("killSignal") ?? "") &&
+        counts(node)
+      )
+        found.push(`${file}: ${around(node, tree)}, timeout ${value("timeout")}`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  return found;
+}

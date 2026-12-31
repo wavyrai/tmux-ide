@@ -18,6 +18,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createScratchFleet } from "../../../scripts/lib/product-fixtures/scratch-fleet.ts";
+import { privateTmuxSocket } from "../../../scripts/lib/private-tmux-socket.mjs";
 import { startDaemon } from "../../../scripts/lib/product-fixtures/daemon.ts";
 
 const [binary, scenario] = process.argv.slice(2);
@@ -31,8 +32,7 @@ for (const key of Object.keys(process.env))
   )
     delete process.env[key];
 const fleet = await createScratchFleet({ sessions: 1, windowsPerSession: 1, slug: "home-rc" });
-if (!fleet.socketPath || fleet.socketPath.includes("/tmux-501/"))
-  throw Error("refusing a shared tmux socket");
+privateTmuxSocket(fleet.socketPath);
 const signals = mkdtempSync(join(tmpdir(), "home-rc-signals-"));
 const signal = (name) => writeFileSync(join(signals, name), "");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));

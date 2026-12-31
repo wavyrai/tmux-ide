@@ -71,7 +71,7 @@ start with `@tmux_ide_` or `@ide_` on that session, its windows and its panes.
 They are labels: tmux-ide recognizes panes by them, and tmux itself does nothing
 with them. A plain `tmux attach` shows the same status bar and pane borders as
 before. Only [`tmux-ide adopt`](/docs/the-dock) and sessions started from a
-workspace file with `tmux-ide` draw in tmux.
+workspace file with `tmux-ide start` draw in tmux.
 
 The labels stay when the daemon stops, so that a restarted or updated daemon
 finds the same panes. They go when the pane, window or session closes.

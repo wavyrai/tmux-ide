@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { createScratchFleet } from "../../../../../scripts/lib/product-fixtures/scratch-fleet.ts";
+import { privateTmuxSocket } from "../../../../../scripts/lib/private-tmux-socket.mjs";
 import { startDaemon } from "../../../../../scripts/lib/product-fixtures/daemon.ts";
 
 const [binary] = process.argv.slice(2);
@@ -25,8 +26,7 @@ for (const key of Object.keys(process.env))
 const SAMPLES = 10;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const fleet = await createScratchFleet({ sessions: 1, windowsPerSession: 1, slug: "many-pane" });
-if (!fleet.socketPath || fleet.socketPath.includes("/tmux-501/"))
-  throw Error("refusing a shared tmux socket");
+privateTmuxSocket(fleet.socketPath);
 const tmux = (...argv) =>
   execFileSync(fleet.environment.TMUX_IDE_TMUX_BIN, ["-S", fleet.socketPath, ...argv], {
     encoding: "utf8",

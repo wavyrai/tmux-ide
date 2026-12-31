@@ -114,6 +114,9 @@ export function serverAnswers(socket: string, probe: string): boolean {
     execFileSync(probe, ["-S", socket, "list-sessions", "-F", "#{pid}"], {
       stdio: ["ignore", "ignore", "pipe"],
       timeout: 3000,
+      // On Linux a client waits in connect() for a frozen server whose queue is
+      // full, and SIGTERM doesn't end it there.
+      killSignal: "SIGKILL",
       env: withBundledTmuxResources(probe, process.env),
     });
   } catch (error) {
@@ -378,6 +381,10 @@ function insteadOfTooOld(server: TmuxServer, tooOld: TmuxError): TmuxServer {
  * that the server exited (#1246). A server that dies halfway gives the same
  * words, and then the command can have been carried out. So it runs again only
  * when both versions are known, and are on both sides of that change.
+ *
+ * The version is that of the server that runs now. If an old one died during the
+ * command and a new one took its socket within that moment, the command runs a
+ * second time, on the new one. Only a question before every command would show it.
  */
 function insteadOfLost(server: TmuxServer, lost: TmuxError): TmuxServer {
   const program = tmuxProgramVersion(server);

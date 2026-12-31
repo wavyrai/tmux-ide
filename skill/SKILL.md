@@ -213,8 +213,9 @@ Right-click any pane or the bar opens the actions menu at the pointer.
 | Panels — explorer / changes / config       | `prefix e` `g` `v`    | `⌥e` `⌥g` `⌥,` |
 
 One interaction grammar everywhere: `j`/`k` move, `enter` opens, `/` filters,
-`esc` backs out, `?` asks. Bare `tmux-ide` with no project config opens the
-**app** (below). `tmux-ide cheatsheet` prints the full sheet.
+`esc` backs out, `?` asks. Bare `tmux-ide` opens the **app** (below), also
+in a folder with a workspace config; `tmux-ide start` launches that config's
+layout. `tmux-ide cheatsheet` prints the full sheet.
 
 ## The app — `tmux-ide app`
 
@@ -243,7 +244,7 @@ it in `.tmux-ide/workspace.yml` (sessions launched from a config are adopted aut
 
 **Setup workflow for a user's project:**
 
-1. Check state: `tmux-ide status --json`
+1. Check state: `tmux-ide status --json` (`running: null`, exit 1: tmux gave no answer, so nobody knows)
 2. Detect the stack: `tmux-ide detect --json`
 3. **Present 2-3 layout options as ASCII diagrams** before writing config:
 

@@ -7,7 +7,7 @@ import {
   revalidateUnixSocketIdentity,
 } from "./unix-socket-authority.ts";
 import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
-import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
+import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
 import { tmuxServerProcessReplaced } from "./tmux-server-registration.ts";
 
 const execFileAsync = promisify(execFile);
@@ -33,12 +33,12 @@ function serverBaseline(raw: string) {
  * an existing mutation runner to cross its socket identity fence. */
 export function createTmuxAuthorityReplacementProbe(
   authority: WorkspacePaneTmuxAuthority,
-  runPinned: (args: readonly string[]) => string,
+  /** Null when tmux didn't answer at the start: the first server is seen later. */
+  runPinned: ((args: readonly string[]) => string) | null,
 ): () => Promise<boolean> {
-  const namedFence =
-    authority.socketSelector.kind === "name"
-      ? createNamedSocketFence(authority, authority.executablePath, { TERM: "xterm-256color" })
-      : null;
+  const fence = createTmuxSocketFence(authority, authority.executablePath, {
+    TERM: "xterm-256color",
+  });
   const selector =
     authority.socketSelector.kind === "path"
       ? ["-S", authority.socketSelector.path]
@@ -48,16 +48,22 @@ export function createTmuxAuthorityReplacementProbe(
       await execFileAsync(
         authority.executablePath,
         [...args, "-N", "display-message", "-p", SERVER_FORMAT],
-        { encoding: "utf8", timeout: 1_000, maxBuffer: 8_192, env: { TERM: "xterm-256color" } },
+        {
+          encoding: "utf8",
+          timeout: 1_000,
+          killSignal: "SIGKILL",
+          maxBuffer: 8_192,
+          env: { TERM: "xterm-256color" },
+        },
       )
     ).stdout.trimEnd();
   let baseline: ReturnType<typeof serverBaseline> = null;
   try {
-    const raw = runPinned(["-N", "display-message", "-p", SERVER_FORMAT]);
+    const raw = runPinned?.(["-N", "display-message", "-p", SERVER_FORMAT]) ?? "";
     const candidate = serverBaseline(raw);
-    if (candidate && runPinned(["-N", "display-message", "-p", SERVER_FORMAT]) === raw) {
+    if (candidate && runPinned?.(["-N", "display-message", "-p", SERVER_FORMAT]) === raw) {
       revalidateUnixSocketIdentity(candidate.identity);
-      namedFence?.observe(candidate.identity);
+      fence.observe(candidate.identity);
       baseline = candidate;
     }
   } catch {
@@ -71,7 +77,7 @@ export function createTmuxAuthorityReplacementProbe(
         const candidate = serverBaseline(raw);
         if (candidate && (await readServer(["-S", candidate.identity.path])) === raw) {
           revalidateUnixSocketIdentity(candidate.identity);
-          namedFence?.observe(candidate.identity);
+          fence.observe(candidate.identity);
           baseline = candidate;
         }
       } catch {
@@ -105,7 +111,13 @@ export function createTmuxAuthorityReplacementProbe(
       const { stdout } = await execFileAsync(
         authority.executablePath,
         ["-S", next.path, "display-message", "-p", "#{pid}"],
-        { encoding: "utf8", timeout: 1_000, maxBuffer: 1024, env: { TERM: "xterm-256color" } },
+        {
+          encoding: "utf8",
+          timeout: 1_000,
+          killSignal: "SIGKILL",
+          maxBuffer: 1024,
+          env: { TERM: "xterm-256color" },
+        },
       );
       revalidateUnixSocketIdentity(next);
       const nextPid = Number(stdout.trim());

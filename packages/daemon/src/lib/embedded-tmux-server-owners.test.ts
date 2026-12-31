@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createServer } from "node:http";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS,
   OWNER_SWEEP_INTERVAL_MS,
@@ -88,29 +89,53 @@ describe("embedded owner initialization cleanup", () => {
     expect(embedded.defaultRemoved).toBe(seen);
     await embedded.dispose();
   });
-  it("retires the default exactly once if evidence scope initialization fails before adoption", async () => {
+  it("looks for its servers as soon as it listens, not a sweep later (#1257)", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    mocks.probe.mockResolvedValue({ failure: "no-server" });
+    const embedded = await createEmbeddedTmuxServerOwners({
+      environmentId: "00000000-0000-4000-8000-000000000001",
+      defaultAuthority: {
+        executablePath: "/fixture/tmux",
+        socketSelector: { kind: "path", path: "/fixture/socket" },
+      },
+      defaultGeneration: "00000000-0000-4000-8000-000000000002",
+      expectedDefaultProofDigest: null,
+      defaultOwner: { dispose: async () => {} } as Parameters<
+        typeof createEmbeddedTmuxServerOwners
+      >[0]["defaultOwner"],
+      stateDirectory: "/fixture",
+      webSocketBaseUrl: "ws://localhost:1234",
+    });
+    expect(mocks.probe).not.toHaveBeenCalled();
+    embedded.attach(createServer());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.probe).toHaveBeenCalledTimes(1);
+    await embedded.dispose();
+  });
+  it("starts without the default, retired exactly once, if its scope fails before adoption (#1257)", async () => {
     const dispose = vi.fn(async () => {});
     const failure = new Error("inventory initialization failed");
-    await expect(
-      createEmbeddedTmuxServerOwners({
-        environmentId: "00000000-0000-4000-8000-000000000001",
-        defaultAuthority: {
-          executablePath: "/fixture/tmux",
-          socketSelector: { kind: "path", path: "/fixture/socket" },
-        },
-        defaultGeneration: "00000000-0000-4000-8000-000000000002",
-        expectedDefaultProofDigest: "verified",
-        onDefaultScope: async () => {
-          throw failure;
-        },
-        defaultOwner: { dispose } as Parameters<
-          typeof createEmbeddedTmuxServerOwners
-        >[0]["defaultOwner"],
-        stateDirectory: "/fixture",
-        webSocketBaseUrl: "ws://localhost:1234",
-      }),
-    ).rejects.toBe(failure);
-    expect(dispose).toHaveBeenCalledTimes(1);
+    const embedded = await createEmbeddedTmuxServerOwners({
+      environmentId: "00000000-0000-4000-8000-000000000001",
+      defaultAuthority: {
+        executablePath: "/fixture/tmux",
+        socketSelector: { kind: "path", path: "/fixture/socket" },
+      },
+      defaultGeneration: "00000000-0000-4000-8000-000000000002",
+      expectedDefaultProofDigest: "verified",
+      onDefaultScope: async () => {
+        throw failure;
+      },
+      defaultOwner: { dispose } as Parameters<
+        typeof createEmbeddedTmuxServerOwners
+      >[0]["defaultOwner"],
+      stateDirectory: "/fixture",
+      webSocketBaseUrl: "ws://localhost:1234",
+    });
+    expect(embedded.owners.list()).toMatchObject([{ state: "offline", generation: null }]);
+    await embedded.dispose();
+    expect(dispose).toHaveBeenCalledExactlyOnceWith("server-gone");
   });
 
   // #1089: closing the last session ends the only server.
@@ -391,6 +416,9 @@ describe("embedded owner initialization cleanup", () => {
       const deadPid = 2 ** 22 - 3;
       mocks.probe.mockResolvedValue({ ...verified(deadPid), fingerprint: "another-server" });
       const embedded = await embed(defaultDispose);
+      // The start itself builds nothing; the first look at the servers does.
+      expect(mocks.createNative).not.toHaveBeenCalled();
+      await embedded.owners.sweep();
       expect(mocks.createNative).toHaveBeenCalledTimes(1);
       expect(defaultDispose).toHaveBeenCalledExactlyOnceWith("server-replaced");
       expect(embedded.owners.list()[0]).toMatchObject({ state: "online" });
@@ -429,7 +457,7 @@ describe("embedded owner initialization cleanup", () => {
         webSocketBaseUrl: "ws://localhost:1234",
         onServersChanged: changed,
       });
-      // The native owner was built during startup: one announcement.
+      await embedded.owners.sweep(); // builds the native owner: one announcement
       expect(changed).toHaveBeenCalledTimes(1);
       mocks.probe.mockResolvedValue(timeout);
       await embedded.owners.refresh(); // its server process is gone: retired
@@ -451,16 +479,37 @@ describe("embedded owner initialization cleanup", () => {
       }));
       mocks.probe.mockResolvedValue({ ...verified(process.pid), fingerprint: "another-server" });
       const embedded = await embed(vi.fn(async () => {}));
+      await embedded.owners.sweep();
       await embedded.dispose("generation-restart");
       expect(shutdown.mock.calls[0]).toEqual([{ code: 1012, reason: "daemon-restarting" }]);
       expect(nativeDispose).toHaveBeenCalledExactlyOnceWith("generation-restart");
     });
 
+    it("asks nothing at the start when tmux did not answer there (#1257)", async () => {
+      mocks.probe.mockClear();
+      const embedded = await createEmbeddedTmuxServerOwners({
+        environmentId: "00000000-0000-4000-8000-000000000001",
+        defaultAuthority: {
+          executablePath: "/fixture/tmux",
+          socketSelector: { kind: "path", path: "/fixture/socket" },
+        },
+        defaultGeneration: "00000000-0000-4000-8000-000000000002",
+        expectedDefaultProofDigest: null,
+        defaultOwner: { dispose: async () => {} } as Parameters<
+          typeof createEmbeddedTmuxServerOwners
+        >[0]["defaultOwner"],
+        stateDirectory: "/fixture",
+        webSocketBaseUrl: "ws://localhost:1234",
+      });
+      expect(mocks.probe).not.toHaveBeenCalled();
+      expect(embedded.owners.list()).toMatchObject([{ state: "offline" }]);
+      await embedded.dispose();
+    });
+
     it("does not wait out the retries when tmux itself says there is no server", async () => {
       mocks.probe.mockResolvedValue({ failure: "no-server", detail: "no server running" });
       const embedded = await embed(vi.fn(async () => {}));
-      // One startup probe, then the registration's own probe.
-      expect(mocks.probe).toHaveBeenCalledTimes(2);
+      expect(mocks.probe).toHaveBeenCalledTimes(1);
       expect(embedded.owners.list()[0]).toMatchObject({ state: "offline" });
       await embedded.dispose();
     });

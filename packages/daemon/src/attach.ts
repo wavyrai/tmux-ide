@@ -10,7 +10,10 @@ export async function attach(
   const dir = resolve(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
   if (!sessionRuns(session)) {
-    outputError(`Session "${session}" is not running. Start it with: tmux-ide`, "NOT_RUNNING");
+    outputError(
+      `Session "${session}" is not running. Start it with: tmux-ide start`,
+      "NOT_RUNNING",
+    );
     return;
   }
 

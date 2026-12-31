@@ -1,10 +1,28 @@
 import type { SessionState } from "@tmux-ide/contracts";
 import { TmuxError } from "./errors.ts";
+import type { TmuxAnswer } from "./start.ts";
 import { runTmux } from "./runner.ts";
 import { exactTarget, type ExactTarget, type SessionName } from "./session-target.ts";
 
 /** The target of the session named exactly `session`. */
 const exact = (session: SessionName): ExactTarget => exactTarget(runTmux, session);
+
+/** Whether a session runs. `running` is null when nobody knows, and `error` says why. */
+export type SessionPresence =
+  | { readonly running: boolean; readonly error?: undefined }
+  | { readonly running: null; readonly error: TmuxError };
+
+/** The question that {@link sessionPresence} reads the answer of. Ask it with `-u`, which keeps names as they are. */
+export const SESSION_NAMES = ["list-sessions", "-F", "#{session_name}"] as const;
+
+/**
+ * What tmux's answer to {@link SESSION_NAMES} says about the session with exactly
+ * this name. For a command and for the daemon, which ask in different ways.
+ */
+export function sessionPresence(session: SessionName, asked: TmuxAnswer): SessionPresence {
+  if (asked.answer === "unknown") return { running: null, error: asked.error };
+  return { running: asked.answer === "output" && asked.output.split("\n").includes(session) };
+}
 
 export function getSessionState(session: SessionName): SessionState {
   try {

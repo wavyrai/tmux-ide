@@ -27,6 +27,9 @@ function read(root, file) {
   }
 }
 
+/** A comment runs nothing, so a test that only a comment names runs in no gate. */
+const withoutComments = (text) => text.replaceAll(/(^|\s)#.*$/gmu, "$1");
+
 /** The workflows, and every script that they or `pnpm check` lead to. */
 function gateCommands(root) {
   const { scripts } = JSON.parse(read(root, "package.json"));
@@ -35,7 +38,11 @@ function gateCommands(root) {
     ...["ls-files", ".github/workflows", "packages/*/package.json", "apps/*/package.json"],
     "apps/*/scripts/*.sh",
   );
-  const texts = [...files.map((file) => read(root, file) ?? ""), scripts.check];
+  const texts = files.map((file) => {
+    const text = read(root, file) ?? "";
+    return file.endsWith(".json") ? text : withoutComments(text);
+  });
+  texts.push(scripts.check);
   const waiting = new Set(Object.keys(scripts));
   for (let at = 0; at < texts.length; at += 1)
     for (const name of waiting)
@@ -185,7 +192,6 @@ export const KNOWN_IN_NO_GATE = {
     "about SSH; not yet checked whether it reaches a real server",
   "scripts/tui-testdrive-capture.test.mjs":
     "names tmux or its folder; not yet checked that it keeps to its own server",
-  "src/integration.test.ts": "starts or ends processes; not yet checked on a shared machine",
 };
 
 /** Tests that make a folder in /private/tmp. Only macOS has that; /tmp leads to it there. */

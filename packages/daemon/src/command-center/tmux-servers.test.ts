@@ -33,11 +33,14 @@ async function fixture() {
     subscribeLayout: ReturnType<typeof vi.fn>;
   }[] = [];
   const manager = new TmuxServerOwners<NativeTmuxServerOwner>({
-    probe: async (selector) => ({
-      fingerprint: JSON.stringify(selector),
-      authority: { executablePath: "/private/tmux", socketSelector: selector },
-      valid: () => true,
-    }),
+    probe: async (selector) =>
+      selector.kind === "name" && selector.name === "gone"
+        ? null
+        : {
+            fingerprint: JSON.stringify(selector),
+            authority: { executablePath: "/private/tmux", socketSelector: selector },
+            valid: () => true,
+          },
     create: async (_registration, scope) => {
       const catalog = vi.fn(async () => [
         { sessionName: "same", liveSessionId: `live-session.${"a".repeat(20)}`, paneCount: 1 },
@@ -451,6 +454,34 @@ it("uses enriched agent discovery for scoped shells so fleet statuses match pane
     expect(owner.discoverShell).toHaveBeenCalledExactlyOnceWith("same");
     expect(owner.discover).not.toHaveBeenCalled();
     expect(f.ownersCreated[1]!.discoverShell).not.toHaveBeenCalled();
+  } finally {
+    await f.manager.dispose();
+  }
+});
+
+it("says why a server is offline only to a client that asks with reasons=1 (#1257)", async () => {
+  const f = await fixture();
+  const [known, own] = f.manager.list();
+  await f.manager.remove(own!.serverId);
+  const gone = await f.manager.register({
+    label: "Gone",
+    selector: { kind: "name", name: "gone" },
+  });
+  const offlineReasons = vi.fn(async () => new Map([[gone.serverId, "not-answering" as const]]));
+  const app = new Hono();
+  mountTmuxServerRoutes(app, { ownerToken: "owner", owners: f.manager, offlineReasons });
+  const read = async (query: string) => {
+    const response = await app.request(`/api/v1/tmux-servers${query}`, {
+      headers: { Authorization: "Bearer owner" },
+    });
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { servers: object[] }).servers;
+  };
+  try {
+    for (const query of ["", "?reasons=0", "?reasons=true"])
+      expect(await read(query)).toEqual([known, gone]);
+    expect(offlineReasons).not.toHaveBeenCalled();
+    expect(await read("?reasons=1")).toEqual([known, { ...gone, reason: "not-answering" }]);
   } finally {
     await f.manager.dispose();
   }

@@ -111,36 +111,69 @@ export const lostServer = (error: unknown): error is TmuxError =>
     String((error.cause as { stderr?: unknown } | undefined)?.stderr ?? ""),
   );
 
-let limited: { readonly limitMs: number; over: boolean } | undefined;
+let limited: { readonly limitMs: number; stopped: TmuxError | null } | undefined;
+
+/** The tmux commands that change nothing. After any other, a limit leaves open whether it was done. */
+const QUESTION = /^(?:has-session|list-|show-|capture-pane|display-message)/u;
 
 /**
- * Runs `work` with a limit on each `runTmux` in it. After one that ran into it,
- * the others fail at once and so does `work`, also when it ignores failures.
+ * Runs `work` with a limit on each `runTmux` in it, not on all of them together:
+ * a slow tmux that goes on answering can take as long as it needs. After one that
+ * ran into the limit, the others fail at once and so does `work`, also when it
+ * ignores failures. Nothing is repeated.
+ *
+ * With work that waits, the limit holds for everything in this process until it
+ * is done. So that is for a command, and not for the daemon.
  */
-export function withTmuxLimit(limitMs: number, work: () => void): void {
+export function withTmuxLimit<T>(limitMs: number, work: () => T): T {
   const previous = limited;
-  const current = (limited = { limitMs, over: false });
-  try {
-    work();
-  } catch (error) {
-    if (!current.over) throw error;
-  } finally {
+  const current = { limitMs, stopped: null as TmuxError | null };
+  const done = <R>(result: R): R => {
     limited = previous;
+    if (current.stopped) throw current.stopped;
+    return result;
+  };
+  const failed = (error: unknown): never => {
+    limited = previous;
+    // The work can have added to the message what the person needs to know.
+    const added = error instanceof TmuxError && error.code === "TMUX_TIMEOUT";
+    throw added ? error : (current.stopped ?? error);
+  };
+  limited = current;
+  let result: T;
+  try {
+    result = work();
+  } catch (error) {
+    return failed(error);
   }
-  if (current.over)
-    throw new TmuxError(`tmux did not answer within ${limitMs / 1000} s`, "TMUX_TIMEOUT");
+  return result instanceof Promise ? (result.then(done, failed) as T) : done(result);
 }
 
-function runLimited(run: (limit: ExecFileSyncOptions) => string | Buffer): string | Buffer {
+/** Inside {@link withTmuxLimit}: stop here when a call ran into the limit, also one whose failure was ignored. */
+export function stopAfterTmuxLimit(): void {
+  if (limited?.stopped) throw limited.stopped;
+}
+
+function runLimited(
+  args: readonly string[],
+  run: (limit: ExecFileSyncOptions) => string | Buffer,
+): string | Buffer {
   const current = limited;
   if (!current) return run({});
-  if (current.over) throw new TmuxError("tmux did not answer before", "TMUX_TIMEOUT");
+  stopAfterTmuxLimit();
   try {
     return run({ timeout: current.limitMs, killSignal: "SIGKILL" });
   } catch (error) {
     const { cause } = error as { cause?: { code?: unknown } };
-    current.over = cause?.code === "ETIMEDOUT";
-    throw error;
+    if (cause?.code !== "ETIMEDOUT") throw error;
+    const name = args.find((arg) => !arg.startsWith("-")) ?? "";
+    const late = `tmux ${name} did not answer within ${current.limitMs / 1000} s`;
+    current.stopped = new TmuxError(
+      QUESTION.test(name) ? late : `${late}. Nobody knows whether tmux still does it.`,
+      "TMUX_TIMEOUT",
+      { cause },
+    );
+    throw current.stopped;
   }
 }
 
@@ -150,7 +183,7 @@ export function runTmux(args: string[], options: ExecFileSyncOptions = {}): stri
   }
   const resolved = clientResolver?.(options.env ?? process.env, options.cwd);
   const runWith = (client: typeof resolved) =>
-    runLimited((limit) =>
+    runLimited(args, (limit) =>
       runTmuxBinary(
         client?.executable ?? "tmux",
         client?.globalArgs?.length ? [...client.globalArgs, ...args] : args,

@@ -30,7 +30,6 @@ export default [
       "apps/**/scripts/**/*.{js,mjs}",
       "packages/*/scripts/**/*.{js,mjs}",
       "native/ghostty/**/*.{js,mjs,cjs}",
-      "src/**/*.{js,mjs}",
       "*.{js,mjs}",
     ],
     languageOptions: {
@@ -50,7 +49,6 @@ export default [
     files: [
       "bin/**/*.ts",
       "scripts/**/*.{ts,tsx}",
-      "src/**/*.ts",
       "packages/contracts/src/**/*.ts",
       "packages/core/src/**/*.ts",
       "packages/daemon-client/src/**/*.ts",
