@@ -93,6 +93,23 @@ describe("independent tmux server owners", () => {
     await f.owners.dispose();
   });
 
+  it("keeps the daemon's own entry also when a saved alias answers first (#1257)", async () => {
+    const f = fixture();
+    const saved = (name: string, digit: string) => ({
+      serverId: `tmux-server.${digit.repeat(32)}`,
+      label: name,
+      selector: { kind: "name" as const, name },
+    });
+    f.owners.restore(saved("own", "a"), [saved("alias", "b")]);
+    f.observations.set("alias", observation("same"));
+    await f.owners.refresh();
+    f.observations.set("own", observation("same"));
+    await f.owners.refresh();
+    expect(f.owners.registrations().map(({ label }) => label)).toContain("own");
+    expect(f.create).toHaveBeenCalledTimes(1);
+    await f.owners.dispose();
+  });
+
   it.each([
     ["doesn't answer", { failure: "timeout" } as const, false],
     ["refuses", { failure: "no-server" } as const, true],

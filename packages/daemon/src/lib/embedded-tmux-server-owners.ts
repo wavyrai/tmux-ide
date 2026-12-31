@@ -1,6 +1,5 @@
 import type { LocalImageOwner } from "../terminal/graphics/local-image-owner.ts";
 import type { Server } from "node:http";
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
   tmuxServerPaneStreamPath,
@@ -39,6 +38,8 @@ import {
   type BuiltTmuxServerOwner,
   type NativeTmuxServerOwner,
 } from "./tmux-server-owner.ts";
+import { createTmuxServerPlaces, newTmuxServerId } from "./tmux-server-places.ts";
+import { unixSocketPlace } from "./unix-socket-authority.ts";
 import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
 import {
   attachPaneStreamWebSocket,
@@ -101,7 +102,15 @@ export async function createEmbeddedTmuxServerOwners(options: {
   readonly replacementWatched?: () => boolean;
 }) {
   const path = join(options.stateDirectory, "tmux-servers.json");
-  const persisted = readTmuxServerRegistrations(path);
+  const places = createTmuxServerPlaces(
+    join(options.stateDirectory, "tmux-server-places.json"),
+    tmuxSelectorSocketPath,
+  );
+  const persisted = places.settle(readTmuxServerRegistrations(path));
+  const save = (registrations: readonly TmuxServerRegistration[]): void => {
+    writeTmuxServerRegistrations(path, registrations);
+    places.remember(registrations);
+  };
   const executable = options.defaultAuthority.executablePath;
   const probe = createDiagnosedTmuxServerProbe(executable);
   // A missed answer here would leave the default owner unadopted, and the
@@ -124,6 +133,14 @@ export async function createEmbeddedTmuxServerOwners(options: {
     (entry) =>
       JSON.stringify(entry.selector) === JSON.stringify(options.defaultAuthority.socketSelector),
   );
+  if (!established) {
+    // The same socket by another path. This doesn't ask tmux, so the id stays
+    // when tmux is slow (#1269). The daemon goes on with its own path: a link
+    // can lead to another server later.
+    const place = unixSocketPlace(tmuxSelectorSocketPath(options.defaultAuthority.socketSelector));
+    const saved = persisted.find((entry) => places.isAt(entry, place));
+    if (saved) established = { ...saved, selector: options.defaultAuthority.socketSelector };
+  }
   if (!established && defaultObservation) {
     // At once, so that several servers that don't answer cost one time limit.
     const observations = await Promise.all(persisted.map(({ selector }) => probe(selector)));
@@ -136,7 +153,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
     });
   }
   const defaultRegistration: TmuxServerRegistration = established ?? {
-    serverId: `tmux-server.${randomUUID().replaceAll("-", "")}`,
+    serverId: newTmuxServerId(),
     label: "Default",
     selector: options.defaultAuthority.socketSelector,
   };
@@ -223,7 +240,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
         }
       }
     },
-    persist: (registrations) => writeTmuxServerRegistrations(path, registrations),
+    persist: save,
     create: async (registration, scope, observation) => {
       // The default owner was never adopted (or already retired): the native
       // owner about to be built replaces it while the daemon stays up.
@@ -292,7 +309,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
         });
     }
     owners.restore(defaultRegistration, persisted);
-    writeTmuxServerRegistrations(path, owners.registrations());
+    save(owners.registrations());
   } catch (error) {
     await Promise.allSettled([owners.dispose(), retireDefault()]);
     throw error;

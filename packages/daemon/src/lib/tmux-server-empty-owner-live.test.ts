@@ -3,6 +3,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { createTmuxServerProbe } from "./tmux-server-registration.ts";
+import { isTmuxSocketUnbound } from "./tmux-socket-fence.ts";
 import { createNativeTmuxServerOwner, type NativeTmuxServerOwner } from "./tmux-server-owner.ts";
 
 it("retained empty owner creates its first session while its sibling remains unchanged", async () => {
@@ -39,6 +40,8 @@ it("retained empty owner creates its first session while its sibling remains unc
     const siblingBefore = fingerprint();
     const observed = await createTmuxServerProbe(executable)({ kind: "path", path: sockets[0]! });
     expect(observed).not.toBeNull();
+    // Pinned before anything uses it, so a server that takes its place is refused (#1257).
+    expect(isTmuxSocketUnbound(observed!.authority)).toBe(false);
     const generation = randomUUID();
     owner = await createNativeTmuxServerOwner({
       environmentId: randomUUID(),
