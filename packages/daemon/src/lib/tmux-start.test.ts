@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -994,6 +995,22 @@ describe("a call that doesn't hold up the process", () => {
     expect(Date.now() - begun).toBeLessThan(2_000);
   });
 
+  it("runs in the folder that its caller names", async () => {
+    const [here, there] = [standIn("pwd -P"), realpathSync(folder)];
+    expect(await changeTmuxAsync(here, ["new-session"], { cwd: there })).toBe(`${there}\n`);
+  });
+
+  it("leaves nothing behind on a signal that is used again", async () => {
+    const { signal } = new AbortController();
+    const added = vi.spyOn(signal, "addEventListener");
+    const removed = vi.spyOn(signal, "removeEventListener");
+    await changeTmuxAsync(standIn("exit 0"), ["set-option"], { signal });
+    await changeTmuxAsync(standIn("exit 1"), ["set-option"], { signal }).catch(() => undefined);
+    const listeners = (calls: unknown[][]) => calls.map(([event, listener]) => [event, listener]);
+    expect(added).toHaveBeenCalledTimes(2);
+    expect(listeners(removed.mock.calls)).toEqual(listeners(added.mock.calls));
+  });
+
   it("lives when tmux ends without reading its input", async () => {
     // More than a pipe holds, so writing it fails after the client is gone.
     const input = "x".repeat(3 * 1024 * 1024);
@@ -1365,7 +1382,16 @@ it("takes a socket for a server's unless tmux and the system agree that nobody h
   const socket = join(folder, "s");
   const says = (words: string) => standIn(`cat >&2 <<'END'\n${words}\nEND\nexit 1`).executable;
   const refused = `no server running on ${socket}`;
+  // Left behind by a process that was killed.
+  const leave =
+    "require('net').createServer().listen(process.argv[1], () => process.kill(process.pid, 9))";
+  spawnSync(process.execPath, ["-e", leave, socket]);
+  expect(statSync(socket).isSocket()).toBe(true);
   expect(serverAnswers(socket, says(refused))).toBe(false);
+  // A tmux from before -N refuses that, and is asked without it.
+  const old = `case " $* " in *" -N "*) echo "tmux: unknown option -- N";; *) echo "${refused}";; esac >&2`;
+  expect(serverAnswers(socket, standIn(`${old}\nexit 1`).executable)).toBe(false);
+  rmSync(socket);
   const listening = createServer().listen(socket);
   await new Promise((resolve) => listening.once("listening", resolve));
   try {
