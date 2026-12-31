@@ -304,7 +304,7 @@ export async function newSessionAsync(
 /** How to repeat a call that did nothing, because tmux refused it. */
 function afterRefusal(server: TmuxServer, toStart: () => TmuxServer, error: unknown) {
   if (!(error instanceof TmuxError) || error.code !== "TMUX_UNAVAILABLE") throw error;
-  const now = askTmux(server, ["list-sessions"]);
+  const now = askTmux(server, ["list-sessions"], undefined, { deletedSocket: "certain" });
   if (now.answer === "unknown") throw now.error;
   const mayStartServer = now.answer === "no-server";
   return { server: mayStartServer ? toStart() : server, mayStartServer };

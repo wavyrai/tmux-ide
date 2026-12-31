@@ -40,16 +40,13 @@ import {
   type SessionOverview,
 } from "./discovery.ts";
 import {
-  listSessionPanes,
-  sendCommand,
-  sendEnterToPane,
-  sendLiteralToPane,
-  sendText,
-  getPaneBusyStatus,
-  paneNoInputMessage,
-} from "../widgets/lib/pane-comms.ts";
+  createDaemonPaneInput,
+  type DaemonPaneInput,
+  type PaneInput,
+} from "../lib/daemon-pane-input.ts";
 import { resolvePane } from "../send.ts";
-import { getSessionState, killSession, stopSessionMonitor } from "@tmux-ide/tmux-bridge";
+import { TmuxError } from "@tmux-ide/tmux-bridge";
+import { daemonSessionPresence, endDaemonSession, stopUnknown } from "../lib/daemon-sessions.ts";
 import { IdeError } from "../lib/errors.ts";
 import {
   alreadyStarting,
@@ -272,6 +269,8 @@ export interface CreateAppOptions {
     | Promise<readonly LiveSessionSummary[] | null>;
   /** Every session of the daemon's server; without it, those of a plain `tmux`. */
   readSessions?: SessionsReader;
+  /** For tests: what types into a pane for `/inject` and `/send`. */
+  paneInput?: DaemonPaneInput;
   /** Injectable daemon-generation-pinned adopted fleet projection. */
   catalogFleet?: () => FleetSessionFacts[] | null | Promise<FleetSessionFacts[] | null>;
   fleetPreviewCapture?: (
@@ -1510,7 +1509,39 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     });
   });
 
+  const paneInput = options.paneInput ?? createDaemonPaneInput();
+  /** The answer, or why tmux gave none. */
+  const ifKnown = <T>(asked: Promise<T>): Promise<T | TmuxError> =>
+    asked.catch((error: unknown) => {
+      if (error instanceof TmuxError) return error;
+      throw error;
+    });
+  /** Types into a pane once, or gives the answer that says what did and didn't arrive. */
+  const typeInto = async (c: Context, since: number, input: Omit<PaneInput, "caller">) => {
+    const sent = await ifKnown(
+      paneInput.send({ ...input, caller: { signal: c.req.raw.signal, since } }),
+    );
+    if (sent instanceof TmuxError) return tmuxGaveNoAnswer(c, sent);
+    switch (sent.result) {
+      case "sent":
+        return sent;
+      case "no-pane":
+        return c.json({ error: "Pane not found" }, 404);
+      case "no-input":
+        return c.json({ error: sent.message }, 409);
+      case "caller-left":
+        return c.json({ error: "Nothing was sent: the caller left before its turn" }, 408);
+      case "nothing-sent":
+        return c.json({ error: sent.error.message }, 500);
+      case "unknown":
+        return c.json({ error: sent.error.message, code: "outcome-unknown" }, 409);
+      case "without-enter":
+        return c.json({ error: sent.error.message, code: "sent-without-enter" }, 409);
+    }
+  };
+
   app.post("/api/project/:name/inject", async (c) => {
+    const since = performance.now();
     const name = c.req.param("name");
     const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
@@ -1540,7 +1571,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "sendEnter must be a boolean" }, 400);
     }
 
-    const panes = listSessionPanes(name);
+    const panes = await ifKnown(paneInput.panes(name));
+    if (panes instanceof TmuxError) return tmuxGaveNoAnswer(c, panes);
     const pane = paneId
       ? panes.find((candidate) => candidate.id === paneId)
       : panes.find((p) => p.active);
@@ -1548,23 +1580,28 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "Pane not found" }, 404);
     }
 
-    const noInput = paneNoInputMessage(pane.id);
-    if (noInput) return c.json({ error: noInput }, 409);
-    sendLiteralToPane(name, pane.id, text);
-    if (sendEnter) sendEnterToPane(name, pane.id);
+    const sent = await typeInto(c, since, {
+      session: name,
+      paneId: pane.id,
+      text,
+      enter: !!sendEnter,
+    });
+    if (sent instanceof Response) return sent;
 
     return c.json({ ok: true });
   });
 
   // Send message to a pane by name/title/role/ID
   app.post("/api/project/:name/send", zValidator("json", sendCommandSchema), async (c) => {
+    const since = performance.now();
     const name = c.req.param("name");
     const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
 
     const { target, message, noEnter } = c.req.valid("json");
 
-    const panes = listSessionPanes(name);
+    const panes = await ifKnown(paneInput.panes(name));
+    if (panes instanceof TmuxError) return tmuxGaveNoAnswer(c, panes);
     const pane = resolvePane(panes, target);
     if (!pane) {
       const available = panes.map((p) => ({
@@ -1576,18 +1613,14 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       return c.json({ error: "Pane not found", target, available }, 404);
     }
 
-    const noInput = paneNoInputMessage(pane.id);
-    if (noInput) return c.json({ error: noInput }, 409);
-    const busyStatus = getPaneBusyStatus(name, pane.id);
-
-    // Collapse multiline for agent panes
-    const prepared = busyStatus === "agent" ? message.replace(/\n+/g, " ").trim() : message;
-
-    if (noEnter) {
-      sendText(name, pane.id, prepared);
-    } else {
-      sendCommand(name, pane.id, prepared);
-    }
+    const sent = await typeInto(c, since, {
+      session: name,
+      paneId: pane.id,
+      text: message,
+      enter: !noEnter,
+      message: true,
+    });
+    if (sent instanceof Response) return sent;
 
     return c.json({
       ok: true,
@@ -1598,7 +1631,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         title: pane.title,
         role: pane.role,
       },
-      busyStatus,
+      busyStatus: sent.busyStatus,
     });
   });
 
@@ -1674,6 +1707,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   const startStatus = (error: unknown) =>
     error instanceof IdeError && error.code === "PROJECT_STARTING" ? 409 : 500;
 
+  /** Not "not running": then nobody knows whether the session runs. */
+  const tmuxGaveNoAnswer = (c: Context, { message }: TmuxError) =>
+    c.json({ error: "tmux gave no answer", code: "tmux-unavailable", detail: message }, 503);
+
   /** The session to start again, or the answer that says why it can't be. */
   const sessionToStart = async (
     c: Context,
@@ -1706,9 +1743,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const session = await sessionToStart(c, name);
     if (session instanceof Response) return session;
 
-    // Check if already running
-    const state = getSessionState(name);
-    if (state.running) {
+    // Also finds what a start that was cut off left behind, so there is never a second one.
+    const { running, error } = await beforeProjectStart(daemonSessionPresence(name));
+    if (running === null) return tmuxGaveNoAnswer(c, error);
+    if (running) {
       return c.json({ ok: true, session: name, status: "already_running" });
     }
 
@@ -1725,22 +1763,23 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   app.post("/api/project/:name/stop", async (c) => {
     const name = c.req.param("name");
     const prevented = await stopProjectStart(name);
-    if (prevented && !getSessionState(name).running)
-      return c.json({ ok: true, session: name, status: "stopped" });
-    const session = await lookupSession(name);
-    if (typeof session === "string") return sessionMissing(c, session);
-
-    const state = getSessionState(name);
-    if (!state.running) {
-      return c.json({ ok: true, session: name, status: "not_running" });
+    if (!prevented) {
+      const session = await lookupSession(name);
+      if (typeof session === "string") return sessionMissing(c, session);
     }
-
-    stopSessionMonitor(name);
-    const result = killSession(name);
-    if (result.stopped) {
-      return c.json({ ok: true, session: name, status: "stopped" });
+    const end = await endDaemonSession(name);
+    switch (end.result) {
+      case "ended":
+        return c.json({ ok: true, session: name, status: "stopped" });
+      case "not-running":
+        return c.json({ ok: true, session: name, status: prevented ? "stopped" : "not_running" });
+      case "not-asked":
+        return tmuxGaveNoAnswer(c, end.error);
+      case "unknown": {
+        const error = stopUnknown(name, end.error);
+        return c.json({ error, code: "outcome-unknown", detail: end.error.message }, 409);
+      }
     }
-    return c.json({ error: "Stop failed", reason: result.reason }, 500);
   });
 
   // SSE endpoint — cursor-based event streaming with orchestrator state

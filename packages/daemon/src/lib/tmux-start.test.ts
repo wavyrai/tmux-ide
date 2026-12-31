@@ -19,6 +19,7 @@ import {
   changeTmuxAsync,
   configureTmuxClientResolver,
   openTmux,
+  openTmuxAside,
   readTmux,
   runTmux,
   TmuxError,
@@ -110,6 +111,15 @@ describe("a call of the one entry", () => {
       "-N -u new-session",
       "-u new-session -d",
     ]);
+  });
+
+  it("opens a menu without waiting, and lives when there is no tmux to open it (#1258)", async () => {
+    const calls = join(folder, "calls");
+    openTmuxAside(standIn(`echo "$3 $4 $5" > '${calls}'; exec sleep 1`), ["display-popup", "-E"]);
+    await vi.waitFor(() => expect(readFileSync(calls, "utf8")).toBe("-N display-popup -E\n"));
+    // A start that fails without a listener ends the process, and this test run.
+    openTmuxAside({ ...standIn(""), executable: join(folder, "none") }, ["display-popup"]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
   });
 
   /** As 3.1c does. `words` is what it says to an option it doesn't know. */
@@ -516,6 +526,29 @@ describe("a refused connection", () => {
         expect.stringMatching(/a server still runs on [^]*kill -USR1 42/u),
         1,
       ]);
+  });
+
+  it("before a new start, only a process with exactly that path counts", () => {
+    const socket = join(folder, "gone.sock");
+    const tmux = says(`error connecting to ${socket} (No such file or directory)`);
+    const look = (listing: string | null, folderOf: string | null = null) =>
+      messageOf(
+        askTmux(tmux, ["list-sessions"], probe("darwin", listing, folderOf), {
+          deletedSocket: "certain",
+        }),
+      );
+    expect(look(held(socket))).toContain('run "kill -USR1 42" in a terminal');
+    // Forgotten servers elsewhere, and a listing that says nothing, don't block a start (#1251).
+    for (const listing of [
+      null,
+      OTHERS,
+      held("./gone.sock"),
+      held("/tmp/\\q.sock"),
+      held("/tmp/elsewhere/gone.sock"),
+    ])
+      expect(look(listing)).toBe("no-server");
+    // That takes a second question, which a start doesn't wait for.
+    expect(look(held("./gone.sock"), folder)).toBe("no-server");
   });
 
   it("a socket file that is gone is found by a name with an accent, never by an unreadable one", () => {

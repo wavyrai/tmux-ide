@@ -32,6 +32,7 @@ import {
   readTmuxServerRegistrations,
   writeTmuxServerRegistrations,
 } from "./tmux-server-registration.ts";
+import { createTmuxSocketKeeper } from "./tmux-socket-keeper.ts";
 import { createTmuxSocketWatch, socketFileMark } from "./tmux-socket-watch.ts";
 import {
   createNativeTmuxServerOwner,
@@ -329,6 +330,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
     look: sweep,
   });
   socketWatch.update();
+  const socketKeeper = createTmuxSocketKeeper();
   const sweepTimer = setInterval(() => {
     try {
       options.onSweep?.();
@@ -338,6 +340,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
       });
     }
     socketWatch.update();
+    socketKeeper.keep(owners.liveSockets());
     sweep();
   }, OWNER_SWEEP_INTERVAL_MS);
   sweepTimer.unref?.();

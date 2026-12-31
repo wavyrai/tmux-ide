@@ -1,4 +1,3 @@
-import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
 /**
  * The SIDEBAR — the app's persistent nav column.
  *
@@ -21,12 +20,12 @@ import { runtimeTmuxArgs } from "../../lib/runtime-namespace.ts";
  * `tmux-ide sidebar-toggle` / the `sidebar: true` ide.yml sugar.
  */
 import { parseArgs } from "node:util";
-import { execFileSync } from "node:child_process";
 import { render, useKeyboard, useTerminalDimensions } from "@opentui/solid";
 import { RGBA, TextAttributes, type MouseEvent } from "@opentui/core";
 import { createSignal, createEffect, onMount, onCleanup, For, Show } from "solid-js";
 import { runTmux } from "@tmux-ide/tmux-bridge";
 import { exactTarget } from "@tmux-ide/tmux-bridge/session-target";
+import { readTmuxHere } from "../../lib/tmux-here.ts";
 import { whyFailed } from "../../lib/why-failed.ts";
 import { createTheme } from "../lib/theme.ts";
 import { getAppConfig } from "../../lib/app-config.ts";
@@ -111,10 +110,7 @@ function resolveCurrentSession(): string {
   const fromEnv = process.env.TMUX_IDE_SESSION?.trim();
   if (fromEnv) return fromEnv;
   try {
-    return execFileSync("tmux", runtimeTmuxArgs(["display-message", "-p", "#{session_name}"]), {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    return readTmuxHere(["display-message", "-p", "#{session_name}"]).trim();
   } catch {
     return "";
   }

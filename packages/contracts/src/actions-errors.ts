@@ -62,5 +62,5 @@ export type ActionErrorCode =
   | "remote_access_removed"
   /** Nothing was done: too much is waiting already. Safe to try again later. */
   | "busy"
-  /** A send that may have arrived, or may still arrive. Do not send it again. */
+  /** A send or a stop that may have arrived, or may still arrive. Do not repeat it by itself. */
   | "outcome_unknown";

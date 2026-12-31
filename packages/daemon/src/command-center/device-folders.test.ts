@@ -1,6 +1,5 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { _setExecutor } from "../widgets/lib/pane-comms.ts";
 import { DeviceAccess, type DeviceRights } from "./device-access.ts";
 import { _setTmuxRunner, readSessions } from "./discovery.ts";
 import { createApp } from "./server.ts";
@@ -15,7 +14,6 @@ const restores: (() => void)[] = [];
 beforeEach(() => {
   restores.push(
     _setTmuxRunner(() => sessionRows({ name: "work", dir: FOLDER })),
-    _setExecutor(() => ""),
     () => _setFleetFactsReadersForTests(null),
   );
   _setFleetFactsReadersForTests({

@@ -19,9 +19,9 @@ import { resolveRuntimeNamespace, runtimeTmuxEnvironment } from "../../lib/runti
  * the marker helpers wire the io. The CLI `welcome` command prints the card and
  * waits for any key (see bin/cli.ts).
  */
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { openPopupHere } from "../../lib/tmux-here.ts";
 import { DEFAULT_KEYS, getAppConfig, type AppKeys } from "../../lib/app-config.ts";
 
 // --- ANSI styling — the CLI's bold/dim/cyan pattern (matches ./cheatsheet.ts). ---
@@ -102,26 +102,13 @@ export function buildWelcomeText(keys: AppKeys = DEFAULT_KEYS): string {
  * — outside tmux there's nowhere to float the popup, so we neither show it nor
  * burn the one-shot (the marker stays, so the next in-tmux adopt still shows it).
  *
- * The popup is spawned DETACHED and unref'd so it never blocks the adopt: a
- * `display-popup -E` would otherwise keep the tmux CLI alive until the user
- * pressed a key. `spawn` inherits `$TMUX`, so the popup lands on the invoking
- * client. The marker is written immediately after the spawn attempt so a rapid
+ * The adopt doesn't wait for the popup, which stays until the user presses a
+ * key, and goes on when it can't open. It lands on the client of `$TMUX`. The marker is written immediately after the attempt so a rapid
  * `adopt --all` shows the card exactly once, not once per session.
  */
 export function maybeShowWelcomePopup(): void {
   if (!shouldShowWelcome()) return;
   if (!runtimeTmuxEnvironment().TMUX) return;
-  try {
-    const child = spawn(
-      "tmux",
-      ["display-popup", "-E", "-w", "60", "-h", "12", "tmux-ide welcome"],
-      { stdio: "ignore", detached: true },
-    );
-    // Reported later than this call, for example when there is no tmux on the PATH.
-    child.on("error", () => {});
-    child.unref();
-  } catch {
-    // tmux missing / no client — best-effort, still mark so we don't retry forever
-  }
+  openPopupHere(60, 12, "tmux-ide welcome");
   markWelcomed();
 }
