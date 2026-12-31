@@ -14,7 +14,6 @@ packages/daemon/src/terminal/NodePtyAdapter.ts: constructor, hands on pty.spawn
 packages/daemon/src/terminal/attachments/native-runtime.ts: defaultReadCommandExecutor, execFile executable
 packages/daemon/src/terminal/attachments/pty-tmux-attachment-launcher.ts: productionProofRunner, execFileSync executable
 packages/daemon/src/terminal/mirror/control-channel.ts: attach, spawn executable
-packages/daemon/src/terminal/mirror/mirror-service.ts: executeWindowLinkGuard, execFile executable
 packages/daemon/src/tmux-upgrade/io.ts: bundled, execFileSync executable
 packages/daemon/src/tui/mirror/runtime/host-local-tmux-adapter.ts: runTmux, execFile "tmux"
 packages/tmux-bridge/src/runner.ts: _executor, hands on execFileSync
