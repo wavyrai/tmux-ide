@@ -23,6 +23,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { systemRefusalProbe } from "../../../tmux-bridge/src/refused-socket.ts";
+import { endTestServer, testServer, type TestServer } from "../../test-support/end-server.ts";
 import { chooseUpgradeTmux } from "../../test-support/live-tmux.ts";
 import { serverAnswers } from "../lib/tmux-client-execution.ts";
 import { nativeCommands } from "../lib/tmux-server-features.ts";
@@ -130,8 +131,11 @@ beforeEach(() => {
   old("new-session", "-d", "-s", "notes", "-c", join(dir, "c"), "-n", "main");
 });
 
-afterEach(() => {
+/** Servers that a test pauses. They end first: the calls below can't reach one that is paused. */
+const paused: TestServer[] = [];
+afterEach(async () => {
   if (!ready) return;
+  for (const server of paused.splice(0)) await endTestServer(server);
   for (const at of [socket, join(dir, `tmux-${process.getuid!()}`, "default")])
     for (const binary of [bundled, stock])
       try {
@@ -1420,7 +1424,7 @@ it.skipIf(!ready)(
   async () => {
     const before = shape();
     const pid = serverPid();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     const result = await finishWith(trapped(`kill -STOP ${pid}; ${SENDS}`, ENDS));
     expect(result.status).toBe("failed");
     expect(result.message).toMatch(
@@ -1459,7 +1463,7 @@ it.skipIf(!ready)(
   async () => {
     const before = shape();
     const pid = serverPid();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     const late = `kill -STOP ${pid}; (sleep 12; kill -CONT ${pid}) >/dev/null 2>&1 & ${SENDS}`;
     const result = await finishWith(trapped(late, ENDS));
     expect(result.status, result.message).toBe("upgraded");
@@ -1473,7 +1477,7 @@ it.skipIf(!ready)(
   async () => {
     const before = shape();
     const pid = serverPid();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     const queue = fullQueue(pid);
     // A restore knows the sessions of the snapshot by their age, in whole seconds.
     await new Promise((resolve) => setTimeout(resolve, 2_100));
@@ -1512,7 +1516,7 @@ it.skipIf(!ready).each(["paused", "paused, with a full queue"])(
     );
     const result = await finishWith(client);
     const pid = readFileSync(`${rebuilt}-seen`, "utf8").trim();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     expect(pid).not.toBe(old);
     expect(result.status, result.message).toBe("failed");
     expect(result.message).toMatch(
@@ -1541,7 +1545,7 @@ it.skipIf(!ready)(
     );
     const code = await exited;
     const pid = readFileSync(frozen, "utf8").trim();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     expect(code).toBe(1);
     const folder = join(dir, "state", "upgrades", "t");
     const said = readdirSync(folder)
@@ -1567,7 +1571,7 @@ it.skipIf(!ready)(
   "doesn't say that no server runs when its queue is full",
   async () => {
     const pid = serverPid();
-    onTestFinished(() => void wake(pid));
+    paused.push(testServer(Number(pid)));
     const queue = fullQueue(pid);
     spawnSync("/bin/sh", ["-c", queue.fill], { env, stdio: "ignore", timeout: COMMAND_MS });
     const result = upgrade("--yes", "--end-running-agents");

@@ -30,6 +30,7 @@ import {
 } from "../../terminal/attachments/grouped-tmux.ts";
 import { startEmbeddedDaemon } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { endTestServer, testServer, type TestServer } from "../../../test-support/end-server.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 
@@ -108,23 +109,21 @@ exec '${executable}' "$@"
         env: { ...process.env, TMUX: "", TMUX_TMPDIR: root },
       }).stdout.trimEnd();
     const tmux = (...args: string[]) => tmuxAt(socket, ...args);
-    const pids: number[] = [];
+    const servers: TestServer[] = [];
     const waiting: Socket[] = [];
     let handle: Awaited<ReturnType<typeof startEmbeddedDaemon>> | null = null;
     onTestFinished(async () => {
       for (const client of waiting) client.destroy();
-      const signal = (name: NodeJS.Signals) => {
-        for (const pid of pids)
-          try {
-            process.kill(pid, name);
-          } catch {
-            // It ended.
-          }
-      };
-      signal("SIGCONT");
+      for (const { pid } of servers)
+        try {
+          process.kill(pid, "SIGCONT");
+        } catch {
+          // It ended.
+        }
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
+      for (const server of servers) await endTestServer(server);
+      // One that the daemon started.
       tmux("kill-server");
-      signal("SIGTERM");
       _setDefaultWorkspaceRegistryForTests(null);
       apply(saved);
       rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
@@ -148,7 +147,7 @@ exec '${executable}' "$@"
         tmuxAt(path, "new-session", "-d", "-s", session, "exec sleep 300");
         const pid = Number(tmuxAt(path, "display-message", "-p", "#{pid}"));
         expect(pid).toBeGreaterThan(1);
-        pids.push(pid);
+        servers.push(testServer(pid));
         return pid;
       },
       async leaveFile() {
