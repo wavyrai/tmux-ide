@@ -24964,14 +24964,21 @@ var init_workspace_registry = __esm({
       isVolatile(name) {
         return this.volatileNames.has(name);
       }
-      /** Commit explicit user intent without replacing a discovered identity. */
-      persist(name) {
-        const workspace = this.get(name);
-        if (!workspace) throw new WorkspaceNotFoundError(name);
-        if (!this.volatileNames.delete(name)) return workspace;
+      /**
+       * Commit explicit user intent without replacing a discovered identity.
+       * `config` is what the catalog couldn't know; a saved workspace keeps its own.
+       */
+      persist(name, config2) {
+        const found = this.get(name);
+        if (!found) throw new WorkspaceNotFoundError(name);
+        if (!this.volatileNames.delete(name)) return found;
+        const previous = this.workspaces;
+        const workspace = config2 ? { ...found, ...config2 } : found;
+        this.workspaces = previous.map((w) => w === found ? workspace : w);
         try {
           this.writeDisk();
         } catch (error) {
+          this.workspaces = previous;
           this.volatileNames.add(name);
           throw error;
         }
@@ -46685,8 +46692,14 @@ var init_fleet_lifecycle_authority = __esm({
       /** Returns the workspace of the session, which is made or follows its name. */
       #registerCreated(name, sessionName, projectDir) {
         const workspaces = this.#registry.list();
+        const config2 = {
+          ideConfigPath: null,
+          configKind: "none",
+          configPath: null,
+          hasWorkspaceConfig: false
+        };
         const known = workspaces.find((workspace) => workspace.sessionName === sessionName);
-        if (known) return this.#registry.persist(known.name).name;
+        if (known) return this.#registry.persist(known.name, config2).name;
         if (workspaces.some((workspace) => workspace.name === name))
           this.#registry.renameSession(name, sessionName);
         else
@@ -46694,10 +46707,7 @@ var init_fleet_lifecycle_authority = __esm({
             name,
             sessionName,
             projectDir,
-            ideConfigPath: null,
-            configKind: "none",
-            configPath: null,
-            hasWorkspaceConfig: false
+            ...config2
           });
         return name;
       }

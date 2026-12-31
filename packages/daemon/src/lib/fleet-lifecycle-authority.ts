@@ -344,9 +344,15 @@ export class FleetLifecycleAuthority {
   /** Returns the workspace of the session, which is made or follows its name. */
   #registerCreated(name: string, sessionName: string, projectDir: string): string {
     const workspaces = this.#registry.list();
+    const config = {
+      ideConfigPath: null,
+      configKind: "none",
+      configPath: null,
+      hasWorkspaceConfig: false,
+    } as const;
     const known = workspaces.find((workspace) => workspace.sessionName === sessionName);
     // The daemon may only have found it in tmux, and not saved it.
-    if (known) return this.#registry.persist(known.name).name;
+    if (known) return this.#registry.persist(known.name, config).name;
     if (workspaces.some((workspace) => workspace.name === name))
       this.#registry.renameSession(name, sessionName);
     else
@@ -354,10 +360,7 @@ export class FleetLifecycleAuthority {
         name,
         sessionName,
         projectDir,
-        ideConfigPath: null,
-        configKind: "none",
-        configPath: null,
-        hasWorkspaceConfig: false,
+        ...config,
       });
     return name;
   }

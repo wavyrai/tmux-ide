@@ -822,7 +822,7 @@ describe("FleetLifecycleAuthority", () => {
           throw new Error("already exists");
         },
         renameSession: () => found[0]!,
-        persist: () => found[0]!,
+        persist: (_name, config) => Object.assign(found[0]!, config),
       },
       readFleet: () =>
         found.map(({ sessionName }) => ({
@@ -855,6 +855,8 @@ describe("FleetLifecycleAuthority", () => {
       target: { kind: "new-session", displayName: "Review", cwd: root() },
     });
     expect(made).toMatchObject({ outcome: "created", workspaceName: found[0]!.name });
+    // As one that we register ourselves.
+    expect(found[0]).toMatchObject({ configKind: "none", hasWorkspaceConfig: false });
   });
 
   it("rolls back a fresh session without persisting registry intent when decoration fails", async () => {
