@@ -8,8 +8,7 @@ import type { NativePaneIdentity } from "@tmux-ide/contracts";
 import { nativePaneIdentity } from "../lib/native-pane-identity.ts";
 import type { InteractionPaneEndpoint } from "@tmux-ide/contracts";
 import { liveSessionIdForNativeIdentity } from "../lib/live-session-identity.ts";
-import { runtimeTmuxArgs, runtimeTmuxEnvironment } from "../lib/runtime-namespace.ts";
-import { execFileSync } from "node:child_process";
+import { readTmuxHere } from "../lib/tmux-here.ts";
 import { basename } from "node:path";
 import type { PaneInfo } from "@tmux-ide/contracts";
 import type { DeviceGrant } from "./device-access.ts";
@@ -41,22 +40,10 @@ export interface ProjectDetail {
 type TmuxRunner = (args: string[]) => string;
 
 /**
- * Linux never refuses a connection to a frozen tmux whose queue is full: the
- * client waits, and this runner blocks. Without a limit that would be for good.
+ * On the server around this process. It keeps what tmux printed on the error:
+ * that is how a caller tells "no server running" from one it could not reach.
  */
-const PLAIN_TMUX_LIMIT_MS = 5_000;
-
-let _tmuxRunner: TmuxRunner = (args) =>
-  execFileSync("tmux", ["-u", ...runtimeTmuxArgs(args)], {
-    env: runtimeTmuxEnvironment(),
-    encoding: "utf-8",
-    maxBuffer: 1024 * 1024,
-    timeout: PLAIN_TMUX_LIMIT_MS,
-    killSignal: "SIGKILL",
-    // Keep stderr on the error: it is how a caller tells "no server running"
-    // from a server it could not reach. Nothing is printed either way.
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+let _tmuxRunner: TmuxRunner = (args) => readTmuxHere(args).trim();
 
 export function _setTmuxRunner(fn: TmuxRunner): () => void {
   const prev = _tmuxRunner;

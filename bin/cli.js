@@ -1661,14 +1661,6 @@ function plainTmuxTarget(source = process.env) {
   const args = plainTmux.kind === "path" ? ["-S", plainTmux.path] : ["-L", plainTmux.name];
   return { args, environment };
 }
-function runtimeTmuxArgs(args) {
-  const namespace = resolveRuntimeNamespace();
-  if (!namespace.development) return [...plainTmuxTarget()?.args ?? [], ...tmuxArguments(args)];
-  if (!args[0] || args[0].startsWith("-"))
-    throw new Error("Conflicting development tmux global options");
-  if (namespace.tmuxSocket.kind !== "path") throw new Error("Missing development tmux socket");
-  return ["-S", namespace.tmuxSocket.path, ...tmuxArguments(args)];
-}
 function runtimeOwnedPath(path) {
   const namespace = resolveRuntimeNamespace();
   if (namespace.development && !isInsideOrEqual(path, namespace.development.root) && !isInsideOrEqual(path, namespace.runtimeDir))
@@ -33258,7 +33250,6 @@ var init_native_pane_identity = __esm({
 });
 
 // packages/daemon/src/command-center/discovery.ts
-import { execFileSync as execFileSync15 } from "node:child_process";
 import { basename as basename14 } from "node:path";
 function discoverLiveSessionSummaries(runTmux2 = _tmuxRunner) {
   return readLiveSessionSummaries(runTmux2) ?? [];
@@ -33486,7 +33477,7 @@ function buildProjectDetail(info, device) {
     panes: info.panes.map(({ semanticPaneId: _semanticPaneId, ...pane }) => pane)
   };
 }
-var PLAIN_TMUX_LIMIT_MS, _tmuxRunner, LIVE_SESSIONS_ARGS, ADOPTED_SESSIONS_ARGS, FLEET_FIELD_SEPARATOR, FLEET_LINE_SENTINEL, FLEET_PANE_FORMAT, FLEET_PANES_ARGS, SESSION_FIELD_SEPARATOR, SESSION_FIELDS, SESSIONS_ARGS, readSessions;
+var _tmuxRunner, LIVE_SESSIONS_ARGS, ADOPTED_SESSIONS_ARGS, FLEET_FIELD_SEPARATOR, FLEET_LINE_SENTINEL, FLEET_PANE_FORMAT, FLEET_PANES_ARGS, SESSION_FIELD_SEPARATOR, SESSION_FIELDS, SESSIONS_ARGS, readSessions;
 var init_discovery = __esm({
   "packages/daemon/src/command-center/discovery.ts"() {
     "use strict";
@@ -33497,20 +33488,10 @@ var init_discovery = __esm({
     init_session_descriptor_discovery();
     init_native_pane_identity();
     init_live_session_identity();
-    init_runtime_namespace();
+    init_tmux_here();
     init_workspace_registry();
     init_chrome_front_door();
-    PLAIN_TMUX_LIMIT_MS = 5e3;
-    _tmuxRunner = (args) => execFileSync15("tmux", ["-u", ...runtimeTmuxArgs(args)], {
-      env: runtimeTmuxEnvironment(),
-      encoding: "utf-8",
-      maxBuffer: 1024 * 1024,
-      timeout: PLAIN_TMUX_LIMIT_MS,
-      killSignal: "SIGKILL",
-      // Keep stderr on the error: it is how a caller tells "no server running"
-      // from a server it could not reach. Nothing is printed either way.
-      stdio: ["ignore", "pipe", "pipe"]
-    }).trim();
+    _tmuxRunner = (args) => readTmuxHere(args).trim();
     LIVE_SESSIONS_ARGS = [
       "list-panes",
       "-a",
@@ -42197,7 +42178,7 @@ var init_window_split_authority = __esm({
 });
 
 // packages/daemon/src/lib/session-monitor.ts
-import { execFileSync as execFileSync16 } from "node:child_process";
+import { execFileSync as execFileSync15 } from "node:child_process";
 function parseListeningPids(raw) {
   const pids = /* @__PURE__ */ new Set();
   let currentPid = null;
@@ -42224,7 +42205,7 @@ function parseProcessTree(raw) {
 }
 function getListeningPids() {
   try {
-    const raw = execFileSync16("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-FpPn"], {
+    const raw = execFileSync15("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-FpPn"], {
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 2e3
@@ -42236,7 +42217,7 @@ function getListeningPids() {
 }
 function getProcessTree() {
   try {
-    const raw = execFileSync16("ps", ["-axo", "pid=,ppid="], {
+    const raw = execFileSync15("ps", ["-axo", "pid=,ppid="], {
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 2e3
@@ -49812,6 +49793,7 @@ var init_control_channel = __esm({
     init_tmux_command_line();
     init_bounded_tmux_read();
     init_bundled_tmux();
+    init_tmux_client_execution();
     init_shell();
     init_src2();
     init_native_operation_command();
@@ -50651,11 +50633,15 @@ var init_control_channel = __esm({
           const options = socketPath ? { ...this.opts, socketPath } : this.opts;
           if (!needsId(options.session)) return this.attach(options);
           const lookup2 = this.lookup = new AbortController();
-          const run2 = (args) => boundedTmuxRead(this.opts.executable ?? "tmux", [...serverArgs(options), ...args], {
-            env: { ...process.env, TMUX: "" },
-            signal: lookup2.signal,
-            timeoutMs: ID_LOOKUP_TIMEOUT_MS
-          });
+          const run2 = (args) => boundedTmuxRead(
+            this.opts.executable ?? resolveTmuxExecutable(),
+            [...serverArgs(options), ...args],
+            {
+              env: { ...process.env, TMUX: "" },
+              signal: lookup2.signal,
+              timeoutMs: ID_LOOKUP_TIMEOUT_MS
+            }
+          );
           return exactTargetAsync(run2, options.session).then((target2) => {
             if (this.exited || lookup2.signal.aborted)
               throw new Error("Control channel ended before it attached");
@@ -50668,9 +50654,10 @@ var init_control_channel = __esm({
       attach(options, target2) {
         const pauseAfter = this.opts.pauseAfterSeconds ?? DEFAULT_PAUSE_AFTER_SECONDS;
         const args = mirrorControlAttachArgs(options, pauseAfter, target2);
-        const proc = spawn7(this.opts.executable ?? "tmux", tmuxArguments(args), {
+        const executable = this.opts.executable ?? resolveTmuxExecutable();
+        const proc = spawn7(executable, tmuxArguments(args), {
           stdio: ["pipe", "pipe", "pipe"],
-          env: withBundledTmuxResources(this.opts.executable, { ...process.env, TMUX: "" })
+          env: withBundledTmuxResources(executable, { ...process.env, TMUX: "" })
         });
         this.proc = proc;
         proc.stdin?.on("error", () => {
@@ -82085,7 +82072,7 @@ var init_NodePtyAdapter = __esm({
 import { accessSync as accessSync8, constants as constants17, realpathSync as realpathSync22, statSync as statSync19 } from "node:fs";
 import { delimiter as delimiter3, isAbsolute as isAbsolute24, join as join45 } from "node:path";
 import { randomUUID as randomUUID35 } from "node:crypto";
-import { execFileSync as execFileSync17 } from "node:child_process";
+import { execFileSync as execFileSync16 } from "node:child_process";
 function defaultSchedule2(callback, delayMs) {
   const timer = setTimeout(callback, delayMs);
   return () => clearTimeout(timer);
@@ -82146,7 +82133,7 @@ function quoteTmuxArgument(value2) {
 function tmuxCommandString2(argv) {
   return argv.map(quoteTmuxArgument).join(" ");
 }
-function productionProofRunner(tmuxExecutable, trustedCwd, environment, execute2 = (executable, argv, options) => execFileSync17(executable, [...argv], {
+function productionProofRunner(tmuxExecutable, trustedCwd, environment, execute2 = (executable, argv, options) => execFileSync16(executable, [...argv], {
   cwd: options.cwd,
   encoding: "utf8",
   env: options.env,
@@ -90354,7 +90341,7 @@ var init_tmux_interaction_observation_handler = __esm({
 });
 
 // packages/daemon/src/lib/tmux-server-owner.ts
-import { execFileSync as execFileSync18 } from "node:child_process";
+import { execFileSync as execFileSync17 } from "node:child_process";
 import { createHash as createHash27, randomUUID as randomUUID40 } from "node:crypto";
 import { mkdirSync as mkdirSync27 } from "node:fs";
 import { z as z129 } from "zod";
@@ -90452,7 +90439,7 @@ async function createNativeTmuxServerOwner(options) {
   const generation = z129.uuid().parse(options.generation);
   const authority2 = options.tmuxAuthority;
   requireSupportedTmuxVersion(
-    execFileSync18(authority2.executablePath, ["-V"], { encoding: "utf8", timeout: 3e3 })
+    execFileSync17(authority2.executablePath, ["-V"], { encoding: "utf8", timeout: 3e3 })
   );
   if (authority2.socketSelector.kind !== "path") {
     throw new Error("A server owner requires a proven direct socket authority");
@@ -93090,7 +93077,7 @@ var init_directory_watcher = __esm({
 });
 
 // packages/daemon/src/command-center/workspace-resource-observer.ts
-import { execFileSync as execFileSync19 } from "node:child_process";
+import { execFileSync as execFileSync18 } from "node:child_process";
 import { isAbsolute as isAbsolute26, resolve as resolve25 } from "node:path";
 function slot() {
   return {
@@ -93106,7 +93093,7 @@ function slot() {
 }
 function resolveGitDirectory(projectDir) {
   try {
-    const value2 = execFileSync19("git", ["rev-parse", "--absolute-git-dir"], {
+    const value2 = execFileSync18("git", ["rev-parse", "--absolute-git-dir"], {
       cwd: projectDir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -102782,7 +102769,7 @@ __export(daemon_provenance_exports, {
   pidLivenessProbe: () => pidLivenessProbe,
   resolveFdPath: () => resolveFdPath
 });
-import { execFileSync as execFileSync20 } from "node:child_process";
+import { execFileSync as execFileSync19 } from "node:child_process";
 import {
   closeSync as closeSync14,
   fstatSync as fstatSync12,
@@ -103264,7 +103251,7 @@ var init_daemon_provenance = __esm({
       }
       if (platform2 === "darwin") {
         try {
-          const out = execFileSync20("lsof", ["-a", "-p", String(pid), "-d", String(fd), "-F", "fn"], {
+          const out = execFileSync19("lsof", ["-a", "-p", String(pid), "-d", String(fd), "-F", "fn"], {
             encoding: "utf8",
             stdio: ["ignore", "pipe", "ignore"],
             timeout: 2e3
@@ -104135,7 +104122,7 @@ var init_chat_viewer_socket = __esm({
 });
 
 // packages/daemon/src/chat/chat-runtime.ts
-import { execFile as execFile18, execFileSync as execFileSync21 } from "node:child_process";
+import { execFile as execFile18, execFileSync as execFileSync20 } from "node:child_process";
 import { homedir as homedir6 } from "node:os";
 import { basename as basename22, isAbsolute as isAbsolute31 } from "node:path";
 import { promisify as promisify5 } from "node:util";
@@ -104249,7 +104236,7 @@ async function psStoppedChildAsync(pid) {
 }
 function psCommandLine(pid) {
   try {
-    const out = execFileSync21("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
+    const out = execFileSync20("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
       encoding: "utf8",
       timeout: 2e3,
       stdio: ["ignore", "pipe", "ignore"]
@@ -115581,7 +115568,7 @@ var init_types = __esm({
 
 // packages/daemon/src/lib/daemon-embed.ts
 import { dirname as dirname54, join as join70 } from "node:path";
-import { execFileSync as execFileSync22 } from "node:child_process";
+import { execFileSync as execFileSync21 } from "node:child_process";
 import { randomBytes as randomBytes14, randomUUID as randomUUID53 } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { createServer as createServer3 } from "node:http";
@@ -116312,7 +116299,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     useDaemonTmuxServer(tmuxAuthority);
     acceptProjectStarts();
     requireSupportedTmuxVersion(
-      execFileSync22(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3e3 })
+      execFileSync21(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3e3 })
     );
     const readTeamMemberships = createClaudeTeamMembershipReader(
       join70(resolveRuntimeNamespace().claudeDir, "teams")
@@ -120659,10 +120646,10 @@ var init_layout = __esm({
 });
 
 // packages/daemon/src/lib/process-identity.ts
-import { execFileSync as execFileSync23 } from "node:child_process";
+import { execFileSync as execFileSync22 } from "node:child_process";
 function processStart(pid) {
   try {
-    return execFileSync23("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+    return execFileSync22("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 3e3,
@@ -120849,7 +120836,7 @@ var init_lock = __esm({
 });
 
 // packages/daemon/src/restore-marks.ts
-import { execFileSync as execFileSync24 } from "node:child_process";
+import { execFileSync as execFileSync23 } from "node:child_process";
 import { createHash as createHash42 } from "node:crypto";
 import { basename as basename31 } from "node:path";
 function createMarked(create, name, token2) {
@@ -120926,7 +120913,7 @@ function runsNothing(id2) {
 }
 function processTable() {
   try {
-    return execFileSync24("/bin/ps", ["-axww", "-o", "pid=,ppid=,stat=,command="], {
+    return execFileSync23("/bin/ps", ["-axww", "-o", "pid=,ppid=,stat=,command="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: 64 * 1024 * 1024,
@@ -122518,7 +122505,7 @@ __export(io_exports, {
   targetSocket: () => targetSocket,
   writeWorkerResult: () => writeWorkerResult
 });
-import { execFileSync as execFileSync25, spawn as spawn15 } from "node:child_process";
+import { execFileSync as execFileSync24, spawn as spawn15 } from "node:child_process";
 import {
   closeSync as closeSync18,
   fsyncSync as fsyncSync2,
@@ -122581,7 +122568,7 @@ function processExecutable(pid) {
   try {
     if (process.platform === "linux") return procExePath(readlinkSync7(`/proc/${pid}/exe`));
     const lsof2 = executableFromLsof(
-      execFileSync25("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"], {
+      execFileSync24("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
         timeout: 5e3
@@ -122591,7 +122578,7 @@ function processExecutable(pid) {
   } catch {
   }
   try {
-    const comm = execFileSync25("/bin/ps", ["-o", "comm=", "-p", String(pid)], {
+    const comm = execFileSync24("/bin/ps", ["-o", "comm=", "-p", String(pid)], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 3e3
@@ -122618,7 +122605,7 @@ function ancestry() {
     pids.push(pid);
     try {
       pid = Number(
-        execFileSync25("/bin/ps", ["-o", "ppid=", "-p", String(pid)], {
+        execFileSync24("/bin/ps", ["-o", "ppid=", "-p", String(pid)], {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"],
           timeout: 3e3
@@ -122708,7 +122695,7 @@ function writeWorkerResult(path, result2) {
   renameSync27(temporary, path);
 }
 function processesOn(client, socket) {
-  const listing = execFileSync25("/bin/ps", ["-axww", "-o", "pid=,command="], {
+  const listing = execFileSync24("/bin/ps", ["-axww", "-o", "pid=,command="], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     maxBuffer: 64 * 1024 * 1024,
@@ -122783,7 +122770,7 @@ function createUpgradeIo(options) {
         );
       }
       if (!executable) return null;
-      const version = execFileSync25(executable, ["-V"], {
+      const version = execFileSync24(executable, ["-V"], {
         encoding: "utf8",
         timeout: 3e3,
         env: withBundledTmuxResources(executable, process.env)
@@ -122997,7 +122984,7 @@ The restart continues in the background. Log: ${handle.log}`);
           if (now.answer !== "unknown") return false;
           throw noAnswer(now.error);
         }
-        execFileSync25("/bin/sleep", ["0.1"]);
+        execFileSync24("/bin/sleep", ["0.1"]);
       }
     },
     processEnded({ pid }) {
@@ -123005,7 +122992,7 @@ The restart continues in the background. Log: ${handle.log}`);
       for (; ; ) {
         if (processGone(pid, started2)) return true;
         if (Date.now() > deadline) return false;
-        execFileSync25("/bin/sleep", ["0.1"]);
+        execFileSync24("/bin/sleep", ["0.1"]);
       }
     },
     async rehearse({ client, snapshotPath: snapshotPath2 }) {
@@ -123280,7 +123267,7 @@ __export(doctor_exports, {
   tmuxServerSocketRow: () => tmuxServerSocketRow,
   workspaceConfigRow: () => workspaceConfigRow
 });
-import { execSync as execSync2, execFileSync as execFileSync26 } from "node:child_process";
+import { execSync as execSync2, execFileSync as execFileSync25 } from "node:child_process";
 import { accessSync as accessSync14, constants as constants27, existsSync as existsSync46, mkdtempSync as mkdtempSync2, realpathSync as realpathSync40, rmSync as rmSync12 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { delimiter as delimiter7, resolve as resolve42, dirname as dirname60, join as join79 } from "node:path";
@@ -123674,7 +123661,7 @@ async function doctor({
   checks.push(
     check("tmux version \u2265 3.7", () => {
       const executable = resolveTmuxExecutable();
-      const version = execFileSync26(executable, ["-V"], { encoding: "utf8", timeout: 3e3 }).trim();
+      const version = execFileSync25(executable, ["-V"], { encoding: "utf8", timeout: 3e3 }).trim();
       requireSupportedTmuxVersion(version);
       return `${version} (${executable})`;
     })
@@ -125762,11 +125749,11 @@ var migrate_exports = {};
 __export(migrate_exports, {
   migrate: () => migrate
 });
-import { execFileSync as execFileSync27 } from "node:child_process";
+import { execFileSync as execFileSync26 } from "node:child_process";
 import { dirname as dirname62, resolve as resolve45 } from "node:path";
 function gitIgnoresWorkspace(dir) {
   try {
-    execFileSync27("git", ["-C", dir, "check-ignore", "-q", ".tmux-ide/workspace.yml"], {
+    execFileSync26("git", ["-C", dir, "check-ignore", "-q", ".tmux-ide/workspace.yml"], {
       stdio: "ignore"
     });
     return true;
@@ -128132,7 +128119,7 @@ __export(worktree_exports, {
   worktreePath: () => worktreePath,
   worktreeSessionName: () => worktreeSessionName
 });
-import { execFileSync as execFileSync28 } from "node:child_process";
+import { execFileSync as execFileSync27 } from "node:child_process";
 import { basename as basename34, dirname as dirname64, isAbsolute as isAbsolute43, join as join83, resolve as resolve46 } from "node:path";
 function sanitizeForTmux(part) {
   return part.replace(/[.:/\s]+/g, "-");
@@ -128281,7 +128268,7 @@ var init_worktree = __esm({
         this.name = "WorktreeError";
       }
     };
-    gitRunner = (repoDir, args) => execFileSync28("git", args, {
+    gitRunner = (repoDir, args) => execFileSync27("git", args, {
       cwd: repoDir,
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"]
@@ -128314,7 +128301,7 @@ var init_update_daemon_outcome = __esm({
 import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync53, realpathSync as realpathSync42, rmSync as rmSync13 } from "node:fs";
 import { dirname as dirname65, join as join84 } from "node:path";
 import { tmpdir as tmpdir3 } from "node:os";
-import { execFileSync as execFileSync29 } from "node:child_process";
+import { execFileSync as execFileSync28 } from "node:child_process";
 function managedInstallerPrefix(cliPath) {
   const match = /^(.*)\/share\/tmux-ide\/releases\/(install-[A-Za-z0-9]{6})\/npm\/lib\/node_modules\/tmux-ide\/bin$/.exec(
     cliPath
@@ -128337,7 +128324,7 @@ function managedInstallerPrefix(cliPath) {
     return null;
   }
 }
-function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSync29) {
+function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSync28) {
   const temporary = mkdtempSync3(join84(tmpdir3(), "tmux-ide-update-"));
   const script = join84(temporary, "install.sh");
   try {
@@ -128449,7 +128436,7 @@ __export(update_exports, {
 });
 import { realpathSync as realpathSync44 } from "node:fs";
 import { dirname as dirname67, join as join86 } from "node:path";
-import { execFileSync as execFileSync30 } from "node:child_process";
+import { execFileSync as execFileSync29 } from "node:child_process";
 function planUpdate(input) {
   const current = input.currentVersion ?? getCurrentVersion();
   const method = input.gitRoot ? "dev" : detectPackageManager(input.cliPath);
@@ -128540,7 +128527,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
   } : planUpdate({ cliPath: source.path, gitRoot: source.gitRoot, currentVersion: current });
   if (plan.executable) {
     try {
-      const query = dependencies.query ?? ((executable, args) => execFileSync30(executable, args, {
+      const query = dependencies.query ?? ((executable, args) => execFileSync29(executable, args, {
         encoding: "utf8",
         timeout: 3e3,
         maxBuffer: 65536,
@@ -128569,7 +128556,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
   let executed = false;
   if (!dryRun && plan.executable && plan.args) {
     try {
-      (dependencies.execute ?? execFileSync30)(plan.executable, plan.args, {
+      (dependencies.execute ?? execFileSync29)(plan.executable, plan.args, {
         stdio: json3 ? ["ignore", 2, 2] : "inherit"
       });
     } catch (error) {
@@ -129304,7 +129291,7 @@ init_src();
 init_tmux_client_execution();
 import { parseArgs as parseArgs4 } from "node:util";
 import { resolve as resolve47, dirname as dirname69, join as join88 } from "node:path";
-import { execFileSync as execFileSync31 } from "node:child_process";
+import { execFileSync as execFileSync30 } from "node:child_process";
 import { appendFileSync as appendFileSync3, existsSync as existsSync50, mkdirSync as mkdirSync47, writeFileSync as writeFileSync38 } from "node:fs";
 import { fileURLToPath as fileURLToPath16 } from "node:url";
 
@@ -129729,7 +129716,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   };
   try {
     if (launch2.mode === "bun") {
-      execFileSync31(launch2.bin, launch2.argv, {
+      execFileSync30(launch2.bin, launch2.argv, {
         stdio: "inherit",
         cwd: resolve47(__dirname4, ".."),
         env
@@ -129737,7 +129724,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
       markChildExited();
       return;
     }
-    execFileSync31(launch2.bin, launch2.argv, {
+    execFileSync30(launch2.bin, launch2.argv, {
       stdio: "inherit",
       cwd: ensureCompiledTuiRuntimeDir(),
       env

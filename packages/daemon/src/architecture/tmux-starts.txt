@@ -1,4 +1,3 @@
-packages/daemon/src/command-center/discovery.ts: _tmuxRunner, execFileSync "tmux"
 packages/daemon/src/doctor.ts: doctor, execFileSync executable
 packages/daemon/src/lib/bounded-tmux-read.ts: boundedTmuxRead, execFile executable
 packages/daemon/src/lib/daemon-embed.ts: startEmbeddedDaemonGeneration, execFileSync tmuxAuthority.executablePath
@@ -15,15 +14,9 @@ packages/daemon/src/lib/tmux-socket-fence.ts: resolve, execFileSync executable
 packages/daemon/src/terminal/NodePtyAdapter.ts: constructor, hands on pty.spawn
 packages/daemon/src/terminal/attachments/native-runtime.ts: defaultReadCommandExecutor, execFile executable
 packages/daemon/src/terminal/attachments/pty-tmux-attachment-launcher.ts: productionProofRunner, execFileSync executable
-packages/daemon/src/terminal/mirror/control-channel.ts: attach, spawn this.opts.executable ?? "tmux"
+packages/daemon/src/terminal/mirror/control-channel.ts: attach, spawn executable
 packages/daemon/src/terminal/mirror/mirror-service.ts: executeWindowLinkGuard, execFile executable
 packages/daemon/src/tmux-upgrade/io.ts: bundled, execFileSync executable
 packages/daemon/src/tui/mirror/runtime/host-local-tmux-adapter.ts: runTmux, execFile "tmux"
-packages/daemon/src/widgets/explorer/index.tsx: getTmuxOption, execFileSync "tmux"
-packages/daemon/src/widgets/explorer/index.tsx: setPreviewFile, execFileSync "tmux"
-packages/daemon/src/widgets/explorer/index.tsx: setPreviewFile, execFileSync "tmux"
-packages/daemon/src/widgets/explorer/index.tsx: setTmuxOption, execFileSync "tmux"
-packages/daemon/src/widgets/preview/index.tsx: getPreviewFile, execFileSync "tmux"
-packages/daemon/src/widgets/sidebar/index.tsx: resolveCurrentSession, execFileSync "tmux"
 packages/tmux-bridge/src/runner.ts: _executor, hands on execFileSync
 packages/tmux-bridge/src/runner.ts: runTmuxBinaryAsync, execFile executable
