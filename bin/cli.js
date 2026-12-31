@@ -119197,7 +119197,7 @@ async function init({
     } else {
       console.log(`Detected ${desc}. Created .tmux-ide/workspace.yml for "${name}".`);
       printLayout(config2);
-      console.log("Edit it to customize, then run: tmux-ide");
+      console.log("Edit it to customize, then run: tmux-ide start");
     }
   } else {
     const templatePath = join72(templatesDir(), "default.yml");
@@ -119212,7 +119212,7 @@ async function init({
     } else {
       console.log(`Created .tmux-ide/workspace.yml for "${name}"`);
       printLayout(config2);
-      console.log("Edit it to configure your workspace, then run: tmux-ide");
+      console.log("Edit it to configure your workspace, then run: tmux-ide start");
     }
   }
   const skillsDir = join72(dir, ".tmux-ide", "skills");
@@ -119625,7 +119625,10 @@ async function attach(targetDir, { json: _json } = {}) {
   const dir = resolve39(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
   if (!sessionRuns(session)) {
-    outputError(`Session "${session}" is not running. Start it with: tmux-ide`, "NOT_RUNNING");
+    outputError(
+      `Session "${session}" is not running. Start it with: tmux-ide start`,
+      "NOT_RUNNING"
+    );
     return;
   }
   attachSession(session);
@@ -129000,7 +129003,7 @@ function printHelp() {
   console.log(`${bold3("tmux-ide")} \u2014 Terminal IDE powered by tmux
 
 ${bold3("Usage:")}
-  ${cyan2("tmux-ide")}                    ${dim3("Open the visual tmux app (workspace config is optional)")}
+  ${cyan2("tmux-ide")} [--json]           ${dim3("Open the app, with or without a workspace config (--json prints fleet state)")}
   ${cyan2("tmux-ide start")} [path]       ${dim3("Explicitly launch the declarative project layout")}
   ${cyan2("tmux-ide --headless")}         ${dim3("Run the canonical daemon in this foreground process")}
   ${cyan2("tmux-ide <path>")}             ${dim3("Open a configured workspace, or visually manage tmux from that folder")}
@@ -129102,7 +129105,7 @@ ${bold3("Server:")}
   ${cyan2("tmux-ide command-center")} [--port N] [--host H]  ${dim3("Command-center HTTP API; this machine only; token required")}
 
 ${bold3("Discover (in the TUI):")}
-  ${dim3("Bare")} ${cyan2("tmux-ide")} ${dim3("with no project config opens the HOME cockpit \u2014 the fleet home screen.")}
+  ${cyan2("tmux-ide")} ${dim3("opens the app on Home;")} ${cyan2("tmux-ide start")} ${dim3("launches this folder's layout.")}
   ${dim3("Once a session is adopted, the whole UI is one keystroke away:")}
   ${cyan2("\u2325h")}  ${dim3("home cockpit from anywhere    ")}${cyan2("\u2325p")}  ${dim3("switch session")}
   ${cyan2("\u2325k")}  ${dim3("cheat sheet (all keys)        ")}${cyan2("\u2325m")}  ${dim3("actions menu (or right-click any pane / the bar)")}

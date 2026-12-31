@@ -213,8 +213,9 @@ Right-click any pane or the bar opens the actions menu at the pointer.
 | Panels — explorer / changes / config       | `prefix e` `g` `v`    | `⌥e` `⌥g` `⌥,` |
 
 One interaction grammar everywhere: `j`/`k` move, `enter` opens, `/` filters,
-`esc` backs out, `?` asks. Bare `tmux-ide` with no project config opens the
-**app** (below). `tmux-ide cheatsheet` prints the full sheet.
+`esc` backs out, `?` asks. Bare `tmux-ide` opens the **app** (below), also
+in a folder with a workspace config; `tmux-ide start` launches that config's
+layout. `tmux-ide cheatsheet` prints the full sheet.
 
 ## The app — `tmux-ide app`
 

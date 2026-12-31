@@ -12,13 +12,15 @@ Commands that list `--json` print JSON; interactive commands do not.
 
 ## Open tmux-ide
 
-<CommandEntry signature="tmux-ide [--team]">
-Opens the visual app, whether or not the folder has a workspace config. To
-launch a folder's layout, run `tmux-ide start` or `tmux-ide <path>`.
+<CommandEntry signature="tmux-ide [--team] [--json]">
+Opens the visual app, whether or not the folder has a workspace config. With
+`--json` it opens nothing and prints the fleet state, as `tmux-ide team --json`
+does. To launch a folder's layout, run `tmux-ide start` or `tmux-ide <path>`.
 
 | Flag     | Description                            |
 | -------- | -------------------------------------- |
 | `--team` | Open the fleet home instead of the app |
+| `--json` | Print the fleet state as JSON          |
 
 </CommandEntry>
 
