@@ -264,7 +264,8 @@ jobs:
         with:
           name: live-record-${{ matrix.id }}
           path: ${{ runner.temp }}/live-records
-          if-no-files-found: ignore
+          # Without one, the record of an earlier attempt would stay.
+          if-no-files-found: error
           retention-days: 14
           # A job that is run again replaces its record.
           overwrite: true
@@ -277,6 +278,9 @@ jobs:
     needs: [checks, live]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Every job before this one succeeded
         env:
@@ -292,6 +296,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+
+      # `checks` and the five live jobs, also after only one of them ran again.
+      - name: The last run of each of those jobs succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/jobs.json"
+          node scripts/check-required-jobs.mjs 6 < "$RUNNER_TEMP/jobs.json"
 
       - name: Get the records of what ran
         uses: actions/download-artifact@v4

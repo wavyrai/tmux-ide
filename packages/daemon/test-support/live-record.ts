@@ -75,7 +75,8 @@ export class LiveRecordReporter implements Reporter {
     this.#record.files[this.#name(module)] = {
       tests: states.length,
       skipped: count("skipped"),
-      failed: count("failed"),
+      // A file that can't be loaded fails without any test.
+      failed: Math.max(count("failed"), module.state() === "failed" ? 1 : 0),
       seconds: Math.round(module.diagnostic().duration / 1000),
     };
     this.#save();

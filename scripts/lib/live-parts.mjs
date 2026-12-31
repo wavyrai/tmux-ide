@@ -21,11 +21,14 @@ export function liveTestFiles(root) {
   );
 }
 
-/** What is wrong: a file that no job ran or that two ran, or a job that didn't end. */
+/** What is wrong: a file that no job ran, that two ran or that failed, or a job that didn't end. */
 export function livePartProblems(files, records) {
   const problems = records
     .filter(({ finished }) => !finished)
     .map(({ lane, part }) => `${lane} ${part} did not finish.`);
+  for (const { lane, part, files: ran } of records)
+    for (const [file, { failed }] of Object.entries(ran))
+      if (failed > 0) problems.push(`${file} failed in ${lane} ${part}.`);
   for (const [lane, expected] of Object.entries(files)) {
     const ran = records
       .filter((record) => record.lane === lane)
@@ -38,6 +41,26 @@ export function livePartProblems(files, records) {
     for (const file of new Set(ran))
       if (!expected.includes(file)) problems.push(`${file} ran in ${lane}, but isn't one of it.`);
   }
+  return problems;
+}
+
+/** The jobs that the required check stands for, by their names on GitHub. */
+export const isRequiredJob = (name) =>
+  name === "Checks without the live tests" || name.startsWith("Live tests (");
+
+/**
+ * What is wrong with the last result of each of those jobs, in GitHub's list of
+ * the jobs of a run. Someone can run one failed job again and leave another, and
+ * GitHub doesn't say what `needs` tells the required check then.
+ */
+export function requiredJobProblems(jobs, count) {
+  const last = new Map();
+  for (const job of jobs.filter(({ name }) => isRequiredJob(name)))
+    if (job.run_attempt >= (last.get(job.name)?.run_attempt ?? 0)) last.set(job.name, job);
+  const problems = [...last.values()]
+    .filter(({ conclusion }) => conclusion !== "success")
+    .map(({ name, status, conclusion }) => `${name}: ${conclusion ?? status}.`);
+  if (last.size !== count) problems.push(`GitHub lists ${last.size} jobs instead of ${count}.`);
   return problems;
 }
 

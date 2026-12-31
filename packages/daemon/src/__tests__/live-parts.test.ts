@@ -75,6 +75,24 @@ describe("the parts of the live tests", () => {
     for (const [, counts] of ran) expect(counts).toMatchObject({ tests: 2, skipped: 1, failed: 0 });
   });
 
+  it("write down a file that failed, also when it can't be loaded", () => {
+    const { status, record } = run(
+      {
+        "src/loads-not.test.mjs": 'import "./missing.mjs"; it("runs", () => {});',
+        "src/fails.test.mjs": 'it("fails", () => expect(1).toBe(2)); it("runs", () => {});',
+      },
+      30_000,
+    );
+    expect(status).toBe(1);
+    expect(record).toMatchObject({
+      finished: true,
+      files: {
+        "src/loads-not.test.mjs": { tests: 0, failed: 1 },
+        "src/fails.test.mjs": { tests: 2, failed: 1 },
+      },
+    });
+  });
+
   it.each([
     ["stands still", "for (;;);"],
     ["waits for ever", "await new Promise(() => {});"],

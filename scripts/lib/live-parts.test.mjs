@@ -4,7 +4,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { livePartProblems, livePartTable, liveTestFiles } from "./live-parts.mjs";
+import {
+  isRequiredJob,
+  livePartProblems,
+  livePartTable,
+  liveTestFiles,
+  requiredJobProblems,
+} from "./live-parts.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const ran = (part, files, finished = true) => ({
@@ -38,6 +44,43 @@ test("reports a part that didn't end, and a lane without any record", () => {
   assert.deepEqual(
     livePartProblems({ live: ["a"], "live-stock": ["a"] }, [ran("1/1", ["a"], false)]),
     ["live 1/1 did not finish.", "a ran in no part of live-stock."],
+  );
+});
+
+test("reports a file that failed", () => {
+  const part = ran("1/1", ["a", "b"]);
+  part.files.b.failed = 1;
+  assert.deepEqual(livePartProblems({ live: ["a", "b"] }, [part]), ["b failed in live 1/1."]);
+});
+
+const job = (name, conclusion, run_attempt = 1) => ({
+  name,
+  conclusion,
+  run_attempt,
+  status: conclusion ? "completed" : "in_progress",
+});
+
+test("goes by the last run of each required job", () => {
+  const checks = job("Checks without the live tests", "success");
+  const again = [job("Live tests (1 of 2)", "failure"), job("Live tests (1 of 2)", "success", 2)];
+  const other = job("Docs build", "failure");
+  const two = job("Live tests (2 of 2)", "success");
+  assert.deepEqual(requiredJobProblems([checks, ...again, two, other], 3), []);
+  assert.deepEqual(requiredJobProblems([...again.toReversed(), checks, two], 3), []);
+  assert.deepEqual(
+    requiredJobProblems([checks, ...again, job("Live tests (2 of 2)", "failure")], 3),
+    ["Live tests (2 of 2): failure."],
+  );
+});
+
+test("reports a required job that was cancelled, still runs, or isn't there", () => {
+  assert.deepEqual(
+    requiredJobProblems([job("Live tests (a)", "cancelled"), job("Live tests (b)", null)], 3),
+    [
+      "Live tests (a): cancelled.",
+      "Live tests (b): in_progress.",
+      "GitHub lists 2 jobs instead of 3.",
+    ],
   );
 });
 
@@ -79,5 +122,12 @@ test("the required check waits for every other job and can't be skipped", () => 
   assert.match(required, /\n {4}if: always\(\)\n {4}needs: \[checks, live\]\n/u);
   assert.match(required, /length == 2 and all\(\.\[\]; \.result == "success"\)/u);
   assert.match(required, /node scripts\/check-live-parts\.mjs/u);
+  const parts = workflow.match(/^ {10}- \{ name: .*, lane: live.*\}$/gmu).length;
+  assert.match(required, new RegExp(`check-required-jobs\\.mjs ${parts + 1} `, "u"));
+  const names = [...workflow.matchAll(/^ {4}name: (.*)$/gmu)].map(([, name]) => name);
+  assert.deepEqual(names.filter(isRequiredJob), [
+    "Checks without the live tests",
+    "Live tests (${{ matrix.name }})",
+  ]);
   assert.equal(workflow.match(/name: CLI checks/gu).length, 1);
 });
