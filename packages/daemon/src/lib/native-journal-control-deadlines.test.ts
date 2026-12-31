@@ -93,6 +93,15 @@ describe("native parked reader phase deadlines", () => {
     vi.useRealTimers();
   });
 
+  it("starts its own client on the server that it names, and never a server", async () => {
+    const { connection } = fixture();
+    await connection.start(new AbortController().signal);
+    expect(mocked.spawn.mock.calls.map(([program, line]) => [program, line])).toEqual([
+      ["/mock/native", ["-S", "/mock/socket", "-N", "-u", "-C", "tmux-ide-events", "-P"]],
+    ]);
+    await connection.dispose();
+  });
+
   it.each([16, 32] as const)(
     "a %ims window preserves parked lifetime and the original partial-payload deadline",
     async (observationBatchMs) => {

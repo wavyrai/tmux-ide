@@ -1,4 +1,3 @@
-packages/daemon/src/lib/native-journal-control-connection.ts: #open, spawn this.#authority.executablePath
 packages/daemon/src/lib/tmux-socket-fence.ts: resolve, execFileSync executable
 packages/daemon/src/terminal/NodePtyAdapter.ts: constructor, hands on pty.spawn
 packages/daemon/src/terminal/attachments/pty-tmux-attachment-launcher.ts: productionProofRunner, execFileSync executable
