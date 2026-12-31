@@ -3,7 +3,6 @@
  * our code makes of the result: `limited-tmux-call.ts <which> <tmux> <socket>`. A
  * process of its own, because a call that doesn't end holds up everything in it.
  */
-import { configureTmuxClientResolver } from "@tmux-ide/tmux-bridge";
 import { WorkspaceRegistry } from "../src/lib/workspace-registry.ts";
 import { createTmuxSocketFence } from "../src/lib/tmux-socket-fence.ts";
 import { endHoldSession } from "../src/restore-server.ts";
@@ -29,9 +28,14 @@ const calls: Record<string, () => unknown> = {
       .resolve()
       .join(" "),
   restore() {
-    configureTmuxClientResolver(() => ({ executable: tmux, environment: process.env }));
-    endHoldSession();
-    return "nothing";
+    // A command picks its own tmux, so the one to try has to be named there.
+    process.env.TMUX_IDE_TMUX_BIN = tmux;
+    try {
+      endHoldSession();
+      return "nothing";
+    } catch (error) {
+      return messageOf(error);
+    }
   },
   upgrade() {
     try {
