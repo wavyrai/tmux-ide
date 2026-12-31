@@ -10,7 +10,7 @@ export const RENEW_EVERY_MS = 6 * 60 * 60 * 1_000;
  * has to stay, because the daemon knows a server's socket by it, and Node can't
  * leave it exactly as it was. `-c` never makes a file, `-h` follows no link.
  */
-function touch(path: string, failed: (error: Error) => void): void {
+export function touch(path: string, failed: (error: Error) => void) {
   const child = execFile(
     "/usr/bin/touch",
     ["-a", "-c", "-h", path],
@@ -18,6 +18,7 @@ function touch(path: string, failed: (error: Error) => void): void {
     (error) => error && failed(error),
   );
   child.unref();
+  return child;
 }
 
 /**
@@ -33,7 +34,7 @@ export function createTmuxSocketKeeper(
   options: {
     readonly platform?: NodeJS.Platform;
     readonly now?: () => number;
-    readonly renew?: typeof touch;
+    readonly renew?: (...given: Parameters<typeof touch>) => unknown;
     readonly warn?: (path: string, error: Error) => void;
   } = {},
 ) {

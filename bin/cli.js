@@ -91461,6 +91461,7 @@ function touch(path, failed) {
     (error) => error && failed(error)
   );
   child.unref();
+  return child;
 }
 function createTmuxSocketKeeper(options = {}) {
   const { platform: platform2 = process.platform, now = Date.now, renew = touch } = options;

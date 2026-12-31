@@ -8,9 +8,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync } from
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TmuxServersResourceSchemaZ } from "@tmux-ide/contracts";
-import type { TmuxServer } from "@tmux-ide/tmux-bridge";
+import { askTmux, type TmuxServer } from "@tmux-ide/tmux-bridge";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
-import { newSession } from "../tmux-client-execution.ts";
+import { createSessionCreationServer } from "../session-creation-server.ts";
+import { newSession, newSessionAsync } from "../tmux-client-execution.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
@@ -29,6 +30,11 @@ describe
         stdio: ["ignore", "pipe", "pipe"],
         timeout: 5_000,
       }).trimEnd();
+    const at = (socket: string): TmuxServer => ({
+      executable,
+      environment: { ...process.env, TMUX: "" },
+      select: ["-S", socket],
+    });
     const start = (name: string) => {
       const socket = join(root, name);
       tmux(socket, "new-session", "-d", "-s", "work", "exec sleep 300");
@@ -48,11 +54,7 @@ describe
 
     it("is not replaced by a second server when a command makes a session", () => {
       const { socket, pid } = start("a.sock");
-      const server: TmuxServer = {
-        executable,
-        environment: { ...process.env, TMUX: "" },
-        select: ["-S", socket],
-      };
+      const server = at(socket);
       const create = () => newSession(server, () => server, ["new-session", "-d", "-s", "more"]);
       rmSync(socket);
       expect(create).toThrow(
@@ -67,6 +69,39 @@ describe
           `${pid} work`,
         ]);
       });
+    });
+
+    // lsof can't write such a path, so it can't say that nobody has the socket.
+    // Neither can it for a forgotten server that was started with a relative path (#1251).
+    it("doesn't keep a session from starting when nobody can say who had the socket", async () => {
+      const socket = join(root, "s\u0001.sock");
+      const server = at(socket);
+      expect(askTmux(server, ["list-sessions"], undefined, { deletedSocket: true })).toMatchObject({
+        answer: "unknown",
+        error: { message: expect.stringContaining("it isn't clear whether a server still runs") },
+      });
+
+      // The app.
+      const runner = await createSessionCreationServer({
+        executablePath: executable,
+        socketSelector: { kind: "path", path: socket },
+      }).runner();
+      const args = ["new-session", "-d", "-s", "new", "exec sleep 300"];
+      const started = () => {
+        const answer = tmux(socket, "list-sessions", "-F", "#{pid} #{session_name}").split(" ");
+        pids.push(Number(answer[0]));
+        expect(answer[1]).toBe("new");
+        tmux(socket, "kill-server");
+        pids.pop();
+        rmSync(socket, { force: true });
+      };
+      runner(args);
+      started();
+      // The commands.
+      newSession(server, () => server, args);
+      started();
+      await newSessionAsync(server, () => server, args);
+      started();
     });
 
     it("stays young while the daemon runs, for every server that it knows", async () => {

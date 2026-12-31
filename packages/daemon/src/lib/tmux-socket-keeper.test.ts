@@ -7,10 +7,11 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { once } from "node:events";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTmuxSocketKeeper, RENEW_EVERY_MS } from "./tmux-socket-keeper.ts";
+import { createTmuxSocketKeeper, RENEW_EVERY_MS, touch } from "./tmux-socket-keeper.ts";
 import { socketFileMark } from "./tmux-socket-watch.ts";
 
 const OLD = new Date("2020-01-01T00:00:00Z");
@@ -95,6 +96,17 @@ describe("keeping the socket files of running servers young (#1259)", () => {
     }
     expect(existsSync(missing!)).toBe(false);
   });
+
+  it.skipIf(process.platform !== "darwin")(
+    "makes no file for a socket that went away after it was looked at",
+    async () => {
+      const gone = join(folder, "gone.sock");
+      const failed = vi.fn();
+      await once(touch(gone, failed), "exit");
+      expect(existsSync(gone)).toBe(false);
+      expect(failed).not.toHaveBeenCalled();
+    },
+  );
 
   it("leaves another user's socket alone", async () => {
     const socket = await socketAt("a.sock");
