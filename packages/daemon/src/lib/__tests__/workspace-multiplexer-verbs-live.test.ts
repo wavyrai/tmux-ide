@@ -38,7 +38,7 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
   let authority: WorkspaceMultiplexerAuthority;
 
   function tmux(args: readonly string[]): string {
-    return execFileSync("tmux", ["-L", socketName, "-f", "/dev/null", ...args], {
+    return execFileSync("tmux", ["-u", "-L", socketName, "-f", "/dev/null", ...args], {
       encoding: "utf8",
       maxBuffer: 128 * 1024,
       stdio: ["ignore", "pipe", "pipe"],

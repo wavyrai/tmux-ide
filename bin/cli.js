@@ -49156,7 +49156,14 @@ function createDiagnosedTmuxServerProbe(executable) {
     const args = selector.kind === "path" ? ["-S", selector.path] : ["-L", selector.name];
     const read2 = async (selection) => (await exec2(
       executablePath,
-      [...selection, "-N", "display-message", "-p", "#{socket_path}|#{pid}|#{start_time}"],
+      [
+        ...selection,
+        "-N",
+        "-u",
+        "display-message",
+        "-p",
+        "#{socket_path}|#{pid}|#{start_time}"
+      ],
       {
         env,
         encoding: "utf8",
@@ -92932,7 +92939,8 @@ function createTmuxAuthorityReplacementProbe(authority2, runPinned) {
   const selector = authority2.socketSelector.kind === "path" ? ["-S", authority2.socketSelector.path] : ["-L", authority2.socketSelector.name];
   const readServer = async (args) => (await execFileAsync(
     authority2.executablePath,
-    [...args, "-N", "display-message", "-p", SERVER_FORMAT],
+    // `-u`: this environment has no locale, and the path can have an accent.
+    [...args, "-N", "-u", "display-message", "-p", SERVER_FORMAT],
     {
       encoding: "utf8",
       timeout: 1e3,

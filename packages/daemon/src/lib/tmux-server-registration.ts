@@ -228,7 +228,14 @@ export function createDiagnosedTmuxServerProbe(
       (
         await exec(
           executablePath,
-          [...selection, "-N", "display-message", "-p", "#{socket_path}|#{pid}|#{start_time}"],
+          [
+            ...selection,
+            "-N",
+            "-u",
+            "display-message",
+            "-p",
+            "#{socket_path}|#{pid}|#{start_time}",
+          ],
           {
             env,
             encoding: "utf8",

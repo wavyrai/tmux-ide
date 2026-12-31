@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+App and CLI:
+
+- The background service recognizes your tmux server when the path of its socket has an accent, such as `/tmp/wörk/tmux.sock`, and the service runs without a UTF-8 locale. Until now it called that server offline. It also notices when such a server is replaced; that failed in every locale.
+
 ## 2.9.39
 
 Removed:

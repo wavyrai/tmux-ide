@@ -53,8 +53,8 @@ type Row = { state: string; reason?: string; serverId: string; generation: strin
 
 describe.skipIf(!executable).sequential("a start without tmux", { timeout: 90_000 }, () => {
   /** A machine of its own: home, sockets, and a `tmux` that writes down each call. */
-  function machine(kind: Kind) {
-    const root = mkdtempSync("/tmp/tmux-late-");
+  function machine(kind: Kind, word = "") {
+    const root = mkdtempSync(`/tmp/tmux-late-${word}`);
     const folder = join(root, `tmux-${process.getuid!()}`);
     const project = join(root, "project");
     for (const path of [folder, project]) mkdirSync(path, { mode: 0o700 });
@@ -283,6 +283,24 @@ exec '${executable}' "$@"
   }
   const replacements: boolean[] = [];
   const kinds = ["name", "path"] as const;
+
+  // Without -u and a locale, tmux writes that letter as "_", and no such file is there.
+  it.each(["a locale", "no locale"])(
+    "knows a server whose socket has an accent in its path, with %s",
+    async (locale) => {
+      for (const name of ["LANG", "LC_ALL", "LC_CTYPE"]) vi.stubEnv(name, undefined);
+      if (locale === "a locale") vi.stubEnv("LC_ALL", "en_US.UTF-8");
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const own = machine("path", "w\u00f6rk-");
+      own.startServer("work");
+      await own.start(5_000);
+      await vi.waitFor(async () => expect((await own.list())[0]!.state).toBe("online"), {
+        timeout: 5_000,
+      });
+      expect(await own.proves()).toBe("live");
+      expect((await own.create()).error).toBeUndefined();
+    },
+  );
 
   describe.each(kinds)("with a socket %s", (kind) => {
     it.each(["no file", "a file that a crash left"])(
