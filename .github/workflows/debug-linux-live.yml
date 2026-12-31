@@ -14,7 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest locale 3 times", ref: 8e0024735fd179fd312a0a3d027a8d53fc26b971, files: " src/lib/__tests__/daemon-terminal-attachment-live.test.ts src/open-browser-live.test.ts src/terminal/__tests__/native-runtime-live.test.ts src/terminal/__tests__/native-runtime-multipane-live.test.ts src/terminal/__tests__/tmux-view-executor-live.test.ts " }
+          - { name: "rest restore", ref: c4873414891553a011ea2c68f1c2074eca99402c, files: "src/restore-late-tmux-live.test.ts src/restore-unknown-tmux-live.test.ts " }
+          - { name: "rest commands and start", ref: c4873414891553a011ea2c68f1c2074eca99402c, files: "src/lib/__tests__/daemon-terminal-attachment-live.test.ts src/lib/tmux-session-start-live.test.ts src/restore-commands-live.test.ts " }
     steps:
       - uses: actions/checkout@v4
         with:
