@@ -26,6 +26,7 @@ export {
   readTmuxVersion,
   readTmuxVersionAsync,
   tmuxProgramVersion,
+  waitForTmux,
   type TmuxAnswer,
   type TmuxServer,
 } from "./start.ts";

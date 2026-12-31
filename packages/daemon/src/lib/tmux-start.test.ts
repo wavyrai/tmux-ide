@@ -27,6 +27,7 @@ import {
   runTmux,
   TmuxError,
   tmuxProgramVersion,
+  waitForTmux,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -999,6 +1000,57 @@ describe("a call that doesn't hold up the process", () => {
       changeTmuxAsync(standIn(body), ["load-buffer", "-"], { input });
     await expect(outcome("exit 0")).resolves.toBe("");
     await expect(outcome("echo no >&2; exit 1")).rejects.toThrow("tmux load-buffer failed: no");
+  });
+});
+
+describe("a wait without a limit", () => {
+  const live = () => new AbortController().signal;
+
+  it("ends when tmux ends it, and fails when tmux does", async () => {
+    const calls = join(folder, "calls");
+    await waitForTmux(standIn(`echo "$*" > '${calls}'`), ["wait-for", "a;"], live());
+    expect(readFileSync(calls, "utf8")).toBe("-S /tmp/private/one.sock -N -u wait-for a\\;\n");
+    await expect(
+      waitForTmux(says("no server running on /a"), ["wait-for", "a"], live()),
+    ).rejects.toMatchObject({ message: "tmux wait-for failed: no server running on /a" });
+    await expect(
+      waitForTmux(server(join(folder, "none")), ["wait-for", "a"], live()),
+    ).rejects.toMatchObject({ code: "TMUX_NOT_FOUND" });
+  });
+
+  // #839: every stop of the daemon waits for this.
+  it("is over at the signal, with the client gone, whatever tmux does with SIGTERM", async () => {
+    const pid = join(folder, "pid");
+    const deaf = standIn(`trap '' TERM\necho $$ > '${pid}'\nwhile :; do sleep 0.05; done`);
+    const abort = new AbortController();
+    const waiting = waitForTmux(deaf, ["wait-for", "a"], abort.signal);
+    await vi.waitFor(() => expect(readFileSync(pid, "utf8")).toMatch(/\n/u), 5_000);
+    const begun = Date.now();
+    abort.abort();
+    await waiting;
+    expect(Date.now() - begun).toBeLessThan(2_000);
+    expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow("ESRCH");
+  });
+
+  it("is over at the signal while another program still has the output open", async () => {
+    const ready = join(folder, "ready");
+    const abort = new AbortController();
+    const waiting = waitForTmux(
+      standIn(`sleep 4 &\necho > '${ready}'`),
+      ["wait-for", "a"],
+      abort.signal,
+    );
+    await vi.waitFor(() => expect(existsSync(ready)).toBe(true), 5_000);
+    const begun = Date.now();
+    abort.abort();
+    await waiting;
+    expect(Date.now() - begun).toBeLessThan(2_000);
+  });
+
+  it("starts nothing after the signal", async () => {
+    const calls = join(folder, "calls");
+    await waitForTmux(standIn(`echo > '${calls}'`), ["wait-for", "a"], AbortSignal.abort());
+    expect(existsSync(calls)).toBe(false);
   });
 });
 

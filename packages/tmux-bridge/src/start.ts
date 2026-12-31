@@ -17,7 +17,7 @@ import { inTurn, value, withoutWaiting, type Steps } from "./steps.ts";
 
 /**
  * The one entry that starts tmux (#1198). Every call names its server, ends
- * within a limit, and fails with a `TmuxError`.
+ * within a limit unless its comment says otherwise, and fails with a `TmuxError`.
  *
  * Two rules for callers. A call that ran into its limit never means "not
  * there": ask with {@link askTmux} when that matters. And a change that ran
@@ -254,6 +254,24 @@ export function changeTmuxAsync(
 ): Promise<string> {
   const line = commandLine(server, args, readable(mayStartServer));
   return started(server, args, line, limitMs, { signal, input, maxOutput, cwd });
+}
+
+/**
+ * Waits until tmux ends the client by itself, as with `wait-for`, or until `signal`. The one call
+ * here without a limit: only `signal` stops it, and that is no failure. The client is gone then.
+ */
+export async function waitForTmux(
+  server: TmuxServer,
+  args: readonly string[],
+  signal: AbortSignal,
+): Promise<void> {
+  const line = commandLine(server, args, readable(false));
+  try {
+    // To Node, 0 is no limit.
+    await started(server, args, line, 0, { signal });
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  }
 }
 
 /** Starts it with `line`; an error names `args`. */

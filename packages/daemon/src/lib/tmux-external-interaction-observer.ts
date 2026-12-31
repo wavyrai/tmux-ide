@@ -1,5 +1,4 @@
-import { execFile } from "node:child_process";
-
+import { waitForTmux } from "@tmux-ide/tmux-bridge";
 import { tmuxClientEnvironment } from "./tmux-client-execution.ts";
 import { WorkspacePaneCreationReferenceSchemaZ } from "@tmux-ide/contracts";
 import { z } from "zod";
@@ -169,12 +168,6 @@ export interface InternalReadHookEmission {
   readonly record: string;
 }
 
-function socketArguments(authority: WorkspacePaneTmuxAuthority): readonly string[] {
-  return authority.socketSelector.kind === "path"
-    ? ["-S", authority.socketSelector.path]
-    : ["-L", authority.socketSelector.name];
-}
-
 /**
  * Check unread state and register a waiter in the same non-yielding tmux queue.
  * `if-shell -F` inserts its branch immediately (cmd-if-shell.c); cmdq_next
@@ -189,76 +182,30 @@ export function tmuxInteractionWaitCommand(bufferName: string, channel: string):
   return ["if-shell", "-F", `#{==:#{${option}},}`, `wait-for '${channel}'`];
 }
 
-function defaultWaiter(
-  authority: WorkspacePaneTmuxAuthority,
+/**
+ * Waits for the next interaction, without a limit. Observer disposal awaits the
+ * end of this, and with it every daemon stop (#839).
+ *
+ * After the client is stopped, tmux 3.7 gives the next signal to it and nobody
+ * else hears it. The check in {@link tmuxInteractionWaitCommand} makes up for that.
+ */
+export function interactionWaiter(
+  { executablePath: executable, socketSelector }: WorkspacePaneTmuxAuthority,
   bufferName: string,
 ): ExternalTmuxInteractionObserverIo["waitForSignal"] {
-  const prefix = socketArguments(authority);
   return (channel, signal) =>
-    waitForBlockingTmuxClient(
-      authority.executablePath,
-      [...prefix, ...tmuxInteractionWaitCommand(bufferName, channel)],
+    waitForTmux(
+      {
+        executable,
+        environment: tmuxClientEnvironment(process.env, executable),
+        select:
+          socketSelector.kind === "path"
+            ? ["-S", socketSelector.path]
+            : ["-L", socketSelector.name],
+      },
+      tmuxInteractionWaitCommand(bufferName, channel),
       signal,
     );
-}
-
-export const BLOCKING_CLIENT_KILL_GRACE_MS = 250;
-
-/**
- * Run a tmux client that blocks until signalled (`wait-for`). It has no
- * deadline by design, so cancellation must not depend on the client's
- * cooperation: TERM on abort, KILL after a grace, and settle when the process
- * exits. Observer disposal awaits this, and with it every daemon stop (#839).
- */
-export function waitForBlockingTmuxClient(
-  executable: string,
-  args: readonly string[],
-  signal: AbortSignal,
-  killGraceMs: number = BLOCKING_CLIENT_KILL_GRACE_MS,
-): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise<void>((resolve, reject) => {
-    let settled = false;
-    let failure: Error | null = null;
-    let escalation: ReturnType<typeof setTimeout> | null = null;
-    const child = execFile(
-      executable,
-      [...args],
-      {
-        encoding: "utf8",
-        windowsHide: true,
-        env: tmuxClientEnvironment(process.env, executable),
-      },
-      (error) => {
-        failure ??= error;
-      },
-    );
-    const settle = (): void => {
-      if (settled) return;
-      settled = true;
-      if (escalation) clearTimeout(escalation);
-      signal.removeEventListener("abort", cancel);
-      if (!failure || signal.aborted) resolve();
-      else reject(failure);
-    };
-    const cancel = (): void => {
-      if (escalation) return;
-      child.kill("SIGTERM");
-      escalation = setTimeout(() => child.kill("SIGKILL"), killGraceMs);
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    child.once("error", (error) => {
-      failure ??= error;
-      settle();
-    });
-    // "exit", not "close": a lingering holder of the pipes must not keep the
-    // waiter, and so the stop, pending after the client itself is gone.
-    child.once("exit", (code, exitSignal) => {
-      if (code !== 0 && !failure)
-        failure = new Error(`tmux wait client ended with ${exitSignal ?? `code ${String(code)}`}`);
-      settle();
-    });
-  });
 }
 
 function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
@@ -450,7 +397,7 @@ export class TmuxExternalInteractionObserver {
     this.#io = {
       runTmux: options.io?.runTmux ?? createPinnedWorkspaceTmuxAsyncRunner(options.tmuxAuthority),
       waitForSignal:
-        options.io?.waitForSignal ?? defaultWaiter(options.tmuxAuthority, this.#bufferName),
+        options.io?.waitForSignal ?? interactionWaiter(options.tmuxAuthority, this.#bufferName),
       delay: options.io?.delay ?? abortableDelay,
     };
   }
