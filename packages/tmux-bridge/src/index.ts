@@ -23,6 +23,8 @@ export {
   openTmux,
   openTmuxAside,
   readTmux,
+  readTmuxVersion,
+  readTmuxVersionAsync,
   tmuxProgramVersion,
   type TmuxAnswer,
   type TmuxServer,

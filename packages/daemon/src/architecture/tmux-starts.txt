@@ -1,17 +1,13 @@
-packages/daemon/src/doctor.ts: doctor, execFileSync executable
-packages/daemon/src/lib/daemon-embed.ts: startEmbeddedDaemonGeneration, execFileSync tmuxAuthority.executablePath
 packages/daemon/src/lib/native-journal-control-connection.ts: #open, spawn this.#authority.executablePath
-packages/daemon/src/lib/project-readiness-probe.ts: runCommand, execFile executable
 packages/daemon/src/lib/tmux-authority-replacement.ts: createTmuxAuthorityReplacementProbe, execFileAsync authority.executablePath
 packages/daemon/src/lib/tmux-authority-replacement.ts: readServer, execFileAsync authority.executablePath
 packages/daemon/src/lib/tmux-external-interaction-observer.ts: waitForBlockingTmuxClient, execFile executable
-packages/daemon/src/lib/tmux-server-owner.ts: createNativeTmuxServerOwner, execFileSync authority.executablePath
 packages/daemon/src/lib/tmux-server-registration.ts: read, exec executablePath
 packages/daemon/src/lib/tmux-socket-fence.ts: resolve, execFileSync executable
 packages/daemon/src/terminal/NodePtyAdapter.ts: constructor, hands on pty.spawn
 packages/daemon/src/terminal/attachments/pty-tmux-attachment-launcher.ts: productionProofRunner, execFileSync executable
 packages/daemon/src/terminal/mirror/control-channel.ts: attach, spawn executable
-packages/daemon/src/tmux-upgrade/io.ts: bundled, execFileSync executable
+# The one that stays: it lets tmux pass on copied text, over SSH and on Linux. A test forbids that screen to load the code that chooses the program.
 packages/daemon/src/tui/mirror/runtime/host-local-tmux-adapter.ts: runTmux, execFile "tmux"
 packages/tmux-bridge/src/runner.ts: _executor, hands on execFileSync
 packages/tmux-bridge/src/runner.ts: runTmuxBinaryAsync, execFile executable

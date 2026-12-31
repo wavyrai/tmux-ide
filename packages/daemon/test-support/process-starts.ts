@@ -233,19 +233,11 @@ export function softTmuxLimits(file: string, source: string, starts: boolean): s
   if (!/\btimeout\b/u.test(source)) return [];
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
-  const isVersion = (node: ts.Expression | undefined): boolean =>
-    Boolean(
-      node &&
-      ts.isArrayLiteralExpression(node) &&
-      node.elements.length === 1 &&
-      ts.isStringLiteralLike(node.elements[0]!) &&
-      node.elements[0].text === "-V",
-    );
   const counts = (options: ts.ObjectLiteralExpression): boolean => {
     const call = options.parent;
     if (!ts.isCallExpression(call)) return starts;
     if (/(?:^|\.)runTmux\w*$/u.test(call.expression.getText(tree))) return true;
-    return starts && programOf(call.arguments[0]) !== "other" && !isVersion(call.arguments[1]);
+    return starts && programOf(call.arguments[0]) !== "other";
   };
   const visit = (node: ts.Node): void => {
     if (ts.isObjectLiteralExpression(node)) {

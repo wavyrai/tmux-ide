@@ -1,8 +1,15 @@
 import { requireSupportedTmuxVersion } from "./lib/tmux-version.ts";
-import { askTmux, changeTmux, readTmux, TmuxError, type TmuxServer } from "@tmux-ide/tmux-bridge";
+import {
+  askTmux,
+  changeTmux,
+  readTmux,
+  readTmuxVersion,
+  TmuxError,
+  type TmuxServer,
+} from "@tmux-ide/tmux-bridge";
 import { resolveTmuxExecutable, surroundingTmuxServer } from "./lib/tmux-client-execution.ts";
 import { TMUX_SOCKET_PATH_ENV } from "./lib/runtime-namespace.ts";
-import { execSync, execFileSync } from "node:child_process";
+import { execSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, resolve, dirname, join } from "node:path";
@@ -653,7 +660,7 @@ export async function doctor({
   checks.push(
     check("tmux version ≥ 3.7", () => {
       const executable = resolveTmuxExecutable();
-      const version = execFileSync(executable, ["-V"], { encoding: "utf8", timeout: 3000 }).trim();
+      const version = readTmuxVersion({ executable, environment: process.env });
       requireSupportedTmuxVersion(version);
       return `${version} (${executable})`;
     }),

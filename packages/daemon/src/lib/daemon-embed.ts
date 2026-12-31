@@ -77,7 +77,7 @@ import { startOwnedEmbeddedDaemon } from "./embedded-daemon-lifecycle.ts";
  * embedders such as Electron's main process.
  */
 
-import { execFileSync } from "node:child_process";
+import { readTmuxVersion } from "@tmux-ide/tmux-bridge";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { createRuntimeTraceWriter } from "./runtime-trace-writer.ts";
@@ -1347,7 +1347,7 @@ async function startEmbeddedDaemonGeneration(
     useDaemonTmuxServer(tmuxAuthority);
     acceptProjectStarts();
     requireSupportedTmuxVersion(
-      execFileSync(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3000 }),
+      readTmuxVersion({ executable: tmuxAuthority.executablePath, environment: process.env }),
     );
     const readTeamMemberships = createClaudeTeamMembershipReader(
       join(resolveRuntimeNamespace().claudeDir, "teams"),

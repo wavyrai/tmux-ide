@@ -17,9 +17,15 @@ import {
  * fails here, and so does a line that is gone.
  *
  * A caller of a wrapper, such as `runTmux`, isn't on the list; the wrapper is.
+ * A line with # says why the next one stays.
  */
 const REPO = fileURLToPath(new URL("../../../../", import.meta.url));
 const LIST = fileURLToPath(new URL("./tmux-starts.txt", import.meta.url));
+
+const listed = () =>
+  readFileSync(LIST, "utf8")
+    .split("\n")
+    .filter((line) => line && !line.startsWith("#"));
 
 /** The one entry. In the end it is the only file that starts tmux. */
 const ENTRY = "packages/tmux-bridge/src/start.ts";
@@ -86,6 +92,10 @@ const OTHER_PROGRAMS: readonly (readonly [start: string, runs: string])[] = [
   [
     "packages/daemon/src/lib/project-init-runner.ts: runInit, hands on spawn",
     "Our command line, for `init`.",
+  ],
+  [
+    "packages/daemon/src/lib/project-readiness-probe.ts: runCommand, execFile executable",
+    "git or an agent, for its version. tmux has a function of its own there.",
   ],
   [
     "packages/daemon/src/lib/project-start.ts: runProgram, spawn program.file",
@@ -166,7 +176,7 @@ describe("programs that the product starts", () => {
       starts.filter((start) => isOther(start) === other).map(({ line }) => line);
     const problems = [
       ...startListProblems(
-        readFileSync(LIST, "utf8").split("\n").filter(Boolean),
+        listed(),
         lines(false),
         `If this starts tmux, use a function of ${ENTRY}, such as readTmux. ` +
           "If it never does, add it to OTHER_PROGRAMS with what it starts. Only a moved or " +
@@ -183,24 +193,16 @@ describe("programs that the product starts", () => {
   });
 });
 
-/** Time limits in files that start tmux, of calls that never connect to a tmux server. */
-const NO_SERVER_ASKED = [
-  // Asks programs, tmux among them, for their version.
-  "packages/daemon/src/lib/project-readiness-probe.ts: runCommand, timeout options.timeoutMs",
-  // `ps`.
-  "packages/daemon/src/tmux-upgrade/io.ts: processTable, timeout 5_000",
-];
-
 describe("a tmux call with a time limit", () => {
   // On Linux, a tmux that waits for a full queue doesn't end on SIGTERM, and Node waits on (#1267).
   it("ends with SIGKILL", { timeout: 60_000 }, () => {
-    const listed = readFileSync(LIST, "utf8").split("\n");
+    const lines = listed();
     const starts = (file: string) =>
-      file === ENTRY || listed.some((line) => line.startsWith(`${file}: `));
+      file === ENTRY || lines.some((line) => line.startsWith(`${file}: `));
     const soft = productFiles().flatMap((file) =>
       softTmuxLimits(file, readFileSync(join(REPO, file), "utf8"), starts(file)),
     );
-    expect(soft, 'Add `killSignal: "SIGKILL"`.').toEqual(NO_SERVER_ASKED);
+    expect(soft, 'Add `killSignal: "SIGKILL"`.').toEqual([]);
   });
 
   it.each([
@@ -211,7 +213,7 @@ describe("a tmux call with a time limit", () => {
     ["a wrapper, in any file", "runTmux(args, { timeout: 5 })", false, 1],
     ["SIGKILL", 'execFile(tmux, args, { timeout: 5, killSignal: "SIGKILL" })', true, 0],
     ["another program", 'execFile("/bin/ps", args, { timeout: 5 })', true, 0],
-    ["the version", 'execFile(tmux, ["-V"], { timeout: 5 })', true, 0],
+    ["the version", 'execFile(tmux, ["-V"], { timeout: 5 })', true, 1],
     ["a file without tmux", "execFile(git, args, { timeout: 5 })", false, 0],
   ])("is judged right: %s", (_, call, starts, count) => {
     expect(softTmuxLimits("a.ts", `function f() { ${call} }`, starts)).toHaveLength(count);
