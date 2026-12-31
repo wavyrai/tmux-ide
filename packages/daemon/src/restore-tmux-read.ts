@@ -33,9 +33,12 @@ export function serverStarted(pid: number): void {
     started = { socket: chosen.server.select[1], pid, start: pid > 0 ? processStart(pid) : "" };
 }
 
-/** Whether the server that was last on the chosen socket ended, as far as this process knows. */
-function serverEnded({ server, serverEnded: before }: Chosen): boolean {
-  if (started?.socket !== server.select[1]) return before;
+/**
+ * Whether the server that was last on this socket ended, as far as this process
+ * knows. `before` says it of the one that was there before a restore.
+ */
+export function lastServerEnded(socket: string, before: boolean): boolean {
+  if (started?.socket !== socket) return before;
   return started.pid > 0 && processGone(started.pid, started.start);
 }
 
@@ -74,7 +77,10 @@ export function readForRestore(args: readonly string[]): string {
     // An upgrade goes back to the user's own tmux when ours fails, however old that is.
     const now = chosen;
     return now
-      ? read(now.server, args, { beforeNoStart: true, serverEnded: () => serverEnded(now) })
+      ? read(now.server, args, {
+          beforeNoStart: true,
+          serverEnded: () => lastServerEnded(now.server.select[1], now.serverEnded),
+        })
       : onSurroundingTmux((server) => read(server, args));
   } catch (error) {
     if (!(error instanceof TmuxError)) throw error;
