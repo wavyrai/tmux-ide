@@ -133,7 +133,7 @@ describe("PtyTmuxAttachmentLauncher", () => {
     const canonical = planCanonicalTmuxAttachmentClientCommand(input(selectedPlan));
     expect(adapter.spawnLog[0]).toEqual({
       shell: "/trusted/bin/tmux",
-      args: ["-L", "owned-socket", "-N", ...canonical.argv],
+      args: ["-L", "owned-socket", "-N", "-u", ...canonical.argv],
       cwd: "/daemon/project",
       cols: 120,
       rows: 40,
@@ -244,7 +244,7 @@ describe("PtyTmuxAttachmentLauncher", () => {
     expect(proofCalls[0]!.env).not.toHaveProperty("PATH");
     expect(proofCalls[0]!.env).not.toHaveProperty("TMUX_TMPDIR");
     expect(proofCalls[0]!.env).not.toHaveProperty("SECRET_TOKEN");
-    expect(proofCalls[0]!.argv.slice(0, 2)).toEqual(["-L", "owned-socket"]);
+    expect(proofCalls[0]!.argv.slice(0, 3)).toEqual(["-u", "-L", "owned-socket"]);
     transport.disposeAll();
   });
 

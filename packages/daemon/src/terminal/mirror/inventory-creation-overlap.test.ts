@@ -111,7 +111,7 @@ it("a pane/window read overlap rejects trusted discovery but cold fallback inclu
       },
       commandExecutor: () => "",
       readCommandExecutor: async (_executable, rawArgv) => {
-        const argv = rawArgv.slice(2);
+        const argv = rawArgv.slice(rawArgv.indexOf("-u") + 1);
         coldReads.push(argv[0]!);
         if (argv[0] === "list-sessions")
           return [FIXTURE.session, "$1", "tmux-ide-session-v2"].join(separator) + "\n";

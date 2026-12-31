@@ -49772,6 +49772,8 @@ function mirrorControlAttachArgs(options, pauseAfterSeconds = DEFAULT_PAUSE_AFTE
     ...options.configFile ? ["-f", options.configFile] : [],
     // `attach` starts a server where none answers.
     "-N",
+    // Not left to the empty TMUX below, which tmux happens to take for UTF-8.
+    "-u",
     "-C",
     ...expected ? [
       "if-shell",
@@ -79413,7 +79415,7 @@ var init_tmux_view_executor = __esm({
     productionRunner = {
       run(command4) {
         try {
-          const stdout = runTmux([...command4.argv], {
+          const stdout = runTmux(["-u", ...command4.argv], {
             encoding: "utf8",
             maxBuffer: MAX_TMUX_OUTPUT_BYTES,
             stdio: ["ignore", "pipe", "pipe"]
@@ -82154,7 +82156,7 @@ function productionProofRunner(tmuxExecutable, trustedCwd, environment, execute2
     run(command4) {
       if (command4.executable !== "tmux") return { status: "failed" };
       try {
-        const stdout = execute2(tmuxExecutable, command4.argv, {
+        const stdout = execute2(tmuxExecutable, ["-u", ...command4.argv], {
           cwd: trustedCwd,
           env: { ...environment },
           timeoutMs
@@ -82306,7 +82308,8 @@ var init_pty_tmux_attachment_launcher = __esm({
           process2 = this.#ptyAdapter.spawnSync(
             {
               shell: this.#tmuxExecutable,
-              args: [...this.#socketArgv, "-N", ...canonical.command.argv],
+              // `-u`: the terminal shows UTF-8, whatever the locale of the daemon.
+              args: [...this.#socketArgv, "-N", "-u", ...canonical.command.argv],
               cwd: this.#trustedCwd,
               cols: request3.viewport.cols,
               rows: request3.viewport.rows,
@@ -82740,7 +82743,8 @@ function pinnedRunner(authority2, execute2, startupPolicy) {
         const guarded2 = authority2.nativeServerIdentity ? fenceNativeTmuxCommand(command4.argv, authority2.nativeServerIdentity) : null;
         const stdout = execute2(
           authority2.executablePath,
-          [...currentSocketArgv(authority2), "-N", ...guarded2?.argv ?? command4.argv],
+          // `-u`: without it, tmux prints tabs and accents as "_" when no UTF-8 locale is set.
+          [...currentSocketArgv(authority2), "-N", "-u", ...guarded2?.argv ?? command4.argv],
           {
             cwd: authority2.trustedCwd,
             env: authority2.environment,
@@ -82797,6 +82801,7 @@ function pinnedReadRunner(authority2, execute2) {
           authority2.executablePath,
           [
             ...authority2.socketFence ? await authority2.socketFence.resolveAsync(signal) : currentSocketArgv(authority2),
+            "-u",
             ...guarded2?.argv ?? command4.argv
           ],
           {

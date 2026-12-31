@@ -46,7 +46,11 @@ import {
 import { MockPtyAdapter } from "./MockPtyAdapter.ts";
 
 /** What a call says to tmux, after the socket and the `-N` that starts no server. */
-const withoutSocket = (argv: readonly string[]) => argv.slice(argv[2] === "-N" ? 3 : 2);
+const withoutSocket = (argv: readonly string[]) => {
+  const start = argv[2] === "-N" ? 3 : 2;
+  expect(argv[start]).toBe("-u");
+  return argv.slice(start + 1);
+};
 
 const INSTANCE_ID = "daemon-instance-a1";
 const REQUEST_ID = "25f3e0c9-00eb-434a-9c90-d59f6f62facf";
@@ -858,7 +862,12 @@ describe("async terminal inventory reads", () => {
       expect(runtime.runner.run(command).status).toBe("ok");
       expect((await runtime.readRunner.run(command)).status).toBe("ok");
       expect(resolveAsync).toHaveBeenCalled();
-      expect(executeRead.mock.calls[0]?.[1]).toEqual(["-S", "/owned/socket", "list-sessions"]);
+      expect(executeRead.mock.calls[0]?.[1]).toEqual([
+        "-S",
+        "/owned/socket",
+        "-u",
+        "list-sessions",
+      ]);
       execute.mockClear();
       executeRead.mockClear();
       replaced = true;
@@ -1408,7 +1417,7 @@ describe("async terminal inventory reads", () => {
       })
       .join("\n");
     const read = vi.fn(async (_exe: string, raw: readonly string[]) => {
-      const args = raw.slice(2);
+      const args = withoutSocket(raw);
       if (args[0] === "list-sessions")
         return (
           [
@@ -1632,7 +1641,7 @@ describe("async terminal inventory reads", () => {
         tmuxAuthority: authority(root),
         commandExecutor: syncStartup,
         readCommandExecutor: async (_exe: string, raw: readonly string[]) => {
-          const args = raw.slice(2);
+          const args = withoutSocket(raw);
           if (args[0] === "list-sessions")
             return `${["runtime:session", "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR)}\n`;
           return args[0] === "list-panes" ? paneReadOf(args, () => rows.join("\n")) : "";
@@ -2907,6 +2916,7 @@ describe("native terminal attachment runtime lifecycle", () => {
         "-L",
         "default",
         "-N",
+        "-u",
         "list-sessions",
         "-F",
         "#{session_name}|tmux-ide-view-field-v1|#{session_id}",

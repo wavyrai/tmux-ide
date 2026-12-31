@@ -22,7 +22,7 @@ const durableCommand = "exec sh -c 'printf authoritative-redraw; sleep 214748364
 const legacyPaneMarkerOption = "@tmux_ide_attachment_view";
 
 function runOnSocket(argv: readonly string[]): string {
-  return execFileSync("tmux", ["-L", socketName, "-f", "/dev/null", ...argv], {
+  return execFileSync("tmux", ["-u", "-L", socketName, "-f", "/dev/null", ...argv], {
     encoding: "utf8",
     maxBuffer: 128 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
@@ -56,7 +56,7 @@ class LiveSocketRunner implements TmuxAttachmentCommandRunner {
 class DirectSocketRunner implements TmuxAttachmentCommandRunner {
   run(command: TmuxArgvPlan): TmuxAttachmentCommandResult {
     try {
-      const stdout = execFileSync("tmux", [...command.argv], {
+      const stdout = execFileSync("tmux", ["-u", ...command.argv], {
         encoding: "utf8",
         maxBuffer: 128 * 1024,
         stdio: ["ignore", "pipe", "pipe"],

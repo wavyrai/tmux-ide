@@ -62,7 +62,7 @@ describe.skipIf(!hasTmux)("native attachment runtime isolated tmux integration",
   const executablePath = realpathSync(execFileSync("which", ["tmux"], { encoding: "utf8" }).trim());
 
   const run = (argv: readonly string[]): string =>
-    execFileSync(executablePath, ["-L", socketName, ...argv], {
+    execFileSync(executablePath, ["-u", "-L", socketName, ...argv], {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 128 * 1024,

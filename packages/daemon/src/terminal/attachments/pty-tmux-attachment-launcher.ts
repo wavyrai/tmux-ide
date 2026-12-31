@@ -216,7 +216,7 @@ function productionProofRunner(
     run(command) {
       if (command.executable !== "tmux") return { status: "failed" };
       try {
-        const stdout = execute(tmuxExecutable, command.argv, {
+        const stdout = execute(tmuxExecutable, ["-u", ...command.argv], {
           cwd: trustedCwd,
           env: { ...environment },
           timeoutMs,
@@ -384,7 +384,8 @@ export class PtyTmuxAttachmentLauncher implements TmuxAttachmentClientTransport 
       process = this.#ptyAdapter.spawnSync(
         {
           shell: this.#tmuxExecutable,
-          args: [...this.#socketArgv, "-N", ...canonical.command.argv],
+          // `-u`: the terminal shows UTF-8, whatever the locale of the daemon.
+          args: [...this.#socketArgv, "-N", "-u", ...canonical.command.argv],
           cwd: this.#trustedCwd,
           cols: request.viewport.cols,
           rows: request.viewport.rows,

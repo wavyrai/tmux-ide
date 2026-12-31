@@ -46,6 +46,7 @@ describe("retained control client attach policy", () => {
       "-L",
       "isolated",
       "-N",
+      "-u",
       "-C",
       "attach",
       "-t",
