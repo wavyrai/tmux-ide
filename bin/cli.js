@@ -49369,8 +49369,7 @@ function createDaemonTmuxServerProof(options) {
     const deadline = AbortSignal.timeout(PROOF_LIMIT_MS);
     const live = await captureTmuxServerProofAsync((args) => server.runAsync(args, deadline));
     if (live) return live;
-    const first = captureUnboundTmuxSelectorProof(authority2);
-    if (first || !server.identity) return first;
+    if (!server.identity) return captureUnboundTmuxSelectorProof(authority2);
     if (!await options.ended(null) || (await ask2()).answer !== "no-server") return null;
     return captureUnboundTmuxSelectorProof({ ...authority2 });
   };
