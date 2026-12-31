@@ -1282,6 +1282,17 @@ function unixSocketPathLimit(platform2 = process.platform) {
 function validSocketPath(path) {
   return isAbsolute3(path) && resolve2(path) === path && Buffer.byteLength(path) <= MAX_SOCKET_PATH_BYTES && !/[\0\r\n]/u.test(path);
 }
+function unixSocketPlace(path) {
+  try {
+    return realpathSync3(path);
+  } catch {
+    try {
+      return join3(realpathSync3(dirname3(path)), basename2(path));
+    } catch {
+      return path;
+    }
+  }
+}
 function captureUnixSocketIdentity(path) {
   if (!validSocketPath(path)) throw new TypeError("Unix socket path is invalid");
   const sourceParent = lstatSync2(dirname3(path));
@@ -49338,6 +49349,43 @@ ${output.trim()}` : message2;
   }
 });
 
+// packages/daemon/src/lib/daemon-tmux-server-proof.ts
+function createDaemonTmuxServerProof(options) {
+  const { authority: authority2 } = options;
+  const { executablePath: executable, socketSelector: socket } = authority2;
+  const ask2 = options.ask ?? (() => askTmuxAsync(
+    {
+      executable,
+      environment: tmuxClientEnvironment(process.env, executable),
+      select: socket.kind === "path" ? ["-S", socket.path] : ["-L", socket.name]
+    },
+    ["display-message", "-p", ""],
+    void 0,
+    { limitMs: ASK_LIMIT_MS }
+  ));
+  return async () => {
+    const server = options.server();
+    const deadline = AbortSignal.timeout(PROOF_LIMIT_MS);
+    const live = await captureTmuxServerProofAsync((args) => server.runAsync(args, deadline));
+    if (live) return live;
+    const first = captureUnboundTmuxSelectorProof(authority2);
+    if (first || !server.identity) return first;
+    if (!await options.ended(null) || (await ask2()).answer !== "no-server") return null;
+    return captureUnboundTmuxSelectorProof({ ...authority2 });
+  };
+}
+var PROOF_LIMIT_MS, ASK_LIMIT_MS;
+var init_daemon_tmux_server_proof = __esm({
+  "packages/daemon/src/lib/daemon-tmux-server-proof.ts"() {
+    "use strict";
+    init_src();
+    init_tmux_client_execution();
+    init_tmux_server_proof();
+    PROOF_LIMIT_MS = 2e3;
+    ASK_LIMIT_MS = 1e3;
+  }
+});
+
 // packages/daemon/src/terminal/session-runtime/runtime-observability.ts
 import { randomUUID as randomUUID29 } from "node:crypto";
 import { z as z114 } from "zod";
@@ -91750,6 +91798,13 @@ async function createEmbeddedTmuxServerOwners(options) {
   let established = persisted.find(
     (entry) => JSON.stringify(entry.selector) === JSON.stringify(options.defaultAuthority.socketSelector)
   );
+  if (!established) {
+    const place = unixSocketPlace(tmuxSelectorSocketPath(options.defaultAuthority.socketSelector));
+    const saved = persisted.find(
+      ({ selector }) => unixSocketPlace(tmuxSelectorSocketPath(selector)) === place
+    );
+    if (saved) established = { ...saved, selector: options.defaultAuthority.socketSelector };
+  }
   if (!established && defaultObservation) {
     const observations = await Promise.all(persisted.map(({ selector }) => probe(selector)));
     established = persisted.find((_, index) => {
@@ -92023,6 +92078,7 @@ var init_embedded_tmux_server_owners = __esm({
     init_tmux_server_registration();
     init_tmux_socket_watch();
     init_tmux_server_owner();
+    init_unix_socket_authority();
     init_pane_stream_upgrade();
     DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS = 3;
     OFFLINE_REASON_LIMIT_MS = 1e3;
@@ -117000,10 +117056,11 @@ async function startEmbeddedDaemonGeneration(opts) {
         silent: opts.silent,
         readProjectAuth: !sessionless,
         daemonIdentity: { productVersion, instanceId, startedAt, environmentId },
-        tmuxServerProof: async () => {
-          const deadline = AbortSignal.timeout(2e3);
-          return await captureTmuxServerProofAsync((args) => fleetFactsTmuxRunner(args, deadline)) ?? captureUnboundTmuxSelectorProof(tmuxAuthority);
-        },
+        tmuxServerProof: createDaemonTmuxServerProof({
+          authority: tmuxAuthority,
+          server: () => eventsServer,
+          ended: serverPresence.absent
+        }),
         workspacePaneCreationBackend: workspacePaneCreation,
         chatService,
         ...chatRuntime && { chatPaneBackend: chatRuntime },
@@ -117511,13 +117568,13 @@ var init_daemon_embed = __esm({
     init_tmux_pane_editor_context();
     init_project_start();
     init_daemon_tmux_server();
+    init_daemon_tmux_server_proof();
     init_tmux_server_generation_runner();
     init_tmux_server_owner();
     init_session_key();
     init_embedded_tmux_server_owners();
     init_tmux_server_owners();
     init_pane_stream_websocket();
-    init_tmux_server_proof();
     init_canonical_daemon_bootstrap();
     init_runtime_namespace();
     init_fleet_preview_route();
