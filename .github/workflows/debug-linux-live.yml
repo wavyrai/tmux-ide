@@ -14,9 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest servers", ref: bb0413d98aba68b86fa3f6de4cdd3e172378debc, files: "src/lib/__tests__/daemon-own-server-live.test.ts src/lib/__tests__/start-without-tmux-live.test.ts src/lib/__tests__/workspace-pane-creation-live.test.ts src/lib/tmux-server-owner-live.test.ts " }
-          - { name: "rest limits", ref: bb0413d98aba68b86fa3f6de4cdd3e172378debc, files: "src/lib/__tests__/first-start-live.test.ts src/lib/silent-tmux-live.test.ts src/lib/tmux-limits-live.test.ts src/tmux-upgrade/upgrade-live.test.ts " }
-          - { name: "rest units normal config", ref: bb0413d98aba68b86fa3f6de4cdd3e172378debc, files: "src/architecture/tmux-starts.test.ts src/lib/tmux-start.test.ts src/tmux-upgrade/io.test.ts " }
+          - { name: "rest authority", ref: 58aefe3fecd7ee421d8750728575bafbbc23d731, files: "src/lib/late-rename-live.test.ts src/lib/silent-tmux-live.test.ts src/lib/tmux-authority-replacement-live.test.ts src/lib/tmux-limits-live.test.ts src/lib/tmux-server-first-open-live.test.ts " }
+          - { name: "rest servers", ref: 58aefe3fecd7ee421d8750728575bafbbc23d731, files: "src/lib/__tests__/server-returns-live.test.ts src/lib/embedded-tmux-server-owners-live.test.ts src/lib/tmux-server-coexistence-live.test.ts src/lib/tmux-server-generation-runner-live.test.ts src/lib/tmux-server-owner-live.test.ts " }
+          - { name: "rest start", ref: 58aefe3fecd7ee421d8750728575bafbbc23d731, files: "src/lib/__tests__/daemon-own-server-live.test.ts src/lib/__tests__/deleted-socket-live.test.ts src/lib/__tests__/second-server-live.test.ts src/lib/__tests__/slow-tmux-live.test.ts src/lib/__tests__/start-without-tmux-live.test.ts " }
+          - { name: "rest terminals", ref: 58aefe3fecd7ee421d8750728575bafbbc23d731, files: "src/terminal/attachments/inventory-shared-read-live.test.ts src/terminal/mirror/window-links-live.test.ts src/terminal/session-runtime/linked-window-authority-live.test.ts src/tmux-upgrade/upgrade-live.test.ts " }
+          - { name: "rest units 3 times normal config", ref: 58aefe3fecd7ee421d8750728575bafbbc23d731, files: "src/architecture/tmux-starts.test.ts src/lib/__tests__/bounded-tmux-read.test.ts src/lib/__tests__/project-readiness-probe.test.ts src/lib/bounded-tmux-read-pipe-holder.test.ts src/lib/tmux-server-probe.test.ts src/lib/tmux-start.test.ts src/terminal/__tests__/native-runtime.test.ts src/tmux-upgrade/io.test.ts " }
     steps:
       - uses: actions/checkout@v4
         with:
