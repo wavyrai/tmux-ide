@@ -475,7 +475,8 @@ function assembleAdoptedFleet(
 
 // The panes of every session in one answer. `qa` quotes what a person or a
 // program chose, so a tab or a new line in it can't be taken for the format's.
-const SESSION_FIELD_SEPARATOR = "|tmux-ide-session-field-v1|";
+// Each runner of this asks with `-u`, or a tab can come out as "_" (#1271).
+const SESSION_FIELD_SEPARATOR = "\t";
 const SESSION_FIELDS = [
   "#{qa:session_name}",
   "#{window_active}",

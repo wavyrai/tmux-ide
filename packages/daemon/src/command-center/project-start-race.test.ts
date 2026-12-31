@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   WorkspaceRegistry,
   _setDefaultWorkspaceRegistryForTests,
@@ -10,6 +10,7 @@ import type { RegisteredProject } from "../schemas/registry.ts";
 import { projectLaunchHandler } from "./actions/handlers/project-launch.ts";
 import { projectOpenTerminalHandler } from "./actions/handlers/project-open-terminal.ts";
 import { projectStopHandler } from "./actions/handlers/project-stop.ts";
+import { projectIsStarting } from "../lib/project-start.ts";
 import type { SessionInfo } from "./discovery.ts";
 import { createApp } from "./server.ts";
 
@@ -97,3 +98,50 @@ it.each(["project.launch", "project.openTerminal"])(
     });
   },
 );
+
+describe.each(["launch", "restart"])("a %s while the project already starts", (command) => {
+  const starting = { error: expect.stringContaining('"alpha" is already starting') };
+  const alpha = () => [{ name: "alpha", dir, panes: [] }];
+  /** A start that has begun, and what each later look at the sessions waits for. */
+  const begun = async () => {
+    const answers: ((sessions: SessionInfo[]) => void)[] = [];
+    const app = createApp({ readSessions: () => new Promise((resolve) => answers.push(resolve)) });
+    const post = async (what: string) => {
+      const answer = await app.request(`/api/project/alpha/${what}`, { method: "POST" });
+      return [answer.status, await answer.json()];
+    };
+    const first = post("restart");
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    const start = async () => {
+      answers[0]!(alpha());
+      await vi.waitFor(() => expect(projectIsStarting("alpha")).toBe(true));
+    };
+    const end = async () => {
+      const stopped = post("stop");
+      await vi.waitFor(() => expect(projectIsStarting("alpha")).toBe(false));
+      await first;
+      for (const answer of answers) answer([]);
+      await stopped;
+    };
+    return { answers, post, start, end };
+  };
+
+  it("is refused without asking tmux", async () => {
+    const { answers, post, start, end } = await begun();
+    await start();
+    expect(await post(command)).toMatchObject([409, starting]);
+    expect(answers).toHaveLength(1);
+    await end();
+  });
+
+  // A restart ends the session first, so then the look finds none.
+  it("is refused when that began during its look, not called unknown", async () => {
+    const { answers, post, start, end } = await begun();
+    const second = post(command);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    await start();
+    answers[1]!([]);
+    expect(await second).toMatchObject([409, starting]);
+    await end();
+  });
+});

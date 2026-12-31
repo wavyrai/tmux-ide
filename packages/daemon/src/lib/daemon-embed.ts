@@ -1559,7 +1559,8 @@ async function startEmbeddedDaemonGeneration(
       registry: workspaceRegistry,
       runTmux: nativeGenerationTmuxRunner,
       sessionServer: () => sessionCreationServer.runner(),
-      readFleet: () => readAdoptedFleet(workspaceRegistry, catalogTmuxRunner),
+      readFleet: () =>
+        readAdoptedFleet(workspaceRegistry, (args) => catalogTmuxRunner(args, { inventory: true })),
     });
     const appWindowMutation = new AppWindowMutationAuthority({
       daemonInstanceId: instanceId,
@@ -2254,7 +2255,7 @@ async function startEmbeddedDaemonGeneration(
         webSocketBaseUrl: canonicalDaemonUrl("ws", bindHostname, port),
         defaultOwner: {
           readFleetFacts: (signal?: AbortSignal) =>
-            fleetFactsTmuxRunner(FLEET_FACTS_TMUX_ARGS, signal),
+            fleetFactsTmuxRunner(FLEET_FACTS_TMUX_ARGS, signal, { inventory: true }),
           readServerVersion: async (signal?: AbortSignal) => {
             const assertCurrent = () => {
               if (
@@ -2518,9 +2519,12 @@ async function startEmbeddedDaemonGeneration(
           },
         },
       });
-      setFleetFactsTmuxRunner((args, signal) => eventsServer.runAsync(args, signal), {
-        server: () => eventsServer.identity,
-      });
+      setFleetFactsTmuxRunner(
+        (args, signal) => eventsServer.runAsync(args, signal, { inventory: true }),
+        {
+          server: () => eventsServer.identity,
+        },
+      );
       const pushOwners = serverOwners.owners;
       const pushServerOwners = serverOwners;
       ownServerRemoved = () => pushServerOwners.defaultRemoved;
@@ -2542,7 +2546,7 @@ async function startEmbeddedDaemonGeneration(
       );
       const readSessions = createSharedRead(() =>
         readSessionsOf(
-          (args) => eventsServer.runAsync(args, sessionReads.signal),
+          (args) => eventsServer.runAsync(args, sessionReads.signal, { inventory: true }),
           serverPresence.absent,
         ),
       );
@@ -2598,8 +2602,9 @@ async function startEmbeddedDaemonGeneration(
             workspaceRegistry,
             {
               fence: sessionMutationFence,
-              fencedSync: nativeGenerationTmuxRunner,
-              generationFencedAsync: (args) => fleetFactsTmuxRunner(args),
+              fencedSync: (args) => nativeGenerationTmuxRunner(args, { inventory: true }),
+              generationFencedAsync: (args) =>
+                fleetFactsTmuxRunner(args, undefined, { inventory: true }),
             },
             endpoint,
             epoch,
