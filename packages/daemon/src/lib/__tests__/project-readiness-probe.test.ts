@@ -336,7 +336,8 @@ describe("project readiness probe adapter", () => {
       expect(probe.tmux).toEqual({ availability: "available", version: "tmux 9.9 -V own" });
 
       script(`echo $$ > '${folder}/pid'; exec /bin/sleep 20`);
-      const slow = await probeProjectReadiness(folder, { io, timeoutMs: 500 });
+      // Time for a busy machine to start it, and well under the 3 s without a limit.
+      const slow = await probeProjectReadiness(folder, { io, timeoutMs: 1_500 });
       expect(slow.tmux).toEqual({ availability: "unknown", version: null });
       const pid = Number(readFileSync(join(folder, "pid"), "utf8"));
       // The program ends with the limit too, not only the wait for it.
