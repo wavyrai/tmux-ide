@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "rest restore", ref: c4873414891553a011ea2c68f1c2074eca99402c, files: "src/restore-late-tmux-live.test.ts src/restore-unknown-tmux-live.test.ts " }
-          - { name: "rest commands and start", ref: c4873414891553a011ea2c68f1c2074eca99402c, files: "src/lib/__tests__/daemon-terminal-attachment-live.test.ts src/lib/tmux-session-start-live.test.ts src/restore-commands-live.test.ts " }
+          - { name: "rest typing 3 times", ref: 7f8fe376dd36a6d4b034991a5e99b38a23a0ef73, files: "src/lib/__tests__/project-actions-frozen-tmux-live.test.ts" }
     steps:
       - uses: actions/checkout@v4
         with:
