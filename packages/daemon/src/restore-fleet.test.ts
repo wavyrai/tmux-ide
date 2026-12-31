@@ -218,6 +218,27 @@ describe("a change that tmux doesn't answer", () => {
     expect(calls.flat().join(" ")).not.toContain("kill-session");
   });
 
+  it("marks a session that joins a group with what its windows miss", async () => {
+    const [, web] = fleet().sessions;
+    const sessions = ["web", "view"].map((name) => ({ ...web!, name, group: "g" }));
+    writeFileSync(file, JSON.stringify({ ...fleet(), sessions }));
+    const last = () =>
+      calls.flatMap((args) => args.filter((arg) => /^[0-9a-f]{16}:[a-z]+$/u.test(arg)));
+    const run = (resumeAgents: boolean) =>
+      restoreFleet({ from: file, snapshotOnly: true, resumeAgents });
+    liveSessions += "$3 view\n";
+    failOn = (args) => args[0] === "rename-window";
+    await run(false);
+    expect(last().map((mark) => mark.split(":")[1])).toEqual(["partial", "partial"]);
+    calls.length = 0;
+    await run(true);
+    expect(last().map((mark) => mark.split(":")[1])).toEqual(["kept", "kept"]);
+    calls.length = 0;
+    failOn = null;
+    await run(true);
+    expect(last().map((mark) => mark.split(":")[1])).toEqual(["done", "done"]);
+  });
+
   it("looks for half-built sessions in every restore, and leaves those of one that runs", async () => {
     const mark = `${snapshotToken(fleet())}:${processTicket(process.ppid)}`;
     savedListing = `$1\t1\t1\t${mark}\tapi\n`;

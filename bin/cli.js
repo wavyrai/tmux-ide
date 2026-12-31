@@ -120777,10 +120777,9 @@ async function endUnfinished(snapshot2, { finish, dryRun }) {
     if (!unit.some(again)) continue;
     if (unit.some((one) => one.state === "other" || one.state === "original" || runs2(one) !== null))
       continue;
-    const alone = !again(unit[0]);
-    const goes = alone ? unit.filter(again) : unit;
-    if (goes.some(({ id: id2, state }) => state === "started" || state === "kept" || wasAttached(id2)))
-      continue;
+    const goes = unit.filter(again);
+    const alone = goes.length < unit.length;
+    if (goes.some(({ id: id2 }) => wasAttached(id2))) continue;
     let idle = true;
     if (!alone) for (const { id: id2 } of goes) idle &&= await comesToNothing(id2);
     if (!idle) continue;
@@ -121385,8 +121384,8 @@ async function restoreFleet({
     if (panes.length) outcome.resumed.push({ session, panes });
   };
   const leaders = /* @__PURE__ */ new Map();
-  const lead = ({ name, group }) => {
-    if (group && !leaders.has(group)) leaders.set(group, name);
+  const lead = ({ name, group }, mark2) => {
+    if (group && !leaders.has(group)) leaders.set(group, { name, mark: mark2 });
   };
   const token2 = snapshotToken(snapshot2);
   const isOther = (name) => {
@@ -121414,15 +121413,18 @@ async function restoreFleet({
       );
       markSession(action.session, token2, "done");
     }
-    lead(snapshot2.sessions.find((s) => s.name === action.session));
+    const mark2 = state === "partial" || state === "kept" ? state : "done";
+    lead(
+      snapshot2.sessions.find((s) => s.name === action.session),
+      state === "unfinished" ? "partial" : mark2
+    );
   }
   const opened = /* @__PURE__ */ new Set();
   const rebuild = (session) => {
     let rebuilt;
     const leader = session.group && leaders.get(session.group);
     try {
-      rebuilt = leader ? joinGroup(session, leader, token2) : rebuildSession(session, { runCommands, resumeAgents: resume, opened, token: token2 });
-      lead(session);
+      rebuilt = leader ? joinGroup(session, leader.name, token2) : rebuildSession(session, { runCommands, resumeAgents: resume, opened, token: token2 });
     } catch (error) {
       unlessStopped(error);
       if (finish && savedSessions(snapshot2).get(session.name)?.state === "other")
@@ -121440,7 +121442,10 @@ async function restoreFleet({
       });
     recordResumed(session.name, rebuilt.resumed);
     const incomplete = typed ? "kept" : "partial";
-    markSession(session.name, token2, rebuilt.problems.length ? incomplete : "done");
+    const windows = leader ? leader.mark : "done";
+    const mark2 = rebuilt.problems.length && windows === "done" ? incomplete : windows;
+    markSession(session.name, token2, mark2);
+    lead(session, mark2);
     outcome.problems.push(...rebuilt.problems);
     (rebuilt.problems.length ? outcome.failed : outcome.restored).push(session.name);
   };

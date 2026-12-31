@@ -303,6 +303,39 @@ it("builds only the second session of a group again, not the first with its comm
   expect(ran()).toEqual(RAN);
 }, 120_000);
 
+it.each([["done"], ["partial"]])(
+  "leaves a finished session of a group alone when an earlier one that joined it is %s",
+  async (joined) => {
+    change((gone, sessions) => {
+      withCommands(gone);
+      gone.group = "g";
+      sessions.push({ ...gone, name: "view" });
+    });
+    const args = ["--socket-path", socket, "--run-commands"];
+    expect(restore(REAL, args).status).toBe(0);
+    await vi.waitFor(() => expect(ran()).toEqual(RAN), { timeout: 20_000 });
+    tmux("new-window", "-d", "-t", "=view:", "-n", "mine");
+    tmux("kill-session", "-t", "=gone:");
+    // "gone" is first in the snapshot, and now joins the windows of "view".
+    const client = stopsBefore("list-windows -t =gone:", false);
+    expectStopped(restore(client, args), "list-windows");
+    process.kill(pids[0]!, "SIGCONT");
+    if (joined === "partial") {
+      const mark = tmux("show-options", "-qv", "-t", "=gone:", "@tmux_ide_restore");
+      const partial = mark.replace(/:.*/u, ":partial");
+      tmux("set-option", "-t", "=gone:", "@tmux_ide_restore", partial);
+    }
+    const view = () => tmux("list-panes", "-s", "-t", "=view:", "-F", "#{session_id} #{pane_id}");
+    const before = view();
+    restore(client, args);
+    expect(view()).toBe(before);
+    expect(shape()).toContain("gone mine 0");
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(ran()).toEqual(RAN);
+  },
+  120_000,
+);
+
 it("makes no session twice when it runs again before tmux did the last step", () => {
   const client = stopsBefore("-s gone", true);
   expectStopped(restore(client, ["--socket-path", socket]), "new-session");

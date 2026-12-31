@@ -48,6 +48,7 @@ import {
   retryCommand,
   savedSessions,
   snapshotToken,
+  type FinalMark,
   type OtherSession,
 } from "./restore-marks.ts";
 import {
@@ -731,9 +732,9 @@ export async function restoreFleet({
     if (panes.length) outcome.resumed.push({ session, panes });
   };
   // The first session of each group that is there; the others share its windows.
-  const leaders = new Map<string, string>();
-  const lead = ({ name, group }: SessionSnapshot) => {
-    if (group && !leaders.has(group)) leaders.set(group, name);
+  const leaders = new Map<string, { name: string; mark: FinalMark }>();
+  const lead = ({ name, group }: SessionSnapshot, mark: FinalMark) => {
+    if (group && !leaders.has(group)) leaders.set(group, { name, mark });
   };
   const token = snapshotToken(snapshot);
   const isOther = (name: string) => {
@@ -762,7 +763,11 @@ export async function restoreFleet({
       // Said once: what is left is up to the person.
       markSession(action.session, token, "done");
     }
-    lead(snapshot.sessions.find((s) => s.name === action.session)!);
+    const mark = state === "partial" || state === "kept" ? state : "done";
+    lead(
+      snapshot.sessions.find((s) => s.name === action.session)!,
+      state === "unfinished" ? "partial" : mark,
+    );
   }
   const opened = new Set<string>();
   const rebuild = (session: SessionSnapshot) => {
@@ -770,9 +775,8 @@ export async function restoreFleet({
     const leader = session.group && leaders.get(session.group);
     try {
       rebuilt = leader
-        ? joinGroup(session, leader, token)
+        ? joinGroup(session, leader.name, token)
         : rebuildSession(session, { runCommands, resumeAgents: resume, opened, token });
-      lead(session);
     } catch (error) {
       unlessStopped(error);
       // Started since the plan was made, for example by a plugin of the config.
@@ -792,7 +796,11 @@ export async function restoreFleet({
       });
     recordResumed(session.name, rebuilt.resumed);
     const incomplete = typed ? "kept" : "partial";
-    markSession(session.name, token, rebuilt.problems.length ? incomplete : "done");
+    // One that joined a group has the windows of the others, with what they miss.
+    const windows = leader ? leader.mark : "done";
+    const mark = rebuilt.problems.length && windows === "done" ? incomplete : windows;
+    markSession(session.name, token, mark);
+    lead(session, mark);
     outcome.problems.push(...rebuilt.problems);
     (rebuilt.problems.length ? outcome.failed : outcome.restored).push(session.name);
   };

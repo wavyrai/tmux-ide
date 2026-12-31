@@ -50,12 +50,11 @@ export function createMarked(create: string[], name: string, token: string): str
   return [...create, ";", "set-option", "-t", `=${name}:`, SESSION_MARK, `${token}:${ownTicket()}`];
 }
 
+/** What a session keeps once nothing more is done to it. */
+export type FinalMark = "partial" | "kept" | "done";
+
 /** Marks a session before the first command in it, and once nothing more is done to it. */
-export function markSession(
-  name: string,
-  token: string,
-  state: "started" | "partial" | "kept" | "done",
-): void {
+export function markSession(name: string, token: string, state: "started" | FinalMark): void {
   try {
     const now = state === "started" ? `${STARTED}${ownTicket()}` : state;
     const mark = [SESSION_MARK, `${token}:${now}`];
@@ -249,8 +248,9 @@ export function endConfigSessions(snapshot: FleetSnapshot): void {
  * it can be built again. Gives the names; with `dryRun` it only finds them. With
  * `finish` also the sessions that are complete but for a problem.
  *
- * The sessions of a group show the same windows, which its first one got. So
- * when that one is there, the others can go alone; else the group goes as one.
+ * The sessions of a group show the same windows, whichever of them got those
+ * first. So when one of them is complete, only the others go and the windows stay,
+ * with the commands that were typed there; else the group goes as one.
  */
 export async function endUnfinished(
   snapshot: FleetSnapshot,
@@ -286,10 +286,9 @@ export async function endUnfinished(
     // Its own work only: sessions of this restore that nobody opened.
     if (unit.some((one) => one.state === "other" || one.state === "original" || runs(one) !== null))
       continue;
-    const alone = !again(unit[0]!);
-    const goes = alone ? unit.filter(again) : unit;
-    if (goes.some(({ id, state }) => state === "started" || state === "kept" || wasAttached(id)))
-      continue;
+    const goes = unit.filter(again);
+    const alone = goes.length < unit.length;
+    if (goes.some(({ id }) => wasAttached(id))) continue;
     // Windows that go with them: only when nothing runs in there.
     let idle = true;
     if (!alone) for (const { id } of goes) idle &&= await comesToNothing(id);
