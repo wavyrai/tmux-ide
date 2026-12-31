@@ -13,15 +13,19 @@ async function running(script: string) {
 
 it.each([
   ["runs", "", false],
-  ["is paused", "", true],
+  // As tmux, with a handler: it does nothing while it is paused.
+  ["is paused", "trap 'exit 0' TERM", true],
   ["ignores the first request", "trap '' TERM", false],
 ])(
   "ends a server that %s, and waits for it",
   async (_state, script, paused) => {
     const { child, server } = await running(script);
     if (paused) child.kill("SIGSTOP");
+    const began = Date.now();
     await endTestServer(server);
     expect(processGone(server.pid, server.start)).toBe(true);
+    // It wakes a paused one, which then ends at the first request and not 5 s later.
+    if (paused) expect(Date.now() - began).toBeLessThan(4_000);
     // A second time there is nothing to do.
     await endTestServer(server);
   },
@@ -31,6 +35,8 @@ it.each([
 it("leaves another process with the same number alone", async () => {
   const { child, server } = await running("");
   await endTestServer({ ...server, start: "Thu Jan  1 00:00:00 1970" });
+  // A signal that it got after all would need a moment.
+  await new Promise((resolve) => setTimeout(resolve, 500));
   expect(processGone(server.pid, server.start)).toBe(false);
   child.kill("SIGKILL");
   await once(child, "exit");
