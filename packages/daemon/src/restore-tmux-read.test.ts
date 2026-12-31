@@ -235,6 +235,17 @@ it("changes a server of a tmux from before -N too, and asks it for that once", a
   ]);
 });
 
+it("doesn't change the server around the command without -N", () => {
+  const old = `#!/bin/sh\necho "$*" >> '${dir}/calls'\necho "tmux: unknown option -- N" >&2\nexit 1\n`;
+  writeFileSync(join(dir, "old"), old, { mode: 0o755 });
+  vi.stubEnv("TMUX_IDE_TMUX_BIN", join(dir, "old"));
+  onTestFinished(() => void vi.unstubAllEnvs());
+  expect(() => changeForRestore(["split-window"])).toThrow(/needs tmux 3\.7 or newer/u);
+  const changed = calls().filter((line) => line.includes("split-window"));
+  expect(changed).toHaveLength(1);
+  expect(changed[0]).toContain(" -N -u split-window");
+});
+
 it("stops at every step of a start without an answer, and does nothing after it", async () => {
   const program = noted(`case "$*" in
   *new-session*) echo "$TMUX_IDE_RESTORE_START" > '${dir}/nonce'; echo 1;;

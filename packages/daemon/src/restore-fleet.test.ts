@@ -53,7 +53,8 @@ fake.runTmux = (all) => {
   if (args.some((arg) => arg.includes("#{session_created}"))) return savedListing;
   if (args.includes("#{session_id}\t#{start_time}\t#{session_name}"))
     return savedListing.replace(/^(\S+)\t(\S+)\t.*\t(.+)$/gmu, "$1\t$2\t$3");
-  if (args[0] === "list-sessions") return "";
+  if (args[0] === "list-sessions")
+    return args.includes("#{session_name}") ? savedListing.replace(/^.*\t/gmu, "") : "";
   if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
   if (args[0] === "display-message") return "%1";
   return "";
@@ -186,6 +187,37 @@ describe("a change that tmux doesn't answer", () => {
     expect(calls.some((args) => args.includes("view"))).toBe(false);
   });
 
+  it("puts the status bar on before the first command, and marks the session in between", async () => {
+    const snapshot = fleet();
+    snapshot.sessions = [{ ...snapshot.sessions[1]!, adopted: true }];
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
+    expect(adopted).toEqual(["web"]);
+    const marks = calls.map((args) => args.find((arg) => arg.startsWith(snapshotToken(snapshot))));
+    const typed = calls.findIndex(([command]) => command === "send-keys");
+    expect(marks[typed - 1]).toMatch(/:started-\d+-/u);
+    expect(marks.filter(Boolean).at(-1)).toMatch(/:done$/u);
+    // When the status bar stops it, nothing was typed.
+    calls.length = 0;
+    adoptLate = true;
+    await expect(
+      restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true }),
+    ).rejects.toMatchObject({ code: "TMUX_UNKNOWN" });
+    expect(calls.flat().join(" ")).not.toMatch(/send-keys|:started-/u);
+  });
+
+  it.each([
+    ["partial", false, []],
+    ["partial", true, ["api"]],
+    ["kept", false, []],
+    ["kept", true, ["api"]],
+  ])("a session with the mark %s, with finish %s", async (mark, finish, failed) => {
+    savedListing = `$1\t1\t1\t${snapshotToken(fleet())}:${mark}\tapi\n`;
+    const outcome = await restoreFleet({ from: file, snapshotOnly: true, finish });
+    expect(outcome.failed.filter((name) => name === "api")).toEqual(failed);
+    expect(calls.flat().join(" ")).not.toContain("kill-session");
+  });
+
   it("looks for half-built sessions in every restore, and leaves those of one that runs", async () => {
     const mark = `${snapshotToken(fleet())}:${processTicket(process.ppid)}`;
     savedListing = `$1\t1\t1\t${mark}\tapi\n`;
@@ -211,7 +243,7 @@ describe("a change that tmux doesn't answer", () => {
       [
         "Some sessions may already be back.",
         "Restore stopped: tmux x did not answer within 10 s. Nobody knows whether tmux still does this step.",
-        "When tmux answers again, run the same command again. It finishes what is half built, and makes no session twice.",
+        "When tmux answers again, run the same command again. It finishes the sessions that restore left half built, makes none twice, and types no command twice.",
       ].join("\n"),
     );
   });

@@ -267,6 +267,8 @@ interface RebuildOptions {
 interface Rebuilt {
   resumed: string[];
   problems: string[];
+  /** Each types the command of one pane, after `typing`. */
+  starts: ((typing: () => void) => void)[];
 }
 
 /** The first line tmux printed, which the bridge keeps on the error's cause. */
@@ -281,14 +283,14 @@ function reason(error: unknown): string {
  * Raw-rebuild one session from its snapshot: create the session + its first
  * window, add the remaining windows, split each window's panes (with their
  * cwds), apply the recorded layout, restore titles and set the active window.
- * Only then relaunch each pane per {@link RebuildOptions}: until every window is
- * there no pane runs anything, so a half-built session can be built again.
+ * The commands of the panes per {@link RebuildOptions} come back in `starts`: until
+ * one of them runs, no pane runs anything, and the session can be built again.
  *
  * Throws only when the session itself can't be created. After that, a step that
  * fails is reported as a problem and the rest is still built (#1138).
  */
 function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt {
-  const rebuilt: Rebuilt = { resumed: [], problems: [] };
+  const rebuilt: Rebuilt = { resumed: [], problems: [], starts: [] };
   const windows = session.windows;
   if (windows.length === 0) {
     const create = ["new-session", "-d", "-s", session.name, "-c", session.cwd];
@@ -296,7 +298,6 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
     return rebuilt;
   }
 
-  const starts: (() => void)[] = [];
   let activeId: string | null = null;
   windows.forEach((window, w) => {
     const windowCwd = window.panes[0]?.cwd || session.cwd;
@@ -327,7 +328,7 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
       return;
     }
     if (window.active) activeId = windowId;
-    starts.push(...rebuildWindow(session, window, windowId, windowCwd, opts, rebuilt));
+    rebuilt.starts.push(...rebuildWindow(session, window, windowId, windowCwd, opts, rebuilt));
   });
 
   // By id: the new indexes can differ from the snapshot's (base-index, gaps).
@@ -339,13 +340,12 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
       rebuilt.problems.push(`session ${session.name} shows another window (${reason(error)})`);
     }
   }
-  for (const start of starts) start();
   return rebuilt;
 }
 
 /** A session that shares the windows of `leader`, which is there already. */
 function joinGroup(session: SessionSnapshot, leader: string, token: string): Rebuilt {
-  const rebuilt: Rebuilt = { resumed: [], problems: [] };
+  const rebuilt: Rebuilt = { resumed: [], problems: [], starts: [] };
   const create = [
     "new-session",
     "-d",
@@ -383,7 +383,7 @@ function rebuildWindow(
   windowCwd: string,
   { runCommands, resumeAgents, opened }: RebuildOptions,
   { resumed, problems }: Rebuilt,
-): (() => void)[] {
+): Rebuilt["starts"] {
   const label = `window ${session.name}:${window.index}`;
   const attempt = (what: string, step: () => void) => {
     try {
@@ -439,10 +439,11 @@ function rebuildWindow(
     const command = resumeCmd ?? (runCommands ? pane.command : null);
     if (!command) return [];
     const cwd = pane.cwd || windowCwd;
-    return () =>
+    return (typing) =>
       attempt(`did not start ${command} in pane ${pane.index}`, () => {
         // tmux opened the pane in the home folder instead: no place for this command.
         if (!canEnter(cwd)) throw new Error(`its folder ${cwd} can't be opened`);
+        typing();
         changeForRestore(["send-keys", "-t", paneId, "-l", "--", command]);
         changeForRestore(["send-keys", "-t", paneId, "Enter"]);
         if (resumeCmd) resumed.push(pane.title || paneId);
@@ -573,7 +574,7 @@ export async function restore(options: RestoreOptions = {}): Promise<void> {
         ? [
             "Some sessions may already be back.",
             error.message,
-            "When tmux answers again, run the same command again. It finishes what is half built, and makes no session twice.",
+            "When tmux answers again, run the same command again. It finishes the sessions that restore left half built, makes none twice, and types no command twice.",
           ].join("\n")
         : [
             "Your sessions may all still be there. Nothing was changed.",
@@ -706,10 +707,11 @@ export async function restoreFleet({
   // The flag forces resume on; config makes it the default. No negative flag.
   const resume = resumeAgents || (resumeFromConfig && readRestorePrefs().resumeAgents);
   // Also what an earlier run left when tmux stopped answering, or it was killed.
-  if (!dryRun) await endUnfinished(snapshot);
+  const ended = await endUnfinished(snapshot, { finish, dryRun });
   const plan = buildRestorePlan(
     snapshot,
-    liveSessions(),
+    // With `dryRun` they are still there. Else a name can be taken again by now.
+    dryRun ? liveSessions().filter((name) => !ended.includes(name)) : liveSessions(),
     snapshotOnly ? new Map() : ideBackedProjects(),
   );
   const outcome: RestoreOutcome = {
@@ -748,9 +750,17 @@ export async function restoreFleet({
       isOther(action.session);
       continue;
     }
-    if (state === "unfinished") {
+    if (state === "unfinished" || (finish && (state === "partial" || state === "kept"))) {
       outcome.failed.push(action.session);
       outcome.problems.push(`session ${action.session} is only partly rebuilt`);
+    }
+    if (state === "started") {
+      outcome.failed.push(action.session);
+      outcome.problems.push(
+        `session ${action.session} is back, but an earlier restore stopped while it typed the commands: see in its panes which ones ran`,
+      );
+      // Said once: what is left is up to the person.
+      markSession(action.session, token, "done");
     }
     lead(snapshot.sessions.find((s) => s.name === action.session)!);
   }
@@ -772,9 +782,17 @@ export async function restoreFleet({
       outcome.problems.push(`session ${session.name} is missing (${reason(error)})`);
       return;
     }
-    recordResumed(session.name, rebuilt.resumed);
+    // Before the commands: when this stops, the session can still be built again.
     if (session.adopted) safeAdopt(session);
-    markSession(session.name, token, rebuilt.problems.length ? "partial" : "done");
+    let typed = false;
+    for (const start of rebuilt.starts)
+      start(() => {
+        if (!typed) markSession(session.name, token, "started");
+        typed = true;
+      });
+    recordResumed(session.name, rebuilt.resumed);
+    const incomplete = typed ? "kept" : "partial";
+    markSession(session.name, token, rebuilt.problems.length ? incomplete : "done");
     outcome.problems.push(...rebuilt.problems);
     (rebuilt.problems.length ? outcome.failed : outcome.restored).push(session.name);
   };
@@ -839,7 +857,7 @@ async function launchProject(
     const known = afterChange(error);
     // Launch doesn't mark what it makes, so a later restore can't tell that it is half built.
     if (restoreStopped(known))
-      known.message += `\nThe next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted(session)}`;
+      known.message = `${known.message.split("\n")[0]}\nThe next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted(session)}`;
     unlessStopped(known);
     return false;
   } finally {

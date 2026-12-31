@@ -1532,6 +1532,32 @@ it.skipIf(!ready).each(["paused", "paused, with a full queue"])(
   LIVE_TIMEOUT_MS,
 );
 
+it.skipIf(!ready)(
+  "stops when the new server goes silent halfway, and the printed command finishes it",
+  async () => {
+    const frozen = join(dir, "frozen");
+    const { before, exited, now } = await workerWith(
+      `new=$('${bundled}' -S '${socket}' display-message -p '#{pid}'); echo $new > '${frozen}'; kill -STOP $new`,
+    );
+    const code = await exited;
+    const pid = readFileSync(frozen, "utf8").trim();
+    onTestFinished(() => void wake(pid));
+    expect(code).toBe(1);
+    const folder = join(dir, "state", "upgrades", "t");
+    const said = readdirSync(folder)
+      .map((name) => readFileSync(join(folder, name), "utf8"))
+      .join("\n");
+    expect(said).toMatch(/tmux new-window did not answer within 10 s\./u);
+    expect(said).toMatch(/Nobody knows which of your sessions are back on the new one\./u);
+    wake(pid);
+    const again = paste(`tmux-ide ${restoreArgs("--resume-agents").join(" ")}`);
+    expect(again.code, again.text).toBe(0);
+    expect(now()).toEqual(before);
+    expect(serverPid()).toBe(pid);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
 it.skipIf(!ready)("tells a stock server from one that it can't read", () => {
   const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
   expect(io.features(bundled, socket)).toBe("stock");

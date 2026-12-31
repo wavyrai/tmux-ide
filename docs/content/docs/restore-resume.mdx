@@ -55,6 +55,9 @@ Restore never clobbers work in progress:
   server: see [When your tmux config starts a session](/docs/tmux-upgrade#when-your-tmux-config-starts-a-session).
 - A session that an earlier restore left **half built** is built again, unless
   someone opened it or something runs in it.
+- **No command is typed twice.** Once restore has started to type the commands of a
+  session, it never builds that session again. If it stopped halfway, the next
+  restore tells you to look in its panes which ones ran.
 - If **tmux stops answering**, restore stops at that step after 10 seconds. Run the
   same command again when tmux answers: it finishes the rest and makes no session
   twice. If it stopped in a session that a project's config builds, the message says

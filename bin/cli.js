@@ -120643,7 +120643,8 @@ function createMarked(create, name, token2) {
 }
 function markSession(name, token2, state) {
   try {
-    const mark2 = [SESSION_MARK, `${token2}:${state}`];
+    const now = state === "started" ? `${STARTED}${ownTicket()}` : state;
+    const mark2 = [SESSION_MARK, `${token2}:${now}`];
     changeForRestore(["set-option", "-t", sessionTarget(readForRestore, name), ...mark2]);
   } catch (error) {
     unlessStopped(error);
@@ -120655,6 +120656,11 @@ function changeIfThere(args) {
   } catch (error) {
     unlessStopped(error);
   }
+}
+function stateOf(mark2) {
+  if (mark2 === "done") return "restored";
+  if (mark2 === "partial" || mark2 === "kept") return mark2;
+  return mark2.startsWith(STARTED) ? "started" : "unfinished";
 }
 function savedSessions(snapshot2) {
   const token2 = snapshotToken(snapshot2);
@@ -120669,7 +120675,7 @@ function savedSessions(snapshot2) {
     listing.flatMap((line) => {
       const [id2 = "", started2 = "", created = "", mark2 = "", name = ""] = line.split("	");
       if (!saved.has(name)) return [];
-      const state = mark2 === `${token2}:done` ? "restored" : mark2.startsWith(`${token2}:`) ? "unfinished" : (
+      const state = mark2.startsWith(`${token2}:`) ? stateOf(mark2.slice(token2.length + 1)) : (
         // On the server the snapshot was taken of. tmux gives whole seconds: when the
         // server started in that very one, it counts as another, which is reported.
         (Number(started2) + 1) * 1e3 <= taken && Number(created) * 1e3 <= taken ? "original" : "other"
@@ -120741,7 +120747,7 @@ function endConfigSessions(snapshot2) {
     if (!variables.some((name) => fromClient.includes(name))) endUntouched(session);
   }
 }
-async function endUnfinished(snapshot2) {
+async function endUnfinished(snapshot2, { finish, dryRun }) {
   const live = savedSessions(snapshot2);
   const token2 = snapshotToken(snapshot2);
   const units = /* @__PURE__ */ new Map();
@@ -120751,24 +120757,37 @@ async function endUnfinished(snapshot2) {
     const key2 = group === void 0 ? `session ${name}` : `group ${group}`;
     units.set(key2, [...units.get(key2) ?? [], session]);
   }
-  const unfinished = [...units.values()].filter(
-    (unit) => unit.some(({ state }) => state === "unfinished")
-  );
-  for (const { mark: mark2, name } of unfinished.flat()) {
-    const ticket = mark2.slice(token2.length + 1);
-    if (ticket !== ownTicket() && ticketRuns(ticket))
+  const again = ({ state }) => state === "unfinished" || finish && state === "partial";
+  const runs2 = ({ mark: mark2, state }) => {
+    if (state !== "unfinished" && state !== "started") return null;
+    const ticket = mark2.slice(token2.length + 1).replace(STARTED, "");
+    return ticket !== ownTicket() && ticketRuns(ticket) ? Number.parseInt(ticket, 10) : null;
+  };
+  if (!dryRun)
+    for (const session of live.values()) {
+      const pid = runs2(session);
+      if (pid === null) continue;
       throw new IdeError(
-        `Process ${Number.parseInt(ticket, 10)} is still rebuilding ${name}. Run this again when it has finished.`,
+        `Process ${pid} is still rebuilding ${session.name}. Run this again when it has finished.`,
         { code: "RESTORE_RUNNING", exitCode: 1 }
       );
-  }
-  for (const unit of unfinished) {
-    if (unit.some(({ state, id: id2 }) => state === "other" || state === "original" || wasAttached(id2)))
+    }
+  const ended = [];
+  for (const unit of units.values()) {
+    if (!unit.some(again)) continue;
+    if (unit.some((one) => one.state === "other" || one.state === "original" || runs2(one) !== null))
+      continue;
+    const alone = !again(unit[0]);
+    const goes = alone ? unit.filter(again) : unit;
+    if (goes.some(({ id: id2, state }) => state === "started" || state === "kept" || wasAttached(id2)))
       continue;
     let idle = true;
-    for (const { id: id2 } of unit) idle &&= await comesToNothing(id2);
-    if (idle) for (const session of unit) endUntouched(session);
+    if (!alone) for (const { id: id2 } of goes) idle &&= await comesToNothing(id2);
+    if (!idle) continue;
+    if (!dryRun) for (const session of goes) endUntouched(session);
+    ended.push(...goes.map(({ name }) => name));
   }
+  return ended;
 }
 function otherSession(name, snapshot2) {
   const listing = lines(["list-sessions", "-F", "#{session_id}	#{start_time}	#{session_name}"]);
@@ -120802,7 +120821,7 @@ function incompleteAdvice(incomplete, { client, socketPath }) {
   );
   return `What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first (${ends.join(" && ")}).`;
 }
-var SESSION_MARK, STARTED_BY, snapshotToken, own, ownTicket, NEVER_ATTACHED, lines, SHELL2, pause2, IDLE_LOOKS, wasAttached, quoted2, retryCommand, target, literal, otherProblem;
+var SESSION_MARK, STARTED_BY, snapshotToken, STARTED, own, ownTicket, NEVER_ATTACHED, lines, SHELL2, pause2, IDLE_LOOKS, wasAttached, quoted2, retryCommand, target, literal, otherProblem;
 var init_restore_marks = __esm({
   "packages/daemon/src/restore-marks.ts"() {
     "use strict";
@@ -120814,6 +120833,7 @@ var init_restore_marks = __esm({
     SESSION_MARK = "@tmux_ide_restore";
     STARTED_BY = "TMUX_IDE_RESTORE_START";
     snapshotToken = (snapshot2) => createHash42("sha256").update(JSON.stringify(snapshot2)).digest("hex").slice(0, 16);
+    STARTED = "started-";
     own = "";
     ownTicket = () => own ||= processTicket(process.pid);
     NEVER_ATTACHED = "#{&&:#{==:#{session_attached},0},#{?session_last_attached,0,1}}";
@@ -121072,14 +121092,13 @@ function reason2(error) {
   return String(cause?.stderr || message2 || error).trim().split("\n")[0];
 }
 function rebuildSession(session, opts) {
-  const rebuilt = { resumed: [], problems: [] };
+  const rebuilt = { resumed: [], problems: [], starts: [] };
   const windows = session.windows;
   if (windows.length === 0) {
     const create = ["new-session", "-d", "-s", session.name, "-c", session.cwd];
     changeForRestore(createMarked(create, session.name, opts.token));
     return rebuilt;
   }
-  const starts = [];
   let activeId = null;
   windows.forEach((window2, w) => {
     const windowCwd = window2.panes[0]?.cwd || session.cwd;
@@ -121107,7 +121126,7 @@ function rebuildSession(session, opts) {
       return;
     }
     if (window2.active) activeId = windowId;
-    starts.push(...rebuildWindow(session, window2, windowId, windowCwd, opts, rebuilt));
+    rebuilt.starts.push(...rebuildWindow(session, window2, windowId, windowCwd, opts, rebuilt));
   });
   if (activeId) {
     try {
@@ -121117,11 +121136,10 @@ function rebuildSession(session, opts) {
       rebuilt.problems.push(`session ${session.name} shows another window (${reason2(error)})`);
     }
   }
-  for (const start2 of starts) start2();
   return rebuilt;
 }
 function joinGroup(session, leader, token2) {
-  const rebuilt = { resumed: [], problems: [] };
+  const rebuilt = { resumed: [], problems: [], starts: [] };
   const create = [
     "new-session",
     "-d",
@@ -121189,8 +121207,9 @@ function rebuildWindow(session, window2, windowId, windowCwd, { runCommands, res
     const command4 = resumeCmd ?? (runCommands ? pane.command : null);
     if (!command4) return [];
     const cwd = pane.cwd || windowCwd;
-    return () => attempt(`did not start ${command4} in pane ${pane.index}`, () => {
+    return (typing) => attempt(`did not start ${command4} in pane ${pane.index}`, () => {
       if (!canEnter(cwd)) throw new Error(`its folder ${cwd} can't be opened`);
+      typing();
       changeForRestore(["send-keys", "-t", paneId, "-l", "--", command4]);
       changeForRestore(["send-keys", "-t", paneId, "Enter"]);
       if (resumeCmd) resumed.push(pane.title || paneId);
@@ -121248,7 +121267,7 @@ async function restore2(options = {}) {
       error.message = begun ? [
         "Some sessions may already be back.",
         error.message,
-        "When tmux answers again, run the same command again. It finishes what is half built, and makes no session twice."
+        "When tmux answers again, run the same command again. It finishes the sessions that restore left half built, makes none twice, and types no command twice."
       ].join("\n") : [
         "Your sessions may all still be there. Nothing was changed.",
         error.message,
@@ -121343,10 +121362,11 @@ async function restoreFleet({
     );
   }
   const resume = resumeAgents || resumeFromConfig && readRestorePrefs().resumeAgents;
-  if (!dryRun) await endUnfinished(snapshot2);
+  const ended = await endUnfinished(snapshot2, { finish, dryRun });
   const plan = buildRestorePlan(
     snapshot2,
-    liveSessions(),
+    // With `dryRun` they are still there. Else a name can be taken again by now.
+    dryRun ? liveSessions().filter((name) => !ended.includes(name)) : liveSessions(),
     snapshotOnly ? /* @__PURE__ */ new Map() : ideBackedProjects()
   );
   const outcome = {
@@ -121383,9 +121403,16 @@ async function restoreFleet({
       isOther(action.session);
       continue;
     }
-    if (state === "unfinished") {
+    if (state === "unfinished" || finish && (state === "partial" || state === "kept")) {
       outcome.failed.push(action.session);
       outcome.problems.push(`session ${action.session} is only partly rebuilt`);
+    }
+    if (state === "started") {
+      outcome.failed.push(action.session);
+      outcome.problems.push(
+        `session ${action.session} is back, but an earlier restore stopped while it typed the commands: see in its panes which ones ran`
+      );
+      markSession(action.session, token2, "done");
     }
     lead(snapshot2.sessions.find((s) => s.name === action.session));
   }
@@ -121404,9 +121431,16 @@ async function restoreFleet({
       outcome.problems.push(`session ${session.name} is missing (${reason2(error)})`);
       return;
     }
-    recordResumed(session.name, rebuilt.resumed);
     if (session.adopted) safeAdopt(session);
-    markSession(session.name, token2, rebuilt.problems.length ? "partial" : "done");
+    let typed = false;
+    for (const start2 of rebuilt.starts)
+      start2(() => {
+        if (!typed) markSession(session.name, token2, "started");
+        typed = true;
+      });
+    recordResumed(session.name, rebuilt.resumed);
+    const incomplete = typed ? "kept" : "partial";
+    markSession(session.name, token2, rebuilt.problems.length ? incomplete : "done");
     outcome.problems.push(...rebuilt.problems);
     (rebuilt.problems.length ? outcome.failed : outcome.restored).push(session.name);
   };
@@ -121452,7 +121486,7 @@ async function launchProject2({ dir, session }, json3) {
   } catch (error) {
     const known = afterChange(error);
     if (restoreStopped(known))
-      known.message += `
+      known.message = `${known.message.split("\n")[0]}
 The next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted2(session)}`;
     unlessStopped(known);
     return false;

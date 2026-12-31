@@ -4,7 +4,15 @@
  * command, run again, must then finish the work and make no session twice.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -189,6 +197,110 @@ it("stops when a project's session gets no answer, and says how to build that on
   expect([again.status, again.output]).toEqual([0, expect.any(String)]);
   expect(panes()).toBe(3);
   expect(pid()).toBe(pids[0]);
+}, 120_000);
+
+interface Saved {
+  name: string;
+  group?: string;
+  adopted: boolean;
+  windows: { layout: string; panes: { command: string | null }[] }[];
+}
+/** Changes the saved session "gone". */
+function change(work: (gone: Saved, sessions: Saved[]) => void) {
+  const file = join(root, "snapshot.json");
+  const snapshot = JSON.parse(readFileSync(file, "utf8"));
+  work(snapshot.sessions[1], snapshot.sessions);
+  writeFileSync(file, JSON.stringify(snapshot));
+}
+/** Every pane of "gone" gets a command that writes its number here. */
+const ran = () => {
+  const file = join(root, "ran");
+  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").sort() : [];
+};
+function withCommands(gone: Saved) {
+  gone.windows
+    .flatMap(({ panes }) => panes)
+    .forEach((pane, at) => (pane.command = `echo ${at} >> '${join(root, "ran")}'`));
+}
+const RAN = ["0", "1", "2"];
+
+// Whether tmux still does that step, and whether all commands ran in the end.
+for (const [where, words, arrives, all] of [
+  ["at the status bar", "@tmux_ide_adopted", true, true],
+  ["before the first command", ":started-", true, false],
+  ["at a command", "send-keys", true, false],
+  ["after the last command", ":done", false, true],
+] as const)
+  it(`runs no command twice when it stopped ${where}`, async () => {
+    change((gone) => {
+      withCommands(gone);
+      gone.adopted = true;
+    });
+    const args = ["--run-commands"];
+    const client = stopsBefore(words, arrives);
+    const first = restore(client, args);
+    process.kill(pids[0]!, "SIGCONT");
+    // What was typed has ended by now, so the panes look unused.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+
+    const again = restore(client, args);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(new Set(ran()).size, String(ran())).toBe(ran().length);
+    const rebuilt = where === "at the status bar";
+    expect(again.status, again.output).toBe(rebuilt ? 0 : 1);
+    if (!rebuilt) expect(again.output).toContain("see in its panes which ones ran");
+    if (all) await vi.waitFor(() => expect(ran()).toEqual(RAN), { timeout: 20_000 });
+    expect(shape()).toEqual(expect.arrayContaining(REBUILT));
+
+    const third = restore(client, args);
+    expect(third.status, third.output).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(new Set(ran()).size).toBe(ran().length);
+    expect(first.output).toContain("types no command twice");
+  }, 120_000);
+
+it("leaves a session alone that came back with a problem, and what was made in it", () => {
+  change((gone) => (gone.windows[0].layout = "0000,1x1,0,0,9"));
+  const first = restore(REAL, []);
+  expect(first.status, first.output).toBe(1);
+  expect(first.output).toContain("lost its layout");
+  tmux("new-window", "-d", "-t", "=gone:", "-n", "mine");
+  const before = tmux("list-panes", "-a", "-F", "#{pane_id} #{window_name}");
+  const again = restore(REAL, []);
+  expect(again.status, again.output).toBe(0);
+  expect(tmux("list-panes", "-a", "-F", "#{pane_id} #{window_name}")).toBe(before);
+}, 90_000);
+
+it("says in a dry run what it would build again, and leaves it there", async () => {
+  const client = stopsBefore("new-window", false);
+  expectStopped(restore(client, []), "new-window");
+  process.kill(pids[0]!, "SIGCONT");
+  const before = tmux("list-panes", "-a", "-F", "#{pane_id}");
+  const dry = restore(client, ["--dry-run", "--json"]);
+  expect(JSON.parse(dry.output)).toMatchObject({ restored: ["gone"], skipped: ["work"] });
+  expect(tmux("list-panes", "-a", "-F", "#{pane_id}")).toBe(before);
+}, 90_000);
+
+it("builds only the second session of a group again, not the first with its commands", async () => {
+  change((gone, sessions) => {
+    withCommands(gone);
+    gone.group = "g";
+    sessions.push({ ...gone, name: "view" });
+  });
+  const args = ["--socket-path", socket, "--run-commands"];
+  // The look at the windows of the new session: it has only its first mark.
+  const client = stopsBefore("list-windows -t =view:", false);
+  expectStopped(restore(client, args), "list-windows");
+  process.kill(pids[0]!, "SIGCONT");
+  await vi.waitFor(() => expect(ran()).toEqual(RAN), { timeout: 20_000 });
+  const ids = () => tmux("list-sessions", "-F", "#{session_name} #{session_id}").split("\n");
+  const first = ids().find((line) => line.startsWith("gone "));
+  const again = restore(client, args);
+  expect(again.status, again.output).toBe(0);
+  expect(ids()).toContain(first);
+  expect(shape().filter((line) => line.startsWith("view "))).toHaveLength(3);
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  expect(ran()).toEqual(RAN);
 }, 120_000);
 
 it("makes no session twice when it runs again before tmux did the last step", () => {
