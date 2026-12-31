@@ -39,6 +39,7 @@ import {
   type BuiltTmuxServerOwner,
   type NativeTmuxServerOwner,
 } from "./tmux-server-owner.ts";
+import { unixSocketPlace } from "./unix-socket-authority.ts";
 import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
 import {
   attachPaneStreamWebSocket,
@@ -124,6 +125,16 @@ export async function createEmbeddedTmuxServerOwners(options: {
     (entry) =>
       JSON.stringify(entry.selector) === JSON.stringify(options.defaultAuthority.socketSelector),
   );
+  if (!established) {
+    // The same socket by another path. This doesn't ask tmux, so the id stays
+    // when tmux is slow (#1269). The daemon goes on with its own path: a link
+    // can lead to another server later.
+    const place = unixSocketPlace(tmuxSelectorSocketPath(options.defaultAuthority.socketSelector));
+    const saved = persisted.find(
+      ({ selector }) => unixSocketPlace(tmuxSelectorSocketPath(selector)) === place,
+    );
+    if (saved) established = { ...saved, selector: options.defaultAuthority.socketSelector };
+  }
   if (!established && defaultObservation) {
     // At once, so that several servers that don't answer cost one time limit.
     const observations = await Promise.all(persisted.map(({ selector }) => probe(selector)));
