@@ -1,8 +1,4 @@
-import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
-import {
-  captureUnixSocketIdentity,
-  revalidateUnixSocketIdentity,
-} from "./unix-socket-authority.ts";
+import { createTmuxSocketFence } from "./tmux-socket-fence.ts";
 import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
 
 /**
@@ -14,11 +10,7 @@ import type { WorkspacePaneTmuxAuthority } from "./workspace-pane-creation.ts";
  * at most. The answer is "" when none answers.
  */
 export function createTmuxSocketPath(authority: WorkspacePaneTmuxAuthority): () => string {
-  if (authority.socketSelector.kind === "path") {
-    const socket = captureUnixSocketIdentity(authority.socketSelector.path);
-    return () => revalidateUnixSocketIdentity(socket);
-  }
-  const fence = createNamedSocketFence(authority, authority.executablePath, {
+  const fence = createTmuxSocketFence(authority, authority.executablePath, {
     TERM: "xterm-256color",
   });
   return () => {

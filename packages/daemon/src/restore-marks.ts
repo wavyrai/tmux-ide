@@ -7,21 +7,26 @@
  * So a restore marks each session it makes, in the same tmux command that makes
  * it, and marks it again when it is complete. It ends a session only when that
  * session is its own unfinished work, or came from the config of the server it
- * started itself, and nobody has used it since.
+ * started itself, and nobody has used it since. It never ends one in which it
+ * typed a command: that would run a second time.
  *
- * Every call goes through `runTmux`: the caller chooses the server.
+ * Every call goes to the server that the restore works on.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import { runTmux, tmuxTextArgument } from "@tmux-ide/tmux-bridge";
+import { tmuxTextArgument } from "@tmux-ide/tmux-bridge";
 import { sessionTarget } from "./lib/chrome-front-door.ts";
 import { IdeError } from "./lib/errors.ts";
-import { readForRestore } from "./restore-tmux-read.ts";
+import { changeForRestore, readForRestore, unlessStopped } from "./restore-tmux-read.ts";
 import { processTicket, ticketRuns } from "./tmux-upgrade/lock.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
-/** On a session: `<snapshot>:done`, `:partial`, or the ticket of the process that builds it. */
+/**
+ * On a session, after `<snapshot>:`, first the ticket of the process that builds
+ * it. Once that types commands, `started-` and the ticket. At the end `done`, or
+ * with a problem `partial`; `kept` when commands were typed in it as well.
+ */
 export const SESSION_MARK = "@tmux_ide_restore";
 /** In the environment of the client that starts the server; tmux copies it to the server. */
 export const STARTED_BY = "TMUX_IDE_RESTORE_START";
@@ -29,6 +34,8 @@ export const STARTED_BY = "TMUX_IDE_RESTORE_START";
 /** One word for this snapshot: the same file gives the same one. */
 export const snapshotToken = (snapshot: FleetSnapshot) =>
   createHash("sha256").update(JSON.stringify(snapshot)).digest("hex").slice(0, 16);
+
+const STARTED = "started-";
 
 let own = "";
 const ownTicket = () => (own ||= processTicket(process.pid));
@@ -43,11 +50,17 @@ export function createMarked(create: string[], name: string, token: string): str
   return [...create, ";", "set-option", "-t", `=${name}:`, SESSION_MARK, `${token}:${ownTicket()}`];
 }
 
-/** Marks a session once nothing more is done to it. */
-export function markSession(name: string, token: string, state: "partial" | "done"): void {
+/** What a session keeps once nothing more is done to it. */
+export type FinalMark = "partial" | "kept" | "done";
+
+/** Marks a session before the first command in it, and once nothing more is done to it. */
+export function markSession(name: string, token: string, state: "started" | FinalMark): void {
   try {
-    runTmux(["set-option", "-t", sessionTarget(runTmux, name), SESSION_MARK, `${token}:${state}`]);
-  } catch {
+    const now = state === "started" ? `${STARTED}${ownTicket()}` : state;
+    const mark = [SESSION_MARK, `${token}:${now}`];
+    changeForRestore(["set-option", "-t", sessionTarget(readForRestore, name), ...mark]);
+  } catch (error) {
+    unlessStopped(error);
     // It ended already; a comparison with the snapshot shows that.
   }
 }
@@ -56,8 +69,14 @@ export function markSession(name: string, token: string, state: "partial" | "don
 export type SavedSession =
   /** This snapshot's, complete. */
   | "restored"
-  /** This snapshot's, left half built. */
+  /** This snapshot's, left half built. No command was typed in it. */
   | "unfinished"
+  /** This snapshot's, with all its windows; restore stopped while it typed the commands. */
+  | "started"
+  /** This snapshot's, finished with a problem. */
+  | "partial"
+  /** The same, and commands were typed in it. */
+  | "kept"
   /** The one the snapshot was taken of: its server never ended. */
   | "original"
   /** Made by something else after the snapshot: the config, a plugin, a person. */
@@ -73,7 +92,22 @@ interface Live {
 /** Nobody attached to it, now or before. */
 const NEVER_ATTACHED = "#{&&:#{==:#{session_attached},0},#{?session_last_attached,0,1}}";
 
+/** For a change whose failure means that its session or server ended meanwhile. */
+function changeIfThere(args: string[]): void {
+  try {
+    changeForRestore(args);
+  } catch (error) {
+    unlessStopped(error);
+  }
+}
+
 const lines = (args: string[]): string[] => readForRestore(args).split("\n").filter(Boolean);
+
+function stateOf(mark: string): SavedSession {
+  if (mark === "done") return "restored";
+  if (mark === "partial" || mark === "kept") return mark;
+  return mark.startsWith(STARTED) ? "started" : "unfinished";
+}
 
 /** The live sessions that have a name of the snapshot. */
 export function savedSessions(snapshot: FleetSnapshot): Map<string, Live> {
@@ -89,16 +123,13 @@ export function savedSessions(snapshot: FleetSnapshot): Map<string, Live> {
     listing.flatMap((line) => {
       const [id = "", started = "", created = "", mark = "", name = ""] = line.split("\t");
       if (!saved.has(name)) return [];
-      const state: SavedSession =
-        mark === `${token}:done`
-          ? "restored"
-          : mark.startsWith(`${token}:`)
-            ? "unfinished"
-            : // On the server the snapshot was taken of. tmux gives whole seconds: when the
-              // server started in that very one, it counts as another, which is reported.
-              (Number(started) + 1) * 1000 <= taken && Number(created) * 1000 <= taken
-              ? "original"
-              : "other";
+      const state: SavedSession = mark.startsWith(`${token}:`)
+        ? stateOf(mark.slice(token.length + 1))
+        : // On the server the snapshot was taken of. tmux gives whole seconds: when the
+          // server started in that very one, it counts as another, which is reported.
+          (Number(started) + 1) * 1000 <= taken && Number(created) * 1000 <= taken
+          ? "original"
+          : "other";
       return [[name, { id, name, mark, state }] as const];
     }),
   );
@@ -107,7 +138,7 @@ export function savedSessions(snapshot: FleetSnapshot): Map<string, Live> {
 /** After a start with `nonce` in its environment: whether that start made this server. */
 export function startedHere(nonce: string): boolean {
   if (lines(["show-environment", "-g", STARTED_BY])[0] !== `${STARTED_BY}=${nonce}`) return false;
-  lines(["set-environment", "-gu", STARTED_BY]);
+  changeIfThere(["set-environment", "-gu", STARTED_BY]);
   return true;
 }
 
@@ -185,7 +216,7 @@ async function comesToNothing(id: string): Promise<boolean> {
 /** Ends a session if it still has this mark and nobody attached to it; tmux checks both. */
 function endUntouched({ id, mark }: Live): void {
   const same = `#{&&:#{==:#{${SESSION_MARK}},${mark}},${NEVER_ATTACHED}}`;
-  lines(["if-shell", "-F", "-t", `${id}:`, same, `kill-session -t '${id}'`]);
+  changeIfThere(["if-shell", "-F", "-t", `${id}:`, same, `kill-session -t '${id}'`]);
 }
 
 const wasAttached = (id: string) =>
@@ -213,10 +244,18 @@ export function endConfigSessions(snapshot: FleetSnapshot): void {
 }
 
 /**
- * Ends what a killed restore of this snapshot left half built, so that it can be
- * built again. A group counts as one: its sessions show the same windows.
+ * Ends what a killed or stopped restore of this snapshot left half built, so that
+ * it can be built again. Gives the names; with `dryRun` it only finds them. With
+ * `finish` also the sessions that are complete but for a problem.
+ *
+ * The sessions of a group show the same windows, whichever of them got those
+ * first. So when one of them is complete, only the others go and the windows stay,
+ * with the commands that were typed there; else the group goes as one.
  */
-export async function endUnfinished(snapshot: FleetSnapshot): Promise<void> {
+export async function endUnfinished(
+  snapshot: FleetSnapshot,
+  { finish, dryRun }: { finish: boolean; dryRun: boolean },
+): Promise<string[]> {
   const live = savedSessions(snapshot);
   const token = snapshotToken(snapshot);
   const units = new Map<string, Live[]>();
@@ -226,28 +265,41 @@ export async function endUnfinished(snapshot: FleetSnapshot): Promise<void> {
     const key = group === undefined ? `session ${name}` : `group ${group}`;
     units.set(key, [...(units.get(key) ?? []), session]);
   }
-  const unfinished = [...units.values()].filter((unit) =>
-    unit.some(({ state }) => state === "unfinished"),
-  );
-  for (const { mark, name } of unfinished.flat()) {
-    const ticket = mark.slice(token.length + 1);
-    if (ticket !== ownTicket() && ticketRuns(ticket))
+  const again = ({ state }: Live) => state === "unfinished" || (finish && state === "partial");
+  const runs = ({ mark, state }: Live) => {
+    if (state !== "unfinished" && state !== "started") return null;
+    const ticket = mark.slice(token.length + 1).replace(STARTED, "");
+    return ticket !== ownTicket() && ticketRuns(ticket) ? Number.parseInt(ticket, 10) : null;
+  };
+  if (!dryRun)
+    for (const session of live.values()) {
+      const pid = runs(session);
+      if (pid === null) continue;
       throw new IdeError(
-        `Process ${Number.parseInt(ticket, 10)} is still rebuilding ${name}. Run this again when it has finished.`,
+        `Process ${pid} is still rebuilding ${session.name}. Run this again when it has finished.`,
         { code: "RESTORE_RUNNING", exitCode: 1 },
       );
-  }
-  for (const unit of unfinished) {
-    // Its own work only: sessions of this restore that nobody opened and that run nothing.
-    if (unit.some(({ state, id }) => state === "other" || state === "original" || wasAttached(id)))
+    }
+  const ended: string[] = [];
+  for (const unit of units.values()) {
+    if (!unit.some(again)) continue;
+    // Its own work only: sessions of this restore that nobody opened.
+    if (unit.some((one) => one.state === "other" || one.state === "original" || runs(one) !== null))
       continue;
+    const goes = unit.filter(again);
+    const alone = goes.length < unit.length;
+    if (goes.some(({ id }) => wasAttached(id))) continue;
+    // Windows that go with them: only when nothing runs in there.
     let idle = true;
-    for (const { id } of unit) idle &&= await comesToNothing(id);
-    if (idle) for (const session of unit) endUntouched(session);
+    if (!alone) for (const { id } of goes) idle &&= await comesToNothing(id);
+    if (!idle) continue;
+    if (!dryRun) for (const session of goes) endUntouched(session);
+    ended.push(...goes.map(({ name }) => name));
   }
+  return ended;
 }
 
-const quoted = (text: string) =>
+export const quoted = (text: string) =>
   /^[\w@%+:,./-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 
 /** The line that rebuilds the sessions by hand, from this snapshot and on this server. */

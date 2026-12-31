@@ -42,6 +42,24 @@ function validSocketPath(path: string): boolean {
   );
 }
 
+/**
+ * Where this socket really is, with links followed, also while its file isn't
+ * there. Null when that can't be told: its folder is missing, or it is a link
+ * to nothing.
+ */
+export function unixSocketPlace(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch {
+    try {
+      if (lstatSync(path, { throwIfNoEntry: false })) return null;
+      return join(realpathSync(dirname(path)), basename(path));
+    } catch {
+      return null;
+    }
+  }
+}
+
 export function captureUnixSocketIdentity(path: string): UnixSocketIdentity {
   if (!validSocketPath(path)) throw new TypeError("Unix socket path is invalid");
   const sourceParent = lstatSync(dirname(path));

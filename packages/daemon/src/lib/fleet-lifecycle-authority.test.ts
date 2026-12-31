@@ -246,6 +246,24 @@ describe("FleetLifecycleAuthority", () => {
       expect(calls.filter(([command]) => command === "new-session")).toHaveLength(1);
     });
 
+    it("finds its session behind one that only shows the global value (#1256)", async () => {
+      const cwd = root();
+      const first = await rig().authority.createSession(OPERATION, GENERATION, { ...input, cwd });
+      const mark = `${OPERATION}/${first.workspaceName}`;
+      const listing = `900\t$7\t1234567890\t${mark}\tother\n900\t$42\t1234567890\t${mark}\tmy build\n`;
+      const { authority, calls } = rig((args) => {
+        if (args[1] === "list-sessions") return listing;
+        if (args[1] !== "show-environment") return null;
+        return args[3] === "$42:" ? ownRequest(listing, args[3]) : "TERM=screen\n";
+      });
+      const again = await authority.createSession(OPERATION, GENERATION, { ...input, cwd });
+      expect(again).toMatchObject({
+        outcome: "replayed",
+        fleetSessionId: fleetSessionIdForName("my build"),
+      });
+      expect(calls.some(([command]) => command === "new-session")).toBe(false);
+    });
+
     it("remembers what it gave, and says the live id only when asked", async () => {
       const cwd = root();
       const asked = { displayName: input.displayName, cwd };

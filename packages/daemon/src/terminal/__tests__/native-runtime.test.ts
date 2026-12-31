@@ -841,10 +841,11 @@ describe("async terminal inventory reads", () => {
       registry,
       tmuxAuthority: {
         ...authority(root),
-        namedSocketFence: {
+        socketFence: {
           resolve,
           resolveAsync,
-          isPinned: () => true,
+          answered: () => undefined,
+          answeredAsync: async () => undefined,
           observe: () => undefined,
         },
       },

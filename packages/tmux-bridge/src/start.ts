@@ -26,6 +26,12 @@ import { inTurn, value, withoutWaiting, type Steps } from "./steps.ts";
  * Every call has `-N`, so that tmux never starts a server for it. Without that,
  * `attach-session` and `list-keys` do as well, also in the place of a server
  * that is only too busy to answer. tmux has `-N` since 3.2.
+ *
+ * Every call whose output we read has `-u`: tmux then prints UTF-8 to this one
+ * client. Without it, and in a locale such as `LC_ALL=C`, it prints a tab and
+ * each letter such as "ö" as "_" (#1271). It changes no locale, and nothing for
+ * the server or the programs in it. A client that draws doesn't get it: whether
+ * the terminal shows UTF-8 is for the locale to say.
  */
 export interface TmuxServer {
   readonly executable: string;
@@ -76,8 +82,8 @@ function tooOldMessage(server: TmuxServer): string {
 const commandName = (args: readonly string[]): string =>
   `tmux ${args.find((arg) => !arg.startsWith("-")) ?? ""}`.trim();
 
-function commandLine(server: TmuxServer, args: readonly string[], mayStartServer = false) {
-  const line = [...server.select, ...(mayStartServer ? [] : ["-N"]), ...tmuxArguments(args)];
+function commandLine(server: TmuxServer, args: readonly string[], own: readonly string[]) {
+  const line = [...server.select, ...own, ...tmuxArguments(args)];
   logTmuxCommand(line);
   return line;
 }
@@ -108,6 +114,8 @@ function startError(
   return new TmuxError(`${name} failed: ${said}`, classifyTmuxError(error).code, { cause: error });
 }
 
+const readable = (mayStartServer: boolean) => (mayStartServer ? ["-u"] : ["-N", "-u"]);
+
 const callOptions = (server: TmuxServer, limitMs: number) => ({
   env: server.environment,
   encoding: "utf8" as const,
@@ -123,7 +131,7 @@ function run(
   limitMs: number,
   mayStartServer = false,
 ): string {
-  const line = commandLine(server, args, mayStartServer);
+  const line = commandLine(server, args, readable(mayStartServer));
   try {
     return execFileSync(server.executable, line, {
       ...callOptions(server, limitMs),
@@ -179,7 +187,7 @@ export function changeTmuxAsync(
     limitMs = mayStartServer ? START_LIMIT_MS : CHANGE_LIMIT_MS,
   }: Limit & { readonly mayStartServer?: boolean } = {},
 ): Promise<string> {
-  const line = commandLine(server, args, mayStartServer);
+  const line = commandLine(server, args, readable(mayStartServer));
   return new Promise((resolve, reject) => {
     execFile(server.executable, line, callOptions(server, limitMs), (error, stdout, stderr) => {
       // Bun leaves what tmux printed out of the error.
@@ -213,7 +221,7 @@ export function openTmux(
     probe = systemRefusalProbe,
   }: Limit & { readonly terminal?: boolean; readonly probe?: RefusalProbe } = {},
 ): void {
-  const line = commandLine(server, args);
+  const line = commandLine(server, args, ["-N"]);
   const options: ExecFileSyncOptions = {
     env: server.environment,
     // tmux draws on the first two only. What it says on the third goes into the error.

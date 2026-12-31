@@ -401,7 +401,12 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
       readFileSync(calls, "utf8")
         .split("\n")
         .filter((line) => line.startsWith("-L default -N "))
-        .map((line) => line.split(" ")[3]);
+        .map((line) =>
+          line
+            .split(" ")
+            .slice(3)
+            .find((word) => word !== "-u"),
+        );
   }
 
   it("makes no other call than before when the server answers", async () => {

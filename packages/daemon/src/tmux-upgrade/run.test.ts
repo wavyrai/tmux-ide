@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
+import { IdeError } from "../lib/errors.ts";
 import type { ServerFeatures } from "../lib/tmux-server-features.ts";
 import { retryCommand } from "../restore-marks.ts";
 import type { EndingPane } from "./plan.ts";
 import {
+  NO_ANSWER,
   finishUpgrade,
   upgradeServer,
   type RestoreCounts,
@@ -485,9 +487,10 @@ describe("upgradeServer", () => {
   });
 });
 
+const RETRY =
+  "tmux-ide restore --from /home/u/.tmux-ide/upgrades/t/snapshot.json --socket-path /tmp/tmux-1000/default --resume-agents";
+
 describe("before and after the kill", () => {
-  const RETRY =
-    "tmux-ide restore --from /home/u/.tmux-ide/upgrades/t/snapshot.json --socket-path /tmp/tmux-1000/default --resume-agents";
   it("prints the snapshot and the restore line before anything ends, with --yes and --json", async () => {
     for (const options of [YES, { ...YES, json: true }]) {
       const f = fake();
@@ -686,6 +689,113 @@ describe("finishUpgrade", () => {
     });
     expect(result.status).toBe("failed");
     expect(killed(f.calls)).toBe(false);
+  });
+});
+
+describe("a tmux that gives no answer (#1271)", () => {
+  const silent = () => {
+    throw new IdeError("tmux x did not answer within 10 s.", { code: NO_ANSWER, exitCode: 1 });
+  };
+  const restored = (calls: string[]) => calls.some((call) => call.startsWith("restore"));
+  const SAFE = `changes nothing while tmux doesn't answer: ${RETRY}`;
+
+  it("stops nothing when it can't read the server before the question", async () => {
+    for (const read of ["identify", "listPanes", "collect", "endingPanes", "shellWork"] as const) {
+      const f = fake();
+      f.io[read] = silent;
+      await expect(upgradeServer(f.io, YES), read).rejects.toMatchObject({
+        code: NO_ANSWER,
+        message: "tmux x did not answer within 10 s. Nothing was stopped.",
+      });
+      expect(killed(f.calls)).toBe(false);
+    }
+  });
+
+  it("stops nothing when it can't read the server right before the end", async () => {
+    const f = fake();
+    const { startWorker } = f.io;
+    f.io.startWorker = (work) => {
+      f.io.identify = silent;
+      return startWorker(work);
+    };
+    expect(await upgradeServer(f.io, YES)).toMatchObject({
+      status: "failed",
+      message: "tmux x did not answer within 10 s. Nothing was stopped.",
+    });
+    expect(killed(f.calls)).toBe(false);
+  });
+
+  it.each(["kill", "serverGone"] as const)(
+    "says that nobody knows whether the server ended, and restores nothing: %s",
+    async (step) => {
+      const f = fake();
+      f.set({ ended: false });
+      f.io[step] = silent;
+      const result = await upgradeServer(f.io, YES);
+      expect(result.status).toBe("failed");
+      expect(result.message).toMatch(
+        /Nobody knows whether the old server ended\. It can still end/u,
+      );
+      expect(result.message).not.toMatch(/still running/u);
+      expect(result.message.endsWith(SAFE)).toBe(true);
+      expect(restored(f.calls)).toBe(false);
+    },
+  );
+
+  it("goes on when the server's process ended after all", async () => {
+    const f = fake();
+    f.io.kill = silent;
+    expect((await upgradeServer(f.io, YES)).status).toBe("upgraded");
+    expect(f.ended).toEqual([true]);
+  });
+
+  it("restores nothing when the server ended and something silent has its socket", async () => {
+    const f = fake();
+    f.io.serverGone = silent;
+    const result = await upgradeServer(f.io, YES);
+    expect(result.message).toMatch(
+      /The old server ended, but nobody knows what runs on its socket/u,
+    );
+    expect(result.message.endsWith(SAFE)).toBe(true);
+    expect(restored(f.calls)).toBe(false);
+  });
+
+  it("restores when the server ended between two looks", async () => {
+    const f = fake();
+    f.set({ gone: false, identities: [DEFAULT_FACTS, DEFAULT_FACTS, null] });
+    expect((await upgradeServer(f.io, YES)).status).toBe("upgraded");
+    expect(f.ended).toEqual([true]);
+  });
+
+  it("doesn't try again when restore stopped at a step without an answer", async () => {
+    const f = fake();
+    let tries = 0;
+    f.io.restore = async () => {
+      tries += 1;
+      return silent();
+    };
+    const result = await upgradeServer(f.io, YES);
+    expect(tries).toBe(1);
+    expect(result.message).toMatch(/Nobody knows which of your sessions are back/u);
+    expect(result.message.endsWith(SAFE)).toBe(true);
+  });
+
+  it("doesn't say that no session came back when it can't read the new server", async () => {
+    const f = fake();
+    const { restore } = f.io;
+    let tries = 0;
+    f.io.restore = async (input) => {
+      tries += 1;
+      f.io.listPanes = silent;
+      return restore(input);
+    };
+    const result = await upgradeServer(f.io, YES);
+    expect(result.status).toBe("failed");
+    expect(result.message).toMatch(/Nobody knows which of your sessions are back/u);
+    expect(result.message).not.toMatch(/No session came back|did not come back/u);
+    // Everything can be back, and another try could start a second server.
+    expect(tries).toBe(1);
+    expect(result.message.endsWith(SAFE)).toBe(true);
   });
 });
 
