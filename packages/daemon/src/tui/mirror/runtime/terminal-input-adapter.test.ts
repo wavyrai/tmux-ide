@@ -6,7 +6,13 @@ import { terminalInputForOpenTuiKey, terminalInputsForPaste } from "./terminal-i
 
 const key = (
   name: string,
-  overrides: Partial<{ ctrl: boolean; meta: boolean; shift: boolean }> = {},
+  overrides: Partial<{
+    ctrl: boolean;
+    meta: boolean;
+    shift: boolean;
+    sequence: string;
+    super: boolean;
+  }> = {},
 ) => ({
   name,
   ctrl: false,
@@ -24,6 +30,102 @@ describe("OpenTUI terminal input adapter", () => {
       data: "C-c",
     });
     expect(terminalInputForOpenTuiKey(key("a"))).toEqual({ kind: "text", data: "a" });
+  });
+
+  it("preserves Shift, Ctrl, and Meta modifiers on Enter and other named keys", () => {
+    expect(terminalInputForOpenTuiKey(key("return", { shift: true }))).toEqual({
+      kind: "key",
+      data: "S-Enter",
+    });
+    expect(terminalInputForOpenTuiKey(key("return", { ctrl: true }))).toEqual({
+      kind: "key",
+      data: "C-Enter",
+    });
+    expect(terminalInputForOpenTuiKey(key("return", { ctrl: true, shift: true }))).toEqual({
+      kind: "key",
+      data: "C-S-Enter",
+    });
+    expect(terminalInputForOpenTuiKey(key("return", { meta: true }))).toEqual({
+      kind: "key",
+      data: "M-Enter",
+    });
+    expect(terminalInputForOpenTuiKey(key("up", { shift: true }))).toEqual({
+      kind: "key",
+      data: "S-Up",
+    });
+    expect(terminalInputForOpenTuiKey(key("up", { ctrl: true, shift: true }))).toEqual({
+      kind: "key",
+      data: "C-S-Up",
+    });
+    expect(terminalInputForOpenTuiKey(key("backspace", { meta: true }))).toEqual({
+      kind: "key",
+      data: "M-BSpace",
+    });
+    expect(terminalInputForOpenTuiKey(key("space", { ctrl: true }))).toEqual({
+      kind: "key",
+      data: "C-Space",
+    });
+    expect(terminalInputForOpenTuiKey(key("f5", { shift: true }))).toEqual({
+      kind: "key",
+      data: "S-F5",
+    });
+  });
+
+  it("encodes Shift+Tab as BTab and forwards linefeed as LF bytes", () => {
+    expect(terminalInputForOpenTuiKey(key("tab", { shift: true }))).toEqual({
+      kind: "key",
+      data: "BTab",
+    });
+    expect(terminalInputForOpenTuiKey(key("tab", { ctrl: true, shift: true }))).toEqual({
+      kind: "key",
+      data: "C-BTab",
+    });
+    expect(terminalInputForOpenTuiKey(key("linefeed"))).toEqual({
+      kind: "bytes",
+      data: "0a",
+    });
+    expect(terminalInputForOpenTuiKey(key("linefeed", { meta: true }))).toEqual({
+      kind: "bytes",
+      data: "1b0a",
+    });
+  });
+
+  it("forwards Meta and Ctrl+Shift character chords, control punctuation, and layout-shifted text", () => {
+    expect(terminalInputForOpenTuiKey(key("b", { meta: true }))).toEqual({
+      kind: "key",
+      data: "M-b",
+    });
+    expect(terminalInputForOpenTuiKey(key("B", { meta: true, shift: true }))).toEqual({
+      kind: "key",
+      data: "M-S-b",
+    });
+    expect(terminalInputForOpenTuiKey(key("c", { ctrl: true, shift: true }))).toEqual({
+      kind: "key",
+      data: "C-S-c",
+    });
+    expect(terminalInputForOpenTuiKey(key(".", { meta: true }))).toEqual({
+      kind: "bytes",
+      data: "1b2e",
+    });
+    expect(terminalInputForOpenTuiKey(key("_", { ctrl: true }))).toEqual({
+      kind: "bytes",
+      data: "1f",
+    });
+    expect(terminalInputForOpenTuiKey(key("]", { ctrl: true }))).toEqual({
+      kind: "bytes",
+      data: "1d",
+    });
+    expect(terminalInputForOpenTuiKey(key("1", { shift: true, sequence: "!" }))).toEqual({
+      kind: "text",
+      data: "!",
+    });
+    expect(terminalInputForOpenTuiKey(key("😀"))).toEqual({
+      kind: "text",
+      data: "😀",
+    });
+    // Unrecognized raw escape sequences and host Super chords are never forwarded as text.
+    expect(terminalInputForOpenTuiKey(key("", { sequence: "\u001b[13;2u" }))).toBeNull();
+    expect(terminalInputForOpenTuiKey(key("c", { super: true }))).toBeNull();
   });
 
   it("leaves mode-off paste bytes unframed", () => {
