@@ -562,6 +562,8 @@ export interface RestoreOutcome {
   failed: string[];
   /** With `finish`: names that another session has. They are in `failed` too. */
   others: OtherSession[];
+  /** Names where an earlier restore stopped while it typed the commands. In `failed` too. */
+  halfTyped: string[];
   /** What is missing or incomplete, one line each. */
   problems: string[];
   resumeAgents: boolean;
@@ -651,7 +653,7 @@ function compareWithSnapshot(outcome: RestoreOutcome): void {
 
 /** What to run for the sessions a restore on a chosen server could not bring back. */
 function repairAdvice(
-  { failed, others, snapshot }: RestoreOutcome,
+  { failed, others, halfTyped, snapshot }: RestoreOutcome,
   { from, socket = "", resumeAgents = false }: RestoreOptions,
 ): string[] {
   const target = {
@@ -664,7 +666,7 @@ function repairAdvice(
     (name) => !others.some((other) => other.name === name) && live.has(name),
   );
   return [
-    ...(incomplete.length ? [incompleteAdvice(incomplete, target)] : []),
+    ...(incomplete.length ? [incompleteAdvice(incomplete, target, halfTyped)] : []),
     ...(others.length ? [othersAdvice(others, target)] : []),
   ];
 }
@@ -738,6 +740,7 @@ export async function restoreFleet({
     resumed: [],
     failed: [],
     others: [],
+    halfTyped: [],
     problems: [],
     resumeAgents: resume,
   };
@@ -792,6 +795,7 @@ export async function restoreFleet({
       outcome.problems.push(
         `session ${action.session} is back, but an earlier restore stopped while it typed the commands: see in its panes which ones ran`,
       );
+      outcome.halfTyped.push(action.session);
       // Said once: what is left is up to the person.
       markSession(action.session, token, "done");
     }
@@ -899,10 +903,19 @@ async function launchProject(
     await withTmuxLimit(TMUX_ANSWER_MS, () => launch(dir, { attach: false }));
     return true;
   } catch (error) {
-    const known = afterChange(error);
+    let known = afterChange(error);
+    let why = restoreStopped(known) ? known.message.split("\n")[0] : "";
+    if (!why)
+      try {
+        // The words of a frozen tmux can be those of one that doesn't run.
+        readForRestore(["list-sessions"]);
+      } catch (unclear) {
+        known = unclear;
+        why = (unclear as Error).message;
+      }
     // Launch doesn't mark what it makes, so a later restore can't tell that it is half built.
     if (restoreStopped(known))
-      known.message = `${known.message.split("\n")[0]}\nThe next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted(session)}`;
+      known.message = `${why}\nThe next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted(session)}`;
     unlessStopped(known);
     return false;
   } finally {

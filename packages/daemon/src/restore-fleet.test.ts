@@ -80,10 +80,12 @@ vi.mock("./tui/chrome/statusline.ts", () => ({
 vi.mock("./tui/chrome/updater.ts", () => ({ startUpdaterIfNeeded: () => {} }));
 const launched: string[] = [];
 let launchLate = false;
+let launchRefused = false;
 vi.mock("./launch.ts", () => ({
   launch: async (dir: string) => {
     launched.push(dir);
     if (launchLate) throw new TmuxError("tmux x did not answer within 10 s", "TMUX_TIMEOUT");
+    if (launchRefused) throw new TmuxError("no server running on /tmp/s", "TMUX_UNAVAILABLE");
   },
 }));
 
@@ -140,6 +142,7 @@ beforeEach(() => {
   lateAt = 0;
   adoptLate = false;
   launchLate = false;
+  launchRefused = false;
   savedListing = "";
   untouched = false;
   liveSessions = "$1 api\n$2 web\n";
@@ -339,6 +342,30 @@ describe("a change that tmux doesn't answer", () => {
       message: expect.stringMatching(/leaves api as it is[^]*tmux-ide stop api$/u),
     });
     expect(changes).toBe(0);
+  });
+
+  it("doesn't build it itself either when a frozen tmux refused its start", async () => {
+    launchRefused = true;
+    // A plain list: only the question after the start.
+    failOn = (args) => args.join(" ") === "list-sessions";
+    await expect(run()).rejects.toMatchObject({
+      code: "TMUX_UNKNOWN",
+      message: expect.stringMatching(
+        /tmux failed: list-sessions[^]*leaves api as it is[^]*tmux-ide stop api$/u,
+      ),
+    });
+    expect(changes).toBe(0);
+    // One that surely runs, or surely doesn't: restore builds the session as before.
+    failOn = null;
+    expect((await run()).restored).toContain("api");
+  });
+
+  it("says that ending a session with half its commands typed runs them again", async () => {
+    savedListing = `$1\t1\t1\t${snapshotToken(fleet())}:started-1-x\tapi\n`;
+    const socket = join(dir, "s.sock");
+    await expect(restore({ from: file, socket })).rejects.toMatchObject({
+      message: expect.stringMatching(/started in api, and .+ runs all of them again\.$/mu),
+    });
   });
 
   it("says what is known, and what to do next", async () => {

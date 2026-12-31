@@ -20672,6 +20672,8 @@ function maybeShowWelcomePopup() {
       ["display-popup", "-E", "-w", "60", "-h", "12", "tmux-ide welcome"],
       { stdio: "ignore", detached: true }
     );
+    child.on("error", () => {
+    });
     child.unref();
   } catch {
   }
@@ -20987,6 +20989,8 @@ function maybeOfferIntegrationPopup() {
       ["display-popup", "-E", "-w", "64", "-h", "12", "tmux-ide integration offer"],
       { stdio: "ignore", detached: true }
     );
+    child.on("error", () => {
+    });
     child.unref();
   } catch {
   }
@@ -120948,11 +120952,12 @@ function othersAdvice(others, { client, socketPath, retry }) {
   const saved = others.map(({ name }) => name).join(", ");
   return `To bring the saved ${saved} back and keep ${kept}, run: ${[...renames, retry].join("; ")}`;
 }
-function incompleteAdvice(incomplete, { client, socketPath }) {
+function incompleteAdvice(incomplete, { client, socketPath }, halfTyped = []) {
   const ends = incomplete.map(
     (name) => `${quoted2(client)} -S ${quoted2(socketPath)} kill-session -t ${target(name)}`
   );
-  return `What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first (${ends.join(" && ")}).`;
+  const again = halfTyped.length ? ` That ends what the commands started in ${halfTyped.join(", ")}, and a restore that types commands runs all of them again.` : "";
+  return `What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first (${ends.join(" && ")}).${again}`;
 }
 var SESSION_MARK, STARTED_BY, snapshotToken, STARTED, JOINED, own, ownTicket, NEVER_ATTACHED, lines, joinedWindows, SHELL2, pause2, IDLE_LOOKS, wasAttached, quoted2, retryCommand, target, literal, otherProblem;
 var init_restore_marks = __esm({
@@ -121449,7 +121454,7 @@ function compareWithSnapshot(outcome) {
     outcome.restored = outcome.restored.filter((name) => name !== session.name);
   }
 }
-function repairAdvice({ failed, others, snapshot: snapshot2 }, { from, socket = "", resumeAgents = false }) {
+function repairAdvice({ failed, others, halfTyped, snapshot: snapshot2 }, { from, socket = "", resumeAgents = false }) {
   const target2 = {
     client: resolveTmuxExecutable(),
     socketPath: socket,
@@ -121460,7 +121465,7 @@ function repairAdvice({ failed, others, snapshot: snapshot2 }, { from, socket = 
     (name) => !others.some((other) => other.name === name) && live.has(name)
   );
   return [
-    ...incomplete.length ? [incompleteAdvice(incomplete, target2)] : [],
+    ...incomplete.length ? [incompleteAdvice(incomplete, target2, halfTyped)] : [],
     ...others.length ? [othersAdvice(others, target2)] : []
   ];
 }
@@ -121516,6 +121521,7 @@ async function restoreFleet({
     resumed: [],
     failed: [],
     others: [],
+    halfTyped: [],
     problems: [],
     resumeAgents: resume
   };
@@ -121565,6 +121571,7 @@ async function restoreFleet({
       outcome.problems.push(
         `session ${action.session} is back, but an earlier restore stopped while it typed the commands: see in its panes which ones ran`
       );
+      outcome.halfTyped.push(action.session);
       markSession(action.session, token2, "done");
     }
     const mark2 = state === "partial" || state === "kept" ? state : "done";
@@ -121648,9 +121655,17 @@ async function launchProject2({ dir, session }, json3) {
     await withTmuxLimit(TMUX_ANSWER_MS, () => launch2(dir, { attach: false }));
     return true;
   } catch (error) {
-    const known = afterChange(error);
+    let known = afterChange(error);
+    let why = restoreStopped(known) ? known.message.split("\n")[0] : "";
+    if (!why)
+      try {
+        readForRestore(["list-sessions"]);
+      } catch (unclear) {
+        known = unclear;
+        why = unclear.message;
+      }
     if (restoreStopped(known))
-      known.message = `${known.message.split("\n")[0]}
+      known.message = `${why}
 The next restore leaves ${session} as it is, because its project's config builds it. If it misses windows or panes, run this first: tmux-ide stop ${quoted2(session)}`;
     unlessStopped(known);
     return false;

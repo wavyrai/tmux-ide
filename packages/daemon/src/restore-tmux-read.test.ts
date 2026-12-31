@@ -19,6 +19,7 @@ import {
   startForRestore,
   TMUX_ANSWER_MS,
 } from "./restore-tmux-read.ts";
+import { createUpgradeIo } from "./tmux-upgrade/io.ts";
 import type { RestoreOutcome } from "./restore.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
@@ -138,6 +139,17 @@ it("knows nothing about a server on another socket", async () => {
     ask();
     expect(ended()).toBe(false);
   });
+  // The upgrade asks for the panes after a restore, and knows it from there.
+  const io = (path: string) =>
+    createUpgradeIo({ target: { socketPath: path }, cliEntry: "", json: true });
+  for (const [path, before, known] of [
+    [socket, false, true],
+    [join(dir, "other"), false, false],
+    [join(dir, "other"), true, true],
+  ] as const) {
+    expect(() => io(path).listPanes("tmux", path, { serverEnded: before })).toThrow("No tmux");
+    expect(ended(), `${path} ${before}`).toBe(known);
+  }
 });
 
 it("remembers the server of a restore that was killed, where the start fails", async () => {

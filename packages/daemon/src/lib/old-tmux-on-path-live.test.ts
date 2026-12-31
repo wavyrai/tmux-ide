@@ -3,7 +3,8 @@
  * (#1246). That server drops such a client before it reads the command, so each
  * command goes on with our tmux, and must not do its work twice. The server itself
  * records what happened, through its hooks. Skipped without such a tmux, and the
- * log says why; in CI that fails instead (`chooseOldTmux`).
+ * log says why; in CI that fails instead (`chooseOldTmux`). The same without a real
+ * old tmux: "a command that lost the server" in `tmux-start.test.ts`.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import {

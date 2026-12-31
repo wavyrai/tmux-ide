@@ -3,11 +3,17 @@
  * pure card text. All io is scoped to a per-test temp dir via `TMUX_IDE_HOME`
  * so the real `~/.tmux-ide/welcomed` is never read or written.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildWelcomeText, markWelcomed, shouldShowWelcome, welcomeMarkerPath } from "./welcome.ts";
+import {
+  buildWelcomeText,
+  markWelcomed,
+  maybeShowWelcomePopup,
+  shouldShowWelcome,
+  welcomeMarkerPath,
+} from "./welcome.ts";
 import { DEFAULT_KEYS, _resetForTests } from "../../lib/app-config.ts";
 
 const savedHome = process.env.TMUX_IDE_HOME;
@@ -100,4 +106,24 @@ describe("buildWelcomeText", () => {
   it("defaults to DEFAULT_KEYS when called with no args", () => {
     expect(buildWelcomeText()).toContain("⌥h");
   });
+});
+
+it("lets the command go on when there is no tmux on the PATH (#1274)", async () => {
+  // `which` finds everything here, and there is no tmux.
+  writeFileSync(join(home, "which"), "#!/bin/sh\n", { mode: 0o755 });
+  vi.stubEnv("PATH", home);
+  vi.stubEnv("TMUX", join(home, "s.sock,1,0"));
+  vi.stubEnv("HOME", home);
+  const crashed = vi.fn();
+  process.once("uncaughtException", crashed);
+  try {
+    maybeShowWelcomePopup();
+    expect(existsSync(welcomeMarkerPath())).toBe(true);
+    // The start fails later than the call.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(crashed).not.toHaveBeenCalled();
+  } finally {
+    process.off("uncaughtException", crashed);
+    vi.unstubAllEnvs();
+  }
 });

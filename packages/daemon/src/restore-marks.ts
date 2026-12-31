@@ -403,15 +403,22 @@ export function othersAdvice(
   return `To bring the saved ${saved} back and keep ${kept}, run: ${[...renames, retry].join("; ")}`;
 }
 
-/** PURE: how to rebuild sessions that stayed incomplete. */
+/**
+ * PURE: how to rebuild sessions that stayed incomplete. In those of `halfTyped`
+ * some commands ran already, and an agent can be at work.
+ */
 export function incompleteAdvice(
   incomplete: readonly string[],
   { client, socketPath }: RepairTarget,
+  halfTyped: readonly string[] = [],
 ): string {
   const ends = incomplete.map(
     (name) => `${quoted(client)} -S ${quoted(socketPath)} kill-session -t ${target(name)}`,
   );
-  return `What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first (${ends.join(" && ")}).`;
+  const again = halfTyped.length
+    ? ` That ends what the commands started in ${halfTyped.join(", ")}, and a restore that types commands runs all of them again.`
+    : "";
+  return `What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first (${ends.join(" && ")}).${again}`;
 }
 
 /** PURE: one line for a session that is not the saved one. */

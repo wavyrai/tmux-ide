@@ -21,6 +21,7 @@ import {
   openTmux,
   readTmux,
   runTmux,
+  TmuxError,
   type TmuxServer,
 } from "@tmux-ide/tmux-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,7 +40,14 @@ import {
   surroundingTmuxServer,
   tmuxServerToStart,
 } from "./tmux-client-execution.ts";
-import { attachSession, createDetachedSession, sessionRuns } from "./tmux-session-start.ts";
+import {
+  attachSession,
+  createDetachedSession,
+  howToEnd,
+  sessionRuns,
+  sessionRunsOrStop,
+  unfinishedSession,
+} from "./tmux-session-start.ts";
 import { spawnAgent } from "../control/lifecycle.ts";
 
 /** The tmux that comes with tmux-ide; null for none. */
@@ -1072,7 +1080,33 @@ describe("a session of a command", () => {
     const refused = "explicitly pinned namespace runner";
     expect(() => createDetachedSession("proj", "/work")).toThrow(refused);
     expect(() => attachSession("proj")).toThrow(refused);
+    expect(() => sessionRunsOrStop("proj", { anyTmux: true })).toThrow(refused);
     expect(existsSync(join(folder, "calls"))).toBe(false);
+  });
+
+  it("doesn't run where no tmux is installed, for a command that needs none", () => {
+    // `bundled` gives none here. In a checkout with our own tmux, the built command has one.
+    vi.stubEnv("PATH", folder);
+    vi.stubEnv("TMUX", undefined);
+    vi.stubEnv("TMUX_IDE_TMUX_BIN", undefined);
+    expect(sessionRunsOrStop("proj", { anyTmux: true })).toBe(false);
+    expect(() => sessionRunsOrStop("proj")).toThrow(/tmux/u);
+  });
+
+  it("is ended by a line that a shell reads as this very name", () => {
+    const line = howToEnd("it's $HOME").trim();
+    const words = execFileSync("/bin/sh", ["-c", `tmux() { printf '%s\\n' "$@"; }; ${line}`]);
+    expect(String(words).split("\n")).toEqual(["kill-session", "-t", "=it's $HOME:", ""]);
+  });
+
+  it("can be there after a step without an answer, but not after one that tmux refused", () => {
+    const late = new TmuxError("no answer", "TMUX_TIMEOUT");
+    const refused = new TmuxError("duplicate session", "TMUX_ERROR");
+    const say = (error: Error, made?: boolean) =>
+      (unfinishedSession(error, { session: "proj", made }) as Error).message;
+    expect(say(late)).toContain('Session "proj" can be there');
+    expect(say(refused)).toBe(refused.message);
+    expect(say(refused, true)).toContain('Session "proj" is there');
   });
 
   it("gets an agent of `tmux-ide serve` in the same colours", async () => {
