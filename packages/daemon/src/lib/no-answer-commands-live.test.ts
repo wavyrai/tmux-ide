@@ -18,6 +18,7 @@ import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { endTestServer, testServer, type TestServer } from "../../test-support/end-server.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 const repository = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -28,6 +29,7 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
   let root = "";
   let project = "";
   let pid = 0;
+  let server: TestServer | null = null;
   let env: Record<string, string> = {};
   const waiting: Socket[] = [];
 
@@ -98,6 +100,7 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
     git("worktree", "add", "-q", "-b", "ready", join(root, "ready"));
     tmux("new-session", "-d", "-s", "work", "cat");
     pid = Number(tmux("display-message", "-p", "#{pid}"));
+    server = testServer(pid);
     standIn("");
   });
 
@@ -105,11 +108,14 @@ describe.skipIf(!hasTmux)("a command on a tmux that gives no answer", () => {
     for (const socket of waiting.splice(0)) socket.destroy();
     if (pid) process.kill(pid, "SIGCONT");
   }
-  afterEach(() => {
-    wake();
+  afterEach(async () => {
+    for (const socket of waiting.splice(0)) socket.destroy();
     pid = 0;
+    if (server) await endTestServer(server);
+    server = null;
+    // A server that a command of the test started, after this one ended.
     spawnSync("tmux", ["kill-server"], { env, stdio: "ignore" });
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
 
   function run(...command: string[]) {

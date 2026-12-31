@@ -22,12 +22,14 @@ import { createConnection, type Socket } from "node:net";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { endTestServer, testServer, type TestServer } from "../test-support/end-server.ts";
 
 const CLI = fileURLToPath(new URL("../../../bin/cli.js", import.meta.url));
 
 let root = "";
 let socket = "";
 let serverPid = 0;
+let server: TestServer | null = null;
 let waiting: Socket[] = [];
 
 const tmux = (...args: string[]) =>
@@ -117,17 +119,14 @@ beforeEach(() => {
   writeFileSync(join(root, "snapshot.json"), JSON.stringify(snapshot));
   tmux("new-session", "-d", "-s", "work", "cat");
   serverPid = Number(tmux("display-message", "-p", "#{pid}"));
+  server = testServer(serverPid);
 });
 
-afterEach(() => {
+afterEach(async () => {
   for (const client of waiting) client.destroy();
   waiting = [];
-  try {
-    process.kill(serverPid, "SIGCONT");
-    process.kill(serverPid, "SIGKILL");
-  } catch {
-    // The test ended it.
-  }
+  if (server) await endTestServer(server);
+  server = null;
   spawnSync("tmux", ["-S", socket, "kill-server"], { timeout: 30_000 });
   // The shells of the ended server can still write to their home for a moment.
   rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });

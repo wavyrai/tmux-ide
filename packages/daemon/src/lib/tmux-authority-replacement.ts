@@ -47,7 +47,8 @@ export function createTmuxAuthorityReplacementProbe(
     (
       await execFileAsync(
         authority.executablePath,
-        [...args, "-N", "display-message", "-p", SERVER_FORMAT],
+        // `-u`: this environment has no locale, and the path can have an accent.
+        [...args, "-N", "-u", "display-message", "-p", SERVER_FORMAT],
         {
           encoding: "utf8",
           timeout: 1_000,

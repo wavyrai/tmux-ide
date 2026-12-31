@@ -82,7 +82,7 @@ describe.skipIf(!hasTmux)("m50.2 geometry ownership, live", () => {
   const HELD_ROWS = 50;
 
   const run = (argv: readonly string[]): string =>
-    execFileSync(executablePath, ["-L", socketName, ...argv], {
+    execFileSync(executablePath, ["-u", "-L", socketName, ...argv], {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 256 * 1024,

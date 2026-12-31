@@ -45,6 +45,7 @@ describe("server probe ownership proof", () => {
       "-S",
       socket.path,
       "-N",
+      "-u",
       "display-message",
       "-p",
       "#{socket_path}|#{pid}|#{start_time}",
