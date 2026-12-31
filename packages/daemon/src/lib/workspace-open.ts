@@ -12,11 +12,18 @@ import {
   type WorkspaceOpenedResource,
 } from "@tmux-ide/contracts";
 import { TmuxError } from "@tmux-ide/tmux-bridge";
-import { TmuxNotAnsweringError } from "./session-creation-server.ts";
+import { exactId } from "@tmux-ide/tmux-bridge/session-target";
+import { TmuxReadStopped } from "./bounded-tmux-read.ts";
+import {
+  sessionTmuxRun,
+  TmuxNotAnsweringError,
+  TmuxSessionUnknownError,
+  type SessionTmuxRun,
+} from "./session-creation-server.ts";
 
 import { resolveProjectConfigContext } from "./config-context.ts";
 import {
-  createPinnedWorkspaceTmuxRunner,
+  createPinnedWorkspaceTmuxAsyncRunner,
   resolveWorkspacePaneTmuxAuthority,
   type WorkspacePaneTmuxAuthority,
 } from "./workspace-pane-creation.ts";
@@ -27,7 +34,7 @@ import {
 } from "./workspace-registry.ts";
 import { analyzeTrustedSemanticPaneCatalog } from "../terminal/attachments/semantic-pane-catalog.ts";
 import {
-  prepareTmuxTruecolorEnvironment,
+  tmuxTruecolorEnvironmentCommands,
   TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND,
 } from "./tmux-terminal-color.ts";
 
@@ -37,6 +44,11 @@ const MAX_TMUX_OUTPUT_BYTES = 128 * 1024;
 const SESSION_MARKER_OPTION = "@tmux_ide_workspace_open_v1";
 const SESSION_WORKSPACE_OPTION = "@tmux_ide_workspace_name";
 const SESSION_OPERATION_OPTION = "@tmux_ide_workspace_open_operation";
+/**
+ * In the environment of a session made here: the key of its project. tmux sets
+ * it as it makes the session, so one whose answer never came is known too.
+ */
+const MADE_FOR = "TMUX_IDE_WORKSPACE_OPEN";
 const SEMANTIC_PANE_OPTION = "@tmux_ide_pane_id";
 const SEMANTIC_WINDOW_OPTION = "@tmux_ide_window_id";
 const SESSION_FORMAT = [
@@ -114,13 +126,16 @@ export class WorkspaceOpenError extends Error {
 interface WorkspaceOpenRegistry {
   list(): Workspace[];
   add(input: AddWorkspaceInput): Workspace;
+  /** Whether the daemon only found it in tmux. */
+  isVolatile(name: string): boolean;
+  remove(name: string): void;
   renameSession(name: string, sessionName: string): Workspace;
 }
 
 export interface WorkspaceOpenIo {
   readonly resolveConfigFreeProjectDir: (projectDir: string) => Promise<string>;
   readonly canonicalRegisteredProjectDir: (projectDir: string) => string;
-  readonly runTmux: (args: readonly string[]) => string;
+  readonly runTmux: SessionTmuxRun;
   readonly isMissingTmuxTarget: (error: unknown) => boolean;
   readonly isTmuxUnavailable: (error: unknown) => boolean;
 }
@@ -422,7 +437,11 @@ export class WorkspaceOpenAuthority {
     this.#io = { ...DEFAULT_IO, ...options.io };
     const runTmux =
       options.io?.runTmux ??
-      createPinnedWorkspaceTmuxRunner(options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority());
+      sessionTmuxRun(
+        createPinnedWorkspaceTmuxAsyncRunner(
+          options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority(),
+        ),
+      );
     this.#runTmux = runTmux;
     this.#stampPanes = options.stampPanes ?? null;
     this.#server = options.server ?? (() => runTmux);
@@ -493,8 +512,11 @@ export class WorkspaceOpenAuthority {
     const fingerprint = requestFingerprint(request);
     const existing =
       this.#operations.get(request.operationId) ?? this.#failures.get(request.operationId);
-    if (existing) return this.#replay(existing, request, fingerprint);
-    this.#retireClosedOperations();
+    if (existing)
+      return this.#replay(existing, request, fingerprint).catch((error: unknown) => {
+        throw this.#isUnanswered(error) ? this.#mapUnanswered(error, request) : error;
+      });
+    await this.#retireClosedOperations();
     if (this.#operations.size >= this.#maxOperations) {
       throw new WorkspaceOpenError("operation_capacity", { operationId: request.operationId });
     }
@@ -518,19 +540,19 @@ export class WorkspaceOpenAuthority {
     let createdRuntime: RuntimeIdentity | null = null;
     try {
       // Its session can have another name by now: the marks on it stay.
-      const renamed = registryRecord && this.#sessionByMarks(identity);
+      const renamed = registryRecord && (await this.#sessionByMarks(identity));
       if (renamed) identity = { ...identity, sessionName: renamed.sessionName };
-      const existingSession = renamed ?? this.#sessionByName(identity.sessionName);
+      const existingSession = renamed ?? (await this.#sessionByName(identity.sessionName));
       // A session that ended took its other name with it.
       if (registryRecord && registryRecord.sessionName !== identity.sessionName)
         registryRecord = this.#registry.renameSession(registryRecord.name, identity.sessionName);
       let runtime: RuntimeIdentity;
       let outcome: "created" | "reopened";
       if (existingSession) {
-        runtime = this.#compatibleRuntime(existingSession, identity);
+        runtime = await this.#reopenSession(request, existingSession, identity);
         outcome = "reopened";
       } else {
-        const opened = this.#createOrReopenSession(request, identity, canonicalRoot);
+        const opened = await this.#createOrReopenSession(request, identity, canonicalRoot);
         runtime = opened.runtime;
         createdRuntime = opened.created ? runtime : null;
         outcome = opened.created ? "created" : "reopened";
@@ -538,6 +560,9 @@ export class WorkspaceOpenAuthority {
       this.#assertActive(request.operationId);
 
       if (!registryRecord) {
+        // The catalog can have found the session while it was made.
+        const found = this.#foundRecord(identity);
+        if (found) this.#registry.remove(found.name);
         try {
           registryRecord = this.#registry.add({
             name: identity.workspaceName,
@@ -580,10 +605,12 @@ export class WorkspaceOpenAuthority {
       });
       return result;
     } catch (error) {
+      // Not remembered: the same operation may be sent again once tmux answers.
+      if (this.#isUnanswered(error)) throw this.#mapUnanswered(error, request);
       const mapped = this.#mapFailure(error, request);
       if (
         createdRuntime &&
-        !this.#cleanupCreatedSession(createdRuntime, identity, request.operationId)
+        !(await this.#cleanupCreatedSession(createdRuntime, identity, request.operationId))
       ) {
         return this.#rememberFailure(
           request,
@@ -599,8 +626,18 @@ export class WorkspaceOpenAuthority {
     }
   }
 
+  /** Only found in tmux, with the session of this project: nobody opened it yet. */
+  #foundRecord({ sessionName }: DerivedIdentity): Workspace | undefined {
+    return this.#registry
+      .list()
+      .find(
+        (record) => record.sessionName === sessionName && this.#registry.isVolatile(record.name),
+      );
+  }
+
   #compatibleRegistryRecord(identity: DerivedIdentity, canonicalRoot: string): Workspace | null {
-    const records = this.#registry.list();
+    const found = this.#foundRecord(identity);
+    const records = this.#registry.list().filter((record) => record !== found);
     let candidate: Workspace | null = null;
     for (const record of records) {
       const nameMatches = record.name === identity.workspaceName;
@@ -637,29 +674,43 @@ export class WorkspaceOpenAuthority {
     return candidate;
   }
 
-  #listSessions(): SessionRecord[] {
+  async #listSessions(): Promise<SessionRecord[]> {
+    const list = async () =>
+      parseSessionRecords(await this.#runTmux(["list-sessions", "-F", SESSION_FORMAT]));
     try {
-      return parseSessionRecords(this.#runTmux(["list-sessions", "-F", SESSION_FORMAT]));
+      return await list();
+    } catch (error) {
+      if (!this.#io.isTmuxUnavailable(error)) throw error;
+    }
+    // A frozen server refuses with the words of a missing one. This throws for that.
+    this.#runTmux = await this.#server();
+    try {
+      return await list();
     } catch (error) {
       if (this.#io.isTmuxUnavailable(error)) return [];
       throw error;
     }
   }
 
-  #sessionByName(sessionName: string): SessionRecord | null {
-    return this.#listSessions().find((record) => record.sessionName === sessionName) ?? null;
+  async #sessionByName(sessionName: string): Promise<SessionRecord | null> {
+    return (
+      (await this.#listSessions()).find((record) => record.sessionName === sessionName) ?? null
+    );
   }
 
   /** The one session that was opened for this project, whatever its name is. */
-  #sessionByMarks(identity: DerivedIdentity): SessionRecord | null {
-    const marked = this.#listSessions().filter(
+  async #sessionByMarks(identity: DerivedIdentity): Promise<SessionRecord | null> {
+    const marked = (await this.#listSessions()).filter(
       ({ projectKey, workspaceName }) =>
         projectKey === identity.projectKey && workspaceName === identity.workspaceName,
     );
     return marked.length === 1 ? marked[0]! : null;
   }
 
-  #compatibleRuntime(session: SessionRecord, identity: DerivedIdentity): RuntimeIdentity {
+  async #compatibleRuntime(
+    session: SessionRecord,
+    identity: DerivedIdentity,
+  ): Promise<RuntimeIdentity> {
     if (
       session.sessionName !== identity.sessionName ||
       session.projectKey !== identity.projectKey ||
@@ -672,8 +723,8 @@ export class WorkspaceOpenAuthority {
     let output: string;
     try {
       const args = ["list-panes", "-s", "-t", session.sessionId, "-F", PANE_FORMAT] as const;
-      const before = boundedTmuxOutput(this.#runTmux(args));
-      const after = boundedTmuxOutput(this.#runTmux(args));
+      const before = boundedTmuxOutput(await this.#runTmux(args));
+      const after = boundedTmuxOutput(await this.#runTmux(args));
       // A window that moved to another place in the session is still there.
       const listed = (inventory: string) => inventory.split("\n").sort().join("\n");
       if (listed(before) !== listed(after)) {
@@ -785,19 +836,56 @@ export class WorkspaceOpenAuthority {
     };
   }
 
-  #createOrReopenSession(
+  /** An operation can have made it without hearing so, or stopped halfway: finish it then. */
+  async #reopenSession(
+    request: WorkspaceOpenMutationRequest,
+    session: SessionRecord,
+    identity: DerivedIdentity,
+  ): Promise<RuntimeIdentity> {
+    if (session.sessionName === identity.sessionName && session.workspaceName === "") {
+      const environment = await this.#runTmux([
+        "show-environment",
+        "-t",
+        exactId(session.sessionId),
+      ]);
+      if (environment.split("\n").includes(`${MADE_FOR}=${identity.projectKey}`)) {
+        const listing = await this.#runTmux([
+          "list-panes",
+          "-s",
+          "-t",
+          session.sessionId,
+          "-F",
+          "#{session_id}\t#{pane_id}\t#{window_id}",
+        ]);
+        // The numbers of panes only go up, so the lowest is the one it began with.
+        const [first] = boundedTmuxOutput(listing)
+          .split("\n")
+          .map((line) => parseCreatedRuntime(line, identity.sessionName))
+          .sort((a, b) => Number(a.paneId.slice(1)) - Number(b.paneId.slice(1)));
+        await this.#markSession(request, identity, first!);
+        const marked = await this.#sessionByName(identity.sessionName);
+        if (marked?.sessionId === session.sessionId)
+          return this.#compatibleRuntime(marked, identity);
+      }
+    }
+    return this.#compatibleRuntime(session, identity);
+  }
+
+  async #createOrReopenSession(
     request: WorkspaceOpenMutationRequest,
     identity: DerivedIdentity,
     canonicalRoot: string,
-  ): { readonly runtime: RuntimeIdentity; readonly created: boolean } {
+  ): Promise<{ readonly runtime: RuntimeIdentity; readonly created: boolean }> {
     let output: string;
     try {
-      output = this.#runTmux([
+      output = await this.#runTmux([
         "new-session",
         "-d",
         "-P",
         "-F",
         "#{session_id}\t#{pane_id}\t#{window_id}",
+        "-e",
+        `${MADE_FOR}=${identity.projectKey}`,
         "-s",
         identity.sessionName,
         "-c",
@@ -807,11 +895,17 @@ export class WorkspaceOpenAuthority {
         TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND,
       ]);
     } catch (cause) {
+      if (cause instanceof TmuxReadStopped) throw new TmuxSessionUnknownError(cause);
       try {
-        const raced = this.#sessionByName(identity.sessionName);
-        if (raced) return { runtime: this.#compatibleRuntime(raced, identity), created: false };
+        const raced = await this.#sessionByName(identity.sessionName);
+        if (raced)
+          return { runtime: await this.#reopenSession(request, raced, identity), created: false };
       } catch (raceInspectionError) {
-        if (raceInspectionError instanceof WorkspaceOpenError) throw raceInspectionError;
+        if (
+          raceInspectionError instanceof WorkspaceOpenError ||
+          raceInspectionError instanceof TmuxNotAnsweringError
+        )
+          throw raceInspectionError;
       }
       throw new WorkspaceOpenError(
         "workspace_creation_failed",
@@ -821,35 +915,8 @@ export class WorkspaceOpenAuthority {
     }
     const runtime = parseCreatedRuntime(output, identity.sessionName);
     try {
-      // The initial shell cleared NO_COLOR in its command because tmux cannot
-      // express removal with new-session -e. Persist the removal tombstone for
-      // every window, split, respawn, and agent created after it.
-      prepareTmuxTruecolorEnvironment(this.#runTmux, identity.sessionName);
-      for (const [option, value] of [
-        [SESSION_OPERATION_OPTION, request.operationId],
-        [SESSION_MARKER_OPTION, identity.projectKey],
-        [SESSION_WORKSPACE_OPTION, identity.workspaceName],
-      ] as const) {
-        this.#runTmux(["set-option", "-t", runtime.sessionId, option, value]);
-      }
-      for (const [option, value] of [
-        [SEMANTIC_PANE_OPTION, identity.initialPaneId],
-        ["@ide_type", "shell"],
-        ["@ide_role", "shell"],
-        ["@ide_name", "Terminal"],
-      ] as const) {
-        this.#runTmux(["set-option", "-p", "-t", runtime.paneId, option, value]);
-      }
-      this.#runTmux([
-        "set-option",
-        "-w",
-        "-t",
-        runtime.windowId,
-        SEMANTIC_WINDOW_OPTION,
-        identity.initialWindowId,
-      ]);
-      this.#runTmux(["select-pane", "-t", runtime.paneId, "-T", "Terminal"]);
-      const session = this.#listSessions().find(
+      await this.#markSession(request, identity, runtime);
+      const session = (await this.#listSessions()).find(
         (candidate) => candidate.sessionId === runtime.sessionId,
       );
       if (!session || session.sessionName !== identity.sessionName) {
@@ -857,7 +924,7 @@ export class WorkspaceOpenAuthority {
           operationId: request.operationId,
         });
       }
-      const verified = this.#compatibleRuntime(session, identity);
+      const verified = await this.#compatibleRuntime(session, identity);
       if (verified.paneId !== runtime.paneId || verified.windowId !== runtime.windowId) {
         throw new WorkspaceOpenError("workspace_creation_failed", {
           operationId: request.operationId,
@@ -865,6 +932,8 @@ export class WorkspaceOpenAuthority {
       }
       return { runtime: { ...runtime, paneId: verified.paneId }, created: true };
     } catch (error) {
+      // It stays: the next open of this project finds it by its mark and finishes it.
+      if (this.#isUnanswered(error)) throw new TmuxSessionUnknownError(error);
       const mapped =
         error instanceof WorkspaceOpenError
           ? error
@@ -873,7 +942,7 @@ export class WorkspaceOpenAuthority {
               { operationId: request.operationId },
               error,
             );
-      if (!this.#cleanupCreatedSession(runtime, identity, request.operationId)) {
+      if (!(await this.#cleanupCreatedSession(runtime, identity, request.operationId))) {
         throw new WorkspaceOpenError(
           "workspace_cleanup_unproven",
           { operationId: request.operationId },
@@ -884,13 +953,40 @@ export class WorkspaceOpenAuthority {
     }
   }
 
-  #cleanupCreatedSession(
+  /** The name of the workspace comes last: it says that all the others are there. */
+  async #markSession(
+    request: WorkspaceOpenMutationRequest,
+    identity: DerivedIdentity,
+    runtime: RuntimeIdentity,
+  ): Promise<void> {
+    const session = ["set-option", "-t", runtime.sessionId];
+    const pane = ["set-option", "-p", "-t", runtime.paneId];
+    const window = ["set-option", "-w", "-t", runtime.windowId];
+    for (const command of [
+      // The initial shell cleared NO_COLOR in its command because tmux cannot
+      // express removal with new-session -e. Persist the removal tombstone for
+      // every window, split, respawn, and agent created after it.
+      ...tmuxTruecolorEnvironmentCommands(exactId(runtime.sessionId)),
+      [...session, SESSION_OPERATION_OPTION, request.operationId],
+      [...pane, SEMANTIC_PANE_OPTION, identity.initialPaneId],
+      [...pane, "@ide_type", "shell"],
+      [...pane, "@ide_role", "shell"],
+      [...pane, "@ide_name", "Terminal"],
+      [...window, SEMANTIC_WINDOW_OPTION, identity.initialWindowId],
+      ["select-pane", "-t", runtime.paneId, "-T", "Terminal"],
+      [...session, SESSION_MARKER_OPTION, identity.projectKey],
+      [...session, SESSION_WORKSPACE_OPTION, identity.workspaceName],
+    ])
+      await this.#runTmux(command);
+  }
+
+  async #cleanupCreatedSession(
     runtime: RuntimeIdentity,
     identity: DerivedIdentity,
     operationId: string,
-  ): boolean {
+  ): Promise<boolean> {
     try {
-      const session = this.#listSessions().find(
+      const session = (await this.#listSessions()).find(
         (candidate) => candidate.sessionId === runtime.sessionId,
       );
       if (!session) return true;
@@ -903,7 +999,7 @@ export class WorkspaceOpenAuthority {
         return false;
       }
       const panes = boundedTmuxOutput(
-        this.#runTmux([
+        await this.#runTmux([
           "list-panes",
           "-s",
           "-t",
@@ -914,16 +1010,18 @@ export class WorkspaceOpenAuthority {
       );
       if (panes !== `${runtime.sessionId}\t${runtime.paneId}`) return false;
       try {
-        this.#runTmux(["kill-session", "-t", runtime.sessionId]);
+        await this.#runTmux(["kill-session", "-t", runtime.sessionId]);
       } catch (error) {
         if (!this.#io.isMissingTmuxTarget(error)) {
-          const stillLive = this.#listSessions().some(
+          const stillLive = (await this.#listSessions()).some(
             (candidate) => candidate.sessionId === runtime.sessionId,
           );
           if (stillLive) return false;
         }
       }
-      return !this.#listSessions().some((candidate) => candidate.sessionId === runtime.sessionId);
+      return !(await this.#listSessions()).some(
+        (candidate) => candidate.sessionId === runtime.sessionId,
+      );
     } catch {
       return false;
     }
@@ -970,7 +1068,7 @@ export class WorkspaceOpenAuthority {
         reason: "registry_mapping_missing",
       });
     }
-    const session = this.#listSessions().find(
+    const session = (await this.#listSessions()).find(
       (candidate) => candidate.sessionId === existing.runtime.sessionId,
     );
     if (!session) {
@@ -980,8 +1078,9 @@ export class WorkspaceOpenAuthority {
     }
     let runtime: RuntimeIdentity;
     try {
-      runtime = this.#compatibleRuntime(session, existing.identity);
+      runtime = await this.#compatibleRuntime(session, existing.identity);
     } catch (cause) {
+      if (this.#isUnanswered(cause)) throw cause;
       throw new WorkspaceOpenError(
         "workspace_resource_changed",
         { operationId: request.operationId, reason: "live_workspace_proof_changed" },
@@ -1003,11 +1102,11 @@ export class WorkspaceOpenAuthority {
     });
   }
 
-  #retireClosedOperations(): void {
+  async #retireClosedOperations(): Promise<void> {
     if (this.#operations.size < this.#maxOperations) return;
     let sessions: SessionRecord[];
     try {
-      sessions = this.#listSessions();
+      sessions = await this.#listSessions();
     } catch {
       return;
     }
@@ -1028,6 +1127,19 @@ export class WorkspaceOpenAuthority {
     }
     this.#failures.set(request.operationId, { status: "error", fingerprint, error });
     throw error;
+  }
+
+  #isUnanswered(error: unknown): boolean {
+    return (
+      error instanceof TmuxReadStopped ||
+      error instanceof TmuxNotAnsweringError ||
+      this.#io.isTmuxUnavailable(error)
+    );
+  }
+
+  #mapUnanswered(error: unknown, request: WorkspaceOpenMutationRequest): WorkspaceOpenError {
+    const told = error instanceof TmuxNotAnsweringError ? error : new TmuxNotAnsweringError(error);
+    return this.#mapFailure(told, request);
   }
 
   #mapFailure(error: unknown, request: WorkspaceOpenMutationRequest): WorkspaceOpenError {

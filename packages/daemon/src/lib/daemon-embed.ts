@@ -1495,11 +1495,13 @@ async function startEmbeddedDaemonGeneration(
       log: (message) => logger.warn("chat", message),
     });
     startedChats = chatRuntime;
-    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
+    const sessionCreationServer = createSessionCreationServer(tmuxAuthority, {
+      signal: sessionReads.signal,
+    });
     if (initialNativeServerIdentity)
       sessionCreationServer.use({
         identity: initialNativeServerIdentity,
-        run: nativeGenerationTmuxRunner,
+        runAsync: fleetFactsTmuxRunner,
       });
     let ownServerRemoved = (): boolean => false;
     // Both follow the daemon's own server; each operation stays on one (#1149).
@@ -1702,7 +1704,7 @@ async function startEmbeddedDaemonGeneration(
     const defaultSessionCreator = createNativeTmuxSessionCreator({
       generation: instanceId,
       registry: workspaceRegistry,
-      run: nativeGenerationTmuxRunner,
+      run: fleetFactsTmuxRunner,
       assertOpen: () => {
         if (serverOwners?.defaultRetired) throw new Error("Default tmux owner is retired");
       },
