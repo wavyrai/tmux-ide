@@ -50,6 +50,7 @@ import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
 import { acceptProjectStarts, stopProjectStarts } from "./project-start.ts";
 import { requireDaemonTmuxServer, useDaemonTmuxServer } from "./daemon-tmux-server.ts";
+import { createDaemonTmuxServerProof } from "./daemon-tmux-server-proof.ts";
 import {
   createServerGenerationFencedTmuxRunner,
   createServerGenerationFencedTmuxAsyncRunner,
@@ -63,11 +64,7 @@ import {
   paneStreamCloseForRetirement,
   type PaneStreamShutdownClose,
 } from "../terminal/pane-stream/pane-stream-websocket.ts";
-import {
-  captureTmuxServerProofAsync,
-  captureUnboundTmuxSelectorProof,
-  type TmuxServerProof,
-} from "./tmux-server-proof.ts";
+import { type TmuxServerProof } from "./tmux-server-proof.ts";
 import { assertCanonicalDaemonServerIntent } from "./canonical-daemon-bootstrap.ts";
 import { resolveTmuxServerIntent, resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import { createFleetPreviewCapture } from "../command-center/resources/fleet-preview-route.ts";
@@ -2543,15 +2540,11 @@ async function startEmbeddedDaemonGeneration(
         silent: opts.silent,
         readProjectAuth: !sessionless,
         daemonIdentity: { productVersion, instanceId, startedAt, environmentId },
-        tmuxServerProof: async () => {
-          // Two native reads share this bound. Concurrent cold CLI election
-          // can delay the daemon on small hosts; this is not an input deadline.
-          const deadline = AbortSignal.timeout(2_000);
-          return (
-            (await captureTmuxServerProofAsync((args) => fleetFactsTmuxRunner(args, deadline))) ??
-            captureUnboundTmuxSelectorProof(tmuxAuthority)
-          );
-        },
+        tmuxServerProof: createDaemonTmuxServerProof({
+          authority: tmuxAuthority,
+          server: () => eventsServer,
+          ended: serverPresence.absent,
+        }),
         workspacePaneCreationBackend: workspacePaneCreation,
         chatService,
         ...(chatRuntime && { chatPaneBackend: chatRuntime }),
