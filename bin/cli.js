@@ -22958,6 +22958,61 @@ var init_pane_no_input = __esm({
   }
 });
 
+// packages/daemon/src/lib/session-panes.ts
+function paneBusyStatus(pane) {
+  if (!pane) return "busy";
+  const cmd = pane.currentCommand.toLowerCase();
+  if (cmd.startsWith("claude") || cmd.startsWith("codex")) return "agent";
+  if (SHELL_COMMANDS.has(cmd)) return "idle";
+  return "busy";
+}
+function paneInputError(paneId, key2, error) {
+  const { code: code2 } = error;
+  const unknown = code2 === "TMUX_TIMEOUT" || code2 !== "TMUX_TOO_OLD" && lostServer(error);
+  const what = key2 === "Enter" ? `The text is in pane ${paneId}, but ${unknown ? "it isn't known whether Enter arrived" : "Enter was not sent"}.` : unknown ? `It isn't known whether the text arrived in pane ${paneId}. It was not sent again.` : `Nothing was sent to pane ${paneId}.`;
+  return new IdeError(`${what}
+${error.message}`, {
+    code: unknown ? "PANE_INPUT_UNKNOWN" : "PANE_INPUT_FAILED"
+  });
+}
+var SESSION_PANE_FORMAT, parseSessionPanes, SHELL_COMMANDS, pausesBeforeEnter;
+var init_session_panes = __esm({
+  "packages/daemon/src/lib/session-panes.ts"() {
+    "use strict";
+    init_src();
+    init_errors2();
+    SESSION_PANE_FORMAT = [
+      "#{pane_id}",
+      "#{pane_index}",
+      "#{pane_title}",
+      "#{pane_current_command}",
+      "#{pane_width}",
+      "#{pane_height}",
+      "#{pane_active}",
+      "#{@ide_role}",
+      "#{@ide_name}",
+      "#{@ide_type}"
+    ].join("	");
+    parseSessionPanes = (output) => output.split("\n").filter(Boolean).map((line) => {
+      const [id2, index, title, cmd, width, height, active3, role, name, type] = line.split("	");
+      return {
+        id: id2,
+        index: parseInt(index, 10),
+        title,
+        currentCommand: cmd,
+        width: parseInt(width, 10),
+        height: parseInt(height, 10),
+        active: active3 === "1",
+        role: role || null,
+        name: name || null,
+        type: type || null
+      };
+    });
+    SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
+    pausesBeforeEnter = (status2, text2) => status2 !== "agent" ? [0] : text2.length < 200 ? [150] : [5e3, 2e3];
+  }
+});
+
 // packages/daemon/src/widgets/lib/pane-comms.ts
 function tmux2(...args) {
   try {
@@ -22975,60 +23030,21 @@ function sendKeys2(paneId, ...keys) {
   try {
     _executor2("tmux", ["-u", "send-keys", "-t", paneId, ...keys], { change: true });
   } catch (error) {
-    const { code: code2 } = error;
-    const unknown = code2 === "TMUX_TIMEOUT" || code2 !== "TMUX_TOO_OLD" && lostServer(error);
-    const what = keys[0] === "Enter" ? `The text is in pane ${paneId}, but ${unknown ? "it isn't known whether Enter arrived" : "Enter was not sent"}.` : unknown ? `It isn't known whether the text arrived in pane ${paneId}. It was not sent again.` : `Nothing was sent to pane ${paneId}.`;
-    throw new IdeError(`${what}
-${error.message}`, {
-      code: unknown ? "PANE_INPUT_UNKNOWN" : "PANE_INPUT_FAILED"
-    });
+    throw paneInputError(paneId, keys[0] === "Enter" ? "Enter" : "text", error);
   }
 }
 function listSessionPanes(session) {
-  const format = [
-    "#{pane_id}",
-    "#{pane_index}",
-    "#{pane_title}",
-    "#{pane_current_command}",
-    "#{pane_width}",
-    "#{pane_height}",
-    "#{pane_active}",
-    "#{@ide_role}",
-    "#{@ide_name}",
-    "#{@ide_type}"
-  ].join("	");
   let target2;
   try {
     target2 = exactTarget((args) => tmux2(...args), session);
   } catch {
     return [];
   }
-  const output = tmux2("list-panes", "-t", target2, "-F", format);
-  if (!output) return [];
-  return output.split("\n").filter(Boolean).map((line) => {
-    const [id2, index, title, cmd, width, height, active3, role, name, type] = line.split("	");
-    return {
-      id: id2,
-      index: parseInt(index, 10),
-      title,
-      currentCommand: cmd,
-      width: parseInt(width, 10),
-      height: parseInt(height, 10),
-      active: active3 === "1",
-      role: role || null,
-      name: name || null,
-      type: type || null
-    };
-  });
+  const output = tmux2("list-panes", "-t", target2, "-F", SESSION_PANE_FORMAT);
+  return parseSessionPanes(output);
 }
 function getPaneBusyStatus(session, paneId) {
-  const panes = listSessionPanes(session);
-  const pane = panes.find((p) => p.id === paneId);
-  if (!pane) return "busy";
-  const cmd = pane.currentCommand.toLowerCase();
-  if (cmd.startsWith("claude") || cmd.startsWith("codex")) return "agent";
-  if (SHELL_COMMANDS.has(cmd)) return "idle";
-  return "busy";
+  return paneBusyStatus(listSessionPanes(session).find((pane) => pane.id === paneId));
 }
 function paneNoInputMessage(paneId) {
   const panes = tmux2("list-panes", "-t", paneId, "-F", `#{pane_id} ${PANE_NO_INPUT_FORMAT}`);
@@ -23038,41 +23054,28 @@ function paneNoInputMessage(paneId) {
 function sendText(session, paneId, text2) {
   sendKeys2(paneId, "-l", "--", text2);
 }
-function sendLiteralToPane(_session, paneId, text2) {
-  sendKeys2(paneId, "-l", "--", text2);
-}
-function sendEnterToPane(_session, paneId) {
-  sendKeys2(paneId, "Enter");
-}
 function sleepMs(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function sendCommand(session, paneId, command4) {
   const status2 = getPaneBusyStatus(session, paneId);
   sendKeys2(paneId, "-l", "--", command4);
-  if (status2 === "agent") {
-    if (command4.length < 200) {
-      sleepMs(150);
-    } else {
-      sleepMs(5e3);
-      sendKeys2(paneId, "Enter");
-      sleepMs(2e3);
-    }
+  for (const ms of pausesBeforeEnter(status2, command4)) {
+    if (ms > 0) sleepMs(ms);
+    sendKeys2(paneId, "Enter");
   }
-  sendKeys2(paneId, "Enter");
 }
-var _executor2, NOT_THERE, SHELL_COMMANDS;
+var _executor2, NOT_THERE;
 var init_pane_comms = __esm({
   "packages/daemon/src/widgets/lib/pane-comms.ts"() {
     "use strict";
     init_session_target();
     init_pane_no_input();
-    init_errors2();
     init_tmux_here();
     init_src();
+    init_session_panes();
     _executor2 = (_cmd, args, { change: change2 = false } = {}) => onTmuxHere((server) => (change2 ? changeTmux : readTmux)(server, args));
     NOT_THERE = /no server running|error connecting to .+ \(No such file or directory\)|can't find session/u;
-    SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
   }
 });
 
@@ -107973,11 +107976,83 @@ var init_daemon_sessions = __esm({
     END_LIMIT_MS = 1e4;
     stopUnknown = (session, error) => `Nobody knows whether session "${session}" was stopped: ${error.message}. tmux can still end it, so look again when tmux answers.`;
     daemonSessionPresence = async (session) => sessionPresence(session, await askTmuxHereAsync(["-u", ...SESSION_NAMES]));
-    sessionTarget2 = (session) => exactTargetAsync(async (question) => {
-      const asked = await askTmuxHereAsync(question);
+    sessionTarget2 = (session, ask3 = askTmuxHereAsync) => exactTargetAsync(async (question) => {
+      const asked = await ask3(question);
       if (asked.answer === "unknown") throw asked.error;
       return asked.answer === "output" ? asked.output : "";
     }, session);
+  }
+});
+
+// packages/daemon/src/lib/daemon-pane-input.ts
+function createDaemonPaneInput(options = {}) {
+  const {
+    ask: ask3 = askTmuxHereAsync,
+    pause: pause4 = (ms) => new Promise((resolve48) => setTimeout(resolve48, ms))
+  } = options;
+  const turns = /* @__PURE__ */ new Map();
+  const look = async (session) => {
+    const format = `${SESSION_PANE_FORMAT}	${PANE_NO_INPUT_FORMAT}`;
+    const asked = await answerTo(
+      async () => ask3(["-u", "list-panes", "-t", await sessionTarget2(session, ask3), "-F", format])
+    );
+    if (asked.answer === "unknown") throw asked.error;
+    const lines2 = asked.answer === "output" ? asked.output : "";
+    return { lines: lines2, panes: parseSessionPanes(lines2) };
+  };
+  const type = async (paneId, ...keys) => {
+    const key2 = keys[0] === "Enter" ? "Enter" : "text";
+    const now = await ask3(["-u", "send-keys", "-t", paneId, ...keys], TYPE_LIMIT_MS);
+    if (now.answer === "output") return null;
+    const gone = new TmuxError("The pane is gone.", "SESSION_NOT_FOUND");
+    return paneInputError(paneId, key2, now.answer === "unknown" ? now.error : gone);
+  };
+  const send2 = async (input) => {
+    const { session, paneId, enter, message: message2 = false, signal } = input;
+    const { lines: lines2, panes } = await look(session);
+    const pane = panes.find(({ id: id2 }) => id2 === paneId);
+    if (!pane) return { result: "no-pane" };
+    const row = lines2.split("\n").find((line) => line.startsWith(`${paneId}	`));
+    const noInput = noInputMessage(row?.split("	").at(-1));
+    if (noInput) return { result: "no-input", message: noInput };
+    if (signal?.aborted) return { result: "caller-left" };
+    const busyStatus = paneBusyStatus(pane);
+    const oneLine = message2 && busyStatus === "agent";
+    const text2 = oneLine ? input.text.replace(/\n+/g, " ").trim() : input.text;
+    let error = await type(paneId, "-l", "--", text2);
+    const unknown = () => error?.code === "PANE_INPUT_UNKNOWN";
+    if (error) return { result: unknown() ? "unknown" : "nothing-sent", error };
+    for (const ms of enter ? message2 ? pausesBeforeEnter(busyStatus, text2) : [0] : []) {
+      if (ms > 0) await pause4(ms);
+      error = await type(paneId, "Enter");
+      if (error) return { result: unknown() ? "unknown" : "without-enter", error };
+    }
+    return { result: "sent", busyStatus };
+  };
+  return {
+    panes: async (session) => (await look(session)).panes,
+    send(input) {
+      const before = turns.get(input.paneId) ?? Promise.resolve();
+      const mine = before.catch(() => void 0).then(() => send2(input));
+      turns.set(input.paneId, mine);
+      const done = () => {
+        if (turns.get(input.paneId) === mine) turns.delete(input.paneId);
+      };
+      mine.then(done, done);
+      return mine;
+    }
+  };
+}
+var TYPE_LIMIT_MS;
+var init_daemon_pane_input = __esm({
+  "packages/daemon/src/lib/daemon-pane-input.ts"() {
+    "use strict";
+    init_src();
+    init_daemon_sessions();
+    init_pane_no_input();
+    init_session_panes();
+    init_tmux_here();
+    TYPE_LIMIT_MS = 1e4;
   }
 });
 
@@ -115026,6 +115101,31 @@ function createApp(options = {}) {
       }
     });
   });
+  const paneInput = options.paneInput ?? createDaemonPaneInput();
+  const ifKnown = (asked) => asked.catch((error) => {
+    if (error instanceof TmuxError) return error;
+    throw error;
+  });
+  const typeInto = async (c, input) => {
+    const sent = await ifKnown(paneInput.send({ ...input, signal: c.req.raw.signal }));
+    if (sent instanceof TmuxError) return tmuxGaveNoAnswer2(c, sent);
+    switch (sent.result) {
+      case "sent":
+        return sent;
+      case "no-pane":
+        return c.json({ error: "Pane not found" }, 404);
+      case "no-input":
+        return c.json({ error: sent.message }, 409);
+      case "caller-left":
+        return c.json({ error: "Nothing was sent: the caller left before its turn" }, 408);
+      case "nothing-sent":
+        return c.json({ error: sent.error.message }, 500);
+      case "unknown":
+        return c.json({ error: sent.error.message, code: "outcome-unknown" }, 409);
+      case "without-enter":
+        return c.json({ error: sent.error.message, code: "sent-without-enter" }, 409);
+    }
+  };
   app.post("/api/project/:name/inject", async (c) => {
     const name = c.req.param("name");
     const session = await lookupSession(name);
@@ -115051,15 +115151,14 @@ function createApp(options = {}) {
     if (sendEnter !== void 0 && typeof sendEnter !== "boolean") {
       return c.json({ error: "sendEnter must be a boolean" }, 400);
     }
-    const panes = listSessionPanes(name);
+    const panes = await ifKnown(paneInput.panes(name));
+    if (panes instanceof TmuxError) return tmuxGaveNoAnswer2(c, panes);
     const pane = paneId ? panes.find((candidate) => candidate.id === paneId) : panes.find((p) => p.active);
     if (!pane) {
       return c.json({ error: "Pane not found" }, 404);
     }
-    const noInput = paneNoInputMessage(pane.id);
-    if (noInput) return c.json({ error: noInput }, 409);
-    sendLiteralToPane(name, pane.id, text2);
-    if (sendEnter) sendEnterToPane(name, pane.id);
+    const sent = await typeInto(c, { session: name, paneId: pane.id, text: text2, enter: !!sendEnter });
+    if (sent instanceof Response) return sent;
     return c.json({ ok: true });
   });
   app.post("/api/project/:name/send", zValidator("json", sendCommandSchema), async (c) => {
@@ -115067,7 +115166,8 @@ function createApp(options = {}) {
     const session = await lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     const { target: target2, message: message2, noEnter } = c.req.valid("json");
-    const panes = listSessionPanes(name);
+    const panes = await ifKnown(paneInput.panes(name));
+    if (panes instanceof TmuxError) return tmuxGaveNoAnswer2(c, panes);
     const pane = resolvePane(panes, target2);
     if (!pane) {
       const available = panes.map((p) => ({
@@ -115078,15 +115178,14 @@ function createApp(options = {}) {
       }));
       return c.json({ error: "Pane not found", target: target2, available }, 404);
     }
-    const noInput = paneNoInputMessage(pane.id);
-    if (noInput) return c.json({ error: noInput }, 409);
-    const busyStatus = getPaneBusyStatus(name, pane.id);
-    const prepared = busyStatus === "agent" ? message2.replace(/\n+/g, " ").trim() : message2;
-    if (noEnter) {
-      sendText(name, pane.id, prepared);
-    } else {
-      sendCommand(name, pane.id, prepared);
-    }
+    const sent = await typeInto(c, {
+      session: name,
+      paneId: pane.id,
+      text: message2,
+      enter: !noEnter,
+      message: true
+    });
+    if (sent instanceof Response) return sent;
     return c.json({
       ok: true,
       session: name,
@@ -115096,7 +115195,7 @@ function createApp(options = {}) {
         title: pane.title,
         role: pane.role
       },
-      busyStatus
+      busyStatus: sent.busyStatus
     });
   });
   app.get("/api/project/:name/config", async (c) => {
@@ -115507,8 +115606,9 @@ var init_server2 = __esm({
     init_upload_route();
     init_fleet_client_state_route();
     init_discovery();
-    init_pane_comms();
+    init_daemon_pane_input();
     init_send();
+    init_src();
     init_daemon_sessions();
     init_errors2();
     init_project_start();

@@ -61,15 +61,15 @@ export async function endDaemonSession(session: SessionName): Promise<SessionEnd
 }
 
 /** Only a name that needs an id costs a question, which can fail like any other. */
-const sessionTarget = (session: SessionName) =>
+export const sessionTarget = (session: SessionName, ask = askTmuxHereAsync) =>
   exactTargetAsync(async (question) => {
-    const asked = await askTmuxHereAsync(question);
+    const asked = await ask(question);
     if (asked.answer === "unknown") throw asked.error;
     return asked.answer === "output" ? asked.output : "";
   }, session);
 
 /** The answer to a question, also when only the one for its target failed. */
-async function answerTo(ask: () => Promise<TmuxAnswer>): Promise<TmuxAnswer> {
+export async function answerTo(ask: () => Promise<TmuxAnswer>): Promise<TmuxAnswer> {
   try {
     return await ask();
   } catch (error) {

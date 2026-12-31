@@ -5,7 +5,7 @@
  */
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
@@ -25,6 +25,8 @@ const ACTIONS: readonly [path: string, body: object][] = [
   ["/api/project/work/launch", {}],
   ["/api/project/work/restart", {}],
   ["/api/project/work/stop", {}],
+  ["/api/project/work/inject", { text: "never" }],
+  ["/api/project/work/send", { target: "%0", message: "never" }],
   ["/api/v2/action/project.launch", { name: "idle" }],
   ["/api/v2/action/project.openTerminal", { name: "idle" }],
   ["/api/v2/action/project.stop", { name: "work" }],
@@ -39,8 +41,16 @@ describe
     const root = realpathSync(mkdtempSync("/tmp/tmux-frozen-project-"));
     const socket = join(root, "s");
     const calls = join(root, "calls.log");
-    /** While this file is there, tmux freezes before a `kill-session`, or after a `new-session`. */
-    const freezeAt = { end: join(root, "freeze-end"), start: join(root, "freeze-start") };
+    /**
+     * While one of these files is there, tmux freezes before a `kill-session`,
+     * after a `new-session`, before a text is typed, or before Enter.
+     */
+    const freezeAt = {
+      end: join(root, "freeze-end"),
+      start: join(root, "freeze-start"),
+      text: join(root, "freeze-text"),
+      enter: join(root, "freeze-enter"),
+    };
     const ownerToken = `fixture-${randomUUID()}`;
     const saved = new Map<string, string | undefined>();
     const waiting: Socket[] = [];
@@ -131,6 +141,8 @@ describe
 echo " $* " >> '${calls}'
 case " $* " in
 *" kill-session "*) [ -f '${freezeAt.end}' ] && kill -STOP $(cat '${root}/pid') ;;
+*" send-keys "*" Enter "*) [ -f '${freezeAt.enter}' ] && kill -STOP $(cat '${root}/pid') ;;
+*" send-keys "*) [ -f '${freezeAt.text}' ] && kill -STOP $(cat '${root}/pid') ;;
 *" new-session "*)
   if [ -f '${freezeAt.start}' ]; then
     '${executable}' "$@"; result=$?
@@ -249,6 +261,67 @@ exec '${executable}' "$@"
       // tmux may have ended it or not. The daemon doesn't ask for it again.
       expect(called("kill-session")).toBe(before + 1);
       expect(names()).toContain("loose");
+    });
+
+    describe("typing into a pane", () => {
+      const typed = join(root, "typed");
+      let pane = "";
+      /** A pane whose program, by this name, keeps what it reads. */
+      const record = (name: string) => {
+        const program = join(root, name);
+        if (!existsSync(program)) {
+          copyFileSync("/bin/cat", program);
+          // macOS ends a copy of its own programs that still has their signature.
+          if (process.platform === "darwin")
+            execFileSync("/usr/bin/codesign", ["-f", "-s", "-", program], { stdio: "ignore" });
+        }
+        writeFileSync(typed, "");
+        const command = `exec '${program}' > '${typed}'`;
+        pane = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "=work:", command);
+      };
+      const read = () => readFileSync(typed, "utf8");
+
+      it.each([
+        ["inject", "text", freezeAt.text],
+        ["inject", "Enter", freezeAt.enter],
+        ["send", "text", freezeAt.text],
+        ["send", "Enter", freezeAt.enter],
+      ])("/%s types once when tmux freezes before the %s", async (route, what, file) => {
+        record("other");
+        const before = called("send-keys");
+        writeFileSync(file, "");
+        thawLater();
+        const body = { paneId: pane, target: pane, text: "once", message: "once", sendEnter: true };
+        const answer = await besideOthers(post(`/api/project/work/${route}`, body));
+        expect(answer).toMatchObject({ status: 409, body: { code: "outcome-unknown" } });
+        expect(answer.body.error).toMatch(
+          new RegExp(`isn't known whether (the )?${what} arrived`, "u"),
+        );
+        rmSync(file);
+        goOn();
+        await pause(500);
+        expect(called("send-keys")).toBe(before + (what === "text" ? 1 : 2));
+        // It may still have arrived, but then once. The next one arrives whole.
+        tmux("send-keys", "-t", pane, "Enter");
+        expect(
+          await post("/api/project/work/send", { target: pane, message: "next" }),
+        ).toMatchObject({
+          status: 200,
+        });
+        await vi.waitFor(() => expect(read()).toMatch(/^(once)?\n+next\n$/u));
+      });
+
+      it("keeps two long messages to an agent whole and in order, and answers others", async () => {
+        record("claude");
+        const [one, two] = ["1", "2"].map((digit) => digit.repeat(250));
+        const send = (message: string) => post("/api/project/work/send", { target: pane, message });
+        const answers = await besideOthers(
+          Promise.all([send(one!), pause(100).then(() => send(two!))]),
+        );
+        for (const answer of answers)
+          expect(answer).toMatchObject({ status: 200, body: { ok: true, busyStatus: "agent" } });
+        await vi.waitFor(() => expect(read()).toBe(`${one}\n\n${two}\n\n`));
+      });
     });
 
     it("makes no second session after a launch that was cut off halfway", async () => {
